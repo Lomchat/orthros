@@ -1,212 +1,62 @@
-diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
-index 708e245e..4e0fe9e2 100644
---- a/src/extras/mmo/mmo_internal.h
-+++ b/src/extras/mmo/mmo_internal.h
-@@ -244,6 +244,14 @@ bool Skins_PickerKey(int32 rsKey);
- void Skins_PickerDraw(bool active);
- bool Skins_TestCommand(const char *word, const char *arg);
- void Skins_Debug(void);
-+// A skin drawn outside the picker (the inventory's, over a game): its model asked for and read once its bytes are here,
-+// once a frame before drawing (its state: SKIN_PREVIEW_*; failed for a model not in the list), then drawn — its feet at
-+// the screen's (x, y), `height` pixels tall, turned `angle` degrees from facing the viewer (0), in its idle stance —
-+// when it is ready (false before); freed once no longer shown.
-+enum { SKIN_PREVIEW_NONE, SKIN_PREVIEW_LOADING, SKIN_PREVIEW_READY, SKIN_PREVIEW_FAILED };
-+int32 Skins_PreviewLoad(const char *model);
-+bool Skins_PreviewDraw(const char *model, float x, float y, float height, float angle);
-+void Skins_PreviewFree(void);
- // players (mmo_players.cpp)
- void Players_OnState(int32 from, In &in);   // in at the record's body start (x, y, z first)
- void Players_Joined(int32 slot);
-diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
-index a4f7575c..bd19b417 100644
---- a/src/extras/mmo/mmo_skins.cpp
-+++ b/src/extras/mmo/mmo_skins.cpp
-@@ -1005,24 +1005,26 @@ PollModel(Model &m)
- 	m.state = P_READY;
- }
- 
--// (the selected skin's model asked for once the selection rested a moment (scrolling through the list reads nothing),
--// or shown at once when it is kept)
-+// (the game's files the preview reads, and the models on their way, read once their bytes are here)
- static void
--PollPreview(void)
-+PollFiles(void)
- {
- 	PollDirectory();
- 	PollAnims();
- 	for (int32 i = 0; i < CACHE; i++)
- 		if (preview.models[i].state == P_LOADING)
- 			PollModel(preview.models[i]);
--	const int32 skin = picker.selected;
--	if (skin < 0 || preview.dirState != P_READY)
--		return;
-+}
-+
-+// (a skin's model, kept or asked for now — read at once if its bytes are here; nil without a slot for it)
-+static Model *
-+WantModel(int32 skin)
-+{
- 	Model *m = CachedModel(skin);
--	if (m == nil && Now() - picker.selectedAt >= LOAD_DELAY_MS) {
-+	if (m == nil) {
- 		m = FreeSlot(skin);
- 		if (m == nil)
--			return;
-+			return nil;
- 		m->skin = skin;
- 		m->state = P_LOADING;
- 		if (!Locate(skin, m->dff, m->txd))
-@@ -1030,8 +1032,22 @@ PollPreview(void)
- 		else
- 			PollModel(*m);
- 	}
--	if (m)
--		m->used = ++preview.clock;
-+	m->used = ++preview.clock;
-+	return m;
-+}
-+
-+// (the selected skin's model asked for once the selection rested a moment (scrolling through the list reads nothing),
-+// or shown at once when it is kept)
-+static void
-+PollPreview(void)
-+{
-+	PollFiles();
-+	const int32 skin = picker.selected;
-+	if (skin < 0 || preview.dirState != P_READY)
-+		return;
-+	Model *m = CachedModel(skin);
-+	if (m || Now() - picker.selectedAt >= LOAD_DELAY_MS)
-+		m = WantModel(skin);
- 	// (shown: the next and previous ones asked ahead)
- 	if (m && m->state == P_READY) {
- 		const int32 row = RowOf(skin);
-@@ -1118,6 +1134,43 @@ RenderModel(Model &m, float x, float y, float height, float angle)
- 	OrthrosExtras::EndPreviewLight();
- }
- 
-+// ---------------------------------------------------------------- a skin drawn outside the picker
-+// (the inventory's: the player's own, over a game — its model read and kept as the picker's, the few kept the same, until
-+// Skins_PreviewFree; the picker, the main menu's, is never open meanwhile)
-+int32
-+Skins_PreviewLoad(const char *model)
-+{
-+	const int32 skin = Skins_Index(model);
-+	if (skin < 0)
-+		return P_FAILED;
-+	PollFiles();
-+	if (preview.dirState != P_READY)
-+		return preview.dirState == P_FAILED ? P_FAILED : P_LOADING;
-+	const Model *m = WantModel(skin);
-+	return m ? m->state : P_LOADING;
-+}
-+
-+bool
-+Skins_PreviewDraw(const char *model, float x, float y, float height, float angle)
-+{
-+	const int32 skin = Skins_Index(model);
-+	Model *m = skin >= 0 ? CachedModel(skin) : nil;
-+	if (m == nil || m->state != P_READY)
-+		return false;
-+	// (over a game's world: its depth cleared, the list's backdrop drawn already)
-+	RwRGBA black = { 0, 0, 0, 255 };
-+	RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
-+	RenderModel(*m, x, y, height, angle);
-+	return true;
-+}
-+
-+void
-+Skins_PreviewFree(void)
-+{
-+	if (!picker.open)
-+		FreePreview();
-+}
-+
- // ---------------------------------------------------------------- opening and closing
- static void
- PickerFree(void)
-diff --git a/src/extras/mmo/mmo_weak.cpp b/src/extras/mmo/mmo_weak.cpp
-index 51363014..42f3cae0 100644
---- a/src/extras/mmo/mmo_weak.cpp
-+++ b/src/extras/mmo/mmo_weak.cpp
-@@ -176,6 +176,9 @@ WEAK bool Skins_PickerKey(int32) { return false; }
- WEAK void Skins_PickerDraw(bool) {}
- WEAK bool Skins_TestCommand(const char *, const char *) { return false; }
- WEAK void Skins_Debug(void) {}
-+WEAK int32 Skins_PreviewLoad(const char *) { return SKIN_PREVIEW_FAILED; }
-+WEAK bool Skins_PreviewDraw(const char *, float, float, float, float) { return false; }
-+WEAK void Skins_PreviewFree(void) {}
- 
- WEAK void Players_OnState(int32, In &) {}
- WEAK void Players_Joined(int32) {}
 diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
-index cfac2ac5..afb41efd 100644
+index 0160c989..4057e460 100644
 --- a/src/extras/mmo/mmo_wire.cpp
 +++ b/src/extras/mmo/mmo_wire.cpp
-@@ -1207,6 +1207,7 @@ PlayerCommand(const char *cmd)
- 		"join", "leave", "menu", "lobby", "mpmenu", "mpcreate", "mpplay", "mpskin", "mpdelete",
+@@ -1208,6 +1208,7 @@ PlayerCommand(const char *cmd)
  		"say", "chatopen", "teleport", "cheat", "walk", "sprint", "jump", "crouch", "stop", "population", "garage",
  		"garagemenu", "garagepick", "garagecolour", "garageturn", "garagespawn",
+ 		"dressingmenu", "dressingpick", "dressingturn", "dressingwear",
 +		"inventory",
  		"time", "weather", "worldcheat",
  	};
  	for (const char *w : words) {
-@@ -1248,7 +1249,8 @@ TestStep(double now)
- 		return;
+@@ -1250,7 +1251,7 @@ TestStep(double now)
  	}
  	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
--	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd))
-+	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
-+	    OrthrosExtras::InventoryTestCommand(cmd))
+ 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+-	    OrthrosExtras::DressingTestCommand(cmd))
++	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd))
  		return;
  	debug("Orthros MMO: no module took \"%s\"\n", cmd);
  }
-@@ -1394,6 +1396,7 @@ PublishDebug(double now)
- 	World_Debug();
+@@ -1397,6 +1398,7 @@ PublishDebug(double now)
  	Social_Debug();
  	OrthrosExtras::GarageDebug();
+ 	OrthrosExtras::DressingDebug();
 +	OrthrosExtras::InventoryDebug();
  	if (debugOverflow) {
  		debugLen = coreLen;
  		debugBuf[debugLen] = '\0';
 diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
-index 5a2f725f..1b44a987 100644
+index 59e07afc..cfd64fd5 100644
 --- a/src/extras/orthros_extras.cpp
 +++ b/src/extras/orthros_extras.cpp
-@@ -522,6 +522,7 @@ void
- ProcessCheatList()
+@@ -524,6 +524,7 @@ ProcessCheatList()
  {
  	GarageProcess();
+ 	DressingProcess();
 +	InventoryProcess();
  	if (openList == nil)
  		return;
  	// (controls off again: a respawn gives every one of them back)
 diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
-index 2d1c0584..40fd39d0 100644
+index 9ff3e31e..ba0fa392 100644
 --- a/src/extras/orthros_extras.h
 +++ b/src/extras/orthros_extras.h
-@@ -7,6 +7,9 @@
- //   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
- //     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
+@@ -9,6 +9,9 @@
  //     turning, the one chosen made in front of the player;
+ //   - the DRESSING code (orthros_dressing.cpp): every skin in a grid of cards (orthros_cards.cpp, the garage's grid),
+ //     by category, men or women; the one under the mouse standing and turning, the one chosen worn by the player;
 +//   - the inventory (orthros_inventory.cpp, the I key): the player's skin seen from the front and a card for each weapon
 +//     he carries — its figures from the game's data (orthros_weapons.cpp) —, one taken in hand or dropped on the ground
 +//     as a dead ped's weapons are;
  //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
  //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
  //     (orthros/freemode.b), saved from the pause menu anywhere.
-@@ -97,6 +100,25 @@ namespace OrthrosExtras
- 	void GarageProcess();
- 	bool GarageTestCommand(const char *cmd);
- 	void GarageDebug();
-+	// The garage's cards' pieces, the inventory's too: a figure — its name at the left, a bar (its share of the best), its
-+	// value at the right, nil for none —, from `left` to `right` pixels, its name's column `nameWidth` and its value's
-+	// `valueWidth` wide, in a row `row` units high from `y` (the game's 448 high), its texts at `scale`; a picture's
-+	// placeholder in its place (pixels): "Loading..." while its model is on its way, else "No preview".
-+	void DrawFigure(float left, float right, float y, float row, float nameWidth, float valueWidth, float scale, const char *name, float share,
-+	                const char *value);
-+	void DrawWaiting(float left, float top, float right, float bottom, bool failed, float scale);
-+
+@@ -111,6 +114,18 @@ namespace OrthrosExtras
+ 	bool DressingTestCommand(const char *cmd);
+ 	void DressingDebug();
+ 
 +	// The inventory (orthros_inventory.cpp): the player's skin and weapons over the game, a weapon taken in hand or
 +	// dropped. Opened or closed by I (InventoryKeyDown, events.cpp: a key pressed while playing, the game's as well — the
 +	// cheats' reader has it) or the shared world's test command "inventory" ("invgoto": the player on the last weapon
@@ -218,46 +68,21 @@ index 2d1c0584..40fd39d0 100644
 +	void InventoryProcess();
 +	bool InventoryTestCommand(const char *cmd);
 +	void InventoryDebug();
- 
++
  	// HELP's list opened or closed.
  	void ToggleCheatList();
-diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
-index 4a044c8a..42545c36 100644
---- a/src/extras/orthros_garage.cpp
-+++ b/src/extras/orthros_garage.cpp
-@@ -1770,8 +1770,8 @@ DrawList(float mx, float my, bool moved)
- 
- // (a figure: its name at the left, a bar — its share of the list's best —, its value at the right; from `left` to
- // `right` pixels, its name's column `nameWidth` and its value's `valueWidth` wide, in a row `row` units high from `y`,
--// its texts at `scale` of the preview's)
--static void
-+// its texts at `scale` of the preview's — the inventory's cards' too: orthros_extras.h)
-+void
- DrawFigure(float left, float right, float y, float row, float nameWidth, float valueWidth, float scale, const char *name, float share,
-            const char *value)
- {
-@@ -2049,8 +2049,8 @@ DrawPictureIn(int32 v, float left, float top, float right, float bottom)
- 	sprite.m_pTexture = nil; // (the picture's own: not the sprite's to destroy)
- }
- 
--// (a word in the middle of a picture's place: its model on its way, or none)
--static void
-+// (a word in the middle of a picture's place: its model on its way, or none — the inventory's too)
-+void
- DrawWaiting(float left, float top, float right, float bottom, bool failed, float scale)
- {
- 	char line[48];
+ 	// A list is open (HELP's or another).
 diff --git a/src/extras/orthros_inventory.cpp b/src/extras/orthros_inventory.cpp
 new file mode 100644
-index 00000000..8acebc1d
+index 00000000..5f4ba171
 --- /dev/null
 +++ b/src/extras/orthros_inventory.cpp
-@@ -0,0 +1,571 @@
+@@ -0,0 +1,588 @@
 +// The inventory (the I key while playing, or the "inventory" test command): over the game paused as HELP's list pauses
 +// it (orthros_extras.cpp: the list's frame, keys, mouse and pause; this list draws itself), in the game's own fonts and
 +// colours:
 +//   - at the left, the player as he is now — the skin worn, seen from the front in its idle stance (the shared world's
-+//     skins' preview, mmo_skins.cpp: the model read from the game's files, drawn in front of the game's camera) —, its
++//     skins' models, mmo_skins.cpp: read from the game's files, drawn in front of the game's camera) —, its
 +//     name under it (the skins' list's, English or French), his health and armour;
 +//   - at the right, a card for each weapon he carries, in the game's order (its weapon slots: the fists first): the
 +//     HUD's icon, the weapon's name and kind, its ammo (and clip), its figures as bars (orthros_weapons.cpp: the game's
@@ -280,6 +105,7 @@ index 00000000..8acebc1d
 +#ifdef ORTHROS_EXTRAS
 +#include "orthros_extras.h"
 +#include "orthros_weapons.h"
++#include "orthros_cards.h"
 +#include "mmo_internal.h"
 +#include "Font.h"
 +#include "Sprite2d.h"
@@ -292,6 +118,7 @@ index 00000000..8acebc1d
 +#include "WeaponInfo.h"
 +#include "ModelInfo.h"
 +#include "Pickups.h"
++#include "main.h"
 +#include "skeleton.h"
 +
 +namespace OrthrosExtras
@@ -318,7 +145,7 @@ index 00000000..8acebc1d
 +	Card cards[TOTAL_WEAPON_SLOTS];
 +	int32 numCards;
 +	char skin[24];         // (the model worn)
-+	int32 preview;         // (its preview's state: OrthrosMmo::SKIN_PREVIEW_*)
++	int32 preview;         // (its model's state: OrthrosMmo::SKIN_MODEL_*)
 +	int32 drops;
 +	int32 refused;         // (the player's controls when I was last refused: the game holding him — a fade, a cutscene)
 +	struct { int32 weapon, ammo, handle; CVector pos; } last; // (the last weapon dropped, its pickup's handle: -1 none)
@@ -342,6 +169,14 @@ index 00000000..8acebc1d
 +{
 +	CBaseModelInfo *mi = CModelInfo::GetModelInfo(ped->GetModelIndex());
 +	snprintf(out, size, "%s", mi ? mi->GetModelName() : "player");
++}
++
++// (the skin's model, read by the skins' module from the game's files: asked for, kept while the inventory is open)
++static int32
++SkinModel(void)
++{
++	OrthrosMmo::Skins_ModelsFrame();
++	return OrthrosMmo::Skins_ModelState(OrthrosMmo::Skins_Index(inv.skin), true);
 +}
 +
 +// (the weapons shown: the fists, then each slot's weapon a player can carry, in the slots' order)
@@ -538,7 +373,7 @@ index 00000000..8acebc1d
 +InventoryClosed(void)
 +{
 +	inv.open = false;
-+	OrthrosMmo::Skins_PreviewFree();
++	OrthrosMmo::Skins_FreeModels();
 +}
 +
 +void
@@ -559,7 +394,7 @@ index 00000000..8acebc1d
 +	ListMouse(&inv.seenX, &inv.seenY);
 +	SkinOf(ped, inv.skin, sizeof(inv.skin));
 +	BuildCards(ped);
-+	inv.preview = OrthrosMmo::Skins_PreviewLoad(inv.skin);
++	inv.preview = SkinModel();
 +}
 +
 +bool
@@ -595,7 +430,7 @@ index 00000000..8acebc1d
 +	BuildCards(ped);
 +	if (CardOf(inv.selected) < 0)
 +		inv.selected = inv.numCards > 0 ? inv.cards[0].slot : WEAPONSLOT_UNARMED;
-+	inv.preview = OrthrosMmo::Skins_PreviewLoad(inv.skin);
++	inv.preview = SkinModel();
 +}
 +
 +// ---------------------------------------------------------------- drawing
@@ -618,8 +453,13 @@ index 00000000..8acebc1d
 +	CSprite2d::DrawRect(CRect(left, top, right, bottom), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120), CRGBA(49, 101, 148, 120));
 +	CSprite2d::DrawRect(CRect(left, bottom, right, Y(PED_B + 50.0f)), CRGBA(0, 0, 0, 150));
 +	// (standing in the panel, his feet near its bottom, facing the viewer)
-+	if (!OrthrosMmo::Skins_PreviewDraw(inv.skin, (left + right) / 2.0f, bottom - Y(10.0f), Y(PED_B - PED_T - 34.0f), 0.0f))
-+		DrawWaiting(left, top, right, bottom, inv.preview == OrthrosMmo::SKIN_PREVIEW_FAILED, 1.0f);
++	if (inv.preview == OrthrosMmo::SKIN_MODEL_READY) {
++		// (over the game's world: its depth cleared, the list's backdrop drawn already)
++		RwRGBA black = { 0, 0, 0, 255 };
++		RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
++		OrthrosMmo::Skins_DrawModel(OrthrosMmo::Skins_Index(inv.skin), (left + right) / 2.0f, bottom - Y(10.0f), Y(PED_B - PED_T - 34.0f), 0.0f, nil);
++	} else
++		Cards::DrawWaiting(left, top, right, bottom, inv.preview == OrthrosMmo::SKIN_MODEL_FAILED, 1.0f);
 +	wchar text[96];
 +	char line[96];
 +	CFont::SetDropShadowPosition(1);
@@ -713,7 +553,7 @@ index 00000000..8acebc1d
 +		if (k == FIGURE_RATE && f.rate <= 0.0f)
 +			continue;
 +		WeaponFigureText(f, k, line, sizeof(line));
-+		DrawFigure(textL, textR, y, FIGURE_ROW, W(34.0f), W(34.0f), 0.8f, Tr(figureNames[k][0], figureNames[k][1]), WeaponShare(f, k), line);
++		Cards::DrawBar(textL, textR, y, FIGURE_ROW, W(34.0f), W(34.0f), 0.8f, Tr(figureNames[k][0], figureNames[k][1]), WeaponShare(f, k), line);
 +		y += FIGURE_ROW;
 +	}
 +	c.dropL = c.dropT = c.dropR = c.dropB = 0.0f;
@@ -804,14 +644,16 @@ index 00000000..8acebc1d
 +void
 +InventoryDebug()
 +{
-+	static const char *const states[] = { "none", "loading", "ready", "failed" };
++	const int32 m = inv.preview;
++	const char *const preview = m == OrthrosMmo::SKIN_MODEL_READY ? "ready" : m == OrthrosMmo::SKIN_MODEL_FAILED ? "failed" :
++	                            m == OrthrosMmo::SKIN_MODEL_LOADING || m == OrthrosMmo::SKIN_MODEL_BUSY ? "loading" : "none";
 +	CPlayerPed *ped = FindPlayerPed();
 +	const int32 slot = inv.last.handle >= 0 ? CPickups::GetActualPickupIndex(inv.last.handle) : -1;
 +	const bool live = slot >= 0 && CPickups::aPickUps[slot].m_eType != PICKUP_NONE && !CPickups::aPickUps[slot].m_bRemoved;
 +	OrthrosMmo::DebugAppend(",\"inventory\":{\"open\":%s,\"listOpen\":%s,\"skin\":\"%s\",\"preview\":\"%s\",\"selected\":%d,\"inHand\":%d,"
 +	                        "\"controls\":%d,\"refused\":%d,\"vehicle\":%s,\"screen\":[%d,%d],\"drops\":%d,\"last\":{\"weapon\":%d,\"ammo\":%d,\"pickup\":\"%s\",\"pos\":[%.2f,%.2f,%.2f]},\"cards\":[",
 +	                        inv.open ? "true" : "false", IsListOpen(&inventoryList) ? "true" : "false", inv.skin,
-+	                        states[Clamp(inv.preview, 0, 3)], inv.selected, ped ? ped->m_currentWeapon : -1, (int)CPad::GetPad(0)->DisablePlayerControls, inv.refused,
++	                        preview, inv.selected, ped ? ped->m_currentWeapon : -1, (int)CPad::GetPad(0)->DisablePlayerControls, inv.refused,
 +	                        ped && ped->bInVehicle ? "true" : "false", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, inv.drops, inv.last.weapon,
 +	                        inv.last.ammo, inv.last.handle < 0 ? "none" : live ? "live" : "gone", inv.last.pos.x, inv.last.pos.y, inv.last.pos.z);
 +	// (each card: its slot, weapon and ammo, its place and its Drop button's as last drawn — the checks' mouse goes there)

@@ -1393,20 +1393,20 @@ the page starts it as any re3 version (no `modes`).
   pedestrian worn, saved, reloaded, still worn: 240 s, most of it the free mode's start). Test commands `dressingmenu`, `dressingpick <model>`, `dressingturn
   <degrees>|off`, `dressingwear <model>`, alone `dressingsave <slot>` (the game saved as the pause menu's "Save Game"
   does); state key `dressing`.
-- **The inventory**, the **I** key while playing (`src/extras/orthros_inventory.cpp`, `revc-orthros-inventory.patch`,
-  2026-11-29), in the story, the free mode and the shared world: over the game paused as HELP's list is (the same list
+- **The inventory**, the **I** key while playing (`src/extras/orthros_inventory.cpp`, `revc-orthros-inventory.patch`
+  after the cards' and DRESSING's patches, 2026-11-29), in the story, the free mode and the shared world: over the game paused as HELP's list is (the same list
   machinery, a `List` that draws itself; in the shared world the game goes on and the player's controls are off while
   it is open), titled "INVENTORY" / "INVENTAIRE":
   - at the left the player as he is — the skin he wears (the model in his slot: an outfit, a cheat's character, a
-    shared world's skin), seen from the front in its idle stance, drawn by the shared world's skins' preview
-    (`mmo_skins.cpp`: the model and `anim/ped.ifp` read from the game's files, now also outside the lobby's picker:
-    `Skins_PreviewLoad` / `Skins_PreviewDraw` / `Skins_PreviewFree`, over the game's world on a cleared depth buffer) —,
-    its name from the skins' list (Tommy's outfits by the game's own texts, English or French), his health and armour;
+    shared world's skin), seen from the front in its idle stance, drawn by the skins' module as DRESSING's cards are
+    (`mmo_skins.cpp`: the model and `anim/ped.ifp` read from the game's files, `Skins_ModelState` / `Skins_DrawModel` /
+    `Skins_FreeModels`, over the game's world on a cleared depth buffer) —, its name from the skins' list (Tommy's
+    outfits by the game's own texts, English or French), his health and armour;
   - at the right a card for each weapon he carries, in the game's order (its weapon slots, the fists first), two
     columns: the HUD's icon of the weapon (the texture named after its model in its own dictionary, the HUD's fist),
     its name and kind (`src/extras/orthros_weapons.cpp`, the module of a weapon's name, kind, figures and icon, the
     arsenal's too), its ammo and clip (a melee weapon's none; "Empty" for a gun without rounds), its damage, range and
-    rate of fire as bars against the best of the game's weapons, read from the game's own data (`data/weapon.dat` as
+    rate of fire as bars (the cards' module's, `Cards::DrawBar`) against the best of the game's weapons, read from the game's own data (`data/weapon.dat` as
     `CWeaponInfo` holds it: the rate is a shot every `m_nFiringRate` ms — the firing animation's loop for most — and a
     `m_nReload` after each clip; the game's data has no accuracy figure for its guns), the one in hand marked "IN HAND";
   - the card under the mouse (or chosen with the arrows) is lit with the menus' green; a click on it (or Enter) takes
@@ -1430,10 +1430,11 @@ the page starts it as any re3 version (no `modes`).
     administrator's); debug key `inventory` (its cards' and Drop buttons' places, the last drop and its pickup:
     `live` / `gone`). Checked 2026-11-29 with `tools/re3/mmo-check.mjs`: `--scenario inventory` (two players, `--admins`:
     A's M4's Drop clicked, the world not paused, the M4 and its rounds 1.8 m in front of A, seen by B, B on it takes
-    them, A's pickup gone; 10/10 in 49 s, the inventory's own steps ~20 s) and `--scenario freeinventory` (alone, the
-    free mode: `THUGSTOOLS`, I over the paused game, the skin ready, the pistol's card under the mouse and Enter, J,
-    another weapon in hand, closed, the player on the pickup takes the pistol and its rounds again; 7/7, its own steps
-    ~20 s after the free mode's ~35 s start); photographs in `data/proof/vice-city-inventory-2026-11-29/`.
+    them, A's pickup gone; 10/10 in 45-62 s, the inventory's own steps ~20 s after the joins) and `--scenario
+    freeinventory` (alone, the free mode: `THUGSTOOLS`, I over the paused game, the skin ready, the pistol's card under
+    the mouse and Enter, J, another weapon in hand, closed, the player on the pickup takes the pistol and its rounds
+    again; 7/7 in 58-85 s, its own steps ~20 s after the free mode's start and fade); photographs in
+    `data/proof/vice-city-inventory-2026-11-29/`.
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

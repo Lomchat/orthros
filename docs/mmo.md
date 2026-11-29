@@ -411,7 +411,8 @@ the other player's copy was made (its special model still streaming).
   3D preview turning in its idle stance, keys, mouse, wheel, scrollbar; the models read from the game's archives by the
   picker itself before any game is loaded (never blocking a frame). The same models (`Skins_ModelState`,
   `Skins_DrawModel`, twelve kept) serve the in-game DRESSING grid (`orthros_dressing.cpp`), its pictures and its live
-  skin; a skin chosen there is worn by `Session_Dress` (`ApplySkin`, then `SetMySkin` in the world).
+  skin; a skin chosen there is worn by `Session_Dress` (`ApplySkin`, then `SetMySkin` in the world). The inventory
+  (`orthros_inventory.cpp`, the I key) draws the player's own skin with them, seen from the front over the game.
 * Fixed meanwhile: the player's idle animations freed under another player's copy (a crash when two players stood
   idle together); the browser's streamed sound waiting forever on its two channels (a page frozen at 100 % CPU — also
   in reVC's card).
