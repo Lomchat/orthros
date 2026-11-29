@@ -1187,11 +1187,13 @@ built with `mmo-check --scenario vehicles,dressing` (93 s, 16/16).
 `orthros_weapons`) on top of `-plus-r7`'s (2026-11-29). Checked as built with `mmo-check --scenario inventory --admins`
 (61 s: a weapon dropped by A, seen and taken by B).
 
-`revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s patches (the cards' grid shared by the garage, the
-dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the
-ARSENAL code (the bullet below), all under `ORTHROS_EXTRAS`; it also moves the garage's requests to the streaming
-(`AskModel`, `AskModelAgain`, `LetModelGo`) into `orthros_extras.cpp`, the garage's and the arsenal's. Nothing read at
-the start.
+`revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
+garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
+below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
+kinds, figures, the ammunition the arsenal gives, their own models and the HUD's icons — the arsenal's table and the
+inventory's merged —, used by both (the inventory: the game's names and the arsenal's figures, "The inventory" below),
+and moves the garage's requests to the streaming (`AskModel`, `AskModelAgain`, `LetModelGo`) into
+`orthros_extras.cpp`, the garage's and the arsenal's. Nothing read at the start.
 
 The fork's commits make the desktop build a browser one, nothing about a game (all under `__EMSCRIPTEN__`):
 
@@ -1415,10 +1417,13 @@ the page starts it as any re3 version (no `modes`).
   - at the right a card for each weapon he carries, in the game's order (its weapon slots, the fists first), two
     columns: the HUD's icon of the weapon (the texture named after its model in its own dictionary, the HUD's fist),
     its name and kind (`src/extras/orthros_weapons.cpp`, the module of a weapon's name, kind, figures and icon, the
-    arsenal's too), its ammo and clip (a melee weapon's none; "Empty" for a gun without rounds), its damage, range and
-    rate of fire as bars (the cards' module's, `Cards::DrawBar`) against the best of the game's weapons, read from the game's own data (`data/weapon.dat` as
-    `CWeaponInfo` holds it: the rate is a shot every `m_nFiringRate` ms — the firing animation's loop for most — and a
-    `m_nReload` after each clip; the game's data has no accuracy figure for its guns), the one in hand marked "IN HAND";
+    arsenal's too — since `revc-orthros-arsenal.patch` the game's own names, ".357", "Uz-1", "Kruger"…, and the
+    arsenal's figures), its ammo and clip (a melee weapon's none; "Empty" for a gun without rounds; the clip of a gun
+    that holds more than one round), its damage, range and rate of fire as bars (the cards' module's, `Cards::DrawBar`)
+    against the best of the game's weapons, read from the game's own data (`data/weapon.dat` as `CWeaponInfo` holds it,
+    the ARSENAL bullet: a shot's damage, a shotgun's pellets counted; the rate a shot each loop of the firing animation
+    or each firing delay when longer, a reload after each clip; the game's data has no accuracy figure for its guns),
+    the one in hand marked "IN HAND";
   - the card under the mouse (or chosen with the arrows) is lit with the menus' green; a click on it (or Enter) takes
     its weapon in hand, as the game's own switch does (an attack or aim given up first); its "Drop" / "Jeter" button
     (or J, or Delete) drops it: out of the inventory — the weapon in hand first changed for the next one with ammo
@@ -1451,13 +1456,13 @@ the page starts it as any re3 version (no `modes`).
   and the Hunter's cannon left out — in a grid of cards (the garage's, `orthros_cards.h`) over the game paused as
   HELP's list is (not in the shared world). Tabs above: every weapon ("All", by kind under the kinds' headings), melee
   (11), pistols (2), submachine guns (4), shotguns (3), assault rifles (2), sniper rifles (2), heavy weapons (4),
-  explosives and thrown ones (4), other (the camera); the order by name, damage, range or rate of fire (S, or the
+  explosives and thrown ones (4), other (the camera) — the kinds are the game's weapon slots —; the order by name, damage, range or rate of fire (S, or the
   "Sort" buttons; the highest first); the wheel, the arrows, Page Up/Down, Home/End, Tab and Shift+Tab. Each card: the
   weapon's picture (its model as the game draws it in a hand — the one the game gives the weapon to, its pickup's: the
-  remote grenades' is the `bomb` model —, the minigun with its barrels where `CPed::Render` puts them), its name (the game's own
-  text when it has one — `PISTOL`, `UZI`, `RUGER`…, French names in French —, else Orthros' in English and French:
-  brass knuckles, golf club, nightstick, remote grenades, tear gas, Molotov cocktails, rocket launcher, flame thrower,
-  M60, minigun, camera), its clip and reload ("hand to hand", "thrown" or the camera's film otherwise), and its damage,
+  remote grenades' is the `bomb` model —, the minigun with its barrels where `CPed::Render` puts them), and from the
+  weapons' module (`orthros_weapons.h`, the inventory's too) its name (the game's own text when it has one — `PISTOL`, `UZI`, `RUGER`…, French names in French —, else Orthros' in English and French:
+  brass knuckles, golf club, nightstick, remote grenades, tear gas, Molotov cocktails, rocket launcher, flamethrower,
+  M60, minigun, camera; fists for the inventory), its clip and reload ("hand to hand", "thrown" or the camera's film otherwise), and its damage,
   range and rate of fire as bars against the arsenal's best, from the game's data (`weapon.dat`, `CWeaponInfo`): the
   damage of a shot, a shotgun's pellets counted (`CWeapon::FireShotgun`'s 3, 3, 5: "5 x 120"); the range in metres;
   the rate of fire as the shots a minute a player keeps up, its reloads counted — a shot each loop of its firing

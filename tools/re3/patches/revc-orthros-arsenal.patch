@@ -1,10 +1,10 @@
 diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
-index d4228da9..ba32045a 100644
+index efb18532..6f5a516e 100644
 --- a/src/core/Pad.cpp
 +++ b/src/core/Pad.cpp
-@@ -1657,6 +1657,11 @@ void CPad::AddToPCCheatString(char c)
+@@ -1662,6 +1662,11 @@ void CPad::AddToPCCheatString(char c)
  		KeyBoardCheatString[0] = ' ';
- 		OrthrosExtras::ToggleGarage();
+ 		OrthrosExtras::ToggleDressing();
  	}
 +	// "ARSENAL"
 +	if (!_CHEATCMP("LANESRA")) {
@@ -15,30 +15,30 @@ index d4228da9..ba32045a 100644
  
  #undef _CHEATCMP
 diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
-index a345beb1..3b338bca 100644
+index a76577be..84d1ea73 100644
 --- a/src/extras/mmo/mmo_social.cpp
 +++ b/src/extras/mmo/mmo_social.cpp
-@@ -7,7 +7,8 @@
- //     player's vehicle when there is one, whatever the wanted level;
+@@ -8,7 +8,8 @@
  //   - the cheats' gate: only administrators cheat in a shared world; their world cheats go through the world module,
  //     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world; the
--//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other.
-+//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other; the arsenal
-+//     ("ARSENAL", the same) too, its weapons the player's own, in its hand as the others see it.
+ //     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other; the dressing
+-//     ("DRESSING") too, the skin chosen the character's.
++//     ("DRESSING") too, the skin chosen the character's; the arsenal ("ARSENAL") too, its weapons the player's own, in
++//     its hand as the others see it.
  #include "common.h"
  
  #ifdef ORTHROS_EXTRAS
-@@ -259,7 +260,7 @@ FeedCheat(const char *code)
+@@ -260,7 +261,7 @@ FeedCheat(const char *code)
  }
  
  // In a shared world, every character typed comes here first: "teleport" opens the list for everyone, HELP its list,
--// GARAGE the garage (everyone's too);
-+// GARAGE the garage and ARSENAL the arsenal (everyone's too);
+-// GARAGE the garage and DRESSING the dressing (everyone's too);
++// GARAGE the garage, DRESSING the dressing and ARSENAL the arsenal (everyone's too);
  // the other players' cheats go no further — not one reaches the game's reader, a code of HELP's list refused aloud —;
  // an administrator's slow or fast motion is refused, a world cheat sent to the server (the world module), a personal
  // one left to the game.
-@@ -290,6 +291,11 @@ CheatString(char *reversed)
- 		OrthrosExtras::ToggleGarage();
+@@ -296,6 +297,11 @@ CheatString(char *reversed)
+ 		OrthrosExtras::ToggleDressing();
  		return true;
  	}
 +	if (code && strcmp(code, "ARSENAL") == 0) {
@@ -49,17 +49,17 @@ index a345beb1..3b338bca 100644
  	if (!IsAdmin()) {
  		if (code) {
  			reversed[0] = ' ';
-@@ -578,7 +584,7 @@ UpdateControls(void)
+@@ -584,7 +590,7 @@ UpdateControls(void)
  	controlsOff = off;
  }
  
 -// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage; an administrator's cheat code is typed for the cheats' reader — in a
-+// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage, "arsenal" the arsenal; an administrator's cheat code is typed for the cheats' reader — in a
++// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage, "dressing" the dressing, "arsenal" the arsenal; an administrator's cheat code is typed for the cheats' reader — in a
  // shared world T opens the chat, so a code with a T in it is typed here; one begun with the chat's own letter lost that
  // letter to it, put back —; anything else is said to everyone)
  static void
-@@ -627,6 +633,10 @@ Submit(const char *latin1)
- 				OrthrosExtras::ToggleGarage();
+@@ -637,6 +643,10 @@ Submit(const char *latin1)
+ 				OrthrosExtras::ToggleDressing();
  				return;
  			}
 +			if (strcmp(candidates[i], "ARSENAL") == 0) {
@@ -70,41 +70,41 @@ index a345beb1..3b338bca 100644
  			if (IsAdmin() && IsCheatCode(candidates[i])) {
  				FeedCheat(candidates[i]);
 diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
-index cfac2ac5..e4d05643 100644
+index 4057e460..6f52fe2c 100644
 --- a/src/extras/mmo/mmo_wire.cpp
 +++ b/src/extras/mmo/mmo_wire.cpp
-@@ -1207,6 +1207,7 @@ PlayerCommand(const char *cmd)
- 		"join", "leave", "menu", "lobby", "mpmenu", "mpcreate", "mpplay", "mpskin", "mpdelete",
- 		"say", "chatopen", "teleport", "cheat", "walk", "sprint", "jump", "crouch", "stop", "population", "garage",
+@@ -1209,6 +1209,7 @@ PlayerCommand(const char *cmd)
  		"garagemenu", "garagepick", "garagecolour", "garageturn", "garagespawn",
+ 		"dressingmenu", "dressingpick", "dressingturn", "dressingwear",
+ 		"inventory",
 +		"arsenalmenu", "arsenalpick", "arsenalturn", "arsenalgive",
  		"time", "weather", "worldcheat",
  	};
  	for (const char *w : words) {
-@@ -1248,7 +1249,8 @@ TestStep(double now)
- 		return;
+@@ -1251,7 +1252,8 @@ TestStep(double now)
  	}
  	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
--	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd))
-+	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+ 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+-	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd))
++	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
 +	    OrthrosExtras::ArsenalTestCommand(cmd))
  		return;
  	debug("Orthros MMO: no module took \"%s\"\n", cmd);
  }
-@@ -1394,6 +1396,7 @@ PublishDebug(double now)
- 	World_Debug();
- 	Social_Debug();
+@@ -1399,6 +1401,7 @@ PublishDebug(double now)
  	OrthrosExtras::GarageDebug();
+ 	OrthrosExtras::DressingDebug();
+ 	OrthrosExtras::InventoryDebug();
 +	OrthrosExtras::ArsenalDebug();
  	if (debugOverflow) {
  		debugLen = coreLen;
  		debugBuf[debugLen] = '\0';
 diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
 new file mode 100644
-index 00000000..edf6990a
+index 00000000..3e91b3d9
 --- /dev/null
 +++ b/src/extras/orthros_arsenal.cpp
-@@ -0,0 +1,1174 @@
+@@ -0,0 +1,1040 @@
 +// The arsenal (the ARSENAL code, typed while playing or chosen in HELP's list): every weapon of the game one can hold,
 +// in a grid of cards over the game paused as HELP's list pauses it (the cards' grid is the garage's and the dressing's
 +// too: orthros_cards.cpp; this file is what is a weapon's):
@@ -114,17 +114,14 @@ index 00000000..edf6990a
 +//     submachine guns, shotguns, assault rifles, sniper rifles, heavy weapons, explosives and thrown ones, other), by
 +//     name (by kind first, under their headings, when every weapon is shown), by damage, range or rate of fire (S, or
 +//     the buttons); the card under the mouse, or chosen with the keys, is lit and its weapon turns in its picture;
-+//   - its figures are the game's (data/weapon.dat, CWeaponInfo): the damage of a shot — a shotgun's pellets, the
-+//     game's FireShotgun, all counted —, the range, the clip, the reload; the rate of fire is the shots a minute a
-+//     player keeps up, the clip's reloads counted: one shot each loop of its firing animation (the game's loop start
-+//     and end, at its 30 frames a second), or its firing delay when longer or when it has no loop (shotguns, the flame
-+//     thrower, the rocket launcher). Melee and thrown weapons and the camera have none;
++//   - its name, kind and figures are the shared weapons module's (orthros_weapons.h, the inventory's too): the game's
++//     data (data/weapon.dat, CWeaponInfo) — a shot's damage, a shotgun's pellets counted, the range, the clip, the
++//     reload, the shots a minute a player keeps up —;
 +//   - a click on a card (or Enter) gives the player its weapon — at once, or as soon as its models are loaded —, with the
-+//     ammunition the game's weapon codes give it (THUGSTOOLS, PROFESSIONALTOOLS, NUTTERTOOLS; for the four they give
-+//     not, 150 for the Uzi as the Tec 9, 500 for the M60 as the minigun, 10 tear gas as the grenades, 36 photographs —
-+//     a camera's film, the game's own); in the player's hand at once (unless seated), the purchase's sound of the
-+//     game's shops; the arsenal stays open, for another one: Esc closes it. A weapon of a kind already carried takes
-+//     its place, as a pickup's does (one weapon a slot; the ammunition of shotguns, submachine guns and rifles kept);
++//     ammunition the game's weapon codes give it (orthros_weapons' WeaponGivenAmmo); in the player's hand at once
++//     (unless seated), the purchase's sound of the game's shops; the arsenal stays open, for another one: Esc closes
++//     it. A weapon of a kind already carried takes its place, as a pickup's does (one weapon a slot; the ammunition of
++//     shotguns, submachine guns and rifles kept);
 +//   - left out: the fists (nothing to give), the rocket launcher's rocket, the remote grenades' detonator (given with
 +//     them, the first one thrown) and the Hunter's cannon (a helicopter's).
 +// In a shared world the arsenal is everyone's, without limit, and does not pause the game; the weapon given is the
@@ -141,6 +138,7 @@ index 00000000..edf6990a
 +#ifdef ORTHROS_EXTRAS
 +#include "orthros_extras.h"
 +#include "orthros_cards.h"
++#include "orthros_weapons.h"
 +#include "mmo_internal.h"
 +#include "main.h"
 +#include "Font.h"
@@ -176,148 +174,40 @@ index 00000000..edf6990a
 +	return French() ? fr : en;
 +}
 +
-+// ---------------------------------------------------------------- the weapons
-+enum {
-+	KIND_MELEE, KIND_PISTOL, KIND_SMG, KIND_SHOTGUN, KIND_RIFLE, KIND_SNIPER, KIND_HEAVY, KIND_THROWN, KIND_OTHER, NUM_KINDS
++// ---------------------------------------------------------------- the weapons (orthros_weapons.h)
++// A card for each weapon a player carries but the fists (nothing to give): its item its type (eWeaponType); its name,
++// kind, figures and ammunition the shared module's — the inventory's too.
++enum { NUM_TYPES = WEAPONTYPE_TOTALWEAPONS };
++// (the grid's tabs: every weapon, then each kind — a weapon slot — in this order, by a short name)
++static const int32 tabSlots[] = {
++	WEAPONSLOT_MELEE, WEAPONSLOT_HANDGUN, WEAPONSLOT_SUBMACHINEGUN, WEAPONSLOT_SHOTGUN, WEAPONSLOT_RIFLE, WEAPONSLOT_SNIPER,
++	WEAPONSLOT_HEAVY, WEAPONSLOT_PROJECTILE, WEAPONSLOT_OTHER,
 +};
-+static const char *const kindNames[NUM_KINDS][2] = {
-+	{ "Melee", "Mêlée" },
-+	{ "Pistols", "Pistolets" },
-+	{ "Submachine guns", "Pistolets-mitrailleurs" },
-+	{ "Shotguns", "Fusils à pompe" },
-+	{ "Assault rifles", "Fusils d'assaut" },
-+	{ "Sniper rifles", "Fusils de précision" },
-+	{ "Heavy weapons", "Armes lourdes" },
-+	{ "Explosives and thrown", "Explosifs et lancers" },
-+	{ "Other", "Autres" },
-+};
-+// (the grid's tabs: every weapon, then each kind by a short name)
++enum { NUM_KINDS = ARRAY_SIZE(tabSlots), MAX_ITEMS = NUM_TYPES + NUM_KINDS };
 +static const char *const tabNames[NUM_KINDS + 1][2] = {
 +	{ "All", "Toutes" }, { "Melee", "Mêlée" }, { "Pistols", "Pistolets" }, { "SMGs", "Mitraillettes" },
 +	{ "Shotguns", "Pompes" }, { "Rifles", "Fusils d'assaut" }, { "Snipers", "Précision" }, { "Heavy", "Lourdes" },
 +	{ "Explosives", "Explosifs" }, { "Other", "Autres" },
 +};
 +
-+// (each by its type; its name the game's own text when it has one — its key —, else Orthros' in English and French;
-+// the ammunition given; a shotgun's pellets, the game's FireShotgun's; its name for the checks)
-+struct WeaponDef { int8 type; int8 kind; const char *key, *en, *fr; int16 ammo; int8 pellets; const char *id; };
-+static const WeaponDef weapons[] = {
-+	{ WEAPONTYPE_BRASSKNUCKLE, KIND_MELEE, nil, "Brass knuckles", "Poing américain", 1, 1, "brassknuckle" },
-+	{ WEAPONTYPE_SCREWDRIVER, KIND_MELEE, "SCREWD", "Screwdriver", "Tournevis", 1, 1, "screwdriver" },
-+	{ WEAPONTYPE_GOLFCLUB, KIND_MELEE, nil, "Golf club", "Club de golf", 1, 1, "golfclub" },
-+	{ WEAPONTYPE_NIGHTSTICK, KIND_MELEE, nil, "Nightstick", "Matraque", 1, 1, "nightstick" },
-+	{ WEAPONTYPE_KNIFE, KIND_MELEE, "KNIFE", "Knife", "Couteau", 1, 1, "knife" },
-+	{ WEAPONTYPE_BASEBALLBAT, KIND_MELEE, "BASEBAT", "Baseball bat", "Batte de baseball", 1, 1, "baseballbat" },
-+	{ WEAPONTYPE_HAMMER, KIND_MELEE, "HAMMER", "Hammer", "Marteau", 1, 1, "hammer" },
-+	{ WEAPONTYPE_CLEAVER, KIND_MELEE, "CLEVER", "Meat cleaver", "Couperet", 1, 1, "cleaver" },
-+	{ WEAPONTYPE_MACHETE, KIND_MELEE, "MACHETE", "Machete", "Machette", 1, 1, "machete" },
-+	{ WEAPONTYPE_KATANA, KIND_MELEE, "KATANA", "Katana", "Katana", 1, 1, "katana" },
-+	{ WEAPONTYPE_CHAINSAW, KIND_MELEE, "CHAINSA", "Chainsaw", "Tronçonneuse", 1, 1, "chainsaw" },
-+	{ WEAPONTYPE_COLT45, KIND_PISTOL, "PISTOL", "Pistol", "Pistolet", 100, 1, "colt45" },
-+	{ WEAPONTYPE_PYTHON, KIND_PISTOL, "PYTHON", ".357", ".357", 40, 1, "python" },
-+	{ WEAPONTYPE_TEC9, KIND_SMG, "TEC9", "Tec 9", "Tec 9", 150, 1, "tec9" },
-+	{ WEAPONTYPE_UZI, KIND_SMG, "UZI", "Uz-1", "Uz-1", 150, 1, "uzi" },
-+	{ WEAPONTYPE_SILENCED_INGRAM, KIND_SMG, "INGRAM", "Mac", "Mac", 100, 1, "ingram" },
-+	{ WEAPONTYPE_MP5, KIND_SMG, "MP5", "MP", "MP", 100, 1, "mp5" },
-+	{ WEAPONTYPE_SHOTGUN, KIND_SHOTGUN, "SHOTGN1", "Shotgun", "Fusil à pompe", 50, 3, "shotgun" },
-+	{ WEAPONTYPE_SPAS12_SHOTGUN, KIND_SHOTGUN, "SHOTGN2", "S.P.A.S. 12", "S.P.A.S. 12", 30, 3, "spas12" },
-+	{ WEAPONTYPE_STUBBY_SHOTGUN, KIND_SHOTGUN, "SHOTGN3", "Stubby shotgun", "Fusil à pompe Stubby", 25, 5, "stubby" },
-+	{ WEAPONTYPE_M4, KIND_RIFLE, "M4", "M4", "M4", 150, 1, "m4" },
-+	{ WEAPONTYPE_RUGER, KIND_RIFLE, "RUGER", "Kruger", "Kruger", 120, 1, "ruger" },
-+	{ WEAPONTYPE_SNIPERRIFLE, KIND_SNIPER, "SNIPE", "Sniper rifle", "Fusil à lunette", 25, 1, "sniper" },
-+	{ WEAPONTYPE_LASERSCOPE, KIND_SNIPER, "LASER", ".308 Sniper", ".308 Lunette", 21, 1, "laserscope" },
-+	{ WEAPONTYPE_ROCKETLAUNCHER, KIND_HEAVY, nil, "Rocket launcher", "Lance-roquettes", 5, 1, "rocketlauncher" },
-+	{ WEAPONTYPE_FLAMETHROWER, KIND_HEAVY, nil, "Flame thrower", "Lance-flammes", 200, 1, "flamethrower" },
-+	{ WEAPONTYPE_M60, KIND_HEAVY, nil, "M60", "M60", 500, 1, "m60" },
-+	{ WEAPONTYPE_MINIGUN, KIND_HEAVY, nil, "Minigun", "Minigun", 500, 1, "minigun" },
-+	{ WEAPONTYPE_GRENADE, KIND_THROWN, "GRENADE", "Grenades", "Grenades", 10, 1, "grenade" },
-+	{ WEAPONTYPE_DETONATOR_GRENADE, KIND_THROWN, nil, "Remote grenades", "Grenades télécommandées", 10, 1, "detonategrenade" },
-+	{ WEAPONTYPE_TEARGAS, KIND_THROWN, nil, "Tear gas", "Gaz lacrymogène", 10, 1, "teargas" },
-+	{ WEAPONTYPE_MOLOTOV, KIND_THROWN, nil, "Molotov cocktails", "Cocktails Molotov", 10, 1, "molotov" },
-+	{ WEAPONTYPE_CAMERA, KIND_OTHER, nil, "Camera", "Appareil photo", 36, 1, "camera" },
-+};
-+enum { NUM_WEAPONS = ARRAY_SIZE(weapons), MAX_ITEMS = NUM_WEAPONS + NUM_KINDS };
++static bool
++Offered(int32 w)
++{
++	return w != WEAPONTYPE_UNARMED && WeaponListed(w);
++}
 +
 +static CWeaponInfo *
 +Info(int32 w)
 +{
-+	return CWeaponInfo::GetWeaponInfo((eWeaponType)weapons[w].type);
++	return CWeaponInfo::GetWeaponInfo((eWeaponType)w);
 +}
 +
-+// (its figures, from the game's data once it is loaded; the arsenal's best of each)
-+static struct {
-+	bool known;
-+	int32 picture[NUM_WEAPONS]; // the model its picture shows: the one the game gives its weapon to (its pickup's), -1 if none
-+	float damage[NUM_WEAPONS], range[NUM_WEAPONS], rate[NUM_WEAPONS]; // a shot's, m, shots a minute (0: none)
-+	float maxDamage, maxRange, maxRate;
-+} data;
-+
-+// (the shots a minute a player keeps up: a shot each loop of its firing animation — or each firing delay, when longer or
-+// without a loop (LoadWeaponData: loops end before the frame 98) —, a reload each clip; none for melee, a thrown
-+// weapon, the camera)
-+static float
-+RateOfFire(const CWeaponInfo *info)
++static WeaponFigures
++Figures(int32 w)
 +{
-+	if (info->m_eWeaponFire == WEAPON_FIRE_MELEE || info->m_eWeaponFire == WEAPON_FIRE_CAMERA || info->IsFlagSet(WEAPONFLAG_THROW))
-+		return 0.0f;
-+	const float loop = info->m_fAnimLoopEnd < 98.0f / 30.0f ? (info->m_fAnimLoopEnd - info->m_fAnimLoopStart) * 1000.0f : 0.0f;
-+	const float period = Max(Max(loop, (float)info->m_nFiringRate), 1.0f);
-+	const float clip = (float)Max(1, info->m_nAmountofAmmunition);
-+	return 60000.0f * clip / (clip * period + (float)info->m_nReload);
-+}
-+
-+static void
-+KnowWeapons(void)
-+{
-+	if (data.known)
-+		return;
-+	data.known = true;
-+	for (int32 w = 0; w < NUM_WEAPONS; w++) {
-+		CWeaponInfo *info = Info(w);
-+		// (its own model: the remote grenades' is the second, the grenades' their first — LoadWeaponData gives each model
-+		// its weapon, what a pickup of it gives)
-+		data.picture[w] = -1;
-+		const int32 models[2] = { info->m_nModelId, info->m_nModel2Id };
-+		for (int32 m : models) {
-+			CBaseModelInfo *mi = m >= 0 ? CModelInfo::GetModelInfo(m) : nil;
-+			if (data.picture[w] < 0 && mi && mi->GetModelType() == MITYPE_WEAPON &&
-+			    ((CWeaponModelInfo *)mi)->GetWeaponInfo() == (eWeaponType)weapons[w].type)
-+				data.picture[w] = m;
-+		}
-+		if (data.picture[w] < 0 && info->m_nModelId >= 0)
-+			data.picture[w] = info->m_nModelId;
-+		data.damage[w] = (float)info->m_nDamage * weapons[w].pellets;
-+		data.range[w] = info->m_fRange;
-+		data.rate[w] = RateOfFire(info);
-+		data.maxDamage = Max(data.maxDamage, data.damage[w]);
-+		data.maxRange = Max(data.maxRange, data.range[w]);
-+		data.maxRate = Max(data.maxRate, data.rate[w]);
-+	}
-+}
-+
-+// (its label: the game's name for it, else Orthros')
-+static void
-+Label(int32 w, wchar *out, int32 size)
-+{
-+	out[0] = 0;
-+	const wchar *name = weapons[w].key ? TheText.Get(weapons[w].key) : nil;
-+	// (a key the game's text lacks comes back empty, or as "<key> missing": Orthros' name then — the game's own names
-+	// never start with their keys but the M4's, the same)
-+	bool own = name == nil || name[0] == 0;
-+	if (!own) {
-+		int32 k = 0;
-+		while (weapons[w].key[k] && name[k] == (wchar)weapons[w].key[k])
-+			k++;
-+		own = weapons[w].key[k] == 0;
-+	}
-+	if (own) {
-+		GameText(Tr(weapons[w].en, weapons[w].fr), out, size);
-+		return;
-+	}
-+	int32 n = 0;
-+	for (; name[n] && n < size - 1; n++)
-+		out[n] = name[n];
-+	out[n] = 0;
++	WeaponFigures f = {};
++	WeaponFiguresOf(w, &f);
++	return f;
 +}
 +
 +// (case-blind order of the labels, the game's text)
@@ -339,7 +229,7 @@ index 00000000..edf6990a
 +	if (ped == nil)
 +		return -1;
 +	const CWeapon &weapon = ped->GetWeapon(Info(w)->m_nWeaponSlot);
-+	return weapon.m_eWeaponType == weapons[w].type ? weapon.m_nAmmoTotal : -1;
++	return weapon.m_eWeaponType == w ? weapon.m_nAmmoTotal : -1;
 +}
 +
 +// ---------------------------------------------------------------- giving a weapon
@@ -362,7 +252,7 @@ index 00000000..edf6990a
 +}
 +
 +static struct {
-+	int32 weapon = -1; // (the last one given: its index in `weapons`)
++	int32 weapon = -1; // (the last one given: its type)
 +	bool ok;
 +	int32 ammo;        // (what the player carried of it then)
 +	int32 given;       // (weapons given since the start: the checks')
@@ -380,15 +270,15 @@ index 00000000..edf6990a
 +		Tell("Not now", "Pas maintenant");
 +		return false;
 +	}
-+	const eWeaponType type = (eWeaponType)weapons[w].type;
-+	ped->GiveWeapon(type, weapons[w].ammo, true);
++	const eWeaponType type = (eWeaponType)w;
++	ped->GiveWeapon(type, WeaponGivenAmmo(w), true);
 +	if (!ped->bInVehicle)
 +		ped->MakeChangesForNewWeapon(type);
 +	DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, 0);
 +	last.ok = true;
 +	last.ammo = Carried(w);
 +	last.given++;
-+	debug("Orthros arsenal: %s given (%d)\n", weapons[w].id, last.ammo);
++	debug("Orthros arsenal: %s given (%d)\n", WeaponId(w), last.ammo);
 +	return true;
 +}
 +
@@ -437,7 +327,7 @@ index 00000000..edf6990a
 +static void
 +Give(int32 w)
 +{
-+	if (w < 0 || w >= NUM_WEAPONS || IsPending(w))
++	if (!Offered(w) || IsPending(w))
 +		return;
 +	if (ModelsLoaded(w)) {
 +		GiveNow(w);
@@ -522,7 +412,7 @@ index 00000000..edf6990a
 +static int32
 +CopyModels(int32 w, int32 models[2])
 +{
-+	models[0] = data.picture[w];
++	models[0] = WeaponModel(w);
 +	models[1] = models[0] == MI_MINIGUN ? MI_MINIGUN2 : -1;
 +	return models[0] < 0 ? 0 : models[1] < 0 ? 1 : 2;
 +}
@@ -721,7 +611,7 @@ index 00000000..edf6990a
 +	c.barrels.SetRotateX(0.0f);
 +	c.barrels.Rotate(DEGTORAD(4.477f), DEGTORAD(-29.731f), DEGTORAD(-1.064f));
 +	c.barrels.GetPosition() += CVector(0.829f, -0.001f, 0.226f);
-+	Measure(c, data.rate[w] > 0.0f);
++	Measure(c, Figures(w).rate > 0.0f);
 +	return true;
 +}
 +
@@ -800,11 +690,11 @@ index 00000000..edf6990a
 +enum { M_NONE, M_LOADING, M_READY, M_FAILED };
 +static int32 arsenalFrame;
 +static struct {
-+	int8 state[NUM_WEAPONS];
-+	PreviewAsked asked[NUM_WEAPONS][2];
-+	double since[NUM_WEAPONS];
-+	int32 sinceFrame[NUM_WEAPONS];
-+	WeaponCopy copy[NUM_WEAPONS];
++	int8 state[NUM_TYPES];
++	PreviewAsked asked[NUM_TYPES][2];
++	double since[NUM_TYPES];
++	int32 sinceFrame[NUM_TYPES];
++	WeaponCopy copy[NUM_TYPES];
 +} models;
 +
 +static void
@@ -846,13 +736,13 @@ index 00000000..edf6990a
 +{
 +	arsenalFrame++;
 +	int32 loading = 0;
-+	for (int32 w = 0; w < NUM_WEAPONS; w++)
++	for (int32 w = 0; w < NUM_TYPES; w++)
 +		loading += models.state[w] == M_LOADING;
 +	if (loading > 0 && CTimer::GetIsPaused())
 +		for (int32 k = 0; k < 4; k++)
 +			CStreaming::LoadRequestedModels();
 +	const double now = OrthrosMmo::Now();
-+	for (int32 w = 0; w < NUM_WEAPONS; w++) {
++	for (int32 w = 0; w < NUM_TYPES; w++) {
 +		if (models.state[w] != M_LOADING)
 +			continue;
 +		int32 ids[2];
@@ -884,7 +774,7 @@ index 00000000..edf6990a
 +static const char *const sortNames[4][2] = { { "Name", "Nom" }, { "Damage", "Dégâts" }, { "Range", "Portée" }, { "Rate of fire", "Cadence" } };
 +static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 4, sortNames, 'S' } };
 +static const Cards::Spec gridSpec = {
-+	NUM_WEAPONS, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, PICTURE_ANGLE,
++	NUM_TYPES, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, PICTURE_ANGLE,
 +	GridOrder, GridHeading, GridCard, GridModel, GridRender, nil, Choose,
 +};
 +static Cards::Grid cards(&gridSpec);
@@ -897,28 +787,30 @@ index 00000000..edf6990a
 +static float
 +SortKey(int32 w, int32 sort)
 +{
-+	return sort == SORT_DAMAGE ? data.damage[w] : sort == SORT_RANGE ? data.range[w] : data.rate[w];
++	const WeaponFigures f = Figures(w);
++	return sort == SORT_DAMAGE ? f.damage : sort == SORT_RANGE ? f.range : f.rate;
 +}
 +
 +// The weapons of a tab (0: every one, 1 + a kind: its own) in an order, into `out`; their number. By name, every weapon
-+// shown: by kind, each kind's heading (-1 - its kind) before its weapons; by a figure, one ranking, the highest first.
++// shown: by kind, each kind's heading (-1 - its weapon slot) before its weapons; by a figure, one ranking, the highest
++// first.
 +static int32
 +Order(int32 *out, int32 tab, int32 sort)
 +{
-+	wchar labels[NUM_WEAPONS][48];
-+	for (int32 w = 0; w < NUM_WEAPONS; w++)
-+		Label(w, labels[w], ARRAY_SIZE(labels[w]));
++	wchar labels[NUM_TYPES][48];
++	for (int32 w = 0; w < NUM_TYPES; w++)
++		WeaponName(w, labels[w], ARRAY_SIZE(labels[w]));
 +	const bool headings = tab == 0 && sort == SORT_NAME;
 +	int32 n = 0, start = 0;
 +	for (int32 k = 0; k < NUM_KINDS; k++) {
 +		if (tab != 0 && tab != k + 1)
 +			continue;
 +		bool any = false;
-+		for (int32 w = 0; w < NUM_WEAPONS; w++) {
-+			if (weapons[w].kind != k)
++		for (int32 w = 0; w < NUM_TYPES; w++) {
++			if (!Offered(w) || (int32)Info(w)->m_nWeaponSlot != tabSlots[k])
 +				continue;
 +			if (headings && !any) {
-+				out[n++] = -1 - k;
++				out[n++] = -1 - tabSlots[k]; // (a heading's id: its weapon slot)
 +				start = n;
 +			}
 +			any = true;
@@ -948,7 +840,7 @@ index 00000000..edf6990a
 +static void
 +GridHeading(int32 id, wchar *out, int32 size)
 +{
-+	GameText(kindNames[id][French() ? 1 : 0], out, size);
++	GameText(WeaponKindName(id, true), out, size);
 +}
 +
 +static int32
@@ -1016,10 +908,9 @@ index 00000000..edf6990a
 +		// (another of its slot carried: the one it takes the place of)
 +		CPlayerPed *ped = FindPlayerPed();
 +		const eWeaponType other = ped ? ped->GetWeapon(info->m_nWeaponSlot).m_eWeaponType : WEAPONTYPE_UNARMED;
-+		for (int32 v = 0; v < NUM_WEAPONS && other != WEAPONTYPE_UNARMED; v++)
-+			if (weapons[v].type == other) {
++		if (other != WEAPONTYPE_UNARMED && WeaponListed(other)) {
 +				wchar name[48];
-+				Label(v, name, ARRAY_SIZE(name));
++				WeaponName(other, name, ARRAY_SIZE(name));
 +				GameText(Tr("Replaces: ", "Remplace : "), text, ARRAY_SIZE(text));
 +				int32 n = 0;
 +				while (text[n])
@@ -1029,18 +920,17 @@ index 00000000..edf6990a
 +				text[n] = 0;
 +				CFont::SetColor(GREY);
 +				CFont::PrintString(picL + W(3.0f), picB - Y(9.0f), text);
-+				break;
-+			}
++		}
 +	}
 +	// (its name, the cards' way)
-+	Label(w, text, ARRAY_SIZE(text));
++	WeaponName(w, text, ARRAY_SIZE(text));
 +	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
 +	// (its clip and reload; or what it is)
-+	const float rate = data.rate[w];
-+	if (rate > 0.0f) {
++	const WeaponFigures f = Figures(w);
++	if (f.rate > 0.0f) {
 +		char reload[24];
-+		Seconds(info->m_nReload, reload, sizeof(reload));
-+		snprintf(line, sizeof(line), Tr("Clip %d  -  reload %s", "Chargeur %d  -  recharge %s"), info->m_nAmountofAmmunition, reload);
++		Seconds(f.reload, reload, sizeof(reload));
++		snprintf(line, sizeof(line), Tr("Clip %d  -  reload %s", "Chargeur %d  -  recharge %s"), f.clip, reload);
 +	} else if (info->m_eWeaponFire == WEAPON_FIRE_MELEE)
 +		snprintf(line, sizeof(line), "%s", Tr("Hand to hand", "Corps à corps"));
 +	else if (info->IsFlagSet(WEAPONFLAG_THROW))
@@ -1062,28 +952,12 @@ index 00000000..edf6990a
 +	// (its figures)
 +	const float figL = left + W(5.0f), figR = right - W(5.0f), nameW = W(40.0f), valueW = W(38.0f), scale = 0.8f;
 +	float y = top + PICTURE_T + PICTURE_H + 20.5f;
-+	if (weapons[w].pellets > 1)
-+		snprintf(line, sizeof(line), "%d x %d", weapons[w].pellets, (int32)info->m_nDamage);
-+	else
-+		snprintf(line, sizeof(line), "%d", (int32)data.damage[w]);
-+	Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Damage", "Dégâts"), data.damage[w] / Max(1.0f, data.maxDamage), line);
-+	y += FIGURE_ROW;
-+	// (a melee weapon's reach to a tenth of a metre)
-+	if (data.range[w] < 10.0f)
-+		snprintf(line, sizeof(line), "%.1f m", data.range[w]);
-+	else
-+		snprintf(line, sizeof(line), "%d m", (int32)(data.range[w] + 0.5f));
-+	if (French())
-+		for (char *c = line; *c; c++)
-+			if (*c == '.')
-+				*c = ',';
-+	Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Range", "Portée"), data.range[w] / Max(1.0f, data.maxRange), line);
-+	y += FIGURE_ROW;
-+	if (rate > 0.0f)
-+		snprintf(line, sizeof(line), "%d/min", (int32)(rate + 0.5f));
-+	else
-+		snprintf(line, sizeof(line), "-");
-+	Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Rate", "Cadence"), rate / Max(1.0f, data.maxRate), line);
++	static const char *const figureNames[NUM_FIGURES][2] = { { "Damage", "Dégâts" }, { "Range", "Portée" }, { "Rate", "Cadence" } };
++	for (int32 k = 0; k < NUM_FIGURES; k++) {
++		WeaponFigureText(f, k, line, sizeof(line));
++		Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr(figureNames[k][0], figureNames[k][1]), WeaponShare(f, k), line);
++		y += FIGURE_ROW;
++	}
 +}
 +
 +// ---------------------------------------------------------------- the list over the game
@@ -1142,7 +1016,7 @@ index 00000000..edf6990a
 +	arsenal.open = false;
 +	arsenal.remembered = cards.selected;
 +	Cards::Close(cards);
-+	for (int32 w = 0; w < NUM_WEAPONS; w++)
++	for (int32 w = 0; w < NUM_TYPES; w++)
 +		LetWeaponGo(w);
 +}
 +
@@ -1155,7 +1029,6 @@ index 00000000..edf6990a
 +		CloseList();
 +		return;
 +	}
-+	KnowWeapons();
 +	OpenList(&arsenalList);
 +	if (!IsListOpen(&arsenalList))
 +		return;
@@ -1183,19 +1056,12 @@ index 00000000..edf6990a
 +}
 +
 +// ---------------------------------------------------------------- tests (?mmotest) and debug
++// (a weapon the arsenal gives, by its name — orthros_weapons' —: -1 if none)
 +static int32
-+WeaponNamed(const char *id)
++Named(const char *id)
 +{
-+	for (int32 w = 0; w < NUM_WEAPONS; w++)
-+		if (strcasecmp(weapons[w].id, id) == 0)
-+			return w;
-+	return -1;
-+}
-+
-+static const char *
-+WeaponId(int32 w)
-+{
-+	return w >= 0 && w < NUM_WEAPONS ? weapons[w].id : "";
++	const int32 w = WeaponNamed(id);
++	return Offered(w) ? w : -1;
 +}
 +
 +bool
@@ -1206,7 +1072,7 @@ index 00000000..edf6990a
 +		return true;
 +	}
 +	if (strncmp(cmd, "arsenalpick ", 12) == 0) {
-+		const int32 w = WeaponNamed(cmd + 12);
++		const int32 w = Named(cmd + 12);
 +		if (w < 0 || !arsenal.open)
 +			debug("arsenalpick: %s\n", w < 0 ? "no such weapon" : "the arsenal is not open");
 +		else {
@@ -1224,8 +1090,7 @@ index 00000000..edf6990a
 +		return true;
 +	}
 +	if (strcmp(cmd, "arsenalgive") == 0 || strncmp(cmd, "arsenalgive ", 12) == 0) {
-+		KnowWeapons();
-+		const int32 w = cmd[11] == ' ' ? WeaponNamed(cmd + 12) : cards.selected;
++		const int32 w = cmd[11] == ' ' ? Named(cmd + 12) : cards.selected;
 +		if (w < 0)
 +			debug("arsenalgive: no weapon\n");
 +		else
@@ -1238,8 +1103,9 @@ index 00000000..edf6990a
 +void
 +ArsenalDebug()
 +{
-+	int32 ready = 0, loading = 0, failed = 0;
-+	for (int32 w = 0; w < NUM_WEAPONS; w++) {
++	int32 ready = 0, loading = 0, failed = 0, offered = 0;
++	for (int32 w = 0; w < NUM_TYPES; w++) {
++		offered += Offered(w);
 +		ready += models.state[w] == M_READY;
 +		loading += models.state[w] == M_LOADING;
 +		failed += models.state[w] == M_FAILED;
@@ -1248,14 +1114,14 @@ index 00000000..edf6990a
 +	const int32 s = cards.selected;
 +	OrthrosMmo::DebugAppend(",\"arsenal\":{\"open\":%s,\"listOpen\":%s,\"weapons\":%d,\"selected\":\"%s\",\"preview\":\"%s\","
 +	                        "\"models\":{\"ready\":%d,\"loading\":%d,\"failed\":%d},\"screen\":[%d,%d],\"pending\":[",
-+	                        arsenal.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", NUM_WEAPONS, WeaponId(s),
++	                        arsenal.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", offered, WeaponId(s),
 +	                        s >= 0 ? states[models.state[s]] : "none", ready, loading, failed, (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT);
 +	int32 k = 0;
 +	for (const Pending &p : pending)
 +		if (p.weapon >= 0)
 +			OrthrosMmo::DebugAppend("%s\"%s\"", k++ ? "," : "", WeaponId(p.weapon));
 +	OrthrosMmo::DebugAppend("],\"last\":{\"weapon\":\"%s\",\"type\":%d,\"ok\":%s,\"ammo\":%d,\"given\":%d}", WeaponId(last.weapon),
-+	                        last.weapon >= 0 ? weapons[last.weapon].type : -1, last.ok ? "true" : "false", last.ammo, last.given);
++	                        last.weapon, last.ok ? "true" : "false", last.ammo, last.given);
 +	// (the player's weapons, whatever the game — the free mode's too —: the one in hand, each carried and its ammunition)
 +	if (CPlayerPed *ped = FindPlayerPed()) {
 +		OrthrosMmo::DebugAppend(",\"held\":%d,\"carried\":[", ped->GetWeapon()->m_eWeaponType);
@@ -1280,7 +1146,7 @@ index 00000000..edf6990a
 +}
 +#endif
 diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
-index 5a2f725f..4fbdd89f 100644
+index cfd64fd5..3ed6f223 100644
 --- a/src/extras/orthros_extras.cpp
 +++ b/src/extras/orthros_extras.cpp
 @@ -14,6 +14,7 @@
@@ -1299,7 +1165,7 @@ index 5a2f725f..4fbdd89f 100644
  	{ "ASPIRINE", "Full health", "Santé au maximum" },
  	{ "ICANTTAKEITANYMORE", "Suicide", "Suicide" },
  	{ "NUTTERTOOLS", "Weapons, set 3", "Armes, lot 3" },
-@@ -292,7 +294,7 @@ static const List cheatList = {
+@@ -293,7 +295,7 @@ static const List cheatList = {
  };
  
  // ---------------------------------------------------------------- lists over the game
@@ -1308,15 +1174,15 @@ index 5a2f725f..4fbdd89f 100644
  // except where the shared world says not (OrthrosMmo::ListsPause): the player's controls are then off while it is open.
  static const List *openList;
  static bool listPaused; // (it paused the game: the pause ends when it closes)
-@@ -522,6 +524,7 @@ void
- ProcessCheatList()
- {
+@@ -525,6 +527,7 @@ ProcessCheatList()
  	GarageProcess();
+ 	DressingProcess();
+ 	InventoryProcess();
 +	ArsenalProcess();
  	if (openList == nil)
  		return;
  	// (controls off again: a respawn gives every one of them back)
-@@ -793,6 +796,48 @@ EndPreviewLight()
+@@ -796,6 +799,48 @@ EndPreviewLight()
  	FrontEndMenuManager.SetFrontEndRenderStates();
  }
  
@@ -1366,20 +1232,20 @@ index 5a2f725f..4fbdd89f 100644
  // A game of its own, chosen in the main menu ("Free Mode": its page, MENUPAGE_FREE_MODE): "Continue" starts it on the
  // most recent of its saves, "New Free Game" on a game completed at 100 % found among the game's files
 diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
-index 2d1c0584..c4008222 100644
+index ba0fa392..d90f7fd0 100644
 --- a/src/extras/orthros_extras.h
 +++ b/src/extras/orthros_extras.h
-@@ -7,6 +7,9 @@
- //   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
- //     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
- //     turning, the one chosen made in front of the player;
+@@ -12,6 +12,9 @@
+ //   - the inventory (orthros_inventory.cpp, the I key): the player's skin seen from the front and a card for each weapon
+ //     he carries — its figures from the game's data (orthros_weapons.cpp) —, one taken in hand or dropped on the ground
+ //     as a dead ped's weapons are;
 +//   - the ARSENAL code (orthros_arsenal.cpp): every weapon one holds in the same grid — its picture, its clip, damage,
 +//     range and rate of fire from the game's data, a kind's tab above, sorted by name or a figure —; the one under
 +//     the mouse turning, the one chosen given to the player;
  //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
  //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
  //     (orthros/freemode.b), saved from the pause menu anywhere.
-@@ -86,6 +89,14 @@ namespace OrthrosExtras
+@@ -91,6 +94,14 @@ namespace OrthrosExtras
  	CVector PreviewPoint(const PreviewView &view, float x, float y, float distance);
  	void BeginPreviewLight(const PreviewView &view);
  	void EndPreviewLight();
@@ -1394,9 +1260,9 @@ index 2d1c0584..c4008222 100644
  
  	// The garage (orthros_garage.cpp): its list opened or closed ("GARAGE", typed or chosen in HELP's list); the shared
  	// world's test commands ("garagemenu", "garagepick <model>", "garagecolour", "garageturn <degrees>|off",
-@@ -98,6 +109,17 @@ namespace OrthrosExtras
- 	bool GarageTestCommand(const char *cmd);
- 	void GarageDebug();
+@@ -126,6 +137,17 @@ namespace OrthrosExtras
+ 	bool InventoryTestCommand(const char *cmd);
+ 	void InventoryDebug();
  
 +	// The arsenal (orthros_arsenal.cpp): every weapon one holds in a grid of cards (orthros_cards.h), its list opened or
 +	// closed ("ARSENAL", typed or chosen in HELP's list); a card chosen gives the player its weapon. Once a frame
@@ -1541,3 +1407,388 @@ index dd7d980e..b8f0b99f 100644
  }
  
  // (the list closed first — the game going on again —, then the vehicle made)
+diff --git a/src/extras/orthros_inventory.cpp b/src/extras/orthros_inventory.cpp
+index 5f4ba171..36f0090e 100644
+--- a/src/extras/orthros_inventory.cpp
++++ b/src/extras/orthros_inventory.cpp
+@@ -215,7 +215,7 @@ Drop(int32 slot)
+ 		ped->m_storedWeapon = WEAPONTYPE_UNIDENTIFIED;
+ 	weapon.Shutdown();
+ 	inv.drops++;
+-	debug("inventory: %s dropped (%d rounds), pickup %d\n", WeaponName(type), ammo, inv.last.handle);
++	debug("inventory: %s dropped (%d rounds), pickup %d\n", WeaponId(type), ammo, inv.last.handle);
+ 	return true;
+ }
+ 
+@@ -436,7 +436,7 @@ DrawCard(CPlayerPed *ped, Card &c, float left, float right, float top, float mx,
+ 	}
+ 	// (its name, narrowed to its room; its kind under it)
+ 	const float textL = left + W(TEXT_L), textR = right - W(5.0f), nameR = droppable ? right - W(50.0f) : textR;
+-	GameText(WeaponName(c.type), text, ARRAY_SIZE(text));
++	WeaponName(c.type, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+ 	CFont::SetScale(W(0.42f), Y(0.7f));
+ 	const float width = CFont::GetStringWidth(text, true);
+@@ -456,7 +456,7 @@ DrawCard(CPlayerPed *ped, Card &c, float left, float right, float top, float mx,
+ 	if (c.slot != WEAPONSLOT_UNARMED && !weapon.IsTypeMelee()) {
+ 		if (weapon.m_nAmmoTotal <= 0)
+ 			snprintf(line, sizeof(line), "%s", Tr("Empty", "Vide"));
+-		else if (f.clip > 0)
++		else if (f.clip > 1)
+ 			snprintf(line, sizeof(line), Tr("Ammo %d  (clip %d)", "Munitions %d  (chargeur %d)"), weapon.m_nAmmoTotal, f.clip);
+ 		else
+ 			snprintf(line, sizeof(line), Tr("Ammo %d", "Munitions %d"), weapon.m_nAmmoTotal);
+diff --git a/src/extras/orthros_weapons.cpp b/src/extras/orthros_weapons.cpp
+index 6c48bdf6..d84d6d36 100644
+--- a/src/extras/orthros_weapons.cpp
++++ b/src/extras/orthros_weapons.cpp
+@@ -1,17 +1,21 @@
+-// The game's weapons as Orthros' lists show them (orthros_weapons.h): their names in English and French (the game's own
+-// names for them, its menus have none), their kinds — the game's weapon slots —, their figures read from the game's
+-// data (data/weapon.dat as CWeaponInfo holds it: damage, range, the firing animation's loop and the reload behind the
+-// rate of fire, the clip) and the HUD's icons (the texture named after the weapon's model in its own dictionary, the
+-// HUD's fist for the fists).
++// The game's weapons as Orthros' lists show them (orthros_weapons.h; the arsenal's grid, the inventory's cards): their
++// names — the game's own text when it has one (TEXT/*.gxt: its shops' and pickups' names), else Orthros' in English and
++// French —, their kinds — the game's weapon slots —, their figures read from the game's data (data/weapon.dat as
++// CWeaponInfo holds it: damage, range, the firing animation's loop, the firing delay and the reload behind the rate of
++// fire, the clip; a shotgun's pellets, the game's FireShotgun's), what the arsenal gives of each (the game's weapon
++// codes' ammunition), the model that is each one's own and the HUD's icons (the texture named after the weapon's model
++// in its own dictionary, the HUD's fist for the fists).
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_weapons.h"
+ #include "orthros_extras.h"
+ #include "Frontend.h"
++#include "Text.h"
+ #include "WeaponInfo.h"
+ #include "WeaponType.h"
+ #include "ModelInfo.h"
++#include "WeaponModelInfo.h"
+ #include "TxdStore.h"
+ #include "Sprite2d.h"
+ #include "Hud.h"
+@@ -24,80 +28,144 @@ French()
+ 	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
+ }
+ 
+-// (by eWeaponType; nil: not listed)
+-static const char *const names[WEAPONTYPE_TOTALWEAPONS][2] = {
+-	{ "Fists", "Poings" },
+-	{ "Brass Knuckles", "Poing américain" },
+-	{ "Screwdriver", "Tournevis" },
+-	{ "Golf Club", "Club de golf" },
+-	{ "Nightstick", "Matraque" },
+-	{ "Knife", "Couteau" },
+-	{ "Baseball Bat", "Batte de base-ball" },
+-	{ "Hammer", "Marteau" },
+-	{ "Meat Cleaver", "Hachoir" },
+-	{ "Machete", "Machette" },
+-	{ "Katana", "Katana" },
+-	{ "Chainsaw", "Tronçonneuse" },
+-	{ "Grenades", "Grenades" },
+-	{ "Remote Grenades", "Grenades télécommandées" },
+-	{ "Tear Gas", "Gaz lacrymogène" },
+-	{ "Molotov Cocktails", "Cocktails Molotov" },
+-	{ nil, nil }, // (a rocket: the launcher's)
+-	{ "Pistol", "Pistolet" },
+-	{ "Colt Python", "Colt Python" },
+-	{ "Shotgun", "Fusil à pompe" },
+-	{ "SPAS-12", "SPAS-12" },
+-	{ "Stubby Shotgun", "Fusil à canon scié" },
+-	{ "Tec-9", "Tec-9" },
+-	{ "Uzi 9mm", "Uzi 9 mm" },
+-	{ "Silenced Ingram", "Ingram silencieux" },
+-	{ "MP5", "MP5" },
+-	{ "M4", "M4" },
+-	{ "Ruger", "Ruger" },
+-	{ "Sniper Rifle", "Fusil de sniper" },
+-	{ "PSG-1 Laser Scope", "PSG-1 à visée laser" },
+-	{ "Rocket Launcher", "Lance-roquettes" },
+-	{ "Flamethrower", "Lance-flammes" },
+-	{ "M60", "M60" },
+-	{ "Minigun", "Minigun" },
+-	{ nil, nil }, // (the remote grenades' detonator: theirs)
+-	{ nil, nil }, // (the helicopters' cannon)
+-	{ "Camera", "Appareil photo" },
++// (by eWeaponType: its name in the game's text — its key —, else Orthros' in English and French; its name for the
++// checks; the ammunition the arsenal gives; a shotgun's pellets. No `id`: not listed)
++static const struct { const char *key, *en, *fr, *id; int16 ammo; int8 pellets; } weapons[WEAPONTYPE_TOTALWEAPONS] = {
++	{ nil, "Fists", "Poings", "fists", 0, 1 },
++	{ nil, "Brass knuckles", "Poing américain", "brassknuckle", 1, 1 },
++	{ "SCREWD", "Screwdriver", "Tournevis", "screwdriver", 1, 1 },
++	{ nil, "Golf club", "Club de golf", "golfclub", 1, 1 },
++	{ nil, "Nightstick", "Matraque", "nightstick", 1, 1 },
++	{ "KNIFE", "Knife", "Couteau", "knife", 1, 1 },
++	{ "BASEBAT", "Baseball bat", "Batte de baseball", "baseballbat", 1, 1 },
++	{ "HAMMER", "Hammer", "Marteau", "hammer", 1, 1 },
++	{ "CLEVER", "Meat cleaver", "Couperet", "cleaver", 1, 1 },
++	{ "MACHETE", "Machete", "Machette", "machete", 1, 1 },
++	{ "KATANA", "Katana", "Katana", "katana", 1, 1 },
++	{ "CHAINSA", "Chainsaw", "Tronçonneuse", "chainsaw", 1, 1 },
++	{ "GRENADE", "Grenades", "Grenades", "grenade", 10, 1 },
++	{ nil, "Remote grenades", "Grenades télécommandées", "detonategrenade", 10, 1 },
++	{ nil, "Tear gas", "Gaz lacrymogène", "teargas", 10, 1 },
++	{ nil, "Molotov cocktails", "Cocktails Molotov", "molotov", 10, 1 },
++	{ nil, nil, nil, nil, 0, 1 }, // (a rocket: the launcher's)
++	{ "PISTOL", "Pistol", "Pistolet", "colt45", 100, 1 },
++	{ "PYTHON", ".357", ".357", "python", 40, 1 },
++	{ "SHOTGN1", "Shotgun", "Fusil à pompe", "shotgun", 50, 3 },
++	{ "SHOTGN2", "S.P.A.S. 12", "S.P.A.S. 12", "spas12", 30, 3 },
++	{ "SHOTGN3", "Stubby shotgun", "Fusil à pompe Stubby", "stubby", 25, 5 },
++	{ "TEC9", "Tec 9", "Tec 9", "tec9", 150, 1 },
++	{ "UZI", "Uz-1", "Uz-1", "uzi", 150, 1 },
++	{ "INGRAM", "Mac", "Mac", "ingram", 100, 1 },
++	{ "MP5", "MP", "MP", "mp5", 100, 1 },
++	{ "M4", "M4", "M4", "m4", 150, 1 },
++	{ "RUGER", "Kruger", "Kruger", "ruger", 120, 1 },
++	{ "SNIPE", "Sniper rifle", "Fusil à lunette", "sniper", 25, 1 },
++	{ "LASER", ".308 Sniper", ".308 Lunette", "laserscope", 21, 1 },
++	{ nil, "Rocket launcher", "Lance-roquettes", "rocketlauncher", 5, 1 },
++	{ nil, "Flamethrower", "Lance-flammes", "flamethrower", 200, 1 },
++	{ nil, "M60", "M60", "m60", 500, 1 },
++	{ nil, "Minigun", "Minigun", "minigun", 500, 1 },
++	{ nil, nil, nil, nil, 0, 1 }, // (the remote grenades' detonator: theirs)
++	{ nil, nil, nil, nil, 0, 1 }, // (the helicopters' cannon)
++	{ nil, "Camera", "Appareil photo", "camera", 36, 1 },
+ };
+ 
+-// (by weapon slot, WEAPONSLOT_*)
+-static const char *const kinds[TOTAL_WEAPON_SLOTS][2] = {
+-	{ "Bare hands", "Mains nues" },
+-	{ "Melee weapon", "Arme de mêlée" },
+-	{ "Thrown weapon", "Arme de jet" },
+-	{ "Handgun", "Arme de poing" },
+-	{ "Shotgun", "Fusil à pompe" },
+-	{ "Submachine gun", "Pistolet-mitrailleur" },
+-	{ "Assault rifle", "Fusil d'assaut" },
+-	{ "Heavy weapon", "Arme lourde" },
+-	{ "Sniper rifle", "Fusil de précision" },
+-	{ "Special", "Spécial" },
++// (by weapon slot, WEAPONSLOT_*: its name, and its list's heading)
++static const char *const kinds[TOTAL_WEAPON_SLOTS][2][2] = {
++	{ { "Bare hands", "Mains nues" }, { "Bare hands", "Mains nues" } },
++	{ { "Melee weapon", "Arme de mêlée" }, { "Melee", "Mêlée" } },
++	{ { "Thrown weapon", "Arme de jet" }, { "Explosives and thrown", "Explosifs et lancers" } },
++	{ { "Handgun", "Arme de poing" }, { "Pistols", "Pistolets" } },
++	{ { "Shotgun", "Fusil à pompe" }, { "Shotguns", "Fusils à pompe" } },
++	{ { "Submachine gun", "Pistolet-mitrailleur" }, { "Submachine guns", "Pistolets-mitrailleurs" } },
++	{ { "Assault rifle", "Fusil d'assaut" }, { "Assault rifles", "Fusils d'assaut" } },
++	{ { "Heavy weapon", "Arme lourde" }, { "Heavy weapons", "Armes lourdes" } },
++	{ { "Sniper rifle", "Fusil de précision" }, { "Sniper rifles", "Fusils de précision" } },
++	{ { "Special", "Spécial" }, { "Other", "Autres" } },
+ };
+ 
+ bool
+ WeaponListed(int32 type)
+ {
+-	return type >= WEAPONTYPE_UNARMED && type < WEAPONTYPE_TOTALWEAPONS && names[type][0] != nil;
++	return type >= WEAPONTYPE_UNARMED && type < WEAPONTYPE_TOTALWEAPONS && weapons[type].id != nil;
++}
++
++void
++WeaponName(int32 type, wchar *out, int32 size)
++{
++	out[0] = 0;
++	if (!WeaponListed(type)) {
++		GameText("?", out, size);
++		return;
++	}
++	const char *key = weapons[type].key;
++	const wchar *name = key ? TheText.Get(key) : nil;
++	// (a key the game's text lacks comes back empty, or as "<key> missing": Orthros' name then — the game's own names
++	// never start with their keys but the M4's, the same)
++	bool own = name == nil || name[0] == 0;
++	if (!own) {
++		int32 k = 0;
++		while (key[k] && name[k] == (wchar)key[k])
++			k++;
++		own = key[k] == 0;
++	}
++	if (own) {
++		GameText(French() ? weapons[type].fr : weapons[type].en, out, size);
++		return;
++	}
++	int32 n = 0;
++	for (; name[n] && n < size - 1; n++)
++		out[n] = name[n];
++	out[n] = 0;
+ }
+ 
+ const char *
+-WeaponName(int32 type)
++WeaponKindName(int32 slot, bool plural)
+ {
+-	return WeaponListed(type) ? names[type][French() ? 1 : 0] : "?";
++	return slot >= 0 && slot < TOTAL_WEAPON_SLOTS ? kinds[slot][plural ? 1 : 0][French() ? 1 : 0] : "";
+ }
+ 
+ const char *
+ WeaponKind(int32 type)
++{
++	return WeaponListed(type) ? WeaponKindName(CWeaponInfo::GetWeaponInfo((eWeaponType)type)->m_nWeaponSlot, false) : "";
++}
++
++int32
++WeaponGivenAmmo(int32 type)
++{
++	return WeaponListed(type) ? weapons[type].ammo : 0;
++}
++
++const char *
++WeaponId(int32 type)
++{
++	return WeaponListed(type) ? weapons[type].id : "";
++}
++
++int32
++WeaponNamed(const char *id)
++{
++	for (int32 type = 0; type < WEAPONTYPE_TOTALWEAPONS; type++)
++		if (weapons[type].id && strcasecmp(weapons[type].id, id) == 0)
++			return type;
++	return -1;
++}
++
++int32
++WeaponModel(int32 type)
+ {
+ 	if (!WeaponListed(type))
+-		return "";
+-	const uint32 slot = CWeaponInfo::GetWeaponInfo((eWeaponType)type)->m_nWeaponSlot;
+-	return slot < TOTAL_WEAPON_SLOTS ? kinds[slot][French() ? 1 : 0] : "";
++		return -1;
++	// (its own: the one LoadWeaponData gives the weapon to — the remote grenades' is their second, the grenades' first)
++	const CWeaponInfo *info = CWeaponInfo::GetWeaponInfo((eWeaponType)type);
++	const int32 models[2] = { info->m_nModelId, info->m_nModel2Id };
++	for (int32 m : models) {
++		CBaseModelInfo *mi = m > 0 ? CModelInfo::GetModelInfo(m) : nil;
++		if (mi && mi->GetModelType() == MITYPE_WEAPON && ((CWeaponModelInfo *)mi)->GetWeaponInfo() == (eWeaponType)type)
++			return m;
++	}
++	return info->m_nModelId > 0 ? info->m_nModelId : -1;
+ }
+ 
+ bool
+@@ -106,17 +174,21 @@ WeaponFiguresOf(int32 type, WeaponFigures *out)
+ 	if (!WeaponListed(type))
+ 		return false;
+ 	const CWeaponInfo *info = CWeaponInfo::GetWeaponInfo((eWeaponType)type);
+-	out->damage = (float)info->m_nDamage;
++	out->pellets = weapons[type].pellets;
++	out->damage = (float)info->m_nDamage * out->pellets;
+ 	out->range = info->m_fRange;
+-	// (a gun's shots: one every m_nFiringRate ms — the game's figure, its firing animation's loop for most —, a reload
+-	// of m_nReload ms after each clip; a melee weapon's blows and a thrown weapon's throws are its fights' and throws'
+-	// animations, no figure)
++	out->reload = info->m_nReload;
++	// (a gun's shots — not a melee weapon's blows, a thrown one's throws, the camera's pictures: their animations' —: one
++	// each loop of its firing animation (the loop's start and end, at the game's 30 frames a second), or each firing
++	// delay when longer or without a loop (LoadWeaponData: loops end before the frame 98; shotguns, the flamethrower,
++	// the rocket launcher), a reload after each clip)
+ 	const bool shoots = info->m_eWeaponFire != WEAPON_FIRE_MELEE && info->m_eWeaponFire != WEAPON_FIRE_CAMERA &&
+-	                    info->m_nWeaponSlot != WEAPONSLOT_PROJECTILE;
+-	out->clip = shoots && info->m_nAmountofAmmunition > 1 ? info->m_nAmountofAmmunition : 0;
++	                    !info->IsFlagSet(WEAPONFLAG_THROW);
++	out->clip = shoots ? Max(1, info->m_nAmountofAmmunition) : 0;
+ 	if (shoots) {
+-		const float clip = (float)Max(1, info->m_nAmountofAmmunition), shot = Max(1u, info->m_nFiringRate) / 1000.0f;
+-		out->rate = 60.0f * clip / (clip * shot + info->m_nReload / 1000.0f);
++		const float loop = info->m_fAnimLoopEnd < 98.0f / 30.0f ? (info->m_fAnimLoopEnd - info->m_fAnimLoopStart) * 1000.0f : 0.0f;
++		const float period = Max(Max(loop, (float)info->m_nFiringRate), 1.0f), clip = (float)out->clip;
++		out->rate = 60000.0f * clip / (clip * period + (float)info->m_nReload);
+ 	} else
+ 		out->rate = 0.0f;
+ 	return true;
+@@ -146,11 +218,21 @@ void
+ WeaponFigureText(const WeaponFigures &f, int32 figure, char *out, int32 size)
+ {
+ 	switch (figure) {
+-	case FIGURE_DAMAGE: snprintf(out, size, "%d", (int32)(f.damage + 0.5f)); break;
++	case FIGURE_DAMAGE:
++		if (f.pellets > 1)
++			snprintf(out, size, "%d x %d", f.pellets, (int32)(f.damage / f.pellets + 0.5f));
++		else
++			snprintf(out, size, "%d", (int32)(f.damage + 0.5f));
++		break;
+ 	case FIGURE_RANGE:
+-		if (f.range < 10.0f)
++		// (a melee weapon's reach to a tenth of a metre, the decimal comma in French)
++		if (f.range < 10.0f) {
+ 			snprintf(out, size, "%.1f m", f.range);
+-		else
++			if (French())
++				for (char *c = out; *c; c++)
++					if (*c == '.')
++						*c = ',';
++		} else
+ 			snprintf(out, size, "%d m", (int32)(f.range + 0.5f));
+ 		break;
+ 	default:
+diff --git a/src/extras/orthros_weapons.h b/src/extras/orthros_weapons.h
+index bfb45b7d..92cb7254 100644
+--- a/src/extras/orthros_weapons.h
++++ b/src/extras/orthros_weapons.h
+@@ -1,32 +1,49 @@
+ #pragma once
+ 
+-// The game's weapons as Orthros' lists show them (orthros_weapons.cpp; the inventory's, the arsenal's): a weapon's name
+-// in English and French, its kind (the game's weapon slot), its figures read from the game's own data (data/weapon.dat,
+-// as CWeaponInfo holds it once loaded) and the HUD's icon.
++// The game's weapons as Orthros' lists show them (orthros_weapons.cpp; the arsenal's grid, the inventory's cards): a
++// weapon's name (the game's own text when it has one, else Orthros' in English and French), its kind (the game's weapon
++// slot), its figures read from the game's own data (data/weapon.dat, as CWeaponInfo holds it once loaded), what the
++// arsenal gives of it, its own model and the HUD's icon.
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "common.h"
+ 
+ namespace OrthrosExtras
+ {
+-	// A weapon's figures: a hit's damage (health points: a bullet's, a shotgun's pellet's, a blow's, a blast's), its range
+-	// (m), its rate of fire (shots a minute, its clips' reloads counted; 0 for a melee weapon, one thrown, the camera) and
+-	// its clip (rounds; 0 without one: a melee weapon, one thrown, a single shot's).
+-	struct WeaponFigures { float damage, range, rate; int32 clip; };
++	// A weapon's figures: a shot's damage (health points: a bullet's, a shotgun's pellets all counted — `pellets`, the
++	// game's FireShotgun's —, a blow's, a blast's), its range (m), its rate of fire (the shots a minute a player keeps up,
++	// its clips' reloads counted; 0 for a melee weapon, one thrown, the camera), its clip (a gun's rounds between two
++	// reloads, 1 for a single shot's; 0 without: a melee weapon, one thrown, the camera) and its reload (ms).
++	struct WeaponFigures { float damage, range, rate; int32 clip, reload, pellets; };
+ 	enum { FIGURE_DAMAGE, FIGURE_RANGE, FIGURE_RATE, NUM_FIGURES };
+ 
+ 	// A weapon a player can carry (eWeaponType): the fists, the melee weapons, the thrown ones, the guns, the camera — not
+-	// the game's own projectiles (a launcher's rocket), its helicopters' cannon or the remote grenades' detonator alone.
++	// the game's own projectiles (a launcher's rocket), its helicopters' cannon or the remote grenades' detonator alone
++	// (given with them, the first one thrown).
+ 	bool WeaponListed(int32 type);
+ 	// Its figures, false for a type that has none (unlisted).
+ 	bool WeaponFiguresOf(int32 type, WeaponFigures *out);
+-	// A figure (FIGURE_*) against the best of the weapons listed (0 to 1: a bar's length), and as text ("125", "90 m",
+-	// "486/min"; "-" for none).
++	// A figure (FIGURE_*) against the best of the weapons listed (0 to 1: a bar's length), and as text ("125", a
++	// shotgun's "5 x 120", "90 m", "1.5 m" — "1,5 m" in French —, "486/min"; "-" for none).
+ 	float WeaponShare(const WeaponFigures &f, int32 figure);
+ 	void WeaponFigureText(const WeaponFigures &f, int32 figure, char *out, int32 size);
+-	// Its name and its kind's, in the game's language (UTF-8; French when its menus are).
+-	const char *WeaponName(int32 type);
++	// Its name in the game's language, into `out`: the game's own text when it has one (".357", "Uz-1", "Kruger"…: its
++	// French names in French), else Orthros' (brass knuckles, remote grenades, rocket launcher… in English or French).
++	void WeaponName(int32 type, wchar *out, int32 size);
++	// Its kind (UTF-8, the game's language): a weapon slot's (WEAPONSLOT_*) name — "Assault rifle", or "Assault rifles"
++	// for a list's heading —, a weapon's own slot's.
++	const char *WeaponKindName(int32 slot, bool plural);
+ 	const char *WeaponKind(int32 type);
++	// What the arsenal gives of it: the ammunition of the game's weapon codes (THUGSTOOLS, PROFESSIONALTOOLS,
++	// NUTTERTOOLS; the Uzi 150 as the Tec 9, the M60 500 as the minigun, tear gas 10 as the grenades, the camera its
++	// film's 36), 1 for a melee weapon; 0 for the fists.
++	int32 WeaponGivenAmmo(int32 type);
++	// Its name for the checks ("colt45", "m4", "minigun"…; "" unlisted), and the weapon of a name (-1 if none).
++	const char *WeaponId(int32 type);
++	int32 WeaponNamed(const char *id);
++	// Its own model: the one the game gives the weapon to (a pickup of it gives it; the remote grenades' is their
++	// second, `bomb`), -1 if none (the fists).
++	int32 WeaponModel(int32 type);
+ 	// The HUD's icon (the fist's for the fists) drawn in a box (the screen's pixels), as the HUD draws it; false when the
+ 	// weapon's model is not loaded (a weapon carried has its model; another's is the caller's to ask of the streaming).
+ 	bool DrawWeaponIcon(int32 type, float left, float top, float right, float bottom, uint8 alpha = 255);
