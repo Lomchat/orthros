@@ -1187,6 +1187,10 @@ built with `mmo-check --scenario vehicles,dressing` (93 s, 16/16).
 `orthros_weapons`) on top of `-plus-r7`'s (2026-11-29). Checked as built with `mmo-check --scenario inventory --admins`
 (61 s: a weapon dropped by A, seen and taken by B).
 
+`revc-web-e312f97-plus-r9` adds `revc-orthros-arsenal.patch` (the ARSENAL code; `orthros_weapons` the one weapons
+module of the arsenal and the inventory) on top of `-plus-r8`'s (2026-11-29). Checked as built with `mmo-check
+--scenario arsenal,inventory --admins` (96 s, 16/16).
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1304,7 +1308,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r8` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r9` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
