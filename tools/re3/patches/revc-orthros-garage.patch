@@ -1,0 +1,2052 @@
+diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
+index 16708b1b..d4228da9 100644
+--- a/src/core/Pad.cpp
++++ b/src/core/Pad.cpp
+@@ -1652,6 +1652,11 @@ void CPad::AddToPCCheatString(char c)
+ 		KeyBoardCheatString[0] = ' ';
+ 		OrthrosExtras::ToggleCheatList();
+ 	}
++	// "GARAGE"
++	if (!_CHEATCMP("EGARAG")) {
++		KeyBoardCheatString[0] = ' ';
++		OrthrosExtras::ToggleGarage();
++	}
+ #endif
+ 
+ #undef _CHEATCMP
+diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
+index dfed6d2a..a4f7575c 100644
+--- a/src/extras/mmo/mmo_skins.cpp
++++ b/src/extras/mmo/mmo_skins.cpp
+@@ -28,6 +28,7 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include "mmo_internal.h"
++#include "orthros_extras.h"
+ #include "crossplatform.h"
+ #include "main.h"
+ #include "Frontend.h"
+@@ -1082,24 +1083,19 @@ Pose(Model &m, const IdleAnim *anim, float time)
+ static void
+ RenderModel(Model &m, float x, float y, float height, float angle)
+ {
+-	RwCamera *camera = Scene.camera;
+-	RwFrame *cameraFrame = RwCameraGetFrame(camera);
+-	if (camera == nil || cameraFrame == nil)
++	OrthrosExtras::PreviewView view;
++	if (!OrthrosExtras::PreviewCamera(&view))
+ 		return;
+-	const RwMatrix *cam = RwFrameGetLTM(cameraFrame);
+-	const RwV2d *vw = RwCameraGetViewWindow(camera);
+ 	// (a ped is about 1.9 m tall, its frame's origin about 1 m above its feet)
+ 	const float PED_HEIGHT = 1.9f, ORIGIN_UP = 1.0f;
+ 	const float fraction = height / SCREEN_HEIGHT;
+-	const float distance = PED_HEIGHT / (2.0f * vw->y * fraction);
+-	const float nx = x / SCREEN_WIDTH * 2.0f - 1.0f, ny = 1.0f - y / SCREEN_HEIGHT * 2.0f;
++	const float distance = PED_HEIGHT / (2.0f * view.viewY * fraction);
++	const CVector &up = view.up;
+ 	// (the feet's point on the screen, then the frame's origin above them)
+-	CVector right(cam->right.x, cam->right.y, cam->right.z), up(cam->up.x, cam->up.y, cam->up.z), at(cam->at.x, cam->at.y, cam->at.z);
+-	CVector pos(cam->pos.x, cam->pos.y, cam->pos.z);
+-	pos += at * distance - right * (nx * vw->x * distance) + up * (ny * vw->y * distance + ORIGIN_UP);
++	const CVector pos = OrthrosExtras::PreviewPoint(view, x, y, distance) + up * ORIGIN_UP;
+ 	// (standing up the screen, facing the camera, turned)
+ 	const float a = DEGTORAD(angle);
+-	const CVector face = -at * Cos(a) + right * Sin(a);
++	const CVector face = -view.at * Cos(a) + view.right * Sin(a);
+ 	const CVector side = CrossProduct(face, up);
+ 	RwFrame *frame = RpClumpGetFrame(m.clump);
+ 	RwMatrix *mat = RwFrameGetMatrix(frame);
+@@ -1116,40 +1112,10 @@ RenderModel(Model &m, float x, float y, float height, float angle)
+ 	Pose(m, anim, time);
+ 	RpHAnimHierarchyUpdateMatrices(m.hier);
+ 
+-	// (the light: the menus' ambient a little brighter, the sun from the viewer's upper left; put back after)
+-	// (librw's lights directly: fakerw has no RpLightGetColor / RpLightGetFlags)
+-	RwRGBAReal ambientWas = pAmbient->color, directWas = pDirect->color;
+-	RwFrame *lightFrame = RpLightGetFrame(pDirect);
+-	RwMatrix lightWas = *RwFrameGetMatrix(lightFrame);
+-	const RwRGBAReal ambient = { 0.55f, 0.55f, 0.55f, 1.0f }, direct = { 0.85f, 0.82f, 0.75f, 1.0f };
+-	RpLightSetColor(pAmbient, &ambient);
+-	RpLightSetColor(pDirect, &direct);
+-	CVector dir = at * 1.0f - up * 0.7f - right * 0.5f;
+-	dir.Normalise();
+-	CVector lr = CrossProduct(dir, up);
+-	lr.Normalise();
+-	CVector lu = CrossProduct(lr, dir);
+-	RwMatrix *lm = RwFrameGetMatrix(lightFrame);
+-	lm->right.x = lr.x; lm->right.y = lr.y; lm->right.z = lr.z;
+-	lm->up.x = lu.x; lm->up.y = lu.y; lm->up.z = lu.z;
+-	lm->at.x = dir.x; lm->at.y = dir.y; lm->at.z = dir.z;
+-	RwMatrixUpdate(lm);
+-	RwFrameUpdateObjects(lightFrame);
+-	const uint32 directFlags = pDirect->getFlags();
+-	RpLightSetFlags(pDirect, rpLIGHTLIGHTATOMICS);
+-
+-	DefinedState();
+-	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+-	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
++	// (the menu's light, the game's put back after)
++	OrthrosExtras::BeginPreviewLight(view);
+ 	RpClumpRender(m.clump);
+-
+-	RpLightSetFlags(pDirect, directFlags);
+-	*lm = lightWas;
+-	RwMatrixUpdate(lm);
+-	RwFrameUpdateObjects(lightFrame);
+-	RpLightSetColor(pAmbient, &ambientWas);
+-	RpLightSetColor(pDirect, &directWas);
+-	FrontEndMenuManager.SetFrontEndRenderStates();
++	OrthrosExtras::EndPreviewLight();
+ }
+ 
+ // ---------------------------------------------------------------- opening and closing
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index dede21e0..a345beb1 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -6,7 +6,8 @@
+ //     list (orthros_extras.cpp: its rendering, mouse and keys); the one chosen is reached behind a fade, in the
+ //     player's vehicle when there is one, whatever the wanted level;
+ //   - the cheats' gate: only administrators cheat in a shared world; their world cheats go through the world module,
+-//     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world.
++//     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world; the
++//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -257,7 +258,8 @@ FeedCheat(const char *code)
+ 		CPad::GetPad(0)->AddToPCCheatString(*c);
+ }
+ 
+-// In a shared world, every character typed comes here first: "teleport" opens the list for everyone, HELP its list;
++// In a shared world, every character typed comes here first: "teleport" opens the list for everyone, HELP its list,
++// GARAGE the garage (everyone's too);
+ // the other players' cheats go no further — not one reaches the game's reader, a code of HELP's list refused aloud —;
+ // an administrator's slow or fast motion is refused, a world cheat sent to the server (the world module), a personal
+ // one left to the game.
+@@ -283,6 +285,11 @@ CheatString(char *reversed)
+ 		OrthrosExtras::ToggleCheatList();
+ 		return true;
+ 	}
++	if (code && strcmp(code, "GARAGE") == 0) {
++		reversed[0] = ' ';
++		OrthrosExtras::ToggleGarage();
++		return true;
++	}
+ 	if (!IsAdmin()) {
+ 		if (code) {
+ 			reversed[0] = ' ';
+@@ -571,7 +578,7 @@ UpdateControls(void)
+ 	controlsOff = off;
+ }
+ 
+-// (a line typed or a test's "say": "teleport" opens the list; an administrator's cheat code is typed for the cheats' reader — in a
++// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage; an administrator's cheat code is typed for the cheats' reader — in a
+ // shared world T opens the chat, so a code with a T in it is typed here; one begun with the chat's own letter lost that
+ // letter to it, put back —; anything else is said to everyone)
+ static void
+@@ -616,6 +623,10 @@ Submit(const char *latin1)
+ 				OpenTeleportList();
+ 				return;
+ 			}
++			if (strcmp(candidates[i], "GARAGE") == 0) {
++				OrthrosExtras::ToggleGarage();
++				return;
++			}
+ 			// (codes are the administrators' only: anyone else's line that spells one is said, not refused and lost)
+ 			if (IsAdmin() && IsCheatCode(candidates[i])) {
+ 				FeedCheat(candidates[i]);
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 60efa5ce..cfac2ac5 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1206,6 +1206,7 @@ PlayerCommand(const char *cmd)
+ 	static const char *const words[] = {
+ 		"join", "leave", "menu", "lobby", "mpmenu", "mpcreate", "mpplay", "mpskin", "mpdelete",
+ 		"say", "chatopen", "teleport", "cheat", "walk", "sprint", "jump", "crouch", "stop", "population", "garage",
++		"garagemenu", "garagepick", "garagecolour", "garageturn", "garagespawn",
+ 		"time", "weather", "worldcheat",
+ 	};
+ 	for (const char *w : words) {
+@@ -1247,7 +1248,7 @@ TestStep(double now)
+ 		return;
+ 	}
+ 	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
+-	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd))
++	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1392,6 +1393,7 @@ PublishDebug(double now)
+ 	Combat_Debug();
+ 	World_Debug();
+ 	Social_Debug();
++	OrthrosExtras::GarageDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 47a5fb4a..06c1aa45 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -15,6 +15,9 @@
+ #include "frontendoption.h"
+ #include "Streaming.h"
+ #include "skeleton.h"
++#include "main.h"
++#include "Lights.h"
++#include "RwHelper.h"
+ #include "mmo_internal.h"
+ 
+ const char *_psGetUserFilesFolder();
+@@ -140,10 +143,10 @@ static const Cheat police[] = {
+ };
+ static const Cheat spawn[] = {
+ 	{ "BETTERTHANWALKING", "Caddy", "Caddy" },
+-	{ "GETTHEREAMAZINGLYFAST", "Hotring Racer (2)", "Hotring Racer (2)" },
++	{ "GETTHEREAMAZINGLYFAST", "Hotring Racer (3)", "Hotring Racer (3)" },
+ 	{ "GETTHEREFAST", "Sabre Turbo", "Sabre Turbo" },
+ 	{ "GETTHEREQUICKLY", "Bloodring Banger (2)", "Bloodring Banger (2)" },
+-	{ "GETTHEREVERYFASTINDEED", "Hotring Racer", "Hotring Racer" },
++	{ "GETTHEREVERYFASTINDEED", "Hotring Racer (2)", "Hotring Racer (2)" },
+ 	{ "PANZER", "Rhino tank", "Char Rhino" },
+ 	{ "ROCKANDROLLCAR", "Love Fist limousine", "Limousine Love Fist" },
+ 	{ "RUBBISHCAR", "Trashmaster", "Camion poubelle" },
+@@ -201,6 +204,7 @@ static const Cheat tommy[] = {
+ };
+ static const Cheat other[] = {
+ 	{ "CHASESTAT", "Chase statistics", "Statistiques de poursuite" },
++	{ "GARAGE", "Every vehicle, to choose", "Tous les véhicules, au choix" },
+ 	{ "HELP", "This list", "Cette liste" },
+ 	{ "KANGAROO", "Super jump", "Super saut" },
+ };
+@@ -288,8 +292,8 @@ static const List cheatList = {
+ };
+ 
+ // ---------------------------------------------------------------- lists over the game
+-// One open at a time: HELP's, or another (the shared world's teleport list). The game pauses under it, except where
+-// the shared world says not (OrthrosMmo::ListsPause): the player's controls are then off while it is open.
++// One open at a time: HELP's, or another (the shared world's teleport list, the garage). The game pauses under it,
++// except where the shared world says not (OrthrosMmo::ListsPause): the player's controls are then off while it is open.
+ static const List *openList;
+ static bool listPaused; // (it paused the game: the pause ends when it closes)
+ // (the mouse over the list — free while it is open —, each row's place as last drawn, for a click; the row the arrows
+@@ -341,12 +345,15 @@ CloseList()
+ {
+ 	if (openList == nil)
+ 		return;
++	const List *list = openList;
+ 	openList = nil;
+ 	if (listPaused)
+ 		CTimer::EndUserPause();
+ 	else
+ 		CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_ORTHROS_LIST);
+ 	listPaused = false;
++	if (list->closed)
++		list->closed();
+ }
+ 
+ bool
+@@ -400,6 +407,11 @@ ListKeyDown(int32 key)
+ {
+ 	if (openList == nil)
+ 		return false;
++	// (a list that draws itself: every key its own)
++	if (openList->key) {
++		openList->key(key);
++		return true;
++	}
+ 	// (HELP's: closed at Esc, Enter or Backspace; every other key the game's)
+ 	if (!openList->keys) {
+ 		if (key != rsESC && key != rsENTER && key != rsPADENTER && key != rsBACKSP)
+@@ -448,6 +460,23 @@ CheatListMouse(float x, float y)
+ 	mouseY = y;
+ }
+ 
++void
++ListMouse(float *x, float *y)
++{
++	*x = mouseX;
++	*y = mouseY;
++}
++
++bool
++ListWheel(int32 y)
++{
++	if (openList == nil)
++		return false;
++	if (openList->wheel && y != 0)
++		openList->wheel(-y);
++	return true;
++}
++
+ // (a row clicked: chosen)
+ bool
+ CheatListClick(float x, float y)
+@@ -456,6 +485,12 @@ CheatListClick(float x, float y)
+ 		return false;
+ 	mouseX = x;
+ 	mouseY = y;
++	if (openList->click) {
++		// (the list's own; whatever it does, that click is not the game's until released)
++		swallowLeft = true;
++		openList->click(x, y);
++		return true;
++	}
+ 	for (int i = 0; i < numPlaces; i++) {
+ 		if (x < places[i].left || x > places[i].right || y < places[i].top || y > places[i].bottom)
+ 			continue;
+@@ -486,6 +521,7 @@ ToggleCheatList()
+ void
+ ProcessCheatList()
+ {
++	GarageProcess();
+ 	if (openList == nil)
+ 		return;
+ 	// (controls off again: a respawn gives every one of them back)
+@@ -495,7 +531,9 @@ ProcessCheatList()
+ 	if (pad->GetEscapeJustDown() || pad->GetEnterJustDown() || pad->GetBackspaceJustDown()) {
+ 		// (the key is the list's: the frontend does not open its pause menu on that Esc)
+ 		CPad::OldKeyState.ESC = CPad::NewKeyState.ESC;
+-		if (openList->keys && pad->GetEnterJustDown() && selected < NumRows(openList))
++		if (openList->key)
++			openList->key(pad->GetEnterJustDown() ? rsENTER : pad->GetEscapeJustDown() ? rsESC : rsBACKSP);
++		else if (openList->keys && pad->GetEnterJustDown() && selected < NumRows(openList))
+ 			ChooseRow(selected);
+ 		else
+ 			CloseList();
+@@ -507,42 +545,12 @@ ProcessCheatList()
+ static const float HEAD_SCALE_X = 0.62f, HEAD_SCALE_Y = 1.1f, CODE_SCALE_X = 0.36f, CODE_SCALE_Y = 0.72f, DESC_SCALE_X = 0.32f, DESC_SCALE_Y = 0.66f;
+ static const float HEAD_ROW = 21.0f, CHEAT_ROW = 13.5f, GROUP_GAP = 7.0f, TOP = 64.0f, BOTTOM = 30.0f;
+ 
+-void
+-RenderCheatList()
++// (a list of rows: its groups in columns, in order, the tallest column as short as can be; everything scaled down to fit)
++static void
++RenderColumns(const List &list)
+ {
+-	if (openList == nil)
+-		return;
+-	if (FrontEndMenuManager.m_bMenuActive) { // (the pause menu opened over it: the list goes)
+-		CloseList();
+-		return;
+-	}
+-	const List &list = *openList;
+-	const int lang = French() ? 1 : 0;
+ 	wchar text[128];
+-	const CRGBA pink(255, 150, 225, 255), cyan(97, 194, 247, 255), white(255, 255, 255, 255), grey(185, 185, 185, 255), black(0, 0, 0, 255);
+-	numPlaces = 0;
+-
+-	CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 205));
+-	CFont::SetBackgroundOff();
+-	CFont::SetPropOn();
+-	CFont::SetJustifyOff();
+-	CFont::SetCentreOff();
+-	CFont::SetWrapx(SCREEN_WIDTH);
+-	CFont::SetRightJustifyWrap(0.0f);
+-
+-	// (the title as the menus' pages have theirs: top right, the heading font, its shadow behind)
+-	GameText(list.title[lang], text, ARRAY_SIZE(text));
+-	CFont::SetRightJustifyOn();
+-	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+-	CFont::SetScale(SCREEN_SCALE_X(1.0f), SCREEN_SCALE_Y(2.0f));
+-	CFont::SetDropShadowPosition(0);
+-	CFont::SetColor(CRGBA(30, 30, 30, 255));
+-	CFont::PrintString(SCREEN_STRETCH_FROM_RIGHT(10.0f) - SCREEN_SCALE_X(7.0f), SCREEN_SCALE_Y(17.0f), text);
+-	CFont::SetColor(pink);
+-	CFont::PrintString(SCREEN_STRETCH_FROM_RIGHT(10.0f), SCREEN_SCALE_Y(10.0f), text);
+-	CFont::SetRightJustifyOff();
+-
+-	// (the groups in columns, in order, the tallest column as short as can be; everything scaled down to fit)
++	const CRGBA pink(255, 150, 225, 255), cyan(97, 194, 247, 255), white(255, 255, 255, 255), black(0, 0, 0, 255);
+ 	const int numGroups = Min(list.numGroups, 16);
+ 	int groupRows[16];
+ 	float groupHeight[16], total = 0.0f;
+@@ -643,9 +651,52 @@ RenderCheatList()
+ 			y += GROUP_GAP * f;
+ 		}
+ 	}
++}
++
++void
++RenderCheatList()
++{
++	if (openList == nil)
++		return;
++	if (FrontEndMenuManager.m_bMenuActive) { // (the pause menu opened over it: the list goes)
++		CloseList();
++		return;
++	}
++	const List &list = *openList;
++	const int lang = French() ? 1 : 0;
++	wchar text[128];
++	const CRGBA pink(255, 150, 225, 255), grey(185, 185, 185, 255), black(0, 0, 0, 255);
++	numPlaces = 0;
++
++	CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 205));
++	CFont::SetBackgroundOff();
++	CFont::SetPropOn();
++	CFont::SetJustifyOff();
++	CFont::SetCentreOff();
++	CFont::SetWrapx(SCREEN_WIDTH);
++	CFont::SetRightJustifyWrap(0.0f);
++
++	// (the title as the menus' pages have theirs: top right, the heading font, its shadow behind)
++	GameText(list.title[lang], text, ARRAY_SIZE(text));
++	CFont::SetRightJustifyOn();
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetScale(SCREEN_SCALE_X(1.0f), SCREEN_SCALE_Y(2.0f));
++	CFont::SetDropShadowPosition(0);
++	CFont::SetColor(CRGBA(30, 30, 30, 255));
++	CFont::PrintString(SCREEN_STRETCH_FROM_RIGHT(10.0f) - SCREEN_SCALE_X(7.0f), SCREEN_SCALE_Y(17.0f), text);
++	CFont::SetColor(pink);
++	CFont::PrintString(SCREEN_STRETCH_FROM_RIGHT(10.0f), SCREEN_SCALE_Y(10.0f), text);
++	CFont::SetRightJustifyOff();
++
++	if (list.draw)
++		list.draw();
++	else
++		RenderColumns(list);
+ 
+ 	// (how to use it, at the bottom)
+ 	GameText(list.footer[lang], text, ARRAY_SIZE(text));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(black);
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(SCREEN_SCALE_X(0.34f), SCREEN_SCALE_Y(0.7f));
+ 	CFont::SetCentreOn();
+@@ -656,6 +707,88 @@ RenderCheatList()
+ 	CFont::SetDropShadowPosition(0);
+ }
+ 
++// ---------------------------------------------------------------- a model drawn over the screen
++bool
++PreviewCamera(PreviewView *view)
++{
++	RwCamera *camera = Scene.camera;
++	RwFrame *frame = camera ? RwCameraGetFrame(camera) : nil;
++	if (frame == nil)
++		return false;
++	const RwMatrix *m = RwFrameGetLTM(frame);
++	const RwV2d *vw = RwCameraGetViewWindow(camera);
++	view->right = CVector(m->right.x, m->right.y, m->right.z);
++	view->up = CVector(m->up.x, m->up.y, m->up.z);
++	view->at = CVector(m->at.x, m->at.y, m->at.z);
++	view->pos = CVector(m->pos.x, m->pos.y, m->pos.z);
++	view->viewX = vw->x;
++	view->viewY = vw->y;
++	return true;
++}
++
++CVector
++PreviewPoint(const PreviewView &view, float x, float y, float distance)
++{
++	const float nx = x / SCREEN_WIDTH * 2.0f - 1.0f, ny = 1.0f - y / SCREEN_HEIGHT * 2.0f;
++	return view.pos + view.at * distance - view.right * (nx * view.viewX * distance) + view.up * (ny * view.viewY * distance);
++}
++
++// (librw's lights directly: fakerw has no RpLightGetColor / RpLightGetFlags)
++static struct {
++	bool on;
++	RwRGBAReal ambient, direct;
++	RwMatrix matrix;
++	uint32 flags;
++} lightWas;
++
++void
++BeginPreviewLight(const PreviewView &view)
++{
++	if (lightWas.on)
++		EndPreviewLight();
++	RwFrame *lightFrame = RpLightGetFrame(pDirect);
++	lightWas.on = true;
++	lightWas.ambient = pAmbient->color;
++	lightWas.direct = pDirect->color;
++	lightWas.matrix = *RwFrameGetMatrix(lightFrame);
++	lightWas.flags = pDirect->getFlags();
++	const RwRGBAReal ambient = { 0.55f, 0.55f, 0.55f, 1.0f }, direct = { 0.85f, 0.82f, 0.75f, 1.0f };
++	RpLightSetColor(pAmbient, &ambient);
++	RpLightSetColor(pDirect, &direct);
++	CVector dir = view.at * 1.0f - view.up * 0.7f - view.right * 0.5f;
++	dir.Normalise();
++	CVector lr = CrossProduct(dir, view.up);
++	lr.Normalise();
++	CVector lu = CrossProduct(lr, dir);
++	RwMatrix *lm = RwFrameGetMatrix(lightFrame);
++	lm->right.x = lr.x; lm->right.y = lr.y; lm->right.z = lr.z;
++	lm->up.x = lu.x; lm->up.y = lu.y; lm->up.z = lu.z;
++	lm->at.x = dir.x; lm->at.y = dir.y; lm->at.z = dir.z;
++	RwMatrixUpdate(lm);
++	RwFrameUpdateObjects(lightFrame);
++	RpLightSetFlags(pDirect, rpLIGHTLIGHTATOMICS);
++	DefinedState();
++	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
++	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
++}
++
++void
++EndPreviewLight()
++{
++	if (!lightWas.on)
++		return;
++	lightWas.on = false;
++	RwFrame *lightFrame = RpLightGetFrame(pDirect);
++	RpLightSetFlags(pDirect, lightWas.flags);
++	RwMatrix *lm = RwFrameGetMatrix(lightFrame);
++	*lm = lightWas.matrix;
++	RwMatrixUpdate(lm);
++	RwFrameUpdateObjects(lightFrame);
++	RpLightSetColor(pAmbient, &lightWas.ambient);
++	RpLightSetColor(pDirect, &lightWas.direct);
++	FrontEndMenuManager.SetFrontEndRenderStates();
++}
++
+ // ---------------------------------------------------------------- the free mode
+ // A game of its own, chosen in the main menu ("Free Mode": its page, MENUPAGE_FREE_MODE): "Continue" starts it on the
+ // most recent of its saves, "New Free Game" on a game completed at 100 % found among the game's files
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 0373e3cf..5387865e 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -4,6 +4,8 @@
+ // ORTHROS_EXTRAS; the browser build without it is reVC as it is):
+ //   - the HELP cheat: the cheats by kind, in the game's own fonts and colours, over the paused game (its list drawn
+ //     for other lists too: the shared world's teleport list);
++//   - the GARAGE code (orthros_garage.cpp): every vehicle of the game by kind, a turning preview of the one under the
++//     mouse with its figures, the one chosen made in front of the player;
+ //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+ //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
+ //     (orthros/freemode.b), saved from the pause menu anywhere.
+@@ -48,12 +50,48 @@ namespace OrthrosExtras
+ 		int (*group)(int group, wchar *heading, int size);                   // a group's heading; its number of rows
+ 		void (*row)(int group, int row, wchar *name, wchar *desc, int size); // a row's texts
+ 		void (*chosen)(int group, int row);                                  // a row chosen (the list closed already)
++		// A list that draws itself (the garage): under the title and over the footer, its own drawing instead of the
++		// groups' columns, and every key, click and turn of the wheel its own; told when it closes. Nil in the lists of
++		// rows (their groups' functions are then unused).
++		void (*draw)(void);
++		void (*key)(int32 key);          // rsKeyCodes, at the key (a pad's Esc and Enter too)
++		void (*click)(float x, float y); // the left button, in the screen's pixels
++		void (*wheel)(int32 steps);      // the mouse's wheel: > 0 towards the list's end
++		void (*closed)(void);
+ 	};
+ 	void OpenList(const List *list);
+ 	void CloseList();
+ 	bool IsListOpen(const List *list);
+ 	// A key pressed (events.cpp HandleKeyDown, rsKeyCodes): true = the open list's, not the game's.
+ 	bool ListKeyDown(int32 key);
++	// The mouse's wheel turned (the page's events, sdl2.cpp; SDL's y): true = the open list's, not the game's.
++	bool ListWheel(int32 y);
++	// The mouse over the open list, in the screen's pixels (-1 before it is known).
++	void ListMouse(float *x, float *y);
++
++	// A model drawn over the screen (a preview: the shared world's skins, the garage's vehicles): the game's camera as a
++	// place in front of which to put it, then a menu's light while it is drawn — the menus' ambient a little brighter,
++	// the sun from the viewer's upper left —, the game's lights put back after.
++	struct PreviewView
++	{
++		CVector right, up, at, pos; // the camera's frame (RenderWare's: its right is the screen's left)
++		float viewX, viewY;         // its view window at one unit
++	};
++	bool PreviewCamera(PreviewView *view);
++	// The point `distance` units in front of the camera that the screen shows at (x, y) pixels.
++	CVector PreviewPoint(const PreviewView &view, float x, float y, float distance);
++	void BeginPreviewLight(const PreviewView &view);
++	void EndPreviewLight();
++
++	// The garage (orthros_garage.cpp): its list opened or closed ("GARAGE", typed or chosen in HELP's list); the shared
++	// world's test commands ("garagemenu", "garagepick <model>", "garagecolour", "garageturn <degrees>|off",
++	// "garagespawn [model]") and its key in the debug state ("garage").
++	void ToggleGarage();
++	bool IsGarageOpen();
++	// Once a frame (ProcessCheatList): a vehicle chosen before its model was loaded, made once it is.
++	void GarageProcess();
++	bool GarageTestCommand(const char *cmd);
++	void GarageDebug();
+ 
+ 	// HELP's list opened or closed.
+ 	void ToggleCheatList();
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+new file mode 100644
+index 00000000..62756bac
+--- /dev/null
++++ b/src/extras/orthros_garage.cpp
+@@ -0,0 +1,1457 @@
++// The garage (the GARAGE code, typed while playing or chosen in HELP's list): every vehicle of the game one can drive,
++// by kind, sorted by name, over the game paused as HELP's list pauses it (orthros_extras.cpp: the list's frame, keys,
++// mouse and pause; this list draws itself):
++//   - the list at the left, scrolled with the wheel, the arrows, Page Up/Down, Home/End (Left/Right: the previous or
++//     next kind); the vehicle under the mouse, or chosen with the keys, turns in the preview at the right, in the
++//     colours it will have (C, or a click on the preview: the next of the game's colours for it), its name, its kind,
++//     its figures (the game's handling data: top speed, acceleration, braking and grip against the other vehicles of
++//     the list — power for boats and aircraft —, mass, seats, drive, gears, engine) and what is special about it;
++//   - a click on a vehicle (or Enter) closes the garage and makes it — at once, or as soon as its model is loaded — in
++//     front of the player (of the player's vehicle when there is one), its driver's side turned to him, unlocked, in
++//     the preview's colours, as a cheat does (it counts as one in a story game);
++//   - left out: what nobody drives (the airport's train, the wrecked Dodo, the helicopter the police fly) and the
++//     remote-controlled toys (driven only from a script's remote control).
++// In a shared world the garage is everyone's, without limit, and does not pause the game; the vehicle made is the
++// player's own, seen by the others as any other (mmo_entities' replication); the notes about missions are left out
++// (no missions there).
++// The preview asks the game's streaming for the model (before the rest — a priority request, as the scripts' —, not
++// removable, then referenced while it is shown; the last few kept; the game paused, its requests read by the garage
++// itself), draws a copy of it in front of the game's camera over a cleared depth buffer, without its lower details,
++// damaged parts and blurred blades, and puts the game's lights back after (OrthrosExtras' preview helpers, the shared
++// world's skins' too).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#include "main.h"
++#include "Font.h"
++#include "Sprite2d.h"
++#include "Frontend.h"
++#include "Text.h"
++#include "Pad.h"
++#include "Timer.h"
++#include "Hud.h"
++#include "Stats.h"
++#include "General.h"
++#include "Streaming.h"
++#include "ModelInfo.h"
++#include "ModelIndices.h"
++#include "VehicleModelInfo.h"
++#include "HandlingMgr.h"
++#include "VisibilityPlugins.h"
++#include "World.h"
++#include "WaterLevel.h"
++#include "Zones.h"
++#include "CarCtrl.h"
++#include "PlayerPed.h"
++#include "Automobile.h"
++#include "Bike.h"
++#include "Boat.h"
++#include "Pools.h"
++#include "skeleton.h"
++
++namespace OrthrosExtras
++{
++static bool
++French()
++{
++	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
++}
++
++static const char *
++Tr(const char *en, const char *fr)
++{
++	return French() ? fr : en;
++}
++
++// ---------------------------------------------------------------- the vehicles
++enum {
++	CAT_SPORT, CAT_MUSCLE, CAT_SALOON, CAT_SUV, CAT_VAN, CAT_TRUCK, CAT_SERVICE, CAT_TAXI, CAT_SPECIAL, CAT_RACE,
++	CAT_BIKE, CAT_BOAT, CAT_AIR, NUM_CATS
++};
++static const char *const catNames[NUM_CATS][2] = {
++	{ "Sports cars", "Voitures de sport" },
++	{ "Muscle cars", "Muscle cars" },
++	{ "Saloons and coupes", "Berlines et coupés" },
++	{ "4x4s and off-road", "4x4 et tout-terrain" },
++	{ "Vans and light trucks", "Utilitaires" },
++	{ "Trucks and buses", "Poids lourds et bus" },
++	{ "Police, rescue and army", "Police, secours et armée" },
++	{ "Taxis", "Taxis" },
++	{ "Special", "Spéciaux" },
++	{ "Racing", "Course" },
++	{ "Motorbikes", "Deux-roues" },
++	{ "Boats", "Bateaux" },
++	{ "Helicopters and planes", "Hélicoptères et avions" },
++};
++
++// (what is special about a vehicle, in this order; a mission's note not in a shared world, which has none)
++enum {
++	N_ROCKETS = 1 << 0, N_GUN = 1 << 1, N_CANNON = 1 << 2, N_PROOF = 1 << 3, N_WATER_CANNON = 1 << 4, N_FLOATS = 1 << 5,
++	N_SEAPLANE = 1 << 6, N_SIREN = 1 << 7, N_JINGLE = 1 << 8, N_ARMY = 1 << 9, N_ARMOURED = 1 << 10, N_NEWS = 1 << 11,
++	N_BAND = 1 << 12, N_CUBANS = 1 << 13, N_GOLF = 1 << 14, N_TUG = 1 << 15, N_SAIL = 1 << 16, N_FISHING = 1 << 17,
++	N_STADIUM_RACE = 1 << 18, N_STADIUM_DERBY = 1 << 19, N_VIGILANTE = 1 << 20, N_FIREFIGHTER = 1 << 21,
++	N_PARAMEDIC = 1 << 22, N_TAXI = 1 << 23, N_PIZZA = 1 << 24, N_ICE_CREAM = 1 << 25,
++};
++static const struct { uint32 bit; const char *en, *fr; bool mission; } notes[] = {
++	{ N_ROCKETS, "Armed: machine gun and rockets", "Armé : mitrailleuse et roquettes", false },
++	{ N_GUN, "Armed: machine gun", "Armé : mitrailleuse", false },
++	{ N_CANNON, "Armed: cannon", "Armé : canon", false },
++	{ N_PROOF, "Bullet and explosion proof", "Insensible aux balles et aux explosions", false },
++	{ N_WATER_CANNON, "Water cannon", "Lance à eau", false },
++	{ N_FLOATS, "Lands on water", "Se pose sur l'eau", false },
++	{ N_SEAPLANE, "Seaplane: takes off from water", "Hydravion : décolle de l'eau", false },
++	{ N_SIREN, "Siren", "Sirène", false },
++	{ N_JINGLE, "The ice cream van's tune", "La musique du marchand de glaces", false },
++	{ N_ARMY, "Army truck", "Camion de l'armée", false },
++	{ N_ARMOURED, "Armoured van", "Fourgon blindé", false },
++	{ N_NEWS, "The TV news' helicopter", "L'hélicoptère de la télévision", false },
++	{ N_BAND, "The band Love Fist's limousine", "La limousine du groupe Love Fist", false },
++	{ N_CUBANS, "The Cuban gang's car", "La voiture du gang cubain", false },
++	{ N_GOLF, "Golf cart", "Voiturette de golf", false },
++	{ N_TUG, "Airport baggage tug", "Tracteur à bagages d'aéroport", false },
++	{ N_SAIL, "Sailing boat", "Voilier", false },
++	{ N_FISHING, "Fishing boat", "Bateau de pêche", false },
++	{ N_STADIUM_RACE, "The stadium's race car", "Voiture de course du stade", false },
++	{ N_STADIUM_DERBY, "The stadium's derby car", "Voiture du derby du stade", false },
++	{ N_VIGILANTE, "Vigilante missions", "Missions de justicier", true },
++	{ N_FIREFIGHTER, "Firefighter missions", "Missions de pompier", true },
++	{ N_PARAMEDIC, "Paramedic missions", "Missions d'ambulancier", true },
++	{ N_TAXI, "Taxi missions", "Missions de taxi", true },
++	{ N_PIZZA, "Pizza deliveries", "Livraisons de pizzas", true },
++	{ N_ICE_CREAM, "Ice cream sales", "Vente de glaces", true },
++};
++
++// (each by its model's name; its label the game's own name for it — the game's text, its key in the model's
++// definition —, a suffix telling apart those whose names are the same)
++struct VehicleDef { const char *model; int8 cat; const char *suffix[2]; uint32 notes; };
++static const VehicleDef vehicles[] = {
++	{ "banshee", CAT_SPORT, { nil, nil }, 0 },
++	{ "cheetah", CAT_SPORT, { nil, nil }, 0 },
++	{ "comet", CAT_SPORT, { nil, nil }, 0 },
++	{ "deluxo", CAT_SPORT, { nil, nil }, 0 },
++	{ "infernus", CAT_SPORT, { nil, nil }, 0 },
++	{ "stinger", CAT_SPORT, { nil, nil }, 0 },
++	{ "pheonix", CAT_MUSCLE, { nil, nil }, 0 },
++	{ "sabre", CAT_MUSCLE, { nil, nil }, 0 },
++	{ "sabretur", CAT_MUSCLE, { nil, nil }, 0 },
++	{ "stallion", CAT_MUSCLE, { nil, nil }, 0 },
++	{ "voodoo", CAT_MUSCLE, { nil, nil }, 0 },
++	{ "admiral", CAT_SALOON, { nil, nil }, 0 },
++	{ "blistac", CAT_SALOON, { nil, nil }, 0 },
++	{ "esperant", CAT_SALOON, { nil, nil }, 0 },
++	{ "glendale", CAT_SALOON, { nil, nil }, 0 },
++	{ "greenwoo", CAT_SALOON, { nil, nil }, 0 },
++	{ "hermes", CAT_SALOON, { nil, nil }, 0 },
++	{ "idaho", CAT_SALOON, { nil, nil }, 0 },
++	{ "manana", CAT_SALOON, { nil, nil }, 0 },
++	{ "oceanic", CAT_SALOON, { nil, nil }, 0 },
++	{ "peren", CAT_SALOON, { nil, nil }, 0 },
++	{ "regina", CAT_SALOON, { nil, nil }, 0 },
++	{ "sentinel", CAT_SALOON, { nil, nil }, 0 },
++	{ "sentxs", CAT_SALOON, { nil, nil }, 0 },
++	{ "virgo", CAT_SALOON, { nil, nil }, 0 },
++	{ "washing", CAT_SALOON, { nil, nil }, 0 },
++	{ "bfinject", CAT_SUV, { nil, nil }, 0 },
++	{ "landstal", CAT_SUV, { nil, nil }, 0 },
++	{ "mesa", CAT_SUV, { nil, nil }, 0 },
++	{ "patriot", CAT_SUV, { nil, nil }, 0 },
++	{ "rancher", CAT_SUV, { nil, nil }, 0 },
++	{ "sandking", CAT_SUV, { nil, nil }, 0 },
++	{ "benson", CAT_VAN, { nil, nil }, 0 },
++	{ "bobcat", CAT_VAN, { nil, nil }, 0 },
++	{ "boxville", CAT_VAN, { nil, nil }, 0 },
++	{ "burrito", CAT_VAN, { nil, nil }, 0 },
++	{ "moonbeam", CAT_VAN, { nil, nil }, 0 },
++	{ "mule", CAT_VAN, { nil, nil }, 0 },
++	{ "pony", CAT_VAN, { nil, nil }, 0 },
++	{ "rumpo", CAT_VAN, { nil, nil }, 0 },
++	{ "securica", CAT_VAN, { nil, nil }, N_ARMOURED },
++	{ "spand", CAT_VAN, { nil, nil }, 0 },
++	{ "walton", CAT_VAN, { nil, nil }, 0 },
++	{ "yankee", CAT_VAN, { nil, nil }, 0 },
++	{ "bus", CAT_TRUCK, { nil, nil }, 0 },
++	{ "coach", CAT_TRUCK, { nil, nil }, 0 },
++	{ "flatbed", CAT_TRUCK, { nil, nil }, 0 },
++	{ "linerun", CAT_TRUCK, { nil, nil }, 0 },
++	{ "packer", CAT_TRUCK, { nil, nil }, 0 },
++	{ "trash", CAT_TRUCK, { nil, nil }, 0 },
++	{ "ambulan", CAT_SERVICE, { nil, nil }, N_SIREN | N_PARAMEDIC },
++	{ "barracks", CAT_SERVICE, { nil, nil }, N_ARMY | N_VIGILANTE },
++	{ "enforcer", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "fbicar", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "fbiranch", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "firetruk", CAT_SERVICE, { nil, nil }, N_WATER_CANNON | N_SIREN | N_FIREFIGHTER },
++	{ "police", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "rhino", CAT_SERVICE, { nil, nil }, N_CANNON | N_PROOF | N_VIGILANTE },
++	{ "vicechee", CAT_SERVICE, { " (Vice Squad)", " (brigade des moeurs)" }, N_SIREN | N_VIGILANTE },
++	{ "cabbie", CAT_TAXI, { nil, nil }, N_TAXI },
++	{ "kaufman", CAT_TAXI, { nil, nil }, N_TAXI },
++	{ "taxi", CAT_TAXI, { nil, nil }, N_TAXI },
++	{ "zebra", CAT_TAXI, { nil, nil }, N_TAXI },
++	{ "baggage", CAT_SPECIAL, { nil, nil }, N_TUG },
++	{ "caddy", CAT_SPECIAL, { nil, nil }, N_GOLF },
++	{ "cuban", CAT_SPECIAL, { nil, nil }, N_CUBANS },
++	{ "gangbur", CAT_SPECIAL, { nil, nil }, 0 },
++	{ "lovefist", CAT_SPECIAL, { nil, nil }, N_BAND },
++	{ "mrwhoop", CAT_SPECIAL, { nil, nil }, N_JINGLE | N_ICE_CREAM },
++	{ "romero", CAT_SPECIAL, { nil, nil }, 0 },
++	{ "stretch", CAT_SPECIAL, { nil, nil }, 0 },
++	{ "topfun", CAT_SPECIAL, { nil, nil }, 0 },
++	{ "bloodra", CAT_RACE, { nil, nil }, N_STADIUM_DERBY },
++	{ "bloodrb", CAT_RACE, { " (2)", " (2)" }, N_STADIUM_DERBY },
++	{ "hotring", CAT_RACE, { nil, nil }, N_STADIUM_RACE },
++	{ "hotrina", CAT_RACE, { " (2)", " (2)" }, N_STADIUM_RACE },
++	{ "hotrinb", CAT_RACE, { " (3)", " (3)" }, N_STADIUM_RACE },
++	{ "angel", CAT_BIKE, { nil, nil }, 0 },
++	{ "faggio", CAT_BIKE, { nil, nil }, 0 },
++	{ "freeway", CAT_BIKE, { nil, nil }, 0 },
++	{ "pcj600", CAT_BIKE, { nil, nil }, 0 },
++	{ "pizzaboy", CAT_BIKE, { nil, nil }, N_PIZZA },
++	{ "sanchez", CAT_BIKE, { nil, nil }, 0 },
++	{ "coastg", CAT_BOAT, { nil, nil }, 0 },
++	{ "dinghy", CAT_BOAT, { nil, nil }, 0 },
++	{ "jetmax", CAT_BOAT, { nil, nil }, 0 },
++	{ "marquis", CAT_BOAT, { nil, nil }, N_SAIL },
++	{ "predator", CAT_BOAT, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "reefer", CAT_BOAT, { nil, nil }, N_FISHING },
++	{ "rio", CAT_BOAT, { nil, nil }, 0 },
++	{ "speeder", CAT_BOAT, { nil, nil }, 0 },
++	{ "squalo", CAT_BOAT, { nil, nil }, 0 },
++	{ "tropic", CAT_BOAT, { nil, nil }, 0 },
++	{ "hunter", CAT_AIR, { nil, nil }, N_ROCKETS | N_VIGILANTE },
++	{ "maverick", CAT_AIR, { nil, nil }, 0 },
++	{ "polmav", CAT_AIR, { nil, nil }, N_VIGILANTE },
++	{ "seaspar", CAT_AIR, { nil, nil }, N_GUN | N_FLOATS },
++	{ "skimmer", CAT_AIR, { nil, nil }, N_SEAPLANE },
++	{ "sparrow", CAT_AIR, { nil, nil }, 0 },
++	{ "vcnmav", CAT_AIR, { nil, nil }, N_NEWS },
++};
++enum { NUM_VEHICLES = ARRAY_SIZE(vehicles), MAX_ROWS = NUM_VEHICLES + NUM_CATS };
++
++// (a vehicle's family, for its figures: on land — wheels —, on water, in the air)
++enum { F_LAND, F_WATER, F_AIR };
++
++static struct {
++	bool known;
++	int32 model[NUM_VEHICLES];  // its model's index, -1 if the game has none of that name
++	int8 family[NUM_VEHICLES];
++	float speed[NUM_VEHICLES];  // top speed, km/h (land)
++	float accel[NUM_VEHICLES], brake[NUM_VEHICLES], grip[NUM_VEHICLES], power[NUM_VEHICLES];
++	float maxSpeed, maxAccel, maxBrake, maxGrip, maxPower[3];
++} data;
++
++static CVehicleModelInfo *
++VehicleInfo(int32 v)
++{
++	return data.model[v] >= 0 ? (CVehicleModelInfo *)CModelInfo::GetModelInfo(data.model[v]) : nil;
++}
++
++static bool
++IsRealHeli(const CVehicleModelInfo *mi)
++{
++	return mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId)->Flags & HANDLING_IS_HELI;
++}
++
++// (the models' indices and figures, once: the handling data is the game's, loaded at its start)
++static void
++KnowVehicles(void)
++{
++	if (data.known)
++		return;
++	data.known = true;
++	for (int32 v = 0; v < NUM_VEHICLES; v++) {
++		int id = -1;
++		CBaseModelInfo *base = CModelInfo::GetModelInfo(vehicles[v].model, &id);
++		data.model[v] = base && base->GetModelType() == MITYPE_VEHICLE ? id : -1;
++		CVehicleModelInfo *mi = VehicleInfo(v);
++		if (mi == nil) {
++			debug("Orthros garage: no vehicle model %s\n", vehicles[v].model);
++			continue;
++		}
++		tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
++		const bool air = vehicles[v].cat == CAT_AIR;
++		data.family[v] = air ? F_AIR : mi->m_vehicleType == VEHICLE_TYPE_BOAT ? F_WATER : F_LAND;
++		// (game units: m per 1/50 s, its accelerations per wheel driven — two, or four)
++		const float wheels = h->Transmission.nDriveType == '4' ? 4.0f : 2.0f;
++		data.speed[v] = h->Transmission.fMaxVelocity * 50.0f * 3.6f;
++		data.accel[v] = h->Transmission.fEngineAcceleration * wheels;
++		data.brake[v] = h->fBrakeDeceleration;
++		data.grip[v] = h->fTractionMultiplier;
++		if (air) {
++			tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer((uint8)mi->m_handlingId);
++			data.power[v] = f ? f->fThrust : 0.0f;
++		} else
++			data.power[v] = data.accel[v];
++		if (data.family[v] == F_LAND) {
++			data.maxSpeed = Max(data.maxSpeed, data.speed[v]);
++			data.maxAccel = Max(data.maxAccel, data.accel[v]);
++			data.maxBrake = Max(data.maxBrake, data.brake[v]);
++			data.maxGrip = Max(data.maxGrip, data.grip[v]);
++		}
++		data.maxPower[data.family[v]] = Max(data.maxPower[data.family[v]], data.power[v]);
++	}
++}
++
++// (its label: the game's name for it, and the suffix telling it apart)
++static void
++Label(int32 v, wchar *out, int32 size)
++{
++	out[0] = 0;
++	CVehicleModelInfo *mi = VehicleInfo(v);
++	if (mi == nil)
++		return;
++	const wchar *name = TheText.Get(mi->m_gameName);
++	int32 n = 0;
++	for (; name && name[n] && n < size - 1; n++)
++		out[n] = name[n];
++	out[n] = 0;
++	const char *suffix = vehicles[v].suffix[French() ? 1 : 0];
++	if (suffix && n < size - 1)
++		GameText(suffix, out + n, size - n);
++}
++
++// ---------------------------------------------------------------- the garage's state
++// (a preview given up after 30 s and 300 frames both: a slow machine's frames are long, its loads take frames)
++static const double LOAD_DELAY_MS = 120.0, LOAD_GIVE_UP_MS = 30000.0;
++static const int32 LOAD_GIVE_UP_FRAMES = 300;
++static int32 garageFrame;
++static struct {
++	bool open;
++	int32 rows[MAX_ROWS]; // a vehicle (its index in `vehicles`) or a kind's heading (-1 - its kind)
++	int32 numRows, first, visibleRows = 25;
++	int32 selected = -1;  // a vehicle, -1 if none
++	double selectedAt;    // (wall time: its preview asked for a moment after, not at every row the arrows pass)
++	uint8 colour1, colour2;
++	float seenX = -1.0f, seenY = -1.0f; // (the mouse as last drawn: a move selects the row under it)
++	struct { float left, top, right, bottom; int32 row; } places[64];
++	int32 numPlaces;
++	float barLeft, barTop, barRight, barBottom, viewLeft, viewTop, viewRight, viewBottom;
++	float angle;
++	double lastTurn;
++	bool held;
++	float heldAngle;
++	int32 remembered = -1; // (the vehicle selected when it last closed: selected again at its next opening)
++	float selectedPlace[4]; // (the selected row's place as last drawn, in pixels: the checks' mouse goes there)
++	int32 placeOf = -1;     // (the vehicle drawn there)
++	struct { char model[16]; int32 index = -1; bool ok; float pos[3]; } last;
++} garage;
++
++static bool
++RowIsVehicle(int32 r)
++{
++	return r >= 0 && r < garage.numRows && garage.rows[r] >= 0;
++}
++
++static int32
++RowOf(int32 v)
++{
++	for (int32 r = 0; r < garage.numRows; r++)
++		if (garage.rows[r] == v)
++			return r;
++	return -1;
++}
++
++// (case-blind order of the labels, the game's text)
++static int32
++Compare(const wchar *a, const wchar *b)
++{
++	for (;; a++, b++) {
++		wchar x = *a >= 'a' && *a <= 'z' ? *a - 32 : *a, y = *b >= 'a' && *b <= 'z' ? *b - 32 : *b;
++		if (x != y || x == 0)
++			return (int32)x - (int32)y;
++	}
++}
++
++static void
++BuildRows(void)
++{
++	wchar labels[NUM_VEHICLES][48];
++	for (int32 v = 0; v < NUM_VEHICLES; v++)
++		Label(v, labels[v], ARRAY_SIZE(labels[v]));
++	garage.numRows = 0;
++	for (int32 c = 0; c < NUM_CATS; c++) {
++		int32 start = -1;
++		for (int32 v = 0; v < NUM_VEHICLES; v++) {
++			if (vehicles[v].cat != c || data.model[v] < 0)
++				continue;
++			if (start < 0) {
++				garage.rows[garage.numRows++] = -1 - c;
++				start = garage.numRows;
++			}
++			// (sorted by label as they come in)
++			int32 at = garage.numRows++;
++			while (at > start && Compare(labels[garage.rows[at - 1]], labels[v]) > 0) {
++				garage.rows[at] = garage.rows[at - 1];
++				at--;
++			}
++			garage.rows[at] = v;
++		}
++	}
++}
++
++// (the row shown: the list scrolled for it, a row of margin)
++static void
++ShowRow(int32 r)
++{
++	const int32 visible = Max(1, garage.visibleRows);
++	if (r - 1 < garage.first)
++		garage.first = Max(0, r - 1);
++	else if (r + 1 >= garage.first + visible)
++		garage.first = Min(Max(0, garage.numRows - visible), r + 2 - visible);
++	// (the first vehicle of the list: its kind's heading above it shown)
++	if (r == 1)
++		garage.first = 0;
++}
++
++static void
++NextColour(void)
++{
++	if (CVehicleModelInfo *mi = garage.selected >= 0 ? VehicleInfo(garage.selected) : nil)
++		mi->ChooseVehicleColour(garage.colour1, garage.colour2);
++}
++
++static void
++Select(int32 v)
++{
++	if (v == garage.selected)
++		return;
++	garage.selected = v;
++	garage.selectedAt = OrthrosMmo::Now();
++	NextColour();
++}
++
++// (from the selected vehicle, `delta` vehicles on — the headings passed over —, kept in the list)
++static void
++Step(int32 delta)
++{
++	int32 r = garage.selected >= 0 ? RowOf(garage.selected) : 0;
++	const int32 direction = delta < 0 ? -1 : 1;
++	for (int32 k = 0; k < delta * direction; k++) {
++		int32 next = r + direction;
++		while (next >= 0 && next < garage.numRows && !RowIsVehicle(next))
++			next += direction;
++		if (next < 0 || next >= garage.numRows)
++			break;
++		r = next;
++	}
++	if (RowIsVehicle(r)) {
++		Select(garage.rows[r]);
++		ShowRow(r);
++	}
++}
++
++// (the first vehicle of the previous or next kind)
++static void
++StepKind(int32 direction)
++{
++	const int32 cat = garage.selected >= 0 ? vehicles[garage.selected].cat : 0;
++	for (int32 c = cat + direction; c >= 0 && c < NUM_CATS; c += direction)
++		for (int32 r = 0; r < garage.numRows; r++)
++			if (garage.rows[r] == -1 - c && RowIsVehicle(r + 1)) {
++				Select(garage.rows[r + 1]);
++				garage.first = Min(r, Max(0, garage.numRows - garage.visibleRows));
++				return;
++			}
++}
++
++// ---------------------------------------------------------------- the models asked of the streaming
++// A model asked before the rest (a priority request, as the scripts'), not removable until let go — and a bike's
++// animations with it, asked and kept as well: the model is read only once they are in, and, asked as a mere dependency,
++// they were dropped again before its turn came (a bike's preview never ready while the game ran).
++struct Asked { bool model, anim; }; // (what the garage made not removable: given back when let go)
++
++static Asked
++Ask(int32 model)
++{
++	Asked asked = { (CStreaming::ms_aInfoForModel[model].m_flags & STREAMFLAGS_DONT_REMOVE) == 0, false };
++	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
++	if (anim != -1) {
++		asked.anim = (CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_flags & STREAMFLAGS_DONT_REMOVE) == 0;
++		CStreaming::RequestAnim(anim, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++	}
++	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++	return asked;
++}
++
++// (dropped from the queue meanwhile: asked again)
++static void
++AskAgain(int32 model)
++{
++	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
++	if (anim != -1 && CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_loadState == STREAMSTATE_NOTLOADED)
++		CStreaming::RequestAnim(anim, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++	if (CStreaming::ms_aInfoForModel[model].m_loadState == STREAMSTATE_NOTLOADED)
++		CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++}
++
++static void
++LetGo(int32 model, const Asked &asked)
++{
++	if (asked.model) {
++		CStreaming::SetModelIsDeletable(model);
++		CStreaming::SetModelTxdIsDeletable(model);
++	}
++	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
++	if (asked.anim && anim != -1) {
++		// (as SetModelIsDeletable does for a model — it takes no animation's id)
++		CStreamingInfo &info = CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM];
++		info.m_flags &= ~STREAMFLAGS_DONT_REMOVE;
++		if (info.m_loadState == STREAMSTATE_LOADED && info.m_next == nil && CStreaming::CanRemoveAnim(anim))
++			info.AddToList(&CStreaming::ms_startLoadedList);
++	}
++}
++
++// ---------------------------------------------------------------- the preview's models
++enum { P_NONE, P_LOADING, P_READY, P_FAILED };
++enum { CACHE = 4 };
++static struct Shown {
++	int32 model;
++	int32 state;
++	RpClump *clump;
++	Asked asked; // (what it asked the streaming to keep: let go when freed)
++	double since, used;
++	int32 sinceFrame, seats;
++	CVector boxMin, boxMax; // (its drawn parts' bounds, in its own frame)
++} shown[CACHE] = { { -1 }, { -1 }, { -1 }, { -1 } };
++
++static void
++FreeShown(Shown &s)
++{
++	if (s.model < 0)
++		return;
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(s.model);
++	if (s.clump) {
++		RpClumpDestroy(s.clump);
++		mi->RemoveRef();
++	}
++	LetGo(s.model, s.asked);
++	s = Shown();
++	s.model = -1;
++}
++
++static void
++FreeAllShown(void)
++{
++	for (int32 i = 0; i < CACHE; i++)
++		FreeShown(shown[i]);
++}
++
++static Shown *
++Find(int32 model)
++{
++	for (int32 i = 0; i < CACHE; i++)
++		if (shown[i].model == model && model >= 0)
++			return &shown[i];
++	return nil;
++}
++
++static void
++Start(int32 model)
++{
++	// (a free entry, else the one shown longest ago)
++	Shown *s = &shown[0];
++	for (int32 i = 0; i < CACHE; i++) {
++		if (shown[i].model < 0) {
++			s = &shown[i];
++			break;
++		}
++		if (shown[i].used < s->used)
++			s = &shown[i];
++	}
++	FreeShown(*s);
++	s->model = model;
++	s->state = P_LOADING;
++	s->since = s->used = OrthrosMmo::Now();
++	s->sinceFrame = garageFrame;
++	s->asked = Ask(model);
++}
++
++// (a copy of the model as the game's vehicles have it, without what only a moving one shows)
++static RwObject *
++GetAtomicCB(RwObject *object, void *data)
++{
++	*(RpAtomic **)data = (RpAtomic *)object;
++	return object;
++}
++
++static RpAtomic *
++FrameAtomic(RwFrame *frame)
++{
++	RpAtomic *atomic = nil;
++	if (frame)
++		RwFrameForAllObjects(frame, GetAtomicCB, &atomic);
++	return atomic;
++}
++
++static void
++Hide(RwFrame *frame)
++{
++	if (RpAtomic *atomic = FrameAtomic(frame))
++		RpAtomicSetFlags(atomic, 0);
++}
++
++static RpMaterial *
++OpaqueCB(RpMaterial *material, void *)
++{
++	((RwRGBA *)RpMaterialGetColor(material))->alpha = 255;
++	return material;
++}
++
++// (a part the game fades with its speed — a rotor's blades, a propeller —, shown whole: its geometry is the model's,
++// each vehicle sets it before it draws)
++static void
++Opaque(RwFrame *frame)
++{
++	if (RpAtomic *atomic = FrameAtomic(frame)) {
++		RpGeometry *geo = RpAtomicGetGeometry(atomic);
++		RpGeometrySetFlags(geo, RpGeometryGetFlags(geo) | rpGEOMETRYMODULATEMATERIALCOLOR);
++		RpGeometryForAllMaterials(geo, OpaqueCB, nil);
++	}
++}
++
++static RwFrame *shownNodes[CACHE][32];
++static bool Drawn(RpAtomic *atomic);
++
++// (the drawn parts' bounds, the copy at the origin: each part's bounding sphere where its frame puts it)
++static RpAtomic *
++BoundsCB(RpAtomic *atomic, void *data)
++{
++	Shown *s = (Shown *)data;
++	RpGeometry *geo = RpAtomicGetGeometry(atomic);
++	if (!Drawn(atomic) || geo == nil || geo->numMorphTargets < 1) // (librw's: fakerw has no RpGeometryGetNumMorphTargets)
++		return atomic;
++	const RwSphere *sphere = RpMorphTargetGetBoundingSphere(RpGeometryGetMorphTarget(geo, 0));
++	RwV3d centre;
++	RwV3dTransformPoints(&centre, &sphere->center, 1, RwFrameGetLTM(RpAtomicGetFrame(atomic)));
++	const CVector c(centre.x, centre.y, centre.z), r(sphere->radius, sphere->radius, sphere->radius);
++	if (s->boxMin.x > s->boxMax.x) {
++		s->boxMin = c - r;
++		s->boxMax = c + r;
++	} else {
++		s->boxMin = CVector(Min(s->boxMin.x, c.x - r.x), Min(s->boxMin.y, c.y - r.y), Min(s->boxMin.z, c.z - r.z));
++		s->boxMax = CVector(Max(s->boxMax.x, c.x + r.x), Max(s->boxMax.y, c.y + r.y), Max(s->boxMax.z, c.z + r.z));
++	}
++	return atomic;
++}
++
++static void
++Build(Shown &s)
++{
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(s.model);
++	mi->AddRef();
++	s.clump = (RpClump *)mi->CreateInstance();
++	if (s.clump == nil) {
++		mi->RemoveRef();
++		s.state = P_FAILED;
++		return;
++	}
++	RwFrame **nodes = shownNodes[&s - shown];
++	memset(nodes, 0, sizeof(shownNodes[0]));
++	CClumpModelInfo::FillFrameArray(s.clump, nodes);
++	if (mi->m_vehicleType == VEHICLE_TYPE_CAR) {
++		// (the left wheels turned round, as the game's cars have them — CAutomobile::PreRender)
++		static const int32 left[] = { CAR_WHEEL_LF, CAR_WHEEL_LM, CAR_WHEEL_LB };
++		for (int32 n : left) {
++			if (nodes[n] == nil)
++				continue;
++			CMatrix mat;
++			mat.Attach(RwFrameGetMatrix(nodes[n]));
++			const CVector pos = mat.GetPosition();
++			mat.SetRotate(0.0f, 0.0f, PI);
++			mat.Scale(mi->m_wheelScale);
++			mat.Translate(pos);
++			mat.UpdateRW();
++		}
++		// (a helicopter's wheels hidden as its constructor hides them — the Hunter keeps its front ones —, its blurred
++		// blades too)
++		if (IsRealHeli(mi)) {
++			Hide(nodes[CAR_WHEEL_LB]);
++			Hide(nodes[CAR_WHEEL_RB]);
++			if (s.model != MI_HUNTER) {
++				Hide(nodes[CAR_WHEEL_LF]);
++				Hide(nodes[CAR_WHEEL_RF]);
++			}
++			Hide(nodes[CAR_WINDSCREEN]);
++			Hide(nodes[CAR_BUMP_REAR]);
++		}
++	} else if (mi->m_vehicleType == VEHICLE_TYPE_BOAT && s.model == MI_SKIMMER)
++		Hide(nodes[BOAT_WINDSCREEN]); // (the seaplane's blurred propeller)
++	RwFrame *root = RpClumpGetFrame(s.clump);
++	RwMatrixSetIdentity(RwFrameGetMatrix(root));
++	RwFrameUpdateObjects(root);
++	s.boxMin = CVector(1.0f, 1.0f, 1.0f);
++	s.boxMax = CVector(-1.0f, -1.0f, -1.0f);
++	RpClumpForAllAtomics(s.clump, BoundsCB, &s);
++	if (s.boxMin.x > s.boxMax.x) {
++		s.boxMin = CVector(-2.0f, -2.0f, -1.0f);
++		s.boxMax = CVector(2.0f, 2.0f, 1.0f);
++	}
++	s.seats = CVehicleModelInfo::GetMaximumNumberOfPassengersFromNumberOfDoors(s.model) + 1;
++	s.state = P_READY;
++}
++
++static void
++PollShown(void)
++{
++	const double now = OrthrosMmo::Now();
++	garageFrame++;
++	const int32 want = garage.selected >= 0 && now - garage.selectedAt >= LOAD_DELAY_MS ? data.model[garage.selected] : -1;
++	if (want >= 0 && Find(want) == nil)
++		Start(want);
++	// (the game paused under the garage, its streaming idle — CStreaming::Update returns at once —: the requests read
++	// all the same, a step a frame, as Update would)
++	for (int32 i = 0; i < CACHE; i++)
++		if (shown[i].model >= 0 && shown[i].state == P_LOADING && CTimer::GetIsPaused()) {
++			CStreaming::LoadRequestedModels();
++			break;
++		}
++	for (int32 i = 0; i < CACHE; i++) {
++		Shown &s = shown[i];
++		if (s.model < 0)
++			continue;
++		if (s.model == want)
++			s.used = now;
++		if (s.state != P_LOADING)
++			continue;
++		if (CStreaming::HasModelLoaded(s.model))
++			Build(s);
++		else if (now - s.since > LOAD_GIVE_UP_MS && garageFrame - s.sinceFrame > LOAD_GIVE_UP_FRAMES)
++			s.state = P_FAILED;
++		else
++			AskAgain(s.model);
++	}
++}
++
++static int32
++PreviewState(void)
++{
++	if (garage.selected < 0)
++		return P_NONE;
++	Shown *s = Find(data.model[garage.selected]);
++	return s ? s->state : P_LOADING;
++}
++
++// (the parts drawn, the windows and other see-through ones last: what the game's vehicle callbacks draw near the
++// camera, without them — they sort into the world's lists and pick a detail by distance)
++struct Parts { RpAtomic *list[96]; bool last[96]; int32 n; };
++
++static bool
++Drawn(RpAtomic *atomic)
++{
++	if (!(RpAtomicGetFlags(atomic) & rpATOMICRENDER))
++		return false;
++	const RpAtomicCallBackRender cb = RpAtomicGetRenderCallBack(atomic);
++	return cb != CVisibilityPlugins::RenderVehicleReallyLowDetailCB && cb != CVisibilityPlugins::RenderVehicleReallyLowDetailCB_BigVehicle &&
++	       cb != CVisibilityPlugins::RenderVehicleLowDetailCB_BigVehicle && cb != CVisibilityPlugins::RenderVehicleLowDetailAlphaCB_BigVehicle &&
++	       cb != CVisibilityPlugins::RenderVehicleLoDetailCB_Boat;
++}
++
++static RpAtomic *
++CollectCB(RpAtomic *atomic, void *data)
++{
++	Parts *parts = (Parts *)data;
++	if (!Drawn(atomic) || parts->n >= (int32)ARRAY_SIZE(parts->list))
++		return atomic;
++	const RpAtomicCallBackRender cb = RpAtomicGetRenderCallBack(atomic);
++	const bool last = cb == CVisibilityPlugins::RenderVehicleHiDetailAlphaCB || cb == CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_BigVehicle ||
++	                  cb == CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_Boat || cb == CVisibilityPlugins::RenderVehicleRotorAlphaCB ||
++	                  cb == CVisibilityPlugins::RenderVehicleTailRotorAlphaCB || (CVisibilityPlugins::GetAtomicId(atomic) & ATOMIC_FLAG_DRAWLAST);
++	parts->list[parts->n] = atomic;
++	parts->last[parts->n] = last;
++	parts->n++;
++	return atomic;
++}
++
++// (the model filling the panel whatever its turn, its centre at the panel's, leaning back a little — its roof seen —,
++// turned `angle` degrees from facing the viewer)
++static void
++RenderShown(Shown &s, float left, float top, float right, float bottom, float angle)
++{
++	PreviewView view;
++	if (!PreviewCamera(&view))
++		return;
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(s.model);
++	const float lean = DEGTORAD(16.0f), a = DEGTORAD(angle);
++	// (turning about its height, it spans its footprint's diagonal across, and its height plus that footprint's lean up)
++	const CVector centre = (s.boxMin + s.boxMax) * 0.5f, half = (s.boxMax - s.boxMin) * 0.5f;
++	const float across = Sqrt(half.x * half.x + half.y * half.y), tall = half.z * Cos(lean) + across * Sin(lean);
++	const float pixelsPerMetre = Min((right - left) / (2.0f * across), (bottom - top) / (2.0f * tall)) * 0.94f;
++	const float distance = SCREEN_HEIGHT / (2.0f * pixelsPerMetre * view.viewY);
++	const CVector at = PreviewPoint(view, (left + right) / 2.0f, (top + bottom) / 2.0f, distance);
++	const CVector toViewer = -view.at;
++	const CVector up = view.up * Cos(lean) + toViewer * Sin(lean);
++	const CVector facing = toViewer * Cos(lean) - view.up * Sin(lean);
++	const CVector side = CrossProduct(facing, up);
++	const CVector forward = facing * Cos(a) + side * Sin(a);
++	const CVector rightAxis = CrossProduct(forward, up);
++	const CVector pos = at - (rightAxis * centre.x + forward * centre.y + up * centre.z);
++	RwFrame *frame = RpClumpGetFrame(s.clump);
++	RwMatrix *mat = RwFrameGetMatrix(frame);
++	mat->right.x = rightAxis.x; mat->right.y = rightAxis.y; mat->right.z = rightAxis.z;
++	mat->up.x = forward.x; mat->up.y = forward.y; mat->up.z = forward.z;
++	mat->at.x = up.x; mat->at.y = up.y; mat->at.z = up.z;
++	mat->pos.x = pos.x; mat->pos.y = pos.y; mat->pos.z = pos.z;
++	RwMatrixUpdate(mat);
++	RwFrameUpdateObjects(frame);
++
++	mi->SetVehicleColour(garage.colour1, garage.colour2);
++	RwFrame **nodes = shownNodes[&s - shown];
++	if (mi->m_vehicleType == VEHICLE_TYPE_CAR && IsRealHeli(mi)) {
++		Opaque(nodes[CAR_BONNET]);
++		Opaque(nodes[CAR_BOOT]);
++	} else if (s.model == MI_SKIMMER)
++		Opaque(nodes[BOAT_MOVING]);
++
++	static Parts parts;
++	parts.n = 0;
++	RpClumpForAllAtomics(s.clump, CollectCB, &parts);
++	// (over the game's world: its depth cleared, the list's backdrop drawn already)
++	RwRGBA black = { 0, 0, 0, 255 };
++	RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
++	BeginPreviewLight(view);
++	for (int32 pass = 0; pass < 2; pass++)
++		for (int32 i = 0; i < parts.n; i++)
++			if (parts.last[i] == (pass == 1))
++				AtomicDefaultRenderCallBack(parts.list[i]);
++	EndPreviewLight();
++}
++
++// ---------------------------------------------------------------- making the vehicle
++static void
++Tell(const char *en, const char *fr)
++{
++	static wchar text[128];
++	GameText(Tr(en, fr), text, ARRAY_SIZE(text));
++	CHud::SetHelpMessage(text, true);
++}
++
++// (in front of the player — of the player's vehicle —, its driver's side turned to him; on the ground there, on the
++// water where there is water above it)
++static bool
++Spawn(int32 v)
++{
++	strncpy(garage.last.model, vehicles[v].model, sizeof(garage.last.model) - 1);
++	garage.last.ok = false;
++	const int32 model = data.model[v];
++	garage.last.index = model;
++	CPlayerPed *ped = FindPlayerPed();
++	if (model < 0 || ped == nil || ped->DyingOrDead() || CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING) {
++		Tell("Not now", "Pas maintenant");
++		return false;
++	}
++	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 1) {
++		Tell("Too many vehicles around", "Trop de véhicules alentour");
++		return false;
++	}
++	// (the model loaded: Make waits for it — in the browser a read now may not end now, its bytes not in the page yet)
++	if (!CStreaming::HasModelLoaded(model))
++		return false;
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
++
++	CVehicle *base = ped->InVehicle() ? ped->m_pMyVehicle : nil;
++	CVector from = base ? base->GetPosition() : ped->GetPosition();
++	CVector forward = base ? base->GetForward() : ped->GetForward();
++	forward.z = 0.0f;
++	if (forward.MagnitudeSqr() < 0.01f)
++		forward = CVector(0.0f, 1.0f, 0.0f);
++	forward.Normalise();
++	const CColModel *own = base ? base->GetColModel() : nil;
++	const CColModel *col = mi->GetColModel();
++	const float ahead = own ? own->boundingBox.max.y : 0.5f;
++	const float halfWidth = col ? Max(-col->boundingBox.min.x, col->boundingBox.max.x) : 1.5f;
++	CVector pos = from + forward * (ahead + halfWidth + 1.5f);
++
++	CVehicle *vehicle;
++	if (CModelInfo::IsBoatModel(model))
++		vehicle = new CBoat(model, RANDOM_VEHICLE);
++	else if (CModelInfo::IsBikeModel(model)) {
++		CBike *bike = new CBike(model, RANDOM_VEHICLE);
++		bike->bIsStanding = true;
++		vehicle = bike;
++	} else
++		vehicle = new CAutomobile(model, RANDOM_VEHICLE);
++	if (vehicle == nil)
++		return false;
++
++	bool found = false;
++	const float groundZ = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, from.z + 3.0f, &found);
++	float waterZ = -100.0f;
++	const bool water = CWaterLevel::GetWaterLevel(pos.x, pos.y, from.z + 3.0f, &waterZ, true) && (!found || waterZ > groundZ);
++	if (water)
++		pos.z = waterZ + (vehicle->IsBoat() ? 0.5f : vehicle->GetDistanceFromCentreOfMassToBaseOfModel());
++	else
++		pos.z = (found ? groundZ : from.z - 1.0f) + vehicle->GetDistanceFromCentreOfMassToBaseOfModel() + 0.1f;
++	// (its forward to the player's left: its left side, the driver's, faces him)
++	vehicle->SetHeading(atan2f(-forward.x, forward.y) + HALFPI);
++	vehicle->SetPosition(pos);
++	vehicle->SetStatus(STATUS_ABANDONED);
++	vehicle->m_nDoorLock = CARLOCK_UNLOCKED;
++	vehicle->bHasBeenOwnedByPlayer = true;
++	vehicle->bEngineOn = false;
++	vehicle->m_currentColour1 = garage.colour1;
++	vehicle->m_currentColour2 = garage.colour2;
++	vehicle->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
++	if (!vehicle->IsBoat()) {
++		CCarCtrl::JoinCarWithRoadSystem(vehicle);
++		vehicle->AutoPilot.m_nCarMission = MISSION_NONE;
++		vehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
++	}
++	CWorld::Add(vehicle);
++	CStats::CheatedCount += 1000;
++	CPad::bHasPlayerCheated = true;
++	garage.last.ok = true;
++	garage.last.pos[0] = pos.x;
++	garage.last.pos[1] = pos.y;
++	garage.last.pos[2] = pos.z;
++	debug("Orthros garage: %s at %.1f %.1f %.1f%s\n", vehicles[v].model, pos.x, pos.y, pos.z, water ? " (water)" : "");
++	return true;
++}
++
++// (the vehicle made now if its model is loaded — the preview's, most of the time —, else as soon as it is: asked of the
++// streaming, kept until then, given up after 30 s and 300 frames both, as a preview)
++static struct {
++	int32 v = -1;
++	int32 frames;
++	double since;
++	uint8 colour1, colour2;
++	Asked asked;
++} pending;
++
++static void
++EndPending(void)
++{
++	if (pending.v >= 0)
++		LetGo(data.model[pending.v], pending.asked);
++	pending.v = -1;
++}
++
++static void
++Make(int32 v)
++{
++	if (v < 0 || data.model[v] < 0)
++		return;
++	EndPending();
++	const int32 model = data.model[v];
++	if (CStreaming::HasModelLoaded(model)) {
++		Spawn(v);
++		return;
++	}
++	pending.v = v;
++	pending.frames = 0;
++	pending.since = OrthrosMmo::Now();
++	pending.colour1 = garage.colour1;
++	pending.colour2 = garage.colour2;
++	pending.asked = Ask(model);
++	strncpy(garage.last.model, vehicles[v].model, sizeof(garage.last.model) - 1);
++	garage.last.ok = false;
++}
++
++void
++GarageProcess()
++{
++	if (pending.v < 0)
++		return;
++	const int32 model = data.model[pending.v];
++	if (CStreaming::HasModelLoaded(model)) {
++		garage.colour1 = pending.colour1;
++		garage.colour2 = pending.colour2;
++		Spawn(pending.v);
++		EndPending();
++	} else if (++pending.frames > LOAD_GIVE_UP_FRAMES && OrthrosMmo::Now() - pending.since > LOAD_GIVE_UP_MS) {
++		Tell("That vehicle could not be loaded", "Ce véhicule n'a pas pu être chargé");
++		EndPending();
++	} else
++		AskAgain(model);
++}
++
++// (the list closed first — the game going on again —, then the vehicle made)
++static void
++Choose(int32 v)
++{
++	if (v < 0)
++		return;
++	CloseList();
++	Make(v);
++}
++
++// ---------------------------------------------------------------- input
++static void GarageDraw(void);
++static void GarageKey(int32 key);
++static void GarageClick(float x, float y);
++static void GarageWheel(int32 steps);
++static void GarageClosed(void);
++
++static const List garageList = {
++	{ "GARAGE", "GARAGE" },
++	{ "Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  Esc: close",
++	  "Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  Echap : fermer" },
++	0, true, 1.0f, 0.0f, nil, nil, nil, GarageDraw, GarageKey, GarageClick, GarageWheel, GarageClosed,
++};
++
++static void
++GarageKey(int32 key)
++{
++	switch (key) {
++	case rsUP: case rsPADUP: Step(-1); break;
++	case rsDOWN: case rsPADDOWN: Step(1); break;
++	case rsPGUP: case rsPADPGUP: Step(-Max(1, garage.visibleRows - 2)); break;
++	case rsPGDN: case rsPADPGDN: Step(Max(1, garage.visibleRows - 2)); break;
++	case rsHOME: case rsPADHOME: Step(-MAX_ROWS); break;
++	case rsEND: case rsPADEND: Step(MAX_ROWS); break;
++	case rsLEFT: case rsPADLEFT: StepKind(-1); break;
++	case rsRIGHT: case rsPADRIGHT: StepKind(1); break;
++	case rsENTER: case rsPADENTER: Choose(garage.selected); break;
++	case rsESC: case rsBACKSP: CloseList(); break;
++	case 'c': case 'C': NextColour(); break;
++	default: break;
++	}
++}
++
++static void
++GarageClick(float x, float y)
++{
++	if (x >= garage.barLeft && x <= garage.barRight && y >= garage.barTop && y <= garage.barBottom && garage.numRows > garage.visibleRows) {
++		// (the scrollbar: the list where it was clicked)
++		const float f = Clamp((y - garage.barTop) / (garage.barBottom - garage.barTop), 0.0f, 1.0f);
++		garage.first = Clamp((int32)(f * garage.numRows - garage.visibleRows / 2), 0, Max(0, garage.numRows - garage.visibleRows));
++		return;
++	}
++	if (x >= garage.viewLeft && x <= garage.viewRight && y >= garage.viewTop && y <= garage.viewBottom) {
++		NextColour();
++		return;
++	}
++	for (int32 i = 0; i < garage.numPlaces; i++) {
++		const auto &p = garage.places[i];
++		if (x >= p.left && x <= p.right && y >= p.top && y <= p.bottom && RowIsVehicle(p.row)) {
++			Choose(garage.rows[p.row]);
++			return;
++		}
++	}
++}
++
++static void
++GarageWheel(int32 steps)
++{
++	garage.first = Clamp(garage.first + steps * 3, 0, Max(0, garage.numRows - garage.visibleRows));
++}
++
++static void
++GarageClosed(void)
++{
++	garage.open = false;
++	garage.remembered = garage.selected;
++	FreeAllShown();
++}
++
++void
++ToggleGarage()
++{
++	if (FrontEndMenuManager.m_bMenuActive)
++		return;
++	if (IsListOpen(&garageList)) {
++		CloseList();
++		return;
++	}
++	KnowVehicles();
++	BuildRows();
++	garage.selected = -1;
++	garage.first = 0;
++	garage.held = false;
++	OpenList(&garageList);
++	if (!IsListOpen(&garageList))
++		return;
++	garage.open = true;
++	ListMouse(&garage.seenX, &garage.seenY);
++	const int32 v = garage.remembered >= 0 ? garage.remembered : RowIsVehicle(1) ? garage.rows[1] : -1;
++	if (v >= 0) {
++		Select(v);
++		garage.selectedAt -= LOAD_DELAY_MS;
++		garage.first = Max(0, RowOf(v) - garage.visibleRows / 2);
++		ShowRow(RowOf(v));
++	}
++}
++
++bool
++IsGarageOpen()
++{
++	return garage.open;
++}
++
++// ---------------------------------------------------------------- drawing
++// (in the game's 640 x 448 units, kept in proportion and centred as the menus' pages are)
++static float X(float x) { return SCALE_AND_CENTER_X(x); }
++static float Y(float y) { return SCREEN_SCALE_Y(y); }
++static float W(float w) { return SCREEN_SCALE_X(w); }
++
++static const CRGBA PINK(255, 150, 225, 255), CYAN(97, 194, 247, 255), WHITE(255, 255, 255, 255), GREY(185, 185, 185, 255),
++	GREEN(25, 130, 70, 255), BLACK(0, 0, 0, 255);
++// Layout: the list at the left, the preview and its figures at the right.
++static const float LIST_L = 24.0f, LIST_R = 300.0f, LIST_T = 62.0f, LIST_B = 412.0f, ROW_H = 13.5f;
++static const float VIEW_L = 316.0f, VIEW_R = 616.0f, VIEW_T = 62.0f, VIEW_B = 232.0f;
++static const float STAT_ROW = 12.5f;
++
++static void
++Speed(float kmh, char *out, int32 size)
++{
++	if (French())
++		snprintf(out, size, "%d km/h", (int32)(kmh + 0.5f));
++	else
++		snprintf(out, size, "%d mph", (int32)(kmh / 1.609344f + 0.5f));
++}
++
++static void
++DrawList(void)
++{
++	const int32 lang = French() ? 1 : 0;
++	const float bodyTop = LIST_T, bodyBottom = LIST_B;
++	garage.visibleRows = Max(1, (int32)((bodyBottom - bodyTop) / ROW_H));
++	const int32 visible = garage.visibleRows;
++	garage.first = Clamp(garage.first, 0, Max(0, garage.numRows - visible));
++	const float left = X(LIST_L + 4.0f), right = X(LIST_R - 14.0f);
++	float mx, my;
++	ListMouse(&mx, &my);
++	const bool moved = mx != garage.seenX || my != garage.seenY;
++	garage.seenX = mx;
++	garage.seenY = my;
++	wchar text[64];
++	char line[32];
++	garage.numPlaces = 0;
++	// (a darker panel behind the list: the game shows through the lists' backdrop)
++	CSprite2d::DrawRect(CRect(X(LIST_L - 6.0f), Y(LIST_T - 4.0f), X(LIST_R + 2.0f), Y(LIST_B + 2.0f)), CRGBA(0, 0, 0, 150));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	for (int32 k = 0; k < visible && garage.first + k < garage.numRows; k++) {
++		const int32 r = garage.first + k, v = garage.rows[r];
++		const float y = bodyTop + k * ROW_H, top = Y(y) - Y(1.0f), bottom = Y(y + ROW_H) - Y(1.0f);
++		if (v < 0) {
++			// (a kind's heading: the HUD's blue, a line under it, as HELP's)
++			GameText(catNames[-1 - v][lang], text, ARRAY_SIZE(text));
++			CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++			CFont::SetScale(W(0.46f), Y(0.8f));
++			CFont::SetColor(CYAN);
++			CFont::PrintString(left - W(4.0f), Y(y), text);
++			CSprite2d::DrawRect(CRect(left - W(4.0f), Y(y + ROW_H - 2.5f), right + W(4.0f), Y(y + ROW_H - 2.5f) + Max(1.0f, Y(1.0f))),
++				CRGBA(97, 194, 247, 110));
++			continue;
++		}
++		const float rowLeft = left - W(4.0f), rowRight = right + W(4.0f);
++		if (garage.numPlaces < (int32)ARRAY_SIZE(garage.places))
++			garage.places[garage.numPlaces++] = { rowLeft, top, rowRight, bottom, r };
++		// (the mouse moved over it: selected)
++		if (moved && mx >= rowLeft && mx <= rowRight && my >= top && my <= bottom)
++			Select(v);
++		if (v == garage.selected) {
++			CSprite2d::DrawRect(CRect(rowLeft, top, rowRight, bottom), GREEN);
++			garage.selectedPlace[0] = rowLeft;
++			garage.selectedPlace[1] = top;
++			garage.selectedPlace[2] = rowRight;
++			garage.selectedPlace[3] = bottom;
++			garage.placeOf = v;
++		}
++		Label(v, text, ARRAY_SIZE(text));
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.36f), Y(0.72f));
++		CFont::SetColor(WHITE);
++		CFont::PrintString(left + W(4.0f), Y(y), text);
++		if (data.family[v] == F_LAND) {
++			Speed(data.speed[v], line, sizeof(line));
++			GameText(line, text, ARRAY_SIZE(text));
++			CFont::SetScale(W(0.3f), Y(0.64f));
++			CFont::SetRightJustifyOn();
++			CFont::SetColor(PINK);
++			CFont::PrintString(right, Y(y + 0.6f), text);
++			CFont::SetRightJustifyOff();
++		}
++	}
++	// (the scrollbar, as the menus' lists have theirs)
++	garage.barLeft = X(LIST_R - 8.0f);
++	garage.barRight = X(LIST_R - 3.0f);
++	garage.barTop = Y(bodyTop);
++	garage.barBottom = Y(bodyBottom);
++	if (garage.numRows > visible) {
++		CSprite2d::DrawRect(CRect(garage.barLeft, garage.barTop, garage.barRight, garage.barBottom), CRGBA(0, 0, 0, 120));
++		const float span = garage.barBottom - garage.barTop;
++		const float top = garage.barTop + span * garage.first / garage.numRows, size = Max(Y(8.0f), span * visible / garage.numRows);
++		CSprite2d::DrawRect(CRect(garage.barLeft, top, garage.barRight, Min(garage.barBottom, top + size)), PINK);
++	}
++}
++
++// (a figure: its name at the left, a bar — its share of the list's best —, its value at the right)
++static void
++DrawBar(float y, const char *name, float share, const char *value)
++{
++	wchar text[64];
++	GameText(name, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	CFont::SetColor(WHITE);
++	CFont::PrintString(X(VIEW_L + 6.0f), Y(y), text);
++	const float barL = X(VIEW_L + 112.0f), barR = X(VIEW_R - 62.0f), barT = Y(y + 2.5f), barB = Y(y + STAT_ROW - 3.0f);
++	CSprite2d::DrawRect(CRect(barL, barT, barR, barB), CRGBA(0, 0, 0, 140));
++	CSprite2d::DrawRect(CRect(barL, barT, barL + (barR - barL) * Clamp(share, 0.02f, 1.0f), barB), PINK);
++	if (value) {
++		GameText(value, text, ARRAY_SIZE(text));
++		CFont::SetRightJustifyOn();
++		CFont::SetColor(WHITE);
++		CFont::PrintString(X(VIEW_R - 6.0f), Y(y), text);
++		CFont::SetRightJustifyOff();
++	}
++}
++
++static void
++DrawLine(float y, const char *line, const CRGBA &colour)
++{
++	wchar text[128];
++	GameText(line, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	const float width = CFont::GetStringWidth(text, true), room = X(VIEW_R - 6.0f) - X(VIEW_L + 6.0f);
++	if (width > room)
++		CFont::SetScale(W(0.32f) * room / width, Y(0.66f));
++	CFont::SetColor(colour);
++	CFont::PrintString(X(VIEW_L + 6.0f), Y(y), text);
++}
++
++// (a mass the language's way: 1,600 kg or 1 600 kg)
++static void
++Mass(float kg, char *out, int32 size)
++{
++	const int32 n = (int32)(kg + 0.5f);
++	if (n >= 1000)
++		snprintf(out, size, French() ? "%d %03d kg" : "%d,%03d kg", n / 1000, n % 1000);
++	else
++		snprintf(out, size, "%d kg", n);
++}
++
++static void
++DrawPreview(void)
++{
++	const int32 lang = French() ? 1 : 0;
++	garage.viewLeft = X(VIEW_L);
++	garage.viewTop = Y(VIEW_T);
++	garage.viewRight = X(VIEW_R);
++	garage.viewBottom = Y(VIEW_B);
++	// (a darker panel behind the model, as the shared world's skins have theirs)
++	CSprite2d::DrawRect(CRect(garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110),
++		CRGBA(49, 101, 148, 120), CRGBA(49, 101, 148, 120));
++	// (and behind its name and figures)
++	CSprite2d::DrawRect(CRect(garage.viewLeft, garage.viewBottom, garage.viewRight, Y(LIST_B + 2.0f)), CRGBA(0, 0, 0, 150));
++	const int32 v = garage.selected;
++	if (v < 0)
++		return;
++	wchar text[96];
++	char line[128];
++	Shown *s = Find(data.model[v]);
++	const int32 state = PreviewState();
++	if (s && s->state == P_READY) {
++		// (a slow turn: a full one in 18 s; or held at an angle, for the checks)
++		const double now = CTimer::GetTimeInMillisecondsPauseMode();
++		if (garage.lastTurn > 0.0)
++			garage.angle = (float)fmod(garage.angle + (now - garage.lastTurn) * 0.02, 360.0);
++		garage.lastTurn = now;
++		RenderShown(*s, garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom, garage.held ? garage.heldAngle : garage.angle + 35.0f);
++		s->used = OrthrosMmo::Now();
++	} else {
++		// (the placeholder: the model on its way, or none)
++		char dots[8] = "";
++		const int32 n = (int32)(CTimer::GetTimeInMillisecondsPauseMode() / 400) % 4;
++		for (int32 i = 0; i < n; i++)
++			dots[i] = '.';
++		snprintf(line, sizeof(line), state == P_FAILED ? "%s" : "%s%s", state == P_FAILED ? Tr("No preview", "Aperçu indisponible") : Tr("Loading", "Chargement"), dots);
++		GameText(line, text, ARRAY_SIZE(text));
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.42f), Y(0.86f));
++		CFont::SetDropShadowPosition(1);
++		CFont::SetDropColor(BLACK);
++		CFont::SetColor(GREY);
++		CFont::SetCentreOn();
++		CFont::SetCentreSize(W(VIEW_R - VIEW_L));
++		CFont::PrintString(X((VIEW_L + VIEW_R) / 2.0f), Y((VIEW_T + VIEW_B) / 2.0f - 8.0f), text);
++		CFont::SetCentreOff();
++	}
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	// (another colour: the hint in the panel's corner)
++	GameText(Tr("C: colour", "C : couleur"), text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.28f), Y(0.6f));
++	CFont::SetRightJustifyOn();
++	CFont::SetColor(GREY);
++	CFont::PrintString(X(VIEW_R - 5.0f), Y(VIEW_B - 12.0f), text);
++	CFont::SetRightJustifyOff();
++
++	// (its name under it, its kind under that)
++	Label(v, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetScale(W(0.62f), Y(1.1f));
++	const float width = CFont::GetStringWidth(text, true), room = W(VIEW_R - VIEW_L - 12.0f);
++	if (width > room)
++		CFont::SetScale(W(0.62f) * room / width, Y(1.1f));
++	CFont::SetDropShadowPosition(2);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(W(VIEW_R - VIEW_L));
++	CFont::SetColor(PINK);
++	CFont::PrintString(X((VIEW_L + VIEW_R) / 2.0f), Y(VIEW_B + 4.0f), text);
++	GameText(catNames[vehicles[v].cat][lang], text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetColor(GREY);
++	CFont::PrintString(X((VIEW_L + VIEW_R) / 2.0f), Y(VIEW_B + 26.0f), text);
++	CFont::SetCentreOff();
++
++	// (its figures)
++	CVehicleModelInfo *mi = VehicleInfo(v);
++	tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
++	float y = VIEW_B + 44.0f;
++	if (data.family[v] == F_LAND) {
++		Speed(data.speed[v], line, sizeof(line));
++		DrawBar(y, Tr("Top speed", "Vitesse max"), data.speed[v] / data.maxSpeed, line);
++		y += STAT_ROW;
++		DrawBar(y, Tr("Acceleration", "Accélération"), data.accel[v] / data.maxAccel, nil);
++		y += STAT_ROW;
++		DrawBar(y, Tr("Braking", "Freinage"), data.brake[v] / data.maxBrake, nil);
++		y += STAT_ROW;
++		DrawBar(y, Tr("Grip", "Adhérence"), data.grip[v] / data.maxGrip, nil);
++		y += STAT_ROW;
++	} else {
++		DrawBar(y, Tr("Power", "Puissance"), data.power[v] / Max(0.0001f, data.maxPower[data.family[v]]), nil);
++		y += STAT_ROW;
++	}
++	char mass[24], seats[32] = "";
++	Mass(h->fMass, mass, sizeof(mass));
++	if (s && s->state == P_READY)
++		snprintf(seats, sizeof(seats), s->seats > 1 ? Tr("   -   %d seats", "   -   %d places") : Tr("   -   %d seat", "   -   %d place"), s->seats);
++	snprintf(line, sizeof(line), "%s %s%s", Tr("Mass:", "Masse :"), mass, seats);
++	DrawLine(y + 2.0f, line, WHITE);
++	y += STAT_ROW;
++	const char engine = h->Transmission.nEngineType;
++	const char *engineName = engine == 'D' ? "Diesel" : engine == 'E' ? Tr("Electric", "Électrique") : Tr("Petrol", "Essence");
++	// (the engine in lower case after the drive and gears: "Propulsion, 5 vitesses, moteur essence")
++	const char *engineLower = engine == 'D' ? "diesel" : engine == 'E' ? Tr("electric", "électrique") : Tr("petrol", "essence");
++	if (data.family[v] == F_LAND) {
++		const char drive = h->Transmission.nDriveType;
++		const char *driveName = mi->m_vehicleType == VEHICLE_TYPE_BIKE ? Tr("Rear wheel", "Roue arrière motrice")
++		                      : drive == '4' ? Tr("Four-wheel drive", "4 roues motrices")
++		                      : drive == 'F' ? Tr("Front-wheel drive", "Traction") : Tr("Rear-wheel drive", "Propulsion");
++		snprintf(line, sizeof(line), Tr("%s, %d gears, %s engine", "%s, %d vitesses, moteur %s"), driveName, h->Transmission.nNumberOfGears,
++		         engineLower);
++	} else
++		snprintf(line, sizeof(line), "%s %s", Tr("Engine:", "Moteur :"), engineName);
++	DrawLine(y + 2.0f, line, WHITE);
++	y += STAT_ROW + 3.0f;
++
++	// (what is special about it)
++	for (int32 i = 0; i < (int32)ARRAY_SIZE(notes) && y + STAT_ROW <= LIST_B + 2.0f; i++) {
++		if (!(vehicles[v].notes & notes[i].bit) || (notes[i].mission && OrthrosMmo::IsActive()))
++			continue;
++		snprintf(line, sizeof(line), "- %s", lang ? notes[i].fr : notes[i].en);
++		DrawLine(y, line, CYAN);
++		y += STAT_ROW;
++	}
++}
++
++static void
++GarageDraw(void)
++{
++	PollShown();
++	CFont::SetBackgroundOff();
++	CFont::SetPropOn();
++	CFont::SetJustifyOff();
++	CFont::SetCentreOff();
++	CFont::SetWrapx(SCREEN_WIDTH);
++	CFont::SetRightJustifyWrap(0.0f);
++	memset(garage.selectedPlace, 0, sizeof(garage.selectedPlace));
++	garage.placeOf = -1;
++	DrawList();
++	DrawPreview();
++}
++
++// ---------------------------------------------------------------- tests (?mmotest) and debug
++static int32
++VehicleNamed(const char *model)
++{
++	for (int32 v = 0; v < NUM_VEHICLES; v++)
++		if (strcasecmp(vehicles[v].model, model) == 0)
++			return v;
++	return -1;
++}
++
++bool
++GarageTestCommand(const char *cmd)
++{
++	if (strcmp(cmd, "garagemenu") == 0) {
++		ToggleGarage();
++		return true;
++	}
++	if (strncmp(cmd, "garagepick ", 11) == 0) {
++		const int32 v = VehicleNamed(cmd + 11);
++		if (v < 0 || !garage.open)
++			debug("garagepick: %s\n", v < 0 ? "no such vehicle" : "the garage is not open");
++		else {
++			Select(v);
++			ShowRow(RowOf(v));
++		}
++		return true;
++	}
++	if (strcmp(cmd, "garagecolour") == 0) {
++		NextColour();
++		return true;
++	}
++	if (strncmp(cmd, "garageturn ", 11) == 0) {
++		garage.held = strcmp(cmd + 11, "off") != 0;
++		garage.heldAngle = (float)atof(cmd + 11);
++		return true;
++	}
++	if (strcmp(cmd, "garagespawn") == 0 || strncmp(cmd, "garagespawn ", 12) == 0) {
++		int32 v = cmd[11] == ' ' ? VehicleNamed(cmd + 12) : garage.selected;
++		if (v < 0) {
++			debug("garagespawn: no vehicle\n");
++			return true;
++		}
++		if (cmd[11] == ' ') {
++			// (a vehicle named: its own colours)
++			KnowVehicles();
++			if (CVehicleModelInfo *mi = VehicleInfo(v))
++				mi->ChooseVehicleColour(garage.colour1, garage.colour2);
++		}
++		if (garage.open)
++			CloseList();
++		KnowVehicles();
++		Make(v);
++		return true;
++	}
++	return false;
++}
++
++void
++GarageDebug()
++{
++	int32 cached = 0;
++	for (int32 i = 0; i < CACHE; i++)
++		cached += shown[i].model >= 0;
++	int32 count = 0;
++	for (int32 r = 0; r < garage.numRows; r++)
++		count += RowIsVehicle(r);
++	// (the vehicles of the last one's model within 10 m of where it was made: it is in the world)
++	int32 here = 0;
++	const CVector made(garage.last.pos[0], garage.last.pos[1], garage.last.pos[2]);
++	for (int32 i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0 && garage.last.ok; i--) {
++		CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
++		if (vehicle && vehicle->GetModelIndex() == garage.last.index && (vehicle->GetPosition() - made).Magnitude() < 10.0f)
++			here++;
++	}
++	static const char *const states[] = { "none", "loading", "ready", "failed" };
++	OrthrosMmo::DebugAppend(",\"garage\":{\"open\":%s,\"listOpen\":%s,\"rows\":%d,\"vehicles\":%d,\"first\":%d,\"visible\":%d,"
++	                        "\"selected\":\"%s\",\"preview\":\"%s\",\"cached\":%d,\"colours\":[%d,%d],\"place\":[%.0f,%.0f,%.0f,%.0f],"
++	                        "\"placeOf\":\"%s\",\"screen\":[%d,%d],\"pending\":\"%s\",\"last\":{\"model\":\"%s\",\"index\":%d,\"ok\":%s,\"pos\":[%.2f,%.2f,%.2f],\"here\":%d}}",
++	                        garage.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", garage.numRows, count, garage.first,
++	                        garage.visibleRows, garage.selected >= 0 ? vehicles[garage.selected].model : "", states[PreviewState()], cached,
++	                        garage.colour1, garage.colour2, garage.selectedPlace[0], garage.selectedPlace[1], garage.selectedPlace[2],
++	                        garage.selectedPlace[3], garage.placeOf >= 0 ? vehicles[garage.placeOf].model : "", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, pending.v >= 0 ? vehicles[pending.v].model : "", garage.last.model, garage.last.index,
++	                        garage.last.ok ? "true" : "false", garage.last.pos[0], garage.last.pos[1], garage.last.pos[2], here);
++}
++}
++#endif
+diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
+index cdc2eccd..043a7074 100644
+--- a/src/skel/sdl2/sdl2.cpp
++++ b/src/skel/sdl2/sdl2.cpp
+@@ -1355,7 +1355,14 @@ void inputEventHandler() {
+                 mouseRelX += event.motion.xrel;
+                 mouseRelY += event.motion.yrel;
+                 break;
+-            case SDL_MOUSEWHEEL: scrollCB(event.wheel.x, event.wheel.y); break;
++            case SDL_MOUSEWHEEL:
++#ifdef ORTHROS_EXTRAS
++                // (a list over the game scrolls: the wheel is its own, not the game's)
++                if (OrthrosExtras::ListWheel(event.wheel.y))
++                    break;
++#endif
++                scrollCB(event.wheel.x, event.wheel.y);
++                break;
+ #ifdef ORTHROS_EXTRAS
+             // (a click on the cheat list or on a shared world's list, at the click whatever the frame rate)
+             case SDL_MOUSEBUTTONDOWN:

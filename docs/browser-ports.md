@@ -1162,6 +1162,10 @@ ADF (the radio stations, the ambiences) is opened with `MPG123_FUZZY` in the bro
 byte estimate instead of reading every frame from the file's start (docs/slow-network.md "A radio tuned at its
 position": the rules, and the learned order's reset that goes with the release). Pinned at their install, as r3.
 
+`revc-web-e312f97-plus-r5` adds `revc-orthros-garage.patch` (2026-11-29) on top of `-plus-r4`'s: Orthros' edition's
+GARAGE (D137, "Orthros' modified Vice City" below), all under `ORTHROS_EXTRAS` — the reVC card keeps r4 (the patch
+changes nothing without the option). Nothing it changes is read at the start: no learned order or launch set reset.
+
 The fork's commits make the desktop build a browser one, nothing about a game (all under `__EMSCRIPTEN__`):
 
 - **One thread, the browser's turn**: the game's main loop is kept as it is; with JSPI its
@@ -1271,13 +1275,14 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r1`: the same fork commit as reVC's `revc-web-e312f97-r1`, built with
+runs the release `revc-web-e312f97-plus-r5` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
 
 - **HELP**, a cheat code like the game's (typed while playing, story or free mode): the game pauses under a list of
-  its 62 cheats — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones) — by
+  its 63 codes — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and
+  Orthros' `GARAGE` (below) — by
   kind (weapons and health, police, vehicles, traffic and driving, weather and time, pedestrians, Tommy, other),
   sorted, each with what it does, in English or French as the game (the French accents at the codes the game's French
   text uses). The game's fonts and colours: the menu's pink title, the HUD's blue for the kinds, the codes in white,
@@ -1287,6 +1292,29 @@ the page starts it as any re3 version (no `modes`).
   the list); that click is not the game's until released, and the mouse's moves over the list do not turn the camera.
   HELP again, Enter, Backspace or Esc close it — at the key, whatever the frame rate, and that Esc does not open the
   pause menu.
+- **GARAGE** (D137, `src/extras/orthros_garage.cpp`), a code too (typed, or its line in HELP's list clicked; in the
+  shared world also sent in the chat): every vehicle of the game one drives — 100, the airport's train, the wrecked
+  Dodo, the police's piloted helicopter and the four remote-controlled toys left out — in 13 kinds (sports cars, muscle
+  cars, saloons and coupes, 4x4s, vans, trucks and buses, police/rescue/army, taxis, special, racing, motorbikes,
+  boats, helicopters and planes), sorted by the game's own names (its text: French names in French), over the game
+  paused as HELP's list is (the same list machinery: a `List` that draws itself — `draw`, `key`, `click`, `wheel`,
+  `closed`). At the left the list (the wheel, Up/Down, Page Up/Down, Home/End, Left/Right a kind; land vehicles with
+  their top speed, km/h in French, mph in English); at the right the vehicle under the mouse (or chosen with the keys)
+  turning slowly in a preview, in the colours it will have (C or a click on the preview: the next of its colours from
+  the game's `carcols`), its name, its kind, its figures from the game's handling data — top speed, acceleration,
+  braking and grip as bars against the list's best land vehicle (power for boats and aircraft), mass, seats, drive,
+  gears, engine — and what is special about it (armed, siren, floats, the missions it starts — not in the shared
+  world, which has none). A click on a vehicle (or Enter) closes the garage and makes it in front of the player (of
+  the player's vehicle when there is one), its driver's side turned to him, unlocked, on the ground there or on the
+  water above it — wherever that is: a plane on a roof is the player's choice —, counted as a cheat in a story game.
+  The preview asks the game's streaming for the model (a priority request, as the scripts' — read before the
+  traffic's —, a bike's animations asked and kept with it — as a mere dependency they were dropped again before the
+  bike's turn: its preview never ready while the game ran —, not removable while asked, referenced while shown, four
+  kept; the game paused, the garage reads its requests itself — `CStreaming::Update` does nothing while paused; a
+  vehicle chosen before its model is in is made as soon as it is), draws a
+  copy of it in front of the game's camera over a cleared depth buffer, without its lower details, damaged parts or
+  blurred blades, the left wheels turned as the game's cars have them, in the menu's light (the shared world's skin
+  preview's helpers, now `OrthrosExtras::PreviewCamera` / `BeginPreviewLight`).
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

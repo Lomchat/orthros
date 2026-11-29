@@ -24,7 +24,9 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
 7. Garages are not personal: whatever is in any garage persists on the server; everyone can use every garage. Street
    cars despawn as in the game.
 8. "teleport" typed (like HELP) opens a list of all the game's save points; choosing one teleports there. For everyone,
-   even with a wanted level.
+   even with a wanted level. The same for the garage (D137, 2026-11-29: "ouvert à tous sans limite"): GARAGE typed or
+   "garage" sent in the chat opens it for every player, admin or not, and makes as many vehicles as asked; they are the
+   player's own, replicated as any other.
 9. Text chat on T, and names over heads.
 10. A server admin list containing lomchat; only admins may use cheats in the multiplayer, the others are refused.
 Also: combat everywhere (PvP), money / weapons / position kept except on death, a few players (not thousands),
@@ -232,7 +234,7 @@ Files and owners (one agent each during the build-up; headers `mmo.h` = hooks ca
 | mmo_entities.cpp | entities | ambient replication: local entities found by pool scan → netid; ENTITY_STATE for those near any remote player (peds 6 Hz, vehicles 10 Hz within 250 m); puppets (create when the model is loaded, kinematic ProcessControl, interpolation 100 ms behind, CanBeDeleted false); ownership: generation predicate, migration instead of removal, claim on entering a remote car, OWNER handling (puppet ↔ real conversion), law entities (wanted player's police: kept by their owner), car generators link, car parks |
 | mmo_combat.cpp | combat | shooter-authoritative damage (peds, vehicles, tyres, melee impulses, knock-off, car vs ped), shot visuals (bullet traces, sniper bullets, flame shots), projectiles, explosions and fires (each owner damages only its own entities), deaths and kill feed, pickups (dynamic ones created and taken, static ones taken) |
 | mmo_world.cpp | world | clock from the server (CClock), weather (deterministic from the clock + forced var), traffic lights on the shared clock, world cheats as absolute bits + world events, garages (records + locks, door mirror) |
-| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO |
+| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE (typed or "garage" in the chat) everyone's |
 
 ### Frame order (one main-loop iteration)
 
@@ -297,7 +299,10 @@ admin, inWorld, pos, area, health, maxHealth, infiniteSprint, stamina, money, wa
 visible, stars}], owned: {peds, vehicles}, puppets: {peds, vehicles}, lobby: {characters}, chat: [last lines],
 fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the main menu), `leave`,
 `tp <x> <y> <z>`, `weapon <id> <ammo>`, `fire` (one shot), `aim <slot>` (turn to a remote player), `car <model>`,
-`say <text>`, `cheat <code>`, `teleport <index>`, `die`, `money <n>`, `key <rsKey>`, `menu` (open the pause menu).
+`say <text>`, `cheat <code>`, `teleport <index>`, `die`, `money <n>`, `key <rsKey>`, `menu` (open the pause menu);
+the garage's (any player's, `src/extras/orthros_garage.cpp`): `garagemenu`, `garagepick <model>`, `garagecolour`,
+`garageturn <degrees>|off`, `garagespawn [model]`, its state under `garage` ({ open, listOpen, rows, vehicles,
+selected, preview, place, last: { model, index, ok, pos, here } }).
 
 ## 8. Test plan
 
@@ -311,7 +316,10 @@ fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the m
   (positions within 2 m), chat both ways, shoot → damage → death → respawn at hospital with −$100 and no weapons,
   ambient peds/cars near both present on both (same netids), owner migration when one walks away, wanted level →
   remote stars + cops visible to the other, world cheat by the admin applied on both, refused for the other, teleport
-  list, garages store/restore across clients, leave + rejoin restores state, server restart → page reconnects.
+  list, garages store/restore across clients, leave + rejoin restores state, server restart → page reconnects;
+  `vehicles` (~40 s with the joins, ~5 s of them its own): the garage opened by an ordinary player (the world not paused), the mouse over a
+  row and its click, the vehicle seen by the other as a copy; `freevehicles` (alone, the free mode): the garage over
+  the paused game, a preview read all the same.
 
 ## 9. How it was checked (2026-10-21)
 

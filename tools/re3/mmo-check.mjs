@@ -17,6 +17,9 @@
 //   world       cheats: refused for a non-admin, an admin's wanted level shown to the other (stars), world cheats on both
 //               (when the engine publishes `weather`), the teleport list
 //   garage      a car stored in a hideout by A, found there by B
+//   vehicles    the garage menu (GARAGE), everyone's: B (an ordinary player without --admins) opens it in the shared
+//               world — the game not paused —, the mouse over a row selects it, its click makes that vehicle next to
+//               B, seen by A as a copy
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -37,12 +40,15 @@
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
 //               "teleport" typed (the cheats' reader), a place chosen with the arrows and Enter, the player moved there
+//   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the garage over the paused game, the
+//               preview of a model not loaded yet ready all the same (photographed)
 // Results: one CHECK line (JSON) per check, RESULTS (JSON) at the end; exit 0 when every check passed. On a failed check
 // both pages are photographed, with their last states and logs, under /tmp/orthros-scratch/mmo-check/<run>/.
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|crowd|perks|freemode|all] [--players 2..4]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|crowd|perks|freemode|freevehicles|all]
+//     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
 // --admins: every player made an admin of the test server (its <mmo dir>/admins.json, re-read by the server) before
@@ -54,9 +60,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
-export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage']);
-/** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode']);
+export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles']);
+/** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode and
+ * freevehicles (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles']);
+/** The scenarios of one page in the free mode, without a shared world: run alone (one or both). */
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -82,9 +91,9 @@ export function parseArgs(argv) {
     return v;
   };
   const scenarios = scenarioList(opt('scenario', 'all'));
-  const freemode = scenarios.includes('freemode');
-  if (freemode && scenarios.length > 1) throw new Error('--scenario freemode: alone (one page, no shared world)');
-  const players = num('players', freemode ? 1 : 2, freemode ? 1 : 2, MAX_PLAYERS);
+  const alone = scenarios.some((s) => ALONE_SCENARIOS.includes(s));
+  if (alone && !scenarios.every((s) => ALONE_SCENARIOS.includes(s))) throw new Error(`--scenario ${ALONE_SCENARIOS.join(', ')}: alone (one page, no shared world)`);
+  const players = num('players', alone ? 1 : 2, alone ? 1 : 2, MAX_PLAYERS);
   if (scenarios.includes('crowd') && players < 3) throw new Error('--scenario crowd: --players 3 or more');
   return {
     manifest: positional[0] ?? 'vice-city-orthros',
@@ -354,7 +363,7 @@ async function main() {
     }
     const [A, B] = clients;
     console.log('PLAYERS', JSON.stringify(clients.map((c) => ({ tag: c.tag, username: c.username, name: c.name, world: c.world }))));
-    if (!A.world?.enabled && !o.scenarios.includes('freemode')) throw new Error(`the server's world for ${o.manifest} is not enabled: ${JSON.stringify(A.world)}`);
+    if (!A.world?.enabled && !o.scenarios.some((s) => ALONE_SCENARIOS.includes(s))) throw new Error(`the server's world for ${o.manifest} is not enabled: ${JSON.stringify(A.world)}`);
     if (o.admins) {
       if (!adminsPathAllowed(o.admins)) throw new Error(`--admins ${o.admins}: not the live server's state — give the test server's <mmo dir>/admins.json`);
       let list = []; try { list = JSON.parse(fs.readFileSync(o.admins, 'utf8')); } catch { /* new */ }
@@ -441,7 +450,7 @@ async function main() {
       }
       return { ok: false };
     }
-    const freeOnly = o.scenarios.includes('freemode'); // (the free mode: no shared world joined)
+    const freeOnly = o.scenarios.some((s) => ALONE_SCENARIOS.includes(s)); // (the free mode: no shared world joined)
     for (const c of freeOnly ? [] : clients) {
       const r = await join(c);
       c.slot = r.state?.slot;
@@ -1283,20 +1292,7 @@ async function main() {
         // (one page, no shared world: the game's free mode from its main menu, then "teleport" typed, a place chosen
         // with the arrows and Enter, the player moved there)
         const [P] = clients;
-        // (the keys check.mjs --keys gives — ArrowDown, Enter, Enter —, each sent again until the menu shows it was read:
-        // the menu's page and row, lobbyMenu in the engine's state)
-        const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes('ORT_FRE'));
-        if (!await check('freemode', 'the main menu', menu.ok, { menuActive: menu.state?.menuActive, menu: menu.state?.lobbyMenu ?? null })) return;
-        const row = menu.state.lobbyMenu.rows.indexOf('ORT_FRE');
-        let r = { ok: false };
-        for (let i = 0; i < 6 && !r.ok; i++) { await P.cmd('key DOWN'); r = await until(P, 20000, (s) => s?.lobbyMenu?.cursor === row); }
-        for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 20000, (s) => s?.lobbyMenu?.page !== 'start'); if (r.ok) break; }
-        await check('freemode', 'the menu\'s free mode page (ArrowDown, Enter)', r.ok, { menu: r.state?.lobbyMenu ?? null });
-        await sleep(3000);
-        await P.cmd('key ENTER'); // (its first row: Continue — a new free game on a new profile)
-        const inGame = await until(P, 400000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
-        if (!await check('freemode', 'the free mode: a player in the city', inGame.ok, { freeMode: inGame.state?.freeMode ?? null, menuActive: inGame.state?.menuActive })) return;
-        await sleep(Math.min(20000, Math.max(0, left()))); // (the start's fade)
+        if (!await freeGame('freemode')) return;
         const p0 = vec((await P.read())?.freeMode?.pos);
         await P.cmd('cheat TELEPORT');
         const open = await until(P, 60000, (s) => s?.teleportList === true);
@@ -1309,7 +1305,83 @@ async function main() {
         await check('freemode', 'a place chosen with the arrows and Enter: the player moved there', closed.ok && moved.ok && distance(moved.state?.freeMode?.pos, estate) < 6,
           { from: p0, to: vec(moved.state?.freeMode?.pos), expected: estate, dist: Math.round(distance(moved.state?.freeMode?.pos, estate) * 10) / 10 });
       },
+      async vehicles() {
+        // (the garage is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
+        // it; the mouse over a row selects it, its click makes it — as soon as its model is loaded —; the vehicle is
+        // replicated as any other)
+        for (const c of [A, B]) await c.cmd('teleport 0'); // (the teleport list, everyone's: both at its first place)
+        await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        await B.cmd('cheat GARAGE');
+        const open = await until(B, 30000, (s) => garageOf(s)?.open === true);
+        if (!await check('vehicles', `GARAGE typed opens the garage (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+          open.ok && open.state?.paused === false, { admin: B.admin, paused: open.state?.paused })) return;
+        await B.cmd('garagepick pcj600');
+        // (the row above the PCJ 600 — the Freeway —, from where the PCJ 600's row was last drawn)
+        const drawn = await until(B, 30000, (s) => garageOf(s)?.placeOf === 'pcj600' && garageOf(s)?.place?.[3] > 0);
+        if (!drawn.ok) return check('vehicles', 'the selected row drawn', false, { garage: garageOf(drawn.state) });
+        const g = garageOf(drawn.state);
+        const box = await B.page.locator('#canvas').boundingBox();
+        const css = (x, y) => [box.x + x * box.width / g.screen[0], box.y + y * box.height / g.screen[1]];
+        const [mx, my] = css((g.place[0] + g.place[2]) / 2, (g.place[1] + g.place[3]) / 2 - (g.place[3] - g.place[1]));
+        await B.page.mouse.move(mx - 20, my - 2); await B.page.mouse.move(mx, my, { steps: 3 });
+        const hovered = await until(B, 20000, (s) => garageOf(s)?.selected === 'freeway');
+        await check('vehicles', 'the mouse over a row selects it (Freeway)', hovered.ok, { selected: garageOf(hovered.state)?.selected });
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const made = await until(B, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === 'freeway' && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+        if (!await check('vehicles', 'its click makes it next to B', made.ok && distance(garageOf(made.state)?.last?.pos, made.state?.pos) < 12,
+          { last: garageOf(made.state)?.last, pos: vec(made.state?.pos) })) return;
+        const { index, pos } = garageOf(made.state).last;
+        const seen = await until(A, 60000, (s) => (s?.near ?? []).some((e) => e.m === index && e.copy === true && distance(e.p, pos) < 8));
+        await check('vehicles', 'A sees it there (a copy)', seen.ok, { index, pos });
+      },
+      async freevehicles() {
+        // (one page, the free mode, out of the Vercetti mansion — slow to draw on the test machine —: GARAGE typed opens
+        // the garage over the paused game, and the preview of a model not loaded yet is read all the same)
+        const [P] = clients;
+        if (!await freeGame('freevehicles')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        await P.cmd('cheat GARAGE');
+        const open = await until(P, 30000, (s) => garageOf(s)?.open === true);
+        if (!await check('freevehicles', 'GARAGE typed opens the garage over the paused game, 100 vehicles',
+          open.ok && open.state?.paused === true && garageOf(open.state).vehicles === 100, { garage: garageOf(open.state), paused: open.state?.paused })) return;
+        await P.cmd('garagepick pcj600');
+        const ready = await until(P, 60000, (s) => garageOf(s)?.selected === 'pcj600' && garageOf(s)?.preview === 'ready');
+        await check('freevehicles', 'the preview of a model not loaded (PCJ 600) ready, the game paused', ready.ok, { garage: garageOf(ready.state) });
+        await photo('garage-pcj600');
+      },
     };
+    /** the free mode's game from the main menu, once a run (true: the player in the city, its start's fade passed) */
+    let inFreeGame = false;
+    async function freeGame(scenario) {
+      if (inFreeGame) return true;
+      const [P] = clients;
+      // (the keys check.mjs --keys gives — ArrowDown, Enter, Enter —, each sent again until the menu shows it was read:
+      // the menu's page and row, lobbyMenu in the engine's state)
+      const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes('ORT_FRE'));
+      if (!await check(scenario, 'the main menu', menu.ok, { menuActive: menu.state?.menuActive, menu: menu.state?.lobbyMenu ?? null })) return false;
+      const row = menu.state.lobbyMenu.rows.indexOf('ORT_FRE');
+      let r = { ok: false };
+      for (let i = 0; i < 6 && !r.ok; i++) { await P.cmd('key DOWN'); r = await until(P, 20000, (s) => s?.lobbyMenu?.cursor === row); }
+      for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 20000, (s) => s?.lobbyMenu?.page !== 'start'); if (r.ok) break; }
+      await check(scenario, 'the menu\'s free mode page (ArrowDown, Enter)', r.ok, { menu: r.state?.lobbyMenu ?? null });
+      await sleep(3000);
+      await P.cmd('key ENTER'); // (its first row: Continue — a new free game on a new profile)
+      const inGame = await until(P, 400000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
+      if (!await check(scenario, 'the free mode: a player in the city', inGame.ok, { freeMode: inGame.state?.freeMode ?? null, menuActive: inGame.state?.menuActive })) return false;
+      await sleep(Math.min(20000, Math.max(0, left()))); // (the start's fade)
+      inFreeGame = true;
+      return true;
+    }
+    /** a photograph of every page, kept whatever the checks (the garage's previews) */
+    async function photo(label) {
+      for (const c of clients) {
+        if (!c.page) continue;
+        await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout: 30000 }).catch(() => {});
+      }
+    }
+    /** the garage's state in the engine's (orthros_garage.cpp's debug key) */
+    const garageOf = (s) => s?.garage ?? null;
     /** every player alive and healed (the health cheat: all are administrators of the test server) */
     async function healedAll() {
       for (const c of clients) {
