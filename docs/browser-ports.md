@@ -1393,6 +1393,47 @@ the page starts it as any re3 version (no `modes`).
   pedestrian worn, saved, reloaded, still worn: 240 s, most of it the free mode's start). Test commands `dressingmenu`, `dressingpick <model>`, `dressingturn
   <degrees>|off`, `dressingwear <model>`, alone `dressingsave <slot>` (the game saved as the pause menu's "Save Game"
   does); state key `dressing`.
+- **The inventory**, the **I** key while playing (`src/extras/orthros_inventory.cpp`, `revc-orthros-inventory.patch`,
+  2026-11-29), in the story, the free mode and the shared world: over the game paused as HELP's list is (the same list
+  machinery, a `List` that draws itself; in the shared world the game goes on and the player's controls are off while
+  it is open), titled "INVENTORY" / "INVENTAIRE":
+  - at the left the player as he is — the skin he wears (the model in his slot: an outfit, a cheat's character, a
+    shared world's skin), seen from the front in its idle stance, drawn by the shared world's skins' preview
+    (`mmo_skins.cpp`: the model and `anim/ped.ifp` read from the game's files, now also outside the lobby's picker:
+    `Skins_PreviewLoad` / `Skins_PreviewDraw` / `Skins_PreviewFree`, over the game's world on a cleared depth buffer) —,
+    its name from the skins' list (Tommy's outfits by the game's own texts, English or French), his health and armour;
+  - at the right a card for each weapon he carries, in the game's order (its weapon slots, the fists first), two
+    columns: the HUD's icon of the weapon (the texture named after its model in its own dictionary, the HUD's fist),
+    its name and kind (`src/extras/orthros_weapons.cpp`, the module of a weapon's name, kind, figures and icon, the
+    arsenal's too), its ammo and clip (a melee weapon's none; "Empty" for a gun without rounds), its damage, range and
+    rate of fire as bars against the best of the game's weapons, read from the game's own data (`data/weapon.dat` as
+    `CWeaponInfo` holds it: the rate is a shot every `m_nFiringRate` ms — the firing animation's loop for most — and a
+    `m_nReload` after each clip; the game's data has no accuracy figure for its guns), the one in hand marked "IN HAND";
+  - the card under the mouse (or chosen with the arrows) is lit with the menus' green; a click on it (or Enter) takes
+    its weapon in hand, as the game's own switch does (an attack or aim given up first); its "Drop" / "Jeter" button
+    (or J, or Delete) drops it: out of the inventory — the weapon in hand first changed for the next one with ammo
+    below it (the game's rule when one runs out), else above it, else the fists —, on the ground 1.8 m in front of him
+    (out of reach: the game's pickups are taken within 1.34 m; a wall there: around him as a dead ped's weapons land,
+    `CPed::CreateDeadPedPickupCoors`) as a dead ped's weapons are: a `PICKUP_ONCE_TIMEOUT` pickup of the weapon's model
+    with all its rounds, there 20 s of play, taken again by walking onto it. The fists are not dropped, nor anything in
+    a vehicle (a dead ped's weapons stay in its vehicle too: a line under the cards says so), and an empty gun leaves no
+    pickup (a dead ped's leaves none). I, Esc or Backspace close it.
+  - I is no key of the game's (its default controls, Orthros' page) and keeps its place and letter on a French keyboard
+    (the engine reads the letter typed); it is refused while the game holds the player (a cutscene, a fade) and while
+    another list is open (HELP's leaves the letters to the cheats' reader). The key stays the game's too: the cheats'
+    reader still gets it, and the letters typed while the inventory is open as well — a code with an I in it
+    (`ASPIRINE`) opens the inventory as it is typed and still works; the inventory closes once a code is taken.
+  - In the shared world it is everyone's: the weapon dropped leaves the character (its account's state saved within a
+    second, as for any change of weapons) and its pickup is the shared world's, as a dead ped's (`OrthrosMmo::
+    PickupCreated`: told to the players within 300 m, up to 9,999 rounds; the first one on it takes it, claimed from
+    its maker). Test commands `inventory` (any player's) and `invgoto` (the player on the last weapon dropped, an
+    administrator's); debug key `inventory` (its cards' and Drop buttons' places, the last drop and its pickup:
+    `live` / `gone`). Checked 2026-11-29 with `tools/re3/mmo-check.mjs`: `--scenario inventory` (two players, `--admins`:
+    A's M4's Drop clicked, the world not paused, the M4 and its rounds 1.8 m in front of A, seen by B, B on it takes
+    them, A's pickup gone; 10/10 in 49 s, the inventory's own steps ~20 s) and `--scenario freeinventory` (alone, the
+    free mode: `THUGSTOOLS`, I over the paused game, the skin ready, the pistol's card under the mouse and Enter, J,
+    another weapon in hand, closed, the player on the pickup takes the pistol and its rounds again; 7/7, its own steps
+    ~20 s after the free mode's ~35 s start); photographs in `data/proof/vice-city-inventory-2026-11-29/`.
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

@@ -23,6 +23,9 @@
 //   dressing    the dressing (DRESSING), everyone's: B opens its grid of skins in the shared world — not paused —, the
 //               "Women" button shows the women's skins, their cards' pictures made; the mouse over a card turns its skin,
 //               its click dresses B in it — the character's skin —, A sees B wear it
+//   inventory   the inventory (I), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
+//               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
+//               front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -49,6 +52,10 @@
 //   freedressing alone, in the free mode: DRESSING typed opens the grid of skins over the paused game, the city's people's
 //               tab clicked, a card's click dresses the player in that pedestrian; the game saved (dressingsave 1),
 //               the page reloaded, "Continue": the player still wears it (the saved game keeps it)
+//   freeinventory alone, in the free mode out of the mansion: THUGSTOOLS's weapons, I opens the inventory over the paused
+//               game (the skin seen from the front, a card for each weapon; photographed), the mouse over the pistol's
+//               card and Enter take it in hand, J drops it (another weapon in hand, its rounds on the ground), I closes it,
+//               the player put on it takes it again (its rounds)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -60,7 +67,7 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|crowd|perks|freemode|freevehicles|freesaves|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|inventory|crowd|perks|freemode|freevehicles|freeinventory|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
@@ -73,12 +80,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
-export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing']);
+export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'inventory']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
- * freevehicles, freesaves and freedressing (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves', 'freedressing']);
+ * freevehicles, freesaves, freedressing and freeinventory (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves', 'freedressing']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -1424,6 +1431,73 @@ async function main() {
         await check('freedressing', '"Continue": the saved game has the player in that skin', resumed.ok && same(dressOf(resumed.state)?.worn, pick[0]),
           { worn: dressOf(resumed.state)?.worn, expected: pick[0] });
       },
+      async inventory() {
+        // (the inventory is everyone's — I, the shared world going on under it —; a weapon dropped is a pickup of the
+        // shared world's, as a dead ped's: seen by the others, the first one on it takes it — its maker's pickup gone)
+        if (!o.admins) return skip('inventory', 'a weapon dropped, taken by B', 'needs --admins (the weapon and tp test commands)');
+        for (const c of [A, B]) await c.cmd('teleport 0');
+        await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        await A.cmd('weapon 26 120'); await A.cmd('weapon 17 34');
+        const armed = await until(A, 30000, (s) => carried(s, 26) > 0 && carried(s, 17) > 0);
+        if (!await check('inventory', 'A armed (M4, pistol)', armed.ok, { weapons: armed.state?.weapons })) return;
+        const b0 = carried(await B.read(), 26);
+        const open = await openInventory(A);
+        if (!await check('inventory', 'I opens the inventory, the world not paused: a card for each weapon', open.ok && open.state?.paused === false && !!invCard(open.state, 17),
+          { paused: open.state?.paused, controls: invOf(open.state)?.controls, refused: invOf(open.state)?.refused, cards: (invOf(open.state)?.cards ?? []).map((c) => c[1]) })) return;
+        const rounds = invCard(open.state, 26)[2]; // (the M4's rounds: the account's own before the command's too)
+        await mouseOn(A, invOf(open.state), invCard(open.state, 26).slice(7, 11));
+        await A.page.mouse.down(); await sleep(200); await A.page.mouse.up();
+        const dropped = await until(A, 30000, (s) => carried(s, 26) === 0 && invOf(s)?.last?.weapon === 26 && invOf(s)?.last?.pickup === 'live');
+        const at = invOf(dropped.state)?.last?.pos, away = at && dropped.state?.pos ? Math.hypot(at[0] - dropped.state.pos[0], at[1] - dropped.state.pos[1]) : -1;
+        if (!await check('inventory', 'its Drop clicked: the M4 out of A\'s weapons, on the ground in front of A with its rounds',
+          dropped.ok && invOf(dropped.state).last.ammo === rounds && away > 1.3 && away < 3, { last: invOf(dropped.state)?.last, rounds, pos: vec(dropped.state?.pos), away })) return;
+        const seen = await until(B, 30000, (s) => (s?.combat?.pickups ?? []).some((p) => distance(p, at) < 1));
+        await check('inventory', 'B sees it (the shared world\'s pickup)', seen.ok, { pickups: seen.state?.combat?.pickups ?? null });
+        await A.cmd('key I');
+        await B.cmd(tpCommand(offset(at, 0.3, 0, 0.3)));
+        const taken = await until(B, 30000, (s) => carried(s, 26) === b0 + rounds);
+        const gone = await until(A, 20000, (s) => invOf(s)?.last?.pickup === 'gone' && invOf(s)?.open === false);
+        await check('inventory', 'B on it takes the M4 and its rounds, A\'s pickup gone', taken.ok && gone.ok,
+          { B: taken.state?.weapons, before: b0, rounds, A: invOf(gone.state)?.last, open: invOf(gone.state)?.open });
+      },
+      async freeinventory() {
+        // (one page, the free mode, out of the mansion: the weapons of a cheat; I opens the inventory over the paused game,
+        // the skin seen from the front; a card under the mouse and Enter take its weapon in hand, J drops it; once closed,
+        // the player on its pickup takes it again)
+        const [P] = clients;
+        if (!await freeGame('freeinventory')) return;
+        // (out of the mansion — a teleport is refused for a while after the free mode's start: asked again)
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        await P.cmd('cheat THUGSTOOLS'); await sleep(1500);
+        const open = await openInventory(P, (s) => (invOf(s).cards ?? []).length >= 8 && invOf(s).preview === 'ready' && invCard(s, 17)?.[5] > 0);
+        if (!await check('freeinventory', 'I opens the inventory over the paused game: the skin seen from the front, a card for each weapon',
+          open.ok && open.state?.paused === true, { paused: open.state?.paused, skin: invOf(open.state)?.skin, preview: invOf(open.state)?.preview,
+            cards: (invOf(open.state)?.cards ?? []).map((c) => c[1]) })) return;
+        await photo('inventory');
+        const rounds = invCard(open.state, 17)[2];
+        await mouseOn(P, invOf(open.state), invCard(open.state, 17).slice(3, 7));
+        const pointed = await until(P, 10000, (s) => invOf(s)?.selected === 3);
+        await P.cmd('key ENTER');
+        const held = await until(P, 20000, (s) => invOf(s)?.inHand === 3);
+        await P.cmd('key J');
+        const dropped = await until(P, 20000, (s) => !invCard(s, 17) && invOf(s)?.last?.weapon === 17 && invOf(s).last.pickup === 'live' && invOf(s).inHand !== 3);
+        await check('freeinventory', 'the pistol\'s card under the mouse, Enter: in hand; J drops it — another weapon in hand —, its rounds on the ground',
+          pointed.ok && held.ok && dropped.ok && invOf(dropped.state).last.ammo === rounds,
+          { pointed: pointed.ok, held: held.ok, last: invOf(dropped.state)?.last, rounds, inHand: invOf(dropped.state)?.inHand });
+        await photo('inventory-dropped');
+        await P.cmd('key I');
+        const closed = await until(P, 10000, (s) => invOf(s)?.open === false && s?.paused === false);
+        await P.cmd('invgoto');
+        const taken = await until(P, 30000, (s) => invOf(s)?.last?.pickup === 'gone');
+        await P.cmd('key I');
+        const again = await until(P, 20000, (s) => invOf(s)?.open === true && invCard(s, 17)?.[2] === rounds);
+        await check('freeinventory', 'I closes it; the player on its pickup takes the pistol again, its rounds', closed.ok && taken.ok && again.ok,
+          { closed: closed.ok, taken: taken.ok, card: invCard(again.state, 17) ?? null });
+        await P.cmd('key I');
+      },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
@@ -1607,6 +1681,21 @@ async function main() {
         await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout: 30000 }).catch(() => {});
         await meter(false)(c);
       }
+    }
+    /** the inventory's state in the engine's (orthros_inventory.cpp's debug key); a weapon's card ([slot, weapon, ammo, its
+     * place, its Drop button's]); the rounds of a weapon the player carries (the session's state; 0 without it) */
+    const invOf = (s) => s?.inventory ?? null;
+    const invCard = (s, weapon) => (invOf(s)?.cards ?? []).find((c) => c[1] === weapon) ?? null;
+    const carried = (s, weapon) => (s?.weapons ?? []).find((w) => w[0] === weapon)?.[1] ?? 0;
+    /** I pressed until the inventory is open (a key the game refuses while it holds the player — a teleport's fade —
+     * pressed again), and drawn: its cards' places known — then `ready(state)` */
+    async function openInventory(c, ready = () => true) {
+      let r = { ok: false };
+      for (let i = 0; i < 5 && !r.ok; i++) {
+        if (invOf(await c.read())?.open !== true) await c.cmd('key I');
+        r = await until(c, 8000, (s) => invOf(s)?.open === true && invOf(s).cards?.[0]?.[6] > 0 && ready(s));
+      }
+      return r;
     }
     /** the garage's state in the engine's (orthros_garage.cpp's debug key); a card shown ([model, left, top, right, bottom]) */
     const garageOf = (s) => s?.garage ?? null;

@@ -28,7 +28,9 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
    "garage" sent in the chat opens it for every player, admin or not, and makes as many vehicles as asked; they are the
    player's own, replicated as any other. DRESSING (2026-11-29) too: every skin in a grid of cards, the shared world
    going on under it; the skin chosen is the character's — sent at once (`PLAYER_INFO`), kept on the account, seen by
-   the others (docs/browser-ports.md, "DRESSING").
+   the others (docs/browser-ports.md, "DRESSING"). The inventory too (2026-11-29, the owner: the garage, the skins'
+   and the weapons' grids and the inventory "ouverts à tous"): I opens it for every player, the world going on under
+   it; a weapon dropped leaves the character and lies on the ground as a dead ped's, seen and taken by the others.
 9. Text chat on T, and names over heads.
 10. A server admin list containing lomchat; only admins may use cheats in the multiplayer, the others are refused.
 Also: combat everywhere (PvP), money / weapons / position kept except on death, a few players (not thousands),
@@ -308,7 +310,12 @@ and the mouse), its state under `garage` ({ open, listOpen, rows, vehicles, sele
 screen, last: { model, index, ok, pos, here }, view: grid|list, tab: 0 all, 1 + a kind, sort: name|speed, columns,
 jobs, pictures: { ready, loading, failed, made, size, shown, shownReady }, cards: [[model, left, top, right, bottom]],
 tabs: [[left, top, right, bottom]], views, sorts } — places in the screen's pixels, as last drawn: a card, a tab or a
-button to put the mouse on).
+button to put the mouse on); the inventory's (`src/extras/orthros_inventory.cpp`; opened with `key I`, its weapons
+dropped with `key J` or a click on their Drop button): `inventory` (any player's: opened or closed) and `invgoto` (an
+administrator's: the player on the last weapon dropped), its state under `inventory` ({ open, listOpen, skin, preview:
+none|loading|ready|failed, selected, inHand (weapon slots), controls (the player's, `DisablePlayerControls`), refused
+(their value when I was last refused), vehicle, screen, drops, last: { weapon, ammo, pickup: none|live|gone, pos },
+cards: [[slot, weapon, ammo, left, top, right, bottom, dropLeft, dropTop, dropRight, dropBottom]] }).
 
 ## 8. Test plan
 
@@ -328,7 +335,11 @@ button to put the mouse on).
   copy; `freevehicles` (alone, the free mode; `--width 1280 --height 720` for its photographs): the grid over the
   paused game, the pictures of the cards shown made all the same, the mouse over a card turning its vehicle, S
   ordering by top speed, V showing the list and the grid again (three photographs: the grid, a card under the mouse,
-  the order by speed); `freesaves` (alone, the free mode, ~60 s): a save from the pause menu kept in the
+  the order by speed); `inventory` (`--admins`, ~50 s with the joins, ~20 s its own): I opens A's inventory (the world
+  not paused), the M4's Drop clicked, the M4 and its rounds on the ground in front of A, seen by B, taken by B on it,
+  A's pickup gone; `freeinventory` (alone, the free mode, `--width 1280 --height 720`): I over the paused game, the
+  skin's preview ready, a card under the mouse and Enter, J, another weapon in hand, the pickup taken again (two
+  photographs); `freesaves` (alone, the free mode, ~60 s): a save from the pause menu kept in the
   browser at once, the page reloaded at once, "Continue" and "Load Game" on it (docs/browser-ports.md, "The free
   mode").
 
