@@ -15,6 +15,7 @@ import { pageStorage } from '../../web/storage-persist.js';
 import { CloudSave } from '../../web/cloud-sync.js';
 import { openStorage, readStorage, writeStorage, writableSnapshot, restoreSnapshot } from './storage.js';
 import { openPortProfile } from '../port-profile.js';
+import { profileKeeper, watchEngineWrites } from '../profile-keeper.js';
 import { cloudProfile } from '../../vfs/profile-share.js';
 import { treeFiles, languageFiles } from '../../vfs/game-tree.js';
 import { engineUrls, openPortData, mountPortFiles } from '../port-files.js';
@@ -112,7 +113,7 @@ function soundHint() {
   shell?.sound.classList.toggle('hidden', !blocked);
 }
 setInterval(soundHint, 1000);
-let engine, db, profileDb, relay, timer, cloudTimer, saving, stopped = false;
+let engine, db, profileDb, relay, keeper = null, cloudTimer, stopped = false;
 /** the engine's suspension while its reads wait (emscripten-suspend.js), or null: they hold the page */
 let suspend = null;
 function log(line) { logs.push(String(line)); if (logs.length > 500) logs.shift(); shell?.log(String(line)); }
@@ -157,7 +158,7 @@ const fail = error => {
   const crashed = !!engine; // (an engine that ran: its saves are kept, a new start reloads the page — a stopped engine cannot start again)
   session.state = 'error'; shell?.showLoader(); status(S.failed + (error.message ?? error), true); log(error.stack ?? error);
   report('crash', { message: String(error.message ?? error).slice(0, 300), crashed, log: logs.slice(-30).map((l) => l.slice(0, 200)) });
-  relay?.close(); if (timer) clearInterval(timer);
+  relay?.close(); keeper?.stop();
   if (shell) shell.choices.replaceChildren(Object.assign(document.createElement('div'), { className: 'acts' }));
   const again = document.createElement('button'); again.type = 'button'; again.className = 'primary'; again.textContent = S.restart; again.onclick = () => location.reload();
   shell?.choices.querySelector('.acts')?.append(again);
@@ -318,17 +319,28 @@ async function lateSignIn(user) {
   cloud.remoteHash = head;
   if (!head) { if (session.state === 'running') await save(); cloud.push(); return; }
   const choice = await shell.ask({ title: S.lateTitle, text: S.lateText(config.name), buttons: [{ value: 'account', label: S.lateAccount, primary: true }, { value: 'device', label: S.lateDevice }] });
-  if (choice === 'account') { stopped = true; if (timer) clearInterval(timer); if (cloudTimer) clearInterval(cloudTimer); try { const remote = await cloud.fetchRemote(); if (remote) await cloud.applyRemote(remote); } finally { location.reload(); } }
+  if (choice === 'account') { stopped = true; keeper?.stop(); if (cloudTimer) clearInterval(cloudTimer); try { const remote = await cloud.fetchRemote(); if (remote) await cloud.applyRemote(remote); } finally { location.reload(); } }
   else if (choice === 'device') { await save(); cloud.resolve('device'); }
   else cloud.set({ state: 'conflict' });
 }
 
-async function save() {
-  if (!profileDb || !engine?.em || saving || stopped) return saving; // (stopped: the page goes, or the account's copy replaces this one)
-  saving = writeStorage(profileDb, 'profile', 'files', writableSnapshot(engine.em.FS));
-  try { await saving; session.lastSaveAt = Date.now(); } finally { saving = null; }
+/** The profile written to IndexedDB (one at a time: the keeper's). */
+async function writeProfile() {
+  if (!profileDb || !engine?.em || stopped) return; // (stopped: the page goes, or the account's copy replaces this one)
+  await writeStorage(profileDb, 'profile', 'files', writableSnapshot(engine.em.FS));
+  session.lastSaveAt = Date.now();
 }
+/** The profile saved as it is now: after a save in flight, whose snapshot may be older. */
+const save = () => (keeper ? keeper.now() : writeProfile());
 session.save = save;
+/**
+ * The profile kept as the engine writes it (../profile-keeper.js): a file it wrote saved once it closes it — a game's
+ * save before a reload can lose it —, every 10 s otherwise.
+ */
+function keepProfile(FS) {
+  keeper = profileKeeper({ save: writeProfile, onError: (error) => { log('Profile save failed: ' + (error?.message ?? error)); status(S.saveFailed, true); } });
+  watchEngineWrites(FS, { done: (path) => { if (String(path).startsWith('/rwdir/')) keeper.soon(path); } });
+}
 
 /**
  * The multiplayer relay (/api/udp/<manifest>?rooms): the version's servers, each packet tagged with its room in its
@@ -554,7 +566,7 @@ async function start() {
   session.command = command => engine.Cmd_ExecuteString(command);
   session.state = 'running'; report('start', { engine: g.engine, signedIn: !!shell.account });
   setTimeout(() => report('audio', audioState()), 60000); // (a minute in: is the game heard?)
-  timer = setInterval(() => save().catch(error => { log('Profile save failed: ' + error.message); status(S.saveFailed, true); }), 10000);
+  keepProfile(engine.em.FS);
   // (the account's copy: a minute after a change at most — CloudSave sends only what changed)
   cloudTimer = setInterval(() => { if (cloud && session.state === 'running') cloud.push(); }, 60000);
   $('canvas').focus();
@@ -612,4 +624,4 @@ window.addEventListener('pagehide', () => {
   // first: otherwise the server keeps the player until its timeout, a minute, and the same account coming back meanwhile
   // plays as "name (1)" beside its own still body)
   if (session.state === 'running' && relay?.socket?.readyState === WebSocket.OPEN) { try { engine.Cmd_ExecuteString('disconnect'); } catch (error) { log(error); } }
-  stopped = true; if (timer) clearInterval(timer); relay?.close(); gameData?.close(); });
+  stopped = true; keeper?.stop(); relay?.close(); gameData?.close(); });

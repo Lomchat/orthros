@@ -849,7 +849,9 @@ IndexedDB database `orthros-port:<game>:<version folder>` (the installation; unc
 `content` holds the game files fetched, whole (`<path>\n<size>\n<mtime>`) or as 64 KiB pieces (the same key and
 `\n#<piece>`); entries of other files or older versions are deleted at the start. The player's profile is the game's,
 shared by its versions (docs/profiles.md): IndexedDB `orthros-profile:<profile key>`, whose `profile` store holds the
-engine's writable tree (saves, configuration), written every 10 s, when the page is hidden and on quit — before
+engine's writable tree (saves, configuration), written as soon as the engine has closed a file it wrote (or removed or
+renamed one: `src/ports/profile-keeper.js`, the next task, one write a second at most), every 10 s otherwise (a file
+kept open, a log), when the page is hidden and on quit — before
 2026-11-09 the installation's own `profile` store, merged into it once at the next start (`src/ports/port-profile.js`)
 and left there as an old copy; OpenMW's `/userdata` the same way (`orthros-profile:<key>[:user:<scope>]`), its
 multiplayer, session and launcher state still the installation's. A signed-in player's profile is also on the account
@@ -1099,9 +1101,16 @@ same telemetry (`port: "re3"`; `start`, `error`, `crash`, `end` with the frame r
   (`/api/profile-seed/<manifest>?lang=`, the server's quorum); else the session reports its own, taken at the player's
   first input and sent once it has gone on playing (`SeedWatch`). The ini files the languages and the defaults name stay
   out of it: the player's settings, the screen's size among them.
-- **Saves.** Every 10 s in this browser when the engine wrote since (its file system's writes, renames and deletions
-  mark the profile changed: an unchanged profile is neither walked again nor written), every minute on the account
-  when changed, when the page is hidden, when leaving by "Games". At the game's end, an error or "Games", a save in flight is waited for and a new snapshot taken
+- **Saves.** In this browser as soon as the engine has closed a file it wrote, or removed or renamed one
+  (`src/ports/profile-keeper.js`, shared with the GoldSrc page: the engine's file system watched; the next task, the
+  engine's frame over, one save a second at most; a log's writes wait), and every 10 s when the engine wrote since (its
+  file system's writes, renames and deletions mark the profile changed: an unchanged profile is neither walked again
+  nor written); every minute on the account when changed, when the page is hidden, when leaving by "Games". Until
+  2026-11-29 only the 10 s save and the one the page starts as it is hidden kept them: a game saved in the seconds
+  before a reload was lost — the browser aborts an IndexedDB transaction still running when the page goes (the owner's
+  free game: saved, the page reloaded within those seconds, neither the free mode's "Load Game" nor its "Continue"
+  had it; the server's access log showed no copy sent, and the next start found the profile as the previous one began).
+  Checked by `tools/re3/mmo-check.mjs --scenario freesaves` (below, "The free mode"). At the game's end, an error or "Games", a save in flight is waited for and a new snapshot taken
   (the engine may have written since that save's).
 - **The game ends** (`callMain`'s promise settles, or `onExit`): the profile saved here and on the account, then the
   loading screen says "The game has ended", with "Restart the game" (the page reloaded once that save is done: an
@@ -1327,7 +1336,17 @@ the page starts it as any re3 version (no `modes`).
   screen anywhere, except during a mission (greyed out: its script would be saved half way), without the six hours a
   safe house's save lets pass; a safe house's save and a mission's quick save (retry) go to its files too. The texts
   the game's files lack ("Free Mode", "Continue", "New Free Game", in English and French) come from the engine
-  (`CText::Get`, keys `ORT_*`).
+  (`CText::Get`, keys `ORT_*`). The page keeps a save the moment the engine has written it (the profile's "Saves",
+  above); `tools/re3/mmo-check.mjs --scenario freesaves` (a signed-in QA account) checks it as the owner plays: out of
+  the mansion (`teleport 0`), the weather forced by a cheat (the saved game's mark), the pause menu's "Save Game" in
+  the first slot, the save in IndexedDB at once (its bytes), the page reloaded at once: the save back among the
+  engine's files, "Continue" on it (its weather and place, not the game completed at 100 %), and after another reload
+  "Load Game" listing it (its first row loads it). About a minute once the account has a free save (an earlier run's:
+  "Continue" starts on it); its first run on an account takes minutes — the game completed at 100 % starts in the
+  mansion, a frame every few seconds here, and neither the teleport nor the pause menu is let in before its fade-in
+  ends. 2026-11-29: 16/16 in 60 s; the same check on the previous page code failed as the owner saw (the save missing
+  from IndexedDB 2 s after it was written, gone after the reload, "Continue" on the game completed at 100 %, nothing
+  to load).
 - The version folder's `orthros/freemode.b` is a 100 % save of the PC game (retail Windows script) from GTA Save N
   Play (`gtasnp.com/Go49AJ`, unmodified: "Keep your Friends Close…", 100 %, $654,319, 200/200 health and armour),
   201,828 bytes, sha256 `99106509…ef7c9b35` (the manifest's `installedFrom`). It loads in reVC as it is: Tommy in his

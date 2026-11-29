@@ -319,7 +319,9 @@ selected, preview, place, last: { model, index, ok, pos, here } }).
   list, garages store/restore across clients, leave + rejoin restores state, server restart → page reconnects;
   `vehicles` (~40 s with the joins, ~5 s of them its own): the garage opened by an ordinary player (the world not paused), the mouse over a
   row and its click, the vehicle seen by the other as a copy; `freevehicles` (alone, the free mode): the garage over
-  the paused game, a preview read all the same.
+  the paused game, a preview read all the same; `freesaves` (alone, the free mode, ~60 s): a save from the pause menu
+  kept in the browser at once, the page reloaded at once, "Continue" and "Load Game" on it (docs/browser-ports.md,
+  "The free mode").
 
 ## 9. How it was checked (2026-10-21)
 

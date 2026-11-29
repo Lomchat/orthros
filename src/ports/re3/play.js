@@ -20,6 +20,7 @@ import { onAccountChange, accountState } from '../../web/account.js';
 import { createMmoLink, LINK } from '../../web/mmo-link.js';
 import { openStorage, readStorage, writeStorage } from '../goldsrc/storage.js';
 import { openPortProfile } from '../port-profile.js';
+import { profileKeeper, watchEngineWrites } from '../profile-keeper.js';
 import { cloudProfile } from '../../vfs/profile-share.js';
 import { treeFiles } from '../../vfs/game-tree.js';
 import { engineUrls, openPortData, mountPortFiles } from '../port-files.js';
@@ -120,7 +121,7 @@ function soundHint() {
   shell?.sound.classList.toggle('hidden', !blocked);
 }
 setInterval(soundHint, 1000);
-let engine, FS = null, db, profileDb, timer, cloudTimer, saving, stopped = false, profileReady = false, finalSave = null, reloadWhenSaved = false;
+let engine, FS = null, db, profileDb, keeper = null, cloudTimer, stopped = false, profileReady = false, finalSave = null, reloadWhenSaved = false;
 /** The nodes of the mounted game files: never part of the profile. */
 let gameNodes = new Set();
 function log(line) { logs.push(String(line)); if (logs.length > 500) logs.shift(); shell?.log(String(line)); }
@@ -182,7 +183,7 @@ const fail = (error) => {
   const crashed = profileReady; // (an engine that ran: its profile is kept; a new start reloads the page — a stopped engine cannot start again)
   session.state = 'error'; log(error?.stack ?? error); world?.link.close();
   report('crash', { message: String(error?.message ?? error).slice(0, 300), crashed, log: logs.slice(-30).map((l) => l.slice(0, 200)) });
-  if (timer) clearInterval(timer); if (cloudTimer) clearInterval(cloudTimer);
+  keeper?.stop(); if (cloudTimer) clearInterval(cloudTimer);
   if (!shell) return;
   showEnd(S.failed + (error?.message ?? error), true, [{ label: S.restart, primary: true, onclick: restart }]);
   if (crashed) finalSave = saveAndPush();
@@ -196,7 +197,7 @@ function ended(code) {
   log(`The game ended (${code ?? 0})`);
   endReport();
   session.state = 'ended'; session.exitCode = code ?? 0; world?.link.close();
-  if (timer) clearInterval(timer); if (cloudTimer) clearInterval(cloudTimer);
+  keeper?.stop(); if (cloudTimer) clearInterval(cloudTimer);
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   showEnd(S.ended, false, [{ label: S.restart, primary: true, onclick: restart }, { label: S.back, onclick: () => shell.quit() }]);
   finalSave = saveAndPush();
@@ -293,11 +294,13 @@ function snapshot() {
   if (profileDirty || !profileCache) { profileCache = profileSnapshot(FS, ROOT, gameNodes); profileDirty = false; }
   return profileCache;
 }
-function watchProfileWrites() {
-  for (const op of ['write', 'unlink', 'rename', 'rmdir', 'mkdir', 'truncate', 'ftruncate', 'symlink']) {
-    const original = FS[op]; if (typeof original !== 'function') continue;
-    FS[op] = function (...a) { profileDirty = true; return original.apply(this, a); };
-  }
+/**
+ * The profile kept as the engine writes it (profile-keeper.js): a file it wrote saved once it closes it — a game's save
+ * before a reload can lose it —, every 10 s otherwise.
+ */
+function keepProfile() {
+  keeper = profileKeeper({ save: writeProfile, onError: (error) => { log('Profile save failed: ' + (error?.message ?? error)); status(S.saveFailed, true); } });
+  watchEngineWrites(FS, { changed: () => { profileDirty = true; }, done: (path) => keeper.soon(path) });
 }
 const currentProfile = async () => (profileReady && !stopped ? snapshot() : (await readStorage(profileDb, 'profile', 'files')) ?? []);
 function newCloud(username) {
@@ -332,24 +335,26 @@ async function lateSignIn(user) {
   cloud.remoteHash = head;
   if (!head) { if (session.state === 'running') await save(); cloud.push(); return; }
   const choice = await shell.ask({ title: S.lateTitle, text: S.lateText(config.name), buttons: [{ value: 'account', label: S.lateAccount, primary: true }, { value: 'device', label: S.lateDevice }] });
-  if (choice === 'account') { stopped = true; if (timer) clearInterval(timer); if (cloudTimer) clearInterval(cloudTimer); try { const remote = await cloud.fetchRemote(); if (remote) await cloud.applyRemote(remote); } finally { location.reload(); } }
+  if (choice === 'account') { stopped = true; keeper?.stop(); if (cloudTimer) clearInterval(cloudTimer); try { const remote = await cloud.fetchRemote(); if (remote) await cloud.applyRemote(remote); } finally { location.reload(); } }
   else if (choice === 'device') { await save(); cloud.resolve('device'); }
   else cloud.set({ state: 'conflict' });
 }
 
 let savedSnapshot = null;
-async function save() {
-  if (!profileDb || !profileReady || saving || stopped) return saving; // (stopped: the page goes, or the account's copy replaces this one)
+/** The profile written to IndexedDB (one at a time: the keeper's). */
+async function writeProfile() {
+  if (!profileDb || !profileReady || stopped) return; // (stopped: the page goes, or the account's copy replaces this one)
   const files = snapshot();
   if (files === savedSnapshot) return; // (nothing written since the last save)
-  saving = writeStorage(profileDb, 'profile', 'files', files);
-  try { await saving; savedSnapshot = files; session.lastSaveAt = Date.now(); } finally { saving = null; }
+  await writeStorage(profileDb, 'profile', 'files', files);
+  savedSnapshot = files; session.lastSaveAt = Date.now();
 }
+/** The profile saved as it is now: after a save in flight, whose snapshot may be older. */
+const save = () => (keeper ? keeper.now() : writeProfile());
 session.save = save;
-/** The profile saved as it is now — after a save in flight, whose snapshot may be older — then sent to the account. */
+/** The profile saved as it is now, then sent to the account. */
 async function saveAndPush() {
   try {
-    while (saving) await saving.catch(() => {});
     await save();
     const sent = cloud ? await cloud.push() : null;
     return !sent || !['error', 'toobig', 'conflict'].includes(sent.state);
@@ -539,7 +544,7 @@ async function start(mode = null) {
     await seedProfile(language, new Set([...languageIni(r.languages, language).map(([file]) => file), ...Object.keys(r.defaults ?? {})].map((file) => file.toLowerCase())));
   }
   restoreProfile(FS, ROOT, kept, log);
-  profileReady = true; watchProfileWrites();
+  profileReady = true; keepProfile();
   for (const [file, sections] of languageIni(r.languages, language)) {
     try { log(`${file}: ${setProfileIni(FS, ROOT, file, sections, gameNodes)} (${language})`); } catch (error) { log(`${file}: not set (${error.message})`); }
   }
@@ -552,7 +557,6 @@ async function start(mode = null) {
   gameData.start(); // (the reads are learned from the engine's start; the learned order loads in the data worker)
   session.state = 'running'; report('start', { engine: r.engine, mode, signedIn: !!shell.account });
   setTimeout(() => report('audio', audioState()), 60000); // (a minute in: is the game heard?)
-  timer = setInterval(() => save().catch((error) => { log('Profile save failed: ' + error.message); status(S.saveFailed, true); }), 10000);
   // (the account's copy: a minute after a change at most — CloudSave sends only what changed)
   cloudTimer = setInterval(() => { if (cloud && session.state === 'running') cloud.push(); }, 60000);
   $('canvas').focus();
@@ -628,5 +632,5 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => {
   world?.link.close();
   if (session.state === 'running') endReport();
-  stopped = true; if (timer) clearInterval(timer); if (cloudTimer) clearInterval(cloudTimer); gameData?.close();
+  stopped = true; keeper?.stop(); if (cloudTimer) clearInterval(cloudTimer); gameData?.close();
 });
