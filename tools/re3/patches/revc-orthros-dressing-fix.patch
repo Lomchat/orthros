@@ -1,0 +1,49 @@
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+index 1c015df0..71415728 100644
+--- a/src/extras/orthros_dressing.cpp
++++ b/src/extras/orthros_dressing.cpp
+@@ -56,9 +56,9 @@ enum { SHOW_ALL, SHOW_MEN, SHOW_WOMEN };
+ static const char *const showNames[3][2] = { { "All", "Tous" }, { "Men", "Garçons" }, { "Women", "Filles" } };
+ static const Cards::Choice choices[] = { { { "Show:", "Afficher :" }, 3, showNames, 'G' } };
+ 
+-// (a card 96 units high — three lines and their headings in the grid —: its picture 72 high, a skin standing, its name
+-// and its category or "worn" under it)
+-static const float PICTURE_T = 2.0f, PICTURE_H = 72.0f;
++// (a card 125 units high and 99 wide at least — 1.3 times the first ones, the owner's wish, 2026-11-29: two lines and
++// their headings in the grid —: its picture 94 high, a skin standing, its name and its category or "worn" under it)
++static const float PICTURE_T = 2.0f, PICTURE_H = 94.0f;
+ static const double LOAD_DELAY_MS = 90.0; // (the lit card's model asked for once the selection rested: as the lobby's picker)
+ 
+ static int32 Order(int32 *out, int32 max);
+@@ -68,7 +68,7 @@ static int32 Model(int32 i, int32 use);
+ static void Render(int32 i, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void Chosen(int32 i);
+ static Cards::Spec spec = {
+-	0, ARRAY_SIZE(tabNames), tabNames, ARRAY_SIZE(choices), choices, 76.0f, 96.0f, PICTURE_H, 20.0f,
++	0, ARRAY_SIZE(tabNames), tabNames, ARRAY_SIZE(choices), choices, 99.0f, 125.0f, PICTURE_H, 20.0f,
+ 	Order, Heading, Card, Model, Render, nil, Chosen,
+ };
+ static Cards::Grid grid(&spec);
+@@ -130,7 +130,7 @@ Card(int32 i, float left, float right, float top, bool lit)
+ 	wchar text[64];
+ 	char line[64];
+ 	OrthrosMmo::Skins_Label(OrthrosMmo::Skins_Model(i), text, ARRAY_SIZE(text));
+-	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 1.0f, 0.86f);
++	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 1.5f, 1.0f);
+ 	// (its category and gender; the one worn said so)
+ 	const int32 c = OrthrosMmo::Skins_Category(i), lang = French() ? 1 : 0;
+ 	if (i == dressing.current)
+@@ -140,11 +140,11 @@ Card(int32 i, float left, float right, float top, bool lit)
+ 		         OrthrosMmo::Skins_Female(i) ? Tr("woman", "femme") : Tr("man", "homme"));
+ 	GameText(line, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-	CFont::SetScale(W(0.24f), Y(0.5f));
++	CFont::SetScale(W(0.29f), Y(0.6f));
+ 	CFont::SetColor(i == dressing.current ? CRGBA(97, 194, 247, 255) : lit ? CRGBA(255, 255, 255, 255) : CRGBA(185, 185, 185, 255));
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(right - left);
+-	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.0f), text);
++	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 15.0f), text);
+ 	CFont::SetCentreOff();
+ }
+ 

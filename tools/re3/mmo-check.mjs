@@ -20,8 +20,9 @@
 //   vehicles    the garage menu (GARAGE), everyone's: B (an ordinary player without --admins) opens its grid in the
 //               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, its
 //               click makes that vehicle next to B, seen by A as a copy
-//   dressing    the dressing (DRESSING), everyone's: B opens its grid of skins in the shared world — not paused —, the
-//               "Women" button shows the women's skins, their cards' pictures made; the mouse over a card turns its skin,
+//   dressing    the dressing (DRESSING), everyone's: B opens its grid of skins in the shared world — not paused —, its
+//               first cards' pictures photographed before any hover, the "Women" button shows the women's skins, their
+//               cards' pictures made; the mouse over a card turns its skin,
 //               its click dresses B in it — the character's skin —, A sees B wear it
 //   inventory   the inventory (I), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
 //               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
@@ -1342,10 +1343,12 @@ async function main() {
         // makes it — as soon as its model is loaded —; the vehicle is replicated as any other)
         for (const c of [A, B]) await c.cmd('teleport 0'); // (the teleport list, everyone's: both at its first place)
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        await B.page.mouse.move(4, 4); // (over no card: its pictures photographed as made)
         await B.cmd('cheat GARAGE');
         const open = await until(B, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.tabs?.[BIKES]?.[2] > 0);
         if (!await check('vehicles', `GARAGE typed opens the garage's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && garageOf(open.state).view === 'grid', { admin: B.admin, paused: open.state?.paused, view: garageOf(open.state)?.view })) return;
+        await picturesPhoto(B, garageOf, 'garage-before-hover');
         // (the motorbikes' tab clicked, then the mouse over the Freeway's card, from where they were last drawn)
         await mouseOn(B, garageOf(open.state), garageOf(open.state).tabs[BIKES]);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
@@ -1370,11 +1373,18 @@ async function main() {
         const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
         for (const c of [A, B]) await c.cmd('teleport 0');
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        await B.page.mouse.move(4, 4); // (over no card: the pictures photographed as made, before any hover)
         await B.cmd('cheat DRESSING');
         const open = await until(B, 30000, (s) => dressOf(s)?.open === true && dressOf(s)?.choices?.[0]?.[2]?.[2] > 0 && dressOf(s)?.cards?.length > 0);
         if (!await check('dressing', `DRESSING typed opens the grid of every skin (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && dressOf(open.state).count === dressOf(open.state).total,
           { admin: B.admin, paused: open.state?.paused, count: dressOf(open.state)?.count, total: dressOf(open.state)?.total })) return;
+        // (the first cards' pictures — Tommy's outfits, the story's characters: the grid at the list's start —,
+        // photographed before any hover: the pictures as made, the faces' check by eye)
+        await B.cmd('dressingpick player'); // (the list's start, whatever B wears: Tommy's outfits, the story's characters)
+        await until(B, 20000, (s) => dressOf(s)?.selected === 'player');
+        const first = await picturesPhoto(B, dressOf, 'dressing-all-before-hover');
+        await check('dressing', 'the first cards\' pictures made, before any hover', first.ok, { pictures: dressOf(first.state)?.pictures });
         // (the choice's third button, Women, clicked where it was last drawn)
         await mouseOn(B, dressOf(open.state), dressOf(open.state).choices[0][2]);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
@@ -1515,10 +1525,12 @@ async function main() {
         for (const c of [A, B]) await c.cmd('teleport 0');
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         const before = carried(await B.read(), M4);
+        await B.page.mouse.move(4, 4); // (over no card: its pictures photographed as made)
         await B.cmd('cheat ARSENAL');
         const open = await until(B, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.tabs?.[RIFLES]?.[2] > 0);
         if (!await check('arsenal', `ARSENAL typed opens the arsenal's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && arsenalOf(open.state).weapons === 33, { admin: B.admin, paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
+        await picturesPhoto(B, arsenalOf, 'arsenal-before-hover');
         await mouseOn(B, arsenalOf(open.state), arsenalOf(open.state).tabs[RIFLES]);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const rifles = await until(B, 30000, (s) => arsenalOf(s)?.tab === RIFLES && arsenalCard(s, 'm4'));
@@ -1787,6 +1799,13 @@ async function main() {
     }
     /** the garage's state in the engine's (orthros_garage.cpp's debug key); a card shown ([model, left, top, right, bottom]) */
     const garageOf = (s) => s?.garage ?? null;
+    /** a grid's cards shown with their pictures made (orthros_cards.cpp's state, `of` the grid's key), then photographed:
+     * the pictures as made, before any hover (a picture drawn wrong stays so — 2026-11-29, the depth writes lost) */
+    async function picturesPhoto(c, of, label) {
+      const r = await until(c, 60000, (s) => of(s)?.pictures?.shown > 0 && of(s).pictures.shownReady === of(s).pictures.shown);
+      await sleep(500); await photo(label);
+      return r;
+    }
     /** the dressing's state in the engine's (orthros_dressing.cpp's debug key: its cards as the garage's) */
     const dressOf = (s) => s?.dressing ?? null;
     const cardOf = (s, model) => (garageOf(s)?.cards ?? []).find((c) => c[0] === model) ?? null;

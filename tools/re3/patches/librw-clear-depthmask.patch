@@ -1,0 +1,16 @@
+diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
+index 7ffdcdc..bfe076c 100644
+--- a/src/gl/gl3device.cpp
++++ b/src/gl/gl3device.cpp
+@@ -1407,7 +1407,10 @@ clearCamera(Camera *cam, RGBA *col, uint32 mode)
+ 		mask |= GL_STENCIL_BUFFER_BIT;
+ 	glDepthMask(GL_TRUE);
+ 	glClear(mask);
+-	glDepthMask(rwStateCache.zwrite);
++	// (the mask GL had: the one flushGlRenderState last set — not rwStateCache.zwrite, a write state asked since
++	// and not drawn with yet: GL left at it while oldGlState says otherwise, the next draw asking for the depth writes
++	// flushed nothing and drew without them)
++	glDepthMask(oldGlState.depthMask);
+ 
+ 	if(setScissor)
+ 		glDisable(GL_SCISSOR_TEST);

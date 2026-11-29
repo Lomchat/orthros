@@ -1383,9 +1383,20 @@ the page starts it as any re3 version (no `modes`).
   its picture, its models (`model(item, USE_PICTURE | USE_DONE | USE_LIVE)`: asked, let go, ready to turn) and their
   drawing (`render`, on the screen or into a picture) — and keeps its own list over the game (the garage its list view
   beside the grid). The garage on it behaves as before (`mmo-check --scenario vehicles`).
-- **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch), a code too
-  (typed, its line in HELP's list — Tommy's kind — clicked, in the shared world also sent in the chat): every skin of
-  the shared world's list (`mmo_skins.cpp`: 168 — Tommy's outfits, the story's characters, police and services, gangs,
+  The pictures' depth (`librw-clear-depthmask.patch`, vendor/librw, 2026-11-29): the second to fourth pictures made in
+  a frame were drawn without writing depth — librw's `clearCamera` put GL's depth mask back to the write state last
+  asked (`rwStateCache.zwrite`: off, the previous picture's preview light ended in the menus' states) instead of the
+  one its state cache last flushed (`oldGlState.depthMask`: on), so the next draw asking for depth writes flushed
+  nothing —: a model's triangles in its mesh's order, a skin's back of the head and of its clothes over its face and
+  front (the owner saw Tommy's faces darkened, Alex Shrub's, Jezz Torrent's, Kent Paul's...) until the card was lit and
+  drawn live. librw now puts back the mask GL had; every picture of every grid (garage, dressing, arsenal) is drawn
+  with its depth. `mmo-check` photographs each grid as it opens, before any hover (`garage-before-hover`,
+  `arsenal-before-hover`, `dressing-all-before-hover`: the faces' check by eye).
+- **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch; its cards 1.3
+  times larger since `revc-orthros-dressing-fix.patch`, the owner's wish: 99 x 125 units at least, the picture 94
+  high, two lines and their headings on a screen — its own `Cards::Spec` sizes, the garage's and the arsenal's
+  kept), a code too (typed, its line in HELP's list — Tommy's kind — clicked, in the shared world also sent in the
+  chat): every skin of the shared world's list (`mmo_skins.cpp`: 168 — Tommy's outfits, the story's characters, police and services, gangs,
   jobs and extras, Vice City's people, each with its English and French names) in a grid of cards (the module above),
   over the game paused as HELP's list (not in the shared world, where it is everyone's as the garage). Tabs: every skin
   (under its categories' headings) or one category; the choice "Show: All | Men | Women" ("Afficher : Tous | Garçons |
