@@ -43,12 +43,18 @@
 //   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the grid over the paused game, the
 //               pictures of the cards shown made all the same, the card under the mouse turning its vehicle, S ordering
 //               by top speed, V the list and back (photographed: --width 1280 --height 720 for the owner's)
+//   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
+//               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
+//               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
+//               once: the save back in the engine's files, "Continue" takes it up (its weather and place), and reloaded
+//               again: "Load Game" lists it (its first row loads it; photographed). About a minute; minutes the first
+//               time on an account (the game completed at 100 % starts in the mansion, slow to draw here)
 // Results: one CHECK line (JSON) per check, RESULTS (JSON) at the end; exit 0 when every check passed. On a failed check
 // both pages are photographed, with their last states and logs, under /tmp/orthros-scratch/mmo-check/<run>/.
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|crowd|perks|freemode|freevehicles|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|crowd|perks|freemode|freevehicles|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
@@ -62,11 +68,11 @@ import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles']);
-/** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode and
- * freevehicles (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles']);
-/** The scenarios of one page in the free mode, without a shared world: run alone (one or both). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles']);
+/** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
+ * freevehicles and freesaves (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves']);
+/** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -1334,6 +1340,77 @@ async function main() {
         const seen = await until(A, 60000, (s) => (s?.near ?? []).some((e) => e.m === index && e.copy === true && distance(e.p, pos) < 8));
         await check('vehicles', 'A sees it there (a copy)', seen.ok, { index, pos });
       },
+      async freesaves() {
+        // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
+        // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
+        // engine wrote it (src/ports/profile-keeper.js); after the reload, "Continue" takes it up, and "Load Game" has
+        // it — loaded from its first row. The saved game told from the game completed at 100 % by its weather, forced
+        // by a cheat before the save: a saved game's own)
+        const [P] = clients;
+        if (!await freePage('freesaves')) return;
+        await P.cmd('key ENTER'); // (Continue: the account's latest free save — an earlier run's —, else the game completed at 100 %)
+        const started = await until(P, 300000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
+        if (!await check('freesaves', 'the free mode: a player in the city', started.ok, { freeMode: started.state?.freeMode ?? null })) return;
+        // (out of the mansion at once — its interior draws at a frame every few seconds here, and the load's fade-in, which
+        // the pause menu waits for, counts in the game's time: minutes there —; a teleport has a fade of its own)
+        const mansion = vec(started.state.freeMode.pos);
+        await P.cmd('teleport 0');
+        const out = await until(P, 120000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, mansion) > 20);
+        const savedAt = vec(out.state?.freeMode?.pos);
+        const forced = (s) => s?.world?.weather?.forced;
+        const before = forced(started.state);
+        const [code, weather] = before === 3 ? ['CATSANDDOGS', 2] : ['CANTSEEATHING', 3];
+        await P.cmd(`cheat ${code}`);
+        const marked = await until(P, 60000, (s) => forced(s) === weather);
+        if (!await check('freesaves', `the weather forced (${code}): the saved game's mark`, marked.ok, { before, after: forced(marked.state) })) return;
+        // (the pause menu, asked once — "menu": the game opens it once its screen has faded in after the load, minutes
+        // in the mansion here, where a key a frame held for three is read; Esc again and again would close it as well)
+        await P.cmd('menu');
+        const pause = await until(P, Math.max(1000, left() - 90000), (s) => s?.menuActive === true);
+        if (!await check('freesaves', 'the pause menu', pause.ok, { fade: pause.state?.fade })) return;
+        await sleep(1000);
+        // (its second row, "Save Game": the save screen, its cursor on Cancel — the ninth row —, then the first slot, Yes)
+        await menuRow(P, 1);
+        const saveScreen = await until(P, 30000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+        if (!await check('freesaves', 'the pause menu\'s "Save Game": the save screen', saveScreen.ok, { cursor: saveScreen.state?.lobbyMenu?.cursor })) return;
+        // (the free mode's saves as they are: a player's account may hold some already — the test's account, from an earlier run)
+        const file = /^userfiles\/GTAVCfree\d+\.b$/;
+        const earlier = await savedFiles(P, file);
+        await sleep(800);
+        await menuRow(P, 0); await sleep(1200); // (the first slot; a confirmation when it holds a game)
+        await menuRow(P, 2); // (Yes)
+        let written = earlier, savedFile = null;
+        for (const end = Date.now() + 30000; !savedFile && Date.now() < end;) {
+          await sleep(100); written = await savedFiles(P, file);
+          savedFile = Object.keys(written.engine).find((p) => written.engine[p] !== earlier.engine[p]) ?? null;
+        }
+        if (!await check('freesaves', 'the game saved: its file written', !!savedFile, { file: savedFile, earlier: earlier.engine, now: written.engine })) return;
+        const at = Date.now(), digest = written.engine[savedFile];
+        let kept = written;
+        while (kept.kept[savedFile] !== digest && Date.now() - at < 2000) { await sleep(100); kept = await savedFiles(P, file); }
+        await check('freesaves', 'the save kept in the browser at once (2 s; before, at the next 10 s save)', kept.kept[savedFile] === digest, { file: savedFile, digest, kept: kept.kept[savedFile] ?? null, ms: Date.now() - at });
+        // -- the page reloaded at once: "Continue" takes the save up
+        const back = await reload(P);
+        if (!await check('freesaves', 'the page reloaded: the game\'s main menu', back.ok, {})) return;
+        const there = await savedFiles(P, file);
+        await check('freesaves', 'the save put back in the engine\'s files', there.engine[savedFile] === digest, { file: savedFile, digest, there: there.engine[savedFile] ?? null });
+        if (!await freePage('freesaves')) return;
+        await P.cmd('key ENTER'); // (Continue)
+        const resumed = await until(P, 120000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
+        // (the saved game: its weather, and its place when the teleport had moved the player out of the mansion)
+        const same = (s) => forced(s) === weather && (!savedAt || distance(s?.freeMode?.pos, savedAt) < 10);
+        await check('freesaves', '"Continue": the saved game (its weather, its place), not the game completed at 100 %', resumed.ok && same(resumed.state),
+          { weather: forced(resumed.state), expected: weather, start: before, pos: vec(resumed.state?.freeMode?.pos), savedAt, mansion });
+        // -- reloaded again: "Load Game" lists it — its first row loads it (an empty row does nothing)
+        if (!(await reload(P)).ok || !await freePage('freesaves')) return;
+        await menuRow(P, 2); // (Load Game)
+        await sleep(1500); await photo('freesaves-load-game');
+        await menuRow(P, 0); await sleep(1200); // (its first slot: the confirmation, when it holds a game)
+        await menuRow(P, 2); // (Yes)
+        const loaded = await until(P, 120000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
+        await check('freesaves', '"Load Game": the save listed, loaded from its first row (its weather, its place)', loaded.ok && same(loaded.state),
+          { weather: forced(loaded.state), expected: weather, pos: vec(loaded.state?.freeMode?.pos), savedAt });
+      },
       async freevehicles() {
         // (one page, the free mode, out of the Vercetti mansion — slow to draw on the test machine —: GARAGE typed opens
         // the grid over the paused game, the pictures of the cards shown made all the same — the models read by the
@@ -1366,21 +1443,38 @@ async function main() {
         await check('freevehicles', 'V shows the list, then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
       },
     };
+    /** the main menu's free mode page (true: shown, its cursor on its first row, Continue) */
+    async function freePage(scenario) {
+      const [P] = clients;
+      // (the keys check.mjs --keys gives — ArrowDown, Enter —, each sent again until the menu shows it was read: the
+      // menu's page and row, lobbyMenu in the engine's state)
+      const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes('ORT_FRE'));
+      if (!await check(scenario, 'the main menu', menu.ok, { menuActive: menu.state?.menuActive, menu: menu.state?.lobbyMenu ?? null })) return false;
+      const row = menu.state.lobbyMenu.rows.indexOf('ORT_FRE');
+      let r = { ok: false };
+      for (let i = 0; i < 20 && !r.ok; i++) { await P.cmd('key DOWN'); r = await until(P, 3000, (s) => s?.lobbyMenu?.cursor === row); }
+      for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 6000, (s) => s?.lobbyMenu?.page !== 'start'); if (r.ok) break; }
+      if (!await check(scenario, 'the menu\'s free mode page (ArrowDown, Enter)', r.ok, { menu: r.state?.lobbyMenu ?? null })) return false;
+      await sleep(1500); // (the page's own fade: keys read once it is shown)
+      return true;
+    }
+    /** the row `row` of the menu's page chosen (Down / Up until the cursor is on it), then Enter */
+    async function menuRow(c, row) {
+      for (let i = 0; i < 12; i++) {
+        const s = await c.read();
+        if (s?.lobbyMenu?.cursor === row) break;
+        await c.cmd(`key ${(s?.lobbyMenu?.cursor ?? 0) < row ? 'DOWN' : 'UP'}`); await sleep(600);
+      }
+      const at = (await c.read())?.lobbyMenu?.cursor;
+      await c.cmd('key ENTER');
+      return at === row;
+    }
     /** the free mode's game from the main menu, once a run (true: the player in the city, its start's fade passed) */
     let inFreeGame = false;
     async function freeGame(scenario) {
       if (inFreeGame) return true;
       const [P] = clients;
-      // (the keys check.mjs --keys gives — ArrowDown, Enter, Enter —, each sent again until the menu shows it was read:
-      // the menu's page and row, lobbyMenu in the engine's state)
-      const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes('ORT_FRE'));
-      if (!await check(scenario, 'the main menu', menu.ok, { menuActive: menu.state?.menuActive, menu: menu.state?.lobbyMenu ?? null })) return false;
-      const row = menu.state.lobbyMenu.rows.indexOf('ORT_FRE');
-      let r = { ok: false };
-      for (let i = 0; i < 6 && !r.ok; i++) { await P.cmd('key DOWN'); r = await until(P, 20000, (s) => s?.lobbyMenu?.cursor === row); }
-      for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 20000, (s) => s?.lobbyMenu?.page !== 'start'); if (r.ok) break; }
-      await check(scenario, 'the menu\'s free mode page (ArrowDown, Enter)', r.ok, { menu: r.state?.lobbyMenu ?? null });
-      await sleep(3000);
+      if (!await freePage(scenario)) return false;
       await P.cmd('key ENTER'); // (its first row: Continue — a new free game on a new profile)
       const inGame = await until(P, 400000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
       if (!await check(scenario, 'the free mode: a player in the city', inGame.ok, { freeMode: inGame.state?.freeMode ?? null, menuActive: inGame.state?.menuActive })) return false;
@@ -1388,6 +1482,37 @@ async function main() {
       inFreeGame = true;
       return true;
     }
+    /** the page loaded again (the same browser profile, as the player's reload), the engine publishing its state */
+    async function reload(c) {
+      inFreeGame = false;
+      await c.page.goto(pageUrl, { timeout: 120000 });
+      await c.page.waitForFunction(() => ['running', 'error'].includes(window.portSession?.state), null, { timeout: Math.max(1000, Math.min(300000, left())) });
+      return until(c, 120000, (s) => s?.menuActive === true);
+    }
+    /**
+     * the engine's files in its userfiles folder whose path matches `re` (its file system) and the profile's in IndexedDB:
+     * { engine: { path: digest }, kept: { path: digest } } (a digest of the bytes: a save told from an older one)
+     */
+    const savedFiles = (c, re) => c.page.evaluate(async (source) => {
+      const match = new RegExp(source, 'i'), engine = {}, kept = {};
+      const digest = (bytes) => { let h = 0x811c9dc5; for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193); return `${bytes.length}:${(h >>> 0).toString(16)}`; };
+      const FS = window.portSession?.engine?.FS;
+      (function walk(dir, rel) {
+        let names = []; try { names = FS.readdir(dir); } catch { return; }
+        for (const name of names) {
+          if (name === '.' || name === '..') continue;
+          let node = null; try { node = FS.lookupPath(`${dir}/${name}`, { follow: false }).node; } catch { continue; }
+          if (FS.isDir(node.mode)) { if (/^userfiles$/i.test(name) || rel) walk(`${dir}/${name}`, `${rel}${name}/`); } else if (match.test(rel + name)) engine[rel + name] = digest(FS.readFile(`${dir}/${name}`));
+        }
+      })('/game', '');
+      const config = window.portSession?.config ?? {}, name = `orthros-profile:${config.profileKey ?? config.name}`;
+      const db = await new Promise((resolve, reject) => { const r = indexedDB.open(name); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+      try {
+        const files = await new Promise((resolve) => { try { const r = db.transaction('profile').objectStore('profile').get('files'); r.onsuccess = () => resolve(r.result ?? []); r.onerror = () => resolve([]); } catch { resolve([]); } });
+        for (const f of files) if (match.test(f.path) && f.data) kept[f.path] = digest(f.data);
+      } finally { db.close(); }
+      return { engine, kept };
+    }, re.source);
     /** a photograph of every page, kept whatever the checks (the garage's previews) — the game's frame: the page's data
      * meter (src/web/data-meter.js, shown here by the test machine's slow frames) hidden while it is taken */
     async function photo(label) {

@@ -326,7 +326,9 @@ button to put the mouse on).
   copy; `freevehicles` (alone, the free mode; `--width 1280 --height 720` for its photographs): the grid over the
   paused game, the pictures of the cards shown made all the same, the mouse over a card turning its vehicle, S
   ordering by top speed, V showing the list and the grid again (three photographs: the grid, a card under the mouse,
-  the order by speed).
+  the order by speed); `freesaves` (alone, the free mode, ~60 s): a save from the pause menu kept in the
+  browser at once, the page reloaded at once, "Continue" and "Load Game" on it (docs/browser-ports.md, "The free
+  mode").
 
 ## 9. How it was checked (2026-10-21)
 
