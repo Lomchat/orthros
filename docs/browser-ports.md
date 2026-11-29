@@ -1183,6 +1183,10 @@ either.
 unchanged on it) and `revc-orthros-dressing.patch` (the DRESSING code) on top of `-plus-r6`'s (2026-11-29). Checked as
 built with `mmo-check --scenario vehicles,dressing` (93 s, 16/16).
 
+`revc-web-e312f97-plus-r8` adds `revc-orthros-inventory.patch` (the inventory on I, with the shared weapon figures
+`orthros_weapons`) on top of `-plus-r7`'s (2026-11-29). Checked as built with `mmo-check --scenario inventory --admins`
+(61 s: a weapon dropped by A, seen and taken by B).
+
 The fork's commits make the desktop build a browser one, nothing about a game (all under `__EMSCRIPTEN__`):
 
 - **One thread, the browser's turn**: the game's main loop is kept as it is; with JSPI its
@@ -1292,7 +1296,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r7` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r8` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).

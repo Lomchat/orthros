@@ -259,6 +259,50 @@
         "engine/revc.mjs": "da7d0be18f7cf19cb6828af8f36fac2e756a573d13bca688701a91dee0b3a263",
         "engine/revc.wasm": "507c42af44bd7ab4d93debb731af0abf2094249235fe45c66b9ed77216da6263"
       }
+    },
+    {
+      "id": "revc-web-e312f97-plus-r8",
+      "patches": [
+        [
+          "vendor/librw",
+          "librw-webgl-samples.patch"
+        ],
+        [
+          ".",
+          "revc-lazy-sfx.patch"
+        ],
+        [
+          ".",
+          "revc-fuzzy-stream-seek.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage-grid.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-inventory.patch"
+        ]
+      ],
+      "cmake": [
+        "-DREVC_ORTHROS_EXTRAS=ON"
+      ],
+      "files": {
+        "engine/revc.mjs": "931eac89b09d214f9f2d9f4a532bf78f2d729dcd537ef00fd0e22f54ecbe0f8a",
+        "engine/revc.wasm": "83f67443c9cfa4b74a4e65babca3a49dfaab4ee65f4fd414958bb026f8e20020"
+      }
     }
   ]
 }
