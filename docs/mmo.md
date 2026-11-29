@@ -26,7 +26,9 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
 8. "teleport" typed (like HELP) opens a list of all the game's save points; choosing one teleports there. For everyone,
    even with a wanted level. The same for the garage (D137, 2026-11-29: "ouvert à tous sans limite"): GARAGE typed or
    "garage" sent in the chat opens it for every player, admin or not, and makes as many vehicles as asked; they are the
-   player's own, replicated as any other.
+   player's own, replicated as any other. DRESSING (2026-11-29) too: every skin in a grid of cards, the shared world
+   going on under it; the skin chosen is the character's — sent at once (`PLAYER_INFO`), kept on the account, seen by
+   the others (docs/browser-ports.md, "DRESSING").
 9. Text chat on T, and names over heads.
 10. A server admin list containing lomchat; only admins may use cheats in the multiplayer, the others are refused.
 Also: combat everywhere (PvP), money / weapons / position kept except on death, a few players (not thousands),
@@ -234,7 +236,7 @@ Files and owners (one agent each during the build-up; headers `mmo.h` = hooks ca
 | mmo_entities.cpp | entities | ambient replication: local entities found by pool scan → netid; ENTITY_STATE for those near any remote player (peds 6 Hz, vehicles 10 Hz within 250 m); puppets (create when the model is loaded, kinematic ProcessControl, interpolation 100 ms behind, CanBeDeleted false); ownership: generation predicate, migration instead of removal, claim on entering a remote car, OWNER handling (puppet ↔ real conversion), law entities (wanted player's police: kept by their owner), car generators link, car parks |
 | mmo_combat.cpp | combat | shooter-authoritative damage (peds, vehicles, tyres, melee impulses, knock-off, car vs ped), shot visuals (bullet traces, sniper bullets, flame shots), projectiles, explosions and fires (each owner damages only its own entities), deaths and kill feed, pickups (dynamic ones created and taken, static ones taken) |
 | mmo_world.cpp | world | clock from the server (CClock), weather (deterministic from the clock + forced var), traffic lights on the shared clock, world cheats as absolute bits + world events, garages (records + locks, door mirror) |
-| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE (typed or "garage" in the chat) everyone's |
+| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE and DRESSING (typed or "garage" / "dressing" in the chat) everyone's |
 
 ### Frame order (one main-loop iteration)
 
@@ -396,7 +398,9 @@ the other player's copy was made (its special model still streaming).
 * Appearance picker (`mmo_skins.cpp`, page `MENUPAGE_MMO_SKINS`): Men / Women / All, 168 skins sorted by category then
   name (Tommy's outfits, story characters, police and services, gangs, jobs and extras, Vice City's people), a live
   3D preview turning in its idle stance, keys, mouse, wheel, scrollbar; the models read from the game's archives by the
-  picker itself before any game is loaded (never blocking a frame).
+  picker itself before any game is loaded (never blocking a frame). The same models (`Skins_ModelState`,
+  `Skins_DrawModel`, twelve kept) serve the in-game DRESSING grid (`orthros_dressing.cpp`), its pictures and its live
+  skin; a skin chosen there is worn by `Session_Dress` (`ApplySkin`, then `SetMySkin` in the world).
 * Fixed meanwhile: the player's idle animations freed under another player's copy (a crash when two players stood
   idle together); the browser's streamed sound waiting forever on its two channels (a page frozen at 100 % CPU — also
   in reVC's card).

@@ -1294,8 +1294,8 @@ and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of the
 the page starts it as any re3 version (no `modes`).
 
 - **HELP**, a cheat code like the game's (typed while playing, story or free mode): the game pauses under a list of
-  its 63 codes — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and
-  Orthros' `GARAGE` (below) — by
+  its 64 codes — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and
+  Orthros' `GARAGE` and `DRESSING` (below) — by
   kind (weapons and health, police, vehicles, traffic and driving, weather and time, pedestrians, Tommy, other),
   sorted, each with what it does, in English or French as the game (the French accents at the codes the game's French
   text uses). The game's fonts and colours: the menu's pink title, the HUD's blue for the kinds, the codes in white,
@@ -1352,6 +1352,43 @@ the page starts it as any re3 version (no `modes`).
   bounding spheres, first, made a car as tall as it is long: small in a wide panel), in the menu's light (the shared world's skin
   preview's helpers, now `OrthrosExtras::PreviewCamera` / `BeginPreviewLight`; `PreviewCamera` takes another camera,
   the pictures', and tells the size of what it draws into).
+
+  The grid is a module of its own since `revc-orthros-cards.patch` (2026-11-29, after plus-r6's patches):
+  `src/extras/orthros_cards.h/.cpp` (`OrthrosExtras::Cards`), shared by every grid of the edition — the garage's,
+  DRESSING's, ARSENAL's. It owns the choices at the top left (buttons after their name, each with its letter), the
+  tabs, the lines of cards and their headings, the scrolling, keys and mouse, the lit card, the pictures (each item's
+  drawn once into a texture of its own by the module's camera, kept for the session; four models asked at once, four
+  drawn a frame, the cards shown first), the lit card's live model (a full turn in 18 s from the pictures' angle) and
+  the state the checks read; the caller gives a `Cards::Spec` — its items' order and headings, what a card shows under
+  its picture, its models (`model(item, USE_PICTURE | USE_DONE | USE_LIVE)`: asked, let go, ready to turn) and their
+  drawing (`render`, on the screen or into a picture) — and keeps its own list over the game (the garage its list view
+  beside the grid). The garage on it behaves as before (`mmo-check --scenario vehicles`).
+- **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch), a code too
+  (typed, its line in HELP's list — Tommy's kind — clicked, in the shared world also sent in the chat): every skin of
+  the shared world's list (`mmo_skins.cpp`: 168 — Tommy's outfits, the story's characters, police and services, gangs,
+  jobs and extras, Vice City's people, each with its English and French names) in a grid of cards (the module above),
+  over the game paused as HELP's list (not in the shared world, where it is everyone's as the garage). Tabs: every skin
+  (under its categories' headings) or one category; the choice "Show: All | Men | Women" ("Afficher : Tous | Garçons |
+  Filles", G); the list's order (by category, Tommy's outfits in the game's order, the others by name in the language
+  shown); tab and choice kept for the session. A card: the skin standing in its idle stance (the picture: the stance's
+  start, 20° from facing), its name, its category and gender — "Worn" ("Porté") on the one worn, selected at the
+  opening —; the card under the mouse (or chosen with the keys) has its skin turning in its idle stance. A click (or
+  Enter) closes the grid and dresses the player in that skin as the shared world's session dresses a character
+  (`OrthrosMmo::Session_Dress`: Tommy's outfits and the story's characters in the player's own slot, the way the game's
+  scripts change his clothes; a pedestrian as the game's random look cheat does), counted as a cheat in a story game;
+  refused in a vehicle ("Get out of the vehicle first"). In the shared world the skin chosen is the character's: told
+  to the others at once (`PLAYER_INFO`), kept on the account by the server, worn again at the next join and respawn.
+  In a saved game (story or free mode) it is kept: the game saves the player's model and its name — the player's own
+  slot reloaded under that name —; for a pedestrian, which the game's load used to drop (it made the player in its own
+  slot again: the random look cheat's look was lost as well), Orthros' load puts the player back in it (`CPools::
+  LoadPedPool`, under `ORTHROS_EXTRAS`). The skins' models are not the game's streaming's (paused under the grid): the
+  skins' module reads them from the game's archives itself without blocking a frame, as the lobby's appearance picker
+  does (`Skins_ModelState` / `Skins_DrawModel`: twelve kept, the picker's and the grid's, let go when the grid closes).
+  Checks: `tools/re3/mmo-check.mjs --scenario dressing` (two players: the grid not paused, the Women button, the
+  pictures, the live skin, worn by B, seen by A) and `--scenario freedressing` (alone: paused in the free mode, a
+  pedestrian worn, saved, reloaded, still worn: 240 s, most of it the free mode's start). Test commands `dressingmenu`, `dressingpick <model>`, `dressingturn
+  <degrees>|off`, `dressingwear <model>`, alone `dressingsave <slot>` (the game saved as the pause menu's "Save Game"
+  does); state key `dressing`.
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

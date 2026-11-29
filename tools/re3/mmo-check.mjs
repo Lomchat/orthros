@@ -20,6 +20,9 @@
 //   vehicles    the garage menu (GARAGE), everyone's: B (an ordinary player without --admins) opens its grid in the
 //               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, its
 //               click makes that vehicle next to B, seen by A as a copy
+//   dressing    the dressing (DRESSING), everyone's: B opens its grid of skins in the shared world — not paused —, the
+//               "Women" button shows the women's skins, their cards' pictures made; the mouse over a card turns its skin,
+//               its click dresses B in it — the character's skin —, A sees B wear it
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -43,6 +46,9 @@
 //   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the grid over the paused game, the
 //               pictures of the cards shown made all the same, the card under the mouse turning its vehicle, S ordering
 //               by top speed, V the list and back (photographed: --width 1280 --height 720 for the owner's)
+//   freedressing alone, in the free mode: DRESSING typed opens the grid of skins over the paused game, the city's people's
+//               tab clicked, a card's click dresses the player in that pedestrian; the game saved (dressingsave 1),
+//               the page reloaded, "Continue": the player still wears it (the saved game keeps it)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -67,12 +73,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
-export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles']);
+export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
- * freevehicles and freesaves (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves']);
+ * freevehicles, freesaves and freedressing (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves', 'freedressing']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves', 'freedressing']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -1340,6 +1346,84 @@ async function main() {
         const seen = await until(A, 60000, (s) => (s?.near ?? []).some((e) => e.m === index && e.copy === true && distance(e.p, pos) < 8));
         await check('vehicles', 'A sees it there (a copy)', seen.ok, { index, pos });
       },
+      async dressing() {
+        // (the dressing is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
+        // it; its grid opens on every skin; the "Women" button shows the women's, their pictures made; the mouse over a
+        // card turns its skin, its click dresses B in it — the character's skin, told to the others: A sees B wear it)
+        const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+        for (const c of [A, B]) await c.cmd('teleport 0');
+        await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        await B.cmd('cheat DRESSING');
+        const open = await until(B, 30000, (s) => dressOf(s)?.open === true && dressOf(s)?.choices?.[0]?.[2]?.[2] > 0 && dressOf(s)?.cards?.length > 0);
+        if (!await check('dressing', `DRESSING typed opens the grid of every skin (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+          open.ok && open.state?.paused === false && dressOf(open.state).count === dressOf(open.state).total,
+          { admin: B.admin, paused: open.state?.paused, count: dressOf(open.state)?.count, total: dressOf(open.state)?.total })) return;
+        // (the choice's third button, Women, clicked where it was last drawn)
+        await mouseOn(B, dressOf(open.state), dressOf(open.state).choices[0][2]);
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const women = await until(B, 20000, (s) => dressOf(s)?.choice?.[0] === 2 && dressOf(s)?.cards?.length > 1);
+        if (!await check('dressing', 'the "Women" button shows the women\'s skins only', women.ok && dressOf(women.state).count < dressOf(women.state).total,
+          { choice: dressOf(women.state)?.choice, count: dressOf(women.state)?.count, cards: (dressOf(women.state)?.cards ?? []).map((c) => c[0]) })) return;
+        const pictured = await until(B, 60000, (s) => dressOf(s)?.choice?.[0] === 2 && dressOf(s)?.pictures?.shown > 0 && dressOf(s).pictures.shownReady === dressOf(s).pictures.shown);
+        await check('dressing', 'the pictures of the cards shown made', pictured.ok, { pictures: dressOf(pictured.state)?.pictures, seconds: Math.round((Date.now() - started) / 1000) });
+        await photo('dressing-women');
+        const g = dressOf(pictured.state ?? women.state), pick = g.cards.slice(1).find((c) => !same(c[0], g.worn)) ?? g.cards[0];
+        await mouseOn(B, g, pick.slice(1));
+        const live = await until(B, 30000, (s) => dressOf(s)?.selected === pick[0] && dressOf(s)?.preview === 'ready' && dressOf(s)?.placeOf === pick[0]);
+        await check('dressing', `the mouse over a card (${pick[0]}) turns its skin`, live.ok, { selected: dressOf(live.state)?.selected, preview: dressOf(live.state)?.preview });
+        await sleep(1500); await photo('dressing-live');
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const worn = await until(B, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && same(dressOf(s)?.worn, pick[0]) && same(s?.me?.skin, pick[0]));
+        if (!await check('dressing', 'its click dresses B in it: the character\'s skin', worn.ok,
+          { last: dressOf(worn.state)?.last, worn: dressOf(worn.state)?.worn, character: worn.state?.me?.skin })) return;
+        const seen = await until(A, 30000, (s) => (s?.players ?? []).some((p) => p.name === B.name && same(p.skin, pick[0]) && p.puppet === true));
+        await check('dressing', 'A sees B wear it', seen.ok, { players: (seen.state?.players ?? []).map((p) => ({ name: p.name, skin: p.skin, puppet: p.puppet, model: p.model, special: p.special })) });
+        await photo('dressing-worn');
+      },
+      async freedressing() {
+        // (one page, the free mode, out of the Vercetti mansion: DRESSING typed opens the grid over the paused game; the
+        // city's people's tab clicked, a pedestrian's card clicked: the player wears it; saved, the page reloaded,
+        // "Continue": the saved game has the player in it — the game itself put its own model back)
+        const [P] = clients;
+        const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+        if (!await freeGame('freedressing')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        await P.cmd('cheat DRESSING');
+        const open = await until(P, 30000, (s) => dressOf(s)?.open === true && dressOf(s)?.tabs?.[6]?.[2] > 0 && dressOf(s)?.pictures?.shown > 0);
+        if (!await check('freedressing', 'DRESSING typed opens the grid over the paused game', open.ok && open.state?.paused === true,
+          { paused: open.state?.paused, count: dressOf(open.state)?.count })) return;
+        await mouseOn(P, dressOf(open.state), dressOf(open.state).tabs[6]); // (the city's people: pedestrians of the game's own list)
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const people = await until(P, 60000, (s) => dressOf(s)?.tab === 6 && dressOf(s)?.pictures?.shown > 0 && dressOf(s).pictures.shownReady === dressOf(s).pictures.shown);
+        await check('freedressing', 'the people\'s tab: its cards\' pictures made, the game paused', people.ok && people.state?.paused === true,
+          { tab: dressOf(people.state)?.tab, pictures: dressOf(people.state)?.pictures });
+        await photo('freedressing-people');
+        const g = dressOf(people.state ?? open.state), pick = (g.cards ?? []).slice(2).find((c) => !same(c[0], g.worn)) ?? g.cards?.[0];
+        if (!pick) return;
+        await mouseOn(P, g, pick.slice(1));
+        await until(P, 30000, (s) => dressOf(s)?.selected === pick[0] && dressOf(s)?.preview === 'ready');
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const worn = await until(P, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && same(dressOf(s)?.worn, pick[0]));
+        if (!await check('freedressing', `a card's click: the player wears it (${pick[0]}), the game going on`, worn.ok && worn.state?.paused === false,
+          { last: dressOf(worn.state)?.last, worn: dressOf(worn.state)?.worn, paused: worn.state?.paused })) return;
+        // -- saved in the first slot (a test command: as the pause menu's "Save Game" — the menus' own driving is
+        // freesaves' check), the page reloaded, "Continue"
+        const file = /^userfiles\/GTAVCfree\d+\.b$/;
+        const earlier = await savedFiles(P, file);
+        await P.cmd('dressingsave 1');
+        let savedFile = null;
+        for (const end = Date.now() + 30000; !savedFile && Date.now() < end;) {
+          await sleep(200); const now = await savedFiles(P, file);
+          savedFile = Object.keys(now.kept).find((f) => now.kept[f] && now.kept[f] !== earlier.kept[f] && now.kept[f] === now.engine[f]) ?? null;
+        }
+        if (!await check('freedressing', 'the game saved, kept in the browser', !!savedFile, { file: savedFile })) return;
+        if (!(await reload(P)).ok || !await freePage('freedressing')) return;
+        await P.cmd('key ENTER'); // (Continue: that save)
+        const resumed = await until(P, 180000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false && !!dressOf(s)?.worn);
+        await check('freedressing', '"Continue": the saved game has the player in that skin', resumed.ok && same(dressOf(resumed.state)?.worn, pick[0]),
+          { worn: dressOf(resumed.state)?.worn, expected: pick[0] });
+      },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
@@ -1526,6 +1610,8 @@ async function main() {
     }
     /** the garage's state in the engine's (orthros_garage.cpp's debug key); a card shown ([model, left, top, right, bottom]) */
     const garageOf = (s) => s?.garage ?? null;
+    /** the dressing's state in the engine's (orthros_dressing.cpp's debug key: its cards as the garage's) */
+    const dressOf = (s) => s?.dressing ?? null;
     const cardOf = (s, model) => (garageOf(s)?.cards ?? []).find((c) => c[0] === model) ?? null;
     /** the mouse moved onto the middle of a place the engine drew ([left, top, right, bottom] in its pixels) */
     async function mouseOn(c, g, place) {

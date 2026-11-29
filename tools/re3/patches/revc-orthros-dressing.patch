@@ -1,0 +1,862 @@
+diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
+index d4228da9..efb18532 100644
+--- a/src/core/Pad.cpp
++++ b/src/core/Pad.cpp
+@@ -1657,6 +1657,11 @@ void CPad::AddToPCCheatString(char c)
+ 		KeyBoardCheatString[0] = ' ';
+ 		OrthrosExtras::ToggleGarage();
+ 	}
++	// "DRESSING"
++	if (!_CHEATCMP("GNISSERD")) {
++		KeyBoardCheatString[0] = ' ';
++		OrthrosExtras::ToggleDressing();
++	}
+ #endif
+ 
+ #undef _CHEATCMP
+diff --git a/src/core/Pools.cpp b/src/core/Pools.cpp
+index b973dddb..01ab3722 100644
+--- a/src/core/Pools.cpp
++++ b/src/core/Pools.cpp
+@@ -588,6 +588,18 @@ INITSAVEBUF
+ 			pPed->m_wepAccuracy = 100;
+ 			CWorld::Players[0].m_pPed = (CPlayerPed*)pPed;
+ 		}
++#ifdef ORTHROS_EXTRAS
++		// (the player saved wearing a pedestrian's model — Orthros' DRESSING, the random look cheat —: in it again, as
++		// the cheat dresses it; the game requested that model above, then made the player in its own slot's)
++		if (pedtype == PEDTYPE_PLAYER1 && model != MI_PLAYER && model >= 0 && CModelInfo::GetModelInfo(model) &&
++		    CModelInfo::GetModelInfo(model)->GetModelType() == MITYPE_PED && CStreaming::HasModelLoaded(model)) {
++			AssocGroupId group = pPed->m_animGroup;
++			pPed->DeleteRwObject();
++			pPed->m_modelIndex = -1;
++			pPed->SetModelIndex(model);
++			pPed->m_animGroup = group;
++		}
++#endif
+ 		CWorld::Add(pPed);
+ #else
+ 		char* pbuf = new char[sizeof(CPlayerPed)];
+diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
+index 708e245e..13f6a997 100644
+--- a/src/extras/mmo/mmo_internal.h
++++ b/src/extras/mmo/mmo_internal.h
+@@ -215,6 +215,10 @@ bool Session_TestCommand(const char *cmd);
+ void Session_Debug(void);
+ void Session_PlayerDied(void);
+ void Session_PlayerRespawned(void);
++// The player dressed in a skin of the list (the DRESSING grid, orthros_dressing.cpp; solo or shared world): worn at once
++// as the session dresses a character; in a shared world, the character's skin too — kept on the account, seen by the
++// others (PLAYER_INFO). False: not now (no player, dead, in a vehicle) or not a skin of the list.
++bool Session_Dress(const char *skin);
+ // lobby (mmo_lobby.cpp)
+ void Lobby_Changed(void);                   // LOBBY or CHAR_RESULT received, link state changed
+ void Lobby_LinkReset(void);                 // the link came back or its queue was lost: requests pending dropped
+@@ -244,6 +248,22 @@ bool Skins_PickerKey(int32 rsKey);
+ void Skins_PickerDraw(bool active);
+ bool Skins_TestCommand(const char *word, const char *arg);
+ void Skins_Debug(void);
++// (the list for other callers — the DRESSING grid —: a skin's category, their number and names, the list's order)
++int32 Skins_Category(int32 i);
++int32 Skins_NumCategories(void);
++const char *Skins_CategoryName(int32 cat, bool french); // (UTF-8)
++int32 Skins_Sorted(int32 k);                // (the k-th skin by category then name in the language shown, -1 past the last)
++bool Skins_Female(int32 i);
++// The skins' models, read from the game's files without blocking a frame (the picker's way, for any caller): a skin's
++// model kept, or asked for when `ask` (a slot: a free one or the one used longest ago, never one on its way), its
++// state; drawn standing — its feet at (x, y) pixels, `height` pixels tall, turned `angle` degrees from facing —, on the
++// screen or into a picture by `camera`; freed. Skins_ModelsFrame once a frame while some are wanted.
++enum { SKIN_MODEL_NONE = -1, SKIN_MODEL_LOADING = 1, SKIN_MODEL_READY = 2, SKIN_MODEL_FAILED = 3, SKIN_MODEL_BUSY = 4 };
++void Skins_ModelsFrame(void);
++int32 Skins_ModelState(int32 skin, bool ask);
++void Skins_DrawModel(int32 skin, float x, float y, float height, float angle, RwCamera *camera);
++void Skins_FreeModel(int32 skin);
++void Skins_FreeModels(void);
+ // players (mmo_players.cpp)
+ void Players_OnState(int32 from, In &in);   // in at the record's body start (x, y, z first)
+ void Players_Joined(int32 slot);
+diff --git a/src/extras/mmo/mmo_session.cpp b/src/extras/mmo/mmo_session.cpp
+index a8975922..292d5617 100644
+--- a/src/extras/mmo/mmo_session.cpp
++++ b/src/extras/mmo/mmo_session.cpp
+@@ -223,6 +223,24 @@ ApplySkin(CPlayerPed *ped, const char *skin)
+ 		CStreaming::SetModelIsDeletable(old);
+ }
+ 
++bool
++Session_Dress(const char *skin)
++{
++	CPlayerPed *ped = FindPlayerPed();
++	const char *listed = Lobby_SkinModel(skin);
++	if (ped == nil || listed == nil || ped->bInVehicle || ped->DyingOrDead())
++		return false;
++	ApplySkin(ped, listed);
++	const int32 mi = ped->GetModelIndex();
++	if (mi < 0 || strcasecmp(CModelInfo::GetModelInfo(mi)->GetModelName(), listed) != 0)
++		return false;
++	// (the character's skin: the server keeps it on the account and tells the others — the players module watches the
++	// local skin as well, two seconds after it settles: told at once here)
++	if (InWorld() && strcasecmp(Me().skin, listed) != 0)
++		SetMySkin(listed);
++	return true;
++}
++
+ // ---------------------------------------------------------------- the character's state, read and written
+ static void
+ NewCharacter(SavedState *s)
+diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
+index a4f7575c..8c80aef1 100644
+--- a/src/extras/mmo/mmo_skins.cpp
++++ b/src/extras/mmo/mmo_skins.cpp
+@@ -18,6 +18,9 @@
+ //     skin's DFF and TXD in models/gta3.img, anim/ped.ifp (the idle stances, men's and women's); a placeholder
+ //     meanwhile. A few models are kept while the page is open (going back over the list is instant), the neighbours'
+ //     bytes asked ahead; everything is freed when the page closes.
++//   - The skins' models (Skins_ModelState, Skins_DrawModel): the same reading, for the picker and for any other caller —
++//     the game's DRESSING grid (orthros_dressing.cpp), its cards' pictures and its live model —, a few kept, the others
++//     asked for in turn.
+ // Test commands (lobby): "mpskins" (the picker opened from the character or new character page shown), "mpfilter
+ // male|female|all", "mppick <model>", "mpconfirm", "mpcancel", "mpturn <degrees>|off" (the preview's turn held: 0 faces
+ // the viewer), "mpskinlist" (the list printed). Debug state: "skins":
+@@ -268,6 +271,8 @@ Skins_Index(const char *model)
+ }
+ 
+ int32 Skins_Count(void) { return NUM_SKINS; }
++int32 Skins_Category(int32 i) { return i >= 0 && i < NUM_SKINS ? skins[i].cat : -1; }
++int32 Skins_NumCategories(void) { return NUM_CATS; }
+ const char *Skins_Model(int32 i) { return i >= 0 && i < NUM_SKINS ? skins[i].model : "player"; }
+ bool Skins_Female(int32 i) { return i >= 0 && i < NUM_SKINS && skins[i].gender == G_FEMALE; }
+ 
+@@ -326,6 +331,12 @@ Skins_Label(const char *model, wchar *out, int32 size)
+ 	return out;
+ }
+ 
++const char *
++Skins_CategoryName(int32 cat, bool french)
++{
++	return cat >= 0 && cat < NUM_CATS ? catNames[cat][french ? 1 : 0] : "";
++}
++
+ // (a name for sorting: lower case, the Latin-1 accents of UTF-8 folded: an E-acute sorts as "e")
+ static void
+ SortKey(const char *utf8, char *out, int32 size)
+@@ -348,7 +359,7 @@ SortKey(const char *utf8, char *out, int32 size)
+ // ---------------------------------------------------------------- the picker's state
+ enum { F_MALE, F_FEMALE, F_ALL, NUM_FILTERS };
+ enum { MAX_ROWS = NUM_SKINS + NUM_CATS };
+-enum { CACHE = 8, LOAD_DELAY_MS = 90 };
++enum { CACHE = 12, LOAD_DELAY_MS = 90 };
+ enum { P_NONE, P_LOADING, P_READY, P_FAILED };
+ 
+ // (a list row: a skin's index, or a category's heading: -1 - its category)
+@@ -520,6 +531,15 @@ Step(int32 delta)
+ 	SelectRow(row);
+ }
+ 
++// (the k-th skin in the list's order — by category, Tommy's outfits in the game's order, the others by name in the
++// language shown —, -1 past the last)
++int32
++Skins_Sorted(int32 k)
++{
++	SortSkins();
++	return k >= 0 && k < NUM_SKINS ? picker.order[k] : -1;
++}
++
+ // ---------------------------------------------------------------- the game's files, read without blocking a frame
+ // (a file of the game open for reading, its case as the game's files have it; -1 if none)
+ static int
+@@ -936,7 +956,7 @@ CachedModel(int32 skin)
+ 	return nil;
+ }
+ 
+-// (a slot for a new model: a free one, or the least recently used, never the one shown)
++// (a slot for a new model: a free one, or the least recently used, never the one shown nor one on its way)
+ static Model *
+ FreeSlot(int32 keep)
+ {
+@@ -945,7 +965,7 @@ FreeSlot(int32 keep)
+ 		Model &m = preview.models[i];
+ 		if (m.state == P_NONE)
+ 			return &m;
+-		if (m.skin != keep && (best == nil || m.used < best->used))
++		if (m.skin != keep && m.state != P_LOADING && (best == nil || m.used < best->used))
+ 			best = &m;
+ 	}
+ 	if (best)
+@@ -1005,31 +1025,74 @@ PollModel(Model &m)
+ 	m.state = P_READY;
+ }
+ 
+-// (the selected skin's model asked for once the selection rested a moment (scrolling through the list reads nothing),
+-// or shown at once when it is kept)
+-static void
+-PollPreview(void)
++// (a skin's model asked for in a slot: read at once when its bytes are here; nil when no slot is free)
++static Model *
++StartModel(int32 skin)
++{
++	Model *m = FreeSlot(skin);
++	if (m == nil)
++		return nil;
++	m->skin = skin;
++	m->state = P_LOADING;
++	if (!Locate(skin, m->dff, m->txd))
++		m->state = P_FAILED;
++	else
++		PollModel(*m);
++	return m;
++}
++
++// Once a frame while models are wanted: the image's directory and the stances read once their bytes are here, the
++// models on their way read.
++void
++Skins_ModelsFrame(void)
+ {
+ 	PollDirectory();
+ 	PollAnims();
+ 	for (int32 i = 0; i < CACHE; i++)
+ 		if (preview.models[i].state == P_LOADING)
+ 			PollModel(preview.models[i]);
++}
++
++int32
++Skins_ModelState(int32 skin, bool ask)
++{
++	if (skin < 0 || skin >= NUM_SKINS || preview.dirState == P_FAILED)
++		return SKIN_MODEL_FAILED;
++	Model *m = CachedModel(skin);
++	if (m == nil) {
++		if (!ask)
++			return SKIN_MODEL_NONE;
++		if (preview.dirState != P_READY)
++			return SKIN_MODEL_LOADING;
++		if ((m = StartModel(skin)) == nil)
++			return SKIN_MODEL_BUSY;
++	}
++	m->used = ++preview.clock;
++	// (ready once the stances are known too: a picture is drawn standing, not in its bind pose)
++	if (m->state == P_READY && preview.animState != P_READY && preview.animState != P_FAILED)
++		return SKIN_MODEL_LOADING;
++	return m->state == P_READY ? SKIN_MODEL_READY : m->state == P_FAILED ? SKIN_MODEL_FAILED : SKIN_MODEL_LOADING;
++}
++
++void
++Skins_FreeModel(int32 skin)
++{
++	if (Model *m = CachedModel(skin))
++		FreeModel(*m);
++}
++
++// (the selected skin's model asked for once the selection rested a moment (scrolling through the list reads nothing),
++// or shown at once when it is kept)
++static void
++PollPreview(void)
++{
++	Skins_ModelsFrame();
+ 	const int32 skin = picker.selected;
+ 	if (skin < 0 || preview.dirState != P_READY)
+ 		return;
+ 	Model *m = CachedModel(skin);
+-	if (m == nil && Now() - picker.selectedAt >= LOAD_DELAY_MS) {
+-		m = FreeSlot(skin);
+-		if (m == nil)
+-			return;
+-		m->skin = skin;
+-		m->state = P_LOADING;
+-		if (!Locate(skin, m->dff, m->txd))
+-			m->state = P_FAILED;
+-		else
+-			PollModel(*m);
+-	}
++	if (m == nil && Now() - picker.selectedAt >= LOAD_DELAY_MS && (m = StartModel(skin)) == nil)
++		return;
+ 	if (m)
+ 		m->used = ++preview.clock;
+ 	// (shown: the next and previous ones asked ahead)
+@@ -1078,17 +1141,18 @@ Pose(Model &m, const IdleAnim *anim, float time)
+ 	}
+ }
+ 
+-// (the selected skin drawn: its feet at the screen's (x, y) in pixels, `height` pixels tall, turned `angle` degrees
+-// from facing the camera, in its idle stance, lit for the menu and the lights put back after)
++// (a skin drawn: its feet at (x, y) in pixels, `height` pixels tall, turned `angle` degrees from facing the camera, in
++// its idle stance, lit for the menu and the lights put back after; on the screen, or into a picture by `camera` —
++// standing at the stance's start then)
+ static void
+-RenderModel(Model &m, float x, float y, float height, float angle)
++RenderModel(Model &m, float x, float y, float height, float angle, RwCamera *camera = nil)
+ {
+ 	OrthrosExtras::PreviewView view;
+-	if (!OrthrosExtras::PreviewCamera(&view))
++	if (!OrthrosExtras::PreviewCamera(&view, camera))
+ 		return;
+ 	// (a ped is about 1.9 m tall, its frame's origin about 1 m above its feet)
+ 	const float PED_HEIGHT = 1.9f, ORIGIN_UP = 1.0f;
+-	const float fraction = height / SCREEN_HEIGHT;
++	const float fraction = height / view.height;
+ 	const float distance = PED_HEIGHT / (2.0f * view.viewY * fraction);
+ 	const CVector &up = view.up;
+ 	// (the feet's point on the screen, then the frame's origin above them)
+@@ -1108,7 +1172,7 @@ RenderModel(Model &m, float x, float y, float height, float angle)
+ 
+ 	const bool female = skins[m.skin].gender == G_FEMALE && preview.idle[1].numSeqs > 0;
+ 	const IdleAnim *anim = preview.animState == P_READY ? &preview.idle[female ? 1 : 0] : nil;
+-	const float time = anim ? (float)fmod(CTimer::GetTimeInMillisecondsPauseMode() / 1000.0, (double)anim->duration) : 0.0f;
++	const float time = anim && camera == nil ? (float)fmod(CTimer::GetTimeInMillisecondsPauseMode() / 1000.0, (double)anim->duration) : 0.0f;
+ 	Pose(m, anim, time);
+ 	RpHAnimHierarchyUpdateMatrices(m.hier);
+ 
+@@ -1118,6 +1182,24 @@ RenderModel(Model &m, float x, float y, float height, float angle)
+ 	OrthrosExtras::EndPreviewLight();
+ }
+ 
++void
++Skins_DrawModel(int32 skin, float x, float y, float height, float angle, RwCamera *camera)
++{
++	Model *m = skin >= 0 ? CachedModel(skin) : nil;
++	if (m && m->state == P_READY)
++		RenderModel(*m, x, y, height, angle, camera);
++}
++
++void
++Skins_FreeModels(void)
++{
++	FreePreview();
++	for (int32 i = 0; i < CACHE; i++) {
++		preview.models[i].skin = -1;
++		preview.models[i].state = P_NONE;
++	}
++}
++
+ // ---------------------------------------------------------------- opening and closing
+ static void
+ PickerFree(void)
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index a345beb1..a76577be 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -7,7 +7,8 @@
+ //     player's vehicle when there is one, whatever the wanted level;
+ //   - the cheats' gate: only administrators cheat in a shared world; their world cheats go through the world module,
+ //     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world; the
+-//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other.
++//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other; the dressing
++//     ("DRESSING") too, the skin chosen the character's.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -259,7 +260,7 @@ FeedCheat(const char *code)
+ }
+ 
+ // In a shared world, every character typed comes here first: "teleport" opens the list for everyone, HELP its list,
+-// GARAGE the garage (everyone's too);
++// GARAGE the garage and DRESSING the dressing (everyone's too);
+ // the other players' cheats go no further — not one reaches the game's reader, a code of HELP's list refused aloud —;
+ // an administrator's slow or fast motion is refused, a world cheat sent to the server (the world module), a personal
+ // one left to the game.
+@@ -290,6 +291,11 @@ CheatString(char *reversed)
+ 		OrthrosExtras::ToggleGarage();
+ 		return true;
+ 	}
++	if (code && strcmp(code, "DRESSING") == 0) {
++		reversed[0] = ' ';
++		OrthrosExtras::ToggleDressing();
++		return true;
++	}
+ 	if (!IsAdmin()) {
+ 		if (code) {
+ 			reversed[0] = ' ';
+@@ -627,6 +633,10 @@ Submit(const char *latin1)
+ 				OrthrosExtras::ToggleGarage();
+ 				return;
+ 			}
++			if (strcmp(candidates[i], "DRESSING") == 0) {
++				OrthrosExtras::ToggleDressing();
++				return;
++			}
+ 			// (codes are the administrators' only: anyone else's line that spells one is said, not refused and lost)
+ 			if (IsAdmin() && IsCheatCode(candidates[i])) {
+ 				FeedCheat(candidates[i]);
+diff --git a/src/extras/mmo/mmo_weak.cpp b/src/extras/mmo/mmo_weak.cpp
+index 51363014..684d84ea 100644
+--- a/src/extras/mmo/mmo_weak.cpp
++++ b/src/extras/mmo/mmo_weak.cpp
+@@ -166,6 +166,17 @@ WEAK const char *Lobby_SkinModel(const char *) { return nil; }
+ WEAK bool Lobby_SkinFemale(const char *) { return false; }
+ WEAK int32 Skins_Index(const char *) { return -1; }
+ WEAK int32 Skins_Count(void) { return 0; }
++WEAK int32 Skins_Category(int32) { return -1; }
++WEAK bool Skins_Female(int32) { return false; }
++WEAK int32 Skins_NumCategories(void) { return 0; }
++WEAK const char *Skins_CategoryName(int32, bool) { return ""; }
++WEAK int32 Skins_Sorted(int32) { return -1; }
++WEAK void Skins_ModelsFrame(void) {}
++WEAK int32 Skins_ModelState(int32, bool) { return SKIN_MODEL_FAILED; }
++WEAK void Skins_DrawModel(int32, float, float, float, float, RwCamera *) {}
++WEAK void Skins_FreeModel(int32) {}
++WEAK void Skins_FreeModels(void) {}
++WEAK bool Session_Dress(const char *) { return false; }
+ WEAK const char *Skins_Model(int32) { return "player"; }
+ WEAK wchar *Skins_Label(const char *, wchar *out, int32 size) { if (size > 0) out[0] = 0; return out; }
+ WEAK void Skins_PickerOpen(const char *) {}
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index cfac2ac5..0160c989 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1207,6 +1207,7 @@ PlayerCommand(const char *cmd)
+ 		"join", "leave", "menu", "lobby", "mpmenu", "mpcreate", "mpplay", "mpskin", "mpdelete",
+ 		"say", "chatopen", "teleport", "cheat", "walk", "sprint", "jump", "crouch", "stop", "population", "garage",
+ 		"garagemenu", "garagepick", "garagecolour", "garageturn", "garagespawn",
++		"dressingmenu", "dressingpick", "dressingturn", "dressingwear",
+ 		"time", "weather", "worldcheat",
+ 	};
+ 	for (const char *w : words) {
+@@ -1248,7 +1249,8 @@ TestStep(double now)
+ 		return;
+ 	}
+ 	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
+-	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd))
++	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
++	    OrthrosExtras::DressingTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1394,6 +1396,7 @@ PublishDebug(double now)
+ 	World_Debug();
+ 	Social_Debug();
+ 	OrthrosExtras::GarageDebug();
++	OrthrosExtras::DressingDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+new file mode 100644
+index 00000000..1c015df0
+--- /dev/null
++++ b/src/extras/orthros_dressing.cpp
+@@ -0,0 +1,374 @@
++// The dressing (the DRESSING code, typed while playing or chosen in HELP's list): every skin of the game — Tommy's
++// outfits, the story's characters, the city's people: the shared world's list (mmo_skins.cpp), its categories, genders
++// and English and French names — in a grid of cards (orthros_cards.cpp), over the game paused as HELP's list pauses it
++// (not in a shared world, where it is everyone's, as the garage):
++//   - its tabs the list's categories (every skin first, under their categories' headings), its choice the men, the
++//     women or both (G, or the buttons), its order the list's (by category, Tommy's outfits in the game's order, the
++//     others by name in the language shown), the tab and the choice kept for the session;
++//   - the card under the mouse — or chosen with the keys — lit, its skin standing in its idle stance and turning in it;
++//     the skin worn marked;
++//   - a click on a card (or Enter) closes the grid and dresses the player in that skin, as the shared world's session
++//     dresses a character (OrthrosMmo::Session_Dress; a cheat in a story game, as the game's own skin codes); in a
++//     shared world it is the character's skin then — kept on the account, seen by the others —; not in a vehicle.
++// The skins' models are read from the game's files by the skins' module, not by the game's streaming (paused under
++// the grid, its requests unread): its pictures made once and kept for the session, the models let go when it closes.
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#include "orthros_cards.h"
++#include "mmo_internal.h"
++#include "main.h"
++#include "Font.h"
++#include "Frontend.h"
++#include "Hud.h"
++#include "Stats.h"
++#include "Pad.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "ModelInfo.h"
++#include "PCSave.h"
++#include "skeleton.h"
++
++namespace OrthrosExtras
++{
++static bool
++French()
++{
++	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
++}
++
++static const char *
++Tr(const char *en, const char *fr)
++{
++	return French() ? fr : en;
++}
++
++static float Y(float y) { return SCREEN_SCALE_Y(y); }
++static float W(float w) { return SCREEN_SCALE_X(w); }
++
++// (every skin, then each of the skins' categories by a short name — mmo_skins.cpp's, in its order)
++static const char *const tabNames[][2] = {
++	{ "All", "Tous" }, { "Tommy", "Tommy" }, { "Story", "Histoire" }, { "Police", "Police" }, { "Gangs", "Gangs" },
++	{ "Jobs", "Métiers" }, { "People", "Habitants" },
++};
++enum { SHOW_ALL, SHOW_MEN, SHOW_WOMEN };
++static const char *const showNames[3][2] = { { "All", "Tous" }, { "Men", "Garçons" }, { "Women", "Filles" } };
++static const Cards::Choice choices[] = { { { "Show:", "Afficher :" }, 3, showNames, 'G' } };
++
++// (a card 96 units high — three lines and their headings in the grid —: its picture 72 high, a skin standing, its name
++// and its category or "worn" under it)
++static const float PICTURE_T = 2.0f, PICTURE_H = 72.0f;
++static const double LOAD_DELAY_MS = 90.0; // (the lit card's model asked for once the selection rested: as the lobby's picker)
++
++static int32 Order(int32 *out, int32 max);
++static void Heading(int32 id, wchar *out, int32 size);
++static void Card(int32 i, float left, float right, float top, bool lit);
++static int32 Model(int32 i, int32 use);
++static void Render(int32 i, float left, float top, float right, float bottom, float angle, RwCamera *camera);
++static void Chosen(int32 i);
++static Cards::Spec spec = {
++	0, ARRAY_SIZE(tabNames), tabNames, ARRAY_SIZE(choices), choices, 76.0f, 96.0f, PICTURE_H, 20.0f,
++	Order, Heading, Card, Model, Render, nil, Chosen,
++};
++static Cards::Grid grid(&spec);
++
++static struct {
++	bool open;
++	int32 current = -1; // (the skin the player wears, as the grid opened: marked)
++	struct { char model[24]; bool ok; char worn[24]; } last; // (the last skin chosen: worn, and the player's model then)
++} dressing;
++
++static void Draw(void);
++static void Key(int32 key) { Cards::Key(grid, key); }
++static void Click(float x, float y) { Cards::Click(grid, x, y); }
++static void Wheel(int32 steps) { Cards::Wheel(grid, steps); }
++static void Closed(void);
++static List list = {
++	{ "DRESSING", "DRESSING" },
++	{ "Click or Enter: wear it  -  Tab: category  -  G: men / women  -  Esc: close",
++	  "Clic ou Entrée : le porter  -  Tab : catégorie  -  G : garçons / filles  -  Echap : fermer" },
++	0, true, 1.0f, 0.0f, nil, nil, nil, Draw, Key, Click, Wheel, Closed,
++};
++
++// ---------------------------------------------------------------- the cards
++static bool
++Shown(int32 i)
++{
++	const bool female = OrthrosMmo::Skins_Female(i);
++	const int32 show = grid.choice[0];
++	return (grid.tab == 0 || OrthrosMmo::Skins_Category(i) == grid.tab - 1) && (show == SHOW_ALL || (show == SHOW_WOMEN) == female);
++}
++
++// (the list's order; every skin's tab under its categories' headings)
++static int32
++Order(int32 *out, int32 max)
++{
++	int32 n = 0, cat = -1;
++	for (int32 k = 0, i; (i = OrthrosMmo::Skins_Sorted(k)) >= 0 && n < max - 1; k++) {
++		if (!Shown(i))
++			continue;
++		const int32 c = OrthrosMmo::Skins_Category(i);
++		if (grid.tab == 0 && c != cat) {
++			out[n++] = -1 - c;
++			cat = c;
++		}
++		out[n++] = i;
++	}
++	return n;
++}
++
++static void
++Heading(int32 id, wchar *out, int32 size)
++{
++	GameText(OrthrosMmo::Skins_CategoryName(id, French()), out, size);
++}
++
++static void
++Card(int32 i, float left, float right, float top, bool lit)
++{
++	wchar text[64];
++	char line[64];
++	OrthrosMmo::Skins_Label(OrthrosMmo::Skins_Model(i), text, ARRAY_SIZE(text));
++	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 1.0f, 0.86f);
++	// (its category and gender; the one worn said so)
++	const int32 c = OrthrosMmo::Skins_Category(i), lang = French() ? 1 : 0;
++	if (i == dressing.current)
++		snprintf(line, sizeof(line), "%s", Tr("Worn", "Porté"));
++	else
++		snprintf(line, sizeof(line), "%s  -  %s", c >= 0 && c + 1 < (int32)ARRAY_SIZE(tabNames) ? tabNames[c + 1][lang] : "",
++		         OrthrosMmo::Skins_Female(i) ? Tr("woman", "femme") : Tr("man", "homme"));
++	GameText(line, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.24f), Y(0.5f));
++	CFont::SetColor(i == dressing.current ? CRGBA(97, 194, 247, 255) : lit ? CRGBA(255, 255, 255, 255) : CRGBA(185, 185, 185, 255));
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.0f), text);
++	CFont::SetCentreOff();
++}
++
++// ---------------------------------------------------------------- the models (the skins' module's)
++static int32
++CardState(int32 state)
++{
++	switch (state) {
++	case OrthrosMmo::SKIN_MODEL_READY: return Cards::MODEL_READY;
++	case OrthrosMmo::SKIN_MODEL_FAILED: return Cards::MODEL_FAILED;
++	case OrthrosMmo::SKIN_MODEL_BUSY: return Cards::MODEL_BUSY;
++	case OrthrosMmo::SKIN_MODEL_LOADING: return Cards::MODEL_LOADING;
++	default: return Cards::MODEL_NONE;
++	}
++}
++
++static int32
++Model(int32 i, int32 use)
++{
++	switch (use) {
++	case Cards::USE_PICTURE:
++		return CardState(OrthrosMmo::Skins_ModelState(i, true));
++	case Cards::USE_DONE:
++		// (a picture's model let go, the lit card's kept)
++		if (i != grid.selected)
++			OrthrosMmo::Skins_FreeModel(i);
++		return Cards::MODEL_NONE;
++	default:
++		return CardState(OrthrosMmo::Skins_ModelState(i, OrthrosMmo::Now() - grid.selectedAt >= LOAD_DELAY_MS));
++	}
++}
++
++// (standing in the picture's place, its feet near its bottom, a little shorter than it)
++static void
++Render(int32 i, float left, float top, float right, float bottom, float angle, RwCamera *camera)
++{
++	const float h = bottom - top;
++	OrthrosMmo::Skins_DrawModel(i, (left + right) / 2.0f, bottom - h * 0.05f, h * 0.88f, angle, camera);
++}
++
++// ---------------------------------------------------------------- wearing it
++static void
++Tell(const char *en, const char *fr)
++{
++	static wchar text[128];
++	GameText(Tr(en, fr), text, ARRAY_SIZE(text));
++	CHud::SetHelpMessage(text, true);
++}
++
++// (the skin the player wears: its model's in the list, -1 if none)
++static int32
++Worn(void)
++{
++	CPlayerPed *ped = FindPlayerPed();
++	const int32 mi = ped ? ped->GetModelIndex() : -1;
++	return mi >= 0 ? OrthrosMmo::Skins_Index(CModelInfo::GetModelInfo(mi)->GetModelName()) : -1;
++}
++
++static void
++Wear(int32 i)
++{
++	const char *model = OrthrosMmo::Skins_Model(i);
++	strncpy(dressing.last.model, model, sizeof(dressing.last.model) - 1);
++	dressing.last.ok = false;
++	CPlayerPed *ped = FindPlayerPed();
++	if (ped == nil || ped->DyingOrDead() || CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING)
++		Tell("Not now", "Pas maintenant");
++	else if (ped->bInVehicle)
++		Tell("Get out of the vehicle first", "Sortez d'abord du véhicule");
++	else if (!OrthrosMmo::Session_Dress(model))
++		Tell("That skin could not be worn", "Impossible de porter cette apparence");
++	else {
++		dressing.last.ok = true;
++		CStats::CheatedCount += 1000;
++		CPad::bHasPlayerCheated = true;
++	}
++	ped = FindPlayerPed();
++	const int32 mi = ped ? ped->GetModelIndex() : -1;
++	strncpy(dressing.last.worn, mi >= 0 ? CModelInfo::GetModelInfo(mi)->GetModelName() : "", sizeof(dressing.last.worn) - 1);
++	debug("Orthros dressing: %s %s (the player's model: %s)\n", model, dressing.last.ok ? "worn" : "refused", dressing.last.worn);
++}
++
++// (the grid closed first — the game going on again —, then the skin worn)
++static void
++Chosen(int32 i)
++{
++	if (i < 0)
++		return;
++	CloseList();
++	Wear(i);
++}
++
++// ---------------------------------------------------------------- opening, closing, drawing
++static void
++Closed(void)
++{
++	dressing.open = false;
++	Cards::Close(grid);
++	OrthrosMmo::Skins_FreeModels();
++}
++
++void
++ToggleDressing()
++{
++	if (FrontEndMenuManager.m_bMenuActive)
++		return;
++	if (IsListOpen(&list)) {
++		CloseList();
++		return;
++	}
++	spec.numItems = OrthrosMmo::Skins_Count();
++	if (spec.numItems <= 0)
++		return;
++	OpenList(&list);
++	if (!IsListOpen(&list))
++		return;
++	dressing.open = true;
++	Cards::Open(grid);
++	// (the skin worn selected, when its tab and choice show it; else the first)
++	dressing.current = Worn();
++	const int32 i = Cards::Shows(grid, dressing.current) ? dressing.current : Cards::FirstItem(grid);
++	if (i >= 0) {
++		Cards::Show(grid, i);
++		grid.selectedAt -= LOAD_DELAY_MS;
++	}
++}
++
++bool
++IsDressingOpen()
++{
++	return dressing.open;
++}
++
++void
++DressingProcess()
++{
++	if (!dressing.open)
++		return;
++	OrthrosMmo::Skins_ModelsFrame();
++	Cards::Process(grid);
++}
++
++static void
++Draw(void)
++{
++	float mx, my;
++	const bool moved = Cards::MouseMoved(grid, &mx, &my);
++	Cards::Draw(grid, Cards::ChoicesLeft(), mx, my, moved);
++}
++
++// ---------------------------------------------------------------- tests (?mmotest) and debug
++bool
++DressingTestCommand(const char *cmd)
++{
++	if (strcmp(cmd, "dressingmenu") == 0) {
++		ToggleDressing();
++		return true;
++	}
++	if (strncmp(cmd, "dressingpick ", 13) == 0) {
++		const int32 i = OrthrosMmo::Skins_Index(cmd + 13);
++		if (i < 0 || !dressing.open)
++			debug("dressingpick: %s\n", i < 0 ? "no such skin" : "the dressing is not open");
++		else {
++			// (every skin's tab, both genders, when the cards shown lack it)
++			if (!Cards::Shows(grid, i)) {
++				grid.tab = 0;
++				grid.choice[0] = SHOW_ALL;
++				Cards::Rebuild(grid);
++			}
++			Cards::Show(grid, i);
++		}
++		return true;
++	}
++	if (strncmp(cmd, "dressingturn ", 13) == 0) {
++		Cards::Hold(grid, strcmp(cmd + 13, "off") != 0, (float)atof(cmd + 13));
++		return true;
++	}
++	if (strncmp(cmd, "dressingsave ", 13) == 0) {
++		// (the game saved in a slot, 1 to 8, as the pause menu's "Save Game" saves it — its own files: the free mode's
++		// in the free mode —: the check of a skin kept in a saved game, without driving the menus)
++		const int32 slot = atoi(cmd + 13) - 1;
++		if (slot < 0 || slot > 7 || OrthrosMmo::IsActive())
++			debug("dressingsave: slot 1 to 8, not in a shared world\n");
++		else
++			debug("dressingsave: slot %d: %d\n", slot + 1, PcSaveHelper.SaveSlot(slot));
++		return true;
++	}
++	if (strncmp(cmd, "dressingwear ", 13) == 0) {
++		const int32 i = OrthrosMmo::Skins_Index(cmd + 13);
++		if (i < 0)
++			debug("dressingwear: no such skin\n");
++		else {
++			if (dressing.open)
++				CloseList();
++			Wear(i);
++		}
++		return true;
++	}
++	return false;
++}
++
++static const char *
++SkinName(int32 i)
++{
++	return OrthrosMmo::Skins_Model(i);
++}
++
++void
++DressingDebug()
++{
++	static const char *const states[] = { "none", "loading", "ready", "failed" };
++	const int32 live = grid.selected >= 0 ? OrthrosMmo::Skins_ModelState(grid.selected, false) : OrthrosMmo::SKIN_MODEL_NONE;
++	const int32 worn = Worn();
++	int32 count = 0;
++	for (int32 k = 0; grid.items && k < grid.numItems; k++)
++		count += grid.items[k] >= 0;
++	OrthrosMmo::DebugAppend(",\"dressing\":{\"open\":%s,\"listOpen\":%s,\"total\":%d,\"count\":%d,\"selected\":\"%s\",\"current\":\"%s\",\"worn\":\"%s\","
++	                        "\"preview\":\"%s\",\"screen\":[%d,%d],\"last\":{\"model\":\"%s\",\"ok\":%s,\"worn\":\"%s\"}",
++	                        dressing.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", OrthrosMmo::Skins_Count(), count,
++	                        grid.selected >= 0 ? SkinName(grid.selected) : "", dressing.current >= 0 ? SkinName(dressing.current) : "",
++	                        worn >= 0 ? SkinName(worn) : "", live >= 1 && live <= 3 ? states[live] : "none", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT,
++	                        dressing.last.model, dressing.last.ok ? "true" : "false", dressing.last.worn);
++	Cards::Debug(grid, SkinName);
++	OrthrosMmo::DebugAppend("}");
++}
++}
++#endif
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 5a2f725f..59e07afc 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -190,6 +190,7 @@ static const Cheat tommy[] = {
+ 	{ "CERTAINDEATH", "Cigar", "Cigare" },
+ 	{ "CHEATSHAVEBEENCRACKED", "Ricardo Diaz", "Ricardo Diaz" },
+ 	{ "DEEPFRIEDMARSBARS", "Fat Tommy", "Tommy gros" },
++	{ "DRESSING", "Every skin, to choose", "Toutes les apparences, au choix" },
+ 	{ "FOXYLITTLETHING", "Mercedes", "Mercedes" },
+ 	{ "IDONTHAVETHEMONEYSONNY", "Sonny Forelli", "Sonny Forelli" },
+ 	{ "ILOOKLIKEHILARY", "Hilary King", "Hilary King" },
+@@ -522,6 +523,7 @@ void
+ ProcessCheatList()
+ {
+ 	GarageProcess();
++	DressingProcess();
+ 	if (openList == nil)
+ 		return;
+ 	// (controls off again: a respawn gives every one of them back)
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 2d1c0584..9ff3e31e 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -7,6 +7,8 @@
+ //   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
+ //     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
+ //     turning, the one chosen made in front of the player;
++//   - the DRESSING code (orthros_dressing.cpp): every skin in a grid of cards (orthros_cards.cpp, the garage's grid),
++//     by category, men or women; the one under the mouse standing and turning, the one chosen worn by the player;
+ //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+ //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
+ //     (orthros/freemode.b), saved from the pause menu anywhere.
+@@ -98,6 +100,17 @@ namespace OrthrosExtras
+ 	bool GarageTestCommand(const char *cmd);
+ 	void GarageDebug();
+ 
++	// The dressing (orthros_dressing.cpp): every skin in a grid of cards ("DRESSING", typed or chosen in HELP's list), the
++	// one chosen worn; the shared world's test commands ("dressingmenu", "dressingpick <model>", "dressingturn
++	// <degrees>|off", "dressingwear <model>"; "dressingsave <slot>" alone) and its key in the debug state ("dressing").
++	// DressingProcess once a frame, before anything is drawn (ProcessCheatList): the open grid's models read and its
++	// pictures made.
++	void ToggleDressing();
++	bool IsDressingOpen();
++	void DressingProcess();
++	bool DressingTestCommand(const char *cmd);
++	void DressingDebug();
++
+ 	// HELP's list opened or closed.
+ 	void ToggleCheatList();
+ 	// A list is open (HELP's or another).
