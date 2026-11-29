@@ -21,6 +21,11 @@
 //               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, its
 //               click makes that vehicle next to B, seen by A as a copy
 //   dressing    the dressing (DRESSING), everyone's: B opens its grid of skins in the shared world — not paused —, its
+//   scroll      the cards' grids scrolled to the pixel (orthros_cards.cpp; the dressing's grid, the longest, opened by B):
+//               a notch of the wheel glides to its target in real time (the glide held at 1.5 s: 63 % of the way then),
+//               notches add up, the scrollbar's thumb dragged moves it continuously, End and Home glide to the ends
+//               with the selected card whole; half way, lines cut at both edges (photographed); a card cut at an edge
+//               hovered then clicked: that skin worn
 //               first cards' pictures photographed before any hover, the "Women" button shows the women's skins, their
 //               cards' pictures made; the mouse over a card turns its skin,
 //               its click dresses B in it — the character's skin —, A sees B wear it
@@ -93,7 +98,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
-export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'inventory', 'arsenal']);
+export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
  * freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
 export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
@@ -1444,6 +1449,112 @@ async function main() {
         const { index, pos } = garageOf(made.state).last;
         const seen = await until(A, 60000, (s) => (s?.near ?? []).some((e) => e.m === index && e.copy === true && distance(e.p, pos) < 8));
         await check('vehicles', 'A sees it there (a copy)', seen.ok, { index, pos });
+      },
+      async scroll() {
+        // (the cards' grids scrolled to the pixel, every grid's — orthros_cards.cpp —, checked on the dressing's, the
+        // longest: B, an ordinary player, the shared world going on under it)
+        const scrollOf = (s) => dressOf(s)?.scroll ?? null, near = (a, b, d = 1.5) => Math.abs(a - b) <= d;
+        const settled = (s) => !!scrollOf(s) && scrollOf(s).at === scrollOf(s).target;
+        for (const c of [A, B]) await c.cmd('teleport 0');
+        await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        await B.page.mouse.move(4, 4);
+        await B.cmd('cheat DRESSING');
+        const open = await until(B, 30000, (s) => dressOf(s)?.open === true && scrollOf(s)?.max > 0 && dressOf(s)?.cards?.length > 0);
+        if (!await check('scroll', 'DRESSING opens, its lines taller than its area: the scroll published (pixels)', open.ok, { scroll: scrollOf(open.state) })) return;
+        await B.cmd('dressingpick player'); // (the list's start)
+        const top = await until(B, 20000, (s) => dressOf(s)?.selected === 'player' && settled(s) && scrollOf(s).target === 0);
+        const area = scrollOf(top.state ?? open.state).area, g0 = dressOf(top.state ?? open.state);
+        const box = await B.page.locator('#canvas').boundingBox(), sx = box.width / g0.screen[0], sy = box.height / g0.screen[1];
+        const at = (x, y) => B.page.mouse.move(box.x + x * sx, box.y + y * sy);
+        // -- a notch of the wheel, the glide held at 1.5 s (followed at the test machine's few frames a second)
+        await B.cmd('cardsease 1500');
+        await until(B, 10000, (s) => scrollOf(s)?.ease === 1500);
+        await at(g0.screen[0] * 0.5, (area[0] + area[1]) / 2); await sleep(500);
+        const at0 = scrollOf(await B.read()).at;
+        await B.page.mouse.wheel(0, 100);
+        const samples = [];
+        for (const end = Date.now() + 30000; Date.now() < end;) {
+          const s = scrollOf(await B.read());
+          if (!samples.length || s.stamp !== samples.at(-1).stamp) samples.push({ at: s.at, target: s.target, stamp: s.stamp });
+          if (s.target > at0 && s.at === s.target) break;
+          await sleep(150);
+        }
+        const last = samples.at(-1), notch = last.target - at0, gliding = samples.filter((x) => x.target === last.target);
+        const between = gliding.filter((x) => x.at > at0 + 0.5 && x.at < last.target - 0.5);
+        const monotonic = gliding.every((x, i) => i === 0 || x.at >= gliding[i - 1].at - 0.01);
+        // (in real time, whatever the frames: from one state published while it glides to the next, the way left shrinks
+        // by exp(-dt / 1500 ms), dt the engine's own clock between the two — the glide's last steps)
+        const pairs = [];
+        for (let i = 1; i < gliding.length; i++) {
+          const a = gliding[i - 1], b = gliding[i], T = last.target;
+          if (b.at >= T - 0.01 || T - a.at < 1) continue;
+          pairs.push({ dt: Math.round(b.stamp - a.stamp), left: +((T - b.at) / (T - a.at)).toFixed(3), expected: +Math.exp(-(b.stamp - a.stamp) / 1500).toFixed(3) });
+        }
+        await check('scroll', 'a notch of the wheel: its target at once, glided to smoothly in real time (the way left shrinking by exp(-dt / 1.5 s))',
+          notch > 20 && last.at === last.target && monotonic && between.length >= 2 && pairs.length >= 1 && pairs.every((p) => Math.abs(p.left - p.expected) < 0.03),
+          { notchPx: notch, intermediate: between.map((x) => x.at), pairs });
+        // -- notches add up: two more at once, from the target (not from where the glide is)
+        const before = scrollOf(await B.read()).target;
+        await B.page.mouse.wheel(0, 100); await B.page.mouse.wheel(0, 100);
+        const two = await until(B, 8000, (s) => scrollOf(s)?.target >= before + 2 * notch - 1.5);
+        await check('scroll', 'two notches at once add up: the target two notches further', two.ok && near(scrollOf(two.state).target, before + 2 * notch),
+          { before, after: scrollOf(two.state)?.target, notch });
+        await B.cmd('cardsease off');
+        await until(B, 15000, (s) => scrollOf(s)?.ease === 70 && settled(s));
+        // -- the scrollbar's thumb dragged: the grid follows the mouse continuously, and stays where it was let go
+        const s1 = scrollOf(await B.read()), thumbX = (s1.bar[0] + s1.bar[2]) / 2, thumbY = (s1.thumb[0] + s1.thumb[1]) / 2;
+        await at(thumbX, thumbY); await sleep(300);
+        await B.page.mouse.down();
+        await until(B, 15000, (s) => scrollOf(s)?.dragging === true);
+        const drag = [];
+        for (let k = 1; k <= 4; k++) {
+          const was = drag.length ? drag.at(-1).at : s1.at;
+          await at(thumbX, thumbY + k * 12);
+          const r = await until(B, 15000, (s) => scrollOf(s)?.at > was + 1);
+          drag.push({ at: scrollOf(r.state)?.at, dragging: scrollOf(r.state)?.dragging });
+        }
+        await B.page.mouse.up();
+        const up = await until(B, 15000, (s) => scrollOf(s)?.dragging === false);
+        const released = scrollOf(up.state ?? await B.read());
+        await check('scroll', 'the scrollbar\'s thumb dragged: the grid follows the mouse continuously, then stays',
+          drag.every((x, i) => x.dragging && x.at > (i ? drag[i - 1].at : s1.at)) && released.dragging === false && near(released.at, drag.at(-1).at, 2),
+          { from: s1.at, drag, released: released.at });
+        // -- End, then Home: glided to the ends, the selected card shown whole
+        await B.cmd('key END');
+        const end = await until(B, 15000, (s) => scrollOf(s)?.target === scrollOf(s)?.max && settled(s) && !!dressOf(s)?.placeOf);
+        const full = (g) => Math.max(...(g?.cards ?? []).map((c) => c[4] - c[2]));
+        const pe = dressOf(end.state)?.place ?? [0, 0, 0, 0];
+        await check('scroll', 'End: glided to the end, the last card selected and shown whole', end.ok && near(pe[3] - pe[1], full(dressOf(end.state)), 1) && pe[3] <= area[1] + 0.5,
+          { scroll: scrollOf(end.state), selected: dressOf(end.state)?.selected, place: pe });
+        await B.cmd('key HOME');
+        const home = await until(B, 15000, (s) => scrollOf(s)?.target === 0 && settled(s) && dressOf(s)?.selected === 'player');
+        await check('scroll', 'Home: glided back to the start, the first card selected', home.ok, { scroll: scrollOf(home.state), selected: dressOf(home.state)?.selected });
+        // -- half way: lines cut at both edges, photographed; a card cut at an edge hovered, then clicked
+        await at(g0.screen[0] * 0.5, (area[0] + area[1]) / 2); await sleep(300);
+        const steps = Math.max(1, Math.round(scrollOf(home.state ?? await B.read()).max / 2 / notch));
+        for (let k = 0; k < steps; k++) await B.page.mouse.wheel(0, 100);
+        let half = null, cutTop = [], cutBottom = [];
+        for (let tries = 0; tries < 5; tries++) {
+          const r = await until(B, 15000, (s) => settled(s) && scrollOf(s).at > 0);
+          half = r.state; const g = dressOf(half), f = full(g);
+          cutTop = (g?.cards ?? []).filter((c) => near(c[2], area[0], 0.6) && c[4] - c[2] < f - 1);
+          cutBottom = (g?.cards ?? []).filter((c) => near(c[4], area[1], 0.6) && c[4] - c[2] < f - 1);
+          if (cutTop.length && cutBottom.length) break;
+          await B.page.mouse.wheel(0, 100);
+        }
+        await check('scroll', 'half way: lines cut at the area\'s top and bottom edges, their cards\' places the parts shown',
+          cutTop.length > 0 && cutBottom.length > 0, { scroll: scrollOf(half), cutTop: cutTop.map((c) => c[0]), cutBottom: cutBottom.map((c) => c[0]) });
+        await sleep(800); await photo('cards-scroll-half-way');
+        const g = dressOf(half), f = full(g);
+        const pick = [...cutBottom, ...cutTop].find((c) => c[4] - c[2] >= f * 0.25 && c[0] !== g.worn && c[0] !== g.selected);
+        if (!pick) return skip('scroll', 'a cut card hovered then clicked', 'no cut card a quarter shown');
+        await mouseOn(B, g, pick.slice(1));
+        const hovered = await until(B, 15000, (s) => dressOf(s)?.selected === pick[0]);
+        await check('scroll', `the mouse over a card cut at an edge (${pick[0]}, ${Math.round((pick[4] - pick[2]) / f * 100)} % shown) selects it`, hovered.ok,
+          { selected: dressOf(hovered.state)?.selected, card: pick });
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const worn = await until(B, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && dressOf(s)?.worn?.toLowerCase() === pick[0].toLowerCase());
+        await check('scroll', 'its click: that skin worn (the card clicked the one under the mouse)', worn.ok, { last: dressOf(worn.state)?.last, worn: dressOf(worn.state)?.worn });
       },
       async dressing() {
         // (the dressing is everyone's — without --admins both players are ordinary ones —, the shared world goes on under

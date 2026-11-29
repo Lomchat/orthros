@@ -1393,6 +1393,23 @@ the page starts it as any re3 version (no `modes`).
   its picture, its models (`model(item, USE_PICTURE | USE_DONE | USE_LIVE)`: asked, let go, ready to turn) and their
   drawing (`render`, on the screen or into a picture) — and keeps its own list over the game (the garage its list view
   beside the grid). The garage on it behaves as before (`mmo-check --scenario vehicles`).
+  Scrolled to the pixel as a web page is since `revc-orthros-cards-scroll.patch` (2026-11-29, the owner's wish — "on
+  dirait qu'il n'y a plus rien alors qu'on peut encore défiler" —, API version 2): the scroll and its target in the
+  game's units, each line's top known; the wheel adds a notch (60 units, about half a card's line) to the target —
+  notches add up —, the scrollbar's thumb dragged sets both while the button is down (the track clicked: the thumb's
+  middle brought there), the arrows, Page Up/Down, Home/End move the selection and glide to keep its card whole (with
+  its heading when it is its first line); the scroll glides to its target in real time, whatever the frame rate —
+  each frame the way left shrinks by exp(-dt / 70 ms), there within a twentieth of a unit. The lines shown even in
+  part, cut at the area's edges, top and bottom, by a GL scissor (glScissor in the framebuffer's pixels from the
+  viewport, nothing over the tabs nor the footer; the texts written before — the choices, the tabs — drawn first with
+  `CFont::DrawFonts`, the cards' own before the cut ends: the game's texts are buffered until then; librw keeps no
+  scissor state, only scissoring a sub-raster's clear). The cards' places, hovered and clicked and published, are the
+  parts shown; the card under the mouse is selected when it moves or the grid glides under it after the wheel (not
+  after the keys). Published: `scroll` {at, target, max, content, view, area, dragging, lines, bar, thumb, ease,
+  stamp — the wall time of the glide's last step}; `cardsease <ms>|off` holds the glide's time constant for the
+  checks. `mmo-check --scenario scroll` (the dressing's grid: a notch glided to in real time — the way left against
+  exp(-dt / 1.5 s) between published states —, notches adding up, the thumb dragged, End and Home, half way cut at
+  both edges and photographed, a cut card hovered then clicked). The garage's list view keeps its own row scrolling.
   The pictures' depth (`librw-clear-depthmask.patch`, vendor/librw, 2026-11-29): the second to fourth pictures made in
   a frame were drawn without writing depth — librw's `clearCamera` put GL's depth mask back to the write state last
   asked (`rwStateCache.zwrite`: off, the previous picture's preview light ended in the menus' states) instead of the

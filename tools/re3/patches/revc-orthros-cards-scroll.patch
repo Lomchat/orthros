@@ -1,0 +1,568 @@
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 6f52fe2c..a4b78253 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -10,6 +10,7 @@
+ #include <stdarg.h>
+ #include "mmo_internal.h"
+ #include "orthros_extras.h"
++#include "orthros_cards.h"
+ #include "Frontend.h"
+ #include "PlayerPed.h"
+ #include "PlayerInfo.h"
+@@ -1207,7 +1208,7 @@ PlayerCommand(const char *cmd)
+ 		"join", "leave", "menu", "lobby", "mpmenu", "mpcreate", "mpplay", "mpskin", "mpdelete",
+ 		"say", "chatopen", "teleport", "cheat", "walk", "sprint", "jump", "crouch", "stop", "population", "garage",
+ 		"garagemenu", "garagepick", "garagecolour", "garageturn", "garagespawn",
+-		"dressingmenu", "dressingpick", "dressingturn", "dressingwear",
++		"dressingmenu", "dressingpick", "dressingturn", "dressingwear", "cardsease",
+ 		"inventory",
+ 		"arsenalmenu", "arsenalpick", "arsenalturn", "arsenalgive",
+ 		"time", "weather", "worldcheat",
+@@ -1253,7 +1254,7 @@ TestStep(double now)
+ 	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
+ 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+ 	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
+-	    OrthrosExtras::ArsenalTestCommand(cmd))
++	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+diff --git a/src/extras/orthros_cards.cpp b/src/extras/orthros_cards.cpp
+index 09b5e402..1f6b4f70 100644
+--- a/src/extras/orthros_cards.cpp
++++ b/src/extras/orthros_cards.cpp
+@@ -1,4 +1,5 @@
+-// A grid of cards over the game (orthros_cards.h): its lines, its scrolling, its keys and mouse, its pictures — each
++// A grid of cards over the game (orthros_cards.h): its lines, its scrolling — to the pixel, in real time, the lines cut
++// at its edges by a GL scissor —, its keys and mouse, its pictures — each
+ // item's model drawn once into a texture of its own, kept for the session, the caller's model and drawing — and the
+ // lit card's live model. Moved out of the garage (orthros_garage.cpp), whose grid it was, for every grid of Orthros'.
+ #include "common.h"
+@@ -43,6 +44,10 @@ static const CRGBA PINK(255, 150, 225, 255), CYAN(97, 194, 247, 255), WHITE(255,
+ static const float BUTTONS_T = 16.0f, BUTTONS_H = 14.0f, TABS_T = 44.0f, TABS_H = 15.0f, GRID_MARGIN = 18.0f;
+ static const float HEAD_LINE = 16.0f, CARD_GAP = 6.0f, GRID_T = 63.0f, GRID_B = 418.0f, PICTURE_T = 2.0f;
+ static const float CARD_W = 112.0f, CARD_H = 98.0f, PICTURE_H = 45.0f;
++// The scroll: a notch of the wheel (about half a card's line), the glide's time constant (a short eased glide: 95 % of
++// the way in three of them — held longer by the checks, "cardsease <ms>"), the step below which it has arrived.
++static const float WHEEL_STEP = 60.0f, ARRIVED = 0.05f, EASE_MS = 70.0f;
++static float easeMs = EASE_MS;
+ enum { PICTURES_A_FRAME = 4, JOBS = 4 };
+ 
+ static float CardWidth(const Grid &g) { return g.spec->cardWidth > 0.0f ? g.spec->cardWidth : CARD_W; }
+@@ -65,6 +70,7 @@ Allocate(Grid &g)
+ 	const int32 n = g.spec->numItems;
+ 	g.items = new int32[n + MAX_HEADINGS];
+ 	g.lines = new int32[n + MAX_HEADINGS + 1];
++	g.lineY = new float[n + MAX_HEADINGS + 2];
+ 	g.pictures.state = new int8[n]();
+ 	g.pictures.raster = new RwRaster *[n]();
+ 	g.pictures.texture = new RwTexture *[n]();
+@@ -78,7 +84,7 @@ LineHeight(const Grid &g, int32 l)
+ 	return g.items[g.lines[l]] < 0 ? HEAD_LINE : CardHeight(g) + CARD_GAP;
+ }
+ 
+-// (the items in lines: a heading alone, the cards by `columns`)
++// (the items in lines: a heading alone, the cards by `columns`; each line's top, in the game's units from the first's)
+ static void
+ BuildLines(Grid &g)
+ {
+@@ -93,6 +99,28 @@ BuildLines(Grid &g)
+ 			i++;
+ 	}
+ 	g.lines[g.numLines] = g.numItems;
++	g.lineY[0] = 0.0f;
++	for (int32 l = 0; l < g.numLines; l++)
++		g.lineY[l + 1] = g.lineY[l] + LineHeight(g, l);
++}
++
++// (the area the lines are shown in, and the scroll's end: the last line's bottom — its gap left out — at its bottom)
++static float ViewHeight() { return GRID_B - GRID_T; }
++
++static float
++MaxScroll(const Grid &g)
++{
++	return g.numLines > 0 ? Max(0.0f, g.lineY[g.numLines] - CARD_GAP - ViewHeight()) : 0.0f;
++}
++
++// (the scroll's target set — kept within the lines —, glided to, or there at once: before the grid was first drawn, a
++// new tab's or order's lines from the top)
++static void
++ScrollTo(Grid &g, float target, bool glide)
++{
++	g.target = Clamp(target, 0.0f, MaxScroll(g));
++	if (!glide || !g.drawn)
++		g.scroll = g.target;
+ }
+ 
+ // (the cards drawn before forgotten: the next frame's are the new ones')
+@@ -102,6 +130,8 @@ BuildItems(Grid &g)
+ 	g.numItems = Clamp(g.spec->order(g.items, g.spec->numItems + MAX_HEADINGS), 0, g.spec->numItems + MAX_HEADINGS);
+ 	BuildLines(g);
+ 	g.first = 0;
++	g.scroll = g.target = 0.0f;
++	g.dragging = g.wheeled = false;
+ 	g.numCards = 0;
+ }
+ 
+@@ -132,50 +162,20 @@ LineOf(const Grid &g, int32 item)
+ 	return g.numLines - 1;
+ }
+ 
+-// (from line `first`, the last one the area shows whole — `first` at least —, a heading not the last unless its cards
+-// end the grid)
+-static int32
+-LastLine(const Grid &g, int32 first)
+-{
+-	float y = GRID_T;
+-	int32 l = first;
+-	for (; l < g.numLines; l++) {
+-		y += LineHeight(g, l);
+-		if (y > GRID_B + CARD_GAP)
+-			break;
+-	}
+-	l--;
+-	if (l > first && l + 1 < g.numLines && g.items[g.lines[l]] < 0)
+-		l--;
+-	return Max(first, l);
+-}
+-
+-// (the first line from which the end shows whole)
+-static int32
+-MaxFirst(const Grid &g)
+-{
+-	float y = GRID_T;
+-	int32 l = g.numLines - 1;
+-	for (; l >= 0; l--) {
+-		y += LineHeight(g, l);
+-		if (y > GRID_B + CARD_GAP)
+-			break;
+-	}
+-	return Clamp(l + 1, 0, Max(0, g.numLines - 1));
+-}
+-
+-// (the line shown: the grid scrolled for it, its heading above it too)
++// (the line shown whole — its heading above it too, when it is its heading's first —: the grid glided to it)
+ static void
+-ShowLine(Grid &g, int32 l)
++ShowLine(Grid &g, int32 l, bool glide = true)
+ {
+-	if (l < 0)
++	if (l < 0 || l >= g.numLines)
+ 		return;
+ 	const int32 top = l > 0 && g.items[g.lines[l - 1]] < 0 ? l - 1 : l;
+-	if (top < g.first)
+-		g.first = top;
+-	while (g.first < l && LastLine(g, g.first) < l)
+-		g.first++;
+-	g.first = Clamp(g.first, 0, MaxFirst(g));
++	const float y0 = g.lineY[top], y1 = g.lineY[l + 1] - (g.items[g.lines[l]] >= 0 ? CARD_GAP : 0.0f);
++	float t = g.target;
++	if (y1 - t > ViewHeight())
++		t = y1 - ViewHeight();
++	if (y0 < t)
++		t = y0;
++	ScrollTo(g, t, glide);
+ }
+ 
+ void
+@@ -262,13 +262,13 @@ StepLines(Grid &g, int32 delta)
+ 	SelectCard(g, Min(g.lines[l] + column, g.lines[l + 1] - 1));
+ }
+ 
+-// (the lines of cards the area shows)
++// (the lines of cards the area shows whole, where the scroll goes)
+ static int32
+ CardLinesShown(const Grid &g)
+ {
+ 	int32 n = 0;
+-	for (int32 l = g.first; l <= LastLine(g, g.first) && l < g.numLines; l++)
+-		n += g.items[g.lines[l]] >= 0;
++	for (int32 l = 0; l < g.numLines; l++)
++		n += g.items[g.lines[l]] >= 0 && g.lineY[l] >= g.target - 0.5f && g.lineY[l + 1] - CARD_GAP <= g.target + ViewHeight() + 0.5f;
+ 	return Max(1, n);
+ }
+ 
+@@ -442,6 +442,8 @@ Open(Grid &g)
+ 	Allocate(g);
+ 	g.selected = -1;
+ 	g.held = false;
++	g.drawn = false;
++	g.scrolledAt = OrthrosMmo::Now();
+ 	ListMouse(&g.seenX, &g.seenY);
+ 	// (the pictures that could not be made tried again)
+ 	for (int32 v = 0; v < g.spec->numItems; v++)
+@@ -476,7 +478,6 @@ SetTab(Grid &g, int32 tab)
+ 	g.tab = (tab % n + n) % n;
+ 	BuildItems(g);
+ 	SelectCard(g, FirstCard(g));
+-	g.first = 0;
+ }
+ 
+ void
+@@ -488,7 +489,6 @@ SetChoice(Grid &g, int32 choice, int32 option)
+ 	g.choice[choice] = (option % n + n) % n;
+ 	BuildItems(g);
+ 	SelectCard(g, FirstCard(g));
+-	g.first = 0;
+ }
+ 
+ // ---------------------------------------------------------------- input
+@@ -496,6 +496,7 @@ bool
+ Key(Grid &g, int32 key)
+ {
+ 	const int32 page = Max(1, CardLinesShown(g) - 1);
++	g.wheeled = false; // (the keys' selection: not the card the grid glides under the mouse)
+ 	switch (key) {
+ 	case rsENTER: case rsPADENTER:
+ 		if (g.selected >= 0 && g.spec->chosen)
+@@ -526,6 +527,25 @@ Key(Grid &g, int32 key)
+ 	return false;
+ }
+ 
++// (the scrollbar's thumb as the scroll is now, in pixels: its top and its height — the share of the lines shown)
++static void
++Thumb(const Grid &g, float *top, float *size)
++{
++	const float span = g.barBottom - g.barTop, content = Max(ViewHeight(), g.lineY[g.numLines] - CARD_GAP), max = MaxScroll(g);
++	*size = Min(span, Max(Y(8.0f), span * ViewHeight() / content));
++	*top = g.barTop + (max > 0.0f ? (span - *size) * g.scroll / max : 0.0f);
++}
++
++// (the thumb dragged with the mouse at `y`: the grid there at once, no glide)
++static void
++Drag(Grid &g, float y)
++{
++	float top, size;
++	Thumb(g, &top, &size);
++	const float room = g.barBottom - g.barTop - size;
++	ScrollTo(g, room > 0.0f ? (y - g.dragOffset - g.barTop) / room * MaxScroll(g) : 0.0f, false);
++}
++
+ bool
+ Click(Grid &g, float x, float y)
+ {
+@@ -542,10 +562,15 @@ Click(Grid &g, float x, float y)
+ 				SetTab(g, t);
+ 			return true;
+ 		}
+-	if (x >= g.barLeft && x <= g.barRight && y >= g.barTop && y <= g.barBottom && MaxFirst(g) > 0) {
+-		// (the scrollbar: the grid where it was clicked)
+-		const float f = Clamp((y - g.barTop) / (g.barBottom - g.barTop), 0.0f, 1.0f);
+-		g.first = Clamp((int32)(f * MaxFirst(g) + 0.5f), 0, MaxFirst(g));
++	if (x >= g.barLeft && x <= g.barRight && y >= g.barTop && y <= g.barBottom && MaxScroll(g) > 0.0f) {
++		// (the scrollbar: its thumb taken where it was clicked — the track clicked: the thumb's middle brought there —,
++		// then dragged as long as the button is down)
++		float top, size;
++		Thumb(g, &top, &size);
++		g.dragOffset = y >= top && y <= top + size ? y - top : size / 2.0f;
++		g.dragging = true;
++		g.wheeled = false;
++		Drag(g, y);
+ 		return true;
+ 	}
+ 	for (int32 i = 0; i < g.numCards; i++)
+@@ -557,10 +582,24 @@ Click(Grid &g, float x, float y)
+ 	return false;
+ }
+ 
++// (the notches adding up: from where the glide goes, not from where it is)
+ void
+ Wheel(Grid &g, int32 steps)
+ {
+-	g.first = Clamp(g.first + steps, 0, MaxFirst(g));
++	if (g.items == nil || steps == 0)
++		return;
++	g.wheeled = true;
++	ScrollTo(g, g.target + steps * WHEEL_STEP, true);
++}
++
++bool
++TestCommand(const char *cmd)
++{
++	if (strncmp(cmd, "cardsease ", 10) == 0) {
++		easeMs = strcmp(cmd + 10, "off") == 0 ? EASE_MS : Clamp((float)atof(cmd + 10), 1.0f, 10000.0f);
++		return true;
++	}
++	return false;
+ }
+ 
+ // ---------------------------------------------------------------- the turn
+@@ -598,6 +637,7 @@ Hide(Grid &g)
+ 	g.numCards = 0;
+ 	g.barLeft = g.barTop = g.barRight = g.barBottom = 0.0f;
+ 	g.pictures.numWanted = 0;
++	g.dragging = false;
+ }
+ 
+ bool
+@@ -738,6 +778,33 @@ DrawTabs(Grid &g, float left, float right, float mx, float my)
+ 	}
+ }
+ 
++// (the grid's area, the lines cut at its edges: a GL scissor — the scissor box in the framebuffer's pixels, its
++// origin at the bottom, from the screen's by the viewport the frame is drawn in —; librw keeps no scissor state of
++// its own: it only scissors a sub-raster's clear, then turns the test off)
++static void
++ClipBegin(float left, float top, float right, float bottom)
++{
++#ifdef RW_OPENGL
++	GLint vp[4] = { 0, 0, 0, 0 };
++	glGetIntegerv(GL_VIEWPORT, vp);
++	if (vp[2] <= 0 || vp[3] <= 0)
++		return;
++	const float sx = vp[2] / SCREEN_WIDTH, sy = vp[3] / SCREEN_HEIGHT;
++	const GLint x0 = vp[0] + (GLint)floorf(left * sx + 0.5f), x1 = vp[0] + (GLint)floorf(right * sx + 0.5f);
++	const GLint y0 = vp[1] + vp[3] - (GLint)floorf(bottom * sy + 0.5f), y1 = vp[1] + vp[3] - (GLint)floorf(top * sy + 0.5f);
++	glScissor(x0, y0, Max(0, x1 - x0), Max(0, y1 - y0));
++	glEnable(GL_SCISSOR_TEST);
++#endif
++}
++
++static void
++ClipEnd(void)
++{
++#ifdef RW_OPENGL
++	glDisable(GL_SCISSOR_TEST);
++#endif
++}
++
+ // (a picture on the screen, over the card's ground: its own is transparent)
+ static void
+ DrawPictureIn(Grid &g, int32 v, float left, float top, float right, float bottom)
+@@ -807,32 +874,76 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 	if (columns != g.columns) {
+ 		g.columns = columns;
+ 		BuildLines(g);
+-		ShowLine(g, LineOf(g, ItemOf(g, g.selected)));
++		ShowLine(g, LineOf(g, ItemOf(g, g.selected)), false);
+ 	}
+ 	const float cardW = (right - left - (columns - 1) * gap) / columns, cardH = CardHeight(g);
+ 	g.pictureWidth = (int32)(cardW - 2.0f * W(3.0f) + 0.5f);
+ 	g.pictureHeight = (int32)(Y(PictureHeight(g)) + 0.5f);
+-	g.first = Clamp(g.first, 0, MaxFirst(g));
+-	g.last = Min(LastLine(g, g.first), g.numLines - 1);
+ 
+-	// (the cards' places first: the one under the mouse, when it moved, selected before they are drawn)
+-	float y = GRID_T;
++	// (the scrollbar's place, the thumb dragged as long as the button is down)
++	g.barLeft = right + W(4.0f);
++	g.barRight = right + W(9.0f);
++	g.barTop = Y(GRID_T);
++	g.barBottom = Y(GRID_B);
++	if (g.dragging) {
++		if (ListLeftDown())
++			Drag(g, my);
++		else
++			g.dragging = false;
++	}
++	// (the glide to the target, in real time: the frame's share of the way — whatever the frame rate —, there once
++	// within a twentieth of a unit)
++	const double now = OrthrosMmo::Now();
++	ScrollTo(g, g.target, true);
++	g.scroll = Clamp(g.scroll, 0.0f, MaxScroll(g));
++	const bool gliding = g.scroll != g.target;
++	if (gliding) {
++		const float k = 1.0f - expf(-(float)Max(0.0, now - g.scrolledAt) / easeMs);
++		g.scroll += (g.target - g.scroll) * k;
++		if (Abs(g.target - g.scroll) < ARRIVED)
++			g.scroll = g.target;
++	}
++	g.scrolledAt = now;
++	g.drawn = true;
++
++	// (the lines shown, even in part: from the scroll to the area's bottom)
++	g.first = 0;
++	while (g.first < g.numLines - 1 && g.lineY[g.first + 1] <= g.scroll)
++		g.first++;
++	g.last = g.first;
++	while (g.last + 1 < g.numLines && g.lineY[g.last + 1] < g.scroll + ViewHeight())
++		g.last++;
++	if (g.numLines == 0)
++		g.last = -1;
++
++	// (the cards' places first — each its part inside the area —: the one under the mouse, when it moved or the grid
++	// glided under it after the wheel, selected before they are drawn)
++	const float areaT = Y(GRID_T), areaB = Y(GRID_B);
++	const bool hover = moved || g.wheeled;
+ 	for (int32 l = g.first; l <= g.last; l++) {
++		const float y = GRID_T + g.lineY[l] - g.scroll;
+ 		if (g.items[g.lines[l]] >= 0)
+ 			for (int32 i = g.lines[l]; i < g.lines[l + 1] && g.numCards < MAX_CARDS; i++) {
+-				const float cl = left + (i - g.lines[l]) * (cardW + gap);
+-				g.cards[g.numCards++] = { cl, Y(y), cl + cardW, Y(y + cardH), g.items[i] };
+-				if (moved && In(g.cards[g.numCards - 1], mx, my))
++				const float cl = left + (i - g.lines[l]) * (cardW + gap), top = Max(Y(y), areaT), bottom = Min(Y(y + cardH), areaB);
++				if (bottom - top < 1.0f)
++					continue;
++				g.cards[g.numCards++] = { cl, top, cl + cardW, bottom, g.items[i] };
++				if (hover && In(g.cards[g.numCards - 1], mx, my))
+ 					Select(g, g.items[i]);
+ 			}
+-		y += LineHeight(g, l);
+ 	}
++	if (!gliding)
++		g.wheeled = false;
++
++	// (drawn whole, cut at the area's edges: the texts written so far — the choices, the tabs — drawn first, uncut;
++	// the cards' own drawn before the cut ends)
++	CFont::DrawFonts();
++	ClipBegin(0.0f, areaT, SCREEN_WIDTH, areaB);
+ 	wchar text[64];
+ 	CFont::SetDropShadowPosition(1);
+ 	CFont::SetDropColor(BLACK);
+-	y = GRID_T;
+-	int32 card = 0;
+ 	for (int32 l = g.first; l <= g.last; l++) {
++		const float y = GRID_T + g.lineY[l] - g.scroll;
+ 		const int32 first = g.items[g.lines[l]];
+ 		if (first < 0) {
+ 			// (a heading: the HUD's blue, a line under it, as the lists')
+@@ -844,37 +955,38 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 			CFont::SetColor(CYAN);
+ 			CFont::PrintString(left, Y(y + 0.5f), text);
+ 			CSprite2d::DrawRect(CRect(left, Y(y + HEAD_LINE - 3.0f), right, Y(y + HEAD_LINE - 3.0f) + Max(1.0f, Y(1.0f))), CRGBA(97, 194, 247, 110));
+-		} else
+-			for (int32 i = g.lines[l]; i < g.lines[l + 1] && card < g.numCards; i++, card++) {
+-				const auto &c = g.cards[card];
+-				const bool lit = c.item == g.selected;
+-				DrawCard(g, c.item, c.left, c.right, y, lit);
+-				if (lit) {
+-					g.place[0] = c.left;
+-					g.place[1] = c.top;
+-					g.place[2] = c.right;
+-					g.place[3] = c.bottom;
+-					g.placeOf = c.item;
+-				}
++			continue;
++		}
++		for (int32 i = g.lines[l]; i < g.lines[l + 1]; i++) {
++			const int32 v = g.items[i];
++			const float cl = left + (i - g.lines[l]) * (cardW + gap);
++			if (Y(y + cardH) - areaT < 1.0f || areaB - Y(y) < 1.0f)
++				continue;
++			const bool lit = v == g.selected;
++			DrawCard(g, v, cl, cl + cardW, y, lit);
++			if (lit) {
++				g.place[0] = cl;
++				g.place[1] = Max(Y(y), areaT);
++				g.place[2] = cl + cardW;
++				g.place[3] = Min(Y(y + cardH), areaB);
++				g.placeOf = v;
+ 			}
+-		y += LineHeight(g, l);
++		}
+ 	}
++	CFont::DrawFonts();
++	ClipEnd();
+ 	(void)lang;
+ 
+-	// (the scrollbar, as the menus' lists have theirs)
+-	g.barLeft = right + W(4.0f);
+-	g.barRight = right + W(9.0f);
+-	g.barTop = Y(GRID_T);
+-	g.barBottom = Y(GRID_B);
+-	if (MaxFirst(g) > 0) {
++	// (the scrollbar, as the menus' lists have theirs: its thumb the share of the lines shown, where they are)
++	if (MaxScroll(g) > 0.0f) {
+ 		CSprite2d::DrawRect(CRect(g.barLeft, g.barTop, g.barRight, g.barBottom), CRGBA(0, 0, 0, 120));
+-		const float span = g.barBottom - g.barTop;
+-		const float top = g.barTop + span * g.first / g.numLines;
+-		const float size = Max(Y(8.0f), span * (g.last - g.first + 1) / g.numLines);
+-		CSprite2d::DrawRect(CRect(g.barLeft, top, g.barRight, Min(g.barBottom, top + size)), PINK);
++		float top, size;
++		Thumb(g, &top, &size);
++		CSprite2d::DrawRect(CRect(g.barLeft, top, g.barRight, top + size), g.dragging ? WHITE : PINK);
+ 	}
+ 
+-	// (the pictures to make first: the cards shown, then the two lines after, the one before)
++	// (the pictures to make first: the cards shown, then the two lines after, the one before — the glide's target's
++	// too)
+ 	auto &p = g.pictures;
+ 	p.numWanted = 0;
+ 	const int32 spans[3][2] = { { g.first, g.last }, { g.last + 1, g.last + 2 }, { g.first - 1, g.first - 1 } };
+@@ -920,6 +1032,18 @@ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ 		OrthrosMmo::DebugAppend("]");
+ 	}
+ 	OrthrosMmo::DebugAppend("]");
++	// (the scroll, in pixels: where it is, where it glides to, its end, the lines' height and the area's — its top and
++	// bottom on the screen —, the scrollbar and its thumb as last drawn; the glide's time constant, and the wall time,
++	// in ms, of its last step: where it is then)
++	float thumbTop = 0.0f, thumbSize = 0.0f;
++	if (g.barBottom > g.barTop)
++		Thumb(g, &thumbTop, &thumbSize);
++	OrthrosMmo::DebugAppend(",\"scroll\":{\"at\":%.2f,\"target\":%.2f,\"max\":%.2f,\"content\":%.1f,\"view\":%.1f,\"area\":[%.1f,%.1f],"
++	                        "\"dragging\":%s,\"wheeled\":%s,\"lines\":[%d,%d],\"bar\":[%.0f,%.0f,%.0f,%.0f],\"thumb\":[%.1f,%.1f],\"ease\":%.0f,"
++	                        "\"stamp\":%.1f}",
++	                        Y(g.scroll), Y(g.target), Y(MaxScroll(g)), Y(g.numLines > 0 ? g.lineY[g.numLines] - CARD_GAP : 0.0f), Y(ViewHeight()),
++	                        Y(GRID_T), Y(GRID_B), g.dragging ? "true" : "false", g.wheeled ? "true" : "false", g.first, g.last, g.barLeft,
++	                        g.barTop, g.barRight, g.barBottom, thumbTop, thumbTop + thumbSize, easeMs, g.scrolledAt);
+ 	if (place)
+ 		OrthrosMmo::DebugAppend(",\"place\":[%.0f,%.0f,%.0f,%.0f],\"placeOf\":\"%s\"", g.place[0], g.place[1], g.place[2], g.place[3],
+ 		                        g.placeOf >= 0 ? name(g.placeOf) : "");
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index 2076ea51..5954f829 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -6,8 +6,11 @@
+ //   - choices at the top left (buttons side by side after their name — an order, a filter —, each with its key),
+ //     tabs under them (a click, Tab and Shift+Tab), the cards under those in lines (as many in a line as fit at the
+ //     card's width, a heading of the caller's on a line of its own), a scrollbar at the right;
+-//   - the wheel, the arrows, Page Up/Down, Home/End; the card under the mouse — or chosen with the keys — lit, its model
+-//     turning live in its picture (the caller's model, drawn by the caller); a click on a card, or Enter, chooses it;
++//   - scrolled to the pixel as a web page is (since API version 2): the wheel (a short eased glide to its target, the
++//     notches adding up), the scrollbar dragged, the arrows, Page Up/Down, Home/End (the selected card kept in view),
++//     in real time whatever the frame rate; the lines cut at the grid's edges, top and bottom (a GL scissor: nothing
++//     over the tabs nor the footer); the card under the mouse — or chosen with the keys — lit, its model turning live
++//     in its picture (the caller's model, drawn by the caller); a click on a card, or Enter, chooses it;
+ //   - each card's picture: the caller's model drawn once into a texture of the item's own (by a camera of the module's,
+ //     put where the game's is: the preview's place and light), kept for the session; those of the cards shown first, a
+ //     few at a time, at the start of a frame (Process);
+@@ -24,8 +27,9 @@ namespace OrthrosExtras
+ {
+ namespace Cards
+ {
+-	// API version (cards-api.md): bumped at every change a caller may see.
+-	enum { VERSION = 1 };
++	// API version (cards-api.md): bumped at every change a caller may see. 2: scrolled to the pixel (scroll, target),
++	// the lines cut at the grid's edges, the cards' places the visible part of each; TestCommand.
++	enum { VERSION = 2 };
+ 
+ 	enum { MAX_TABS = 16, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64 };
+ 
+@@ -98,8 +102,17 @@ namespace Cards
+ 		// (the module's)
+ 		int32 *items, numItems;        // the cards in order: items and headings (-1 - id)
+ 		int32 *lines, numLines;        // each line's first item: a heading alone, or up to `columns` cards
+-		int32 columns = 1, first, last = -1; // the lines shown as last drawn (`last` the last one whole)
+-		struct Card { float left, top, right, bottom; int32 item; } cards[MAX_CARDS]; // the cards as last drawn
++		float *lineY;                  // each line's top from the first's, in the game's units (numLines + 1: the end)
++		int32 columns = 1, first, last = -1; // the lines shown, even in part, as last drawn
++		// The scroll, in the game's units from the grid's top: where it is and where it glides to (the wheel, the keys,
++		// a line shown); the scrollbar dragged (the mouse's offset from its thumb's top).
++		float scroll, target;
++		double scrolledAt;             // (wall time of the last step: the glide in real time)
++		bool dragging, wheeled;        // (wheeled: the card under the mouse selected as the grid glides under it)
++		float dragOffset;
++		bool drawn;                    // (drawn since it opened: a line shown before that is at once, not glided to)
++		// the cards as last drawn: each card's visible part, in pixels (a line cut at an edge: its part inside)
++		struct Card { float left, top, right, bottom; int32 item; } cards[MAX_CARDS];
+ 		int32 numCards;
+ 		Box tabs[MAX_TABS], choices[MAX_CHOICES][MAX_OPTIONS]; // (the places to click, as last drawn)
+ 		float barLeft, barTop, barRight, barBottom;
+@@ -175,9 +188,14 @@ namespace Cards
+ 	// a word in the middle of a picture's place: its model on its way ("Loading..."), or none ("No preview").
+ 	void DrawWaiting(float left, float top, float right, float bottom, bool failed, float scale);
+ 
++	// The shared world's test commands (?mmotest), every grid's: "cardsease <ms>|off" — the glide's time constant held
++	// (the checks follow the glide at a few frames a second) — true if `cmd` is one.
++	bool TestCommand(const char *cmd);
++
+ 	// The checks' state (OrthrosMmo::DebugAppend, inside the caller's object): ,"tab","columns","choice":[…],
+ 	// "pictures":{ready,loading,failed,made,size,shown,shownReady},"cards":[[name,l,t,r,b]…],"tabs":[[l,t,r,b]…],
+-	// "choices":[[[l,t,r,b]…]…], and "place":[l,t,r,b],"placeOf":name unless the caller writes its own (`place`
++	// "choices":[[[l,t,r,b]…]…],"scroll":{"at","target","max","content","view","dragging"} (pixels),
++	// and "place":[l,t,r,b],"placeOf":name unless the caller writes its own (`place`
+ 	// false: the garage's, its list's or its grid's) — `name` an item's (for the cards and placeOf).
+ 	void Debug(const Grid &g, const char *(*name)(int32 item), bool place = true);
+ }
