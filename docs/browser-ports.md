@@ -1166,6 +1166,10 @@ position": the rules, and the learned order's reset that goes with the release).
 GARAGE (D137, "Orthros' modified Vice City" below), all under `ORTHROS_EXTRAS` — the reVC card keeps r4 (the patch
 changes nothing without the option). Nothing it changes is read at the start: no learned order or launch set reset.
 
+`revc-web-e312f97-plus-r6` adds `revc-orthros-garage-grid.patch` (2026-11-29) on top of `-plus-r5`'s: the garage's
+grid of cards (the GARAGE bullet below), installed the same day at the owner's request. Nothing read at the start
+either.
+
 The fork's commits make the desktop build a browser one, nothing about a game (all under `__EMSCRIPTEN__`):
 
 - **One thread, the browser's turn**: the game's main loop is kept as it is; with JSPI its
@@ -1275,7 +1279,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r5` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r6` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
