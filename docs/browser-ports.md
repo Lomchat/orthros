@@ -1195,6 +1195,12 @@ module of the arsenal and the inventory) on top of `-plus-r8`'s (2026-11-29). Ch
 menu's map tiles drawn by `DrawMapTiles`, taken out of `PrintMap`) on top of `-plus-r9`'s (2026-11-29). Checked as
 built with `mmo-check --scenario freeteleport` (239 s, most of it two teleports drawn at under a frame a second here).
 
+`revc-web-e312f97-plus-r11` adds `librw-clear-depthmask.patch` (in vendor/librw: `clearCamera` puts back the depth
+mask GL really has — `oldGlState.depthMask` —, not the one asked: the cards' pictures after the first of a frame were
+drawn without writing depth, a skin's back over its face) and `revc-orthros-dressing-fix.patch` (DRESSING's cards
+1.3 times larger) on top of `-plus-r10`'s (2026-11-29). Checked as built with `mmo-check --scenario dressing` (119 s,
+the grid photographed before any hover: the faces right).
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1312,7 +1318,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r10` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r11` (since 2026-11-29; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
