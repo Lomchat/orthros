@@ -17,9 +17,9 @@
 //   world       cheats: refused for a non-admin, an admin's wanted level shown to the other (stars), world cheats on both
 //               (when the engine publishes `weather`), the teleport list
 //   garage      a car stored in a hideout by A, found there by B
-//   vehicles    the garage menu (GARAGE), everyone's: B (an ordinary player without --admins) opens it in the shared
-//               world — the game not paused —, the mouse over a row selects it, its click makes that vehicle next to
-//               B, seen by A as a copy
+//   vehicles    the garage menu (GARAGE), everyone's: B (an ordinary player without --admins) opens its grid in the
+//               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, its
+//               click makes that vehicle next to B, seen by A as a copy
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -40,8 +40,9 @@
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
 //               "teleport" typed (the cheats' reader), a place chosen with the arrows and Enter, the player moved there
-//   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the garage over the paused game, the
-//               preview of a model not loaded yet ready all the same (photographed)
+//   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the grid over the paused game, the
+//               pictures of the cards shown made all the same, the card under the mouse turning its vehicle, S ordering
+//               by top speed, V the list and back (photographed: --width 1280 --height 720 for the owner's)
 // Results: one CHECK line (JSON) per check, RESULTS (JSON) at the end; exit 0 when every check passed. On a failed check
 // both pages are photographed, with their last states and logs, under /tmp/orthros-scratch/mmo-check/<run>/.
 //
@@ -73,6 +74,7 @@ export const OUT_ROOT = process.env.MMO_CHECK_OUT || '/tmp/orthros-scratch/mmo-c
 // (a death to its respawn is ~8 s of the game's time, which advances at most ~60 ms a frame: at the test machine's 0.1–0.5
 // frame a second, up to 10 minutes or more)
 const RESPAWN_MS = 900000;
+const BIKES = 11; // (the garage's motorbikes' tab: every vehicle's first, then the 13 kinds — orthros_garage.cpp)
 /** Places of Vice City the scenarios use (a test tool's knowledge of the game it checks — never the runtime's). */
 export const PLACES = Object.freeze({
   hotel: [233.5, -1278.45, 11.0],     // the Ocean View hotel's door, Ocean Drive (new characters start here)
@@ -1307,25 +1309,23 @@ async function main() {
       },
       async vehicles() {
         // (the garage is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
-        // it; the mouse over a row selects it, its click makes it — as soon as its model is loaded —; the vehicle is
-        // replicated as any other)
+        // it; it opens on its grid of cards; a tab clicked shows its kind's, the mouse over a card selects it, its click
+        // makes it — as soon as its model is loaded —; the vehicle is replicated as any other)
         for (const c of [A, B]) await c.cmd('teleport 0'); // (the teleport list, everyone's: both at its first place)
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         await B.cmd('cheat GARAGE');
-        const open = await until(B, 30000, (s) => garageOf(s)?.open === true);
-        if (!await check('vehicles', `GARAGE typed opens the garage (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
-          open.ok && open.state?.paused === false, { admin: B.admin, paused: open.state?.paused })) return;
-        await B.cmd('garagepick pcj600');
-        // (the row above the PCJ 600 — the Freeway —, from where the PCJ 600's row was last drawn)
-        const drawn = await until(B, 30000, (s) => garageOf(s)?.placeOf === 'pcj600' && garageOf(s)?.place?.[3] > 0);
-        if (!drawn.ok) return check('vehicles', 'the selected row drawn', false, { garage: garageOf(drawn.state) });
-        const g = garageOf(drawn.state);
-        const box = await B.page.locator('#canvas').boundingBox();
-        const css = (x, y) => [box.x + x * box.width / g.screen[0], box.y + y * box.height / g.screen[1]];
-        const [mx, my] = css((g.place[0] + g.place[2]) / 2, (g.place[1] + g.place[3]) / 2 - (g.place[3] - g.place[1]));
-        await B.page.mouse.move(mx - 20, my - 2); await B.page.mouse.move(mx, my, { steps: 3 });
+        const open = await until(B, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.tabs?.[BIKES]?.[2] > 0);
+        if (!await check('vehicles', `GARAGE typed opens the garage's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+          open.ok && open.state?.paused === false && garageOf(open.state).view === 'grid', { admin: B.admin, paused: open.state?.paused, view: garageOf(open.state)?.view })) return;
+        // (the motorbikes' tab clicked, then the mouse over the Freeway's card, from where they were last drawn)
+        await mouseOn(B, garageOf(open.state), garageOf(open.state).tabs[BIKES]);
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const bikes = await until(B, 30000, (s) => garageOf(s)?.tab === BIKES && cardOf(s, 'freeway'));
+        if (!await check('vehicles', 'the motorbikes\' tab clicked shows their cards', bikes.ok,
+          { tab: garageOf(bikes.state)?.tab, cards: (garageOf(bikes.state)?.cards ?? []).map((c) => c[0]) })) return;
+        await mouseOn(B, garageOf(bikes.state), cardOf(bikes.state, 'freeway').slice(1));
         const hovered = await until(B, 20000, (s) => garageOf(s)?.selected === 'freeway');
-        await check('vehicles', 'the mouse over a row selects it (Freeway)', hovered.ok, { selected: garageOf(hovered.state)?.selected });
+        await check('vehicles', 'the mouse over a card selects it (Freeway)', hovered.ok, { selected: garageOf(hovered.state)?.selected });
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const made = await until(B, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === 'freeway' && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
         if (!await check('vehicles', 'its click makes it next to B', made.ok && distance(garageOf(made.state)?.last?.pos, made.state?.pos) < 12,
@@ -1336,19 +1336,34 @@ async function main() {
       },
       async freevehicles() {
         // (one page, the free mode, out of the Vercetti mansion — slow to draw on the test machine —: GARAGE typed opens
-        // the garage over the paused game, and the preview of a model not loaded yet is read all the same)
+        // the grid over the paused game, the pictures of the cards shown made all the same — the models read by the
+        // garage —; the card under the mouse turns its vehicle; S orders by top speed; V shows the list and the grid again)
         const [P] = clients;
         if (!await freeGame('freevehicles')) return;
         await P.cmd('teleport 0');
         await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
         await P.cmd('cheat GARAGE');
-        const open = await until(P, 30000, (s) => garageOf(s)?.open === true);
-        if (!await check('freevehicles', 'GARAGE typed opens the garage over the paused game, 100 vehicles',
-          open.ok && open.state?.paused === true && garageOf(open.state).vehicles === 100, { garage: garageOf(open.state), paused: open.state?.paused })) return;
-        await P.cmd('garagepick pcj600');
-        const ready = await until(P, 60000, (s) => garageOf(s)?.selected === 'pcj600' && garageOf(s)?.preview === 'ready');
-        await check('freevehicles', 'the preview of a model not loaded (PCJ 600) ready, the game paused', ready.ok, { garage: garageOf(ready.state) });
-        await photo('garage-pcj600');
+        const open = await until(P, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.pictures?.shown > 0);
+        if (!await check('freevehicles', 'GARAGE typed opens the grid over the paused game, 100 vehicles',
+          open.ok && open.state?.paused === true && garageOf(open.state).vehicles === 100 && garageOf(open.state).view === 'grid',
+          { paused: open.state?.paused, vehicles: garageOf(open.state)?.vehicles, view: garageOf(open.state)?.view })) return;
+        const pictured = await until(P, 90000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        await check('freevehicles', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
+          { pictures: garageOf(pictured.state)?.pictures, jobs: garageOf(pictured.state)?.jobs, seconds: Math.round((Date.now() - started) / 1000) });
+        await photo('garage-grid');
+        await mouseOn(P, garageOf(pictured.state), cardOf(pictured.state, 'infernus')?.slice(1));
+        const turning = await until(P, 60000, (s) => garageOf(s)?.selected === 'infernus' && garageOf(s)?.preview === 'ready' && garageOf(s)?.placeOf === 'infernus');
+        await check('freevehicles', 'the mouse over a card (Infernus) turns its vehicle', turning.ok, { selected: garageOf(turning.state)?.selected, preview: garageOf(turning.state)?.preview });
+        await photo('garage-grid-infernus');
+        await P.cmd('key S');
+        const fast = await until(P, 60000, (s) => garageOf(s)?.sort === 'speed' && garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        await check('freevehicles', 'S orders the cards by top speed, their pictures made', fast.ok, { sort: garageOf(fast.state)?.sort, first: garageOf(fast.state)?.cards?.[0]?.[0] });
+        await photo('garage-grid-speed');
+        await P.cmd('key V');
+        const list = await until(P, 20000, (s) => garageOf(s)?.view === 'list' && garageOf(s)?.open === true);
+        await P.cmd('key V');
+        const back = await until(P, 20000, (s) => garageOf(s)?.view === 'grid' && garageOf(s)?.open === true);
+        await check('freevehicles', 'V shows the list, then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
       },
     };
     /** the free mode's game from the main menu, once a run (true: the player in the city, its start's fade passed) */
@@ -1373,15 +1388,27 @@ async function main() {
       inFreeGame = true;
       return true;
     }
-    /** a photograph of every page, kept whatever the checks (the garage's previews) */
+    /** a photograph of every page, kept whatever the checks (the garage's previews) — the game's frame: the page's data
+     * meter (src/web/data-meter.js, shown here by the test machine's slow frames) hidden while it is taken */
     async function photo(label) {
+      const meter = (hidden) => (c) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
       for (const c of clients) {
         if (!c.page) continue;
+        await meter(true)(c);
         await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout: 30000 }).catch(() => {});
+        await meter(false)(c);
       }
     }
-    /** the garage's state in the engine's (orthros_garage.cpp's debug key) */
+    /** the garage's state in the engine's (orthros_garage.cpp's debug key); a card shown ([model, left, top, right, bottom]) */
     const garageOf = (s) => s?.garage ?? null;
+    const cardOf = (s, model) => (garageOf(s)?.cards ?? []).find((c) => c[0] === model) ?? null;
+    /** the mouse moved onto the middle of a place the engine drew ([left, top, right, bottom] in its pixels) */
+    async function mouseOn(c, g, place) {
+      if (!place) return;
+      const box = await c.page.locator('#canvas').boundingBox();
+      const [x, y] = [box.x + (place[0] + place[2]) / 2 * box.width / g.screen[0], box.y + (place[1] + place[3]) / 2 * box.height / g.screen[1]];
+      await c.page.mouse.move(x - 20, y - 2); await c.page.mouse.move(x, y, { steps: 3 });
+    }
     /** every player alive and healed (the health cheat: all are administrators of the test server) */
     async function healedAll() {
       for (const c of clients) {

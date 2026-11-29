@@ -1298,23 +1298,47 @@ the page starts it as any re3 version (no `modes`).
   cars, saloons and coupes, 4x4s, vans, trucks and buses, police/rescue/army, taxis, special, racing, motorbikes,
   boats, helicopters and planes), sorted by the game's own names (its text: French names in French), over the game
   paused as HELP's list is (the same list machinery: a `List` that draws itself — `draw`, `key`, `click`, `wheel`,
-  `closed`). At the left the list (the wheel, Up/Down, Page Up/Down, Home/End, Left/Right a kind; land vehicles with
-  their top speed, km/h in French, mph in English); at the right the vehicle under the mouse (or chosen with the keys)
-  turning slowly in a preview, in the colours it will have (C or a click on the preview: the next of its colours from
-  the game's `carcols`), its name, its kind, its figures from the game's handling data — top speed, acceleration,
-  braking and grip as bars against the list's best land vehicle (power for boats and aircraft), mass, seats, drive,
-  gears, engine — and what is special about it (armed, siren, floats, the missions it starts — not in the shared
-  world, which has none). A click on a vehicle (or Enter) closes the garage and makes it in front of the player (of
+  `closed`). Two views, switched with V or the "View: Grid | List" buttons at the top left, the view, the tab and the
+  order kept for the session (`revc-orthros-garage-grid.patch`, a trial of the grid asked by the owner on 2026-11-29):
+  - **the grid** (the first view): a card for each vehicle — its picture, its name in the game's heading font, its
+    mass and seats, its top speed, acceleration, braking and grip as bars (power for boats and aircraft) —, as many in
+    a line as fit the screen's width; above them the tabs, every vehicle ("All", by kind under the kinds' headings) or
+    one kind (a click, Tab and Shift+Tab), and the order, by name or by top speed (S, or the "Sort" buttons: land
+    vehicles by their top speed, then boats and aircraft by their power); scrolled with the wheel, the scrollbar, the
+    arrows, Page Up/Down, Home/End. The card under the mouse (or chosen with the arrows) is lit with the menus' green
+    and its vehicle turns in it, in the colours it will have (C: the next of its colours), starting from its picture's
+    angle. The pictures: each vehicle drawn once, in its first colours, into a texture of its own kept for the session
+    (a camera of the garage's own — `rwRASTERTYPECAMERATEXTURE` and a depth buffer the pictures share —, put where
+    the game's camera is with a view window as narrow as the screen's for that many pixels, in the world only while it
+    draws, for its lights), its model let go at once: the streaming keeps a few vehicles loaded, not a hundred
+    (`desiredNumVehiclesLoaded`). They are made a few at a time (four models asked at once, four pictures drawn a
+    frame at most), at the start of a frame (`GarageProcess`, before any of the game's cameras draws), those of the
+    cards shown first, then the two lines after them and the one before; a picture whose model could not be read
+    (30 s and 300 frames) is tried again at the next opening; the cards' size changed (a window resized): made again;
+  - **the list**: at the left the list (the wheel, Up/Down, Page Up/Down, Home/End, Left/Right a kind; land vehicles
+    with their top speed, km/h in French, mph in English); at the right the vehicle under the mouse (or chosen with the
+    keys) turning slowly in a preview, in the colours it will have (C or a click on the preview: the next of its
+    colours from the game's `carcols`), its name, its kind, its figures from the game's handling data — top speed,
+    acceleration, braking and grip as bars against the list's best land vehicle (power for boats and aircraft), mass,
+    seats, drive, gears, engine — and what is special about it (armed, siren, floats, the missions it starts — not in
+    the shared world, which has none).
+
+  A click on a vehicle (or Enter) closes the garage and makes it in front of the player (of
   the player's vehicle when there is one), its driver's side turned to him, unlocked, on the ground there or on the
   water above it — wherever that is: a plane on a roof is the player's choice —, counted as a cheat in a story game.
   The preview asks the game's streaming for the model (a priority request, as the scripts' — read before the
   traffic's —, a bike's animations asked and kept with it — as a mere dependency they were dropped again before the
   bike's turn: its preview never ready while the game ran —, not removable while asked, referenced while shown, four
-  kept; the game paused, the garage reads its requests itself — `CStreaming::Update` does nothing while paused; a
-  vehicle chosen before its model is in is made as soon as it is), draws a
+  kept besides the pictures' four; the game paused, the garage reads its requests itself — `CStreaming::Update` does
+  nothing while paused; a step a frame, two for each of its two channels while pictures are made: a channel reads one
+  vehicle at a time —; a model given up before it came — a picture's when the garage closes, a preview passed — has
+  its request withdrawn, else those priority requests, which a vehicle's made deletable keeps in the queue, were read
+  before the vehicle chosen; a vehicle chosen before its model is in is made as soon as it is), draws a
   copy of it in front of the game's camera over a cleared depth buffer, without its lower details, damaged parts or
-  blurred blades, the left wheels turned as the game's cars have them, in the menu's light (the shared world's skin
-  preview's helpers, now `OrthrosExtras::PreviewCamera` / `BeginPreviewLight`).
+  blurred blades, the left wheels turned as the game's cars have them, framed by its drawn parts' vertices (their
+  bounding spheres, first, made a car as tall as it is long: small in a wide panel), in the menu's light (the shared world's skin
+  preview's helpers, now `OrthrosExtras::PreviewCamera` / `BeginPreviewLight`; `PreviewCamera` takes another camera,
+  the pictures', and tells the size of what it draws into).
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

@@ -1,0 +1,1565 @@
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 06c1aa45..5a2f725f 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -709,9 +709,11 @@ RenderCheatList()
+ 
+ // ---------------------------------------------------------------- a model drawn over the screen
+ bool
+-PreviewCamera(PreviewView *view)
++PreviewCamera(PreviewView *view, RwCamera *camera)
+ {
+-	RwCamera *camera = Scene.camera;
++	RwRaster *raster = camera ? RwCameraGetRaster(camera) : nil;
++	if (camera == nil)
++		camera = Scene.camera;
+ 	RwFrame *frame = camera ? RwCameraGetFrame(camera) : nil;
+ 	if (frame == nil)
+ 		return false;
+@@ -723,13 +725,15 @@ PreviewCamera(PreviewView *view)
+ 	view->pos = CVector(m->pos.x, m->pos.y, m->pos.z);
+ 	view->viewX = vw->x;
+ 	view->viewY = vw->y;
++	view->width = raster ? RwRasterGetWidth(raster) : SCREEN_WIDTH;
++	view->height = raster ? RwRasterGetHeight(raster) : SCREEN_HEIGHT;
+ 	return true;
+ }
+ 
+ CVector
+ PreviewPoint(const PreviewView &view, float x, float y, float distance)
+ {
+-	const float nx = x / SCREEN_WIDTH * 2.0f - 1.0f, ny = 1.0f - y / SCREEN_HEIGHT * 2.0f;
++	const float nx = x / view.width * 2.0f - 1.0f, ny = 1.0f - y / view.height * 2.0f;
+ 	return view.pos + view.at * distance - view.right * (nx * view.viewX * distance) + view.up * (ny * view.viewY * distance);
+ }
+ 
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 5387865e..2d1c0584 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -4,8 +4,9 @@
+ // ORTHROS_EXTRAS; the browser build without it is reVC as it is):
+ //   - the HELP cheat: the cheats by kind, in the game's own fonts and colours, over the paused game (its list drawn
+ //     for other lists too: the shared world's teleport list);
+-//   - the GARAGE code (orthros_garage.cpp): every vehicle of the game by kind, a turning preview of the one under the
+-//     mouse with its figures, the one chosen made in front of the player;
++//   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
++//     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
++//     turning, the one chosen made in front of the player;
+ //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+ //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
+ //     (orthros/freemode.b), saved from the pause menu anywhere.
+@@ -71,14 +72,17 @@ namespace OrthrosExtras
+ 
+ 	// A model drawn over the screen (a preview: the shared world's skins, the garage's vehicles): the game's camera as a
+ 	// place in front of which to put it, then a menu's light while it is drawn — the menus' ambient a little brighter,
+-	// the sun from the viewer's upper left —, the game's lights put back after.
++	// the sun from the viewer's upper left —, the game's lights put back after. Or drawn into a picture by a camera of
++	// one's own (the garage's grid: a camera drawing into a texture), the same way.
+ 	struct PreviewView
+ 	{
+ 		CVector right, up, at, pos; // the camera's frame (RenderWare's: its right is the screen's left)
+ 		float viewX, viewY;         // its view window at one unit
++		float width, height;        // what it draws into, in pixels: the screen, or its picture
+ 	};
+-	bool PreviewCamera(PreviewView *view);
+-	// The point `distance` units in front of the camera that the screen shows at (x, y) pixels.
++	// (nil: the game's camera, drawing the screen)
++	bool PreviewCamera(PreviewView *view, RwCamera *camera = nil);
++	// The point `distance` units in front of the camera that it shows at (x, y) pixels.
+ 	CVector PreviewPoint(const PreviewView &view, float x, float y, float distance);
+ 	void BeginPreviewLight(const PreviewView &view);
+ 	void EndPreviewLight();
+@@ -88,7 +92,8 @@ namespace OrthrosExtras
+ 	// "garagespawn [model]") and its key in the debug state ("garage").
+ 	void ToggleGarage();
+ 	bool IsGarageOpen();
+-	// Once a frame (ProcessCheatList): a vehicle chosen before its model was loaded, made once it is.
++	// Once a frame (ProcessCheatList, before anything is drawn): the open garage's models asked of the streaming and its
++	// grid's pictures drawn; a vehicle chosen before its model was loaded, made once it is.
+ 	void GarageProcess();
+ 	bool GarageTestCommand(const char *cmd);
+ 	void GarageDebug();
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 62756bac..4a044c8a 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -1,11 +1,18 @@
+ // The garage (the GARAGE code, typed while playing or chosen in HELP's list): every vehicle of the game one can drive,
+-// by kind, sorted by name, over the game paused as HELP's list pauses it (orthros_extras.cpp: the list's frame, keys,
+-// mouse and pause; this list draws itself):
+-//   - the list at the left, scrolled with the wheel, the arrows, Page Up/Down, Home/End (Left/Right: the previous or
+-//     next kind); the vehicle under the mouse, or chosen with the keys, turns in the preview at the right, in the
+-//     colours it will have (C, or a click on the preview: the next of the game's colours for it), its name, its kind,
+-//     its figures (the game's handling data: top speed, acceleration, braking and grip against the other vehicles of
+-//     the list — power for boats and aircraft —, mass, seats, drive, gears, engine) and what is special about it;
++// over the game paused as HELP's list pauses it (orthros_extras.cpp: the list's frame, keys, mouse and pause; this list
++// draws itself), in one of two views — V, or the buttons at the top left, switch them; the view, the tab and the order
++// kept for the session:
++//   - the grid (the first): a card for each vehicle — its picture, its name, its mass and seats, its figures as bars —,
++//     every one or a kind's (the tabs above: a click, Tab and Shift+Tab), by name (by kind first, under their headings,
++//     when every vehicle is shown) or by top speed (S, or the buttons; land vehicles by their top speed, then boats and
++//     aircraft by their power), scrolled with the wheel, the arrows, Page Up/Down, Home/End; the card under the mouse,
++//     or chosen with the keys, is lit and its vehicle turns in its picture, in the colours it will have (C: the next of
++//     the game's colours for it);
++//   - the list: by kind, sorted by name, at the left, scrolled with the wheel, the arrows, Page Up/Down, Home/End
++//     (Left/Right: the previous or next kind); the vehicle under the mouse, or chosen with the keys, turns in the
++//     preview at the right, in the colours it will have (C, or a click on the preview), its name, its kind, its figures
++//     (the game's handling data: top speed, acceleration, braking and grip against the other vehicles of the list —
++//     power for boats and aircraft —, mass, seats, drive, gears, engine) and what is special about it;
+ //   - a click on a vehicle (or Enter) closes the garage and makes it — at once, or as soon as its model is loaded — in
+ //     front of the player (of the player's vehicle when there is one), its driver's side turned to him, unlocked, in
+ //     the preview's colours, as a cheat does (it counts as one in a story game);
+@@ -18,7 +25,9 @@
+ // removable, then referenced while it is shown; the last few kept; the game paused, its requests read by the garage
+ // itself), draws a copy of it in front of the game's camera over a cleared depth buffer, without its lower details,
+ // damaged parts and blurred blades, and puts the game's lights back after (OrthrosExtras' preview helpers, the shared
+-// world's skins' too).
++// world's skins' too). The grid's pictures are the same drawing, once, into a texture of each vehicle's own, kept for
++// the session — its model let go at once: the streaming keeps a few vehicles loaded, not a hundred —, those of the
++// cards shown first, a few at a time, at the start of a frame.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -85,6 +94,13 @@ static const char *const catNames[NUM_CATS][2] = {
+ 	{ "Boats", "Bateaux" },
+ 	{ "Helicopters and planes", "Hélicoptères et avions" },
+ };
++// (the grid's tabs: every vehicle, then each kind by a short name)
++static const char *const tabNames[NUM_CATS + 1][2] = {
++	{ "All", "Tous" }, { "Sports", "Sport" }, { "Muscle", "Muscle" }, { "Saloons", "Berlines" }, { "4x4s", "4x4" },
++	{ "Vans", "Utilitaires" }, { "Trucks", "Poids lourds" }, { "Emergency", "Urgences" }, { "Taxis", "Taxis" },
++	{ "Special", "Spéciaux" }, { "Racing", "Course" }, { "Bikes", "Deux-roues" }, { "Boats", "Bateaux" },
++	{ "Aircraft", "Aériens" },
++};
+ 
+ // (what is special about a vehicle, in this order; a mission's note not in a shared world, which has none)
+ enum {
+@@ -333,11 +349,32 @@ static struct {
+ 	bool held;
+ 	float heldAngle;
+ 	int32 remembered = -1; // (the vehicle selected when it last closed: selected again at its next opening)
+-	float selectedPlace[4]; // (the selected row's place as last drawn, in pixels: the checks' mouse goes there)
++	float selectedPlace[4]; // (the selected row's — or card's — place as last drawn, in pixels: the checks' mouse goes there)
+ 	int32 placeOf = -1;     // (the vehicle drawn there)
+ 	struct { char model[16]; int32 index = -1; bool ok; float pos[3]; } last;
+ } garage;
+ 
++// The grid: the garage's first view (the list the other), its tab and its order, kept for the session.
++enum { VIEW_GRID, VIEW_LIST };
++enum { SORT_NAME, SORT_SPEED };
++enum { MAX_CARDS = 64 };
++struct Box { float left, top, right, bottom; };
++static struct {
++	int32 view = VIEW_GRID;
++	int32 tab;                    // 0: every vehicle, 1 + a kind: its vehicles
++	int32 sort = SORT_NAME;
++	int32 items[MAX_ROWS];        // the cards in order: a vehicle (its index in `vehicles`), or a kind's heading (-1 - its kind)
++	int32 numItems;
++	int32 lines[MAX_ROWS + 1];    // each line's first item: a heading alone, or up to `columns` cards
++	int32 numLines, columns = 1;
++	int32 first, last = -1;       // the lines shown as last drawn (`last` the last one whole)
++	struct { float left, top, right, bottom; int32 v; } cards[MAX_CARDS]; // the cards as last drawn
++	int32 numCards;
++	Box tabs[NUM_CATS + 1], views[2], sorts[2]; // (the places to click, as last drawn)
++	float barLeft, barTop, barRight, barBottom;
++	int32 pictureWidth, pictureHeight; // the cards' pictures' size as last laid out, in pixels
++} grid;
++
+ static bool
+ RowIsVehicle(int32 r)
+ {
+@@ -364,31 +401,56 @@ Compare(const wchar *a, const wchar *b)
+ 	}
+ }
+ 
+-static void
+-BuildRows(void)
++// (the order by top speed: land vehicles by theirs, then boats and aircraft by their power's share of their family's best)
++static float
++SpeedKey(int32 v)
++{
++	return data.family[v] == F_LAND ? data.speed[v] : -1000.0f + data.power[v] / Max(0.0001f, data.maxPower[data.family[v]]);
++}
++
++// The vehicles of a tab (0: every one, 1 + a kind: its own) in an order, into `out`; their number. By name, every
++// vehicle shown: by kind, each kind's heading (-1 - its kind) before its vehicles — the list's rows, the grid's first
++// order —; by top speed, one ranking.
++static int32
++Order(int32 *out, int32 tab, int32 sort)
+ {
+ 	wchar labels[NUM_VEHICLES][48];
+ 	for (int32 v = 0; v < NUM_VEHICLES; v++)
+ 		Label(v, labels[v], ARRAY_SIZE(labels[v]));
+-	garage.numRows = 0;
++	const bool headings = tab == 0 && sort == SORT_NAME;
++	int32 n = 0, start = 0;
+ 	for (int32 c = 0; c < NUM_CATS; c++) {
+-		int32 start = -1;
++		if (tab != 0 && tab != c + 1)
++			continue;
++		bool any = false;
+ 		for (int32 v = 0; v < NUM_VEHICLES; v++) {
+ 			if (vehicles[v].cat != c || data.model[v] < 0)
+ 				continue;
+-			if (start < 0) {
+-				garage.rows[garage.numRows++] = -1 - c;
+-				start = garage.numRows;
++			if (headings && !any) {
++				out[n++] = -1 - c;
++				start = n;
+ 			}
+-			// (sorted by label as they come in)
+-			int32 at = garage.numRows++;
+-			while (at > start && Compare(labels[garage.rows[at - 1]], labels[v]) > 0) {
+-				garage.rows[at] = garage.rows[at - 1];
++			any = true;
++			// (sorted as they come in: by label, or by top speed then label)
++			int32 at = n++;
++			while (at > start) {
++				const int32 w = out[at - 1];
++				const bool after = sort == SORT_SPEED && SpeedKey(w) != SpeedKey(v) ? SpeedKey(w) < SpeedKey(v) : Compare(labels[w], labels[v]) > 0;
++				if (!after)
++					break;
++				out[at] = w;
+ 				at--;
+ 			}
+-			garage.rows[at] = v;
++			out[at] = v;
+ 		}
+ 	}
++	return n;
++}
++
++static void
++BuildRows(void)
++{
++	garage.numRows = Order(garage.rows, 0, SORT_NAME);
+ }
+ 
+ // (the row shown: the list scrolled for it, a row of margin)
+@@ -412,6 +474,16 @@ NextColour(void)
+ 		mi->ChooseVehicleColour(garage.colour1, garage.colour2);
+ }
+ 
++// (a vehicle's first colours in the game's list for it — its picture's —; the next ones the game's choice from there)
++static void
++FirstColours(int32 v, uint8 *colour1, uint8 *colour2)
++{
++	CVehicleModelInfo *mi = VehicleInfo(v);
++	*colour1 = mi && mi->m_numColours ? mi->m_colours1[0] : 0;
++	*colour2 = mi && mi->m_numColours ? mi->m_colours2[0] : 0;
++}
++
++// (selected: in its picture's colours, turning from its picture's angle)
+ static void
+ Select(int32 v)
+ {
+@@ -419,7 +491,11 @@ Select(int32 v)
+ 		return;
+ 	garage.selected = v;
+ 	garage.selectedAt = OrthrosMmo::Now();
+-	NextColour();
++	FirstColours(v, &garage.colour1, &garage.colour2);
++	if (CVehicleModelInfo *mi = VehicleInfo(v))
++		mi->m_lastColorVariation = 0;
++	garage.angle = 0.0f;
++	garage.lastTurn = 0.0;
+ }
+ 
+ // (from the selected vehicle, `delta` vehicles on — the headings passed over —, kept in the list)
+@@ -503,18 +579,39 @@ LetGo(int32 model, const Asked &asked)
+ 	}
+ }
+ 
+-// ---------------------------------------------------------------- the preview's models
++// ---------------------------------------------------------------- the grid's pictures
++// (each vehicle's, drawn once into a texture of its own and kept for the session; its seats known from its model then)
++enum { PIC_NONE, PIC_LOADING, PIC_READY, PIC_FAILED };
++static struct {
++	int8 state[NUM_VEHICLES];
++	int8 seats[NUM_VEHICLES];
++	RwRaster *raster[NUM_VEHICLES];
++	RwTexture *texture[NUM_VEHICLES];
++	RwCamera *camera;           // (the garage's own, drawing into them, its depth buffer theirs)
++	int32 width, height;        // (their size, in pixels)
++	int32 wanted[NUM_VEHICLES]; // (the vehicles to picture first: the cards shown, then those around them, as last drawn)
++	int32 numWanted;
++	int32 made;                 // (pictures drawn since the start: the checks')
++} pictures;
++
++// ---------------------------------------------------------------- the models drawn
++// Each a copy of its own: the vehicles turning in the preview — the selected one and the last few, kept —, and the
++// grid's pictures being made — a few at a time, freed once drawn —.
+ enum { P_NONE, P_LOADING, P_READY, P_FAILED };
+-enum { CACHE = 4 };
+-static struct Shown {
+-	int32 model;
++enum { CACHE = 4, JOBS = 4, POOL = CACHE + JOBS };
++struct Shown {
++	int32 model = -1;
++	int32 vehicle;     // (its index in `vehicles`)
+ 	int32 state;
++	bool job;          // (a picture's, freed once drawn — unless selected meanwhile —; else the preview's)
+ 	RpClump *clump;
+-	Asked asked; // (what it asked the streaming to keep: let go when freed)
++	Asked asked;       // (what it asked the streaming to keep: let go when freed)
+ 	double since, used;
+ 	int32 sinceFrame, seats;
+ 	CVector boxMin, boxMax; // (its drawn parts' bounds, in its own frame)
+-} shown[CACHE] = { { -1 }, { -1 }, { -1 }, { -1 } };
++	RwFrame *nodes[32];     // (its parts' frames)
++};
++static Shown shown[POOL];
+ 
+ static void
+ FreeShown(Shown &s)
+@@ -526,46 +623,59 @@ FreeShown(Shown &s)
+ 		RpClumpDestroy(s.clump);
+ 		mi->RemoveRef();
+ 	}
++	// (a model given up on its way: its request withdrawn — a vehicle's, priority ones, are kept in the queue when made
++	// deletable —, else the pictures' still read before the vehicle chosen once the garage closes)
++	if (s.asked.model && CStreaming::ms_aInfoForModel[s.model].m_loadState != STREAMSTATE_LOADED)
++		CStreaming::RemoveModel(s.model);
++	const int32 anim = mi->GetAnimFileIndex();
++	if (s.asked.anim && anim != -1 && CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_loadState != STREAMSTATE_LOADED)
++		CStreaming::RemoveModel(anim + STREAM_OFFSET_ANIM);
+ 	LetGo(s.model, s.asked);
++	if (pictures.state[s.vehicle] == PIC_LOADING) // (a picture given up for now: asked again later)
++		pictures.state[s.vehicle] = PIC_NONE;
+ 	s = Shown();
+-	s.model = -1;
+ }
+ 
+ static void
+ FreeAllShown(void)
+ {
+-	for (int32 i = 0; i < CACHE; i++)
++	for (int32 i = 0; i < POOL; i++)
+ 		FreeShown(shown[i]);
+ }
+ 
+ static Shown *
+ Find(int32 model)
+ {
+-	for (int32 i = 0; i < CACHE; i++)
++	for (int32 i = 0; i < POOL; i++)
+ 		if (shown[i].model == model && model >= 0)
+ 			return &shown[i];
+ 	return nil;
+ }
+ 
+-static void
+-Start(int32 model)
++// (a vehicle's model asked for: in a free entry — a picture's only there —; the preview's, else in the one shown
++// longest ago, a picture's last)
++static Shown *
++Start(int32 v, bool job)
+ {
+-	// (a free entry, else the one shown longest ago)
+-	Shown *s = &shown[0];
+-	for (int32 i = 0; i < CACHE; i++) {
+-		if (shown[i].model < 0) {
+-			s = &shown[i];
+-			break;
+-		}
+-		if (shown[i].used < s->used)
++	Shown *s = nil;
++	for (int32 i = 0; i < POOL && s == nil; i++)
++		if (shown[i].model < 0)
+ 			s = &shown[i];
+-	}
++	if (s == nil && job)
++		return nil;
++	if (s == nil)
++		for (int32 i = 0; i < POOL; i++)
++			if (s == nil || shown[i].job < s->job || (shown[i].job == s->job && shown[i].used < s->used))
++				s = &shown[i];
+ 	FreeShown(*s);
+-	s->model = model;
++	s->model = data.model[v];
++	s->vehicle = v;
++	s->job = job;
+ 	s->state = P_LOADING;
+ 	s->since = s->used = OrthrosMmo::Now();
+ 	s->sinceFrame = garageFrame;
+-	s->asked = Ask(model);
++	s->asked = Ask(s->model);
++	return s;
+ }
+ 
+ // (a copy of the model as the game's vehicles have it, without what only a moving one shows)
+@@ -611,10 +721,10 @@ Opaque(RwFrame *frame)
+ 	}
+ }
+ 
+-static RwFrame *shownNodes[CACHE][32];
+ static bool Drawn(RpAtomic *atomic);
+ 
+-// (the drawn parts' bounds, the copy at the origin: each part's bounding sphere where its frame puts it)
++// (the drawn parts' bounds, the copy at the origin: each part's vertices where its frame puts them — their bounding
++// spheres were as tall as the vehicle is long: a wide panel showed it small)
+ static RpAtomic *
+ BoundsCB(RpAtomic *atomic, void *data)
+ {
+@@ -622,16 +732,20 @@ BoundsCB(RpAtomic *atomic, void *data)
+ 	RpGeometry *geo = RpAtomicGetGeometry(atomic);
+ 	if (!Drawn(atomic) || geo == nil || geo->numMorphTargets < 1) // (librw's: fakerw has no RpGeometryGetNumMorphTargets)
+ 		return atomic;
+-	const RwSphere *sphere = RpMorphTargetGetBoundingSphere(RpGeometryGetMorphTarget(geo, 0));
+-	RwV3d centre;
+-	RwV3dTransformPoints(&centre, &sphere->center, 1, RwFrameGetLTM(RpAtomicGetFrame(atomic)));
+-	const CVector c(centre.x, centre.y, centre.z), r(sphere->radius, sphere->radius, sphere->radius);
+-	if (s->boxMin.x > s->boxMax.x) {
+-		s->boxMin = c - r;
+-		s->boxMax = c + r;
+-	} else {
+-		s->boxMin = CVector(Min(s->boxMin.x, c.x - r.x), Min(s->boxMin.y, c.y - r.y), Min(s->boxMin.z, c.z - r.z));
+-		s->boxMax = CVector(Max(s->boxMax.x, c.x + r.x), Max(s->boxMax.y, c.y + r.y), Max(s->boxMax.z, c.z + r.z));
++	const RwV3d *vertices = RpMorphTargetGetVertices(RpGeometryGetMorphTarget(geo, 0));
++	const RwMatrix *ltm = RwFrameGetLTM(RpAtomicGetFrame(atomic));
++	const int32 n = vertices ? RpGeometryGetNumVertices(geo) : 0;
++	for (int32 i = 0; i < n; i++) {
++		RwV3d w;
++		RwV3dTransformPoints(&w, &vertices[i], 1, ltm);
++		const CVector c(w.x, w.y, w.z);
++		if (s->boxMin.x > s->boxMax.x) {
++			s->boxMin = c;
++			s->boxMax = c;
++		} else {
++			s->boxMin = CVector(Min(s->boxMin.x, c.x), Min(s->boxMin.y, c.y), Min(s->boxMin.z, c.z));
++			s->boxMax = CVector(Max(s->boxMax.x, c.x), Max(s->boxMax.y, c.y), Max(s->boxMax.z, c.z));
++		}
+ 	}
+ 	return atomic;
+ }
+@@ -647,8 +761,8 @@ Build(Shown &s)
+ 		s.state = P_FAILED;
+ 		return;
+ 	}
+-	RwFrame **nodes = shownNodes[&s - shown];
+-	memset(nodes, 0, sizeof(shownNodes[0]));
++	RwFrame **nodes = s.nodes;
++	memset(s.nodes, 0, sizeof(s.nodes));
+ 	CClumpModelInfo::FillFrameArray(s.clump, nodes);
+ 	if (mi->m_vehicleType == VEHICLE_TYPE_CAR) {
+ 		// (the left wheels turned round, as the game's cars have them — CAutomobile::PreRender)
+@@ -693,21 +807,45 @@ Build(Shown &s)
+ }
+ 
+ static void
+-PollShown(void)
++PollModels(void)
+ {
+ 	const double now = OrthrosMmo::Now();
+ 	garageFrame++;
+ 	const int32 want = garage.selected >= 0 && now - garage.selectedAt >= LOAD_DELAY_MS ? data.model[garage.selected] : -1;
+-	if (want >= 0 && Find(want) == nil)
+-		Start(want);
+-	// (the game paused under the garage, its streaming idle — CStreaming::Update returns at once —: the requests read
+-	// all the same, a step a frame, as Update would)
+-	for (int32 i = 0; i < CACHE; i++)
+-		if (shown[i].model >= 0 && shown[i].state == P_LOADING && CTimer::GetIsPaused()) {
+-			CStreaming::LoadRequestedModels();
++	if (want >= 0) {
++		Shown *s = Find(want);
++		if (s == nil)
++			s = Start(garage.selected, false);
++		s->job = false; // (a picture's model selected meanwhile: the preview's now, kept once its picture is drawn)
++	}
++	// (the preview's at most CACHE: the one shown longest ago freed — the pictures' room)
++	for (;;) {
++		Shown *oldest = nil;
++		int32 n = 0;
++		for (int32 i = 0; i < POOL; i++) {
++			if (shown[i].model < 0 || shown[i].job)
++				continue;
++			n++;
++			if (shown[i].model != want && (oldest == nil || shown[i].used < oldest->used))
++				oldest = &shown[i];
++		}
++		if (n <= CACHE || oldest == nil)
+ 			break;
++		FreeShown(*oldest);
++	}
++	// (the game paused under the garage, its streaming idle — CStreaming::Update returns at once —: the requests read
++	// all the same, a step a frame, as Update would; while pictures are made, two for each of its two channels — a read
++	// ended, the next one started —: a channel reads one vehicle at a time)
++	int32 loading = 0, jobs = 0;
++	for (int32 i = 0; i < POOL; i++)
++		if (shown[i].model >= 0 && shown[i].state == P_LOADING) {
++			loading++;
++			jobs += shown[i].job;
+ 		}
+-	for (int32 i = 0; i < CACHE; i++) {
++	if (loading > 0 && CTimer::GetIsPaused())
++		for (int32 k = 0; k < (jobs > 0 ? 4 : 1); k++)
++			CStreaming::LoadRequestedModels();
++	for (int32 i = 0; i < POOL; i++) {
+ 		Shown &s = shown[i];
+ 		if (s.model < 0)
+ 			continue;
+@@ -765,12 +903,13 @@ CollectCB(RpAtomic *atomic, void *data)
+ }
+ 
+ // (the model filling the panel whatever its turn, its centre at the panel's, leaning back a little — its roof seen —,
+-// turned `angle` degrees from facing the viewer)
++// turned `angle` degrees from facing the viewer, in those colours; on the screen over the game — the panel in its
++// pixels —, or into a picture by the camera drawing it — the panel in the picture's —)
+ static void
+-RenderShown(Shown &s, float left, float top, float right, float bottom, float angle)
++RenderShown(Shown &s, float left, float top, float right, float bottom, float angle, uint8 colour1, uint8 colour2, RwCamera *camera = nil)
+ {
+ 	PreviewView view;
+-	if (!PreviewCamera(&view))
++	if (!PreviewCamera(&view, camera))
+ 		return;
+ 	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(s.model);
+ 	const float lean = DEGTORAD(16.0f), a = DEGTORAD(angle);
+@@ -778,7 +917,7 @@ RenderShown(Shown &s, float left, float top, float right, float bottom, float an
+ 	const CVector centre = (s.boxMin + s.boxMax) * 0.5f, half = (s.boxMax - s.boxMin) * 0.5f;
+ 	const float across = Sqrt(half.x * half.x + half.y * half.y), tall = half.z * Cos(lean) + across * Sin(lean);
+ 	const float pixelsPerMetre = Min((right - left) / (2.0f * across), (bottom - top) / (2.0f * tall)) * 0.94f;
+-	const float distance = SCREEN_HEIGHT / (2.0f * pixelsPerMetre * view.viewY);
++	const float distance = view.height / (2.0f * pixelsPerMetre * view.viewY);
+ 	const CVector at = PreviewPoint(view, (left + right) / 2.0f, (top + bottom) / 2.0f, distance);
+ 	const CVector toViewer = -view.at;
+ 	const CVector up = view.up * Cos(lean) + toViewer * Sin(lean);
+@@ -796,8 +935,8 @@ RenderShown(Shown &s, float left, float top, float right, float bottom, float an
+ 	RwMatrixUpdate(mat);
+ 	RwFrameUpdateObjects(frame);
+ 
+-	mi->SetVehicleColour(garage.colour1, garage.colour2);
+-	RwFrame **nodes = shownNodes[&s - shown];
++	mi->SetVehicleColour(colour1, colour2);
++	RwFrame **nodes = s.nodes;
+ 	if (mi->m_vehicleType == VEHICLE_TYPE_CAR && IsRealHeli(mi)) {
+ 		Opaque(nodes[CAR_BONNET]);
+ 		Opaque(nodes[CAR_BOOT]);
+@@ -807,9 +946,10 @@ RenderShown(Shown &s, float left, float top, float right, float bottom, float an
+ 	static Parts parts;
+ 	parts.n = 0;
+ 	RpClumpForAllAtomics(s.clump, CollectCB, &parts);
+-	// (over the game's world: its depth cleared, the list's backdrop drawn already)
++	// (over the game's world: its depth cleared, the list's backdrop drawn already; a picture cleared by its maker)
+ 	RwRGBA black = { 0, 0, 0, 255 };
+-	RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
++	if (camera == nil)
++		RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
+ 	BeginPreviewLight(view);
+ 	for (int32 pass = 0; pass < 2; pass++)
+ 		for (int32 i = 0; i < parts.n; i++)
+@@ -818,6 +958,158 @@ RenderShown(Shown &s, float left, float top, float right, float bottom, float an
+ 	EndPreviewLight();
+ }
+ 
++// ---------------------------------------------------------------- the grid's pictures, made
++// (its angle the preview's first: the vehicle selected turns from where its picture shows it)
++static const float PICTURE_ANGLE = 35.0f;
++enum { PICTURES_A_FRAME = 4 };
++
++static void
++DestroyCamera(RwCamera *camera)
++{
++	if (camera == nil)
++		return;
++	RwCameraSetRaster(camera, nil);
++	if (RwRaster *z = RwCameraGetZRaster(camera)) {
++		RwCameraSetZRaster(camera, nil);
++		RwRasterDestroy(z);
++	}
++	if (RwFrame *frame = RwCameraGetFrame(camera)) {
++		RwCameraSetFrame(camera, nil);
++		RwFrameDestroy(frame);
++	}
++	RwCameraDestroy(camera);
++}
++
++// (every picture dropped — the cards' size changed: made again at the new one —, those on their way kept on it)
++static void
++DropPictures(void)
++{
++	for (int32 v = 0; v < NUM_VEHICLES; v++) {
++		if (pictures.texture[v]) {
++			RwTextureSetRaster(pictures.texture[v], nil);
++			RwTextureDestroy(pictures.texture[v]);
++		}
++		if (pictures.raster[v])
++			RwRasterDestroy(pictures.raster[v]);
++		pictures.texture[v] = nil;
++		pictures.raster[v] = nil;
++		if (pictures.state[v] != PIC_LOADING)
++			pictures.state[v] = PIC_NONE;
++	}
++	DestroyCamera(pictures.camera);
++	pictures.camera = nil;
++	pictures.width = pictures.height = 0;
++}
++
++// (the garage's camera, its depth buffer the size of the cards' pictures as last laid out)
++static bool
++PictureCamera(void)
++{
++	const int32 w = grid.pictureWidth, h = grid.pictureHeight;
++	if (pictures.camera && pictures.width == w && pictures.height == h)
++		return true;
++	DropPictures();
++	if (w < 8 || h < 8)
++		return false;
++	RwCamera *camera = RwCameraCreate();
++	if (camera == nil)
++		return false;
++	RwCameraSetFrame(camera, RwFrameCreate());
++	RwRaster *z = RwRasterCreate(w, h, 0, rwRASTERTYPEZBUFFER);
++	if (z)
++		RwCameraSetZRaster(camera, z);
++	if (RwCameraGetFrame(camera) == nil || z == nil) {
++		DestroyCamera(camera);
++		return false;
++	}
++	RwCameraSetNearClipPlane(camera, 0.5f);
++	RwCameraSetFarClipPlane(camera, 500.0f);
++	pictures.camera = camera;
++	pictures.width = w;
++	pictures.height = h;
++	return true;
++}
++
++// (a vehicle's picture drawn from its model's copy: in its first colours, over a transparent ground, by the garage's
++// camera put where the game's is — the preview's place and light —, its view window as narrow as the screen's for
++// that many pixels: the vehicle seen as the preview shows it. In the game's world while it draws, for its lights.)
++static void
++DrawPicture(Shown &s)
++{
++	const int32 v = s.vehicle;
++	if (!PictureCamera() || Scene.camera == nil || Scene.world == nil)
++		return;
++	if (pictures.raster[v] == nil) {
++		RwRaster *raster = RwRasterCreate(pictures.width, pictures.height, 32, rwRASTERTYPECAMERATEXTURE | rwRASTERFORMAT8888);
++		RwTexture *texture = raster ? RwTextureCreate(raster) : nil;
++		if (texture == nil) {
++			if (raster)
++				RwRasterDestroy(raster);
++			pictures.state[v] = PIC_FAILED;
++			return;
++		}
++		RwTextureSetFilterMode(texture, rwFILTERLINEAR);
++		RwTextureSetAddressing(texture, rwTEXTUREADDRESSCLAMP);
++		pictures.raster[v] = raster;
++		pictures.texture[v] = texture;
++	}
++	RwCamera *camera = pictures.camera;
++	RwCameraSetRaster(camera, pictures.raster[v]);
++	RwFrame *frame = RwCameraGetFrame(camera);
++	*RwFrameGetMatrix(frame) = *RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
++	RwMatrixUpdate(RwFrameGetMatrix(frame));
++	RwFrameUpdateObjects(frame);
++	RwV2d window;
++	window.y = RwCameraGetViewWindow(Scene.camera)->y * pictures.height / SCREEN_HEIGHT;
++	window.x = window.y * pictures.width / pictures.height;
++	RwCameraSetViewWindow(camera, &window);
++	uint8 colour1, colour2;
++	FirstColours(v, &colour1, &colour2);
++	RwRGBA clear = { 0, 0, 0, 0 };
++	RwCameraClear(camera, &clear, rwCAMERACLEARIMAGE | rwCAMERACLEARZ);
++	RpWorldAddCamera(Scene.world, camera);
++	if (RwCameraBeginUpdate(camera)) {
++		RenderShown(s, 0.0f, 0.0f, (float)pictures.width, (float)pictures.height, PICTURE_ANGLE, colour1, colour2, camera);
++		RwCameraEndUpdate(camera);
++	}
++	RpWorldRemoveCamera(Scene.world, camera);
++	pictures.state[v] = PIC_READY;
++	pictures.seats[v] = s.seats;
++	pictures.made++;
++}
++
++// Once a frame, the grid shown, before anything is drawn (no camera of the game's drawing): the models ready drawn
++// into their pictures — a picture's then freed —, a picture's model given up on marked so, and the next pictures'
++// models asked for, those of the cards shown first.
++static void
++MakePictures(void)
++{
++	int32 drawn = 0, jobs = 0;
++	for (int32 i = 0; i < POOL; i++) {
++		Shown &s = shown[i];
++		if (s.model < 0)
++			continue;
++		if (s.state == P_READY && pictures.state[s.vehicle] != PIC_READY && drawn < PICTURES_A_FRAME) {
++			DrawPicture(s);
++			drawn++;
++		} else if (s.state == P_FAILED && pictures.state[s.vehicle] == PIC_LOADING)
++			pictures.state[s.vehicle] = PIC_FAILED;
++		if (s.job && s.state != P_LOADING && pictures.state[s.vehicle] != PIC_LOADING)
++			FreeShown(s);
++		else
++			jobs += s.job;
++	}
++	for (int32 k = 0; k < pictures.numWanted && jobs < JOBS; k++) {
++		const int32 v = pictures.wanted[k];
++		if (pictures.state[v] != PIC_NONE || data.model[v] < 0 || Find(data.model[v]))
++			continue;
++		if (Start(v, true) == nil)
++			break;
++		pictures.state[v] = PIC_LOADING;
++		jobs++;
++	}
++}
++
+ // ---------------------------------------------------------------- making the vehicle
+ static void
+ Tell(const char *en, const char *fr)
+@@ -951,6 +1243,11 @@ Make(int32 v)
+ void
+ GarageProcess()
+ {
++	if (garage.open) {
++		PollModels();
++		if (grid.view == VIEW_GRID)
++			MakePictures();
++	}
+ 	if (pending.v < 0)
+ 		return;
+ 	const int32 model = data.model[pending.v];
+@@ -976,6 +1273,178 @@ Choose(int32 v)
+ 	Make(v);
+ }
+ 
++// ---------------------------------------------------------------- the grid's lines
++// (in the game's 640 x 448 units: a heading's line, a card's — the gap under it with it —, the area they are shown in)
++static const float HEAD_LINE = 16.0f, CARD_H = 98.0f, CARD_GAP = 6.0f, GRID_T = 63.0f, GRID_B = 418.0f;
++
++static float
++LineHeight(int32 l)
++{
++	return grid.items[grid.lines[l]] < 0 ? HEAD_LINE : CARD_H + CARD_GAP;
++}
++
++// (the items in lines: a heading alone, the cards by `columns`)
++static void
++BuildLines(void)
++{
++	grid.numLines = 0;
++	for (int32 i = 0; i < grid.numItems;) {
++		grid.lines[grid.numLines++] = i;
++		if (grid.items[i] < 0) {
++			i++;
++			continue;
++		}
++		for (int32 n = 0; n < grid.columns && i < grid.numItems && grid.items[i] >= 0; n++)
++			i++;
++	}
++	grid.lines[grid.numLines] = grid.numItems;
++}
++
++// (the cards drawn before forgotten: the next frame's are the new ones')
++static void
++BuildItems(void)
++{
++	grid.numItems = Order(grid.items, grid.tab, grid.sort);
++	BuildLines();
++	grid.first = 0;
++	grid.numCards = 0;
++}
++
++static int32
++ItemOf(int32 v)
++{
++	for (int32 i = 0; i < grid.numItems; i++)
++		if (grid.items[i] == v && v >= 0)
++			return i;
++	return -1;
++}
++
++static int32
++FirstCard(void)
++{
++	for (int32 i = 0; i < grid.numItems; i++)
++		if (grid.items[i] >= 0)
++			return i;
++	return -1;
++}
++
++static int32
++LineOf(int32 item)
++{
++	for (int32 l = 0; l < grid.numLines; l++)
++		if (item < grid.lines[l + 1])
++			return l;
++	return grid.numLines - 1;
++}
++
++// (from line `first`, the last one the area shows whole — `first` at least —, a heading not the last unless its cards
++// end the grid)
++static int32
++LastLine(int32 first)
++{
++	float y = GRID_T;
++	int32 l = first;
++	for (; l < grid.numLines; l++) {
++		y += LineHeight(l);
++		if (y > GRID_B + CARD_GAP)
++			break;
++	}
++	l--;
++	if (l > first && l + 1 < grid.numLines && grid.items[grid.lines[l]] < 0)
++		l--;
++	return Max(first, l);
++}
++
++// (the first line from which the end shows whole)
++static int32
++MaxFirst(void)
++{
++	float y = GRID_T;
++	int32 l = grid.numLines - 1;
++	for (; l >= 0; l--) {
++		y += LineHeight(l);
++		if (y > GRID_B + CARD_GAP)
++			break;
++	}
++	return Clamp(l + 1, 0, Max(0, grid.numLines - 1));
++}
++
++// (the line shown: the grid scrolled for it, its kind's heading above it too)
++static void
++ShowLine(int32 l)
++{
++	if (l < 0)
++		return;
++	const int32 top = l > 0 && grid.items[grid.lines[l - 1]] < 0 ? l - 1 : l;
++	if (top < grid.first)
++		grid.first = top;
++	while (grid.first < l && LastLine(grid.first) < l)
++		grid.first++;
++	grid.first = Clamp(grid.first, 0, MaxFirst());
++}
++
++static void
++SelectCard(int32 item)
++{
++	if (item < 0 || item >= grid.numItems || grid.items[item] < 0)
++		return;
++	Select(grid.items[item]);
++	ShowLine(LineOf(item));
++}
++
++// (from the selected card, `delta` cards on in their order, the headings passed over)
++static void
++GridStep(int32 delta)
++{
++	int32 i = ItemOf(garage.selected);
++	if (i < 0) {
++		SelectCard(FirstCard());
++		return;
++	}
++	const int32 direction = delta < 0 ? -1 : 1;
++	for (int32 k = 0; k < delta * direction; k++) {
++		int32 next = i + direction;
++		while (next >= 0 && next < grid.numItems && grid.items[next] < 0)
++			next += direction;
++		if (next < 0 || next >= grid.numItems)
++			break;
++		i = next;
++	}
++	SelectCard(i);
++}
++
++// (from the selected card, `delta` lines of cards up or down, in its column — a shorter line's last)
++static void
++GridStepLines(int32 delta)
++{
++	const int32 i = ItemOf(garage.selected);
++	if (i < 0) {
++		SelectCard(FirstCard());
++		return;
++	}
++	int32 l = LineOf(i);
++	const int32 column = i - grid.lines[l], direction = delta < 0 ? -1 : 1;
++	for (int32 k = 0; k < delta * direction; k++) {
++		int32 next = l + direction;
++		while (next >= 0 && next < grid.numLines && grid.items[grid.lines[next]] < 0)
++			next += direction;
++		if (next < 0 || next >= grid.numLines)
++			break;
++		l = next;
++	}
++	SelectCard(Min(grid.lines[l] + column, grid.lines[l + 1] - 1));
++}
++
++// (the lines of cards the area shows)
++static int32
++CardLinesShown(void)
++{
++	int32 n = 0;
++	for (int32 l = grid.first; l <= LastLine(grid.first) && l < grid.numLines; l++)
++		n += grid.items[grid.lines[l]] >= 0;
++	return Max(1, n);
++}
++
+ // ---------------------------------------------------------------- input
+ static void GarageDraw(void);
+ static void GarageKey(int32 key);
+@@ -983,16 +1452,93 @@ static void GarageClick(float x, float y);
+ static void GarageWheel(int32 steps);
+ static void GarageClosed(void);
+ 
+-static const List garageList = {
++static const char *const gridFooter[2] = {
++	"Click or Enter: get it  -  C: colour  -  Tab: kind  -  S: sort  -  V: list  -  Esc: close",
++	"Clic ou Entrée : le faire venir  -  C : couleur  -  Tab : catégorie  -  S : tri  -  V : liste  -  Echap : fermer",
++};
++static const char *const listFooter[2] = {
++	"Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  V: grid  -  Esc: close",
++	"Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  V : grille  -  Echap : fermer",
++};
++static List garageList = {
+ 	{ "GARAGE", "GARAGE" },
+-	{ "Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  Esc: close",
+-	  "Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  Echap : fermer" },
++	{ gridFooter[0], gridFooter[1] },
+ 	0, true, 1.0f, 0.0f, nil, nil, nil, GarageDraw, GarageKey, GarageClick, GarageWheel, GarageClosed,
+ };
+ 
++// (a tab, or an order: its cards from the top, the first selected)
++static void
++SetTab(int32 tab)
++{
++	grid.tab = (tab + NUM_CATS + 1) % (NUM_CATS + 1);
++	BuildItems();
++	SelectCard(FirstCard());
++	grid.first = 0;
++}
++
++static void
++SetSort(int32 sort)
++{
++	grid.sort = sort;
++	BuildItems();
++	SelectCard(FirstCard());
++	grid.first = 0;
++}
++
++static void
++SetFooter(void)
++{
++	for (int32 lang = 0; lang < 2; lang++)
++		garageList.footer[lang] = grid.view == VIEW_GRID ? gridFooter[lang] : listFooter[lang];
++}
++
++// (a view: the vehicle selected shown in it — in the grid, every vehicle's tab when the tab shown lacks it)
++static void
++SetView(int32 view)
++{
++	grid.view = view;
++	grid.numCards = 0;
++	SetFooter();
++	const int32 v = garage.selected;
++	if (view == VIEW_GRID) {
++		if (ItemOf(v) < 0 && grid.tab != 0) {
++			grid.tab = 0;
++			BuildItems();
++		}
++		SelectCard(ItemOf(v) >= 0 ? ItemOf(v) : FirstCard());
++	} else if (v >= 0) {
++		garage.first = Max(0, RowOf(v) - garage.visibleRows / 2);
++		ShowRow(RowOf(v));
++	}
++}
++
+ static void
+ GarageKey(int32 key)
+ {
++	switch (key) {
++	case rsENTER: case rsPADENTER: Choose(garage.selected); return;
++	case rsESC: case rsBACKSP: CloseList(); return;
++	case 'c': case 'C': NextColour(); return;
++	case 'v': case 'V': SetView(grid.view == VIEW_GRID ? VIEW_LIST : VIEW_GRID); return;
++	default: break;
++	}
++	if (grid.view == VIEW_GRID) {
++		const int32 page = Max(1, CardLinesShown() - 1);
++		switch (key) {
++		case rsUP: case rsPADUP: GridStepLines(-1); break;
++		case rsDOWN: case rsPADDOWN: GridStepLines(1); break;
++		case rsLEFT: case rsPADLEFT: GridStep(-1); break;
++		case rsRIGHT: case rsPADRIGHT: GridStep(1); break;
++		case rsPGUP: case rsPADPGUP: GridStepLines(-page); break;
++		case rsPGDN: case rsPADPGDN: GridStepLines(page); break;
++		case rsHOME: case rsPADHOME: GridStep(-MAX_ROWS); break;
++		case rsEND: case rsPADEND: GridStep(MAX_ROWS); break;
++		case rsTAB: SetTab(grid.tab + (CPad::NewKeyState.LSHIFT || CPad::NewKeyState.RSHIFT ? -1 : 1)); break;
++		case 's': case 'S': SetSort(grid.sort == SORT_NAME ? SORT_SPEED : SORT_NAME); break;
++		default: break;
++		}
++		return;
++	}
+ 	switch (key) {
+ 	case rsUP: case rsPADUP: Step(-1); break;
+ 	case rsDOWN: case rsPADDOWN: Step(1); break;
+@@ -1002,16 +1548,52 @@ GarageKey(int32 key)
+ 	case rsEND: case rsPADEND: Step(MAX_ROWS); break;
+ 	case rsLEFT: case rsPADLEFT: StepKind(-1); break;
+ 	case rsRIGHT: case rsPADRIGHT: StepKind(1); break;
+-	case rsENTER: case rsPADENTER: Choose(garage.selected); break;
+-	case rsESC: case rsBACKSP: CloseList(); break;
+-	case 'c': case 'C': NextColour(); break;
+ 	default: break;
+ 	}
+ }
+ 
++template <typename B>
++static bool
++In(const B &b, float x, float y)
++{
++	return b.right > b.left && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
++}
++
+ static void
+ GarageClick(float x, float y)
+ {
++	for (int32 i = 0; i < 2; i++)
++		if (In(grid.views[i], x, y)) {
++			if (grid.view != i)
++				SetView(i);
++			return;
++		}
++	if (grid.view == VIEW_GRID) {
++		for (int32 i = 0; i < 2; i++)
++			if (In(grid.sorts[i], x, y)) {
++				if (grid.sort != i)
++					SetSort(i);
++				return;
++			}
++		for (int32 t = 0; t <= NUM_CATS; t++)
++			if (In(grid.tabs[t], x, y)) {
++				if (grid.tab != t)
++					SetTab(t);
++				return;
++			}
++		if (x >= grid.barLeft && x <= grid.barRight && y >= grid.barTop && y <= grid.barBottom && MaxFirst() > 0) {
++			// (the scrollbar: the grid where it was clicked)
++			const float f = Clamp((y - grid.barTop) / (grid.barBottom - grid.barTop), 0.0f, 1.0f);
++			grid.first = Clamp((int32)(f * MaxFirst() + 0.5f), 0, MaxFirst());
++			return;
++		}
++		for (int32 i = 0; i < grid.numCards; i++)
++			if (In(grid.cards[i], x, y)) {
++				Choose(grid.cards[i].v);
++				return;
++			}
++		return;
++	}
+ 	if (x >= garage.barLeft && x <= garage.barRight && y >= garage.barTop && y <= garage.barBottom && garage.numRows > garage.visibleRows) {
+ 		// (the scrollbar: the list where it was clicked)
+ 		const float f = Clamp((y - garage.barTop) / (garage.barBottom - garage.barTop), 0.0f, 1.0f);
+@@ -1034,7 +1616,10 @@ GarageClick(float x, float y)
+ static void
+ GarageWheel(int32 steps)
+ {
+-	garage.first = Clamp(garage.first + steps * 3, 0, Max(0, garage.numRows - garage.visibleRows));
++	if (grid.view == VIEW_GRID)
++		grid.first = Clamp(grid.first + steps, 0, MaxFirst());
++	else
++		garage.first = Clamp(garage.first + steps * 3, 0, Max(0, garage.numRows - garage.visibleRows));
+ }
+ 
+ static void
+@@ -1064,12 +1649,21 @@ ToggleGarage()
+ 		return;
+ 	garage.open = true;
+ 	ListMouse(&garage.seenX, &garage.seenY);
+-	const int32 v = garage.remembered >= 0 ? garage.remembered : RowIsVehicle(1) ? garage.rows[1] : -1;
++	// (the pictures that could not be made tried again)
++	for (int32 v = 0; v < NUM_VEHICLES; v++)
++		if (pictures.state[v] == PIC_FAILED)
++			pictures.state[v] = PIC_NONE;
++	BuildItems();
++	SetFooter();
++	int32 v = garage.remembered >= 0 ? garage.remembered : RowIsVehicle(1) ? garage.rows[1] : -1;
++	if (grid.view == VIEW_GRID && ItemOf(v) < 0)
++		v = FirstCard() >= 0 ? grid.items[FirstCard()] : -1;
+ 	if (v >= 0) {
+ 		Select(v);
+ 		garage.selectedAt -= LOAD_DELAY_MS;
+ 		garage.first = Max(0, RowOf(v) - garage.visibleRows / 2);
+ 		ShowRow(RowOf(v));
++		ShowLine(LineOf(ItemOf(v)));
+ 	}
+ }
+ 
+@@ -1101,8 +1695,9 @@ Speed(float kmh, char *out, int32 size)
+ 		snprintf(out, size, "%d mph", (int32)(kmh / 1.609344f + 0.5f));
+ }
+ 
++// (the list; the mouse over it — `moved` since the last frame: the row under it selected)
+ static void
+-DrawList(void)
++DrawList(float mx, float my, bool moved)
+ {
+ 	const int32 lang = French() ? 1 : 0;
+ 	const float bodyTop = LIST_T, bodyBottom = LIST_B;
+@@ -1110,11 +1705,6 @@ DrawList(void)
+ 	const int32 visible = garage.visibleRows;
+ 	garage.first = Clamp(garage.first, 0, Max(0, garage.numRows - visible));
+ 	const float left = X(LIST_L + 4.0f), right = X(LIST_R - 14.0f);
+-	float mx, my;
+-	ListMouse(&mx, &my);
+-	const bool moved = mx != garage.seenX || my != garage.seenY;
+-	garage.seenX = mx;
+-	garage.seenY = my;
+ 	wchar text[64];
+ 	char line[32];
+ 	garage.numPlaces = 0;
+@@ -1178,28 +1768,49 @@ DrawList(void)
+ 	}
+ }
+ 
+-// (a figure: its name at the left, a bar — its share of the list's best —, its value at the right)
++// (a figure: its name at the left, a bar — its share of the list's best —, its value at the right; from `left` to
++// `right` pixels, its name's column `nameWidth` and its value's `valueWidth` wide, in a row `row` units high from `y`,
++// its texts at `scale` of the preview's)
+ static void
+-DrawBar(float y, const char *name, float share, const char *value)
++DrawFigure(float left, float right, float y, float row, float nameWidth, float valueWidth, float scale, const char *name, float share,
++           const char *value)
+ {
+ 	wchar text[64];
+ 	GameText(name, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-	CFont::SetScale(W(0.32f), Y(0.66f));
++	CFont::SetScale(W(0.32f * scale), Y(0.66f * scale));
+ 	CFont::SetColor(WHITE);
+-	CFont::PrintString(X(VIEW_L + 6.0f), Y(y), text);
+-	const float barL = X(VIEW_L + 112.0f), barR = X(VIEW_R - 62.0f), barT = Y(y + 2.5f), barB = Y(y + STAT_ROW - 3.0f);
++	CFont::PrintString(left, Y(y), text);
++	const float barL = left + nameWidth, barR = right - valueWidth, barT = Y(y + row * 0.2f), barB = Y(y + row * 0.76f);
+ 	CSprite2d::DrawRect(CRect(barL, barT, barR, barB), CRGBA(0, 0, 0, 140));
+ 	CSprite2d::DrawRect(CRect(barL, barT, barL + (barR - barL) * Clamp(share, 0.02f, 1.0f), barB), PINK);
+ 	if (value) {
+ 		GameText(value, text, ARRAY_SIZE(text));
+ 		CFont::SetRightJustifyOn();
+ 		CFont::SetColor(WHITE);
+-		CFont::PrintString(X(VIEW_R - 6.0f), Y(y), text);
++		CFont::PrintString(right, Y(y), text);
+ 		CFont::SetRightJustifyOff();
+ 	}
+ }
+ 
++// (the preview's)
++static void
++DrawBar(float y, const char *name, float share, const char *value)
++{
++	DrawFigure(X(VIEW_L + 6.0f), X(VIEW_R - 6.0f), y, STAT_ROW, W(106.0f), W(56.0f), 1.0f, name, share, value);
++}
++
++// (the turning vehicle's angle: a full turn in 18 s from its picture's; or held at an angle, for the checks)
++static float
++Turn(void)
++{
++	const double now = CTimer::GetTimeInMillisecondsPauseMode();
++	if (garage.lastTurn > 0.0)
++		garage.angle = (float)fmod(garage.angle + (now - garage.lastTurn) * 0.02, 360.0);
++	garage.lastTurn = now;
++	return garage.held ? garage.heldAngle : garage.angle + PICTURE_ANGLE;
++}
++
+ static void
+ DrawLine(float y, const char *line, const CRGBA &colour)
+ {
+@@ -1246,12 +1857,7 @@ DrawPreview(void)
+ 	Shown *s = Find(data.model[v]);
+ 	const int32 state = PreviewState();
+ 	if (s && s->state == P_READY) {
+-		// (a slow turn: a full one in 18 s; or held at an angle, for the checks)
+-		const double now = CTimer::GetTimeInMillisecondsPauseMode();
+-		if (garage.lastTurn > 0.0)
+-			garage.angle = (float)fmod(garage.angle + (now - garage.lastTurn) * 0.02, 360.0);
+-		garage.lastTurn = now;
+-		RenderShown(*s, garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom, garage.held ? garage.heldAngle : garage.angle + 35.0f);
++		RenderShown(*s, garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom, Turn(), garage.colour1, garage.colour2);
+ 		s->used = OrthrosMmo::Now();
+ 	} else {
+ 		// (the placeholder: the model on its way, or none)
+@@ -1353,10 +1959,283 @@ DrawPreview(void)
+ 	}
+ }
+ 
++// ---------------------------------------------------------------- drawing the grid
++// The buttons at the top left (the views, the orders), the tabs under them, the cards under those (GRID_T to GRID_B), as
++// many in a line as cards CARD_W wide fit — the screen's width, a scrollbar at the right —; in a card, its picture
++// (PICTURE_H high), its name, its mass and seats, its figures. In the game's units, its widths scaled as its width is.
++static const float BUTTONS_T = 16.0f, BUTTONS_H = 14.0f, TABS_T = 44.0f, TABS_H = 15.0f, GRID_MARGIN = 18.0f, CARD_W = 112.0f;
++static const float PICTURE_T = 2.0f, PICTURE_H = 45.0f, FIGURE_ROW = 7.5f;
++static const char *const viewNames[2][2] = { { "Grid", "Grille" }, { "List", "Liste" } };
++static const char *const sortNames[2][2] = { { "Name", "Nom" }, { "Top speed", "Vitesse" } };
++
++// (two choices side by side after their name, the one in force lit as the menus' selection; their places, for a click;
++// the x after them)
++static float
++DrawChoice(float x, const char *label, const char *const names[2][2], int32 chosen, Box *places, float mx, float my)
++{
++	const int32 lang = French() ? 1 : 0;
++	wchar text[48];
++	const float top = Y(BUTTONS_T), bottom = Y(BUTTONS_T + BUTTONS_H), pad = W(6.0f);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	GameText(label, text, ARRAY_SIZE(text));
++	CFont::SetColor(GREY);
++	CFont::PrintString(x, top + Y(1.5f), text);
++	x += CFont::GetStringWidth(text, true) + W(5.0f);
++	for (int32 i = 0; i < 2; i++) {
++		GameText(names[i][lang], text, ARRAY_SIZE(text));
++		const float w = CFont::GetStringWidth(text, true) + 2.0f * pad;
++		places[i] = { x, top, x + w, bottom };
++		const bool under = In(places[i], mx, my);
++		CSprite2d::DrawRect(CRect(x, top, x + w, bottom), i == chosen ? GREEN : under ? CRGBA(25, 130, 70, 120) : CRGBA(0, 0, 0, 150));
++		CFont::SetColor(i == chosen || under ? WHITE : GREY);
++		CFont::PrintString(x + pad, top + Y(1.5f), text);
++		x += w;
++	}
++	return x;
++}
++
++// (the tabs across the grid's width, each as wide as its name and an equal share of the room left — narrower names
++// when they do not fit —; the one shown pink and underlined, the one under the mouse lit)
++static void
++DrawTabs(float left, float right, float mx, float my)
++{
++	const int32 lang = French() ? 1 : 0;
++	wchar text[32];
++	const float top = Y(TABS_T), bottom = Y(TABS_T + TABS_H), pad = W(5.0f), scaleX = W(0.44f), scaleY = Y(0.8f);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetScale(scaleX, scaleY);
++	float widths[NUM_CATS + 1], total = 0.0f;
++	for (int32 t = 0; t <= NUM_CATS; t++) {
++		GameText(tabNames[t][lang], text, ARRAY_SIZE(text));
++		widths[t] = CFont::GetStringWidth(text, true);
++		total += widths[t] + 2.0f * pad;
++	}
++	const float f = Min(1.0f, (right - left) / total), extra = Max(0.0f, (right - left - total) / (NUM_CATS + 1));
++	CSprite2d::DrawRect(CRect(left, top, right, bottom), CRGBA(0, 0, 0, 190));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	float x = left;
++	for (int32 t = 0; t <= NUM_CATS; t++) {
++		const float w = (widths[t] + 2.0f * pad) * f + extra;
++		grid.tabs[t] = { x, top, x + w, bottom };
++		const bool under = In(grid.tabs[t], mx, my);
++		if (t == grid.tab)
++			CSprite2d::DrawRect(CRect(x, bottom - Max(2.0f, Y(2.0f)), x + w, bottom), PINK);
++		else if (under)
++			CSprite2d::DrawRect(CRect(x, top, x + w, bottom), CRGBA(25, 130, 70, 140));
++		GameText(tabNames[t][lang], text, ARRAY_SIZE(text));
++		CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++		CFont::SetScale(scaleX * f, scaleY);
++		CFont::SetColor(t == grid.tab ? PINK : under ? WHITE : CYAN);
++		CFont::SetCentreOn();
++		CFont::SetCentreSize(w);
++		CFont::PrintString(x + w / 2.0f, top + Y(1.5f), text);
++		CFont::SetCentreOff();
++		x += w;
++	}
++}
++
++// (a picture on the screen, over the card's ground: its own is transparent)
++static void
++DrawPictureIn(int32 v, float left, float top, float right, float bottom)
++{
++	CSprite2d sprite;
++	sprite.m_pTexture = pictures.texture[v];
++	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
++	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
++	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
++	sprite.Draw(CRect(left, top, right, bottom), WHITE);
++	sprite.m_pTexture = nil; // (the picture's own: not the sprite's to destroy)
++}
++
++// (a word in the middle of a picture's place: its model on its way, or none)
++static void
++DrawWaiting(float left, float top, float right, float bottom, bool failed, float scale)
++{
++	char line[48];
++	wchar text[48];
++	char dots[8] = "";
++	const int32 n = (int32)(CTimer::GetTimeInMillisecondsPauseMode() / 400) % 4;
++	for (int32 i = 0; i < n; i++)
++		dots[i] = '.';
++	snprintf(line, sizeof(line), "%s%s", failed ? Tr("No preview", "Aperçu indisponible") : Tr("Loading", "Chargement"), failed ? "" : dots);
++	GameText(line, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.42f * scale), Y(0.86f * scale));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	CFont::SetColor(GREY);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	CFont::PrintString((left + right) / 2.0f, (top + bottom) / 2.0f - Y(8.0f * scale), text);
++	CFont::SetCentreOff();
++}
++
++// (a card, `top` in the game's units: its picture — the vehicle turning when it is lit and its model ready —, its name,
++// its mass and seats, its figures)
++static void
++DrawCard(int32 v, float left, float right, float top, bool lit)
++{
++	wchar text[64];
++	char line[64];
++	const float picL = left + W(3.0f), picR = right - W(3.0f), picT = Y(top + PICTURE_T), picB = Y(top + PICTURE_T + PICTURE_H);
++	CSprite2d::DrawRect(CRect(left, Y(top), right, Y(top + CARD_H)), lit ? CRGBA(25, 130, 70, 235) : CRGBA(0, 0, 0, 150));
++	CSprite2d::DrawRect(CRect(picL, picT, picR, picB), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120),
++		CRGBA(49, 101, 148, 120));
++	Shown *s = lit ? Find(data.model[v]) : nil;
++	if (s && s->state == P_READY) {
++		RenderShown(*s, picL, picT, picR, picB, Turn(), garage.colour1, garage.colour2);
++		s->used = OrthrosMmo::Now();
++	} else if (pictures.state[v] == PIC_READY && pictures.texture[v])
++		DrawPictureIn(v, picL, picT, picR, picB);
++	else
++		DrawWaiting(picL, picT, picR, picB, s ? s->state == P_FAILED : pictures.state[v] == PIC_FAILED, 0.7f);
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	if (lit) {
++		GameText(Tr("C: colour", "C : couleur"), text, ARRAY_SIZE(text));
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.24f), Y(0.5f));
++		CFont::SetRightJustifyOn();
++		CFont::SetColor(GREY);
++		CFont::PrintString(picR - W(3.0f), picB - Y(9.0f), text);
++		CFont::SetRightJustifyOff();
++	}
++
++	// (its name, the preview's way, narrowed to the card)
++	Label(v, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetScale(W(0.42f), Y(0.7f));
++	const float width = CFont::GetStringWidth(text, true), room = right - left - W(8.0f);
++	if (width > room)
++		CFont::SetScale(W(0.42f) * room / width, Y(0.7f));
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	CFont::SetColor(PINK);
++	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 0.5f), text);
++	// (its mass, and its seats once its model was seen)
++	CVehicleModelInfo *mi = VehicleInfo(v);
++	tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
++	char mass[24];
++	Mass(h->fMass, mass, sizeof(mass));
++	const int32 seats = s && s->state == P_READY ? s->seats : pictures.seats[v];
++	if (seats > 0)
++		snprintf(line, sizeof(line), seats > 1 ? Tr("%s  -  %d seats", "%s  -  %d places") : Tr("%s  -  %d seat", "%s  -  %d place"), mass, seats);
++	else
++		snprintf(line, sizeof(line), "%s", mass);
++	GameText(line, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.26f), Y(0.54f));
++	CFont::SetColor(lit ? WHITE : GREY);
++	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
++	CFont::SetCentreOff();
++	// (its figures)
++	const float figL = left + W(5.0f), figR = right - W(5.0f), nameW = W(40.0f), valueW = W(38.0f), scale = 0.8f;
++	float y = top + PICTURE_T + PICTURE_H + 20.5f;
++	if (data.family[v] == F_LAND) {
++		Speed(data.speed[v], line, sizeof(line));
++		DrawFigure(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Speed", "Vitesse"), data.speed[v] / data.maxSpeed, line);
++		y += FIGURE_ROW;
++		DrawFigure(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Accel.", "Accél."), data.accel[v] / data.maxAccel, nil);
++		y += FIGURE_ROW;
++		DrawFigure(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Braking", "Freinage"), data.brake[v] / data.maxBrake, nil);
++		y += FIGURE_ROW;
++		DrawFigure(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Grip", "Adhérence"), data.grip[v] / data.maxGrip, nil);
++	} else
++		DrawFigure(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Power", "Puissance"),
++			data.power[v] / Max(0.0001f, data.maxPower[data.family[v]]), nil);
++}
++
++static void
++DrawGrid(float mx, float my, bool moved)
++{
++	const int32 lang = French() ? 1 : 0;
++	const float left = W(GRID_MARGIN), right = SCREEN_WIDTH - W(GRID_MARGIN) - W(10.0f), gap = W(CARD_GAP);
++	DrawTabs(left, right + W(10.0f), mx, my);
++	// (as many cards in a line as fit at CARD_W, sharing its width)
++	const int32 columns = Max(1, (int32)((right - left + gap) / (W(CARD_W) + gap)));
++	if (columns != grid.columns) {
++		grid.columns = columns;
++		BuildLines();
++		ShowLine(LineOf(ItemOf(garage.selected)));
++	}
++	const float cardW = (right - left - (columns - 1) * gap) / columns;
++	grid.pictureWidth = (int32)(cardW - 2.0f * W(3.0f) + 0.5f);
++	grid.pictureHeight = (int32)(Y(PICTURE_H) + 0.5f);
++	grid.first = Clamp(grid.first, 0, MaxFirst());
++	grid.last = Min(LastLine(grid.first), grid.numLines - 1);
++
++	// (the cards' places first: the one under the mouse, when it moved, selected before they are drawn)
++	grid.numCards = 0;
++	float y = GRID_T;
++	for (int32 l = grid.first; l <= grid.last; l++) {
++		if (grid.items[grid.lines[l]] >= 0)
++			for (int32 i = grid.lines[l]; i < grid.lines[l + 1] && grid.numCards < MAX_CARDS; i++) {
++				const float cl = left + (i - grid.lines[l]) * (cardW + gap);
++				grid.cards[grid.numCards++] = { cl, Y(y), cl + cardW, Y(y + CARD_H), grid.items[i] };
++				if (moved && In(grid.cards[grid.numCards - 1], mx, my))
++					Select(grid.items[i]);
++			}
++		y += LineHeight(l);
++	}
++	wchar text[64];
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	y = GRID_T;
++	int32 card = 0;
++	for (int32 l = grid.first; l <= grid.last; l++) {
++		const int32 first = grid.items[grid.lines[l]];
++		if (first < 0) {
++			// (a kind's heading: the HUD's blue, a line under it, as the list's)
++			GameText(catNames[-1 - first][lang], text, ARRAY_SIZE(text));
++			CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++			CFont::SetScale(W(0.46f), Y(0.8f));
++			CFont::SetColor(CYAN);
++			CFont::PrintString(left, Y(y + 0.5f), text);
++			CSprite2d::DrawRect(CRect(left, Y(y + HEAD_LINE - 3.0f), right, Y(y + HEAD_LINE - 3.0f) + Max(1.0f, Y(1.0f))), CRGBA(97, 194, 247, 110));
++		} else
++			for (int32 i = grid.lines[l]; i < grid.lines[l + 1] && card < grid.numCards; i++, card++) {
++				const auto &c = grid.cards[card];
++				const bool lit = c.v == garage.selected;
++				DrawCard(c.v, c.left, c.right, y, lit);
++				if (lit) {
++					garage.selectedPlace[0] = c.left;
++					garage.selectedPlace[1] = c.top;
++					garage.selectedPlace[2] = c.right;
++					garage.selectedPlace[3] = c.bottom;
++					garage.placeOf = c.v;
++				}
++			}
++		y += LineHeight(l);
++	}
++
++	// (the scrollbar, as the list's)
++	grid.barLeft = right + W(4.0f);
++	grid.barRight = right + W(9.0f);
++	grid.barTop = Y(GRID_T);
++	grid.barBottom = Y(GRID_B);
++	if (MaxFirst() > 0) {
++		CSprite2d::DrawRect(CRect(grid.barLeft, grid.barTop, grid.barRight, grid.barBottom), CRGBA(0, 0, 0, 120));
++		const float span = grid.barBottom - grid.barTop;
++		const float top = grid.barTop + span * grid.first / grid.numLines;
++		const float size = Max(Y(8.0f), span * (grid.last - grid.first + 1) / grid.numLines);
++		CSprite2d::DrawRect(CRect(grid.barLeft, top, grid.barRight, Min(grid.barBottom, top + size)), PINK);
++	}
++
++	// (the pictures to make first: the cards shown, then the two lines after, the one before)
++	pictures.numWanted = 0;
++	const int32 spans[3][2] = { { grid.first, grid.last }, { grid.last + 1, grid.last + 2 }, { grid.first - 1, grid.first - 1 } };
++	for (const auto &span : spans)
++		for (int32 l = Max(0, span[0]); l <= Min(grid.numLines - 1, span[1]); l++)
++			for (int32 i = grid.lines[l]; i < grid.lines[l + 1]; i++)
++				if (grid.items[i] >= 0 && pictures.numWanted < NUM_VEHICLES)
++					pictures.wanted[pictures.numWanted++] = grid.items[i];
++}
++
+ static void
+ GarageDraw(void)
+ {
+-	PollShown();
+ 	CFont::SetBackgroundOff();
+ 	CFont::SetPropOn();
+ 	CFont::SetJustifyOff();
+@@ -1365,8 +2244,26 @@ GarageDraw(void)
+ 	CFont::SetRightJustifyWrap(0.0f);
+ 	memset(garage.selectedPlace, 0, sizeof(garage.selectedPlace));
+ 	garage.placeOf = -1;
+-	DrawList();
+-	DrawPreview();
++	memset(grid.views, 0, sizeof(grid.views));
++	memset(grid.sorts, 0, sizeof(grid.sorts));
++	memset(grid.tabs, 0, sizeof(grid.tabs));
++	grid.numCards = 0;
++	float mx, my;
++	ListMouse(&mx, &my);
++	const bool moved = mx != garage.seenX || my != garage.seenY;
++	garage.seenX = mx;
++	garage.seenY = my;
++	// (the views' buttons, at the left of what is shown; the grid's orders after them)
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	const float x = DrawChoice(grid.view == VIEW_GRID ? W(GRID_MARGIN) : X(LIST_L - 6.0f), Tr("View:", "Vue :"), viewNames, grid.view, grid.views, mx, my);
++	if (grid.view == VIEW_GRID) {
++		DrawChoice(x + W(16.0f), Tr("Sort:", "Tri :"), sortNames, grid.sort, grid.sorts, mx, my);
++		DrawGrid(mx, my, moved);
++	} else {
++		DrawList(mx, my, moved);
++		DrawPreview();
++	}
+ }
+ 
+ // ---------------------------------------------------------------- tests (?mmotest) and debug
+@@ -1391,8 +2288,14 @@ GarageTestCommand(const char *cmd)
+ 		if (v < 0 || !garage.open)
+ 			debug("garagepick: %s\n", v < 0 ? "no such vehicle" : "the garage is not open");
+ 		else {
++			// (in the grid, every vehicle's tab when the one shown lacks it)
++			if (grid.view == VIEW_GRID && ItemOf(v) < 0) {
++				grid.tab = 0;
++				BuildItems();
++			}
+ 			Select(v);
+ 			ShowRow(RowOf(v));
++			ShowLine(LineOf(ItemOf(v)));
+ 		}
+ 		return true;
+ 	}
+@@ -1429,9 +2332,11 @@ GarageTestCommand(const char *cmd)
+ void
+ GarageDebug()
+ {
+-	int32 cached = 0;
+-	for (int32 i = 0; i < CACHE; i++)
+-		cached += shown[i].model >= 0;
++	int32 cached = 0, jobs = 0;
++	for (int32 i = 0; i < POOL; i++) {
++		cached += shown[i].model >= 0 && !shown[i].job;
++		jobs += shown[i].model >= 0 && shown[i].job;
++	}
+ 	int32 count = 0;
+ 	for (int32 r = 0; r < garage.numRows; r++)
+ 		count += RowIsVehicle(r);
+@@ -1446,12 +2351,36 @@ GarageDebug()
+ 	static const char *const states[] = { "none", "loading", "ready", "failed" };
+ 	OrthrosMmo::DebugAppend(",\"garage\":{\"open\":%s,\"listOpen\":%s,\"rows\":%d,\"vehicles\":%d,\"first\":%d,\"visible\":%d,"
+ 	                        "\"selected\":\"%s\",\"preview\":\"%s\",\"cached\":%d,\"colours\":[%d,%d],\"place\":[%.0f,%.0f,%.0f,%.0f],"
+-	                        "\"placeOf\":\"%s\",\"screen\":[%d,%d],\"pending\":\"%s\",\"last\":{\"model\":\"%s\",\"index\":%d,\"ok\":%s,\"pos\":[%.2f,%.2f,%.2f],\"here\":%d}}",
++	                        "\"placeOf\":\"%s\",\"screen\":[%d,%d],\"pending\":\"%s\",\"last\":{\"model\":\"%s\",\"index\":%d,\"ok\":%s,\"pos\":[%.2f,%.2f,%.2f],\"here\":%d}",
+ 	                        garage.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", garage.numRows, count, garage.first,
+ 	                        garage.visibleRows, garage.selected >= 0 ? vehicles[garage.selected].model : "", states[PreviewState()], cached,
+ 	                        garage.colour1, garage.colour2, garage.selectedPlace[0], garage.selectedPlace[1], garage.selectedPlace[2],
+ 	                        garage.selectedPlace[3], garage.placeOf >= 0 ? vehicles[garage.placeOf].model : "", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, pending.v >= 0 ? vehicles[pending.v].model : "", garage.last.model, garage.last.index,
+ 	                        garage.last.ok ? "true" : "false", garage.last.pos[0], garage.last.pos[1], garage.last.pos[2], here);
++	// (the grid: its view, tab and order; the pictures made, those of the cards shown; the cards shown, the tabs and the
++	// buttons as last drawn — in pixels, the checks' mouse goes there)
++	int32 ready = 0, loading = 0, failed = 0, shownReady = 0;
++	for (int32 v = 0; v < NUM_VEHICLES; v++) {
++		ready += pictures.state[v] == PIC_READY;
++		loading += pictures.state[v] == PIC_LOADING;
++		failed += pictures.state[v] == PIC_FAILED;
++	}
++	for (int32 i = 0; i < grid.numCards; i++)
++		shownReady += pictures.state[grid.cards[i].v] == PIC_READY;
++	OrthrosMmo::DebugAppend(",\"view\":\"%s\",\"tab\":%d,\"sort\":\"%s\",\"columns\":%d,\"jobs\":%d,"
++	                        "\"pictures\":{\"ready\":%d,\"loading\":%d,\"failed\":%d,\"made\":%d,\"size\":[%d,%d],\"shown\":%d,\"shownReady\":%d},\"cards\":[",
++	                        grid.view == VIEW_GRID ? "grid" : "list", grid.tab, grid.sort == SORT_NAME ? "name" : "speed", grid.columns, jobs, ready,
++	                        loading, failed, pictures.made, pictures.width, pictures.height, grid.numCards, shownReady);
++	for (int32 i = 0; i < grid.numCards; i++)
++		OrthrosMmo::DebugAppend("%s[\"%s\",%.0f,%.0f,%.0f,%.0f]", i ? "," : "", vehicles[grid.cards[i].v].model, grid.cards[i].left,
++		                        grid.cards[i].top, grid.cards[i].right, grid.cards[i].bottom);
++	OrthrosMmo::DebugAppend("],\"tabs\":[");
++	for (int32 t = 0; t <= NUM_CATS; t++)
++		OrthrosMmo::DebugAppend("%s[%.0f,%.0f,%.0f,%.0f]", t ? "," : "", grid.tabs[t].left, grid.tabs[t].top, grid.tabs[t].right, grid.tabs[t].bottom);
++	OrthrosMmo::DebugAppend("],\"views\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]],\"sorts\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]]}",
++	                        grid.views[0].left, grid.views[0].top, grid.views[0].right, grid.views[0].bottom, grid.views[1].left, grid.views[1].top,
++	                        grid.views[1].right, grid.views[1].bottom, grid.sorts[0].left, grid.sorts[0].top, grid.sorts[0].right, grid.sorts[0].bottom,
++	                        grid.sorts[1].left, grid.sorts[1].top, grid.sorts[1].right, grid.sorts[1].bottom);
+ }
+ }
+ #endif

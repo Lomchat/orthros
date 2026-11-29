@@ -301,8 +301,12 @@ fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the m
 `tp <x> <y> <z>`, `weapon <id> <ammo>`, `fire` (one shot), `aim <slot>` (turn to a remote player), `car <model>`,
 `say <text>`, `cheat <code>`, `teleport <index>`, `die`, `money <n>`, `key <rsKey>`, `menu` (open the pause menu);
 the garage's (any player's, `src/extras/orthros_garage.cpp`): `garagemenu`, `garagepick <model>`, `garagecolour`,
-`garageturn <degrees>|off`, `garagespawn [model]`, its state under `garage` ({ open, listOpen, rows, vehicles,
-selected, preview, place, last: { model, index, ok, pos, here } }).
+`garageturn <degrees>|off`, `garagespawn [model]` (its views, tabs and orders through `key V`, `key TAB`, `key S`
+and the mouse), its state under `garage` ({ open, listOpen, rows, vehicles, selected, preview, place, placeOf,
+screen, last: { model, index, ok, pos, here }, view: grid|list, tab: 0 all, 1 + a kind, sort: name|speed, columns,
+jobs, pictures: { ready, loading, failed, made, size, shown, shownReady }, cards: [[model, left, top, right, bottom]],
+tabs: [[left, top, right, bottom]], views, sorts } — places in the screen's pixels, as last drawn: a card, a tab or a
+button to put the mouse on).
 
 ## 8. Test plan
 
@@ -317,9 +321,12 @@ selected, preview, place, last: { model, index, ok, pos, here } }).
   ambient peds/cars near both present on both (same netids), owner migration when one walks away, wanted level →
   remote stars + cops visible to the other, world cheat by the admin applied on both, refused for the other, teleport
   list, garages store/restore across clients, leave + rejoin restores state, server restart → page reconnects;
-  `vehicles` (~40 s with the joins, ~5 s of them its own): the garage opened by an ordinary player (the world not paused), the mouse over a
-  row and its click, the vehicle seen by the other as a copy; `freevehicles` (alone, the free mode): the garage over
-  the paused game, a preview read all the same.
+  `vehicles` (~40 s with the joins, a few of them its own): the garage's grid opened by an ordinary player (the world
+  not paused), the motorbikes' tab clicked, the mouse over a card and its click, the vehicle seen by the other as a
+  copy; `freevehicles` (alone, the free mode; `--width 1280 --height 720` for its photographs): the grid over the
+  paused game, the pictures of the cards shown made all the same, the mouse over a card turning its vehicle, S
+  ordering by top speed, V showing the list and the grid again (three photographs: the grid, a card under the mouse,
+  the order by speed).
 
 ## 9. How it was checked (2026-10-21)
 
