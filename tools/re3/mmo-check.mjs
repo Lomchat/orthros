@@ -49,6 +49,11 @@
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
 //               "teleport" typed (the cheats' reader), a place chosen with the arrows and Enter, the player moved there
+//   freeteleport alone, in the free mode: "teleport" typed opens the map (the pause menu's, a marker on each place) over
+//               the paused game, the mouse over a marker selects it, the wheel zooms there, the map dragged with the left
+//               button held (away from the markers), the marker's click moves the player there; opened again, Tab
+//               selects a marker, V shows the list with that row, Down and Enter move the player to the next one; opened
+//               again: the list (the view kept), Esc closes it (photographed: --width 1280 --height 720 for the owner's)
 //   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the grid over the paused game, the
 //               pictures of the cards shown made all the same, the card under the mouse turning its vehicle, S ordering
 //               by top speed, V the list and back (photographed: --width 1280 --height 720 for the owner's)
@@ -74,7 +79,7 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
@@ -89,10 +94,10 @@ import { v8LogArgs } from '../dev/v8-logs.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'inventory', 'arsenal']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
- * freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+ * freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -1335,6 +1340,80 @@ async function main() {
         const moved = await until(P, 180000, (s) => distance(s?.freeMode?.pos, p0) > 20 && s?.teleporting === false);
         await check('freemode', 'a place chosen with the arrows and Enter: the player moved there', closed.ok && moved.ok && distance(moved.state?.freeMode?.pos, estate) < 6,
           { from: p0, to: vec(moved.state?.freeMode?.pos), expected: estate, dist: Math.round(distance(moved.state?.freeMode?.pos, estate) * 10) / 10 });
+      },
+      async freeteleport() {
+        // (one page, the free mode: the teleport's map first — mmo_social.cpp's places in its list's order, a marker
+        // each —, then its list, V switching them; the game paused under both)
+        const [P] = clients;
+        if (!await freeGame('freeteleport')) return;
+        const tp = (s) => s?.teleportMap ?? null;
+        /** "teleport" typed until the list is open (refused while the game holds the player: the free mode's start) */
+        async function openTeleport(ready) {
+          let r = { ok: false };
+          for (let i = 0; i < 6 && !r.ok; i++) {
+            if ((await P.read())?.teleportList !== true) await P.cmd('cheat TELEPORT');
+            r = await until(P, 15000, (s) => s?.teleportList === true && ready(s));
+          }
+          return r;
+        }
+        const open = await openTeleport((s) => s.teleportView === 'map' && tp(s)?.tiles === true && tp(s)?.markers?.length === 17);
+        if (!await check('freeteleport', '"teleport" typed opens the map, a marker on each place, over the paused game', open.ok && open.state?.paused === true,
+          { view: open.state?.teleportView, map: tp(open.state), paused: open.state?.paused })) return;
+        await photo('freeteleport-map');
+        // (the safehouses' third — row and marker 2 —, then their second, the Vercetti Estate)
+        const vicePoint = [428.4, 609.1, 12.0], estate = [-377.06, -545.43, 16.0];
+        await mouseOn(P, tp(open.state), tp(open.state).markers[2]);
+        const hovered = await until(P, 20000, (s) => tp(s)?.selected === 2);
+        await check('freeteleport', 'the mouse over a marker selects it', hovered.ok, { selected: tp(hovered.state)?.selected });
+        await photo('freeteleport-hover');
+        // (two notches of the wheel there: zoomed towards the mouse; then the left button held on the map away from the
+        // markers and moved towards the screen's middle: the map follows — the markers with it —, let go once it did)
+        const whole = tp(open.state).whole;
+        await P.page.mouse.wheel(0, -100); await sleep(300); await P.page.mouse.wheel(0, -100);
+        const zoomed = await until(P, 20000, (s) => tp(s)?.size > whole * 1.3 && tp(s)?.markers?.length === 17);
+        await check('freeteleport', 'the wheel zooms the map towards the mouse', zoomed.ok, { size: tp(zoomed.state)?.size, whole, centre: tp(zoomed.state)?.centre });
+        if (zoomed.ok) await photo('freeteleport-zoom');
+        if (zoomed.ok) {
+          const z = tp(zoomed.state), mid = (m) => [(m[0] + m[2]) / 2, (m[1] + m[3]) / 2], [w, h] = z.screen;
+          let from = null;
+          for (let y = h * 0.3; y <= h * 0.7 && !from; y += 20) for (let x = w * 0.3; x <= w * 0.7 && !from; x += 20) {
+            if (z.markers.every((m) => Math.hypot(mid(m)[0] - x, mid(m)[1] - y) > 50) && Math.hypot(z.player[0] - x, z.player[1] - y) > 50) from = [x, y];
+          }
+          if (!from) throw new Error('no place on the map away from the markers to drag it from');
+          const box = await P.page.locator('#canvas').boundingBox(), px = (p) => [box.x + p[0] * box.width / w, box.y + p[1] * box.height / h];
+          const [dx, dy] = [Math.sign(w / 2 - mid(z.markers[2])[0]) * 80, Math.sign(h / 2 - mid(z.markers[2])[1]) * 50];
+          await P.page.mouse.move(...px(from)); await sleep(300); await P.page.mouse.down();
+          await P.page.mouse.move(...px([from[0] + dx, from[1] + dy]), { steps: 4 });
+          const dragged = await until(P, 20000, (s) => Math.hypot(mid(tp(s)?.markers?.[2] ?? [0, 0, 0, 0])[0] - mid(z.markers[2])[0], mid(tp(s)?.markers?.[2] ?? [0, 0, 0, 0])[1] - mid(z.markers[2])[1]) > 20);
+          await P.page.mouse.up();
+          await check('freeteleport', 'the map dragged with the left button held', dragged.ok && dragged.state?.teleportList === true,
+            { from, by: [dx, dy], centre: [z.centre, tp(dragged.state)?.centre], marker: [z.markers[2], tp(dragged.state)?.markers?.[2]] });
+          await until(P, 10000, (s) => tp(s)?.dragging === false);
+          await mouseOn(P, tp(dragged.state ?? zoomed.state), tp((await P.read()) ?? zoomed.state).markers[2]);
+          await until(P, 20000, (s) => tp(s)?.selected === 2);
+        }
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const moved = await until(P, 180000, (s) => s?.teleportList === false && s?.teleporting === false && distance(s?.freeMode?.pos, vicePoint) < 6);
+        if (!await check('freeteleport', 'its click moves the player there', moved.ok,
+          { to: vec(moved.state?.freeMode?.pos), expected: vicePoint, list: moved.state?.teleportList })) return;
+        // (the keys: Tab on the map, V to the list with that row, Down and Enter)
+        const again = await openTeleport((s) => s.teleportView === 'map' && tp(s)?.markers?.length === 17);
+        if (!await check('freeteleport', 'opened again: the map', again.ok, { view: again.state?.teleportView })) return;
+        await P.cmd('key TAB');
+        const tabbed = await until(P, 20000, (s) => tp(s)?.selected === 0);
+        await P.cmd('key V');
+        const list = await until(P, 20000, (s) => s?.teleportView === 'list' && s?.teleportList === true && s?.teleportRow === 0);
+        await P.cmd('key DOWN');
+        const down = await until(P, 20000, (s) => s?.teleportRow === 1);
+        await photo('freeteleport-list');
+        await P.cmd('key ENTER');
+        const moved2 = await until(P, 180000, (s) => s?.teleportList === false && s?.teleporting === false && distance(s?.freeMode?.pos, estate) < 6);
+        await check('freeteleport', 'Tab on the map, V: the list on that row, Down and Enter: the player moved to the next', tabbed.ok && list.ok && down.ok && moved2.ok,
+          { tabbed: tp(tabbed.state)?.selected, view: list.state?.teleportView, row: down.state?.teleportRow, to: vec(moved2.state?.freeMode?.pos), expected: estate });
+        const kept = await openTeleport((s) => s.teleportView === 'list');
+        await P.cmd('key ESC');
+        const closed = await until(P, 20000, (s) => s?.teleportList === false);
+        await check('freeteleport', 'opened again: the list (the view kept), Esc closes it', kept.ok && closed.ok, { view: kept.state?.teleportView, open: closed.state?.teleportList });
       },
       async vehicles() {
         // (the garage is everyone's — without --admins both players are ordinary ones —, the shared world goes on under

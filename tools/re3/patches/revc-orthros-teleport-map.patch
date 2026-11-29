@@ -1,0 +1,1148 @@
+diff --git a/src/core/Frontend.cpp b/src/core/Frontend.cpp
+index bb0e7059..ebc07d6c 100644
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -3519,23 +3519,31 @@ CMenuManager::Process(void)
+ 	SwitchMenuOnAndOff();
+ }
+ 
+-#ifdef MAP_ENHANCEMENTS
+-#define ZOOM(x, y, in) \
+-	do { \
+-		if(m_fMapSize >= MENU_Y(1000.0f) && in) \
+-			break; \
+-		float z2 = in? 1.1f : 1.f/1.1f; \
+-		m_fMapCenterX += (x - m_fMapCenterX) * (1.0f - z2); \
+-		m_fMapCenterY += (y - m_fMapCenterY) * (1.0f - z2); \
+-		\
+-		if (m_fMapSize <= MENU_Y(MAP_MIN_SIZE) && !in) \
+-			break; \
+-		\
+-		m_fMapSize *= z2; \
+-		m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2); \
+-		m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2); \
+-	} while(0)
++void
++CMenuManager::ZoomMap(float x, float y, bool in)
++{
++	if(m_fMapSize >= MENU_Y(1000.0f) && in)
++		return;
++	float z2 = in? 1.1f : 1.f/1.1f;
++	m_fMapCenterX += (x - m_fMapCenterX) * (1.0f - z2);
++	m_fMapCenterY += (y - m_fMapCenterY) * (1.0f - z2);
++
++	if (m_fMapSize <= MENU_Y(MAP_MIN_SIZE) && !in)
++		return;
++
++	m_fMapSize *= z2;
++	ClampMapCentre();
++}
+ 
++void
++CMenuManager::ClampMapCentre()
++{
++	m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
++	m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
++}
++
++#ifdef MAP_ENHANCEMENTS
++#define ZOOM(x, y, in) ZoomMap(x, y, in)
+ #endif
+ 
+ // Handles Map, Audio and Stats
+@@ -3613,8 +3621,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
+ 				if (!justResetPointer) {
+ 					m_fMapCenterX += m_nMousePosX - m_nMouseOldPosX;
+ 					m_fMapCenterY += m_nMousePosY - m_nMouseOldPosY;
+-					m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
+-					m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
++					ClampMapCentre();
+ 				}
+ 				justResetPointer = false;
+ 
+@@ -5825,61 +5832,30 @@ CMenuManager::DrawQuitGameScreen(void)
+ 	m_AllowNavigation = false;
+ }
+ 
++// (from the top left, by rows)
+ void
+-CMenuManager::PrintMap(void)
++CMenuManager::DrawMapTiles(CSprite2d *tiles, uint8 alpha)
+ {
+-	m_bMenuMapActive = true;
+-	CRadar::InitFrontEndMap();
+-
+ 	// Because m_fMapSize is half of the map length(hence * 2), and map consists of 3x3 tiles(hence / 3).
+ 	float halfTile = m_fMapSize * 2.f / 3.f / 2.f;
++	const float x[4] = { m_fMapCenterX - m_fMapSize, m_fMapCenterX - halfTile, m_fMapCenterX + halfTile, m_fMapCenterX + m_fMapSize };
++	const float y[4] = { m_fMapCenterY - m_fMapSize, m_fMapCenterY - halfTile, m_fMapCenterY + halfTile, m_fMapCenterY + m_fMapSize };
+ 
+ 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+ 
+-	if (SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPTOP01].Draw(CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY - m_fMapSize,
+-			m_fMapCenterX - halfTile, m_fMapCenterY - halfTile), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
+-
+-	if (SCREEN_WIDTH >= m_fMapCenterX - halfTile || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPTOP02].Draw(CRect(m_fMapCenterX - halfTile, m_fMapCenterY - m_fMapSize,
+-			m_fMapCenterX + halfTile, m_fMapCenterY - halfTile), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
+-
+-	if (SCREEN_WIDTH >= m_fMapCenterX + halfTile || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPTOP03].Draw(CRect(m_fMapCenterX + halfTile, m_fMapCenterY - m_fMapSize,
+-			m_fMapCenterX + m_fMapSize, m_fMapCenterY - halfTile), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
+-
+-	if (SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY - halfTile) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPMID01].Draw(CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY - halfTile,
+-			m_fMapCenterX - halfTile, m_fMapCenterY + halfTile), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
+-
+-	if (SCREEN_WIDTH >= m_fMapCenterX - halfTile || SCREEN_HEIGHT >= m_fMapCenterY - halfTile) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPMID02].Draw(CRect(m_fMapCenterX - halfTile, m_fMapCenterY - halfTile,
+-			m_fMapCenterX + halfTile, m_fMapCenterY + halfTile), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
+-
+-	if (SCREEN_WIDTH >= m_fMapCenterX + halfTile || SCREEN_HEIGHT >= m_fMapCenterY - halfTile) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPMID03].Draw(CRect(m_fMapCenterX + halfTile, m_fMapCenterY - halfTile,
+-			m_fMapCenterX + m_fMapSize, m_fMapCenterY + halfTile), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
+-
+-	if (SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY + halfTile) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPBOT01].Draw(CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY + halfTile,
+-			m_fMapCenterX - halfTile, m_fMapCenterY + m_fMapSize), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
++	for (int row = 0; row < 3; row++)
++		for (int col = 0; col < 3; col++)
++			if (SCREEN_WIDTH >= x[col] || SCREEN_HEIGHT >= y[row])
++				tiles[row * 3 + col].Draw(CRect(x[col], y[row], x[col + 1], y[row + 1]), CRGBA(255, 255, 255, alpha));
++}
+ 
+-	if (SCREEN_WIDTH >= m_fMapCenterX - halfTile || SCREEN_HEIGHT >= m_fMapCenterY + halfTile) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPBOT02].Draw(CRect(m_fMapCenterX - halfTile, m_fMapCenterY + halfTile,
+-			m_fMapCenterX + halfTile, m_fMapCenterY + m_fMapSize), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
++void
++CMenuManager::PrintMap(void)
++{
++	m_bMenuMapActive = true;
++	CRadar::InitFrontEndMap();
+ 
+-	if (SCREEN_WIDTH >= m_fMapCenterX + halfTile || SCREEN_HEIGHT >= m_fMapCenterY + halfTile) {
+-		m_aFrontEndSprites[MENUSPRITE_MAPBOT03].Draw(CRect(m_fMapCenterX + halfTile, m_fMapCenterY + halfTile,
+-			m_fMapCenterX + m_fMapSize, m_fMapCenterY + m_fMapSize), CRGBA(255, 255, 255, FadeIn(255)));
+-	}
++	DrawMapTiles(&m_aFrontEndSprites[MENUSPRITE_MAPTOP01], FadeIn(255));
+ 
+ 	CRadar::DrawBlips();
+ 	if (m_PrefsShowLegends) {
+diff --git a/src/core/Frontend.h b/src/core/Frontend.h
+index 258cf074..6497346f 100644
+--- a/src/core/Frontend.h
++++ b/src/core/Frontend.h
+@@ -811,6 +811,12 @@ public:
+ 
+ 	void Initialise();
+ 	void PrintMap();
++	// The map's nine tiles (m_aFrontEndSprites' from MENUSPRITE_MAPTOP01, or copies of them) where m_fMapCenterX/Y and
++	// m_fMapSize put them; the map zoomed 1.1 times towards a point, its centre kept where the map covers the screen's
++	// middle (ClampMapCentre). PrintMap's and its page's — Orthros' teleport map's too.
++	void DrawMapTiles(CSprite2d *tiles, uint8 alpha);
++	void ZoomMap(float x, float y, bool in);
++	void ClampMapCentre();
+ 	void SetFrontEndRenderStates();
+ 	static void CentreMousePointer();
+ 	void CheckCodesForControls(int);
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index 84d1ea73..95fcd4f8 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -2,9 +2,11 @@
+ //   - the chat: T (the game's NETWORK_TALK) opens a line at the bottom left, above the radar; Enter sends it, Esc
+ //     cancels; the last 8 lines stay 15 s (all of them while typing), in the game's fonts, names coloured by player;
+ //     the server's notices, the kill feed and refusals among them (Social_AddLine for the other modules);
+-//   - the teleport list: "teleport" typed (as HELP) or sent in the chat opens the game's 17 save points, in HELP's own
+-//     list (orthros_extras.cpp: its rendering, mouse and keys); the one chosen is reached behind a fade, in the
+-//     player's vehicle when there is one, whatever the wanted level;
++//   - the teleport list: "teleport" typed (as HELP) or sent in the chat opens the game's 17 save points, on the map of
++//     the pause menu (orthros_map.cpp: a marker on each, the radar's safe house or property, its name under the mouse;
++//     zoomed and dragged as the menu's map) or in HELP's own list (orthros_extras.cpp: its rendering, mouse and keys) —
++//     V or the buttons at the top left switch them, the view kept for the session —; the one chosen is reached behind
++//     a fade, in the player's vehicle when there is one, whatever the wanted level;
+ //   - the cheats' gate: only administrators cheat in a shared world; their world cheats go through the world module,
+ //     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world; the
+ //     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other; the dressing
+@@ -15,6 +17,8 @@
+ #ifdef ORTHROS_EXTRAS
+ #include "mmo_internal.h"
+ #include "orthros_extras.h"
++#include "orthros_cards.h"
++#include "orthros_map.h"
+ #include "skeleton.h"
+ #include "Pad.h"
+ #include "ControllerConfig.h"
+@@ -338,7 +342,7 @@ ListsPause(void)
+ // ---------------------------------------------------------------- the teleport list
+ // The game's 17 save points, where the game puts its player after a save (main.scm's save threads), the Ocean View
+ // and the Vercetti Estate outside their doors (their save points are in interiors); names and districts are the game's
+-// own texts.
++// own texts; on the map, the radar's sprite of a safe house, or of a property.
+ struct Place { const char *name, *district; float x, y, z, heading; };
+ static const Place safehouses[] = {
+ 	{ "HOTEL", "BEACH1", 233.5f, -1278.45f, 11.0f, 270.0f },
+@@ -361,18 +365,22 @@ static const Place businesses[] = {
+ 	{ "STPR_6", "HAITI", -996.5f, 194.1f, 10.6f, 80.0f },
+ 	{ "STPR_3", "PORNI", 1.4f, 960.7f, 10.2f, 274.3f },
+ };
+-static const struct { const char *en, *fr; const Place *places; int32 count; } placeGroups[] = {
+-	{ "Safehouses", "Planques", safehouses, ARRAY_SIZE(safehouses) },
+-	{ "Businesses", "Commerces", businesses, ARRAY_SIZE(businesses) },
++static const struct { const char *en, *fr; const Place *places; int32 count, sprite; } placeGroups[] = {
++	{ "Safehouses", "Planques", safehouses, ARRAY_SIZE(safehouses), RADAR_SPRITE_SAVE },
++	{ "Businesses", "Commerces", businesses, ARRAY_SIZE(businesses), RADAR_SPRITE_PROPERTY },
+ };
++enum { NUM_PLACES = ARRAY_SIZE(safehouses) + ARRAY_SIZE(businesses) };
+ 
+-// (a place by its index: the list's rows counted in order — "teleport <index>")
++// (a place by its index: the list's rows counted in order — the map's markers too, "teleport <index>" —; its group)
+ static const Place *
+-PlaceAt(int32 index)
++PlaceAt(int32 index, int32 *group = nil)
+ {
+ 	for (int32 g = 0; g < (int32)ARRAY_SIZE(placeGroups); g++) {
+-		if (index >= 0 && index < placeGroups[g].count)
++		if (index >= 0 && index < placeGroups[g].count) {
++			if (group)
++				*group = g;
+ 			return &placeGroups[g].places[index];
++		}
+ 		index -= placeGroups[g].count;
+ 	}
+ 	return nil;
+@@ -410,13 +418,158 @@ TeleportChosen(int group, int row)
+ 	StartTeleport(&placeGroups[group].places[row]);
+ }
+ 
+-static const OrthrosExtras::List teleportList = {
++// (the map's markers: the places in the list's order)
++static void
++MapMarker(int32 i, float *x, float *y, int32 *sprite)
++{
++	int32 group = 0;
++	const Place *place = PlaceAt(i, &group);
++	*x = place->x;
++	*y = place->y;
++	*sprite = placeGroups[group].sprite;
++}
++
++static void
++MapLabel(int32 i, wchar *name, wchar *line, int32 size)
++{
++	const Place *place = PlaceAt(i);
++	CopyText(TheText.Get(place->name), name, size);
++	CopyText(TheText.Get(place->district), line, size);
++}
++
++// (a marker chosen: the list closed first — the game going on again —, as a row chosen)
++static void
++MapChosen(int32 i)
++{
++	OrthrosExtras::CloseList();
++	StartTeleport(PlaceAt(i));
++}
++
++static const OrthrosExtras::Map::Legend mapLegends[] = {
++	{ placeGroups[0].sprite, { placeGroups[0].en, placeGroups[0].fr } },
++	{ placeGroups[1].sprite, { placeGroups[1].en, placeGroups[1].fr } },
++};
++static const OrthrosExtras::Map::Spec mapSpec = { NUM_PLACES, MapMarker, MapLabel, MapChosen, ARRAY_SIZE(mapLegends), mapLegends };
++static OrthrosExtras::Map::View mapView(&mapSpec);
++
++// Its two views, the map first (orthros_map.cpp) and the list (HELP's columns: OrthrosExtras' rows of a list that draws
++// itself), V or the buttons at the top left — the garage's — switching them; the view kept for the session, the place
++// selected kept from one to the other.
++enum { VIEW_MAP, VIEW_LIST };
++static int32 teleportView = VIEW_MAP;
++static bool mapShown; // (the map opened since the list was: its tiles loaded, its zoom kept)
++static OrthrosExtras::Cards::Box viewButtons[2]; // (as last drawn)
++static const char *const viewNames[2][2] = { { "Map", "Carte" }, { "List", "Liste" } };
++static const char *const mapFooter[2] = {
++	"Click a place: go there  -  Tab, arrows, Enter  -  Wheel: zoom, drag: move  -  V: list  -  Esc: close",
++	"Clic sur un lieu : y aller  -  Tab, flèches, Entrée  -  Molette : zoom, glisser : déplacer  -  V : liste  -  Echap : fermer",
++};
++static const char *const listFooter[2] = {
++	"Click a place, or choose it with the arrows and Enter  -  V: map  -  Esc: close",
++	"Cliquez sur un lieu, ou choisissez-le avec les flèches et Entrée  -  V : carte  -  Echap : fermer",
++};
++
++static void TeleportDraw(void);
++static void TeleportKey(int32 key);
++static void TeleportClick(float x, float y);
++static void TeleportWheel(int32 steps);
++static void TeleportClosed(void);
++
++static OrthrosExtras::List teleportList = {
+ 	{ "TELEPORT", "TÉLÉPORTATION" },
+-	{ "Click a place, or choose it with the arrows and Enter  -  Esc: close",
+-	  "Cliquez sur un lieu, ou choisissez-le avec les flèches et Entrée  -  Echap : fermer" },
++	{ mapFooter[0], mapFooter[1] },
+ 	ARRAY_SIZE(placeGroups), true, 1.4f, 300.0f, TeleportGroup, TeleportRow, TeleportChosen,
++	TeleportDraw, TeleportKey, TeleportClick, TeleportWheel, TeleportClosed,
+ };
+ 
++// (the selection carried over from the other view — not when the list opens: nothing selected on the map then)
++static void
++SetView(int32 view, bool carry = true)
++{
++	teleportView = view;
++	for (int32 lang = 0; lang < 2; lang++)
++		teleportList.footer[lang] = view == VIEW_MAP ? mapFooter[lang] : listFooter[lang];
++	memset(viewButtons, 0, sizeof(viewButtons));
++	if (view == VIEW_LIST) {
++		if (carry && mapView.selected >= 0)
++			OrthrosExtras::SelectRow(mapView.selected);
++		return;
++	}
++	const int32 row = OrthrosExtras::SelectedRow();
++	if (!mapShown) {
++		OrthrosExtras::Map::Open(mapView);
++		mapShown = true;
++	}
++	if (carry)
++		OrthrosExtras::Map::Select(mapView, row);
++}
++
++static void
++TeleportDraw(void)
++{
++	float mx, my;
++	OrthrosExtras::ListMouse(&mx, &my);
++	if (teleportView == VIEW_MAP)
++		OrthrosExtras::Map::Draw(mapView);
++	else
++		OrthrosExtras::DrawRows();
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(CRGBA(0, 0, 0, 255));
++	OrthrosExtras::Cards::DrawChoice(OrthrosExtras::Cards::ChoicesLeft(), SCREEN_SCALE_Y(16.0f), SCREEN_SCALE_Y(30.0f), Say("View:", "Vue :"),
++	                                 viewNames, 2, teleportView, viewButtons, mx, my);
++	CFont::SetDropShadowPosition(0);
++}
++
++static void
++TeleportKey(int32 key)
++{
++	if (key == 'v' || key == 'V') {
++		SetView(teleportView == VIEW_MAP ? VIEW_LIST : VIEW_MAP);
++		return;
++	}
++	if (teleportView == VIEW_LIST) {
++		OrthrosExtras::RowsKey(key);
++		return;
++	}
++	if (key == rsESC || key == rsBACKSP)
++		OrthrosExtras::CloseList();
++	else
++		OrthrosExtras::Map::Key(mapView, key);
++}
++
++static void
++TeleportClick(float x, float y)
++{
++	for (int32 i = 0; i < 2; i++) {
++		const OrthrosExtras::Cards::Box &b = viewButtons[i];
++		if (b.right > b.left && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) {
++			if (teleportView != i)
++				SetView(i);
++			return;
++		}
++	}
++	if (teleportView == VIEW_MAP)
++		OrthrosExtras::Map::Click(mapView, x, y);
++	else
++		OrthrosExtras::RowsClick(x, y);
++}
++
++static void
++TeleportWheel(int32 steps)
++{
++	if (teleportView == VIEW_MAP)
++		OrthrosExtras::Map::Wheel(mapView, steps);
++}
++
++static void
++TeleportClosed(void)
++{
++	if (mapShown)
++		OrthrosExtras::Map::Close(mapView);
++	mapShown = false;
++	memset(viewButtons, 0, sizeof(viewButtons));
++}
++
+ // ---------------------------------------------------------------- the teleport
+ enum { TP_NONE, TP_FADE_OUT, TP_FADE_IN };
+ static int32 teleportState;
+@@ -464,6 +617,9 @@ OpenTeleportList(void)
+ 	if (teleportState != TP_NONE || !MayTeleport(true))
+ 		return;
+ 	OrthrosExtras::OpenList(&teleportList);
++	// (in the view of the session's last: the map's tiles loaded once it is shown)
++	if (OrthrosExtras::IsListOpen(&teleportList))
++		SetView(teleportView, false);
+ }
+ 
+ static void
+@@ -1031,6 +1187,14 @@ Social_Debug(void)
+ 	DebugAppend(",\"chat\":%s,\"chatOpen\":%s,\"teleportList\":%s,\"teleporting\":%s,\"notice\":\"%s\"", chat,
+ 	            chatOpen ? "true" : "false", OrthrosExtras::IsListOpen(&teleportList) ? "true" : "false",
+ 	            teleportState != TP_NONE ? "true" : "false", notice);
++	// (the teleport's view and its map as last drawn — its markers' and the views' buttons' places, in pixels: the checks'
++	// mouse goes there —; the list's row selected)
++	DebugAppend(",\"teleportView\":\"%s\",\"teleportRow\":%d,\"teleportMap\":{\"shown\":%s,\"views\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]]",
++	            teleportView == VIEW_MAP ? "map" : "list", OrthrosExtras::SelectedRow(), mapShown ? "true" : "false", viewButtons[0].left,
++	            viewButtons[0].top, viewButtons[0].right, viewButtons[0].bottom, viewButtons[1].left, viewButtons[1].top,
++	            viewButtons[1].right, viewButtons[1].bottom);
++	OrthrosExtras::Map::Debug(mapView);
++	DebugAppend("}");
+ 	// (a free game's player, for its teleport's checks: the shared world's session tells its own)
+ 	if (!IsActive() && OrthrosExtras::bFreeMode && FindPlayerPed()) {
+ 		const CVector &p = FindPlayerPed()->GetPosition();
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 3ed6f223..b52fa2cc 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -307,15 +307,23 @@ static int numPlaces;
+ static int selected;
+ static bool hovering;
+ static bool swallowLeft; // (the click that chose a row, not the game's until released)
++static bool leftDown;    // (the left button, as the pads last read it)
+ 
+ bool
+ SwallowLeftButton(bool down)
+ {
++	leftDown = down;
+ 	if (!down)
+ 		swallowLeft = false;
+ 	return swallowLeft;
+ }
+ 
++bool
++ListLeftDown()
++{
++	return leftDown;
++}
++
+ static int
+ NumRows(const List *list)
+ {
+@@ -406,22 +414,10 @@ SelectBeside(int direction)
+ }
+ 
+ bool
+-ListKeyDown(int32 key)
++RowsKey(int32 key)
+ {
+ 	if (openList == nil)
+ 		return false;
+-	// (a list that draws itself: every key its own)
+-	if (openList->key) {
+-		openList->key(key);
+-		return true;
+-	}
+-	// (HELP's: closed at Esc, Enter or Backspace; every other key the game's)
+-	if (!openList->keys) {
+-		if (key != rsESC && key != rsENTER && key != rsPADENTER && key != rsBACKSP)
+-			return false;
+-		CloseList();
+-		return true;
+-	}
+ 	const int rows = NumRows(openList);
+ 	switch (key) {
+ 	case rsUP:
+@@ -429,22 +425,56 @@ ListKeyDown(int32 key)
+ 		if (rows > 0)
+ 			selected = (selected + (key == rsUP ? rows - 1 : 1)) % rows;
+ 		hovering = false;
+-		break;
++		return true;
+ 	case rsLEFT:
+ 	case rsRIGHT:
+ 		SelectBeside(key == rsLEFT ? -1 : 1);
+ 		hovering = false;
+-		break;
++		return true;
+ 	case rsENTER:
+ 	case rsPADENTER:
+ 		if (selected < rows)
+ 			ChooseRow(selected);
+-		break;
++		return true;
+ 	case rsESC:
+ 	case rsBACKSP:
+ 		CloseList();
+-		break;
++		return true;
+ 	}
++	return false;
++}
++
++int
++SelectedRow()
++{
++	return selected;
++}
++
++void
++SelectRow(int row)
++{
++	selected = Max(0, row);
++	hovering = false;
++}
++
++bool
++ListKeyDown(int32 key)
++{
++	if (openList == nil)
++		return false;
++	// (a list that draws itself: every key its own)
++	if (openList->key) {
++		openList->key(key);
++		return true;
++	}
++	// (HELP's: closed at Esc, Enter or Backspace; every other key the game's)
++	if (!openList->keys) {
++		if (key != rsESC && key != rsENTER && key != rsPADENTER && key != rsBACKSP)
++			return false;
++		CloseList();
++		return true;
++	}
++	RowsKey(key);
+ 	return true;
+ }
+ 
+@@ -481,6 +511,19 @@ ListWheel(int32 y)
+ }
+ 
+ // (a row clicked: chosen)
++bool
++RowsClick(float x, float y)
++{
++	for (int i = 0; i < numPlaces; i++) {
++		if (x < places[i].left || x > places[i].right || y < places[i].top || y > places[i].bottom)
++			continue;
++		swallowLeft = true;
++		ChooseRow(i);
++		return true;
++	}
++	return false;
++}
++
+ bool
+ CheatListClick(float x, float y)
+ {
+@@ -494,13 +537,7 @@ CheatListClick(float x, float y)
+ 		openList->click(x, y);
+ 		return true;
+ 	}
+-	for (int i = 0; i < numPlaces; i++) {
+-		if (x < places[i].left || x > places[i].right || y < places[i].top || y > places[i].bottom)
+-			continue;
+-		swallowLeft = true;
+-		ChooseRow(i);
+-		return true;
+-	}
++	RowsClick(x, y);
+ 	return true;
+ }
+ 
+@@ -659,6 +696,13 @@ RenderColumns(const List &list)
+ 	}
+ }
+ 
++void
++DrawRows()
++{
++	if (openList)
++		RenderColumns(*openList);
++}
++
+ void
+ RenderCheatList()
+ {
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index d90f7fd0..62b92948 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -3,7 +3,7 @@
+ // Orthros' additions to the game, for its own modified Vice City (built with -DREVC_ORTHROS_EXTRAS=ON, which defines
+ // ORTHROS_EXTRAS; the browser build without it is reVC as it is):
+ //   - the HELP cheat: the cheats by kind, in the game's own fonts and colours, over the paused game (its list drawn
+-//     for other lists too: the shared world's teleport list);
++//     for other lists too: the teleport's list view, beside its map — orthros_map.cpp, the pause menu's map);
+ //   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
+ //     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
+ //     turning, the one chosen made in front of the player;
+@@ -77,6 +77,18 @@ namespace OrthrosExtras
+ 	bool ListWheel(int32 y);
+ 	// The mouse over the open list, in the screen's pixels (-1 before it is known).
+ 	void ListMouse(float *x, float *y);
++	// The left button held now, as the pads last read it (a drag over the open list).
++	bool ListLeftDown();
++	// A list that draws itself showing its rows as a list of rows does (its groups' functions given — the teleport's
++	// list view, beside its map): drawn in HELP's columns (DrawRows, from its draw), chosen with the arrows and Enter,
++	// Esc and Backspace closing the list (RowsKey: false for any other key), or clicked (RowsClick: false off its rows).
++	// Its row selected (the rows counted in order, as `chosen` is told them): the one the arrows chose, or the mouse's
++	// once it moves (SelectRow: chosen with the keys).
++	void DrawRows();
++	bool RowsKey(int32 key);
++	bool RowsClick(float x, float y);
++	int SelectedRow();
++	void SelectRow(int row);
+ 
+ 	// A model drawn over the screen (a preview: the shared world's skins, the garage's vehicles): the game's camera as a
+ 	// place in front of which to put it, then a menu's light while it is drawn — the menus' ambient a little brighter,
+diff --git a/src/extras/orthros_map.cpp b/src/extras/orthros_map.cpp
+new file mode 100644
+index 00000000..cecb4d8e
+--- /dev/null
++++ b/src/extras/orthros_map.cpp
+@@ -0,0 +1,452 @@
++// A map of Vice City over the game, the pause menu's own (orthros_map.h): its tiles, its zoom, its "You are here", and
++// the caller's markers on it — the teleport's places (mmo_social.cpp).
++// The tiles are the menu's nine (MODELS/FRONTEN2.TXD, the menu's names for them: FrontendFilenames), read into a
++// dictionary of the map's own while it is shown and let go when it closes, as the menu does with its own — never the
++// menu's: the pause menu opening meanwhile loads and frees its copy as it always does. The map's place on the screen
++// is the frontend's while the map is drawn or moved (m_fMapSize, m_fMapCenterX/Y, m_bMenuMapActive: the radar's
++// transforms read them, the frontend's own drawing and zoom use them), the menu's put back after.
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_map.h"
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#include "Frontend.h"
++#include "Radar.h"
++#include "Font.h"
++#include "Sprite2d.h"
++#include "TxdStore.h"
++#include "Streaming.h"
++#include "CdStream.h"
++#include "PlayerInfo.h"
++#include "Pad.h"
++#include "skeleton.h"
++
++extern const char *FrontendFilenames[][2]; // (Frontend.cpp: the menu's sprites' texture and mask names)
++
++namespace OrthrosExtras
++{
++namespace Map
++{
++static bool
++French()
++{
++	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
++}
++
++static float Y(float y) { return SCREEN_SCALE_Y(y); }
++static float W(float w) { return SCREEN_SCALE_X(w); }
++
++// (in the game's 640 x 448 units: the map shown whole between the title's line and the footer's, the markers' half
++// size — the radar's sprites are 8 —, the bands under the title and the footer)
++static const float TOP = 36.0f, BOTTOM = 46.0f, MARKER = 6.5f, LIT = 1.45f;
++static const CRGBA PINK(255, 150, 225, 255), WHITE(225, 225, 225, 255), BLACK(0, 0, 0, 255);
++
++// ---------------------------------------------------------------- the tiles
++static CSprite2d tiles[9];
++static bool tilesLoaded;
++
++static void
++LoadTiles(void)
++{
++	if (tilesLoaded)
++		return;
++	int slot = CTxdStore::FindTxdSlot("orthros_map");
++	if (slot == -1)
++		slot = CTxdStore::AddTxdSlot("orthros_map");
++	// (as the menu reads its own: room made in the streaming's memory for it)
++	CStreaming::MakeSpaceFor(692 * CDSTREAM_SECTOR_SIZE);
++	CStreaming::ImGonnaUseStreamingMemory();
++	CTxdStore::PushCurrentTxd();
++	CTxdStore::LoadTxd(slot, "MODELS/FRONTEN2.TXD");
++	CTxdStore::AddRef(slot);
++	CTxdStore::SetCurrentTxd(slot);
++	for (int32 i = 0; i < 9; i++) {
++		tiles[i].SetTexture(FrontendFilenames[MENUSPRITE_MAPTOP01 + i][0], FrontendFilenames[MENUSPRITE_MAPTOP01 + i][1]);
++		tiles[i].SetAddressing(rwTEXTUREADDRESSBORDER);
++	}
++	CTxdStore::PopCurrentTxd();
++	CStreaming::IHaveUsedStreamingMemory();
++	tilesLoaded = true;
++}
++
++static void
++FreeTiles(void)
++{
++	if (!tilesLoaded)
++		return;
++	const int slot = CTxdStore::FindTxdSlot("orthros_map");
++	for (int32 i = 0; i < 9; i++)
++		tiles[i].Delete();
++	CTxdStore::RemoveRefWithoutDelete(slot);
++	CTxdStore::RemoveTxd(slot);
++	tilesLoaded = false;
++}
++
++// ---------------------------------------------------------------- the map's place
++// (the frontend's map is the view's while it lives: its place, "the map shown"; the menu's put back after)
++struct FrontendMap
++{
++	View &v;
++	float size, x, y;
++	bool active;
++	explicit FrontendMap(View &view) : v(view)
++	{
++		size = FrontEndMenuManager.m_fMapSize;
++		x = FrontEndMenuManager.m_fMapCenterX;
++		y = FrontEndMenuManager.m_fMapCenterY;
++		active = FrontEndMenuManager.m_bMenuMapActive;
++		FrontEndMenuManager.m_fMapSize = v.size;
++		FrontEndMenuManager.m_fMapCenterX = v.centreX;
++		FrontEndMenuManager.m_fMapCenterY = v.centreY;
++		FrontEndMenuManager.m_bMenuMapActive = true;
++	}
++	~FrontendMap()
++	{
++		v.size = FrontEndMenuManager.m_fMapSize;
++		v.centreX = FrontEndMenuManager.m_fMapCenterX;
++		v.centreY = FrontEndMenuManager.m_fMapCenterY;
++		FrontEndMenuManager.m_fMapSize = size;
++		FrontEndMenuManager.m_fMapCenterX = x;
++		FrontEndMenuManager.m_fMapCenterY = y;
++		FrontEndMenuManager.m_bMenuMapActive = active;
++	}
++};
++
++// (the map whole, between the title's line and the footer's, in the screen's middle)
++static float
++WholeSize(void)
++{
++	return (SCREEN_HEIGHT - Y(TOP) - Y(BOTTOM)) / 2.0f;
++}
++
++static void
++LayOut(View &v)
++{
++	v.size = WholeSize();
++	v.centreX = SCREEN_WIDTH / 2.0f;
++	v.centreY = Y(TOP) + v.size;
++	v.laidW = SCREEN_WIDTH;
++	v.laidH = SCREEN_HEIGHT;
++}
++
++// (a point of the world on the screen, the menu's way: the frontend's map in place, its radar's transforms)
++static CVector2D
++OnScreen(float x, float y)
++{
++	CVector2D radar, screen;
++	CRadar::TransformRealWorldPointToRadarSpace(radar, CVector2D(x, y));
++	CRadar::TransformRadarPointToScreenSpace(screen, radar);
++	return screen;
++}
++
++// (the map zoomed by the frontend, `steps` times 1.1 — out no further than whole, where it is put back in its place)
++static void
++Zoom(View &v, float x, float y, int32 steps)
++{
++	{
++		FrontendMap map(v);
++		for (int32 i = 0; i < Abs(steps); i++) {
++			if (steps < 0 && FrontEndMenuManager.m_fMapSize <= WholeSize() * 1.001f)
++				break;
++			FrontEndMenuManager.ZoomMap(x, y, steps > 0);
++		}
++	}
++	if (v.size <= WholeSize() * 1.001f)
++		LayOut(v);
++}
++
++// (the marker under a point: the nearest whose sprite holds it, -1 if none)
++static int32
++MarkerAt(const View &v, float x, float y)
++{
++	int32 best = -1;
++	float bestD = 0.0f;
++	for (int32 i = 0; i < v.numPlaces; i++) {
++		const float dx = (x - v.places[i].x) / v.halfW, dy = (y - v.places[i].y) / v.halfH;
++		if (Abs(dx) > 1.15f || Abs(dy) > 1.15f)
++			continue;
++		const float d = dx * dx + dy * dy;
++		if (best < 0 || d < bestD) {
++			best = i;
++			bestD = d;
++		}
++	}
++	return best;
++}
++
++// (from the selected marker, the nearest one that way — the screen's direction (dx, dy) —, its distance across counted
++// twice; -1 if none)
++static int32
++MarkerBeside(const View &v, float dx, float dy)
++{
++	if (v.selected < 0 || v.selected >= v.numPlaces)
++		return v.numPlaces > 0 ? 0 : -1;
++	const float x0 = v.places[v.selected].x, y0 = v.places[v.selected].y;
++	int32 best = -1;
++	float bestScore = 0.0f;
++	for (int32 i = 0; i < v.numPlaces; i++) {
++		const float ex = v.places[i].x - x0, ey = v.places[i].y - y0;
++		const float along = ex * dx + ey * dy, across = Abs(ex * dy - ey * dx);
++		if (i == v.selected || along < 1.0f)
++			continue;
++		const float score = along + 2.0f * across;
++		if (best < 0 || score < bestScore) {
++			best = i;
++			bestScore = score;
++		}
++	}
++	return best;
++}
++
++// ---------------------------------------------------------------- the module's calls
++void
++Open(View &v)
++{
++	LoadTiles();
++	LayOut(v);
++	v.selected = -1;
++	v.dragging = false;
++	v.numPlaces = 0;
++	v.player[0] = v.player[1] = -1.0f;
++	ListMouse(&v.seenX, &v.seenY); // (the mouse where it is selects nothing until it moves)
++}
++
++void
++Close(View &v)
++{
++	v.dragging = false;
++	v.numPlaces = 0;
++	FreeTiles();
++}
++
++void
++Select(View &v, int32 i)
++{
++	v.selected = i >= 0 && i < v.spec->numMarkers ? i : -1;
++	if (v.selected < 0 || v.selected >= v.numPlaces)
++		return;
++	// (off the screen's middle part: the map moved to put it in the middle, as far as it goes)
++	const float x = v.places[v.selected].x, y = v.places[v.selected].y;
++	if (x >= W(40.0f) && x <= SCREEN_WIDTH - W(40.0f) && y >= Y(TOP + 20.0f) && y <= SCREEN_HEIGHT - Y(BOTTOM + 20.0f))
++		return;
++	FrontendMap map(v);
++	FrontEndMenuManager.m_fMapCenterX += SCREEN_WIDTH / 2.0f - x;
++	FrontEndMenuManager.m_fMapCenterY += SCREEN_HEIGHT / 2.0f - y;
++	FrontEndMenuManager.ClampMapCentre();
++}
++
++bool
++Key(View &v, int32 key)
++{
++	const int32 n = v.spec->numMarkers;
++	switch (key) {
++	case rsTAB:
++		if (n > 0) {
++			const bool back = CPad::NewKeyState.LSHIFT || CPad::NewKeyState.RSHIFT;
++			Select(v, v.selected < 0 ? (back ? n - 1 : 0) : (v.selected + (back ? n - 1 : 1)) % n);
++		}
++		return true;
++	case rsLEFT: case rsPADLEFT: { const int32 i = MarkerBeside(v, -1.0f, 0.0f); if (i >= 0) Select(v, i); return true; }
++	case rsRIGHT: case rsPADRIGHT: { const int32 i = MarkerBeside(v, 1.0f, 0.0f); if (i >= 0) Select(v, i); return true; }
++	case rsUP: case rsPADUP: { const int32 i = MarkerBeside(v, 0.0f, -1.0f); if (i >= 0) Select(v, i); return true; }
++	case rsDOWN: case rsPADDOWN: { const int32 i = MarkerBeside(v, 0.0f, 1.0f); if (i >= 0) Select(v, i); return true; }
++	case rsPGUP: case rsPADPGUP: Zoom(v, SCREEN_WIDTH / 2.0f, SCREEN_HEIGHT / 2.0f, 2); return true;
++	case rsPGDN: case rsPADPGDN: Zoom(v, SCREEN_WIDTH / 2.0f, SCREEN_HEIGHT / 2.0f, -2); return true;
++	case rsENTER: case rsPADENTER:
++		if (v.selected >= 0)
++			v.spec->chosen(v.selected);
++		return true;
++	}
++	return false;
++}
++
++bool
++Click(View &v, float x, float y)
++{
++	const int32 i = MarkerAt(v, x, y);
++	if (i >= 0) {
++		v.selected = i;
++		v.spec->chosen(i);
++		return true;
++	}
++	if (x < v.centreX - v.size || x > v.centreX + v.size || y < v.centreY - v.size || y > v.centreY + v.size)
++		return false;
++	// (anywhere else on the map: dragged while the button is held — Draw follows the mouse)
++	v.dragging = true;
++	v.dragX = x;
++	v.dragY = y;
++	v.dragCentreX = v.centreX;
++	v.dragCentreY = v.centreY;
++	return true;
++}
++
++void
++Wheel(View &v, int32 steps)
++{
++	float mx, my;
++	ListMouse(&mx, &my);
++	if (mx < 0.0f)
++		mx = SCREEN_WIDTH / 2.0f, my = SCREEN_HEIGHT / 2.0f;
++	// (towards the mouse, as the menu's map: a notch 1.21 times — the menu's 1.1 twice —, at most 5 notches at once)
++	Zoom(v, mx, my, -2 * Clamp(steps, -5, 5));
++}
++
++// ---------------------------------------------------------------- drawing
++static void
++FontsAsUsual(void)
++{
++	CFont::SetBackgroundOff();
++	CFont::SetPropOn();
++	CFont::SetJustifyOff();
++	CFont::SetCentreOff();
++	CFont::SetRightJustifyOff();
++	CFont::SetWrapx(SCREEN_WIDTH);
++	CFont::SetRightJustifyWrap(0.0f);
++	CFont::SetBackGroundOnlyTextOff();
++}
++
++// (the selected marker's name and line, in a box beside it — the menu's legend's box, the "You are here" font)
++static void
++DrawLabel(const View &v, int32 i)
++{
++	wchar name[96], line[96];
++	v.spec->label(i, name, line, ARRAY_SIZE(name));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetScale(W(0.5f), Y(0.8f));
++	const float nameW = CFont::GetStringWidth(name, true);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.62f));
++	const float lineW = line[0] ? CFont::GetStringWidth(line, true) : 0.0f;
++	const float pad = W(5.0f), w = Max(nameW, lineW) + 2.0f * pad, h = Y(line[0] ? 31.0f : 20.0f);
++	const float px = v.places[i].x, py = v.places[i].y, off = v.halfW * LIT + W(4.0f);
++	float x = px + off;
++	if (x + w > SCREEN_WIDTH - W(4.0f))
++		x = px - off - w;
++	const float y = Clamp(py - h / 2.0f, Y(4.0f), SCREEN_HEIGHT - Y(4.0f) - h);
++	CSprite2d::DrawRect(CRect(x, y, x + w, y + h), CRGBA(0, 0, 0, 190));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetScale(W(0.5f), Y(0.8f));
++	CFont::SetDropShadowPosition(2);
++	CFont::SetDropColor(BLACK);
++	CFont::SetColor(PINK);
++	CFont::PrintString(x + pad, y + Y(2.5f), name);
++	if (line[0]) {
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.32f), Y(0.62f));
++		CFont::SetDropShadowPosition(0);
++		CFont::SetColor(WHITE);
++		CFont::PrintString(x + pad, y + Y(18.0f), line);
++	}
++	CFont::SetDropShadowPosition(0);
++}
++
++// (the caller's legend at the bottom left, over the footer's band: each sprite and its text)
++static void
++DrawLegend(const View &v)
++{
++	if (v.spec->numLegends <= 0)
++		return;
++	const int32 lang = French() ? 1 : 0;
++	wchar text[64];
++	const float icon = W(9.0f), top = SCREEN_HEIGHT - Y(BOTTOM - 4.0f), gap = W(12.0f);
++	float x = W(14.0f);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.62f));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	CFont::SetColor(WHITE);
++	for (int32 k = 0; k < Min(v.spec->numLegends, (int32)MAX_LEGENDS); k++) {
++		const Legend &l = v.spec->legends[k];
++		CRadar::RadarSprites[l.sprite]->Draw(CRect(x, top, x + icon, top + icon), CRGBA(255, 255, 255, 255));
++		GameText(l.text[lang], text, ARRAY_SIZE(text));
++		CFont::PrintString(x + icon + W(4.0f), top + icon / 2.0f - Y(5.5f), text);
++		x += icon + W(4.0f) + CFont::GetStringWidth(text, true) + gap;
++	}
++	CFont::SetDropShadowPosition(0);
++}
++
++void
++Draw(View &v)
++{
++	if (v.laidW != SCREEN_WIDTH || v.laidH != SCREEN_HEIGHT)
++		LayOut(v);
++	FontsAsUsual();
++	float mx, my;
++	ListMouse(&mx, &my);
++	const bool moved = mx != v.seenX || my != v.seenY;
++	v.seenX = mx;
++	v.seenY = my;
++	// (dragged: the map follows the mouse while the button is held, as far as the frontend lets it)
++	if (v.dragging && !ListLeftDown())
++		v.dragging = false;
++	if (v.dragging) {
++		FrontendMap map(v);
++		FrontEndMenuManager.m_fMapCenterX = v.dragCentreX + mx - v.dragX;
++		FrontEndMenuManager.m_fMapCenterY = v.dragCentreY + my - v.dragY;
++		FrontEndMenuManager.ClampMapCentre();
++	}
++
++	const int32 n = Min(v.spec->numMarkers, (int32)MAX_MARKERS);
++	v.halfW = W(MARKER);
++	v.halfH = Y(MARKER);
++	{
++		FrontendMap map(v);
++		CRadar::InitFrontEndMap();
++		if (tilesLoaded)
++			FrontEndMenuManager.DrawMapTiles(tiles, 255);
++		// (the markers' places; the one under the mouse selected once it moves)
++		int32 sprites[MAX_MARKERS];
++		for (int32 i = 0; i < n; i++) {
++			float x, y;
++			v.spec->marker(i, &x, &y, &sprites[i]);
++			const CVector2D p = OnScreen(x, y);
++			v.places[i].x = p.x;
++			v.places[i].y = p.y;
++		}
++		v.numPlaces = n;
++		if (moved && !v.dragging)
++			v.selected = MarkerAt(v, mx, my);
++		// (each sprite on its shadow, as the menu's arrow; the selected one larger, drawn last)
++		for (int32 pass = 0; pass < 2; pass++)
++			for (int32 i = 0; i < n; i++) {
++				if ((i == v.selected) != (pass == 1))
++					continue;
++				const float f = i == v.selected ? LIT : 1.0f, hw = v.halfW * f, hh = v.halfH * f, x = v.places[i].x, y = v.places[i].y;
++				const float s = Max(1.0f, W(1.0f));
++				CRadar::RadarSprites[sprites[i]]->Draw(CRect(x - hw + s, y - hh + s, x + hw + s, y + hh + s), CRGBA(0, 0, 0, 200));
++				CRadar::RadarSprites[sprites[i]]->Draw(CRect(x - hw, y - hh, x + hw, y + hh), CRGBA(255, 255, 255, 255));
++			}
++		// (the bands the title, the view's buttons and the footer stand on — the map under them when zoomed)
++		CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, Y(TOP - 2.0f)), CRGBA(0, 0, 0, 150));
++		CSprite2d::DrawRect(CRect(0.0f, SCREEN_HEIGHT - Y(BOTTOM - 2.0f), SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 150));
++		// (the player, as the menu shows him — on the map only)
++		const CVector &me = FindPlayerCentreOfWorld_NoSniperShift();
++		const CVector2D p = OnScreen(me.x, me.y);
++		const bool onMap = p.x >= v.centreX - v.size && p.x <= v.centreX + v.size && p.y >= v.centreY - v.size && p.y <= v.centreY + v.size;
++		v.player[0] = onMap ? p.x : -1.0f;
++		v.player[1] = onMap ? p.y : -1.0f;
++		if (onMap)
++			CRadar::DrawYouAreHereSprite(p.x, p.y);
++	}
++	FontsAsUsual();
++	if (v.selected >= 0 && v.selected < v.numPlaces)
++		DrawLabel(v, v.selected);
++	DrawLegend(v);
++	FontsAsUsual();
++}
++
++void
++Debug(const View &v)
++{
++	OrthrosMmo::DebugAppend(",\"screen\":[%d,%d],\"tiles\":%s,\"size\":%.0f,\"whole\":%.0f,\"centre\":[%.0f,%.0f],\"dragging\":%s,\"selected\":%d,"
++	                        "\"player\":[%.0f,%.0f],\"markers\":[", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, tilesLoaded ? "true" : "false", v.size,
++	                        WholeSize(), v.centreX, v.centreY, v.dragging ? "true" : "false", v.selected, v.player[0], v.player[1]);
++	for (int32 i = 0; i < v.numPlaces; i++)
++		OrthrosMmo::DebugAppend("%s[%.0f,%.0f,%.0f,%.0f]", i ? "," : "", v.places[i].x - v.halfW, v.places[i].y - v.halfH,
++		                        v.places[i].x + v.halfW, v.places[i].y + v.halfH);
++	OrthrosMmo::DebugAppend("]");
++}
++}
++}
++#endif
+diff --git a/src/extras/orthros_map.h b/src/extras/orthros_map.h
+new file mode 100644
+index 00000000..6ad252e7
+--- /dev/null
++++ b/src/extras/orthros_map.h
+@@ -0,0 +1,81 @@
++#pragma once
++
++// A map of Vice City over the game (orthros_map.cpp), the pause menu's own: its nine tiles (the menu's, from
++// MODELS/FRONTEN2.TXD — a copy of the file loaded while the map is shown —) drawn where the menu draws them
++// (CMenuManager::DrawMapTiles), zoomed with the wheel towards the mouse — or Page Up/Down towards the screen's middle —
++// as the menu's map (CMenuManager::ZoomMap), dragged with the left button; the player where the menu shows him ("You are
++// here", CRadar::DrawYouAreHereSprite); and markers of the caller's on it, each a sprite of the game's radar at a place
++// of the world: the one under the mouse — or chosen with the keys: Tab and Shift+Tab in their order, the arrows towards
++// the nearest one that way — is larger, its name and a line under it beside it; a click on it, or Enter, chooses it. A
++// legend of the caller's at the bottom left.
++// The caller owns the list over the game (OrthrosExtras::List, draw / key / click / wheel / closed: orthros_extras.h) and
++// calls the map from it, as the grids of cards (orthros_cards.h) are called — the teleport's (mmo_social.cpp).
++
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++namespace OrthrosExtras
++{
++namespace Map
++{
++	enum { MAX_MARKERS = 32, MAX_LEGENDS = 4 };
++
++	struct Legend
++	{
++		int32 sprite;        // a radar sprite (RADAR_SPRITE_*)
++		const char *text[2]; // UTF-8: English, French
++	};
++
++	struct Spec
++	{
++		int32 numMarkers; // at most MAX_MARKERS
++		// a marker: its place in the world and its radar sprite (RADAR_SPRITE_*)
++		void (*marker)(int32 i, float *x, float *y, int32 *sprite);
++		// its name and the line under it, the game's text
++		void (*label)(int32 i, wchar *name, wchar *line, int32 size);
++		// a marker clicked, or Enter on the one selected
++		void (*chosen)(int32 i);
++		int32 numLegends; // at most MAX_LEGENDS
++		const Legend *legends;
++	};
++
++	// A map's state: one for each caller, static (`static Map::View view(&spec);`). The caller reads `selected`; the
++	// rest is the module's.
++	struct View
++	{
++		explicit View(const Spec *s) : spec(s) {}
++		const Spec *spec;
++		int32 selected = -1;    // a marker, -1 if none
++
++		// (the module's)
++		float size, centreX, centreY;       // the map on the screen, as the frontend's m_fMapSize and m_fMapCenterX/Y
++		float laidW, laidH;                 // (the screen it was laid out for)
++		bool dragging;
++		float dragX, dragY, dragCentreX, dragCentreY;
++		float seenX = -1.0f, seenY = -1.0f; // (the mouse as last drawn: a move selects the marker under it)
++		struct { float x, y; } places[MAX_MARKERS]; // the markers' centres as last drawn, in pixels
++		int32 numPlaces;
++		float halfW, halfH;                 // (a marker's half size as last drawn, in pixels)
++		float player[2];                    // the player as last drawn (-1: not on the map)
++	};
++
++	// The map shown (its tiles loaded) on the whole of it, nothing selected; or given up (its tiles let go).
++	void Open(View &v);
++	void Close(View &v);
++	// Drawn (from the list's draw).
++	void Draw(View &v);
++	// A key (rsKeyCodes): Tab and Shift+Tab, the arrows, Enter (chosen), Page Up/Down (zoom). False: not the map's.
++	bool Key(View &v, int32 key);
++	// A click: a marker chosen, or a drag begun. False: off the map.
++	bool Click(View &v, float x, float y);
++	void Wheel(View &v, int32 steps);
++	// A marker selected (as the keys do: the map moved to show it), -1: none.
++	void Select(View &v, int32 i);
++
++	// The checks' state (OrthrosMmo::DebugAppend, inside the caller's object): ,"screen":[w,h],"tiles":bool,"size":…,
++	// "whole":…,"centre":[x,y],"dragging":bool,"selected":i,"player":[x,y],"markers":[[l,t,r,b]…] (as last drawn, in
++	// pixels).
++	void Debug(const View &v);
++}
++}
++#endif

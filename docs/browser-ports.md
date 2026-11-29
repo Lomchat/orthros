@@ -1487,6 +1487,33 @@ the page starts it as any re3 version (no `modes`).
   hand's forward, where `weapon.dat` puts the muzzles — and its top up, anything else along its longest spread with
   its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
   cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
+- **teleport** (`src/extras/mmo/mmo_social.cpp`, `revc-orthros-teleport-map.patch` after the arsenal's, 2026-11-29),
+  typed as a code in the free mode (or sent in the shared world's chat, everyone's there): the game's 17 save points
+  (9 safe houses, 8 businesses, their names and districts the game's texts), over the game paused as HELP's list is
+  (not in the shared world). Two views, V or the "Vue : Carte | Liste" buttons at the top left (the garage's) switching
+  them, the view kept for the session, the place selected carried from one to the other:
+  - **the map** (the first, the owner's wish: "la vue principale soit la carte du jeu"): the pause menu's own map —
+    its nine tiles, `MODELS/FRONTEN2.TXD` read into a dictionary of the map's own while it is shown (never the menu's),
+    drawn by the menu's code (`CMenuManager::DrawMapTiles`, taken out of `PrintMap`), the player's blinking "Vous êtes
+    ici" arrow (`CRadar::DrawYouAreHereSprite`) —, the whole map between the title's and the footer's lines, a marker
+    on each place: the radar's sprite of a safe house (`radar_save`, the game's legend "Planque") or of a property
+    (`property`, "Propriété") on its shadow, a legend at the bottom left (Planques, Commerces). The one under the mouse
+    — or chosen with Tab / Shift+Tab in the list's order, or the arrows towards the nearest that way — is drawn larger,
+    its name and district beside it (the "You are here" font, the menu legend's box); a click on it, or Enter,
+    teleports there. The wheel zooms towards the mouse (Page Up/Down towards the middle), the menu's own zoom
+    (`CMenuManager::ZoomMap`, its `ZOOM` macro made a function; 1.1 twice a notch, no further out than the whole map),
+    the left button held on the map drags it (`ClampMapCentre`: as far as the menu lets its map go); a place chosen with
+    the keys outside the middle part brings the map to it. The module is `src/extras/orthros_map.cpp` (`Map::Spec`:
+    markers, labels, legend; `Map::View`: its place and selection), called from the list as the grids of cards are.
+  - **the list**: HELP's columns as before (safe houses, businesses; the arrows and Enter, a click), drawn by the list
+    machinery for a list that draws itself (`OrthrosExtras::DrawRows`, `RowsKey`, `RowsClick`: HELP's own code).
+  Refusals as before (`MayTeleport`: wasted or busted, getting in or out of a vehicle, the game holding the player,
+  another's vehicle); Esc or Backspace closes it. Checked by `tools/re3/mmo-check.mjs --scenario freeteleport` (one
+  page, the free mode, 1280×720): the map over the paused game with its 17 markers and tiles, the mouse over the third
+  one selecting it, two notches of the wheel zooming there, the map dragged, its click teleporting there; opened again,
+  Tab, V (the list on that row), Down and Enter teleporting to the next; opened again on the list (the view kept), Esc.
+  2026-11-29: 12/12 in 220 s, the game's start and its fade included (photographs:
+  `data/proof/vice-city-teleport-map-2026-11-29/`).
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

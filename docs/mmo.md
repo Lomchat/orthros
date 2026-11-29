@@ -24,7 +24,10 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
 7. Garages are not personal: whatever is in any garage persists on the server; everyone can use every garage. Street
    cars despawn as in the game.
 8. "teleport" typed (like HELP) opens a list of all the game's save points; choosing one teleports there. For everyone,
-   even with a wanted level. The same for the garage (D137, 2026-11-29: "ouvert à tous sans limite"): GARAGE typed or
+   even with a wanted level. Since 2026-11-29 (the owner: "la vue principale soit la carte du jeu … et laisse la vue
+   liste aussi") it opens on the pause menu's map of Vice City with a marker on each place — the radar's safe house or
+   property sprite, its name and district under the mouse —, a click teleporting there; the list as before one key
+   (V) or button ("Vue : Carte | Liste") away, the view kept for the session. The same for the garage (D137, 2026-11-29: "ouvert à tous sans limite"): GARAGE typed or
    "garage" sent in the chat opens it for every player, admin or not, and makes as many vehicles as asked; they are the
    player's own, replicated as any other. DRESSING (2026-11-29) too: every skin in a grid of cards, the shared world
    going on under it; the skin chosen is the character's — sent at once (`PLAYER_INFO`), kept on the account, seen by
@@ -242,7 +245,7 @@ Files and owners (one agent each during the build-up; headers `mmo.h` = hooks ca
 | mmo_entities.cpp | entities | ambient replication: local entities found by pool scan → netid; ENTITY_STATE for those near any remote player (peds 6 Hz, vehicles 10 Hz within 250 m); puppets (create when the model is loaded, kinematic ProcessControl, interpolation 100 ms behind, CanBeDeleted false); ownership: generation predicate, migration instead of removal, claim on entering a remote car, OWNER handling (puppet ↔ real conversion), law entities (wanted player's police: kept by their owner), car generators link, car parks |
 | mmo_combat.cpp | combat | shooter-authoritative damage (peds, vehicles, tyres, melee impulses, knock-off, car vs ped), shot visuals (bullet traces, sniper bullets, flame shots), projectiles, explosions and fires (each owner damages only its own entities), deaths and kill feed, pickups (dynamic ones created and taken, static ones taken) |
 | mmo_world.cpp | world | clock from the server (CClock), weather (deterministic from the clock + forced var), traffic lights on the shared clock, world cheats as absolute bits + world events, garages (records + locks, door mirror) |
-| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE, DRESSING and ARSENAL (typed or "garage" / "dressing" / "arsenal" in the chat) everyone's |
+| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points on the pause menu's map — orthros_map.cpp: a marker each, clicked, Tab / arrows / Enter, wheel zoom and drag — or in HELP's list, V or the buttons switching them; clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE, DRESSING and ARSENAL (typed or "garage" / "dressing" / "arsenal" in the chat) everyone's |
 
 ### Frame order (one main-loop iteration)
 
@@ -402,6 +405,11 @@ them loads a scene: they share one GPU process):
 * freemode (`--scenario freemode`, one page, no shared world): the menu's free mode (ArrowDown, Enter, Enter, each sent
   again until the menu's page and row show it was read), "teleport" typed, the second place chosen with the arrows and
   Enter, the player moved there (the debug state's `freeMode.pos`).
+* freeteleport (`--scenario freeteleport`, one page, the free mode): "teleport" typed opens the map over the paused game
+  (the debug state's `teleportView`, `teleportMap`: its 17 markers' places in pixels, its tiles loaded), the mouse over
+  the third marker selects it, its click moves the player there; opened again, Tab selects the first marker, V shows
+  the list on that row (`teleportRow`), Down and Enter move the player to the second place; opened again: the list
+  (the view kept), Esc closes it.
 
 Results on the development build (fork commits 79774f94, b09e6439): 3 players 40/40 (crowd 27, perks 6), 4 players
 42/42, free mode 6/6; the two-player scenarios again (`--scenario all`) 59/60 then the failing one passed alone (a
