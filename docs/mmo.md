@@ -31,6 +31,10 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
    the others (docs/browser-ports.md, "DRESSING"). The inventory too (2026-11-29, the owner: the garage, the skins'
    and the weapons' grids and the inventory "ouverts à tous"): I opens it for every player, the world going on under
    it; a weapon dropped leaves the character and lies on the ground as a dead ped's, seen and taken by the others.
+   The arsenal too (2026-11-29, the owner: everyone gives himself the weapons he wants): ARSENAL typed or "arsenal"
+   sent in the chat opens it for every player; a weapon given is the character's own, as one picked up — saved with
+   its weapons soon after they changed, in its hand as the others see it (the player's state: the weapon held) —; the
+   game not paused under it.
 9. Text chat on T, and names over heads.
 10. A server admin list containing lomchat; only admins may use cheats in the multiplayer, the others are refused.
 Also: combat everywhere (PvP), money / weapons / position kept except on death, a few players (not thousands),
@@ -238,7 +242,7 @@ Files and owners (one agent each during the build-up; headers `mmo.h` = hooks ca
 | mmo_entities.cpp | entities | ambient replication: local entities found by pool scan → netid; ENTITY_STATE for those near any remote player (peds 6 Hz, vehicles 10 Hz within 250 m); puppets (create when the model is loaded, kinematic ProcessControl, interpolation 100 ms behind, CanBeDeleted false); ownership: generation predicate, migration instead of removal, claim on entering a remote car, OWNER handling (puppet ↔ real conversion), law entities (wanted player's police: kept by their owner), car generators link, car parks |
 | mmo_combat.cpp | combat | shooter-authoritative damage (peds, vehicles, tyres, melee impulses, knock-off, car vs ped), shot visuals (bullet traces, sniper bullets, flame shots), projectiles, explosions and fires (each owner damages only its own entities), deaths and kill feed, pickups (dynamic ones created and taken, static ones taken) |
 | mmo_world.cpp | world | clock from the server (CClock), weather (deterministic from the clock + forced var), traffic lights on the shared clock, world cheats as absolute bits + world events, garages (records + locks, door mirror) |
-| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE and DRESSING (typed or "garage" / "dressing" in the chat) everyone's |
+| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points, clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE, DRESSING and ARSENAL (typed or "garage" / "dressing" / "arsenal" in the chat) everyone's |
 
 ### Frame order (one main-loop iteration)
 
@@ -315,7 +319,14 @@ dropped with `key J` or a click on their Drop button): `inventory` (any player's
 administrator's: the player on the last weapon dropped), its state under `inventory` ({ open, listOpen, skin, preview:
 none|loading|ready|failed, selected, inHand (weapon slots), controls (the player's, `DisablePlayerControls`), refused
 (their value when I was last refused), vehicle, screen, drops, last: { weapon, ammo, pickup: none|live|gone, pos },
-cards: [[slot, weapon, ammo, left, top, right, bottom, dropLeft, dropTop, dropRight, dropBottom]] }).
+cards: [[slot, weapon, ammo, left, top, right, bottom, dropLeft, dropTop, dropRight, dropBottom]] });
+the arsenal's (any player's, `src/extras/orthros_arsenal.cpp`): `arsenalmenu`,
+`arsenalpick <weapon>`, `arsenalgive [weapon]`, `arsenalturn <degrees>|off` (a weapon by its id: `colt45`, `m4`,
+`minigun`…; its tabs and orders through `key TAB`, `key S` and the mouse), its state under `arsenal` ({ open, listOpen,
+weapons, selected, preview, models: { ready, loading, failed }, screen, pending, last: { weapon, type, ok, ammo, given
+}, held, carried: [[type, ammo]], copy (the selected weapon's axes and extents), and the grid's — `Cards::Debug`: tab,
+columns, choice, pictures, cards, tabs, choices, place, placeOf }; `held` and `carried` are the player's weapons in
+any game, the free mode's too).
 
 ## 8. Test plan
 
@@ -339,7 +350,13 @@ cards: [[slot, weapon, ammo, left, top, right, bottom, dropLeft, dropTop, dropRi
   not paused), the M4's Drop clicked, the M4 and its rounds on the ground in front of A, seen by B, taken by B on it,
   A's pickup gone; `freeinventory` (alone, the free mode, `--width 1280 --height 720`): I over the paused game, the
   skin's preview ready, a card under the mouse and Enter, J, another weapon in hand, the pickup taken again (two
-  photographs); `freesaves` (alone, the free mode, ~60 s): a save from the pause menu kept in the
+  photographs); `arsenal` (~50 s with the joins, ~20 s its own): the arsenal opened by an ordinary player (the
+  world not paused), the assault rifles' tab clicked, the mouse over the M4's card and its click: an M4 in B's hand,
+  150 rounds more, the arsenal still open; Esc; A sees the M4 in B's hand; B leaves and joins again with it;
+  `freearsenal` (alone, the free mode, ~60 s, ~15 s its own; `--width 1280 --height 720` for its photographs): the
+  grid over the paused game, 33 weapons, the pictures of the cards shown made, the heavy weapons' tab, the minigun
+  turning under the mouse, its click: 500 rounds more, in hand, the grid still open; S by damage; Esc, the game going
+  on; `freesaves` (alone, the free mode, ~60 s): a save from the pause menu kept in the
   browser at once, the page reloaded at once, "Continue" and "Load Game" on it (docs/browser-ports.md, "The free
   mode").
 

@@ -1187,6 +1187,12 @@ built with `mmo-check --scenario vehicles,dressing` (93 s, 16/16).
 `orthros_weapons`) on top of `-plus-r7`'s (2026-11-29). Checked as built with `mmo-check --scenario inventory --admins`
 (61 s: a weapon dropped by A, seen and taken by B).
 
+`revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s patches (the cards' grid shared by the garage, the
+dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the
+ARSENAL code (the bullet below), all under `ORTHROS_EXTRAS`; it also moves the garage's requests to the streaming
+(`AskModel`, `AskModelAgain`, `LetModelGo`) into `orthros_extras.cpp`, the garage's and the arsenal's. Nothing read at
+the start.
+
 The fork's commits make the desktop build a browser one, nothing about a game (all under `__EMSCRIPTEN__`):
 
 - **One thread, the browser's turn**: the game's main loop is kept as it is; with JSPI its
@@ -1302,8 +1308,8 @@ and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of the
 the page starts it as any re3 version (no `modes`).
 
 - **HELP**, a cheat code like the game's (typed while playing, story or free mode): the game pauses under a list of
-  its 64 codes — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and
-  Orthros' `GARAGE` and `DRESSING` (below) — by
+  its 65 codes — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and
+  Orthros' `GARAGE`, `DRESSING` and `ARSENAL` (below) — by
   kind (weapons and health, police, vehicles, traffic and driving, weather and time, pedestrians, Tommy, other),
   sorted, each with what it does, in English or French as the game (the French accents at the codes the game's French
   text uses). The game's fonts and colours: the menu's pink title, the HUD's blue for the kinds, the codes in white,
@@ -1439,6 +1445,39 @@ the page starts it as any re3 version (no `modes`).
     the mouse and Enter, J, another weapon in hand, closed, the player on the pickup takes the pistol and its rounds
     again; 7/7 in 58-85 s, its own steps ~20 s after the free mode's start and fade); photographs in
     `data/proof/vice-city-inventory-2026-11-29/`.
+- **ARSENAL** (`src/extras/orthros_arsenal.cpp`, `revc-orthros-arsenal.patch`), a code too (typed, or its line in
+  HELP's list clicked — "Weapons and health" —; in the shared world also sent in the chat): every weapon one holds —
+  33: the fists, the rocket launcher's rocket, the remote grenades' detonator (given with them, the first one thrown)
+  and the Hunter's cannon left out — in a grid of cards (the garage's, `orthros_cards.h`) over the game paused as
+  HELP's list is (not in the shared world). Tabs above: every weapon ("All", by kind under the kinds' headings), melee
+  (11), pistols (2), submachine guns (4), shotguns (3), assault rifles (2), sniper rifles (2), heavy weapons (4),
+  explosives and thrown ones (4), other (the camera); the order by name, damage, range or rate of fire (S, or the
+  "Sort" buttons; the highest first); the wheel, the arrows, Page Up/Down, Home/End, Tab and Shift+Tab. Each card: the
+  weapon's picture (its model as the game draws it in a hand — the one the game gives the weapon to, its pickup's: the
+  remote grenades' is the `bomb` model —, the minigun with its barrels where `CPed::Render` puts them), its name (the game's own
+  text when it has one — `PISTOL`, `UZI`, `RUGER`…, French names in French —, else Orthros' in English and French:
+  brass knuckles, golf club, nightstick, remote grenades, tear gas, Molotov cocktails, rocket launcher, flame thrower,
+  M60, minigun, camera), its clip and reload ("hand to hand", "thrown" or the camera's film otherwise), and its damage,
+  range and rate of fire as bars against the arsenal's best, from the game's data (`weapon.dat`, `CWeaponInfo`): the
+  damage of a shot, a shotgun's pellets counted (`CWeapon::FireShotgun`'s 3, 3, 5: "5 x 120"); the range in metres;
+  the rate of fire as the shots a minute a player keeps up, its reloads counted — a shot each loop of its firing
+  animation (the loop's start and end, 30 frames a second), or its firing delay when longer or when it has no loop —,
+  none for melee and thrown weapons and the camera. What the player carries of it shows at the picture's top
+  ("Carried: 150", "Sur vous : 150"); the lit card tells which carried weapon of its slot it would replace. The card
+  under the mouse (or chosen with the keys) is lit and its weapon turns in it. A click (or Enter) gives the weapon — at
+  once, or as soon as its models are in (asked before the rest, kept until then; given up after 30 s and 300 frames) —
+  with the ammunition of the game's weapon codes (`THUGSTOOLS`, `PROFESSIONALTOOLS`, `NUTTERTOOLS`; 150 for the Uzi as
+  the Tec 9, 500 for the M60 as the minigun, 10 tear gas as the grenades, 36 photographs for the camera, its film),
+  as a pickup gives it (`GiveWeapon`: one weapon a slot, the one there replaced, the ammunition of shotguns, submachine
+  guns and rifles kept), in the player's hand at once unless seated, with the sound of a weapon bought in a shop; the
+  arsenal stays open for another one, Esc closes it. Not counted as a cheat, as the game's weapon codes are not. The
+  pictures are the grid's (each weapon drawn once into a texture of its own, kept for the session); a weapon's models
+  are asked of the streaming when its card is first wanted and kept while the arsenal is open (33 small models). A
+  weapon lies on its side along its vertices' principal directions, each snapped to its model's axis within 22.5° (the
+  flame thrower and the minigun lie askew in the hand's frame): a gun's barrel to the right — the axis nearest the
+  hand's forward, where `weapon.dat` puts the muzzles — and its top up, anything else along its longest spread with
+  its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
+  cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

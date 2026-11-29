@@ -1,0 +1,1543 @@
+diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
+index d4228da9..ba32045a 100644
+--- a/src/core/Pad.cpp
++++ b/src/core/Pad.cpp
+@@ -1657,6 +1657,11 @@ void CPad::AddToPCCheatString(char c)
+ 		KeyBoardCheatString[0] = ' ';
+ 		OrthrosExtras::ToggleGarage();
+ 	}
++	// "ARSENAL"
++	if (!_CHEATCMP("LANESRA")) {
++		KeyBoardCheatString[0] = ' ';
++		OrthrosExtras::ToggleArsenal();
++	}
+ #endif
+ 
+ #undef _CHEATCMP
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index a345beb1..3b338bca 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -7,7 +7,8 @@
+ //     player's vehicle when there is one, whatever the wanted level;
+ //   - the cheats' gate: only administrators cheat in a shared world; their world cheats go through the world module,
+ //     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world; the
+-//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other.
++//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other; the arsenal
++//     ("ARSENAL", the same) too, its weapons the player's own, in its hand as the others see it.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -259,7 +260,7 @@ FeedCheat(const char *code)
+ }
+ 
+ // In a shared world, every character typed comes here first: "teleport" opens the list for everyone, HELP its list,
+-// GARAGE the garage (everyone's too);
++// GARAGE the garage and ARSENAL the arsenal (everyone's too);
+ // the other players' cheats go no further — not one reaches the game's reader, a code of HELP's list refused aloud —;
+ // an administrator's slow or fast motion is refused, a world cheat sent to the server (the world module), a personal
+ // one left to the game.
+@@ -290,6 +291,11 @@ CheatString(char *reversed)
+ 		OrthrosExtras::ToggleGarage();
+ 		return true;
+ 	}
++	if (code && strcmp(code, "ARSENAL") == 0) {
++		reversed[0] = ' ';
++		OrthrosExtras::ToggleArsenal();
++		return true;
++	}
+ 	if (!IsAdmin()) {
+ 		if (code) {
+ 			reversed[0] = ' ';
+@@ -578,7 +584,7 @@ UpdateControls(void)
+ 	controlsOff = off;
+ }
+ 
+-// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage; an administrator's cheat code is typed for the cheats' reader — in a
++// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage, "arsenal" the arsenal; an administrator's cheat code is typed for the cheats' reader — in a
+ // shared world T opens the chat, so a code with a T in it is typed here; one begun with the chat's own letter lost that
+ // letter to it, put back —; anything else is said to everyone)
+ static void
+@@ -627,6 +633,10 @@ Submit(const char *latin1)
+ 				OrthrosExtras::ToggleGarage();
+ 				return;
+ 			}
++			if (strcmp(candidates[i], "ARSENAL") == 0) {
++				OrthrosExtras::ToggleArsenal();
++				return;
++			}
+ 			// (codes are the administrators' only: anyone else's line that spells one is said, not refused and lost)
+ 			if (IsAdmin() && IsCheatCode(candidates[i])) {
+ 				FeedCheat(candidates[i]);
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index cfac2ac5..e4d05643 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1207,6 +1207,7 @@ PlayerCommand(const char *cmd)
+ 		"join", "leave", "menu", "lobby", "mpmenu", "mpcreate", "mpplay", "mpskin", "mpdelete",
+ 		"say", "chatopen", "teleport", "cheat", "walk", "sprint", "jump", "crouch", "stop", "population", "garage",
+ 		"garagemenu", "garagepick", "garagecolour", "garageturn", "garagespawn",
++		"arsenalmenu", "arsenalpick", "arsenalturn", "arsenalgive",
+ 		"time", "weather", "worldcheat",
+ 	};
+ 	for (const char *w : words) {
+@@ -1248,7 +1249,8 @@ TestStep(double now)
+ 		return;
+ 	}
+ 	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
+-	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd))
++	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
++	    OrthrosExtras::ArsenalTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1394,6 +1396,7 @@ PublishDebug(double now)
+ 	World_Debug();
+ 	Social_Debug();
+ 	OrthrosExtras::GarageDebug();
++	OrthrosExtras::ArsenalDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+new file mode 100644
+index 00000000..edf6990a
+--- /dev/null
++++ b/src/extras/orthros_arsenal.cpp
+@@ -0,0 +1,1174 @@
++// The arsenal (the ARSENAL code, typed while playing or chosen in HELP's list): every weapon of the game one can hold,
++// in a grid of cards over the game paused as HELP's list pauses it (the cards' grid is the garage's and the dressing's
++// too: orthros_cards.cpp; this file is what is a weapon's):
++//   - a card for each weapon — its picture (its model, as the game draws it in a hand), its name (the game's own text
++//     when it has one, in its language), what its clip holds and how long it takes to reload, its damage, range and
++//     rate of fire as bars against the arsenal's best —, every one or a kind's (the tabs above: melee, pistols,
++//     submachine guns, shotguns, assault rifles, sniper rifles, heavy weapons, explosives and thrown ones, other), by
++//     name (by kind first, under their headings, when every weapon is shown), by damage, range or rate of fire (S, or
++//     the buttons); the card under the mouse, or chosen with the keys, is lit and its weapon turns in its picture;
++//   - its figures are the game's (data/weapon.dat, CWeaponInfo): the damage of a shot — a shotgun's pellets, the
++//     game's FireShotgun, all counted —, the range, the clip, the reload; the rate of fire is the shots a minute a
++//     player keeps up, the clip's reloads counted: one shot each loop of its firing animation (the game's loop start
++//     and end, at its 30 frames a second), or its firing delay when longer or when it has no loop (shotguns, the flame
++//     thrower, the rocket launcher). Melee and thrown weapons and the camera have none;
++//   - a click on a card (or Enter) gives the player its weapon — at once, or as soon as its models are loaded —, with the
++//     ammunition the game's weapon codes give it (THUGSTOOLS, PROFESSIONALTOOLS, NUTTERTOOLS; for the four they give
++//     not, 150 for the Uzi as the Tec 9, 500 for the M60 as the minigun, 10 tear gas as the grenades, 36 photographs —
++//     a camera's film, the game's own); in the player's hand at once (unless seated), the purchase's sound of the
++//     game's shops; the arsenal stays open, for another one: Esc closes it. A weapon of a kind already carried takes
++//     its place, as a pickup's does (one weapon a slot; the ammunition of shotguns, submachine guns and rifles kept);
++//   - left out: the fists (nothing to give), the rocket launcher's rocket, the remote grenades' detonator (given with
++//     them, the first one thrown) and the Hunter's cannon (a helicopter's).
++// In a shared world the arsenal is everyone's, without limit, and does not pause the game; the weapon given is the
++// player's own as a weapon picked up is: its character's (saved on the server with the others soon after it changed:
++// mmo_session's signature), in its hand as the others see it (the player's state: the weapon held, mmo_players).
++// The pictures and the turning weapon are drawn as the garage draws its vehicles (the cards' module makes the pictures;
++// a copy of the weapon's model in front of the game's camera, with a menu's light — OrthrosExtras' preview helpers);
++// its models are asked of the streaming when its card is first wanted and kept while the arsenal is open (33 small
++// models). A weapon's copy lies on its side, along its vertices' principal directions: a gun's barrel to the right and
++// its top up, anything else its grip (its model's origin, where the hand holds it) at the left and below; the minigun
++// with its barrels where the game puts them in a hand (CPed::Render).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#include "orthros_cards.h"
++#include "mmo_internal.h"
++#include "main.h"
++#include "Font.h"
++#include "Sprite2d.h"
++#include "Frontend.h"
++#include "Text.h"
++#include "Pad.h"
++#include "Timer.h"
++#include "Hud.h"
++#include "Streaming.h"
++#include "ModelInfo.h"
++#include "ModelIndices.h"
++#include "WeaponModelInfo.h"
++#include "WeaponInfo.h"
++#include "Weapon.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "DMAudio.h"
++#include "Lights.h"
++#include "skeleton.h"
++
++namespace OrthrosExtras
++{
++static bool
++French()
++{
++	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
++}
++
++static const char *
++Tr(const char *en, const char *fr)
++{
++	return French() ? fr : en;
++}
++
++// ---------------------------------------------------------------- the weapons
++enum {
++	KIND_MELEE, KIND_PISTOL, KIND_SMG, KIND_SHOTGUN, KIND_RIFLE, KIND_SNIPER, KIND_HEAVY, KIND_THROWN, KIND_OTHER, NUM_KINDS
++};
++static const char *const kindNames[NUM_KINDS][2] = {
++	{ "Melee", "Mêlée" },
++	{ "Pistols", "Pistolets" },
++	{ "Submachine guns", "Pistolets-mitrailleurs" },
++	{ "Shotguns", "Fusils à pompe" },
++	{ "Assault rifles", "Fusils d'assaut" },
++	{ "Sniper rifles", "Fusils de précision" },
++	{ "Heavy weapons", "Armes lourdes" },
++	{ "Explosives and thrown", "Explosifs et lancers" },
++	{ "Other", "Autres" },
++};
++// (the grid's tabs: every weapon, then each kind by a short name)
++static const char *const tabNames[NUM_KINDS + 1][2] = {
++	{ "All", "Toutes" }, { "Melee", "Mêlée" }, { "Pistols", "Pistolets" }, { "SMGs", "Mitraillettes" },
++	{ "Shotguns", "Pompes" }, { "Rifles", "Fusils d'assaut" }, { "Snipers", "Précision" }, { "Heavy", "Lourdes" },
++	{ "Explosives", "Explosifs" }, { "Other", "Autres" },
++};
++
++// (each by its type; its name the game's own text when it has one — its key —, else Orthros' in English and French;
++// the ammunition given; a shotgun's pellets, the game's FireShotgun's; its name for the checks)
++struct WeaponDef { int8 type; int8 kind; const char *key, *en, *fr; int16 ammo; int8 pellets; const char *id; };
++static const WeaponDef weapons[] = {
++	{ WEAPONTYPE_BRASSKNUCKLE, KIND_MELEE, nil, "Brass knuckles", "Poing américain", 1, 1, "brassknuckle" },
++	{ WEAPONTYPE_SCREWDRIVER, KIND_MELEE, "SCREWD", "Screwdriver", "Tournevis", 1, 1, "screwdriver" },
++	{ WEAPONTYPE_GOLFCLUB, KIND_MELEE, nil, "Golf club", "Club de golf", 1, 1, "golfclub" },
++	{ WEAPONTYPE_NIGHTSTICK, KIND_MELEE, nil, "Nightstick", "Matraque", 1, 1, "nightstick" },
++	{ WEAPONTYPE_KNIFE, KIND_MELEE, "KNIFE", "Knife", "Couteau", 1, 1, "knife" },
++	{ WEAPONTYPE_BASEBALLBAT, KIND_MELEE, "BASEBAT", "Baseball bat", "Batte de baseball", 1, 1, "baseballbat" },
++	{ WEAPONTYPE_HAMMER, KIND_MELEE, "HAMMER", "Hammer", "Marteau", 1, 1, "hammer" },
++	{ WEAPONTYPE_CLEAVER, KIND_MELEE, "CLEVER", "Meat cleaver", "Couperet", 1, 1, "cleaver" },
++	{ WEAPONTYPE_MACHETE, KIND_MELEE, "MACHETE", "Machete", "Machette", 1, 1, "machete" },
++	{ WEAPONTYPE_KATANA, KIND_MELEE, "KATANA", "Katana", "Katana", 1, 1, "katana" },
++	{ WEAPONTYPE_CHAINSAW, KIND_MELEE, "CHAINSA", "Chainsaw", "Tronçonneuse", 1, 1, "chainsaw" },
++	{ WEAPONTYPE_COLT45, KIND_PISTOL, "PISTOL", "Pistol", "Pistolet", 100, 1, "colt45" },
++	{ WEAPONTYPE_PYTHON, KIND_PISTOL, "PYTHON", ".357", ".357", 40, 1, "python" },
++	{ WEAPONTYPE_TEC9, KIND_SMG, "TEC9", "Tec 9", "Tec 9", 150, 1, "tec9" },
++	{ WEAPONTYPE_UZI, KIND_SMG, "UZI", "Uz-1", "Uz-1", 150, 1, "uzi" },
++	{ WEAPONTYPE_SILENCED_INGRAM, KIND_SMG, "INGRAM", "Mac", "Mac", 100, 1, "ingram" },
++	{ WEAPONTYPE_MP5, KIND_SMG, "MP5", "MP", "MP", 100, 1, "mp5" },
++	{ WEAPONTYPE_SHOTGUN, KIND_SHOTGUN, "SHOTGN1", "Shotgun", "Fusil à pompe", 50, 3, "shotgun" },
++	{ WEAPONTYPE_SPAS12_SHOTGUN, KIND_SHOTGUN, "SHOTGN2", "S.P.A.S. 12", "S.P.A.S. 12", 30, 3, "spas12" },
++	{ WEAPONTYPE_STUBBY_SHOTGUN, KIND_SHOTGUN, "SHOTGN3", "Stubby shotgun", "Fusil à pompe Stubby", 25, 5, "stubby" },
++	{ WEAPONTYPE_M4, KIND_RIFLE, "M4", "M4", "M4", 150, 1, "m4" },
++	{ WEAPONTYPE_RUGER, KIND_RIFLE, "RUGER", "Kruger", "Kruger", 120, 1, "ruger" },
++	{ WEAPONTYPE_SNIPERRIFLE, KIND_SNIPER, "SNIPE", "Sniper rifle", "Fusil à lunette", 25, 1, "sniper" },
++	{ WEAPONTYPE_LASERSCOPE, KIND_SNIPER, "LASER", ".308 Sniper", ".308 Lunette", 21, 1, "laserscope" },
++	{ WEAPONTYPE_ROCKETLAUNCHER, KIND_HEAVY, nil, "Rocket launcher", "Lance-roquettes", 5, 1, "rocketlauncher" },
++	{ WEAPONTYPE_FLAMETHROWER, KIND_HEAVY, nil, "Flame thrower", "Lance-flammes", 200, 1, "flamethrower" },
++	{ WEAPONTYPE_M60, KIND_HEAVY, nil, "M60", "M60", 500, 1, "m60" },
++	{ WEAPONTYPE_MINIGUN, KIND_HEAVY, nil, "Minigun", "Minigun", 500, 1, "minigun" },
++	{ WEAPONTYPE_GRENADE, KIND_THROWN, "GRENADE", "Grenades", "Grenades", 10, 1, "grenade" },
++	{ WEAPONTYPE_DETONATOR_GRENADE, KIND_THROWN, nil, "Remote grenades", "Grenades télécommandées", 10, 1, "detonategrenade" },
++	{ WEAPONTYPE_TEARGAS, KIND_THROWN, nil, "Tear gas", "Gaz lacrymogène", 10, 1, "teargas" },
++	{ WEAPONTYPE_MOLOTOV, KIND_THROWN, nil, "Molotov cocktails", "Cocktails Molotov", 10, 1, "molotov" },
++	{ WEAPONTYPE_CAMERA, KIND_OTHER, nil, "Camera", "Appareil photo", 36, 1, "camera" },
++};
++enum { NUM_WEAPONS = ARRAY_SIZE(weapons), MAX_ITEMS = NUM_WEAPONS + NUM_KINDS };
++
++static CWeaponInfo *
++Info(int32 w)
++{
++	return CWeaponInfo::GetWeaponInfo((eWeaponType)weapons[w].type);
++}
++
++// (its figures, from the game's data once it is loaded; the arsenal's best of each)
++static struct {
++	bool known;
++	int32 picture[NUM_WEAPONS]; // the model its picture shows: the one the game gives its weapon to (its pickup's), -1 if none
++	float damage[NUM_WEAPONS], range[NUM_WEAPONS], rate[NUM_WEAPONS]; // a shot's, m, shots a minute (0: none)
++	float maxDamage, maxRange, maxRate;
++} data;
++
++// (the shots a minute a player keeps up: a shot each loop of its firing animation — or each firing delay, when longer or
++// without a loop (LoadWeaponData: loops end before the frame 98) —, a reload each clip; none for melee, a thrown
++// weapon, the camera)
++static float
++RateOfFire(const CWeaponInfo *info)
++{
++	if (info->m_eWeaponFire == WEAPON_FIRE_MELEE || info->m_eWeaponFire == WEAPON_FIRE_CAMERA || info->IsFlagSet(WEAPONFLAG_THROW))
++		return 0.0f;
++	const float loop = info->m_fAnimLoopEnd < 98.0f / 30.0f ? (info->m_fAnimLoopEnd - info->m_fAnimLoopStart) * 1000.0f : 0.0f;
++	const float period = Max(Max(loop, (float)info->m_nFiringRate), 1.0f);
++	const float clip = (float)Max(1, info->m_nAmountofAmmunition);
++	return 60000.0f * clip / (clip * period + (float)info->m_nReload);
++}
++
++static void
++KnowWeapons(void)
++{
++	if (data.known)
++		return;
++	data.known = true;
++	for (int32 w = 0; w < NUM_WEAPONS; w++) {
++		CWeaponInfo *info = Info(w);
++		// (its own model: the remote grenades' is the second, the grenades' their first — LoadWeaponData gives each model
++		// its weapon, what a pickup of it gives)
++		data.picture[w] = -1;
++		const int32 models[2] = { info->m_nModelId, info->m_nModel2Id };
++		for (int32 m : models) {
++			CBaseModelInfo *mi = m >= 0 ? CModelInfo::GetModelInfo(m) : nil;
++			if (data.picture[w] < 0 && mi && mi->GetModelType() == MITYPE_WEAPON &&
++			    ((CWeaponModelInfo *)mi)->GetWeaponInfo() == (eWeaponType)weapons[w].type)
++				data.picture[w] = m;
++		}
++		if (data.picture[w] < 0 && info->m_nModelId >= 0)
++			data.picture[w] = info->m_nModelId;
++		data.damage[w] = (float)info->m_nDamage * weapons[w].pellets;
++		data.range[w] = info->m_fRange;
++		data.rate[w] = RateOfFire(info);
++		data.maxDamage = Max(data.maxDamage, data.damage[w]);
++		data.maxRange = Max(data.maxRange, data.range[w]);
++		data.maxRate = Max(data.maxRate, data.rate[w]);
++	}
++}
++
++// (its label: the game's name for it, else Orthros')
++static void
++Label(int32 w, wchar *out, int32 size)
++{
++	out[0] = 0;
++	const wchar *name = weapons[w].key ? TheText.Get(weapons[w].key) : nil;
++	// (a key the game's text lacks comes back empty, or as "<key> missing": Orthros' name then — the game's own names
++	// never start with their keys but the M4's, the same)
++	bool own = name == nil || name[0] == 0;
++	if (!own) {
++		int32 k = 0;
++		while (weapons[w].key[k] && name[k] == (wchar)weapons[w].key[k])
++			k++;
++		own = weapons[w].key[k] == 0;
++	}
++	if (own) {
++		GameText(Tr(weapons[w].en, weapons[w].fr), out, size);
++		return;
++	}
++	int32 n = 0;
++	for (; name[n] && n < size - 1; n++)
++		out[n] = name[n];
++	out[n] = 0;
++}
++
++// (case-blind order of the labels, the game's text)
++static int32
++Compare(const wchar *a, const wchar *b)
++{
++	for (;; a++, b++) {
++		wchar x = *a >= 'a' && *a <= 'z' ? *a - 32 : *a, y = *b >= 'a' && *b <= 'z' ? *b - 32 : *b;
++		if (x != y || x == 0)
++			return (int32)x - (int32)y;
++	}
++}
++
++// (the player's: the ammunition it carries of that weapon, -1 if it carries none)
++static int32
++Carried(int32 w)
++{
++	CPlayerPed *ped = FindPlayerPed();
++	if (ped == nil)
++		return -1;
++	const CWeapon &weapon = ped->GetWeapon(Info(w)->m_nWeaponSlot);
++	return weapon.m_eWeaponType == weapons[w].type ? weapon.m_nAmmoTotal : -1;
++}
++
++// ---------------------------------------------------------------- giving a weapon
++static void
++Tell(const char *en, const char *fr)
++{
++	static wchar text[128];
++	GameText(Tr(en, fr), text, ARRAY_SIZE(text));
++	CHud::SetHelpMessage(text, true);
++}
++
++// (its models: the second the minigun's barrels, the remote grenades' detonator; both loaded before the game gives it,
++// as GiveDelayedWeapon waits for them)
++static bool
++ModelsLoaded(int32 w)
++{
++	const CWeaponInfo *info = Info(w);
++	return (info->m_nModelId < 0 || CStreaming::HasModelLoaded(info->m_nModelId)) &&
++	       (info->m_nModel2Id < 0 || CStreaming::HasModelLoaded(info->m_nModel2Id));
++}
++
++static struct {
++	int32 weapon = -1; // (the last one given: its index in `weapons`)
++	bool ok;
++	int32 ammo;        // (what the player carried of it then)
++	int32 given;       // (weapons given since the start: the checks')
++} last;
++
++// (given as a pickup gives it — GiveWeapon: a weapon of its slot replaced, the ammunition of a mergeable slot kept —,
++// in the player's hand unless seated, the shops' sound)
++static bool
++GiveNow(int32 w)
++{
++	last.weapon = w;
++	last.ok = false;
++	CPlayerPed *ped = FindPlayerPed();
++	if (ped == nil || ped->DyingOrDead() || CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING) {
++		Tell("Not now", "Pas maintenant");
++		return false;
++	}
++	const eWeaponType type = (eWeaponType)weapons[w].type;
++	ped->GiveWeapon(type, weapons[w].ammo, true);
++	if (!ped->bInVehicle)
++		ped->MakeChangesForNewWeapon(type);
++	DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, 0);
++	last.ok = true;
++	last.ammo = Carried(w);
++	last.given++;
++	debug("Orthros arsenal: %s given (%d)\n", weapons[w].id, last.ammo);
++	return true;
++}
++
++// (the weapons chosen before their models were loaded: asked of the streaming — before the rest, kept until then —,
++// given as soon as they are, in the order chosen; given up after 30 s and 300 frames both, as a preview)
++static const double GIVE_UP_MS = 30000.0;
++static const int32 GIVE_UP_FRAMES = 300;
++enum { MAX_PENDING = 4 };
++static struct Pending {
++	int32 weapon = -1;
++	int32 frames;
++	double since;
++	PreviewAsked asked[2];
++} pending[MAX_PENDING];
++
++static void
++AskModels(Pending &p)
++{
++	const CWeaponInfo *info = Info(p.weapon);
++	p.asked[0] = info->m_nModelId >= 0 ? AskModel(info->m_nModelId) : PreviewAsked();
++	p.asked[1] = info->m_nModel2Id >= 0 ? AskModel(info->m_nModel2Id) : PreviewAsked();
++}
++
++static void
++EndPending(Pending &p)
++{
++	if (p.weapon < 0)
++		return;
++	const CWeaponInfo *info = Info(p.weapon);
++	if (info->m_nModelId >= 0)
++		LetModelGo(info->m_nModelId, p.asked[0]);
++	if (info->m_nModel2Id >= 0)
++		LetModelGo(info->m_nModel2Id, p.asked[1]);
++	p = Pending();
++}
++
++static bool
++IsPending(int32 w)
++{
++	for (const Pending &p : pending)
++		if (p.weapon == w)
++			return true;
++	return false;
++}
++
++static void
++Give(int32 w)
++{
++	if (w < 0 || w >= NUM_WEAPONS || IsPending(w))
++		return;
++	if (ModelsLoaded(w)) {
++		GiveNow(w);
++		return;
++	}
++	Pending *p = nil;
++	for (Pending &q : pending)
++		if (q.weapon < 0) {
++			p = &q;
++			break;
++		}
++	if (p == nil) {
++		Tell("Wait a moment", "Un instant");
++		return;
++	}
++	p->weapon = w;
++	p->frames = 0;
++	p->since = OrthrosMmo::Now();
++	AskModels(*p);
++	last.weapon = w;
++	last.ok = false;
++}
++
++// (once a frame: those whose models are in given, in the order chosen; the game paused, the streaming's requests read
++// by the arsenal itself, as the garage reads its own)
++static void
++ProcessPending(void)
++{
++	bool any = false;
++	for (const Pending &p : pending)
++		any |= p.weapon >= 0;
++	if (!any)
++		return;
++	if (CTimer::GetIsPaused())
++		CStreaming::LoadRequestedModels();
++	for (;;) {
++		Pending *first = nil;
++		for (Pending &p : pending)
++			if (p.weapon >= 0 && (first == nil || p.since < first->since))
++				first = &p;
++		if (first == nil)
++			return;
++		if (ModelsLoaded(first->weapon)) {
++			const int32 w = first->weapon;
++			GiveNow(w);
++			EndPending(*first);
++			continue;
++		}
++		break;
++	}
++	for (Pending &p : pending) {
++		if (p.weapon < 0)
++			continue;
++		if (++p.frames > GIVE_UP_FRAMES && OrthrosMmo::Now() - p.since > GIVE_UP_MS) {
++			Tell("That weapon could not be loaded", "Cette arme n'a pas pu être chargée");
++			EndPending(p);
++			continue;
++		}
++		const CWeaponInfo *info = Info(p.weapon);
++		if (info->m_nModelId >= 0)
++			AskModelAgain(info->m_nModelId);
++		if (info->m_nModel2Id >= 0)
++			AskModelAgain(info->m_nModel2Id);
++	}
++}
++
++// ---------------------------------------------------------------- a weapon's copy, drawn
++// (its model's copy, and the minigun's barrels'; its own axes — its length, its height, its thickness — and its extent
++// along them)
++struct WeaponCopy {
++	int32 weapon = -1;
++	int32 models[2] = { -1, -1 };
++	RpAtomic *atomics[2] = { nil, nil };
++	CMatrix barrels;  // (the second's place in the first's frame)
++	CVector axes[3];  // (unit vectors in its model's frame: across, up, towards the viewer)
++	float half[3];    // (its half extent along each)
++	float middle[3];  // (its middle along each, from its model's origin)
++	int32 vertices;   // (the checks')
++};
++
++// (the models a weapon's copy is made of: its picture's, and the minigun's barrels — CPed::AddWeaponModel's)
++static int32
++CopyModels(int32 w, int32 models[2])
++{
++	models[0] = data.picture[w];
++	models[1] = models[0] == MI_MINIGUN ? MI_MINIGUN2 : -1;
++	return models[0] < 0 ? 0 : models[1] < 0 ? 1 : 2;
++}
++
++// (each vertex of an atomic where its place puts it in the copy's frame, to `visit`)
++template <typename F>
++static void
++ForVertices(RpAtomic *atomic, const CMatrix &place, F visit)
++{
++	RpGeometry *geo = atomic ? RpAtomicGetGeometry(atomic) : nil;
++	if (geo == nil || geo->numMorphTargets < 1) // (librw's: fakerw has no RpGeometryGetNumMorphTargets)
++		return;
++	const RwV3d *vertices = RpMorphTargetGetVertices(RpGeometryGetMorphTarget(geo, 0));
++	const int32 n = vertices ? RpGeometryGetNumVertices(geo) : 0;
++	for (int32 i = 0; i < n; i++)
++		visit(place * CVector(vertices[i].x, vertices[i].y, vertices[i].z));
++}
++
++// (a symmetric 3 x 3 matrix's eigenvectors — its columns —, by Jacobi's rotations; their eigenvalues on its diagonal)
++static void
++Eigen(float a[3][3], float v[3][3])
++{
++	for (int32 i = 0; i < 3; i++)
++		for (int32 j = 0; j < 3; j++)
++			v[i][j] = i == j ? 1.0f : 0.0f;
++	for (int32 sweep = 0; sweep < 12; sweep++)
++		for (int32 p = 0; p < 2; p++)
++			for (int32 q = p + 1; q < 3; q++) {
++				if (Abs(a[p][q]) < 1e-12f)
++					continue;
++				const float theta = 0.5f * atan2f(2.0f * a[p][q], a[q][q] - a[p][p]), c = Cos(theta), s = Sin(theta);
++				for (int32 k = 0; k < 3; k++) { // (A J)
++					const float kp = a[k][p], kq = a[k][q];
++					a[k][p] = c * kp - s * kq;
++					a[k][q] = s * kp + c * kq;
++				}
++				for (int32 k = 0; k < 3; k++) { // (J^T A J)
++					const float pk = a[p][k], qk = a[q][k];
++					a[p][k] = c * pk - s * qk;
++					a[q][k] = s * pk + c * qk;
++				}
++				for (int32 k = 0; k < 3; k++) {
++					const float kp = v[k][p], kq = v[k][q];
++					v[k][p] = c * kp - s * kq;
++					v[k][q] = s * kp + c * kq;
++				}
++			}
++}
++
++// (a direction within 22.5 degrees of one of its model's axes: that axis — a weapon built along them is shown square,
++// its grip or magazine tilting its spread up to 20 degrees)
++static CVector
++Snapped(const CVector &d)
++{
++	const float c[3] = { d.x, d.y, d.z };
++	for (int32 i = 0; i < 3; i++)
++		if (Abs(c[i]) > 0.924f) {
++			const float s = c[i] < 0.0f ? -1.0f : 1.0f;
++			return CVector(i == 0 ? s : 0.0f, i == 1 ? s : 0.0f, i == 2 ? s : 0.0f);
++		}
++	return d;
++}
++
++// Its axes: its vertices' principal directions, each its model's own axis when it is near one (most weapons are built
++// along them; the flame thrower and the minigun lie askew in the hand's frame). A gun's length is the one nearest the
++// hand's forward, its model's x — where weapon.dat puts the guns' muzzles (an Uzi's magazine is longer than its barrel)
++// —, its muzzle to the right, its top up (the muzzles above the hand: z); anything else lies along its longest spread,
++// the next one up, its grip, its model's origin, where the hand holds it, at the left and below.
++static void
++Measure(WeaponCopy &c, bool gun)
++{
++	CMatrix identity;
++	identity.SetUnity();
++	const CMatrix *places[2] = { &identity, &c.barrels };
++	CVector sum(0.0f, 0.0f, 0.0f);
++	int32 n = 0;
++	for (int32 i = 0; i < 2; i++)
++		ForVertices(c.atomics[i], *places[i], [&](const CVector &p) { sum += p; n++; });
++	if (n == 0) {
++		c.axes[0] = CVector(1.0f, 0.0f, 0.0f);
++		c.axes[1] = CVector(0.0f, 0.0f, 1.0f);
++		c.axes[2] = CVector(0.0f, -1.0f, 0.0f);
++		c.half[0] = c.half[1] = c.half[2] = 0.2f;
++		c.middle[0] = c.middle[1] = c.middle[2] = 0.0f;
++		return;
++	}
++	c.vertices = n;
++	const CVector mean = sum / (float)n;
++	float cov[3][3] = { { 0.0f } }, vec[3][3];
++	for (int32 i = 0; i < 2; i++)
++		ForVertices(c.atomics[i], *places[i], [&](const CVector &p) {
++			const float d[3] = { p.x - mean.x, p.y - mean.y, p.z - mean.z };
++			for (int32 r = 0; r < 3; r++)
++				for (int32 k = 0; k < 3; k++)
++					cov[r][k] += d[r] * d[k];
++		});
++	Eigen(cov, vec);
++	int32 order[3] = { 0, 1, 2 }; // (by spread, the widest first)
++	for (int32 i = 0; i < 3; i++)
++		for (int32 j = i + 1; j < 3; j++)
++			if (cov[order[j]][order[j]] > cov[order[i]][order[i]]) {
++				const int32 t = order[i];
++				order[i] = order[j];
++				order[j] = t;
++			}
++	if (gun) {
++		// (the length nearest x, then the height nearest z)
++		for (int32 i = 1; i < 3; i++)
++			if (Abs(vec[0][order[i]]) > Abs(vec[0][order[0]])) {
++				const int32 t = order[0];
++				order[0] = order[i];
++				order[i] = t;
++			}
++		if (Abs(vec[2][order[2]]) > Abs(vec[2][order[1]])) {
++			const int32 t = order[1];
++			order[1] = order[2];
++			order[2] = t;
++		}
++	}
++	CVector length = Snapped(CVector(vec[0][order[0]], vec[1][order[0]], vec[2][order[0]]));
++	length.Normalise();
++	CVector height = Snapped(CVector(vec[0][order[1]], vec[1][order[1]], vec[2][order[1]]));
++	height = height - length * DotProduct(height, length);
++	height.Normalise();
++	// (its extent along them, from its origin)
++	float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
++	CVector axes[3] = { length, height, CrossProduct(length, height) };
++	for (int32 i = 0; i < 2; i++)
++		ForVertices(c.atomics[i], *places[i], [&](const CVector &p) {
++			for (int32 k = 0; k < 3; k++) {
++				const float t = DotProduct(p, axes[k]);
++				lo[k] = Min(lo[k], t);
++				hi[k] = Max(hi[k], t);
++			}
++		});
++	// (a gun's muzzle to the right and its top up; anything else's grip at the left and below: the longer part of each
++	// beyond the origin to the right, up)
++	for (int32 k = 0; k < 2; k++)
++		if (gun ? (k == 0 ? axes[k].x : axes[k].z) < 0.0f : lo[k] + hi[k] < 0.0f) {
++			axes[k] = -axes[k];
++			const float t = lo[k];
++			lo[k] = -hi[k];
++			hi[k] = -t;
++		}
++	axes[2] = CrossProduct(axes[0], axes[1]);
++	lo[2] = 1e9f;
++	hi[2] = -1e9f;
++	for (int32 i = 0; i < 2; i++)
++		ForVertices(c.atomics[i], *places[i], [&](const CVector &p) {
++			const float t = DotProduct(p, axes[2]);
++			lo[2] = Min(lo[2], t);
++			hi[2] = Max(hi[2], t);
++		});
++	for (int32 k = 0; k < 3; k++) {
++		c.axes[k] = axes[k];
++		c.half[k] = Max(0.005f, (hi[k] - lo[k]) * 0.5f);
++		c.middle[k] = (hi[k] + lo[k]) * 0.5f;
++	}
++}
++
++static void
++FreeCopy(WeaponCopy &c)
++{
++	for (int32 i = 0; i < 2; i++) {
++		if (c.atomics[i] == nil)
++			continue;
++		RwFrame *frame = RpAtomicGetFrame(c.atomics[i]);
++		RpAtomicDestroy(c.atomics[i]);
++		if (frame)
++			RwFrameDestroy(frame);
++		CModelInfo::GetModelInfo(c.models[i])->RemoveRef();
++	}
++	c = WeaponCopy();
++}
++
++// (a copy of a weapon whose models are loaded: false if the game has none of them)
++static bool
++BuildCopy(WeaponCopy &c, int32 w)
++{
++	FreeCopy(c);
++	c.weapon = w;
++	const int32 n = CopyModels(w, c.models);
++	for (int32 i = 0; i < n; i++) {
++		CBaseModelInfo *mi = CModelInfo::GetModelInfo(c.models[i]);
++		RpAtomic *atomic = mi ? (RpAtomic *)mi->CreateInstance() : nil;
++		if (atomic == nil)
++			break;
++		mi->AddRef();
++		c.atomics[i] = atomic;
++	}
++	if (c.atomics[0] == nil) {
++		FreeCopy(c);
++		return false;
++	}
++	// (the barrels where CPed::Render puts them, not spinning: its vecTestTemp's -1 each)
++	c.barrels.SetRotateX(0.0f);
++	c.barrels.Rotate(DEGTORAD(4.477f), DEGTORAD(-29.731f), DEGTORAD(-1.064f));
++	c.barrels.GetPosition() += CVector(0.829f, -0.001f, 0.226f);
++	Measure(c, data.rate[w] > 0.0f);
++	return true;
++}
++
++// (the copy filling the panel whatever its turn, its middle at the panel's: on its side — its axes across, up and
++// towards the viewer —, leaning back a little, turned `angle` degrees about the panel's upright from that side; on the
++// screen over the game — the panel in its pixels —, or into a picture by the camera drawing it — the panel in the
++// picture's. A small one is drawn larger a little farther: in front of the cameras' near planes, its light's strength
++// as it was — the game's shader scales its normals with it)
++static const float WEAPON_LEAN = 12.0f, NEAREST = 2.0f;
++
++static void
++RenderCopy(WeaponCopy &c, float left, float top, float right, float bottom, float angle, RwCamera *camera = nil)
++{
++	PreviewView view;
++	if (c.atomics[0] == nil || !PreviewCamera(&view, camera))
++		return;
++	const float lean = DEGTORAD(WEAPON_LEAN), a = DEGTORAD(angle);
++	// (turning about its upright, it spans its length and thickness's diagonal across, and its height plus that lean up)
++	const float across = Sqrt(c.half[0] * c.half[0] + c.half[2] * c.half[2]), tall = c.half[1] * Cos(lean) + across * Sin(lean);
++	const float pixelsPerMetre = Min((right - left) / (2.0f * across), (bottom - top) / (2.0f * tall)) * 0.92f;
++	const float needed = view.height / (2.0f * pixelsPerMetre * view.viewY), distance = Max(needed, NEAREST), scale = distance / needed;
++	const CVector at = PreviewPoint(view, (left + right) / 2.0f, (top + bottom) / 2.0f, distance);
++	const CVector screenRight = -view.right, toViewer = -view.at;
++	const CVector up = view.up * Cos(lean) + toViewer * Sin(lean);
++	const CVector towards = toViewer * Cos(lean) - view.up * Sin(lean);
++	// (where its axes go in the world: across, up, towards the viewer, turned)
++	const CVector world[3] = { screenRight * Cos(a) + towards * Sin(a), up, towards * Cos(a) - screenRight * Sin(a) };
++	// (its model's own axes there: the sum of its axes' images by each one's share of them)
++	CVector image[3];
++	for (int32 j = 0; j < 3; j++) {
++		image[j] = CVector(0.0f, 0.0f, 0.0f);
++		for (int32 k = 0; k < 3; k++) {
++			const float share = j == 0 ? c.axes[k].x : j == 1 ? c.axes[k].y : c.axes[k].z;
++			image[j] += world[k] * (share * scale);
++		}
++	}
++	CVector middle(0.0f, 0.0f, 0.0f);
++	for (int32 k = 0; k < 3; k++)
++		middle += world[k] * (c.middle[k] * scale);
++	CMatrix place;
++	place.GetRight() = image[0];
++	place.GetForward() = image[1];
++	place.GetUp() = image[2];
++	place.GetPosition() = at - middle;
++	RwFrame *frame = RpAtomicGetFrame(c.atomics[0]);
++	place.CopyToRwMatrix(RwFrameGetMatrix(frame));
++	RwMatrixUpdate(RwFrameGetMatrix(frame));
++	RwFrameUpdateObjects(frame);
++	if (c.atomics[1]) {
++		CMatrix barrels = place * c.barrels;
++		RwFrame *frame2 = RpAtomicGetFrame(c.atomics[1]);
++		barrels.CopyToRwMatrix(RwFrameGetMatrix(frame2));
++		RwMatrixUpdate(RwFrameGetMatrix(frame2));
++		RwFrameUpdateObjects(frame2);
++	}
++	// (over the game's world — its depth cleared by the grid —, or into a picture cleared by it)
++	BeginPreviewLight(view);
++	if (scale > 1.0f) {
++		RwRGBAReal direct = pDirect->color;
++		direct.red /= scale;
++		direct.green /= scale;
++		direct.blue /= scale;
++		RpLightSetColor(pDirect, &direct);
++	}
++	for (int32 i = 0; i < 2; i++)
++		if (c.atomics[i])
++			AtomicDefaultRenderCallBack(c.atomics[i]);
++	EndPreviewLight();
++}
++
++// ---------------------------------------------------------------- the weapons' models, for the grid
++// A weapon's models asked of the streaming when its card's picture is first wanted (or its card lit), before the rest
++// and not removable while the arsenal is open — 33 small models and the animations they need: the streaming keeps them
++// all —, its copy made once they are in; all let go when it closes. The game paused under it, its streaming idle: the
++// requests read by the arsenal itself, as the garage reads its own.
++enum { M_NONE, M_LOADING, M_READY, M_FAILED };
++static int32 arsenalFrame;
++static struct {
++	int8 state[NUM_WEAPONS];
++	PreviewAsked asked[NUM_WEAPONS][2];
++	double since[NUM_WEAPONS];
++	int32 sinceFrame[NUM_WEAPONS];
++	WeaponCopy copy[NUM_WEAPONS];
++} models;
++
++static void
++AskWeapon(int32 w)
++{
++	int32 ids[2];
++	const int32 n = CopyModels(w, ids);
++	if (n == 0) {
++		models.state[w] = M_FAILED;
++		return;
++	}
++	for (int32 i = 0; i < n; i++)
++		models.asked[w][i] = AskModel(ids[i]);
++	models.state[w] = M_LOADING;
++	models.since[w] = OrthrosMmo::Now();
++	models.sinceFrame[w] = arsenalFrame;
++}
++
++static void
++LetWeaponGo(int32 w)
++{
++	FreeCopy(models.copy[w]);
++	if (models.state[w] != M_NONE) {
++		int32 ids[2];
++		const int32 n = CopyModels(w, ids);
++		for (int32 i = 0; i < n; i++) {
++			// (a model given up on its way: its request withdrawn, else still read once the arsenal is closed)
++			if (models.asked[w][i].model && !CStreaming::HasModelLoaded(ids[i]))
++				CStreaming::RemoveModel(ids[i]);
++			LetModelGo(ids[i], models.asked[w][i]);
++		}
++	}
++	models.state[w] = M_NONE;
++	models.asked[w][0] = models.asked[w][1] = PreviewAsked();
++}
++
++static void
++PollWeapons(void)
++{
++	arsenalFrame++;
++	int32 loading = 0;
++	for (int32 w = 0; w < NUM_WEAPONS; w++)
++		loading += models.state[w] == M_LOADING;
++	if (loading > 0 && CTimer::GetIsPaused())
++		for (int32 k = 0; k < 4; k++)
++			CStreaming::LoadRequestedModels();
++	const double now = OrthrosMmo::Now();
++	for (int32 w = 0; w < NUM_WEAPONS; w++) {
++		if (models.state[w] != M_LOADING)
++			continue;
++		int32 ids[2];
++		const int32 n = CopyModels(w, ids);
++		bool loaded = true;
++		for (int32 i = 0; i < n; i++)
++			loaded &= CStreaming::HasModelLoaded(ids[i]);
++		if (loaded)
++			models.state[w] = BuildCopy(models.copy[w], w) ? M_READY : M_FAILED;
++		else if (now - models.since[w] > GIVE_UP_MS && arsenalFrame - models.sinceFrame[w] > GIVE_UP_FRAMES)
++			models.state[w] = M_FAILED;
++		else
++			for (int32 i = 0; i < n; i++)
++				AskModelAgain(ids[i]);
++	}
++}
++
++// ---------------------------------------------------------------- the grid (orthros_cards.h)
++// A tab — 0 every weapon, 1 + a kind its weapons —, an order — by name, damage, range or rate of fire —, a card for each
++// weapon.
++enum { SORT_NAME, SORT_DAMAGE, SORT_RANGE, SORT_RATE };
++static const float PICTURE_ANGLE = 25.0f;
++static int32 GridOrder(int32 *out, int32 max);
++static void GridHeading(int32 id, wchar *out, int32 size);
++static void GridCard(int32 w, float left, float right, float top, bool lit);
++static int32 GridModel(int32 w, int32 use);
++static void GridRender(int32 w, float left, float top, float right, float bottom, float angle, RwCamera *camera);
++static void Choose(int32 w);
++static const char *const sortNames[4][2] = { { "Name", "Nom" }, { "Damage", "Dégâts" }, { "Range", "Portée" }, { "Rate of fire", "Cadence" } };
++static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 4, sortNames, 'S' } };
++static const Cards::Spec gridSpec = {
++	NUM_WEAPONS, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, PICTURE_ANGLE,
++	GridOrder, GridHeading, GridCard, GridModel, GridRender, nil, Choose,
++};
++static Cards::Grid cards(&gridSpec);
++
++static struct {
++	bool open;
++	int32 remembered = -1; // (the weapon selected when it last closed: selected again at its next opening)
++} arsenal;
++
++static float
++SortKey(int32 w, int32 sort)
++{
++	return sort == SORT_DAMAGE ? data.damage[w] : sort == SORT_RANGE ? data.range[w] : data.rate[w];
++}
++
++// The weapons of a tab (0: every one, 1 + a kind: its own) in an order, into `out`; their number. By name, every weapon
++// shown: by kind, each kind's heading (-1 - its kind) before its weapons; by a figure, one ranking, the highest first.
++static int32
++Order(int32 *out, int32 tab, int32 sort)
++{
++	wchar labels[NUM_WEAPONS][48];
++	for (int32 w = 0; w < NUM_WEAPONS; w++)
++		Label(w, labels[w], ARRAY_SIZE(labels[w]));
++	const bool headings = tab == 0 && sort == SORT_NAME;
++	int32 n = 0, start = 0;
++	for (int32 k = 0; k < NUM_KINDS; k++) {
++		if (tab != 0 && tab != k + 1)
++			continue;
++		bool any = false;
++		for (int32 w = 0; w < NUM_WEAPONS; w++) {
++			if (weapons[w].kind != k)
++				continue;
++			if (headings && !any) {
++				out[n++] = -1 - k;
++				start = n;
++			}
++			any = true;
++			// (sorted as they come in: by label, or by the figure then label)
++			int32 at = n++;
++			while (at > start) {
++				const int32 v = out[at - 1];
++				const bool after = sort != SORT_NAME && SortKey(v, sort) != SortKey(w, sort) ? SortKey(v, sort) < SortKey(w, sort)
++				                                                                              : Compare(labels[v], labels[w]) > 0;
++				if (!after)
++					break;
++				out[at] = v;
++				at--;
++			}
++			out[at] = w;
++		}
++	}
++	return n;
++}
++
++static int32
++GridOrder(int32 *out, int32 max)
++{
++	return max >= MAX_ITEMS ? Order(out, cards.tab, cards.choice[0]) : 0;
++}
++
++static void
++GridHeading(int32 id, wchar *out, int32 size)
++{
++	GameText(kindNames[id][French() ? 1 : 0], out, size);
++}
++
++static int32
++GridModel(int32 w, int32 use)
++{
++	if (use == Cards::USE_DONE) // (kept while the arsenal is open: the lit card's, the pictures made again at a new size)
++		return Cards::MODEL_NONE;
++	if (models.state[w] == M_NONE)
++		AskWeapon(w);
++	switch (models.state[w]) {
++	case M_READY: return Cards::MODEL_READY;
++	case M_FAILED: return Cards::MODEL_FAILED;
++	default: return Cards::MODEL_LOADING;
++	}
++}
++
++static void
++GridRender(int32 w, float left, float top, float right, float bottom, float angle, RwCamera *camera)
++{
++	if (models.state[w] == M_READY)
++		RenderCopy(models.copy[w], left, top, right, bottom, angle, camera);
++}
++
++// (in the game's 640 x 448 units: the card's lines under its picture, its figures' rows)
++static const float PICTURE_T = 2.0f, PICTURE_H = 45.0f, FIGURE_ROW = 7.5f;
++static float Y(float y) { return SCREEN_SCALE_Y(y); }
++static float W(float w) { return SCREEN_SCALE_X(w); }
++static const CRGBA CYAN(97, 194, 247, 255), WHITE(255, 255, 255, 255), GREY(185, 185, 185, 255);
++
++// (a duration the language's way: 0.45 s, 0,45 s)
++static void
++Seconds(int32 ms, char *out, int32 size)
++{
++	snprintf(out, size, "%.2f s", ms / 1000.0f);
++	char *end = out + strlen(out) - 2; // (no trailing zero: 1.20 s -> 1.2 s)
++	if (end - out >= 2 && end[-1] == '0' && end[-2] != '.')
++		memmove(end - 1, end, 3);
++	if (French())
++		for (char *c = out; *c; c++)
++			if (*c == '.')
++				*c = ',';
++}
++
++// (a card's drawing over its picture: what the player carries of it, what it would replace — the lit one —; its name;
++// its clip and reload, or what it is; its damage, range and rate of fire as bars)
++static void
++GridCard(int32 w, float left, float right, float top, bool lit)
++{
++	wchar text[96];
++	char line[96];
++	const CWeaponInfo *info = Info(w);
++	const float picL = left + W(3.0f), picR = right - W(3.0f), picT = Y(top + PICTURE_T), picB = Y(top + PICTURE_T + PICTURE_H);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.24f), Y(0.5f));
++	const int32 carried = Carried(w);
++	if (carried >= 0) {
++		if (info->m_eWeaponFire == WEAPON_FIRE_MELEE)
++			snprintf(line, sizeof(line), "%s", Tr("Carried", "Sur vous"));
++		else
++			snprintf(line, sizeof(line), Tr("Carried: %d", "Sur vous : %d"), carried);
++		GameText(line, text, ARRAY_SIZE(text));
++		CFont::SetColor(CYAN);
++		CFont::PrintString(picL + W(3.0f), picT + Y(1.5f), text);
++	} else if (lit) {
++		// (another of its slot carried: the one it takes the place of)
++		CPlayerPed *ped = FindPlayerPed();
++		const eWeaponType other = ped ? ped->GetWeapon(info->m_nWeaponSlot).m_eWeaponType : WEAPONTYPE_UNARMED;
++		for (int32 v = 0; v < NUM_WEAPONS && other != WEAPONTYPE_UNARMED; v++)
++			if (weapons[v].type == other) {
++				wchar name[48];
++				Label(v, name, ARRAY_SIZE(name));
++				GameText(Tr("Replaces: ", "Remplace : "), text, ARRAY_SIZE(text));
++				int32 n = 0;
++				while (text[n])
++					n++;
++				for (int32 i = 0; name[i] && n < (int32)ARRAY_SIZE(text) - 1; i++)
++					text[n++] = name[i];
++				text[n] = 0;
++				CFont::SetColor(GREY);
++				CFont::PrintString(picL + W(3.0f), picB - Y(9.0f), text);
++				break;
++			}
++	}
++	// (its name, the cards' way)
++	Label(w, text, ARRAY_SIZE(text));
++	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
++	// (its clip and reload; or what it is)
++	const float rate = data.rate[w];
++	if (rate > 0.0f) {
++		char reload[24];
++		Seconds(info->m_nReload, reload, sizeof(reload));
++		snprintf(line, sizeof(line), Tr("Clip %d  -  reload %s", "Chargeur %d  -  recharge %s"), info->m_nAmountofAmmunition, reload);
++	} else if (info->m_eWeaponFire == WEAPON_FIRE_MELEE)
++		snprintf(line, sizeof(line), "%s", Tr("Hand to hand", "Corps à corps"));
++	else if (info->IsFlagSet(WEAPONFLAG_THROW))
++		snprintf(line, sizeof(line), "%s", Tr("Thrown", "Se lance"));
++	else
++		snprintf(line, sizeof(line), Tr("%d photographs a film", "%d photos par pellicule"), info->m_nAmountofAmmunition);
++	GameText(line, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.26f), Y(0.54f));
++	// (narrowed to the card: a line wider than its centring wraps)
++	const float width = CFont::GetStringWidth(text, true), room = right - left - W(6.0f);
++	if (width > room)
++		CFont::SetScale(W(0.26f) * room / width, Y(0.54f));
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	CFont::SetColor(lit ? WHITE : GREY);
++	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
++	CFont::SetCentreOff();
++	// (its figures)
++	const float figL = left + W(5.0f), figR = right - W(5.0f), nameW = W(40.0f), valueW = W(38.0f), scale = 0.8f;
++	float y = top + PICTURE_T + PICTURE_H + 20.5f;
++	if (weapons[w].pellets > 1)
++		snprintf(line, sizeof(line), "%d x %d", weapons[w].pellets, (int32)info->m_nDamage);
++	else
++		snprintf(line, sizeof(line), "%d", (int32)data.damage[w]);
++	Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Damage", "Dégâts"), data.damage[w] / Max(1.0f, data.maxDamage), line);
++	y += FIGURE_ROW;
++	// (a melee weapon's reach to a tenth of a metre)
++	if (data.range[w] < 10.0f)
++		snprintf(line, sizeof(line), "%.1f m", data.range[w]);
++	else
++		snprintf(line, sizeof(line), "%d m", (int32)(data.range[w] + 0.5f));
++	if (French())
++		for (char *c = line; *c; c++)
++			if (*c == '.')
++				*c = ',';
++	Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Range", "Portée"), data.range[w] / Max(1.0f, data.maxRange), line);
++	y += FIGURE_ROW;
++	if (rate > 0.0f)
++		snprintf(line, sizeof(line), "%d/min", (int32)(rate + 0.5f));
++	else
++		snprintf(line, sizeof(line), "-");
++	Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Rate", "Cadence"), rate / Max(1.0f, data.maxRate), line);
++}
++
++// ---------------------------------------------------------------- the list over the game
++static void ArsenalDraw(void);
++static void ArsenalKey(int32 key);
++static void ArsenalClick(float x, float y);
++static void ArsenalWheel(int32 steps);
++static void ArsenalClosed(void);
++
++static List arsenalList = {
++	{ "ARSENAL", "ARSENAL" },
++	{ "Click or Enter: take it  -  Tab: kind  -  S: sort  -  Esc: close",
++	  "Clic ou Entrée : la prendre  -  Tab : catégorie  -  S : tri  -  Echap : fermer" },
++	0, true, 1.0f, 0.0f, nil, nil, nil, ArsenalDraw, ArsenalKey, ArsenalClick, ArsenalWheel, ArsenalClosed,
++};
++
++// (a card clicked, or Enter: its weapon given — the arsenal stays open, for another one)
++static void
++Choose(int32 w)
++{
++	if (w < 0)
++		return;
++	Cards::Select(cards, w);
++	Give(w);
++}
++
++static void
++ArsenalDraw(void)
++{
++	float mx, my;
++	const bool moved = Cards::MouseMoved(cards, &mx, &my);
++	Cards::Draw(cards, Cards::ChoicesLeft(), mx, my, moved);
++}
++
++static void
++ArsenalKey(int32 key)
++{
++	Cards::Key(cards, key);
++}
++
++static void
++ArsenalClick(float x, float y)
++{
++	Cards::Click(cards, x, y);
++}
++
++static void
++ArsenalWheel(int32 steps)
++{
++	Cards::Wheel(cards, steps);
++}
++
++static void
++ArsenalClosed(void)
++{
++	arsenal.open = false;
++	arsenal.remembered = cards.selected;
++	Cards::Close(cards);
++	for (int32 w = 0; w < NUM_WEAPONS; w++)
++		LetWeaponGo(w);
++}
++
++void
++ToggleArsenal()
++{
++	if (FrontEndMenuManager.m_bMenuActive)
++		return;
++	if (IsListOpen(&arsenalList)) {
++		CloseList();
++		return;
++	}
++	KnowWeapons();
++	OpenList(&arsenalList);
++	if (!IsListOpen(&arsenalList))
++		return;
++	arsenal.open = true;
++	Cards::Open(cards);
++	const int32 w = Cards::Shows(cards, arsenal.remembered) ? arsenal.remembered : Cards::FirstItem(cards);
++	if (w >= 0)
++		Cards::Show(cards, w);
++}
++
++bool
++IsArsenalOpen()
++{
++	return arsenal.open;
++}
++
++void
++ArsenalProcess()
++{
++	if (arsenal.open) {
++		PollWeapons();
++		Cards::Process(cards);
++	}
++	ProcessPending();
++}
++
++// ---------------------------------------------------------------- tests (?mmotest) and debug
++static int32
++WeaponNamed(const char *id)
++{
++	for (int32 w = 0; w < NUM_WEAPONS; w++)
++		if (strcasecmp(weapons[w].id, id) == 0)
++			return w;
++	return -1;
++}
++
++static const char *
++WeaponId(int32 w)
++{
++	return w >= 0 && w < NUM_WEAPONS ? weapons[w].id : "";
++}
++
++bool
++ArsenalTestCommand(const char *cmd)
++{
++	if (strcmp(cmd, "arsenalmenu") == 0) {
++		ToggleArsenal();
++		return true;
++	}
++	if (strncmp(cmd, "arsenalpick ", 12) == 0) {
++		const int32 w = WeaponNamed(cmd + 12);
++		if (w < 0 || !arsenal.open)
++			debug("arsenalpick: %s\n", w < 0 ? "no such weapon" : "the arsenal is not open");
++		else {
++			// (every weapon's tab when the one shown lacks it)
++			if (!Cards::Shows(cards, w) && cards.tab != 0) {
++				cards.tab = 0;
++				Cards::Rebuild(cards);
++			}
++			Cards::Show(cards, w);
++		}
++		return true;
++	}
++	if (strncmp(cmd, "arsenalturn ", 12) == 0) {
++		Cards::Hold(cards, strcmp(cmd + 12, "off") != 0, (float)atof(cmd + 12));
++		return true;
++	}
++	if (strcmp(cmd, "arsenalgive") == 0 || strncmp(cmd, "arsenalgive ", 12) == 0) {
++		KnowWeapons();
++		const int32 w = cmd[11] == ' ' ? WeaponNamed(cmd + 12) : cards.selected;
++		if (w < 0)
++			debug("arsenalgive: no weapon\n");
++		else
++			Give(w);
++		return true;
++	}
++	return false;
++}
++
++void
++ArsenalDebug()
++{
++	int32 ready = 0, loading = 0, failed = 0;
++	for (int32 w = 0; w < NUM_WEAPONS; w++) {
++		ready += models.state[w] == M_READY;
++		loading += models.state[w] == M_LOADING;
++		failed += models.state[w] == M_FAILED;
++	}
++	static const char *const states[] = { "none", "loading", "ready", "failed" };
++	const int32 s = cards.selected;
++	OrthrosMmo::DebugAppend(",\"arsenal\":{\"open\":%s,\"listOpen\":%s,\"weapons\":%d,\"selected\":\"%s\",\"preview\":\"%s\","
++	                        "\"models\":{\"ready\":%d,\"loading\":%d,\"failed\":%d},\"screen\":[%d,%d],\"pending\":[",
++	                        arsenal.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", NUM_WEAPONS, WeaponId(s),
++	                        s >= 0 ? states[models.state[s]] : "none", ready, loading, failed, (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT);
++	int32 k = 0;
++	for (const Pending &p : pending)
++		if (p.weapon >= 0)
++			OrthrosMmo::DebugAppend("%s\"%s\"", k++ ? "," : "", WeaponId(p.weapon));
++	OrthrosMmo::DebugAppend("],\"last\":{\"weapon\":\"%s\",\"type\":%d,\"ok\":%s,\"ammo\":%d,\"given\":%d}", WeaponId(last.weapon),
++	                        last.weapon >= 0 ? weapons[last.weapon].type : -1, last.ok ? "true" : "false", last.ammo, last.given);
++	// (the player's weapons, whatever the game — the free mode's too —: the one in hand, each carried and its ammunition)
++	if (CPlayerPed *ped = FindPlayerPed()) {
++		OrthrosMmo::DebugAppend(",\"held\":%d,\"carried\":[", ped->GetWeapon()->m_eWeaponType);
++		int32 n = 0;
++		for (int32 i = 0; i < TOTAL_WEAPON_SLOTS; i++)
++			if (ped->GetWeapon(i).m_eWeaponType != WEAPONTYPE_UNARMED)
++				OrthrosMmo::DebugAppend("%s[%d,%d]", n++ ? "," : "", ped->GetWeapon(i).m_eWeaponType, ped->GetWeapon(i).m_nAmmoTotal);
++		OrthrosMmo::DebugAppend("]");
++	}
++	// (the selected weapon's copy: its axes in its model's frame, its half extents and middle along them)
++	if (s >= 0 && models.state[s] == M_READY) {
++		const WeaponCopy &c = models.copy[s];
++		OrthrosMmo::DebugAppend(",\"copy\":{\"vertices\":%d,\"half\":[%.3f,%.3f,%.3f],\"middle\":[%.3f,%.3f,%.3f],\"axes\":[", c.vertices,
++		                        c.half[0], c.half[1], c.half[2], c.middle[0], c.middle[1], c.middle[2]);
++		for (int32 k = 0; k < 3; k++)
++			OrthrosMmo::DebugAppend("%s[%.2f,%.2f,%.2f]", k ? "," : "", c.axes[k].x, c.axes[k].y, c.axes[k].z);
++		OrthrosMmo::DebugAppend("]}");
++	}
++	Cards::Debug(cards, WeaponId);
++	OrthrosMmo::DebugAppend("}");
++}
++}
++#endif
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 5a2f725f..4fbdd89f 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -14,6 +14,7 @@
+ #include "PCSave.h"
+ #include "frontendoption.h"
+ #include "Streaming.h"
++#include "ModelInfo.h"
+ #include "skeleton.h"
+ #include "main.h"
+ #include "Lights.h"
+@@ -130,6 +131,7 @@ struct Cheat { const char *code, *en, *fr; };
+ struct CheatGroup { const char *en, *fr; const Cheat *cheats; int count; };
+ 
+ static const Cheat weapons[] = {
++	{ "ARSENAL", "Every weapon, to choose", "Toutes les armes, au choix" },
+ 	{ "ASPIRINE", "Full health", "Santé au maximum" },
+ 	{ "ICANTTAKEITANYMORE", "Suicide", "Suicide" },
+ 	{ "NUTTERTOOLS", "Weapons, set 3", "Armes, lot 3" },
+@@ -292,7 +294,7 @@ static const List cheatList = {
+ };
+ 
+ // ---------------------------------------------------------------- lists over the game
+-// One open at a time: HELP's, or another (the shared world's teleport list, the garage). The game pauses under it,
++// One open at a time: HELP's, or another (the shared world's teleport list, the garage, the arsenal). The game pauses under it,
+ // except where the shared world says not (OrthrosMmo::ListsPause): the player's controls are then off while it is open.
+ static const List *openList;
+ static bool listPaused; // (it paused the game: the pause ends when it closes)
+@@ -522,6 +524,7 @@ void
+ ProcessCheatList()
+ {
+ 	GarageProcess();
++	ArsenalProcess();
+ 	if (openList == nil)
+ 		return;
+ 	// (controls off again: a respawn gives every one of them back)
+@@ -793,6 +796,48 @@ EndPreviewLight()
+ 	FrontEndMenuManager.SetFrontEndRenderStates();
+ }
+ 
++// ---------------------------------------------------------------- a preview's models, asked of the streaming
++PreviewAsked
++AskModel(int32 model)
++{
++	PreviewAsked asked = { (CStreaming::ms_aInfoForModel[model].m_flags & STREAMFLAGS_DONT_REMOVE) == 0, false };
++	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
++	if (anim != -1) {
++		asked.anim = (CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_flags & STREAMFLAGS_DONT_REMOVE) == 0;
++		CStreaming::RequestAnim(anim, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++	}
++	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++	return asked;
++}
++
++// (dropped from the queue meanwhile: asked again)
++void
++AskModelAgain(int32 model)
++{
++	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
++	if (anim != -1 && CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_loadState == STREAMSTATE_NOTLOADED)
++		CStreaming::RequestAnim(anim, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++	if (CStreaming::ms_aInfoForModel[model].m_loadState == STREAMSTATE_NOTLOADED)
++		CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++}
++
++void
++LetModelGo(int32 model, const PreviewAsked &asked)
++{
++	if (asked.model) {
++		CStreaming::SetModelIsDeletable(model);
++		CStreaming::SetModelTxdIsDeletable(model);
++	}
++	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
++	if (asked.anim && anim != -1) {
++		// (as SetModelIsDeletable does for a model — it takes no animation's id)
++		CStreamingInfo &info = CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM];
++		info.m_flags &= ~STREAMFLAGS_DONT_REMOVE;
++		if (info.m_loadState == STREAMSTATE_LOADED && info.m_next == nil && CStreaming::CanRemoveAnim(anim))
++			info.AddToList(&CStreaming::ms_startLoadedList);
++	}
++}
++
+ // ---------------------------------------------------------------- the free mode
+ // A game of its own, chosen in the main menu ("Free Mode": its page, MENUPAGE_FREE_MODE): "Continue" starts it on the
+ // most recent of its saves, "New Free Game" on a game completed at 100 % found among the game's files
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 2d1c0584..c4008222 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -7,6 +7,9 @@
+ //   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
+ //     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
+ //     turning, the one chosen made in front of the player;
++//   - the ARSENAL code (orthros_arsenal.cpp): every weapon one holds in the same grid — its picture, its clip, damage,
++//     range and rate of fire from the game's data, a kind's tab above, sorted by name or a figure —; the one under
++//     the mouse turning, the one chosen given to the player;
+ //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+ //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
+ //     (orthros/freemode.b), saved from the pause menu anywhere.
+@@ -86,6 +89,14 @@ namespace OrthrosExtras
+ 	CVector PreviewPoint(const PreviewView &view, float x, float y, float distance);
+ 	void BeginPreviewLight(const PreviewView &view);
+ 	void EndPreviewLight();
++	// A preview's model asked of the streaming (the garage's vehicles, the arsenal's weapons): before the rest (a
++	// priority request, as the scripts'), not removable until let go — and its animations with it, asked and kept as
++	// well: the model is read only once they are in, and, asked as a mere dependency, they were dropped again before its
++	// turn came (a bike's preview never ready while the game ran). What it made not removable is given back when let go.
++	struct PreviewAsked { bool model, anim; };
++	PreviewAsked AskModel(int32 model);
++	void AskModelAgain(int32 model); // (dropped from the queue meanwhile: asked again)
++	void LetModelGo(int32 model, const PreviewAsked &asked);
+ 
+ 	// The garage (orthros_garage.cpp): its list opened or closed ("GARAGE", typed or chosen in HELP's list); the shared
+ 	// world's test commands ("garagemenu", "garagepick <model>", "garagecolour", "garageturn <degrees>|off",
+@@ -98,6 +109,17 @@ namespace OrthrosExtras
+ 	bool GarageTestCommand(const char *cmd);
+ 	void GarageDebug();
+ 
++	// The arsenal (orthros_arsenal.cpp): every weapon one holds in a grid of cards (orthros_cards.h), its list opened or
++	// closed ("ARSENAL", typed or chosen in HELP's list); a card chosen gives the player its weapon. Once a frame
++	// (ProcessCheatList, before anything is drawn): its models asked, its pictures drawn, the weapons chosen given once
++	// their models are in. The shared world's test commands ("arsenalmenu", "arsenalpick <weapon>", "arsenalgive
++	// [weapon]", "arsenalturn <degrees>|off") and its key in the debug state ("arsenal").
++	void ToggleArsenal();
++	bool IsArsenalOpen();
++	void ArsenalProcess();
++	bool ArsenalTestCommand(const char *cmd);
++	void ArsenalDebug();
++
+ 	// HELP's list opened or closed.
+ 	void ToggleCheatList();
+ 	// A list is open (HELP's or another).
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index dd7d980e..b8f0b99f 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -529,53 +529,6 @@ StepKind(int32 direction)
+ 			}
+ }
+ 
+-// ---------------------------------------------------------------- the models asked of the streaming
+-// A model asked before the rest (a priority request, as the scripts'), not removable until let go — and a bike's
+-// animations with it, asked and kept as well: the model is read only once they are in, and, asked as a mere dependency,
+-// they were dropped again before its turn came (a bike's preview never ready while the game ran).
+-struct Asked { bool model, anim; }; // (what the garage made not removable: given back when let go)
+-
+-static Asked
+-Ask(int32 model)
+-{
+-	Asked asked = { (CStreaming::ms_aInfoForModel[model].m_flags & STREAMFLAGS_DONT_REMOVE) == 0, false };
+-	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
+-	if (anim != -1) {
+-		asked.anim = (CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_flags & STREAMFLAGS_DONT_REMOVE) == 0;
+-		CStreaming::RequestAnim(anim, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
+-	}
+-	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
+-	return asked;
+-}
+-
+-// (dropped from the queue meanwhile: asked again)
+-static void
+-AskAgain(int32 model)
+-{
+-	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
+-	if (anim != -1 && CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_loadState == STREAMSTATE_NOTLOADED)
+-		CStreaming::RequestAnim(anim, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
+-	if (CStreaming::ms_aInfoForModel[model].m_loadState == STREAMSTATE_NOTLOADED)
+-		CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
+-}
+-
+-static void
+-LetGo(int32 model, const Asked &asked)
+-{
+-	if (asked.model) {
+-		CStreaming::SetModelIsDeletable(model);
+-		CStreaming::SetModelTxdIsDeletable(model);
+-	}
+-	const int32 anim = CModelInfo::GetModelInfo(model)->GetAnimFileIndex();
+-	if (asked.anim && anim != -1) {
+-		// (as SetModelIsDeletable does for a model — it takes no animation's id)
+-		CStreamingInfo &info = CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM];
+-		info.m_flags &= ~STREAMFLAGS_DONT_REMOVE;
+-		if (info.m_loadState == STREAMSTATE_LOADED && info.m_next == nil && CStreaming::CanRemoveAnim(anim))
+-			info.AddToList(&CStreaming::ms_startLoadedList);
+-	}
+-}
+-
+ // ---------------------------------------------------------------- the models drawn
+ // Each a copy of its own: the vehicles turning in the preview — the selected one and the last few, kept —, and the
+ // grid's pictures being made — a few at a time, freed once drawn —.
+@@ -587,7 +540,7 @@ struct Shown {
+ 	int32 state;
+ 	bool job;          // (a picture's, freed once drawn — unless selected meanwhile —; else the preview's)
+ 	RpClump *clump;
+-	Asked asked;       // (what it asked the streaming to keep: let go when freed)
++	PreviewAsked asked; // (what it asked the streaming to keep: let go when freed)
+ 	double since, used;
+ 	int32 sinceFrame, seats;
+ 	CVector boxMin, boxMax; // (its drawn parts' bounds, in its own frame)
+@@ -612,7 +565,7 @@ FreeShown(Shown &s)
+ 	const int32 anim = mi->GetAnimFileIndex();
+ 	if (s.asked.anim && anim != -1 && CStreaming::ms_aInfoForModel[anim + STREAM_OFFSET_ANIM].m_loadState != STREAMSTATE_LOADED)
+ 		CStreaming::RemoveModel(anim + STREAM_OFFSET_ANIM);
+-	LetGo(s.model, s.asked);
++	LetModelGo(s.model, s.asked);
+ 	s = Shown();
+ }
+ 
+@@ -654,7 +607,7 @@ Start(int32 v, bool job)
+ 	s->state = P_LOADING;
+ 	s->since = s->used = OrthrosMmo::Now();
+ 	s->sinceFrame = garageFrame;
+-	s->asked = Ask(s->model);
++	s->asked = AskModel(s->model);
+ 	return s;
+ }
+ 
+@@ -838,7 +791,7 @@ PollModels(void)
+ 		else if (now - s.since > LOAD_GIVE_UP_MS && garageFrame - s.sinceFrame > LOAD_GIVE_UP_FRAMES)
+ 			s.state = P_FAILED;
+ 		else
+-			AskAgain(s.model);
++			AskModelAgain(s.model);
+ 	}
+ }
+ 
+@@ -1082,14 +1035,14 @@ static struct {
+ 	int32 frames;
+ 	double since;
+ 	uint8 colour1, colour2;
+-	Asked asked;
++	PreviewAsked asked;
+ } pending;
+ 
+ static void
+ EndPending(void)
+ {
+ 	if (pending.v >= 0)
+-		LetGo(data.model[pending.v], pending.asked);
++		LetModelGo(data.model[pending.v], pending.asked);
+ 	pending.v = -1;
+ }
+ 
+@@ -1109,7 +1062,7 @@ Make(int32 v)
+ 	pending.since = OrthrosMmo::Now();
+ 	pending.colour1 = garage.colour1;
+ 	pending.colour2 = garage.colour2;
+-	pending.asked = Ask(model);
++	pending.asked = AskModel(model);
+ 	strncpy(garage.last.model, vehicles[v].model, sizeof(garage.last.model) - 1);
+ 	garage.last.ok = false;
+ }
+@@ -1134,7 +1087,7 @@ GarageProcess()
+ 		Tell("That vehicle could not be loaded", "Ce véhicule n'a pas pu être chargé");
+ 		EndPending();
+ 	} else
+-		AskAgain(model);
++		AskModelAgain(model);
+ }
+ 
+ // (the list closed first — the game going on again —, then the vehicle made)

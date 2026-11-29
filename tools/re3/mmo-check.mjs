@@ -26,6 +26,9 @@
 //   inventory   the inventory (I), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
 //               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
 //               front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
+//   arsenal     the arsenal (ARSENAL), everyone's: B opens its grid in the shared world — not paused —, clicks the assault
+//               rifles' tab, the mouse over the M4's card selects it, its click gives B an M4 (150 rounds more), in its
+//               hand — the arsenal still open —, seen in B's hand by A; B leaves and joins again: the M4 kept
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -56,6 +59,10 @@
 //               game (the skin seen from the front, a card for each weapon; photographed), the mouse over the pistol's
 //               card and Enter take it in hand, J drops it (another weapon in hand, its rounds on the ground), I closes it,
 //               the player put on it takes it again (its rounds)
+//   freearsenal alone, in the free mode: ARSENAL typed opens its grid over the paused game, 33 weapons, the pictures of
+//               the cards shown made; the heavy weapons' tab clicked, the minigun's card under the mouse turning, its
+//               click gives it (500 rounds more, in hand) and the grid stays; S orders by damage; Esc closes it, the game
+//               going on with the minigun (photographed)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -67,7 +74,7 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|inventory|crowd|perks|freemode|freevehicles|freeinventory|freesaves|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
@@ -80,12 +87,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
-export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'inventory']);
+export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'inventory', 'arsenal']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
- * freevehicles, freesaves, freedressing and freeinventory (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory']);
+ * freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -94,6 +101,9 @@ export const OUT_ROOT = process.env.MMO_CHECK_OUT || '/tmp/orthros-scratch/mmo-c
 // frame a second, up to 10 minutes or more)
 const RESPAWN_MS = 900000;
 const BIKES = 11; // (the garage's motorbikes' tab: every vehicle's first, then the 13 kinds — orthros_garage.cpp)
+// (the arsenal's assault rifles' and heavy weapons' tabs: every weapon's first, then the 9 kinds — orthros_arsenal.cpp —;
+// the game's weapon types of the M4 and the minigun)
+const RIFLES = 5, HEAVY = 7, M4 = 26, MINIGUN = 33;
 /** Places of Vice City the scenarios use (a test tool's knowledge of the game it checks — never the runtime's). */
 export const PLACES = Object.freeze({
   hotel: [233.5, -1278.45, 11.0],     // the Ocean View hotel's door, Ocean Drive (new characters start here)
@@ -1498,6 +1508,42 @@ async function main() {
           { closed: closed.ok, taken: taken.ok, card: invCard(again.state, 17) ?? null });
         await P.cmd('key I');
       },
+      async arsenal() {
+        // (the arsenal is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
+        // it; a tab clicked shows its kind's, the mouse over a card selects it, its click gives its weapon — the grid
+        // stays —: B's own, in its hand as A sees it, kept on its character)
+        for (const c of [A, B]) await c.cmd('teleport 0');
+        await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        const before = carried(await B.read(), M4);
+        await B.cmd('cheat ARSENAL');
+        const open = await until(B, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.tabs?.[RIFLES]?.[2] > 0);
+        if (!await check('arsenal', `ARSENAL typed opens the arsenal's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+          open.ok && open.state?.paused === false && arsenalOf(open.state).weapons === 33, { admin: B.admin, paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
+        await mouseOn(B, arsenalOf(open.state), arsenalOf(open.state).tabs[RIFLES]);
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const rifles = await until(B, 30000, (s) => arsenalOf(s)?.tab === RIFLES && arsenalCard(s, 'm4'));
+        if (!await check('arsenal', 'the assault rifles\' tab clicked shows their cards', rifles.ok,
+          { tab: arsenalOf(rifles.state)?.tab, cards: (arsenalOf(rifles.state)?.cards ?? []).map((c) => c[0]) })) return;
+        await mouseOn(B, arsenalOf(rifles.state), arsenalCard(rifles.state, 'm4').slice(1));
+        const hovered = await until(B, 20000, (s) => arsenalOf(s)?.selected === 'm4');
+        await check('arsenal', 'the mouse over a card selects it (M4)', hovered.ok, { selected: arsenalOf(hovered.state)?.selected });
+        await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
+        const given = await until(B, 30000, (s) => s?.weapon === M4 && carried(s, M4) >= Math.max(0, before) + 150 && arsenalOf(s)?.open === true);
+        if (!await check('arsenal', 'its click gives B an M4 in hand, 150 rounds more, the arsenal still open', given.ok,
+          { weapon: given.state?.weapon, weapons: given.state?.weapons, before, last: arsenalOf(given.state)?.last, open: arsenalOf(given.state)?.open })) return;
+        await B.cmd('key ESC');
+        const closed = await until(B, 20000, (s) => arsenalOf(s)?.open === false);
+        const seen = await until(A, 60000, (s) => playerIn(s, B.name)?.weapon === M4 && playerIn(s, B.name)?.weaponShown === true);
+        await check('arsenal', 'Esc closes it; A sees the M4 in B\'s hand', closed.ok && seen.ok, { closed: closed.ok, B: playerIn(seen.state, B.name) });
+        // (B's character saved soon after its weapons changed: kept when it leaves and joins again)
+        await sleep(Math.min(4000, Math.max(0, left())));
+        await B.cmd('leave');
+        const out = await until(B, 90000, (s) => s?.inWorld === false);
+        const again = out.ok ? await join(B) : { ok: false };
+        const kept = again.ok ? await until(B, 30000, (s) => carried(s, M4) >= 150) : { ok: false };
+        await check('arsenal', 'B leaves and joins again: the M4 kept', kept.ok, { out: out.ok, joined: again.ok, weapons: kept.state?.weapons });
+        B.slot = kept.state?.slot ?? B.slot;
+      },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
@@ -1600,6 +1646,46 @@ async function main() {
         const back = await until(P, 20000, (s) => garageOf(s)?.view === 'grid' && garageOf(s)?.open === true);
         await check('freevehicles', 'V shows the list, then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
       },
+      async freearsenal() {
+        // (one page, the free mode, out of the Vercetti mansion: ARSENAL typed opens the grid over the paused game, the
+        // pictures of the cards shown made; the heavy weapons' tab, the minigun turning under the mouse, its click gives
+        // it — the grid stays —; S orders by damage; Esc closes it, the minigun in hand)
+        const [P] = clients;
+        if (!await freeGame('freearsenal')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const before = carried(await P.read(), MINIGUN);
+        await P.cmd('cheat ARSENAL');
+        const open = await until(P, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
+        if (!await check('freearsenal', 'ARSENAL typed opens the grid over the paused game, 33 weapons',
+          open.ok && open.state?.paused === true && arsenalOf(open.state).weapons === 33, { paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
+        const pictured = await until(P, 90000, (s) => arsenalOf(s)?.pictures?.shown > 0 && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
+        await check('freearsenal', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
+          { pictures: arsenalOf(pictured.state)?.pictures, models: arsenalOf(pictured.state)?.models, seconds: Math.round((Date.now() - started) / 1000) });
+        await photo('arsenal-grid');
+        await mouseOn(P, arsenalOf(pictured.state), arsenalOf(pictured.state).tabs[HEAVY]);
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const heavy = await until(P, 30000, (s) => arsenalOf(s)?.tab === HEAVY && arsenalCard(s, 'minigun') && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
+        if (!await check('freearsenal', 'the heavy weapons\' tab clicked shows their cards', heavy.ok,
+          { tab: arsenalOf(heavy.state)?.tab, cards: (arsenalOf(heavy.state)?.cards ?? []).map((c) => c[0]) })) return;
+        await mouseOn(P, arsenalOf(heavy.state), arsenalCard(heavy.state, 'minigun').slice(1));
+        const turning = await until(P, 30000, (s) => arsenalOf(s)?.selected === 'minigun' && arsenalOf(s)?.preview === 'ready' && arsenalOf(s)?.placeOf === 'minigun');
+        await check('freearsenal', 'the mouse over a card (minigun) turns its weapon', turning.ok, { selected: arsenalOf(turning.state)?.selected, preview: arsenalOf(turning.state)?.preview });
+        await photo('arsenal-heavy-minigun');
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const given = await until(P, 30000, (s) => arsenalOf(s)?.held === MINIGUN && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.last?.weapon === 'minigun' &&
+          carried(s, MINIGUN) >= Math.max(0, before) + 500 && arsenalOf(s)?.open === true);
+        await check('freearsenal', 'its click gives the minigun, 500 rounds more, in hand, the grid still open', given.ok,
+          { last: arsenalOf(given.state)?.last, held: arsenalOf(given.state)?.held, carried: arsenalOf(given.state)?.carried, before, open: arsenalOf(given.state)?.open });
+        await P.cmd('key S');
+        const strongest = await until(P, 30000, (s) => arsenalOf(s)?.choice?.[0] === 1 && arsenalOf(s)?.cards?.[0]?.[0] === 'minigun');
+        await check('freearsenal', 'S orders them by damage: the heavy weapons\' strongest first (the minigun)', strongest.ok,
+          { choice: arsenalOf(strongest.state)?.choice, first: arsenalOf(strongest.state)?.cards?.map((c) => c[0]) });
+        await P.cmd('key ESC');
+        const closed = await until(P, 20000, (s) => arsenalOf(s)?.open === false && s?.paused === false && arsenalOf(s)?.held === MINIGUN);
+        await check('freearsenal', 'Esc closes it, the game going on, the minigun in hand', closed.ok,
+          { open: arsenalOf(closed.state)?.open, paused: closed.state?.paused, held: arsenalOf(closed.state)?.held });
+      },
     };
     /** the main menu's free mode page (true: shown, its cursor on its first row, Continue) */
     async function freePage(scenario) {
@@ -1686,7 +1772,9 @@ async function main() {
      * place, its Drop button's]); the rounds of a weapon the player carries (the session's state; 0 without it) */
     const invOf = (s) => s?.inventory ?? null;
     const invCard = (s, weapon) => (invOf(s)?.cards ?? []).find((c) => c[1] === weapon) ?? null;
-    const carried = (s, weapon) => (s?.weapons ?? []).find((w) => w[0] === weapon)?.[1] ?? 0;
+    /** the rounds the player carries of a weapon type (the engine's "weapons" — the arsenal's "carried" in the free mode —:
+     * [type, ammo]…), 0 if none */
+    const carried = (s, weapon) => (s?.weapons ?? arsenalOf(s)?.carried ?? []).find((w) => w[0] === weapon)?.[1] ?? 0;
     /** I pressed until the inventory is open (a key the game refuses while it holds the player — a teleport's fade —
      * pressed again), and drawn: its cards' places known — then `ready(state)` */
     async function openInventory(c, ready = () => true) {
@@ -1702,6 +1790,9 @@ async function main() {
     /** the dressing's state in the engine's (orthros_dressing.cpp's debug key: its cards as the garage's) */
     const dressOf = (s) => s?.dressing ?? null;
     const cardOf = (s, model) => (garageOf(s)?.cards ?? []).find((c) => c[0] === model) ?? null;
+    /** the arsenal's state (orthros_arsenal.cpp's debug key); a card shown ([weapon, left, top, right, bottom]) */
+    const arsenalOf = (s) => s?.arsenal ?? null;
+    const arsenalCard = (s, weapon) => (arsenalOf(s)?.cards ?? []).find((c) => c[0] === weapon) ?? null;
     /** the mouse moved onto the middle of a place the engine drew ([left, top, right, bottom] in its pixels) */
     async function mouseOn(c, g, place) {
       if (!place) return;
