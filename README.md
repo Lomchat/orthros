@@ -147,6 +147,11 @@ synchronisation vérifie les changements et demande une décision en cas de conf
 versions par jeu. Seuls les profils et sauvegardes sont transférés, jamais les fichiers du jeu. Les comptes de cette
 version sont distincts de ceux de l'ancien site. Il n'y a pas encore de récupération du mot de passe par e-mail.
 
+Connecté, chaque carte de la bibliothèque porte une étoile : les jeux favoris passent en tête de la liste, avant les
+autres, et les filtres s'appliquent à eux comme aux autres jeux (un favori reste en tête tant qu'il correspond aux tags
+choisis). Les favoris sont gardés sur le compte (`/api/account/favorites`, table `favorites` de la base des comptes),
+donc retrouvés sur tout appareil.
+
 Pour activer les comptes sur une instance auto-hébergée, ajouter `--accounts <dossier-de-données>` au serveur. Ce
 dossier contient la base SQLite et doit être persistant. Sur l'instance publique, il se trouve sous
 `/var/lib/private/orthros/accounts` ; ne pas le placer dans le répertoire servi au navigateur.

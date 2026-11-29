@@ -13,7 +13,7 @@ const ERR_EN = {
   'Espace cloud plein (512 Mo). Supprime une ancienne copie en ligne.': 'Cloud space full (512 MB). Delete an old online copy.', 'L’espace cloud du site est plein.': 'The site’s cloud space is full.', 'Méthode refusée.': 'Method not allowed.',
   'Le compte actif a changé. Relance le jeu depuis ton compte.': 'The signed-in account changed. Start the game again from your account.',
   'Crée un compte Orthros ou connecte-toi pour jouer en multijoueur.': 'Create an Orthros account or sign in to play multiplayer.',
-  'Saisis ton identifiant pour confirmer.': 'Type your username to confirm.', 'Connexion avec Google indisponible.': 'Google sign-in is unavailable.',
+  'Saisis ton identifiant pour confirmer.': 'Type your username to confirm.', 'Trop de favoris.': 'Too many favourites.', 'Connexion avec Google indisponible.': 'Google sign-in is unavailable.',
   'Définis d’abord un mot de passe : sans Google, ce sera ta seule façon de te connecter.': 'Set a password first: without Google, it will be your only way to sign in.',
 };
 /** A message of the accounts API in language `lang` (the API's own text is French). */
@@ -33,6 +33,8 @@ export async function accountFetch(path, { method = 'GET', body, lang = 'en', he
 }
 
 let current = null, google = false;
+/** The signed-in player's favourite games as the server last said (null: to ask it) — favoriteGames. */
+let favorites = null;
 const listeners = new Set();
 /**
  * The server's accounts and who is signed in: { accounts: whether this server has accounts, google: whether it signs in
@@ -45,15 +47,31 @@ export function accountState({ fresh = false } = {}) {
       const config = await fetch('/api/config', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       if (!config.accounts) return { accounts: false, google: false, user: null };
       google = !!config.google;
-      try { return { accounts: true, google, user: (await accountFetch('/api/account')).user ?? null }; } catch { return { accounts: true, google, user: null }; }
+      try {
+        const r = await accountFetch('/api/account');
+        favorites = r.user ? r.favorites ?? null : null; // (they come with the answer: the library is ordered at once)
+        return { accounts: true, google, user: r.user ?? null };
+      } catch { return { accounts: true, google, user: null }; }
     })();
   }
   return current;
+}
+/** The signed-in player's favourite games (the catalog's game ids, in the order starred); [] when nobody is signed in. */
+export async function favoriteGames() {
+  if (!(await accountState()).user) return [];
+  favorites ??= (await accountFetch('/api/account/favorites')).favorites;
+  return [...favorites];
+}
+/** Star (`on`) or unstar game `id` on the account: resolves to the favourites as they now are, rejects with a readable Error. */
+export async function setFavorite(id, on, lang = 'en') {
+  favorites = (await accountFetch(`/api/account/favorites/${encodeURIComponent(id)}`, { method: on ? 'PUT' : 'DELETE', lang })).favorites;
+  return [...favorites];
 }
 /** Told of every sign-in and sign-out made on this page: fn({ accounts, user }). Returns the unsubscribe. */
 export function onAccountChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 function changed(user) {
   current = Promise.resolve({ accounts: true, google, user });
+  favorites = null; // (another player, or none: theirs asked again)
   for (const fn of listeners) { try { fn({ accounts: true, google, user }); } catch (e) { console.error(e); } }
   return user;
 }

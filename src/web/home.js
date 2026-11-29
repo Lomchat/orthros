@@ -4,7 +4,7 @@ import { startEmbers } from './embers.js';
 import { UI_LANGS, browserLangs, explicitLang, pickLang, endonym } from './lang.js';
 import { h } from './dom.js';
 import { Downloads, downloadStatus, launchFor, launchStatus } from './download.js';
-import { accountState, onAccountChange } from './account.js';
+import { accountState, onAccountChange, favoriteGames, setFavorite } from './account.js';
 
 /** the "download the whole game first" downloads (one at a time, see download.js) */
 const downloads = new Downloads();
@@ -34,6 +34,7 @@ const STRINGS = {
     dlStart: 'Download first', dlPause: 'Pause', dlResume: 'Resume', dlRetry: 'Try again',
     dlTitle: 'Downloads the whole game into this browser now (it resumes where it stopped on your next visit): on a slow connection the game then starts and plays without waiting for the network.',
     lnStart: 'Prepare', lnTitle: 'What earlier players needed before the game was playable, measured at your connection. Prepare downloads only that into this browser now (it resumes where it stopped): the game then starts without waiting.',
+    favAdd: 'Add to favorites: shown first in the library', favRemove: 'Remove from favorites',
   },
   fr: {
     over: 'Jeux Windows et moteurs recompilés · dans ton navigateur', tagline: 'Tes jeux, directement dans ton navigateur.',
@@ -54,6 +55,7 @@ const STRINGS = {
     dlStart: 'Télécharger d’abord', dlPause: 'Pause', dlResume: 'Reprendre', dlRetry: 'Réessayer',
     dlTitle: 'Télécharge tout le jeu dans ce navigateur maintenant (reprend où il s’est arrêté à la visite suivante) : sur une connexion lente, le jeu démarre et se joue ensuite sans attendre le réseau.',
     lnStart: 'Préparer', lnTitle: 'Ce dont les joueurs précédents ont eu besoin avant que le jeu soit jouable, mesuré à ta connexion. Préparer télécharge seulement cela dans ce navigateur maintenant (reprend où il s’est arrêté) : le jeu démarre ensuite sans attendre.',
+    favAdd: 'Ajouter aux favoris : en tête de la bibliothèque', favRemove: 'Retirer des favoris',
   },
 };
 
@@ -162,6 +164,7 @@ const unbroken = (text) => text.replace(/(\d) (?=\S)/g, '$1\u00a0').replace(/ (?
 
 const ICON = {
   play: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.6v10.8a.6.6 0 0 0 .92.5l8.5-5.4a.6.6 0 0 0 0-1L4.92 2.1A.6.6 0 0 0 4 2.6z" fill="currentColor"/></svg>',
+  star: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 2.9l2.79 5.66 6.24.9-4.51 4.4 1.06 6.22L12 17.14l-5.58 2.94 1.06-6.22-4.51-4.4 6.24-.9z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
 };
 
 /**
@@ -205,16 +208,25 @@ export function mountHome({ onPlay }) {
     whoEl.className = 'hm-who' + (who.accounts && !who.user ? ' warn' : '');
     whoEl.hidden = !who.accounts;
     if (!who.accounts) { whoEl.replaceChildren(); return; }
-    whoEl.replaceChildren(who.user ? h('span', {}, S().signedAs(who.user.username))
-      : h('span', {}, S().warn), who.user ? null : h('button', { type: 'button', class: 'hm-btn', onclick: () => window.orthrosData?.open?.('account') }, S().warnAction));
+    // (replaceChildren writes a null as the text "null": the button only when there is one)
+    whoEl.replaceChildren(...(who.user ? [h('span', {}, S().signedAs(who.user.username))]
+      : [h('span', {}, S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: () => window.orthrosData?.open?.('account') }, S().warnAction)]));
   }
   // "Lancer mon jeu": a game folder of the player's own (drop-game.js), behind ?dropgame=1 until validated
   let drop = null;
   if (new URLSearchParams(location.search).get('dropgame') === '1') {
     import('./drop-game.js').then((d) => { drop = d.mountDropGame(whoEl, { lang: () => lang, onPlay }); cleanup.push(() => drop.destroy()); }).catch((e) => console.warn('drop-game:', e));
   }
-  accountState().then((st) => { who = st; renderWho(); });
-  cleanup.push(onAccountChange((st) => { who = st; renderWho(); }));
+  // the signed-in player's favourite games: a star on each card, and first in the library (filtered like the others)
+  let favs = new Set(), favAsk = 0;
+  const isFav = (id) => !!who.user && favs.has(id);
+  function loadFavs() {
+    const ask = ++favAsk; // (the latest player's only: a sign-in or out meanwhile asks again)
+    favoriteGames().then((list) => { if (ask === favAsk) { favs = new Set(list); applyFavs(); } }).catch((e) => console.warn('favorites:', e.message));
+  }
+  const signedIn = (st) => { who = st; renderWho(); applyFavs(); loadFavs(); };
+  accountState().then(signedIn);
+  cleanup.push(onAccountChange(signedIn));
   // the flags of the languages the page speaks: the browser's language is the default, a click chooses (and is remembered)
   $('hmLang').replaceChildren(...UI_LANGS.map((code) => h('button', { type: 'button', 'data-lang': code, lang: code, title: endonym(code), 'aria-label': endonym(code),
     onclick: () => { lang = explicit = code; try { localStorage.setItem('orthros.lang', code); } catch { /* no storage */ } applyLang(); } }, flagEl(code))));
@@ -311,6 +323,42 @@ export function mountHome({ onPlay }) {
   // the same stores; the probe's timer cancelled at once, before anything awaited)
   const play = async (g) => { const v = chosen(g); if (!v?.available) return; cancelProbe(); await downloads.forGame(); onPlay(v.name, gameLang(g, v)); };
   function playPill(g) { const el = h('button', { type: 'button', class: 'hm-play', onclick: () => play(g) }); el.innerHTML = `${ICON.play}<span>${S().play}</span>`; return el; }
+  /** A card's star: shown to a signed-in player, pressed for a favourite. */
+  function syncStar(el) {
+    const b = el.querySelector('.hm-fav'), on_ = isFav(el.dataset.name);
+    b.hidden = !who.user; b.setAttribute('aria-pressed', String(on_));
+    b.title = on_ ? S().favRemove : S().favAdd; b.setAttribute('aria-label', `${b.title} — ${el.getAttribute('aria-label')}`);
+  }
+  // (the change shown at once, the account's answer then; a refusal puts the star back)
+  async function toggleFav(g) {
+    const on_ = !favs.has(g.id);
+    if (on_) favs.add(g.id); else favs.delete(g.id);
+    applyFavs(true);
+    try { favs = new Set(await setFavorite(g.id, on_, lang)); } catch (e) { console.warn('favorites:', e.message); if (on_) favs.delete(g.id); else favs.add(g.id); }
+    applyFavs(true);
+  }
+  /** The games in the library's order: the favourites first, each part in the catalog's order. */
+  const favFirst = (list) => [...list].sort((a, b) => isFav(b.id) - isFav(a.id));
+  /**
+   * The stars and the cards' order brought up to date (nothing rebuilt: the cards move, keeping focus and state);
+   * `animate`: a star just clicked — each card glides from where it was.
+   */
+  function applyFavs(animate = false) {
+    if (view.kind !== 'games' || !cards.length) return;
+    for (const el of cards) syncStar(el);
+    const byId = new Map(cards.map((c) => [c.dataset.name, c])), next = favFirst(games).map((g) => byId.get(g.id));
+    if (next.every((c, i) => c === cards[i])) return;
+    const before = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? new Map(cards.map((c) => [c, c.getBoundingClientRect()])) : null;
+    const active = document.activeElement;
+    cards = next;
+    for (const c of cards) (grid.moveBefore ?? grid.insertBefore).call(grid, c, noneEl);
+    if (active && document.activeElement !== active) active.focus({ preventScroll: true });
+    if (before) for (const c of cards) {
+      if (c.hidden) continue;
+      const a = before.get(c), b = c.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+      if (dx || dy) c.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: 380, easing: 'cubic-bezier(.2, .7, .2, 1)' });
+    }
+  }
 
   // the cover of the game's chosen version behind the page (added, updated or removed as the choice changes)
   function syncBackdrop(g) {
@@ -417,10 +465,11 @@ export function mountHome({ onPlay }) {
       }).catch(() => {});
     }
     liveSyncs.push(syncLive);
-    el.append(cover, h('div', { class: 'hm-body' }, h('h3', {}, g.title), desc,
+    const star = h('button', { type: 'button', class: 'hm-fav', onclick: () => toggleFav(g) }); star.innerHTML = ICON.star;
+    el.append(cover, star, h('div', { class: 'hm-body' }, h('h3', {}, g.title), desc,
       h('div', { class: 'hm-choices' }, versions?.el, langSlot),
       h('div', { class: 'hm-foot-row' }, h('div', { class: 'hm-metas' }, meta, live), playBtn), lnRow, dlRow));
-    sync();
+    sync(); syncStar(el);
     el.onclick = (e) => { if (chosen(g)?.available && !e.target.closest('select, button, label, .hm-dl')) play(g); };
     for (const [type, fn] of [['mouseenter', () => { if (chosen(g)?.available) { setBackdrop(g.id); heat(true); } }], ['mouseleave', () => { setBackdrop(resume?.id ?? null); heat(false); }],
       ['focus', () => { if (chosen(g)?.available) { setBackdrop(g.id); heat(true); } }], ['blur', () => { setBackdrop(resume?.id ?? null); heat(false); }]]) el.addEventListener(type, fn);
@@ -464,7 +513,7 @@ export function mountHome({ onPlay }) {
     setBackdrop(resume?.id ?? null);
     for (const fn of cardCleanup) fn();
     cardCleanup = []; liveSyncs = [];
-    cards = games.map(card);
+    cards = favFirst(games).map(card); // (the favourites first: applyFavs keeps that order)
     drawn = true; // (later drawings — a language change — do not replay the entrance)
     noneEl = emptyEl('empty', S().filterEmpty, '', h('button', { class: 'hm-btn', onclick: () => setFilter(() => picked.clear()) }, S().showAll));
     grid.replaceChildren(...cards, noneEl);

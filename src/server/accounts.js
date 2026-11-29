@@ -20,6 +20,7 @@ const MAX_HISTORY = 20;
 const MAX_USER_BYTES = 512 * 1024 * 1024;
 const MAX_SITE_BYTES = 8 * 1024 * 1024 * 1024;
 const MAX_FILES = 10000;
+const MAX_FAVORITES = 500;
 const USERNAME = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const GAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -89,9 +90,9 @@ const validBackup = (bytes, game) => readBackup(bytes)?.game === game;
 /**
  * `allowedGame(key)`: a key the account keeps saves under — a version's name, or a profile key of the catalog;
  * `profileKeyOf(name)`: the profile key of version `name` (null: none), for the copies kept per version before
- * (migrateProfiles below, docs/profiles.md).
+ * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star.
  */
-export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null } = {}) {
+export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
@@ -129,7 +130,13 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, profile_key TEXT NOT NULL,
       done_at INTEGER NOT NULL, sources TEXT NOT NULL, PRIMARY KEY(user_id, profile_key)
     );
+    -- (the games a player starred on the home screen: the catalog's game ids, shown first in the library)
+    CREATE TABLE IF NOT EXISTS favorites (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, game_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL, PRIMARY KEY(user_id, game_id)
+    );
   `);
+  const favoritesOf = (userId) => db.prepare('SELECT game_id FROM favorites WHERE user_id=? ORDER BY created_at, game_id').all(userId).map((r) => r.game_id);
   const markerOf = (userId, key) => db.prepare('SELECT sources FROM profile_migrations WHERE user_id=? AND profile_key=?').get(userId, key);
   /**
    * The names whose copies a player's profile `key` took (its own included), as `sources` records them — those still
@@ -316,9 +323,27 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const user = session(req);
       // Migrate older cookies scoped to /api before entering a browser port.
       const token = requestToken(req);
-      return reply(res, 200, { user: user ? publicUser(user) : null }, user ? { 'Set-Cookie': [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] } : {});
+      return reply(res, 200, { user: user ? publicUser(user) : null, ...(user ? { favorites: favoritesOf(user.id) } : {}) }, user ? { 'Set-Cookie': [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] } : {});
     }
     if (p.startsWith('/api/account/google/')) return googleRoute(req, res, url, secure);
+    // the player's favourite games: listed, starred (PUT) and unstarred (DELETE) one by one; each answer is the list
+    const fav = /^\/api\/account\/favorites(?:\/([^/]+))?$/.exec(p);
+    if (fav) {
+      const user = session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' });
+      if (!fav[1] && req.method === 'GET') return reply(res, 200, { favorites: favoritesOf(user.id) });
+      if (!fav[1] || !['PUT', 'DELETE'].includes(req.method)) return reply(res, 405, { error: 'Méthode refusée.' });
+      if (limited(req, 'favorite', 120, 60_000)) return reply(res, 429, { error: 'Trop de tentatives. Réessaie plus tard.' });
+      const game = fav[1]; // (a game id needs no escaping: GAME)
+      if (!GAME.test(game)) return reply(res, 404, { error: 'Jeu introuvable.' });
+      if (req.method === 'DELETE') db.prepare('DELETE FROM favorites WHERE user_id=? AND game_id=?').run(user.id, game);
+      else {
+        // (a game no longer in the catalog stays removable; only the catalog's can be added, a few hundred at most)
+        if (!knownGame(game)) return reply(res, 404, { error: 'Jeu introuvable.' });
+        if (db.prepare('SELECT COUNT(*) n FROM favorites WHERE user_id=?').get(user.id).n >= MAX_FAVORITES) return reply(res, 409, { error: 'Trop de favoris.' });
+        db.prepare('INSERT OR IGNORE INTO favorites(user_id,game_id,created_at) VALUES(?,?,?)').run(user.id, game, Date.now());
+      }
+      return reply(res, 200, { favorites: favoritesOf(user.id) });
+    }
     if (p === '/api/account/register' && req.method === 'POST') {
       if (limited(req, 'register', 5, 15 * 60_000)) return reply(res, 429, { error: 'Trop de tentatives. Réessaie plus tard.' });
       const body = await jsonBody(req), username = String(body?.username ?? '').trim().toLowerCase(), password = body?.password;

@@ -61,6 +61,13 @@ test('optional account, private cloud backups, versions and conflict protection'
     assert.equal((await request('/api/cloud/bfme-vanilla', 'GET', undefined, otherCookie)).status, 404);
     assert.equal((await request('/api/cloud/bfme-vanilla', 'DELETE', undefined, cookie)).status, 200);
     assert.equal((await (await request('/api/cloud', 'GET', undefined, cookie)).json()).games.length, 0);
+    // (favourite games: the catalog's only, the player's own, sent with the account)
+    assert.equal((await request('/api/account/favorites/fixture', 'PUT')).status, 401);
+    assert.deepEqual((await (await request('/api/account/favorites/fixture', 'PUT', undefined, cookie)).json()).favorites, ['fixture']);
+    assert.equal((await request('/api/account/favorites/nogame', 'PUT', undefined, cookie)).status, 404);
+    assert.deepEqual((await (await request('/api/account', 'GET', undefined, cookie)).json()).favorites, ['fixture']);
+    assert.deepEqual((await (await request('/api/account/favorites', 'GET', undefined, otherCookie)).json()).favorites, []);
+    assert.deepEqual((await (await request('/api/account/favorites/fixture', 'DELETE', undefined, cookie)).json()).favorites, []);
     assert.equal((await request('/api/account/logout', 'POST', undefined, cookie)).status, 200);
     assert.equal((await (await request('/api/account', 'GET', undefined, cookie)).json()).user, null);
   } finally {

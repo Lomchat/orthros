@@ -1938,7 +1938,10 @@ export function createServer(opts = {}) {
   // copies of before; nothing else)
   const accountApi = opts.accountsDir ? createAccountApi(opts.accountsDir, { publicOrigin: opts.accountOrigin, allowedGame: (game) => manifests.has(game) || profiles().has(game) || !!getManifest(game),
     // (the catalog as loaded: a profile key that is no version's name never reloads it — every save request names one)
-    profileKeyOf: (game) => manifests.get(game)?.profileKey ?? null, ...(opts.accountMaxUserBytes ? { maxUserBytes: opts.accountMaxUserBytes } : {}), ...(opts.accountGoogle ? { google: opts.accountGoogle } : {}) }) : null;
+    profileKeyOf: (game) => manifests.get(game)?.profileKey ?? null,
+    // (a game a player can star: one of the catalog's — /api/manifests' gameId)
+    knownGame: (id) => { for (const [name, m] of manifests) if ((m.gameId ?? name) === id) return true; return false; },
+    ...(opts.accountMaxUserBytes ? { maxUserBytes: opts.accountMaxUserBytes } : {}), ...(opts.accountGoogle ? { google: opts.accountGoogle } : {}) }) : null;
   // (the players' copies kept per version, merged once into their game's profile: before any request)
   if (accountApi) {
     try {

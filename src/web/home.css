@@ -173,6 +173,17 @@
 #menu .hm-cover img.glyph.loaded { opacity: .5; }
 #menu .hm-badge { position: absolute; z-index: 1; top: 12px; left: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(248, 144, 31, .5); background: rgba(5, 7, 15, .72); backdrop-filter: blur(6px);
   color: var(--ember-hi); font: 700 10.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+/* a signed-in player's star: a favourite's filled, in ember */
+#menu .hm-fav { position: absolute; z-index: 2; top: 10px; right: 10px; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .16); background: rgba(5, 7, 15, .62); backdrop-filter: blur(6px); color: var(--bone); cursor: pointer; opacity: .72;
+  transition: opacity .25s, color .25s, border-color .25s, background .25s, transform .25s var(--ease); }
+#menu .hm-fav[hidden] { display: none; }
+#menu .hm-fav svg { fill: none; transition: fill .25s; }
+#menu .hm-card:hover .hm-fav, #menu .hm-card:focus-within .hm-fav { opacity: 1; }
+#menu .hm-fav:hover { border-color: var(--ember); color: var(--ember-hi); transform: scale(1.08); }
+#menu .hm-fav:focus-visible { opacity: 1; outline: 2px solid var(--ember); outline-offset: 2px; }
+#menu .hm-fav[aria-pressed="true"] { opacity: 1; color: var(--ember-hi); border-color: rgba(248, 144, 31, .6); background: rgba(26, 15, 5, .72); }
+#menu .hm-fav[aria-pressed="true"] svg { fill: currentColor; filter: drop-shadow(0 0 6px rgba(248, 144, 31, .55)); }
 #menu .hm-body { display: flex; flex: 1; flex-direction: column; gap: 4px; padding: 2px 18px 14px; }
 #menu .hm-body h3 { margin: 0; font: 700 19px/1.25 var(--serif); color: #f6efdc; }
 #menu .hm-body p { margin: 0; flex: 1; color: var(--muted); font-size: 13.5px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
