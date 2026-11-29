@@ -463,6 +463,70 @@
         "engine/revc.mjs": "da746aa2fb8a6d23b470e3c1280d9b0db34101c5553ea5a8c747738c2453726b",
         "engine/revc.wasm": "f88451601a55d9e0436c20afd9ae0ff40a88cee8e5a8473767bd487c5c6a4916"
       }
+    },
+    {
+      "id": "revc-web-e312f97-plus-r12",
+      "patches": [
+        [
+          "vendor/librw",
+          "librw-webgl-samples.patch"
+        ],
+        [
+          ".",
+          "revc-lazy-sfx.patch"
+        ],
+        [
+          ".",
+          "revc-fuzzy-stream-seek.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage-grid.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-inventory.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-arsenal.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-teleport-map.patch"
+        ],
+        [
+          "vendor/librw",
+          "librw-clear-depthmask.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing-fix.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-scroll.patch"
+        ]
+      ],
+      "cmake": [
+        "-DREVC_ORTHROS_EXTRAS=ON"
+      ],
+      "files": {
+        "engine/revc.mjs": "6c7a63c56764b50053604bf814cbbc82bae01cc93a88469af997af2f7447bb4e",
+        "engine/revc.wasm": "ffa66c74f05bffec6d8f14a1e74d8610c6b7da4811875df6c9f07db499b72976"
+      }
     }
   ]
 }
