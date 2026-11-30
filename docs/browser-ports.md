@@ -1294,7 +1294,13 @@ files from `build/2026-11-30-r27-tuning/` (the `vext-tuning.json` fragment, mode
 `revc-web-e312f97-plus-r29` adds `revc-orthros-vext-rest.patch` (the rest of Vice Extended, a first lot: its police —
 seen, hidden, searched, lost —, its 91 wanted paths in the release's `gamefiles/data/vext/`, AI and headshots, eight
 cheats in HELP, the regeneration, the army's tanks firing, the pause map's collectibles) on top of `-plus-r28`'s
-(2026-11-30).
+(2026-11-30). Checked as built: `freerest` 11/11, `freesaves` 16/16.
+
+`revc-web-e312f97-plus-r30` adds `revc-orthros-cards-collections.patch` (the grids' favourites, extensions' badges and
+filter, the garage's kinds by type, notes true of each vehicle) on top of `-plus-r29`'s (2026-11-30); the version's
+files from `build/2026-11-30-r30/`, made by `mods.py build` from the recipe once both the models' fixes ("the added
+vehicles read as the game reads them") and the kinds and extensions were merged: 146 added vehicles read with nothing
+wrong.
 
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
@@ -1701,7 +1707,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r28` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r30` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
