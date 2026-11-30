@@ -991,6 +991,7 @@
    "source": "ae86",
    "dff": "01 - Import to gta3.img\\deluxo.dff",
    "txd": "01 - Import to gta3.img\\deluxo.txd",
+   "texturesNowhere": ["cockpitlr"],
    "ide": "deluxo",
    "name": [
     "Toyota Sprinter Trueno AE86",
@@ -1047,6 +1048,7 @@
    "source": "diplomat",
    "dff": "01 - Import to gta3.img\\oceanic.dff",
    "txd": "01 - Import to gta3.img\\oceanic.txd",
+   "texturesNowhere": ["main", "metropolice", "moarextras"],
    "ide": "oceanic",
    "name": [
     "Dodge Diplomat FBI",
@@ -1346,6 +1348,7 @@
    "source": "crownvic",
    "dff": "LTD Taxi/taxi.dff",
    "txd": "LTD Taxi/Vice City Cabs/taxi.txd",
+   "texturesNowhere": ["reflmap"],
    "ide": "taxi",
    "name": [
     "Crown Victoria taxi",

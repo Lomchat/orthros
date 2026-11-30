@@ -1151,6 +1151,7 @@
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.dff",
     "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.txd",
+    "texturesNowhere": ["xv_vcs_bikebits_genericb_cs"],
     "col": {
      "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.col",
      "name": "sparrow"

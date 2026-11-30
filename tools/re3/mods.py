@@ -12,6 +12,8 @@ Usage:
                                      [--include <fragment>]...      (fragments besides the recipe's own include list)
   python3 -I tools/re3/mods.py check <recipe> --installers <dir> [--game <base dir>]  (the archives against their receipts;
       the added models' numbers, names and dictionaries — never twice, never the game's: build checks them too)
+      [--built <folder> --engine <release dir>]   (and a built folder's — or the version folder's — added vehicles read
+      as the game reads them: vehicle_problems, which build runs on its own folder at its end, failing it)
   python3 -I tools/re3/mods.py img-list <file.img>                       (a CD image's directory)
 
 A recipe (JSON):
@@ -35,11 +37,17 @@ A recipe (JSON):
             `as` renames a file (one file only).
   vehicles  {kinds: [[id, tab en, tab fr, heading en, heading fr]], added: [vehicle]}: vehicles added with model
             numbers of their own, each {model, id, image, dff, txd, col: {from, name}, ide, handling, carcols, name:
-            {en, fr}, kind, sound, notes, txdResize} — `ide` the cars line's fields after the model and dictionary
-            names, `handling` its handling.cfg line(s) (its name first; its own, else none: the IDE names one of the
-            game's), `carcols` its colours ("c1,c2 c1,c2..."), `txdResize` its dictionary lightened. Written: vehicles.ide,
-            the collisions (models/orthros/vehicles.col), handling.cfg and carcols.dat (the game's with the added
-            lines), text.dat, vehicles.dat.
+            {en, fr}, kind, sound, notes, txdResize, texturesFrom, texturesNowhere} — `ide` the cars line's fields
+            after the model and dictionary names, `handling` its handling.cfg line(s) (its name first; its own, else
+            none: the IDE names one of the game's), `carcols` its colours ("c1,c2 c1,c2..."), `txdResize` its
+            dictionary lightened. Written: vehicles.ide, the collisions (models/orthros/vehicles.col), handling.cfg and
+            carcols.dat (the game's with the added lines), text.dat, vehicles.dat. Each model made one the game draws
+            well (rwfiles.dff_for_game: its stray vertices put back, its parts drawn by detail with a "_vlo" one, its
+            own wheels a unit across — its `ide`'s wheel scale then the size they are drawn at), its dictionary
+            completed (rwfiles.txd_completed: a texture its materials name and nothing holds taken from the game's
+            dictionary of the vehicle it replaced — its file's name —, its pack's other dictionaries, the game's other
+            vehicles'; `texturesFrom` [file]: those instead, [] none — a fragment's tool did it); `texturesNowhere`
+            [texture]: textures it names that are nowhere, its materials made untextured (as the engine draws them).
   data      {handling: <file>, carcols: <file>}: the bases of those two (the game's by default).
   texdictions [path]: texture dictionaries the game loads into its generic one (mods.dat TEXDICTION: their textures
             found by any model whose own dictionary lacks them — the other games' shared vehicle textures).
@@ -64,6 +72,7 @@ import fnmatch
 import hashlib
 import importlib
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -410,6 +419,271 @@ def check_models(recipe, game=None):
     return len(numbers)
 
 
+# ---------------------------------------------------------------- the added vehicles' files, as the game reads them
+# (the frames each kind of vehicle needs: its wheels' dummies — CVehicleModelInfo's carIds, bikeIds)
+NEEDED_FRAMES = {'car': ('wheel_lf_dummy', 'wheel_rf_dummy', 'wheel_lb_dummy', 'wheel_rb_dummy'),
+                 'bike': ('wheel_front', 'wheel_rear', 'forks_front', 'forks_rear')}
+# a part drawn at every distance (neither "_hi" nor "_vlo") beside parts drawn by detail: worth a finding past this
+ALWAYS_DRAWN_TRIANGLES = 300
+
+
+def case_path(root, rel):
+    """A file under `root` whatever the case of its path's parts (the game's files are found so), or None."""
+    p = pathlib.Path(root)
+    for part in rel.replace('\\', '/').split('/'):
+        if not p.is_dir():
+            return None
+        names = {n.lower(): n for n in os.listdir(p)}
+        if part.lower() not in names:
+            return None
+        p = p / names[part.lower()]
+    return p if p.is_file() else None
+
+
+def vehicle_problems(folder, game, engine=None):
+    """Every added vehicle of a mods' folder (a build, or the version folder it went into), read as the game reads it
+    — data/orthros/mods.dat's images, dictionaries and collisions, vehicles.ide's definitions, the game's generic
+    dictionaries —, and what would show it wrong: [(model, family, what)]. Families: files (its model, dictionary or
+    collision not there), dictionary (not read whole: its count, its device id), texture format (rwfiles'
+    Texture.problems: what librw does not convert for WebGL), missing texture (a material's — or its MatFX pass' —
+    texture in neither its dictionary nor the generic ones: drawn white), vertices (not finite or tens of metres away:
+    the garage frames a card by every vertex), mesh (an index past the vertices, textured without UVs), frames (its
+    kind's wheels' dummies), wheels (own wheels not a unit across — the game scales them by the definition's wheel
+    scale, which the physics takes as the wheel's size —, left and right not facing), lod (no "_vlo" part: nothing
+    drawn past the detail distance, 70 m; a heavy part drawn at every distance), paint (more materials of a paint
+    colour than the game's tables hold), glass (an opaque windscreen), collision (none, or its box far from the body's),
+    size (a dictionary past 4 MB, a model past 12 MB)."""
+    folder, game = pathlib.Path(folder), pathlib.Path(game)
+    roots = [pathlib.Path(engine) / 'gamefiles'] if engine else []
+    roots += [folder, game]
+
+    def game_file(rel):
+        return next((p for p in (case_path(r, rel) for r in roots) if p), None)
+
+    out = []
+    mods_dat = case_path(folder, 'data/orthros/mods.dat')
+    if mods_dat is None:
+        return out
+    lines = [line.strip() for line in mods_dat.read_text(encoding='latin-1').splitlines()]
+    images = []
+    for line in lines:
+        if line.upper().startswith('CDIMAGE '):
+            img = case_path(folder, line[8:].strip())
+            if img is None:
+                out.append(('*', 'files', f'{line[8:].strip()} missing'))
+                continue
+            images.insert(0, rw.ImgReader(img.with_suffix('.dir'), img))  # (the last image's files win)
+    # the textures any vehicle finds when its own dictionary lacks them (the generic dictionary: default.dat's and
+    # mods.dat's TEXDICTION; EXTENDED_PIPELINES' find callback)
+    generic = set()
+    for rel in ['models/generic/wheels.txd', 'models/generic.txd'] + [l[11:].strip() for l in lines if l.upper().startswith('TEXDICTION ')]:
+        p = game_file(rel)
+        if p is None:
+            out.append(('*', 'files', f'{rel} missing'))
+            continue
+        _, _, _, natives, _ = rw.txd_natives(p.read_bytes())
+        generic |= {rw.Texture(raw).key for raw, _ in natives}
+    cols = {}
+    for line in lines:
+        if line.upper().startswith('COLFILE '):
+            p = case_path(folder, line.split(None, 2)[2])
+            for name, _, raw in rw.col_entries(p.read_bytes()) if p else []:
+                cols.setdefault(name.lower(), raw)
+    ide = case_path(folder, 'data/orthros/vehicles.ide')
+    defs, section = [], None
+    for line in ide.read_text(encoding='latin-1').splitlines() if ide else []:
+        line = line.split('#')[0].strip()
+        if line.lower() in ('cars', 'end'):
+            section = line.lower()
+        elif section == 'cars' and line:
+            defs.append([w.strip() for w in line.split(',')])
+
+    def find(name):
+        return next((img.read(name) for img in images if img.has(name)), None)
+
+    for d in defs:
+        model, txd_name, kind = d[1], d[2], d[3].lower()
+        wheel_scale = float(d[12]) if len(d) > 12 else 1.0
+        problems = []
+        add = lambda family, what: problems.append((model, family, what))
+        dff_data, txd_data = find(model + '.dff'), find(txd_name + '.txd')
+        if dff_data is None or txd_data is None:
+            add('files', f'{"model" if dff_data is None else "dictionary"} not in the mods\' images')
+            out += problems
+            continue
+        # its dictionary, as the engine reads it
+        try:
+            count, device, _, natives, _ = rw.txd_natives(txd_data)
+        except (ValueError, struct.error) as e:
+            add('dictionary', f'unreadable: {e}')
+            natives, count, device = [], 0, 0
+        if device:
+            add('dictionary', f'device id {device} after its count: read as {count + device * 65536} textures')
+        if len(natives) < count:
+            add('dictionary', f'says {count} textures, holds {len(natives)}: the engine refuses it whole')
+        textures = {}
+        for raw, _ in natives[:count]:
+            t = rw.Texture(raw)
+            textures[t.key] = t
+            for p in t.problems():
+                add('texture format', f'{t.name}: {p}')
+        size = len(txd_data.rstrip(b'\0'))
+        if size > 4 << 20:
+            add('size', f'dictionary of {size / 1e6:.1f} MB')
+        if len(dff_data) > 12 << 20:
+            add('size', f'model of {len(dff_data) / 1e6:.1f} MB')
+        # its model
+        try:
+            dff = rw.Dff(dff_data)
+        except (ValueError, struct.error, IndexError) as e:
+            add('files', f'model unreadable: {e}')
+            out += problems
+            continue
+        if dff.overruns:
+            add('mesh', f'{len(dff.overruns)} chunks run past their parent')
+        names = [dff.name(i).lower() for i in range(len(dff.frames))]
+        missing_textures = {}
+        for a in dff.atomics:
+            if not 0 <= a['frame'] < len(dff.frames) or not 0 <= a['geometry'] < len(dff.geometries):
+                add('mesh', f'an atomic of frame {a["frame"]}, geometry {a["geometry"]}: not in the model')
+                continue
+        for gi in range(len(dff.geometries)):
+            part = next((names[a['frame']] for a in dff.atomics if a['geometry'] == gi and 0 <= a['frame'] < len(names)), f'geometry {gi}')
+            lay = dff.layout(gi)
+            if lay['native']:
+                add('mesh', f'{part}: a native geometry')
+                continue
+            vs = dff.geometry_vertices(gi)
+            far = [p for p in vs if not all(math.isfinite(c) and abs(c) <= rw.STRAY for c in p)]
+            if far:
+                add('vertices', f'{part}: {len(far)} vertices not finite or past {rw.STRAY:.0f} m ({far[0][0]:.3g}, {far[0][1]:.3g}, {far[0][2]:.3g})')
+            used = dff.used_vertices(gi)
+            if used and max(used) >= lay['vertices']:
+                add('mesh', f'{part}: index {max(used)} past its {lay["vertices"]} vertices')
+            for m in dff.geometry_materials(gi):
+                if m['texture'] and not lay['uvSets']:
+                    add('mesh', f'{part}: textured ({m["texture"]}) without UVs')
+                for n in [m['texture']] + m['fx']:
+                    if n and n not in textures and n not in generic:
+                        missing_textures.setdefault(n, set()).add(part)
+        for n, parts in sorted(missing_textures.items()):
+            add('missing texture', f'{n} ({", ".join(sorted(parts)[:4])}{"…" if len(parts) > 4 else ""})')
+        # its frames, by its kind
+        for f in NEEDED_FRAMES.get(kind, ()):
+            if f not in names:
+                add('frames', f'no {f}')
+        atomics = [(names[a['frame']], a) for a in dff.atomics if 0 <= a['frame'] < len(names)]
+        detailed = any(rw.by_detail(n) == 'hi' for n, _ in atomics)
+        wheels = rw.own_wheels(dff) if kind == 'car' else {}
+        own = {id(a) for mine in wheels.values() for a in mine}
+        if kind == 'car':
+            # own wheels (revc-orthros-more-cars.patch's OwnWheelFind) a unit across, as the game's shared wheel: the
+            # game scales them by the definition's wheel scale, which its physics takes for their size
+            sizes = {i: rw.wheel_size(dff, i, mine) for i, mine in wheels.items()}
+            sizes = {i: x for i, x in sizes.items() if x}
+            if sizes:
+                median = sorted(sizes.values())[len(sizes) // 2]  # (a car's wheels may differ a little: the NSX's)
+                if abs(median - 1.0) > 0.05:
+                    add('wheels', f'its own wheels {median:.2f} across (drawn {median * wheel_scale:.2f} m, rolling as {wheel_scale:.2f} m)')
+                for i, x in sizes.items():
+                    if abs(x / median - 1) > 0.25:
+                        add('wheels', f'{names[i]}: its own wheel {x:.2f} across, the others {median:.2f}')
+            pos = {names[i]: dff.world_pos(i) for i, n in enumerate(names) if n in rw.CAR_WHEELS}
+            for side in ('f', 'b'):
+                l, r = pos.get(f'wheel_l{side}_dummy'), pos.get(f'wheel_r{side}_dummy')
+                centre = l and r and abs(l[0]) < 0.05 and abs(r[0]) < 0.05  # (one wheel in the middle: a plane's)
+                if l and r and not centre and not (l[0] < 0 < r[0] and abs(l[0] + r[0]) < 0.15 and abs(l[1] - r[1]) < 0.15):
+                    add('wheels', f'wheel_l{side}/r{side}: at x {l[0]:.2f} and {r[0]:.2f}, y {l[1]:.2f} and {r[1]:.2f}')
+            if not own and (len(d) < 12 or d[11] == '-1'):
+                add('wheels', 'neither its own wheels nor a wheel model')
+        # its levels of detail (rwfiles.vehicle_lods: what the build does about them)
+        if kind in ('car', 'heli') and detailed:
+            if not any(rw.by_detail(n) == 'vlo' for n, _ in atomics):
+                add('lod', 'no "_vlo" part: nothing drawn past the detail distance')
+            for n, a in atomics:
+                if id(a) in own or rw.by_detail(n) or n in rw.COMPONENT_FRAMES or n.endswith('_dummy') or n.startswith('wh_'):
+                    continue
+                tris = dff.layout(a['geometry'])['triangles']
+                if tris > ALWAYS_DRAWN_TRIANGLES:
+                    add('lod', f'{n or "(no name)"}: {tris} triangles drawn at every distance (neither _hi nor _vlo)')
+        # its paint: the game keeps a model's materials of the paint's two colours in tables of 24 and 20, the last a
+        # zero, filled without a bound (CVehicleModelInfo::FindEditableMaterialList: one more writes past them)
+        used = {a['geometry'] for a in dff.atomics if 0 <= a['geometry'] < len(dff.geometries)}
+        mats = [m['colour'][:3] for gi in used for m in dff.geometry_materials(gi)]
+        for colour, room, which in (((60, 255, 0), 23, 'first'), ((255, 0, 175), 19, 'second')):
+            if mats.count(colour) > room:
+                add('paint', f'{mats.count(colour)} materials of the {which} colour: the game keeps {room}')
+        # its windscreen
+        for n, a in atomics:
+            if n == 'windscreen_hi_ok':
+                mats = dff.geometry_materials(a['geometry'])
+                see = any(m['colour'][3] < 255 or (m['texture'] in textures and textures[m['texture']].d3d) for m in mats)
+                if mats and not see:
+                    add('glass', 'windscreen_hi_ok: every material opaque')
+        # its collision
+        col = cols.get(model.lower())
+        if col is None:
+            add('files', 'no collision')
+        else:
+            box = struct.unpack_from('<10f', col, 32)
+            cmin, cmax = box[4:7], box[7:10]
+            bmin, bmax = dff.body_bounds()
+            chassis = [a for n, a in atomics if n.startswith('chassis') and rw.by_detail(n) != 'vlo']
+            pts = [dff.to_clump(a['frame'], v) for a in chassis for v in dff.geometry_vertices(a['geometry'])]
+            pts = [p for p in pts if max(abs(c) for c in p) <= rw.STRAY]
+            boxes = [(bmin, bmax)] + ([([min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)])] if pts else [])
+            if not all(math.isfinite(c) for c in box):
+                add('collision', 'bounds not finite')
+            elif bmin[0] < bmax[0]:
+                # (against its body, or its chassis alone: a helicopter's rotors are parts of its body)
+                for k, axis in enumerate('xyz'):
+                    cs = cmax[k] - cmin[k]
+                    if not any(0.6 <= cs / max(hi[k] - lo[k], 1e-3) <= 1.6 for lo, hi in boxes):
+                        add('collision', f'{axis}: {cs:.2f} m against the body\'s {bmax[k] - bmin[k]:.2f}')
+        out += problems
+    return out
+
+
+_game_txds = {}
+
+
+def game_vehicle_txds(src):
+    """The game's vehicles' texture dictionaries (gta3.img, its default.ide's cars), as candidates read when asked."""
+    if src.game is None:
+        return []
+    if 'names' not in _game_txds:
+        names, section = [], None
+        p = case_path(src.game, 'data/default.ide')
+        for line in p.read_text(encoding='latin-1').splitlines() if p else []:
+            line = line.split('#')[0].strip()
+            if line.lower() in ('cars', 'end', 'objs', 'tobj', 'peds', 'weap', 'hier', 'path', '2dfx'):
+                section = line.lower()
+            elif section == 'cars' and line:
+                names.append(line.split(',')[2].strip().lower())
+        _game_txds['names'] = sorted(set(names))
+
+    def read(n):
+        if n not in _game_txds:
+            try:
+                _game_txds[n] = src.file(f'game-img:{n}.txd')
+            except SystemExit:
+                _game_txds[n] = b''
+        return _game_txds[n]
+    return [(f'the game\'s {n}.txd', (lambda n=n: read(n))) for n in _game_txds['names']]
+
+
+def report_vehicle_problems(problems):
+    """Prints them by family; their number."""
+    fams = {}
+    for model, family, what in problems:
+        fams.setdefault(family, []).append((model, what))
+    for family, items in fams.items():
+        print(f'{family}: {len({m for m, _ in items})} vehicles, {len(items)} findings')
+        for model, what in items:
+            print(f'  {model}: {what}')
+    return len(problems)
+
+
 def build(args):
     out = pathlib.Path(args.out)
     if out.exists() and any(out.iterdir()):
@@ -464,6 +738,15 @@ def build(args):
         lines = ['# Orthros\' added skins (tools/re3/mods.py): skin|model|category|gender|English|French']
         lines += [f'skin|{k["model"]}|{k["category"]}|{k["gender"]}|{k["name"]["en"]}|{k["name"]["fr"]}' for k in recipe['skins']]
         write(out, 'data/orthros/skins.dat', ('\n'.join(lines) + '\n').encode('utf-8'), made)
+    # (the textures every model finds when its own dictionary lacks them: the generic dictionary — the engine's and
+    # the game's, default.dat's wheels, the recipe's TEXDICTION ones, written above)
+    generic = set()
+    for root, rel in [(pathlib.Path(args.engine) / 'gamefiles', 'models/generic.txd'), (pathlib.Path(args.game), 'models/generic.txd'),
+                      (pathlib.Path(args.game), 'models/generic/wheels.txd')] + [(out, p) for p in recipe.get('texdictions', [])]:
+        p = case_path(root, rel)
+        if p:
+            count, _, _, natives, _ = rw.txd_natives(p.read_bytes())
+            generic |= {rw.Texture(raw).key for raw, _ in natives[:count]}
     for v in added:
         if v['id'] in ids:
             raise SystemExit(f'{v["model"]}: id {v["id"]} twice')
@@ -471,7 +754,47 @@ def build(args):
         txd = src.file(v['txd'])
         if v.get('txdResize'):  # (a vehicle's dictionary lightened: {size, dxt, mips})
             txd = lightened(txd, v['txdResize'])
-        image_files[v['image']] += [(v['model'] + '.dff', src.file(v['dff'])), (v.get('txdName', v['model']) + '.txd', txd)]
+        # its model as the game draws it well (rwfiles.dff_for_game: its stray vertices, its parts drawn by detail, its
+        # own wheels a unit across — its definition's wheel scale the size they are drawn at)
+        fields = [f.strip() for f in v['ide'].split(',')]
+        kind = fields[0].lower()
+        scale = float(fields[9]) if kind == 'car' and len(fields) > 9 else None
+        dff, new_scale, notes = rw.dff_for_game(src.file(v['dff']), kind, scale)
+        if scale is not None and new_scale != scale:
+            v['ide'] = ', '.join(fields[:9] + [f'{new_scale:g}'] + fields[10:])
+        # its dictionary with what its model asks for (rwfiles.txd_completed): from the game's dictionary of the
+        # vehicle it was made to replace (its file's name), then its pack's other dictionaries — unless its entry says
+        # where (`texturesFrom`: a fragment's tool did it, more_cars.py)
+        candidates = v.get('texturesFrom')
+        if candidates is None:
+            candidates = []
+            sid, _, path = v['txd'].partition(':')
+            stem = pathlib.PurePosixPath(path.replace('\\', '/')).stem
+            if src.game is not None:
+                try:
+                    candidates.append((f'the game\'s {stem}.txd', src.file(f'game-img:{stem}.txd')))
+                except SystemExit:
+                    pass
+            if sid not in ('game', 'game-img', 'engine'):
+                root = src.folder(sid)
+                own = {p.name.lower() for p in [root / path]}
+                candidates += [(f'{sid}:{p.relative_to(root)}', p.read_bytes()) for p in sorted(root.rglob('*'))
+                               if p.is_file() and p.suffix.lower() == '.txd' and str(p.relative_to(root)).lower() != path.lower().replace('\\', '/')]
+            candidates += game_vehicle_txds(src)
+        else:
+            candidates = [(c, src.file(c)) for c in candidates]
+        # (a texture its model names that is nowhere — its archive, its pack, the game —, said so by its entry
+        # (`texturesNowhere`): its materials made untextured, as the engine draws them)
+        if v.get('texturesNowhere'):
+            d = rw.Dff(dff)
+            if d.drop_textures(v['texturesNowhere']):
+                dff = d.bytes()
+                notes.append(f'{", ".join(v["texturesNowhere"])} nowhere: its materials untextured')
+        txd, taken, missing = rw.txd_completed(rw.txd_for_game(txd), rw.Dff(dff).wanted_textures(), generic, candidates)
+        notes += [f'{n} from {w}' for n, w in taken]
+        if notes:
+            print(f'{v["model"]}: ' + '; '.join(notes))
+        image_files[v['image']] += [(v['model'] + '.dff', dff), (v.get('txdName', v['model']) + '.txd', txd)]
     # (Orthros' added weapons — tools/re3/weapons.py, their own section of the recipe —: their files into their image,
     # data/orthros/weapons.dat written)
     if recipe.get('weapons'):
@@ -586,6 +909,10 @@ def build(args):
     print(f'{len(files)} files, {total / 1e6:.1f} MB in {out}')
     for k, f in files.items():
         print(f'  {f["size"]:>10}  {k}')
+    # every added vehicle read back as the game reads it (vehicle_problems): a build that would show one wrong fails
+    if report_vehicle_problems(vehicle_problems(out, args.game, args.engine)):
+        raise SystemExit(f'{out}: its added vehicles would show wrong (above)')
+    print(f'{len(added)} added vehicles read as the game reads them: nothing wrong')
 
 
 def check(args):
@@ -595,6 +922,12 @@ def check(args):
     for sid in recipe['sources']:
         src.check(sid)
         print(f'{sid}: ok')
+    if args.built:
+        if not args.game:
+            raise SystemExit('--built needs --game')
+        if report_vehicle_problems(vehicle_problems(args.built, args.game, args.engine)):
+            raise SystemExit(f'{args.built}: its added vehicles would show wrong (above)')
+        print(f'{args.built}: every added vehicle read as the game reads it, nothing wrong')
 
 
 def img_list(args):
@@ -617,6 +950,9 @@ def main():
     c.add_argument('recipe')
     c.add_argument('--installers', required=True)
     c.add_argument('--game', help='the game\'s base folder: the added models checked against its own')
+    c.add_argument('--built', help='a built folder (or the version folder it went into): its added vehicles\' files '
+                   'checked as the game reads them (vehicle_problems; build does it too)')
+    c.add_argument('--engine', help='the engine release (its gamefiles/ over the version\'s: its generic.txd)')
     i = sub.add_parser('img-list')
     i.add_argument('img')
     args = p.parse_args()
