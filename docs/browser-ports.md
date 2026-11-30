@@ -1255,6 +1255,12 @@ before `gta3.img`, the garage's and the dressing's added entries from data files
 raised limits — "Mods of Orthros' Edition" below) on top of `-plus-r20`'s (2026-11-30); the version's files from
 `tools/re3/mods.py build` (`data/installers/vice-city-mods/build/2026-11-30/`) installed with it.
 
+`revc-web-e312f97-plus-r22` adds `revc-orthros-special-vehicles.patch` (the planes flown — biplane, Shamal, Hydra with
+its vertical take-off and rockets, San Andreas' Dodo — and the six-wheeled quad, `orthros_aircraft`) on top of
+`-plus-r21`'s (2026-11-30); the version's files from `build/2026-11-30-r21-specials/` (the mods' and the
+`special-vehicles.json` fragment's, `models/orthros/specials.img`). Checked by the session on the same tree
+(`freeplanes` 12/12, `quad` 7/7, `freesaves` 17/17).
+
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
 teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
@@ -1476,7 +1482,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r21` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r22` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
