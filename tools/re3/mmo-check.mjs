@@ -55,7 +55,7 @@
 //   perks       every character: 200 health at most and the infinite sprint; a new character (made, checked, deleted):
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
-//               the teleport's key (9) opens its list, a place chosen with the arrows and Enter, the player moved there
+//               the teleport's key (9) opens it, V its list, a place chosen with the arrows and Enter, the player moved there
 //   freekeys    alone, in the free mode: Orthros' windows on their keys, by their place on the keyboard — an AZERTY's 1
 //               (the page's event: code Digit1, key "&") opens the garage over the paused game, 2 the dressing instead,
 //               2 again closes it; 0 the help (photographed), Tab the inventory instead — its map, the player's arrow on
@@ -1377,6 +1377,8 @@ async function main() {
         await P.press('Digit9');
         const open = await until(P, 60000, (s) => s?.teleportList === true);
         if (!await check('freemode', '9 opens the teleport\'s list', open.ok, { teleportList: open.state?.teleportList })) return;
+        // (its list view: the map is the first one since the map view — V switches them)
+        if (open.state?.teleportView !== 'list') { await P.cmd('key V'); await until(P, 20000, (s) => s?.teleportView === 'list'); }
         await P.cmd('key DOWN'); await sleep(3000); await P.cmd('key ENTER');
         const closed = await until(P, 60000, (s) => s?.teleportList === false);
         // (the list's second row: the safehouses' second, the Vercetti Estate — mmo_social.cpp's list)
