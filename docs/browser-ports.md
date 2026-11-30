@@ -1230,6 +1230,11 @@ code; the draw distance to 3) on top of `-plus-r15`'s (2026-11-30), with the ver
 godmode --admins` on the same tree (23/25 at a tenth of a frame a second: the two misses its waits, every check passed
 in at least one run) and `--scenario render`.
 
+`revc-web-e312f97-plus-r17` adds `revc-orthros-cards-search.patch` (the grids' search field, the cards' API version 4)
+on top of `-plus-r16`'s (2026-11-30). Checked by the session on the same tree: `mmo-check --scenario
+freekeys,freevehicles,freearsenal,freesearch` 40/40, `freesearch` 15/15, `vehicles,dressing,scroll,arsenal,search`
+46/46 with two players.
+
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
 teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
@@ -1389,7 +1394,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r16` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r17` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
