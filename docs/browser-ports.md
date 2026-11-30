@@ -2127,8 +2127,20 @@ the page starts it as any re3 version (no `modes`).
   Test commands `aircraftplace <model>` (a plane as the GARAGE makes it), `aircraftinput <throttle> <pitch> <roll>
   <yaw>|off` (the controls held), `aircraftvtol`, `aircraftfire`, `aircraftseen`; state key `aircraft` (model, plane,
   quad, airborne, alt, kmh, engine, nozzles, input, parts, rockets, shots, placing, placed, runway, rider, seen: a
-  copy's frames, steps more than 2 m off its speed, steps backwards). Checks: `mmo-check --scenario freeplanes` (alone)
-  and `--scenario planes` (two players).
+  copy's frames, steps more than 2 m off its speed, steps backwards, `copies`: every plane in the pool). Checks:
+  `mmo-check --scenario freeplanes --planes biplane,shamal,sadodo,hydra` (alone: each plane out of the GARAGE onto the
+  runway — `garagespawn` —, the keyboard's W and Down arrow and the mouse's stick, full throttle, take-off and climb, the
+  first one landed again by a flown approach — the sink held by the elevator, the flare —, the others banked and filmed;
+  the last, the VTOL jet, rising straight up and firing), `--scenario planes --planes biplane,hydra` and `--scenario quad
+  --quad splitz6` (two players: B beside the runway sees A's plane fly — each of its copy's frames against its speed —,
+  A's rockets seen by B; the quad out of A's GARAGE, got on with the enter key, ridden astride, rolling, seen by B).
+  2026-11-30, the patch over `revc-orthros-mods.patch` (the mods' WIP 876cf816, after plus-r16's), the five vehicles
+  installed by `tools/re3/mods.py` from `tools/re3/mods/special-vehicles.json`, `--discard`: freeplanes 17/18 (168 s; the
+  biplane's landing, then failed, made a flown approach since) and 12/12 with the landing (87 s: touchdown at 23 km/h,
+  whole and upright); planes + basic 16/17 (234 s: B saw A's biplane over 263 frames at 115 km/h, no step 2 m off its
+  speed, none backwards, 0.16 m at most; the quad then failed on a page key, the engine's `key f` since) and quad 7/7
+  (156 s); `freesaves` 16/16 (a free game saved, reloaded, continued and loaded with this engine). Photographs and clips:
+  `data/proof/vice-city-special-vehicles-2026-11-30/`.
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed
