@@ -1,0 +1,2133 @@
+{
+ "schema": 1,
+ "about": "Vice City — Orthros Edition's mods (docs/browser-ports.md, \"Mods of Orthros' Edition\"): built by tools/re3/mods.py into a folder laid over the version folder 1.1-orthros.",
+ "sources": {
+  "hd-effects": {
+   "archive": "libertycity-35294-hd-effects/particle.zip",
+   "sha256": "142a56b36db14a67b9c5f9d1c7b11a4add53338580ced7cccac10c5e071c76dd",
+   "page": "https://libertycity.net/files/gta-vice-city/35294-hd-effects.html",
+   "author": "Nobeus"
+  },
+  "water-and-shadows-fix": {
+   "archive": "libertycity-125812-water-and-shadows-fix/1555417346_125812.zip",
+   "sha256": "d0c4bde98f9bd2e19c5c93d3d28dc3634527a5c899cc98177f42330ae98808dd",
+   "page": "https://libertycity.net/files/gta-vice-city/125812-water-and-shadows-fix.html"
+  },
+  "remastered-hud": {
+   "archive": "libertycity-175082-remastered-hud/remastered-hud_1653141945_359279.7z",
+   "sha256": "67d159b76fc1268339b36add4183983963a4597ea29decec9a8a90bf08483806",
+   "page": "https://libertycity.net/files/gta-vice-city/175082-remastered-hud.html"
+  },
+  "hd-weapon-icons": {
+   "archive": "libertycity-240011-hd-weapon-icons/vc-weapon-icons_1784307696_125693.rar",
+   "sha256": "5626b6ef0d1a69cfe947d06989ee2de46eee4207f274cd2a9484e84be11c11bc",
+   "page": "https://libertycity.net/files/gta-vice-city/240011-hd-weapon-icons.html",
+   "author": "RRT94"
+  },
+  "hud-and-map": {
+   "archive": "libertycity-35686-hud-and-map/1324795742_11_hud_and_map.rar",
+   "sha256": "6b785cd101f5c0ba1ae0b4e8cf4eb213fd9293e704157a5e416a7e40c79b18aa",
+   "page": "https://libertycity.net/files/gta-vice-city/35686-hud-and-map.html"
+  },
+  "fixes-original-cars": {
+   "archive": "libertycity-188761-fixes-original-cars/fiksy-i-dorabotki-vanilnykh-avtomobilejj_1678191665_320340.rar",
+   "sha256": "aa2f382cb848677d04bdf8359f7a4e68baffb4720c89ae45699510e6dc18dd85",
+   "page": "https://libertycity.net/files/gta-vice-city/188761-fixes-and-improvements-to-original-cars.html"
+  },
+  "fixed-weapons-vc": {
+   "archive": "libertycity-181163-fixed-weapons-vc/ispravlennye-modeli-oruzhija_1712999759_114501.zip",
+   "sha256": "26bf3c2e4d74457e8c71b18deffd60b9d1b2224723c0cdb875797c7224744d2c",
+   "page": "https://libertycity.net/files/gta-vice-city/181163-fixed-weapons-vc.html"
+  },
+  "redecorated-vercetti-mansion": {
+   "archive": "libertycity-218498-redecorated-vercetti-mansion/redecorated-vercetti-mansion_1792782135_754533.rar",
+   "sha256": "4a0acb9e786bba5bdfbd63f1daac9ca5d01408741278bd7251a53d48085d116d",
+   "page": "https://libertycity.net/files/gta-vice-city/218498-redecorated-vercetti-mansion.html"
+  },
+  "vcs-vehicles-full-pack": {
+   "archive": "libertycity-154230-vcs-vehicles-full-pack/1613633839_vcs2vccars_v2.rar",
+   "sha256": "2477effe955e0d4dcd1a3ba42f634149720a84b5fbafdd94f6a5eae2db44f90c",
+   "page": "https://libertycity.net/files/gta-vice-city/154230-gta-vcs-vehicles-full-pack.html",
+   "author": "AiExcel"
+  },
+  "vcs-car-pack-door-gaps": {
+   "archive": "libertycity-207798-vcs-car-pack-door-gaps/vcs-car-pack-dvernye-zazory_1714410346_87329.rar",
+   "sha256": "bb1b8f7164870de7afb02eaa50fb03efa561b0e4b49b80a4a84940bdc212237b",
+   "page": "https://libertycity.net/files/gta-vice-city/207798-vcs-car-pack-door-gaps.html",
+   "author": "MIXAIL_K"
+  },
+  "vcs-88-cars": {
+   "archive": "libertycity-118606-vcs-88-cars/1532806327_vcs2vccars.rar",
+   "sha256": "7c31e0eb37cb3f9b4c9bb8a0daf6a0cc8ba5575f3e82aa94a0674964ee8da345",
+   "page": "https://libertycity.net/files/gta-vice-city/118606-88-cars-from-gta-vcs.html",
+   "author": "Hellen"
+  },
+  "reimagined-ep1-sedans-wagons": {
+   "archive": "libertycity-193150-reimagined-ep1-sedans-wagons/gta-vc-reimagined-vehicle-pack-ep-1_1686489947_914552.rar",
+   "sha256": "ad562d86c18eaa5d753b7a9be37636b3b7fea5860edd65e6351165bb0d02a56c",
+   "page": "https://libertycity.net/files/gta-vice-city/193150-gta-vc-reimagined-vehicle-pack-ep.1-sedans-wagons.html",
+   "author": "Rawdogg"
+  },
+  "reimagined-ep2-coupes": {
+   "archive": "libertycity-203749-reimagined-ep2-coupes/gta-vc-reimagined-vehicle-pack-ep-2-2_1706795971_306771.rar",
+   "sha256": "1d51978a5c8163c2e359aea578e4e8f7cb171c2040275ba6f2a9898abdd8122e",
+   "page": "https://libertycity.net/files/gta-vice-city/203749-gta-vc-reimagined-vehicle-pack-ep.2-2-doors-coupes-ep1-hotfix.html",
+   "author": "Rawdogg"
+  },
+  "reimagined-ep3-sports-race": {
+   "archive": "libertycity-203955-reimagined-ep3-sports-race/gta-vc-reimagined-vehicle-pack-ep-3_1707175272_774694.rar",
+   "sha256": "3c46b99d6113ff7a85a398241b11a30daf91948eb022a11f11027b6f347a3543",
+   "page": "https://libertycity.net/files/gta-vice-city/203955-gta-vc-reimagined-vehicle-pack-ep.3-sports-race.html",
+   "author": "Rawdogg"
+  },
+  "reimagined-ep4-4wd-utility": {
+   "archive": "libertycity-204158-reimagined-ep4-4wd-utility/gta-vc-reimagined-vehicle-pack-ep-4-4wd_1707519238_265485.rar",
+   "sha256": "26fab59966d848ecea6ee2ce300f9537e8cba8a854cb292aa09eb83470604e5d",
+   "page": "https://libertycity.net/files/gta-vice-city/204158-gta-vc-reimagined-vehicle-pack-ep.4-4wd-utility.html",
+   "author": "Rawdogg"
+  },
+  "probe-v12-hd": {
+   "archive": "libertycity-65502-probe-v12-hd/1380998495_probe-v12-hd.rar",
+   "sha256": "bcf03ff72dc5115298e12fa67196c12f38384bca1e6c1535c254aa207443cb63",
+   "page": "https://libertycity.net/files/gta-vice-city/65502-probe-v12-hd.html",
+   "author": "[-Z-M-A-N-]"
+  },
+  "hd-peds-african-american-women": {
+   "archive": "libertycity-126358-hd-peds-african-american-women/1556998048_pack-1-women.rar",
+   "sha256": "2463707439cb3526f63d59f1ab45007d50cb25e99940772680f5cf30971fa0c2",
+   "page": "https://libertycity.net/files/gta-vice-city/126358-african-american-women-in-hd.html"
+  },
+  "hd-peds-latin-japanese-1": {
+   "archive": "libertycity-126359-hd-peds-latin-japanese-1/1556998629_pack-2-women.rar",
+   "sha256": "99370db1f5e19ec275f79ab1a5c5ec1f1fcf63c7839e5f98538e3f1719f70e3d",
+   "page": "https://libertycity.net/files/gta-vice-city/126359-latin-pedestrians-and-japanese-tourists-in-hd.html"
+  },
+  "hd-peds-african-american-men": {
+   "archive": "libertycity-126360-hd-peds-african-american-men/1556998853_pack-1-men.rar",
+   "sha256": "3108fa7aa1da89374f647d317461c25827cb7ddd40ba79a776d5ca9c434930e2",
+   "page": "https://libertycity.net/files/gta-vice-city/126360-african-american-men-in-hd.html"
+  },
+  "hd-peds-latin-japanese-2": {
+   "archive": "libertycity-126361-hd-peds-latin-japanese-2/1556999055_pack-2-men.rar",
+   "sha256": "5d223e1bd55f9a2a1ab8187906e2bb2298f5002eb331b5b3472869e3840a871f",
+   "page": "https://libertycity.net/files/gta-vice-city/126361-latin-pedestrians-and-japanese-tourists-in-hd.html"
+  },
+  "hd-peds-cortez-crew": {
+   "archive": "libertycity-126491-hd-peds-cortez-crew/1557338505_1554726495_cortez-crew-hd.rar",
+   "sha256": "ad81ad97e0189cf089bc6ddbd6f90a9427d67a623fcd6a6bd396fcab45e9527f",
+   "page": "https://libertycity.net/files/gta-vice-city/126491-cortez-crew-in-hd.html"
+  },
+  "hd-peds-white": {
+   "archive": "libertycity-126523-hd-peds-white/1557398380_1557349089_pack-3-men.rar",
+   "sha256": "98f3a96072ff7504e1f73ba8e243f9d1da0bf69de49654b53d5d60b191ba7048",
+   "page": "https://libertycity.net/files/gta-vice-city/126523-white-pedestrians-in-hd.html"
+  },
+  "tommy-lcs-suit": {
+   "archive": "libertycity-246384-tommy-lcs-suit/tommy-lcs-suit_1793421724_605664.rar",
+   "sha256": "27a4b7d4dfce2d3c330cac3b1203a340931e8f08d7c7857cd883b621906a1c94",
+   "page": "https://libertycity.net/files/gta-vice-city/246384-tommy-lcs-suit.html",
+   "author": "Setogaya Jhonson"
+  },
+  "tommy-open-outfit": {
+   "archive": "libertycity-247774-tommy-open-outfit/tommys-open-outfit_1794981150_168728.rar",
+   "sha256": "885f7a222f3869e5187ca565e782c5d02a130e8f2bb4a6ca31125b3ea58ad8df",
+   "page": "https://libertycity.net/files/gta-vice-city/247774-tommys-open-outfit.html",
+   "author": "Setogaya Jhonson"
+  },
+  "tommy-smart-suit": {
+   "archive": "libertycity-247832-tommy-smart-suit/tommy-smart-suit_1795047252_553758.rar",
+   "sha256": "df381b17ec56c0e1c9024a3b1f3a229b7bcf8cd40fe8806c1481d72c477d337a",
+   "page": "https://libertycity.net/files/gta-vice-city/247832-tommy-smart-suit.html",
+   "author": "Setogaya Jhonson"
+  },
+  "tommy-repo-man": {
+   "archive": "libertycity-248053-tommy-repo-man/tommy-repo-man_1795305316_106376.rar",
+   "sha256": "5c1d92c756800431f9b2e2f9615a9a32bbb1e3e99c67c9e847637b03ce3fe238",
+   "page": "https://libertycity.net/files/gta-vice-city/248053-tommy-repo-man.html",
+   "author": "Setogaya Jhonson"
+  },
+  "tommy-vintage-suit": {
+   "archive": "libertycity-248720-tommy-vintage-suit/tommy-vintage-suit_1796014504_2667.rar",
+   "sha256": "52fc3b722a46ef9bf37bdf0d8856712fa02f321334017fa63145af2e233f8189",
+   "page": "https://libertycity.net/files/gta-vice-city/248720-tommy-vintage-suit.html",
+   "author": "Setogaya Jhonson"
+  }
+ },
+ "data": {
+  "handling": "fixes-original-cars:handling.cfg"
+ },
+ "files": [
+  {
+   "from": "fixes-original-cars:default.ide",
+   "to": "data/default.ide"
+  },
+  {
+   "from": "fixes-original-cars:vehicles.col",
+   "to": "models/coll/vehicles.col"
+  }
+ ],
+ "txds": [
+  {
+   "out": "models/orthros/particle.txd",
+   "replaces": "MODELS\\PARTICLE.TXD",
+   "base": "engine:models/particle.txd",
+   "take": [
+    {
+     "from": "hd-effects:particle.txd",
+     "textures": [
+      "beastie",
+      "bloodsplat2",
+      "bullethitsmoke",
+      "cloud1",
+      "cloud2",
+      "cloud3",
+      "cloudhilit",
+      "cloudmasked",
+      "collisionsmoke",
+      "dot",
+      "explo01",
+      "explo02",
+      "explo03",
+      "explo04",
+      "explo05",
+      "explo06",
+      "flame1",
+      "gameleaf01_64",
+      "gameleaf02_64",
+      "gunge",
+      "gunshell",
+      "gunsmoke3",
+      "lamp_shad_64",
+      "newspaper01_64",
+      "newspaper02_64",
+      "particleskid",
+      "shad_bike",
+      "shad_car",
+      "shad_exp",
+      "shad_heli",
+      "shad_ped",
+      "shad_rcbaron",
+      "smokeii_3",
+      "smoketrail",
+      "spark",
+      "waterwake",
+      "wincrack_32"
+     ],
+     "size": 256,
+     "mips": true,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "out": "models/hud.txd",
+   "base": "remastered-hud:hud.txd",
+   "limit": 256,
+   "compress": 64,
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Fist.png",
+     "texture": "fist",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "brassknuckle.txd",
+   "base": "game-img:brassknuckle.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Brassknuckles.png",
+     "texture": "brassknuckle",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "screwdriver.txd",
+   "base": "game-img:screwdriver.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Screwdriver.png",
+     "texture": "screwdriver",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "golfclub.txd",
+   "base": "game-img:golfclub.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Golfclub.png",
+     "texture": "golfclub",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "nitestick.txd",
+   "base": "game-img:nitestick.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Nitestick.png",
+     "texture": "nitestick",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "knifecur.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/knifecur.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Knifecur.png",
+     "texture": "knifecur",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "bat.txd",
+   "base": "game-img:bat.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Bat.png",
+     "texture": "bat",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "hammer.txd",
+   "base": "game-img:hammer.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Hammer.png",
+     "texture": "hammer",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "cleaver.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/cleaver.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Cleaver.png",
+     "texture": "cleaver",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "machete.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/machete.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Machete.png",
+     "texture": "machete",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "katana.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/katana.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Katana.png",
+     "texture": "katana",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "chnsaw.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/chnsaw.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Chainsaw.png",
+     "texture": "chnsaw",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "grenade.txd",
+   "base": "game-img:grenade.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Grenade.png",
+     "texture": "grenade",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "teargas.txd",
+   "base": "game-img:teargas.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Teargas.png",
+     "texture": "teargas",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "molotov.txd",
+   "base": "game-img:molotov.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Molotov.png",
+     "texture": "molotov",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "colt45.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/colt45.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Colt45.png",
+     "texture": "colt45",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "python.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/python.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/python.png",
+     "texture": "python",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "ruger.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/ruger.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Ruger.png",
+     "texture": "ruger",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "chromegun.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/chromegun.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Chromegun.png",
+     "texture": "chromegun",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "shotgspa.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/shotgspa.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Shotgspa.png",
+     "texture": "shotgspa",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "buddyshot.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/buddyshot.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Buddyshot.png",
+     "texture": "buddyshot",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "m4.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/m4.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/M4.png",
+     "texture": "m4",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "tec9.txd",
+   "base": "game-img:tec9.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Tec9.png",
+     "texture": "tec9",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "uzi.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/uzi.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Uzi.png",
+     "texture": "uzi",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "ingramsl.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/ingramsl.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Ingram.png",
+     "texture": "ingramsl",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "mp5lng.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/mp5lng.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/MP5lng.png",
+     "texture": "mp5lng",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "sniper.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/sniper.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Sniper.png",
+     "texture": "sniper",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "laser.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/laser.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Laser.png",
+     "texture": "laser",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "rocketla.txd",
+   "base": "game-img:rocketla.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Rocketla.png",
+     "texture": "rocketla",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "flame.txd",
+   "base": "game-img:flame.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Flame.png",
+     "texture": "flame",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "m60.txd",
+   "base": "fixed-weapons-vc:modloader/Fixed Weapons VC/m60.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/M60.png",
+     "texture": "m60",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "minigun.txd",
+   "base": "game-img:minigun.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Minigun.png",
+     "texture": "minigun",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "bomb.txd",
+   "base": "game-img:bomb.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Remote grenade.png",
+     "texture": "bomb",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  },
+  {
+   "image": "weapons",
+   "name": "camera.txd",
+   "base": "game-img:camera.txd",
+   "take": [
+    {
+     "png": "hd-weapon-icons:Final/Camera.png",
+     "texture": "camera",
+     "size": 256,
+     "dxt": true
+    }
+   ]
+  }
+ ],
+ "menuMap": {
+  "radar": "hud-and-map:gta3.img/radar%02d.txd",
+  "base": "game:models/fronten2.txd",
+  "out": "models/fronten2.txd",
+  "size": 256
+ },
+ "images": [
+  {
+   "name": "world",
+   "files": [
+    {
+     "from": "redecorated-vercetti-mansion:Redecorated Vercetti Mansion/*/*.txd"
+    }
+   ]
+  },
+  {
+   "name": "radar",
+   "files": [
+    {
+     "from": "hud-and-map:gta3.img/radar*.txd",
+     "resize": {
+      "size": 256,
+      "dxt1": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "weapons",
+   "files": [
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/*.dff"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/coknife.txd"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/cpyth.txd"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/deagl.txd"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/dshotgn.txd"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/guncolt.txd"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/hatrifl.txd"
+    },
+    {
+     "from": "fixed-weapons-vc:modloader/Fixed Weapons VC/mfour.txd"
+    }
+   ]
+  },
+  {
+   "name": "peds",
+   "files": [
+    {
+     "from": "hd-peds-african-american-women:Pack 1 women/*.dff"
+    },
+    {
+     "from": "hd-peds-african-american-women:Pack 1 women/*.txd",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "mips": true
+     }
+    },
+    {
+     "from": "hd-peds-african-american-men:Pack 1 Men/*.dff"
+    },
+    {
+     "from": "hd-peds-african-american-men:Pack 1 Men/*.txd",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "mips": true
+     }
+    },
+    {
+     "from": "hd-peds-latin-japanese-1:Pack 2 Women/*.dff"
+    },
+    {
+     "from": "hd-peds-latin-japanese-1:Pack 2 Women/*.txd",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "mips": true
+     }
+    },
+    {
+     "from": "hd-peds-latin-japanese-2:Pack 2 Men/*.dff"
+    },
+    {
+     "from": "hd-peds-latin-japanese-2:Pack 2 Men/*.txd",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "mips": true
+     }
+    },
+    {
+     "from": "hd-peds-white:Pack 3 Men/*.dff"
+    },
+    {
+     "from": "hd-peds-white:Pack 3 Men/*.txd",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "mips": true
+     }
+    },
+    {
+     "from": "hd-peds-cortez-crew:Cortez Crew/*.dff"
+    },
+    {
+     "from": "hd-peds-cortez-crew:Cortez Crew/*.txd",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "mips": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "vehicles",
+   "files": []
+  }
+ ],
+ "skins": [
+  {
+   "model": "plylcs",
+   "image": "peds",
+   "dff": "tommy-lcs-suit:tommy/ig/player9.dff",
+   "txd": "tommy-lcs-suit:tommy/ig/player9.txd",
+   "category": "tommy",
+   "gender": "m",
+   "name": {
+    "en": "Tommy (LCS suit)",
+    "fr": "Tommy (Costume LCS)"
+   }
+  },
+  {
+   "model": "plyopen",
+   "image": "peds",
+   "dff": "tommy-open-outfit:tommy/pc hands/ig/player9.dff",
+   "txd": "tommy-open-outfit:tommy/pc hands/ig/CSplay9.txd",
+   "category": "tommy",
+   "gender": "m",
+   "name": {
+    "en": "Tommy (Open outfit)",
+    "fr": "Tommy (Tenue ouverte)"
+   }
+  },
+  {
+   "model": "plysmart",
+   "image": "peds",
+   "dff": "tommy-smart-suit:tommy/pc hands/ig/player9.dff",
+   "txd": "tommy-smart-suit:tommy/pc hands/ig/player9.txd",
+   "category": "tommy",
+   "gender": "m",
+   "name": {
+    "en": "Tommy (Smart suit)",
+    "fr": "Tommy (Costume chic)"
+   }
+  },
+  {
+   "model": "plyrepo",
+   "image": "peds",
+   "dff": "tommy-repo-man:tommy/pc hands/ig/player5.dff",
+   "txd": "tommy-repo-man:tommy/pc hands/ig/player5.txd",
+   "category": "tommy",
+   "gender": "m",
+   "name": {
+    "en": "Tommy (Repo man)",
+    "fr": "Tommy (Dépanneur)"
+   }
+  },
+  {
+   "model": "plyvint",
+   "image": "peds",
+   "dff": "tommy-vintage-suit:tommy/pc hands/ig/player9.dff",
+   "txd": "tommy-vintage-suit:tommy/pc hands/ig/player9.txd",
+   "category": "tommy",
+   "gender": "m",
+   "name": {
+    "en": "Tommy (Vintage suit)",
+    "fr": "Tommy (Costume vintage)"
+   }
+  }
+ ],
+ "vehicles": {
+  "kinds": [
+   [
+    "vcs",
+    "VCS",
+    "VCS",
+    "Vice City Stories",
+    "Vice City Stories"
+   ],
+   [
+    "real",
+    "Real cars",
+    "Réelles",
+    "Real cars",
+    "Voitures réelles"
+   ]
+  ],
+  "added": [
+   {
+    "model": "vcspolar",
+    "id": 6000,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Polaris V8/lovefist.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Polaris V8/lovefist.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Polaris V8/lovefist.col",
+     "name": "lovefist"
+    },
+    "ide": "car, POLARIS, ORV000, null, normal, 4, 7, 0, 250, 0.8",
+    "handling": [
+     "POLARIS          2000.0 2.1 5.0 2.3 0.0 0.3  0.0  75  0.90 0.76 0.57 5 165.0 17.0 4 D 8.5   0.5  0 35.0  2.0  0.12 0.26 0.20 26000 0.35 -0.29 0.4  0.0\t\t1000A02\t\t0  1"
+    ],
+    "carcols": "2,39 9,39 17,1 21,1 33,0 37,0 41,29 56,29",
+    "name": {
+     "en": "Polaris V8",
+     "fr": "Polaris V8"
+    },
+    "kind": "vcs",
+    "sound": "sabre",
+    "notes": ""
+   },
+   {
+    "model": "vcsammo",
+    "id": 6001,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Barracks OL Ammotruck/barracks.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Barracks OL Ammotruck/barracks.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Barracks OL Ammotruck/barracks.col",
+     "name": "barracks"
+    },
+    "ide": "car, BARRACKS, ORV001, van, ignore, 10, 7, 0, 255, 1.2",
+    "handling": [],
+    "carcols": "43,0",
+    "name": {
+     "en": "Barracks OL Ammo Truck",
+     "fr": "Barracks OL munitions"
+    },
+    "kind": "vcs",
+    "sound": "barracks",
+    "notes": "army"
+   },
+   {
+    "model": "vcsdozer",
+    "id": 6002,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Bulldozer/packer.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Bulldozer/packer.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Bulldozer/packer.col",
+     "name": "packer"
+    },
+    "ide": "car, BULLDOZE, ORV002, null, ignore, 10, 7, 0, 255, 1.4",
+    "handling": [
+     "BULLDOZE         11315.5 2.9 8.0 3.6 0.0 0.0 -1.5  90  0.58 0.8  0.5  4 60.4 25.0 4 D 8.0 0.30 0 12.0  1.6  0.2 0.65 0.25 43500  0.4 -0.2 0.5 0.0\t\t4005800\t\t0  1"
+    ],
+    "carcols": "13,76 28,77 63,78 42,76 54,77 39,78 11,76 60,77",
+    "name": {
+     "en": "Bulldozer",
+     "fr": "Bulldozer"
+    },
+    "kind": "vcs",
+    "sound": "packer",
+    "notes": ""
+   },
+   {
+    "model": "vcsfork",
+    "id": 6003,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Forklift/spand.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Forklift/spand.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Forklift/spand.col",
+     "name": "spand"
+    },
+    "ide": "car, FORKLIFT, ORV003, null, ignore, 10, 7, 0, 251, 0.5",
+    "handling": [
+     "FORKLIFT        \t1617.8 2.0 3.5 2.8 0.0 0.0 -0.95  75  1.00 0.85 0.5  2 17.0 6.5 4 E 9.1 0.60 0 40.0  3.0  0.1 0.2 0.51  20000 0.15 -0.12 0.54  1.0\t\t108811\t\t0  1"
+    ],
+    "carcols": "6,75 6,6 6,76",
+    "name": {
+     "en": "Forklift",
+     "fr": "Chariot élévateur"
+    },
+    "kind": "vcs",
+    "sound": "caddy",
+    "notes": ""
+   },
+   {
+    "model": "vcsstrf",
+    "id": 6004,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Streetfighter/pcj600.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Streetfighter/pcj600.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "pcj600"
+    },
+    "ide": "bike, STREETF, ORV004, bikes, motorbike, 4, 7, 0, 23, 0.66",
+    "handling": [
+     "STREETF          500.0 0.8 1.8 1.2 0.0 0.15 -0.09 103 1.6 0.9  0.48 5 185.0 50.0 R P 14.0  0.50 0 35.0  0.85 0.15 0.3  0.15 10000 0.15 -0.16 0.5  0.0\t\t110003\t\t1  1",
+     "!\tSTREETF\t\t0.33\t0.15\t0.28\t0.15\t45.0\t38.0\t0.93\t0.70\t0.5\t\t0.1\t\t35.0\t-40.0\t-0.009\t0.7\t\t0.6"
+    ],
+    "carcols": "24,72 34,73 44,74 54,75",
+    "name": {
+     "en": "Streetfighter",
+     "fr": "Streetfighter"
+    },
+    "kind": "vcs",
+    "sound": "pcj600",
+    "notes": ""
+   },
+   {
+    "model": "vcsvento",
+    "id": 6005,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Ventoso/pizzaboy.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Ventoso/pizzaboy.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Ventoso/pizzaboy.col",
+     "name": "pizzaboy"
+    },
+    "ide": "bike, MOPED, ORV005, bikev, moped, 4, 7, 0, 16, 0.6",
+    "handling": [],
+    "carcols": "46,66 27,17 1,20 16,16",
+    "name": {
+     "en": "Ventoso",
+     "fr": "Ventoso"
+    },
+    "kind": "vcs",
+    "sound": "faggio",
+    "notes": ""
+   },
+   {
+    "model": "vcswgrn",
+    "id": 6006,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/WinterGreen/freeway.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/WinterGreen/freeway.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "freeway"
+    },
+    "ide": "bike, FREEWAY, ORV006, bikeh, motorbike, 4, 7, 0, 23, 0.654",
+    "handling": [],
+    "carcols": "0,0 2,2 78,78 73,2 71,2 23,2 32,2",
+    "name": {
+     "en": "WinterGreen",
+     "fr": "WinterGreen"
+    },
+    "kind": "vcs",
+    "sound": "freeway",
+    "notes": ""
+   },
+   {
+    "model": "vcswgrnp",
+    "id": 6007,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/VCPD WinterGreen/pizzaboy.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/VCPD WinterGreen/pizzaboy.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/VCPD WinterGreen/pizzaboy.col",
+     "name": "pizzaboy"
+    },
+    "ide": "bike, FREEWAY, ORV007, bikev, ignore, 10, 7, 0, 23, 0.654",
+    "handling": [],
+    "carcols": "0,0",
+    "name": {
+     "en": "VCPD WinterGreen",
+     "fr": "WinterGreen de la VCPD"
+    },
+    "kind": "vcs",
+    "sound": "freeway",
+    "notes": ""
+   },
+   {
+    "model": "vcsviol",
+    "id": 6008,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Violator/jetmax.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Violator/jetmax.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "jetmax"
+    },
+    "ide": "boat, CUPBOAT, ORV008, null, ignore, 10, 7, 0",
+    "handling": [],
+    "carcols": "36,13",
+    "name": {
+     "en": "Violator",
+     "fr": "Violator"
+    },
+    "kind": "vcs",
+    "sound": "jetmax",
+    "notes": ""
+   },
+   {
+    "model": "vcsyola",
+    "id": 6009,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Yola/coastg.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Yola/coastg.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Yola/coastg.col",
+     "name": "coastg"
+    },
+    "ide": "boat, YOLA, ORV009, null, ignore, 10, 7, 0",
+    "handling": [
+     "YOLA        2000.0 3.0 7.5  2.0 0.0 -0.1 0.0 17  2.00 4.2  0.70 5 115.3 2.5  R P 0.05  0.01 0 19.0  1.0  3.0  0.3  0.39 70000 1.0  0.5  0.0  0.0\t\t80007\t\t0  1",
+     "%\tYOLA\t0.50\t0.65\t0.5\t\t8.0\t\t0.60\t-0.3\t3.0\t\t\t0.7\t\t0.996\t0.998\t\t0.85\t0.96\t0.96\t3.0"
+    ],
+    "carcols": "1,15",
+    "name": {
+     "en": "Yola",
+     "fr": "Yola"
+    },
+    "kind": "vcs",
+    "sound": "coastg",
+    "notes": ""
+   },
+   {
+    "model": "vcsambul",
+    "id": 6010,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Air Ambulance/vcnmav.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Air Ambulance/vcnmav.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Air Ambulance/vcnmav.col",
+     "name": "vcnmav"
+    },
+    "ide": "car, COASTMAV, ORV010, null, ignore, 10, 7, 0, 256, 0.7",
+    "handling": [],
+    "carcols": "1,3",
+    "name": {
+     "en": "Air Ambulance",
+     "fr": "Hélico ambulance"
+    },
+    "kind": "vcs",
+    "sound": "vcnmav",
+    "notes": ""
+   },
+   {
+    "model": "vcsarmad",
+    "id": 6011,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Armadillo/maverick.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Armadillo/maverick.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Armadillo/maverick.col",
+     "name": "maverick"
+    },
+    "ide": "car, MAVERICK, ORV011, null, ignore, 10, 7, 0, 256, 0.7",
+    "handling": [],
+    "carcols": "1,7",
+    "name": {
+     "en": "Armadillo",
+     "fr": "Armadillo"
+    },
+    "kind": "vcs",
+    "sound": "maverick",
+    "notes": ""
+   },
+   {
+    "model": "vcswilli",
+    "id": 6012,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.txd",
+    "col": {
+     "from": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.col",
+     "name": "sparrow"
+    },
+    "ide": "car, LWILLIE, ORV012, null, ignore, 10, 7, 0, 256, 0.7",
+    "handling": [
+     "LWILLIE         2500.0 2.0 5.0 2.0 0.0 0.0 -0.1  75  0.65 0.9  0.5  1 200.0 16.0 4 P 5.0   0.45 0 30.0  1.5  0.75  0.30 0.50 25000 0.50 0.1 0.5  1.0\t\t8028010\t\t0  1",
+     "$\tLWILLIE\t\t0.3\t\t0.72\t-0.001\t0.025\t0.10\t0.0065\t 8.0\t0.0065\t8.0\t\t0.7\t\t0.014\t\t0.997\t\t0.820\t0.850\t0.990\t\t0.0\t\t0.0\t\t10.0"
+    ],
+    "carcols": "1,3",
+    "name": {
+     "en": "Little Willie",
+     "fr": "Little Willie"
+    },
+    "kind": "vcs",
+    "sound": "sparrow",
+    "notes": ""
+   },
+   {
+    "model": "vcschopp",
+    "id": 6013,
+    "image": "vehicles",
+    "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Chopper Flyable/polmav.dff",
+    "txd": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Chopper Flyable/polmav.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "polmav"
+    },
+    "ide": "car, POLMAV, ORV013, null, ignore, 10, 7, 0, 256, 0.7",
+    "handling": [],
+    "carcols": "46,1",
+    "name": {
+     "en": "VCPD Chopper",
+     "fr": "Hélico de la VCPD"
+    },
+    "kind": "vcs",
+    "sound": "polmav",
+    "notes": "siren"
+   },
+   {
+    "model": "rmerw123",
+    "id": 6014,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/admiral.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Mercedes-Benz W123/admiral.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Mercedes-Benz W123/admiral.col",
+     "name": "admiral"
+    },
+    "ide": "car, RADMIRAL, ORV014, null, richfamily, 4, 7, 0, 254, 0.68",
+    "handling": [
+     "RADMIRAL \t1650.0 \t2.0 4.9 1.5 0.0 0.0 -0.05 75 0.85 0.80 0.51 5 165.0 22.0 R P 8.5 0.52 0 30.0 1.2 0.15 0.2 0.56 35000 0.27 -0.19 0.5 0.55 8002 0 1"
+    ],
+    "carcols": "37,37 42,42 53,53 62,62 7,7 10,10 11,11 15,15",
+    "name": {
+     "en": "Mercedes-Benz W123",
+     "fr": "Mercedes-Benz W123"
+    },
+    "kind": "real",
+    "sound": "admiral",
+    "notes": ""
+   },
+   {
+    "model": "rpolara",
+    "id": 6015,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/glendale.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Dodge Polara/glendale.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Dodge Polara/glendale.col",
+     "name": "glendale"
+    },
+    "ide": "car, RGLENDALE, ORV015, null, normal, 4, 7, 0, 253, 0.7",
+    "handling": [
+     "RGLENDALE \t1600.0 \t1.9 5.0 1.7 0.0 0.0 0.4 75 0.75 0.70 0.52 5 160.0 16.0 R P 6.2 0.55 0 30.0 1.0 0.1 0.28 0.40 20000 0.35 -0.17 0.5 0.5 200002 1 1"
+    ],
+    "carcols": "67,76 68,76 78,76 2,76 16,76 18,76 25,76 45,88",
+    "name": {
+     "en": "Dodge Polara (1961)",
+     "fr": "Dodge Polara (1961)"
+    },
+    "kind": "real",
+    "sound": "glendale",
+    "notes": ""
+   },
+   {
+    "model": "rolds88",
+    "id": 6016,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/oceanic.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Oldsmobile 88/oceanic.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Oldsmobile 88/oceanic.col",
+     "name": "oceanic"
+    },
+    "ide": "car, ROCEANIC, ORV016, null, normal, 4, 7, 0, 253, 0.7",
+    "handling": [
+     "ROCEANIC \t1900.0 \t1.9 5.0 1.7 0.0 0.0 0.4 75 0.85 0.70 0.52 5 160.0 16.0 R P 5.0 0.50 0 30.0 1.0 0.1 0.28 0.45 20000 0.35 -0.17 0.5 0.5 200002 2 1"
+    ],
+    "carcols": "51,1 58,8 60,1 68,8 2,1 13,8 22,1 36,8",
+    "name": {
+     "en": "Oldsmobile 88 (1955)",
+     "fr": "Oldsmobile 88 (1955)"
+    },
+    "kind": "real",
+    "sound": "oceanic",
+    "notes": ""
+   },
+   {
+    "model": "rfifthav",
+    "id": 6017,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/greenwoo.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Chrysler Fifth Avenue/greenwoo.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "greenwoo"
+    },
+    "ide": "car, RGREENWOO, ORV017, null, poorfamily, 4, 7, 0, 250, 0.7",
+    "handling": [
+     "RGREENWOO \t1800.0 \t2.0 5.0 1.7 0.0 0.0 0.0 70 0.90 0.8 0.52 4 160.0 15.0 R P 5.4 0.60 0 30.0 1.2 0.09 0.26 0.54 19000 0.32 -0.16 0.5 0.0 2 0 3"
+    ],
+    "carcols": "78,78 80,13 2,78 11,79 16,8 25,8 33,78 42,79",
+    "name": {
+     "en": "Chrysler Fifth Avenue (1986)",
+     "fr": "Chrysler Fifth Avenue (1986)"
+    },
+    "kind": "real",
+    "sound": "greenwoo",
+    "notes": ""
+   },
+   {
+    "model": "rnovawag",
+    "id": 6018,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/peren.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Chevrolet Nova II Wagon/peren.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Chevrolet Nova II Wagon/peren.col",
+     "name": "peren"
+    },
+    "ide": "car, RPEREN, ORV018, null, poorfamily, 4, 7, 0, 253, 0.66",
+    "handling": [
+     "RPEREN \t\t1200.0 \t1.9 5.0 1.4 0.0 0.0 0.1 70 0.95 0.80 0.53 5 150.0 13.0 R P 04.17 0.80 0 30.0 1.4 0.1 0.2 0.60 10000 0.37 -0.17 0.5 0.0 A 1 1"
+    ],
+    "carcols": "18,1 37,1 55,1 59,1 43,1 47,1 66,1 31,1",
+    "name": {
+     "en": "Chevrolet Nova Wagon (1963)",
+     "fr": "Chevrolet Nova break (1963)"
+    },
+    "kind": "real",
+    "sound": "peren",
+    "notes": ""
+   },
+   {
+    "model": "rcaprice",
+    "id": 6019,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/regina.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Chevrolet Caprice Classic Wagon/regina.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Chevrolet Caprice Classic Wagon/regina.col",
+     "name": "regina"
+    },
+    "ide": "car, RREGINA, ORV019, null, normal, 4, 7, 0, 256, 0.7",
+    "handling": [
+     "RREGINA \t\t1500.0 \t1.9 4.9 1.7 0.0 0.0 0.15 75 0.80 0.85 0.52 4 165.0 16.0 R P 5.0 0.60 0 30.0 1.2 0.1 0.24 0.48 18000 0.27 -0.12 0.5 0.2 9 1 1"
+    ],
+    "carcols": "53,32 15,32 45,32 34,30 65,32 14,32 12,32 43,32",
+    "name": {
+     "en": "Chevrolet Caprice Classic Wagon (1984)",
+     "fr": "Chevrolet Caprice Classic break (1984)"
+    },
+    "kind": "real",
+    "sound": "regina",
+    "notes": ""
+   },
+   {
+    "model": "rbmwe28",
+    "id": 6020,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/sentinel.dff",
+    "txd": "reimagined-ep1-sedans-wagons:BMW E28/sentinel.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:BMW E28/sentinel.col",
+     "name": "sentinel"
+    },
+    "ide": "car, RSENTINEL, ORV020, null, richfamily, 4, 7, 0, 254, 0.7",
+    "handling": [
+     "RSENTINEL \t1400.0 \t2.0 4.9 1.6 0.0 0.2 -0.20 75 0.91 0.80 0.55 5 165.0 24.0 R P 10.17 0.55 0 30.0 1.3 0.13 0.2 0.56 35000 0.27 -0.13 0.5 0.3 8102 0 1"
+    ],
+    "carcols": "30,0 2,0 36,0 8,0 10,0 11,0 14,0 49,0",
+    "name": {
+     "en": "BMW 5 Series (E28)",
+     "fr": "BMW Série 5 (E28)"
+    },
+    "kind": "real",
+    "sound": "sentinel",
+    "notes": ""
+   },
+   {
+    "model": "rbmwm5",
+    "id": 6021,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/sentxs.dff",
+    "txd": "reimagined-ep1-sedans-wagons:BMW E28/sentxs.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:BMW E28/sentxs.col",
+     "name": "sentxs"
+    },
+    "ide": "car, RMAFIA, ORV021, null, executive, 4, 7, 0, 237, 0.7",
+    "handling": [
+     "RMAFIA \t\t1700.0 \t2.0 4.9 1.6 0.0 0.2 -0.15 75 0.95 0.80 0.55 5 200.0 27.0 R P 10.0 0.53 0 30.0 1.5 0.13 0.2 0.65 35000 0.23 -0.13 0.5 0.5 8102 0 1"
+    ],
+    "carcols": "51,0 61,0 41,0 11,0 64,0 40,0 38,0 10,0",
+    "name": {
+     "en": "BMW M5 (E28)",
+     "fr": "BMW M5 (E28)"
+    },
+    "kind": "real",
+    "sound": "sentxs",
+    "notes": ""
+   },
+   {
+    "model": "rlincoln",
+    "id": 6022,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/washing.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Lincoln Continental/washing.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Lincoln Continental/washing.col",
+     "name": "washing"
+    },
+    "ide": "car, RWASHING, ORV022, null, richfamily, 4, 7, 0, 250, 0.7",
+    "handling": [
+     "RWASHING \t1850.0 \t2.0 4.9 2.0 0.0 0.0 0.1 75 0.85 0.65 0.51 5 180.0 21.0 R P 7.5 0.65 0 30.0 1.0 1.20 0.24 0.60 18000 0.27 -0.17 0.5 0.35 8101 1 1"
+    ],
+    "carcols": "9,9 30,30 36,36 42,42 13,13 25,25 54,54 60,60",
+    "name": {
+     "en": "Lincoln Continental (1985)",
+     "fr": "Lincoln Continental (1985)"
+    },
+    "kind": "real",
+    "sound": "washing",
+    "notes": ""
+   },
+   {
+    "model": "rdeville",
+    "id": 6023,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/stretch.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Cadillac DeVille/stretch.txd",
+    "col": {
+     "from": "reimagined-ep1-sedans-wagons:Cadillac DeVille/stretch.col",
+     "name": "stretch"
+    },
+    "ide": "car, RSTRETCH, ORV023, null, ignore, 10, 7, 0, 250, 0.75",
+    "handling": [
+     "RSTRETCH \t2200.0 \t2.0 7.3 1.3 0.0 0.0 0.0 75 0.67 0.8 0.5 5 180.0 10.0 R P 10.0 0.40 0 30.0 1.2 0.07 0.2 0.72 40000 0.35 -0.15 0.5 0.0 8102 1 1"
+    ],
+    "carcols": "84,84 1,1 79,79 78,78",
+    "name": {
+     "en": "Cadillac DeVille Stretch (1979)",
+     "fr": "Cadillac DeVille limousine (1979)"
+    },
+    "kind": "real",
+    "sound": "stretch",
+    "notes": ""
+   },
+   {
+    "model": "rhearse",
+    "id": 6024,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/romero.dff",
+    "txd": "reimagined-ep1-sedans-wagons:Buick Superior Hearse/romero.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "romero"
+    },
+    "ide": "car, RROMERO, ORV024, null, ignore, 10, 7, 0, 250, 0.66",
+    "handling": [
+     "RROMERO \t\t2500.0 \t1.9 5.0 1.4 0.0 0.0 0.25 70 0.95 0.80 0.53 5 150.0 14.0 R P 04.17 0.80 0 30.0 1.4 0.1 0.2 1.25 10000 0.37 -0.17 0.5 0.0 A 0 1"
+    ],
+    "carcols": "0,1 70,1 71,1 72,1 73,1",
+    "name": {
+     "en": "Buick Superior Hearse (1986)",
+     "fr": "Corbillard Buick Superior (1986)"
+    },
+    "kind": "real",
+    "sound": "romero",
+    "notes": ""
+   },
+   {
+    "model": "rhondcrx",
+    "id": 6025,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Honda CRX/blistac.dff",
+    "txd": "reimagined-ep2-coupes:Honda CRX/blistac.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "blistac"
+    },
+    "ide": "car, RBLISTAC, ORV025, null, normal, 4, 7, 0, 237, 0.7",
+    "handling": [
+     "RBLISTAC         1000.0 1.9 4.7 1.5 0.0 0.0 -0.30 50  1.2  0.85 0.5  5 200.0 30.0 F P 11.0  0.45 0 30.0  2.6  0.1  0.45 0.50 35000 0.28 -0.14 0.5  0.0\t\t208002\t\t1  1"
+    ],
+    "carcols": "8,1 12,1 16,1 22,1 34,1 35,1 41,1 42,1 54,1",
+    "name": {
+     "en": "Honda CRX (1986)",
+     "fr": "Honda CRX (1986)"
+    },
+    "kind": "real",
+    "sound": "blistac",
+    "notes": ""
+   },
+   {
+    "model": "rcadeldo",
+    "id": 6026,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Cadillac Eldorado/esperant.dff",
+    "txd": "reimagined-ep2-coupes:Cadillac Eldorado/esperant.txd",
+    "col": {
+     "from": "reimagined-ep2-coupes:Cadillac Eldorado/esperant.col",
+     "name": "esperant"
+    },
+    "ide": "car, RESPERANT, ORV026, null, normal, 4, 7, 0, 250, 0.64",
+    "handling": [
+     "RESPERANT        1800.0 2.0 5.0 1.6 0.0 0.0  0.0  70  0.90 0.8  0.52 5 160.0 18.0 R P 3.4   0.60 0 28.0  1.0  0.05 0.36 0.54 19000 0.35 -0.18 0.5  0.0\t\t1\t\t\t0  3"
+    ],
+    "carcols": "45,75 47,76 33,75 13,76 54,75 69,76 59,75 87,76",
+    "name": {
+     "en": "Cadillac Eldorado (1976)",
+     "fr": "Cadillac Eldorado (1976)"
+    },
+    "kind": "real",
+    "sound": "esperant",
+    "notes": ""
+   },
+   {
+    "model": "rmerceig",
+    "id": 6027,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Mercury Eight Coupe/hermes.dff",
+    "txd": "reimagined-ep2-coupes:Mercury Eight Coupe/hermes.txd",
+    "col": {
+     "from": "reimagined-ep2-coupes:Mercury Eight Coupe/hermes.col",
+     "name": "hermes"
+    },
+    "ide": "car, RHERMES, ORV027, null, richfamily, 4, 7, 0, 253, 0.7",
+    "handling": [
+     "RHERMES\t        1950.0 2.0 5.0 2.0 0.0 0.0  0.0  70  0.70 0.75 0.51 5 160.0 18.0 F P 3.5   0.60 0 28.0  1.0  0.05 0.36 0.42 19000 0.35 -0.20 0.5  0.0\t\t101\t\t\t1  3"
+    ],
+    "carcols": "2,2 16,16 17,17 21,21 32,32 38,38 43,43 60,60",
+    "name": {
+     "en": "Mercury Eight Coupe (1950)",
+     "fr": "Mercury Eight Coupé (1950)"
+    },
+    "kind": "real",
+    "sound": "hermes",
+    "notes": ""
+   },
+   {
+    "model": "rbuickri",
+    "id": 6028,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Buick Riviera/idaho.dff",
+    "txd": "reimagined-ep2-coupes:Buick Riviera/idaho.txd",
+    "col": {
+     "from": "reimagined-ep2-coupes:Buick Riviera/idaho.col",
+     "name": "idaho"
+    },
+    "ide": "car, RIDAHO, ORV028, null, poorfamily, 4, 7, 0, 256, 0.64",
+    "handling": [
+     "RIDAHO           1600.0 1.9 5.0 1.7 0.0 0.0  0.25 75  0.75 0.70 0.52 5 160.0 16.0 R P 6.2   0.55 0 30.0  1.0  0.10 0.28 0.44 20000 0.35 -0.17 0.5  0.5\t\t200002\t\t0  1"
+    ],
+    "carcols": "62,37 78,38 2,62 3,87 2,78 5,78 5,62 7,78",
+    "name": {
+     "en": "Buick Riviera (1975)",
+     "fr": "Buick Riviera (1975)"
+    },
+    "kind": "real",
+    "sound": "idaho",
+    "notes": ""
+   },
+   {
+    "model": "rdodarie",
+    "id": 6029,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Dodge Aries K Coupe/manana.dff",
+    "txd": "reimagined-ep2-coupes:Dodge Aries K Coupe/manana.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "manana"
+    },
+    "ide": "car, RMANANA, ORV029, null, poorfamily, 4, 7, 0, 256, 0.7",
+    "handling": [
+     "RMANANA          1000.0 2.0 4.5 1.4 0.0 0.0  0.1  70  1.00 0.86 0.5  4 160.0 15.0 F P 08.0  0.80 0 30.0  1.6  0.08 0.26 0.50 9000  0.31 -0.11 0.5  0.0\t\t2\t\t\t0  0"
+    ],
+    "carcols": "58,1 69,1 75,77 18,1 32,1 45,45 13,1 34,1",
+    "name": {
+     "en": "Dodge Aries K Coupe (1981)",
+     "fr": "Dodge Aries K Coupé (1981)"
+    },
+    "kind": "real",
+    "sound": "manana",
+    "notes": ""
+   },
+   {
+    "model": "rcutlass",
+    "id": 6030,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Oldsmobile Cutlass S & 442/sabre.dff",
+    "txd": "reimagined-ep2-coupes:Oldsmobile Cutlass S & 442/sabre.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "sabre"
+    },
+    "ide": "car, RSABRE1, ORV030, null, normal, 4, 7, 2ff0, 237, 0.7",
+    "handling": [
+     "RSABRE1 \t\t1700.0 2.1 5.0 1.9 0.0 0.1 0.1 70 1.00 0.84 0.53 4 160.0 24.0 R P 8.17 0.52 0 35.0 1.5 0.10 0.3 0.52 19000 0.30 -0.15 0.5 0.25 801 1 1"
+    ],
+    "carcols": "2,39 9,39 17,1 21,1 33,0 37,0 41,29 56,29",
+    "name": {
+     "en": "Oldsmobile Cutlass S (1972)",
+     "fr": "Oldsmobile Cutlass S (1972)"
+    },
+    "kind": "real",
+    "sound": "sabre",
+    "notes": ""
+   },
+   {
+    "model": "rcut442",
+    "id": 6031,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Oldsmobile Cutlass S & 442/sabretur.dff",
+    "txd": "reimagined-ep2-coupes:Oldsmobile Cutlass S & 442/sabretur.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "sabretur"
+    },
+    "ide": "car, RSABRETUR, ORV031, null, ignore, 10, 7, 2ff0, 237, 0.7",
+    "handling": [
+     "RSABRETUR        1800.0 2.1 4.5 2.1 0.0 0.2  0.1  70  1.05 0.84 0.52 5 180.0 32.0 R P 6.1   0.52\t0 33.0  1.3  0.10 0.3  0.55 45000 0.30 -0.20 0.5  0.40\t\t3009901\t\t1  1"
+    ],
+    "carcols": "51,39 57,38 45,29",
+    "name": {
+     "en": "Oldsmobile Cutlass 442 (1972)",
+     "fr": "Oldsmobile Cutlass 442 (1972)"
+    },
+    "kind": "real",
+    "sound": "sabretur",
+    "notes": ""
+   },
+   {
+    "model": "rcutconv",
+    "id": 6032,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Oldsmobile Cutlass Convertible/stallion.dff",
+    "txd": "reimagined-ep2-coupes:Oldsmobile Cutlass Convertible/stallion.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "stallion"
+    },
+    "ide": "car, RSTALLION, ORV032, null, poorfamily, 4, 7, 2ff0, 237, 0.7",
+    "handling": [
+     "RSTALLION \t1600.0 2.1 5.0 1.8 0.0 0.0 0.1 70 0.80 0.75 0.55 4 160.0 23.0 R P 8.17 0.52 0 35.0 1.5 0.1 0.3 0.64 19000 0.30 -0.1 0.5 0.0 2901 1 1"
+    ],
+    "carcols": "57,8 8,17 43,21 54,38 67,8 37,78 65,79 25,78",
+    "name": {
+     "en": "Oldsmobile Cutlass Convertible (1969)",
+     "fr": "Oldsmobile Cutlass cabriolet (1969)"
+    },
+    "kind": "real",
+    "sound": "stallion",
+    "notes": ""
+   },
+   {
+    "model": "rmercoug",
+    "id": 6033,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Mercury Cougar/virgo.dff",
+    "txd": "reimagined-ep2-coupes:Mercury Cougar/virgo.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "virgo"
+    },
+    "ide": "car, RVIRGO, ORV033, null, normal, 4, 7, 0, 256, 0.7",
+    "handling": [
+     "RVIRGO           1700.0 2.0 4.5 1.5 0.0 0.0  0.1  70  1.00 0.86 0.5  4 160.0 15.0 R P 7.0   0.50 0 32.0  1.5  0.08 0.26 0.85  9000 0.31 -0.15 0.5  0.0\t\t102\t\t\t0  0"
+    ],
+    "carcols": "40,65 71,72 52,66 64,72 30,72 60,72",
+    "name": {
+     "en": "Mercury Cougar (1978)",
+     "fr": "Mercury Cougar (1978)"
+    },
+    "kind": "real",
+    "sound": "virgo",
+    "notes": ""
+   },
+   {
+    "model": "rimpala",
+    "id": 6034,
+    "image": "vehicles",
+    "dff": "reimagined-ep2-coupes:Chevrolet Impala/voodoo.dff",
+    "txd": "reimagined-ep2-coupes:Chevrolet Impala/voodoo.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "voodoo"
+    },
+    "ide": "car, RVOODOO, ORV034, null, ignore, 10, 7, 0, 253, 0.7",
+    "handling": [
+     "RVOODOO          1800.0 2.1 5.0 1.8 0.0 -0.1 -0.2 70  0.95 0.80 0.45 5 160.0 23.0 R P 6.50  0.50 0 30.0  1.6  0.05 0.36 0.41 30000 0.30 -0.28 0.5  0.6\t\t8002\t\t1  1"
+    ],
+    "carcols": "13,72",
+    "name": {
+     "en": "Chevrolet Impala (1959)",
+     "fr": "Chevrolet Impala (1959)"
+    },
+    "kind": "real",
+    "sound": "voodoo",
+    "notes": ""
+   },
+   {
+    "model": "rdelorea",
+    "id": 6035,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:DeLorean DMC-12/deluxo.dff",
+    "txd": "reimagined-ep3-sports-race:DeLorean DMC-12/deluxo.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "deluxo"
+    },
+    "ide": "car, RDELUXO, ORV035, null, ignore, 10, 6, 2ff0, 237, 0.7",
+    "handling": [
+     "RDELUXO          1600.0 2.2 4.9 1.7 0.0 0.0  0.2  75  0.80 0.85 0.52 5 200.0 26.0 4 P 10.0  0.53 0 30.0  2.25 0.16 0.28 0.52 35000 0.27 -0.16 0.5  0.35\t\t8182\t\t0  1"
+    ],
+    "carcols": "1,1 3,3 6,6 46,46",
+    "name": {
+     "en": "DeLorean DMC-12",
+     "fr": "DeLorean DMC-12"
+    },
+    "kind": "real",
+    "sound": "deluxo",
+    "notes": ""
+   },
+   {
+    "model": "rvette",
+    "id": 6036,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Chevrolet Corvette C4/banshee.dff",
+    "txd": "reimagined-ep3-sports-race:Chevrolet Corvette C4/banshee.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "banshee"
+    },
+    "ide": "car, RBANSHEE, ORV036, null, executive, 4, 7, 0, 237, 0.7",
+    "handling": [
+     "RBANSHEE \t1400.0 2.3 4.5 1.6 0.0 0.0 -0.25 70 1.10 0.84 0.53 5 200.0 33.0 R P 11.1 0.52 0 34.0 1.8 0.18 0.30 0.49 45000 0.25 -0.1 0.5 0.3 8183 1 1"
+    ],
+    "carcols": "1,1 3,3 36,36 57,57",
+    "name": {
+     "en": "Chevrolet Corvette C4",
+     "fr": "Chevrolet Corvette C4"
+    },
+    "kind": "real",
+    "sound": "banshee",
+    "notes": ""
+   },
+   {
+    "model": "rtestaro",
+    "id": 6037,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Ferrari Testarossa/cheetah.dff",
+    "txd": "reimagined-ep3-sports-race:Ferrari Testarossa/cheetah.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "cheetah"
+    },
+    "ide": "car, RCHEETAH, ORV037, null, executive, 4, 7, 0, 250, 0.7",
+    "handling": [
+     "RCHEETAH \t1200.0 2.0 4.5 1.4 0.0 0.1 -0.3 70 1.3 0.89 0.50 5 230.0 32.0 R P 11.1 0.48 0 30.0 2.2 0.20 0.40 0.54 105000 0.25 -0.1 0.5 0.3 1008181 0 0"
+    ],
+    "carcols": "25,25 36,36 52,52 3,3 53,53 76,76",
+    "name": {
+     "en": "Ferrari Testarossa",
+     "fr": "Ferrari Testarossa"
+    },
+    "kind": "real",
+    "sound": "cheetah",
+    "notes": ""
+   },
+   {
+    "model": "r911targ",
+    "id": 6038,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Porsche 911 Carrera Targa/comet.dff",
+    "txd": "reimagined-ep3-sports-race:Porsche 911 Carrera Targa/comet.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "comet"
+    },
+    "ide": "car, RCOMET, ORV038, null, executive, 4, 6, 2ff0, 250, 0.7",
+    "handling": [
+     "RCOMET           1400.0 1.9 4.7 1.6 0.0 0.1 -0.3  75  1.10 0.9  0.5  5 200.0 28.0 4 P 11.0  0.45 0 30.0  2.0  0.15 0.25 0.60 35000 0.28 -0.16 0.5  0.3\t\t2103\t\t1  1"
+    ],
+    "carcols": "1,1 12,12 2,2 6,6 4,4 46,46 53,53",
+    "name": {
+     "en": "Porsche 911 Carrera Targa",
+     "fr": "Porsche 911 Carrera Targa"
+    },
+    "kind": "real",
+    "sound": "comet",
+    "notes": ""
+   },
+   {
+    "model": "rtransam",
+    "id": 6039,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Pontiac Firebird Trans Am/pheonix.dff",
+    "txd": "reimagined-ep3-sports-race:Pontiac Firebird Trans Am/pheonix.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "pheonix"
+    },
+    "ide": "car, RPHEONIX, ORV039, null, richfamily, 4, 7, 0, 250, 0.74",
+    "handling": [
+     "RPHEONIX         1400.0 2.3 4.5 1.6 0.0 0.2 -0.25 70  1.00 0.80 0.53 5 200.0 28.0 R P 11.1  0.52\t0 30.0  1.4  0.10 0.34 0.60 45000 0.31 -0.25 0.5  0.3\t\t208101\t\t1  1"
+    ],
+    "carcols": "1,1 3,3 2,2 6,6 79,41 8,41 12,76 16,76 23,76",
+    "name": {
+     "en": "Pontiac Firebird Trans Am",
+     "fr": "Pontiac Firebird Trans Am"
+    },
+    "kind": "real",
+    "sound": "pheonix",
+    "notes": ""
+   },
+   {
+    "model": "rcountac",
+    "id": 6040,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Lamborghini Countach LP5000/infernus.dff",
+    "txd": "reimagined-ep3-sports-race:Lamborghini Countach LP5000/infernus.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "infernus"
+    },
+    "ide": "car, RINFERNUS, ORV040, null, executive, 4, 6, 0, 237, 0.74",
+    "handling": [
+     "RINFERNUS        1600.0 2.0 4.4 1.3 0.0 0.0 -0.3  70  0.95 0.80 0.52 5 240.0 29.0 4 P 11.0  0.52 0 30.0  1.8  0.19 0.37 0.72 95000 0.25 -0.17 0.5  0.4\t\t1208182\t\t1  1"
+    ],
+    "carcols": "2,2 11,11 12,12 35,35 36,36",
+    "name": {
+     "en": "Lamborghini Countach LP5000",
+     "fr": "Lamborghini Countach LP5000"
+    },
+    "kind": "real",
+    "sound": "infernus",
+    "notes": ""
+   },
+   {
+    "model": "rdaytona",
+    "id": 6041,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Ferrari 365 Daytona Spyder/stinger.dff",
+    "txd": "reimagined-ep3-sports-race:Ferrari 365 Daytona Spyder/stinger.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "stinger"
+    },
+    "ide": "car, RSTINGER, ORV041, null, executive, 4, 6, 2ff0, 237, 0.7",
+    "handling": [
+     "RSTINGER \t1400.0 1.9 4.7 1.5 0.0 0.0 -0.30 85 1.2 0.85 0.52 5 200.0 28.0 F P 11.0 0.45 0 30.0 1.8 0.20 0.25 0.50 35000 0.28 -0.11 0.5 0.4 A102 1 1"
+    ],
+    "carcols": "5,5 6,6 10,10 35,35 33,33 8,8 2,2 3,3",
+    "name": {
+     "en": "Ferrari 365 Daytona Spyder",
+     "fr": "Ferrari 365 Daytona Spyder"
+    },
+    "kind": "real",
+    "sound": "stinger",
+    "notes": ""
+   },
+   {
+    "model": "rnascar1",
+    "id": 6042,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:NASCARs/hotring.dff",
+    "txd": "reimagined-ep3-sports-race:NASCARs/hotring.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "hotring"
+    },
+    "ide": "car, RHOTRING, ORV042, null, ignore, 10, 7, 0, 237, 0.82",
+    "handling": [
+     "RHOTRING         1600.0 2.3 4.5 1.3 0.0 0.2 -0.35 70  1.15 0.89 0.51 5 220.0 36.0 R P 10.0  0.52\t0 30.0  1.9  0.13 0.40 0.56 45000 0.29 -0.16 0.5  0.6\t\t208182\t\t1  1"
+    ],
+    "carcols": "7,36 16,48 20,2 51,22 58,80 72,2 72,22",
+    "name": {
+     "en": "NASCAR stock car",
+     "fr": "Stock-car NASCAR"
+    },
+    "kind": "real",
+    "sound": "hotring",
+    "notes": ""
+   },
+   {
+    "model": "rnascar2",
+    "id": 6043,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:NASCARs/hotrina.dff",
+    "txd": "reimagined-ep3-sports-race:NASCARs/hotrina.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "hotrina"
+    },
+    "ide": "car, RHOTRING, ORV043, null, ignore, 10, 7, 4fff, 237, 0.82",
+    "handling": [],
+    "carcols": "2,35 36,2 51,53 91,2 11,22 40,35",
+    "name": {
+     "en": "NASCAR stock car (2)",
+     "fr": "Stock-car NASCAR (2)"
+    },
+    "kind": "real",
+    "sound": "hotrina",
+    "notes": ""
+   },
+   {
+    "model": "rnascar3",
+    "id": 6044,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:NASCARs/hotrinb.dff",
+    "txd": "reimagined-ep3-sports-race:NASCARs/hotrinb.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "hotrinb"
+    },
+    "ide": "car, RHOTRING, ORV044, null, ignore, 10, 7, 4fff, 237, 0.82",
+    "handling": [],
+    "carcols": "7,53 3,40 35,53 40,75 42,2 46,6",
+    "name": {
+     "en": "NASCAR stock car (3)",
+     "fr": "Stock-car NASCAR (3)"
+    },
+    "kind": "real",
+    "sound": "hotrinb",
+    "notes": ""
+   },
+   {
+    "model": "rbanger1",
+    "id": 6045,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Bloodring Bangers/bloodra.dff",
+    "txd": "reimagined-ep3-sports-race:Bloodring Bangers/bloodra.txd",
+    "col": {
+     "from": "reimagined-ep3-sports-race:Bloodring Bangers/bloodra.col",
+     "name": "bloodra"
+    },
+    "ide": "car, RBLOODRA, ORV045, null, ignore, 10, 7, 4fff, 256, 0.7",
+    "handling": [
+     "RBLOODRA\t        1900.0 1.9 5.0 1.7 0.0 0.0  0.4  75  0.85 0.70 0.52 5 160.0 16.0 R P 5.0   0.50 0 30.0  1.0  0.1  0.28 0.45 20000 0.35 -0.17 0.5  0.5\t\t200002\t\t2  1"
+    ],
+    "carcols": "51,39 57,38 45,29 34,9 65,9 14,1 12,9 26,1",
+    "name": {
+     "en": "Oldsmobile 88 (derby)",
+     "fr": "Oldsmobile 88 (derby)"
+    },
+    "kind": "real",
+    "sound": "bloodra",
+    "notes": ""
+   },
+   {
+    "model": "rbanger2",
+    "id": 6046,
+    "image": "vehicles",
+    "dff": "reimagined-ep3-sports-race:Bloodring Bangers/bloodrb.dff",
+    "txd": "reimagined-ep3-sports-race:Bloodring Bangers/bloodrb.txd",
+    "col": {
+     "from": "reimagined-ep3-sports-race:Bloodring Bangers/bloodrb.col",
+     "name": "bloodrb"
+    },
+    "ide": "car, RBLOODRB, ORV046, null, ignore, 10, 7, 4fff, 256, 0.7",
+    "handling": [
+     "RBLOODRB        \t1600.0 1.9 5.0 1.7 0.0 0.0  0.4  75  0.75 0.70 0.52 5 160.0 16.0 R P 6.2   0.55 0 30.0  1.0  0.1  0.28 0.40 20000 0.35 -0.17 0.5  0.5\t\t200002\t\t1  1"
+    ],
+    "carcols": "51,9 57,1 45,9 34,1 65,9 14,1 12,9 26,1",
+    "name": {
+     "en": "Dodge Polara (derby)",
+     "fr": "Dodge Polara (derby)"
+    },
+    "kind": "real",
+    "sound": "bloodrb",
+    "notes": ""
+   },
+   {
+    "model": "rranger",
+    "id": 6047,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Ford Ranger/bobcat.dff",
+    "txd": "reimagined-ep4-4wd-utility:Ford Ranger/bobcat.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "bobcat"
+    },
+    "ide": "car, RBOBCAT, ORV047, null, worker, 4, 7, 0, 239, 0.7",
+    "handling": [
+     "RBOBCAT \t\t2000.0 2.1 5.0 2.3 0.0 0.3 0.0 75 0.90 0.76 0.57 5 165.0 17.0 4 D 8.5 0.5 0 35.0 2.0 0.12 0.26 0.20 26000 0.35 -0.29 0.4 0.0 1000A02 0 1"
+    ],
+    "carcols": "5,8 32,8 43,8 67,8 11,11 8,90 2,2 83,13",
+    "name": {
+     "en": "Ford Ranger",
+     "fr": "Ford Ranger"
+    },
+    "kind": "real",
+    "sound": "bobcat",
+    "notes": ""
+   },
+   {
+    "model": "rsuburb",
+    "id": 6048,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Chevrolet Suburban K20/fbiranch.dff",
+    "txd": "reimagined-ep4-4wd-utility:Chevrolet Suburban K20/fbiranch.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "fbiranch"
+    },
+    "ide": "car, RFBIRANCH, ORV048, null, ignore, 10, 7, 0, 255, 0.95",
+    "handling": [
+     "RFBIRANCH \t3500.0 2.4 5.7 2.5 0.0 0.0 -0.1 80 0.92 0.78 0.5 5 170.0 22.0 4 P 8.5 0.50 0 30.0 1.1 0.20 0.44 0.30 40000 0.34 -0.08 0.5 0.5 C00B 0 1"
+    ],
+    "carcols": "6,6",
+    "name": {
+     "en": "Chevrolet Suburban K20",
+     "fr": "Chevrolet Suburban K20"
+    },
+    "kind": "real",
+    "sound": "fbiranch",
+    "notes": ""
+   },
+   {
+    "model": "rblazs10",
+    "id": 6049,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Chevrolet Blazer S10/landstal.dff",
+    "txd": "reimagined-ep4-4wd-utility:Chevrolet Blazer S10/landstal.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "landstal"
+    },
+    "ide": "car, RLANDSTAL, ORV049, null, normal, 4, 7, 0, 255, 0.8",
+    "handling": [
+     "RLANDSTAL \t1700.0 2.0 5.0 2.0 0.0 0.0 0.0 85 0.85 0.85 0.51 5 160.0 20.0 4 D 6.2 0.60 0 35.0 1.7 0.08 0.27 0.23 25000 0.25 -0.1 0.5 0.25 C00B 0 1"
+    ],
+    "carcols": "11,73 18,74 47,75 41,76 64,73 52,74 56,75 32,76",
+    "name": {
+     "en": "Chevrolet Blazer S10",
+     "fr": "Chevrolet Blazer S10"
+    },
+    "kind": "real",
+    "sound": "landstal",
+    "notes": ""
+   },
+   {
+    "model": "rf350",
+    "id": 6050,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Ford F-350 Cube Van/benson.dff",
+    "txd": "reimagined-ep4-4wd-utility:Ford F-350 Cube Van/benson.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "benson"
+    },
+    "ide": "car, RBENSON, ORV050, null, worker, 4, 7, 0, 239, 0.76",
+    "handling": [
+     "RBENSON          3500.0 2.3 6.5 3.3 0.0 0.0  0.1  80  0.82 0.70 0.46 5 140.0 15.0 R D 4.5   0.60 0 30.0  2.5  0.11 0.46 0.53 22000 0.30 -0.15 0.35 0.0\t\t4402\t\t1  3"
+    ],
+    "carcols": "87,54 87,64 8,2 33,55 56,69 89,11 33,2",
+    "name": {
+     "en": "Ford F-350 Cube Van",
+     "fr": "Ford F-350 fourgon"
+    },
+    "kind": "real",
+    "sound": "benson",
+    "notes": ""
+   },
+   {
+    "model": "rblazk5",
+    "id": 6051,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Chevrolet Blazer K5/rancher.dff",
+    "txd": "reimagined-ep4-4wd-utility:Chevrolet Blazer K5/rancher.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "rancher"
+    },
+    "ide": "car, RRANCHER, ORV051, null, richfamily, 4, 7, 0, 255, 0.93",
+    "handling": [
+     "RRANCHER         2500.0 2.5 5.5 2.6 0.0 0.0 -0.15 80  0.92 0.78 0.5  5 170.0 20.0 4 P 7.0   0.45 0 35.0  1.1  0.1  0.44 0.35 40000 0.45 -0.21 0.45 0.3\t\t480B\t\t0  1"
+    ],
+    "carcols": "3,32 42,42 32,53 58,62 32,14 32,32",
+    "name": {
+     "en": "Chevrolet Blazer K5",
+     "fr": "Chevrolet Blazer K5"
+    },
+    "kind": "real",
+    "sound": "rancher",
+    "notes": ""
+   },
+   {
+    "model": "rwrangle",
+    "id": 6052,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Jeep Wrangler YJ/mesa.dff",
+    "txd": "reimagined-ep4-4wd-utility:Jeep Wrangler YJ/mesa.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "mesa"
+    },
+    "ide": "car, RDESPERAD, ORV052, null, normal, 4, 7, 0, 255, 0.8",
+    "handling": [
+     "RDESPERAD \t1300.0 2.0 3.5 2.2 0.0 0.0 -0.3 85 0.95 0.85 0.51 5 160.0 23.0 4 D 6.2 0.60 0 35.0 1.6 0.07 0.18 0.30 25000 0.32 -0.15 0.35 0.4 2203 0 1"
+    ],
+    "carcols": "30,65 48,65 64,68 64,71 11,73 60,68 74,64",
+    "name": {
+     "en": "Jeep Wrangler YJ",
+     "fr": "Jeep Wrangler YJ"
+    },
+    "kind": "real",
+    "sound": "mesa",
+    "notes": ""
+   },
+   {
+    "model": "rchev36",
+    "id": 6053,
+    "image": "vehicles",
+    "dff": "reimagined-ep4-4wd-utility:Chevrolet 3600 Stake Bed/walton.dff",
+    "txd": "reimagined-ep4-4wd-utility:Chevrolet 3600 Stake Bed/walton.txd",
+    "col": {
+     "from": "fixes-original-cars:vehicles.col",
+     "name": "walton"
+    },
+    "ide": "car, RWALTON, ORV053, null, worker, 4, 7, 0, 239, 0.7",
+    "handling": [
+     "RWALTON \t\t1850.0 2.1 5.0 2.1 0.0 0.0 0.0 75 0.80 0.69 0.5 4 150.0 14.0 4 D 6.5 0.5 0 35.0 2.0 0.12 0.26 0.19 26000 0.35 -0.18 0.4 0.0 A02 1 1"
+    ],
+    "carcols": "72,72 93,93 4,11 11,42 42,4 51,60 60,51 64,64",
+    "name": {
+     "en": "Chevrolet 3600 Stake Bed",
+     "fr": "Chevrolet 3600 plateau"
+    },
+    "kind": "real",
+    "sound": "walton",
+    "notes": ""
+   },
+   {
+    "model": "probev12",
+    "id": 6054,
+    "image": "vehicles",
+    "dff": "probe-v12-hd:Probe V12  HD. by [-Z-M-A-N-] for gta VC/Заменить в gta3.img/infernus.dff",
+    "txd": "probe-v12-hd:Probe V12  HD. by [-Z-M-A-N-] for gta VC/Заменить в gta3.img/infernus.txd",
+    "col": {
+     "from": "probe-v12-hd:Probe V12  HD. by [-Z-M-A-N-] for gta VC/заменить в vehicles.col/infernus.col",
+     "name": "infernus"
+    },
+    "ide": "car, PROBEV12, ORV054, null, executive, 3, 6, 0, 249, 0.78",
+    "handling": [
+     "PROBEV12        1600.0 2.00 4.40 1.30 0.00 0.00 -0.30 70 0.95 0.80 0.52 5 240.00 29.00 4 P 11.00 0.52 0 30.00 1.80 0.19 0.37 0.72  95000 0.25 -0.10 0.50 0.25 1208182 1 1"
+    ],
+    "carcols": "0,0 1,1 3,3 20,20 50,50 60,60 70,70",
+    "name": {
+     "en": "Probe V12",
+     "fr": "Probe V12"
+    },
+    "kind": "sport",
+    "sound": "infernus",
+    "notes": "",
+    "txdResize": {
+     "size": 512,
+     "dxt": true,
+     "mips": true
+    }
+   }
+  ]
+ }
+}
