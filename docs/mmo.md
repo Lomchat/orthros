@@ -586,3 +586,20 @@ tuning view, at random in the traffic.
 * Checks: `mmo-check.mjs --scenario freetune` (alone: a Sabre's spoiler and wheels put on by a click on their cards, the
   spoiler taken off, stored and made again with its parts) and `--scenario tune --admins` (B sees A's parts on A's car's
   copy, then without the spoiler).
+
+## 14. Vice Extended's police, cheats and collectibles (2026-11-30)
+
+Orthros' Vice City takes Vice Extended's police, AI, cheats and fixes (docs/browser-ports.md, "Vice Extended's police,
+cheats and collectibles"; D142). Nothing new on the wire: each player's police is his own game's, as before.
+* The cheats: its eight in HELP's list, gated as every code of the list (an administrator's only). AIRWAYS (cars hover,
+  `CVehicle::bAirWaysCheat`) and BIGHEADS (`CPed::bBigHeadsCheat`) change what every vehicle or pedestrian does or
+  shows: world cheats, the world's variable 2's bits 16 and 17 (`WC_AIRWAYS`, `WC_BIG_HEADS`), set and cleared for all
+  as the others; the other six are personal.
+* Test hooks: the state's `vext.police` ({ level, hides, lost, seenMsAgo, lastSeen, searching (cops looking for him),
+  onPath (police cars on a wanted path), maxCops }), `vext.cheats` ({ invincible, noWanted, rcRocket, airWays, bigHeads
+  }), `vext.collect` ({ shown, packages, rampages, icons }), `vext.wantedPaths` (paths read), `vext.health`,
+  `vext.regen`; the commands `vextunseen <ms>` (the police last saw the player that long ago), `vexthealth <n>`,
+  `vextpickups` (a hidden package and a rampage's pickup put near the player), `vextmap` (the open pause menu on its
+  map), `vextcollect <0-2>`.
+* Checks: `mmo-check.mjs --scenario freerest` (alone, the free mode: the paths read; in the mansion two stars, five
+  cops, hidden, lost; the cheats on and off; the health back up; the map's overlays).
