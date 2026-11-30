@@ -2925,6 +2925,83 @@ for its vehicles, a model number read differently), the special vehicles with th
 wheels are each under its dummy, as before: the same drawing, by reading — the aircraft tab's pictures were not made
 in time at 0.1 frame a second, no photograph).
 
+#### The added vehicles' models, as the game draws them
+
+The owner (2026-11-30): "Les models bug un peu ici" — in the garage's real cars, the Porsche 911 Turbo (930) without a
+picture, the 928 S and the 959 white. Every added vehicle (146: the mods' 55, the special vehicles' 5, the more cars'
+86) is now read back by the mods' tool as the game reads it, and what would show it wrong is made right by the
+conversion — `rwfiles.py` (the formats: `txd_natives`, `Texture.problems`, `txd_completed`, `Dff`, `dff_for_game`),
+`mods.py build` for every added vehicle, `more_cars.py` for its own —, never by hand. What was wrong (the installed
+build of the r23 more cars, read so):
+
+- **Dictionaries read by their declared sizes** (the 928 S, white): from its third texture on, each native texture of
+  its dictionary declares 66,676 bytes, whatever its size (its tool's); the game reads a native by its content — its
+  fields, its palette, each level by its own size —, then its extension, and finds the next one after it, so the 928 S
+  had its 14 textures in the game the mod was made for. The conversion read them by their declared sizes: it kept 3.
+  Now `txd_natives` reads them as librw does, `txd_for_game` writes them again with their real sizes.
+- **Stray vertices** (the 930, no picture): two vertices of its chassis at 5.8e25 m, used by no triangle — invisible
+  in the game, but the garage frames a card by every vertex of the drawn parts (`BoundsCB`), and the car shrank to
+  nothing. Put back at their geometry's centre (a vertex a triangle uses onto another corner of it: its triangles
+  collapse instead of spanning the city); its bounding spheres made again. The only one of the 146.
+- The 959 was right: white is the first colour of its palette (as the 930's and 928 S'), its textures there.
+- **Textures named and nowhere** (34 vehicles, 51 textures): the engine finds a material's texture in its model's
+  dictionary, then in the generic one (EXTENDED_PIPELINES' find callback); else none — it makes no dummy — and the
+  material is drawn in its colour alone, white for most (a missing environment map: no reflection). Taken, in that
+  order, from the game's dictionary of the vehicle the mod was made to replace (the 928 S' low detail, the Oldsmobile
+  88's `glendalespeca`, the bike cop's `pcj600speca`), its pack's other dictionaries (Reimagined's `white128a`,
+  `enginetop4bit64`, `bloodranum8bit128`; the beta LCS' `xv_bodypanel`; the Bully pack's cracked glass), the game's
+  other vehicles' (`black64`); San Andreas' environment maps (`vehicleenvmap128`, `xvehicleenv128`: the SA cars',
+  the Lincoln's, the Hydra's, Shamal's and Dodo's) go into the generic dictionary with the other textures San Andreas
+  shares. Six are nowhere — not in their archive, their pack or the game: the AE86's `cockpitlr` (56 triangles), the FBI
+  Diplomat's `main`, `metropolice` and `moarextras` (its dash light, damaged boot, third extra), the Crown Victoria
+  taxi's `reflmap` (an environment map), Little Willie's `xv_vcs_bikebits_genericb_cs` —: said so by their entries
+  (`texturesNowhere`), their materials made untextured, as the engine draws them.
+- **Formats WebGL refuses** (librw converts D3D8's DXT1/3/5 for WebGL, `d3d_to_gl3`, else through `rasterToImage`,
+  which knows 1555, 8888, 888, 555 and their palettes): DXT2 (the beta Hellenbach GT's and Deimos SP's: told as DXT3,
+  the same blocks); a DXT level not in blocks of 4 (WebGL's S3TC takes a level's sides as multiples of 4 — 1 or 2 past
+  the first —, else refuses it and the texture is black: the El Camino's plate, 512 x 265, made again at 512 x 256); a
+  texture without a level (the Cartel Cruiser's `xv_carundera`: the pack's). Also checked, none found: 565, 4444 and
+  LUM8 uncompressed, a mipmapped raster with part of its chain (the engine allocates the whole chain, the rest left
+  unwritten), a side past 2048.
+- **Parts drawn at every distance** (27 vehicles, 145 parts; the "LOD absurdes"): the game draws a vehicle's part by its
+  frame's name (`CVehicleModelInfo::SetAtomicRendererCB`) — "_hi" up to the detail distance (70 m), "_vlo" past it, any
+  other always. Most real cars' mods name their interior, engine, lights, glass… neither: drawn at every distance (the
+  AE86's 72,000-triangle interior, the Diplomat's 35,000 and its 32,000-triangle engine, a traffic car's whole model
+  beside its low detail), their glass among the opaque parts (drawn before what is behind it, not after: the
+  transparent ones' callback sorts them). Each such part named "<part>_hi" ("_hi_ok", "_hi_dam" for a part's states),
+  the frames the game finds by name kept (`rwfiles.COMPONENT_FRAMES`), in a model drawn by detail (a plane's parts,
+  drawn at every distance by design, kept); seven models without a "_vlo" part, drawn as nothing past 70 m (the 959,
+  288 GTO, Regal, Celica Supra, Dodge Ram, Hellenbach GT, Little Willie), get one: their chassis' geometry, shared.
+- **Own wheels not a unit across** (17 vehicles): the game puts a wheel on its dummy and scales the dummy by the
+  definition's wheel scale (`CAutomobile::PreRender`, the dummy's own scale dropped), which its physics takes for the
+  wheel's size (the suspension lines); the shared wheel is a unit across. San Andreas' cars' wheels (modelled 0.66 to
+  0.76 m), the 930's, the planes': drawn 30 % small and floating above the road (the Hydra's 9 cm under a physics wheel
+  of 27); the Dodge Ram's (1.19): sunk into it. Each own wheel made a unit across (scaled about its dummy) and the wheel
+  scale set to the size it is drawn at — as before for a wheel made to be scaled (0.8 to 1.3 across, the game's way),
+  its own for one modelled at its real size (under 0.8) —: drawn as it was or at its size, rolling on the ground it is
+  drawn on. A wheel far from the others' (the Dodge Ram's right rear: its rim modelled 1.3 m before it, under the body)
+  taken out: the game gives its dummy a copy of the model's first wheel. (The left wheels: every model's are modelled as
+  its right ones, the game turning them round — checked, none to change.)
+- Not found: the Crown Victoria police's "large flat shape" of the first checks (its collision fits its body; the
+  camera inside the car, before the collisions were fitted).
+
+**The check** (`mods.py`, `vehicle_problems`): every added vehicle of a folder — a build, or the version folder it went
+into — read as the game reads it (mods.dat's images, last first; its TEXDICTION and the game's generic dictionaries;
+its collisions; vehicles.ide), its findings by family: files (a model, dictionary or collision not there), dictionary
+(not read whole: its count, its device id), texture format (`Texture.problems`), missing texture (a material's or its
+MatFX pass' texture in neither its dictionary nor the generic ones), vertices (not finite or past 50 m), mesh (an index
+past the vertices, textured without UVs, a chunk past its parent), frames (its kind's wheels' dummies), wheels (own
+wheels not a unit across, one far from the others, left and right not facing), lod (no "_vlo", a part of more than 300
+triangles drawn at every distance), glass (an opaque windscreen), collision (none; its box against the body's and the
+chassis' — a helicopter's rotors are body parts), size (a dictionary past 4 MB, a model past 12 MB). `mods.py build`
+runs it on its folder at its end and fails on any finding; on a folder already there:
+
+    python3 -I tools/re3/mods.py check tools/re3/mods/vice-city-orthros.json --installers data/installers/vice-city-mods \
+      --game data/games/vice-city/base --built <folder> --engine data/engines/<the version's release>
+
+10 s for the 146. On the r23 build: 145 lod findings (27 vehicles), 51 missing textures (34), 36 wheels (17), 6 formats
+(4), 1 vertices; after: none.
+
 ### The profile
 
 The engine writes among the mounted game files, so the profile is every regular file under `/game` that is not a

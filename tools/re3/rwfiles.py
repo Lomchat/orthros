@@ -958,25 +958,156 @@ def _add_frame(dff, name, parent, rot, pos):
     return n
 
 
-def _add_atomic(dff, frame, like):
-    """An atomic of `like`'s geometry, flags and render data on another frame."""
+def _add_atomic(dff, frame, like, geometry=None):
+    """An atomic of `like`'s flags and render data — its geometry, or `geometry` — on another frame."""
     st = bytearray(like['chunk'].kids[0].data)
     struct.pack_into('<i', st, 0, frame)
+    geometry = like['geometry'] if geometry is None else geometry
+    struct.pack_into('<i', st, 4, geometry)
     ext = [Chunk(k.type, k.version, k.data, k.kids) for k in like['chunk'].kids[1:]]
     a = Chunk(0x14, like['chunk'].version, kids=[Chunk(1, like['chunk'].kids[0].version, bytes(st))] + ext)
     at = max(i for i, k in enumerate(dff.clump.kids) if k.type == 0x14)
     dff.clump.kids.insert(at + 1, a)
     cs = dff.clump.kids[0]
     cs.data = struct.pack('<i', struct.unpack_from('<i', cs.data, 0)[0] + 1) + cs.data[4:]
-    dff.atomics.append({'frame': frame, 'geometry': like['geometry'], 'chunk': a})
+    dff.atomics.append({'frame': frame, 'geometry': geometry, 'chunk': a})
 
 
-def vehicle_lods(dff, kind):
+def _rows(dff, i):
+    """A frame's matrix in the clump's space as rows and position (points: p R + t)."""
+    rot, pos = _ltm(dff, i)
+    return rot, pos
+
+
+def _apply(rot, pos, v):
+    return tuple(sum(v[k] * rot[k][j] for k in range(3)) + pos[j] for j in range(3))
+
+
+def far_geometry(dff, wheel_scale=None, cells=32):
+    """One geometry for drawing the vehicle far away (its "_vlo"), in the clump's space: every part it draws near at
+    rest (its "_hi" parts, not their damaged states), and its own wheels as the game puts them (on their dummies, at
+    the wheel scale, the left ones turned round; a dummy without one the model's first), merged — their materials one of
+    a colour and a texture (a part's paint once: the game keeps 24 paint materials a model, the 25th past its table) —,
+    then simplified: its vertices clustered on a grid (`cells` cells along its longest side), each cell's first vertex
+    standing for the others of its material, the triangles left with three corners kept, as a triangle list. A geometry
+    of its own: the game sets up a geometry's materials per atomic (CVehicleModelInfo::SetEnvironmentMapCB tones the
+    reflections down each time), a shared one twice. (geometry chunk, triangles before, triangles after) or None."""
+    names = [dff.name(i).lower() for i in range(len(dff.frames))]
+    wheels = own_wheels(dff)
+    in_wheels = {id(a) for atomics in wheels.values() for a in atomics}
+    parts = [(a, None) for a in dff.atomics if by_detail(names[a['frame']]) == 'hi' and '_dam' not in names[a['frame']] and id(a) not in in_wheels]
+    if wheels and wheel_scale:
+        first = next((wheels[i] for n in CAR_WHEELS for i, x in enumerate(names) if x == n and i in wheels), [])
+        for i, n in enumerate(names):
+            if n in CAR_WHEELS:
+                parts += [(a, i) for a in wheels.get(i, first)]
+    if not parts:
+        return None
+    pos, nrm, uvs, tris, keys, mats = [], [], [], [], {}, []
+    has_normals = True
+    for a, dummy in parts:
+        gi = a['geometry']
+        lay = dff.layout(gi)
+        if lay['native'] or not lay['targets'] or lay['targets'][0][1] is None:
+            continue
+        g = dff.geometries[gi]
+        st = g.kids[0].data
+        _, vo, no = lay['targets'][0]
+        has_normals &= no is not None
+        rot, t = _rows(dff, a['frame'])
+        if dummy is not None:  # (into its dummy's space, at the wheel scale, turned round on the left, at the dummy)
+            drot, dpos = _rows(dff, dummy)
+            turn = -1.0 if names[dummy][6] == 'l' else 1.0
+            def place(v, rot=rot, t=t, dummy=dummy, dpos=dpos, turn=turn):
+                d = _to_frame(dff, _apply(rot, t, v), dummy)
+                return (turn * d[0] * wheel_scale + dpos[0], turn * d[1] * wheel_scale + dpos[1], d[2] * wheel_scale + dpos[2])
+            def turn_n(n, rot=rot, dummy=dummy, turn=turn):
+                d = _to_frame(dff, _apply(rot, (0, 0, 0), n), dummy)
+                o = _to_frame(dff, (0.0, 0.0, 0.0), dummy)
+                return (turn * (d[0] - o[0]), turn * (d[1] - o[1]), d[2] - o[2])
+        else:
+            place = lambda v, rot=rot, t=t: _apply(rot, t, v)
+            turn_n = lambda n, rot=rot: _apply(rot, (0, 0, 0), n)
+        base = len(pos)
+        uvo = 16 + (12 if rw_version(g.version) < 0x34000 else 0) + (4 * lay['vertices'] if lay['flags'] & 8 else 0)
+        for k in range(lay['vertices']):
+            pos.append(place(struct.unpack_from('<3f', st, vo + 12 * k)))
+            nrm.append(turn_n(struct.unpack_from('<3f', st, no + 12 * k)) if no is not None else (0.0, 0.0, 1.0))
+            uvs.append(st[uvo + 8 * k:uvo + 8 * k + 8] if lay['uvSets'] else bytes(8))
+        local = []
+        for ml in g.find(0x8):
+            for m in ml.find(0x7):
+                tex = m.find(0x6)
+                key = (m.kids[0].data[4:8], _texture_name(tex[0]) if tex else '')
+                if key not in keys:
+                    keys[key] = len(mats)
+                    mats.append(m)
+                local.append(keys[key])
+        for i in range(lay['triangles']):
+            x, y, m, z = struct.unpack_from('<HHHH', st, lay['tris'] + 8 * i)
+            if max(x, y, z) < lay['vertices'] and m < len(local):
+                tris.append((base + x, base + y, local[m], base + z))
+    if not tris:
+        return None
+    lo = [min(p[i] for p in pos) for i in range(3)]
+    hi = [max(p[i] for p in pos) for i in range(3)]
+    size = max(hi[i] - lo[i] for i in range(3)) / cells or 1.0
+    cell = lambda v: tuple(int((v[i] - lo[i]) / size) for i in range(3))
+    index, order, kept = {}, [], []
+    for x, y, m, z in tris:
+        idx = []
+        for k in (x, y, z):
+            key = (cell(pos[k]), m)
+            if key not in index:
+                index[key] = len(order)
+                order.append(k)
+            idx.append(index[key])
+        if len(set(idx)) == 3:
+            kept.append((idx[0], idx[1], m, idx[2]))
+    kept = list(dict.fromkeys(kept))
+    if not kept:
+        return None
+    like = dff.geometries[parts[0][0]['geometry']]
+    ver = like.version
+    fmt = 0x2 | 0x4 | 0x20 | 0x40 | (0x10 if has_normals else 0) | 0x10000
+    st = bytearray(struct.pack('<Iiii', fmt, len(kept), len(order), 1))
+    if rw_version(ver) < 0x34000:
+        st += like.kids[0].data[16:28]
+    st += b''.join(uvs[k] for k in order)
+    st += b''.join(struct.pack('<HHHH', x, y, m, z) for x, y, m, z in kept)
+    nv = [pos[k] for k in order]
+    centre = [(min(v[i] for v in nv) + max(v[i] for v in nv)) / 2 for i in range(3)]
+    st += struct.pack('<4f', *centre, max(math.dist(v, centre) for v in nv)) + struct.pack('<ii', 1, 1 if has_normals else 0)
+    st += b''.join(struct.pack('<3f', *v) for v in nv)
+    if has_normals:
+        for k in order:
+            n = nrm[k]
+            l = math.sqrt(sum(c * c for c in n)) or 1.0
+            st += struct.pack('<3f', *(c / l for c in n))
+    by = {}
+    for x, y, m, z in kept:
+        by.setdefault(m, []).extend((y, x, z))  # (a triangle's corners as librw reads them: the second, the first, the last)
+    mesh = struct.pack('<III', 0, len(by), sum(len(v) for v in by.values()))
+    mesh += b''.join(struct.pack(f'<II{len(v)}I', len(v), m, *v) for m, v in sorted(by.items()))
+    mlist = Chunk(0x8, ver, kids=[Chunk(1, ver, struct.pack('<i', len(mats)) + b'\xff\xff\xff\xff' * len(mats))] + mats)
+    geometry = Chunk(0xF, ver, kids=[Chunk(1, ver, bytes(st)), mlist, Chunk(3, ver, kids=[Chunk(0x50E, ver, mesh)])])
+    return geometry, len(tris), len(kept)
+
+
+def _add_geometry(dff, geometry):
+    gl = dff.clump.find(0x1A)[0]
+    gl.kids.append(geometry)
+    gl.kids[0].data = struct.pack('<i', struct.unpack_from('<i', gl.kids[0].data, 0)[0] + 1) + gl.kids[0].data[4:]
+    dff.geometries.append(geometry)
+    return len(dff.geometries) - 1
+
+
+def vehicle_lods(dff, kind, wheel_scale=None):
     """A vehicle's parts drawn by detail as the game's are (`by_detail`): beside parts named "_hi", a part named
     neither "_hi" nor "_vlo" is drawn at every distance (its interior, engine, lights: 72,000 triangles for the AE86's
     interior, a glass drawn before what is behind it) — renamed "<part>_hi" ("_hi_ok", "_hi_dam" for a part's states),
     the frames the game finds by name kept; and a model drawn by detail without a "_vlo" part, drawn as nothing past
-    the detail distance (70 m), gets one: its chassis' geometry, shared. [notes]."""
+    the detail distance (70 m), gets one: its parts and wheels merged and simplified (`far_geometry`). [notes]."""
     notes = []
     if kind not in ('car', 'heli'):
         return notes
@@ -1004,11 +1135,13 @@ def vehicle_lods(dff, kind):
         if not hi:
             hi = [a for a in dff.atomics if by_detail(names[a['frame']]) == 'hi' and '_dam' not in names[a['frame']] and id(a) not in wheels]
             hi = sorted(hi, key=lambda a: -dff.layout(a['geometry'])['triangles'])[:1]
-        if hi:
-            f = dff.frames[hi[0]['frame']]
-            frame = _add_frame(dff, 'chassis_vlo', f['parent'], f['rot'], f['pos'])
-            _add_atomic(dff, frame, hi[0])
-            notes.append(f'no "_vlo" part: {names[hi[0]["frame"]]} drawn past the detail distance as chassis_vlo')
+        far = far_geometry(dff, wheel_scale) if hi else None
+        if far:
+            gi = _add_geometry(dff, far[0])
+            root = next(i for i, f in enumerate(dff.frames) if f['parent'] < 0)
+            frame = _add_frame(dff, 'chassis_vlo', root, (1, 0, 0, 0, 1, 0, 0, 0, 1), (0, 0, 0))
+            _add_atomic(dff, frame, hi[0], gi)
+            notes.append(f'no "_vlo" part: one made of its parts and wheels ({far[1]} triangles, {far[2]} far away)')
     return notes
 
 
@@ -1022,10 +1155,10 @@ def dff_for_game(data, kind='car', wheel_scale=None):
     moved = dff.fix_stray_vertices()
     if moved:
         notes.append(f'{moved} stray vertices put back')
-    notes += vehicle_lods(dff, kind)
     if wheel_scale is not None and kind == 'car':
         wheel_scale, more = normalise_wheels(dff, wheel_scale)
         notes += more
+    notes += vehicle_lods(dff, kind, wheel_scale)
     return (dff.bytes() if notes else data), wheel_scale, notes
 
 

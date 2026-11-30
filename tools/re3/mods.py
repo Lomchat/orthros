@@ -450,8 +450,9 @@ def vehicle_problems(folder, game, engine=None):
     the garage frames a card by every vertex), mesh (an index past the vertices, textured without UVs), frames (its
     kind's wheels' dummies), wheels (own wheels not a unit across — the game scales them by the definition's wheel
     scale, which the physics takes as the wheel's size —, left and right not facing), lod (no "_vlo" part: nothing
-    drawn past the detail distance, 70 m; a heavy part drawn at every distance), glass (an opaque windscreen),
-    collision (none, or its box far from the body's), size (a dictionary past 4 MB, a model past 12 MB)."""
+    drawn past the detail distance, 70 m; a heavy part drawn at every distance), paint (more materials of a paint
+    colour than the game's tables hold), glass (an opaque windscreen), collision (none, or its box far from the body's),
+    size (a dictionary past 4 MB, a model past 12 MB)."""
     folder, game = pathlib.Path(folder), pathlib.Path(game)
     roots = [pathlib.Path(engine) / 'gamefiles'] if engine else []
     roots += [folder, game]
@@ -605,6 +606,13 @@ def vehicle_problems(folder, game, engine=None):
                 tris = dff.layout(a['geometry'])['triangles']
                 if tris > ALWAYS_DRAWN_TRIANGLES:
                     add('lod', f'{n or "(no name)"}: {tris} triangles drawn at every distance (neither _hi nor _vlo)')
+        # its paint: the game keeps a model's materials of the paint's two colours in tables of 24 and 20, the last a
+        # zero, filled without a bound (CVehicleModelInfo::FindEditableMaterialList: one more writes past them)
+        used = {a['geometry'] for a in dff.atomics if 0 <= a['geometry'] < len(dff.geometries)}
+        mats = [m['colour'][:3] for gi in used for m in dff.geometry_materials(gi)]
+        for colour, room, which in (((60, 255, 0), 23, 'first'), ((255, 0, 175), 19, 'second')):
+            if mats.count(colour) > room:
+                add('paint', f'{mats.count(colour)} materials of the {which} colour: the game keeps {room}')
         # its windscreen
         for n, a in atomics:
             if n == 'windscreen_hi_ok':
