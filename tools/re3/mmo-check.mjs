@@ -76,7 +76,15 @@
 //               2 again closes it; 0 the help (photographed), Tab the inventory instead — its map, the player's arrow on
 //               it, the place's name (photographed: --width 1280 --height 720) —, Tab closes it; 9 the teleport, 3 the arsenal instead,
 //               Esc; Tab's default prevented (the page's focus never moves); in the pause menu 1 opens nothing; GARAGE
-//               typed opens nothing (the codes gone); the game's Action on E (Tab is the inventory's)
+//               typed opens nothing (the codes gone); the game's Action on E (Tab is the inventory's); the keys named as
+//               the page's keyboard has them (a US one here: W A S D, E, F, Q E)
+//   freelayout  alone, in the free mode, the page's keyboard an AZERTY (navigator.keyboard.getLayoutMap() answers so, its
+//               keys' events as that keyboard sends them: code KeyW, key "z"…): the game's controls read by the keys'
+//               places, their names the AZERTY's (Z Q S D, E, F, A E); Z walks forward, Q turns; GODMODE typed by its
+//               characters (its M is the Semicolon key) is on; F boards a car made beside him, E and A look right and
+//               left, F out, E the Action on foot; the garage's search field (1, F) takes "sabre" typed by the AZERTY's
+//               keys (its "a" is KeyQ); a US keyboard's events still work (W forward, GODMODE typed: off again); the
+//               keyboard's controls page photographed (--width 1280 --height 720)
 //   freeteleport alone, in the free mode: the teleport's key (9) opens the map (the pause menu's, a marker on each place) over
 //               the paused game, the mouse over a marker selects it, the wheel zooms there, the map dragged with the left
 //               button held (away from the markers), the marker's click moves the player there; opened again, Tab
@@ -154,7 +162,7 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|vext|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freevext|freesaves|swim|freeswim|move|freemove|freelook|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|vext|freemode|freekeys|freelayout|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freevext|freesaves|swim|freeswim|move|freemove|freelook|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300] [--discard]
@@ -174,14 +182,27 @@ import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
- * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
+ * freekeys, freelayout, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
  * freelook, freevext, freemods (alone: Orthros' mods) and freeplanes (alone: the special vehicles); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes']);
 export const MAX_PLAYERS = 4;
+/** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
+const AZERTY = Object.freeze({
+  Backquote: '²', Digit1: '&', Digit2: 'é', Digit3: '"', Digit4: "'", Digit5: '(', Digit6: '-', Digit7: 'è', Digit8: '_', Digit9: 'ç', Digit0: 'à',
+  Minus: ')', Equal: '=', KeyQ: 'a', KeyW: 'z', KeyE: 'e', KeyR: 'r', KeyT: 't', KeyY: 'y', KeyU: 'u', KeyI: 'i', KeyO: 'o', KeyP: 'p',
+  BracketLeft: '^', BracketRight: '$', KeyA: 'q', KeyS: 's', KeyD: 'd', KeyF: 'f', KeyG: 'g', KeyH: 'h', KeyJ: 'j', KeyK: 'k', KeyL: 'l',
+  Semicolon: 'm', Quote: 'ù', Backslash: '*', IntlBackslash: '<', KeyZ: 'w', KeyX: 'x', KeyC: 'c', KeyV: 'v', KeyB: 'b', KeyN: 'n',
+  KeyM: ',', Comma: ';', Period: ':', Slash: '!',
+});
+/** an AZERTY's character → [its key's place (code), the keyCode Chrome gives it] (a letter's: the letter's) */
+const AZERTY_KEYS = Object.freeze(Object.fromEntries(Object.entries(AZERTY).map(([code, ch]) =>
+  [ch, [code, /[a-z]/.test(ch) ? ch.toUpperCase().charCodeAt(0) : code.startsWith('Digit') ? code.charCodeAt(5) : 0]])));
+/** the engine's names of its keys (forward, left, back, right, Action, a vehicle's enter, look left, right) as letters */
+const keyNames = (s) => (Array.isArray(s?.keyNames) ? String.fromCharCode(...s.keyNames) : null);
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
 export const OUT_ROOT = process.env.MMO_CHECK_OUT || '/tmp/orthros-scratch/mmo-check';
@@ -515,6 +536,12 @@ async function main() {
     // ---- one device per player (two by default; --players up to four)
     for (const [i, tag] of TAGS.slice(0, o.players).entries()) {
       const context = await browser.newContext({ viewport: { width: o.width, height: o.height } });
+      // (freelayout: the page's keyboard an AZERTY, as Chrome tells it — the engine names its keys from it)
+      if (o.scenarios.includes('freelayout')) await context.addInitScript((layout) => {
+        const map = new Map(Object.entries(layout)), getLayoutMap = async () => map;
+        if (navigator.keyboard) Object.defineProperty(navigator.keyboard, 'getLayoutMap', { value: getLayoutMap, configurable: true });
+        else Object.defineProperty(navigator, 'keyboard', { value: { getLayoutMap }, configurable: true });
+      }, AZERTY);
       await noMultisampling(context); // (SwiftShader without the game's 4x: MMO_MSAA=1 keeps it)
       const who = await signIn(context, i);
       const c = { tag, context, page: null, username: who.username, name: characterName(who.username), world: who.world, lang: langOf(i), url: pageUrlOf(i) };
@@ -1690,6 +1717,116 @@ async function main() {
         const code = await P.read();
         await check('freekeys', 'GARAGE typed opens nothing (the codes gone); the game\'s Action on E, Tab the inventory\'s',
           win(code) === 'none' && code?.actionKeys?.[0] === 'E'.charCodeAt(0), { window: win(code), actionKeys: code?.actionKeys, seconds: Math.round((Date.now() - t0) / 1000) });
+        const named = keyNames(code);
+        await check('freekeys', 'the keys named as a US keyboard has them: W A S D, E, F, Q E', o.scenarios.includes('freelayout') || named === 'WASDEFQE', { keyNames: named });
+      },
+      async freelayout() {
+        // (one page, the free mode, an AZERTY keyboard — the page's layout and its events —: the game's controls by the
+        // keys' places, named as that keyboard has them; text by the characters typed)
+        const [P] = clients;
+        if (!await freeGame('freelayout')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        const t0 = Date.now();
+        /** an AZERTY key, as its page's events are: its place, the character it types, its keyCode; keypress too (the
+         * text: SDL's text events) unless `held`; released after `ms` */
+        const az = (ch, ms = 150, held = false) => P.page.evaluate(([[code, keyCode], key, ms, held]) => new Promise((done) => {
+          const send = (type, extra = {}) => window.dispatchEvent(new KeyboardEvent(type, { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true, ...extra }));
+          send('keydown');
+          if (!held) send('keypress', { keyCode: key.charCodeAt(0), charCode: key.charCodeAt(0), which: key.charCodeAt(0) });
+          setTimeout(() => { send('keyup'); done(); }, ms);
+        }), [AZERTY_KEYS[ch], ch, ms, held]);
+        const typeAz = async (word) => { for (const ch of word) { await az(ch); await sleep(150); } };
+        /** an AZERTY key held until `predicate` holds (at most `ms`: under a frame a second a step is a few frames), then released */
+        const holdAz = async (ch, ms, predicate) => {
+          const send = (type) => P.page.evaluate(([[code, keyCode], key, type]) => window.dispatchEvent(new KeyboardEvent(type, { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true })), [AZERTY_KEYS[ch], ch, type]);
+          await send('keydown'); const r = await until(P, ms, predicate); await send('keyup'); return r;
+        };
+        const pos = (s) => vec(s?.freeMode?.pos);
+        /** the angle in degrees between two moves on the ground (from a to b, from c to d) */
+        const angle = (a, b, c, d) => {
+          const u = [b[0] - a[0], b[1] - a[1]], v = [d[0] - c[0], d[1] - c[1]];
+          return Math.round(Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1)))) * 180 / Math.PI);
+        };
+        // -- the names
+        const s0 = await until(P, 20000, (s) => !!keyNames(s) && !!pos(s));
+        await check('freelayout', 'the keys named as the AZERTY has them: Z Q S D (walk), E (Action), F (vehicle), A E (look)', keyNames(s0.state) === 'ZQSDEFAE', { keyNames: keyNames(s0.state) });
+        // -- Z forward, Q turns
+        // (Q turns him to the camera's left: he goes another way than Z took him)
+        const moving = await holdAz('z', 40000, (s) => distance(pos(s), pos(s0.state)) > 1);
+        await sleep(3000); const s1 = await P.read();
+        const turning = await holdAz('q', 40000, (s) => distance(pos(s), pos(s1)) > 1);
+        const turned = moving.ok && turning.ok ? angle(pos(s0.state), pos(moving.state), pos(s1), pos(turning.state)) : null;
+        await check('freelayout', 'Z (KeyW, "z") walks him forward, Q (KeyA, "q") turns him (another way)', moving.ok && turning.ok && turned > 45,
+          { moved: Math.round(distance(pos(moving.state), pos(s0.state)) * 10) / 10, then: Math.round(distance(pos(turning.state), pos(s1)) * 10) / 10, turned });
+        // -- GODMODE typed by the AZERTY's characters (its M: the Semicolon key)
+        const god = (s) => s?.godmode?.on ?? null;
+        const before = god(await P.read());
+        await typeAz('godmode');
+        const on = await until(P, 20000, (s) => god(s) === true);
+        await check('freelayout', 'GODMODE typed on the AZERTY (g o d m o d e: its m the Semicolon key) is on', before === false && on.ok, { before, after: god(on.state) });
+        // -- F boards a car, E and A look, F out, E the Action
+        await P.cmd('garagespawn admiral'); await sleep(3000);
+        let driving = { ok: false };
+        for (let i = 0; i < 3 && !driving.ok; i++) { await az('f', 300, true); driving = await until(P, 20000, (s) => s?.swimPhys?.driving === true); }
+        const look = async (ch, field) => (await holdAz(ch, 20000, (s) => s?.pad?.[field] === true)).ok;
+        const right = driving.ok && await look('e', 'lookRight'), left = driving.ok && await look('a', 'lookLeft');
+        await check('freelayout', 'F (KeyF) boards a car beside him; in it E (KeyE) looks right, A (KeyQ, "a") left', driving.ok && right && left, { driving: driving.ok, right, left });
+        let off = { ok: false };
+        for (let i = 0; i < 3 && !off.ok; i++) { await az('f', 300, true); off = await until(P, 20000, (s) => s?.swimPhys?.driving === false); }
+        await until(P, 60000, (s) => s?.move?.pedState === 1); // (out of the car: walking — its controls back)
+        const action = await look('e', 'action');
+        await check('freelayout', 'F out of it; on foot E is the Action', off.ok && action, { out: off.ok, action });
+        // -- the garage's search field: text by the characters typed
+        await az('&', 150, true); // (Digit1: the garage)
+        const g0 = await until(P, 60000, (s) => s?.garage?.open === true && s.garage.view === 'grid' && s.garage.search?.field?.[2] > 0);
+        await az('f');
+        const gf = await until(P, 20000, (s) => s?.garage?.search?.focused === true);
+        await typeAz('sabre');
+        const sabre = await until(P, 60000, (s) => s?.garage?.search?.text === 'sabre' && s.garage.search.results === 2);
+        await check('freelayout', 'the garage\'s search: F gives it the focus, "sabre" typed on the AZERTY (its a: KeyQ) found',
+          g0.ok && gf.ok && sabre.ok, { open: g0.ok, focused: gf.ok, search: sabre.state?.garage?.search ?? null });
+        await P.cmd('key ESC'); await until(P, 20000, (s) => s?.garage?.search?.text === '');
+        await P.cmd('key ESC'); const shut = await until(P, 20000, (s) => s?.garage?.open === false);
+        // -- a US keyboard's events (Playwright's): W forward, GODMODE typed: off again
+        const s2 = await P.read();
+        await P.page.keyboard.down('KeyW'); const usMoving = await until(P, 40000, (s) => distance(pos(s), pos(s2)) > 1); await P.page.keyboard.up('KeyW');
+        await P.page.keyboard.type('godmode', { delay: 150 });
+        const usOff = await until(P, 20000, (s) => god(s) === false);
+        await check('freelayout', 'a US keyboard\'s events: W walks him, GODMODE typed turns it off', shut.ok && usMoving.ok && usOff.ok,
+          { closed: shut.ok, moved: Math.round(distance(pos(usMoving.state), pos(s2)) * 10) / 10, godmode: god(usOff.state), seconds: Math.round((Date.now() - t0) / 1000) });
+        // -- the keyboard's controls page, its keys named as the AZERTY has them (photographed)
+        // (the menus drawn — light — even with --discard: their pages at their speed, the photograph not black)
+        const menuOf = (s) => s?.speedometer?.menu ?? null;
+        await P.page.evaluate(() => window.__setDiscard?.(false));
+        // (as the speedometer's check: an entry found by the names the engine publishes, a key the menu let pass sent again)
+        async function select(page, entry, key) {
+          for (let i = 0; i < 10; i++) {
+            const m = menuOf((await until(P, 15000, (s) => menuOf(s)?.[0] === page)).state);
+            if (m?.[1] === entry) return true;
+            await P.cmd(`key ${key}`);
+            await until(P, 20000, (s) => menuOf(s)?.[1] !== m?.[1]);
+          }
+          return false;
+        }
+        /** Enter until the page `from` is left (the first key after a page's change can be lost) */
+        async function enter(from) {
+          for (let i = 0; i < 4; i++) { await P.cmd('key ENTER'); if ((await until(P, 15000, (s) => !!menuOf(s)?.[0] && menuOf(s)[0] !== from)).ok) return true; }
+          return false;
+        }
+        let opened = { ok: false };
+        for (let i = 0; i < 3 && !opened.ok; i++) { await P.cmd('menu'); opened = await until(P, 90000, (s) => menuOf(s)?.[0] === 'FET_PAU'); }
+        const reached = opened.ok && await select('FET_PAU', 'FET_OPT', 'UP') && await enter('FET_PAU') && await select('FET_OPT', 'FEO_CON', 'DOWN') &&
+          await enter('FET_OPT') && await select('FET_CTL', 'FEC_RED', 'DOWN') && await enter('FET_CTL');
+        // (Vice Extended's menus: a page of two first — on foot, vehicles —, its first one entered: the list of keys)
+        let shown = await P.read();
+        if (reached && menuOf(shown)?.[1]) { await enter(menuOf(shown)[0]); shown = await P.read(); }
+        const page = { ok: reached && !menuOf(shown)?.[1], state: shown };
+        await sleep(3000); await photo('freelayout-controls');
+        await check('freelayout', 'the keyboard\'s controls page (photographed)', page.ok, { menu: menuOf(page.state) });
+        for (let i = 0; i < 6 && (await P.read())?.menuActive; i++) { await P.cmd('key ESC'); await sleep(1500); }
       },
       async freeteleport() {
         // (one page, the free mode: the teleport's map first — mmo_social.cpp's places in its list's order, a marker

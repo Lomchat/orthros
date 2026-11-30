@@ -1,0 +1,359 @@
+diff --git a/src/core/ControllerConfig.cpp b/src/core/ControllerConfig.cpp
+index 5ef23f48..cb1b9aa3 100644
+--- a/src/core/ControllerConfig.cpp
++++ b/src/core/ControllerConfig.cpp
+@@ -2230,7 +2230,8 @@ wchar *CControllerConfigManager::GetControllerSettingTextKeyBoard(e_ControllerAc
+ 		if (   GetControllerKeyAssociatedWithAction(action, type) >= 0
+ 			&& GetControllerKeyAssociatedWithAction(action, type) <= 255)
+ 		{
+-			char c = GetControllerKeyAssociatedWithAction(action, type);
++			// (a key by its place: named as the player's keyboard has it - skeleton.h, RsKeyPlaceName -, an AZERTY's Z for W)
++			uint8 c = RsKeyPlaceName(GetControllerKeyAssociatedWithAction(action, type));
+ 			if (c == ' ')
+ 				return TheText.Get("FEC_SPC"); // "SPC"
+ 			else
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index 9d4ae528..f29f1d00 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -740,6 +740,7 @@ static bool chatOpen;
+ static char input[MAX_CHAT + 1]; // Latin-1, as sent
+ static int32 inputLength, caret;
+ static int32 openKey; // (the letter that opened it: its key's repeats, while still held, are not text)
++static int32 openChar; // (and the character that key types: the player's keyboard's at its place — skeleton.h)
+ static bool controlsOff;
+ 
+ static void
+@@ -750,6 +751,7 @@ OpenChat(void)
+ 	inputLength = caret = 0;
+ 	const int32 key = ControlsManager.GetControllerKeyAssociatedWithAction(NETWORK_TALK, KEYBOARD);
+ 	openKey = key >= 'A' && key <= 'Z' ? key : 0;
++	openChar = openKey ? RsKeyPlaceName(openKey) : 0;
+ }
+ 
+ static void
+@@ -813,7 +815,7 @@ Submit(const char *latin1)
+ 	if (letters && k > 0) {
+ 		// (the chat's letter put back on one word only, as a code typed from the game is: "hugs tools" stays a line)
+ 		char prefixed[34];
+-		snprintf(prefixed, sizeof(prefixed), "%c%s", openKey ? openKey : ' ', word);
++		snprintf(prefixed, sizeof(prefixed), "%c%s", openKey ? openChar : ' ', word);
+ 		const char *candidates[2] = { word, openKey && !spaces ? prefixed : nil };
+ 		for (int32 i = 0; i < 2; i++) {
+ 			if (candidates[i] == nil)
+@@ -836,7 +838,8 @@ Social_TextInput(const char *utf8)
+ 		return;
+ 	for (const uint8 *s = (const uint8 *)utf8; *s; ) {
+ 		const uint32 cp = NextCodePoint(s);
+-		if (openKey && cp < 0x80 && toupper(cp) == openKey && CPad::TempKeyState.VK_KEYS[openKey])
++		const uint32 upper = (cp >= 'a' && cp <= 'z') || (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) ? cp - 0x20 : cp;
++		if (openKey && upper == (uint32)openChar && CPad::TempKeyState.VK_KEYS[openKey])
+ 			continue;
+ 		if (!Drawable(cp) || inputLength >= MAX_CHAT)
+ 			continue;
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 6645611f..b0a19a40 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -655,6 +655,23 @@ WindowsDebug()
+ 			open = names[k];
+ 	OrthrosMmo::DebugAppend(",\"window\":\"%s\",\"actionKeys\":[%d,%d]", open, ControlsManager.m_aSettings[PED_ANSWER_PHONE][KEYBOARD].m_Key,
+ 	                        ControlsManager.m_aSettings[PED_ANSWER_PHONE][OPTIONAL_EXTRA].m_Key);
++	// (keys read by their place, named as the player's keyboard has them - skeleton.h -: on foot forward, left, back,
++	// right, the Action; a vehicle's enter, look left and right. Then what the game reads now: the Action (on foot), the
++	// looks (in a vehicle))
++	static const int32 named[][2] = { { GO_FORWARD, OPTIONAL_EXTRA }, { GO_LEFT, OPTIONAL_EXTRA }, { GO_BACK, OPTIONAL_EXTRA },
++	                                  { GO_RIGHT, OPTIONAL_EXTRA }, { PED_ANSWER_PHONE, KEYBOARD }, { VEHICLE_ENTER_EXIT, OPTIONAL_EXTRA },
++	                                  { VEHICLE_LOOKLEFT, OPTIONAL_EXTRA }, { VEHICLE_LOOKRIGHT, OPTIONAL_EXTRA } };
++	OrthrosMmo::DebugAppend(",\"keyNames\":[");
++	for (int32 i = 0; i < ARRAY_SIZE(named); i++)
++		OrthrosMmo::DebugAppend("%s%d", i ? "," : "", RsKeyPlaceName(ControlsManager.m_aSettings[named[i][0]][named[i][1]].m_Key));
++	CPad *pad = CPad::GetPad(0);
++#ifdef IMPROVED_MENU_AND_INPUT
++	const bool action = pad->NewState.Circle != 0; // (the Action's button there: ControllerConfig.cpp)
++#else
++	const bool action = pad->GetLeftShoulder1();
++#endif
++	OrthrosMmo::DebugAppend("],\"pad\":{\"action\":%s,\"lookLeft\":%s,\"lookRight\":%s}", action ? "true" : "false",
++	                        pad->GetLookLeft() ? "true" : "false", pad->GetLookRight() ? "true" : "false");
+ }
+ 
+ void
+diff --git a/src/skel/events.cpp b/src/skel/events.cpp
+index 6b962266..76744df4 100644
+--- a/src/skel/events.cpp
++++ b/src/skel/events.cpp
+@@ -21,14 +21,17 @@ HandleKeyDown(RsKeyStatus *keyStatus)
+ 	CPad *pad1 = CPad::GetPad(1);
+ 	
+ 	RwInt32 c = keyStatus->keyCharCode;
+-	
++	// (the character the key types where c is its place - skeleton.h, RsKeyText -: the cheats' reader's, and the lettered
++	// keys of Orthros' windows, named in their footers - F the search, C the colour... -: the letter read is the one shown)
++	const RwInt32 text = RsKeyText != 0 ? RsKeyText : c;
++
+ #ifdef ORTHROS_EXTRAS
+ 	// (the shared world's text fields and lists take their keys first; the game never sees them)
+-	if ( OrthrosMmo::KeyDown(c) )
++	if ( OrthrosMmo::KeyDown(text) )
+ 		return rsEVENTPROCESSED;
+ 	// (an open list's keys at the key, whatever the frame rate - HELP's: Esc, Enter, Backspace close it; the teleport
+ 	// list's: arrows, Enter, Esc -; the game never sees them)
+-	if ( OrthrosExtras::ListKeyDown(c) )
++	if ( OrthrosExtras::ListKeyDown(text) )
+ 		return rsEVENTPROCESSED;
+ #endif
+ 
+@@ -321,10 +324,9 @@ HandleKeyDown(RsKeyStatus *keyStatus)
+ 			default:
+ 				{
+ 					if ( c < 255 )
+-					{
+ 						CPad::TempKeyState.VK_KEYS[c] = 255;
+-						pad0->AddToPCCheatString(c);
+-					}
++					if ( text < 255 )
++						pad0->AddToPCCheatString(text);
+ 					break;
+ 				}
+ 		}
+diff --git a/src/skel/orthros_web.cpp b/src/skel/orthros_web.cpp
+index 7f0c7fe2..6113081b 100644
+--- a/src/skel/orthros_web.cpp
++++ b/src/skel/orthros_web.cpp
+@@ -22,6 +22,23 @@ OrthrosCanvasSize(int *width, int *height)
+ 
+ EM_JS(void, OrthrosMouseMode, (int relative), { if (Module.orthrosMouse) Module.orthrosMouse(!!relative); });
+ 
++EM_JS(int, OrthrosKeyLayout, (unsigned char *places), {
++	const layout = Module.orthrosKeyLayout;
++	if (!layout) return 0;
++	const signs = { Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: String.fromCharCode(92), Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/" };
++	let n = 0;
++	for (const [code, key] of Object.entries(layout)) {
++		const us = /^Key[A-Z]$/.test(code) ? code[3] : /^Digit[0-9]$/.test(code) ? code[5] : signs[code];
++		if (!us || typeof key !== "string" || key.length !== 1) continue;
++		const upper = key.toUpperCase();
++		const c = (upper.length === 1 ? upper : key).charCodeAt(0);
++		if (c <= 32 || c >= 256) continue;
++		HEAPU8[places + us.charCodeAt(0)] = c;
++		n++;
++	}
++	return n;
++});
++
+ // (a streamed file's node: the page's hooks; a fetch per wanted range at a time, kept on the node until it settles)
+ EM_JS(int, OrthrosFileReady, (int fd, double position, int length), {
+ 	var stream = FS.getStream(fd), s = stream && stream.node && stream.node.orthrosStreamed;
+diff --git a/src/skel/orthros_web.h b/src/skel/orthros_web.h
+index c000637a..9711e579 100644
+--- a/src/skel/orthros_web.h
++++ b/src/skel/orthros_web.h
+@@ -26,6 +26,10 @@ void OrthrosFileComplete(int fd);
+ // A sound sample read on its first play (read 1: `frames` 16-bit frames, its size) or skipped, its bytes not here yet
+ // (read 0): counted in Module.orthrosSamples (read, skipped, the first frames counts), for the page's checks.
+ void OrthrosSampleCount(int read, int frames);
++// The player's keyboard layout, as the page knows it (Module.orthrosKeyLayout, { KeyboardEvent.code: key }:
++// navigator.keyboard.getLayoutMap()): the character each place types — upper case, Latin-1 — at its US character's index
++// in `places` (128 bytes; KeyW's "z" at 'W'), left as it is where unknown. Returns the places told.
++int OrthrosKeyLayout(unsigned char *places);
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
+index 11c0767d..085b3282 100644
+--- a/src/skel/sdl2/sdl2.cpp
++++ b/src/skel/sdl2/sdl2.cpp
+@@ -1263,12 +1263,82 @@ static const std::unordered_map<int, int> keymap = {
+         //{SDLK_MENU,			rsNULL}
+ };
+ 
++// (the place of a key a layout changes — letters, digits, signs —: the character the US layout has there, the game's
++// RsKeyCode for it whatever the keyboard; 0 for the others, the same keys on every layout — and ISO's extra one, "<>")
++static int
++PlaceCode(SDL_Scancode scancode)
++{
++    if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z)
++        return 'A' + (scancode - SDL_SCANCODE_A);
++    if (scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_9)
++        return '1' + (scancode - SDL_SCANCODE_1);
++    switch (scancode) {
++    case SDL_SCANCODE_0: return '0';
++    case SDL_SCANCODE_MINUS: return '-';
++    case SDL_SCANCODE_EQUALS: return '=';
++    case SDL_SCANCODE_LEFTBRACKET: return '[';
++    case SDL_SCANCODE_RIGHTBRACKET: return ']';
++    case SDL_SCANCODE_BACKSLASH: return '\\';
++    case SDL_SCANCODE_SEMICOLON: return ';';
++    case SDL_SCANCODE_APOSTROPHE: return '\'';
++    case SDL_SCANCODE_GRAVE: return '`';
++    case SDL_SCANCODE_COMMA: return ',';
++    case SDL_SCANCODE_PERIOD: return '.';
++    case SDL_SCANCODE_SLASH: return '/';
++    default: return 0;
++    }
++}
++
++// (the player's layout's characters at the places, RsKeyPlaceChar: the page's — navigator.keyboard.getLayoutMap(),
++// Module.orthrosKeyLayout — in the browser, SDL's keymap elsewhere; the digits named as themselves, every keyboard's
++// keycap shows them — an AZERTY's 1 types "&")
++static void
++ReadKeyLayout(void)
++{
++#ifdef __EMSCRIPTEN__
++    OrthrosKeyLayout(RsKeyPlaceChar);
++#else
++    for (int scancode = SDL_SCANCODE_A; scancode <= SDL_SCANCODE_SLASH; scancode++) {
++        const int place = PlaceCode((SDL_Scancode)scancode);
++        const SDL_Keycode key = SDL_GetKeyFromScancode((SDL_Scancode)scancode);
++        if (place != 0 && !(place >= '0' && place <= '9') && key > ' ' && key < 0x100)
++            RsKeyPlaceChar[place] = key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key;
++    }
++#endif
++    for (int digit = '0'; digit <= '9'; digit++)
++        RsKeyPlaceChar[digit] = 0;
++}
++
++#ifdef LOAD_INI_SETTINGS
++bool ReadIniIfExists(const char *cat, const char *key, int32 *out);
++void StoreIni(const char *cat, const char *key, int32 val);
++
++// (the keyboard's keys saved before they were read by their place — reVC.ini's, gta_vc.set's — named the character the
++// key typed: a player's choice — one not the default — moved to the place of the key that types it here, an AZERTY's
++// forward chosen on Z staying on its Z; a default key is now its place, W forward an AZERTY's Z. Once: reVC.ini then
++// says "KeysByPlace", saved below with the bindings)
++static void
++KeysByPlace(const int32 (*defaultKeys)[MAX_CONTROLLERTYPES])
++{
++    int32 done = 0;
++    if (ReadIniIfExists("Controller", "KeysByPlace", &done) && done)
++        return;
++    for (int32 i = 0; i < MAX_CONTROLLERACTIONS; i++)
++        for (int32 type = KEYBOARD; type <= OPTIONAL_EXTRA; type++) {
++            int32 &key = ControlsManager.m_aSettings[i][type].m_Key;
++            if (key > ' ' && key < 128 && key != defaultKeys[i][type])
++                key = RsKeyPlaceOfText(key);
++        }
++    StoreIni("Controller", "KeysByPlace", 1);
++}
++#endif
++
+ void
+-keypressCB(int key, int action, int mods)
++keypressCB(int key, SDL_Scancode scancode, int action)
+ {
+     RsKeyCodes ks = rsNULL;
+ 
+-    if (key <= 0)
++    if (key <= 0 && scancode == SDL_SCANCODE_UNKNOWN)
+         return;
+ 
+     // for a mysterious reason, isalpha() crashes for e.g. SDLK_VOLUMEUP/DOWN
+@@ -1290,13 +1360,21 @@ keypressCB(int key, int action, int mods)
+     if (key == SDLK_RSHIFT)
+         rshiftStatus = (action != SDL_KEYUP);
+ 
+-    if (ks == rsNULL)
++    // (the game's controls by the key's place, the text by its character: RsKeyText — skeleton.h)
++    const int place = PlaceCode(scancode);
++    // (a letter's name learnt from its key where the page told none)
++    if (place >= 'A' && place <= 'Z' && ks >= 'A' && ks <= 'Z' && RsKeyPlaceChar[place] == 0)
++        RsKeyPlaceChar[place] = ks;
++    RsKeyCodes game = place != 0 ? (RsKeyCodes)place : ks;
++    if (game == rsNULL)
+         return;
+ 
++    RsKeyText = ks;
+     switch (action) {
+-        case SDL_KEYDOWN:	RsKeyboardEventHandler(rsKEYDOWN, &ks); break;
+-        case SDL_KEYUP:		RsKeyboardEventHandler(rsKEYUP, &ks); break;
++        case SDL_KEYDOWN:	RsKeyboardEventHandler(rsKEYDOWN, &game); break;
++        case SDL_KEYUP:		RsKeyboardEventHandler(rsKEYUP, &game); break;
+     }
++    RsKeyText = 0;
+ }
+ 
+ // R* calls that in ControllerConfig, idk why
+@@ -1372,7 +1450,7 @@ void inputEventHandler() {
+                 if (OrthrosWindowKey(event.key.keysym.scancode, event.type == SDL_KEYDOWN, event.key.repeat != 0))
+                     break;
+ #endif
+-                keypressCB(event.key.keysym.sym, event.type, 0);
++                keypressCB(event.key.keysym.sym, event.key.keysym.scancode, event.type);
+                 break;
+ 
+             case SDL_MOUSEMOTION:
+@@ -1587,7 +1665,13 @@ main(int argc, char *argv[])
+         // We will load stored bindings below, but let's cache ms_padButtonsInited before LoadINIControllerSettings and LoadSettings clears it,
+         // so we can add new joy bindings **on top of** stored bindings.
+         int connectedPadButtons = ControlsManager.ms_padButtonsInited;
++        // (the default keys, before the saved ones: KeysByPlace's)
++        static int32 defaultKeys[MAX_CONTROLLERACTIONS][MAX_CONTROLLERTYPES];
++        for (int32 i = 0; i < MAX_CONTROLLERACTIONS; i++)
++            for (int32 type = 0; type < MAX_CONTROLLERTYPES; type++)
++                defaultKeys[i][type] = ControlsManager.m_aSettings[i][type].m_Key;
+ #endif
++        ReadKeyLayout();
+ 
+         int32 gta3set = CFileMgr::OpenFile("gta_vc.set", "r");
+ 
+@@ -1601,6 +1685,7 @@ main(int argc, char *argv[])
+ 
+ #ifdef LOAD_INI_SETTINGS
+         LoadINIControllerSettings();
++        KeysByPlace(defaultKeys);
+ #ifdef ORTHROS_EXTRAS
+         OrthrosExtras::ControlsLoaded(); // (the game's Action off Tab, Orthros' inventory: saved so below)
+ #endif
+diff --git a/src/skel/skeleton.cpp b/src/skel/skeleton.cpp
+index 5a457a73..4a05830b 100644
+--- a/src/skel/skeleton.cpp
++++ b/src/skel/skeleton.cpp
+@@ -170,6 +170,24 @@ rsPreInitCommandLine(RwChar *arg)
+ /*
+  *****************************************************************************
+  */
++RwInt32 RsKeyText;
++RwUInt8 RsKeyPlaceChar[128];
++
++RwInt32
++RsKeyPlaceName(RwInt32 place)
++{
++	return place > 0 && place < 128 && RsKeyPlaceChar[place] ? RsKeyPlaceChar[place] : place;
++}
++
++RwInt32
++RsKeyPlaceOfText(RwInt32 c)
++{
++	for (RwInt32 place = 1; place < 128; place++)
++		if (RsKeyPlaceChar[place] == c)
++			return place;
++	return c;
++}
++
+ RsEventStatus
+ RsKeyboardEventHandler(RsEvent event, void *param)
+ {
+diff --git a/src/skel/skeleton.h b/src/skel/skeleton.h
+index 380b6c05..0997318e 100644
+--- a/src/skel/skeleton.h
++++ b/src/skel/skeleton.h
+@@ -238,6 +238,18 @@ extern RsEventStatus RsEventHandler(RsEvent event, void *param);
+ extern RsEventStatus RsKeyboardEventHandler(RsEvent event, void *param);
+ extern RsEventStatus RsPadEventHandler(RsEvent event, void *param);
+ 
++// The keys' place and character (SDL2's skeleton, sdl2.cpp; the others give neither: names and codes as they were).
++// The game's controls are read by the key's place, whatever the keyboard's layout: keyCharCode is then the character the
++// US layout has there (W forward is an AZERTY's Z); text — the cheats' reader, Orthros' lettered keys — by the character
++// the key types, RsKeyText while its event is handled (an RsKeyCode, rsNULL when it types none; 0: keyCharCode's).
++extern RwInt32 RsKeyText;
++// The character the player's layout has at a place (keyCharCode's 'A'-'Z' and signs; Latin-1, upper case; 0 unknown).
++extern RwUInt8 RsKeyPlaceChar[128];
++// The name of a place: the character the player's keyboard has there (an AZERTY's Z for W), or the code itself.
++extern RwInt32 RsKeyPlaceName(RwInt32 place);
++// The place of the key that types a character on the player's keyboard (W's on an AZERTY for Z), or the character itself.
++extern RwInt32 RsKeyPlaceOfText(RwInt32 c);
++
+ extern RwBool
+ RsInitialize(void);
+ 
