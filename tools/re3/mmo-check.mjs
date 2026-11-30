@@ -3708,8 +3708,10 @@ async function main() {
           if (code === 'BIGHEADS') { await sleep(1500); await photo('freerest-bigheads'); }
           if (code === 'AEZAKMI') {
             await P.cmd('cheat YOUWONTTAKEMEALIVE');
+            // (the stars the cheat gives taken back by AEZAKMI: waited for, not read once — under a frame a second the
+            // first state read after it may be the frame that gave them)
             await sleep(3000);
-            on.noStars = POL(await P.read()).level === 0;
+            on.noStars = (await until(P, 30000, (s) => POL(s).level === 0)).ok;
           }
         }
         for (const code of Object.keys(flags)) await P.cmd(`cheat ${code}`);

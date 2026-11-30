@@ -1291,6 +1291,11 @@ body parts on its 13 cars, wheels on any car, engine, brakes, suspension, armour
 parts in the traffic; replicated, kept by the game's garages) on top of `-plus-r27`'s (2026-11-30); the version's
 files from `build/2026-11-30-r27-tuning/` (the `vext-tuning.json` fragment, models 7000-7057).
 
+`revc-web-e312f97-plus-r29` adds `revc-orthros-vext-rest.patch` (the rest of Vice Extended, a first lot: its police —
+seen, hidden, searched, lost —, its 91 wanted paths in the release's `gamefiles/data/vext/`, AI and headshots, eight
+cheats in HELP, the regeneration, the army's tanks firing, the pause map's collectibles) on top of `-plus-r28`'s
+(2026-11-30).
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
