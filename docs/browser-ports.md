@@ -1230,6 +1230,14 @@ precision: "dans la vue liste du garage on peut laisser les voitures tourner, c'
 grille" —, the weapon carried of each kind in ARSENAL's headings and tabs, and the brass knuckles in ARSENAL's melee
 tab (the bullets below). All under `ORTHROS_EXTRAS`; nothing read at the start.
 
+`revc-orthros-speedometer.patch` (2026-11-30) applies after `-plus-r14`'s fifteen patches (checked on a fresh copy of
+the pinned sources): the speedometer (the bullet below), all under `ORTHROS_EXTRAS` — its module
+`src/extras/orthros_speedometer.h/.cpp`, also the one place of the vehicles' speeds as Orthros shows them (`SpeedKmh`,
+`SpeedInUnit`, `SpeedUnit`, `SpeedText`: the game's units to km/h, km/h in French and mph otherwise), which the garage
+uses now instead of its own (its figures unchanged); one call in `CHud::Draw` (after the vehicle's name), its entry in
+the Display page (`MenuScreensCustom.cpp`), its name among the `ORT_*` texts and its key in the checks' state
+(`mmo_wire.cpp`). Not yet in a release.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1653,6 +1661,39 @@ the page starts it as any re3 version (no `modes`).
   Tab, V (the list on that row), Down and Enter teleporting to the next; opened again on the list (the view kept), Esc.
   2026-11-29: 12/12 in 220 s, the game's start and its fade included (photographs:
   `data/proof/vice-city-teleport-map-2026-11-29/`).
+- **The speedometer** (`src/extras/orthros_speedometer.h/.cpp`, `revc-orthros-speedometer.patch` after plus-r14's,
+  2026-11-30, asked by the owner: "un compteur qui affiche la vitesse en cours … comme si c'était natif"): in a vehicle —
+  at its wheel or a passenger; cars, motorbikes, boats and aircraft alike, never a remote-controlled toy (nor a train,
+  which Vice City has none of) — the HUD shows its speed at the bottom right, under the vehicle's name and
+  right-aligned with it (and the zone's), as the game draws its own: the figure in the money's and the clock's font
+  (fixed-width digits: it does not shift as it changes), the clock's blue and their black shadow; its unit beside it in
+  the standard font at the ammunition's size, km/h in French and mph otherwise (one rule and one module for the
+  garage's top speeds and the meter: `SpeedKmh`, `SpeedInUnit`, `SpeedUnit`, `SpeedText`), boats and aircraft included — not knots: the garage's cards give their top speeds in km/h or mph and the meter reads
+  the same, as the game counts its own distances in km or miles —; under both a bar in the style of the missions'
+  counters (black shadow, dark blue ground, the speed's share in blue), full at the vehicle's top speed (its handling's
+  `fMaxVelocity`, the garage's figure; a vehicle may go faster — a boat's, the Squalo's 66 km/h, is well under what it
+  reaches —: the bar is then full). The speed is the vehicle's own (its move speed x 50 x 3.6), followed over 0.15 s of the game's time and its
+  figure changed when the speed is three quarters of a unit away from it (no figure dancing), 0 under 1 km/h; the
+  meter fades in and out with the vehicle (0.4 s). Its place: the subtitles' second line ends ~65 units above the
+  bottom (the HUD's 448), the meter is under it, its bar level with the radar's disc, where only WASTED/BUSTED shows
+  (the meter hidden meanwhile); the vehicle's name above it fades as the game's does. Hidden with the HUD — drawn from
+  `CHud::Draw`: cutscenes, menus and the pause menu's map, the screen faded out, a script's HUD off, the Display page's
+  "HUD" off — and under an Orthros list (the help, the garage, the inventory…). Its own entry in the Display page,
+  "Speedometer" / "Compteur de vitesse" (`ORT_SPD`; a `CCFOSelect` on, by default, kept in `reVC.ini` as
+  `[Display] Speedometer`, back on with the page's "Restore defaults"). The HUD is each page's own: story, free mode and
+  the shared world alike. (The standard font's '/' is drawn at the left of a cell three times as wide as it: "km/h"'s
+  last letter is brought back to it.) The checks' state (`?mmotest`) has its key, `speedometer`;
+  `tools/re3/mmo-check.mjs --scenario speedometer --admins <test server's admins.json> --lang en,fr --width 640
+  --height 360` (a language per player: A's page in English, B's in French) checks it: none on foot, 0 at a stop in
+  each page's unit; its entry in B's Display page (found by the names the engine publishes with its key: the menu's
+  page and selected entry) switches it off — none in the car — and on again; each car launched along Ocean Drive in turn
+  (`ram`, then held at full throttle) with its figure following its speed (within 8 %), gone out of the car; the page at
+  work photographed at 1280 x 720 (the other one's engine frozen meanwhile, its tab hidden: the test machine draws one
+  page at a time faster); then A in a Squalo of its own (made on the road, taken out to sea by `tp`, which moves the
+  player's vehicle), launched toward B's and at full throttle: its figure follows it. 2026-11-30, on plus-r13 with the
+  patch: 12/12 in 413 s (the speedometer's own checks 83 s, the rest the two players' join on a loaded machine); on
+  plus-r14 with the patch (the shared speeds), `--scenario vehicles,speedometer`: 18/18 in 256 s (the garage's 118 s,
+  the speedometer's 103 s with the boat's 24 s; photographs: `data/proof/vice-city-speedometer-2026-11-30/`).
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

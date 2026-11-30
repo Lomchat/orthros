@@ -1,0 +1,426 @@
+diff --git a/src/core/MenuScreensCustom.cpp b/src/core/MenuScreensCustom.cpp
+index be849949..b59ed6e8 100644
+--- a/src/core/MenuScreensCustom.cpp
++++ b/src/core/MenuScreensCustom.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "orthros_extras.h"
++#include "orthros_speedometer.h"
+ #if defined DETECT_JOYSTICK_MENU && defined XINPUT
+ #include <windows.h>
+ #include <xinput.h>
+@@ -160,6 +161,9 @@ void RestoreDefDisplay(int8 action) {
+ 		FrontEndMenuManager.m_PrefsShowLegends = true;
+ 		FrontEndMenuManager.m_PrefsRadarMode = 0;
+ 		FrontEndMenuManager.m_PrefsShowHud = true;
++	#ifdef ORTHROS_EXTRAS
++		OrthrosExtras::bSpeedometer = true;
++	#endif
+ 		FrontEndMenuManager.SaveSettings();
+ 	#endif
+ }
+@@ -466,6 +470,9 @@ CMenuScreenCustom aScreens[] = {
+ 		MENUACTION_LEGENDS,		"MAP_LEG", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_RADARMODE,	"FED_RDR", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_HUD,			"FED_HUD", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
++#ifdef ORTHROS_EXTRAS
++		MENUACTION_CFO_SELECT,	"ORT_SPD", { new CCFOSelect((int8*)&OrthrosExtras::bSpeedometer, "Display", "Speedometer", off_on, 2, false) }, 0, 0, MENUALIGN_LEFT,
++#endif
+ 		MENUACTION_SUBTITLES,	"FED_SUB", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_CFO_DYNAMIC,	"FET_DEF", { new CCFODynamic(nil, nil, nil, nil, RestoreDefDisplay) }, 320, 0, MENUALIGN_CENTER,
+ 		MENUACTION_GOBACK,		"FEDS_TB", { nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index fd2bfb93..2a8f6e16 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -11,6 +11,7 @@
+ #include "mmo_internal.h"
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
++#include "orthros_speedometer.h"
+ #include "Frontend.h"
+ #include "PlayerPed.h"
+ #include "PlayerInfo.h"
+@@ -1400,6 +1401,7 @@ PublishDebug(double now)
+ 	World_Debug();
+ 	Social_Debug();
+ 	OrthrosExtras::GarageDebug();
++	OrthrosExtras::SpeedometerDebug();
+ 	OrthrosExtras::DressingDebug();
+ 	OrthrosExtras::InventoryDebug();
+ 	OrthrosExtras::ArsenalDebug();
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 0e4f125e..bb6859fd 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -110,6 +110,7 @@ Text(const char *key)
+ 		{ "ORT_LMP", "Leave Multiplayer", "Quitter le multijoueur" },
+ 		{ "ORT_CON", "Continue", "Continuer" },
+ 		{ "ORT_NEW", "New Free Game", "Nouvelle partie libre" },
++		{ "ORT_SPD", "Speedometer", "Compteur de vitesse" },
+ 	};
+ 	static wchar buffers[ARRAY_SIZE(texts)][2][48];
+ 	if (strncmp(key, "ORT_", 4) != 0)
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 2c7d0436..74dd784a 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -35,6 +35,7 @@
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
++#include "orthros_speedometer.h"
+ #include "mmo_internal.h"
+ #include "main.h"
+ #include "Font.h"
+@@ -305,7 +306,7 @@ KnowVehicles(void)
+ 		data.family[v] = air ? F_AIR : mi->m_vehicleType == VEHICLE_TYPE_BOAT ? F_WATER : F_LAND;
+ 		// (game units: m per 1/50 s, its accelerations per wheel driven — two, or four)
+ 		const float wheels = h->Transmission.nDriveType == '4' ? 4.0f : 2.0f;
+-		data.speed[v] = h->Transmission.fMaxVelocity * 50.0f * 3.6f;
++		data.speed[v] = SpeedKmh(h->Transmission.fMaxVelocity);
+ 		data.accel[v] = h->Transmission.fEngineAcceleration * wheels;
+ 		data.brake[v] = h->fBrakeDeceleration;
+ 		data.grip[v] = h->fTractionMultiplier;
+@@ -1374,15 +1375,6 @@ static const float LIST_L = 24.0f, LIST_R = 300.0f, LIST_T = 62.0f, LIST_B = 412
+ static const float VIEW_L = 316.0f, VIEW_R = 616.0f, VIEW_T = 62.0f, VIEW_B = 232.0f;
+ static const float STAT_ROW = 12.5f;
+ 
+-static void
+-Speed(float kmh, char *out, int32 size)
+-{
+-	if (French())
+-		snprintf(out, size, "%d km/h", (int32)(kmh + 0.5f));
+-	else
+-		snprintf(out, size, "%d mph", (int32)(kmh / 1.609344f + 0.5f));
+-}
+-
+ // (the list; the mouse over it — `moved` since the last frame: the row under it selected)
+ static void
+ DrawList(float mx, float my, bool moved)
+@@ -1434,7 +1426,7 @@ DrawList(float mx, float my, bool moved)
+ 		CFont::SetColor(WHITE);
+ 		CFont::PrintString(left + W(4.0f), Y(y), text);
+ 		if (data.family[v] == F_LAND) {
+-			Speed(data.speed[v], line, sizeof(line));
++			SpeedText(data.speed[v], line, sizeof(line));
+ 			GameText(line, text, ARRAY_SIZE(text));
+ 			CFont::SetScale(W(0.3f), Y(0.64f));
+ 			CFont::SetRightJustifyOn();
+@@ -1571,7 +1563,7 @@ DrawPreview(void)
+ 	tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
+ 	float y = VIEW_B + 44.0f;
+ 	if (data.family[v] == F_LAND) {
+-		Speed(data.speed[v], line, sizeof(line));
++		SpeedText(data.speed[v], line, sizeof(line));
+ 		DrawBar(y, Tr("Top speed", "Vitesse max"), data.speed[v] / data.maxSpeed, line);
+ 		y += STAT_ROW;
+ 		DrawBar(y, Tr("Acceleration", "Accélération"), data.accel[v] / data.maxAccel, nil);
+@@ -1735,7 +1727,7 @@ GridCard(int32 v, float left, float right, float top, bool marked)
+ 	const float figL = left + W(5.0f), figR = right - W(5.0f), nameW = W(40.0f), valueW = W(38.0f), scale = 0.8f;
+ 	float y = top + PICTURE_T + PICTURE_H + 20.5f;
+ 	if (data.family[v] == F_LAND) {
+-		Speed(data.speed[v], line, sizeof(line));
++		SpeedText(data.speed[v], line, sizeof(line));
+ 		Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Speed", "Vitesse"), data.speed[v] / data.maxSpeed, line);
+ 		y += FIGURE_ROW;
+ 		Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Accel.", "Accél."), data.accel[v] / data.maxAccel, nil);
+diff --git a/src/extras/orthros_speedometer.cpp b/src/extras/orthros_speedometer.cpp
+new file mode 100644
+index 00000000..b4d4862f
+--- /dev/null
++++ b/src/extras/orthros_speedometer.cpp
+@@ -0,0 +1,228 @@
++// The vehicles' speeds as Orthros shows them, and its speedometer: the speed of the vehicle the player is in, in the
++// HUD's own style (orthros_speedometer.h).
++#include "common.h"
++#include "orthros_speedometer.h"
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#include "Frontend.h"
++#include "Font.h"
++#include "Sprite2d.h"
++#include "Hud.h"
++#include "Timer.h"
++#include "General.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "PlayerInfo.h"
++#include "Vehicle.h"
++#include "HandlingMgr.h"
++#include "ModelIndices.h"
++
++namespace OrthrosExtras
++{
++
++bool bSpeedometer = true;
++// Its place, in the HUD's 640 x 448 units: right-aligned with the vehicle's and the zone's names (32 from the right), at
++// the bottom, the bar level with the radar's disc — under the subtitles' second line, the vehicle's name above it.
++static const float RIGHT = 32.0f, BAR_BOTTOM = 30.0f, BAR_HEIGHT = 5.0f, BAR_SHADOW = 2.0f;
++// The figure: the money's and the clock's font and size (fixed-width digits: it does not shift as it changes), its top
++// this high above the bottom; the unit in the standard font, the ammunition's size, beside it — its '/' drawn at the left
++// of a cell three times as wide as it: what follows brought back to the slash's own width.
++static const float FIGURE_TOP = 61.0f, UNIT_SCALE_X = 0.5f, UNIT_SCALE_Y = 0.8f, UNIT_DROP = 8.5f, UNIT_GAP = 3.0f, SLASH_SHARE = 0.36f;
++// The speed shown follows the vehicle's over 0.15 s (no figure dancing at each bump), under 1 km/h it is a stop; the
++// figure changes when the speed is three quarters of a unit away from it. Faded in and out in 0.4 s.
++static const float SMOOTHING_S = 0.15f, STOPPED_KMH = 1.0f, FIGURE_HYSTERESIS = 0.75f, FADE_MS = 400.0f;
++static const CRGBA BLUE(97, 194, 247, 255), DARK_BLUE(27, 89, 130, 255); // (the clock's; the counters' bars')
++
++static struct {
++	const CVehicle *vehicle; // the one metered (compared, never followed: nil without)
++	int32 model;
++	float kmh;               // the speed shown, smoothed
++	float actual;            // the vehicle's at the last frame
++	float top;               // its top speed: the bar full
++	int32 value;             // the figure shown, in its unit
++	float alpha;             // 0 to 255
++	uint32 frame, drawnFrame; // the frame of its last call (the HUD drawn), of its last drawing
++} meter = { nil, -1 };
++
++// (a unit in the current font, right-aligned at `right`: its '/' as narrow as it looks; its width)
++static float
++PrintUnit(float right, float y, const char *unit)
++{
++	wchar before[8], slash[2], after[8];
++	const char *cut = strchr(unit, '/');
++	char head[8];
++	const int32 n = cut ? (int32)(cut - unit) : (int32)strlen(unit);
++	memcpy(head, unit, n);
++	head[n] = '\0';
++	AsciiToUnicode(head, before);
++	AsciiToUnicode(cut ? "/" : "", slash);
++	AsciiToUnicode(cut ? cut + 1 : "", after);
++	const float slashWidth = cut ? CFont::GetStringWidth(slash, true) * SLASH_SHARE : 0.0f;
++	const float afterWidth = CFont::GetStringWidth(after, true), width = CFont::GetStringWidth(before, true) + slashWidth + afterWidth;
++	CFont::PrintString(right - afterWidth - slashWidth, y, before);
++	if (cut) {
++		CFont::SetRightJustifyOff();
++		CFont::PrintString(right - afterWidth - slashWidth, y, slash);
++		CFont::SetRightJustifyOn();
++		CFont::PrintString(right, y, after);
++	}
++	return width;
++}
++
++static bool
++French()
++{
++	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
++}
++
++// ---------------------------------------------------------------- the speeds as shown
++// (the game's speeds are metres per fiftieth of a second, its handling's top speeds kept so: x 50 x 3.6 for km/h)
++float
++SpeedKmh(float gameSpeed)
++{
++	return gameSpeed * 50.0f * 3.6f;
++}
++
++float
++SpeedInUnit(float kmh)
++{
++	return French() ? kmh : kmh / 1.609344f;
++}
++
++const char *
++SpeedUnit()
++{
++	return French() ? "km/h" : "mph";
++}
++
++void
++SpeedText(float kmh, char *out, int32 size)
++{
++	snprintf(out, size, "%d %s", (int32)(SpeedInUnit(kmh) + 0.5f), SpeedUnit());
++}
++
++// ---------------------------------------------------------------- the speedometer
++// (the vehicle whose speed to show: the player's, at its wheel or a passenger — not a remote-controlled one, nor a train)
++static CVehicle *
++MeteredVehicle()
++{
++	CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
++	CPlayerPed *ped = player.m_pPed;
++	if (ped == nil || ped->DyingOrDead() || player.IsPlayerInRemoteMode())
++		return nil;
++	CVehicle *vehicle = FindPlayerVehicle();
++	if (vehicle == nil || vehicle->IsTrain())
++		return nil;
++	const int32 mi = vehicle->GetModelIndex();
++	if (mi == MI_RCBANDIT || mi == MI_RCBARON || mi == MI_RCRAIDER || mi == MI_RCGOBLIN)
++		return nil;
++	return vehicle;
++}
++
++void
++DrawSpeedometer()
++{
++	CVehicle *vehicle = MeteredVehicle();
++	const float step = CTimer::GetTimeStepInMilliseconds();
++	// (the HUD drawn again — after a cutscene, say —: no fading out of what was before it, the speed taken as it is)
++	const bool resumed = CTimer::GetFrameCounter() - meter.frame > 2;
++	meter.frame = CTimer::GetFrameCounter();
++	if (resumed && vehicle == nil)
++		meter.alpha = 0.0f;
++	// (what hides it at once: its option or the HUD's off, a list over the game — paused, its time stopped —, WASTED or
++	// BUSTED at the bottom right; without a vehicle, it fades out with the last figures)
++	if (!bSpeedometer || !FrontEndMenuManager.m_PrefsShowHud || IsCheatListOpen() || CHud::m_BigMessage[2][0])
++		meter.alpha = 0.0f;
++	else if (vehicle)
++		meter.alpha = Min(255.0f, meter.alpha + 255.0f * step / FADE_MS);
++	else
++		meter.alpha = Max(0.0f, meter.alpha - 255.0f * step / FADE_MS);
++
++	if (vehicle) {
++		meter.actual = SpeedKmh(vehicle->GetMoveSpeed().Magnitude());
++		meter.top = SpeedKmh(vehicle->pHandling->Transmission.fMaxVelocity);
++		const float target = meter.actual < STOPPED_KMH ? 0.0f : meter.actual;
++		if (vehicle != meter.vehicle || meter.alpha == 0.0f || resumed)
++			meter.kmh = target; // (another vehicle, or shown again: its own speed at once)
++		else
++			meter.kmh += (target - meter.kmh) * (1.0f - expf(-step / (1000.0f * SMOOTHING_S)));
++		meter.vehicle = vehicle;
++		meter.model = vehicle->GetModelIndex();
++	} else {
++		meter.vehicle = nil;
++		meter.model = -1;
++	}
++	if (meter.alpha <= 0.0f)
++		return;
++
++	const float speed = SpeedInUnit(meter.kmh);
++	if (speed < 0.5f)
++		meter.value = 0;
++	else if (Abs(speed - (float)meter.value) >= FIGURE_HYSTERESIS)
++		meter.value = (int32)(speed + 0.5f);
++	meter.drawnFrame = CTimer::GetFrameCounter();
++
++	const uint8 alpha = (uint8)meter.alpha;
++	char text[16];
++	wchar figure[16], widest[8];
++	sprintf(text, "%d", Min(meter.value, 999));
++	AsciiToUnicode(text, figure);
++	AsciiToUnicode("000", widest);
++	const float right = SCREEN_SCALE_FROM_RIGHT(RIGHT);
++
++	CFont::SetBackgroundOff();
++	CFont::SetBackGroundOnlyTextOff();
++	CFont::SetJustifyOff();
++	CFont::SetCentreOff();
++	CFont::SetRightJustifyOn();
++	CFont::SetRightJustifyWrap(0.0f);
++	CFont::SetWrapx(SCREEN_WIDTH);
++	CFont::SetDropShadowPosition(2);
++	CFont::SetDropColor(CRGBA(0, 0, 0, alpha));
++	CFont::SetColor(CRGBA(BLUE.r, BLUE.g, BLUE.b, alpha));
++
++	// (the unit, at the right edge)
++	CFont::SetFontStyle(FONT_STANDARD);
++	CFont::SetPropOn();
++	CFont::SetScale(SCREEN_SCALE_X(UNIT_SCALE_X), SCREEN_SCALE_Y(UNIT_SCALE_Y));
++	const float unitWidth = PrintUnit(right, SCREEN_SCALE_FROM_BOTTOM(FIGURE_TOP - UNIT_DROP), SpeedUnit());
++
++	// (the figure, left of it)
++	CFont::SetFontStyle(FONT_HEADING);
++	CFont::SetPropOff();
++	CFont::SetScale(SCREEN_SCALE_X(HUD_TEXT_SCALE_X), SCREEN_SCALE_Y(HUD_TEXT_SCALE_Y));
++	const float figureRight = right - unitWidth - SCREEN_SCALE_X(UNIT_GAP);
++	CFont::PrintString(figureRight, SCREEN_SCALE_FROM_BOTTOM(FIGURE_TOP), figure);
++	const float left = figureRight - CFont::GetStringWidth(widest, true);
++	CFont::SetRightJustifyOff();
++	CFont::SetPropOn();
++	CFont::SetDropShadowPosition(0);
++
++	// (the bar under both, as wide as three digits and the unit: its shadow, its dark ground, the speed's share in blue)
++	const float bottom = SCREEN_SCALE_FROM_BOTTOM(BAR_BOTTOM), top = bottom - SCREEN_SCALE_Y(BAR_HEIGHT);
++	const float share = meter.top > 0.0f ? Min(1.0f, meter.kmh / meter.top) : 0.0f;
++	CSprite2d::DrawRect(CRect(left + SCREEN_SCALE_X(BAR_SHADOW), top + SCREEN_SCALE_Y(BAR_SHADOW), right + SCREEN_SCALE_X(BAR_SHADOW),
++	                          bottom + SCREEN_SCALE_Y(BAR_SHADOW)), CRGBA(0, 0, 0, alpha));
++	CSprite2d::DrawRect(CRect(left, top, right, bottom), CRGBA(DARK_BLUE.r, DARK_BLUE.g, DARK_BLUE.b, alpha));
++	if (share > 0.0f)
++		CSprite2d::DrawRect(CRect(left, top, left + (right - left) * share, bottom), CRGBA(BLUE.r, BLUE.g, BLUE.b, alpha));
++}
++
++void
++SpeedometerDebug()
++{
++	const bool drawn = meter.alpha > 0.0f && CTimer::GetFrameCounter() - meter.drawnFrame <= 2;
++	OrthrosMmo::DebugAppend(",\"speedometer\":{\"on\":%s,\"drawn\":%s,\"value\":%d,\"unit\":\"%s\",\"kmh\":%.1f,\"actual\":%.1f,"
++	                        "\"top\":%.0f,\"alpha\":%.0f,\"model\":%d",
++	                        bSpeedometer ? "true" : "false", drawn ? "true" : "false", meter.value, SpeedUnit(),
++	                        meter.kmh, meter.actual, meter.top, meter.alpha, meter.model);
++	// (the menu open: its page's and its selected entry's names — "FEH_DIS", "ORT_SPD": the checks find its entry)
++	if (FrontEndMenuManager.m_bMenuActive && FrontEndMenuManager.m_nCurrScreen >= 0 && FrontEndMenuManager.m_nCurrScreen < MENUPAGES &&
++	    FrontEndMenuManager.m_nCurrOption >= 0 && FrontEndMenuManager.m_nCurrOption < NUM_MENUROWS) {
++		const CMenuScreenCustom &page = aScreens[FrontEndMenuManager.m_nCurrScreen];
++		OrthrosMmo::DebugAppend(",\"menu\":[\"%.8s\",\"%.8s\"]", page.m_ScreenName, page.m_aEntries[FrontEndMenuManager.m_nCurrOption].m_EntryName);
++	}
++	OrthrosMmo::DebugAppend("}");
++}
++
++}
+diff --git a/src/extras/orthros_speedometer.h b/src/extras/orthros_speedometer.h
+new file mode 100644
+index 00000000..2f95928f
+--- /dev/null
++++ b/src/extras/orthros_speedometer.h
+@@ -0,0 +1,36 @@
++#pragma once
++
++// The vehicles' speeds as Orthros shows them (orthros_speedometer.cpp) — the garage's top speeds and the speedometer
++// alike, the one place of their unit: km/h in French, mph otherwise (the game's language).
++// And Orthros' speedometer: the speed of the vehicle the player is in — at its wheel or a passenger; a car, a
++// motorbike, a boat or an aircraft, never a remote-controlled one or a train — drawn in the HUD as the game draws its
++// own: at the bottom right, under the vehicle's name, right-aligned with it; the figure in the money's and the clock's
++// font and blue, its unit beside it, over a bar in the style of the missions' counters, full at the vehicle's top speed
++// (its handling's: the garage's figure).
++// Smoothed, 0 at a stop, faded in and out with the vehicle. Hidden with the rest of the HUD (drawn from CHud::Draw:
++// cutscenes, menus, the screen faded out, the HUD switched off by a script or the Display page's HUD option), under an
++// Orthros list and while WASTED or BUSTED shows; switched off by its own entry in the Display page ("Speedometer", on by
++// default: reVC.ini [Display] Speedometer).
++
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++namespace OrthrosExtras
++{
++	// A speed of the game's (its vehicles' move speeds, its handling's top speeds: metres per fiftieth of a second) in
++	// km/h; a speed in km/h in the unit shown, that unit ("km/h", "mph"), and both as text, rounded ("160 km/h", "99 mph").
++	float SpeedKmh(float gameSpeed);
++	float SpeedInUnit(float kmh);
++	const char *SpeedUnit();
++	void SpeedText(float kmh, char *out, int32 size);
++
++	// The speedometer shown (the Display page's option).
++	extern bool bSpeedometer;
++	// Once a frame, from CHud::Draw (the HUD drawn): the speedometer.
++	void DrawSpeedometer();
++	// The checks' state (OrthrosMmo::DebugAppend): ,"speedometer":{"on","drawn","value","unit","kmh","actual","top",
++	// "alpha","model","menu"} — the figure shown in its unit, the speed it shows and the vehicle's (km/h), the model
++	// metered (-1: none); the menu open, its page's and its selected entry's names (["FEH_DIS","ORT_SPD"]: its entry).
++	void SpeedometerDebug();
++}
++#endif
+diff --git a/src/renderer/Hud.cpp b/src/renderer/Hud.cpp
+index d7d8050f..ce872c75 100644
+--- a/src/renderer/Hud.cpp
++++ b/src/renderer/Hud.cpp
+@@ -25,6 +25,7 @@
+ #include "main.h"
+ #include "General.h"
+ #include "VarConsole.h"
++#include "orthros_speedometer.h"
+ 
+ #if defined(FIX_BUGS)
+ 	#define SCREEN_SCALE_X_FIX(a) SCREEN_SCALE_X(a)
+@@ -917,6 +918,10 @@ void CHud::Draw()
+ 			m_VehicleNameTimer = 0;
+ 		}
+ 
++#ifdef ORTHROS_EXTRAS
++		OrthrosExtras::DrawSpeedometer(); // (Orthros' speedometer, under the vehicle's name)
++#endif
++
+ 		/*
+ 			DrawClock
+ 		*/

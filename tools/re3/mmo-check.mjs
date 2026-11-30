@@ -90,6 +90,13 @@
 //               melee tab: 11 weapons, the brass knuckles among them; the heavy weapons' tab clicked, the mouse over the minigun's card changes nothing, its click gives it (500
 //               rounds more, in hand, its tab telling it at once) and the grid stays; S orders by damage; Esc closes it,
 //               the game going on with the minigun (photographed)
+//   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
+//               car of its own on Ocean Drive — with --lang en,fr A's page in English, B's in French —, the figure shown
+//               at 0 at a stop, in its page's unit (mph, km/h), none on foot; its entry in B's Display page
+//               (photographed) switches it off — none in the car — and on again; each launched along the road in turn
+//               and accelerating: the figure follows the car's speed (photographed at 1280 x 720 whatever --width and
+//               --height: 640 x 360 draws faster here); out of the car, it is gone; then A in a boat at sea, launched
+//               and at full throttle: the figure follows it (photographed)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -107,7 +114,7 @@
 //     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
-//     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
+//     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
 // --admins: every player made an admin of the test server (its <mmo dir>/admins.json, re-read by the server) before
 // it joins; never the live server's. Without it, the admin checks are skipped. A QA account the test server does not
 // know (its accounts made anew) is replaced by a new one.
@@ -119,9 +126,9 @@ import { v8LogArgs } from '../dev/v8-logs.mjs';
 import { decodePng } from '../../src/gfx/codecs/png.js';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal']);
-/** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
+/** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
  * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
 export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 export const MAX_PLAYERS = 4;
@@ -378,8 +385,12 @@ async function main() {
   const listed = manifests.find((m) => m.name === o.manifest);
   if (!listed?.available) throw new Error(`${o.manifest} is not available on ${o.url}: ${JSON.stringify(listed ?? null)}`);
   if (!listed.mmo) throw new Error(`${o.manifest} has no shared world (its version has no "mmo")`);
-  const pageUrl = `${o.url}${listed.launchUrl}?mmotest&gameLang=${encodeURIComponent(o.lang)}`;
-  console.log('HOME', JSON.stringify({ title: listed.title, version: listed.version, pageUrl }));
+  // (--lang: the game's language, or one per player in their order — en,fr: A in English, B in French —, the last one for
+  // the others)
+  const langs = String(o.lang).split(',').map((l) => l.trim()).filter(Boolean);
+  const langOf = (i) => langs[Math.min(i, langs.length - 1)] ?? 'en';
+  const pageUrlOf = (i) => `${o.url}${listed.launchUrl}?mmotest&gameLang=${encodeURIComponent(langOf(i))}`;
+  console.log('HOME', JSON.stringify({ title: listed.title, version: listed.version, pageUrl: pageUrlOf(0) }));
 
   // ---- the accounts (the QA ones, made when missing)
   const qaFile = '/tmp/orthros-scratch/qa-accounts.json';
@@ -415,7 +426,7 @@ async function main() {
     for (const [i, tag] of TAGS.slice(0, o.players).entries()) {
       const context = await browser.newContext({ viewport: { width: o.width, height: o.height } });
       const who = await signIn(context, i);
-      const c = { tag, context, page: null, username: who.username, name: characterName(who.username), world: who.world };
+      const c = { tag, context, page: null, username: who.username, name: characterName(who.username), world: who.world, lang: langOf(i), url: pageUrlOf(i) };
       c.read = async () => c.page.evaluate(() => {
         const m = window.orthrosMmo; if (!m) return null;
         return { ...(m.state ?? {}), _page: { link: m.link.state(), refusal: m.link.refusal(), joined: m.link.joined(), updates: m.updates, stats: m.link.stats() } };
@@ -502,7 +513,7 @@ async function main() {
       c.page.setDefaultTimeout(120000);
       c.page.on('pageerror', (error) => console.log('PAGE ERROR', c.tag, error.message));
       c.page.on('crash', () => console.log('CRASH', c.tag));
-      await c.page.goto(pageUrl, { timeout: 120000 });
+      await c.page.goto(c.url, { timeout: 120000 });
       await c.page.waitForFunction(() => ['running', 'error'].includes(window.portSession?.state), null, { timeout: Math.max(1000, Math.min(300000, left())) });
       const st = await c.page.evaluate(() => ({ state: portSession.state, status: document.querySelector('#status')?.textContent }));
       if (st.state !== 'running') throw new Error(`${c.tag}: the game did not start: ${st.status}`);
@@ -1881,6 +1892,114 @@ async function main() {
         await check('arsenal', 'B leaves and joins again: the M4 kept', kept.ok, { out: out.ok, joined: again.ok, weapons: kept.state?.weapons });
         B.slot = kept.state?.slot ?? B.slot;
       },
+      async speedometer() {
+        // (each player in a car of its own on Ocean Drive, 140 m apart: at a stop the figure is 0, in the page's unit; each
+        // launched toward the other in turn — `ram`, an administrator's — and accelerating, its figure follows the car's
+        // speed; out of the car, on foot, there is none)
+        const meter = (s) => s?.speedometer ?? null;
+        const unitOf = (c) => (c.lang === 'fr' ? 'km/h' : 'mph');
+        const inUnit = (m) => (m.unit === 'km/h' ? m.actual : m.actual / 1.609344);
+        const follows = (m) => !!m?.drawn && m.actual > 30 && Math.abs(m.value - inUnit(m)) <= Math.max(3, 0.08 * inUnit(m));
+        const places = [offset(PLACES.hotel, 14, -70), offset(PLACES.hotel, 14, 70)];
+        // (a page photographed at 1280 x 720 whatever the run's size — a small one draws faster here —, a few of its
+        // frames drawn at that size first)
+        const photo720 = async (c, label) => {
+          await c.page.setViewportSize({ width: 1280, height: 720 });
+          const u0 = (await c.read())?._page?.updates ?? 0;
+          await until(c, 60000, (s) => (s?._page?.updates ?? 0) >= u0 + 3);
+          await photo(label, [c]);
+          await c.page.setViewportSize({ width: o.width, height: o.height });
+        };
+        await A.cmd(tpCommand(places[0])); await B.cmd(tpCommand(places[1]));
+        const there = await untilBoth(60000, (a, b) => distance(a?.pos, places[0]) < 4 && distance(b?.pos, places[1]) < 4);
+        const onFoot = await untilBoth(10000, (a, b) => meter(a)?.drawn === false && meter(b)?.drawn === false);
+        if (!await check('speedometer', 'on foot: no speedometer', there.ok && onFoot.ok, { A: meter(onFoot.a), B: meter(onFoot.b) })) return;
+        // (the car's model streamed in frames: at the test machine's slowest, the command's own 30 s wait is not enough —
+        // asked again)
+        for (let i = 0; i < 3; i++) {
+          const [a, b] = await both();
+          for (const [c, s] of [[A, a], [B, b]]) if (!s?.vehicle) await c.cmd(`car ${o.car}`);
+          if ((await untilBoth(45000, (x, y) => !!x?.vehicle && !!y?.vehicle)).ok) break;
+        }
+        const still = await untilBoth(60000, (a, b) => [[A, a], [B, b]].every(([c, s]) => !!s?.vehicle && meter(s)?.drawn === true && meter(s).value === 0 && meter(s).unit === unitOf(c)));
+        if (!await check('speedometer', 'in a car at a stop: 0, in the page\'s unit', still.ok, { A: meter(still.a), B: meter(still.b) })) return;
+        // (its entry in B's Display page, found by the names the engine publishes — the menu's page and selected entry —,
+        // Right switches it: off, none in the car; on again, shown — at a stop, before the drive: the menus in a few seconds)
+        const menuAt = (s) => meter(s)?.menu ?? null;
+        async function select(c, page, entry, key) {
+          for (let i = 0; i < 14; i++) {
+            const m = menuAt((await until(c, 20000, (s) => menuAt(s)?.[0] === page)).state);
+            if (m?.[1] === entry) return true;
+            await c.cmd(`key ${key}`);
+            await until(c, 20000, (s) => menuAt(s)?.[1] !== m?.[1]);
+          }
+          return false;
+        }
+        async function toEntry(c) {
+          await c.cmd('menu');
+          const ok = await select(c, 'FET_PAU', 'FET_OPT', 'UP') && (await c.cmd('key ENTER'), await select(c, 'FET_OPT', 'FEO_DIS', 'DOWN')) &&
+            (await c.cmd('key ENTER'), await select(c, 'FEH_DIS', 'ORT_SPD', 'DOWN'));
+          return ok;
+        }
+        async function backToGame(c) {
+          for (const page of ['FET_OPT', 'FET_PAU', null]) {
+            await c.cmd('key ESC');
+            await until(c, 20000, (s) => (page ? menuAt(s)?.[0] === page : s?.menuActive === false));
+          }
+        }
+        // (one page at work at a time, the other's engine frozen — its tab hidden —: half the test machine's drawing)
+        await hideTab(A, true);
+        let reached = await toEntry(B);
+        await photo720(B, `speedometer-menu-${B.lang}`);
+        await B.cmd('key RIGHT');
+        const off = await until(B, 20000, (s) => meter(s)?.on === false);
+        await backToGame(B);
+        const hidden = await until(B, 30000, (s) => s?.menuActive === false && !!s?.vehicle && meter(s)?.drawn === false);
+        await check('speedometer', 'its entry in the Display page switches it off: none in the car', reached && off.ok && hidden.ok,
+          { reached, off: meter(off.state), hidden: meter(hidden.state) });
+        reached = await toEntry(B);
+        await B.cmd('key RIGHT');
+        const on = await until(B, 20000, (s) => meter(s)?.on === true);
+        await backToGame(B);
+        const shown = await until(B, 30000, (s) => s?.menuActive === false && !!s?.vehicle && meter(s)?.drawn === true);
+        await check('speedometer', 'and on again: shown', reached && on.ok && shown.ok, { reached, on: meter(on.state), shown: meter(shown.state) });
+        await hideTab(A, false);
+        for (const [driver, other] of [[A, B], [B, A]]) {
+          if (!driver.admin) { await skip('speedometer', `${driver.tag} driving`, 'not an administrator: --admins'); continue; }
+          await hideTab(other, true);
+          await driver.cmd(`ram ${other.slot} 0.45`); await driver.cmd('sprint 5');
+          const fast = await until(driver, 30000, (s) => meter(s)?.drawn === true && meter(s).actual > 60);
+          const followed = await until(driver, 15000, (s) => follows(meter(s)));
+          await photo720(driver, `speedometer-${driver.lang}`);
+          await check('speedometer', `${driver.tag} driving: the figure follows the car's speed (${unitOf(driver)})`, fast.ok && followed.ok,
+            { fast: meter(fast.state), followed: meter(followed.state) });
+          await driver.cmd('stop');
+          await hideTab(other, false);
+        }
+        await A.cmd(`key ${o.exitKey}`);
+        const gone = await until(A, 60000, (s) => !s?.vehicle && meter(s)?.drawn === false);
+        await check('speedometer', 'out of the car: gone', gone.ok, { vehicle: gone.state?.vehicle, meter: meter(gone.state) });
+        // (a boat: each player in a Squalo of its own — made on the road, then taken out to sea, `tp` moving the player's
+        // vehicle —, 350 m apart; A's launched toward B's and at full throttle: its figure follows it)
+        if (!A.admin) return;
+        await B.cmd(`key ${o.exitKey}`); await until(B, 60000, (s) => !s?.vehicle);
+        const SQUALO = 176, sea = [[800, -1350, 8], [800, -1000, 8]];
+        for (let i = 0; i < 3; i++) {
+          const [a, b] = await both();
+          for (const [c, s] of [[A, a], [B, b]]) if (s?.vehicle !== SQUALO) await c.cmd(`car ${SQUALO}`);
+          if ((await untilBoth(45000, (x, y) => x?.vehicle === SQUALO && y?.vehicle === SQUALO)).ok) break;
+        }
+        await A.cmd(tpCommand(sea[0])); await B.cmd(tpCommand(sea[1]));
+        const afloat = await untilBoth(60000, (a, b) => distance(a?.pos, sea[0]) < 15 && distance(b?.pos, sea[1]) < 15 && a?.vehicle === SQUALO);
+        await hideTab(B, true);
+        await A.cmd(`ram ${B.slot} 0.4`); await A.cmd('sprint 5');
+        const sailing = await until(A, 30000, (s) => s?.vehicle === SQUALO && follows(meter(s)));
+        await photo720(A, `speedometer-boat-${A.lang}`);
+        await check('speedometer', `A in a boat at sea: the figure follows its speed (${unitOf(A)})`, afloat.ok && sailing.ok,
+          { afloat: afloat.ok, pos: vec(sailing.state?.pos), meter: meter(sailing.state) });
+        await A.cmd('stop');
+        await hideTab(B, false);
+      },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
@@ -2111,7 +2230,7 @@ async function main() {
     /** the page loaded again (the same browser profile, as the player's reload), the engine publishing its state */
     async function reload(c) {
       inFreeGame = false;
-      await c.page.goto(pageUrl, { timeout: 120000 });
+      await c.page.goto(c.url, { timeout: 120000 });
       await c.page.waitForFunction(() => ['running', 'error'].includes(window.portSession?.state), null, { timeout: Math.max(1000, Math.min(300000, left())) });
       return until(c, 120000, (s) => s?.menuActive === true);
     }
@@ -2141,9 +2260,9 @@ async function main() {
     }, re.source);
     /** a photograph of every page, kept whatever the checks (the garage's previews) — the game's frame: the page's data
      * meter (src/web/data-meter.js, shown here by the test machine's slow frames) hidden while it is taken */
-    async function photo(label) {
+    async function photo(label, list = clients) {
       const meter = (hidden) => (c) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
-      for (const c of clients) {
+      for (const c of list) {
         if (!c.page) continue;
         await meter(true)(c);
         await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout: 30000 }).catch(() => {});
