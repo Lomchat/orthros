@@ -1,0 +1,3245 @@
+{
+ "about": "Vice City — Orthros Edition's more cars (docs/browser-ports.md, \"More cars\"): a fragment of the mods' recipe (tools/re3/mods/vice-city-orthros.json's include), made by its tool, tools/re3/more_cars.py, from the archives below. Numbers kept for good: saves and shared worlds hold them.",
+ "tool": "more_cars",
+ "palettes": {
+  "sport": [
+   [
+    245,
+    245,
+    245,
+    40,
+    40,
+    40
+   ],
+   [
+    190,
+    25,
+    25,
+    40,
+    40,
+    40
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    175,
+    178,
+    182,
+    40,
+    40,
+    40
+   ],
+   [
+    235,
+    190,
+    30,
+    30,
+    30,
+    30
+   ],
+   [
+    25,
+    40,
+    95,
+    30,
+    30,
+    30
+   ]
+  ],
+  "ferrari": [
+   [
+    180,
+    15,
+    15,
+    20,
+    20,
+    20
+   ],
+   [
+    235,
+    195,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    240,
+    240,
+    240,
+    20,
+    20,
+    20
+   ]
+  ],
+  "lambo": [
+   [
+    190,
+    25,
+    25,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    245,
+    245,
+    245,
+    20,
+    20,
+    20
+   ],
+   [
+    235,
+    190,
+    30,
+    20,
+    20,
+    20
+   ],
+   [
+    175,
+    178,
+    182,
+    20,
+    20,
+    20
+   ]
+  ],
+  "exec80": [
+   [
+    20,
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    180,
+    182,
+    185,
+    60,
+    60,
+    60
+   ],
+   [
+    240,
+    240,
+    240,
+    60,
+    60,
+    60
+   ],
+   [
+    25,
+    35,
+    70,
+    25,
+    35,
+    70
+   ],
+   [
+    95,
+    25,
+    35,
+    95,
+    25,
+    35
+   ],
+   [
+    205,
+    190,
+    155,
+    205,
+    190,
+    155
+   ]
+  ],
+  "family80": [
+   [
+    200,
+    185,
+    150,
+    200,
+    185,
+    150
+   ],
+   [
+    35,
+    45,
+    80,
+    35,
+    45,
+    80
+   ],
+   [
+    100,
+    30,
+    35,
+    100,
+    30,
+    35
+   ],
+   [
+    140,
+    165,
+    190,
+    140,
+    165,
+    190
+   ],
+   [
+    45,
+    85,
+    60,
+    45,
+    85,
+    60
+   ],
+   [
+    240,
+    240,
+    240,
+    240,
+    240,
+    240
+   ],
+   [
+    110,
+    75,
+    50,
+    110,
+    75,
+    50
+   ],
+   [
+    170,
+    170,
+    170,
+    170,
+    170,
+    170
+   ]
+  ],
+  "muscle": [
+   [
+    180,
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    200,
+    160,
+    40
+   ],
+   [
+    240,
+    240,
+    240,
+    30,
+    60,
+    150
+   ],
+   [
+    30,
+    60,
+    150,
+    240,
+    240,
+    240
+   ],
+   [
+    235,
+    190,
+    30,
+    20,
+    20,
+    20
+   ],
+   [
+    60,
+    60,
+    60,
+    180,
+    20,
+    20
+   ]
+  ],
+  "jap": [
+   [
+    240,
+    240,
+    240,
+    20,
+    20,
+    20
+   ],
+   [
+    190,
+    25,
+    25,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    175,
+    178,
+    182,
+    20,
+    20,
+    20
+   ],
+   [
+    30,
+    60,
+    140,
+    20,
+    20,
+    20
+   ]
+  ],
+  "truck": [
+   [
+    240,
+    240,
+    240,
+    240,
+    240,
+    240
+   ],
+   [
+    180,
+    30,
+    30,
+    180,
+    30,
+    30
+   ],
+   [
+    30,
+    60,
+    140,
+    30,
+    60,
+    140
+   ],
+   [
+    45,
+    85,
+    60,
+    45,
+    85,
+    60
+   ],
+   [
+    200,
+    185,
+    150,
+    200,
+    185,
+    150
+   ],
+   [
+    110,
+    75,
+    50,
+    110,
+    75,
+    50
+   ]
+  ]
+ },
+ "extraPaletteColours": {
+  "95": [
+   113,
+   136,
+   152
+  ],
+  "96": [
+   127,
+   134,
+   110
+  ],
+  "97": [
+   134,
+   107,
+   88
+  ],
+  "98": [
+   152,
+   161,
+   175
+  ],
+  "99": [
+   219,
+   211,
+   193
+  ],
+  "100": [
+   61,
+   61,
+   79
+  ]
+ },
+ "sources": {
+  "p959": {
+   "folder": "gtaall-44762-porsche-959-1986",
+   "file": "44762-porsche-959-1986.zip",
+   "sha256": "3327793819f6b0c838cf50d850358dc9353054430d6905c0d5b253c467f03d24",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/44762-porsche-959-1986.html"
+  },
+  "f288": {
+   "folder": "gtaall-231088-ferrari-288-gto",
+   "file": "231088-ferrari-288-gto.zip",
+   "sha256": "62f1a9890a925951b04ba1e948a75e35aef297d089913f52f4064c5fc3a5ee45",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/231088-ferrari-288-gto.html"
+  },
+  "jalpa": {
+   "folder": "gtaall-167764-lamborghini-jalpa-1986",
+   "file": "167764-lamborghini-jalpa-1986.zip",
+   "sha256": "82f7e3b8c7f0bddb07469e42c785b7db6f8bdeacfba9aea75414f6ff556863db",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/167764-lamborghini-jalpa-1986.html"
+  },
+  "p930": {
+   "folder": "gtaall-166424-porsche-911-turbo-33-coupe-930-1982",
+   "file": "166424-porsche-911-turbo-33-coupe-930-1982.zip",
+   "sha256": "604e1a06059abd3183466f483956e5cb55914f23a48ab866bea34e9a49cdf7c5",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/166424-porsche-911-turbo-33-coupe-930-1982.html"
+  },
+  "p928": {
+   "folder": "gtaall-181740-porsche-928-s",
+   "file": "181740-porsche-928-s.zip",
+   "sha256": "625587d9c081ef9f5807d605619802739c007bed666efef58c9c1046f53ddab8",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/181740-porsche-928-s.html"
+  },
+  "sec": {
+   "folder": "gtaall-183801-mercedes-benz-500sec-c126-koenig-specials-1989",
+   "file": "183801-mercedes-benz-500sec-c126-koenig-specials-1989.zip",
+   "sha256": "fb5b53f3fb4711e225a7ededb835021262c202bceebbaba8ac498620911b614f",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/183801-mercedes-benz-500sec-c126-koenig-specials-1989.html"
+  },
+  "e30": {
+   "folder": "gtaall-181749-bmw-325i",
+   "file": "181749-bmw-325i.zip",
+   "sha256": "9be74afdb11fd4499ce9ad024eccefeb3576b7d2cdcb39bb0bfe6fc00acd3b8d",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/181749-bmw-325i.html"
+  },
+  "w116": {
+   "folder": "gtaall-183796-mercedes-benz-280se-w116",
+   "file": "183796-mercedes-benz-280se-w116.zip",
+   "sha256": "d88b4a31009df734bd293aa9ba1bde2925b00544cd8812dfbb468ca4852e0859",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/183796-mercedes-benz-280se-w116.html"
+  },
+  "camaro": {
+   "folder": "gtaall-205859-chevrolet-camaro-z28-t-top-86",
+   "file": "205859-chevrolet-camaro-z28-t-top-86.zip",
+   "sha256": "6c2459649cc7eca217a96c4100e00305028dc3c976822adfb9245309af6c943c",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/205859-chevrolet-camaro-z28-t-top-86.html"
+  },
+  "regal": {
+   "folder": "gtaall-27709-buick-regal",
+   "file": "27709-buick-regal.zip",
+   "sha256": "bfc60db9096e6a1fb41c62be9164b841e80836b77cb3a2a95d2fb2dcfcc98856",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/27709-buick-regal.html"
+  },
+  "elcamino": {
+   "folder": "gtaall-195841-chevrolet-el-camino-ss-70",
+   "file": "195841-chevrolet-el-camino-ss-70.zip",
+   "sha256": "8a79c50cf1667905fe9660192d517c347e8cc1ddd1dbad06f4e13df1f1f8fd36",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/195841-chevrolet-el-camino-ss-70.html"
+  },
+  "towncpe": {
+   "folder": "gtaall-251082-lincoln-town-coupe",
+   "file": "251082-lincoln-town-coupe.zip",
+   "sha256": "c74737c43cc1f50040036db034748db4466d8dc475d610ff9cfdd878c10fd824",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/251082-lincoln-town-coupe.html"
+  },
+  "ltd": {
+   "folder": "gtaall-251280-ford-ltd",
+   "file": "251280-ford-ltd.zip",
+   "sha256": "9e98df20a22abb0c967d1be271d98c0c5fc26ce377f48b42f984073d3864e0e4",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/251280-ford-ltd.html"
+  },
+  "celica": {
+   "folder": "gtaall-231089-1984-toyota-celica-supra",
+   "file": "231089-1984-toyota-celica-supra.zip",
+   "sha256": "12ffc50b315167b0a5ca55e0196d670e8afa9f36acb8a073a2d929c8f0180126",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/231089-1984-toyota-celica-supra.html"
+  },
+  "ae86": {
+   "folder": "gtaall-181937-toyota-sprinter-trueno-ae86",
+   "file": "181937-toyota-sprinter-trueno-ae86.zip",
+   "sha256": "120d9942add0e78c422758494ea8e0360552010cc84164bfd53b5e23b4659054",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/181937-toyota-sprinter-trueno-ae86.html"
+  },
+  "nsx": {
+   "folder": "gtaall-478-honda-nsx-1991",
+   "file": "478-honda-nsx-1991.zip",
+   "sha256": "0119d4975237130860deff07ae9db9a8b9fb1e3c754dced7fb4cdeac6c6e8b46",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/478-honda-nsx-1991.html"
+  },
+  "diplomat": {
+   "folder": "gtaall-202458-dodge-diplomat-fbi",
+   "file": "202458-dodge-diplomat-fbi.zip",
+   "sha256": "2e80eb4749860211fbbc68c985348983edec5f8ce0013ba4c494fbdc0ce8a6a9",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/202458-dodge-diplomat-fbi.html"
+  },
+  "e350": {
+   "folder": "gtaall-205320-ford-e-350-82-ambulance",
+   "file": "205320-ford-e-350-82-ambulance.zip",
+   "sha256": "9918f5aee012b086ebbd61eb68f3878bcaf66f781a5a8ad038e17dc999156ca0",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/205320-ford-e-350-82-ambulance.html"
+  },
+  "f700": {
+   "folder": "gtaall-233558-ford-f700-armored-truck-85",
+   "file": "233558-ford-f700-armored-truck-85.zip",
+   "sha256": "90af07abf01a66c1dac5dcba8b1b30e049062113a564adf508351c13d5e8387c",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/233558-ford-f700-armored-truck-85.html"
+  },
+  "stepvan": {
+   "folder": "gtaall-235157-chevrolet-step-van-30-85-mrwhoopee",
+   "file": "235157-chevrolet-step-van-30-85-mrwhoopee.zip",
+   "sha256": "39bdd4428122674a398eb6f286fc5e21c3e6b8782971cdb3019ef715e5825255",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/235157-chevrolet-step-van-30-85-mrwhoopee.html"
+  },
+  "monaco": {
+   "folder": "gtaall-202249-dodge-monaco-74-kaufman",
+   "file": "202249-dodge-monaco-74-kaufman.zip",
+   "sha256": "cba6f3290619143bc375c3f462da7f3c30839c03aa4eb89b6232381206213bbc",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/202249-dodge-monaco-74-kaufman.html"
+  },
+  "cherokee": {
+   "folder": "gtaall-147440-jeep-cherokee-xj-1984-1991",
+   "file": "147440-jeep-cherokee-xj-1984-1991.zip",
+   "sha256": "618824ba94263d5b4ad393374a736328880f599b2e3056733d26802e55121b67",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/147440-jeep-cherokee-xj-1984-1991.html"
+  },
+  "bronco": {
+   "folder": "gtaall-250844-ford-bronco-xlt",
+   "file": "250844-ford-bronco-xlt.zip",
+   "sha256": "ede355664405956cb7afbe964bf6334784bac82c312f3e8ba13cf7704daf3a37",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/250844-ford-bronco-xlt.html"
+  },
+  "ram": {
+   "folder": "gtaall-183117-dodge-ram",
+   "file": "183117-dodge-ram.zip",
+   "sha256": "c24f70cf688251ce866b03b284c8f5260eba4849197dd36c8bcd0e1abfe5c693",
+   "page": "https://www.gtaall.com/gta-vice-city/cars/183117-dodge-ram.html"
+  },
+  "crownvic": {
+   "folder": "libertycity-169882-ford-ltd-crown-victoria-1983-pack",
+   "file": "ford-ltd-crown-victoria-1983-pack_1643746536_430100.rar",
+   "sha256": "04e2d4c3ef12d933841d754063e3a709a9b4c64d8963b90dfd490e558a47ff91",
+   "page": "https://libertycity.net/files/gta-vice-city/169882-ford-ltd-crown-victoria-1983-pack.html"
+  },
+  "warriors": {
+   "folder": "libertycity-194432-the-warriors-cars-pack",
+   "file": "sbornik-transporta-iz-the-warriors_1689037106_413231.rar",
+   "sha256": "b1858f0b60219bf87df6a8241bdc554019ee7729c449f6d49bd4867c1e18b5b4",
+   "page": "https://libertycity.net/files/gta-vice-city/194432-the-warriors-cars-pack.html"
+  },
+  "bully": {
+   "folder": "libertycity-222209-bully-vehicle-pack",
+   "file": "sbornik-transporta-iz-bully_1744267375_342087.rar",
+   "sha256": "990c463fa5d2a3e37898bb964c24fbe4c124e7ec59f96fa20976d49967cb9f02",
+   "page": "https://libertycity.net/files/gta-vice-city/222209-bully-vehicle-pack.html"
+  },
+  "betalcs": {
+   "folder": "libertycity-219425-beta-lcs-carpack",
+   "file": "beta-lcs-carpack_1738425281_137433.zip",
+   "sha256": "14974609004366a687b04b3e5beed769fbba7f39b90770517d3f7d50c424b154",
+   "page": "https://libertycity.net/files/gta-vice-city/219425-beta-lcs-carpack.html"
+  },
+  "sa": {
+   "folder": "libertycity-63714-pack-of-cars-from-san-andreas-mvl",
+   "file": "1470794928_63714.rar",
+   "sha256": "69c7563bf4ef2efc7b61382d6f4311ced49e2397ea7cf7da45ecd7ca75bf2690",
+   "page": "https://libertycity.net/files/gta-vice-city/63714-pack-of-cars-from-san-andreas-mvl.html"
+  },
+  "lcs": {
+   "folder": "libertycity-91449-lcs-big-vehicles-pack",
+   "file": "1450994688_lcs_vehicles_big_pack.rar",
+   "sha256": "7cdf8cb388139a9628319c483e4ae25907589d1b8f6b777461a264da0c737ef6",
+   "page": "https://libertycity.net/files/gta-vice-city/91449-lcs-big-vehicles-pack.html"
+  }
+ },
+ "vehicles": [
+  {
+   "id": 5800,
+   "model": "p959",
+   "key": "OC959",
+   "handlingName": "PORSCHE959",
+   "source": "p959",
+   "dff": "01 - Import to gta3.img\\sabretur.dff",
+   "txd": "01 - Import to gta3.img\\sabretur.txd",
+   "ide": "sabretur",
+   "name": [
+    "Porsche 959",
+    "Porsche 959"
+   ],
+   "class": "executive",
+   "freq": 2,
+   "handling": {
+    "base": "INFERNUS",
+    "mass": 1450,
+    "topSpeed": 317,
+    "zeroTo100": 3.7,
+    "drive": "4",
+    "gears": 5,
+    "engine": "P",
+    "value": 200000,
+    "abs": 1
+   },
+   "palette": "sport",
+   "origin": "1986"
+  },
+  {
+   "id": 5801,
+   "model": "f288gto",
+   "key": "OC288",
+   "handlingName": "FERRARI288",
+   "source": "f288",
+   "dff": "01 - Import to gta3.img\\deluxo.dff",
+   "txd": "01 - Import to gta3.img\\deluxo.txd",
+   "ide": "deluxo",
+   "name": [
+    "Ferrari 288 GTO",
+    "Ferrari 288 GTO"
+   ],
+   "class": "executive",
+   "freq": 2,
+   "handling": {
+    "base": "CHEETAH",
+    "mass": 1160,
+    "topSpeed": 305,
+    "zeroTo100": 4.9,
+    "drive": "R",
+    "gears": 5,
+    "value": 220000
+   },
+   "palette": "ferrari",
+   "origin": "1984"
+  },
+  {
+   "id": 5802,
+   "model": "jalpa",
+   "key": "OCJALPA",
+   "handlingName": "JALPA",
+   "source": "jalpa",
+   "dff": "01 - Import to gta3.img\\infernus.dff",
+   "txd": "01 - Import to gta3.img\\infernus.txd",
+   "ide": "infernus",
+   "name": [
+    "Lamborghini Jalpa",
+    "Lamborghini Jalpa"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "base": "CHEETAH",
+    "mass": 1510,
+    "topSpeed": 248,
+    "zeroTo100": 6.0,
+    "drive": "R",
+    "gears": 5,
+    "value": 90000
+   },
+   "palette": "lambo",
+   "origin": "1986"
+  },
+  {
+   "id": 5803,
+   "model": "p930",
+   "key": "OC930",
+   "handlingName": "PORSCHE930",
+   "source": "p930",
+   "dff": "01 - Import to gta3.img\\comet.dff",
+   "txd": "01 - Import to gta3.img\\comet.txd",
+   "ide": "comet",
+   "name": [
+    "Porsche 911 Turbo (930)",
+    "Porsche 911 Turbo (930)"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "base": "COMET",
+    "mass": 1300,
+    "topSpeed": 260,
+    "zeroTo100": 5.4,
+    "drive": "R",
+    "gears": 4,
+    "value": 75000
+   },
+   "palette": "sport",
+   "origin": "1982"
+  },
+  {
+   "id": 5804,
+   "model": "p928s",
+   "key": "OC928",
+   "handlingName": "PORSCHE928",
+   "source": "p928",
+   "dff": "01 - Import to gta3.img\\hotring.dff",
+   "txd": "01 - Import to gta3.img\\hotring.txd",
+   "ide": "hotring",
+   "name": [
+    "Porsche 928 S",
+    "Porsche 928 S"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "base": "COMET",
+    "mass": 1450,
+    "topSpeed": 250,
+    "zeroTo100": 6.6,
+    "drive": "R",
+    "gears": 5,
+    "value": 60000
+   },
+   "palette": "sport",
+   "origin": "1983"
+  },
+  {
+   "id": 5805,
+   "model": "sec500",
+   "key": "OCSEC",
+   "handlingName": "MERC500SEC",
+   "source": "sec",
+   "dff": "01 - Import to gta3.img\\deluxo.dff",
+   "txd": "01 - Import to gta3.img\\deluxo.txd",
+   "ide": "deluxo",
+   "name": [
+    "Mercedes 500 SEC Koenig",
+    "Mercedes 500 SEC Koenig"
+   ],
+   "class": "executive",
+   "freq": 4,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1600,
+    "topSpeed": 245,
+    "zeroTo100": 6.5,
+    "drive": "R",
+    "gears": 4,
+    "value": 80000,
+    "abs": 1
+   },
+   "palette": "exec80",
+   "origin": "1989"
+  },
+  {
+   "id": 5806,
+   "model": "bmw325i",
+   "key": "OCE30",
+   "handlingName": "BMW325I",
+   "source": "e30",
+   "dff": "01 - Import to gta3.img\\sentxs.dff",
+   "txd": "01 - Import to gta3.img\\sentxs.txd",
+   "ide": "sentxs",
+   "name": [
+    "BMW 325i (E30)",
+    "BMW 325i (E30)"
+   ],
+   "class": "richfamily",
+   "freq": 6,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1200,
+    "topSpeed": 218,
+    "zeroTo100": 8.3,
+    "drive": "R",
+    "gears": 5,
+    "value": 30000
+   },
+   "palette": "exec80",
+   "origin": "1985"
+  },
+  {
+   "id": 5807,
+   "model": "merc280",
+   "key": "OCW116",
+   "handlingName": "MERC280SE",
+   "source": "w116",
+   "dff": "01 - Import to gta3.img\\admiral.dff",
+   "txd": "01 - Import to gta3.img\\admiral.txd",
+   "ide": "admiral",
+   "name": [
+    "Mercedes 280 SE",
+    "Mercedes 280 SE"
+   ],
+   "class": "richfamily",
+   "freq": 6,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1610,
+    "topSpeed": 200,
+    "zeroTo100": 10.5,
+    "drive": "R",
+    "gears": 4,
+    "value": 25000
+   },
+   "palette": "exec80",
+   "origin": "1975"
+  },
+  {
+   "id": 5808,
+   "model": "camaro86",
+   "key": "OCCAMRO",
+   "handlingName": "CAMAROZ28",
+   "source": "camaro",
+   "dff": "01 - Import to gta3.img\\banshee.dff",
+   "txd": "01 - Import to gta3.img\\banshee.txd",
+   "ide": "banshee",
+   "name": [
+    "Chevrolet Camaro Z28",
+    "Chevrolet Camaro Z28"
+   ],
+   "class": "richfamily",
+   "freq": 6,
+   "handling": {
+    "base": "PHEONIX",
+    "mass": 1500,
+    "topSpeed": 215,
+    "zeroTo100": 7.5,
+    "drive": "R",
+    "gears": 5,
+    "value": 25000
+   },
+   "palette": "muscle",
+   "origin": "1986"
+  },
+  {
+   "id": 5809,
+   "model": "regal",
+   "key": "OCREGAL",
+   "handlingName": "BUICKREGAL",
+   "source": "regal",
+   "dff": "01 - Import to gta3.img\\sentxs.dff",
+   "txd": "01 - Import to gta3.img\\sentxs.txd",
+   "ide": "sentxs",
+   "name": [
+    "Buick Regal",
+    "Buick Regal"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1520,
+    "topSpeed": 185,
+    "zeroTo100": 10.5,
+    "drive": "R",
+    "gears": 4,
+    "value": 18000
+   },
+   "palette": "family80",
+   "origin": "1980s"
+  },
+  {
+   "id": 5810,
+   "model": "elcamino",
+   "key": "OCELCAM",
+   "handlingName": "ELCAMINO",
+   "source": "elcamino",
+   "dff": "01 - Import to gta3.img\\esperant.dff",
+   "txd": "01 - Import to gta3.img\\esperant.txd",
+   "ide": "esperant",
+   "name": [
+    "Chevrolet El Camino SS",
+    "Chevrolet El Camino SS"
+   ],
+   "class": "poorfamily",
+   "freq": 6,
+   "handling": {
+    "base": "SABRE1",
+    "mass": 1700,
+    "topSpeed": 200,
+    "zeroTo100": 6.5,
+    "drive": "R",
+    "gears": 4,
+    "value": 22000
+   },
+   "palette": "muscle",
+   "origin": "1970"
+  },
+  {
+   "id": 5811,
+   "model": "towncpe",
+   "key": "OCTOWNC",
+   "handlingName": "TOWNCOUPE",
+   "source": "towncpe",
+   "dff": "01 - Import to gta3.img\\virgo.dff",
+   "txd": "01 - Import to gta3.img\\virgo.txd",
+   "ide": "virgo",
+   "name": [
+    "Lincoln Town Coupe",
+    "Lincoln Town Coupé"
+   ],
+   "class": "richfamily",
+   "freq": 6,
+   "handling": {
+    "base": "GREENWOO",
+    "mass": 1900,
+    "topSpeed": 175,
+    "zeroTo100": 12.0,
+    "drive": "R",
+    "gears": 4,
+    "value": 30000
+   },
+   "palette": "exec80",
+   "origin": "1980s"
+  },
+  {
+   "id": 5812,
+   "model": "fordltd",
+   "key": "OCLTD",
+   "handlingName": "FORDLTD",
+   "source": "ltd",
+   "dff": "01 - Import to gta3.img\\idaho.dff",
+   "txd": "01 - Import to gta3.img\\idaho.txd",
+   "ide": "idaho",
+   "name": [
+    "Ford LTD",
+    "Ford LTD"
+   ],
+   "class": "poorfamily",
+   "freq": 8,
+   "handling": {
+    "base": "GREENWOO",
+    "mass": 2000,
+    "topSpeed": 185,
+    "zeroTo100": 11.5,
+    "drive": "R",
+    "gears": 4,
+    "value": 15000
+   },
+   "palette": "family80",
+   "origin": "1970s"
+  },
+  {
+   "id": 5813,
+   "model": "celsupra",
+   "key": "OCSUPRA",
+   "handlingName": "CELICASUPRA",
+   "source": "celica",
+   "dff": "01 - Import to gta3.img\\blistac.dff",
+   "txd": "01 - Import to gta3.img\\blistac.txd",
+   "ide": "blistac",
+   "name": [
+    "Toyota Celica Supra",
+    "Toyota Celica Supra"
+   ],
+   "class": "richfamily",
+   "freq": 5,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1250,
+    "topSpeed": 205,
+    "zeroTo100": 8.5,
+    "drive": "R",
+    "gears": 5,
+    "value": 25000
+   },
+   "palette": "jap",
+   "origin": "1984"
+  },
+  {
+   "id": 5814,
+   "model": "ae86",
+   "key": "OCAE86",
+   "handlingName": "TRUENOAE86",
+   "source": "ae86",
+   "dff": "01 - Import to gta3.img\\deluxo.dff",
+   "txd": "01 - Import to gta3.img\\deluxo.txd",
+   "ide": "deluxo",
+   "name": [
+    "Toyota Sprinter Trueno AE86",
+    "Toyota Sprinter Trueno AE86"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 950,
+    "topSpeed": 195,
+    "zeroTo100": 8.5,
+    "drive": "R",
+    "gears": 5,
+    "value": 15000,
+    "traction": 1.0
+   },
+   "palette": "jap",
+   "origin": "1983"
+  },
+  {
+   "id": 5815,
+   "model": "nsx",
+   "key": "OCNSX",
+   "handlingName": "HONDANSX",
+   "source": "nsx",
+   "dff": "01 - Import to gta3.img\\cheetah.dff",
+   "txd": "01 - Import to gta3.img\\cheetah.txd",
+   "ide": "cheetah",
+   "name": [
+    "Honda NSX",
+    "Honda NSX"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "CHEETAH",
+    "mass": 1370,
+    "topSpeed": 270,
+    "zeroTo100": 5.7,
+    "drive": "R",
+    "gears": 5,
+    "value": 90000,
+    "abs": 1
+   },
+   "palette": "jap",
+   "origin": "1991"
+  },
+  {
+   "id": 5816,
+   "model": "diplofbi",
+   "key": "OCDIPLO",
+   "handlingName": "DIPLOMATFBI",
+   "source": "diplomat",
+   "dff": "01 - Import to gta3.img\\oceanic.dff",
+   "txd": "01 - Import to gta3.img\\oceanic.txd",
+   "ide": "oceanic",
+   "name": [
+    "Dodge Diplomat FBI",
+    "Dodge Diplomat FBI"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "FBICAR",
+    "mass": 1600,
+    "vcSpeed": 185,
+    "vcAccel": 24,
+    "drive": "R",
+    "gears": 4,
+    "value": 18000
+   },
+   "baseColours": "fbicar",
+   "role": "fbiranch",
+   "patrol": true,
+   "origin": "1980s",
+   "notes": [
+    "siren"
+   ]
+  },
+  {
+   "id": 5817,
+   "model": "e350amb",
+   "key": "OCE350",
+   "handlingName": "E350AMBUL",
+   "source": "e350",
+   "dff": "01 - Import to gta3.img\\ambulan.dff",
+   "txd": "01 - Import to gta3.img\\ambulan.txd",
+   "ide": "ambulan",
+   "name": [
+    "Ford E-350 Ambulance",
+    "Ambulance Ford E-350"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "AMBULAN",
+    "mass": 3200,
+    "vcSpeed": 165,
+    "vcAccel": 19,
+    "drive": "R",
+    "gears": 4,
+    "value": 15000
+   },
+   "baseColours": "ambulan",
+   "role": "ambulan",
+   "patrol": true,
+   "origin": "1982",
+   "notes": [
+    "siren"
+   ]
+  },
+  {
+   "id": 5818,
+   "model": "f700arm",
+   "key": "OCF700",
+   "handlingName": "F700ARMOR",
+   "source": "f700",
+   "dff": "01 - Import to gta3.img\\securica.dff",
+   "txd": "01 - Import to gta3.img\\securica.txd",
+   "ide": "securica",
+   "name": [
+    "Ford F700 Armored Truck",
+    "Fourgon blindé Ford F700"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "SECURICA",
+    "mass": 8000,
+    "vcSpeed": 140,
+    "vcAccel": 9,
+    "drive": "R",
+    "engine": "D",
+    "gears": 5,
+    "value": 40000
+   },
+   "baseColours": "securica",
+   "role": "securica",
+   "origin": "1985",
+   "notes": [
+    "armoured"
+   ]
+  },
+  {
+   "id": 5819,
+   "model": "stepvan",
+   "key": "OCSTEPV",
+   "handlingName": "STEPVAN30",
+   "source": "stepvan",
+   "dff": "01 - Import to gta3.img\\mrwhoop.dff",
+   "txd": "01 - Import to gta3.img\\mrwhoop.txd",
+   "ide": "mrwhoop",
+   "name": [
+    "Chevrolet Step Van (ice cream)",
+    "Chevrolet Step Van (glacier)"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "MRWHOOP",
+    "mass": 3500,
+    "vcSpeed": 130,
+    "vcAccel": 11,
+    "drive": "R",
+    "gears": 4,
+    "value": 29000
+   },
+   "baseColours": "mrwhoop",
+   "role": "mrwhoop",
+   "origin": "1985",
+   "notes": [
+    "jingle"
+   ]
+  },
+  {
+   "id": 5820,
+   "model": "monacotx",
+   "key": "OCMONAC",
+   "handlingName": "MONACOTAXI",
+   "source": "monaco",
+   "dff": "01 - Import to gta3.img\\kaufman.dff",
+   "txd": "01 - Import to gta3.img\\kaufman.txd",
+   "ide": "kaufman",
+   "name": [
+    "Dodge Monaco taxi",
+    "Taxi Dodge Monaco"
+   ],
+   "class": "taxi",
+   "freq": 6,
+   "handling": {
+    "base": "KAUFMAN",
+    "mass": 1900,
+    "topSpeed": 185,
+    "zeroTo100": 10.0,
+    "drive": "R",
+    "gears": 4,
+    "value": 10000
+   },
+   "baseColours": "kaufman",
+   "role": "kaufman",
+   "origin": "1974"
+  },
+  {
+   "id": 5821,
+   "model": "cherokee",
+   "key": "OCXJ",
+   "handlingName": "CHEROKEEXJ",
+   "source": "cherokee",
+   "dff": "01 - Import to gta3.img\\landstal.dff",
+   "txd": "01 - Import to gta3.img\\landstal.txd",
+   "ide": "landstal",
+   "name": [
+    "Jeep Cherokee XJ",
+    "Jeep Cherokee XJ"
+   ],
+   "class": "richfamily",
+   "freq": 6,
+   "handling": {
+    "base": "LANDSTAL",
+    "mass": 1450,
+    "topSpeed": 180,
+    "zeroTo100": 10.0,
+    "drive": "4",
+    "gears": 5,
+    "value": 22000
+   },
+   "palette": "truck",
+   "origin": "1984"
+  },
+  {
+   "id": 5822,
+   "model": "bronco",
+   "key": "OCBRONC",
+   "handlingName": "BRONCOXLT",
+   "source": "bronco",
+   "dff": "01 - Import to gta3.img\\rancher.dff",
+   "txd": "01 - Import to gta3.img\\rancher.txd",
+   "ide": "rancher",
+   "name": [
+    "Ford Bronco XLT",
+    "Ford Bronco XLT"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "RANCHER",
+    "mass": 2100,
+    "topSpeed": 165,
+    "zeroTo100": 12.0,
+    "drive": "4",
+    "gears": 4,
+    "value": 25000
+   },
+   "palette": "truck",
+   "origin": "1980s"
+  },
+  {
+   "id": 5823,
+   "model": "dodgeram",
+   "key": "OCRAM",
+   "handlingName": "DODGERAM",
+   "source": "ram",
+   "dff": "01 - Import to gta3.img\\bobcat.dff",
+   "txd": "01 - Import to gta3.img\\bobcat.txd",
+   "ide": "bobcat",
+   "name": [
+    "Dodge Ram",
+    "Dodge Ram"
+   ],
+   "class": "worker",
+   "freq": 6,
+   "handling": {
+    "base": "BOBCAT",
+    "mass": 2000,
+    "topSpeed": 170,
+    "zeroTo100": 11.0,
+    "drive": "4",
+    "gears": 4,
+    "engine": "P",
+    "value": 22000
+   },
+   "palette": "truck",
+   "origin": "1980s"
+  },
+  {
+   "id": 5824,
+   "model": "ltdcv",
+   "key": "OCLTDCV",
+   "handlingName": "CROWNVIC",
+   "source": "crownvic",
+   "dff": "LTD Civil/greenwoo.dff",
+   "txd": "LTD Civil/greenwoo.txd",
+   "ide": "greenwoo",
+   "name": [
+    "Ford LTD Crown Victoria",
+    "Ford LTD Crown Victoria"
+   ],
+   "class": "poorfamily",
+   "freq": 8,
+   "handling": {
+    "base": "GREENWOO",
+    "mass": 1700,
+    "topSpeed": 175,
+    "zeroTo100": 11.0,
+    "drive": "R",
+    "gears": 4,
+    "value": 16000
+   },
+   "col": "LTD Civil/greenwoo.col",
+   "colourIndices": [
+    [
+     80,
+     1
+    ],
+    [
+     16,
+     79
+    ],
+    [
+     42,
+     79
+    ],
+    [
+     52,
+     1
+    ],
+    [
+     41,
+     1
+    ],
+    [
+     30,
+     1
+    ],
+    [
+     71,
+     1
+    ],
+    [
+     59,
+     79
+    ]
+   ],
+   "wheelScale": 0.73,
+   "origin": "1983"
+  },
+  {
+   "id": 5825,
+   "model": "ltdtaxi",
+   "key": "OCLTDTX",
+   "handlingName": "CROWNVICTAXI",
+   "source": "crownvic",
+   "dff": "LTD Taxi/taxi.dff",
+   "txd": "LTD Taxi/Vice City Cabs/taxi.txd",
+   "ide": "taxi",
+   "name": [
+    "Crown Victoria taxi",
+    "Taxi Crown Victoria"
+   ],
+   "class": "taxi",
+   "freq": 8,
+   "handling": {
+    "base": "TAXI",
+    "mass": 1750,
+    "topSpeed": 175,
+    "zeroTo100": 11.0,
+    "drive": "R",
+    "gears": 4,
+    "value": 16000
+   },
+   "col": "LTD Taxi/taxi.col",
+   "colourIndices": [
+    [
+     6,
+     1
+    ]
+   ],
+   "wheelScale": 0.73,
+   "role": "taxi",
+   "origin": "1983"
+  },
+  {
+   "id": 5826,
+   "model": "ltdpol",
+   "key": "OCLTDPD",
+   "handlingName": "CROWNVICPOL",
+   "source": "crownvic",
+   "dff": "LTD Police/police.dff",
+   "txd": "LTD Police/VCPD/police.txd",
+   "ide": "police",
+   "name": [
+    "Crown Victoria police",
+    "Police Crown Victoria"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "POLICE",
+    "mass": 1750,
+    "vcSpeed": 195,
+    "vcAccel": 27,
+    "drive": "R",
+    "gears": 4,
+    "value": 25000
+   },
+   "col": "LTD Police/police.col",
+   "colourIndices": [
+    [
+     1,
+     0
+    ]
+   ],
+   "wheelScale": 0.73,
+   "role": "police",
+   "patrol": true,
+   "origin": "1983",
+   "notes": [
+    "siren"
+   ]
+  },
+  {
+   "id": 5830,
+   "model": "twcoupe",
+   "key": "OCTWCPE",
+   "handlingName": "TWCOUPE",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Coupe/stallion.DFF",
+   "txd": "The Warriors Vehicles/Coupe/stallion.txd",
+   "ide": "stallion",
+   "name": [
+    "Warriors Coupe",
+    "Coupé Warriors"
+   ],
+   "class": "poorfamily",
+   "freq": 4,
+   "handling": {
+    "base": "STALLION"
+   },
+   "col": "The Warriors Vehicles/Coupe/stallion.col",
+   "wheelScale": 0.76,
+   "wheel": "250",
+   "baseColours": "stallion",
+   "origin": "warriors"
+  },
+  {
+   "id": 5831,
+   "model": "twcube",
+   "key": "OCTWCUB",
+   "handlingName": "TWCUBE",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Cube/mule.DFF",
+   "txd": "The Warriors Vehicles/Cube/mule.txd",
+   "ide": "mule",
+   "name": [
+    "Warriors Cube Van",
+    "Fourgon cube Warriors"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "base": "MULE"
+   },
+   "col": "The Warriors Vehicles/Cube/mule.col",
+   "wheelScale": 0.79,
+   "wheel": "250",
+   "baseColours": "mule",
+   "origin": "warriors"
+  },
+  {
+   "id": 5832,
+   "model": "twfire",
+   "key": "OCTWFIR",
+   "handlingName": "TWFIRE",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Firetruck/firetruk.DFF",
+   "txd": "The Warriors Vehicles/Firetruck/firetruk.txd",
+   "ide": "firetruk",
+   "name": [
+    "Warriors Fire Truck",
+    "Camion de pompiers Warriors"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "FIRETRUK"
+   },
+   "col": "The Warriors Vehicles/Firetruck/firetruk.col",
+   "wheelScale": 1.3,
+   "wheel": "250",
+   "baseColours": "firetruk",
+   "origin": "warriors",
+   "role": "firetruk",
+   "notes": [
+    "siren"
+   ]
+  },
+  {
+   "id": 5833,
+   "model": "twpolice",
+   "key": "OCTWPOL",
+   "handlingName": "TWPOLICE",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Police/police.DFF",
+   "txd": "The Warriors Vehicles/Police/police.txd",
+   "ide": "police",
+   "name": [
+    "Warriors Police Car",
+    "Police Warriors"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "POLICE",
+    "drive": "R"
+   },
+   "col": "The Warriors Vehicles/Police/police.col",
+   "wheelScale": 0.76,
+   "wheel": "250",
+   "baseColours": "police",
+   "origin": "warriors",
+   "role": "police",
+   "notes": [
+    "siren"
+   ]
+  },
+  {
+   "id": 5834,
+   "model": "twrogue",
+   "key": "OCTWROG",
+   "handlingName": "TWROGUE",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Rogues Car/glendale.DFF",
+   "txd": "The Warriors Vehicles/Rogues Car/glendale.txd",
+   "ide": "glendale",
+   "name": [
+    "The Rogues' Car",
+    "Voiture des Rogues"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "GLENDALE"
+   },
+   "col": "The Warriors Vehicles/Rogues Car/glendale.col",
+   "wheelScale": 0.8,
+   "wheel": "250",
+   "baseColours": "glendale",
+   "origin": "warriors"
+  },
+  {
+   "id": 5835,
+   "model": "twsally",
+   "key": "OCTWSAL",
+   "handlingName": "TWSALLY",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Sally Car/blistac.DFF",
+   "txd": "The Warriors Vehicles/Sally Car/blistac.txd",
+   "ide": "blistac",
+   "name": [
+    "Sally's Car",
+    "Voiture de Sally"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "BLISTAC"
+   },
+   "col": "The Warriors Vehicles/Sally Car/blistac.col",
+   "wheelScale": 0.77,
+   "wheel": "250",
+   "baseColours": "blistac",
+   "origin": "warriors"
+  },
+  {
+   "id": 5836,
+   "model": "twsedan",
+   "key": "OCTWSED",
+   "handlingName": "TWSEDAN",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Sedan/washing.DFF",
+   "txd": "The Warriors Vehicles/Sedan/washing.txd",
+   "ide": "washing",
+   "name": [
+    "Warriors Sedan",
+    "Berline Warriors"
+   ],
+   "class": "poorfamily",
+   "freq": 4,
+   "handling": {
+    "base": "WASHING"
+   },
+   "col": "The Warriors Vehicles/Sedan/washing.col",
+   "wheelScale": 0.76,
+   "wheel": "250",
+   "baseColours": "washing",
+   "origin": "warriors"
+  },
+  {
+   "id": 5837,
+   "model": "twtruck",
+   "key": "OCTWTRK",
+   "handlingName": "TWTRUCK",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Truck/yankee.DFF",
+   "txd": "The Warriors Vehicles/Truck/yankee.txd",
+   "ide": "yankee",
+   "name": [
+    "Warriors Truck",
+    "Camion Warriors"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "base": "YANKEE"
+   },
+   "col": "The Warriors Vehicles/Truck/yankee.col",
+   "wheelScale": 0.85,
+   "wheel": "250",
+   "baseColours": "yankee",
+   "origin": "warriors"
+  },
+  {
+   "id": 5838,
+   "model": "twbus",
+   "key": "OCTWBUS",
+   "handlingName": "TWBUS",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Turnbulls Bus/bus.DFF",
+   "txd": "The Warriors Vehicles/Turnbulls Bus/bus.txd",
+   "ide": "bus",
+   "name": [
+    "Turnbull ACs' Bus",
+    "Bus des Turnbull ACs"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "BUS 5500.0 3.0 6.7 3.1 0.0 0.18 0.0 90 0.65 0.85 0.45 4 130.0 9.0 R D 4.17 0.40 0 30.0 1.2 0.07 0.2 0.75 15000 0.45 -0.25 0.45 0.0 3 1 1"
+   },
+   "col": "The Warriors Vehicles/Turnbulls Bus/bus.col",
+   "wheelScale": 1.0,
+   "wheel": "250",
+   "baseColours": "bus",
+   "origin": "warriors"
+  },
+  {
+   "id": 5839,
+   "model": "twvan",
+   "key": "OCTWVAN",
+   "handlingName": "TWVAN",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Van/pony.DFF",
+   "txd": "The Warriors Vehicles/Van/pony.txd",
+   "ide": "pony",
+   "name": [
+    "Warriors Van",
+    "Fourgonnette Warriors"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "base": "PONY"
+   },
+   "col": "The Warriors Vehicles/Van/pony.col",
+   "wheelScale": 0.79,
+   "wheel": "250",
+   "baseColours": "pony",
+   "origin": "warriors"
+  },
+  {
+   "id": 5840,
+   "model": "twwagon",
+   "key": "OCTWWAG",
+   "handlingName": "TWWAGON",
+   "source": "warriors",
+   "dff": "The Warriors Vehicles/Wagon/regina.DFF",
+   "txd": "The Warriors Vehicles/Wagon/regina.txd",
+   "ide": "regina",
+   "name": [
+    "Warriors Wagon",
+    "Break Warriors"
+   ],
+   "class": "poorfamily",
+   "freq": 4,
+   "handling": {
+    "base": "REGINA"
+   },
+   "col": "The Warriors Vehicles/Wagon/regina.col",
+   "wheelScale": 0.76,
+   "wheel": "250",
+   "baseColours": "regina",
+   "origin": "warriors"
+  },
+  {
+   "id": 5845,
+   "model": "bly70wag",
+   "key": "OCBLY70",
+   "handlingName": "BLY70WAG",
+   "source": "bully",
+   "dff": "Bully Vehicles/70's Wagon/peren.DFF",
+   "txd": "Bully Vehicles/70's Wagon/peren.txd",
+   "ide": "peren",
+   "name": [
+    "70's Wagon",
+    "Break des années 70"
+   ],
+   "class": "poorfamily",
+   "freq": 4,
+   "handling": {
+    "line": "PEREN 1200.0 1.9 5.0 1.4 0.0 0.0 -2.5 70 0.80 0.85 0.52 4 165.0 16.0 F P 5.0 0.60 0 30.0 1.2 0.1 0.2 0.60 10000 0.27 -0.17 0.5 0.2 9 1 1"
+   },
+   "col": "Bully Vehicles/70's Wagon/peren.col",
+   "wheelScale": 0.73,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndicesExtra": [
+    [
+     95,
+     95
+    ],
+    [
+     96,
+     96
+    ],
+    [
+     97,
+     97
+    ]
+   ]
+  },
+  {
+   "id": 5846,
+   "model": "blycopbk",
+   "key": "OCBLYCB",
+   "handlingName": "BLYCOPBK",
+   "source": "bully",
+   "dff": "Bully Vehicles/Bike Cop/sanchez.DFF",
+   "txd": "Bully Vehicles/Bike Cop/sanchez.txd",
+   "ide": "sanchez",
+   "name": [
+    "Bike Cop",
+    "Moto de flic"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "DIRTBIKE 500.0 1.2 1.8 1.5 0.0 0.05 -0.09 103 1.6 0.9 0.48 5 190.0 50.0 R P 19.0 0.50 0 35.0 0.85 0.15 0.3 0.15 10000 0.10 -0.10 0.5 0.0 10003 1 1",
+    "vcSpeed": 125
+   },
+   "col": null,
+   "wheelScale": 0.86,
+   "wheel": "23",
+   "origin": "bully",
+   "colourIndices": [
+    [
+     1,
+     1
+    ],
+    [
+     84,
+     84
+    ],
+    [
+     7,
+     7
+    ],
+    [
+     11,
+     11
+    ],
+    [
+     19,
+     19
+    ],
+    [
+     22,
+     22
+    ],
+    [
+     36,
+     36
+    ],
+    [
+     53,
+     53
+    ]
+   ],
+   "type": "bike",
+   "anims": "biked",
+   "bikeLine": "! BLYCOPBK 0.13 3.0 -0.20 3.0 45.0 38.0 0.80 0.70 0.50 -0.20 35.0 -40.0 1.4 1.3 1.5"
+  },
+  {
+   "id": 5847,
+   "model": "blyblue",
+   "key": "OCBLYBL",
+   "handlingName": "BLYBLUE",
+   "source": "bully",
+   "dff": "Bully Vehicles/Blue Skies Industrial Truck/flatbed.DFF",
+   "txd": "Bully Vehicles/Blue Skies Industrial Truck/flatbed.txd",
+   "ide": "flatbed",
+   "name": [
+    "Blue Skies Industrial Truck",
+    "Camion Blue Skies Industrial"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "FLATBED 8000.0 2.9 8.0 3.6 0.0 0.0 0.0 90 0.65 0.85 0.35 5 150.0 13.0 R D 5.7 0.35 0 30.0 1.5 0.04 0.56 0.40 20000 0.45 -0.25 0.5 0.0 8000 0 1"
+   },
+   "col": "Bully Vehicles/Blue Skies Industrial Truck/flatbed.col",
+   "wheelScale": 1.42,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndices": [
+    [
+     1,
+     1
+    ],
+    [
+     41,
+     41
+    ],
+    [
+     13,
+     13
+    ],
+    [
+     21,
+     21
+    ],
+    [
+     32,
+     32
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     43,
+     43
+    ],
+    [
+     51,
+     51
+    ]
+   ],
+   "anims": "van"
+  },
+  {
+   "id": 5848,
+   "model": "blygreen",
+   "key": "OCBLYGR",
+   "handlingName": "BLYGREEN",
+   "source": "bully",
+   "dff": "Bully Vehicles/Car Green/sentinel.DFF",
+   "txd": "Bully Vehicles/Car Green/sentinel.txd",
+   "ide": "sentinel",
+   "name": [
+    "Car Green",
+    "Voiture verte"
+   ],
+   "class": "richfamily",
+   "freq": 4,
+   "handling": {
+    "base": "SENTINEL"
+   },
+   "col": "Bully Vehicles/Car Green/sentinel.col",
+   "wheelScale": 0.77,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndicesExtra": [
+    [
+     95,
+     95
+    ],
+    [
+     96,
+     96
+    ],
+    [
+     97,
+     97
+    ],
+    [
+     76,
+     72
+    ],
+    [
+     99,
+     72
+    ],
+    [
+     96,
+     72
+    ]
+   ]
+  },
+  {
+   "id": 5849,
+   "model": "blydeliv",
+   "key": "OCBLYDT",
+   "handlingName": "BLYDELIV",
+   "source": "bully",
+   "dff": "Bully Vehicles/Delivery Truck/boxville.DFF",
+   "txd": "Bully Vehicles/Delivery Truck/boxville.txd",
+   "ide": "boxville",
+   "name": [
+    "Delivery Truck",
+    "Camion de livraison"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "line": "BOXVILLE 2000.0 2.2 5.5 2.5 0.0 0.5 -0.5 85 0.9 0.8 0.47 5 140.0 14.0 R D 5.5 0.6 0 30.0 1.4 0.1 0.2 0.75 16000 0.35 -0.15 0.5 0.0 22 1 1"
+   },
+   "col": "Bully Vehicles/Delivery Truck/boxville.col",
+   "wheelScale": 0.79,
+   "wheel": "250",
+   "origin": "bully",
+   "baseColours": "boxville",
+   "anims": "van"
+  },
+  {
+   "id": 5850,
+   "model": "blydomes",
+   "key": "OCBLYDM",
+   "handlingName": "BLYDOMES",
+   "source": "bully",
+   "dff": "Bully Vehicles/Domestic/moonbeam.DFF",
+   "txd": "Bully Vehicles/Domestic/moonbeam.txd",
+   "ide": "moonbeam",
+   "name": [
+    "Domestic",
+    "Domestic"
+   ],
+   "class": "normal",
+   "freq": 4,
+   "handling": {
+    "line": "MOONBEAM 1000.0 2.0 4.5 1.4 0.0 0.0 -0.3 70 1.2 0.85 0.5 4 160.0 15.0 F P 08.0 0.80 0 30.0 1.0 0.08 0.26 0.50 9000 0.31 -0.11 0.5 0.0 B 1 1"
+   },
+   "col": "Bully Vehicles/Domestic/moonbeam.col",
+   "wheelScale": 0.73,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndicesExtra": [
+    [
+     95,
+     95
+    ],
+    [
+     96,
+     96
+    ],
+    [
+     97,
+     97
+    ]
+   ]
+  },
+  {
+   "id": 5851,
+   "model": "blyforgn",
+   "key": "OCBLYFO",
+   "handlingName": "BLYFORGN",
+   "source": "bully",
+   "dff": "Bully Vehicles/Foreign/admiral.DFF",
+   "txd": "Bully Vehicles/Foreign/admiral.txd",
+   "ide": "admiral",
+   "name": [
+    "Foreign",
+    "Foreign"
+   ],
+   "class": "richfamily",
+   "freq": 4,
+   "handling": {
+    "base": "ADMIRAL"
+   },
+   "col": "Bully Vehicles/Foreign/admiral.col",
+   "wheelScale": 0.73,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndicesExtra": [
+    [
+     98,
+     98
+    ],
+    [
+     97,
+     97
+    ],
+    [
+     96,
+     96
+    ]
+   ]
+  },
+  {
+   "id": 5852,
+   "model": "blykart",
+   "key": "OCBLYGK",
+   "handlingName": "BLYKART",
+   "source": "bully",
+   "dff": "Bully Vehicles/Go Cart/caddy.DFF",
+   "txd": "Bully Vehicles/Go Cart/caddy.txd",
+   "ide": "caddy",
+   "name": [
+    "Go Kart",
+    "Kart"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "GOLFCART 300.0 2.0 3.5 2.8 0.0 0.0 -0.4 70 1.00 0.85 0.5 4 90.0 18.0 R P 15.0 0.20 0 35.0 1.5 0.20 0.26 0.50 9000 0.25 -0.04 0.5 0.0 102813 1 1",
+    "vcSpeed": 85
+   },
+   "col": "Bully Vehicles/Go Cart/caddy.col",
+   "wheelScale": 0.37,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndices": [
+    [
+     7,
+     3
+    ],
+    [
+     6,
+     2
+    ],
+    [
+     1,
+     7
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     2,
+     6
+    ]
+   ]
+  },
+  {
+   "id": 5853,
+   "model": "blylimo",
+   "key": "OCBLYLT",
+   "handlingName": "BLYLIMO",
+   "source": "bully",
+   "dff": "Bully Vehicles/Limo Taxicab/greenwoo.DFF",
+   "txd": "Bully Vehicles/Limo Taxicab/greenwoo.txd",
+   "ide": "greenwoo",
+   "name": [
+    "Limo Taxicab",
+    "Taxi limousine"
+   ],
+   "class": "taxi",
+   "freq": 4,
+   "handling": {
+    "base": "GREENWOO"
+   },
+   "col": "Bully Vehicles/Limo Taxicab/greenwoo.col",
+   "wheelScale": 0.76,
+   "wheel": "250",
+   "origin": "bully",
+   "role": "taxi",
+   "colourIndicesExtra": [
+    [
+     100,
+     100
+    ],
+    [
+     95,
+     95
+    ],
+    [
+     96,
+     96
+    ],
+    [
+     97,
+     97
+    ],
+    [
+     98,
+     98
+    ],
+    [
+     99,
+     99
+    ],
+    [
+     76,
+     76
+    ]
+   ]
+  },
+  {
+   "id": 5854,
+   "model": "blymower",
+   "key": "OCBLYMW",
+   "handlingName": "BLYMOWER",
+   "source": "bully",
+   "dff": "Bully Vehicles/Mower/baggage.DFF",
+   "txd": "Bully Vehicles/Mower/baggage.txd",
+   "ide": "baggage",
+   "name": [
+    "Lawn Mower",
+    "Tondeuse"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "BAGGAGE 800.0 2.0 3.5 2.8 0.0 0.0 -0.3 70 1.00 0.85 0.5 3 60.0 12.0 R P 6.1 0.55 0 35.0 1.0 0.15 0.26 0.50 9000 0.15 -0.05 0.5 0.0 102810 1 1",
+    "vcSpeed": 25,
+    "vcAccel": 10
+   },
+   "col": "Bully Vehicles/Mower/baggage.col",
+   "wheelScale": 0.5,
+   "wheel": "250",
+   "origin": "bully",
+   "baseColours": "baggage"
+  },
+  {
+   "id": 5855,
+   "model": "blybarr",
+   "key": "OCBLYBT",
+   "handlingName": "BLYBARR",
+   "source": "bully",
+   "dff": "Bully Vehicles/New Coventry Barricade Truck/packer.DFF",
+   "txd": "Bully Vehicles/New Coventry Barricade Truck/packer.txd",
+   "ide": "packer",
+   "name": [
+    "New Coventry Barricade Truck",
+    "Camion de barricades New Coventry"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "PACKER"
+   },
+   "col": "Bully Vehicles/New Coventry Barricade Truck/packer.col",
+   "wheelScale": 1.43,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndices": [
+    [
+     1,
+     1
+    ],
+    [
+     41,
+     41
+    ],
+    [
+     13,
+     13
+    ],
+    [
+     21,
+     21
+    ],
+    [
+     32,
+     32
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     43,
+     43
+    ],
+    [
+     51,
+     51
+    ]
+   ]
+  },
+  {
+   "id": 5856,
+   "model": "blypolic",
+   "key": "OCBLYPC",
+   "handlingName": "BLYPOLIC",
+   "source": "bully",
+   "dff": "Bully Vehicles/Police Car/Police.DFF",
+   "txd": "Bully Vehicles/Police Car/Police.txd",
+   "ide": "police",
+   "name": [
+    "Bullworth Police Car",
+    "Police de Bullworth"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "POLICE 1700.0 2.0 5.0 2.0 0.0 0.0 -0.4 85 0.85 0.85 0.51 5 160.0 20.0 4 D 6.2 0.60 0 35.0 1.7 0.08 0.27 0.23 25000 0.25 -0.15 0.5 0.25 C00B 1 1",
+    "drive": "R",
+    "engine": "P"
+   },
+   "col": "Bully Vehicles/Police Car/Police.col",
+   "wheelScale": 0.78,
+   "wheel": "250",
+   "origin": "bully",
+   "baseColours": "police",
+   "role": "police",
+   "notes": [
+    "siren"
+   ]
+  },
+  {
+   "id": 5857,
+   "model": "blyschbs",
+   "key": "OCBLYSB",
+   "handlingName": "BLYSCHBS",
+   "source": "bully",
+   "dff": "Bully Vehicles/School Bus/bus.DFF",
+   "txd": "Bully Vehicles/School Bus/bus.txd",
+   "ide": "bus",
+   "name": [
+    "School Bus",
+    "Bus scolaire"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "line": "BUS 5500.0 2.6 6.8 3.3 0.0 0.4 0.0 90 0.75 0.7 0.46 5 130.0 9.0 R D 8.4 0.45 0 27.0 1.2 0.1 0.2 0.75 15000 0.35 -0.15 0.5 0.0 3 1 1"
+   },
+   "col": "Bully Vehicles/School Bus/bus.col",
+   "wheelScale": 1.0,
+   "wheel": "250",
+   "origin": "bully",
+   "baseColours": "bus"
+  },
+  {
+   "id": 5858,
+   "model": "blyscoot",
+   "key": "OCBLYSC",
+   "handlingName": "BLYSCOOT",
+   "source": "bully",
+   "dff": "Bully Vehicles/Scooter/faggio.DFF",
+   "txd": "Bully Vehicles/Scooter/faggio.txd",
+   "ide": "faggio",
+   "name": [
+    "Bullworth Scooter",
+    "Scooter de Bullworth"
+   ],
+   "class": "moped",
+   "freq": 4,
+   "handling": {
+    "line": "MOPED 350.0 1.1 1.7 1.2 0.0 0.0 -0.1 103 2.0 0.9 0.49 3 190.0 30.0 R P 14.0 0.50 0 35.0 1.0 0.15 0.1 0.11 10000 0.10 -0.10 0.5 0.0 10003 1 1",
+    "vcSpeed": 75
+   },
+   "col": null,
+   "wheelScale": 0.42,
+   "wheel": "16",
+   "origin": "bully",
+   "colourIndices": [
+    [
+     13,
+     13
+    ],
+    [
+     22,
+     22
+    ],
+    [
+     35,
+     35
+    ],
+    [
+     38,
+     38
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     48,
+     48
+    ],
+    [
+     51,
+     51
+    ]
+   ],
+   "type": "bike",
+   "anims": "bikev",
+   "bikeLine": "! BLYSCOOT 0.13 4.0 -0.20 3.0 45.0 38.0 0.80 0.50 0.40 -0.20 35.0 -40.0 1.0 1.3 1.5"
+  },
+  {
+   "id": 5861,
+   "model": "blystep",
+   "key": "OCBLYSF",
+   "handlingName": "BLYSTEP",
+   "source": "bully",
+   "dff": "Bully Vehicles/Stepfather's Cutscene Car/washing.DFF",
+   "txd": "Bully Vehicles/Stepfather's Cutscene Car/washing.txd",
+   "ide": "washing",
+   "name": [
+    "Stepfather's Car",
+    "Voiture du beau-père"
+   ],
+   "class": "richfamily",
+   "freq": 4,
+   "handling": {
+    "base": "WASHING"
+   },
+   "col": "Bully Vehicles/Stepfather's Cutscene Car/washing.col",
+   "wheelScale": 0.89,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndicesExtra": [
+    [
+     100,
+     100
+    ],
+    [
+     95,
+     95
+    ],
+    [
+     96,
+     96
+    ],
+    [
+     97,
+     97
+    ],
+    [
+     98,
+     98
+    ],
+    [
+     99,
+     99
+    ],
+    [
+     76,
+     76
+    ]
+   ]
+  },
+  {
+   "id": 5862,
+   "model": "blytruck",
+   "key": "OCBLYTK",
+   "handlingName": "BLYTRUCK",
+   "source": "bully",
+   "dff": "Bully Vehicles/Truck/rancher.DFF",
+   "txd": "Bully Vehicles/Truck/rancher.txd",
+   "ide": "rancher",
+   "name": [
+    "Bullworth Truck",
+    "Pick-up de Bullworth"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "line": "RANCHER 1700.0 2.0 5.0 2.0 0.0 0.0 -0.4 85 0.85 0.85 0.51 5 160.0 20.0 4 D 6.2 0.60 0 35.0 1.7 0.08 0.27 0.23 25000 0.25 -0.15 0.5 0.25 C00B 1 1"
+   },
+   "col": "Bully Vehicles/Truck/rancher.col",
+   "wheelScale": 0.79,
+   "wheel": "250",
+   "origin": "bully",
+   "colourIndicesExtra": [
+    [
+     95,
+     95
+    ],
+    [
+     96,
+     96
+    ],
+    [
+     97,
+     97
+    ]
+   ]
+  },
+  {
+   "id": 5865,
+   "model": "hellenbg",
+   "key": "OCHELLB",
+   "handlingName": "LCSBHELLEN",
+   "source": "betalcs",
+   "dff": "betalcs/models/stallion.dff",
+   "txd": "betalcs/models/stallion.txd",
+   "ide": "stallion",
+   "name": [
+    "Hellenbach GT",
+    "Hellenbach GT"
+   ],
+   "class": "richfamily",
+   "freq": 3,
+   "handling": {
+    "line": "STALLION 1400.0 2.0 4.4 1.1 0.0 0.0 -0.20 70 0.75 0.89 0.50 4 180.0 33.0 R P 8.0 0.52 0 34.0 1.6 0.10 0.15 0.49 45000 0.30 -0.15 0.5 0.3 10000000 1 1"
+   },
+   "col": "betalcs/cols/stallion.col",
+   "wheel": "253",
+   "wheelScale": 0.7,
+   "colourIndices": [
+    [
+     71,
+     0
+    ],
+    [
+     49,
+     0
+    ],
+    [
+     63,
+     0
+    ],
+    [
+     3,
+     0
+    ],
+    [
+     37,
+     0
+    ]
+   ],
+   "origin": "lcs"
+  },
+  {
+   "id": 5866,
+   "model": "deimossp",
+   "key": "OCDEIMS",
+   "handlingName": "LCSBDEIMOS",
+   "source": "betalcs",
+   "dff": "betalcs/models/stinger.dff",
+   "txd": "betalcs/models/stinger.txd",
+   "ide": "stinger",
+   "name": [
+    "Deimos SP",
+    "Deimos SP"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "line": "STINGER 1400.0 2.0 4.5 1.2 0.0 -0.2 -0.15 70 0.75 0.86 0.48 5 230.0 26.0 R P 8.0 0.52 0 30.0 1.0 0.20 0.40 0.54 105000 0.25 -0.10 0.5 0.3 1000A102 0 0"
+   },
+   "col": "betalcs/cols/stinger.col",
+   "wheel": "254",
+   "wheelScale": 0.78,
+   "colourIndices": [
+    [
+     6,
+     6
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     7
+    ],
+    [
+     71,
+     71
+    ],
+    [
+     76,
+     76
+    ]
+   ],
+   "origin": "lcs"
+  },
+  {
+   "id": 5867,
+   "model": "phobosvt",
+   "key": "OCPHOBS",
+   "handlingName": "LCSBPHOBOS",
+   "source": "betalcs",
+   "dff": "betalcs/models/pheonix.dff",
+   "txd": "betalcs/models/pheonix.txd",
+   "ide": "pheonix",
+   "name": [
+    "Phobos VT",
+    "Phobos VT"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "line": "PHEONIX 1200.0 2.0 4.4 1.1 0.0 -0.15 -0.2 70 0.75 0.9 0.48 5 230.0 30.0 R P 8.0 0.58 0 30.0 1.0 0.13 0.15 0.54 105000 0.05 -0.15 0.45 0.3 10000000 0 0"
+   },
+   "col": "betalcs/cols/pheonix.col",
+   "wheel": "254",
+   "wheelScale": 0.77,
+   "colourIndices": [
+    [
+     37,
+     75
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     71,
+     37
+    ]
+   ],
+   "origin": "lcs"
+  },
+  {
+   "id": 5868,
+   "model": "ghostv8",
+   "key": "OCGHOST",
+   "handlingName": "LCSBGHOSTV",
+   "source": "betalcs",
+   "dff": "betalcs/models/cheetah.dff",
+   "txd": "betalcs/models/cheetah.txd",
+   "ide": "cheetah",
+   "name": [
+    "Ghost V8",
+    "Ghost V8"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "line": "CHEETAH 1800.0 2.3 4.5 1.6 0.0 0.0 -0.2 75 0.65 0.9 0.47 5 200.0 28.0 R P 8.0 0.5 0 35.0 1.4 0.20 0.25 0.60 35000 0.28 -0.12 0.5 0.3 100 1 1"
+   },
+   "col": "betalcs/cols/cheetah.col",
+   "wheel": "250",
+   "wheelScale": 0.78,
+   "colourIndices": [
+    [
+     1,
+     70
+    ],
+    [
+     1,
+     76
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "origin": "lcs"
+  },
+  {
+   "id": 5870,
+   "model": "saalpha",
+   "key": "OCSAALP",
+   "handlingName": "SAALPHA",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-AlPHA.7z/alpha.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-AlPHA.7z/alpha.txd",
+   "ide": "sentinel",
+   "name": [
+    "Alpha",
+    "Alpha"
+   ],
+   "class": "richfamily",
+   "freq": 3,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1500,
+    "vcSpeed": 200,
+    "vcAccel": 29,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "sport",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.68
+  },
+  {
+   "id": 5871,
+   "model": "sabuffal",
+   "key": "OCSABUF",
+   "handlingName": "SABUFFAL",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-Buffalo.7z/buffalo.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-Buffalo.7z/buffalo.txd",
+   "ide": "sentinel",
+   "name": [
+    "Buffalo",
+    "Buffalo"
+   ],
+   "class": "richfamily",
+   "freq": 3,
+   "handling": {
+    "base": "PHEONIX",
+    "mass": 1500,
+    "vcSpeed": 186,
+    "vcAccel": 30,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "muscle",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.7
+  },
+  {
+   "id": 5872,
+   "model": "sabullet",
+   "key": "OCSABUL",
+   "handlingName": "SABULLET",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-SA Bullet.7z/bullet.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-SA Bullet.7z/bullet.txd",
+   "ide": "sentinel",
+   "name": [
+    "Bullet",
+    "Bullet"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "base": "CHEETAH",
+    "mass": 1200,
+    "vcSpeed": 230,
+    "vcAccel": 33,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "sport",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "250",
+   "wheelScale": 0.7
+  },
+  {
+   "id": 5873,
+   "model": "saclub",
+   "key": "OCSACLB",
+   "handlingName": "SACLUB",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-Club.7z/club.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-Club.7z/club.txd",
+   "ide": "sentinel",
+   "name": [
+    "Club",
+    "Club"
+   ],
+   "class": "normal",
+   "freq": 3,
+   "handling": {
+    "base": "BLISTAC",
+    "mass": 1400,
+    "vcSpeed": 185,
+    "vcAccel": 28,
+    "drive": "F",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "family80",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.65
+  },
+  {
+   "id": 5874,
+   "model": "saeuros",
+   "key": "OCSAEUR",
+   "handlingName": "SAEUROS",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-Euros.7z/euros.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-Euros.7z/euros.txd",
+   "ide": "sentinel",
+   "name": [
+    "Euros",
+    "Euros"
+   ],
+   "class": "richfamily",
+   "freq": 3,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1500,
+    "vcSpeed": 200,
+    "vcAccel": 29,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "sport",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "250",
+   "wheelScale": 0.7
+  },
+  {
+   "id": 5875,
+   "model": "saflash",
+   "key": "OCSAFLS",
+   "handlingName": "SAFLASH",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-Flash.7z/flash.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-Flash.7z/flash.txd",
+   "ide": "sentinel",
+   "name": [
+    "Flash",
+    "Flash"
+   ],
+   "class": "normal",
+   "freq": 3,
+   "handling": {
+    "base": "BLISTAC",
+    "mass": 1200,
+    "vcSpeed": 185,
+    "vcAccel": 29,
+    "drive": "F",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "jap",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.64
+  },
+  {
+   "id": 5876,
+   "model": "sajester",
+   "key": "OCSAJST",
+   "handlingName": "SAJESTER",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-jester.7z/jester.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-jester.7z/jester.txd",
+   "ide": "sentinel",
+   "name": [
+    "Jester",
+    "Jester"
+   ],
+   "class": "richfamily",
+   "freq": 3,
+   "handling": {
+    "base": "BLISTAC",
+    "mass": 1500,
+    "vcSpeed": 200,
+    "vcAccel": 31,
+    "drive": "F",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "jap",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.68
+  },
+  {
+   "id": 5877,
+   "model": "sasupgt",
+   "key": "OCSASGT",
+   "handlingName": "SASUPGT",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/Ken-Super GT.7z/super-GT.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/Ken-Super GT.7z/super-GT.txd",
+   "ide": "sentinel",
+   "name": [
+    "Super GT",
+    "Super GT"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "base": "CHEETAH",
+    "mass": 1400,
+    "vcSpeed": 210,
+    "vcAccel": 30,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "sport",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "250",
+   "wheelScale": 0.68
+  },
+  {
+   "id": 5878,
+   "model": "saturism",
+   "key": "OCSATUR",
+   "handlingName": "SATURISM",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-Turismo.7z/turismo.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-Turismo.7z/turismo.txd",
+   "ide": "sentinel",
+   "name": [
+    "Turismo",
+    "Turismo"
+   ],
+   "class": "executive",
+   "freq": 3,
+   "handling": {
+    "base": "INFERNUS",
+    "mass": 1400,
+    "vcSpeed": 240,
+    "vcAccel": 32,
+    "drive": "4",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "ferrari",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "250",
+   "wheelScale": 0.75
+  },
+  {
+   "id": 5879,
+   "model": "sauranus",
+   "key": "OCSAURA",
+   "handlingName": "SAURANUS",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-Ursnus.7z/uranus.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-Ursnus.7z/uranus.txd",
+   "ide": "sentinel",
+   "name": [
+    "Uranus",
+    "Uranus"
+   ],
+   "class": "normal",
+   "freq": 3,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1400,
+    "vcSpeed": 175,
+    "vcAccel": 27,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "jap",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.66
+  },
+  {
+   "id": 5880,
+   "model": "sazr350",
+   "key": "OCSAZR",
+   "handlingName": "SAZR350",
+   "source": "sa",
+   "dff": "Sa Sports car Pack MVl for Vc/KenR-ZR350.7z/zr350.dff",
+   "txd": "Sa Sports car Pack MVl for Vc/KenR-ZR350.7z/zr350.txd",
+   "ide": "sentinel",
+   "name": [
+    "ZR-350",
+    "ZR-350"
+   ],
+   "class": "richfamily",
+   "freq": 3,
+   "handling": {
+    "base": "SENTINEL",
+    "mass": 1400,
+    "vcSpeed": 205,
+    "vcAccel": 31,
+    "drive": "R",
+    "gears": 5
+   },
+   "sa": true,
+   "palette": "sport",
+   "origin": "sa",
+   "sharedTxd": "Sa Sports car Pack MVl for Vc/sa_vehicle.txd",
+   "wheel": "254",
+   "wheelScale": 0.68
+  },
+  {
+   "id": 5885,
+   "model": "lcsballot",
+   "key": "OCLBALL",
+   "handlingName": "LBALLOT",
+   "source": "lcs",
+   "dff": "Vehicles/ballot.dff",
+   "txd": "Vehicles/ballot.txd",
+   "ide": "pony",
+   "name": [
+    "Ballot Van",
+    "Fourgon électoral"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "base": "PONY"
+   },
+   "baseColours": "pony",
+   "origin": "lcs"
+  },
+  {
+   "id": 5886,
+   "model": "lcsbelly",
+   "key": "OCLBELY",
+   "handlingName": "LBELLY",
+   "source": "lcs",
+   "dff": "Vehicles/bellyup.dff",
+   "txd": "Vehicles/bellyup.txd",
+   "ide": "mule",
+   "name": [
+    "Belly-Up",
+    "Belly-Up"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "base": "MULE"
+   },
+   "baseColours": "mule",
+   "origin": "lcs"
+  },
+  {
+   "id": 5887,
+   "model": "lcsblista",
+   "key": "OCLBLIS",
+   "handlingName": "LBLISTA",
+   "source": "lcs",
+   "dff": "Vehicles/blista.dff",
+   "txd": "Vehicles/blista.txd",
+   "ide": "blistac",
+   "name": [
+    "Blista",
+    "Blista"
+   ],
+   "class": "poorfamily",
+   "freq": 4,
+   "handling": {
+    "base": "BLISTAC"
+   },
+   "baseColours": "blistac",
+   "origin": "lcs"
+  },
+  {
+   "id": 5888,
+   "model": "lcsborgn",
+   "key": "OCLBORG",
+   "handlingName": "LBORGN",
+   "source": "lcs",
+   "dff": "Vehicles/borgnine.dff",
+   "txd": "Vehicles/borgnine.txd",
+   "ide": "taxi",
+   "name": [
+    "Borgnine",
+    "Borgnine"
+   ],
+   "class": "taxi",
+   "freq": 4,
+   "handling": {
+    "base": "TAXI"
+   },
+   "baseColours": "taxi",
+   "origin": "lcs",
+   "role": "taxi"
+  },
+  {
+   "id": 5889,
+   "model": "lcscampv",
+   "key": "OCLCAMP",
+   "handlingName": "LCAMPV",
+   "source": "lcs",
+   "dff": "Vehicles/campvan.dff",
+   "txd": "Vehicles/campvan.txd",
+   "ide": "rumpo",
+   "name": [
+    "Campaign Rumpo",
+    "Rumpo de campagne"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "RUMPO"
+   },
+   "baseColours": "rumpo",
+   "origin": "lcs"
+  },
+  {
+   "id": 5890,
+   "model": "lcscartl",
+   "key": "OCLCART",
+   "handlingName": "LCARTL",
+   "source": "lcs",
+   "dff": "Vehicles/columb.dff",
+   "txd": "Vehicles/columb.txd",
+   "ide": "washing",
+   "name": [
+    "Cartel Cruiser",
+    "Cartel Cruiser"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "WASHING"
+   },
+   "baseColours": "washing",
+   "origin": "lcs"
+  },
+  {
+   "id": 5891,
+   "model": "lcsdiabl",
+   "key": "OCLDIAB",
+   "handlingName": "LDIABL",
+   "source": "lcs",
+   "dff": "Vehicles/diablos.dff",
+   "txd": "Vehicles/diablos.txd",
+   "ide": "stallion",
+   "name": [
+    "Diablo Stallion",
+    "Diablo Stallion"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "STALLION"
+   },
+   "baseColours": "stallion",
+   "origin": "lcs"
+  },
+  {
+   "id": 5892,
+   "model": "lcsforel",
+   "key": "OCLFORE",
+   "handlingName": "LFOREL",
+   "source": "lcs",
+   "dff": "Vehicles/forelli_car.dff",
+   "txd": "Vehicles/forelli_car.txd",
+   "ide": "admiral",
+   "name": [
+    "Forelli Exsess",
+    "Forelli Exsess"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "ADMIRAL"
+   },
+   "baseColours": "admiral",
+   "origin": "lcs"
+  },
+  {
+   "id": 5893,
+   "model": "lcshoods",
+   "key": "OCLHOOD",
+   "handlingName": "LHOODS",
+   "source": "lcs",
+   "dff": "Vehicles/hoods.dff",
+   "txd": "Vehicles/hoods.txd",
+   "ide": "rumpo",
+   "name": [
+    "Hoods Rumpo XL",
+    "Hoods Rumpo XL"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "RUMPO"
+   },
+   "baseColours": "rumpo",
+   "origin": "lcs"
+  },
+  {
+   "id": 5894,
+   "model": "lcsthund",
+   "key": "OCLTHUN",
+   "handlingName": "LTHUND",
+   "source": "lcs",
+   "dff": "Vehicles/hotrod.dff",
+   "txd": "Vehicles/hotrod.txd",
+   "ide": "stallion",
+   "name": [
+    "Thunder-Rodd",
+    "Thunder-Rodd"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "STALLION"
+   },
+   "baseColours": "stallion",
+   "origin": "lcs"
+  },
+  {
+   "id": 5895,
+   "model": "lcskurum",
+   "key": "OCLKURU",
+   "handlingName": "LKURUM",
+   "source": "lcs",
+   "dff": "Vehicles/kuruma.dff",
+   "txd": "Vehicles/kuruma.txd",
+   "ide": "admiral",
+   "name": [
+    "Kuruma",
+    "Kuruma"
+   ],
+   "class": "normal",
+   "freq": 4,
+   "handling": {
+    "base": "ADMIRAL"
+   },
+   "baseColours": "admiral",
+   "origin": "lcs"
+  },
+  {
+   "id": 5896,
+   "model": "lcsleone",
+   "key": "OCLLEON",
+   "handlingName": "LLEONE",
+   "source": "lcs",
+   "dff": "Vehicles/mafia.dff",
+   "txd": "Vehicles/mafia.txd",
+   "ide": "sentinel",
+   "name": [
+    "Leone Sentinel",
+    "Sentinel Leone"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "SENTINEL"
+   },
+   "baseColours": "sentinel",
+   "origin": "lcs"
+  },
+  {
+   "id": 5897,
+   "model": "lcswongs",
+   "key": "OCLWONG",
+   "handlingName": "LWONGS",
+   "source": "lcs",
+   "dff": "Vehicles/mrwongs.dff",
+   "txd": "Vehicles/mrwongs.txd",
+   "ide": "mule",
+   "name": [
+    "Mr. Wong's",
+    "Mr. Wong's"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "MULE"
+   },
+   "baseColours": "mule",
+   "origin": "lcs"
+  },
+  {
+   "id": 5898,
+   "model": "lcspanla",
+   "key": "OCLPANL",
+   "handlingName": "LPANLA",
+   "source": "lcs",
+   "dff": "Vehicles/panlant.dff",
+   "txd": "Vehicles/panlant.txd",
+   "ide": "pony",
+   "name": [
+    "Panlantic",
+    "Panlantic"
+   ],
+   "class": "worker",
+   "freq": 4,
+   "handling": {
+    "base": "PONY"
+   },
+   "baseColours": "pony",
+   "origin": "lcs"
+  },
+  {
+   "id": 5899,
+   "model": "lcssinda",
+   "key": "OCLSIND",
+   "handlingName": "LSINDA",
+   "source": "lcs",
+   "dff": "Vehicles/sindacco_car.dff",
+   "txd": "Vehicles/sindacco_car.txd",
+   "ide": "washing",
+   "name": [
+    "Sindacco Argento",
+    "Sindacco Argento"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "WASHING"
+   },
+   "baseColours": "washing",
+   "origin": "lcs"
+  },
+  {
+   "id": 5900,
+   "model": "lcsyakuz",
+   "key": "OCLYAKU",
+   "handlingName": "LYAKUZ",
+   "source": "lcs",
+   "dff": "Vehicles/yakuza.dff",
+   "txd": "Vehicles/yakuza.txd",
+   "ide": "stinger",
+   "name": [
+    "Yakuza Stinger",
+    "Yakuza Stinger"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "STINGER"
+   },
+   "baseColours": "stinger",
+   "origin": "lcs"
+  },
+  {
+   "id": 5901,
+   "model": "lcsyardi",
+   "key": "OCLYARD",
+   "handlingName": "LYARDI",
+   "source": "lcs",
+   "dff": "Vehicles/yardie.dff",
+   "txd": "Vehicles/yardie.txd",
+   "ide": "voodoo",
+   "name": [
+    "Yardie Lobo",
+    "Yardie Lobo"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "handling": {
+    "base": "VOODOO"
+   },
+   "baseColours": "voodoo",
+   "origin": "lcs"
+  }
+ ]
+}

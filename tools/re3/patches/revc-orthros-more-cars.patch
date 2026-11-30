@@ -1,0 +1,812 @@
+diff --git a/src/control/CarAI.cpp b/src/control/CarAI.cpp
+index c8230d4d..26470561 100644
+--- a/src/control/CarAI.cpp
++++ b/src/control/CarAI.cpp
+@@ -19,6 +19,7 @@
+ #include "Vehicle.h"
+ #include "World.h"
+ #include "ZoneCull.h"
++#include "orthros_vehicles.h"
+ 
+ #define DISTANCE_TO_SWITCH_DISTANCE_GOTO 20.0f
+ 
+@@ -537,7 +538,7 @@ void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle)
+ 	if (pVehicle->bOccupantsHaveBeenGenerated)
+ 		return;
+ 	pVehicle->bOccupantsHaveBeenGenerated = true;
+-	switch (pVehicle->GetModelIndex()){
++	switch (VEHICLE_ROLE(pVehicle->GetModelIndex())){
+ 	case MI_FBIRANCH:
+ 	case MI_ENFORCER:
+ 		pVehicle->SetUpDriver();
+@@ -584,7 +585,7 @@ void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
+ {
+ 	if (pVehicle->pDriver){
+ 		pVehicle->pDriver->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
+-		switch (pVehicle->GetModelIndex()) {
++		switch (VEHICLE_ROLE(pVehicle->GetModelIndex())) {
+ 		case MI_FIRETRUCK:
+ 		case MI_FBICAR:
+ 		case MI_ENFORCER:
+@@ -611,7 +612,7 @@ void CCarAI::TellOccupantsToFleeCar(CVehicle* pVehicle)
+ {
+ 	if (pVehicle->pDriver && !pVehicle->pDriver->IsPlayer()) {
+ 		pVehicle->pDriver->SetObjective(OBJECTIVE_FLEE_ON_FOOT_TILL_SAFE);
+-		switch (pVehicle->GetModelIndex()) {
++		switch (VEHICLE_ROLE(pVehicle->GetModelIndex())) {
+ 		case MI_FIRETRUCK:
+ 		case MI_FBIRANCH:
+ 		case MI_ENFORCER:
+diff --git a/src/control/CarCtrl.cpp b/src/control/CarCtrl.cpp
+index efc36995..7486391a 100644
+--- a/src/control/CarCtrl.cpp
++++ b/src/control/CarCtrl.cpp
+@@ -37,6 +37,7 @@
+ #include "World.h"
+ #include "Zones.h"
+ #include "Pickups.h"
++#include "orthros_vehicles.h"
+ 
+ #define DISTANCE_TO_SPAWN_ROADBLOCK_PEDS (51.0f)
+ #define DISTANCE_TO_SCAN_FOR_DANGER (14.0f)
+@@ -879,13 +880,26 @@ CCarCtrl::ChoosePoliceCarModel(void)
+ 		return ((CGeneral::GetRandomNumber() & 0xF) == 0) ? MI_ENFORCER : MI_POLICE;
+ 	if (FindPlayerPed()->m_pWanted->AreFbiRequired() &&
+ 		CStreaming::HasModelLoaded(MI_FBIRANCH) &&
+-		CStreaming::HasModelLoaded(MI_FBI))
++		CStreaming::HasModelLoaded(MI_FBI)) {
++#ifdef ORTHROS_EXTRAS
++		// (an added FBI car now and then, when loaded: orthros_vehicles.h)
++		int32 fbi = CGeneral::GetRandomNumber() % 3 == 0 ? OrthrosExtras::PatrolModel(MI_FBIRANCH) : -1;
++		if (fbi >= 0)
++			return fbi;
++#endif
+ 		return MI_FBIRANCH;
++	}
+ 	if (FindPlayerPed()->m_pWanted->AreArmyRequired() &&
+ 		CStreaming::HasModelLoaded(MI_RHINO) &&
+ 		CStreaming::HasModelLoaded(MI_BARRACKS) &&
+ 		CStreaming::HasModelLoaded(MI_ARMY))
+ 		return CGeneral::GetRandomTrueFalse() ? MI_BARRACKS : MI_RHINO;
++#ifdef ORTHROS_EXTRAS
++	// (an added patrol car now and then, when loaded: orthros_vehicles.h)
++	int32 patrol = CGeneral::GetRandomNumber() % 3 == 0 ? OrthrosExtras::PatrolModel(MI_POLICE) : -1;
++	if (patrol >= 0)
++		return patrol;
++#endif
+ 	return MI_POLICE;
+ }
+ 
+@@ -900,6 +914,13 @@ CCarCtrl::ChooseGangCarModel(int32 gang)
+ void
+ CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
+ {
++#ifdef ORTHROS_EXTRAS
++	// (a class already full keeps its models: the added vehicle is simply not in its traffic)
++	if(TotalNumOfCarsOfRating[vehclass] >= MAX_CAR_MODELS_IN_ARRAY){
++		debug("traffic class %d full: model %d left out\n", vehclass, id);
++		return;
++	}
++#endif
+ 	assert(TotalNumOfCarsOfRating[vehclass] < MAX_CAR_MODELS_IN_ARRAY);
+ 	CarArrays[vehclass][TotalNumOfCarsOfRating[vehclass]++] = id;
+ }
+@@ -3203,7 +3224,18 @@ void CCarCtrl::GenerateEmergencyServicesCar(void)
+ 					CStreaming::RequestModel(MI_AMBULAN, STREAMFLAGS_DEPENDENCY);
+ 					CStreaming::RequestModel(MI_MEDIC, STREAMFLAGS_DONT_REMOVE);
+ 					if (CStreaming::HasModelLoaded(MI_AMBULAN) && CStreaming::HasModelLoaded(MI_MEDIC)){
+-						if (GenerateOneEmergencyServicesCar(MI_AMBULAN, pNearestAccident->m_pVictim->GetPosition())){
++						int32 ambulance = MI_AMBULAN;
++#ifdef ORTHROS_EXTRAS
++						// (an added ambulance now and then, when loaded: orthros_vehicles.h)
++						if (CGeneral::GetRandomTrueFalse()) {
++							int32 added = OrthrosExtras::PatrolModel(MI_AMBULAN);
++							if (added >= 0)
++								ambulance = added;
++							else
++								OrthrosExtras::RequestPatrolModel(MI_AMBULAN, STREAMFLAGS_DEPENDENCY);
++						}
++#endif
++						if (GenerateOneEmergencyServicesCar(ambulance, pNearestAccident->m_pVictim->GetPosition())){
+ 							LastTimeAmbulanceCreated = CTimer::GetTimeInMilliseconds();
+ 						}
+ 					}
+diff --git a/src/control/Darkel.cpp b/src/control/Darkel.cpp
+index 9802fd30..9083effa 100644
+--- a/src/control/Darkel.cpp
++++ b/src/control/Darkel.cpp
+@@ -179,6 +179,11 @@ CDarkel::Init()
+ uint16
+ CDarkel::QueryModelsKilledByPlayer(int32 modelId)
+ {
++#ifdef ORTHROS_EXTRAS
++	// (the table counts the game's own models: an added vehicle, past it, has none)
++	if(modelId < 0 || modelId >= NUM_DEFAULT_MODELS)
++		return 0;
++#endif
+ 	return RegisteredKills[modelId];
+ }
+ 
+@@ -210,6 +215,9 @@ CDarkel::RegisterCarBlownUpByPlayer(CVehicle *vehicle)
+ 			DMAudio.PlayFrontEndSound(SOUND_RAMPAGE_CAR_BLOWN, 0);
+ 		}
+ 	}
++#ifdef ORTHROS_EXTRAS
++	if(vehicle->GetModelIndex() < NUM_DEFAULT_MODELS)
++#endif
+ 	RegisteredKills[vehicle->GetModelIndex()]++;
+ 	switch (vehicle->GetVehicleAppearance()) {
+ 	case VEHICLE_APPEARANCE_CAR:
+@@ -253,6 +261,9 @@ CDarkel::RegisterKillByPlayer(CPed *victim, eWeaponType weapon, bool headshot)
+ 		}
+ 	}
+ 	CStats::PeopleKilledByPlayer++;
++#ifdef ORTHROS_EXTRAS
++	if(victim->GetModelIndex() < NUM_DEFAULT_MODELS)
++#endif
+ 	RegisteredKills[victim->GetModelIndex()]++;
+ 	CStats::PedsKilledOfThisType[victim->bChrisCriminal ? PEDTYPE_CRIMINAL : victim->m_nPedType]++;
+ 	if (headshot)
+diff --git a/src/core/Streaming.cpp b/src/core/Streaming.cpp
+index 1a23716c..4adbadfb 100644
+--- a/src/core/Streaming.cpp
++++ b/src/core/Streaming.cpp
+@@ -37,6 +37,7 @@
+ #include "Font.h"
+ #include "Frontend.h"
+ #include "VarConsole.h"
++#include "orthros_vehicles.h"
+ 
+ bool CStreaming::ms_disableStreaming;
+ bool CStreaming::ms_bLoadingBigModel;
+@@ -1653,6 +1654,10 @@ CStreaming::StreamVehiclesAndPeds(void)
+ 			SetModelIsDeletable(MI_SWAT);
+ 	}
+ 
++#ifdef ORTHROS_EXTRAS
++	// the added patrol cars (orthros_vehicles.h): one asked for now and then, as the traffic's models are — deletable
++	OrthrosExtras::StreamPatrols(FindPlayerPed()->m_pWanted->AreFbiRequired());
++#endif
+ 	if(FindPlayerPed()->m_pWanted->AreFbiRequired()){
+ 		RequestModel(MI_FBIRANCH, STREAMFLAGS_DONT_REMOVE);
+ 		RequestModel(MI_FBI, STREAMFLAGS_DONT_REMOVE);
+diff --git a/src/core/config.h b/src/core/config.h
+index c8720d22..f8117ac2 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -51,7 +51,11 @@ enum Config {
+ 	NUMOBJECTS = 460,
+ 	NUMDUMMIES = 2340,
+ 	NUMAUDIOSCRIPTOBJECTS = 192,
++#ifdef ORTHROS_EXTRAS
++	NUMCOLMODELS = 5000,	// Orthros: the added vehicles' collisions (the game's levels hold about 4,250 — orthros_vehicles.h)
++#else
+ 	NUMCOLMODELS = 4400,
++#endif
+ 	NUMCUTSCENEOBJECTS = 50,	// not a pool in VC
+ 
+ 	NUMANIMBLOCKS = 35,
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 074264db..999ea86b 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -394,7 +394,7 @@ KnowVehicles(void)
+ 		data.brake[v] = h->fBrakeDeceleration;
+ 		data.grip[v] = h->fTractionMultiplier;
+ 		if (air) {
+-			tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer((uint8)mi->m_handlingId);
++			tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer(mi->m_handlingId);
+ 			data.power[v] = f ? f->fThrust : 0.0f;
+ 			if (PlanePower(data.model[v]) >= 0.0f) // (Orthros' planes: their thrust on the helicopters' scale)
+ 				data.power[v] = PlanePower(data.model[v]);
+diff --git a/src/extras/orthros_mods.cpp b/src/extras/orthros_mods.cpp
+index d8b18cc2..f7d91294 100644
+--- a/src/extras/orthros_mods.cpp
++++ b/src/extras/orthros_mods.cpp
+@@ -214,8 +214,8 @@ static struct {
+ static void
+ VehicleLine(char *text)
+ {
+-	char *f[6] = {};
+-	const int32 n = Fields(text, f, 6);
++	char *f[8] = {};
++	const int32 n = Fields(text, f, 8);
+ 	if (strcmp(f[0], "kind") == 0 && n >= 6 && added.numKinds < MAX_KINDS) {
+ 		Kind &k = added.kinds[added.numKinds++];
+ 		Copy(k.id, sizeof(k.id), f[1]);
+@@ -229,6 +229,8 @@ VehicleLine(char *text)
+ 		Copy(v.kind, sizeof(v.kind), f[2]);
+ 		Copy(v.sound, sizeof(v.sound), f[3]);
+ 		Copy(v.notes, sizeof(v.notes), n >= 5 ? f[4] : "");
++		Copy(v.role, sizeof(v.role), n >= 6 ? f[5] : "");
++		v.patrol = n >= 7 && f[6][0] == '1';
+ 	}
+ }
+ 
+diff --git a/src/extras/orthros_mods.h b/src/extras/orthros_mods.h
+index 041c19d9..c81edc3e 100644
+--- a/src/extras/orthros_mods.h
++++ b/src/extras/orthros_mods.h
+@@ -15,7 +15,8 @@
+ //       kind|<id>|<tab, English>|<tab, French>|<heading, English>|<heading, French>
+ //       vehicle|<model>|<kind: a garage's own (sport, muscle, saloon, suv, van, truck, service, taxi, special, race,
+ //               bike, boat, air) or an added one>|<the original vehicle whose sounds it makes>|<notes: the garage's
+-//               note ids, comma-separated, or nothing>
++//               note ids, comma-separated, or nothing>[|<role: a vanilla vehicle it plays>|<patrol: 1, on the streets
++//               in that one's place>] (the more cars', orthros_vehicles.h)
+ //   - data/orthros/skins.dat: skins added to the shared list (mmo_skins.cpp: the dressing, the lobby's picker), read
+ //     there — "skin|<model>|<category>|<m or f>|<English>|<French>", special models of the mods' images;
+ //   - handling.cfg: names the game does not know are handlings of their own (cHandlingDataMgr::FindOrAddHandling).
+@@ -29,7 +30,9 @@ namespace OrthrosMods
+ 	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6 };
+ 
+ 	struct Kind { char id[16]; char tab[2][32]; char heading[2][64]; };
+-	struct Vehicle { char model[24]; char kind[16]; char sound[24]; char notes[96]; };
++	// (role, patrol: the more cars' — orthros_vehicles.h —, after the notes: the vanilla vehicle it plays where the game
++	// tells vehicles by their model, and whether it takes that one's place on the streets)
++	struct Vehicle { char model[24]; char kind[16]; char sound[24]; char notes[96]; char role[24]; bool patrol; };
+ 
+ 	// From CGame::Initialise, after DEFAULT.DAT: data/orthros/mods.dat loaded as a level file, if there.
+ 	void LoadLevel(void);
+diff --git a/src/extras/orthros_vehicles.cpp b/src/extras/orthros_vehicles.cpp
+new file mode 100644
+index 00000000..462833b5
+--- /dev/null
++++ b/src/extras/orthros_vehicles.cpp
+@@ -0,0 +1,98 @@
++// The roles of the vehicles added to the game (orthros_vehicles.h).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_vehicles.h"
++#include "orthros_mods.h"
++#include "General.h"
++#include "ModelInfo.h"
++#include "ModelIndices.h"
++#include "Streaming.h"
++#include "Timer.h"
++
++namespace OrthrosExtras
++{
++// (each model's role and patrol, known once — asked every frame by the police's and the audio's code)
++static struct {
++	bool known;
++	int16 role[MODELINFOSIZE];	// the role's model +1; 0: none
++	bool patrol[MODELINFOSIZE];
++	int16 patrols[64];
++	int32 numPatrols;
++} roles;
++
++static int32
++VehicleModel(const char *name)
++{
++	int32 id = -1;
++	CBaseModelInfo *mi = name[0] ? CModelInfo::GetModelInfo(name, &id) : nil;
++	return mi && mi->GetModelType() == MITYPE_VEHICLE ? id : -1;
++}
++
++static void
++KnowRoles(void)
++{
++	if (roles.known)
++		return;
++	roles.known = true;
++	for (int32 i = 0; i < OrthrosMods::NumVehicles(); i++) {
++		const OrthrosMods::Vehicle *v = OrthrosMods::GetVehicle(i);
++		const int32 mi = VehicleModel(v->model), role = VehicleModel(v->role);
++		if (mi < 0 || role < MI_FIRST_VEHICLE || role > MI_LAST_VEHICLE)
++			continue;
++		roles.role[mi] = role + 1;
++		roles.patrol[mi] = v->patrol;
++		if (v->patrol && roles.numPatrols < (int32)ARRAY_SIZE(roles.patrols))
++			roles.patrols[roles.numPatrols++] = mi;
++	}
++}
++
++int32
++RoleModel(int32 mi)
++{
++	if (mi >= MI_FIRST_VEHICLE && mi <= MI_LAST_VEHICLE)
++		return mi;
++	KnowRoles();
++	return mi >= 0 && mi < MODELINFOSIZE && roles.role[mi] ? roles.role[mi] - 1 : mi;
++}
++
++int32
++PatrolModel(int32 roleMi)
++{
++	KnowRoles();
++	int32 found[16], n = 0;
++	for (int32 i = 0; i < roles.numPatrols && n < (int32)ARRAY_SIZE(found); i++) {
++		const int32 mi = roles.patrols[i];
++		if (roles.role[mi] - 1 == roleMi && CStreaming::HasModelLoaded(mi))
++			found[n++] = mi;
++	}
++	return n ? found[CGeneral::GetRandomNumberInRange(0, n)] : -1;
++}
++
++void
++RequestPatrolModel(int32 roleMi, int32 flags)
++{
++	KnowRoles();
++	int32 found[16], n = 0;
++	for (int32 i = 0; i < roles.numPatrols && n < (int32)ARRAY_SIZE(found); i++)
++		if (roles.role[roles.patrols[i]] - 1 == roleMi)
++			found[n++] = roles.patrols[i];
++	if (n)
++		CStreaming::RequestModel(found[CGeneral::GetRandomNumberInRange(0, n)], flags);
++}
++
++void
++StreamPatrols(bool fbi)
++{
++	static uint32 last;
++	const uint32 now = CTimer::GetTimeInMilliseconds();
++	KnowRoles();
++	if (roles.numPatrols == 0 || (now - last < 20000 && now >= last))
++		return;
++	last = now;
++	RequestPatrolModel(MI_POLICE, 0);
++	if (fbi)
++		RequestPatrolModel(MI_FBIRANCH, 0);
++}
++}
++#endif
+diff --git a/src/extras/orthros_vehicles.h b/src/extras/orthros_vehicles.h
+new file mode 100644
+index 00000000..b951a89d
+--- /dev/null
++++ b/src/extras/orthros_vehicles.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++// The roles of the vehicles added to the game (revc-orthros-more-cars.patch, over Orthros' mods — orthros_mods.h): the
++// game tells its police cars, taxis, ambulances, fire trucks, armoured vans and ice cream vans by their model numbers, in
++// a few dozen places; an added vehicle with a role in data/orthros/vehicles.dat (its sixth field: a vanilla vehicle's
++// model name) is told there as that one — its siren and lights, the cops at its wheel, the crimes its crew sees, a
++// taxi's fares and jump, the freebies of a vehicle the player takes —, and with its seventh field ("1") it takes that
++// one's place on the streets now and then: the police's patrols, the FBI's chase, the ambulances sent to an accident.
++// Its sounds stay the mods' (vehicles.dat's fourth field). Nothing changes for the game's own vehicles.
++
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++// (the role a model plays where the game tells vehicles by their model; the model itself without Orthros' additions)
++#define VEHICLE_ROLE(mi) OrthrosExtras::RoleModel(mi)
++
++namespace OrthrosExtras
++{
++	// The vanilla vehicle whose part an added one plays, else the model itself.
++	int32 RoleModel(int32 mi);
++	// An added vehicle whose role is roleMi and that may take its place on the streets: one loaded, chosen at random,
++	// or -1; RequestPatrolModel asks the streaming for one.
++	int32 PatrolModel(int32 roleMi);
++	void RequestPatrolModel(int32 roleMi, int32 flags);
++	// Called with the streaming's vehicles (CStreaming::StreamVehiclesAndPeds): every 20 s of play, an added police
++	// patrol car asked for (an FBI one too while the FBI chases the player), deletable as the traffic's models are.
++	void StreamPatrols(bool fbi);
++}
++#else
++#define VEHICLE_ROLE(mi) (mi)
++#endif
+diff --git a/src/modelinfo/VehicleModelInfo.cpp b/src/modelinfo/VehicleModelInfo.cpp
+index 5b75a834..084f61fc 100644
+--- a/src/modelinfo/VehicleModelInfo.cpp
++++ b/src/modelinfo/VehicleModelInfo.cpp
+@@ -528,9 +528,17 @@ GetOkAndDamagedAtomicCB(RwObject *object, void *data)
+ }
+ 
+ #ifdef ORTHROS_EXTRAS
+-// Orthros' mods (orthros_mods.h): a model with wheels of its own — the convention of DMagic1's wheel mod for Vice City:
+-// a frame "wh_lf" (rf, lb, rb, lm, rm) holding the wheel's atomics, a child of "wheel_lf_dummy" — turns them with the
+-// wheel's dummy instead of the generic wheel its definition names (without it, both: the game added the generic one).
++// Orthros' mods (orthros_mods.h): a model with wheels of its own — the convention of DMagic1's wheel mod for Vice City (a
++// frame "wh_lf" — rf, lb, rb, lm, rm — holding the wheel's atomics, a child of "wheel_lf_dummy"), and the other games'
++// models and the mods made from them (the wheel's atomics in a frame under the dummy, named as it may be: "wheel_lf",
++// "wheel"…; San Andreas' have one, under the right front's dummy, which that game copies to the others) — turns them
++// with the wheel's dummy instead of the generic wheel its definition names (without it, both: the game added the
++// generic one). Their geometry is brought from their own frame into the dummy's — modelled as the generic wheels are:
++// the game turns, steers and scales the dummy, wheel scale included —, once for a geometry several wheels share; the
++// atomics then the dummy's own objects, as the game's wheels are (its code finds a wheel there: the wheels-only cheat,
++// the wheel lost in an explosion, the helicopters' hidden wheels), drawn as the vehicle's other parts. What the dummy
++// had of its own (a placeholder some converted models keep there) goes; a dummy without a wheel of its own gets copies
++// of the model's first.
+ struct OwnWheelSearch { const char *name; RwFrame *found; };
+ 
+ static RwFrame*
+@@ -548,6 +556,8 @@ OwnWheelFindCB(RwFrame *frame, void *data)
+ }
+ 
+ struct OwnWheelAtomics { RpAtomic *atomics[8]; int n; };
++// (a model's wheels as its hierarchy is read: its first wheel of its own, the geometries brought into a dummy's frame)
++struct OwnWheels { OwnWheelAtomics first; rw::Geometry *brought[8]; int numBrought; };
+ 
+ static RwObject*
+ OwnWheelAtomicCB(RwObject *object, void *data)
+@@ -558,46 +568,136 @@ OwnWheelAtomicCB(RwObject *object, void *data)
+ 	return object;
+ }
+ 
+-static bool
+-OrthrosOwnWheel(RpClump *clump, RwFrame *dummy, const char *dummyName)
++static RwFrame*
++OwnWheelSubtreeCB(RwFrame *frame, void *data)
+ {
+-	if(strncmp(dummyName, "wheel_", 6) != 0)
+-		return false;
++	RwFrameForAllObjects(frame, OwnWheelAtomicCB, data);
++	RwFrameForAllChildren(frame, OwnWheelSubtreeCB, data);
++	return frame;
++}
++
++// (a wheel dummy's own atomics: those of its "wh_" frame, wherever it is, else those of the frames under it)
++static void
++OwnWheelFind(RpClump *clump, RwFrame *dummy, const char *dummyName, OwnWheelAtomics *own)
++{
++	own->n = 0;
+ 	char name[16];
+ 	snprintf(name, sizeof(name), "wh_%.2s", dummyName + 6);
+ 	OwnWheelSearch search = { name, nil };
+ 	RwFrameForAllChildren(RpClumpGetFrame(clump), OwnWheelFindCB, &search);
+-	if(search.found == nil || search.found == dummy)
+-		return false;
+-	OwnWheelAtomics own = { {}, 0 };
+-	RwFrameForAllObjects(search.found, OwnWheelAtomicCB, &own);
+-	if(own.n == 0)
++	if(search.found && search.found != dummy)
++		RwFrameForAllObjects(search.found, OwnWheelAtomicCB, own);
++	if(own->n == 0)
++		RwFrameForAllChildren(dummy, OwnWheelSubtreeCB, own);
++}
++
++static RpAtomic*
++OwnWheelByDetailCB(RpAtomic *atomic, void *data)
++{
++	RpAtomicCallBackRender cb = RpAtomicGetRenderCallBack(atomic);
++	if(cb == CVisibilityPlugins::RenderVehicleHiDetailCB || cb == CVisibilityPlugins::RenderVehicleHiDetailAlphaCB)
++		*(bool*)data = true;
++	return atomic;
++}
++
++static void
++OwnWheelDrawn(RpClump *clump, RpAtomic *atomic, int32 vehicleType)
++{
++	// (as the vehicle's other parts: at its highest detail when they are drawn by detail — "_hi" parts; the generic
++	// wheels' RenderWheelAtomicCB reads a simple model's levels of detail, which a vehicle's atomic has not —, else as
++	// they are, by its name: a model whose parts are drawn at every distance, as Orthros' planes', keeps its wheels so)
++	if(vehicleType != VEHICLE_TYPE_CAR)
++		return;
++	bool byDetail = false;
++	RpClumpForAllAtomics(clump, OwnWheelByDetailCB, &byDetail);
++	if(!byDetail)
++		return;
++	bool alpha = false;
++	RpGeometryForAllMaterials(RpAtomicGetGeometry(atomic), CVehicleModelInfo::HasAlphaMaterialCB, &alpha);
++	CVisibilityPlugins::SetAtomicRenderCallback(atomic, alpha ? CVisibilityPlugins::RenderVehicleHiDetailAlphaCB :
++		CVisibilityPlugins::RenderVehicleHiDetailCB);
++}
++
++static bool
++OrthrosOwnWheel(RpClump *clump, RwFrame *dummy, const char *dummyName, int32 vehicleType, OwnWheels &wheels)
++{
++	const OwnWheelAtomics &first = wheels.first;
++	if(strncmp(dummyName, "wheel_", 6) != 0)
+ 		return false;
+-	// (their geometry brought from their own frame into the dummy's — DMagic1's frames are the dummies' children at
+-	// rest, modelled as the generic wheels are: the game turns, steers and scales the dummy, wheel scale included —,
+-	// the atomics then the dummy's own objects, as the game's wheels are, drawn as the vehicle's other parts)
++	OwnWheelAtomics own, placeholders = { {}, 0 };
++	OwnWheelFind(clump, dummy, dummyName, &own);
++	if(own.n == 0){
++		if(first.n == 0)
++			return false;
++		// (a copy of the model's first wheel — brought into its own dummy's frame already, or soon: its geometry is
++		// the copy's)
++		for(int i = 0; i < first.n; i++){
++			RpAtomic *copy = RpAtomicClone(first.atomics[i]);
++			RpAtomicSetFrame(copy, dummy);
++			RpClumpAddAtomic(clump, copy);
++			OwnWheelDrawn(clump, copy, vehicleType);
++		}
++		return true;
++	}
++	RwFrameForAllObjects(dummy, OwnWheelAtomicCB, &placeholders);
++	for(int i = 0; i < placeholders.n; i++){
++		bool wheel = false;
++		for(int j = 0; j < own.n; j++)
++			wheel |= own.atomics[j] == placeholders.atomics[i];
++		if(!wheel){
++			RpClumpRemoveAtomic(clump, placeholders.atomics[i]);
++			RpAtomicDestroy(placeholders.atomics[i]);
++		}
++	}
+ 	rw::Matrix inverse, into;
+ 	rw::Matrix::invert(&inverse, RwFrameGetLTM(dummy));
+-	rw::Matrix::mult(&into, RwFrameGetLTM(search.found), &inverse);
+ 	for(int i = 0; i < own.n; i++){
+ 		rw::Geometry *geo = own.atomics[i]->geometry;
+-		geo->lock(rw::Geometry::LOCKALL);
+-		for(int32 m = 0; m < geo->numMorphTargets; m++){
+-			rw::MorphTarget *mt = &geo->morphTargets[m];
+-			if(mt->vertices)
+-				rw::V3d::transformPoints(mt->vertices, mt->vertices, geo->numVertices, &into);
+-			if(mt->normals){
+-				rw::V3d::transformVectors(mt->normals, mt->normals, geo->numVertices, &into);
+-				for(int32 v = 0; v < geo->numVertices; v++)
+-					mt->normals[v] = rw::normalize(mt->normals[v]);
++		bool done = false;
++		for(int j = 0; j < wheels.numBrought; j++)	// (a geometry several dummies' wheels share: brought once)
++			done |= wheels.brought[j] == geo;
++		if(!done && RpAtomicGetFrame(own.atomics[i]) != dummy){
++			rw::Matrix::mult(&into, RwFrameGetLTM(RpAtomicGetFrame(own.atomics[i])), &inverse);
++			geo->lock(rw::Geometry::LOCKALL);
++			for(int32 m = 0; m < geo->numMorphTargets; m++){
++				rw::MorphTarget *mt = &geo->morphTargets[m];
++				if(mt->vertices)
++					rw::V3d::transformPoints(mt->vertices, mt->vertices, geo->numVertices, &into);
++				if(mt->normals){
++					rw::V3d::transformVectors(mt->normals, mt->normals, geo->numVertices, &into);
++					for(int32 v = 0; v < geo->numVertices; v++)
++						mt->normals[v] = rw::normalize(mt->normals[v]);
++				}
++				mt->boundingSphere = mt->calculateBoundingSphere();
+ 			}
+-			mt->boundingSphere = mt->calculateBoundingSphere();
++			geo->unlock();
++			if(wheels.numBrought < (int)ARRAY_SIZE(wheels.brought))
++				wheels.brought[wheels.numBrought++] = geo;
+ 		}
+-		geo->unlock();
+ 		RpAtomicSetFrame(own.atomics[i], dummy);
++		OwnWheelDrawn(clump, own.atomics[i], vehicleType);
+ 	}
+ 	return true;
+ }
++
++// (the model's first wheel of its own, for the dummies without one)
++static void
++OwnWheelFirst(RpClump *clump, RwObjectNameIdAssocation *desc, OwnWheels *wheels)
++{
++	OwnWheelAtomics *first = &wheels->first;
++	first->n = 0;
++	wheels->numBrought = 0;
++	for(int32 i = 0; desc[i].name && first->n == 0; i++){
++		if((desc[i].flags & VEHICLE_FLAG_ADD_WHEEL) == 0 || strncmp(desc[i].name, "wheel_", 6) != 0)
++			continue;
++		RwObjectIdAssociation assoc;
++		assoc.frame = nil;
++		assoc.id = desc[i].hierId;
++		RwFrameForAllChildren(RpClumpGetFrame(clump), CClumpModelInfo::FindFrameFromIdCB, &assoc);
++		if(assoc.frame)
++			OwnWheelFind(clump, assoc.frame, desc[i].name, first);
++	}
++}
+ #endif
+ 
+ void
+@@ -644,6 +744,10 @@ CVehicleModelInfo::PreprocessHierarchy(void)
+ 		}
+ 	}
+ 
++#ifdef ORTHROS_EXTRAS
++	OwnWheels ownWheels;
++	OwnWheelFirst(m_clump, desc, &ownWheels);
++#endif
+ 	for(i = 0; desc[i].name; i++){
+ 		RwObjectIdAssociation assoc;
+ 
+@@ -672,7 +776,7 @@ CVehicleModelInfo::PreprocessHierarchy(void)
+ 
+ 		if(desc[i].flags & VEHICLE_FLAG_ADD_WHEEL){
+ #ifdef ORTHROS_EXTRAS
+-			if(OrthrosOwnWheel(m_clump, assoc.frame, desc[i].name))
++			if(OrthrosOwnWheel(m_clump, assoc.frame, desc[i].name, m_vehicleType, ownWheels))
+ 				continue;
+ #endif
+ 			if(m_wheelId == -1)
+diff --git a/src/peds/Population.cpp b/src/peds/Population.cpp
+index deae9e6f..765b12c0 100644
+--- a/src/peds/Population.cpp
++++ b/src/peds/Population.cpp
+@@ -29,6 +29,7 @@
+ #include "Streaming.h"
+ #include "Clock.h"
+ #include "WaterLevel.h"
++#include "orthros_vehicles.h"
+ 
+ #define MIN_CREATION_DIST		40.0f // not for start of the game (look at the GeneratePedsAtStartOfGame)
+ #define CREATION_RANGE			10.0f // added over the MIN_CREATION_DIST.
+@@ -815,7 +816,7 @@ CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
+ 	int preferredModel;
+ 
+ 	CTheZones::GetZoneInfoForTimeOfDay(&coors, &zoneInfo);
+-	switch (car->GetModelIndex()) {
++	switch (VEHICLE_ROLE(car->GetModelIndex())) {
+ 		case MI_FIRETRUCK:
+ 			preferredModel = 0;
+ 			pedType = PEDTYPE_FIREMAN;
+diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
+index 4100b538..e8ec9c82 100644
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -53,6 +53,7 @@
+ #include "Bike.h"
+ #include "Wanted.h"
+ #include "SaveBuf.h"
++#include "orthros_vehicles.h"
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_aircraft.h"
+ #endif
+@@ -216,7 +217,7 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
+ 	m_nNumPassengers = 0;
+ 
+ 	if(m_nDoorLock == CARLOCK_UNLOCKED &&
+-	   (id == MI_POLICE || id == MI_ENFORCER || id == MI_RHINO))
++	   (VEHICLE_ROLE(id) == MI_POLICE || VEHICLE_ROLE(id) == MI_ENFORCER || VEHICLE_ROLE(id) == MI_RHINO))
+ 		m_nDoorLock = CARLOCK_LOCKED_INITIALLY;
+ 
+ 	m_fCarGunLR = 0.0f;
+@@ -325,7 +326,7 @@ CAutomobile::ProcessControl(void)
+ 	// Scan if this car sees the player committing any crimes
+ 	if(GetStatus() != STATUS_ABANDONED && GetStatus() != STATUS_WRECKED &&
+ 	   GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PLAYER_DISABLED){
+-		switch(GetModelIndex())
++		switch(VEHICLE_ROLE(GetModelIndex()))
+ 		case MI_FBIRANCH:
+ 		case MI_POLICE:
+ 		case MI_ENFORCER:
+@@ -2113,7 +2114,7 @@ CAutomobile::PreRender(void)
+ 
+ 
+ 	// Siren and taxi lights
+-	switch(GetModelIndex()){
++	switch(VEHICLE_ROLE(GetModelIndex())){
+ 	case MI_FIRETRUCK:
+ 	case MI_AMBULAN:
+ 	case MI_POLICE:
+@@ -2124,7 +2125,7 @@ CAutomobile::PreRender(void)
+ 			uint8 r2, g2, b2;
+ 			uint8 r, g, b;
+ 
+-			switch(GetModelIndex()){
++			switch(VEHICLE_ROLE(GetModelIndex())){
+ 			case MI_FIRETRUCK:
+ 				pos1 = CVector(1.1f,  1.7f, 2.0f);
+ 				pos2 = CVector(-1.1f, 1.7f, 2.0f);
+diff --git a/src/vehicles/HandlingMgr.cpp b/src/vehicles/HandlingMgr.cpp
+index 1494e3f3..f16131cf 100644
+--- a/src/vehicles/HandlingMgr.cpp
++++ b/src/vehicles/HandlingMgr.cpp
+@@ -467,7 +467,11 @@ cHandlingDataMgr::GetHandlingId(const char *name)
+ }
+ 
+ tFlyingHandlingData*
++#ifdef ORTHROS_EXTRAS
++cHandlingDataMgr::GetFlyingPointer(int32 id)
++#else
+ cHandlingDataMgr::GetFlyingPointer(uint8 id)
++#endif
+ {
+ 	if(id >= HANDLING_SEAPLANE && id <= HANDLING_RCCOPTER)
+ 		return &FlyingHandlingData[id-HANDLING_SEAPLANE];
+@@ -479,7 +483,11 @@ cHandlingDataMgr::GetFlyingPointer(uint8 id)
+ }
+ 
+ tBoatHandlingData*
++#ifdef ORTHROS_EXTRAS
++cHandlingDataMgr::GetBoatPointer(int32 id)
++#else
+ cHandlingDataMgr::GetBoatPointer(uint8 id)
++#endif
+ {
+ 	if(id >= HANDLING_PREDATOR && id <= HANDLING_SEAPLANE)
+ 		return &BoatHandlingData[id-HANDLING_PREDATOR];
+diff --git a/src/vehicles/HandlingMgr.h b/src/vehicles/HandlingMgr.h
+index 682541c1..0da7ce58 100644
+--- a/src/vehicles/HandlingMgr.h
++++ b/src/vehicles/HandlingMgr.h
+@@ -260,7 +260,9 @@ private:
+ public:
+ 	// Orthros' mods (orthros_mods.h): handling.cfg's lines of names the game does not know, the added vehicles', each a
+ 	// handling of its own after the game's (NUMHANDLINGS + n), its bike, flying or boat data beside the game's.
+-	enum { NUMEXTRAHANDLINGS = 120 };
++	// (room for every added vehicle's line — the mods' and the more cars', 2026-11-30: 256, ids past 255: the
++	// accessors below take an int32, not the game's uint8)
++	enum { NUMEXTRAHANDLINGS = 256 };
+ private:
+ 	tHandlingData HandlingData[NUMHANDLINGS + NUMEXTRAHANDLINGS];
+ 	tBikeHandlingData ExtraBikeHandlingData[NUMEXTRAHANDLINGS];
+@@ -287,12 +289,14 @@ public:
+ 	int32 GetHandlingId(const char *name);
+ 	tHandlingData *GetHandlingData(tVehicleType id) { return &HandlingData[id]; }
+ #ifdef ORTHROS_EXTRAS
+-	tBikeHandlingData *GetBikePointer(uint8 id) { return id >= NUMHANDLINGS ? &ExtraBikeHandlingData[id-NUMHANDLINGS] : &BikeHandlingData[id-HANDLING_BIKE]; }
++	tBikeHandlingData *GetBikePointer(int32 id) { return id >= NUMHANDLINGS ? &ExtraBikeHandlingData[id-NUMHANDLINGS] : &BikeHandlingData[id-HANDLING_BIKE]; }
++	tFlyingHandlingData *GetFlyingPointer(int32 id);
++	tBoatHandlingData *GetBoatPointer(int32 id);
+ #else
+ 	tBikeHandlingData *GetBikePointer(uint8 id) { return &BikeHandlingData[id-HANDLING_BIKE]; }
+-#endif
+ 	tFlyingHandlingData *GetFlyingPointer(uint8 id);
+ 	tBoatHandlingData *GetBoatPointer(uint8 id);
++#endif
+ 	bool HasRearWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'F'; }
+ 	bool HasFrontWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'R'; }
+ };
+diff --git a/src/vehicles/Vehicle.cpp b/src/vehicles/Vehicle.cpp
+index 083c344d..fdae11d7 100644
+--- a/src/vehicles/Vehicle.cpp
++++ b/src/vehicles/Vehicle.cpp
+@@ -35,6 +35,7 @@
+ #include "Weather.h"
+ #include "Coronas.h"
+ #include "SaveBuf.h"
++#include "orthros_vehicles.h"
+ 
+ bool CVehicle::bWheelsOnlyCheat;
+ bool CVehicle::bAllDodosCheat;
+@@ -1590,7 +1591,7 @@ CVehicle::ProcessDelayedExplosion(void)
+ bool
+ CVehicle::IsLawEnforcementVehicle(void)
+ {
+-	switch(GetModelIndex()){
++	switch(VEHICLE_ROLE(GetModelIndex())){
+ 	case MI_POLICE:
+ 	case MI_ENFORCER:
+ 	case MI_PREDATOR:
+@@ -1604,10 +1605,19 @@ CVehicle::IsLawEnforcementVehicle(void)
+ 	}
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++bool
++CVehicle::IsTaxi(void)
++{
++	int32 mi = VEHICLE_ROLE(GetModelIndex());
++	return mi == MI_TAXI || mi == MI_CABBIE || mi == MI_ZEBRA || mi == MI_KAUFMAN;
++}
++#endif
++
+ bool
+ CVehicle::UsesSiren(void)
+ {
+-	switch(GetModelIndex()){
++	switch(VEHICLE_ROLE(GetModelIndex())){
+ 	case MI_FIRETRUCK:
+ 	case MI_AMBULAN:
+ 	case MI_FBICAR:
+@@ -1862,7 +1872,7 @@ CVehicle::SetDriver(CPed *driver)
+ 
+ 	if(bFreebies && driver == FindPlayerPed()){
+ 		bFreebies = false;
+-		switch(GetModelIndex()){
++		switch(VEHICLE_ROLE(GetModelIndex())){
+ 		case MI_AMBULAN:
+ 			FindPlayerPed()->m_fHealth = Max(FindPlayerPed()->m_fHealth, Min(FindPlayerPed()->m_fHealth + 20.0f, CWorld::Players[0].m_nMaxHealth));
+ 			break;
+@@ -1951,7 +1961,7 @@ CVehicle::RemoveDriver(void)
+ #endif
+ 		SetStatus(STATUS_ABANDONED);
+ 	if(pDriver == FindPlayerPed()){
+-		if(GetModelIndex() == MI_POLICE && CStreaming::HasModelLoaded(MI_SHOTGUN)){
++		if(VEHICLE_ROLE(GetModelIndex()) == MI_POLICE && CStreaming::HasModelLoaded(MI_SHOTGUN)){
+ 			if(bFreebies){
+ 				if(((CPlayerPed*)pDriver)->DoesPlayerWantNewWeapon(WEAPONTYPE_SHOTGUN, true))
+ 					pDriver->GiveWeapon(WEAPONTYPE_SHOTGUN, 5, true);
+diff --git a/src/vehicles/Vehicle.h b/src/vehicles/Vehicle.h
+index c76045ec..a5f48de7 100644
+--- a/src/vehicles/Vehicle.h
++++ b/src/vehicles/Vehicle.h
+@@ -388,7 +388,12 @@ public:
+ 
+ 	bool IsAlarmOn(void) { return m_nAlarmState != 0 && m_nAlarmState != -1 && GetStatus() != STATUS_WRECKED; }
+ 	CVehicleModelInfo* GetModelInfo() { return (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex()); }
++#ifdef ORTHROS_EXTRAS
++	// (an added vehicle playing a taxi's role too: orthros_vehicles.h)
++	bool IsTaxi(void);
++#else
+ 	bool IsTaxi(void) { return GetModelIndex() == MI_TAXI || GetModelIndex() == MI_CABBIE || GetModelIndex() == MI_ZEBRA || GetModelIndex() == MI_KAUFMAN; }
++#endif
+ 	bool IsLimo(void) { return GetModelIndex() == MI_STRETCH || GetModelIndex() == MI_LOVEFIST; }
+ 	bool IsRealHeli(void) { return !!(pHandling->Flags & HANDLING_IS_HELI); }
+ 	bool IsRealPlane(void) { return !!(pHandling->Flags & HANDLING_IS_PLANE); }

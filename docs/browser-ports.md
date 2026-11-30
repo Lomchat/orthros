@@ -1442,6 +1442,17 @@ build the drive-by's shot, the real buttons, hit B in 5 runs out of 5 (`mmo-chec
 (`vext`; `freevext` 9/9 in 108 and 119 s), Left Alt's press and release kept from the browser (`freevext`). The other failures there were the
 test machine's (0-0.1 frame a second: waits since made longer).
 
+`revc-orthros-more-cars.patch` (2026-11-30) applies after `revc-orthros-key-positions.patch`, `-plus-r24`'s last
+(checked on fresh copies of the pinned sources with `-plus-r24`'s twenty-six patches and `-plus-r23`'s twenty-five: the
+trees built and tested; first written after `-plus-r21`'s twenty-three, the mods' last): what the vehicles of "More cars" (below) need besides the mods', all
+under `ORTHROS_EXTRAS` — the mods' own wheels extended to the wheels under the `wheel_*_dummy` frames (`OrthrosOwnWheel`
+in `CVehicleModelInfo::PreprocessHierarchy`: one mechanism; the special vehicles' planes, their wheels under the
+dummies, drawn the same — `HideGenericWheels` finds no generic wheel left to hide), the roles and
+patrols of added vehicles (`src/extras/orthros_vehicles.h/.cpp`, `VEHICLE_ROLE` in `Vehicle.cpp/.h`, `Automobile.cpp`,
+`Population.cpp`, `CarAI.cpp`, `CarCtrl.cpp`, `Streaming.cpp`; `vehicles.dat`'s role and patrol fields read by
+`orthros_mods.cpp`), the collisions' pool (`config.h`), 256 added handling names and their accessors' `int32` ids
+(`HandlingMgr.h/.cpp`, the garage's call), `CDarkel`'s table guarded (`Darkel.cpp`). Nothing more read at the start.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -2431,7 +2442,8 @@ files: without them the game as it is):
 - A vehicle with wheels of its own — the convention of DMagic1's wheel mod, a Windows plugin: frames `wh_lf`, `wh_rf`,
   `wh_lb`, `wh_rb` holding the wheels' atomics beside the `wheel_*_dummy` frames — has them turn with the dummies instead
   of the generic wheel its definition names (`CVehicleModelInfo::PreprocessHierarchy`: moved under the dummy, where they
-  were). The game's vehicles have no such frames.
+  were). The game's vehicles have no such frames. (`revc-orthros-more-cars.patch` extends it to the other way models
+  have their wheels: "More cars" below.)
 - An added motorbike is ridden as the animations its definition names (`bikeh` a Harley, `bikev` a Vespa, `biked` a dirt
   bike, else a standard one: `CBike::CBike`, which knew only the game's six — a traffic bike of a new number failed its
   assertion, then the game in the rider's animations).
@@ -2454,7 +2466,12 @@ and `data/orthros/`'s files, and `build.json` (each file's size and digest, the 
 recipe give the same bytes; the lightened dictionaries are cached in scratch (minutes in pure Python otherwise). The
 build goes to a new folder; its `data/` and `models/` are copied into `data/games/vice-city-orthros/versions/1.1-orthros/`
 (its `orthros/` kept). Other tools add their part: a source may be a folder another tool made (`{folder}`), and the
-recipe's `weapons` section is `tools/re3/weapons.py`'s (`weapons.add_to_mods`).
+recipe's `weapons` section is `tools/re3/weapons.py`'s (`weapons.add_to_mods`). The recipe's `include` list names its
+fragments, one file a pack beside it (`tools/re3/mods/more-cars.json`), merged after it: their sources, files, images'
+files, kinds and added vehicles; a fragment with a `tool` is that tool's spec (`tools/re3/more_cars.py`: its `fragment`
+makes the files in scratch and returns the part merged); `--include` adds one for a build. Every texture dictionary the
+tool writes is one the game reads (`rwfiles.txd_for_game`: San Andreas' D3D9 natives told the D3D8 way, the device id
+0 — "More cars" below; the mods' own packs had none, 236 dictionaries checked).
 
 **Adding a pack**: download its archive into a new folder of `data/installers/vice-city-mods/` with its `receipt.json`
 (page, URL, bytes, sha256, date); add it to the recipe's `sources` (its archive and digest); then, by kind — a
@@ -2542,6 +2559,146 @@ at the owner's slowest 85 KB/s; read as the game goes and loaded whole in the ba
 compressed (the pedestrians' 24.8 — their models are 37 MB of it raw —, the vehicles' 12.5, the radar's 1.6, the
 world's 1.2, the weapons' 1.0): about 8 minutes at 85 KB/s, a model read on its own as soon as the game asks for it. `src/server/light-copies.js` knows DDS, TGA and ESM only: teaching it the TXD format would
 give slow links lighter dictionaries (the pedestrians' and vehicles' images are the heavy part) — not done.
+
+#### More cars
+
+The research report's selection of cars (`data/proof/vice-city-mods-research-2026-11-30/rapport-voitures-armes.md`, its
+groups 1 to 9; the owner: "ok pour tout, go", 2026-11-30): vehicles added beside the game's and the mods' others, with
+numbers of their own (5800 to 5901; the mods' recipe's from 6000), none a duplicate of the game's, of the mods' (the VCS
+packs, Reimagined, Probe V12) or of each other. They are a pack of the mods' recipe: its fragment
+`tools/re3/mods/more-cars.json` (in its `include` list; each vehicle's archive — `data/installers/vice-city-mods/`, one
+folder an archive with its `receipt.json` — and files, the Vice City vehicle the mod was made to replace, its figures,
+names, colours, kind, traffic class, role), whose tool `tools/re3/more_cars.py` makes the files from the archives as
+downloaded when the mods are built (`mods.py build`, above: the same command; a minute more).
+
+- **What it does to the files** (the archives untrusted: read with the system's libarchive into memory, nothing run; the
+  models rewritten through a RenderWare chunk parser; the same archives give the same bytes): a model of San Andreas
+  gets Vice City's part names (`chassis` → `chassis_hi`, `<part>_ok` / `_dam` → `<part>_hi_ok` / `_hi_dam`: the
+  engine picks a part's detail and damage by these), its light materials (San Andreas' engine colours them by the
+  lights' state: (255,175,0), (0,255,200), (185,255,0), (255,60,0)) plain white, and its embedded collision (COL3, in
+  the clump's extension) taken out and converted; the textures San Andreas keeps in one dictionary for every vehicle
+  (`vehicle.txd`: `vehiclegeneric256`, `vehiclelights128`…) go into `models/orthros/more-cars-generic.txd`, laid over
+  the game's generic dictionary (`TEXDICTION` in `mods.dat`), where the engine looks for a texture a model's own
+  dictionary lacks (EXTENDED_PIPELINES' find callback) — once for the eleven cars instead of 1.7 MB each. Every
+  dictionary is written as the game reads it (`rwfiles.txd_for_game`, the mods' tool's for every dictionary) — its
+  count, its textures, an empty extension —: San Andreas' D3D9 natives made D3D8's (the same pixels, the header told
+  the D3D8 way), the device id after the count Vice City's 0 (the game reads the two as one 32-bit number: D3D9's 2
+  made it 131,072 textures more, "Failed to load saalpha.txd"), nothing after (the 928 S' carried 3.4 MB the game never
+  read); every model its clump alone. A dictionary over 1.5 MB
+  is lightened by the mods' tool (`txdResize`: textures above 512 pixels halved to it, DXT with mipmaps — a car
+  seldom covers 400 pixels of the screen; 17 of the real cars). A vehicle's
+  collision: the mod's own COL1, else San Andreas' converted, else the replaced vehicle's (`vehicles.col`) moved and
+  scaled per axis from that vehicle's body box (its model in `gta3.img`) onto the new body's — the game's car
+  collisions are some 17 spheres and a dozen faces around the body, the wheels its suspension lines. Its IDE line: the
+  replaced vehicle's wheels, animations and level, its extras' rules only if the model has extras, its own traffic
+  class and frequency.
+- **Handling**: the line of a Vice City vehicle of its kind (its suspension, traction, centre of mass, flags), with the
+  real car's mass, its body's size, drive, gears, engine and value, and its top speed and acceleration on the game's
+  scale — the game's Cheetah, a 290 km/h car, has 230: 0.72 × the real top speed + 22 km/h (the Porsche 959's 317 km/h
+  give 250, above the Infernus' 240), the engine's acceleration 15 + 12 × ln(a / 1.5) for a real 0-100 km/h in t s (a
+  = 27.78 / t m/s²: a 10 s saloon 22, a 5 s supercar 31, the 959's 3.7 s 34). The Bully, Warriors and beta LCS packs'
+  own lines are kept (renamed). Each a handling of its own (the mods' added handling names: room raised to 256).
+- **Colours**: the real cars', from palettes of the time (sports, Ferrari, Lamborghini, executive, family, muscle,
+  Japanese, trucks) as the game palette's nearest; a role's vehicle the original's (`carcols.dat`).
+- **Names**: the cars' own, English and French (`text.dat`, keys `OC…`).
+- **The garage**: the real cars in the mods' "Real cars" kind, the other games' in one kind each — LCS, SA, Warriors,
+  Bully (`vehicles.dat`'s kinds: the tabs after the game's) —, their notes the role's (siren, armoured van, the ice cream
+  van's tune).
+- **Roles** (`revc-orthros-more-cars.patch`, `src/extras/orthros_vehicles.h/.cpp`): the game tells its police cars,
+  taxis, ambulances, fire trucks, armoured vans and ice cream van by their model numbers; an added vehicle with a role
+  (`vehicles.dat`'s sixth field, a vanilla vehicle's name) is told there as that one (`VEHICLE_ROLE`): its siren and its
+  lights (`UsesSiren`, `CAutomobile::PreRender`), a police car's eye on the crimes it passes (`ScanForCrimes`), its
+  locked doors, the cops, medics or firemen at its wheel (`CPopulation::AddPedInCar`, `CCarAI::AddPoliceCarOccupants`),
+  what they say leaving it, the law's (`IsLawEnforcementVehicle`: the shared world's law entities too), a taxi's
+  fares, light and jump (`CVehicle::IsTaxi`), the freebies of one the player takes (a police car's shotgun). With its
+  seventh field (`1`) it takes that one's place on the streets now and then: one patrol car in three when an added
+  police car is loaded (`CCarCtrl::ChoosePoliceCarModel`; the streaming asks for one every 20 s of play, deletable as
+  the traffic's), the FBI's chase likewise, an ambulance sent to an accident one time in two (the Ford E-350). Its
+  sounds are the role's (the siren, the tune: `vehicles.dat`'s sound).
+- **Wheels of their own** (`CVehicleModelInfo::PreprocessHierarchy`): the game puts its shared wheel (`wheels.dff`, the
+  IDE's wheel model, scaled by its wheel scale) on each `wheel_*_dummy`; the models made for the other games and most
+  of these mods have their wheels in the model (DMagic1's wheel mod, an ASI, on Windows). One mechanism, the mods'
+  `OrthrosOwnWheel` extended by this patch: a dummy's own wheel is the frame `wh_lf`… beside it (the mods'), else the
+  atomics in the frames under it (these models': at a unit's size as the shared wheel). It is put on the dummy itself
+  (its frames' transform baked into its vertices, once a geometry), where the game's code finds a wheel (the wheels-only
+  cheat, the wheel lost in an explosion, the helicopters' hidden wheels), the dummy turning and scaling it as it does
+  the shared one, drawn as the body; a placeholder the dummy had goes; a model with one wheel (San Andreas': under the
+  right front's dummy) has it copied to the others. The left wheels are the same model turned round, as the game does
+  the shared one. (Never through the shared wheel's `RenderWheelAtomicCB`: it reads a simple model's levels of detail,
+  which a vehicle's atomic has not — a car's own wheel is drawn as its body: at its highest detail,
+  `RenderVehicleHiDetailCB` or its alpha one, when its parts are drawn by detail (`_hi`), else as its parts are, at every
+  distance — the special vehicles' planes.)
+- **Limits** (the patch, over the mods'): the collisions' pool 4,400 → 5,000 (the game's levels hold some 4,250, every
+  added vehicle one more), the added handling names 120 → 256 (their ids past 255: the handling's bike, flying and boat
+  accessors take an `int32`, not the game's `uint8` — the garage's call too), and `CDarkel`'s table of the models the
+  player destroyed (the game's 300 first models; an added vehicle blown up wrote past it) left alone for an added one.
+- **Saves and the shared world**: the added vehicles' numbers are above the game's, so a saved game (its garages hold
+  model numbers) and a shared world load as before; every player gets the same files, the same models under the same
+  numbers; a vehicle is replicated by its number (an added one included: seen by the other players), its role's
+  behaviour everyone's.
+
+**Vehicles added** (86; the archives' pages and digests in `tools/re3/mods/more-cars.json`):
+
+- Real cars of the time (gtaall.com, an archive a car, models made to replace a Vice City vehicle, added under their
+  own numbers): Porsche 959, Ferrari 288 GTO, Lamborghini Jalpa, Porsche 911 Turbo (930), Porsche 928 S, Mercedes 500
+  SEC Koenig, BMW 325i (E30), Mercedes 280 SE (W116), Chevrolet Camaro Z28, Buick Regal, Chevrolet El Camino SS, Lincoln
+  Town Coupe, Ford LTD, Toyota Celica Supra, Toyota Sprinter Trueno AE86, Honda NSX; the services of the time: Dodge
+  Diplomat FBI (role FBI, patrols), Ford E-350 ambulance (role ambulance, sent to accidents), Ford F700 armoured truck
+  (role armoured van), Chevrolet Step Van (ice cream van: its tune), Dodge Monaco taxi (taxi), Jeep Cherokee XJ, Ford
+  Bronco XLT, Dodge Ram; and LibertyCity's Ford LTD Crown Victoria 1983 pack: its saloon, its taxi (the Vice City Cabs
+  livery) and its police car (VCPD; role police, patrols), in the pack's own colours — 27.
+- Liberty City Stories (MAJEST1C_R3's PS2 conversions: the game's wheels, the closest Vice City vehicle's collision fitted
+  and handling): Ballot Van, Belly-Up, Blista, Borgnine (taxi), Campaign Rumpo, Cartel Cruiser, Diablo Stallion, Forelli
+  Exsess, Hoods Rumpo XL, Thunder-Rodd, Kuruma, Leone Sentinel, Mr. Wong's, Panlantic, Sindacco Argento, Yakuza Stinger,
+  Yardie Lobo; its four sports cars — Hellenbach GT, Ghost V8, Deimos SP, Phobos VT — from the leaked beta (the Beta
+  LCS Carpack: photographed beside the final game's of the big pack, as fine, and with their own collisions, handling
+  and Vice City's reflections, its author's; the final ones left out). Left out too: the game's vehicles again, the Toyz
+  van and the hearse (the game's Top Fun and Romero's), the Noodle Boy (the Pizza Boy's), the Ammo truck (VCS'), a
+  helicopter and a boat.
+- San Andreas (KenR's pack, MVL's): Alpha, Buffalo, Bullet, Club, Euros, Flash, Jester, Super GT, Turismo, Uranus,
+  ZR-350 — its Banshee, Blista, Cheetah, Infernus and Sabre left out (the game's names).
+- The Warriors (Qwerty Van Hallen's Xbox conversions, own wheels and collisions): its coupe, cube van, fire truck (fire
+  truck's role), police car (police), the Rogues' car, Sally's car, sedan, truck, the Turnbull ACs' bus, van, wagon —
+  its forklift left out (VCS').
+- Bully (Qwerty Van Hallen's PS2 conversions, own wheels, collisions, handling): 70's Wagon, Bike Cop and the scooter
+  (motorbikes, with bike handling lines of their own), Blue Skies Industrial Truck, Car Green, Delivery Truck, Domestic,
+  Foreign, the go-kart, Limo Taxicab (taxi), the lawn mower, New Coventry Barricade Truck, Police Car (police), School
+  Bus, Stepfather's Car, Truck — its Dozer and Warehouse Forklift left out (VCS' bulldozer and forklift), its Shop
+  Regina and Shop Stallion too (the game's Regina and Stallion by name).
+- In the traffic: the cars of the time and of the other games that fit a street of 1986, at the frequencies of their
+  classes (exotic ones rare), the taxis among the taxis; the heaviest models (over 100,000 triangles: the AE86, the
+  NSX, the Bronco, the Regal) and the police, FBI, ambulance, armoured and ice cream vehicles only through their roles
+  or the garage.
+
+**Weight** (what a player downloads more, in `models/orthros/vehicles.img` — read as the game needs its models, loaded
+whole in the background —, `more-cars-generic.txd` and the data files' lines): 183 MB, about 82 MB compressed
+(deflate; the server sends `/gamez` compressed) — the 27 real cars 165 MB (76 compressed: their models are 30,000 to
+200,000 triangles, an interior and an engine each), the 59 other games' vehicles 18 MB (6). The models themselves cannot
+be lightened without remodelling them; a slow link gets them as the game goes.
+
+**Checked** (2026-11-30; a machine shared with other sessions' checks, load 7 to 41, 0 to 6 frames a second). On
+`-plus-r24` + this patch, the test server's version folder `build/2026-11-30-r23-more-cars` (the mods, the special
+vehicles and these; `-plus-r24`'s game files are `-plus-r23`'s): `morecars` with the Alpha alone (`MORECARS_GARAGE=0`)
+9/9 in 781 s (27 km/h), `freesaves` 17/17 in 180 s. On `-plus-r23` + this patch, the same folder:
+`tools/re3/mmo-check.mjs --scenario morecars --admins ...` (`MORECARS=saalpha,twcoupe`) 21/21 in
+319 s — San Andreas' Alpha (its one wheel copied to the others) and the Warriors' coupe each made, seen by the other
+player as a copy of its number, driven by its own engine (26 and 31 km/h: what the frames let through, not top speeds),
+left; the garage listing 246 vehicles (the game's 100, the mods' 55, the special vehicles' 5, these 86), its "All",
+VCS, Real cars, LCS, SA, Warriors and Bully tabs with their cards' pictures made; `--scenario freesaves` alone 17/17 in
+74 s (a free game saved, kept in the browser, taken up by "Continue" and "Load Game" after reloads). Before, on
+`-plus-r21` + this patch (the r21 build): the Crown Victoria police (role police) made, seen, driven 30 km/h and left —
+its drive photograph right this time (the large flat shape of the first checks not seen again) —, the Alpha and the
+coupe the same way, the garage 241, `freesaves` 17/17. The first of those runs left A in the Alpha: at a tenth of a
+frame a second its getting out (a second and a half of the game's time) outlasted the three 45-second tries, and the
+next `tp` put the player back at the wheel — `morecars` now waits for the car to stop and gives the getting in and out
+two minutes a try (`MORECARS_GARAGE=0` skips the garage, `MORECARS_TABS` picks its tabs). Two runs at once share the
+QA accounts: a `freesaves` beside a `morecars` met the "Two different saves" dialog (the shared world saved the same
+account) — run them one after the other. Photographs: `data/proof/vice-city-more-cars-2026-11-30/` (`r21-*`, `r23-*`;
+the first checks', on `-plus-r16`, without a prefix). What was not checked: every one of the 86 driven (eight of them
+were, over the checks), a patrol car met in a chase, an E-350 sent to an accident (the roles' code is the game's own
+for its vehicles, a model number read differently), the special vehicles with the wheels' one mechanism (their models'
+wheels are each under its dummy, as before: the same drawing, by reading — the aircraft tab's pictures were not made
+in time at 0.1 frame a second, no photograph).
 
 ### The profile
 
