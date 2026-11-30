@@ -187,18 +187,18 @@ index c8720d22..f8117ac2 100644
  
  	NUMANIMBLOCKS = 35,
 diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
-index 47c93834..31f61302 100644
+index 074264db..999ea86b 100644
 --- a/src/extras/orthros_garage.cpp
 +++ b/src/extras/orthros_garage.cpp
-@@ -388,7 +388,7 @@ KnowVehicles(void)
+@@ -394,7 +394,7 @@ KnowVehicles(void)
  		data.brake[v] = h->fBrakeDeceleration;
  		data.grip[v] = h->fTractionMultiplier;
  		if (air) {
 -			tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer((uint8)mi->m_handlingId);
 +			tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer(mi->m_handlingId);
  			data.power[v] = f ? f->fThrust : 0.0f;
- 		} else
- 			data.power[v] = data.accel[v];
+ 			if (PlanePower(data.model[v]) >= 0.0f) // (Orthros' planes: their thrust on the helicopters' scale)
+ 				data.power[v] = PlanePower(data.model[v]);
 diff --git a/src/extras/orthros_mods.cpp b/src/extras/orthros_mods.cpp
 index d8b18cc2..f7d91294 100644
 --- a/src/extras/orthros_mods.cpp
@@ -390,7 +390,7 @@ index 00000000..b951a89d
 +#define VEHICLE_ROLE(mi) (mi)
 +#endif
 diff --git a/src/modelinfo/VehicleModelInfo.cpp b/src/modelinfo/VehicleModelInfo.cpp
-index 5b75a834..49efee3a 100644
+index 5b75a834..084f61fc 100644
 --- a/src/modelinfo/VehicleModelInfo.cpp
 +++ b/src/modelinfo/VehicleModelInfo.cpp
 @@ -528,9 +528,17 @@ GetOkAndDamagedAtomicCB(RwObject *object, void *data)
@@ -423,7 +423,7 @@ index 5b75a834..49efee3a 100644
  
  static RwObject*
  OwnWheelAtomicCB(RwObject *object, void *data)
-@@ -558,46 +568,122 @@ OwnWheelAtomicCB(RwObject *object, void *data)
+@@ -558,46 +568,136 @@ OwnWheelAtomicCB(RwObject *object, void *data)
  	return object;
  }
  
@@ -459,12 +459,26 @@ index 5b75a834..49efee3a 100644
 +		RwFrameForAllChildren(dummy, OwnWheelSubtreeCB, own);
 +}
 +
-+static void
-+OwnWheelDrawn(RpAtomic *atomic, int32 vehicleType)
++static RpAtomic*
++OwnWheelByDetailCB(RpAtomic *atomic, void *data)
 +{
-+	// (as the vehicle's other parts at its highest detail — the generic wheels' RenderWheelAtomicCB reads a simple
-+	// model's levels of detail, which a vehicle's atomic has not)
++	RpAtomicCallBackRender cb = RpAtomicGetRenderCallBack(atomic);
++	if(cb == CVisibilityPlugins::RenderVehicleHiDetailCB || cb == CVisibilityPlugins::RenderVehicleHiDetailAlphaCB)
++		*(bool*)data = true;
++	return atomic;
++}
++
++static void
++OwnWheelDrawn(RpClump *clump, RpAtomic *atomic, int32 vehicleType)
++{
++	// (as the vehicle's other parts: at its highest detail when they are drawn by detail — "_hi" parts; the generic
++	// wheels' RenderWheelAtomicCB reads a simple model's levels of detail, which a vehicle's atomic has not —, else as
++	// they are, by its name: a model whose parts are drawn at every distance, as Orthros' planes', keeps its wheels so)
 +	if(vehicleType != VEHICLE_TYPE_CAR)
++		return;
++	bool byDetail = false;
++	RpClumpForAllAtomics(clump, OwnWheelByDetailCB, &byDetail);
++	if(!byDetail)
 +		return;
 +	bool alpha = false;
 +	RpGeometryForAllMaterials(RpAtomicGetGeometry(atomic), CVehicleModelInfo::HasAlphaMaterialCB, &alpha);
@@ -492,7 +506,7 @@ index 5b75a834..49efee3a 100644
 +			RpAtomic *copy = RpAtomicClone(first.atomics[i]);
 +			RpAtomicSetFrame(copy, dummy);
 +			RpClumpAddAtomic(clump, copy);
-+			OwnWheelDrawn(copy, vehicleType);
++			OwnWheelDrawn(clump, copy, vehicleType);
 +		}
 +		return true;
 +	}
@@ -544,7 +558,7 @@ index 5b75a834..49efee3a 100644
  		}
 -		geo->unlock();
  		RpAtomicSetFrame(own.atomics[i], dummy);
-+		OwnWheelDrawn(own.atomics[i], vehicleType);
++		OwnWheelDrawn(clump, own.atomics[i], vehicleType);
  	}
  	return true;
  }
@@ -570,7 +584,7 @@ index 5b75a834..49efee3a 100644
  #endif
  
  void
-@@ -644,6 +730,10 @@ CVehicleModelInfo::PreprocessHierarchy(void)
+@@ -644,6 +744,10 @@ CVehicleModelInfo::PreprocessHierarchy(void)
  		}
  	}
  
@@ -581,7 +595,7 @@ index 5b75a834..49efee3a 100644
  	for(i = 0; desc[i].name; i++){
  		RwObjectIdAssociation assoc;
  
-@@ -672,7 +762,7 @@ CVehicleModelInfo::PreprocessHierarchy(void)
+@@ -672,7 +776,7 @@ CVehicleModelInfo::PreprocessHierarchy(void)
  
  		if(desc[i].flags & VEHICLE_FLAG_ADD_WHEEL){
  #ifdef ORTHROS_EXTRAS
@@ -612,7 +626,7 @@ index deae9e6f..765b12c0 100644
  			preferredModel = 0;
  			pedType = PEDTYPE_FIREMAN;
 diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
-index f695b7f8..b9bcdb5c 100644
+index 4100b538..e8ec9c82 100644
 --- a/src/vehicles/Automobile.cpp
 +++ b/src/vehicles/Automobile.cpp
 @@ -53,6 +53,7 @@
@@ -620,10 +634,10 @@ index f695b7f8..b9bcdb5c 100644
  #include "Wanted.h"
  #include "SaveBuf.h"
 +#include "orthros_vehicles.h"
- 
- bool bAllCarCheat;
- 
-@@ -213,7 +214,7 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_aircraft.h"
+ #endif
+@@ -216,7 +217,7 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
  	m_nNumPassengers = 0;
  
  	if(m_nDoorLock == CARLOCK_UNLOCKED &&
@@ -632,7 +646,7 @@ index f695b7f8..b9bcdb5c 100644
  		m_nDoorLock = CARLOCK_LOCKED_INITIALLY;
  
  	m_fCarGunLR = 0.0f;
-@@ -322,7 +323,7 @@ CAutomobile::ProcessControl(void)
+@@ -325,7 +326,7 @@ CAutomobile::ProcessControl(void)
  	// Scan if this car sees the player committing any crimes
  	if(GetStatus() != STATUS_ABANDONED && GetStatus() != STATUS_WRECKED &&
  	   GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PLAYER_DISABLED){
@@ -641,7 +655,7 @@ index f695b7f8..b9bcdb5c 100644
  		case MI_FBIRANCH:
  		case MI_POLICE:
  		case MI_ENFORCER:
-@@ -2102,7 +2103,7 @@ CAutomobile::PreRender(void)
+@@ -2113,7 +2114,7 @@ CAutomobile::PreRender(void)
  
  
  	// Siren and taxi lights
@@ -650,7 +664,7 @@ index f695b7f8..b9bcdb5c 100644
  	case MI_FIRETRUCK:
  	case MI_AMBULAN:
  	case MI_POLICE:
-@@ -2113,7 +2114,7 @@ CAutomobile::PreRender(void)
+@@ -2124,7 +2125,7 @@ CAutomobile::PreRender(void)
  			uint8 r2, g2, b2;
  			uint8 r, g, b;
  
