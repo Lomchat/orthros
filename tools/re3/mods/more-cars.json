@@ -605,6 +605,8 @@
   {
    "id": 5800,
    "model": "p959",
+   "kind": "sport",
+   "extension": "real",
    "key": "OC959",
    "handlingName": "PORSCHE959",
    "source": "p959",
@@ -634,6 +636,8 @@
   {
    "id": 5801,
    "model": "f288gto",
+   "kind": "sport",
+   "extension": "real",
    "key": "OC288",
    "handlingName": "FERRARI288",
    "source": "f288",
@@ -661,6 +665,8 @@
   {
    "id": 5802,
    "model": "jalpa",
+   "kind": "sport",
+   "extension": "real",
    "key": "OCJALPA",
    "handlingName": "JALPA",
    "source": "jalpa",
@@ -688,6 +694,8 @@
   {
    "id": 5803,
    "model": "p930",
+   "kind": "sport",
+   "extension": "real",
    "key": "OC930",
    "handlingName": "PORSCHE930",
    "source": "p930",
@@ -715,6 +723,8 @@
   {
    "id": 5804,
    "model": "p928s",
+   "kind": "sport",
+   "extension": "real",
    "key": "OC928",
    "handlingName": "PORSCHE928",
    "source": "p928",
@@ -742,6 +752,8 @@
   {
    "id": 5805,
    "model": "sec500",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCSEC",
    "handlingName": "MERC500SEC",
    "source": "sec",
@@ -770,6 +782,8 @@
   {
    "id": 5806,
    "model": "bmw325i",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCE30",
    "handlingName": "BMW325I",
    "source": "e30",
@@ -797,6 +811,8 @@
   {
    "id": 5807,
    "model": "merc280",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCW116",
    "handlingName": "MERC280SE",
    "source": "w116",
@@ -824,6 +840,8 @@
   {
    "id": 5808,
    "model": "camaro86",
+   "kind": "muscle",
+   "extension": "real",
    "key": "OCCAMRO",
    "handlingName": "CAMAROZ28",
    "source": "camaro",
@@ -851,6 +869,8 @@
   {
    "id": 5809,
    "model": "regal",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCREGAL",
    "handlingName": "BUICKREGAL",
    "source": "regal",
@@ -878,6 +898,8 @@
   {
    "id": 5810,
    "model": "elcamino",
+   "kind": "muscle",
+   "extension": "real",
    "key": "OCELCAM",
    "handlingName": "ELCAMINO",
    "source": "elcamino",
@@ -905,6 +927,8 @@
   {
    "id": 5811,
    "model": "towncpe",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCTOWNC",
    "handlingName": "TOWNCOUPE",
    "source": "towncpe",
@@ -932,6 +956,8 @@
   {
    "id": 5812,
    "model": "fordltd",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCLTD",
    "handlingName": "FORDLTD",
    "source": "ltd",
@@ -959,6 +985,8 @@
   {
    "id": 5813,
    "model": "celsupra",
+   "kind": "sport",
+   "extension": "real",
    "key": "OCSUPRA",
    "handlingName": "CELICASUPRA",
    "source": "celica",
@@ -986,6 +1014,8 @@
   {
    "id": 5814,
    "model": "ae86",
+   "kind": "sport",
+   "extension": "real",
    "key": "OCAE86",
    "handlingName": "TRUENOAE86",
    "source": "ae86",
@@ -1015,6 +1045,8 @@
   {
    "id": 5815,
    "model": "nsx",
+   "kind": "sport",
+   "extension": "real",
    "key": "OCNSX",
    "handlingName": "HONDANSX",
    "source": "nsx",
@@ -1043,6 +1075,8 @@
   {
    "id": 5816,
    "model": "diplofbi",
+   "kind": "police",
+   "extension": "real",
    "key": "OCDIPLO",
    "handlingName": "DIPLOMATFBI",
    "source": "diplomat",
@@ -1076,6 +1110,8 @@
   {
    "id": 5817,
    "model": "e350amb",
+   "kind": "emergency",
+   "extension": "real",
    "key": "OCE350",
    "handlingName": "E350AMBUL",
    "source": "e350",
@@ -1108,6 +1144,8 @@
   {
    "id": 5818,
    "model": "f700arm",
+   "kind": "service",
+   "extension": "real",
    "key": "OCF700",
    "handlingName": "F700ARMOR",
    "source": "f700",
@@ -1140,6 +1178,8 @@
   {
    "id": 5819,
    "model": "stepvan",
+   "kind": "service",
+   "extension": "real",
    "key": "OCSTEPV",
    "handlingName": "STEPVAN30",
    "source": "stepvan",
@@ -1171,6 +1211,8 @@
   {
    "id": 5820,
    "model": "monacotx",
+   "kind": "service",
+   "extension": "real",
    "key": "OCMONAC",
    "handlingName": "MONACOTAXI",
    "source": "monaco",
@@ -1199,6 +1241,8 @@
   {
    "id": 5821,
    "model": "cherokee",
+   "kind": "suv",
+   "extension": "real",
    "key": "OCXJ",
    "handlingName": "CHEROKEEXJ",
    "source": "cherokee",
@@ -1226,6 +1270,8 @@
   {
    "id": 5822,
    "model": "bronco",
+   "kind": "suv",
+   "extension": "real",
    "key": "OCBRONC",
    "handlingName": "BRONCOXLT",
    "source": "bronco",
@@ -1253,6 +1299,8 @@
   {
    "id": 5823,
    "model": "dodgeram",
+   "kind": "van",
+   "extension": "real",
    "key": "OCRAM",
    "handlingName": "DODGERAM",
    "source": "ram",
@@ -1281,6 +1329,8 @@
   {
    "id": 5824,
    "model": "ltdcv",
+   "kind": "saloon",
+   "extension": "real",
    "key": "OCLTDCV",
    "handlingName": "CROWNVIC",
    "source": "crownvic",
@@ -1343,6 +1393,8 @@
   {
    "id": 5825,
    "model": "ltdtaxi",
+   "kind": "service",
+   "extension": "real",
    "key": "OCLTDTX",
    "handlingName": "CROWNVICTAXI",
    "source": "crownvic",
@@ -1379,6 +1431,8 @@
   {
    "id": 5826,
    "model": "ltdpol",
+   "kind": "police",
+   "extension": "real",
    "key": "OCLTDPD",
    "handlingName": "CROWNVICPOL",
    "source": "crownvic",
@@ -1418,6 +1472,8 @@
   {
    "id": 5830,
    "model": "twcoupe",
+   "kind": "muscle",
+   "extension": "warriors",
    "key": "OCTWCPE",
    "handlingName": "TWCOUPE",
    "source": "warriors",
@@ -1442,6 +1498,8 @@
   {
    "id": 5831,
    "model": "twcube",
+   "kind": "van",
+   "extension": "warriors",
    "key": "OCTWCUB",
    "handlingName": "TWCUBE",
    "source": "warriors",
@@ -1466,6 +1524,8 @@
   {
    "id": 5832,
    "model": "twfire",
+   "kind": "emergency",
+   "extension": "warriors",
    "key": "OCTWFIR",
    "handlingName": "TWFIRE",
    "source": "warriors",
@@ -1494,6 +1554,8 @@
   {
    "id": 5833,
    "model": "twpolice",
+   "kind": "police",
+   "extension": "warriors",
    "key": "OCTWPOL",
    "handlingName": "TWPOLICE",
    "source": "warriors",
@@ -1523,6 +1585,8 @@
   {
    "id": 5834,
    "model": "twrogue",
+   "kind": "classic",
+   "extension": "warriors",
    "key": "OCTWROG",
    "handlingName": "TWROGUE",
    "source": "warriors",
@@ -1547,6 +1611,8 @@
   {
    "id": 5835,
    "model": "twsally",
+   "kind": "saloon",
+   "extension": "warriors",
    "key": "OCTWSAL",
    "handlingName": "TWSALLY",
    "source": "warriors",
@@ -1571,6 +1637,8 @@
   {
    "id": 5836,
    "model": "twsedan",
+   "kind": "saloon",
+   "extension": "warriors",
    "key": "OCTWSED",
    "handlingName": "TWSEDAN",
    "source": "warriors",
@@ -1595,6 +1663,8 @@
   {
    "id": 5837,
    "model": "twtruck",
+   "kind": "van",
+   "extension": "warriors",
    "key": "OCTWTRK",
    "handlingName": "TWTRUCK",
    "source": "warriors",
@@ -1619,6 +1689,8 @@
   {
    "id": 5838,
    "model": "twbus",
+   "kind": "truck",
+   "extension": "warriors",
    "key": "OCTWBUS",
    "handlingName": "TWBUS",
    "source": "warriors",
@@ -1643,6 +1715,8 @@
   {
    "id": 5839,
    "model": "twvan",
+   "kind": "van",
+   "extension": "warriors",
    "key": "OCTWVAN",
    "handlingName": "TWVAN",
    "source": "warriors",
@@ -1667,6 +1741,8 @@
   {
    "id": 5840,
    "model": "twwagon",
+   "kind": "saloon",
+   "extension": "warriors",
    "key": "OCTWWAG",
    "handlingName": "TWWAGON",
    "source": "warriors",
@@ -1691,6 +1767,8 @@
   {
    "id": 5845,
    "model": "bly70wag",
+   "kind": "saloon",
+   "extension": "bully",
    "key": "OCBLY70",
    "handlingName": "BLY70WAG",
    "source": "bully",
@@ -1728,6 +1806,8 @@
   {
    "id": 5846,
    "model": "blycopbk",
+   "kind": "bike",
+   "extension": "bully",
    "key": "OCBLYCB",
    "handlingName": "BLYCOPBK",
    "source": "bully",
@@ -1789,6 +1869,8 @@
   {
    "id": 5847,
    "model": "blyblue",
+   "kind": "truck",
+   "extension": "bully",
    "key": "OCBLYBL",
    "handlingName": "BLYBLUE",
    "source": "bully",
@@ -1847,6 +1929,8 @@
   {
    "id": 5848,
    "model": "blygreen",
+   "kind": "saloon",
+   "extension": "bully",
    "key": "OCBLYGR",
    "handlingName": "BLYGREEN",
    "source": "bully",
@@ -1896,6 +1980,8 @@
   {
    "id": 5849,
    "model": "blydeliv",
+   "kind": "van",
+   "extension": "bully",
    "key": "OCBLYDT",
    "handlingName": "BLYDELIV",
    "source": "bully",
@@ -1921,6 +2007,8 @@
   {
    "id": 5850,
    "model": "blydomes",
+   "kind": "van",
+   "extension": "bully",
    "key": "OCBLYDM",
    "handlingName": "BLYDOMES",
    "source": "bully",
@@ -1958,6 +2046,8 @@
   {
    "id": 5851,
    "model": "blyforgn",
+   "kind": "saloon",
+   "extension": "bully",
    "key": "OCBLYFO",
    "handlingName": "BLYFORGN",
    "source": "bully",
@@ -1995,6 +2085,8 @@
   {
    "id": 5852,
    "model": "blykart",
+   "kind": "race",
+   "extension": "bully",
    "key": "OCBLYGK",
    "handlingName": "BLYKART",
    "source": "bully",
@@ -2049,6 +2141,8 @@
   {
    "id": 5853,
    "model": "blylimo",
+   "kind": "service",
+   "extension": "bully",
    "key": "OCBLYLT",
    "handlingName": "BLYLIMO",
    "source": "bully",
@@ -2103,6 +2197,8 @@
   {
    "id": 5854,
    "model": "blymower",
+   "kind": "utility",
+   "extension": "bully",
    "key": "OCBLYMW",
    "handlingName": "BLYMOWER",
    "source": "bully",
@@ -2129,6 +2225,8 @@
   {
    "id": 5855,
    "model": "blybarr",
+   "kind": "truck",
+   "extension": "bully",
    "key": "OCBLYBT",
    "handlingName": "BLYBARR",
    "source": "bully",
@@ -2186,6 +2284,8 @@
   {
    "id": 5856,
    "model": "blypolic",
+   "kind": "police",
+   "extension": "bully",
    "key": "OCBLYPC",
    "handlingName": "BLYPOLIC",
    "source": "bully",
@@ -2216,6 +2316,8 @@
   {
    "id": 5857,
    "model": "blyschbs",
+   "kind": "truck",
+   "extension": "bully",
    "key": "OCBLYSB",
    "handlingName": "BLYSCHBS",
    "source": "bully",
@@ -2240,6 +2342,8 @@
   {
    "id": 5858,
    "model": "blyscoot",
+   "kind": "bike",
+   "extension": "bully",
    "key": "OCBLYSC",
    "handlingName": "BLYSCOOT",
    "source": "bully",
@@ -2301,6 +2405,8 @@
   {
    "id": 5861,
    "model": "blystep",
+   "kind": "saloon",
+   "extension": "bully",
    "key": "OCBLYSF",
    "handlingName": "BLYSTEP",
    "source": "bully",
@@ -2354,6 +2460,8 @@
   {
    "id": 5862,
    "model": "blytruck",
+   "kind": "van",
+   "extension": "bully",
    "key": "OCBLYTK",
    "handlingName": "BLYTRUCK",
    "source": "bully",
@@ -2391,6 +2499,8 @@
   {
    "id": 5865,
    "model": "hellenbg",
+   "kind": "sport",
+   "extension": "lcs",
    "key": "OCHELLB",
    "handlingName": "LCSBHELLEN",
    "source": "betalcs",
@@ -2436,6 +2546,8 @@
   {
    "id": 5866,
    "model": "deimossp",
+   "kind": "sport",
+   "extension": "lcs",
    "key": "OCDEIMS",
    "handlingName": "LCSBDEIMOS",
    "source": "betalcs",
@@ -2481,6 +2593,8 @@
   {
    "id": 5867,
    "model": "phobosvt",
+   "kind": "sport",
+   "extension": "lcs",
    "key": "OCPHOBS",
    "handlingName": "LCSBPHOBOS",
    "source": "betalcs",
@@ -2522,6 +2636,8 @@
   {
    "id": 5868,
    "model": "ghostv8",
+   "kind": "sport",
+   "extension": "lcs",
    "key": "OCGHOST",
    "handlingName": "LCSBGHOSTV",
    "source": "betalcs",
@@ -2559,6 +2675,8 @@
   {
    "id": 5870,
    "model": "saalpha",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSAALP",
    "handlingName": "SAALPHA",
    "source": "sa",
@@ -2589,6 +2707,8 @@
   {
    "id": 5871,
    "model": "sabuffal",
+   "kind": "muscle",
+   "extension": "sa",
    "key": "OCSABUF",
    "handlingName": "SABUFFAL",
    "source": "sa",
@@ -2619,6 +2739,8 @@
   {
    "id": 5872,
    "model": "sabullet",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSABUL",
    "handlingName": "SABULLET",
    "source": "sa",
@@ -2649,6 +2771,8 @@
   {
    "id": 5873,
    "model": "saclub",
+   "kind": "saloon",
+   "extension": "sa",
    "key": "OCSACLB",
    "handlingName": "SACLUB",
    "source": "sa",
@@ -2679,6 +2803,8 @@
   {
    "id": 5874,
    "model": "saeuros",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSAEUR",
    "handlingName": "SAEUROS",
    "source": "sa",
@@ -2709,6 +2835,8 @@
   {
    "id": 5875,
    "model": "saflash",
+   "kind": "saloon",
+   "extension": "sa",
    "key": "OCSAFLS",
    "handlingName": "SAFLASH",
    "source": "sa",
@@ -2739,6 +2867,8 @@
   {
    "id": 5876,
    "model": "sajester",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSAJST",
    "handlingName": "SAJESTER",
    "source": "sa",
@@ -2769,6 +2899,8 @@
   {
    "id": 5877,
    "model": "sasupgt",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSASGT",
    "handlingName": "SASUPGT",
    "source": "sa",
@@ -2799,6 +2931,8 @@
   {
    "id": 5878,
    "model": "saturism",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSATUR",
    "handlingName": "SATURISM",
    "source": "sa",
@@ -2829,6 +2963,8 @@
   {
    "id": 5879,
    "model": "sauranus",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSAURA",
    "handlingName": "SAURANUS",
    "source": "sa",
@@ -2859,6 +2995,8 @@
   {
    "id": 5880,
    "model": "sazr350",
+   "kind": "sport",
+   "extension": "sa",
    "key": "OCSAZR",
    "handlingName": "SAZR350",
    "source": "sa",
@@ -2889,6 +3027,8 @@
   {
    "id": 5885,
    "model": "lcsballot",
+   "kind": "van",
+   "extension": "lcs",
    "key": "OCLBALL",
    "handlingName": "LBALLOT",
    "source": "lcs",
@@ -2910,6 +3050,8 @@
   {
    "id": 5886,
    "model": "lcsbelly",
+   "kind": "van",
+   "extension": "lcs",
    "key": "OCLBELY",
    "handlingName": "LBELLY",
    "source": "lcs",
@@ -2931,6 +3073,8 @@
   {
    "id": 5887,
    "model": "lcsblista",
+   "kind": "saloon",
+   "extension": "lcs",
    "key": "OCLBLIS",
    "handlingName": "LBLISTA",
    "source": "lcs",
@@ -2952,6 +3096,8 @@
   {
    "id": 5888,
    "model": "lcsborgn",
+   "kind": "service",
+   "extension": "lcs",
    "key": "OCLBORG",
    "handlingName": "LBORGN",
    "source": "lcs",
@@ -2974,6 +3120,8 @@
   {
    "id": 5889,
    "model": "lcscampv",
+   "kind": "van",
+   "extension": "lcs",
    "key": "OCLCAMP",
    "handlingName": "LCAMPV",
    "source": "lcs",
@@ -2995,6 +3143,8 @@
   {
    "id": 5890,
    "model": "lcscartl",
+   "kind": "suv",
+   "extension": "lcs",
    "key": "OCLCART",
    "handlingName": "LCARTL",
    "source": "lcs",
@@ -3016,6 +3166,8 @@
   {
    "id": 5891,
    "model": "lcsdiabl",
+   "kind": "muscle",
+   "extension": "lcs",
    "key": "OCLDIAB",
    "handlingName": "LDIABL",
    "source": "lcs",
@@ -3037,6 +3189,8 @@
   {
    "id": 5892,
    "model": "lcsforel",
+   "kind": "saloon",
+   "extension": "lcs",
    "key": "OCLFORE",
    "handlingName": "LFOREL",
    "source": "lcs",
@@ -3058,6 +3212,8 @@
   {
    "id": 5893,
    "model": "lcshoods",
+   "kind": "van",
+   "extension": "lcs",
    "key": "OCLHOOD",
    "handlingName": "LHOODS",
    "source": "lcs",
@@ -3079,6 +3235,8 @@
   {
    "id": 5894,
    "model": "lcsthund",
+   "kind": "classic",
+   "extension": "lcs",
    "key": "OCLTHUN",
    "handlingName": "LTHUND",
    "source": "lcs",
@@ -3100,6 +3258,8 @@
   {
    "id": 5895,
    "model": "lcskurum",
+   "kind": "saloon",
+   "extension": "lcs",
    "key": "OCLKURU",
    "handlingName": "LKURUM",
    "source": "lcs",
@@ -3121,6 +3281,8 @@
   {
    "id": 5896,
    "model": "lcsleone",
+   "kind": "saloon",
+   "extension": "lcs",
    "key": "OCLLEON",
    "handlingName": "LLEONE",
    "source": "lcs",
@@ -3142,6 +3304,8 @@
   {
    "id": 5897,
    "model": "lcswongs",
+   "kind": "van",
+   "extension": "lcs",
    "key": "OCLWONG",
    "handlingName": "LWONGS",
    "source": "lcs",
@@ -3163,6 +3327,8 @@
   {
    "id": 5898,
    "model": "lcspanla",
+   "kind": "van",
+   "extension": "lcs",
    "key": "OCLPANL",
    "handlingName": "LPANLA",
    "source": "lcs",
@@ -3184,6 +3350,8 @@
   {
    "id": 5899,
    "model": "lcssinda",
+   "kind": "saloon",
+   "extension": "lcs",
    "key": "OCLSIND",
    "handlingName": "LSINDA",
    "source": "lcs",
@@ -3205,6 +3373,8 @@
   {
    "id": 5900,
    "model": "lcsyakuz",
+   "kind": "sport",
+   "extension": "lcs",
    "key": "OCLYAKU",
    "handlingName": "LYAKUZ",
    "source": "lcs",
@@ -3226,6 +3396,8 @@
   {
    "id": 5901,
    "model": "lcsyardi",
+   "kind": "classic",
+   "extension": "lcs",
    "key": "OCLYARD",
    "handlingName": "LYARDI",
    "source": "lcs",

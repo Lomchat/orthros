@@ -73,7 +73,7 @@
 //               140 m away, by `ram` at no speed; the throttle held by `sprint`): over 25 km/h on the speedometer,
 //               photographed at 1280 x 720; A out of it (--exit-key). Then B's garage: every vehicle listed (the game's
 //               100 and the added), "All" and each added kind's tab photographed with their pictures made
-//               (MORECARS_GARAGE=0: not; MORECARS_TABS=13,…: those tabs photographed instead — 13 the aircraft)
+//               (MORECARS_GARAGE=0: not; MORECARS_TABS=16,…: those tabs photographed instead — 16 the helicopters, 17 the planes)
 //   perks       every character: 200 health at most and the infinite sprint; a new character (made, checked, deleted):
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
@@ -128,6 +128,13 @@
 //               --height: 640 x 360 draws faster here); out of the car, it is gone; then A in a boat at sea, launched
 //               and at full throttle: the figure follows it (photographed)
 //   search      the grids' search field (orthros_cards.cpp), B's in the shared world — the world not paused —, as freesearch
+//   freecollections alone, in the free mode: the grids' favourites and extensions (orthros_cards.h, API 6) — the garage's
+//               kinds by type (helicopters and planes apart, a helicopter without four-wheel drive, the engine's audit
+//               empty), a star put by a click (the card kept in place, not chosen) and taken off from its favourites'
+//               copy, Space on the selected card, the favourites first under "All", the filter "Native" then "Vice City
+//               Stories" (badges; the favourites' heading too), X the next one; the dressing's filter and the fan-made
+//               outfits, a star; the arsenal's filter (San Andreas' weapons), a star; the page reloaded: every star back
+//               (then taken off). About 3 minutes; photographed: --width 1280 --height 720
 //   freesearch  alone, in the free mode: each grid's search field (searchGrids) — the garage's: F gives it the focus,
 //               "sabre" typed (its S written, the order kept) finds the Sabre and the Sabre Turbo, Enter makes the first;
 //               the dressing's: a click gives it the focus, "méca" ("méch" in English) — its é by the page's events of
@@ -206,9 +213,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -229,11 +236,11 @@ export const OUT_ROOT = process.env.MMO_CHECK_OUT || '/tmp/orthros-scratch/mmo-c
 // (a death to its respawn is ~8 s of the game's time, which advances at most ~60 ms a frame: at the test machine's 0.1–0.5
 // frame a second, up to 10 minutes or more)
 const RESPAWN_MS = 900000;
-const BIKES = 11; // (the garage's motorbikes' tab: every vehicle's first, then the 13 kinds — orthros_garage.cpp)
+const BIKES = 9; // (the garage's motorbikes' tab: every vehicle's first, then the 17 kinds — orthros_garage.cpp)
 // (the arsenal's assault rifles' and heavy weapons' tabs: every weapon's first, then the 9 kinds — orthros_arsenal.cpp —;
 // the game's weapon types of the M4 and the minigun)
 const RIFLES = 5, HEAVY = 7, M4 = 26, MINIGUN = 33;
-const EMERGENCY = 7, MELEE = 1; // (the garage's police, rescue and army tab; the arsenal's melee weapons')
+const EMERGENCY = 12, HELICOPTERS = 16, PLANES = 17, MELEE = 1; // (the garage's ambulances and fire trucks', helicopters', planes' tabs; the arsenal's melee weapons')
 /** Places of Vice City the scenarios use (a test tool's knowledge of the game it checks — never the runtime's). */
 export const PLACES = Object.freeze({
   hotel: [233.5, -1278.45, 11.0],     // the Ocean View hotel's door, Ocean Drive (new characters start here)
@@ -2442,7 +2449,7 @@ async function main() {
         await B.press('Digit3');
         const open = await until(B, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.tabs?.[RIFLES]?.[2] > 0);
         if (!await check('arsenal', `3 opens the arsenal's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
-          open.ok && open.state?.paused === false && arsenalOf(open.state).weapons === 33, { admin: B.admin, paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
+          open.ok && open.state?.paused === false && arsenalOf(open.state).weapons >= 33, { admin: B.admin, paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
         const pictured = await picturesPhoto(B, arsenalOf, 'arsenal-before-hover');
         // (each kind's tab — and heading, when shown — tells the weapon B carries of it; a Kruger given: told at once)
         const told = kindsTold(pictured.state ?? open.state);
@@ -2558,12 +2565,12 @@ async function main() {
         }
         await check('morecars', `the garage lists the ${spec.vehicles.length} added vehicles among its own`, open.ok && garageOf(open.state).vehicles >= 100 + spec.vehicles.length,
           { vehicles: garageOf(open.state)?.vehicles });
-        // (the tabs past the game's thirteen kinds and "All" are the mods': the real cars and a game each;
-        // MORECARS_TABS=13,…: those tabs instead — 13 the aircraft, the special vehicles' planes)
+        // ("All" — the kinds by type since 2026-11-30, the extensions a filter: orthros_cards.h —; MORECARS_TABS=16,…:
+        // those tabs instead — 16 the helicopters, 17 the planes)
         const tabs = process.env.MORECARS_TABS ? process.env.MORECARS_TABS.split(',').map(Number) : null;
         for (let tab = 0, t0 = garageOf(open.state)?.tab; tab < 24 && open.ok && left() > 120000; tab++) {
           const s0 = await B.read();
-          if (tabs ? tabs.includes(tab) : tab === 0 || tab >= 14) {
+          if (tabs ? tabs.includes(tab) : tab === 0) {
             const shown = await until(B, 180000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
             await photo(`morecars-garage-tab${tab}`, [B]);
             await check('morecars', `the garage's tab ${tab}: its cards' pictures made`, shown.ok, { tab: garageOf(shown.state)?.tab, pictures: garageOf(shown.state)?.pictures });
@@ -3154,6 +3161,9 @@ async function main() {
         if (!await check('freevehicles', '1 opens the garage\'s grid over the paused game, 100 vehicles',
           open.ok && open.state?.paused === true && garageOf(open.state).vehicles >= 100 && garageOf(open.state).view === 'grid',
           { paused: open.state?.paused, vehicles: garageOf(open.state)?.vehicles, view: garageOf(open.state)?.view })) return;
+        // (stars an earlier run left — the favourites first under "All", orthros_cards.h — taken off: the cards as listed)
+        await clearStars(P, garageOf, 'garagepick');
+        await P.cmd('key HOME');
         const pictured = await until(P, 90000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
         await check('freevehicles', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
           { pictures: garageOf(pictured.state)?.pictures, jobs: garageOf(pictured.state)?.jobs, seconds: Math.round((Date.now() - started) / 1000) });
@@ -3177,16 +3187,19 @@ async function main() {
           { selected: garageOf(keyed.state)?.selected, colours: [k0.colours, garageOf(painted.state)?.colours],
             made: [k0.pictures?.made, garageOf(painted.state)?.pictures?.made] });
         await photo('garage-grid-keyed');
-        // (the police, rescue and army tab clicked: the Rhino's cannon, proof and blast, the fire truck's water cannon;
-        // the Voodoo's hydraulics; the taxis' jump told when their missions are done — its state shown, not checked)
+        // (the ambulances' and fire trucks' tab clicked: the fire truck's water cannon and siren; the Rhino — the
+        // military kind's — its cannon, proof and blast; the Voodoo's hydraulics; the taxis' jump told when their missions
+        // are done — its state shown, not checked)
         await mouseOn(P, garageOf(painted.state ?? keyed.state), garageOf(painted.state ?? keyed.state)?.tabs?.[EMERGENCY]);
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
-        const service = await until(P, 60000, (s) => garageOf(s)?.tab === EMERGENCY && noteOf(s, 'rhino') !== null && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        const service = await until(P, 60000, (s) => garageOf(s)?.tab === EMERGENCY && noteOf(s, 'firetruk') !== null && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
         const has = (s, model, ids) => ids.every((id) => (noteOf(s, model) ?? '').split(',').includes(id));
-        await check('freevehicles', 'the emergency tab: the Rhino\'s cannon, proof, blast and missions, the fire truck\'s water cannon and siren, under their cards (two lines)',
-          service.ok && has(service.state, 'rhino', ['cannon', 'proof', 'rams', 'vigilante']) && has(service.state, 'firetruk', ['watercannon', 'siren']),
-          { notes: garageOf(service.state)?.notes });
         await sleep(500); await photo('garage-emergency');
+        await P.cmd('garagepick rhino');
+        const rhino = await until(P, 30000, (s) => noteOf(s, 'rhino') !== null);
+        await check('freevehicles', 'the emergency tab: the fire truck\'s water cannon and siren; the Rhino\'s cannon, proof, blast and missions, under their cards (two lines)',
+          service.ok && has(rhino.state, 'rhino', ['cannon', 'proof', 'rams', 'vigilante']) && has(service.state, 'firetruk', ['watercannon', 'siren']),
+          { notes: [...(garageOf(service.state)?.notes ?? []), ...(garageOf(rhino.state)?.notes ?? [])] });
         await P.cmd('garagepick voodoo');
         const voodoo = await until(P, 20000, (s) => has(s, 'voodoo', ['hydraulics']));
         await P.cmd('garagepick taxi');
@@ -3202,8 +3215,13 @@ async function main() {
         // second and a half of the engine's frames apart)
         const turning = await changesOver(P, garageOf, (s) => garageOf(s)?.panel, (s) => garageOf(s)?.turn);
         await photo('garage-list');
-        await P.cmd('key V');
-        const back = await until(P, 20000, (s) => garageOf(s)?.view === 'grid' && garageOf(s)?.open === true);
+        // (V: the next view — the grid, the list, Vice Extended's tuning since plus-r28 —, until the grid again)
+        let back = { ok: false };
+        for (let i = 0; i < 3 && !back.ok; i++) {
+          await P.cmd('key V');
+          back = await until(P, 20000, (s) => garageOf(s)?.view === (i < 2 ? ['tuning', 'grid'][i] : 'grid') && garageOf(s)?.open === true);
+          if (back.ok && garageOf(back.state).view !== 'grid') back = { ok: false };
+        }
         await check('freevehicles', 'V shows the list, its preview turning, then the grid again', list.ok && turning.ok && back.ok,
           { list: list.ok, grid: back.ok, ...turning.detail });
       },
@@ -3369,8 +3387,8 @@ async function main() {
         const before = carried(await P.read(), MINIGUN);
         await P.press('Digit3');
         const open = await until(P, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
-        if (!await check('freearsenal', '3 opens the arsenal\'s grid over the paused game, 33 weapons',
-          open.ok && open.state?.paused === true && arsenalOf(open.state).weapons === 33, { paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
+        if (!await check('freearsenal', '3 opens the arsenal\'s grid over the paused game, the game\'s 33 weapons and Orthros\' (plus-r27)',
+          open.ok && open.state?.paused === true && arsenalOf(open.state).weapons >= 33, { paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
         const pictured = await until(P, 90000, (s) => arsenalOf(s)?.pictures?.shown > 0 && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
         await check('freearsenal', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
           { pictures: arsenalOf(pictured.state)?.pictures, models: arsenalOf(pictured.state)?.models, seconds: Math.round((Date.now() - started) / 1000) });
@@ -3381,7 +3399,7 @@ async function main() {
         await mouseOn(P, arsenalOf(pictured.state), arsenalOf(pictured.state).tabs[MELEE]);
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
         const melee = await until(P, 20000, (s) => arsenalOf(s)?.tab === MELEE && arsenalCard(s, 'brassknuckle'));
-        await check('freearsenal', 'the melee tab: 11 weapons, the brass knuckles among them', melee.ok && arsenalOf(melee.state).cards.length === 11,
+        await check('freearsenal', 'the melee tab: the game\'s 11 weapons at least, the brass knuckles among them', melee.ok && arsenalOf(melee.state).cards.length >= 11,
           { cards: (arsenalOf(melee.state)?.cards ?? []).map((c) => c[0]) });
         await mouseOn(P, arsenalOf(pictured.state), arsenalOf(pictured.state).tabs[HEAVY]);
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
@@ -3407,6 +3425,185 @@ async function main() {
         const closed = await until(P, 20000, (s) => arsenalOf(s)?.open === false && s?.paused === false && arsenalOf(s)?.held === MINIGUN);
         await check('freearsenal', 'Esc closes it, the game going on, the minigun in hand', closed.ok,
           { open: arsenalOf(closed.state)?.open, paused: closed.state?.paused, held: arsenalOf(closed.state)?.held });
+      },
+      async freecollections() {
+        // (one page, the free mode, out of the mansion: the grids' favourites and extensions — orthros_cards.h, API 6 —:
+        // the garage's kinds by type (helicopters and planes apart; a helicopter without four-wheel drive; no vehicle its
+        // data contradict — the engine's audit), a star put by a click and taken off from the other copy, Space on the
+        // selected card, the favourites first under "All", the extension filter (the game's own, VCS; X the next) and
+        // the badges; the dressing's (the five outfits of the fan-made extension, a star) and the arsenal's (Orthros'
+        // weapons by extension, a star); the page reloaded: the favourites back from the profile's file — then taken
+        // off, the QA account's profile as before)
+        const [P] = clients, G = garageOf, D = dressOf, A = arsenalOf, S = 'freecollections';
+        if (!await freeGame(S)) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const click = (g, place) => clickOn(P, g, place), ready = gridReady;
+        const names = (of, s) => (of(s)?.cards ?? []).map((c) => c[0]);
+        const exts = (of, s) => (of(s)?.cards ?? []).map((c) => c[6]);
+        const favs = (of, s) => of(s)?.favourites ?? [];
+        const card = (of, s, name) => (of(s)?.cards ?? []).find((c) => c[0] === name) ?? null;
+        const clear = (of, pick) => clearStars(P, of, pick);
+        async function tab(of, t) {
+          const s0 = await P.read();
+          await click(of(s0), of(s0)?.tabs?.[t]);
+          return until(P, 90000, (s) => of(s)?.tab === t && ready(of)(s));
+        }
+        const filter = (of, value) => pickFilter(P, of, value);
+        await P.press('Digit1');
+        // (sorted by name — an order another scenario left, by speed, kept for the session: S)
+        for (let i = 0; i < 3 && (await until(P, 30000, (s) => G(s)?.open === true)).state && G(await P.read())?.choice?.[0] !== 0; i++) {
+          await P.cmd('key S');
+          await until(P, 20000, (s) => G(s)?.choice?.[0] === 0);
+        }
+        const open = await until(P, 120000, (s) => G(s)?.open === true && G(s)?.choice?.[0] === 0 && ready(G)(s));
+        if (!await check(S, '1 opens the garage: 246 vehicles, none its data contradict (the engine\'s audit of kinds and notes)',
+          open.ok && G(open.state).vehicles >= 246 && Array.isArray(G(open.state).audit) && G(open.state).audit.length === 0,
+          { vehicles: G(open.state)?.vehicles, audit: G(open.state)?.audit })) return;
+        await clear(G, 'garagepick');
+        // (helicopters and planes apart; a helicopter's notes without four-wheel drive; its badge)
+        const helis = await tab(G, HELICOPTERS), heli = noteOf(helis.state, 'vcsambul');
+        await check(S, 'the helicopters\' tab: the game\'s and VCS\'s, no plane; the Air Ambulance without four-wheel drive, its VCS badge',
+          helis.ok && ['maverick', 'hunter', 'vcsambul', 'vcschopp'].every((n) => names(G, helis.state).includes(n)) &&
+          !names(G, helis.state).some((n) => ['hydra', 'skimmer', 'shamal'].includes(n)) && heli !== null && !heli.split(',').includes('4wd') &&
+          card(G, helis.state, 'vcsambul')?.[6] === 'vcs' && card(G, helis.state, 'maverick')?.[6] === '',
+          { cards: names(G, helis.state), notes: G(helis.state)?.notes });
+        await photo('garage-helicopters');
+        const planes = await tab(G, PLANES);
+        await check(S, 'the planes\' tab: the Skimmer, the Hydra, the Shamal, the Dodo, the biplane; no helicopter',
+          planes.ok && ['skimmer', 'hydra', 'shamal', 'sadodo', 'biplane'].every((n) => names(G, planes.state).includes(n)) && !names(G, planes.state).includes('maverick'),
+          { cards: names(G, planes.state) });
+        // (a star put by a click on the Infernus' card under "All": a favourite, first under its own heading, the card
+        // kept where it was, not chosen; taken off from its favourites' copy)
+        await tab(G, 0);
+        await P.cmd('garagepick infernus');
+        // (its card where the pick glided it: selected, the grid still over two states a second and a half apart — a
+        // state read before the pick showed it elsewhere)
+        let shown = { ok: false };
+        for (let i = 0; i < 10 && !shown.ok; i++) {
+          const a = await until(P, 30000, (s) => G(s)?.selected === 'infernus' && card(G, s, 'infernus')?.[7]?.[2] > 0 && ready(G)(s));
+          await sleep(1500);
+          const b = await P.read();
+          shown = { ok: a.ok && ready(G)(b) && String(card(G, a.state, 'infernus')) === String(card(G, b, 'infernus')), state: b };
+        }
+        const before = shown.ok ? card(G, shown.state, 'infernus') : null;
+        if (before) await click(G(shown.state), before[7]);
+        const starred = await until(P, 20000, (s) => favs(G, s).includes('infernus') && G(s)?.scroll?.at === G(s)?.scroll?.target);
+        const kept = (G(starred.state)?.cards ?? []).some((c) => c[0] === 'infernus' && Math.abs(c[2] - (before?.[2] ?? -99)) < 2);
+        await check(S, 'a click on the Infernus\' star: a favourite, first under "All" under its own heading, its card where it was, not chosen',
+          starred.ok && G(starred.state).first?.[0] === '#favourites' && G(starred.state).first?.[1] === 'infernus' && kept &&
+          G(starred.state).open === true && G(starred.state).last?.model === G(shown.state)?.last?.model,
+          { first: G(starred.state)?.first?.slice(0, 4), favourites: favs(G, starred.state), kept });
+        await P.cmd('key HOME');
+        const top = await until(P, 30000, (s) => G(s)?.scroll?.at === 0 && G(s)?.cards?.[0]?.[0] === 'infernus' && ready(G)(s));
+        if (top.ok) await click(G(top.state), G(top.state).cards[0][7]);
+        const unstarred = await until(P, 20000, (s) => !favs(G, s).includes('infernus') && G(s)?.first?.[0] !== '#favourites');
+        await check(S, 'its star taken off from the favourites\' copy: no favourite, no heading of theirs',
+          top.ok && unstarred.ok, { first: G(unstarred.state)?.first?.slice(0, 3), favourites: favs(G, unstarred.state) });
+        // (Space on the selected card: three favourites, the "All" tab photographed with them first)
+        for (const model of ['comet', 'vcsambul', 'rdelorea']) {
+          await P.cmd(`garagepick ${model}`);
+          await until(P, 10000, (s) => G(s)?.selected === model);
+          await P.cmd('key SPACE');
+          await until(P, 10000, (s) => favs(G, s).includes(model));
+        }
+        await P.cmd('key HOME');
+        const three = await until(P, 60000, (s) => favs(G, s).length === 3 && G(s)?.scroll?.at === 0 && G(s)?.first?.[0] === '#favourites' && ready(G)(s));
+        await check(S, 'Space on the selected card: the Comet, the Air Ambulance and the DeLorean favourites, first under "All"',
+          three.ok && ['comet', 'vcsambul', 'rdelorea'].every((m) => G(three.state).first.slice(1, 4).includes(m)), { first: G(three.state)?.first?.slice(0, 6) });
+        await sleep(500); await photo('garage-all-favourites');
+        // (the extension filter: the game's own — no badge —, then Vice City Stories alone — the favourites' heading too —;
+        // X the next extension; every one again)
+        const native = await filter(G, 'native');
+        await check(S, 'the filter "Native": the game\'s own vehicles only, no badge',
+          native.ok && exts(G, native.state).length > 0 && exts(G, native.state).every((e) => e === ''),
+          { cards: names(G, native.state), options: G(native.state)?.filter?.options?.map((x) => [x[0], x[1]]) });
+        const vcs = await filter(G, 'vcs');
+        await check(S, 'the filter "Vice City Stories": its 16 vehicles only, each with its badge; the favourites\' heading with the Air Ambulance alone',
+          vcs.ok && exts(G, vcs.state).length > 0 && exts(G, vcs.state).every((e) => e === 'vcs') && G(vcs.state).first?.[0] === '#favourites' &&
+          G(vcs.state).first?.[1] === 'vcsambul' && G(vcs.state).filter.options.find((x) => x[0] === 'vcs')?.[1] === 16,
+          { cards: names(G, vcs.state), first: G(vcs.state)?.first?.slice(0, 4) });
+        await sleep(500); await photo('garage-filter-vcs');
+        const order = (G(vcs.state)?.filter?.options ?? []).map((x) => x[0]), next = order[order.indexOf('vcs') + 1];
+        await P.cmd('key X');
+        const xed = await until(P, 30000, (s) => G(s)?.filter?.value === next && ready(G)(s));
+        await check(S, `X: the next extension (${next})`, xed.ok && exts(G, xed.state).every((e) => e === next), { value: G(xed.state)?.filter?.value });
+        const all = await filter(G, 'all');
+        await check(S, 'the filter "All" again', all.ok, { value: G(all.state)?.filter?.value });
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => G(s)?.open === false);
+        // (the dressing: the fan-made outfits by the filter, each with its badge; one's star)
+        await P.press('Digit2');
+        const dOpen = await until(P, 30000, (s) => D(s)?.open === true && ready(D)(s));
+        await clear(D, 'dressingpick');
+        const dOptions = (D(dOpen.state)?.filter?.options ?? []).map((x) => x[0]);
+        const outfits = await filter(D, 'mods');
+        const lcsSuit = outfits.ok ? card(D, outfits.state, 'plylcs') : null;
+        if (lcsSuit) await click(D(outfits.state), lcsSuit[7]);
+        const dStar = await until(P, 20000, (s) => favs(D, s).includes('plylcs'));
+        await check(S, 'the dressing: its filter (the game\'s own, the HD pedestrians, the fan-made outfits); "Mods": the five outfits, badged; a star on one',
+          dOpen.ok && ['native', 'hdpeds', 'mods'].every((v) => dOptions.includes(v)) && outfits.ok && names(D, outfits.state).length === 5 &&
+          exts(D, outfits.state).every((e) => e === 'mods') && dStar.ok,
+          { options: dOptions, cards: names(D, outfits.state), favourites: favs(D, dStar.state) });
+        await sleep(500); await photo('dressing-filter-mods');
+        await filter(D, 'all');
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => D(s)?.open === false);
+        // (the arsenal: Orthros' weapons by extension — San Andreas' —, Space on the M4: a favourite first under "All")
+        await P.press('Digit3');
+        const aOpen = await until(P, 30000, (s) => A(s)?.open === true && ready(A)(s));
+        await clear(A, 'arsenalpick');
+        const sa = await filter(A, 'sa');
+        await check(S, 'the arsenal\'s filter "San Andreas": its weapons only, each with its badge',
+          aOpen.ok && sa.ok && exts(A, sa.state).length > 0 && exts(A, sa.state).every((e) => e === 'sa'),
+          { cards: names(A, sa.state), options: A(sa.state)?.filter?.options?.map((x) => [x[0], x[1]]) });
+        await sleep(500); await photo('arsenal-filter-sa');
+        await filter(A, 'all');
+        await P.cmd('arsenalpick m4');
+        await until(P, 10000, (s) => A(s)?.selected === 'm4');
+        await P.cmd('key SPACE');
+        await P.cmd('key HOME');
+        const aStar = await until(P, 30000, (s) => favs(A, s).includes('m4') && A(s)?.first?.[0] === '#favourites' && A(s)?.first?.[1] === 'm4' && ready(A)(s));
+        await check(S, 'the arsenal: Space on the M4, a favourite first under "All"', aStar.ok, { first: A(aStar.state)?.first?.slice(0, 4) });
+        await sleep(500); await photo('arsenal-favourites');
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => A(s)?.open === false);
+        // (the favourites' file kept in the profile — IndexedDB — then the page reloaded: the stars back)
+        const file = /orthros_favourites\.txt$/;
+        let saved = await savedFiles(P, file);
+        for (const at = Date.now(); Date.now() - at < 15000; saved = await savedFiles(P, file)) {
+          const [path0] = Object.keys(saved.engine);
+          if (path0 && saved.kept[path0] === saved.engine[path0]) break;
+          await sleep(300);
+        }
+        const [favPath] = Object.keys(saved.engine);
+        if (!await check(S, 'the favourites\' file in the profile (IndexedDB), as the engine wrote it', !!favPath && saved.kept[favPath] === saved.engine[favPath], saved)) return;
+        await reload(P);
+        if (!await freeGame(S)) return;
+        await P.press('Digit1');
+        const back = await until(P, 120000, (s) => G(s)?.open === true && Array.isArray(G(s)?.favourites));
+        const gBack = favs(G, back.state);
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => G(s)?.open === false);
+        await P.press('Digit2');
+        const dBack = await until(P, 60000, (s) => D(s)?.open === true);
+        const dFavs = favs(D, dBack.state);
+        await clear(D, 'dressingpick');
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => D(s)?.open === false);
+        await P.press('Digit3');
+        const aBack = await until(P, 60000, (s) => A(s)?.open === true);
+        const aFavs = favs(A, aBack.state);
+        await clear(A, 'arsenalpick');
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => A(s)?.open === false);
+        await P.press('Digit1');
+        await until(P, 60000, (s) => G(s)?.open === true);
+        const cleared = await clear(G, 'garagepick');
+        await P.cmd('key ESC');
+        await check(S, 'the page reloaded: the garage\'s, the dressing\'s and the arsenal\'s favourites back (then taken off)',
+          back.ok && ['comet', 'vcsambul', 'rdelorea'].every((m) => gBack.includes(m)) && dFavs.includes('plylcs') && aFavs.includes('m4') && cleared,
+          { garage: gBack, dressing: dFavs, arsenal: aFavs, opened: [back.ok, dBack.ok, aBack.ok], cleared });
       },
       async freesearch() {
         // (one page, the free mode, out of the Vercetti mansion: the three grids' search field, searchGrids)
@@ -3936,6 +4133,8 @@ async function main() {
       const a0 = await until(P, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.search?.field?.[2] > 0);
       if (!await check(scenario, '3 opens the arsenal, its search field drawn', a0.ok, { search: arsenalOf(a0.state)?.search ?? null })) return;
       const choice = arsenalOf(a0.state).choice?.[0]; // (the order a scenario before left: kept)
+      // (the game's weapons only — Orthros' rifles, plus-r27, beside them otherwise —: the extension filter "Native")
+      await pickFilter(P, arsenalOf, 'native');
       await P.page.keyboard.press('Control+KeyF');
       const af = await until(P, 20000, (s) => arsenalOf(s)?.search?.focused === true);
       const query = french ? 'fusil' : 'rifle';
@@ -3963,6 +4162,7 @@ async function main() {
         back.ok && moved.ok && given.ok, { order, selected: arsenalOf(moved.state)?.selected, last: arsenalOf(given.state)?.last, open: arsenalOf(given.state)?.open });
       await P.cmd('key ESC');
       const aEmptied = await until(P, 30000, (s) => arsenalOf(s)?.search?.text === '' && arsenalOf(s)?.open === true);
+      await pickFilter(P, arsenalOf, 'all');
       await P.cmd('key ESC');
       const aClosed = await until(P, 30000, (s) => arsenalOf(s)?.open === false);
       await check(scenario, 'arsenal: Esc empties the field, Esc again closes it', aEmptied.ok && aClosed.ok,
@@ -4172,6 +4372,35 @@ async function main() {
       const box = await c.page.locator('#canvas').boundingBox();
       const [x, y] = [box.x + (place[0] + place[2]) / 2 * box.width / g.screen[0], box.y + (place[1] + place[3]) / 2 * box.height / g.screen[1]];
       await c.page.mouse.move(x - 20, y - 2); await c.page.mouse.move(x, y, { steps: 3 });
+    }
+    /** a click at the middle of a place the engine drew */
+    async function clickOn(c, g, place) { await mouseOn(c, g, place); await c.page.mouse.down(); await sleep(150); await c.page.mouse.up(); }
+    /** a grid (orthros_cards.h; `of` its state) still, its cards' pictures made */
+    const gridReady = (of) => (s) => of(s)?.pictures?.shown > 0 && of(s).pictures.shownReady === of(s).pictures.shown && of(s)?.scroll?.at === of(s)?.scroll?.target;
+    /** a grid's extension filter (API 6) set to `value` ("all", "native" or an extension's id): its button clicked, then
+     * that option's row; done when the grid shows it (nothing done when the filter is not shown: true) */
+    async function pickFilter(c, of, value) {
+      const s0 = await c.read();
+      if (!of(s0)?.filter?.shown) return { ok: value === 'all', state: s0 };
+      if (of(s0).filter.value === value) return { ok: true, state: s0 };
+      await clickOn(c, of(s0), of(s0).filter.button);
+      const open = await until(c, 20000, (s) => of(s)?.filter?.open === true && (of(s).filter.options ?? []).some((o) => o[0] === value && o[4] > 0));
+      const row = (of(open.state)?.filter?.options ?? []).find((o) => o[0] === value);
+      if (row) await clickOn(c, of(open.state), row.slice(2));
+      return until(c, 90000, (s) => of(s)?.filter?.value === value && of(s)?.filter?.open === false && (gridReady(of)(s) || (of(s)?.cards ?? []).length === 0));
+    }
+    /** a grid's stars taken off (API 6; the QA account's profile keeps them from run to run): each picked — `pick`, the
+     * grid's test command —, Space; true when none is left */
+    async function clearStars(c, of, pick) {
+      for (let i = 0; i < 12; i++) {
+        const left = of(await c.read())?.favourites ?? [];
+        if (!left.length) return true;
+        await c.cmd(`${pick} ${left[0]}`);
+        await until(c, 10000, (s) => of(s)?.selected === left[0]);
+        await c.cmd('key SPACE');
+        await until(c, 10000, (s) => !(of(s)?.favourites ?? []).includes(left[0]));
+      }
+      return !(of(await c.read())?.favourites ?? []).length;
     }
     /** every player alive and healed (the health cheat: all are administrators of the test server) */
     async function healedAll() {

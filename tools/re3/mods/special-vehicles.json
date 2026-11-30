@@ -18,6 +18,7 @@
   "added": [
    {
     "model": "hydra",
+    "extension": "sa",
     "id": 6300,
     "image": "specials",
     "dff": "special-vehicles:hydra.dff",
@@ -36,12 +37,13 @@
      "en": "Hydra",
      "fr": "Hydra"
     },
-    "kind": "air",
+    "kind": "plane",
     "sound": "skimmer",
     "notes": ""
    },
    {
     "model": "shamal",
+    "extension": "sa",
     "id": 6301,
     "image": "specials",
     "dff": "special-vehicles:shamal.dff",
@@ -60,12 +62,13 @@
      "en": "Shamal",
      "fr": "Shamal"
     },
-    "kind": "air",
+    "kind": "plane",
     "sound": "skimmer",
     "notes": ""
    },
    {
     "model": "biplane",
+    "extension": "vcs",
     "id": 6302,
     "image": "specials",
     "dff": "special-vehicles:biplane.dff",
@@ -84,12 +87,13 @@
      "en": "Biplane",
      "fr": "Biplan"
     },
-    "kind": "air",
+    "kind": "plane",
     "sound": "skimmer",
     "notes": ""
    },
    {
     "model": "splitz6",
+    "extension": "vcs",
     "id": 6303,
     "image": "specials",
     "dff": "special-vehicles:splitz6.dff",
@@ -113,6 +117,7 @@
    },
    {
     "model": "sadodo",
+    "extension": "sa",
     "id": 6304,
     "image": "specials",
     "dff": "special-vehicles:sadodo.dff",
@@ -131,7 +136,7 @@
      "en": "Dodo",
      "fr": "Dodo"
     },
-    "kind": "air",
+    "kind": "plane",
     "sound": "skimmer",
     "notes": ""
    }

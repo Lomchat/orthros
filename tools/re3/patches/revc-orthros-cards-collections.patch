@@ -1,0 +1,2010 @@
+diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
+index e0343946..9410cde5 100644
+--- a/src/extras/mmo/mmo_internal.h
++++ b/src/extras/mmo/mmo_internal.h
+@@ -255,6 +255,7 @@ int32 Skins_NumCategories(void);
+ const char *Skins_CategoryName(int32 cat, bool french); // (UTF-8)
+ int32 Skins_Sorted(int32 k);                // (the k-th skin by category then name in the language shown, -1 past the last)
+ bool Skins_Female(int32 i);
++const char *Skins_Extension(int32 i);       // (the extension it comes from: skins.dat's id, "" the game's own)
+ // The skins' models, read from the game's files without blocking a frame (the picker's way, for any caller): a skin's
+ // model kept, or asked for when `ask` (a slot: a free one or the one used longest ago, never one on its way), its
+ // state; drawn standing — its feet at (x, y) pixels, `height` pixels tall, turned `angle` degrees from facing —, on the
+diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
+index 6c9de4f0..3c227ff2 100644
+--- a/src/extras/mmo/mmo_skins.cpp
++++ b/src/extras/mmo/mmo_skins.cpp
+@@ -59,7 +59,7 @@ namespace OrthrosMmo
+ // ---------------------------------------------------------------- the list
+ enum { CAT_TOMMY, CAT_STORY, CAT_LAW, CAT_GANGS, CAT_ROLES, CAT_PEOPLE, NUM_CATS };
+ enum { G_MALE, G_FEMALE };
+-struct SkinDef { const char *model; int8 cat, gender, outfit; const char *en, *fr; };
++struct SkinDef { const char *model; int8 cat, gender, outfit; const char *en, *fr, *extension; };
+ 
+ // Tommy's outfits are named by the game's own texts (OUTFT1..12: its clothes pickups' numbers, the wardrobe's models in
+ // main.scm); OUTFT13 (MC Tommy) has no model.
+@@ -252,12 +252,14 @@ static const SkinDef builtinSkins[] = {
+ };
+ // The list: the game's skins above, then Orthros' mods' (data/orthros/skins.dat, orthros_mods.h: added special models —
+ // DFFs of the mods' images without an IDE entry, worn by name as Tommy's outfits are —, "skin|<model>|<category: tommy,
+-// story, law, gangs, roles, people>|<m or f>|<English>|<French>"), read at the list's first use. An added outfit of
+-// Tommy's is named by its own texts and comes after the game's twelve.
++// story, law, gangs, roles, people>|<m or f>|<English>|<French>[|<extension>]"), read at the list's first use. An added
++// outfit of Tommy's is named by its own texts and comes after the game's twelve. A game's skin a mod replaced is told
++// its extension there too ("extension|<model>|<extension>": the HD pedestrians — the dressing's badge and filter).
+ enum { MAX_SKINS = ARRAY_SIZE(builtinSkins) + 64 };
+ static SkinDef skins[MAX_SKINS];
+ static int32 numSkins;
+-static char addedSkinText[MAX_SKINS - ARRAY_SIZE(builtinSkins)][3][48];
++static char addedSkinText[MAX_SKINS - ARRAY_SIZE(builtinSkins)][4][48];
++static char skinExtension[MAX_SKINS][16];
+ 
+ static void
+ KnowSkins(void)
+@@ -280,14 +282,22 @@ KnowSkins(void)
+ 		char *e = line + strlen(line);
+ 		while (e > line && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' '))
+ 			*--e = '\0';
+-		char *f[6] = {};
++		char *f[7] = {};
+ 		int32 n = 0;
+-		for (char *t = line; t && n < 6; n++) {
++		for (char *t = line; t && n < 7; n++) {
+ 			f[n] = t;
+ 			t = strchr(t, '|');
+ 			if (t)
+ 				*t++ = '\0';
+ 		}
++		if (n == 3 && strcmp(f[0], "extension") == 0) {
++			const int32 i = Skins_Index(f[1]);
++			if (i >= 0) {
++				strncpy(skinExtension[i], f[2], sizeof(skinExtension[i]) - 1);
++				skins[i].extension = skinExtension[i];
++			}
++			continue;
++		}
+ 		if (n < 6 || strcmp(f[0], "skin") != 0 || Skins_Index(f[1]) >= 0)
+ 			continue;
+ 		int32 cat = -1;
+@@ -297,8 +307,8 @@ KnowSkins(void)
+ 		if (cat < 0)
+ 			continue;
+ 		char (*text)[48] = addedSkinText[numSkins - ARRAY_SIZE(builtinSkins)];
+-		strncpy(text[0], f[1], 47); strncpy(text[1], f[4], 47); strncpy(text[2], f[5], 47);
+-		skins[numSkins++] = { text[0], (int8)cat, (int8)(f[3][0] == 'f' ? G_FEMALE : G_MALE), (int8)(cat == CAT_TOMMY ? 13 + outfits++ : 0), text[1], text[2] };
++		strncpy(text[0], f[1], 47); strncpy(text[1], f[4], 47); strncpy(text[2], f[5], 47); strncpy(text[3], n >= 7 ? f[6] : "", 47);
++		skins[numSkins++] = { text[0], (int8)cat, (int8)(f[3][0] == 'f' ? G_FEMALE : G_MALE), (int8)(cat == CAT_TOMMY ? 13 + outfits++ : 0), text[1], text[2], text[3] };
+ 	}
+ 	CFileMgr::CloseFile(fd);
+ }
+@@ -329,6 +339,7 @@ int32 Skins_Category(int32 i) { KnowSkins(); return i >= 0 && i < numSkins ? ski
+ int32 Skins_NumCategories(void) { return NUM_CATS; }
+ const char *Skins_Model(int32 i) { KnowSkins(); return i >= 0 && i < numSkins ? skins[i].model : "player"; }
+ bool Skins_Female(int32 i) { KnowSkins(); return i >= 0 && i < numSkins && skins[i].gender == G_FEMALE; }
++const char *Skins_Extension(int32 i) { KnowSkins(); return i >= 0 && i < numSkins && skins[i].extension ? skins[i].extension : ""; }
+ 
+ const char *
+ Lobby_SkinModel(const char *model)
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+index 2cdebaa9..fb0c6ee5 100644
+--- a/src/extras/orthros_arsenal.cpp
++++ b/src/extras/orthros_arsenal.cpp
+@@ -7,7 +7,8 @@
+ //     submachine guns, shotguns, assault rifles, sniper rifles, heavy weapons, explosives and thrown ones, other), by
+ //     name (by kind first, under their headings, when every weapon is shown), by damage, range or rate of fire (S, or
+ //     the buttons); the card under the mouse, or chosen with the keys, lit and framed; still cards (the owner's wish,
+-//     2026-11-30: no weapon turning in the grid);
++//     2026-11-30: no weapon turning in the grid); a star, the badge of the extension Orthros' weapons come from
++//     (weapons.dat's ext=) and the "Extension" filter (orthros_cards.h's favourites and extensions);
+ //   - the weapon the player carries of each kind (one a kind: the game's weapon slots; the melee kind two, the brass
+ //     knuckles' being the bare hands' slot) after its heading's name — a check and its name, a dash when none — and a
+ //     check in its tab, as the player's weapons are each frame;
+@@ -36,6 +37,7 @@
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
+ #include "orthros_weapons.h"
++#include "orthros_mods.h"
+ #include "mmo_internal.h"
+ #include "main.h"
+ #include "Font.h"
+@@ -711,6 +713,7 @@ static const float TAB_NOTE = 9.0f; // (a tab's room for its check, in the game'
+ static const Cards::Spec gridSpec = {
+ 	NUM_TYPES, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, PICTURE_ANGLE, TAB_NOTE,
+ 	GridOrder, GridHeading, HeadingNote, TabNote, GridCard, GridModel, GridRender, nil, Choose, GridWords,
++	WeaponId, "arsenal", WeaponExtension,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
+@@ -799,6 +802,11 @@ GridWords(int32 w, Cards::Words &words)
+ 	for (int32 k = 0; k < NUM_KINDS; k++)
+ 		if (tabSlots[k] == KindOf(w))
+ 			words.Add(tabNames[k + 1][French() ? 1 : 0]);
++	// (its extension's names: "SA", "Vice City Stories"…)
++	if (const OrthrosMods::Extension *e = OrthrosMods::GetExtension(OrthrosMods::FindExtension(WeaponExtension(w)))) {
++		words.Add(e->badge[French() ? 1 : 0]);
++		words.Add(e->name[French() ? 1 : 0]);
++	}
+ }
+ 
+ static int32
+@@ -926,7 +934,8 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+ 	wchar text[96];
+ 	char line[96];
+ 	const CWeaponInfo *info = Info(w);
+-	const float picL = left + W(3.0f), picT = Y(top + PICTURE_T);
++	// (at its picture's bottom left: its top left is the extension's badge, its top right the star — orthros_cards.h)
++	const float picL = left + W(3.0f), picB = Y(top + PICTURE_T + PICTURE_H);
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(W(0.24f), Y(0.5f));
+ 	const int32 carried = Carried(w);
+@@ -937,7 +946,7 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+ 			snprintf(line, sizeof(line), Tr("Carried: %d", "Sur vous : %d"), carried);
+ 		GameText(line, text, ARRAY_SIZE(text));
+ 		CFont::SetColor(CYAN);
+-		CFont::PrintString(picL + W(3.0f), picT + Y(1.5f), text);
++		CFont::PrintString(picL + W(3.0f), picB - Y(8.5f), text);
+ 	}
+ 	// (what is special about an Orthros weapon — its grenade launcher's input, its flares… —: at the picture's foot)
+ 	if (WeaponSpecialNote(w)[0]) {
+diff --git a/src/extras/orthros_cards.cpp b/src/extras/orthros_cards.cpp
+index b02e5a77..e73302b1 100644
+--- a/src/extras/orthros_cards.cpp
++++ b/src/extras/orthros_cards.cpp
+@@ -7,7 +7,9 @@
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_cards.h"
++#include "orthros_mods.h"
+ #include "mmo_internal.h"
++#include "FileMgr.h"
+ #include "main.h"
+ #include "Font.h"
+ #include "Sprite2d.h"
+@@ -66,16 +68,21 @@ In(const B &b, float x, float y)
+ 	return b.right > b.left && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+ }
+ 
+-// (the arrays, once: the items' count is the caller's)
++// (the arrays, once: the items' count is the caller's — the cards each item once, its favourite's copy, the caller's
++// headings and the module's two)
+ static void
+ Allocate(Grid &g)
+ {
+ 	if (g.items)
+ 		return;
+-	const int32 n = g.spec->numItems;
+-	g.items = new int32[n + MAX_HEADINGS];
+-	g.lines = new int32[n + MAX_HEADINGS + 1];
+-	g.lineY = new float[n + MAX_HEADINGS + 2];
++	const int32 n = g.spec->numItems, cards = 2 * n + MAX_HEADINGS + 2;
++	g.items = new int32[cards];
++	g.built = new int32[n + MAX_HEADINGS];
++	g.lines = new int32[cards + 1];
++	g.lineY = new float[cards + 2];
++	g.favourite = new uint8[n]();
++	g.extension = new int8[n];
++	memset(g.extension, -1, n);
+ 	g.pictures.state = new int8[n]();
+ 	g.pictures.raster = new RwRaster *[n]();
+ 	g.pictures.texture = new RwTexture *[n]();
+@@ -248,38 +255,159 @@ Matches(const Grid &g, int32 v)
+ 	return true;
+ }
+ 
+-// (the cards of the tab and choices the search finds — a heading kept when a card it finds follows it —; how many it
+-// finds there, how many more the tab and choices hide)
++// ---------------------------------------------------------------- favourites: the profile's file
++// One file for every grid, "<grid> <id>" a line (the grid's Spec::favourites, its item's Spec::id), read at the first
++// opening of a grid that has favourites, written again at each star: a file of the profile, which the page keeps as it
++// keeps the game's settings (in the browser, then on the player's account). An id the grid does not know now (a mod's
++// vehicle no longer there) kept as it is.
++enum { MAX_FAVOURITES = 1024, FAVOURITE_GRID = 16, FAVOURITE_ID = 32 };
++static const char FAVOURITES_FILE[] = "userfiles/orthros_favourites.txt";
++static struct
++{
++	bool read;
++	int32 count;
++	struct { char grid[FAVOURITE_GRID], id[FAVOURITE_ID]; } list[MAX_FAVOURITES];
++} store;
++
+ static void
+-FilterItems(Grid &g)
++ReadFavourites(void)
+ {
+-	auto &s = g.search;
+-	s.results = s.hidden = 0;
+-	if (!Searching(g))
++	if (store.read)
+ 		return;
+-	Index(g);
+-	int32 n = 0, heading = 0;
+-	bool pending = false;
+-	for (int32 i = 0; i < g.numItems; i++) {
+-		const int32 item = g.items[i];
+-		if (item < 0) {
+-			heading = item;
+-			pending = true;
++	store.read = true;
++	CFileMgr::SetDir("");
++	const int fd = CFileMgr::OpenFile(FAVOURITES_FILE, "r");
++	if (fd <= 0)
++		return;
++	char line[96];
++	while (CFileMgr::ReadLine(fd, line, sizeof(line)) && store.count < MAX_FAVOURITES) {
++		char *s = line, *e = line + strlen(line);
++		while (*s == ' ' || *s == '\t')
++			s++;
++		while (e > s && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t'))
++			*--e = 0;
++		char *id = strchr(s, ' ');
++		if (*s == 0 || *s == '#' || id == nil)
+ 			continue;
+-		}
+-		if (item >= g.spec->numItems || !Matches(g, item))
++		*id++ = 0;
++		while (*id == ' ')
++			id++;
++		if (strlen(s) >= FAVOURITE_GRID || *id == 0 || strlen(id) >= FAVOURITE_ID)
+ 			continue;
+-		if (pending)
+-			g.items[n++] = heading;
+-		pending = false;
+-		g.items[n++] = item;
+-		s.results++;
++		strcpy(store.list[store.count].grid, s);
++		strcpy(store.list[store.count].id, id);
++		store.count++;
+ 	}
+-	g.numItems = n;
+-	int32 all = 0;
+-	for (int32 v = 0; v < g.spec->numItems; v++)
+-		all += Matches(g, v);
+-	s.hidden = Max(0, all - s.results);
++	CFileMgr::CloseFile(fd);
++}
++
++static int32
++FindFavourite(const char *grid, const char *id)
++{
++	for (int32 k = 0; k < store.count; k++)
++		if (strcmp(store.list[k].grid, grid) == 0 && strcasecmp(store.list[k].id, id) == 0)
++			return k;
++	return -1;
++}
++
++static void
++WriteFavourites(void)
++{
++	CFileMgr::SetDir("");
++	const int fd = CFileMgr::OpenFileForWriting(FAVOURITES_FILE);
++	if (fd <= 0) {
++		debug("Orthros cards: %s not written\n", FAVOURITES_FILE);
++		return;
++	}
++	static const char head[] = "# Orthros' favourites (the grids' stars, orthros_cards.h): <grid> <id> a line\n";
++	CFileMgr::Write(fd, head, sizeof(head) - 1);
++	for (int32 k = 0; k < store.count; k++) {
++		char line[FAVOURITE_GRID + FAVOURITE_ID + 4];
++		const int32 n = snprintf(line, sizeof(line), "%s %s\n", store.list[k].grid, store.list[k].id);
++		CFileMgr::Write(fd, line, n);
++	}
++	CFileMgr::CloseFile(fd);
++}
++
++static bool
++HasFavourites(const Grid &g)
++{
++	return g.spec->id && g.spec->favourites;
++}
++
++// (each item's star from the file, at an opening)
++static void
++KnowFavourites(Grid &g)
++{
++	if (!HasFavourites(g))
++		return;
++	ReadFavourites();
++	for (int32 v = 0; v < g.spec->numItems; v++) {
++		const char *id = g.spec->id(v);
++		g.favourite[v] = id && id[0] && FindFavourite(g.spec->favourites, id) >= 0;
++	}
++}
++
++// ---------------------------------------------------------------- extensions: each item's, the filter's options
++// (each item's extension — its data's id, OrthrosMods' index —, at an opening; the filter's options: every extension,
++// the game's own, then each extension in extensions.dat's order, those of no item left out — shown when the items come
++// from two of them at least —; a filter whose extension is gone back to every one)
++static void
++KnowExtensions(Grid &g)
++{
++	auto &f = g.filters;
++	f.n = 0;
++	f.open = false;
++	if (g.spec->extension == nil) {
++		g.filter = -1;
++		return;
++	}
++	const int32 n = g.spec->numItems;
++	int32 counts[MAX_FILTERS] = {};
++	for (int32 v = 0; v < n; v++) {
++		const int32 e = OrthrosMods::FindExtension(g.spec->extension(v));
++		g.extension[v] = (int8)(e >= 0 && e + 1 < MAX_FILTERS ? e : -1);
++		counts[g.extension[v] + 1]++;
++	}
++	int32 kinds = 0;
++	for (int32 k = 0; k < MAX_FILTERS; k++)
++		kinds += counts[k] > 0;
++	if (kinds >= 2) {
++		f.options[f.n] = -1;
++		f.counts[f.n++] = n;
++		for (int32 k = 0; k < MAX_FILTERS && f.n < MAX_FILTERS; k++)
++			if (counts[k] > 0) {
++				f.options[f.n] = k;
++				f.counts[f.n++] = counts[k];
++			}
++	}
++	bool known = g.filter == -1;
++	for (int32 k = 0; k < f.n; k++)
++		known |= f.options[k] == g.filter;
++	if (!known || f.n == 0)
++		g.filter = -1;
++}
++
++// (an option's name: every extension, the game's own, an extension's — its full name, or its badge's)
++static const char *
++FilterName(int32 option, bool badge)
++{
++	if (option < 0)
++		return Tr("All", "Tout");
++	if (option == 0)
++		return Tr("Native", "Natif");
++	const OrthrosMods::Extension *e = OrthrosMods::GetExtension(option - 1);
++	const int32 lang = French() ? 1 : 0;
++	return e ? (badge ? e->badge[lang] : e->name[lang]) : "";
++}
++
++// (an item the extension filter and the search let through)
++static bool
++Passes(const Grid &g, int32 v)
++{
++	if (g.filter >= 0 && g.extension[v] + 1 != g.filter)
++		return false;
++	return !Searching(g) || Matches(g, v);
+ }
+ 
+ // ---------------------------------------------------------------- the lines
+@@ -328,26 +456,77 @@ ScrollTo(Grid &g, float target, bool glide)
+ 		g.scroll = g.target;
+ }
+ 
+-// (the cards drawn before forgotten: the next frame's are the new ones'; those the search finds)
++static int32
++ItemOf(const Grid &g, int32 item)
++{
++	for (int32 i = 0; i < g.numItems; i++)
++		if (g.items[i] == item && item >= 0)
++			return i;
++	return -1;
++}
++
++// The cards of the tab and choices (the caller's order), from the top — the cards drawn before forgotten: the next
++// frame's are the new ones' —: under the first tab the favourites first (their heading, then theirs in the order's, then
++// every item's heading when the order starts without one of its own), each item in its kind as well; those the
++// extension filter and the search let through, a heading kept when a card follows it. The search's counts: the cards it
++// finds (each item once), the items it finds that the tab, the choices and the filter hide.
+ static void
+ BuildItems(Grid &g)
+ {
+-	g.numItems = Clamp(g.spec->order(g.items, g.spec->numItems + MAX_HEADINGS), 0, g.spec->numItems + MAX_HEADINGS);
+-	FilterItems(g);
++	const int32 n = g.spec->numItems;
++	const int32 m = Clamp(g.spec->order(g.built, n + MAX_HEADINGS), 0, n + MAX_HEADINGS);
++	if (Searching(g))
++		Index(g);
++	int32 k = 0, found = 0;
++	g.numFavourites = 0;
++	if (g.tab == 0 && HasFavourites(g)) {
++		g.items[k++] = -1 - HEADING_FAVOURITES;
++		for (int32 i = 0; i < m; i++)
++			if (g.built[i] >= 0 && g.built[i] < n && g.favourite[g.built[i]] && Passes(g, g.built[i]))
++				g.items[k++] = g.built[i];
++		if (k == 1)
++			k = 0;
++		else {
++			g.numFavourites = k;
++			if (m > 0 && g.built[0] >= 0)
++				g.items[k++] = -1 - HEADING_ALL;
++		}
++	}
++	int32 heading = 0;
++	bool pending = false;
++	for (int32 i = 0; i < m; i++) {
++		const int32 item = g.built[i];
++		if (item < 0) {
++			heading = item;
++			pending = true;
++			continue;
++		}
++		if (item >= n || !Passes(g, item))
++			continue;
++		if (pending)
++			g.items[k++] = heading;
++		pending = false;
++		g.items[k++] = item;
++		found++;
++	}
++	if (k > 0 && g.items[k - 1] == -1 - HEADING_ALL) // (nothing after the favourites)
++		k--;
++	g.numItems = k;
++	auto &s = g.search;
++	s.results = s.hidden = 0;
++	if (Searching(g)) {
++		int32 all = 0;
++		for (int32 v = 0; v < n; v++)
++			all += Matches(g, v);
++		s.results = found;
++		s.hidden = Max(0, all - found);
++	}
+ 	BuildLines(g);
+ 	g.first = 0;
+ 	g.scroll = g.target = 0.0f;
+ 	g.dragging = g.wheeled = false;
+ 	g.numCards = 0;
+-}
+-
+-static int32
+-ItemOf(const Grid &g, int32 item)
+-{
+-	for (int32 i = 0; i < g.numItems; i++)
+-		if (g.items[i] == item && item >= 0)
+-			return i;
+-	return -1;
++	g.at = ItemOf(g, g.selected);
+ }
+ 
+ static int32
+@@ -384,9 +563,11 @@ ShowLine(Grid &g, int32 l, bool glide = true)
+ 	ScrollTo(g, t, glide);
+ }
+ 
+-void
+-Select(Grid &g, int32 item)
++// (the selection: a card — `at`, -1 none —, its item the one Enter chooses; the caller told when the item changes)
++static void
++SetSelection(Grid &g, int32 at, int32 item)
+ {
++	g.at = at;
+ 	if (item == g.selected)
+ 		return;
+ 	g.selected = item;
+@@ -394,19 +575,35 @@ Select(Grid &g, int32 item)
+ 		g.spec->selected(item);
+ }
+ 
++// (the card selected, if it still shows its item — else the item's first card, -1 none)
++static int32
++SelectedCard(const Grid &g)
++{
++	return g.at >= 0 && g.at < g.numItems && g.items[g.at] == g.selected && g.selected >= 0 ? g.at : ItemOf(g, g.selected);
++}
++
++void
++Select(Grid &g, int32 item)
++{
++	if (item == g.selected && SelectedCard(g) == g.at)
++		return;
++	const int32 i = item == g.selected ? SelectedCard(g) : ItemOf(g, item);
++	SetSelection(g, i, item);
++}
++
+ static void
+ SelectCard(Grid &g, int32 i)
+ {
+ 	if (i < 0 || i >= g.numItems || g.items[i] < 0)
+ 		return;
+-	Select(g, g.items[i]);
++	SetSelection(g, i, g.items[i]);
+ 	ShowLine(g, LineOf(g, i));
+ }
+ 
+ void
+ Show(Grid &g, int32 item)
+ {
+-	SelectCard(g, ItemOf(g, item));
++	SelectCard(g, item == g.selected ? SelectedCard(g) : ItemOf(g, item));
+ }
+ 
+ bool
+@@ -426,7 +623,7 @@ FirstItem(const Grid &g)
+ static void
+ Step(Grid &g, int32 delta)
+ {
+-	int32 i = ItemOf(g, g.selected);
++	int32 i = SelectedCard(g);
+ 	if (i < 0) {
+ 		SelectCard(g, FirstCard(g));
+ 		return;
+@@ -447,7 +644,7 @@ Step(Grid &g, int32 delta)
+ static void
+ StepLines(Grid &g, int32 delta)
+ {
+-	const int32 i = ItemOf(g, g.selected);
++	const int32 i = SelectedCard(g);
+ 	if (i < 0) {
+ 		SelectCard(g, FirstCard(g));
+ 		return;
+@@ -666,6 +863,10 @@ Open(Grid &g)
+ 			g.pictures.state[v] = PIC_NONE;
+ 	ForgetSearch(g);
+ 	active = &g;
++	// (the stars from the profile's file, the items' extensions and the filter's options: what the data say now)
++	KnowFavourites(g);
++	KnowExtensions(g);
++	g.at = -1;
+ 	BuildItems(g);
+ }
+ 
+@@ -680,6 +881,7 @@ Close(Grid &g)
+ 		if (g.pictures.state[v] == PIC_LOADING)
+ 			g.pictures.state[v] = PIC_NONE;
+ 	g.pictures.numWanted = 0;
++	g.filters.open = false;
+ 	ForgetSearch(g);
+ }
+ 
+@@ -711,6 +913,129 @@ SetChoice(Grid &g, int32 choice, int32 option)
+ 	SelectCard(g, FirstCard(g));
+ }
+ 
++// (an extension shown — its cards from the top, the first selected —: in the tab shown, or in every item's when that
++// tab has none of it)
++void
++SetFilter(Grid &g, int32 filter)
++{
++	g.filters.open = false;
++	if (g.filters.n < 2)
++		filter = -1;
++	g.filter = filter;
++	BuildItems(g);
++	if (FirstCard(g) < 0 && g.tab != 0 && g.spec->numTabs > 0) {
++		g.tab = 0;
++		BuildItems(g);
++	}
++	SelectCard(g, FirstCard(g));
++}
++
++// (the filter's option `delta` after the one in force, round)
++static void
++StepFilter(Grid &g, int32 delta)
++{
++	const auto &f = g.filters;
++	if (f.n < 2)
++		return;
++	int32 k = 0;
++	while (k < f.n && f.options[k] != g.filter)
++		k++;
++	SetFilter(g, f.options[((k + delta) % f.n + f.n) % f.n]);
++}
++
++// ---------------------------------------------------------------- favourites: a star put or taken off
++bool
++IsFavourite(const Grid &g, int32 item)
++{
++	return g.items && item >= 0 && item < g.spec->numItems && g.favourite[item];
++}
++
++// (the item's card in the favourites' part — `favourite` — or after it, -1 none)
++static int32
++CopyOf(const Grid &g, int32 item, bool favourite)
++{
++	const int32 from = favourite ? 0 : g.numFavourites, to = favourite ? g.numFavourites : g.numItems;
++	for (int32 i = from; i < to; i++)
++		if (g.items[i] == item)
++			return i;
++	return -1;
++}
++
++// (an item's star put or taken off, in the file at once; false: it has no id, or the file is full)
++static bool
++ToggleStar(Grid &g, int32 item)
++{
++	if (!HasFavourites(g) || item < 0 || item >= g.spec->numItems)
++		return false;
++	const char *id = g.spec->id(item);
++	if (id == nil || id[0] == 0 || strlen(id) >= FAVOURITE_ID || strlen(g.spec->favourites) >= FAVOURITE_GRID)
++		return false;
++	ReadFavourites();
++	const int32 k = FindFavourite(g.spec->favourites, id);
++	if (g.favourite[item]) {
++		if (k >= 0) {
++			memmove(&store.list[k], &store.list[k + 1], (store.count - k - 1) * sizeof(store.list[0]));
++			store.count--;
++		}
++	} else if (k < 0) {
++		if (store.count >= MAX_FAVOURITES)
++			return false;
++		strcpy(store.list[store.count].grid, g.spec->favourites);
++		strcpy(store.list[store.count].id, id);
++		store.count++;
++	}
++	g.favourite[item] = !g.favourite[item];
++	WriteFavourites();
++	return true;
++}
++
++// (the star of the item of card `i` put or taken off, the cards built again: that card kept where it was on the screen
++// when it is still there — its copy in the same part, the favourites' or the rest —, else the scroll as it was; the
++// selection its card's copy, else the card now in its place)
++static void
++ToggleCard(Grid &g, int32 i)
++{
++	if (i < 0 || i >= g.numItems || g.items[i] < 0)
++		return;
++	const int32 item = g.items[i];
++	if (!ToggleStar(g, item))
++		return;
++	const bool inFavourites = i < g.numFavourites;
++	const float offset = g.lineY[LineOf(g, i)] - g.scroll, scroll = g.scroll;
++	const int32 at = g.at, selected = g.selected;
++	const bool selectedInFavourites = at >= 0 && at < g.numFavourites;
++	BuildItems(g);
++	const int32 kept = CopyOf(g, item, inFavourites);
++	g.scroll = g.target = Clamp(kept >= 0 ? g.lineY[LineOf(g, kept)] - offset : scroll, 0.0f, MaxScroll(g));
++	int32 s = selected >= 0 ? CopyOf(g, selected, selectedInFavourites) : -1;
++	if (s < 0 && at >= 0) {
++		// (its copy gone: the card now in its place, or the last one)
++		s = Min(at, g.numItems - 1);
++		while (s >= 0 && g.items[s] < 0)
++			s = s + 1 < g.numItems && g.items[s + 1] >= 0 ? s + 1 : s - 1;
++	}
++	if (s >= 0)
++		SetSelection(g, s, g.items[s]);
++	else
++		g.at = -1;
++}
++
++void
++ToggleFavourite(Grid &g, int32 item)
++{
++	if (g.items == nil)
++		return;
++	const int32 i = item == g.selected ? SelectedCard(g) : ItemOf(g, item);
++	if (i >= 0)
++		ToggleCard(g, i);
++	else if (ToggleStar(g, item)) {
++		// (an item not among the cards — the garage's list view —: the cards built again, the scroll kept)
++		const float scroll = g.scroll;
++		BuildItems(g);
++		g.scroll = g.target = Clamp(scroll, 0.0f, MaxScroll(g));
++	}
++}
++
+ // ---------------------------------------------------------------- the search: typed, found
+ // (the text typed changed — `started`: from nothing —: a search from every kind, the first tab, when it starts — the
+ // choices kept —; the cards found from the top, the first one selected — what Enter chooses —;
+@@ -753,6 +1078,18 @@ static bool
+ SearchKey(Grid &g, int32 key)
+ {
+ 	auto &s = g.search;
++	// (the filter's list open: its keys — Up/Down an option, Enter it chosen, Esc or Backspace the list closed —; any
++	// other key closes it, then is what it always is)
++	auto &f = g.filters;
++	if (f.open) {
++		switch (key) {
++		case rsESC: case rsBACKSP: f.open = false; return true;
++		case rsUP: case rsPADUP: f.hover = Max(0, f.hover - 1); return true;
++		case rsDOWN: case rsPADDOWN: f.hover = Min(f.n - 1, f.hover + 1); return true;
++		case rsENTER: case rsPADENTER: SetFilter(g, f.options[Clamp(f.hover, 0, f.n - 1)]); return true;
++		default: f.open = false; break;
++		}
++	}
+ 	if (!FieldShown(g))
+ 		return false;
+ 	if (!s.focused) {
+@@ -842,6 +1179,18 @@ Key(Grid &g, int32 key)
+ 		if (g.spec->numTabs > 1)
+ 			SetTab(g, g.tab + (CPad::NewKeyState.LSHIFT || CPad::NewKeyState.RSHIFT ? -1 : 1));
+ 		break;
++	// (the selected card's star: Space, '*' — the numeric keypad's too)
++	case ' ': case '*': case rsTIMES:
++		if (!HasFavourites(g))
++			return false;
++		ToggleCard(g, SelectedCard(g));
++		break;
++	// (the extension filter's next option, or the one before)
++	case 'X': case 'x':
++		if (g.filters.n < 2)
++			return false;
++		StepFilter(g, CPad::NewKeyState.LSHIFT || CPad::NewKeyState.RSHIFT ? -1 : 1);
++		break;
+ 	default: {
+ 		int32 c = 0;
+ 		while (c < g.spec->numChoices && !(g.spec->choices[c].key && (key == g.spec->choices[c].key || key == g.spec->choices[c].key - 'A' + 'a')))
+@@ -892,6 +1241,25 @@ Click(Grid &g, float x, float y)
+ 		return true;
+ 	}
+ 	s.focused = false;
++	// (the filter's list open: an option chosen; a click anywhere else only closes it. Its button opens it)
++	auto &f = g.filters;
++	if (f.open) {
++		for (int32 k = 0; k < f.n; k++)
++			if (In(f.rows[k], x, y)) {
++				SetFilter(g, f.options[k]);
++				return true;
++			}
++		f.open = false;
++		return true;
++	}
++	if (f.n > 1 && In(f.button, x, y)) {
++		f.open = true;
++		f.hover = 0;
++		for (int32 k = 0; k < f.n; k++)
++			if (f.options[k] == g.filter)
++				f.hover = k;
++		return true;
++	}
+ 	for (int32 c = 0; c < g.spec->numChoices; c++)
+ 		for (int32 i = 0; i < g.spec->choices[c].count && i < MAX_OPTIONS; i++)
+ 			if (In(g.choices[c][i], x, y)) {
+@@ -916,11 +1284,19 @@ Click(Grid &g, float x, float y)
+ 		Drag(g, y);
+ 		return true;
+ 	}
++	// (a card's star: its item a favourite or not, the card not chosen — the card under the mouse then selected, as
++	// the cards may have moved)
++	for (int32 i = 0; i < g.numCards; i++)
++		if (In(g.cards[i].star, x, y)) {
++			ToggleCard(g, g.cards[i].index);
++			g.seenX = g.seenY = -1.0f;
++			return true;
++		}
+ 	// (a card: selected — what Enter chooses next —, then chosen)
+ 	for (int32 i = 0; i < g.numCards; i++)
+ 		if (In(g.cards[i], x, y)) {
+ 			const int32 item = g.cards[i].item;
+-			Select(g, item);
++			SetSelection(g, g.cards[i].index, item);
+ 			if (g.spec->chosen)
+ 				g.spec->chosen(item);
+ 			return true;
+@@ -968,6 +1344,9 @@ Hide(Grid &g)
+ 	g.dragging = false;
+ 	g.search.field = g.search.clear = {};
+ 	g.search.focused = false;
++	g.filters.button = {};
++	memset(g.filters.rows, 0, sizeof(g.filters.rows));
++	g.filters.open = false;
+ }
+ 
+ bool
+@@ -1104,6 +1483,139 @@ DrawCross(float x, float top, float size, const CRGBA &colour)
+ 	Stroke(x + size, top, x, top + size, half, colour);
+ }
+ 
++// (a triangle: Draw2DPolygon's fan from its third corner — a, b, then c twice)
++static void
++Triangle(float ax, float ay, float bx, float by, float cx, float cy, const CRGBA &colour)
++{
++	CSprite2d::Draw2DPolygon(cx, cy, cx, cy, ax, ay, bx, by, colour);
++}
++
++// (a five-pointed star — the game's fonts have none —: its ten corners, its inner ones 0.45 of the way in; gold with
++// a dark edge when on, a dark ground with a grey edge — white under the mouse — when off)
++void
++DrawStar(float x, float y, float radius, bool on, bool lit)
++{
++	RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
++	float px[10], py[10];
++	for (int32 k = 0; k < 10; k++) {
++		const float a = -HALFPI + k * PI / 5.0f, r = k % 2 ? radius * 0.45f : radius;
++		px[k] = x + r * cosf(a);
++		py[k] = y + r * sinf(a);
++	}
++	const CRGBA fill = on ? (lit ? CRGBA(255, 225, 110, 255) : CRGBA(255, 200, 40, 255)) : CRGBA(0, 0, 0, lit ? 210 : 150);
++	for (int32 k = 0; k < 10; k++)
++		Triangle(x, y, px[k], py[k], px[(k + 1) % 10], py[(k + 1) % 10], fill);
++	const CRGBA edge = on ? CRGBA(90, 50, 0, 255) : lit ? WHITE : GREY;
++	const float half = Max(0.6f, radius * 0.07f);
++	for (int32 k = 0; k < 10; k++)
++		Stroke(px[k], py[k], px[(k + 1) % 10], py[(k + 1) % 10], half, edge);
++}
++
++// (a card's star's place, in pixels: at its picture's top right, the card's top `top` in the game's units; empty when
++// the grid's edges cut it — nothing to click there)
++static Box
++StarBox(const Grid &g, float right, float top)
++{
++	const float size = Y(12.0f), r = right - W(3.0f) - Y(1.0f), t = Y(top + PICTURE_T) + Y(1.0f);
++	Box b = { r - size, t, r, t + size };
++	if (!HasFavourites(g) || b.top < Y(GRID_T) || b.bottom > Y(GRID_B))
++		b = {};
++	return b;
++}
++
++// (an extension's badge at a picture's top left, from (x, top) in pixels: its short name on the menus' dark ground,
++// the HUD's blue, a thin line of it under)
++static void
++DrawBadge(float x, float top, const char *name)
++{
++	wchar text[32];
++	GameText(name, text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.25f), Y(0.52f));
++	const float w = CFont::GetStringWidth(text, true) + 2.0f * W(3.0f), h = Y(9.0f), line = Max(1.0f, Y(0.8f));
++	CSprite2d::DrawRect(CRect(x, top, x + w, top + h), CRGBA(0, 0, 0, 200));
++	CSprite2d::DrawRect(CRect(x, top + h - line, x + w, top + h), CYAN);
++	CFont::SetDropShadowPosition(0);
++	CFont::SetColor(WHITE);
++	CFont::PrintString(x + W(3.0f), top + Y(0.6f), text);
++	CFont::SetDropShadowPosition(1);
++}
++
++// (the extension filter after the choices, as they are drawn: its name, then a button — the option in force, its
++// badge's short name, and an arrow down —, green when an extension is chosen; the x after it. Its list is drawn last,
++// over the grid: DrawFilterList)
++static float
++DrawFilter(Grid &g, float x, float mx, float my)
++{
++	auto &f = g.filters;
++	f.button = {};
++	if (f.n < 2)
++		return x;
++	const float top = Y(BUTTONS_T), bottom = Y(BUTTONS_T + BUTTONS_H), pad = W(6.0f);
++	wchar text[48];
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	GameText(Tr("Extension:", "Extension :"), text, ARRAY_SIZE(text));
++	CFont::SetColor(GREY);
++	CFont::PrintString(x, top + Y(1.5f), text);
++	x += CFont::GetStringWidth(text, true) + W(5.0f);
++	GameText(FilterName(g.filter, true), text, ARRAY_SIZE(text));
++	const float arrow = (bottom - top) * 0.36f, w = CFont::GetStringWidth(text, true) + 3.0f * pad + arrow;
++	f.button = { x, top, x + w, bottom };
++	const bool under = In(f.button, mx, my) || f.open;
++	CSprite2d::DrawRect(CRect(x, top, x + w, bottom), g.filter >= 0 ? GREEN : under ? CRGBA(25, 130, 70, 120) : CRGBA(0, 0, 0, 150));
++	CFont::SetColor(g.filter >= 0 || under ? WHITE : GREY);
++	CFont::PrintString(x + pad, top + Y(1.5f), text);
++	const float ax = x + w - pad - arrow, ay = (top + bottom) / 2.0f - arrow * 0.35f;
++	RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
++	Triangle(ax, ay, ax + arrow, ay, ax + arrow / 2.0f, ay + arrow * 0.7f, g.filter >= 0 || under ? WHITE : GREY);
++	return x + w;
++}
++
++// (the filter's list, open: under its button, over the grid — each option's full name and its items' number, the one
++// in force green, the one under the mouse or the keys lit)
++static void
++DrawFilterList(Grid &g, float mx, float my)
++{
++	auto &f = g.filters;
++	memset(f.rows, 0, sizeof(f.rows));
++	if (!f.open || f.n < 2 || f.button.right <= f.button.left)
++		return;
++	wchar text[64], count[16];
++	char line[16];
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	float w = f.button.right - f.button.left;
++	for (int32 k = 0; k < f.n; k++) {
++		GameText(FilterName(f.options[k], false), text, ARRAY_SIZE(text));
++		snprintf(line, sizeof(line), "%d", f.counts[k]);
++		GameText(line, count, ARRAY_SIZE(count));
++		w = Max(w, CFont::GetStringWidth(text, true) + CFont::GetStringWidth(count, true) + W(26.0f));
++	}
++	const float h = Y(13.0f), x = f.button.left;
++	float y = f.button.bottom + Y(1.0f);
++	CSprite2d::DrawRect(CRect(x - W(2.0f), y - Y(1.0f), x + w + W(2.0f), y + f.n * h + Y(1.0f)), CRGBA(0, 0, 0, 235));
++	for (int32 k = 0; k < f.n; k++, y += h) {
++		f.rows[k] = { x, y, x + w, y + h };
++		const bool under = In(f.rows[k], mx, my);
++		if (under)
++			f.hover = k;
++		const bool chosen = f.options[k] == g.filter;
++		if (chosen || under || k == f.hover)
++			CSprite2d::DrawRect(CRect(x, y, x + w, y + h), chosen ? GREEN : CRGBA(25, 130, 70, 140));
++		GameText(FilterName(f.options[k], false), text, ARRAY_SIZE(text));
++		CFont::SetColor(chosen || under || k == f.hover ? WHITE : GREY);
++		CFont::PrintString(x + W(6.0f), y + Y(1.5f), text);
++		snprintf(line, sizeof(line), "%d", f.counts[k]);
++		GameText(line, count, ARRAY_SIZE(count));
++		CFont::SetRightJustifyOn();
++		CFont::SetColor(chosen ? WHITE : CYAN);
++		CFont::PrintString(x + w - W(6.0f), y + Y(1.5f), count);
++		CFont::SetRightJustifyOff();
++	}
++	CFont::DrawFonts();
++}
++
+ // (the search field after the choices, as dark as their buttons — lit under the mouse, its focus underlined pink as the
+ // tab shown —: its magnifier, the text typed — its end kept in view — or what it is for, the caret blinking while it
+ // has the focus, the clear button once something is typed; after it, how many cards it finds — and the tab and
+@@ -1237,9 +1749,9 @@ DrawTabs(Grid &g, float left, float right, float mx, float my)
+ 		const float textL = x + (w - textW - (noteGap + note) * f) / 2.0f;
+ 		g.tabs[t] = { x, top, x + w, bottom };
+ 		const bool under = In(g.tabs[t], mx, my);
+-		if (t == g.tab)
+-			CSprite2d::DrawRect(CRect(x, bottom - Max(2.0f, Y(2.0f)), x + w, bottom), PINK);
+-		else if (under)
++		// (the one shown pink, nothing more — the owner, 2026-11-30: its line under it showed as underscores around its
++		// name, "la coloration suffit" —, another under the mouse lit)
++		if (under && t != g.tab)
+ 			CSprite2d::DrawRect(CRect(x, top, x + w, bottom), CRGBA(25, 130, 70, 140));
+ 		GameText(g.spec->tabs[t][lang], text, ARRAY_SIZE(text));
+ 		CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+@@ -1296,9 +1808,10 @@ DrawPictureIn(Grid &g, int32 v, float left, float top, float right, float bottom
+ }
+ 
+ // (a card, `top` in the game's units: its ground, its picture — still: the one before while it is made again —, the
+-// caller's drawing; the selection lit — its ground green, the caller's texts — and framed)
++// caller's drawing, its extension's badge and its star over its picture; the selection lit — its ground green, the
++// caller's texts — and framed)
+ static void
+-DrawCard(Grid &g, int32 v, float left, float right, float top, bool lit)
++DrawCard(Grid &g, int32 v, float left, float right, float top, bool lit, float mx, float my)
+ {
+ 	const float picL = left + W(3.0f), picR = right - W(3.0f), picT = Y(top + PICTURE_T), picB = Y(top + PICTURE_T + PictureHeight(g));
+ 	const float cardT = Y(top), cardB = Y(top + CardHeight(g));
+@@ -1313,6 +1826,16 @@ DrawCard(Grid &g, int32 v, float left, float right, float top, bool lit)
+ 	CFont::SetDropColor(BLACK);
+ 	if (g.spec->card)
+ 		g.spec->card(v, left, right, top, lit);
++	if (g.extension[v] >= 0)
++		if (const OrthrosMods::Extension *e = OrthrosMods::GetExtension(g.extension[v]))
++			DrawBadge(picL + W(2.0f), picT + Y(1.5f), e->badge[French() ? 1 : 0]);
++	if (HasFavourites(g)) {
++		// (its star where StarBox puts it — drawn whole, the grid's scissor cutting it as the card —)
++		const float size = Y(12.0f), r = right - W(3.0f) - Y(1.0f), t = picT + Y(1.0f);
++		const Box star = { r - size, t, r, t + size };
++		DrawStar((star.left + star.right) / 2.0f, (star.top + star.bottom) / 2.0f + size * 0.04f, size * 0.46f, g.favourite[v] != 0,
++		         In(star, mx, my));
++	}
+ 	if (lit) {
+ 		// (a frame inside its edges: the menus' pink, as the tab shown)
+ 		const float t = Max(2.0f, W(1.5f));
+@@ -1345,6 +1868,10 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 		x = DrawChoice(x, Y(BUTTONS_T), Y(BUTTONS_T + BUTTONS_H), Tr(choice.label[0], choice.label[1]), choice.names,
+ 		               Min(choice.count, (int32)MAX_OPTIONS), g.choice[c], g.choices[c], mx, my) + W(16.0f);
+ 	}
++	if (g.filters.n > 1)
++		x = DrawFilter(g, x, mx, my) + W(16.0f);
++	else
++		g.filters.button = {};
+ 	if (g.spec->words)
+ 		DrawSearch(g, x, mx, my);
+ 	else
+@@ -1358,7 +1885,7 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 	if (columns != g.columns) {
+ 		g.columns = columns;
+ 		BuildLines(g);
+-		ShowLine(g, LineOf(g, ItemOf(g, g.selected)), false);
++		ShowLine(g, LineOf(g, SelectedCard(g)), false);
+ 	}
+ 	const float cardW = (right - left - (columns - 1) * gap) / columns, cardH = CardHeight(g);
+ 	g.pictureWidth = (int32)(cardW - 2.0f * W(3.0f) + 0.5f);
+@@ -1403,7 +1930,8 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 	// (the cards' places first — each its part inside the area: where a click chooses —: the one under the mouse, when
+ 	// it moved or the grid glided under it after the wheel, selected before they are drawn)
+ 	const float areaT = Y(GRID_T), areaB = Y(GRID_B);
+-	const bool hover = moved || g.wheeled;
++	// (the filter's list open over the grid: no card under the mouse)
++	const bool hover = (moved || g.wheeled) && !g.filters.open;
+ 	for (int32 l = g.first; l <= g.last; l++) {
+ 		const float y = GRID_T + g.lineY[l] - g.scroll;
+ 		if (g.items[g.lines[l]] >= 0)
+@@ -1411,9 +1939,9 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 				const float cl = left + (i - g.lines[l]) * (cardW + gap), top = Max(Y(y), areaT), bottom = Min(Y(y + cardH), areaB);
+ 				if (bottom - top < 1.0f)
+ 					continue;
+-				g.cards[g.numCards++] = { cl, top, cl + cardW, bottom, g.items[i] };
++				g.cards[g.numCards++] = { cl, top, cl + cardW, bottom, g.items[i], i, StarBox(g, cl + cardW, y) };
+ 				if (hover && In(g.cards[g.numCards - 1], mx, my))
+-					Select(g, g.items[i]);
++					SetSelection(g, i, g.items[i]);
+ 			}
+ 	}
+ 	if (!gliding)
+@@ -1430,18 +1958,29 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 		const float y = GRID_T + g.lineY[l] - g.scroll;
+ 		const int32 first = g.items[g.lines[l]];
+ 		if (first < 0) {
+-			// (a heading: the HUD's blue, a line under it, as the lists')
++			// (a heading: the HUD's blue, a line under it, as the lists'; the module's own — the favourites', a star
++			// before it, and every item's after them: the first tab's name —, else the caller's)
++			const int32 id = -1 - first;
+ 			text[0] = 0;
+-			if (g.spec->heading)
+-				g.spec->heading(-1 - first, text, ARRAY_SIZE(text));
++			float textL = left;
++			if (id == HEADING_FAVOURITES) {
++				GameText(Tr("Favourites", "Favoris"), text, ARRAY_SIZE(text));
++				DrawStar(left + Y(5.0f), Y(y + 6.5f), Y(5.0f), true, false);
++				textL = left + Y(12.0f);
++			} else if (id == HEADING_ALL)
++				GameText(g.spec->numTabs > 0 ? g.spec->tabs[0][lang] : Tr("All", "Tous"), text, ARRAY_SIZE(text));
++			else if (g.spec->heading)
++				g.spec->heading(id, text, ARRAY_SIZE(text));
+ 			CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+ 			CFont::SetScale(W(0.46f), Y(0.8f));
+ 			CFont::SetColor(CYAN);
+-			CFont::PrintString(left, Y(y + 0.5f), text);
+-			CSprite2d::DrawRect(CRect(left, Y(y + HEAD_LINE - 3.0f), right, Y(y + HEAD_LINE - 3.0f) + Max(1.0f, Y(1.0f))), CRGBA(97, 194, 247, 110));
++			CFont::PrintString(textL, Y(y + 0.5f), text);
++			// (its line under the text, clear of its letters — touching them, the spaces between its words showed as
++			// underscores, "muscle_cars")
++			CSprite2d::DrawRect(CRect(left, Y(y + HEAD_LINE - 1.2f), right, Y(y + HEAD_LINE - 1.2f) + Max(1.0f, Y(0.8f))), CRGBA(97, 194, 247, 110));
+ 			// (the caller's note after its text, on its line)
+-			if (g.spec->headingNote)
+-				g.spec->headingNote(-1 - first, left + CFont::GetStringWidth(text, true), Y(y), Y(y + HEAD_LINE - 3.0f));
++			if (g.spec->headingNote && id < MAX_HEADINGS)
++				g.spec->headingNote(id, textL + CFont::GetStringWidth(text, true), Y(y), Y(y + HEAD_LINE - 3.0f));
+ 			continue;
+ 		}
+ 		for (int32 i = g.lines[l]; i < g.lines[l + 1]; i++) {
+@@ -1449,8 +1988,8 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 			const float cl = left + (i - g.lines[l]) * (cardW + gap);
+ 			if (Y(y + cardH) - areaT < 1.0f || areaB - Y(y) < 1.0f)
+ 				continue;
+-			DrawCard(g, v, cl, cl + cardW, y, v == g.selected);
+-			if (v == g.selected) {
++			DrawCard(g, v, cl, cl + cardW, y, i == g.at, g.filters.open ? -1.0f : mx, my);
++			if (i == g.at) {
+ 				g.place[0] = cl;
+ 				g.place[1] = Max(Y(y), areaT);
+ 				g.place[2] = cl + cardW;
+@@ -1461,9 +2000,22 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 	}
+ 	CFont::DrawFonts();
+ 	ClipEnd();
+-	(void)lang;
+ 	if (Searching(g) && g.search.results == 0)
+ 		DrawNothingFound(g, left, right);
++	else if (g.numItems == 0 && g.filter >= 0) {
++		// (an extension with nothing in the tab shown — the choices' filter hiding the rest)
++		wchar said[96];
++		char line[160];
++		snprintf(line, sizeof(line), Tr("Nothing of %s here", "Rien de %s ici"), FilterName(g.filter, false));
++		GameText(line, said, ARRAY_SIZE(said));
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.5f), Y(1.0f));
++		CFont::SetCentreOn();
++		CFont::SetCentreSize(right - left);
++		CFont::SetColor(PINK);
++		CFont::PrintString((left + right) / 2.0f, Y(GRID_T + 60.0f), said);
++		CFont::SetCentreOff();
++	}
+ 
+ 	// (the scrollbar, as the menus' lists have theirs: its thumb the share of the lines shown, where they are)
+ 	if (MaxScroll(g) > 0.0f) {
+@@ -1472,6 +2024,8 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ 		Thumb(g, &top, &size);
+ 		CSprite2d::DrawRect(CRect(g.barLeft, top, g.barRight, top + size), g.dragging ? WHITE : PINK);
+ 	}
++	// (the filter's list, open: over everything)
++	DrawFilterList(g, mx, my);
+ 
+ 	// (the pictures to make first: the cards shown, then the two lines after, the one before — the glide's target's
+ 	// too)
+@@ -1505,10 +2059,39 @@ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ 		OrthrosMmo::DebugAppend("%s%d", c ? "," : "", g.choice[c]);
+ 	OrthrosMmo::DebugAppend("],\"pictures\":{\"ready\":%d,\"loading\":%d,\"failed\":%d,\"made\":%d,\"size\":[%d,%d],\"shown\":%d,\"shownReady\":%d},\"cards\":[",
+ 	                        ready, loading, failed, p.made, p.width, p.height, g.numCards, shownReady);
+-	for (int32 i = 0; i < g.numCards; i++)
+-		OrthrosMmo::DebugAppend("%s[\"%s\",%.0f,%.0f,%.0f,%.0f]", i ? "," : "", name(g.cards[i].item), g.cards[i].left, g.cards[i].top,
+-		                        g.cards[i].right, g.cards[i].bottom);
+-	OrthrosMmo::DebugAppend("],\"tabs\":[");
++	for (int32 i = 0; i < g.numCards; i++) {
++		const auto &c = g.cards[i];
++		const OrthrosMods::Extension *e = OrthrosMods::GetExtension(g.extension[c.item]);
++		OrthrosMmo::DebugAppend("%s[\"%s\",%.0f,%.0f,%.0f,%.0f,%d,\"%s\",[%.0f,%.0f,%.0f,%.0f]]", i ? "," : "", name(c.item), c.left, c.top, c.right,
++		                        c.bottom, g.favourite[c.item] ? 1 : 0, e ? e->id : "", c.star.left, c.star.top, c.star.right, c.star.bottom);
++	}
++	// (the cards' first items, a heading "#<id>"; the favourites; the extension filter — its option in force, its button,
++	// its options as last drawn)
++	OrthrosMmo::DebugAppend("],\"first\":[");
++	for (int32 i = 0; i < Min(g.numItems, 24); i++) {
++		const int32 it = g.items[i];
++		if (it >= 0)
++			OrthrosMmo::DebugAppend("%s\"%s\"", i ? "," : "", name(it));
++		else if (-1 - it == HEADING_FAVOURITES || -1 - it == HEADING_ALL)
++			OrthrosMmo::DebugAppend("%s\"#%s\"", i ? "," : "", -1 - it == HEADING_FAVOURITES ? "favourites" : "all");
++		else
++			OrthrosMmo::DebugAppend("%s\"#%d\"", i ? "," : "", -1 - it);
++	}
++	OrthrosMmo::DebugAppend("],\"favourites\":[");
++	for (int32 v = 0, k = 0; v < g.spec->numItems; v++)
++		if (g.favourite[v])
++			OrthrosMmo::DebugAppend("%s\"%s\"", k++ ? "," : "", name(v));
++	const auto &f = g.filters;
++	const OrthrosMods::Extension *fe = g.filter > 0 ? OrthrosMods::GetExtension(g.filter - 1) : nil;
++	OrthrosMmo::DebugAppend("],\"filter\":{\"value\":\"%s\",\"shown\":%s,\"open\":%s,\"button\":[%.0f,%.0f,%.0f,%.0f],\"options\":[",
++	                        g.filter < 0 ? "all" : g.filter == 0 ? "native" : fe ? fe->id : "", f.n > 1 ? "true" : "false", f.open ? "true" : "false",
++	                        f.button.left, f.button.top, f.button.right, f.button.bottom);
++	for (int32 k = 0; k < f.n; k++) {
++		const OrthrosMods::Extension *oe = f.options[k] > 0 ? OrthrosMods::GetExtension(f.options[k] - 1) : nil;
++		OrthrosMmo::DebugAppend("%s[\"%s\",%d,%.0f,%.0f,%.0f,%.0f]", k ? "," : "", f.options[k] < 0 ? "all" : f.options[k] == 0 ? "native" : oe ? oe->id : "",
++		                        f.counts[k], f.rows[k].left, f.rows[k].top, f.rows[k].right, f.rows[k].bottom);
++	}
++	OrthrosMmo::DebugAppend("]},\"tabs\":[");
+ 	for (int32 t = 0; t < g.spec->numTabs && t < MAX_TABS; t++)
+ 		OrthrosMmo::DebugAppend("%s[%.0f,%.0f,%.0f,%.0f]", t ? "," : "", g.tabs[t].left, g.tabs[t].top, g.tabs[t].right, g.tabs[t].bottom);
+ 	OrthrosMmo::DebugAppend("],\"choices\":[");
+@@ -1564,8 +2147,12 @@ Footer(const char *footer, char *out, int32 size)
+ 	if (active->search.focused)
+ 		return Tr("Type to search  -  Enter: choose  -  Arrows: move  -  Tab: kind  -  Esc: clear",
+ 		          "Tapez pour chercher  -  Entrée : choisir  -  Flèches : se déplacer  -  Tab : catégorie  -  Echap : effacer");
+-	// (F's after the others but the last — Esc's)
+-	const char *f = Tr("F: search", "F : rechercher"), *last = nil;
++	// (F's after the others but the last — Esc's —, the stars' and the filter's after it)
++	char keys[96];
++	snprintf(keys, sizeof(keys), "%s%s%s", Tr("F: search", "F : rechercher"),
++	         HasFavourites(*active) ? Tr("  -  Space: favourite", "  -  Espace : favori") : "",
++	         active->filters.n > 1 ? Tr("  -  X: extension", "  -  X : extension") : "");
++	const char *f = keys, *last = nil;
+ 	for (const char *p = strstr(footer, "  -  "); p; p = strstr(p + 1, "  -  "))
+ 		last = p;
+ 	if (last)
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index 39d6bfd9..d9c31bae 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -30,7 +30,20 @@
+ //     and digits typed there (the text the keyboard types, whatever its layout: SDL's text events, ListTextInput),
+ //     never a shortcut, a cheat's letter nor Orthros' windows' keys —, the arrows and Tab still move in the grid,
+ //     Enter chooses the card selected (the first one found unless the keys moved it); Esc empties the field (the
+-//     focus gone), then closes the list. Forgotten when the list closes.
++//     focus gone), then closes the list. Forgotten when the list closes;
++//   - favourites and extensions (since API version 6, the owner's wish of 2026-11-30; a grid whose caller tells each
++//     item's id and favourites' name, Spec::id and Spec::favourites, and its extension, Spec::extension):
++//       - a star at each card's top right: a click (or Space, '*', on the card selected) makes its item a favourite or
++//         not, without choosing it; the favourites first under the first tab ("All"), under a heading of their own,
++//         each also in its kind — a star taken off either copy takes it off both —, kept in the player's profile
++//         (userfiles/orthros_favourites.txt: "<grid> <id>" a line, the page keeping it as the game's settings);
++//       - a badge at each card's top left, its extension's short name (none for the game's own: OrthrosMods'
++//         extensions.dat); a filter "Extension" after the choices, "All" at first — a list of the extensions the grid's
++//         items come from, the game's own ("Native") first, opened by a click; X the next one —: the cards of one
++//         extension only, in every tab, with the search and the choices (an order, a filter) as they are, the
++//         favourites' heading too; kept for the session as the tab;
++//   - the selection a card's place, an item shown twice (its favourite's copy) lit once: the one under the mouse or the
++//     keys'.
+ // The caller owns the list over the game (OrthrosExtras::List, draw/key/click/wheel/closed: orthros_extras.h) and
+ // calls the grid from it — the garage keeps a view of its own beside the grid (its list). docs: /tmp's cards-api.md,
+ // docs/browser-ports.md.
+@@ -48,10 +61,14 @@ namespace Cards
+ 	// live model (USE_LIVE, Turn, Hold gone), nothing selected under the mouse, the selection framed while the keys'
+ 	// (`keyed`; card's `marked`) —, Redraw, the headings' and tabs' notes. 4: the search field (Spec::words, Words,
+ 	// Grid::search). 5: the card under the mouse selected again (Draw's `moved`), the selection always lit and framed
+-	// (card's `lit`; `keyed` gone), still.
+-	enum { VERSION = 5 };
++	// (card's `lit`; `keyed` gone), still. 6: favourites (Spec::id, Spec::favourites; their heading first in the first
++	// tab, an item shown twice: Grid::at the card selected) and extensions (Spec::extension: badges, the filter), the tab
++	// shown no longer underlined.
++	enum { VERSION = 6 };
+ 
+-	enum { MAX_TABS = 24, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24 };
++	enum { MAX_TABS = 24, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24, MAX_FILTERS = 26 };
++	// (the module's own headings, after the caller's ids: the favourites', and every item's after them)
++	enum { HEADING_FAVOURITES = MAX_HEADINGS, HEADING_ALL };
+ 
+ 	// An item's words for the search (Spec::words): each Add a phrase — its name as shown, its model's name, its kind,
+ 	// what is special about it… —, kept folded (lower case, no accents, a word's letters and digits). In the language
+@@ -120,6 +137,13 @@ namespace Cards
+ 		// Its words for the search (nil: no search field): Words::Add for each; nothing added, never found — an item never
+ 		// shown. Asked once a list's opening, at its first search.
+ 		void (*words)(int32 item, Words &w);
++		// (API version 6) An item's id, for good (its model's name, its weapon's id; "" none): its favourite kept by it, the
++		// checks' names (Debug); nil: no favourites. The grid's name in the favourites' file ("garage"…; nil: none).
++		const char *(*id)(int32 item);
++		const char *favourites;
++		// The extension an item comes from (OrthrosMods' extensions.dat id, the item's data's — vehicles.dat's, skins.dat's
++		// —; nil or "": the game's own): its card's badge, the "Extension" filter. Nil: neither.
++		const char *(*extension)(int32 item);
+ 	};
+ 
+ 	struct Box { float left, top, right, bottom; };
+@@ -134,9 +158,24 @@ namespace Cards
+ 		int32 tab;
+ 		int32 choice[MAX_CHOICES];
+ 		int32 selected = -1;           // an item, -1 if none: what Enter chooses (the mouse and the keys move it)
++		int32 at = -1;                 // (its card among `items`, -1 none shown: an item may be shown twice)
++		int32 filter = -1;             // the extension shown: -1 every one, 0 the game's own, 1 + an extensions.dat index
+ 
+ 		// (the module's)
+ 		int32 *items, numItems;        // the cards in order: items and headings (-1 - id)
++		int32 *built;                  // (the caller's order, before the favourites and the filters)
++		int32 numFavourites;           // (the favourites' copies at the top of `items`, their heading's line and theirs)
++		uint8 *favourite;              // (each item's star)
++		int8 *extension;               // (each item's: -1 the game's own, else an extensions.dat index)
++		// The extension filter (Spec::extension): its options — -1 every one, 0 the game's own, 1 + an extension —, the
++		// items of each, shown when two or more; its button and its list open, as last drawn (pixels).
++		struct
++		{
++			int32 options[MAX_FILTERS], counts[MAX_FILTERS], n;
++			bool open;
++			int32 hover;               // (the option under the keys, the list open)
++			Box button, rows[MAX_FILTERS];
++		} filters;
+ 		int32 *lines, numLines;        // each line's first item: a heading alone, or up to `columns` cards
+ 		float *lineY;                  // each line's top from the first's, in the game's units (numLines + 1: the end)
+ 		int32 columns = 1, first, last = -1; // the lines shown, even in part, as last drawn
+@@ -147,8 +186,9 @@ namespace Cards
+ 		bool dragging, wheeled;        // (wheeled: the card under the mouse selected as the grid glides under it)
+ 		float dragOffset;
+ 		bool drawn;                    // (drawn since it opened: a line shown before that is at once, not glided to)
+-		// the cards as last drawn: each card's visible part, in pixels (a line cut at an edge: its part inside)
+-		struct Card { float left, top, right, bottom; int32 item; } cards[MAX_CARDS];
++		// the cards as last drawn: each card's visible part, in pixels (a line cut at an edge: its part inside), its place
++		// among `items`, its star (none: cut off)
++		struct Card { float left, top, right, bottom; int32 item, index; Box star; } cards[MAX_CARDS];
+ 		int32 numCards;
+ 		Box tabs[MAX_TABS], choices[MAX_CHOICES][MAX_OPTIONS]; // (the places to click, as last drawn)
+ 		float barLeft, barTop, barRight, barBottom;
+@@ -209,12 +249,14 @@ namespace Cards
+ 	// The grid not drawn this frame (the caller's other view: the garage's list): its places forgotten — nothing of it
+ 	// clicked, nor published —, the search field without the focus.
+ 	void Hide(Grid &g);
+-	// A key (rsKeyCodes): the arrows, Page Up/Down, Home/End, Tab and Shift+Tab, a choice's letter, Enter (chosen), Esc
+-	// and Backspace (the list closed). False: not the grid's. (The search field's keys come before the caller's:
+-	// OrthrosExtras' ListSearchKey, from ListKeyDown.)
++	// A key (rsKeyCodes): the arrows, Page Up/Down, Home/End, Tab and Shift+Tab, a choice's letter, Space and '*' (the
++	// selected card's star), X and Shift+X (the extension filter's next or previous option), Enter (chosen), Esc and
++	// Backspace (the list closed). False: not the grid's. (The search field's keys, and the filter's list's while it is
++	// open, come before the caller's: OrthrosExtras' ListSearchKey, from ListKeyDown.)
+ 	bool Key(Grid &g, int32 key);
+-	// A click: the search field (its focus; its clear button), a choice, a tab, the scrollbar, a card (chosen); the
+-	// field's focus gone off it. False: on nothing of the grid's.
++	// A click: the search field (its focus; its clear button), the filter's button and list, a choice, a tab, the
++	// scrollbar, a card's star (its favourite), a card (chosen); the field's focus gone off it, the filter's list closed.
++	// False: on nothing of the grid's.
+ 	bool Click(Grid &g, float x, float y);
+ 	void Wheel(Grid &g, int32 steps);
+ 
+@@ -224,6 +266,15 @@ namespace Cards
+ 	int32 FirstItem(const Grid &g);     // the first card's item, -1 if none
+ 	void SetTab(Grid &g, int32 tab);    // (its cards from the top, the first selected)
+ 	void SetChoice(Grid &g, int32 choice, int32 option); // (the same)
++	// Favourites (Spec::id, Spec::favourites): an item's star, and the star put or taken off — the cards built again, the
++	// one clicked kept where it is on the screen —, kept in the profile's file at once.
++	bool IsFavourite(const Grid &g, int32 item);
++	void ToggleFavourite(Grid &g, int32 item);
++	// The extension filter (Spec::extension): an option (-1 every extension, 0 the game's own, 1 + an extensions.dat
++	// index) — its cards from the top, the first selected.
++	void SetFilter(Grid &g, int32 filter);
++	// a star centred at (x, y), `radius` pixels: gold when on, its outline only when off (lit: under the mouse).
++	void DrawStar(float x, float y, float radius, bool on, bool lit);
+ 
+ 	// Drawing helpers, the grid's look, in pixels unless said:
+ 	// two or more buttons after their name, `chosen` lit; their places into `places`; the x after them.
+@@ -248,7 +299,11 @@ namespace Cards
+ 	// "choices":[[[l,t,r,b]…]…],"scroll":{"at","target","max","content","view","dragging"} (pixels),
+ 	// "search":{"text" (UTF-8),"focused","results","hidden","field":[l,t,r,b],"clear":[l,t,r,b]} (a grid with words),
+ 	// and "place":[l,t,r,b],"placeOf":name unless the caller writes its own (`place`
+-	// false: the garage's, its list's or its grid's) — `name` an item's (for the cards and placeOf).
++	// false: the garage's, its list's or its grid's) — `name` an item's (for the cards and placeOf). Since API version
++	// 6 each card [name,l,t,r,b,favourite (0/1),extension id ("" the game's own),[star l,t,r,b]], the cards' first
++	// items ("first": their names, a heading "#<id>" — "#favourites", "#all" the module's), the favourites ("favourites":
++	// names) and the filter ("filter":{"value" ("all", "native" or an id),"shown","open","button":[l,t,r,b],
++	// "options":[[value,count,l,t,r,b]…]}).
+ 	void Debug(const Grid &g, const char *(*name)(int32 item), bool place = true);
+ }
+ }
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+index 4ed3933f..1b3c2688 100644
+--- a/src/extras/orthros_dressing.cpp
++++ b/src/extras/orthros_dressing.cpp
+@@ -6,7 +6,8 @@
+ //     women or both (G, or the buttons), its order the list's (by category, Tommy's outfits in the game's order, the
+ //     others by name in the language shown), the tab and the choice kept for the session;
+ //   - the card under the mouse, or chosen with the keys, lit and framed; still cards (the owner's wish, 2026-11-30: no
+-//     skin turning in the grid); the skin worn marked;
++//     skin turning in the grid); the skin worn marked; a star, a badge — the mods' outfits, the HD pedestrians — and
++//     the "Extension" filter (orthros_cards.h's favourites and extensions; skins.dat's extensions);
+ //   - a click on a card (or Enter) closes the grid and dresses the player in that skin, as the shared world's session
+ //     dresses a character (OrthrosMmo::Session_Dress; a cheat in a story game, as the game's own skin codes); in a
+ //     shared world it is the character's skin then — kept on the account, seen by the others —; not in a vehicle.
+@@ -18,6 +19,7 @@
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
++#include "orthros_mods.h"
+ #include "mmo_internal.h"
+ #include "main.h"
+ #include "Font.h"
+@@ -68,9 +70,11 @@ static int32 Model(int32 i, int32 use);
+ static void Render(int32 i, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void Chosen(int32 i);
+ static void Find(int32 i, Cards::Words &w);
++static const char *SkinName(int32 i);
++static const char *SkinExtension(int32 i) { return OrthrosMmo::Skins_Extension(i); }
+ static Cards::Spec spec = {
+ 	0, ARRAY_SIZE(tabNames), tabNames, ARRAY_SIZE(choices), choices, 99.0f, 125.0f, PICTURE_H, 20.0f, 0.0f,
+-	Order, Heading, nil, nil, Card, Model, Render, nil, Chosen, Find,
++	Order, Heading, nil, nil, Card, Model, Render, nil, Chosen, Find, SkinName, "dressing", SkinExtension,
+ };
+ static Cards::Grid grid(&spec);
+ 
+@@ -138,6 +142,11 @@ Find(int32 i, Cards::Words &w)
+ 	if (c >= 0 && c + 1 < (int32)ARRAY_SIZE(tabNames))
+ 		w.Add(tabNames[c + 1][lang]);
+ 	w.Add(OrthrosMmo::Skins_Female(i) ? Tr("woman women", "femme filles") : Tr("man men", "homme garçons"));
++	// (its extension's names: "HD", "Mods"…)
++	if (const OrthrosMods::Extension *e = OrthrosMods::GetExtension(OrthrosMods::FindExtension(SkinExtension(i)))) {
++		w.Add(e->badge[lang]);
++		w.Add(e->name[lang]);
++	}
+ }
+ 
+ static void
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index b0a19a40..6b634822 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -843,8 +843,8 @@ RenderCheatList()
+ 	}
+ 	const List &list = *openList;
+ 	const int lang = French() ? 1 : 0;
+-	wchar text[192];
+-	char footer[192];
++	wchar text[256];
++	char footer[256];
+ 	const CRGBA pink(255, 150, 225, 255), grey(185, 185, 185, 255), black(0, 0, 0, 255);
+ 	numPlaces = 0;
+ 
+@@ -879,6 +879,10 @@ RenderCheatList()
+ 	CFont::SetDropColor(black);
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(SCREEN_SCALE_X(0.34f), SCREEN_SCALE_Y(0.7f));
++	// (narrowed to the screen's width on one line: the grids' keys make it long)
++	const float footerWidth = CFont::GetStringWidth(text, true), footerRoom = SCREEN_WIDTH - SCREEN_SCALE_X(24.0f);
++	if (footerWidth > footerRoom)
++		CFont::SetScale(SCREEN_SCALE_X(0.34f) * footerRoom / footerWidth, SCREEN_SCALE_Y(0.7f));
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(SCREEN_WIDTH);
+ 	CFont::SetColor(grey);
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 8f199b43..3af6e2b6 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -8,7 +8,9 @@
+ //     aircraft by their power), scrolled with the wheel, the arrows, Page Up/Down, Home/End; the card under the mouse,
+ //     or chosen with the keys, lit and framed; still cards (the owner's wish, 2026-11-30: no vehicle turning in the
+ //     grid); each picture in the colours its vehicle will have (C: the next of the game's colours for the lit one, its
+-//     picture made again); under its figures, what is special about it, short (the list's notes);
++//     picture made again); under its figures, what is special about it, short (the list's notes); the kinds what a
++//     vehicle is, never the pack it comes from (orthros_cards.h's favourites and extensions: a star at each card's top
++//     right — the favourites first under "All" —, its extension's badge at its top left, the "Extension" filter);
+ //   - the list: by kind, sorted by name, at the left, scrolled with the wheel, the arrows, Page Up/Down, Home/End
+ //     (Left/Right: the previous or next kind); the vehicle under the mouse, or chosen with the keys, turning in the
+ //     preview at the right (the owner, 2026-11-30: the list's may turn, the grid's not), in the colours it will have
+@@ -67,6 +69,7 @@
+ #include "crossplatform.h"
+ #include "orthros_aircraft.h"
+ #include "orthros_tuning.h"
++#include "orthros_vehicles.h"
+ 
+ namespace OrthrosExtras
+ {
+@@ -83,32 +86,45 @@ Tr(const char *en, const char *fr)
+ }
+ 
+ // ---------------------------------------------------------------- the vehicles
++// The kinds, by what a vehicle is — never by the pack it comes from (the owner, 2026-11-30: "toutes les voitures de
++// course dans voitures de course, avion dans avion"; the extension a vehicle comes from is its badge and the grid's
++// filter, orthros_cards.h): two-wheelers, boats, helicopters and planes by their type, whatever they are for; cars and
++// trucks by what they are for (police, army, emergency, taxis and services), else by their body. Each vehicle in one.
+ enum {
+-	CAT_SPORT, CAT_MUSCLE, CAT_SALOON, CAT_SUV, CAT_VAN, CAT_TRUCK, CAT_SERVICE, CAT_TAXI, CAT_SPECIAL, CAT_RACE,
+-	CAT_BIKE, CAT_BOAT, CAT_AIR, NUM_CATS
++	CAT_SPORT, CAT_MUSCLE, CAT_SALOON, CAT_CLASSIC, CAT_SUV, CAT_VAN, CAT_TRUCK, CAT_RACE, CAT_BIKE, CAT_POLICE,
++	CAT_MILITARY, CAT_EMERGENCY, CAT_SERVICE, CAT_UTILITY, CAT_BOAT, CAT_HELI, CAT_PLANE, NUM_CATS
+ };
+ static const char *const builtinCatNames[NUM_CATS][2] = {
+ 	{ "Sports cars", "Voitures de sport" },
+ 	{ "Muscle cars", "Muscle cars" },
+ 	{ "Saloons and coupes", "Berlines et coupés" },
++	{ "Classic cars", "Voitures classiques" },
+ 	{ "4x4s and off-road", "4x4 et tout-terrain" },
+-	{ "Vans and light trucks", "Utilitaires" },
++	{ "Vans and pick-ups", "Utilitaires et pick-up" },
+ 	{ "Trucks and buses", "Poids lourds et bus" },
+-	{ "Police, rescue and army", "Police, secours et armée" },
+-	{ "Taxis", "Taxis" },
+-	{ "Special", "Spéciaux" },
+-	{ "Racing", "Course" },
++	{ "Race cars", "Voitures de course" },
+ 	{ "Motorbikes", "Deux-roues" },
++	{ "Police", "Police" },
++	{ "Military vehicles", "Véhicules militaires" },
++	{ "Ambulances and fire trucks", "Ambulances et pompiers" },
++	{ "Taxis and services", "Taxis et services" },
++	{ "Carts and machines", "Voiturettes et engins" },
+ 	{ "Boats", "Bateaux" },
+-	{ "Helicopters and planes", "Hélicoptères et avions" },
++	{ "Helicopters", "Hélicoptères" },
++	{ "Planes", "Avions" },
+ };
+ // (the grid's tabs: every vehicle, then each kind by a short name)
+ static const char *const builtinTabNames[NUM_CATS + 1][2] = {
+-	{ "All", "Tous" }, { "Sports", "Sport" }, { "Muscle", "Muscle" }, { "Saloons", "Berlines" }, { "4x4s", "4x4" },
+-	{ "Vans", "Utilitaires" }, { "Trucks", "Poids lourds" }, { "Emergency", "Urgences" }, { "Taxis", "Taxis" },
+-	{ "Special", "Spéciaux" }, { "Racing", "Course" }, { "Bikes", "Deux-roues" }, { "Boats", "Bateaux" },
+-	{ "Aircraft", "Aériens" },
++	{ "All", "Tous" }, { "Sports", "Sport" }, { "Muscle", "Muscle" }, { "Saloons", "Berlines" }, { "Classics", "Classiques" },
++	{ "4x4s", "4x4" }, { "Vans", "Utilitaires" }, { "Trucks", "Poids lourds" }, { "Racing", "Course" }, { "Bikes", "Deux-roues" },
++	{ "Police", "Police" }, { "Military", "Militaire" }, { "Emergency", "Urgences" }, { "Services", "Services" },
++	{ "Machines", "Engins" }, { "Boats", "Bateaux" }, { "Helicopters", "Hélicos" }, { "Planes", "Avions" },
+ };
++// (a vehicle's type, from its data — its model's definition and its handling's flags, never its kind —: what its
++// figures and notes are, and what its kind must take)
++enum { T_CAR, T_QUAD, T_BIKE, T_BOAT, T_HELI, T_PLANE };
++// (an "air" kind of vehicles.dat before 2026-11-30: a helicopter's or a plane's kind by its type, once known)
++enum { CAT_AIR_BY_TYPE = -2 };
+ 
+ // What is special about a vehicle, in this order — its long text the list's preview's, its short one its card's —; a
+ // mission's note not in a shared world, which has none. Most are the vehicles' table's (`notes` below); the last three
+@@ -165,7 +181,7 @@ static const struct { uint64 bit; const char *id, *en, *fr, *shortEn, *shortFr;
+ 
+ // (each by its model's name; its label the game's own name for it — the game's text, its key in the model's
+ // definition —, a suffix telling apart those whose names are the same)
+-struct VehicleDef { const char *model; int8 cat; const char *suffix[2]; uint64 notes; };
++struct VehicleDef { const char *model; int8 cat; const char *suffix[2]; uint64 notes; const char *extension; };
+ static const VehicleDef builtinVehicles[] = {
+ 	{ "banshee", CAT_SPORT, { nil, nil }, 0 },
+ 	{ "cheetah", CAT_SPORT, { nil, nil }, 0 },
+@@ -177,22 +193,25 @@ static const VehicleDef builtinVehicles[] = {
+ 	{ "sabre", CAT_MUSCLE, { nil, nil }, 0 },
+ 	{ "sabretur", CAT_MUSCLE, { nil, nil }, 0 },
+ 	{ "stallion", CAT_MUSCLE, { nil, nil }, 0 },
+-	{ "voodoo", CAT_MUSCLE, { nil, nil }, N_HYDRAULICS },
+ 	{ "admiral", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "blistac", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "esperant", CAT_SALOON, { nil, nil }, 0 },
+-	{ "glendale", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "greenwoo", CAT_SALOON, { nil, nil }, 0 },
+-	{ "hermes", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "idaho", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "manana", CAT_SALOON, { nil, nil }, 0 },
+-	{ "oceanic", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "peren", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "regina", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "sentinel", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "sentxs", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "virgo", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "washing", CAT_SALOON, { nil, nil }, 0 },
++	{ "lovefist", CAT_SALOON, { nil, nil }, N_BAND },
++	{ "stretch", CAT_SALOON, { nil, nil }, 0 },
++	{ "cuban", CAT_CLASSIC, { nil, nil }, N_CUBANS },
++	{ "glendale", CAT_CLASSIC, { nil, nil }, 0 },
++	{ "hermes", CAT_CLASSIC, { nil, nil }, 0 },
++	{ "oceanic", CAT_CLASSIC, { nil, nil }, 0 },
++	{ "voodoo", CAT_CLASSIC, { nil, nil }, N_HYDRAULICS },
+ 	{ "bfinject", CAT_SUV, { nil, nil }, 0 },
+ 	{ "landstal", CAT_SUV, { nil, nil }, 0 },
+ 	{ "mesa", CAT_SUV, { nil, nil }, 0 },
+@@ -203,12 +222,13 @@ static const VehicleDef builtinVehicles[] = {
+ 	{ "bobcat", CAT_VAN, { nil, nil }, 0 },
+ 	{ "boxville", CAT_VAN, { nil, nil }, 0 },
+ 	{ "burrito", CAT_VAN, { nil, nil }, 0 },
++	{ "gangbur", CAT_VAN, { nil, nil }, 0 },
+ 	{ "moonbeam", CAT_VAN, { nil, nil }, 0 },
+ 	{ "mule", CAT_VAN, { nil, nil }, 0 },
+ 	{ "pony", CAT_VAN, { nil, nil }, 0 },
+ 	{ "rumpo", CAT_VAN, { nil, nil }, 0 },
+-	{ "securica", CAT_VAN, { nil, nil }, N_ARMOURED },
+ 	{ "spand", CAT_VAN, { nil, nil }, 0 },
++	{ "topfun", CAT_VAN, { nil, nil }, 0 },
+ 	{ "walton", CAT_VAN, { nil, nil }, 0 },
+ 	{ "yankee", CAT_VAN, { nil, nil }, 0 },
+ 	{ "bus", CAT_TRUCK, { nil, nil }, 0 },
+@@ -217,28 +237,6 @@ static const VehicleDef builtinVehicles[] = {
+ 	{ "linerun", CAT_TRUCK, { nil, nil }, 0 },
+ 	{ "packer", CAT_TRUCK, { nil, nil }, 0 },
+ 	{ "trash", CAT_TRUCK, { nil, nil }, 0 },
+-	{ "ambulan", CAT_SERVICE, { nil, nil }, N_SIREN | N_PARAMEDIC },
+-	{ "barracks", CAT_SERVICE, { nil, nil }, N_ARMY | N_VIGILANTE },
+-	{ "enforcer", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
+-	{ "fbicar", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
+-	{ "fbiranch", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
+-	{ "firetruk", CAT_SERVICE, { nil, nil }, N_WATER_CANNON | N_SIREN | N_FIREFIGHTER },
+-	{ "police", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
+-	{ "rhino", CAT_SERVICE, { nil, nil }, N_CANNON | N_PROOF | N_RAMS | N_VIGILANTE },
+-	{ "vicechee", CAT_SERVICE, { " (Vice Squad)", " (brigade des moeurs)" }, N_SIREN | N_VIGILANTE },
+-	{ "cabbie", CAT_TAXI, { nil, nil }, N_TAXI },
+-	{ "kaufman", CAT_TAXI, { nil, nil }, N_TAXI },
+-	{ "taxi", CAT_TAXI, { nil, nil }, N_TAXI },
+-	{ "zebra", CAT_TAXI, { nil, nil }, N_TAXI },
+-	{ "baggage", CAT_SPECIAL, { nil, nil }, N_TUG },
+-	{ "caddy", CAT_SPECIAL, { nil, nil }, N_GOLF },
+-	{ "cuban", CAT_SPECIAL, { nil, nil }, N_CUBANS },
+-	{ "gangbur", CAT_SPECIAL, { nil, nil }, 0 },
+-	{ "lovefist", CAT_SPECIAL, { nil, nil }, N_BAND },
+-	{ "mrwhoop", CAT_SPECIAL, { nil, nil }, N_JINGLE | N_ICE_CREAM },
+-	{ "romero", CAT_SPECIAL, { nil, nil }, 0 },
+-	{ "stretch", CAT_SPECIAL, { nil, nil }, 0 },
+-	{ "topfun", CAT_SPECIAL, { nil, nil }, 0 },
+ 	{ "bloodra", CAT_RACE, { nil, nil }, N_STADIUM_DERBY },
+ 	{ "bloodrb", CAT_RACE, { " (2)", " (2)" }, N_STADIUM_DERBY },
+ 	{ "hotring", CAT_RACE, { nil, nil }, N_STADIUM_RACE },
+@@ -250,6 +248,24 @@ static const VehicleDef builtinVehicles[] = {
+ 	{ "pcj600", CAT_BIKE, { nil, nil }, 0 },
+ 	{ "pizzaboy", CAT_BIKE, { nil, nil }, N_PIZZA },
+ 	{ "sanchez", CAT_BIKE, { nil, nil }, 0 },
++	{ "enforcer", CAT_POLICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "fbicar", CAT_POLICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "fbiranch", CAT_POLICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "police", CAT_POLICE, { nil, nil }, N_SIREN | N_VIGILANTE },
++	{ "vicechee", CAT_POLICE, { " (Vice Squad)", " (brigade des moeurs)" }, N_SIREN | N_VIGILANTE },
++	{ "barracks", CAT_MILITARY, { nil, nil }, N_ARMY | N_VIGILANTE },
++	{ "rhino", CAT_MILITARY, { nil, nil }, N_CANNON | N_PROOF | N_RAMS | N_VIGILANTE },
++	{ "ambulan", CAT_EMERGENCY, { nil, nil }, N_SIREN | N_PARAMEDIC },
++	{ "firetruk", CAT_EMERGENCY, { nil, nil }, N_WATER_CANNON | N_SIREN | N_FIREFIGHTER },
++	{ "cabbie", CAT_SERVICE, { nil, nil }, N_TAXI },
++	{ "kaufman", CAT_SERVICE, { nil, nil }, N_TAXI },
++	{ "taxi", CAT_SERVICE, { nil, nil }, N_TAXI },
++	{ "zebra", CAT_SERVICE, { nil, nil }, N_TAXI },
++	{ "mrwhoop", CAT_SERVICE, { nil, nil }, N_JINGLE | N_ICE_CREAM },
++	{ "romero", CAT_SERVICE, { nil, nil }, 0 },
++	{ "securica", CAT_SERVICE, { nil, nil }, N_ARMOURED },
++	{ "baggage", CAT_UTILITY, { nil, nil }, N_TUG },
++	{ "caddy", CAT_UTILITY, { nil, nil }, N_GOLF },
+ 	{ "coastg", CAT_BOAT, { nil, nil }, 0 },
+ 	{ "dinghy", CAT_BOAT, { nil, nil }, 0 },
+ 	{ "jetmax", CAT_BOAT, { nil, nil }, 0 },
+@@ -260,13 +276,13 @@ static const VehicleDef builtinVehicles[] = {
+ 	{ "speeder", CAT_BOAT, { nil, nil }, 0 },
+ 	{ "squalo", CAT_BOAT, { nil, nil }, 0 },
+ 	{ "tropic", CAT_BOAT, { nil, nil }, 0 },
+-	{ "hunter", CAT_AIR, { nil, nil }, N_ROCKETS | N_VIGILANTE },
+-	{ "maverick", CAT_AIR, { nil, nil }, 0 },
+-	{ "polmav", CAT_AIR, { nil, nil }, N_VIGILANTE },
+-	{ "seaspar", CAT_AIR, { nil, nil }, N_GUN | N_FLOATS },
+-	{ "skimmer", CAT_AIR, { nil, nil }, N_SEAPLANE },
+-	{ "sparrow", CAT_AIR, { nil, nil }, 0 },
+-	{ "vcnmav", CAT_AIR, { nil, nil }, N_NEWS },
++	{ "hunter", CAT_HELI, { nil, nil }, N_ROCKETS | N_VIGILANTE },
++	{ "maverick", CAT_HELI, { nil, nil }, 0 },
++	{ "polmav", CAT_HELI, { nil, nil }, N_VIGILANTE },
++	{ "seaspar", CAT_HELI, { nil, nil }, N_GUN | N_FLOATS },
++	{ "sparrow", CAT_HELI, { nil, nil }, 0 },
++	{ "vcnmav", CAT_HELI, { nil, nil }, N_NEWS },
++	{ "skimmer", CAT_PLANE, { nil, nil }, N_SEAPLANE },
+ };
+ // The garage's vehicles: the game's above, then Orthros' mods' (data/orthros/vehicles.dat, orthros_mods.h: added
+ // vehicles, each in a kind of the garage's or in one the mods add, after the garage's), read at its first opening.
+@@ -304,13 +320,61 @@ IsRealHeli(const CVehicleModelInfo *mi)
+ 	return mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId)->Flags & HANDLING_IS_HELI;
+ }
+ 
++// (its type: a helicopter or a plane by its definition's type or its handling's flag — the game's helicopters are
++// "car"s flying by their handling, the Skimmer a boat that flies, Orthros' planes cars —, a boat, a bike, a quad — a car
++// ridden astride —, else a car)
++static int32
++TypeOf(const CVehicleModelInfo *mi)
++{
++	const uint32 flags = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId)->Flags;
++	if ((flags & HANDLING_IS_HELI) || mi->m_vehicleType == VEHICLE_TYPE_HELI)
++		return T_HELI;
++	if ((flags & HANDLING_IS_PLANE) || mi->m_vehicleType == VEHICLE_TYPE_PLANE)
++		return T_PLANE;
++	if (mi->m_vehicleType == VEHICLE_TYPE_BOAT)
++		return T_BOAT;
++	if (mi->m_vehicleType == VEHICLE_TYPE_BIKE)
++		return T_BIKE;
++	return flags & HANDLING_IS_BIKE ? T_QUAD : T_CAR;
++}
++
++// (a kind's types: the boats', the helicopters', the planes' and the two-wheelers' theirs; 4x4s and off-road quads
++// too; every other kind of the garage's cars — a mod's own kind whatever it holds)
++static bool
++KindTakes(int32 cat, int32 type)
++{
++	switch (cat) {
++	case CAT_BIKE: return type == T_BIKE;
++	case CAT_BOAT: return type == T_BOAT;
++	case CAT_HELI: return type == T_HELI;
++	case CAT_PLANE: return type == T_PLANE;
++	case CAT_SUV: return type == T_CAR || type == T_QUAD;
++	default: return cat >= NUM_CATS || type == T_CAR;
++	}
++}
++
+ // (the models' indices and figures, once: the handling data is the game's, loaded at its start)
+ static void SetGridCounts(void);
+ 
+-// (the garage's kinds' ids, for vehicles.dat: CAT_* in order)
++// (the garage's kinds' ids, for vehicles.dat: CAT_* in order; the ids before 2026-11-30 still read — "air" a
++// helicopter's or a plane's by its type, "taxi" the services', "special" the machines')
+ static const char *const catIds[NUM_CATS] = {
+-	"sport", "muscle", "saloon", "suv", "van", "truck", "service", "taxi", "special", "race", "bike", "boat", "air"
++	"sport", "muscle", "saloon", "classic", "suv", "van", "truck", "race", "bike", "police", "military", "emergency", "service",
++	"utility", "boat", "heli", "plane"
+ };
++static const struct { const char *id; int8 cat; } oldCatIds[] = { { "air", CAT_AIR_BY_TYPE }, { "taxi", CAT_SERVICE }, { "special", CAT_UTILITY } };
++
++static int32
++BuiltinCat(const char *id)
++{
++	for (int32 c = 0; c < NUM_CATS; c++)
++		if (strcmp(id, catIds[c]) == 0)
++			return c;
++	for (const auto &old : oldCatIds)
++		if (strcmp(id, old.id) == 0)
++			return old.cat;
++	return -1;
++}
+ 
+ // (the game's vehicles, then the mods' added kinds and vehicles — a vehicle of a kind no one knows, or a model already
+ // listed, left out)
+@@ -332,6 +396,8 @@ LoadVehicles(void)
+ 	const char *addedIds[OrthrosMods::MAX_KINDS];
+ 	for (int32 k = 0; k < OrthrosMods::NumKinds() && numCats < MAX_CATS && numCats + 1 < Cards::MAX_TABS; k++) {
+ 		const OrthrosMods::Kind *kind = OrthrosMods::GetKind(k);
++		if (BuiltinCat(kind->id) != -1) // (one of the garage's own: its tab once)
++			continue;
+ 		addedIds[numCats - NUM_CATS] = kind->id;
+ 		catNames[numCats][0] = kind->heading[0];
+ 		catNames[numCats][1] = kind->heading[1];
+@@ -341,17 +407,14 @@ LoadVehicles(void)
+ 	}
+ 	for (int32 i = 0; i < OrthrosMods::NumVehicles() && numVehicles < MAX_VEHICLES; i++) {
+ 		const OrthrosMods::Vehicle *added = OrthrosMods::GetVehicle(i);
+-		int32 cat = -1;
+-		for (int32 c = 0; c < NUM_CATS && cat < 0; c++)
+-			if (strcmp(added->kind, catIds[c]) == 0)
+-				cat = c;
+-		for (int32 c = NUM_CATS; c < numCats && cat < 0; c++)
++		int32 cat = BuiltinCat(added->kind);
++		for (int32 c = NUM_CATS; c < numCats && cat == -1; c++)
+ 			if (strcmp(added->kind, addedIds[c - NUM_CATS]) == 0)
+ 				cat = c;
+ 		bool listed = false;
+ 		for (int32 v = 0; v < numVehicles && !listed; v++)
+ 			listed = strcasecmp(vehicles[v].model, added->model) == 0;
+-		if (cat < 0 || listed) {
++		if (cat == -1 || listed) {
+ 			debug("Orthros garage: %s left out (kind %s)\n", added->model, added->kind);
+ 			continue;
+ 		}
+@@ -365,7 +428,7 @@ LoadVehicles(void)
+ 					bits |= note.bit;
+ 		char *name = addedNames[numVehicles - ARRAY_SIZE(builtinVehicles)];
+ 		strncpy(name, added->model, sizeof(addedNames[0]) - 1);
+-		vehicles[numVehicles++] = { name, (int8)cat, { nil, nil }, bits };
++		vehicles[numVehicles++] = { name, (int8)cat, { nil, nil }, bits, added->extension };
+ 	}
+ 	SetGridCounts();
+ }
+@@ -387,8 +450,13 @@ KnowVehicles(void)
+ 			continue;
+ 		}
+ 		tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
+-		const bool air = vehicles[v].cat == CAT_AIR || mi->m_vehicleType == VEHICLE_TYPE_HELI || mi->m_vehicleType == VEHICLE_TYPE_PLANE;
+-		data.family[v] = air ? F_AIR : mi->m_vehicleType == VEHICLE_TYPE_BOAT ? F_WATER : F_LAND;
++		// (its family by its type, whatever its kind: a helicopter in a mod's kind flies — its power, no four-wheel
++		// drive copied from a car's handling)
++		const int32 type = TypeOf(mi);
++		const bool air = type == T_HELI || type == T_PLANE;
++		data.family[v] = air ? F_AIR : type == T_BOAT ? F_WATER : F_LAND;
++		if (vehicles[v].cat == CAT_AIR_BY_TYPE)
++			vehicles[v].cat = type == T_PLANE ? CAT_PLANE : CAT_HELI;
+ 		// (game units: m per 1/50 s, its accelerations per wheel driven — two, or four)
+ 		const float wheels = h->Transmission.nDriveType == '4' ? 4.0f : 2.0f;
+ 		data.speed[v] = SpeedKmh(h->Transmission.fMaxVelocity);
+@@ -440,7 +508,7 @@ Notes(int32 v)
+ 		const tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
+ 		if (data.family[v] == F_LAND && mi->m_vehicleType == VEHICLE_TYPE_CAR && h->Transmission.nDriveType == '4')
+ 			n |= N_FOUR_WHEEL;
+-		if (h->Flags & HANDLING_GOOD_INSAND)
++		if ((h->Flags & HANDLING_GOOD_INSAND) && data.family[v] == F_LAND)
+ 			n |= N_SAND;
+ 		if (mi->m_vehicleType == VEHICLE_TYPE_CAR && (h->Flags & HANDLING_IS_PLANE) && data.model[v] != MI_RCBARON)
+ 			n |= N_PLANE;
+@@ -506,6 +574,8 @@ static void GridRender(int32 v, float left, float top, float right, float bottom
+ static void GridSelected(int32 v);
+ static void Choose(int32 v);
+ static void GridWords(int32 v, Cards::Words &w);
++static const char *VehicleModelName(int32 v);
++static const char *VehicleExtension(int32 v);
+ // (a card 114 units high — the cards' module's 98 and two lines under its figures: what is special about it)
+ static const float CARD_H = 114.0f;
+ static const char *const sortNames[2][2] = { { "Name", "Nom" }, { "Top speed", "Vitesse" } };
+@@ -513,6 +583,7 @@ static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 2, sortName
+ static Cards::Spec gridSpec = { // (its counts once the vehicles are known: KnowVehicles)
+ 	0, 0, (const char *const (*)[2])tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, 35.0f, 0.0f,
+ 	GridOrder, GridHeading, nil, nil, GridCard, GridModel, GridRender, GridSelected, Choose, GridWords,
++	VehicleModelName, "garage", VehicleExtension,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
+@@ -1325,6 +1396,11 @@ GridWords(int32 v, Cards::Words &w)
+ 	w.Add(vehicles[v].model);
+ 	w.Add(catNames[vehicles[v].cat][lang]);
+ 	w.Add(tabNames[vehicles[v].cat + 1][lang]);
++	// (its extension's names: "VCS", "Liberty City Stories"…)
++	if (const OrthrosMods::Extension *e = OrthrosMods::GetExtension(OrthrosMods::FindExtension(VehicleExtension(v)))) {
++		w.Add(e->badge[lang]);
++		w.Add(e->name[lang]);
++	}
+ 	const uint32 n = Notes(v);
+ 	for (const auto &note : notes)
+ 		if (n & note.bit) {
+@@ -1623,8 +1699,8 @@ static const char *const gridFooter[2] = {
+ 	"Clic ou Entrée : le faire venir  -  C : couleur  -  Tab : catégorie  -  S : tri  -  V : liste  -  Echap : fermer",
+ };
+ static const char *const listFooter[2] = {
+-	"Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  V: tuning  -  Esc: close",
+-	"Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  V : tuning  -  Echap : fermer",
++	"Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  Space: favourite  -  V: tuning  -  Esc: close",
++	"Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  Espace : favori  -  V : tuning  -  Echap : fermer",
+ };
+ static const char *const tuneFooter[2] = {
+ 	"Click or Enter: fit it (none: take it off)  -  Tab: kind  -  V: grid  -  Esc: close",
+@@ -1699,6 +1775,11 @@ GarageKey(int32 key)
+ 		Cards::Key(cards, key);
+ 		return;
+ 	}
++	// (the list's selected vehicle's star: the grid's favourites — orthros_cards.h)
++	if (key == ' ' || key == '*' || key == rsTIMES) {
++		Cards::ToggleFavourite(cards, cards.selected);
++		return;
++	}
+ 	switch (key) {
+ 	case rsUP: case rsPADUP: Step(-1); break;
+ 	case rsDOWN: case rsPADDOWN: Step(1); break;
+@@ -1881,6 +1962,9 @@ DrawList(float mx, float my, bool moved)
+ 		CFont::SetScale(W(0.36f), Y(0.72f));
+ 		CFont::SetColor(WHITE);
+ 		CFont::PrintString(left + W(4.0f), Y(y), text);
++		// (a favourite's star before its name — the grid's, orthros_cards.h)
++		if (Cards::IsFavourite(cards, v))
++			Cards::DrawStar(left - W(0.5f), Y(y + ROW_H / 2.0f - 1.0f), Y(4.2f), true, false);
+ 		if (data.family[v] == F_LAND) {
+ 			SpeedText(data.speed[v], line, sizeof(line));
+ 			GameText(line, text, ARRAY_SIZE(text));
+@@ -2367,6 +2451,46 @@ VehicleModelName(int32 v)
+ 	return v >= 0 && v < numVehicles ? vehicles[v].model : "";
+ }
+ 
++// (the extension a vehicle comes from: its vehicles.dat line's, "" the game's own)
++static const char *
++VehicleExtension(int32 v)
++{
++	return v >= 0 && v < numVehicles && vehicles[v].extension ? vehicles[v].extension : "";
++}
++
++// (what its data say against its kind and notes, the checks': its type taken by its kind, four-wheel drive and sand on
++// land vehicles only, a siren, the ice cream tune, an armoured van's and a water cannon only where the game's code gives
++// them — its model or its role's —, the army's note in the military kind; "model:what" each, nothing when right)
++static void
++AuditVehicles(void)
++{
++	OrthrosMmo::DebugAppend(",\"audit\":[");
++	int32 k = 0;
++	for (int32 v = 0; v < numVehicles; v++) {
++		CVehicleModelInfo *mi = VehicleInfo(v);
++		if (mi == nil)
++			continue;
++		const int32 type = TypeOf(mi), role = VEHICLE_ROLE(data.model[v]), cat = vehicles[v].cat;
++		const uint64 n = Notes(v) | vehicles[v].notes;
++		const bool siren = role == MI_FIRETRUCK || role == MI_AMBULAN || role == MI_FBICAR || role == MI_MRWHOOP || role == MI_POLICE ||
++		                   role == MI_ENFORCER || role == MI_PREDATOR || role == MI_FBIRANCH || role == MI_VICECHEE;
++		const struct { bool wrong; const char *what; } checks[] = {
++			{ !KindTakes(cat, type), "kind" },
++			{ (n & N_FOUR_WHEEL) && type != T_CAR && type != T_QUAD, "4wd" },
++			{ (n & N_SAND) && data.family[v] != F_LAND, "sand" },
++			{ (n & N_SIREN) && !siren, "siren" },
++			{ (n & N_JINGLE) && role != MI_MRWHOOP, "jingle" },
++			{ (n & N_ARMOURED) && role != MI_SECURICA, "armoured" },
++			{ (n & N_WATER_CANNON) && data.model[v] != MI_FIRETRUCK, "watercannon" },
++			{ (n & N_ARMY) && cat != CAT_MILITARY, "army" },
++		};
++		for (const auto &c : checks)
++			if (c.wrong)
++				OrthrosMmo::DebugAppend("%s\"%s:%s\"", k++ ? "," : "", vehicles[v].model, c.what);
++	}
++	OrthrosMmo::DebugAppend("]");
++}
++
+ void
+ GarageDebug()
+ {
+@@ -2402,6 +2526,9 @@ GarageDebug()
+ 	// (the grid: its view, tab and order; the pictures made, those of the cards shown; the cards shown, the tabs and the
+ 	// buttons as last drawn — in pixels, the checks' mouse goes there)
+ 	Cards::Debug(cards, VehicleModelName, false);
++	// (the vehicles whose kind or notes their data contradict: none; each vehicle's kind — its id —, at the checks' ask)
++	if (data.known)
++		AuditVehicles();
+ 	// (the notes under each card shown as last drawn — "" none —; the list's preview: its panel and its turn)
+ 	OrthrosMmo::DebugAppend(",\"notes\":[");
+ 	for (int32 i = 0; i < cards.numCards; i++) {
+diff --git a/src/extras/orthros_mods.cpp b/src/extras/orthros_mods.cpp
+index f7d91294..66923ceb 100644
+--- a/src/extras/orthros_mods.cpp
++++ b/src/extras/orthros_mods.cpp
+@@ -214,8 +214,8 @@ static struct {
+ static void
+ VehicleLine(char *text)
+ {
+-	char *f[8] = {};
+-	const int32 n = Fields(text, f, 8);
++	char *f[10] = {};
++	const int32 n = Fields(text, f, 10);
+ 	if (strcmp(f[0], "kind") == 0 && n >= 6 && added.numKinds < MAX_KINDS) {
+ 		Kind &k = added.kinds[added.numKinds++];
+ 		Copy(k.id, sizeof(k.id), f[1]);
+@@ -231,6 +231,7 @@ VehicleLine(char *text)
+ 		Copy(v.notes, sizeof(v.notes), n >= 5 ? f[4] : "");
+ 		Copy(v.role, sizeof(v.role), n >= 6 ? f[5] : "");
+ 		v.patrol = n >= 7 && f[6][0] == '1';
++		Copy(v.extension, sizeof(v.extension), n >= 8 ? f[7] : "");
+ 	}
+ }
+ 
+@@ -243,6 +244,50 @@ ReadVehicles(void)
+ 	EachLine("DATA\\ORTHROS\\VEHICLES.DAT", VehicleLine);
+ }
+ 
++// ---------------------------------------------------------------- extensions.dat
++static struct {
++	bool read;
++	Extension list[MAX_EXTENSIONS];
++	int32 count;
++} extensions;
++
++static void
++ExtensionLine(char *text)
++{
++	char *f[6] = {};
++	if (Fields(text, f, 6) < 6 || strcmp(f[0], "extension") != 0 || f[1][0] == '\0' || extensions.count >= MAX_EXTENSIONS ||
++	    FindExtension(f[1]) >= 0)
++		return;
++	Extension &e = extensions.list[extensions.count++];
++	Copy(e.id, sizeof(e.id), f[1]);
++	for (int32 lang = 0; lang < 2; lang++) {
++		Copy(e.badge[lang], sizeof(e.badge[lang]), f[2 + lang][0] ? f[2 + lang] : f[2]);
++		Copy(e.name[lang], sizeof(e.name[lang]), f[4 + lang][0] ? f[4 + lang] : f[4]);
++	}
++}
++
++static void
++ReadExtensions(void)
++{
++	if (extensions.read)
++		return;
++	extensions.read = true;
++	EachLine("DATA\\ORTHROS\\EXTENSIONS.DAT", ExtensionLine);
++}
++
++int32 NumExtensions(void) { ReadExtensions(); return extensions.count; }
++const Extension *GetExtension(int32 i) { ReadExtensions(); return i >= 0 && i < extensions.count ? &extensions.list[i] : nil; }
++
++int32
++FindExtension(const char *id)
++{
++	ReadExtensions();
++	for (int32 i = 0; id && id[0] && i < extensions.count; i++)
++		if (strcasecmp(extensions.list[i].id, id) == 0)
++			return i;
++	return -1;
++}
++
+ int32 NumKinds(void) { ReadVehicles(); return added.numKinds; }
+ const Kind *GetKind(int32 i) { ReadVehicles(); return i >= 0 && i < added.numKinds ? &added.kinds[i] : nil; }
+ int32 NumVehicles(void) { ReadVehicles(); return added.numVehicles; }
+diff --git a/src/extras/orthros_mods.h b/src/extras/orthros_mods.h
+index c81edc3e..e942550b 100644
+--- a/src/extras/orthros_mods.h
++++ b/src/extras/orthros_mods.h
+@@ -13,12 +13,17 @@
+ //     names), "KEY|English|French" a line, asked for as any of the game's (CText::Get);
+ //   - data/orthros/vehicles.dat: the garage's added kinds and vehicles, and the sounds of the added vehicles —
+ //       kind|<id>|<tab, English>|<tab, French>|<heading, English>|<heading, French>
+-//       vehicle|<model>|<kind: a garage's own (sport, muscle, saloon, suv, van, truck, service, taxi, special, race,
+-//               bike, boat, air) or an added one>|<the original vehicle whose sounds it makes>|<notes: the garage's
+-//               note ids, comma-separated, or nothing>[|<role: a vanilla vehicle it plays>|<patrol: 1, on the streets
+-//               in that one's place>] (the more cars', orthros_vehicles.h)
++//       vehicle|<model>|<kind: a garage's own (sport, muscle, saloon, classic, suv, van, truck, race, bike, police,
++//               military, emergency, service, utility, boat, heli, plane) or an added one>|<the original vehicle whose
++//               sounds it makes>|<notes: the garage's note ids, comma-separated, or nothing>[|<role: a vanilla vehicle
++//               it plays>|<patrol: 1, on the streets in that one's place> (the more cars', orthros_vehicles.h)
++//               [|<extension: an id of extensions.dat — the game or pack it comes from —, nothing for the game's own>]]
++//   - data/orthros/extensions.dat: the extensions the grids' items come from (orthros_cards.h: a badge on their cards,
++//     the "Extension" filter), in the filter's order —
++//       extension|<id>|<badge, English>|<badge, French>|<name, English>|<name, French>
+ //   - data/orthros/skins.dat: skins added to the shared list (mmo_skins.cpp: the dressing, the lobby's picker), read
+-//     there — "skin|<model>|<category>|<m or f>|<English>|<French>", special models of the mods' images;
++//     there — "skin|<model>|<category>|<m or f>|<English>|<French>[|<extension>]", special models of the mods' images —,
++//     and the extension of a game's skin a mod replaced ("extension|<model>|<extension>": the HD pedestrians);
+ //   - handling.cfg: names the game does not know are handlings of their own (cHandlingDataMgr::FindOrAddHandling).
+ // Everything read once, at its first use, UTF-8 text.
+ 
+@@ -27,12 +32,15 @@
+ 
+ namespace OrthrosMods
+ {
+-	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6 };
++	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6, MAX_EXTENSIONS = 24 };
+ 
+ 	struct Kind { char id[16]; char tab[2][32]; char heading[2][64]; };
+ 	// (role, patrol: the more cars' — orthros_vehicles.h —, after the notes: the vanilla vehicle it plays where the game
+-	// tells vehicles by their model, and whether it takes that one's place on the streets)
+-	struct Vehicle { char model[24]; char kind[16]; char sound[24]; char notes[96]; char role[24]; bool patrol; };
++	// tells vehicles by their model, and whether it takes that one's place on the streets; extension: the game or pack it
++	// comes from, extensions.dat's id — "" the game's own)
++	struct Vehicle { char model[24]; char kind[16]; char sound[24]; char notes[96]; char role[24]; bool patrol; char extension[16]; };
++	// An extension (extensions.dat): its id, its badge's short name and its full name, English and French (UTF-8).
++	struct Extension { char id[16]; char badge[2][24]; char name[2][48]; };
+ 
+ 	// From CGame::Initialise, after DEFAULT.DAT: data/orthros/mods.dat loaded as a level file, if there.
+ 	void LoadLevel(void);
+@@ -44,6 +52,11 @@ namespace OrthrosMods
+ 	const char *Image(int32 i);
+ 	// A text of text.dat in the game's language (nil: none of that key).
+ 	wchar *Text(const char *key);
++	// extensions.dat's extensions, in its order; an extension's index by its id (-1: none of that id, or "" — the game's
++	// own).
++	int32 NumExtensions(void);
++	const Extension *GetExtension(int32 i);
++	int32 FindExtension(const char *id);
+ 	// vehicles.dat's kinds and vehicles.
+ 	int32 NumKinds(void);
+ 	const Kind *GetKind(int32 i);
+diff --git a/src/extras/orthros_weapons.cpp b/src/extras/orthros_weapons.cpp
+index eb005171..333e7387 100644
+--- a/src/extras/orthros_weapons.cpp
++++ b/src/extras/orthros_weapons.cpp
+@@ -112,7 +112,7 @@ static const char *const kinds[TOTAL_WEAPON_SLOTS][2][2] = {
+ // CWeaponInfo —; no `id`: not declared)
+ enum { ORTHROS_NAME_SIZE = 40 };
+ static struct OrthrosWeapon {
+-	char id[24], en[ORTHROS_NAME_SIZE], fr[ORTHROS_NAME_SIZE];
++	char id[24], en[ORTHROS_NAME_SIZE], fr[ORTHROS_NAME_SIZE], extension[16];
+ 	int16 ammo, launcherRounds;
+ 	int8 special;
+ } orthrosWeapons[NUM_ORTHROS_WEAPONTYPES];
+@@ -127,6 +127,13 @@ Orthros(int32 type)
+ 	return w->id[0] ? w : nil;
+ }
+ 
++const char *
++WeaponExtension(int32 type)
++{
++	const OrthrosWeapon *w = Orthros(type);
++	return w ? w->extension : "";
++}
++
+ bool
+ WeaponListed(int32 type)
+ {
+@@ -378,7 +385,8 @@ DrawWeaponIcon(int32 type, float left, float top, float right, float bottom, uin
+ // line a weapon: its type (48-207, kept: saves and a shared world know a weapon by it), the game's weapon.dat's 26
+ // columns (its model by its name), then key=value fields — model=<id> (6500-6699: past the game's numbers, MODELINFOSIZE raised), txd=<its
+ // dictionary> (its model's name by default: its icon the texture named after the model), ifp=<the animations' file
+-// its model needs, the IDE's, or null>, draw=<its draw distance>; base=, sound=, ammo=, rounds=, en=, fr=, special=
++// its model needs, the IDE's, or null>, draw=<its draw distance>; base=, sound=, ammo=, rounds=, en=, fr=, ext= (its
++// extension: the arsenal's badge and filter), special=
+ // (below) —. '#' a comment, ENDWEAPONDATA the end.
+ enum { MAX_WORDS = 48 };
+ static char weaponsText[96 * 1024];
+@@ -545,6 +553,8 @@ LoadOrthrosWeapons()
+ 			OrthrosName(value, w.en);
+ 		if ((value = Field(words, n, "fr")))
+ 			OrthrosName(value, w.fr);
++		if ((value = Field(words, n, "ext"))) // (the game or pack it comes from: the arsenal's badge and filter)
++			strncpy(w.extension, value, sizeof(w.extension) - 1);
+ 		if ((value = Field(words, n, "special")))
+ 			w.special = strcmp(value, "launcher") == 0 ? WEAPONSPECIAL_GRENADE_LAUNCHER :
+ 			            strcmp(value, "flare") == 0     ? WEAPONSPECIAL_FLARE :
+diff --git a/src/extras/orthros_weapons.h b/src/extras/orthros_weapons.h
+index 361afea8..d41f6c75 100644
+--- a/src/extras/orthros_weapons.h
++++ b/src/extras/orthros_weapons.h
+@@ -52,6 +52,9 @@ namespace OrthrosExtras
+ 	int32 WeaponGivenAmmo(int32 type);
+ 	// Its name for the checks ("colt45", "m4", "minigun"…; "" unlisted), and the weapon of a name (-1 if none).
+ 	const char *WeaponId(int32 type);
++	// The extension it comes from (its weapons.dat line's ext=: the game or pack — the arsenal's badge and filter,
++	// orthros_cards.h —), "" for the game's own.
++	const char *WeaponExtension(int32 type);
+ 	int32 WeaponNamed(const char *id);
+ 	// Its own model: the one the game gives the weapon to (a pickup of it gives it; the remote grenades' is their
+ 	// second, `bomb`), -1 if none (the fists).

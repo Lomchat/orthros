@@ -11,7 +11,8 @@ Usage:
   python3 -I tools/re3/mods.py build <recipe> --installers <dir> --game <base dir> --engine <release dir> --out <new dir>
                                      [--include <fragment>]...      (fragments besides the recipe's own include list)
   python3 -I tools/re3/mods.py check <recipe> --installers <dir> [--game <base dir>]  (the archives against their receipts;
-      the added models' numbers, names and dictionaries — never twice, never the game's: build checks them too)
+      the added models' numbers, names and dictionaries — never twice, never the game's: build checks them too —; the
+      added vehicles' kinds, notes and extensions against what they are — with --game, the tools' fragments' too)
       [--built <folder> --engine <release dir>]   (and a built folder's — or the version folder's — added vehicles read
       as the game reads them: vehicle_problems, which build runs on its own folder at its end, failing it)
   python3 -I tools/re3/mods.py img-list <file.img>                       (a CD image's directory)
@@ -37,17 +38,23 @@ A recipe (JSON):
             `as` renames a file (one file only).
   vehicles  {kinds: [[id, tab en, tab fr, heading en, heading fr]], added: [vehicle]}: vehicles added with model
             numbers of their own, each {model, id, image, dff, txd, col: {from, name}, ide, handling, carcols, name:
-            {en, fr}, kind, sound, notes, txdResize, texturesFrom, texturesNowhere} — `ide` the cars line's fields
-            after the model and dictionary names, `handling` its handling.cfg line(s) (its name first; its own, else
-            none: the IDE names one of the game's), `carcols` its colours ("c1,c2 c1,c2..."), `txdResize` its
-            dictionary lightened. Written: vehicles.ide, the collisions (models/orthros/vehicles.col), handling.cfg and
-            carcols.dat (the game's with the added lines), text.dat, vehicles.dat. Each model made one the game draws
-            well (rwfiles.dff_for_game: its stray vertices put back, its parts drawn by detail with a "_vlo" one, its
-            own wheels a unit across — its `ide`'s wheel scale then the size they are drawn at), its dictionary
-            completed (rwfiles.txd_completed: a texture its materials name and nothing holds taken from the game's
-            dictionary of the vehicle it replaced — its file's name —, its pack's other dictionaries, the game's other
-            vehicles'; `texturesFrom` [file]: those instead, [] none — a fragment's tool did it); `texturesNowhere`
-            [texture]: textures it names that are nowhere, its materials made untextured (as the engine draws them).
+            {en, fr}, kind, extension, sound, notes, txdResize, texturesFrom, texturesNowhere} — `ide` the cars line's
+            fields after the model and dictionary names, `handling` its handling.cfg line(s) (its name first; its own,
+            else none: the IDE names one of the game's), `carcols` its colours ("c1,c2 c1,c2..."), `txdResize` its
+            dictionary lightened; `kind` what it is (one of the garage's kinds, KINDS below: never the pack it comes
+            from), `extension` the pack or game it comes from (an id of `extensions`). Written: vehicles.ide, the
+            collisions (models/orthros/vehicles.col), handling.cfg and carcols.dat (the game's with the added lines),
+            text.dat, vehicles.dat. `kinds` only for a kind the garage lacks (a tab of its own after the garage's).
+            Each model made one the game draws well (rwfiles.dff_for_game: its stray vertices put back, its parts drawn
+            by detail with a "_vlo" one, its own wheels a unit across — its `ide`'s wheel scale then the size they are
+            drawn at), its dictionary completed (rwfiles.txd_completed: a texture its materials name and nothing holds
+            taken from the game's dictionary of the vehicle it replaced — its file's name —, its pack's other
+            dictionaries, the game's other vehicles'; `texturesFrom` [file]: those instead, [] none — a fragment's tool
+            did it); `texturesNowhere` [texture]: textures it names that are nowhere, its materials made untextured (as
+            the engine draws them).
+  extensions [[id, badge en, badge fr, name en, name fr]]: the packs and games the added items come from (the grids'
+            badges and "Extension" filter, orthros_cards.h), in the filter's order: data/orthros/extensions.dat. An
+            item without one is the game's own.
   data      {handling: <file>, carcols: <file>}: the bases of those two (the game's by default).
   texdictions [path]: texture dictionaries the game loads into its generic one (mods.dat TEXDICTION: their textures
             found by any model whose own dictionary lacks them — the other games' shared vehicle textures).
@@ -56,9 +63,10 @@ A recipe (JSON):
             model files loaded at the start (`modelFiles`: paths of the version folder written by `files`; mods.dat
             MODELFILE: a file's atomics given to the objects of their names; their textures: texdictions above).
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
-  skins     [{model, image, dff, txd, category, gender, name: {en, fr}}]: skins added (special models — no IDE
-            entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat (the
-            dressing's list: orthros_mods.h).
+  skins     [{model, image, dff, txd, category, gender, name: {en, fr}, extension}]: skins added (special models —
+            no IDE entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat
+            (the dressing's list: orthros_mods.h). An image's file entry with an `extension` (the HD pedestrians'):
+            each model it lays over a game's skin of that name told so in skins.dat ("extension|model|id").
   menuMap   {radar, base, out, size}: the pause menu's map (fronten2.txd's 3 x 3 tiles) made again from the radar's
             64 tiles ("radar%02d"), its world's extent the menu's.
 A txds entry may go into an image instead of a file ({image, name}); its `take` may also be {png, texture, size,
@@ -342,6 +350,9 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
                 kinds = mine.setdefault('kinds', [])
                 kinds.extend(k for k in value.get('kinds', []) if all(k[0] != m[0] for m in kinds))
                 mine.setdefault('added', []).extend(value.get('added', []))
+            elif key == 'extensions':  # (an extension of the same id once)
+                mine = recipe.setdefault('extensions', [])
+                mine.extend(e for e in value if all(e[0] != m[0] for m in mine))
             elif key == 'images':
                 known = {i['name']: i for i in recipe.setdefault('images', [])}
                 for img in value:
@@ -683,6 +694,96 @@ def report_vehicle_problems(problems):
             print(f'  {model}: {what}')
     return len(problems)
 
+# ---------------------------------------------------------------- the garage's kinds, notes and extensions
+# The garage's kinds (orthros_garage.cpp's catIds) and the types each takes — what a vehicle is, never its pack —: the
+# two-wheelers', boats', helicopters' and planes' their own type, the 4x4s' a car or a quad, every other kind cars.
+KINDS = {'sport': {'car'}, 'muscle': {'car'}, 'saloon': {'car'}, 'classic': {'car'}, 'suv': {'car', 'quad'}, 'van': {'car'},
+         'truck': {'car'}, 'race': {'car'}, 'bike': {'bike'}, 'police': {'car'}, 'military': {'car'}, 'emergency': {'car'},
+         'service': {'car'}, 'utility': {'car'}, 'boat': {'boat'}, 'heli': {'heli'}, 'plane': {'plane'}}
+# The notes an added vehicle's data may give (the garage's ids; the rest the engine tells from the handling — four-wheel
+# drive, sand, plane, VTOL, quad, rockets — or only the game's own vehicles have — their missions, the Rhino's cannon…):
+# each with what makes it true — its role's model (orthros_vehicles.h: the game's code gives the siren, the ice cream
+# tune and the armoured van's part to a model or its role), its kind, its type.
+SIREN_ROLES = {'firetruk', 'ambulan', 'fbicar', 'mrwhoop', 'police', 'enforcer', 'predator', 'fbiranch', 'vicechee'}
+NOTES = {'siren': lambda v, t: v.get('role') in SIREN_ROLES, 'jingle': lambda v, t: v.get('role') == 'mrwhoop',
+         'armoured': lambda v, t: v.get('role') == 'securica', 'army': lambda v, t: v.get('kind') == 'military',
+         'sail': lambda v, t: t == 'boat', 'fishing': lambda v, t: t == 'boat', 'news': lambda v, t: t == 'heli',
+         'golf': lambda v, t: t == 'car', 'tug': lambda v, t: t == 'car', 'race': lambda v, t: v.get('kind') == 'race',
+         'derby': lambda v, t: v.get('kind') == 'race'}
+HANDLING_IS_BIKE, HANDLING_IS_HELI, HANDLING_IS_PLANE = 0x10000, 0x20000, 0x40000
+
+
+def handling_flags(text):
+    """A handling.cfg's flags by handling name (its cars' lines: the 31st field, hex)."""
+    out = {}
+    for line in text.splitlines():
+        w = line.split()
+        if len(w) > 30 and w[0][0] not in ';!$%':
+            out[w[0].upper()] = int(w[30], 16)
+    return out
+
+
+def vehicle_type(v, game_flags=None):
+    """An added vehicle's type, as the engine tells it (orthros_garage.cpp's TypeOf): a helicopter or a plane by its
+    definition's type or its handling's flag, a boat, a bike, a quad (a car with the bike flag), else a car. Its
+    handling its own line, else the game's its definition names (`game_flags`: handling_flags; None when not known —
+    then None for a car, whose flags may make it fly)."""
+    f = [x.strip() for x in v['ide'].split(',')]
+    ide = f[0].lower()
+    lines = [v['handling']] if isinstance(v.get('handling'), str) else v.get('handling') or []
+    main = next((l.split() for l in lines if l.split() and l.split()[0] not in ('!', '$', '%')), None)
+    if main and len(main) > 30:
+        flags = int(main[30], 16)
+    elif game_flags is not None:
+        flags = game_flags.get(f[1].upper(), 0)
+    elif ide == 'car':
+        return None
+    else:
+        flags = 0
+    if flags & HANDLING_IS_HELI or ide == 'heli':
+        return 'heli'
+    if flags & HANDLING_IS_PLANE or ide == 'plane':
+        return 'plane'
+    if ide in ('boat', 'bike'):
+        return ide
+    return 'quad' if flags & HANDLING_IS_BIKE else 'car'
+
+
+def audit(recipe, game_flags=None):
+    """What the added vehicles' and skins' data say against what they are: each vehicle's kind one of the garage's (or
+    the recipe's own) taking its type, its notes true of it, its extension declared — and every added one has one —;
+    the skins' extensions declared, every added weapon's too. [problem], none when right. `game_flags` (handling_flags of the base handling.cfg):
+    the types of the vehicles whose handling is the game's — without, those left unchecked."""
+    problems = []
+    declared = {e[0] for e in recipe.get('extensions', [])}
+    own = {k[0] for k in recipe.get('vehicles', {}).get('kinds', [])}
+    for v in recipe.get('vehicles', {}).get('added', []):
+        m, kind, t = v['model'], v.get('kind'), vehicle_type(v, game_flags)
+        if kind not in KINDS and kind not in own:
+            problems.append(f'{m}: kind {kind!r} is none of the garage\'s ({", ".join(KINDS)})')
+        elif kind in KINDS and t is not None and t not in KINDS[kind]:
+            problems.append(f'{m}: a {t} in the kind {kind}')
+        for note in [n for n in v.get('notes', '').split(',') if n]:
+            if note not in NOTES:
+                problems.append(f'{m}: note {note!r} not one an added vehicle may have ({", ".join(NOTES)})')
+            elif not NOTES[note](v, t):
+                problems.append(f'{m}: note {note!r} not true of it (a {t}, kind {kind}, role {v.get("role")})')
+        if not v.get('extension'):
+            problems.append(f'{m}: no extension (an added vehicle comes from one)')
+        elif v['extension'] not in declared:
+            problems.append(f'{m}: extension {v["extension"]!r} not declared')
+    for k in recipe.get('skins', []):
+        if k.get('extension') and k['extension'] not in declared:
+            problems.append(f'skin {k["model"]}: extension {k["extension"]!r} not declared')
+    for w in (recipe.get('weapons') or {}).get('list', []):  # (Orthros' added weapons — tools/re3/weapons.py —: each from one)
+        if w.get('extension') not in declared:
+            problems.append(f'weapon {w["id"]}: extension {w.get("extension")!r} not declared')
+    for img in recipe.get('images', []):
+        for f in img.get('files', []):
+            if f.get('extension') and f['extension'] not in declared:
+                problems.append(f'{f["from"]}: extension {f["extension"]!r} not declared')
+    return problems
+
 
 def build(args):
     out = pathlib.Path(args.out)
@@ -692,6 +793,9 @@ def build(args):
     recipe = load_recipe(args.recipe, args.include, args.installers, args.game, included)
     check_models(recipe, args.game)
     src = Sources(recipe, args.installers, args.game, args.engine)
+    problems = audit(recipe, handling_flags(src.file(recipe.get('data', {}).get('handling', 'game:data/handling.cfg')).decode('latin-1')))
+    if problems:
+        raise SystemExit('The added vehicles\' data contradict what they are:\n  ' + '\n  '.join(problems))
     out.mkdir(parents=True, exist_ok=True)
     made = {}
     mods_dat = ['# Orthros\' mods (tools/re3/mods.py): read after data/default.dat (orthros_mods.h). Written by the tool.']
@@ -719,9 +823,12 @@ def build(args):
     added = vehicles.get('added', [])
     # (the added vehicles' models and dictionaries go to their images, under their own names)
     image_files = {img['name']: list(image_extra.get(img['name'], [])) for img in recipe.get('images', [])}
+    skin_extensions = []  # (the game's skins a mod's model replaces, with that mod's extension: skins.dat)
     for img in recipe.get('images', []):
         for f in img['files']:
             found = src.files(f['from'])
+            if f.get('extension'):
+                skin_extensions += [(n[:-4], f['extension']) for n, _ in found if n.lower().endswith('.dff')]
             if f.get('as'):
                 if len(found) != 1:
                     raise SystemExit(f'{f["from"]}: renamed as {f["as"]}, but {len(found)} files')
@@ -734,9 +841,12 @@ def build(args):
     ids = set()
     for k in recipe.get('skins', []):
         image_files[k['image']] += [(k['model'] + '.dff', src.file(k['dff'])), (k['model'] + '.txd', src.file(k['txd']))]
-    if recipe.get('skins'):
-        lines = ['# Orthros\' added skins (tools/re3/mods.py): skin|model|category|gender|English|French']
-        lines += [f'skin|{k["model"]}|{k["category"]}|{k["gender"]}|{k["name"]["en"]}|{k["name"]["fr"]}' for k in recipe['skins']]
+    if recipe.get('skins') or skin_extensions:
+        lines = ['# Orthros\' added skins (tools/re3/mods.py): skin|model|category|gender|English|French|extension;',
+                 '# a game\'s skin a mod replaces: extension|model|extension']
+        lines += [f'skin|{k["model"]}|{k["category"]}|{k["gender"]}|{k["name"]["en"]}|{k["name"]["fr"]}|{k.get("extension", "")}'
+                  for k in recipe.get('skins', [])]
+        lines += [f'extension|{model}|{e}' for model, e in sorted(dict(skin_extensions).items(), key=lambda x: x[0].lower())]
         write(out, 'data/orthros/skins.dat', ('\n'.join(lines) + '\n').encode('utf-8'), made)
     # (the textures every model finds when its own dictionary lacks them: the generic dictionary — the engine's and
     # the game's, default.dat's wheels, the recipe's TEXDICTION ones, written above)
@@ -747,6 +857,10 @@ def build(args):
         if p:
             count, _, _, natives, _ = rw.txd_natives(p.read_bytes())
             generic |= {rw.Texture(raw).key for raw, _ in natives[:count]}
+    if recipe.get('extensions'):
+        lines = ['# Orthros\' extensions (tools/re3/mods.py): extension|id|badge en|badge fr|name en|name fr']
+        lines += ['extension|' + '|'.join(e) for e in recipe['extensions']]
+        write(out, 'data/orthros/extensions.dat', ('\n'.join(lines) + '\n').encode('utf-8'), made)
     for v in added:
         if v['id'] in ids:
             raise SystemExit(f'{v["model"]}: id {v["id"]} twice')
@@ -873,14 +987,15 @@ def build(args):
             key = v['ide'].replace(',', ' ').split()[2]
             text.append(f'{key}|{v["name"]["en"]}|{v["name"]["fr"]}')
         write(out, 'data/orthros/text.dat', ('\n'.join(text) + '\n').encode('utf-8'), made)
-        dat = ['# Orthros\' added vehicles for the garage (tools/re3/mods.py, orthros_mods.h)']
+        dat = ['# Orthros\' added vehicles for the garage (tools/re3/mods.py, orthros_mods.h):',
+               '# vehicle|model|kind|sound|notes|role|patrol|extension']
         for k in vehicles.get('kinds', []):
             dat.append('kind|' + '|'.join(k))
         for v in added:
-            line = f'vehicle|{v["model"]}|{v["kind"]}|{v["sound"]}|{v.get("notes", "")}'
-            if v.get('role'):  # (the vanilla vehicle it plays, and whether it patrols in its place: orthros_vehicles.h)
-                line += f'|{v["role"]}|{1 if v.get("patrol") else 0}'
-            dat.append(line)
+            # (the vanilla vehicle it plays, and whether it patrols in its place: orthros_vehicles.h; the extension it
+            # comes from: the grids' badge and filter)
+            dat.append(f'vehicle|{v["model"]}|{v["kind"]}|{v["sound"]}|{v.get("notes", "")}|{v.get("role", "")}|'
+                       f'{1 if v.get("patrol") else 0}|{v.get("extension", "")}')
         write(out, 'data/orthros/vehicles.dat', ('\n'.join(dat) + '\n').encode('utf-8'), made)
 
     # (added objects: their definitions, then their model files — their textures in the generic dictionary: texdictions)
@@ -922,6 +1037,19 @@ def check(args):
     for sid in recipe['sources']:
         src.check(sid)
         print(f'{sid}: ok')
+    # (the added vehicles' kinds, notes and extensions: with the game's folder, the tools' fragments' too — their
+    # vehicles made in a scratch folder, as a build makes them)
+    flags = None
+    if args.game:
+        recipe = load_recipe(args.recipe, (), args.installers, args.game)
+        src = Sources(recipe, args.installers, args.game)
+        flags = handling_flags(src.file(recipe.get('data', {}).get('handling', 'game:data/handling.cfg')).decode('latin-1'))
+    problems = audit(recipe, flags)
+    n = len(recipe.get('vehicles', {}).get('added', []))
+    print(f'{n} added vehicles' + ('' if args.game else ' (without --game: the tools\' fragments\' left out)') +
+          (': kinds, notes and extensions right' if not problems else ':'))
+    if problems:
+        raise SystemExit('  ' + '\n  '.join(problems))
     if args.built:
         if not args.game:
             raise SystemExit('--built needs --game')
@@ -949,7 +1077,7 @@ def main():
     c = sub.add_parser('check')
     c.add_argument('recipe')
     c.add_argument('--installers', required=True)
-    c.add_argument('--game', help='the game\'s base folder: the added models checked against its own')
+    c.add_argument('--game', help='the game\'s base folder: the added models checked against its own, the tools\' fragments\' vehicles audited too')
     c.add_argument('--built', help='a built folder (or the version folder it went into): its added vehicles\' files '
                    'checked as the game reads them (vehicle_problems; build does it too)')
     c.add_argument('--engine', help='the engine release (its gamefiles/ over the version\'s: its generic.txd)')

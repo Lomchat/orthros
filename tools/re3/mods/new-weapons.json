@@ -57,13 +57,65 @@
    "page": "https://libertycity.net/files/gta-vice-city/198336-double-barreled-shotgun-from-serious-sam-3.html"
   }
  },
+ "extensions": [
+  [
+   "vcbeta",
+   "VC beta",
+   "Bêta VC",
+   "Vice City beta",
+   "Vice City (bêta)"
+  ],
+  [
+   "gtav",
+   "GTA V",
+   "GTA V",
+   "GTA V",
+   "GTA V"
+  ],
+  [
+   "manhunt",
+   "Manhunt",
+   "Manhunt",
+   "Manhunt",
+   "Manhunt"
+  ],
+  [
+   "scarface",
+   "Scarface",
+   "Scarface",
+   "Scarface: The World Is Yours",
+   "Scarface: The World Is Yours"
+  ],
+  [
+   "paranoia2",
+   "Paranoia 2",
+   "Paranoia 2",
+   "Paranoia 2",
+   "Paranoia 2"
+  ],
+  [
+   "serioussam",
+   "Serious Sam",
+   "Serious Sam",
+   "Serious Sam",
+   "Serious Sam"
+  ],
+  [
+   "battlefield3",
+   "BF3",
+   "BF3",
+   "Battlefield 3",
+   "Battlefield 3"
+  ]
+ ],
  "weapons": {
   "#": [
    "Orthros' weapons beyond the game's for Vice City — Orthros Edition (tools/re3/weapons.py; docs/browser-ports.md, \"Orthros' weapons\").",
    "Each one: its model and dictionary in an archive, the texture of the dictionary that is its HUD icon (named after the model it replaced),",
    "the game's weapon it acts as (base: an id of orthros_weapons), its kind (slot) when not the template's, the weapon.dat line it starts from",
    "(template: the replaced model's weapon by default, game:<name> or <source>:<file>:<name>), its own figures, sounds, specials, names.",
-   "Types from 48 and models from 6500 (to 6699) in this order: never reorder or remove a line (saves and the shared world know a weapon by its type)."
+   "Types from 48 and models from 6500 (to 6699) in this order: never reorder or remove a line (saves and the shared world know a weapon by its type).",
+   "Each one's extension (the game or pack it comes from: the arsenal's badge and filter, orthros_cards.h) is an id of the recipe's `extensions`."
   ],
   "image": "weapons",
   "firstType": 48,
@@ -72,6 +124,7 @@
   "list": [
    {
     "id": "colt1911",
+    "extension": "scarface",
     "name": {
      "en": "Colt .45 M1911",
      "fr": "Colt .45 M1911"
@@ -88,6 +141,7 @@
    },
    {
     "id": "glock17",
+    "extension": "paranoia2",
     "name": {
      "en": "Glock 17",
      "fr": "Glock 17"
@@ -105,6 +159,7 @@
    },
    {
     "id": "beretta92",
+    "extension": "vcs",
     "name": {
      "en": "Beretta 92",
      "fr": "Beretta 92"
@@ -121,6 +176,7 @@
    },
    {
     "id": "silencedpistol",
+    "extension": "vcbeta",
     "name": {
      "en": "Silenced pistol",
      "fr": "Pistolet silencieux"
@@ -138,6 +194,7 @@
    },
    {
     "id": "deagle",
+    "extension": "sa",
     "name": {
      "en": "Desert Eagle",
      "fr": "Desert Eagle"
@@ -154,6 +211,7 @@
    },
    {
     "id": "anaconda",
+    "extension": "serioussam",
     "name": {
      "en": "Colt Anaconda",
      "fr": "Colt Anaconda"
@@ -170,6 +228,7 @@
    },
    {
     "id": "equalizer",
+    "extension": "vcs",
     "name": {
      "en": "Equalizer",
      "fr": "Equalizer"
@@ -186,6 +245,7 @@
    },
    {
     "id": "flaregun",
+    "extension": "gtav",
     "name": {
      "en": "Flare gun",
      "fr": "Pistolet de détresse"
@@ -206,6 +266,7 @@
    },
    {
     "id": "nailgun",
+    "extension": "vcbeta",
     "name": {
      "en": "Nail gun",
      "fr": "Cloueur"
@@ -225,6 +286,7 @@
    },
    {
     "id": "mac10",
+    "extension": "scarface",
     "name": {
      "en": "MAC-10",
      "fr": "MAC-10"
@@ -242,6 +304,7 @@
    },
    {
     "id": "mp5k",
+    "extension": "vcbeta",
     "name": {
      "en": "MP5K",
      "fr": "MP5K"
@@ -259,6 +322,7 @@
    },
    {
     "id": "skorpion",
+    "extension": "vcs",
     "name": {
      "en": "Skorpion vz. 61",
      "fr": "Skorpion vz. 61"
@@ -275,6 +339,7 @@
    },
    {
     "id": "ppsh41",
+    "extension": "mods",
     "name": {
      "en": "PPSh-41",
      "fr": "PPSh-41"
@@ -294,6 +359,7 @@
    },
    {
     "id": "atchisson",
+    "extension": "mods",
     "name": {
      "en": "Atchisson AA-12",
      "fr": "Atchisson AA-12"
@@ -310,6 +376,7 @@
    },
    {
     "id": "doublebarrel",
+    "extension": "serioussam",
     "name": {
      "en": "Double-barrelled shotgun",
      "fr": "Fusil à double canon"
@@ -327,6 +394,7 @@
    },
    {
     "id": "m16gl",
+    "extension": "mods",
     "name": {
      "en": "M16 Little Friend",
      "fr": "M16 Little Friend"
@@ -345,6 +413,7 @@
    },
    {
     "id": "ak47",
+    "extension": "sa",
     "name": {
      "en": "AK-47",
      "fr": "AK-47"
@@ -362,6 +431,7 @@
    },
    {
     "id": "aug",
+    "extension": "vcbeta",
     "name": {
      "en": "Steyr AUG",
      "fr": "Steyr AUG"
@@ -378,6 +448,7 @@
    },
    {
     "id": "asval",
+    "extension": "mods",
     "name": {
      "en": "AS Val",
      "fr": "AS Val"
@@ -398,6 +469,7 @@
    },
    {
     "id": "groza",
+    "extension": "paranoia2",
     "name": {
      "en": "OTs-14 Groza",
      "fr": "OTs-14 Groza"
@@ -418,6 +490,7 @@
    },
    {
     "id": "sks",
+    "extension": "mods",
     "name": {
      "en": "SKS",
      "fr": "SKS"
@@ -438,6 +511,7 @@
    },
    {
     "id": "countryrifle",
+    "extension": "sa",
     "name": {
      "en": "Country rifle",
      "fr": "Carabine de chasse"
@@ -456,6 +530,7 @@
    },
    {
     "id": "musket",
+    "extension": "gtav",
     "name": {
      "en": "Musket",
      "fr": "Mousquet"
@@ -477,6 +552,7 @@
    },
    {
     "id": "svd",
+    "extension": "mods",
     "name": {
      "en": "SVD Dragunov",
      "fr": "SVD Dragounov"
@@ -493,6 +569,7 @@
    },
    {
     "id": "vintorez",
+    "extension": "paranoia2",
     "name": {
      "en": "VSS Vintorez",
      "fr": "VSS Vintorez"
@@ -511,6 +588,7 @@
    },
    {
     "id": "m21",
+    "extension": "vcs",
     "name": {
      "en": "M21",
      "fr": "M21"
@@ -528,6 +606,7 @@
    },
    {
     "id": "m249",
+    "extension": "vcs",
     "name": {
      "en": "M249 SAW",
      "fr": "M249 SAW"
@@ -544,6 +623,7 @@
    },
    {
     "id": "pkm",
+    "extension": "paranoia2",
     "name": {
      "en": "PKM",
      "fr": "PKM"
@@ -560,6 +640,7 @@
    },
    {
     "id": "rpg7",
+    "extension": "battlefield3",
     "name": {
      "en": "RPG-7",
      "fr": "RPG-7"
@@ -572,6 +653,7 @@
    },
    {
     "id": "m72law",
+    "extension": "vcs",
     "name": {
      "en": "M72 LAW",
      "fr": "M72 LAW"
@@ -584,6 +666,7 @@
    },
    {
     "id": "heatseeker",
+    "extension": "sa",
     "name": {
      "en": "Heat-seeking launcher",
      "fr": "Lance-missiles à guidage"
@@ -597,6 +680,7 @@
    },
    {
     "id": "grenadelauncher",
+    "extension": "vcbeta",
     "name": {
      "en": "Grenade launcher",
      "fr": "Lance-grenades"
@@ -615,6 +699,7 @@
    },
    {
     "id": "satchel",
+    "extension": "sa",
     "name": {
      "en": "Satchel charges",
      "fr": "Charges à distance"
@@ -628,6 +713,7 @@
    },
    {
     "id": "extinguisher",
+    "extension": "sa",
     "name": {
      "en": "Fire extinguisher",
      "fr": "Extincteur"
@@ -647,6 +733,7 @@
    },
    {
     "id": "axe",
+    "extension": "vcs",
     "name": {
      "en": "Fire axe",
      "fr": "Hache"
@@ -662,6 +749,7 @@
    },
    {
     "id": "chisel",
+    "extension": "lcs",
     "name": {
      "en": "Chisel",
      "fr": "Burin"
@@ -674,6 +762,7 @@
    },
    {
     "id": "hockeystick",
+    "extension": "lcs",
     "name": {
      "en": "Hockey stick",
      "fr": "Crosse de hockey"
@@ -686,6 +775,7 @@
    },
    {
     "id": "crowbar",
+    "extension": "sa",
     "name": {
      "en": "Crowbar",
      "fr": "Pied-de-biche"
@@ -701,6 +791,7 @@
    },
    {
     "id": "shovel",
+    "extension": "sa",
     "name": {
      "en": "Shovel",
      "fr": "Pelle"
@@ -713,6 +804,7 @@
    },
    {
     "id": "cane",
+    "extension": "sa",
     "name": {
      "en": "Cane",
      "fr": "Canne"
@@ -728,6 +820,7 @@
    },
    {
     "id": "poolcue",
+    "extension": "sa",
     "name": {
      "en": "Pool cue",
      "fr": "Queue de billard"
@@ -743,6 +836,7 @@
    },
    {
     "id": "flowers",
+    "extension": "sa",
     "name": {
      "en": "Flowers",
      "fr": "Bouquet de fleurs"
@@ -758,6 +852,7 @@
    },
    {
     "id": "purpledildo",
+    "extension": "sa",
     "name": {
      "en": "Purple dildo",
      "fr": "Godemiché violet"
@@ -773,6 +868,7 @@
    },
    {
     "id": "dildo",
+    "extension": "sa",
     "name": {
      "en": "Dildo",
      "fr": "Godemiché"
@@ -788,6 +884,7 @@
    },
    {
     "id": "vibrator",
+    "extension": "sa",
     "name": {
      "en": "Vibrator",
      "fr": "Vibromasseur"
@@ -803,6 +900,7 @@
    },
    {
     "id": "silvervibrator",
+    "extension": "sa",
     "name": {
      "en": "Silver vibrator",
      "fr": "Vibromasseur argenté"
@@ -818,6 +916,7 @@
    },
    {
     "id": "butterflyknife",
+    "extension": "vcs",
     "name": {
      "en": "Butterfly knife",
      "fr": "Couteau papillon"
@@ -830,6 +929,7 @@
    },
    {
     "id": "switchblade",
+    "extension": "sa",
     "name": {
      "en": "Switchblade",
      "fr": "Cran d'arrêt"
@@ -842,6 +942,7 @@
    },
    {
     "id": "dagger",
+    "extension": "vcs",
     "name": {
      "en": "Dagger",
      "fr": "Dague"
@@ -857,6 +958,7 @@
    },
    {
     "id": "throwingknife",
+    "extension": "sa",
     "name": {
      "en": "Throwing knife",
      "fr": "Couteau de lancer"
@@ -869,6 +971,7 @@
    },
    {
     "id": "stungun",
+    "extension": "vcbeta",
     "name": {
      "en": "Stun gun",
      "fr": "Shocker électrique"
@@ -884,6 +987,7 @@
    },
    {
     "id": "spikedbat",
+    "extension": "manhunt",
     "name": {
      "en": "Spiked bat",
      "fr": "Batte cloutée"
