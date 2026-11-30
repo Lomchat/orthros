@@ -2618,11 +2618,12 @@ downloaded when the mods are built (`mods.py build`, above: the same command; a 
   atomics in the frames under it (these models': at a unit's size as the shared wheel). It is put on the dummy itself
   (its frames' transform baked into its vertices, once a geometry), where the game's code finds a wheel (the wheels-only
   cheat, the wheel lost in an explosion, the helicopters' hidden wheels), the dummy turning and scaling it as it does
-  the shared one, drawn as the body (the hi-detail callbacks); a placeholder the dummy had goes; a model with one wheel
-  (San Andreas': under the right front's dummy) has it copied to the others. The left wheels are the same model turned
-  round, as the game does the shared one. (Never through the shared wheel's `RenderWheelAtomicCB`: it reads a simple
-  model's levels of detail, which a vehicle's atomic has not — a car's own wheel is drawn as its body at its highest
-  detail, `RenderVehicleHiDetailCB` or its alpha one.)
+  the shared one, drawn as the body; a placeholder the dummy had goes; a model with one wheel (San Andreas': under the
+  right front's dummy) has it copied to the others. The left wheels are the same model turned round, as the game does
+  the shared one. (Never through the shared wheel's `RenderWheelAtomicCB`: it reads a simple model's levels of detail,
+  which a vehicle's atomic has not — a car's own wheel is drawn as its body: at its highest detail,
+  `RenderVehicleHiDetailCB` or its alpha one, when its parts are drawn by detail (`_hi`), else as its parts are, at every
+  distance — the special vehicles' planes.)
 - **Limits** (the patch, over the mods'): the collisions' pool 4,400 → 5,000 (the game's levels hold some 4,250, every
   added vehicle one more), the added handling names 120 → 256 (their ids past 255: the handling's bike, flying and boat
   accessors take an `int32`, not the game's `uint8` — the garage's call too), and `CDarkel`'s table of the models the
@@ -2671,20 +2672,26 @@ whole in the background —, `more-cars-generic.txd` and the data files' lines):
 200,000 triangles, an interior and an engine each), the 59 other games' vehicles 18 MB (6). The models themselves cannot
 be lightened without remodelling them; a slow link gets them as the game goes.
 
-**Checked** (2026-11-30, the test server's version folder the mods' complete build with these, the engine
-`-plus-r16` + `revc-orthros-mods.patch` (d8e653b3) + this patch; a machine shared with a dozen other sessions' checks, 0.1 to
-7 frames a second): `tools/re3/mmo-check.mjs --scenario morecars --admins ...` (`MORECARS=saalpha,sabullet,lcskurum,
-blyscoot,twcoupe,ltdpol`): 18/18 — each made, seen by the other player as a copy of its number, driven by its own engine
-(San Andreas' Alpha 26 km/h, Bullet 27, LCS' Kuruma 34, Bully's scooter 43, the Warriors' coupe 26, the Crown Victoria
-police 28: what the frames let through in the window, not top speeds); before, the Porsche 959 and the beta Hellenbach
-GT the same way; the garage listing the game's 100, the mods' 55 and these 86 (241), its "Real cars" (the mods' and
-these, together), LCS, SA, Warriors and Bully tabs photographed. Open: the Crown Victoria police's two drive
-photographs show a large flat shape in its scene (green at night, black at dusk) the other cars' do not — its card's
-picture and its first garage photograph are right; not explained (an overturned car at 0.3 frames a second, a light's
-polygon?), to look at on a real GPU. `--scenario freemode`: 6/6 — the free mode's game completed at 100 % loads (the player in the
-mansion, 200 health), its teleport works. Photographs: `data/proof/vice-city-more-cars-2026-11-30/`. What was not
-checked: every one of the 86 driven (six of them and two more were), a patrol car met in a chase, an E-350 sent to an
-accident (the roles' code is the game's own for its vehicles, a model number read differently).
+**Checked** (2026-11-30; a machine shared with other sessions' checks, load 10 to 41, 0 to 6 frames a second). On
+`-plus-r23` + this patch, the test server's version folder `build/2026-11-30-r23-more-cars` (the mods, the special
+vehicles and these): `tools/re3/mmo-check.mjs --scenario morecars --admins ...` (`MORECARS=saalpha,twcoupe`) 21/21 in
+319 s — San Andreas' Alpha (its one wheel copied to the others) and the Warriors' coupe each made, seen by the other
+player as a copy of its number, driven by its own engine (26 and 31 km/h: what the frames let through, not top speeds),
+left; the garage listing 246 vehicles (the game's 100, the mods' 55, the special vehicles' 5, these 86), its "All",
+VCS, Real cars, LCS, SA, Warriors and Bully tabs with their cards' pictures made; `--scenario freesaves` alone 17/17 in
+74 s (a free game saved, kept in the browser, taken up by "Continue" and "Load Game" after reloads). Before, on
+`-plus-r21` + this patch (the r21 build): the Crown Victoria police (role police) made, seen, driven 30 km/h and left —
+its drive photograph right this time (the large flat shape of the first checks not seen again) —, the Alpha and the
+coupe the same way, the garage 241, `freesaves` 17/17. The first of those runs left A in the Alpha: at a tenth of a
+frame a second its getting out (a second and a half of the game's time) outlasted the three 45-second tries, and the
+next `tp` put the player back at the wheel — `morecars` now waits for the car to stop and gives the getting in and out
+two minutes a try (`MORECARS_GARAGE=0` skips the garage, `MORECARS_TABS` picks its tabs). Two runs at once share the
+QA accounts: a `freesaves` beside a `morecars` met the "Two different saves" dialog (the shared world saved the same
+account) — run them one after the other. Photographs: `data/proof/vice-city-more-cars-2026-11-30/` (`r21-*`, `r23-*`;
+the first checks', on `-plus-r16`, without a prefix). What was not checked: every one of the 86 driven (eight of them
+were, over the checks), a patrol car met in a chase, an E-350 sent to an accident (the roles' code is the game's own
+for its vehicles, a model number read differently), the special vehicles' flights with the wheels' one mechanism
+(their models' wheels are each under its dummy, as before: the same drawing; their garage tab photographed).
 
 ### The profile
 

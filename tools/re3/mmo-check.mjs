@@ -73,7 +73,7 @@
 //               140 m away, by `ram` at no speed; the throttle held by `sprint`): over 25 km/h on the speedometer,
 //               photographed at 1280 x 720; A out of it (--exit-key). Then B's garage: every vehicle listed (the game's
 //               100 and the added), "All" and each added kind's tab photographed with their pictures made
-//               (MORECARS_GARAGE=0: not)
+//               (MORECARS_GARAGE=0: not; MORECARS_TABS=13,…: those tabs photographed instead — 13 the aircraft)
 //   perks       every character: 200 health at most and the infinite sprint; a new character (made, checked, deleted):
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
@@ -2523,10 +2523,12 @@ async function main() {
         }
         await check('morecars', `the garage lists the ${spec.vehicles.length} added vehicles among its own`, open.ok && garageOf(open.state).vehicles >= 100 + spec.vehicles.length,
           { vehicles: garageOf(open.state)?.vehicles });
-        // (the tabs past the game's thirteen kinds and "All" are the mods': the real cars and a game each)
+        // (the tabs past the game's thirteen kinds and "All" are the mods': the real cars and a game each;
+        // MORECARS_TABS=13,…: those tabs instead — 13 the aircraft, the special vehicles' planes)
+        const tabs = process.env.MORECARS_TABS ? process.env.MORECARS_TABS.split(',').map(Number) : null;
         for (let tab = 0, t0 = garageOf(open.state)?.tab; tab < 24 && open.ok && left() > 120000; tab++) {
           const s0 = await B.read();
-          if (tab === 0 || tab >= 14) {
+          if (tabs ? tabs.includes(tab) : tab === 0 || tab >= 14) {
             const shown = await until(B, 180000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
             await photo(`morecars-garage-tab${tab}`, [B]);
             await check('morecars', `the garage's tab ${tab}: its cards' pictures made`, shown.ok, { tab: garageOf(shown.state)?.tab, pictures: garageOf(shown.state)?.pictures });
