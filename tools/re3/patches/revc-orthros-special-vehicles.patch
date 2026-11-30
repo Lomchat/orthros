@@ -1,5 +1,5 @@
 diff --git a/src/audio/AudioLogic.cpp b/src/audio/AudioLogic.cpp
-index 7a57c936..a19e4211 100644
+index 1738d9d8..9f61408b 100644
 --- a/src/audio/AudioLogic.cpp
 +++ b/src/audio/AudioLogic.cpp
 @@ -47,6 +47,9 @@
@@ -93,22 +93,22 @@ index 84637e8f..3f36405e 100644
  	bool8 ProcessReverseGear(cVehicleParams &params);
  	void ProcessModelHeliVehicle(cVehicleParams &params);
 diff --git a/src/core/Cam.cpp b/src/core/Cam.cpp
-index 70e357a4..f72e2dff 100644
+index cadbc1d8..1fc161b5 100644
 --- a/src/core/Cam.cpp
 +++ b/src/core/Cam.cpp
-@@ -29,6 +29,9 @@
- #include "DMAudio.h"
- #include "Bike.h"
- #include "Pickups.h"
+@@ -36,6 +36,9 @@
+ #ifdef FIRST_PERSON
+ #include "PedIK.h"
+ #endif
 +#ifdef ORTHROS_EXTRAS
 +#include "orthros_aircraft.h"
 +#endif
  
  bool PrintDebugCode = false;
  int16 DebugCamMode;
-@@ -317,7 +320,11 @@ CCam::Process(void)
- 		if((Mode == MODE_CAM_ON_A_STRING || Mode == MODE_1STPERSON || Mode == MODE_BEHINDBOAT || Mode == MODE_BEHINDCAR) &&
+@@ -372,7 +375,11 @@ CCam::Process(void)
  		   CamTargetEntity->IsVehicle()){
+ #endif
  			bool bDisableLR = CamTargetEntity &&
 -				(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI || CamTargetEntity->GetModelIndex() == MI_RCBARON);
 +				(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI || CamTargetEntity->GetModelIndex() == MI_RCBARON
@@ -119,7 +119,7 @@ index 70e357a4..f72e2dff 100644
  			if(CPad::GetPad(0)->GetLookBehindForCar()){
  				LookBehind();
  				if(DirectionWasLooking != LOOKING_BEHIND)
-@@ -5148,7 +5155,11 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
+@@ -6057,7 +6064,11 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
  
  #ifdef GTA_PC_CONTROLS
  	// FIX: Disable mouse movement in drive-by, it's buggy. Original SA bug.
@@ -312,28 +312,27 @@ index e6f77018..ebf05ea9 100644
  WEAK bool Social_KeyDown(int32) { return false; }
  WEAK void Social_TextInput(const char *) {}
 diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
-index 1932e257..8b9017d5 100644
+index 972a13a0..4fa53b06 100644
 --- a/src/extras/mmo/mmo_wire.cpp
 +++ b/src/extras/mmo/mmo_wire.cpp
-@@ -12,6 +12,7 @@
- #include "orthros_extras.h"
+@@ -13,6 +13,7 @@
  #include "orthros_cards.h"
  #include "orthros_speedometer.h"
+ #include "orthros_vext.h"
 +#include "orthros_aircraft.h"
  #include "Frontend.h"
  #include "PlayerPed.h"
  #include "PlayerInfo.h"
-@@ -1256,7 +1257,8 @@ TestStep(double now)
- 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+@@ -1258,7 +1259,7 @@ TestStep(double now)
  	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
  	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd) ||
--	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd))
-+	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) ||
-+	    OrthrosExtras::AircraftTestCommand(cmd))
+ 	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) || OrthrosExtras::SwimTestCommand(cmd) ||
+-	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd))
++	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd) || OrthrosExtras::AircraftTestCommand(cmd))
  		return;
  	debug("Orthros MMO: no module took \"%s\"\n", cmd);
  }
-@@ -1403,6 +1405,7 @@ PublishDebug(double now)
+@@ -1405,6 +1406,7 @@ PublishDebug(double now)
  	Social_Debug();
  	OrthrosExtras::GarageDebug();
  	OrthrosExtras::SpeedometerDebug();
@@ -341,7 +340,7 @@ index 1932e257..8b9017d5 100644
  	OrthrosExtras::DressingDebug();
  	OrthrosExtras::InventoryDebug();
  	OrthrosExtras::ArsenalDebug();
-@@ -1454,7 +1457,7 @@ BeginProcess(void)
+@@ -1459,7 +1461,7 @@ BeginProcess(void)
  {
  	// (a free game's teleport list, no shared world: only the social module's part of it)
  	if (Dormant()) {
@@ -1380,7 +1379,7 @@ index 00000000..764bf317
 +}
 +#endif
 diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
-index 74b6d1f5..000fc11d 100644
+index 47c93834..074264db 100644
 --- a/src/extras/orthros_garage.cpp
 +++ b/src/extras/orthros_garage.cpp
 @@ -64,6 +64,7 @@
@@ -1492,7 +1491,7 @@ index 74b6d1f5..000fc11d 100644
  
  	CVehicle *base = ped->InVehicle() ? ped->m_pMyVehicle : nil;
  	CVector from = base ? base->GetPosition() : ped->GetPosition();
-@@ -1685,7 +1711,7 @@ DrawPreview(void)
+@@ -1707,7 +1733,7 @@ DrawPreview(void)
  	y += STAT_ROW + 3.0f;
  
  	// (what is special about it — its drive told above)
@@ -1501,7 +1500,7 @@ index 74b6d1f5..000fc11d 100644
  	for (int32 i = 0; i < (int32)ARRAY_SIZE(notes) && y + STAT_ROW <= LIST_B + 2.0f; i++) {
  		if (!(special & notes[i].bit))
  			continue;
-@@ -1706,13 +1732,13 @@ static const char *const viewNames[2][2] = { { "Grid", "Grille" }, { "List", "Li
+@@ -1728,13 +1754,13 @@ static const char *const viewNames[2][2] = { { "Grid", "Grille" }, { "List", "Li
  static void
  DrawNotes(int32 v, float left, float right, float y)
  {
@@ -1518,10 +1517,10 @@ index 74b6d1f5..000fc11d 100644
  	for (const auto &note : notes)
  		if (special & note.bit) {
 diff --git a/src/peds/PedAI.cpp b/src/peds/PedAI.cpp
-index 8f1505da..04dd6cd4 100644
+index af62c5fa..0d3047de 100644
 --- a/src/peds/PedAI.cpp
 +++ b/src/peds/PedAI.cpp
-@@ -30,6 +30,9 @@
+@@ -31,6 +31,9 @@
  #include "Weather.h"
  #include "GameLogic.h"
  #include "Streaming.h"
@@ -1531,7 +1530,7 @@ index 8f1505da..04dd6cd4 100644
  
  CVector vecPedCarDoorAnimOffset;
  CVector vecPedCarDoorLoAnimOffset;
-@@ -6095,6 +6098,10 @@ CPed::AddInCarAnims(CVehicle* car, bool isDriver)
+@@ -6159,6 +6162,10 @@ CPed::AddInCarAnims(CVehicle* car, bool isDriver)
  		} else {
  			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_BOAT_DRIVE, 100.0f);
  		}
@@ -1543,7 +1542,7 @@ index 8f1505da..04dd6cd4 100644
  		if (isDriver) {
  			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ((CBike*)car)->m_bikeAnimType, ANIM_BIKE_RIDE, 100.0f);
 diff --git a/src/peds/PedFight.cpp b/src/peds/PedFight.cpp
-index f49fab58..9f940ae4 100644
+index a06c1785..c0c85c37 100644
 --- a/src/peds/PedFight.cpp
 +++ b/src/peds/PedFight.cpp
 @@ -27,6 +27,9 @@
@@ -1556,7 +1555,7 @@ index f49fab58..9f940ae4 100644
  
  uint16 nPlayerInComboMove;
  RpClump* flyingClumpTemp;
-@@ -3883,6 +3886,10 @@ CPed::DriveVehicle(void)
+@@ -4021,6 +4024,10 @@ CPed::DriveVehicle(void)
  		return;
  
  	CVehicle *veh = m_pMyVehicle;
@@ -1565,10 +1564,10 @@ index f49fab58..9f940ae4 100644
 +		return;
 +#endif
  	if (veh->IsBike()) {
- 		CBike *bike = (CBike*)veh;
- 		float blendDelta = 1.0f;
+ #ifdef FIRING_AND_AIMING
+ 		if (IsPlayer() && FindPlayerPed()->bIsPlayerAiming) {
 diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
-index 1b1a7404..01259d1b 100644
+index f695b7f8..4100b538 100644
 --- a/src/vehicles/Automobile.cpp
 +++ b/src/vehicles/Automobile.cpp
 @@ -53,6 +53,9 @@
@@ -1581,7 +1580,7 @@ index 1b1a7404..01259d1b 100644
  
  bool bAllCarCheat;
  
-@@ -1413,6 +1416,14 @@ CAutomobile::ProcessControl(void)
+@@ -1427,6 +1430,14 @@ CAutomobile::ProcessControl(void)
  					if(m_aWheelSpeed[1] < 0.154f && m_aWheelSpeed[1] > 0.0044f)
  						playRotorSound = true;
  			}
@@ -1596,7 +1595,7 @@ index 1b1a7404..01259d1b 100644
  		}else if(isPlane && m_vecMoveSpeed.Magnitude() > 0.0f && CTimer::GetTimeStep() > 0.0f){
  			if(GetModelIndex() == MI_DODO)
  				FlyingControl(FLIGHT_MODEL_DODO);
-@@ -2972,6 +2983,11 @@ CAutomobile::PreRender(void)
+@@ -2994,6 +3005,11 @@ CAutomobile::PreRender(void)
  		mat.Translate(pos);
  		mat.UpdateRW();
  	}
@@ -1636,20 +1635,20 @@ index f209570c..815d9188 100644
  				matrix.GetPosition() = pos;
  				CVector vecSpeed = ((CPhysical*)entity)->m_vecMoveSpeed;
 diff --git a/src/weapons/Weapon.cpp b/src/weapons/Weapon.cpp
-index 875c7316..67b4e5fd 100644
+index 75b8be78..b0a67471 100644
 --- a/src/weapons/Weapon.cpp
 +++ b/src/weapons/Weapon.cpp
-@@ -37,6 +37,9 @@
- #include "Sprite.h"
- #include "Pickups.h"
- #include "SaveBuf.h"
+@@ -41,6 +41,9 @@
+ #include "Frontend.h"
+ #endif
+ #include "main.h"
 +#ifdef ORTHROS_EXTRAS
 +#include "orthros_aircraft.h"
 +#endif
  
  float fReloadAnimSampleFraction[5] = {  0.5f,  0.7f,  0.75f,  0.75f,  0.7f };
  float fSeaSparrowAimingAngle = 10.0f;
-@@ -1035,7 +1038,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+@@ -1089,7 +1092,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
  	else
  	{
  		uint32 model = shooter->GetModelIndex();
@@ -1662,7 +1661,7 @@ index 875c7316..67b4e5fd 100644
  		{
  			float inaccuracyMult = 0.6f;
  			target = shooter->GetForward();
-@@ -2885,7 +2892,11 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
+@@ -2997,7 +3004,11 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
  
  			uint32 model = vehicle->GetModelIndex();
  			float pedDist;
@@ -1675,7 +1674,7 @@ index 875c7316..67b4e5fd 100644
  			{
  				float distToVictim = (victim->GetPosition() - vehicle->GetPosition()).Magnitude();
  				pedDist = lineDist / Max(5.f, distToVictim);
-@@ -2905,7 +2916,11 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
+@@ -3017,7 +3028,11 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
  	}
  	uint32 model = vehicle->GetModelIndex();
  	float maxAimDistance = CAR_DRIVEBYAUTOAIMING_MAXDIST;

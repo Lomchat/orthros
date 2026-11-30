@@ -2406,7 +2406,6 @@ async function main() {
         let last = null;
         const place = async (plane) => {
           await P.cmd('aircraftinput off');
-          await P.cmd('garagemenu'); await P.cmd('garagemenu'); // (the garage's list read: its added vehicles)
           await P.cmd(`garagespawn ${plane}`); // (the GARAGE's own way: a plane put on the runway)
           const r = await until(P, 240000, (s) => air(s)?.placed === true && air(s)?.plane === true && air(s)?.model !== last && s?.teleporting === false);
           last = air(r.state)?.model ?? last;
@@ -2505,7 +2504,6 @@ async function main() {
         const plane = o.planes[0] ?? 'shamal';
         const side = [-1590, -1170, 14];
         await B.cmd(tpCommand(side));
-        await A.cmd('garagemenu'); await A.cmd('garagemenu'); // (the garage's list read: its added vehicles)
         await A.cmd(`garagespawn ${plane}`);
         const placed = await untilBoth(180000, (a, b) => air(a)?.placed === true && air(a)?.plane === true && a?.teleporting === false && distance(b?.pos, side) < 6);
         if (!await check('planes', `A's ${plane} on the runway, B beside it`, placed.ok, { A: air(placed.a), B: vec(placed.b?.pos) })) return;
@@ -2524,7 +2522,6 @@ async function main() {
         await A.cmd('aircraftinput off');
         const vtol = o.planes[1];
         if (!vtol) return;
-        await A.cmd('garagemenu'); await A.cmd('garagemenu'); // (the garage's list read: its added vehicles)
         await A.cmd(`garagespawn ${vtol}`);
         const on = await until(A, 180000, (s) => air(s)?.placed === true && air(s)?.plane === true && air(s)?.model !== air(placed.a)?.model && s?.teleporting === false);
         const p0 = (await B.read())?.combat?.seen?.projectiles ?? 0;
@@ -2545,7 +2542,6 @@ async function main() {
           await A.cmd(`key ${o.exitKey}`);
           await until(A, 20000, (s) => !s?.vehicle);
         }
-        await A.cmd('garagemenu'); await A.cmd('garagemenu'); // (the garage's list read: its added vehicles)
         await A.cmd(`garagespawn ${o.quad}`);
         const made = await until(A, 60000, (s) => s?.garage?.last?.ok === true && s.garage.last.model === o.quad);
         let on = { ok: false };

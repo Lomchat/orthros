@@ -1,6 +1,9 @@
 {
  "schema": 1,
  "about": "Vice City — Orthros Edition's mods (docs/browser-ports.md, \"Mods of Orthros' Edition\"): built by tools/re3/mods.py into a folder laid over the version folder 1.1-orthros.",
+ "include": [
+  "special-vehicles.json"
+ ],
  "sources": {
   "hd-effects": {
    "archive": "libertycity-35294-hd-effects/particle.zip",

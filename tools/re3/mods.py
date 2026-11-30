@@ -34,6 +34,8 @@ A recipe (JSON):
             the collisions (models/orthros/vehicles.col), handling.cfg and carcols.dat (the game's with the added
             lines), text.dat, vehicles.dat.
   data      {handling: <file>, carcols: <file>}: the bases of those two (the game's by default).
+  include   [file]: recipes beside this one (a pack each: tools/re3/mods/special-vehicles.json…) merged into it — their
+            sources, images (one of the same name: its files added), vehicles' kinds and added ones, lists —, in order.
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
   skins     [{model, image, dff, txd, category, gender, name: {en, fr}}]: skins added (special models — no IDE
             entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat (the
@@ -59,7 +61,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rwfiles as rw  # noqa: E402
 
-SCRATCH = pathlib.Path('/tmp/orthros-scratch/mods-build')
+SCRATCH = pathlib.Path(os.environ.get('ORTHROS_MODS_SCRATCH', '/tmp/orthros-scratch/mods-build')) # (a session's own: its env)
 
 
 def sha256(path):
@@ -280,8 +282,40 @@ def lines_with_end(text, section_end, extra, before_marker):
     raise SystemExit(f'no "{before_marker}" line ({section_end})')
 
 
+def load_recipe(path):
+    """A recipe and the fragments its `include` names (paths beside it, in their order), merged into it."""
+    path = pathlib.Path(path)
+    recipe = json.loads(path.read_text())
+    for name in recipe.pop('include', []):
+        part = load_recipe(path.parent / name)
+        for key, value in part.items():
+            if key in ('schema', 'about'):
+                continue
+            if key == 'sources':
+                for sid in value:
+                    if sid in recipe.get('sources', {}):
+                        raise SystemExit(f'{name}: source {sid} twice')
+                recipe.setdefault('sources', {}).update(value)
+            elif key == 'vehicles':
+                mine = recipe.setdefault('vehicles', {})
+                for k in ('kinds', 'added'):
+                    mine.setdefault(k, []).extend(value.get(k, []))
+            elif key == 'images':
+                known = {i['name']: i for i in recipe.setdefault('images', [])}
+                for img in value:
+                    if img['name'] in known:
+                        known[img['name']].setdefault('files', []).extend(img.get('files', []))
+                    else:
+                        recipe['images'].append(img)
+            elif isinstance(value, list):
+                recipe.setdefault(key, []).extend(value)
+            else:
+                raise SystemExit(f'{name}: {key} cannot be included')
+    return recipe
+
+
 def build(args):
-    recipe = json.loads(pathlib.Path(args.recipe).read_text())
+    recipe = load_recipe(args.recipe)
     src = Sources(recipe, args.installers, args.game, args.engine)
     out = pathlib.Path(args.out)
     if out.exists() and any(out.iterdir()):
@@ -436,7 +470,7 @@ def build(args):
 
 
 def check(args):
-    recipe = json.loads(pathlib.Path(args.recipe).read_text())
+    recipe = load_recipe(args.recipe)
     src = Sources(recipe, args.installers)
     for sid in recipe['sources']:
         src.check(sid)

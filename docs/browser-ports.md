@@ -2087,7 +2087,9 @@ the page starts it as any re3 version (no `modes`).
     and the mouse as San Andreas' "mouse flying": a stick it pushes, coming back to the middle by itself (forward the
     nose down — the game's mouse inversion setting applies —, sideways the roll; its push scaled by the game's mouse
     sensitivity); the gamepad's sticks and the numeric keypad's turret keys as the game's. The free camera's mouse look
-    is off while the mouse flies a plane. Its moving parts turn with it, found by their frame's name as San Andreas'
+    is off while the mouse flies a plane, and Vice Extended's drive-by never happens in one (`CPlayerPed::
+    CanUseDriveBy` refuses a vehicle whose handling says `IS_PLANE`): in a plane the mouse flies and the fire key is the
+    plane's. Its moving parts turn with it, found by their frame's name as San Andreas'
     planes name them: the propeller (`prop*`, `flywheel`) with the engine's speed, the ailerons (`aileron_l*`,
     `aileron_r*`), the elevators (`elevator*`), the rudder (`rudder*`), the nozzles (`nozzle*`, `thrust*`, `dysz*`);
     a copy's from its turning. Its engine sounds (`cAudioManager::ProcessOrthrosPlane`): a propeller's as the Skimmer's,
@@ -2116,7 +2118,8 @@ the page starts it as any re3 version (no `modes`).
   its moving parts from its turning), shared twice as far as other vehicles (`SeenFarther`: 500 m, 600 m for a
   driven one); its rockets are projectiles as the Hunter's (`mmo_combat.cpp`). No change to the saved games (nothing
   of a plane's own is saved: a plane loaded starts with its engine stopped and its nozzles forward).
-  The models (`tools/re3/mods/special-vehicles.json`, their part of the mods' recipe — `tools/re3/mods.py`): San
+  The models (`tools/re3/mods/special-vehicles.json`, a fragment of the mods' recipe named by its `include` —
+  `tools/re3/mods.py` merges a recipe's fragments, one per pack, into it): San
   Andreas' Hydra, Shamal and Dodo as MW_29 converted them for Vice City (gtagarage.com 22172, 22181, 22157: their DFF,
   TXD and COL as they are), the Vice City Stories biplane and Splitz-6 ATV of AiExcel's VCS Vehicles Full Pack (the
   ATV as it is; the biplane, a replacement of the wrecked Dodo, made a car by `tools/re3/mods/biplane.py`: four wheel
