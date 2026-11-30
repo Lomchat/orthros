@@ -1272,6 +1272,10 @@ reached it; `freevext` 9/9). As built: `freeplanes` 11/11 under the free camera;
 `revc-web-e312f97-plus-r24` adds `revc-orthros-key-positions.patch` (the controls read by the keys' places, below) on
 top of `-plus-r23`'s (2026-11-30), with the page's `src/web/keyboard-layout.js` (the server restarted before it).
 
+`revc-web-e312f97-plus-r25` adds `revc-orthros-vext-move-fixes.patch` (a crouch or jump key pressed during a roll kept
+and standing the player up at its end — Vice Extended's rolls chain while the keys are held) on top of `-plus-r24`'s
+(2026-11-30). Checked by the session on the same tree (`freemove` 15/15 twice, `freevext` 9/9).
+
 `revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
 the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
 them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
@@ -1555,7 +1559,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r24` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r25` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
