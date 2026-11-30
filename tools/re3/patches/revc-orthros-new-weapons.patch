@@ -1,0 +1,3354 @@
+diff --git a/src/audio/AudioLogic.cpp b/src/audio/AudioLogic.cpp
+index 9f61408b..475a18ad 100644
+--- a/src/audio/AudioLogic.cpp
++++ b/src/audio/AudioLogic.cpp
+@@ -3574,7 +3574,7 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
+ 					frequency = SampleManager.GetSampleBaseFrequency(sampleIndex);
+ 					frequency += RandomDisplacement(frequency >> 5);
+ 				} else
+-					switch(pPed->GetWeapon(WEAPONSLOT_SUBMACHINEGUN).m_eWeaponType) {
++					switch(SoundWeaponType(pPed->GetWeapon(WEAPONSLOT_SUBMACHINEGUN).m_eWeaponType)) {
+ 					case WEAPONTYPE_TEC9:
+ 						sampleIndex = SFX_TEC_LEFT;
+ 						frequency = RandomDisplacement(500) + 17000;
+@@ -4547,7 +4547,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 		case SOUND_WEAPON_AK47_BULLET_ECHO:
+ 		{
+ 			uint32 weaponType = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
+-			switch (weaponType) {
++			switch (SoundWeaponType(weaponType)) {
+ 			case WEAPONTYPE_SPAS12_SHOTGUN:
+ 				m_sQueueSample.m_nSampleIndex = SFX_SPAS12_TAIL_LEFT;
+ 				break;
+@@ -4575,7 +4575,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+ 			m_sQueueSample.m_nCounter = iSound++;
+ 			narrowSoundRange = TRUE;
+-			switch (weaponType) {
++			switch (SoundWeaponType(weaponType)) {
+ 			case WEAPONTYPE_SILENCED_INGRAM:
+ 				m_sQueueSample.m_nFrequency = 26000;
+ 				break;
+@@ -4630,7 +4630,14 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 			weapon = ped->GetWeapon();
+ 			if (!weapon)
+ 				continue;
+-			switch (weapon->m_eWeaponType) {
++#ifdef ORTHROS_EXTRAS
++			// (a weapon's other report — an Orthros grenade launcher's, the game's weapon it sounds as in the event's
++			// volume —, else the weapon in hand's)
++			switch (SoundWeaponType(m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i] > 0.0f ?
++			                        (int32)m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i] : weapon->m_eWeaponType)) {
++#else
++			switch (SoundWeaponType(weapon->m_eWeaponType)) {
++#endif
+ 			case WEAPONTYPE_PYTHON:
+ 				m_sQueueSample.m_nSampleIndex = SFX_PYTHON_LEFT;
+ 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+@@ -4848,7 +4855,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+ 				m_sQueueSample.m_nCounter = iSound++;
+ 				narrowSoundRange = TRUE;
+-				if (weapon->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE)
++				if (SoundWeaponType(weapon->m_eWeaponType) == WEAPONTYPE_SNIPERRIFLE)
+ 					m_sQueueSample.m_nFrequency = 25472;
+ 				else
+ 					m_sQueueSample.m_nFrequency = 20182;
+@@ -4912,7 +4919,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 			}
+ 			break;
+ 		case SOUND_WEAPON_RELOAD:
+-			switch ((int32)m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i]) {
++			switch (SoundWeaponType((int32)m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i])) {
+ 			case WEAPONTYPE_COLT45:
+ 			case WEAPONTYPE_PYTHON:
+ 				m_sQueueSample.m_nSampleIndex = SFX_PISTOL_RELOAD;
+@@ -5060,7 +5067,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 			uint8 damagerType = soundParams & 0xFF;
+ 			uint32 weaponType = soundParams >> 8;
+ 			if (damagerType == ENTITY_TYPE_PED) {
+-				switch (weaponType) {
++				switch (SoundWeaponType(weaponType)) {
+ 				case WEAPONTYPE_SCREWDRIVER:
+ 				case WEAPONTYPE_KNIFE:
+ 				case WEAPONTYPE_CLEAVER:
+@@ -5165,7 +5172,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 				uint32 weaponType = soundParams >> 8;
+ 
+ 				if (damagerType == ENTITY_TYPE_PED) {
+-					if (weaponType == WEAPONTYPE_BRASSKNUCKLE) {
++					if (SoundWeaponType(weaponType) == WEAPONTYPE_BRASSKNUCKLE) {
+ 						CPed* ped = params.m_pPed;
+ 						uint32 fightMove = ped->m_curFightMove;
+ 						if (fightMove == FIGHTMOVE_BACKLEFT || fightMove == FIGHTMOVE_STDPUNCH || fightMove == FIGHTMOVE_PUNCH ||
+@@ -5228,7 +5235,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 		case SOUND_MELEE_ATTACK_START:
+ 		{
+ 			uint32 weaponType = ((uint32)m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i]) >> 8;
+-			switch (weaponType)
++			switch (SoundWeaponType(weaponType))
+ 			{
+ 			case WEAPONTYPE_SCREWDRIVER:
+ 			case WEAPONTYPE_KNIFE:
+@@ -5249,7 +5256,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 			m_sQueueSample.m_nPriority = 3;
+ 			m_sQueueSample.m_fSpeedMultiplier = 0.0f;
+ 			m_sQueueSample.m_MaxDistance = PED_ONE_SHOT_WEAPON_HIT_PED_MAX_DIST;
+-			if (weaponType == WEAPONTYPE_UNARMED || weaponType == WEAPONTYPE_BRASSKNUCKLE)
++			if (weaponType == WEAPONTYPE_UNARMED || SoundWeaponType(weaponType) == WEAPONTYPE_BRASSKNUCKLE)
+ 				Vol = m_anRandomTable[1] % 10 + 35;
+ 			else
+ 				Vol = m_anRandomTable[2] % 20 + 70;
+@@ -5286,7 +5293,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
+ 					m_sQueueSample.m_nPan = 127;
+ 					m_sQueueSample.m_nSampleIndex++;
+ 					if (m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] == SOUND_WEAPON_SHOT_FIRED &&
+-					    weapon->m_eWeaponType == WEAPONTYPE_FLAMETHROWER)
++					    SoundWeaponType(weapon->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER)
+ 						m_sQueueSample.m_nCounter++;
+ 					else {
+ 						m_sQueueSample.m_nCounter = iSound++;
+@@ -9251,7 +9258,7 @@ cAudioManager::ProcessProjectiles()
+ 
+ 	for (uint8 i = 0; i < NUM_PROJECTILES; i++) {
+ 		if (CProjectileInfo::GetProjectileInfo(i)->m_bInUse) {
+-			switch (CProjectileInfo::GetProjectileInfo(i)->m_eWeaponType) {
++			switch (SoundWeaponType(CProjectileInfo::GetProjectileInfo(i)->m_eWeaponType)) {
+ 			case WEAPONTYPE_TEARGAS:
+ 				Vol = PROJECTILE_TEARGAS_VOLUME;
+ 				m_sQueueSample.m_MaxDistance = PROJECTILE_TEARGAS_MAX_DIST;
+diff --git a/src/control/Pickups.cpp b/src/control/Pickups.cpp
+index 70231e9f..3f039c54 100644
+--- a/src/control/Pickups.cpp
++++ b/src/control/Pickups.cpp
+@@ -158,7 +158,7 @@ CPickup::ExtractAmmoFromPickup(CPlayerPed *player)
+ 	uint32 ammo = m_nQuantity;
+ 	if (ammo == 0) {
+ 		if (!m_bWasAmmoCollected)
+-			ammo = AmmoForWeapon_OnStreet[weaponType];
++			ammo = AmmoForWeapon_OnStreet[BaseWeaponType(weaponType)];
+ 		else
+ 			goto removeAmmo;
+ 	}
+@@ -250,7 +250,7 @@ CPickup::GiveUsAPickUpObject(CObject **ppObject, CObject **ppExtraObject, int32
+ 		if (m_eModelIndex == MI_PICKUP_HEALTH || m_eModelIndex == MI_PICKUP_ADRENALINE)
+ 			object->m_nCostValue = 0;
+ 		else
+-			object->m_nCostValue = CostOfWeapon[CPickups::WeaponForModel(m_eModelIndex)];
++			object->m_nCostValue = CostOfWeapon[BaseWeaponType(CPickups::WeaponForModel(m_eModelIndex))];
+ 		break;
+ 	case PICKUP_ON_STREET:
+ 	case PICKUP_ONCE:
+@@ -368,10 +368,10 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
+ 
+ 		if (isPickupTouched) {
+ 			eWeaponType weaponType = CPickups::WeaponForModel(m_pObject->GetModelIndex());
+-			if (weaponType < WEAPONTYPE_TOTALWEAPONS && CDarkel::FrenzyOnGoing()) {
++			if (IsWeaponType(weaponType) && CDarkel::FrenzyOnGoing()) {
+ 				isPickupTouched = false;
+ 				m_bWasControlMessageShown = false;
+-			} else if (weaponType < WEAPONTYPE_TOTALWEAPONS && weaponType != WEAPONTYPE_UNARMED) {
++			} else if (IsWeaponType(weaponType) && weaponType != WEAPONTYPE_UNARMED) {
+ 				uint32 slot = CWeaponInfo::GetWeaponInfo(weaponType)->m_nWeaponSlot;
+ 				eWeaponType plrWeaponSlot = FindPlayerPed()->GetWeapon(slot).m_eWeaponType;
+ 				if (plrWeaponSlot != weaponType) {
+@@ -436,14 +436,14 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
+ 			switch (m_eType)
+ 			{
+ 			case PICKUP_IN_SHOP:
+-				if (CWorld::Players[playerId].m_nMoney < CostOfWeapon[weaponType])
++				if (CWorld::Players[playerId].m_nMoney < CostOfWeapon[BaseWeaponType(weaponType)])
+ 					CGarages::TriggerMessage("PU_MONY", -1, 6000, -1);
+ 				else {
+-					CWorld::Players[playerId].m_nMoney -= CostOfWeapon[weaponType];
++					CWorld::Players[playerId].m_nMoney -= CostOfWeapon[BaseWeaponType(weaponType)];
+ 					if (!CPickups::GivePlayerGoodiesWithPickUpMI(m_pObject->GetModelIndex(), playerId)) {
+ 						if (!player->DoesPlayerWantNewWeapon(weaponType, false))
+ 							break; 
+-						player->GiveWeapon(weaponType, AmmoForWeapon[weaponType]);
++						player->GiveWeapon(weaponType, AmmoForWeapon[BaseWeaponType(weaponType)]);
+ 						player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
+ 						DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, m_pObject->GetModelIndex() - MI_GRENADE);
+ 					}
+@@ -457,7 +457,7 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
+ 					if (!player->DoesPlayerWantNewWeapon(weaponType, false))
+ 						break;
+ 					if (weaponType != WEAPONTYPE_UNARMED) {
+-						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : AmmoForWeapon_OnStreet[weaponType]), true);
++						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : AmmoForWeapon_OnStreet[BaseWeaponType(weaponType)]), true);
+ 
+ 						if (player->m_nSelectedWepSlot == player->GetWeaponSlot(WEAPONTYPE_UNARMED)) 
+ 							player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
+@@ -494,7 +494,7 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
+ 					}
+ 
+ 					if (weaponType != WEAPONTYPE_UNARMED) {
+-						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : AmmoForWeapon[weaponType]), true);
++						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : AmmoForWeapon[BaseWeaponType(weaponType)]), true);
+ 						if (player->m_nSelectedWepSlot == player->GetWeaponSlot(WEAPONTYPE_UNARMED))
+ 							player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
+ 					}
+@@ -1071,7 +1071,7 @@ CPickups::DoPickUpEffects(CEntity *entity)
+ 			doOuterGlow = false;
+ 			doInnerGlow = true;
+ 		} else
+-			colorId = WeaponForModel(entity->GetModelIndex());
++			colorId = BaseWeaponType(WeaponForModel(entity->GetModelIndex())); // (an Orthros weapon's glow its base's)
+ 
+ 		const CVector& pos = pickup->m_vecPos;
+ 		if (doOuterGlow) {
+@@ -1312,7 +1312,7 @@ CPickups::RenderPickUpText()
+ 					if (aMessages[i].m_bOutOfStock)
+ 						strToPrint = TheText.Get("STOCK");
+ 					else {
+-						sprintf(gString, "$%d", CostOfWeapon[aMessages[i].m_weaponType]);
++						sprintf(gString, "$%d", CostOfWeapon[BaseWeaponType(aMessages[i].m_weaponType)]);
+ 						AsciiToUnicode(gString, gUString);
+ 						strToPrint = gUString;
+ 					}
+@@ -1693,10 +1693,10 @@ CPed::CreateDeadPedWeaponPickups(void)
+ 
+ 		eWeaponType weapon = GetWeapon(i).m_eWeaponType;
+ 		int weaponAmmo = GetWeapon(i).m_nAmmoTotal;
+-		if (weapon == WEAPONTYPE_UNARMED || weapon == WEAPONTYPE_DETONATOR || (weaponAmmo == 0 && !GetWeapon(i).IsTypeMelee()))
++		if (weapon == WEAPONTYPE_UNARMED || BaseWeaponType(weapon) == WEAPONTYPE_DETONATOR || (weaponAmmo == 0 && !GetWeapon(i).IsTypeMelee()))
+ 			continue;
+ 
+-		int quantity = Min(weaponAmmo, AmmoForWeapon_OnStreet[weapon] / 2);
++		int quantity = Min(weaponAmmo, AmmoForWeapon_OnStreet[BaseWeaponType(weapon)] / 2);
+ 		CreateDeadPedPickupCoors(&pickupPos.x, &pickupPos.y, &pickupPos.z);
+ 		pickupPos.z += 0.3f;
+ 		if (!CPickups::TryToMerge_WeaponType(pickupPos, weapon, PICKUP_ONCE_TIMEOUT, quantity, false)) {
+diff --git a/src/control/Script5.cpp b/src/control/Script5.cpp
+index 338e9ddf..fb6d8ed9 100644
+--- a/src/control/Script5.cpp
++++ b/src/control/Script5.cpp
+@@ -2025,6 +2025,7 @@ bool CRunningScript::CheckDamagedWeaponType(int32 actual, int32 type)
+ {
+ 	if (actual == -1)
+ 		return false;
++	actual = BaseWeaponType(actual); // (an Orthros weapon's damage counted as its base's)
+ 
+ 	if (type == WEAPONTYPE_ANYMELEE) {
+ 		if (actual <= WEAPONTYPE_CHAINSAW)
+diff --git a/src/core/Cam.cpp b/src/core/Cam.cpp
+index 1fc161b5..825442e8 100644
+--- a/src/core/Cam.cpp
++++ b/src/core/Cam.cpp
+@@ -394,7 +394,7 @@ CCam::Process(void)
+ 					(CPad::GetPad(0)->IsAffectedByController &&
+ 					CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nWeaponSlot != WEAPONSLOT_SUBMACHINEGUN &&
+ 					(CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nWeaponSlot != WEAPONSLOT_HANDGUN || 
+-					CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nWeaponSlot == WEAPONSLOT_HANDGUN && ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_PYTHON)))){
++					CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nWeaponSlot == WEAPONSLOT_HANDGUN && BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_PYTHON)))){
+ #else
+ 			}else if(CPad::GetPad(0)->GetLookLeft()){
+ #endif
+@@ -1219,8 +1219,8 @@ CCam::Process_FollowPed(const CVector &CameraTarget, float TargetOrientation, fl
+ 	if(ped->GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED)
+ 		if(CPad::GetPad(0)->GetWeapon())
+ 			Shooting = true;
+-	if(ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR ||
+-	   ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT)
++	if(BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_DETONATOR ||
++	   BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT)
+ 		Shooting = false;
+ 
+ 
+@@ -1233,7 +1233,7 @@ CCam::Process_FollowPed(const CVector &CameraTarget, float TargetOrientation, fl
+ 		if(PickedASide){
+ 			if(AngleToGoTo == 0.0f){
+ 				FixedTargetOrientation = TargetOrientation + PI;
+-				if(Shooting && ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)
++				if(Shooting && BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 					FixedTargetOrientation -= fMiniGunBetaOffset;
+ 			}
+ 			Rotating = true;
+@@ -1241,7 +1241,7 @@ CCam::Process_FollowPed(const CVector &CameraTarget, float TargetOrientation, fl
+ 			FixedTargetOrientation = TargetOrientation + PI;
+ 			Rotating = true;
+ 			PickedASide = true;
+-			if(Shooting && ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)
++			if(Shooting && BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 				FixedTargetOrientation -= fMiniGunBetaOffset;
+ 		}
+ 	}else if(Abs(TheCamera.m_fAvoidTheGeometryProbsTimer) > fAvoidGeomThreshhold && !Rotating ){
+@@ -5516,8 +5516,8 @@ CCam::Process_FollowPed_Rotation(const CVector &CameraTarget, float TargetOrient
+ 	if(((CPed*)CamTargetEntity)->GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED)
+ 		if(CPad::GetPad(0)->GetWeapon())
+ 			Shooting = true;
+-	if(((CPed*)CamTargetEntity)->GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR ||
+-	   ((CPed*)CamTargetEntity)->GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT)
++	if(BaseWeaponType(((CPed*)CamTargetEntity)->GetWeapon()->m_eWeaponType) == WEAPONTYPE_DETONATOR ||
++	   BaseWeaponType(((CPed*)CamTargetEntity)->GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT)
+ 		Shooting = false;
+ 
+ 
+diff --git a/src/core/Camera.cpp b/src/core/Camera.cpp
+index 13b97fd1..73f264ac 100644
+--- a/src/core/Camera.cpp
++++ b/src/core/Camera.cpp
+@@ -1216,7 +1216,7 @@ CCamera::CamControl(void)
+ 			if(!m_bFirstPersonBeingUsed){
+ 				if(FindPlayerPed()->GetPedState() == PED_FIGHT && !m_bUseMouse3rdPerson)
+ 					ReqMode = CCam::MODE_FIGHT_CAM;
+-				if(((CPed*)pTargetEntity)->GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT &&
++				if(BaseWeaponType(((CPed*)pTargetEntity)->GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT &&
+ 				   FindPlayerPed()->GetPedState() == PED_ATTACK && !m_bUseMouse3rdPerson)
+ 					ReqMode = CCam::MODE_FIGHT_CAM;
+ 			}
+diff --git a/src/core/FileLoader.cpp b/src/core/FileLoader.cpp
+index dbf2cad9..be261520 100644
+--- a/src/core/FileLoader.cpp
++++ b/src/core/FileLoader.cpp
+@@ -29,6 +29,9 @@
+ #include "Streaming.h"
+ #include "ColStore.h"
+ #include "Occlusion.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ 
+ char CFileLoader::ms_line[256];
+ 
+@@ -95,6 +98,9 @@ CFileLoader::LoadLevel(const char *filename)
+ 			LoadObjectTypes(line + 4);
+ 		}else if(strncmp(line, "IPL", 3) == 0){
+ 			if(!objectsLoaded){
++#ifdef ORTHROS_EXTRAS
++				OrthrosExtras::LoadOrthrosWeaponModels(); // (their models' types, before the streaming's directories)
++#endif
+ 				LoadingScreenLoadingFile("Collision");
+ 				PUSH_MEMID(MEMID_WORLD);
+ 				CObjectData::Initialise("DATA\\OBJECT.DAT");
+diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
+index a21ec144..58dd2f68 100644
+--- a/src/core/Pad.cpp
++++ b/src/core/Pad.cpp
+@@ -1,6 +1,9 @@
+ #define WITHDINPUT
+ #include "common.h"
+ #include "orthros_extras.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ #include "mmo.h"
+ #include "crossplatform.h"
+ #include "platform.h"
+@@ -2754,6 +2757,10 @@ bool CPad::GetLookBehindForPed(void)
+ {
+ 	if ( ArePlayerControlsDisabled() )
+ 		return false;
++#ifdef ORTHROS_EXTRAS
++	if ( OrthrosExtras::PlayerLauncherInHand() ) // (its grenade launcher's then: no look behind)
++		return false;
++#endif
+ 
+ 	return !!NewState.RightShock;
+ }
+diff --git a/src/core/config.h b/src/core/config.h
+index c8720d22..38a5d857 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -13,9 +13,13 @@ enum Config {
+ 	MAX_CDIMAGES = 8, // additional cdimages
+ 	MAX_CDCHANNELS = 5,
+ 
++#ifdef ORTHROS_EXTRAS
++	MODELINFOSIZE = 6700,	// (+ Orthros' weapons' models, 6500-6699 past the game's: data/orthros/weapons.dat)
++#else
+ 	MODELINFOSIZE = 6500,	// 4900 on PS2
++#endif
+ #ifdef ORTHROS_EXTRAS
+-	TXDSTORESIZE = 1900,	// (Orthros' mods: their added vehicles' texture dictionaries — orthros_mods.h)
++	TXDSTORESIZE = 1900 + 200,	// (Orthros' mods: their added vehicles' texture dictionaries — orthros_mods.h —; + Orthros' weapons': data/orthros/weapons.dat)
+ #else
+ 	TXDSTORESIZE = 1385,
+ #endif
+@@ -26,7 +30,11 @@ enum Config {
+ 	SIMPLEMODELSIZE = 3885,
+ 	TIMEMODELSIZE = 385,
+ 	CLUMPMODELSIZE = 5,
++#ifdef ORTHROS_EXTRAS
++	WEAPONMODELSIZE = 37 + 200, // (+ Orthros' weapons' models, ids 6500-6699: data/orthros/weapons.dat)
++#else
+ 	WEAPONMODELSIZE = 37,
++#endif
+ 	PEDMODELSIZE = 130,
+ #ifdef ORTHROS_EXTRAS
+ 	VEHICLEMODELSIZE = 360,	// (Orthros' mods: the added vehicles — orthros_mods.h)
+diff --git a/src/extras/mmo/mmo_combat.cpp b/src/extras/mmo/mmo_combat.cpp
+index fc8c7467..3e652f38 100644
+--- a/src/extras/mmo/mmo_combat.cpp
++++ b/src/extras/mmo/mmo_combat.cpp
+@@ -47,6 +47,7 @@
+ #include "General.h"
+ #include "Timer.h"
+ #include "Frontend.h"
++#include "Pad.h"
+ #include "World.h"
+ #include "Pools.h"
+ #include "PlayerInfo.h"
+@@ -73,6 +74,7 @@
+ #include "ModelIndices.h"
+ #include "Streaming.h"
+ #include "WeaponModelInfo.h"
++#include "orthros_weapons.h"
+ #include "Game.h"
+ #include "AnimManager.h"
+ #include "AnimBlendAssociation.h"
+@@ -159,7 +161,7 @@ static double lastMelee;
+ static struct { int32 sent, received, applied, dropped; } hits;
+ static struct { uint32 target; int32 method; float damage; double at; } lastSent, lastReceived;
+ static int32 eventsSent, eventsReceived, kills, deaths;
+-static int32 fireCommands, firedCommands;
++static int32 fireCommands, firedCommands, launcherShots;
+ static int32 hitsPaused;  // (hits applied to the local player in its pause menu)
+ static int32 playerFires; // (the local player's weapon fired - CWeapon::Fire -, whatever made it: a key, a button, a command)
+ static int32 seen[16]; // (events received, by sub - SUB_COMBAT)
+@@ -310,9 +312,10 @@ CarryingMe(const CVehicle *veh)
+ static bool
+ DirectHit(int32 method)
+ {
+-	return (method >= WEAPONTYPE_UNARMED && method <= WEAPONTYPE_CHAINSAW) ||
+-	       (method >= WEAPONTYPE_COLT45 && method <= WEAPONTYPE_ROCKETLAUNCHER) || method == WEAPONTYPE_M60 ||
+-	       method == WEAPONTYPE_MINIGUN || method == WEAPONTYPE_HELICANNON || method == WEAPONTYPE_UZI_DRIVEBY;
++	method = BaseWeaponType(method); // (an Orthros weapon's hit as its base's)
++	return (method >= WEAPONTYPE_UNARMED && BaseWeaponType(method) <= WEAPONTYPE_CHAINSAW) ||
++	       (BaseWeaponType(method) >= WEAPONTYPE_COLT45 && BaseWeaponType(method) <= WEAPONTYPE_ROCKETLAUNCHER) || BaseWeaponType(method) == WEAPONTYPE_M60 ||
++	       BaseWeaponType(method) == WEAPONTYPE_MINIGUN || BaseWeaponType(method) == WEAPONTYPE_HELICANNON || method == WEAPONTYPE_UZI_DRIVEBY;
+ }
+ 
+ // (the name of a slot's player: ours, or a present remote player's)
+@@ -352,7 +355,7 @@ SendPedDamage(CPed *victim, CEntity *damagedBy, int32 method, float damage, int3
+ 	// (a fist fight's reaction is the attacker's move: its level, its strength)
+ 	int32 reaction = REACT_WEAPON, hitLevel = 0, strength = 0;
+ 	CEntity *doer = Doer(damagedBy);
+-	if (doer && doer->IsPed() && ((CPed *)doer)->m_nPedState == PED_FIGHT && method <= WEAPONTYPE_CHAINSAW) {
++	if (doer && doer->IsPed() && ((CPed *)doer)->m_nPedState == PED_FIGHT && BaseWeaponType(method) <= WEAPONTYPE_CHAINSAW) {
+ 		CPed *attacker = (CPed *)doer;
+ 		reaction = REACT_FIGHT;
+ 		if (attacker->m_curFightMove < NUM_FIGHTMOVES)
+@@ -408,9 +411,9 @@ ApplyPedHit(CPed *victim, CEntity *culprit, int32 method, float damage, int32 pi
+ 		victim->InflictDamage(culprit, (eWeaponType)method, damage, (ePedPieceTypes)piece, dir);
+ 		return;
+ 	}
+-	if (method <= WEAPONTYPE_CHAINSAW) {
++	if (BaseWeaponType(method) <= WEAPONTYPE_CHAINSAW) {
+ 		// (FireMelee)
+-		const bool isHeavy = method >= WEAPONTYPE_GOLFCLUB && method <= WEAPONTYPE_KATANA && method != WEAPONTYPE_HAMMER;
++		const bool isHeavy = BaseWeaponType(method) >= WEAPONTYPE_GOLFCLUB && BaseWeaponType(method) <= WEAPONTYPE_KATANA && BaseWeaponType(method) != WEAPONTYPE_HAMMER;
+ 		int32 level = HITLEVEL_HIGH;
+ 		if (isHeavy && (victim->OnGround() || victim->m_nWaitState == WAITSTATE_SUN_BATHE_IDLE))
+ 			level = HITLEVEL_GROUND;
+@@ -418,10 +421,10 @@ ApplyPedHit(CPed *victim, CEntity *culprit, int32 method, float damage, int32 pi
+ 		victim->InflictDamage(culprit, (eWeaponType)method, damage, PEDPIECE_TORSO, dir);
+ 		if (!victim->OnGround()) {
+ 			if (victim->m_fHealth > 0.0f &&
+-			    ((victim->m_fHealth < 30.0f && oldHealth > 30.0f) || ((isHeavy || method == WEAPONTYPE_BRASSKNUCKLE) && !isPlayer))) {
++			    ((victim->m_fHealth < 30.0f && oldHealth > 30.0f) || ((isHeavy || BaseWeaponType(method) == WEAPONTYPE_BRASSKNUCKLE) && !isPlayer))) {
+ 				posOffset.Normalise();
+ 				victim->bIsStanding = false;
+-				if (method == WEAPONTYPE_CHAINSAW)
++				if (BaseWeaponType(method) == WEAPONTYPE_CHAINSAW)
+ 					victim->ApplyMoveForce(posOffset.x * -2.0f, posOffset.y * -2.0f, 2.0f);
+ 				else
+ 					victim->ApplyMoveForce(posOffset.x * -5.0f, posOffset.y * -5.0f, 3.0f);
+@@ -454,7 +457,7 @@ ApplyPedHit(CPed *victim, CEntity *culprit, int32 method, float damage, int32 pi
+ 		return;
+ 	}
+ 	if (victim->bCanBeShotInVehicle && !isPlayer &&
+-	    (method == WEAPONTYPE_HELICANNON || method == WEAPONTYPE_M60 || method == WEAPONTYPE_PYTHON)) {
++	    (BaseWeaponType(method) == WEAPONTYPE_HELICANNON || BaseWeaponType(method) == WEAPONTYPE_M60 || BaseWeaponType(method) == WEAPONTYPE_PYTHON)) {
+ 		posOffset.Normalise();
+ 		victim->bIsStanding = false;
+ 		victim->ApplyMoveForce(posOffset.x * -5.0f, posOffset.y * -5.0f, 5.0f);
+@@ -467,7 +470,7 @@ ApplyPedHit(CPed *victim, CEntity *culprit, int32 method, float damage, int32 pi
+ 		CPlayerPed *player = (CPlayerPed *)victim;
+ 		animate = player->m_nHitAnimDelayTimer < CTimer::GetTimeInMilliseconds() && victim->m_nPedState != PED_DRIVING;
+ 		if (animate)
+-			player->m_nHitAnimDelayTimer = CTimer::GetTimeInMilliseconds() + (method == WEAPONTYPE_M4 ? 2500 : 1000);
++			player->m_nHitAnimDelayTimer = CTimer::GetTimeInMilliseconds() + (BaseWeaponType(method) == WEAPONTYPE_M4 ? 2500 : 1000);
+ 	}
+ 	if (animate) {
+ 		victim->ClearAttackByRemovingAnim();
+@@ -526,7 +529,7 @@ OnPedDamage(int32 from, uint32 target, In &in)
+ 	const int32 piece = in.U8(), dir = in.U8() & 3, reaction = in.U8(), hitLevel = in.U8(), strength = in.U8();
+ 	const CVector source = in.Vec();
+ 	const uint32 stamp = in.U32();
+-	if (!in.Ok() || !(damage >= 0.0f && damage <= 5000.0f) || method > WEAPONTYPE_ANYWEAPON)
++	if (!in.Ok() || !(damage >= 0.0f && damage <= 5000.0f) || (method > WEAPONTYPE_ANYWEAPON && !IsWeaponType(method)))
+ 		return;
+ 	hits.received++;
+ 	lastReceived.target = attacker;
+@@ -704,7 +707,11 @@ OnCarHit(uint32 target, In &in)
+ static void
+ MuzzleFlash(int32 weapon, const CVector &start, const CVector &end)
+ {
+-	switch (weapon) {
++	CVector dir = end - start;
++	dir.Normalise();
++	if (OrthrosExtras::ShotEffects(weapon, start, dir)) // (an Orthros weapon's own instead: nails)
++		return;
++	switch (BaseWeaponType(weapon)) {
+ 	case WEAPONTYPE_M4:
+ 	case WEAPONTYPE_RUGER:
+ 	case WEAPONTYPE_M60:
+@@ -771,7 +778,7 @@ OnShot(In &in)
+ 	const uint32 shooterId = in.U32();
+ 	const int32 weapon = in.U8(), flags = in.U8();
+ 	CVector start = in.Vec(), end = in.Vec();
+-	if (!in.Ok() || weapon >= WEAPONTYPE_TOTALWEAPONS || !InWorld(start) || !InWorld(end))
++	if (!in.Ok() || !IsWeaponType(weapon) || !InWorld(start) || !InWorld(end))
+ 		return;
+ 	CEntity *shooter = Culprit(shooterId);
+ 	const bool wasReplaying = bReplaying;
+@@ -792,7 +799,7 @@ OnSniper(In &in)
+ 	const int32 weapon = in.U8();
+ 	const CVector pos = in.Vec(), speed = in.Vec();
+ 	// (the sniper bullets only, CBulletInfo's: the range the weapon's own)
+-	if (!in.Ok() || (weapon != WEAPONTYPE_SNIPERRIFLE && weapon != WEAPONTYPE_LASERSCOPE) || !InWorld(pos) ||
++	if (!in.Ok() || (BaseWeaponType(weapon) != WEAPONTYPE_SNIPERRIFLE && BaseWeaponType(weapon) != WEAPONTYPE_LASERSCOPE) || !InWorld(pos) ||
+ 	    !Bounded(speed, 1000.0f) || speed.MagnitudeSqr() < 0.0001f)
+ 		return;
+ 	CEntity *shooter = Culprit(shooterId);
+@@ -847,7 +854,7 @@ RemoteFlames(void)
+ 		return;
+ 	for (int32 slot = 0; slot < NUMSHOTINFOS; slot++) {
+ 		CShotInfo &shot = gaShotInfo[slot];
+-		if (!shot.m_inUse || shot.m_weapon != WEAPONTYPE_FLAMETHROWER || shot.m_sourceEntity == nil || !IsPuppet(shot.m_sourceEntity))
++		if (!shot.m_inUse || BaseWeaponType(shot.m_weapon) != WEAPONTYPE_FLAMETHROWER || shot.m_sourceEntity == nil || !IsPuppet(shot.m_sourceEntity))
+ 			continue;
+ 		const float radius = Max(1.0f, shot.m_radius);
+ 		for (int32 i = -1; i < player->m_numNearPeds; i++) {
+@@ -877,7 +884,7 @@ OnMelee(In &in)
+ 	const uint32 shooterId = in.U32();
+ 	const int32 weapon = in.U8();
+ 	CEntity *shooter = Culprit(shooterId);
+-	if (!in.Ok() || shooter == nil || !shooter->IsPed() || weapon == WEAPONTYPE_CHAINSAW)
++	if (!in.Ok() || shooter == nil || !shooter->IsPed() || BaseWeaponType(weapon) == WEAPONTYPE_CHAINSAW)
+ 		return;
+ 	DMAudio.PlayOneShot(((CPed *)shooter)->m_audioEntityId, SOUND_MELEE_ATTACK_START, weapon << 8);
+ }
+@@ -902,13 +909,16 @@ OnProjectile(int32 from, In &in)
+ 	if (!in.Ok() || RemoteProjectile(from, id) >= 0 || !InWorld(pos) || !Bounded(forward, 2.0f) || !Bounded(up, 2.0f) ||
+ 	    !Bounded(velocity, 50.0f))
+ 		return;
+-	if (weapon != WEAPONTYPE_GRENADE && weapon != WEAPONTYPE_MOLOTOV && weapon != WEAPONTYPE_TEARGAS && weapon != WEAPONTYPE_ROCKET)
++	// (the game's thrown and launched ones, an Orthros weapon's grenade or flare)
++	const int32 own = OrthrosExtras::LaunchedModel(weapon) >= 0 ? OrthrosExtras::LaunchedModel(weapon) : OrthrosExtras::ThrownModel(weapon);
++	const bool launched = own >= 0;
++	if (BaseWeaponType(weapon) != WEAPONTYPE_GRENADE && BaseWeaponType(weapon) != WEAPONTYPE_MOLOTOV && BaseWeaponType(weapon) != WEAPONTYPE_TEARGAS && BaseWeaponType(weapon) != WEAPONTYPE_ROCKET && !launched)
+ 		return;
+ 	CEntity *shooter = Culprit(shooterId);
+ 	if (shooter == nil || (!shooter->IsPed() && !shooter->IsVehicle()))
+ 		return;
+-	const int32 model = weapon == WEAPONTYPE_ROCKET ? MI_MISSILE : weapon == WEAPONTYPE_MOLOTOV ? MI_MOLOTOV :
+-	                    weapon == WEAPONTYPE_TEARGAS ? MI_TEARGAS : MI_GRENADE;
++	const int32 model = launched ? own : BaseWeaponType(weapon) == WEAPONTYPE_ROCKET ? MI_MISSILE :
++	                    BaseWeaponType(weapon) == WEAPONTYPE_MOLOTOV ? MI_MOLOTOV : BaseWeaponType(weapon) == WEAPONTYPE_TEARGAS ? MI_TEARGAS : MI_GRENADE;
+ 	if (!CStreaming::HasModelLoaded(model)) {
+ 		CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY);
+ 		return;
+@@ -937,7 +947,7 @@ OnProjectile(int32 from, In &in)
+ 	m.UpdateRW();
+ 	p->UpdateRwFrame();
+ 	gaProjectileInfo[slot].m_vecPos = pos;
+-	if (weapon == WEAPONTYPE_ROCKET)
++	if (BaseWeaponType(weapon) == WEAPONTYPE_ROCKET)
+ 		ShotSound(shooter);
+ }
+ 
+@@ -1156,7 +1166,7 @@ PickupValid(int32 model, int32 type, uint32 quantity)
+ 	    CModelInfo::GetModelInfo(model)->GetModelType() != MITYPE_WEAPON)
+ 		return false;
+ 	const int32 weapon = ((CWeaponModelInfo *)CModelInfo::GetModelInfo(model))->GetWeaponInfo();
+-	return weapon > WEAPONTYPE_UNARMED && weapon < WEAPONTYPE_TOTALWEAPONS;
++	return weapon > WEAPONTYPE_UNARMED && IsWeaponType(weapon);
+ }
+ 
+ static void
+@@ -1299,7 +1309,7 @@ PayPickup(int32 slot)
+ 	if (CPickups::GivePlayerGoodiesWithPickUpMI(p.m_eModelIndex, 0))
+ 		return;
+ 	const eWeaponType weapon = CPickups::WeaponForModel(p.m_eModelIndex);
+-	const uint32 ammo = p.m_nQuantity != 0 ? p.m_nQuantity : (p.m_bWasAmmoCollected ? 0 : AmmoForWeapon[weapon]);
++	const uint32 ammo = p.m_nQuantity != 0 ? p.m_nQuantity : (p.m_bWasAmmoCollected ? 0 : AmmoForWeapon[BaseWeaponType(weapon)]);
+ 	if (!player->DoesPlayerWantNewWeapon(weapon, false)) {
+ 		if (CWeaponInfo::IsWeaponSlotAmmoMergeable(CWeaponInfo::GetWeaponInfo(weapon)->m_nWeaponSlot) && ammo != 0)
+ 			player->GrantAmmo(weapon, ammo);
+@@ -1505,7 +1515,7 @@ KnockOff(CVehicle *bike, CPed *rider, int32 weapon, uint8 direction)
+ 	if (rider == nil || !IsPuppet(rider))
+ 		return false;
+ 	const uint32 target = IdOf(rider);
+-	if (!bReplaying && Playing() && weapon <= WEAPONTYPE_CHAINSAW && target != 0) {
++	if (!bReplaying && Playing() && BaseWeaponType(weapon) <= WEAPONTYPE_CHAINSAW && target != 0) {
+ 		Out o(R_TARGETED);
+ 		Targeted(target, TG_KNOCK_OFF, o);
+ 		o.U32(IdOf(FindPlayerPed()));
+@@ -2009,7 +2019,27 @@ FireOnce(int32 slot)
+ 	// (one press: the first shot's accuracy; a throw held a moment)
+ 	const float oldCounter = ped->m_fAttackButtonCounter;
+ 	ped->m_fAttackButtonCounter = info->m_eWeaponFire == WEAPON_FIRE_PROJECTILE ? 8.0f : 0.0f;
++	// (a rocket launcher fires from its own camera only — the player's aim —: that camera's mode for the shot, along
++	// the camera's line: `look` first)
++	int16 &mode = TheCamera.Cams[TheCamera.ActiveCam].Mode;
++	const int16 oldMode = mode;
++	if (BaseWeaponType(weapon->m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER)
++		mode = CCam::MODE_ROCKETLAUNCHER;
++	// (with Vice Extended's aiming a player's shot follows the crosshair unless it is a pad's lock with the auto-aim —
++	// CWeapon::FireInstantHit, FireShotgun —: the lock's way for the shot at a target, so `fire` hits what it names
++	// whatever the camera looks at, as before plus-r20)
++	const bool oldPad = CPad::IsAffectedByController, oldAutoaim = FrontEndMenuManager.m_PrefsAutoaim;
++	const bool oldAutoAiming = ped->bIsAutoAiming;
++	if (target) {
++		CPad::IsAffectedByController = true;
++		FrontEndMenuManager.m_PrefsAutoaim = true;
++		ped->bIsAutoAiming = true;
++	}
+ 	const bool fired = weapon->Fire(ped, &source);
++	CPad::IsAffectedByController = oldPad;
++	FrontEndMenuManager.m_PrefsAutoaim = oldAutoaim;
++	ped->bIsAutoAiming = oldAutoAiming;
++	mode = oldMode;
+ 	ped->m_fAttackButtonCounter = oldCounter;
+ 	CCamera::m_bUseMouse3rdPerson = oldMouse;
+ 	ped->m_pPointGunAt = oldPointAt;
+@@ -2131,6 +2161,13 @@ Combat_TestCommand(const char *cmd)
+ 			firedCommands++;
+ 		return true;
+ 	}
++	if (Word(cmd, "launcher", &args)) {
++		// launcher: the grenade launcher under the weapon in hand fired once, where the camera looks (an Orthros
++		// weapon's: orthros_weapons.cpp; an administrator's)
++		if (Playing() && IsAdmin() && OrthrosExtras::FireLauncher(FindPlayerPed()))
++			launcherShots++;
++		return true;
++	}
+ 	if (Word(cmd, "aim", &args)) {
+ 		// (the players module turns the player itself when it has this command; here, the fallback)
+ 		const int32 slot = atoi(args);
+@@ -2294,6 +2331,8 @@ Combat_Debug(void)
+ 		DebugAppend(",\"spawned\":{\"id\":%u,\"type\":%d,\"health\":%.1f,\"dead\":%s,\"pos\":[%.2f,%.2f,%.2f]}", IdOf(spawn.ped),
+ 		            spawn.ped->m_nPedType, spawn.ped->m_fHealth, spawn.ped->DyingOrDead() ? "true" : "false", p.x, p.y, p.z);
+ 	}
++	DebugAppend(",\"launcherShots\":%d,\"launcherRounds\":%d", launcherShots,
++	            FindPlayerPed() ? (int32)FindPlayerPed()->GetWeapon()->m_nLauncherRounds : -1);
+ 	DebugAppend(",\"fires\":%d,\"fired\":%d,\"lastFire\":{\"target\":%u,\"fired\":%s,\"state\":%d,\"hit\":%d,\"end\":[%.2f,%.2f,%.2f]}",
+ 	            fireCommands, firedCommands, lastFire.target, lastFire.fired ? "true" : "false", lastFire.state, lastFire.hit,
+ 	            lastFire.end.x, lastFire.end.y, lastFire.end.z);
+diff --git a/src/extras/mmo/mmo_entities.cpp b/src/extras/mmo/mmo_entities.cpp
+index 70ef1390..abd3f9a4 100644
+--- a/src/extras/mmo/mmo_entities.cpp
++++ b/src/extras/mmo/mmo_entities.cpp
+@@ -1875,7 +1875,7 @@ PuppetDie(CPed *ped)
+ static void
+ PuppetWeapon(CPed *ped, const State &s)
+ {
+-	if (ped->InVehicle() || ped->DyingOrDead() || s.weapon >= WEAPONTYPE_TOTALWEAPONS)
++	if (ped->InVehicle() || ped->DyingOrDead() || !IsWeaponType(s.weapon))
+ 		return;
+ 	if (ped->GetWeapon()->m_eWeaponType == s.weapon)
+ 		return;
+diff --git a/src/extras/mmo/mmo_players.cpp b/src/extras/mmo/mmo_players.cpp
+index da41512c..ad1baae6 100644
+--- a/src/extras/mmo/mmo_players.cpp
++++ b/src/extras/mmo/mmo_players.cpp
+@@ -381,7 +381,7 @@ ReadState(In &in, PlayerState &s, uint32 *time)
+ 		if (i < MAX_ANIMS && in.Ok())
+ 			s.anims[s.numAnims++] = a;
+ 	}
+-	if (s.weapon >= WEAPONTYPE_TOTALWEAPONS)
++	if (!IsWeaponType(s.weapon))
+ 		s.weapon = WEAPONTYPE_UNARMED;
+ 	return in.Ok();
+ }
+@@ -1277,7 +1277,7 @@ ApplyTestControls(double now)
+ 		}
+ 		// (a gun in hand: its aim held, as the target button does)
+ 		const eWeaponType weapon = me->GetWeapon()->m_eWeaponType;
+-		if (weapon >= WEAPONTYPE_COLT45 && weapon <= WEAPONTYPE_MINIGUN)
++		if (BaseWeaponType(weapon) >= WEAPONTYPE_COLT45 && BaseWeaponType(weapon) <= WEAPONTYPE_MINIGUN)
+ 			pad->NewState.RightShoulder1 = 255;
+ 		const CVector target = p->puppet ? p->puppet->GetPosition() : p->pos;
+ 		const CVector d = target - me->GetPosition();
+diff --git a/src/extras/mmo/mmo_session.cpp b/src/extras/mmo/mmo_session.cpp
+index 292d5617..7e3dcc28 100644
+--- a/src/extras/mmo/mmo_session.cpp
++++ b/src/extras/mmo/mmo_session.cpp
+@@ -278,7 +278,7 @@ ReadState(const uint8 *data, int32 length, SavedState *s)
+ 	s->numWeapons = 0;
+ 	for (int32 i = 0; i < n && in.Ok(); i++) {
+ 		const int32 type = in.U8(), ammo = in.I32();
+-		if (type > WEAPONTYPE_UNARMED && type < WEAPONTYPE_TOTALWEAPONS && s->numWeapons < TOTAL_WEAPON_SLOTS) {
++		if (type > WEAPONTYPE_UNARMED && IsWeaponType(type) && s->numWeapons < TOTAL_WEAPON_SLOTS) {
+ 			s->weapons[s->numWeapons].type = type;
+ 			s->weapons[s->numWeapons].ammo = Clamp(ammo, 0, 99999);
+ 			s->numWeapons++;
+@@ -1355,7 +1355,7 @@ Session_TestCommand(const char *cmd)
+ 	if (Command(cmd, "weapon", &args)) {
+ 		// weapon <type> <ammo>
+ 		int32 type = 0, ammo = 0;
+-		if (sscanf(args, "%d %d", &type, &ammo) == 2 && type > WEAPONTYPE_UNARMED && type < WEAPONTYPE_TOTALWEAPONS &&
++		if (sscanf(args, "%d %d", &type, &ammo) == 2 && type > WEAPONTYPE_UNARMED && IsWeaponType(type) &&
+ 		    numPendingWeapons < (int32)ARRAY_SIZE(pendingWeapons)) {
+ 			pendingWeapons[numPendingWeapons].type = type;
+ 			pendingWeapons[numPendingWeapons].ammo = Clamp(ammo, 1, 99999);
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+index b79f2598..2cdebaa9 100644
+--- a/src/extras/orthros_arsenal.cpp
++++ b/src/extras/orthros_arsenal.cpp
+@@ -73,8 +73,9 @@ Tr(const char *en, const char *fr)
+ 
+ // ---------------------------------------------------------------- the weapons (orthros_weapons.h)
+ // A card for each weapon a player carries but the fists (nothing to give): its item its type (eWeaponType); its name,
+-// kind, figures and ammunition the shared module's — the inventory's too.
+-enum { NUM_TYPES = WEAPONTYPE_TOTALWEAPONS };
++// kind, figures and ammunition the shared module's — the inventory's too —, Orthros' weapons among them (their types
++// after the game's: NUM_WEAPONTYPES).
++enum { NUM_TYPES = NUM_WEAPONTYPES };
+ // (the grid's tabs: every weapon, then each kind — a weapon slot — in this order, by a short name)
+ static const int32 tabSlots[] = {
+ 	WEAPONSLOT_MELEE, WEAPONSLOT_HANDGUN, WEAPONSLOT_SUBMACHINEGUN, WEAPONSLOT_SHOTGUN, WEAPONSLOT_RIFLE, WEAPONSLOT_SNIPER,
+@@ -734,7 +735,7 @@ SortKey(int32 w, int32 sort)
+ static int32
+ Order(int32 *out, int32 tab, int32 sort)
+ {
+-	wchar labels[NUM_TYPES][48];
++	static wchar labels[NUM_TYPES][48];
+ 	for (int32 w = 0; w < NUM_TYPES; w++)
+ 		WeaponName(w, labels[w], ARRAY_SIZE(labels[w]));
+ 	const bool headings = tab == 0 && sort == SORT_NAME;
+@@ -938,6 +939,16 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+ 		CFont::SetColor(CYAN);
+ 		CFont::PrintString(picL + W(3.0f), picT + Y(1.5f), text);
+ 	}
++	// (what is special about an Orthros weapon — its grenade launcher's input, its flares… —: at the picture's foot)
++	if (WeaponSpecialNote(w)[0]) {
++		GameText(WeaponSpecialNote(w), text, ARRAY_SIZE(text));
++		const float width = CFont::GetStringWidth(text, true), room = right - left - W(12.0f);
++		if (width > room)
++			CFont::SetScale(W(0.24f) * room / width, Y(0.5f));
++		CFont::SetColor(CRGBA(255, 190, 60, 255));
++		CFont::PrintString(picL + W(3.0f), Y(top + PICTURE_T + PICTURE_H - 7.0f), text);
++		CFont::SetScale(W(0.24f), Y(0.5f));
++	}
+ 	// (its name, the cards' way)
+ 	WeaponName(w, text, ARRAY_SIZE(text));
+ 	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
+diff --git a/src/extras/orthros_move.cpp b/src/extras/orthros_move.cpp
+index 1988a004..3fe100b2 100644
+--- a/src/extras/orthros_move.cpp
++++ b/src/extras/orthros_move.cpp
+@@ -188,7 +188,7 @@ static bool
+ HeavyInHand(CPed *ped)
+ {
+ 	CWeaponInfo *info = CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType);
+-	return info->m_nWeaponSlot == WEAPONSLOT_HEAVY || ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW;
++	return info->m_nWeaponSlot == WEAPONSLOT_HEAVY || BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW;
+ }
+ 
+ // (crouched, the player stands up to fight with his fists or throw something: Vice Extended's)
+@@ -196,7 +196,7 @@ static bool
+ StandsToAttack(CPed *ped)
+ {
+ 	CWeaponInfo *info = CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType);
+-	return ped->m_nPedState == PED_FIGHT || ((info->m_nWeaponSlot == WEAPONSLOT_PROJECTILE || ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR) &&
++	return ped->m_nPedState == PED_FIGHT || ((info->m_nWeaponSlot == WEAPONSLOT_PROJECTILE || BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_DETONATOR) &&
+ 	                                         (ped->m_nPedState == PED_ATTACK || ped->m_nPedState == PED_AIM_GUN));
+ }
+ 
+@@ -349,8 +349,8 @@ CrouchMoveAnim(CPed *ped)
+ float
+ RunSpeed(CPed *ped)
+ {
+-	const eWeaponType w = ped->GetWeapon()->m_eWeaponType;
+-	return move.loaded && (w == WEAPONTYPE_CHAINSAW || w == WEAPONTYPE_MINIGUN || w == WEAPONTYPE_FLAMETHROWER) ? 0.75f : 1.0f;
++	const eWeaponType w = BaseWeaponType(ped->GetWeapon()->m_eWeaponType); // (an Orthros weapon as its base)
++	return move.loaded && (BaseWeaponType(w) == WEAPONTYPE_CHAINSAW || BaseWeaponType(w) == WEAPONTYPE_MINIGUN || BaseWeaponType(w) == WEAPONTYPE_FLAMETHROWER) ? 0.75f : 1.0f;
+ }
+ 
+ float
+@@ -358,11 +358,11 @@ SprintSpeed(CPed *ped)
+ {
+ 	if (!move.loaded)
+ 		return 1.0f;
+-	const eWeaponType w = ped->GetWeapon()->m_eWeaponType;
++	const eWeaponType w = BaseWeaponType(ped->GetWeapon()->m_eWeaponType); // (an Orthros weapon as its base)
+ 	const int32 slot = CWeaponInfo::GetWeaponInfo(w)->m_nWeaponSlot;
+ 	if (slot == WEAPONSLOT_SHOTGUN || slot == WEAPONSLOT_RIFLE || slot == WEAPONSLOT_SNIPER)
+ 		return 0.85f;
+-	if (w == WEAPONTYPE_M60 || w == WEAPONTYPE_ROCKETLAUNCHER)
++	if (BaseWeaponType(w) == WEAPONTYPE_M60 || BaseWeaponType(w) == WEAPONTYPE_ROCKETLAUNCHER)
+ 		return 0.75f;
+ 	return 1.0f;
+ }
+diff --git a/src/extras/orthros_weapons.cpp b/src/extras/orthros_weapons.cpp
+index d84d6d36..eb005171 100644
+--- a/src/extras/orthros_weapons.cpp
++++ b/src/extras/orthros_weapons.cpp
+@@ -5,6 +5,9 @@
+ // fire, the clip; a shotgun's pellets, the game's FireShotgun's), what the arsenal gives of each (the game's weapon
+ // codes' ammunition), the model that is each one's own and the HUD's icons (the texture named after the weapon's model
+ // in its own dictionary, the HUD's fist for the fists).
++// Orthros' weapons beyond the game's (orthros_weapons.h) are read here from the data: their models' types
++// (each its model's definition and its type: data/orthros/weapons.dat): figures and model as the game's weapon.dat's,
++// the weapon each acts as and whose sounds it makes, what the arsenal gives, their names, what is special.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -19,6 +22,27 @@
+ #include "TxdStore.h"
+ #include "Sprite2d.h"
+ #include "Hud.h"
++#include "FileMgr.h"
++#include "FileLoader.h"
++#include "AnimManager.h"
++#include "TempColModels.h"
++#include "Weapon.h"
++#include "ModelIndices.h"
++#include "ProjectileInfo.h"
++#include "Projectile.h"
++#include "Explosion.h"
++#include "Particle.h"
++#include "PointLights.h"
++#include "Coronas.h"
++#include "World.h"
++#include "Camera.h"
++#include "PlayerPed.h"
++#include "Pad.h"
++#include "Timer.h"
++#include "General.h"
++#include "DMAudio.h"
++#include "Fire.h"
++#include "AudioManager.h"
+ 
+ namespace OrthrosExtras
+ {
+@@ -84,12 +108,70 @@ static const char *const kinds[TOTAL_WEAPON_SLOTS][2][2] = {
+ 	{ { "Special", "Spécial" }, { "Other", "Autres" } },
+ };
+ 
++// (Orthros' weapons, by type from WEAPONTYPE_ORTHROS_FIRST: their data's fields — the game's weapon.dat's in their
++// CWeaponInfo —; no `id`: not declared)
++enum { ORTHROS_NAME_SIZE = 40 };
++static struct OrthrosWeapon {
++	char id[24], en[ORTHROS_NAME_SIZE], fr[ORTHROS_NAME_SIZE];
++	int16 ammo, launcherRounds;
++	int8 special;
++} orthrosWeapons[NUM_ORTHROS_WEAPONTYPES];
++static int32 numOrthrosWeapons;
++
++static const OrthrosWeapon *
++Orthros(int32 type)
++{
++	if (type < WEAPONTYPE_ORTHROS_FIRST || type >= NUM_WEAPONTYPES)
++		return nil;
++	const OrthrosWeapon *w = &orthrosWeapons[type - WEAPONTYPE_ORTHROS_FIRST];
++	return w->id[0] ? w : nil;
++}
++
+ bool
+ WeaponListed(int32 type)
+ {
++	if (type >= WEAPONTYPE_ORTHROS_FIRST)
++		return Orthros(type) != nil;
+ 	return type >= WEAPONTYPE_UNARMED && type < WEAPONTYPE_TOTALWEAPONS && weapons[type].id != nil;
+ }
+ 
++int32
++NumOrthrosWeapons()
++{
++	return numOrthrosWeapons;
++}
++
++int32
++WeaponSpecial(int32 type)
++{
++	const OrthrosWeapon *w = Orthros(type);
++	return w ? w->special : WEAPONSPECIAL_NONE;
++}
++
++const char *
++WeaponSpecialNote(int32 type)
++{
++	static const char *const notes[][2] = {
++		{ "", "" },
++		{ "40 mm launcher: middle button", "Lance-grenades 40 mm : molette" },
++		{ "Flares: sets on fire", "Fusées : enflamme" },
++		{ "Fires nails", "Tire des clous" },
++		{ "Black powder", "Poudre noire" },
++		{ "40 mm grenades", "Grenades de 40 mm" },
++		{ "Homing rockets", "Missiles à guidage" },
++		{ "Puts fires out", "Éteint les feux" },
++	};
++	const int32 special = WeaponSpecial(type);
++	return special > 0 && special < (int32)ARRAY_SIZE(notes) ? notes[special][French() ? 1 : 0] : "";
++}
++
++int32
++WeaponLauncherRounds(int32 type)
++{
++	const OrthrosWeapon *w = Orthros(type);
++	return w && w->special == WEAPONSPECIAL_GRENADE_LAUNCHER ? w->launcherRounds : 0;
++}
++
+ void
+ WeaponName(int32 type, wchar *out, int32 size)
+ {
+@@ -98,6 +180,10 @@ WeaponName(int32 type, wchar *out, int32 size)
+ 		GameText("?", out, size);
+ 		return;
+ 	}
++	if (const OrthrosWeapon *w = Orthros(type)) {
++		GameText(French() ? w->fr : w->en, out, size);
++		return;
++	}
+ 	const char *key = weapons[type].key;
+ 	const wchar *name = key ? TheText.Get(key) : nil;
+ 	// (a key the game's text lacks comes back empty, or as "<key> missing": Orthros' name then — the game's own names
+@@ -134,20 +220,24 @@ WeaponKind(int32 type)
+ int32
+ WeaponGivenAmmo(int32 type)
+ {
++	if (const OrthrosWeapon *w = Orthros(type))
++		return w->ammo > 0 ? w->ammo : weapons[BaseWeaponType(type)].ammo;
+ 	return WeaponListed(type) ? weapons[type].ammo : 0;
+ }
+ 
+ const char *
+ WeaponId(int32 type)
+ {
++	if (const OrthrosWeapon *w = Orthros(type))
++		return w->id;
+ 	return WeaponListed(type) ? weapons[type].id : "";
+ }
+ 
+ int32
+ WeaponNamed(const char *id)
+ {
+-	for (int32 type = 0; type < WEAPONTYPE_TOTALWEAPONS; type++)
+-		if (weapons[type].id && strcasecmp(weapons[type].id, id) == 0)
++	for (int32 type = 0; type < NUM_WEAPONTYPES; type++)
++		if (WeaponListed(type) && strcasecmp(WeaponId(type), id) == 0)
+ 			return type;
+ 	return -1;
+ }
+@@ -174,7 +264,7 @@ WeaponFiguresOf(int32 type, WeaponFigures *out)
+ 	if (!WeaponListed(type))
+ 		return false;
+ 	const CWeaponInfo *info = CWeaponInfo::GetWeaponInfo((eWeaponType)type);
+-	out->pellets = weapons[type].pellets;
++	out->pellets = weapons[BaseWeaponType(type)].pellets; // (a shotgun's: FireShotgun's, by its base)
+ 	out->damage = (float)info->m_nDamage * out->pellets;
+ 	out->range = info->m_fRange;
+ 	out->reload = info->m_nReload;
+@@ -194,16 +284,27 @@ WeaponFiguresOf(int32 type, WeaponFigures *out)
+ 	return true;
+ }
+ 
+-// (the best of each figure among the weapons listed, once the game's data is loaded)
++// (the best of each figure among the weapons listed, once the game's data is loaded — Orthros' weapons' the last —:
++// counted once)
++static float bestFigures[NUM_FIGURES];
++static bool bestCounted;
++
+ static float
+ Best(int32 figure)
+ {
+-	float best = 0.0f;
+-	WeaponFigures f;
+-	for (int32 type = 0; type < WEAPONTYPE_TOTALWEAPONS; type++)
+-		if (WeaponFiguresOf(type, &f))
+-			best = Max(best, figure == FIGURE_DAMAGE ? f.damage : figure == FIGURE_RANGE ? f.range : f.rate);
+-	return best;
++	if (!bestCounted) {
++		WeaponFigures f;
++		for (int32 i = 0; i < NUM_FIGURES; i++)
++			bestFigures[i] = 0.0f;
++		for (int32 type = 0; type < NUM_WEAPONTYPES; type++)
++			if (WeaponFiguresOf(type, &f)) {
++				bestFigures[FIGURE_DAMAGE] = Max(bestFigures[FIGURE_DAMAGE], f.damage);
++				bestFigures[FIGURE_RANGE] = Max(bestFigures[FIGURE_RANGE], f.range);
++				bestFigures[FIGURE_RATE] = Max(bestFigures[FIGURE_RATE], f.rate);
++			}
++		bestCounted = true;
++	}
++	return bestFigures[figure];
+ }
+ 
+ float
+@@ -272,5 +373,553 @@ DrawWeaponIcon(int32 type, float left, float top, float right, float bottom, uin
+ 	sprite.m_pTexture = nil; // (the dictionary's: not the sprite's to destroy)
+ 	return true;
+ }
++// ---------------------------------------------------------------- Orthros' weapons, from the data
++// data/orthros/weapons.dat (Orthros' mods, tools/re3/mods.py; their models in a CD image of the mods, mods.dat's), a
++// line a weapon: its type (48-207, kept: saves and a shared world know a weapon by it), the game's weapon.dat's 26
++// columns (its model by its name), then key=value fields — model=<id> (6500-6699: past the game's numbers, MODELINFOSIZE raised), txd=<its
++// dictionary> (its model's name by default: its icon the texture named after the model), ifp=<the animations' file
++// its model needs, the IDE's, or null>, draw=<its draw distance>; base=, sound=, ammo=, rounds=, en=, fr=, special=
++// (below) —. '#' a comment, ENDWEAPONDATA the end.
++enum { MAX_WORDS = 48 };
++static char weaponsText[96 * 1024];
++
++// (each line's words, `words[0]` the type; the number of lines read; nothing without the file)
++template <typename F>
++static int32
++ForEachWeaponLine(F each)
++{
++	CFileMgr::SetDir("DATA\\ORTHROS");
++	const ssize_t length = CFileMgr::LoadFile("WEAPONS.DAT", (uint8 *)weaponsText, sizeof(weaponsText) - 1, "r");
++	CFileMgr::SetDir("");
++	if (length <= 0)
++		return 0;
++	weaponsText[length] = 0;
++	int32 lines = 0;
++	for (char *line = weaponsText, *next; line && *line; line = next) {
++		next = strchr(line, '\n');
++		if (next)
++			*next++ = 0;
++		char *words[MAX_WORDS];
++		int32 n = 0;
++		for (char *w = strtok(line, " \t\r"); w && n < MAX_WORDS; w = strtok(nil, " \t\r"))
++			words[n++] = w;
++		if (n == 0 || words[0][0] == '#')
++			continue;
++		if (strncmp(words[0], "ENDWEAPONDATA", 13) == 0)
++			break;
++		const int32 type = atoi(words[0]);
++		if (n < 27 || type < WEAPONTYPE_ORTHROS_FIRST || type >= NUM_WEAPONTYPES) {
++			debug("orthros/weapons.dat: line of %s skipped (%d words)\n", words[0], n);
++			continue;
++		}
++		each(type, words, n);
++		lines++;
++	}
++	return lines;
++}
++
++// (a key=value field of a line, nil if none)
++static const char *
++Field(char **words, int32 n, const char *key)
++{
++	const size_t k = strlen(key);
++	for (int32 i = 27; i < n; i++)
++		if (strncmp(words[i], key, k) == 0 && words[i][k] == '=')
++			return words[i] + k + 1;
++	return nil;
++}
++
++void
++LoadOrthrosWeaponModels()
++{
++	// (as the game's IDE's weap lines, CFileLoader::LoadWeaponObject: before the streaming reads the CD images'
++	// directories, which name them)
++	ForEachWeaponLine([](int32 type, char **words, int32 n) {
++		const char *id = Field(words, n, "model"), *txd = Field(words, n, "txd"), *ifp = Field(words, n, "ifp"),
++		           *draw = Field(words, n, "draw");
++		const char *name = words[1 + 22];
++		const int32 model = id ? atoi(id) : -1;
++		if (model < 0 || model >= MODELINFOSIZE || CModelInfo::GetModelInfo(model) != nil || strlen(name) >= 24) {
++			debug("orthros/weapons.dat: %s: model %d refused\n", words[1], model);
++			return;
++		}
++		CWeaponModelInfo *mi = CModelInfo::AddWeaponModel(model);
++		mi->SetModelName(name);
++		mi->SetNumAtomics(1);
++		mi->m_lodDistances[0] = draw ? (float)atof(draw) : 50.0f;
++		mi->SetTexDictionary(txd ? txd : name);
++		mi->SetAnimFile(ifp ? ifp : "null");
++		mi->SetColModel(&CTempColModels::ms_colModelWeapon);
++	});
++}
++
++// (a weapon's own figures, from the game's weapon.dat columns: CWeaponInfo::LoadWeaponData's)
++static bool
++ReadWeaponColumns(char **col, CWeaponInfo *info, int32 type)
++{
++	info->m_eWeaponFire = CWeaponInfo::FindWeaponFireType(col[1]);
++	info->m_fRange = (float)atof(col[2]);
++	info->m_nFiringRate = atoi(col[3]);
++	info->m_nReload = atoi(col[4]);
++	info->m_nAmountofAmmunition = atoi(col[5]);
++	info->m_nDamage = atoi(col[6]);
++	info->m_fSpeed = (float)atof(col[7]);
++	info->m_fRadius = (float)atof(col[8]);
++	info->m_fLifespan = (float)atof(col[9]);
++	info->m_fSpread = (float)atof(col[10]);
++	info->m_vecFireOffset = CVector((float)atof(col[11]), (float)atof(col[12]), (float)atof(col[13]));
++	info->m_AnimToPlay = ASSOCGRP_UNARMED;
++	for (int32 i = 0; i < NUM_ANIM_ASSOC_GROUPS; i++)
++		if (strcmp(col[14], CAnimManager::GetAnimGroupName((AssocGroupId)i)) == 0) {
++			info->m_AnimToPlay = (AssocGroupId)i;
++			break;
++		}
++	const float loopStart = (float)atof(col[15]), loopEnd = (float)atof(col[16]);
++	info->m_fAnimLoopStart = loopStart / 30.0f;
++	info->m_fAnimLoopEnd = loopEnd / 30.0f;
++	info->m_fAnimFrameFire = (float)atof(col[17]) / 30.0f;
++	info->m_fAnim2LoopStart = (float)atof(col[18]) / 30.0f;
++	info->m_fAnim2LoopEnd = (float)atof(col[19]) / 30.0f;
++	info->m_fAnim2FrameFire = (float)atof(col[20]) / 30.0f;
++	info->m_fAnimBreakout = (float)atof(col[21]) / 30.0f;
++	// (its models by their names — or numbers —: the IDE's)
++	int32 models[2] = { -1, -1 };
++	for (int32 m = 0; m < 2; m++) {
++		const char *name = col[22 + m];
++		if ((name[0] >= '0' && name[0] <= '9') || name[0] == '-')
++			models[m] = atoi(name);
++		else if (CModelInfo::GetModelInfo(name, &models[m]) == nil)
++			models[m] = -1;
++	}
++	if (models[0] < 0 || CModelInfo::GetModelInfo(models[0]) == nil || CModelInfo::GetModelInfo(models[0])->GetModelType() != MITYPE_WEAPON) {
++		debug("orthros/weapons.dat: %s has no weapon model (%s)\n", col[0], col[22]);
++		return false;
++	}
++	info->m_nModelId = models[0];
++	info->m_nModel2Id = models[1];
++	info->m_Flags = strtoul(col[24], nil, 16);
++	info->m_nWeaponSlot = atoi(col[25]);
++	if (info->m_nWeaponSlot >= TOTAL_WEAPON_SLOTS)
++		info->m_nWeaponSlot = WEAPONSLOT_OTHER;
++	// (as the game's: a loop's length the rate of fire but for shotguns and the flamethrower)
++	if (loopEnd < 98.0f && BaseWeaponType(type) != WEAPONTYPE_FLAMETHROWER && !CWeapon::IsShotgun(type))
++		info->m_nFiringRate = (info->m_fAnimLoopEnd - info->m_fAnimLoopStart) * 900.0f;
++	((CWeaponModelInfo *)CModelInfo::GetModelInfo(info->m_nModelId))->SetWeaponInfo(type);
++	return true;
++}
++
++static void
++OrthrosName(const char *from, char *to)
++{
++	// ('_' for a space: the data's columns are words)
++	int32 n = 0;
++	for (; from[n] && n < ORTHROS_NAME_SIZE - 1; n++)
++		to[n] = from[n] == '_' ? ' ' : from[n];
++	to[n] = 0;
++}
++
++void
++LoadOrthrosWeapons()
++{
++	numOrthrosWeapons = 0;
++	bestCounted = false;
++	memset(orthrosWeapons, 0, sizeof(orthrosWeapons));
++	for (int32 t = WEAPONTYPE_ORTHROS_FIRST; t < NUM_WEAPONTYPES; t++)
++		OrthrosWeaponBase[t] = OrthrosWeaponSound[t] = WEAPONTYPE_UNARMED;
++	ForEachWeaponLine([](int32 type, char **words, int32 n) {
++		OrthrosWeapon &w = orthrosWeapons[type - WEAPONTYPE_ORTHROS_FIRST];
++		memset(&w, 0, sizeof(w));
++		// (its base one of the game's weapons one holds, the fists aside; its sounds a weapon's of the game)
++		const char *value;
++		const int32 base = (value = Field(words, n, "base")) ? WeaponNamed(value) : -1;
++		const int32 sound = (value = Field(words, n, "sound")) ? WeaponNamed(value) : -1;
++		if (base <= WEAPONTYPE_UNARMED || base >= WEAPONTYPE_TOTALWEAPONS) {
++			debug("orthros/weapons.dat: %s has no base weapon\n", words[1]);
++			return;
++		}
++		if ((value = Field(words, n, "ammo")))
++			w.ammo = atoi(value);
++		if ((value = Field(words, n, "rounds")))
++			w.launcherRounds = atoi(value);
++		if ((value = Field(words, n, "en")))
++			OrthrosName(value, w.en);
++		if ((value = Field(words, n, "fr")))
++			OrthrosName(value, w.fr);
++		if ((value = Field(words, n, "special")))
++			w.special = strcmp(value, "launcher") == 0 ? WEAPONSPECIAL_GRENADE_LAUNCHER :
++			            strcmp(value, "flare") == 0     ? WEAPONSPECIAL_FLARE :
++			            strcmp(value, "nails") == 0     ? WEAPONSPECIAL_NAILS :
++			            strcmp(value, "powder") == 0    ? WEAPONSPECIAL_BLACK_POWDER :
++			            strcmp(value, "grenades") == 0  ? WEAPONSPECIAL_GRENADE_GUN :
++			            strcmp(value, "homing") == 0    ? WEAPONSPECIAL_HOMING :
++			            strcmp(value, "extinguisher") == 0 ? WEAPONSPECIAL_EXTINGUISHER : WEAPONSPECIAL_NONE;
++		OrthrosWeaponBase[type] = base;
++		OrthrosWeaponSound[type] = sound > WEAPONTYPE_UNARMED && sound < WEAPONTYPE_TOTALWEAPONS ? sound : base;
++		if (!ReadWeaponColumns(&words[1], CWeaponInfo::GetWeaponInfo((eWeaponType)type), type)) {
++			OrthrosWeaponBase[type] = OrthrosWeaponSound[type] = WEAPONTYPE_UNARMED;
++			return;
++		}
++		// (its id: the checks' and WeaponNamed's, its weapon.dat name in lower case)
++		int32 k = 0;
++		for (; words[1][k] && k < (int32)sizeof(w.id) - 1; k++)
++			w.id[k] = tolower(words[1][k]);
++		w.id[k] = 0;
++		if (w.en[0] == 0)
++			OrthrosName(words[1], w.en);
++		if (w.fr[0] == 0)
++			strcpy(w.fr, w.en);
++		numOrthrosWeapons++;
++	});
++	debug("orthros/weapons.dat: %d weapons\n", numOrthrosWeapons);
++}
++
++// ---------------------------------------------------------------- what is special about Orthros' weapons
++// (a grenade launcher's grenade and a flare: Orthros' own projectiles among the game's, by their launcher's type — its
++// model the game's grenade's, a flare's the tear gas canister's —; each slot's flare state)
++enum { FLARE_BURN_MS = 12000, LAUNCHED_LIFE_MS = 8000 };
++static struct { bool landed, ignite; CEntity *target; } launched[NUM_PROJECTILES];
++
++// (a 40 mm grenade: an under-barrel launcher's or a grenade launcher's own)
++static bool
++Grenade(int32 special)
++{
++	return special == WEAPONSPECIAL_GRENADE_LAUNCHER || special == WEAPONSPECIAL_GRENADE_GUN;
++}
++
++int32
++LaunchedModel(int32 weapon)
++{
++	switch (WeaponSpecial(weapon)) {
++	case WEAPONSPECIAL_GRENADE_LAUNCHER:
++	case WEAPONSPECIAL_GRENADE_GUN: return MI_GRENADE;
++	case WEAPONSPECIAL_FLARE: return MI_TEARGAS;
++	case WEAPONSPECIAL_HOMING: return MI_MISSILE;
++	default: return -1;
++	}
++}
++
++int32
++ThrownModel(int32 weapon)
++{
++	// (an Orthros weapon thrown as one of the game's — grenades, remote charges, tear gas, molotovs —: its own model in
++	// flight, its base's behaviour)
++	if (Orthros(weapon) == nil)
++		return -1;
++	switch (BaseWeaponType(weapon)) {
++	case WEAPONTYPE_GRENADE:
++	case WEAPONTYPE_DETONATOR_GRENADE:
++	case WEAPONTYPE_TEARGAS:
++	case WEAPONTYPE_MOLOTOV: {
++		const int32 model = CWeaponInfo::GetWeaponInfo((eWeaponType)weapon)->m_nModelId;
++		return model > 0 ? model : -1;
++	}
++	default:
++		return -1;
++	}
++}
++
++// (a homing rocket's target: the one the shooter locks on, else the nearest vehicle — or ped — within 25 degrees of
++// `front` and 150 m)
++static CEntity *
++HomingTarget(CEntity *shooter, const CVector &pos, const CVector &front)
++{
++	if (shooter->IsPed() && ((CPed *)shooter)->m_pPointGunAt)
++		return ((CPed *)shooter)->m_pPointGunAt;
++	CEntity *near[32];
++	int16 n = 0;
++	CWorld::FindObjectsInRange(pos, 150.0f, false, &n, ARRAY_SIZE(near), near, false, true, true, false, false);
++	CEntity *best = nil;
++	float bestScore = 0.0f;
++	for (int32 i = 0; i < n; i++) {
++		CEntity *e = near[i];
++		if (e == shooter || (shooter->IsPed() && ((CPed *)shooter)->m_pMyVehicle == e) ||
++		    (e->IsPed() && ((CPed *)e)->DyingOrDead()))
++			continue;
++		CVector to = e->GetPosition() - pos;
++		const float d = to.Magnitude();
++		if (d < 3.0f)
++			continue;
++		const float cosine = DotProduct(to, front) / d;
++		if (cosine < 0.906f) // (25 degrees)
++			continue;
++		// (vehicles first, the nearest to the line)
++		const float score = cosine + (e->IsVehicle() ? 1.0f : 0.0f) - d / 1000.0f;
++		if (best == nil || score > bestScore) {
++			best = e;
++			bestScore = score;
++		}
++	}
++	return best;
++}
++
++bool
++LaunchProjectile(CEntity *shooter, int32 weapon, const CVector &pos, CMatrix &matrix, CVector &velocity, int32 &time,
++                 float &elasticity, bool &gravity)
++{
++	const int32 special = WeaponSpecial(weapon);
++	if (LaunchedModel(weapon) < 0)
++		return false;
++	// (where the player aims — the crosshair's line with the mouse's camera, else the camera's front —, else the
++	// shooter's forward; on an arc)
++	CVector front = shooter->GetForward();
++	if (shooter->IsPed() && ((CPed *)shooter)->IsPlayer()) {
++		front = TheCamera.Cams[TheCamera.ActiveCam].Front;
++		if (TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCam()) {
++			CVector source, target;
++			TheCamera.Find3rdPersonCamTargetVector(100.0f, shooter->GetPosition(), source, target);
++			if ((target - pos).MagnitudeSqr() > 1.0f)
++				front = target - pos;
++		}
++	}
++	front.Normalise();
++	CVector up(0.0f, 0.0f, 1.0f);
++	CVector right = CrossProduct(front, up);
++	if (right.MagnitudeSqr() < 0.01f)
++		right = CVector(1.0f, 0.0f, 0.0f);
++	right.Normalise();
++	matrix.GetForward() = front;
++	matrix.GetRight() = right;
++	matrix.GetUp() = CrossProduct(right, front);
++	matrix.GetPosition() = pos;
++	time = CTimer::GetTimeInMilliseconds() + LAUNCHED_LIFE_MS;
++	if (special == WEAPONSPECIAL_HOMING) {
++		// (a rocket: the game's speed, no gravity — it speeds up as the game's do —)
++		velocity = 0.35f * front;
++		gravity = false;
++		elasticity = 0.75f;
++		return true;
++	}
++	// (a 40 mm grenade at about 45 m/s, a flare at 40: the game's speeds are per 1/50 s)
++	const float speed = Grenade(special) ? 0.9f : 0.8f;
++	velocity = speed * front + CVector(0.0f, 0.0f, 0.05f);
++	gravity = true;
++	elasticity = special == WEAPONSPECIAL_FLARE ? 0.2f : 0.3f;
++	return true;
++}
++
++void
++ProjectileMade(int32 slot)
++{
++	if (slot < 0 || slot >= NUM_PROJECTILES)
++		return;
++	launched[slot].landed = launched[slot].ignite = false;
++	if (launched[slot].target)
++		launched[slot].target->CleanUpOldReference(&launched[slot].target);
++	launched[slot].target = nil;
++	CProjectileInfo &info = gaProjectileInfo[slot];
++	CProjectile *p = CProjectileInfo::ms_apProjectile[slot];
++	if (p && info.m_pSource && WeaponSpecial(info.m_eWeaponType) == WEAPONSPECIAL_HOMING) {
++		CVector front = p->GetMoveSpeed();
++		front.Normalise();
++		launched[slot].target = HomingTarget(info.m_pSource, p->GetPosition(), front);
++		if (launched[slot].target)
++			launched[slot].target->RegisterReference(&launched[slot].target);
++	}
++}
++
++// (a ped within reach of a projectile's point but its shooter: hit)
++static bool
++PedHit(const CVector &pos, CEntity *shooter, float reach)
++{
++	CEntity *near[8];
++	int16 n = 0;
++	CWorld::FindObjectsInRange(pos, reach, false, &n, ARRAY_SIZE(near), near, false, false, true, false, false);
++	for (int32 i = 0; i < n; i++)
++		if (near[i] != shooter && !((CPed *)near[i])->DyingOrDead())
++			return true;
++	return false;
++}
++
++bool
++UpdateLaunched(int32 i)
++{
++	CProjectileInfo &info = gaProjectileInfo[i];
++	CProjectile *p = CProjectileInfo::ms_apProjectile[i];
++	const int32 special = WeaponSpecial(info.m_eWeaponType);
++	if (p == nil || LaunchedModel(info.m_eWeaponType) < 0)
++		return false;
++	const CVector pos = p->GetPosition();
++	const uint32 now = CTimer::GetTimeInMilliseconds();
++	// (clear of its shooter's own body first)
++	const bool away = info.m_pSource == nil || (info.m_vecPos - info.m_pSource->GetPosition()).MagnitudeSqr() >= 1.0f;
++	CWorld::pIgnoreEntity = p;
++	const bool blocked = away && (p->bHasCollided || !CWorld::GetIsLineOfSightClear(info.m_vecPos, pos, true, true, true, true, false, false));
++	CWorld::pIgnoreEntity = nil;
++	if (special == WEAPONSPECIAL_HOMING) {
++		// (a homing rocket: the game's smoke; its speed growing as the game's rockets', turned a little each frame
++		// towards its target — 6 degrees a frame at most —; the blast where it hits)
++		CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, info.m_vecPos, pos, CVector(0.0f, 0.0f, 0.0f), 0.7f, nil, 0.0f, 0, 0, 0, 3000);
++		CVector v = p->GetMoveSpeed();
++		float speed = Min(v.Magnitude() * 1.07f, 2.5f);
++		CEntity *target = launched[i].target;
++		if (target && speed > 0.0f) {
++			CVector want = target->GetPosition() - pos;
++			want.Normalise();
++			CVector dir = v;
++			dir.Normalise();
++			CVector turned = dir + 0.1f * want;
++			turned.Normalise();
++			v = speed * turned;
++			// (its nose along its course)
++			CMatrix &m = p->GetMatrix();
++			m.GetForward() = turned;
++			CVector right = CrossProduct(turned, CVector(0.0f, 0.0f, 1.0f));
++			if (right.MagnitudeSqr() > 0.0001f) {
++				right.Normalise();
++				m.GetRight() = right;
++				m.GetUp() = CrossProduct(right, turned);
++			}
++		} else if (speed > 0.0f)
++			v *= speed / v.Magnitude();
++		p->SetMoveSpeed(v);
++		const bool reached = target && (target->GetPosition() - pos).MagnitudeSqr() < SQR(target->IsVehicle() ? 2.5f : 1.0f);
++		if (blocked || reached || now > info.m_nExplosionTime) {
++			CProjectileInfo::RemoveProjectile(&info, p);
++			return true;
++		}
++	} else if (Grenade(special)) {
++		// (a 40 mm grenade: a thin trail, the blast where it hits — a ped, a wall, the ground —, or at its time's end)
++		CParticle::AddParticlesAlongLine(PARTICLE_GUNSMOKE2, info.m_vecPos, pos, CVector(0.0f, 0.0f, 0.0f), 0.5f, nil, 0.02f);
++		if (blocked || (away && PedHit(pos, info.m_pSource, 0.8f)) || now > info.m_nExplosionTime) {
++			CProjectileInfo::RemoveProjectile(&info, p);
++			return true;
++		}
++	} else {
++		// (a flare: a red light and a corona, red smoke; a ped it reaches in flight catches fire; landed, it burns where
++		// it lies, then goes out)
++		CPointLights::AddLight(CPointLights::LIGHT_POINT, pos, CVector(0.0f, 0.0f, 0.0f), 9.0f, 1.0f, 0.15f, 0.1f,
++		                       CPointLights::FOG_NONE, true);
++		CCoronas::RegisterCorona((uintptr)p, 255, 40, 30, 255, pos, 0.9f, 200.0f, CCoronas::TYPE_STAR, CCoronas::FLARE_NONE,
++		                         CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
++		static const RwRGBA red = { 255, 70, 60, 255 };
++		if ((now & 0x3F) < 32)
++			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, pos, CVector(0.0f, 0.0f, 0.02f), nil, 0.15f, red);
++		if (!launched[i].landed) {
++			CParticle::AddParticlesAlongLine(PARTICLE_FLAME, info.m_vecPos, pos, CVector(0.0f, 0.0f, 0.0f), 0.4f, nil, 0.04f, red);
++			if (away && PedHit(pos, info.m_pSource, 0.9f)) {
++				launched[i].ignite = true;
++				CProjectileInfo::RemoveProjectile(&info, p);
++				return true;
++			}
++			if (blocked || p->m_vecMoveSpeed.MagnitudeSqr() < SQR(0.02f)) {
++				launched[i].landed = true;
++				info.m_nExplosionTime = now + FLARE_BURN_MS;
++				p->m_vecMoveSpeed *= 0.2f;
++			}
++		} else
++			CParticle::AddParticle(PARTICLE_FLAME, pos, CVector(0.0f, 0.0f, 0.01f), nil, 0.12f, red);
++		if (now > info.m_nExplosionTime) {
++			CProjectileInfo::RemoveProjectile(&info, p);
++			return true;
++		}
++	}
++	info.m_vecPos = p->GetPosition();
++	return true;
++}
++
++bool
++LaunchedBlast(CProjectileInfo *info, const CVector &pos)
++{
++	const int32 slot = info - gaProjectileInfo;
++	switch (WeaponSpecial(info->m_eWeaponType)) {
++	case WEAPONSPECIAL_GRENADE_LAUNCHER:
++	case WEAPONSPECIAL_GRENADE_GUN:
++		CExplosion::AddExplosion(nil, info->m_pSource, EXPLOSION_GRENADE, pos, 0);
++		return true;
++	case WEAPONSPECIAL_HOMING:
++		CExplosion::AddExplosion(nil, info->m_pSource, EXPLOSION_ROCKET, pos, 0);
++		return true;
++	case WEAPONSPECIAL_FLARE:
++		// (a ped hit in flight: set on fire — the molotov's fire, as a shared world shows a blast —; landed: it goes out)
++		if (slot >= 0 && slot < NUM_PROJECTILES && launched[slot].ignite)
++			CExplosion::AddExplosion(nil, info->m_pSource, EXPLOSION_MOLOTOV, pos, 0);
++		return true;
++	default:
++		return false;
++	}
++}
++
++bool
++LauncherInHand(CPed *ped)
++{
++	return ped && ped->IsPlayer() && !ped->InVehicle() && WeaponSpecial(ped->GetWeapon()->m_eWeaponType) == WEAPONSPECIAL_GRENADE_LAUNCHER;
++}
++
++bool
++PlayerLauncherInHand()
++{
++	return LauncherInHand(FindPlayerPed());
++}
++
++bool
++FireLauncher(CPed *ped)
++{
++	if (!LauncherInHand(ped) || ped->DyingOrDead())
++		return false;
++	CWeapon &weapon = *ped->GetWeapon();
++	static uint32 ready; // (one grenade a second and a half: its reload)
++	const uint32 now = CTimer::GetTimeInMilliseconds();
++	if (weapon.m_nLauncherRounds == 0 || now < ready)
++		return false;
++	// (from under the barrel: ahead of the ped at its hands' height, as its rifle is held; a wall in the way takes the
++	// blast at once)
++	const CVector source = ped->GetPosition() + 0.7f * ped->GetForward() + 0.15f * ped->GetRight() + CVector(0.0f, 0.0f, 0.45f);
++	if (!CWorld::GetIsLineOfSightClear(ped->GetPosition() + CVector(0.0f, 0.0f, 0.45f), source, true, true, false, true, false, false, false))
++		CExplosion::AddExplosion(nil, ped, EXPLOSION_GRENADE, source, 0);
++	else if (!CProjectileInfo::AddProjectile(ped, weapon.m_eWeaponType, source, 0.0f))
++		return false;
++	weapon.m_nLauncherRounds--;
++	ready = now + 1500;
++	// (its report: the shotgun's, as low as a launcher's)
++	DMAudio.PlayOneShot(ped->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, (float)WEAPONTYPE_SHOTGUN);
++	CParticle::AddParticle(PARTICLE_GUNSMOKE2, source, 0.05f * ped->GetForward(), nil, 0.3f);
++	return true;
++}
++
++void
++PlayerLauncher(CPed *ped, CPad *pad)
++{
++	// (the game's look-behind on foot — the middle mouse button, Caps Lock, a pad's right stick — fires it)
++	if (pad && LauncherInHand(ped) && !pad->ArePlayerControlsDisabled() && pad->NewState.RightShock && !pad->OldState.RightShock)
++		FireLauncher(ped);
++}
++
++void
++Extinguish(CEntity *shooter, const CVector &source)
++{
++	// (where the shooter aims — the camera's line for the player —: a white spray, the fires within its reach put out)
++	CVector front = shooter->GetForward();
++	if (shooter->IsPed() && ((CPed *)shooter)->IsPlayer())
++		front = TheCamera.Cams[TheCamera.ActiveCam].Front;
++	front.Normalise();
++	for (int32 k = 0; k < 3; k++) {
++		const CVector speed = (0.25f + 0.05f * k) * front + CVector(CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
++		                                                             CGeneral::GetRandomNumberInRange(-0.02f, 0.02f), 0.01f);
++		CParticle::AddParticle(PARTICLE_EXTINGUISH_STEAM, source, speed, nil, 0.2f);
++		CParticle::AddParticle(PARTICLE_STEAM_NY, source + 0.3f * front, 0.5f * speed, nil, 0.15f);
++	}
++	for (float d = 1.0f; d <= 6.0f; d += 1.25f)
++		gFireManager.ExtinguishPoint(source + d * front, 1.5f + 0.25f * d);
++}
++
++bool
++ShotEffects(int32 weapon, const CVector &source, const CVector &ahead)
++{
++	switch (WeaponSpecial(weapon)) {
++	case WEAPONSPECIAL_NAILS:
++		// (nails: compressed air, no flash, no case — a breath of dust)
++		CParticle::AddParticle(PARTICLE_GUNSMOKE2, source, 0.03f * ahead, nil, 0.01f);
++		return true;
++	case WEAPONSPECIAL_BLACK_POWDER:
++		// (black powder: a cloud of white smoke ahead of the muzzle, the flash as a rifle's)
++		for (int32 k = 0; k < 6; k++)
++			CParticle::AddParticle(PARTICLE_STEAM_NY, source + (0.15f * k) * ahead,
++			                       CVector(0.02f * ahead.x, 0.02f * ahead.y, 0.01f + 0.004f * k), nil, 0.3f + 0.08f * k);
++		return false;
++	default:
++		return false;
++	}
++}
++
+ }
+ #endif
+diff --git a/src/extras/orthros_weapons.h b/src/extras/orthros_weapons.h
+index 92cb7254..361afea8 100644
+--- a/src/extras/orthros_weapons.h
++++ b/src/extras/orthros_weapons.h
+@@ -4,10 +4,22 @@
+ // weapon's name (the game's own text when it has one, else Orthros' in English and French), its kind (the game's weapon
+ // slot), its figures read from the game's own data (data/weapon.dat, as CWeaponInfo holds it once loaded), what the
+ // arsenal gives of it, its own model and the HUD's icon.
++// Also Orthros' weapons beyond the game's 37 (WEAPONTYPE_ORTHROS_FIRST..., WeaponType.h), read from Orthros' mods'
++// data/orthros/weapons.dat (tools/re3/mods.py; their models in a CD image of the mods): a line a weapon — its type's
++// number, the columns of the game's weapon.dat and its own fields: its model's definition (an IDE's weap line: ids
++// 6500-6699), the game's weapon it acts as, the one whose sounds it makes, what the arsenal gives, its names in English
++// and French, what is special about it (a grenade launcher under the barrel, a flare, nails, black powder) —; the
++// game's types unchanged when the file is not there.
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "common.h"
+ 
++class CEntity;
++class CMatrix;
++class CPed;
++class CPad;
++class CProjectileInfo;
++
+ namespace OrthrosExtras
+ {
+ 	// A weapon's figures: a shot's damage (health points: a bullet's, a shotgun's pellets all counted — `pellets`, the
+@@ -47,5 +59,53 @@ namespace OrthrosExtras
+ 	// The HUD's icon (the fist's for the fists) drawn in a box (the screen's pixels), as the HUD draws it; false when the
+ 	// weapon's model is not loaded (a weapon carried has its model; another's is the caller's to ask of the streaming).
+ 	bool DrawWeaponIcon(int32 type, float left, float top, float right, float bottom, uint8 alpha = 255);
++
++	// Orthros' weapons: their models (the CD images' directories name them: CFileLoader::LoadLevel, before the streaming
++	// starts) and their types (CWeaponInfo::Initialise, after the game's data/weapon.dat).
++	void LoadOrthrosWeaponModels();
++	void LoadOrthrosWeapons();
++	// What is special about a weapon (WEAPONSPECIAL_*): an Orthros weapon's, from its data; none for the game's.
++	//   GRENADE_LAUNCHER: a 40 mm grenade launcher under its barrel (its rounds `launcherRounds` given with it, fired
++	//                     with the game's look-behind key on foot: an arc, the blast where it lands);
++	//   FLARE:            a flare instead of a bullet (a red light and smoke on an arc, burning where it lands, a
++	//                     ped it hits set on fire);
++	//   NAILS:            nails instead of bullets (no flash, no case thrown, the compressed air's sound);
++	//   BLACK_POWDER:     a musket's shot (a cloud of white smoke at the muzzle);
++	//   GRENADE_GUN:      a grenade launcher's own fire: 40 mm grenades on an arc, the blast where they land;
++	//   HOMING:           a rocket that steers to its target (the one locked on, else the nearest vehicle — or ped — in
++	//                     front when fired);
++	//   EXTINGUISHER:     a fire extinguisher's spray: fires put out, no damage.
++	enum { WEAPONSPECIAL_NONE, WEAPONSPECIAL_GRENADE_LAUNCHER, WEAPONSPECIAL_FLARE, WEAPONSPECIAL_NAILS, WEAPONSPECIAL_BLACK_POWDER,
++	       WEAPONSPECIAL_GRENADE_GUN, WEAPONSPECIAL_HOMING, WEAPONSPECIAL_EXTINGUISHER };
++	int32 WeaponSpecial(int32 type);
++	// What is special about it in a few words for the lists (UTF-8, the game's language; "" none): the arsenal's cards.
++	const char *WeaponSpecialNote(int32 type);
++	int32 WeaponLauncherRounds(int32 type);
++	// The number of Orthros' weapons the data declares (the checks').
++	int32 NumOrthrosWeapons();
++
++	// Their projectiles (CProjectileInfo's, by their launcher's type): a grenade launcher's grenade and a flare — their
++	// models (the game's grenade, its tear gas canister for a flare; -1 for another weapon), their start (true: the
++	// launcher's, its flight set), a slot made, each frame's flight (true: Orthros' own, done), their end (true:
++	// Orthros' own — the grenade's blast, a flare's fire on a ped it hit —).
++	int32 LaunchedModel(int32 weapon);
++	// An Orthros weapon thrown as one of the game's (a satchel charge…): its own model in flight (-1: another weapon).
++	int32 ThrownModel(int32 weapon);
++	bool LaunchProjectile(CEntity *shooter, int32 weapon, const CVector &pos, CMatrix &matrix, CVector &velocity, int32 &time,
++	                      float &elasticity, bool &gravity);
++	void ProjectileMade(int32 slot);
++	bool UpdateLaunched(int32 slot);
++	bool LaunchedBlast(CProjectileInfo *info, const CVector &pos);
++	// A grenade launcher in the player's hands on foot (the camera's look-behind then its own), the player's input each
++	// frame (CPlayerPed::ProcessPlayerWeapon), a grenade fired (true: one left the barrel, or blew up against a wall).
++	bool LauncherInHand(CPed *ped);
++	bool PlayerLauncherInHand();
++	void PlayerLauncher(CPed *ped, CPad *pad);
++	bool FireLauncher(CPed *ped);
++	// A shot's own effects at the muzzle (`ahead`: the shot's direction): true when they replace the game's flash and
++	// case (nails), false when added to them (black powder's smoke) or none.
++	bool ShotEffects(int32 weapon, const CVector &source, const CVector &ahead);
++	// A fire extinguisher's spray from `source` (CWeapon::Fire: instead of the flamethrower's flames).
++	void Extinguish(CEntity *shooter, const CVector &source);
+ }
+ #endif
+diff --git a/src/peds/Ped.cpp b/src/peds/Ped.cpp
+index b944f760..13b275f2 100644
+--- a/src/peds/Ped.cpp
++++ b/src/peds/Ped.cpp
+@@ -20,6 +20,9 @@
+ #include "Shadows.h"
+ #include "Weather.h"
+ #include "ZoneCull.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ #include "Population.h"
+ #include "Pad.h"
+ #include "Phones.h"
+@@ -1150,7 +1153,7 @@ CPed::MoveHeadToLook(void)
+ 		bool handFreeToMove = false;
+ 		AnimationId animToPlay = ANIM_STD_NUM;
+ 
+-		if (!GetWeapon()->IsType2Handed() && GetWeapon()->m_eWeaponType != WEAPONTYPE_ROCKETLAUNCHER)
++		if (!GetWeapon()->IsType2Handed() && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_ROCKETLAUNCHER)
+ 			handFreeToMove = true;
+ 
+ 		if (IsPlayer() && handFreeToMove) {
+@@ -1499,7 +1502,7 @@ CPed::CalculateNewVelocity(void)
+ 		(bIsDucking && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_REAL_1ST_PERSON)) || 
+ 		FindPlayerPed()->bIsPlayerAiming &&
+ 		(
+-			GetWeapon()->m_eWeaponType == WEAPONTYPE_PYTHON
++			BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_PYTHON
+ 		)
+ #else
+ 	if ((!TheCamera.Cams[TheCamera.ActiveCam].GetWeaponFirstPersonOn() && !TheCamera.Cams[0].Using3rdPersonMouseCam())
+@@ -4793,6 +4796,9 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
+ 		GetWeapon(slot).Reload();
+ 		if (GetWeapon(slot).m_eWeaponState == WEAPONSTATE_OUT_OF_AMMO && GetWeapon(slot).m_nAmmoTotal > 0)
+ 			GetWeapon(slot).m_eWeaponState = WEAPONSTATE_READY;
++#ifdef ORTHROS_EXTRAS
++		GetWeapon(slot).m_nLauncherRounds = Max(GetWeapon(slot).m_nLauncherRounds, OrthrosExtras::WeaponLauncherRounds(weaponType));
++#endif
+ 	} else {
+ 		if (HasWeaponSlot(slot)) {
+ 			if (CWeaponInfo::IsWeaponSlotAmmoMergeable(slot))
+@@ -4906,7 +4912,7 @@ CPed::RemoveWeaponWhenEnteringVehicle(void)
+ #ifdef FIRING_AND_AIMING
+ 	if (IsPlayer() && ((CPlayerPed*)this)->GetPlayerInfoForThisPlayerPed()->m_bDriveByAllowed) {
+ 		if (!CDarkel::FrenzyOnGoing() && HasWeaponSlot(3) && GetWeapon(3).m_nAmmoTotal > 0 && 
+-			(GetWeapon()->m_eWeaponType == WEAPONTYPE_COLT45 || GetWeapon(5).m_nAmmoTotal <= 0)) {
++			(BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_COLT45 || GetWeapon(5).m_nAmmoTotal <= 0)) {
+ 
+ 			if (m_storedWeapon == WEAPONTYPE_UNIDENTIFIED)
+ 				m_storedWeapon = GetWeapon()->m_eWeaponType;
+@@ -9899,7 +9905,12 @@ CPed::Load(uint8*& buf)
+ 	for (int i = 0; i < 10; i++) { // has to be hardcoded
+ 		bufWeapon.Load(buf);
+ 
++#ifdef ORTHROS_EXTRAS
++		// (a type the data no longer declares — an Orthros weapon removed —: none)
++		if (bufWeapon.m_eWeaponType != WEAPONTYPE_UNARMED && IsWeaponType(bufWeapon.m_eWeaponType)) {
++#else
+ 		if (bufWeapon.m_eWeaponType != WEAPONTYPE_UNARMED) {
++#endif
+ 			int modelId = CWeaponInfo::GetWeaponInfo(bufWeapon.m_eWeaponType)->m_nModelId;
+ 			if (modelId != -1) {
+ 				CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
+@@ -9910,6 +9921,9 @@ CPed::Load(uint8*& buf)
+ 				CStreaming::LoadAllRequestedModels(false);
+ 			}
+ 			GiveWeapon(bufWeapon.m_eWeaponType, bufWeapon.m_nAmmoTotal, false);
++#ifdef ORTHROS_EXTRAS
++			GetWeapon(GetWeaponSlot(bufWeapon.m_eWeaponType)).m_nLauncherRounds = bufWeapon.m_nLauncherRounds; // (as saved)
++#endif
+ 		}
+ 	}
+ 	SkipSaveBuf(buf, 252);
+diff --git a/src/peds/PedAI.cpp b/src/peds/PedAI.cpp
+index 0d3047de..e774e636 100644
+--- a/src/peds/PedAI.cpp
++++ b/src/peds/PedAI.cpp
+@@ -1601,7 +1601,7 @@ CPed::ProcessObjective(void)
+ 								}
+ 							} else {
+ 								eWeaponType weaponType = GetWeapon()->m_eWeaponType;
+-								if (weaponType != WEAPONTYPE_UNARMED && weaponType != WEAPONTYPE_BASEBALLBAT)
++								if (weaponType != WEAPONTYPE_UNARMED && BaseWeaponType(weaponType) != WEAPONTYPE_BASEBALLBAT)
+ 									SetCurrentWeapon(WEAPONTYPE_UNARMED);
+ 
+ 								CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_PARTIAL_FUCKU, 8.0f);
+@@ -2131,10 +2131,10 @@ CPed::SelectGunIfArmed(void)
+ 		if (GetWeapon(i).m_nAmmoTotal > 0) {
+ 			eWeaponType weaponType = GetWeapon(i).m_eWeaponType;
+ 
+-			if (weaponType == WEAPONTYPE_COLT45 || weaponType == WEAPONTYPE_UZI || weaponType == WEAPONTYPE_MP5 || weaponType == WEAPONTYPE_M4 ||
+-				weaponType == WEAPONTYPE_COLT45 || weaponType == WEAPONTYPE_PYTHON || weaponType == WEAPONTYPE_SHOTGUN ||
+-				weaponType == WEAPONTYPE_SPAS12_SHOTGUN || weaponType == WEAPONTYPE_STUBBY_SHOTGUN ||
+-				weaponType == WEAPONTYPE_ROCKETLAUNCHER || weaponType == WEAPONTYPE_SNIPERRIFLE || weaponType == WEAPONTYPE_FLAMETHROWER) {
++			if (BaseWeaponType(weaponType) == WEAPONTYPE_COLT45 || BaseWeaponType(weaponType) == WEAPONTYPE_UZI || BaseWeaponType(weaponType) == WEAPONTYPE_MP5 || BaseWeaponType(weaponType) == WEAPONTYPE_M4 ||
++				BaseWeaponType(weaponType) == WEAPONTYPE_COLT45 || BaseWeaponType(weaponType) == WEAPONTYPE_PYTHON || BaseWeaponType(weaponType) == WEAPONTYPE_SHOTGUN ||
++				BaseWeaponType(weaponType) == WEAPONTYPE_SPAS12_SHOTGUN || BaseWeaponType(weaponType) == WEAPONTYPE_STUBBY_SHOTGUN ||
++				BaseWeaponType(weaponType) == WEAPONTYPE_ROCKETLAUNCHER || BaseWeaponType(weaponType) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(weaponType) == WEAPONTYPE_FLAMETHROWER) {
+ 				SetCurrentWeapon(i);
+ 				return true;
+ 			}
+@@ -6721,7 +6721,7 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
+ 			}
+ 			if (bObstacleShowedUpDuringKillObjective) {
+ 				if (m_nPedType == PEDTYPE_COP) {
+-					if (GetWeapon()->m_eWeaponType > WEAPONTYPE_COLT45
++					if (BaseWeaponType(GetWeapon()->m_eWeaponType) > WEAPONTYPE_COLT45
+ 						|| m_fleeFrom && m_fleeFrom->IsObject()) {
+ 						wepRangeAdjusted = 6.0f;
+ 					} else if (m_fleeFrom && m_fleeFrom->IsVehicle()) {
+diff --git a/src/peds/PedFight.cpp b/src/peds/PedFight.cpp
+index c0c85c37..5fc23637 100644
+--- a/src/peds/PedFight.cpp
++++ b/src/peds/PedFight.cpp
+@@ -233,7 +233,7 @@ CPed::PointGunAt(void)
+ 	}
+ 
+ #ifdef FIRING_AND_AIMING // correct animation position when aiming a MP5/UZI in vehicle
+-	if (InVehicle() && (GetWeapon()->m_eWeaponType == WEAPONTYPE_MP5 || GetWeapon()->m_eWeaponType == WEAPONTYPE_UZI))
++	if (InVehicle() && (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MP5 || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_UZI))
+ 		animLoopStart += 0.05f;
+ #endif
+ 
+@@ -313,7 +313,7 @@ CPed::SetAttack(CEntity *victim)
+ 		return;
+ 	}
+ 
+-	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED || curWeapon->IsFlagSet(WEAPONFLAG_FIGHTMODE) || GetWeapon()->m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE) {
++	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED || curWeapon->IsFlagSet(WEAPONFLAG_FIGHTMODE) || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BRASSKNUCKLE) {
+ 		if (IsPlayer() ||
+ 			(m_nPedState != PED_FIGHT && m_nMoveState != PEDMOVE_NONE && m_nMoveState != PEDMOVE_STILL
+ 				&& !(m_pedStats->m_flags & STAT_SHOPPING_BAGS) && curWeapon->IsFlagSet(WEAPONFLAG_PARTIALATTACK))) {
+@@ -418,7 +418,7 @@ CPed::SetAttack(CEntity *victim)
+ 			CPad::GetPad(0)->ResetAverageWeapon();
+ 
+ 		uint8 pointBlankStatus;
+-		if ((curWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT || GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER)
++		if ((curWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER)
+ 			&& TheCamera.PlayerWeaponMode.Mode != CCam::MODE_M16_1STPERSON
+ 			&& TheCamera.PlayerWeaponMode.Mode != CCam::MODE_M16_1STPERSON_RUNABOUT
+ 			&& TheCamera.PlayerWeaponMode.Mode != CCam::MODE_SNIPER
+@@ -505,7 +505,7 @@ CPed::SetAttack(CEntity *victim)
+ 		return;
+ 	}
+ 
+-	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT && victimPed->m_nPedState == PED_GETUP)
++	if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT && victimPed->m_nPedState == PED_GETUP)
+ 		SetWaitState(WAITSTATE_SURPRISE, nil);
+ 
+ 	SetLookFlag(victim, true, true);
+@@ -909,11 +909,11 @@ CPed::Attack(void)
+ 			m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
+ 	}
+ 
+-	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_CHAINSAW
++	if (BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_CHAINSAW
+ 		|| !meleeAttackStarted && delayBetweenAnimAndFire - 0.5f >= weaponAnimAssoc->currentTime
+ 		|| weaponAnimAssoc->currentTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire) {
+ 
+-		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW) {
++		if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW) {
+ 			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_IDLE, 0.0f);
+ 		} else if (weaponAnimTime <= delayBetweenAnimAndFire || weaponAnimTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire || !weaponAnimAssoc->IsRunning()) {
+ 			if (weaponAnimAssoc->speed < 1.0f)
+@@ -937,8 +937,8 @@ CPed::Attack(void)
+ 			
+ 			GetWeapon()->Fire(this, &firePos);
+ 
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE ||
+-				GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS) {
++			if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MOLOTOV || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_GRENADE || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE ||
++				BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_TEARGAS) {
+ 				RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nModelId);
+ 			}
+ 			if (GetWeapon()->m_nAmmoTotal == 0 && ourWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE && FindPlayerPed() != this) {
+@@ -1030,7 +1030,7 @@ CPed::Attack(void)
+ 	}
+ 
+ 	if (IsPlayer()) {
+-		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT || GetWeapon()->m_eWeaponType == WEAPONTYPE_GOLFCLUB || GetWeapon()->m_eWeaponType == WEAPONTYPE_KATANA) {
++		if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_GOLFCLUB || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_KATANA) {
+ 			float loopEndWithDelay = animLoopEnd;
+ 			if (loopEndWithDelay >= 98.0f)
+ 				loopEndWithDelay = (14.0f / 30.0f) + delayBetweenAnimAndFire;
+@@ -1060,7 +1060,7 @@ CPed::Attack(void)
+ 			if (GetReloadAnim(ourWeapon) && !reloadAnimAssoc) {
+ 				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload) {
+ #ifdef FIRING_AND_AIMING // shotgun sound
+-					if (GetWeapon()->m_eWeaponType == WEAPONTYPE_SHOTGUN) {
++					if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_SHOTGUN) {
+ 						CAnimBlendAssociation* newReloadAssoc = CAnimManager::BlendAnimation(
+ 							GetClump(), ourWeapon->m_AnimToPlay,
+ 							bIsDucking ? ANIM_WEAPON_CROUCHFIRE : ANIM_WEAPON_FIRE,
+@@ -1093,12 +1093,12 @@ CPed::Attack(void)
+ 		if (weaponAnimTime - 2.0f * weaponAnimAssoc->timeStep <= animLoopEnd
+ 			&& (bIsAttacking || CTimer::GetTimeInMilliseconds() < m_shootTimer)
+ 			&& (GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING
+-				|| GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)) {
++				|| BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)) {
+ 
+ 			PedOnGroundState pedOnGroundState;
+ 			if (ourWeapon->m_eWeaponFire == WEAPON_FIRE_MELEE &&
+ 				(CGame::nastyGame && ((pedOnGroundState = CheckForPedsOnGroundToAttack(this, nil)) > PED_IN_FRONT_OF_ATTACKER)
+-				|| GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT && pedOnGroundState == NO_PED && bIsStanding && m_pCurSurface && m_pCurSurface->IsVehicle())) {
++				|| BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT && pedOnGroundState == NO_PED && bIsStanding && m_pCurSurface && m_pCurSurface->IsVehicle())) {
+ 
+ 				AnimationId fireAnim = GetFireAnimGround(ourWeapon, false);
+ 				if (weaponAnimAssoc->animId == fireAnim)
+@@ -1151,7 +1151,7 @@ CPed::Attack(void)
+ 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_AK47_BULLET_ECHO, GetWeapon()->m_eWeaponType);
+ 
+ 			// Fun fact: removing this part leds to reloading flamethrower
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER && weaponAnimAssoc->IsRunning()) {
++			if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER && weaponAnimAssoc->IsRunning()) {
+ 				weaponAnimAssoc->flags |= ASSOC_DELETEFADEDOUT;
+ 				weaponAnimAssoc->flags &= ~ASSOC_RUNNING;
+ 				weaponAnimAssoc->blendDelta = -4.0f;
+@@ -1223,7 +1223,7 @@ CPed::StartFightAttack(uint8 buttonPressure)
+ 			tFightMoves[m_curFightMove].animId, 8.0f);
+ 
+ 		if (weaponInfo->m_AnimToPlay == ASSOCGRP_KNIFE && m_curFightMove >= FIGHTMOVE_MELEE1) {
+-			switch (GetWeapon()->m_eWeaponType) {
++			switch (BaseWeaponType(GetWeapon()->m_eWeaponType)) {
+ 				case WEAPONTYPE_SCREWDRIVER:
+ 				case WEAPONTYPE_KNIFE:
+ 					animAssoc->speed = 1.05f;
+@@ -1446,7 +1446,7 @@ CPed::StartFightDefend(uint8 direction, uint8 hitLevel, uint8 unk)
+ 				m_takeAStepAfterAttack = false;
+ 				m_fightButtonPressure = 0;
+ 
+-			} else if (IsPlayer() && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && GetWeapon()->m_eWeaponType != WEAPONTYPE_BRASSKNUCKLE &&
++			} else if (IsPlayer() && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_BRASSKNUCKLE &&
+ 					!CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_FIGHTMODE)) {
+ 				CAnimBlendAssociation *moveAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, tFightMoves[m_curFightMove].animId, 4.0f);
+ 				moveAssoc->SetCurrentTime(0.0f);
+@@ -1545,7 +1545,7 @@ CPed::Fight(void)
+ 	if (m_curFightMove == FIGHTMOVE_SHUFFLE_F && !currentAssoc)
+ 		currentAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FIGHT_SHUFFLE_B);
+ 
+-	if (IsPlayer() && currentAssoc && weapon == WEAPONTYPE_KATANA) {
++	if (IsPlayer() && currentAssoc && BaseWeaponType(weapon) == WEAPONTYPE_KATANA) {
+ 		if (m_curFightMove == FIGHTMOVE_MELEE1 || m_curFightMove == FIGHTMOVE_MELEE2) {
+ 			static float streakDelay = 0.2f;
+ 
+@@ -1638,7 +1638,7 @@ CPed::Fight(void)
+ 			}
+ 		}
+ 
+-	} else if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && GetWeapon()->m_eWeaponType != WEAPONTYPE_BRASSKNUCKLE && !fightWithWeapon) {
++	} else if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_BRASSKNUCKLE && !fightWithWeapon) {
+ 		EndFight(ENDFIGHT_FAST);
+ 
+ 	} else if (m_fightButtonPressure != 0) {
+@@ -1661,7 +1661,7 @@ CPed::Fight(void)
+ 				else
+ 					animAssoc->speed = 0.8f;
+ 			} else {
+-				switch (GetWeapon()->m_eWeaponType) {
++				switch (BaseWeaponType(GetWeapon()->m_eWeaponType)) {
+ 					case WEAPONTYPE_SCREWDRIVER:
+ 					case WEAPONTYPE_KNIFE:
+ 						animAssoc->speed = 1.05f;
+@@ -1737,7 +1737,7 @@ CPed::ChooseAttackAI(uint8 buttonPressure, bool fightWithWeapon)
+ {
+ 	eWeaponType weapon = GetWeapon()->m_eWeaponType;
+ 	CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(weapon);
+-	if (!fightWithWeapon && weapon != WEAPONTYPE_UNARMED && weapon != WEAPONTYPE_BRASSKNUCKLE) {
++	if (!fightWithWeapon && weapon != WEAPONTYPE_UNARMED && BaseWeaponType(weapon) != WEAPONTYPE_BRASSKNUCKLE) {
+ 		return FIGHTMOVE_PUNCH;
+ 	}
+ 
+@@ -1921,14 +1921,14 @@ CPed::ChooseAttackPlayer(uint8 buttonPressure, bool fightWithWeapon)
+ 					if (distToVictim < 0.95f - 0.2f && m_nPedState == PED_FIGHT) {
+ 						choosenMove = FIGHTMOVE_KNEE;
+ 					} else {
+-						if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CLEAVER) {
++						if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CLEAVER) {
+ 							if (distToVictim < 0.85f * weaponInfo->m_fRange)
+ 								choosenMove = FIGHTMOVE_MELEE1;
+ 							else
+ 								choosenMove = FIGHTMOVE_SHUFFLE_F;
+ 						} else {
+ 							float weaponRange = weaponInfo->m_fRange;
+-							if (distToVictim < 0.75f * weaponRange && GetWeapon()->m_eWeaponType != WEAPONTYPE_SCREWDRIVER) {
++							if (distToVictim < 0.75f * weaponRange && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_SCREWDRIVER) {
+ 								if (m_lastFightMove == FIGHTMOVE_MELEE1 && GetFinishingAttackAnim(weaponInfo)) {
+ 									choosenMove = FIGHTMOVE_MELEE2;
+ 								} else if (m_lastFightMove == FIGHTMOVE_MELEE2 && GetFinishingAttackAnim(weaponInfo)) {
+@@ -2021,7 +2021,7 @@ CPed::ChooseAttackPlayer(uint8 buttonPressure, bool fightWithWeapon)
+ 
+ 	} else if (fightWithWeapon) {
+ 		// No enemy, fight with space
+-		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_SCREWDRIVER) {
++		if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_SCREWDRIVER) {
+ 			choosenMove = FIGHTMOVE_MELEE3;
+ 		} else {
+ 			if (m_lastFightMove == FIGHTMOVE_MELEE1 && GetFinishingAttackAnim(weaponInfo)) {
+@@ -2194,7 +2194,7 @@ CPed::FightStrike(CVector &touchedNodePos, bool fightWithWeapon)
+ 	for (int i = 0; i < m_numNearPeds; i++) {
+ 		int8 pedFound = 0;
+ 		nearPed = m_nearPeds[i];
+-		if (!fightWithWeapon && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && GetWeapon()->m_eWeaponType != WEAPONTYPE_BRASSKNUCKLE)
++		if (!fightWithWeapon && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_BRASSKNUCKLE)
+ 			maxDistanceToBeat = nearPed->GetBoundRadius() + radius + 0.1f;
+ 		else
+ 			maxDistanceToBeat = nearPed->GetBoundRadius() + radius;
+@@ -2279,7 +2279,7 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
+ 		fightingWithWeapon = true;
+ 		if (m_curFightMove >= FIGHTMOVE_MELEE1) {
+ 			damageMult = weaponInfo->m_nDamage;
+-			if (m_curFightMove == FIGHTMOVE_MELEE3 && GetWeapon()->m_eWeaponType != WEAPONTYPE_SCREWDRIVER)
++			if (m_curFightMove == FIGHTMOVE_MELEE3 && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_SCREWDRIVER)
+ 				damageMult *= 5;
+ 		}
+ 	}
+@@ -2297,7 +2297,7 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
+ 	int direction = victim->GetLocalDirection(diff);
+ 
+ 	bool brassKnucklePunch = false;
+-	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE) {
++	if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BRASSKNUCKLE) {
+ 		if (m_curFightMove == FIGHTMOVE_PUNCHHOOK || m_curFightMove == FIGHTMOVE_PUNCHJAB || m_curFightMove == FIGHTMOVE_BACKLEFT ||
+ 			m_curFightMove == FIGHTMOVE_STDPUNCH || m_curFightMove == FIGHTMOVE_PUNCH) {
+ 			brassKnucklePunch = true;
+@@ -2308,7 +2308,7 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
+ 
+ 	// Mostly unused. if > 5, ANIM_HIT_BIGSTEP will be run, that's it.
+ 	int unk2;
+-	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && GetWeapon()->m_eWeaponType != WEAPONTYPE_BRASSKNUCKLE &&
++	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_BRASSKNUCKLE &&
+ 		!victim->IsPlayer() && !fightingWithWeapon)
+ 		unk2 = 101;
+ 	else
+@@ -2367,7 +2367,7 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
+ 			float curVictimHealth = victim->m_fHealth;
+ 			if (curVictimHealth > 0.0f
+ 				&& (curVictimHealth < 30.0f && oldVictimHealth > 30.0f
+-					|| weaponType != WEAPONTYPE_UNARMED && weaponType != WEAPONTYPE_BRASSKNUCKLE && IsPlayer()
++					|| weaponType != WEAPONTYPE_UNARMED && BaseWeaponType(weaponType) != WEAPONTYPE_BRASSKNUCKLE && IsPlayer()
+ 					|| victim->m_pedStats->m_flags & STAT_ONE_HIT_KNOCKDOWN || brassKnucklePunch)) {
+ 
+ 				victim->SetFall(0, (AnimationId)(direction + ANIM_STD_HIGHIMPACT_FRONT), 0);
+@@ -2399,8 +2399,8 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
+ 		victim->ApplyMoveForce(moveMult * 0.6 * dir);
+ 	}
+ 
+-	if (weaponType != WEAPONTYPE_KNIFE && weaponType != WEAPONTYPE_MACHETE
+-		&& weaponType != WEAPONTYPE_KATANA && weaponType != WEAPONTYPE_CHAINSAW) {
++	if (BaseWeaponType(weaponType) != WEAPONTYPE_KNIFE && BaseWeaponType(weaponType) != WEAPONTYPE_MACHETE
++		&& BaseWeaponType(weaponType) != WEAPONTYPE_KATANA && BaseWeaponType(weaponType) != WEAPONTYPE_CHAINSAW) {
+ 
+ 		if (victim->m_nPedType == PEDTYPE_COP)
+ 			CEventList::RegisterEvent(EVENT_ASSAULT_POLICE, EVENT_ENTITY_PED, victim, this, 2000);
+@@ -2794,7 +2794,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 		if (damagedBy && damagedBy->IsPed() && ((CPed*)damagedBy)->m_nPedType == PEDTYPE_GANG7)
+ 			return false;
+ 
+-		if ((method == WEAPONTYPE_FLAMETHROWER || method == WEAPONTYPE_MOLOTOV) && CWorld::Players[CWorld::PlayerInFocus].m_bFireproof)
++		if ((BaseWeaponType(method) == WEAPONTYPE_FLAMETHROWER || BaseWeaponType(method) == WEAPONTYPE_MOLOTOV) && CWorld::Players[CWorld::PlayerInFocus].m_bFireproof)
+ 			return false;
+ 
+ #ifdef IMPROVED_MENU_AND_INPUT
+@@ -2829,7 +2829,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 		healthImpact = damage * m_pedStats->m_defendWeakness;
+ 
+ 	if (!IsPlayer() &&
+-		(method == WEAPONTYPE_SCREWDRIVER || method == WEAPONTYPE_KNIFE || (method >= WEAPONTYPE_CLEAVER && method <= WEAPONTYPE_CHAINSAW)))
++		(BaseWeaponType(method) == WEAPONTYPE_SCREWDRIVER || BaseWeaponType(method) == WEAPONTYPE_KNIFE || (BaseWeaponType(method) >= WEAPONTYPE_CLEAVER && BaseWeaponType(method) <= WEAPONTYPE_CHAINSAW)))
+ 		m_bleedCounter = 200;
+ 
+ 	bool detectDieAnim = true;
+@@ -2863,7 +2863,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 	}
+ 
+ 	if (detectDieAnim) {
+-		switch (method) {
++		switch (BaseWeaponType(method)) {
+ 			case WEAPONTYPE_UNARMED:
+ 			case WEAPONTYPE_BRASSKNUCKLE:
+ 				if (bMeleeProof)
+@@ -2912,7 +2912,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 				if (bMeleeProof)
+ 					return false;
+ 
+-				if (method != WEAPONTYPE_KATANA ||
++				if (BaseWeaponType(method) != WEAPONTYPE_KATANA ||
+ 					damagedBy != FindPlayerPed()
+ 					|| FindPlayerPed()->m_nPedState != PED_FIGHT
+ 					|| FindPlayerPed()->m_curFightMove != FIGHTMOVE_MELEE1 && FindPlayerPed()->m_curFightMove != FIGHTMOVE_MELEE2
+@@ -2982,9 +2982,9 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 				bool dontRemoveLimb;
+ 				if (IsPlayer() || bNoCriticalHits)
+ 					dontRemoveLimb = true;
+-				else if (method != WEAPONTYPE_M4 && method != WEAPONTYPE_RUGER && method != WEAPONTYPE_SNIPERRIFLE &&
+-						method != WEAPONTYPE_LASERSCOPE) {
+-					if (method == WEAPONTYPE_SHOTGUN)
++				else if (BaseWeaponType(method) != WEAPONTYPE_M4 && BaseWeaponType(method) != WEAPONTYPE_RUGER && BaseWeaponType(method) != WEAPONTYPE_SNIPERRIFLE &&
++						BaseWeaponType(method) != WEAPONTYPE_LASERSCOPE) {
++					if (BaseWeaponType(method) == WEAPONTYPE_SHOTGUN)
+ 						dontRemoveLimb = CGeneral::GetRandomNumber() & 7;
+ 					else
+ 						dontRemoveLimb = CGeneral::GetRandomNumber() & 15;
+@@ -2992,7 +2992,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 					dontRemoveLimb = false;
+ 
+ 				if (dontRemoveLimb) {
+-					if (method == WEAPONTYPE_SHOTGUN) {
++					if (BaseWeaponType(method) == WEAPONTYPE_SHOTGUN) {
+ 						switch (direction) {
+ 							case 0:
+ 								dieAnim = ANIM_STD_HIGHIMPACT_FRONT;
+diff --git a/src/peds/PedIK.cpp b/src/peds/PedIK.cpp
+index 02030a17..76e1a39d 100644
+--- a/src/peds/PedIK.cpp
++++ b/src/peds/PedIK.cpp
+@@ -308,7 +308,7 @@ CPedIK::PointGunInDirectionUsingArm(float targetYaw, float targetPitch)
+ 	uaPitch = CGeneral::LimitRadianAngle(targetPitch - pitch + DEGTORAD(10.0f));
+ 	LimbMoveStatus uaStatus = MoveLimb(m_upperArmOrient, uaYaw, uaPitch, ms_upperArmInfo);
+ #ifdef FIRING_AND_AIMING // correct hand position when aiming a MP5/UZI in vehicle
+-	if (m_ped->InVehicle() && (m_ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_MP5 || m_ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_UZI)) {
++	if (m_ped->InVehicle() && (BaseWeaponType(m_ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_MP5 || BaseWeaponType(m_ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_UZI)) {
+ 		m_upperArmOrient.yaw += DEGTORAD(5.0f);
+ 		m_upperArmOrient.pitch += DEGTORAD(7.0f);
+ 	}
+@@ -367,7 +367,7 @@ bool
+ CPedIK::PointGunAtPosition(CVector const& position)
+ {
+ 	CVector startPoint;
+-	if (m_ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_SPAS12_SHOTGUN || m_ped->GetWeapon()->m_eWeaponType == WEAPONTYPE_STUBBY_SHOTGUN) {
++	if (BaseWeaponType(m_ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_SPAS12_SHOTGUN || BaseWeaponType(m_ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_STUBBY_SHOTGUN) {
+ 		startPoint = m_ped->GetPosition();
+ 	} else {
+ 		RwV3d armPos;
+diff --git a/src/peds/PlayerPed.cpp b/src/peds/PlayerPed.cpp
+index b07c4894..3c5d38ae 100644
+--- a/src/peds/PlayerPed.cpp
++++ b/src/peds/PlayerPed.cpp
+@@ -1,6 +1,9 @@
+ #include "common.h"
+ #include "mmo.h"
+ #include "orthros_extras.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ 
+ #include "RwHelper.h"
+ #include "PlayerPed.h"
+@@ -310,7 +313,7 @@ bool CPlayerPed::CanUseDriveBy(void)
+ 
+ 	int8 currentWeaponSlot = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nWeaponSlot;
+ 	bool bHaveWeapon = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nWeaponSlot > 2 &&
+-		(GetWeapon()->m_eWeaponType == WEAPONTYPE_COLT45 || currentWeaponSlot == WEAPONSLOT_SUBMACHINEGUN);
++		(BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_COLT45 || currentWeaponSlot == WEAPONSLOT_SUBMACHINEGUN);
+ 
+ 	return bSuitableVehicle && bHaveWeapon && GetUp().z >= 0.2f && bSuitableCamera;
+ }
+@@ -724,7 +727,7 @@ CPlayerPed::DoWeaponSmoothSpray(void)
+ #endif
+ 	if (m_nPedState == PED_ATTACK && !m_pPointGunAt) {
+ 		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+-		switch (GetWeapon()->m_eWeaponType) {
++		switch (BaseWeaponType(GetWeapon()->m_eWeaponType)) {
+ 			case WEAPONTYPE_GOLFCLUB:
+ 			case WEAPONTYPE_NIGHTSTICK:
+ 			case WEAPONTYPE_BASEBALLBAT:
+@@ -852,7 +855,7 @@ CPlayerPed::PlayerControlSniper(CPad *padUsed)
+ 		return;
+ 	}
+ 
+-	int firingRate = GetWeapon()->m_eWeaponType == WEAPONTYPE_LASERSCOPE ? 333 : 266;
++	int firingRate = BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_LASERSCOPE ? 333 : 266;
+ 	if (padUsed->WeaponJustDown() && CTimer::GetTimeInMilliseconds() > GetWeapon()->m_nTimer) {
+ 		CVector firePos(0.0f, 0.0f, 0.6f);
+ 		firePos = GetMatrix() * firePos;
+@@ -887,7 +890,7 @@ CPlayerPed::ProcessWeaponSwitch(CPad *padUsed)
+ #ifdef IMPROVED_MENU_AND_INPUT // You cannot switch weapons during reloading, but you can with the detonator
+ 	if (!m_pPointGunAt && !bDontAllowWeaponChange && GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING) { 
+ #else
+-	if (!m_pPointGunAt && !bDontAllowWeaponChange && GetWeapon()->m_eWeaponType != WEAPONTYPE_DETONATOR) {
++	if (!m_pPointGunAt && !bDontAllowWeaponChange && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_DETONATOR) {
+ #endif
+ 		if (padUsed->CycleWeaponRightJustDown()) {
+ 
+@@ -943,15 +946,15 @@ CPlayerPed::ProcessWeaponSwitch(CPad *padUsed)
+ 	
+ spentAmmoCheck:
+ 	if (CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_eWeaponFire != WEAPON_FIRE_MELEE
+-		&& (!padUsed->GetWeapon() || GetWeapon()->m_eWeaponType != WEAPONTYPE_MINIGUN)) {
++		&& (!padUsed->GetWeapon() || BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_MINIGUN)) {
+ 		if (GetWeapon()->m_nAmmoTotal <= 0) {
+ 			if (TheCamera.PlayerWeaponMode.Mode == CCam::MODE_M16_1STPERSON
+ 				|| TheCamera.PlayerWeaponMode.Mode == CCam::MODE_SNIPER
+ 				|| TheCamera.PlayerWeaponMode.Mode == CCam::MODE_ROCKETLAUNCHER)
+ 				return;
+ 
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR
+-				&& GetWeapon(WEAPONSLOT_PROJECTILE).m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE)
++			if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_DETONATOR
++				&& BaseWeaponType(GetWeapon(WEAPONSLOT_PROJECTILE).m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE)
+ 				m_nSelectedWepSlot = WEAPONSLOT_PROJECTILE;
+ 			else
+ 				m_nSelectedWepSlot = m_currentWeapon - 1;
+@@ -961,11 +964,11 @@ spentAmmoCheck:
+ 				// BUG: m_nSelectedWepSlot and GetWeapon(..) takes slot in VC but they compared them against weapon types in whole condition! jeez
+ #ifdef FIX_BUGS
+ 				if (m_nSelectedWepSlot == WEAPONSLOT_MELEE ||
+-					GetWeapon(m_nSelectedWepSlot).m_nAmmoTotal > 0 && (m_nSelectedWepSlot != WEAPONSLOT_PROJECTILE || GetWeapon(WEAPONSLOT_PROJECTILE).m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE)) {
++					GetWeapon(m_nSelectedWepSlot).m_nAmmoTotal > 0 && (m_nSelectedWepSlot != WEAPONSLOT_PROJECTILE || BaseWeaponType(GetWeapon(WEAPONSLOT_PROJECTILE).m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE)) {
+ #else
+-				if (m_nSelectedWepSlot == WEAPONTYPE_BASEBALLBAT && GetWeapon(WEAPONTYPE_BASEBALLBAT).m_eWeaponType == WEAPONTYPE_BASEBALLBAT
++				if (BaseWeaponType(m_nSelectedWepSlot) == WEAPONTYPE_BASEBALLBAT && BaseWeaponType(GetWeapon(WEAPONTYPE_BASEBALLBAT).m_eWeaponType) == WEAPONTYPE_BASEBALLBAT
+ 					|| GetWeapon(m_nSelectedWepSlot).m_nAmmoTotal > 0
+-					&& m_nSelectedWepSlot != WEAPONTYPE_MOLOTOV && m_nSelectedWepSlot != WEAPONTYPE_GRENADE && m_nSelectedWepSlot != WEAPONTYPE_TEARGAS) {
++					&& BaseWeaponType(m_nSelectedWepSlot) != WEAPONTYPE_MOLOTOV && BaseWeaponType(m_nSelectedWepSlot) != WEAPONTYPE_GRENADE && BaseWeaponType(m_nSelectedWepSlot) != WEAPONTYPE_TEARGAS) {
+ #endif
+ 					goto switchDetectDone;
+ 				}
+@@ -1358,30 +1361,30 @@ CPlayerPed::ProcessAnimGroups(void)
+ 
+ 		if (m_fWalkAngle >= -DEGTORAD(130.0f) && m_fWalkAngle <= DEGTORAD(130.0f)) {
+ 			if (m_fWalkAngle > 0.0f) {
+-				if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
++				if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER)
+ 					groupToSet = ASSOCGRP_ROCKETLEFT;
+-				else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+-					GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+-					GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)
++				else if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW ||
++					BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER ||
++					BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 					groupToSet = ASSOCGRP_CHAINSAWLEFT;
+ 				else
+ 					groupToSet = ASSOCGRP_PLAYERLEFT;
+ 			} else {
+-				if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
++				if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER)
+ 					groupToSet = ASSOCGRP_ROCKETRIGHT;
+-				else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+-					GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+-					GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)
++				else if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW ||
++					BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER ||
++					BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 					groupToSet = ASSOCGRP_CHAINSAWRIGHT;
+ 				else
+ 					groupToSet = ASSOCGRP_PLAYERRIGHT;
+ 			}
+ 		} else {
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
++			if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER)
+ 				groupToSet = ASSOCGRP_ROCKETBACK;
+-			else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+-				GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+-				GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)
++			else if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW ||
++				BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER ||
++				BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 				groupToSet = ASSOCGRP_CHAINSAWBACK;
+ 			else
+ 				groupToSet = ASSOCGRP_PLAYERBACK;
+@@ -1389,22 +1392,22 @@ CPlayerPed::ProcessAnimGroups(void)
+ 	} else
+ #endif
+ 	{
+-		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER) {
++		if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER) {
+ 			groupToSet = ASSOCGRP_PLAYERROCKET;
+ 		} else {
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT
+-				 || GetWeapon()->m_eWeaponType == WEAPONTYPE_MACHETE)
++			if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BASEBALLBAT
++				 || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MACHETE)
+ 				groupToSet = ASSOCGRP_PLAYERBBBAT;
+-			else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+-				GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+-				GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)
++			else if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW ||
++				BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER ||
++				BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 				groupToSet = ASSOCGRP_PLAYERCHAINSAW;
+-			else if (GetWeapon()->m_eWeaponType != WEAPONTYPE_COLT45 && GetWeapon()->m_eWeaponType != WEAPONTYPE_UZI
++			else if (BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_COLT45 && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_UZI
+ 				// I hope this is an inlined function...
+-				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_PYTHON && GetWeapon()->m_eWeaponType != WEAPONTYPE_TEC9
+-				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_SILENCED_INGRAM && GetWeapon()->m_eWeaponType != WEAPONTYPE_MP5
+-				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_GOLFCLUB && GetWeapon()->m_eWeaponType != WEAPONTYPE_KATANA
+-				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_CAMERA) {
++				&& BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_PYTHON && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_TEC9
++				&& BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_SILENCED_INGRAM && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_MP5
++				&& BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_GOLFCLUB && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_KATANA
++				&& BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_CAMERA) {
+ 				if (!GetWeapon()->IsType2Handed()) {
+ 					groupToSet = ASSOCGRP_PLAYER;
+ 				} else {
+@@ -1425,6 +1428,9 @@ CPlayerPed::ProcessAnimGroups(void)
+ void
+ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ {
++#ifdef ORTHROS_EXTRAS
++	OrthrosExtras::PlayerLauncher(this, padUsed); // (an Orthros weapon's grenade launcher, on the look-behind input)
++#endif
+ 	CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+ 	if (m_bHasLockOnTarget && !m_pPointGunAt) {
+ 		TheCamera.ClearPlayerWeaponMode();
+@@ -1478,7 +1484,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 				m_storedWeapon = GetWeapon()->m_eWeaponType;
+ 			SetCurrentWeapon(GetWeapon(5).m_eWeaponType);
+ 		}
+-		else if (currentWeaponSlot == WEAPONSLOT_SUBMACHINEGUN && HasWeaponSlot(3) && GetWeapon(3).m_nAmmoTotal > 0 && GetWeapon(3).m_eWeaponType == WEAPONTYPE_COLT45) {
++		else if (currentWeaponSlot == WEAPONSLOT_SUBMACHINEGUN && HasWeaponSlot(3) && GetWeapon(3).m_nAmmoTotal > 0 && BaseWeaponType(GetWeapon(3).m_eWeaponType) == WEAPONTYPE_COLT45) {
+ 			if (m_storedWeapon == WEAPONTYPE_UNIDENTIFIED)
+ 				m_storedWeapon = GetWeapon()->m_eWeaponType;
+ 			SetCurrentWeapon(GetWeapon(3).m_eWeaponType);
+@@ -1489,13 +1495,13 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 	if (!m_pFire) {
+ 		eWeaponType weapon = GetWeapon()->m_eWeaponType;
+ #if defined FIRING_AND_AIMING && defined FIRST_PERSON
+-		bool bSniperCamera = weapon == WEAPONTYPE_SNIPERRIFLE || weapon == WEAPONTYPE_LASERSCOPE || weapon == WEAPONTYPE_CAMERA;
++		bool bSniperCamera = BaseWeaponType(weapon) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(weapon) == WEAPONTYPE_LASERSCOPE || BaseWeaponType(weapon) == WEAPONTYPE_CAMERA;
+ 
+ 		uint32 slot = CWeaponInfo::GetWeaponInfo(weapon)->m_nWeaponSlot;
+ 		if ((slot == WEAPONSLOT_SHOTGUN || slot == WEAPONSLOT_HANDGUN ||
+ 			slot == WEAPONSLOT_RIFLE || slot == WEAPONSLOT_SUBMACHINEGUN ||
+-			weapon == WEAPONTYPE_M60 || weapon == WEAPONTYPE_MINIGUN ||
+-			weapon == WEAPONTYPE_FLAMETHROWER || weapon == WEAPONTYPE_ROCKETLAUNCHER || bSniperCamera) &&
++			BaseWeaponType(weapon) == WEAPONTYPE_M60 || BaseWeaponType(weapon) == WEAPONTYPE_MINIGUN ||
++			BaseWeaponType(weapon) == WEAPONTYPE_FLAMETHROWER || BaseWeaponType(weapon) == WEAPONTYPE_ROCKETLAUNCHER || bSniperCamera) &&
+ 			m_nMoveState != PEDMOVE_SPRINT) {
+ 
+ 			bool isFrontObstacle = false;
+@@ -1520,7 +1526,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 				ClearWeaponTarget();
+ 			}
+ 
+-			if (padUsed->GetWeapon() && bIsPlayerAiming && weapon != WEAPONTYPE_CAMERA && (weapon != WEAPONTYPE_LASERSCOPE || IsDoomMode())) {
++			if (padUsed->GetWeapon() && bIsPlayerAiming && BaseWeaponType(weapon) != WEAPONTYPE_CAMERA && (BaseWeaponType(weapon) != WEAPONTYPE_LASERSCOPE || IsDoomMode())) {
+ 				if (m_nPedState == PED_ATTACK) {
+ 					m_fAttackButtonCounter *= Pow(0.94f, CTimer::GetTimeStep());
+ 				}
+@@ -1533,13 +1539,13 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 			if ((padUsed->GetTarget() || IsDoomMode()) && bIsPlayerAiming && !cantFire && GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING && !bIsAutoAiming) {
+ 				if (!IsDoomMode()) {
+ #ifdef EX_ROCKET_LAUNCHER_THIRD_PERSON_AIM
+-					if (weapon == WEAPONTYPE_ROCKETLAUNCHER && !bRocketLauncherThirdPersonAiming)
++					if (BaseWeaponType(weapon) == WEAPONTYPE_ROCKETLAUNCHER && !bRocketLauncherThirdPersonAiming)
+ 						TheCamera.SetNewPlayerWeaponMode(CCam::MODE_ROCKETLAUNCHER, 0, 0);
+ 					else
+ #endif
+-					if (weapon == WEAPONTYPE_SNIPERRIFLE || weapon == WEAPONTYPE_LASERSCOPE)
++					if (BaseWeaponType(weapon) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(weapon) == WEAPONTYPE_LASERSCOPE)
+ 						TheCamera.SetNewPlayerWeaponMode(CCam::MODE_SNIPER, 0, 0);
+-					else if (weapon == WEAPONTYPE_CAMERA)
++					else if (BaseWeaponType(weapon) == WEAPONTYPE_CAMERA)
+ 						TheCamera.SetNewPlayerWeaponMode(CCam::MODE_CAMERA, 0, 0);
+ 				}
+ 
+@@ -1548,7 +1554,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 				SetAimFlag(m_fRotationCur);
+ 				m_fFPSMoveHeading = TheCamera.Find3rdPersonQuickAimPitch();
+ 
+-				if (m_nPedState != PED_ATTACK && weapon != WEAPONTYPE_CAMERA) {
++				if (m_nPedState != PED_ATTACK && BaseWeaponType(weapon) != WEAPONTYPE_CAMERA) {
+ 					SetPointGunAt(nil);
+ 
+ 					// ped reaction to aiming
+@@ -1618,7 +1624,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 					TheCamera.Cams[TheCamera.ActiveCam].m_fTargetCameraPosZ = 0.55f;
+ 				} else
+ #endif
+-				if (weapon != WEAPONTYPE_COLT45 && weapon != WEAPONTYPE_TEC9 && weapon != WEAPONTYPE_SILENCED_INGRAM
++				if (BaseWeaponType(weapon) != WEAPONTYPE_COLT45 && BaseWeaponType(weapon) != WEAPONTYPE_TEC9 && BaseWeaponType(weapon) != WEAPONTYPE_SILENCED_INGRAM
+ 						   ) {
+ 					if (m_fMoveSpeed > 0.0f)
+ 						CAnimManager::BlendAnimation(GetClump(), m_animGroup, ANIM_STD_RUN, 4.0f);
+@@ -1627,13 +1633,13 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 				}
+ 			}
+ 
+-			if (weapon == WEAPONTYPE_CAMERA || (weapon == WEAPONTYPE_LASERSCOPE && bIsPlayerAiming))
++			if (BaseWeaponType(weapon) == WEAPONTYPE_CAMERA || (BaseWeaponType(weapon) == WEAPONTYPE_LASERSCOPE && bIsPlayerAiming))
+ 				return;
+ 
+ 			float diff = DefaultFOV - TheCamera.Cams[TheCamera.ActiveCam].AimingFOV;
+ 
+ 			if (bIsPlayerAiming) {
+-				if (slot == WEAPONSLOT_RIFLE || weapon == WEAPONTYPE_M60)
++				if (slot == WEAPONSLOT_RIFLE || BaseWeaponType(weapon) == WEAPONTYPE_M60)
+ 					TheCamera.Cams[TheCamera.ActiveCam].AimingFOV = 40.0f;
+ 				else
+ 					TheCamera.Cams[TheCamera.ActiveCam].AimingFOV = 55.0f;
+@@ -1644,10 +1650,10 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 			StopAimingAnims();
+ 		}
+ #else
+-		if (weapon == WEAPONTYPE_ROCKETLAUNCHER || weapon == WEAPONTYPE_SNIPERRIFLE ||
+-			weapon == WEAPONTYPE_LASERSCOPE || weapon == WEAPONTYPE_M4 ||
+-			weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 ||
+-			weapon == WEAPONTYPE_CAMERA) {
++		if (BaseWeaponType(weapon) == WEAPONTYPE_ROCKETLAUNCHER || BaseWeaponType(weapon) == WEAPONTYPE_SNIPERRIFLE ||
++			BaseWeaponType(weapon) == WEAPONTYPE_LASERSCOPE || BaseWeaponType(weapon) == WEAPONTYPE_M4 ||
++			BaseWeaponType(weapon) == WEAPONTYPE_RUGER || BaseWeaponType(weapon) == WEAPONTYPE_M60 ||
++			BaseWeaponType(weapon) == WEAPONTYPE_CAMERA) {
+ 
+ 			if (padUsed->TargetJustDown() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget) {
+ 		#ifdef FREE_CAM
+@@ -1656,11 +1662,11 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 					SetHeading(m_fRotationCur);
+ 				}
+ 		#endif
+-				if (weapon == WEAPONTYPE_ROCKETLAUNCHER)
++				if (BaseWeaponType(weapon) == WEAPONTYPE_ROCKETLAUNCHER)
+ 					TheCamera.SetNewPlayerWeaponMode(CCam::MODE_ROCKETLAUNCHER, 0, 0);
+-				else if (weapon == WEAPONTYPE_SNIPERRIFLE || weapon == WEAPONTYPE_LASERSCOPE)
++				else if (BaseWeaponType(weapon) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(weapon) == WEAPONTYPE_LASERSCOPE)
+ 					TheCamera.SetNewPlayerWeaponMode(CCam::MODE_SNIPER, 0, 0);
+-				else if (weapon == WEAPONTYPE_CAMERA)
++				else if (BaseWeaponType(weapon) == WEAPONTYPE_CAMERA)
+ 					TheCamera.SetNewPlayerWeaponMode(CCam::MODE_CAMERA, 0, 0);
+ 				else
+ 					TheCamera.SetNewPlayerWeaponMode(CCam::MODE_M16_1STPERSON, 0, 0);
+@@ -1672,7 +1678,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 				return;
+ 			}
+ 			if (!TheCamera.Using1stPersonWeaponMode())
+-				if (weapon == WEAPONTYPE_ROCKETLAUNCHER || weapon == WEAPONTYPE_SNIPERRIFLE || weapon == WEAPONTYPE_LASERSCOPE || weapon == WEAPONTYPE_CAMERA)
++				if (BaseWeaponType(weapon) == WEAPONTYPE_ROCKETLAUNCHER || BaseWeaponType(weapon) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(weapon) == WEAPONTYPE_LASERSCOPE || BaseWeaponType(weapon) == WEAPONTYPE_CAMERA)
+ 					return;
+ 		}
+ #endif
+@@ -1693,7 +1699,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 			}
+ 
+ 			if (padUsed->MeleeWeaponJustDown()) {
+-				if ((GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED || GetWeapon()->m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE || weaponInfo->IsFlagSet(WEAPONFLAG_FIGHTMODE)) &&
++				if ((GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_BRASSKNUCKLE || weaponInfo->IsFlagSet(WEAPONFLAG_FIGHTMODE)) &&
+ 					(m_fMoveSpeed < 1.0f || m_nPedState == PED_FIGHT)) {
+ 					
+ 					StartFightAttack(padUsed->GetWeapon());
+@@ -1723,10 +1729,10 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 					m_bHaveTargetSelected = false;
+ 				}
+ 
+-				if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && GetWeapon()->m_eWeaponType != WEAPONTYPE_BRASSKNUCKLE &&
++				if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_BRASSKNUCKLE &&
+ 					!weaponInfo->IsFlagSet(WEAPONFLAG_FIGHTMODE)) {
+ 
+-					if (GetWeapon()->m_eWeaponType != WEAPONTYPE_DETONATOR && GetWeapon()->m_eWeaponType != WEAPONTYPE_DETONATOR_GRENADE ||
++					if (BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_DETONATOR && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_DETONATOR_GRENADE ||
+ 						padUsed->WeaponJustDown())
+ 
+ 						SetAttack(nil);
+@@ -1784,10 +1790,10 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
+ 					m_bHaveTargetSelected = false;
+ 				}
+ 
+-				if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && GetWeapon()->m_eWeaponType != WEAPONTYPE_BRASSKNUCKLE &&
++				if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_BRASSKNUCKLE &&
+ 					!weaponInfo->IsFlagSet(WEAPONFLAG_FIGHTMODE)) {
+ 
+-					if (GetWeapon()->m_eWeaponType != WEAPONTYPE_DETONATOR && GetWeapon()->m_eWeaponType != WEAPONTYPE_DETONATOR_GRENADE ||
++					if (BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_DETONATOR && BaseWeaponType(GetWeapon()->m_eWeaponType) != WEAPONTYPE_DETONATOR_GRENADE ||
+ 						padUsed->WeaponJustDown())
+ 						SetAttack(nil);
+ 
+@@ -2305,7 +2311,7 @@ CPlayerPed::ProcessControl(void)
+ 	m_pWanted->Update();
+ 	PruneReferences();
+ 
+-	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN) {
++	if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN) {
+ 		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+ 		CAnimBlendAssociation *fireAnim = RpAnimBlendClumpGetAssociation(GetClump(), GetPrimaryFireAnim(weaponInfo));
+ 		if (fireAnim && fireAnim->currentTime - fireAnim->timeStep < weaponInfo->m_fAnimLoopEnd && m_nPedState == PED_ATTACK) {
+@@ -2327,7 +2333,7 @@ CPlayerPed::ProcessControl(void)
+ 			}
+ 		}
+ 	}
+-	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW && m_nPedState != PED_ATTACK && !bInVehicle) {
++	if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_CHAINSAW && m_nPedState != PED_ATTACK && !bInVehicle) {
+ 		DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_IDLE, 0.0f);
+ 	}
+ 
+@@ -2388,9 +2394,9 @@ CPlayerPed::ProcessControl(void)
+ 	if (padUsed && padUsed->WeaponJustDown() && !TheCamera.Using1stPersonWeaponMode()) {
+ 		// ...Really?
+ 		eWeaponType playerWeapon = FindPlayerPed()->GetWeapon()->m_eWeaponType;
+-		if (playerWeapon == WEAPONTYPE_SNIPERRIFLE || playerWeapon == WEAPONTYPE_LASERSCOPE) {
++		if (BaseWeaponType(playerWeapon) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(playerWeapon) == WEAPONTYPE_LASERSCOPE) {
+ 			DMAudio.PlayFrontEndSound(SOUND_WEAPON_SNIPER_SHOT_NO_ZOOM, 0);
+-		} else if (playerWeapon == WEAPONTYPE_ROCKETLAUNCHER) {
++		} else if (BaseWeaponType(playerWeapon) == WEAPONTYPE_ROCKETLAUNCHER) {
+ 			DMAudio.PlayFrontEndSound(SOUND_WEAPON_ROCKET_SHOT_NO_ZOOM, 0);
+ 		}
+ 	}
+@@ -2475,7 +2481,7 @@ CPlayerPed::ProcessControl(void)
+ 			}
+ 			break;
+ 		case PED_SNIPER_MODE:
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || GetWeapon()->m_eWeaponType == WEAPONTYPE_LASERSCOPE) {
++			if (BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_LASERSCOPE) {
+ 				if (padUsed)
+ 					PlayerControlSniper(padUsed);
+ 
+diff --git a/src/renderer/Hud.cpp b/src/renderer/Hud.cpp
+index f0b8c353..e73f243e 100644
+--- a/src/renderer/Hud.cpp
++++ b/src/renderer/Hud.cpp
+@@ -5,6 +5,9 @@
+ #include "Clock.h"
+ #include "Darkel.h"
+ #include "Hud.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ #include "Messages.h"
+ #include "Frontend.h"
+ #include "Font.h"
+@@ -265,12 +268,12 @@ void CHud::Draw()
+ 			if (playerPed) {
+ 				if (playerPed->m_nPedState != PED_ENTER_CAR && playerPed->m_nPedState != PED_CARJACK) {
+ 
+-					if (WeaponType >= WEAPONTYPE_COLT45 && WeaponType <= WEAPONTYPE_RUGER
+-						|| WeaponType == WEAPONTYPE_M60 || WeaponType == WEAPONTYPE_MINIGUN
++					if (BaseWeaponType(WeaponType) >= WEAPONTYPE_COLT45 && BaseWeaponType(WeaponType) <= WEAPONTYPE_RUGER
++						|| BaseWeaponType(WeaponType) == WEAPONTYPE_M60 || BaseWeaponType(WeaponType) == WEAPONTYPE_MINIGUN
+ #ifdef EX_ROCKET_LAUNCHER_THIRD_PERSON_AIM
+-						|| WeaponType == WEAPONTYPE_FLAMETHROWER || WeaponType == WEAPONTYPE_ROCKETLAUNCHER && bRocketLauncherThirdPersonAiming) {
++						|| BaseWeaponType(WeaponType) == WEAPONTYPE_FLAMETHROWER || BaseWeaponType(WeaponType) == WEAPONTYPE_ROCKETLAUNCHER && bRocketLauncherThirdPersonAiming) {
+ #else
+-						|| WeaponType == WEAPONTYPE_FLAMETHROWER) {
++						|| BaseWeaponType(WeaponType) == WEAPONTYPE_FLAMETHROWER) {
+ #endif
+ 						DrawCrossHairPC = 1;
+ 					}
+@@ -330,8 +333,8 @@ void CHud::Draw()
+ 				}
+ 				else
+ #endif
+-				if (playerPed && (WeaponType == WEAPONTYPE_M4 || WeaponType == WEAPONTYPE_RUGER ||
+-					WeaponType == WEAPONTYPE_M60)) {
++				if (playerPed && (BaseWeaponType(WeaponType) == WEAPONTYPE_M4 || BaseWeaponType(WeaponType) == WEAPONTYPE_RUGER ||
++					BaseWeaponType(WeaponType) == WEAPONTYPE_M60)) {
+ 
+ 					rect.left = f3rdX - SCREEN_SCALE_X(32.0f * 0.6f);
+ 					rect.top = f3rdY - SCREEN_SCALE_Y(32.0f  * 0.6f);
+@@ -422,10 +425,10 @@ void CHud::Draw()
+ 					float xOffset = SCREEN_SCALE_X(210.0f);
+ 					float yOffset = SCREEN_SCALE_Y(210.0f);
+ 
+-					if (FindPlayerPed()->GetWeapon()->m_eWeaponType == WEAPONTYPE_LASERSCOPE)
++					if (BaseWeaponType(FindPlayerPed()->GetWeapon()->m_eWeaponType) == WEAPONTYPE_LASERSCOPE)
+ 					  sprite = HUD_SITELASER;
+ 
+-					if (FindPlayerPed()->GetWeapon()->m_eWeaponType == WEAPONTYPE_CAMERA) {
++					if (BaseWeaponType(FindPlayerPed()->GetWeapon()->m_eWeaponType) == WEAPONTYPE_CAMERA) {
+ 						sprite = HUD_VIEWFINDER;
+ 						CrossHairHidesHud = true;
+ 						xOffset = SCREEN_SCALE_X(256.0f);
+@@ -462,7 +465,7 @@ void CHud::Draw()
+ 
+ 					CVector dotPos;
+ 					float size = 25.0f;
+-					if (FindPlayerPed()->GetWeapon()->m_eWeaponType == WEAPONTYPE_LASERSCOPE && FindPlayerPed()->GetWeapon()->LaserScopeDot(&dotPos, &size)) {
++					if (BaseWeaponType(FindPlayerPed()->GetWeapon()->m_eWeaponType) == WEAPONTYPE_LASERSCOPE && FindPlayerPed()->GetWeapon()->LaserScopeDot(&dotPos, &size)) {
+ 						RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+ 						RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+ 						RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+@@ -558,7 +561,7 @@ void CHud::Draw()
+ 			if (AmmoAmount <= 1 || AmmoAmount >= 1000)
+ 				sprintf(sTemp, "%d", TotalAmmo);
+ 			else {
+-				if (WeaponType == WEAPONTYPE_FLAMETHROWER) {
++				if (BaseWeaponType(WeaponType) == WEAPONTYPE_FLAMETHROWER) {
+ 					Clip = AmmoInClip / 10;
+ 
+ 					Ammo = Min((TotalAmmo - AmmoInClip) / 10, 9999);
+@@ -628,7 +631,7 @@ void CHud::Draw()
+ 				CFont::SetDropShadowPosition(0);
+ 				CFont::SetFontStyle(FONT_STANDARD);
+ 
+-				if (Min(9999, TotalAmmo - AmmoInClip) != 9999 && !CDarkel::FrenzyOnGoing() && weaponInfo->m_nWeaponSlot > 1 && weapon->m_eWeaponType != WEAPONTYPE_DETONATOR) {
++				if (Min(9999, TotalAmmo - AmmoInClip) != 9999 && !CDarkel::FrenzyOnGoing() && weaponInfo->m_nWeaponSlot > 1 && BaseWeaponType(weapon->m_eWeaponType) != WEAPONTYPE_DETONATOR) {
+ 					CFont::SetDropShadowPosition(2);
+ 					CFont::SetDropColor(CRGBA(0, 0, 0, alpha));
+ 					AMMO_COLOR.a = alpha;
+@@ -637,6 +640,20 @@ void CHud::Draw()
+ 						CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(66.0f), SCREEN_SCALE_Y(90.0f), sPrint);
+ 					CFont::SetDropShadowPosition(0);
+ 				}
++#ifdef ORTHROS_EXTRAS
++				// (an Orthros weapon's grenade launcher: its 40 mm rounds under the ammunition)
++				if (OrthrosExtras::WeaponSpecial(weapon->m_eWeaponType) == OrthrosExtras::WEAPONSPECIAL_GRENADE_LAUNCHER &&
++				    FrontEndMenuManager.m_PrefsShowHud) {
++					sprintf(sTemp, "40mm: %d", weapon->m_nLauncherRounds);
++					AsciiToUnicode(sTemp, sPrint);
++					CFont::SetDropShadowPosition(2);
++					CFont::SetDropColor(CRGBA(0, 0, 0, alpha));
++					AMMO_COLOR.a = alpha;
++					CFont::SetColor(AMMO_COLOR);
++					CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(66.0f), SCREEN_SCALE_Y(100.0f), sPrint);
++					CFont::SetDropShadowPosition(0);
++				}
++#endif
+ 			}
+ 		}
+ 
+diff --git a/src/renderer/Particle.cpp b/src/renderer/Particle.cpp
+index 7c219ed6..54694d54 100644
+--- a/src/renderer/Particle.cpp
++++ b/src/renderer/Particle.cpp
+@@ -1271,9 +1271,9 @@ void CParticle::Update()
+ 				if ( CTimer::GetFrameCounter() & 10 )
+ 				{
+ #ifdef FIX_BUGS
+-					if ( FindPlayerPed() && FindPlayerPed()->GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN )
++					if ( FindPlayerPed() && BaseWeaponType(FindPlayerPed()->GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN )
+ #else
+-					if ( FindPlayerPed()->GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN )
++					if ( BaseWeaponType(FindPlayerPed()->GetWeapon()->m_eWeaponType) == WEAPONTYPE_MINIGUN )
+ #endif
+ 					{
+ 						AddParticle(PARTICLE_HEATHAZE, particle->m_vecPosition, CVector(0.0f, 0.0f, 0.0f));
+diff --git a/src/renderer/SpecialFX.cpp b/src/renderer/SpecialFX.cpp
+index 216daf62..963c2d69 100644
+--- a/src/renderer/SpecialFX.cpp
++++ b/src/renderer/SpecialFX.cpp
+@@ -108,7 +108,7 @@ CSpecialFX::AddWeaponStreak(int type)
+ 	CVector end;
+ 
+ 	if (FindPlayerPed() != nil && FindPlayerPed()->m_pWeaponModel != nil) {
+-		switch (type) {
++		switch (BaseWeaponType(type)) {
+ 		case WEAPONTYPE_BASEBALLBAT:
+ 			matrix = RwFrameGetLTM(RpAtomicGetFrame(FindPlayerPed()->m_pWeaponModel));
+ 			start = matrix * CVector(0.02f, 0.05f, 0.07f);
+@@ -471,7 +471,7 @@ void CBulletTraces::AddTrace(CVector* start, CVector* end, int32 weaponType, cla
+ 		}
+ 	}
+ 
+-	switch (weaponType) {
++	switch (BaseWeaponType(weaponType)) {
+ 	case WEAPONTYPE_PYTHON:
+ 	case WEAPONTYPE_SHOTGUN:
+ 	case WEAPONTYPE_SPAS12_SHOTGUN:
+diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
+index 4100b538..e75bee65 100644
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -6058,7 +6058,7 @@ CAutomobile::KnockPedOutCar(eWeaponType weapon, uint16 door, CPed *ped)
+ 	else
+ 		ped->SetHeading(GetForward().Heading());
+ 
+-	switch(weapon){
++	switch(BaseWeaponType(weapon)){
+ 	case WEAPONTYPE_UNARMED:
+ 	case WEAPONTYPE_UNIDENTIFIED:
+ 		ped->m_vecMoveSpeed = m_vecMoveSpeed;
+diff --git a/src/vehicles/Bike.cpp b/src/vehicles/Bike.cpp
+index 39ebd799..a8dc5f4b 100644
+--- a/src/vehicles/Bike.cpp
++++ b/src/vehicles/Bike.cpp
+@@ -2733,7 +2733,7 @@ CBike::KnockOffRider(eWeaponType weapon, uint8 direction, CPed *ped, bool bGetBa
+ 	else
+ 		ped->SetHeading(GetForward().Heading());
+ 
+-	switch(weapon){
++	switch(BaseWeaponType(weapon)){
+ 	case WEAPONTYPE_UNARMED:
+ 	case WEAPONTYPE_UNIDENTIFIED:
+ 		ped->m_vecMoveSpeed = m_vecMoveSpeed;
+diff --git a/src/vehicles/Vehicle.cpp b/src/vehicles/Vehicle.cpp
+index 083c344d..eb9b9fe6 100644
+--- a/src/vehicles/Vehicle.cpp
++++ b/src/vehicles/Vehicle.cpp
+@@ -1154,7 +1154,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
+ 	}
+ 
+ 	bool bFrightensDriver = false;
+-	switch (weaponType) {
++	switch (BaseWeaponType(weaponType)) {
+ 	case WEAPONTYPE_UNARMED:
+ 	case WEAPONTYPE_BRASSKNUCKLE:
+ 	case WEAPONTYPE_SCREWDRIVER:
+@@ -1217,7 +1217,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
+ 	// Pop tires
+ 	if(damagedBy && damagedBy->IsPed() && (IsCar() || IsBike())){
+ 		int accuracy = 0;
+-		switch(weaponType){
++		switch(BaseWeaponType(weaponType)){
+ 		case WEAPONTYPE_COLT45:
+ 			accuracy = 10;
+ 			break;
+diff --git a/src/weapons/BulletInfo.cpp b/src/weapons/BulletInfo.cpp
+index de070a29..b122fb4e 100644
+--- a/src/weapons/BulletInfo.cpp
++++ b/src/weapons/BulletInfo.cpp
+@@ -183,7 +183,7 @@ void CBulletInfo::Update(void)
+ 					} else {
+ 						// CVector sth(0.0f, 0.0f, 0.0f); // unused
+ 						((CVehicle*)pHitEntity)->InflictDamage(source, pBullet->m_eWeaponType, pBullet->m_nDamage);
+-						if ( pBullet->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ) {
++						if ( BaseWeaponType(pBullet->m_eWeaponType) == WEAPONTYPE_FLAMETHROWER ) {
+ 							gFireManager.StartFire(pHitEntity, pBullet->m_pSource, 0.8f, 1);
+ 						} else {
+ 							for (int j=0; j<NUM_VEHICLE_SPARKS; j++) {
+@@ -231,7 +231,7 @@ void CBulletInfo::Update(void)
+ 				vecNewPos = point.point;
+ #endif
+ 			}
+-			if (pBullet->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || pBullet->m_eWeaponType == WEAPONTYPE_LASERSCOPE) {
++			if (BaseWeaponType(pBullet->m_eWeaponType) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(pBullet->m_eWeaponType) == WEAPONTYPE_LASERSCOPE) {
+ 				cAudioScriptObject* pAudio;
+ 				switch (pHitEntity->GetType()) {
+ 					case ENTITY_TYPE_BUILDING:
+@@ -289,7 +289,7 @@ void CBulletInfo::Update(void)
+ 		CWorld::bIncludeDeadPeds = false;
+ 		CWorld::bIncludeCarTyres = false;
+ 		CWorld::bIncludeBikers = false;
+-		if (pBullet->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || pBullet->m_eWeaponType == WEAPONTYPE_LASERSCOPE) {
++		if (BaseWeaponType(pBullet->m_eWeaponType) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(pBullet->m_eWeaponType) == WEAPONTYPE_LASERSCOPE) {
+ 			bPlayerSniperBullet = true;
+ 			PlayerSniperBulletStart = pBullet->m_vecPosition;
+ 			PlayerSniperBulletEnd = vecNewPos;
+diff --git a/src/weapons/ProjectileInfo.cpp b/src/weapons/ProjectileInfo.cpp
+index 815d9188..e02e3d10 100644
+--- a/src/weapons/ProjectileInfo.cpp
++++ b/src/weapons/ProjectileInfo.cpp
+@@ -1,5 +1,8 @@
+ #include "common.h"
+ #include "mmo.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ 
+ #include "Camera.h"
+ #include "General.h"
+@@ -73,7 +76,12 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
+ 	int time;
+ 	CVector velocity;
+ 
+-	switch (weapon)
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::LaunchProjectile(entity, weapon, pos, matrix, velocity, time, elasticity, gravity))
++		; // (an Orthros weapon's grenade or flare)
++	else
++#endif
++	switch (BaseWeaponType(weapon))
+ 	{
+ 		case WEAPONTYPE_ROCKET:
+ 		{
+@@ -174,7 +182,14 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
+ 	if (i == ARRAY_SIZE(gaProjectileInfo))
+ 		return false;
+ 
+-	switch (weapon)
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::LaunchedModel(weapon) >= 0)
++		ms_apProjectile[i] = new CProjectile(OrthrosExtras::LaunchedModel(weapon));
++	else if (OrthrosExtras::ThrownModel(weapon) >= 0)
++		ms_apProjectile[i] = new CProjectile(OrthrosExtras::ThrownModel(weapon));
++	else
++#endif
++	switch (BaseWeaponType(weapon))
+ 	{
+ 		case WEAPONTYPE_ROCKET:
+ 		ms_apProjectile[i] = new CProjectile(MI_MISSILE);
+@@ -218,6 +233,7 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
+ 		ped->m_pCollidingEntity = ms_apProjectile[i];
+ 	}
+ #ifdef ORTHROS_EXTRAS
++	OrthrosExtras::ProjectileMade(i); // (an Orthros weapon's projectile: its own state, a homing rocket's target)
+ 	OrthrosMmo::ProjectileAdded(i); // (a shared world: a local projectile seen by the others)
+ #endif
+ 	return true;
+@@ -228,9 +244,13 @@ CProjectileInfo::RemoveProjectile(CProjectileInfo *info, CProjectile *projectile
+ {
+ 	// TODO(Miami): New parameter: 1
+ #ifdef ORTHROS_EXTRAS
+-	if (!OrthrosMmo::ProjectileSilent(info - gaProjectileInfo)) // (a remote projectile's blast is its owner's)
++	if (OrthrosMmo::ProjectileSilent(info - gaProjectileInfo)) // (a remote projectile's blast is its owner's)
++		;
++	else if (OrthrosExtras::LaunchedBlast(info, projectile->GetPosition()))
++		; // (an Orthros weapon's grenade's blast, a flare's fire)
++	else
+ #endif
+-	switch (info->m_eWeaponType) {
++	switch (BaseWeaponType(info->m_eWeaponType)) {
+ 		case WEAPONTYPE_GRENADE:
+ 			CExplosion::AddExplosion(nil, info->m_pSource, EXPLOSION_GRENADE, projectile->GetPosition(), 0);
+ 			break;
+@@ -254,7 +274,7 @@ void
+ CProjectileInfo::RemoveNotAdd(CEntity *entity, eWeaponType weaponType, CVector pos)
+ {
+ 	// TODO(Miami): New parameter: 1
+-	switch (weaponType) {
++	switch (BaseWeaponType(weaponType)) {
+ 		case WEAPONTYPE_GRENADE:
+ 			CExplosion::AddExplosion(nil, entity, EXPLOSION_GRENADE, pos, 0);
+ 			break;
+@@ -292,7 +312,7 @@ CProjectileInfo::Update()
+ 			gaProjectileInfo[i].m_bInUse = false;
+ 			continue;
+ 		}
+-		if ( (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE || gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_TEARGAS) && ms_apProjectile[i]->m_fElasticity > 0.1f ) {
++		if ( (BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE || BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_TEARGAS) && ms_apProjectile[i]->m_fElasticity > 0.1f ) {
+ 			if ( Abs(ms_apProjectile[i]->m_vecMoveSpeed.x) < 0.05f && Abs(ms_apProjectile[i]->m_vecMoveSpeed.y) < 0.05f && Abs(ms_apProjectile[i]->m_vecMoveSpeed.z) < 0.05f ) {
+ 				ms_apProjectile[i]->m_fElasticity = 0.03f;
+ 			}
+@@ -307,7 +327,11 @@ CProjectileInfo::Update()
+ 			delete ms_apProjectile[i];
+         	continue;
+ 		}
+-		if ( gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_TEARGAS && CTimer::GetTimeInMilliseconds() > gaProjectileInfo[i].m_nExplosionTime - 19500 ) {
++#ifdef ORTHROS_EXTRAS
++		if (OrthrosExtras::UpdateLaunched(i)) // (an Orthros weapon's grenade or flare: its own flight)
++			continue;
++#endif
++		if ( BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_TEARGAS && CTimer::GetTimeInMilliseconds() > gaProjectileInfo[i].m_nExplosionTime - 19500 ) {
+ 			CParticle::AddParticle(PARTICLE_TEARGAS, projectilePos, CVector(0.2f, tearGasOffset, 0.0f), 0, 0.0f, 0, 0, 0, 0);
+ 			CParticle::AddParticle(PARTICLE_TEARGAS, projectilePos, CVector(-0.2f, tearGasOffset, 0.0f), 0, 0.0f, 0, 0, 0, 0);
+ 			CParticle::AddParticle(PARTICLE_TEARGAS, projectilePos, CVector(tearGasOffset, tearGasOffset, 0.0f), 0, 0.0f, 0, 0, 0, 0);
+@@ -316,12 +340,12 @@ CProjectileInfo::Update()
+ 				CWorld::SetPedsChoking(projectilePos.x, projectilePos.y, projectilePos.z, 6.0f, gaProjectileInfo[i].m_pSource);
+ 		}
+ 
+-		if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_ROCKET) {
++		if (BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_ROCKET) {
+ 			CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, gaProjectileInfo[i].m_vecPos, projectilePos, CVector(0.0f, 0.0f, 0.0f), 0.7f, 0, 0, 0, 3000);
+ 		}
+ 
+ 		if (CTimer::GetTimeInMilliseconds() <= gaProjectileInfo[i].m_nExplosionTime || gaProjectileInfo[i].m_nExplosionTime == 0) {
+-			if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_ROCKET) {
++			if (BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_ROCKET) {
+ 				CVector pos = ms_apProjectile[i]->GetPosition();
+ 				CWorld::pIgnoreEntity = ms_apProjectile[i];
+ 				if (ms_apProjectile[i]->bHasCollided
+@@ -332,7 +356,7 @@ CProjectileInfo::Update()
+ 				CWorld::pIgnoreEntity = nil;
+ 				ms_apProjectile[i]->m_vecMoveSpeed *= 1.07f;
+ 
+-			} else if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_MOLOTOV) {
++			} else if (BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_MOLOTOV) {
+ 				CVector pos = ms_apProjectile[i]->GetPosition();
+ 				CWorld::pIgnoreEntity = ms_apProjectile[i];
+ 
+@@ -347,11 +371,11 @@ CProjectileInfo::Update()
+ 				CWorld::pIgnoreEntity = nil;
+ 			}
+ 		} else {
+-			if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
++			if (BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE) {
+ 				CEntity *ent = gaProjectileInfo[i].m_pSource;
+ 				if (ent->IsPed() && ((CPed*)ped)->IsPlayer()) {
+ 					CPed *ped = (CPed*)ent;
+-					if (ped->GetWeapon(ped->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_eWeaponType != WEAPONTYPE_DETONATOR
++					if (BaseWeaponType(ped->GetWeapon(ped->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_eWeaponType) != WEAPONTYPE_DETONATOR
+ 						|| ped->GetWeapon(ped->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_nAmmoTotal == 0) {
+ 						gaProjectileInfo[i].m_nExplosionTime = 0;
+ 					}
+@@ -371,7 +395,7 @@ CProjectileInfo::IsProjectileInRange(float x1, float x2, float y1, float y2, flo
+ 	bool result = false;
+ 	for (int i = 0; i < ARRAY_SIZE(ms_apProjectile); i++) {
+ 		if (gaProjectileInfo[i].m_bInUse) {
+-			if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_ROCKET || gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_MOLOTOV || gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_GRENADE) {
++			if (BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_ROCKET || BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_MOLOTOV || BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_GRENADE) {
+ 				const CVector &pos = ms_apProjectile[i]->GetPosition();
+ 				if (pos.x >= x1 && pos.x <= x2 && pos.y >= y1 && pos.y <= y2 && pos.z >= z1 && pos.z <= z2) {
+ 					result = true;
+@@ -395,7 +419,7 @@ void
+ CProjectileInfo::RemoveDetonatorProjectiles()
+ {
+ 	for (int i = 0; i < ARRAY_SIZE(ms_apProjectile); i++) {
+-		if (gaProjectileInfo[i].m_bInUse && gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
++		if (gaProjectileInfo[i].m_bInUse && BaseWeaponType(gaProjectileInfo[i].m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE) {
+ 			CExplosion::AddExplosion(nil, gaProjectileInfo[i].m_pSource, EXPLOSION_GRENADE, gaProjectileInfo[i].m_vecPos, 0); // TODO(Miami): New parameter: 1
+ 			gaProjectileInfo[i].m_bInUse = false;
+ 			CWorld::Remove(ms_apProjectile[i]);
+diff --git a/src/weapons/Weapon.cpp b/src/weapons/Weapon.cpp
+index b0a67471..4c203dc2 100644
+--- a/src/weapons/Weapon.cpp
++++ b/src/weapons/Weapon.cpp
+@@ -1,5 +1,8 @@
+ #include "common.h"
+ #include "mmo.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++#endif
+ 
+ #include "Weapon.h"
+ #include "AnimBlendAssociation.h"
+@@ -146,6 +149,9 @@ CWeapon::Initialise(eWeaponType type, int32 ammo)
+ 		CModelInfo::GetModelInfo(modelId)->AddRef();
+ 	if ( model2Id != -1 )
+ 		CModelInfo::GetModelInfo(model2Id)->AddRef();
++#ifdef ORTHROS_EXTRAS
++	m_nLauncherRounds = OrthrosExtras::WeaponLauncherRounds(type); // (a grenade launcher's, given loaded)
++#endif
+ }
+ 
+ void
+@@ -212,7 +218,16 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 			Reload();
+ 		}
+ 
+-		switch ( m_eWeaponType )
++#ifdef ORTHROS_EXTRAS
++		const int32 special = OrthrosExtras::WeaponSpecial(m_eWeaponType);
++		if (special == OrthrosExtras::WEAPONSPECIAL_FLARE || special == OrthrosExtras::WEAPONSPECIAL_GRENADE_GUN)
++			fired = FireProjectile(shooter, source, 0.0f); // (a flare, a 40 mm grenade: Orthros' own projectiles)
++		else if (special == OrthrosExtras::WEAPONSPECIAL_EXTINGUISHER) {
++			OrthrosExtras::Extinguish(shooter, *source); // (a fire extinguisher's spray, not the flamethrower's flames)
++			fired = true;
++		} else
++#endif
++		switch ( BaseWeaponType(m_eWeaponType) )
+ 		{
+ 			case WEAPONTYPE_SHOTGUN:
+ 			case WEAPONTYPE_SPAS12_SHOTGUN:
+@@ -294,7 +309,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 				else
+ 					fired = FireProjectile(shooter, source, 0.3f);
+ 
+-				if (m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
++				if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_DETONATOR_GRENADE) {
+ 					((CPed*)shooter)->GiveWeapon(WEAPONTYPE_DETONATOR, 1, true);
+ 					((CPed*)shooter)->GetWeapon(((CPed*)shooter)->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_eWeaponState = WEAPONSTATE_READY;
+ 					((CPed*)shooter)->SetCurrentWeapon(WEAPONTYPE_DETONATOR);
+@@ -341,7 +356,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 			{
+ 				CPed* shooterPed = (CPed*)shooter;
+ 				
+-				if ( m_eWeaponType != WEAPONTYPE_CAMERA )
++				if ( BaseWeaponType(m_eWeaponType) != WEAPONTYPE_CAMERA )
+ 				{
+ 					shooterPed->bIsShooting = true;
+ 	
+@@ -362,7 +377,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 				}
+ 			}
+ 			
+-			switch ( m_eWeaponType )
++			switch ( BaseWeaponType(m_eWeaponType) )
+ 			{
+ 				case WEAPONTYPE_COLT45:
+ 				case WEAPONTYPE_PYTHON:
+@@ -399,13 +414,13 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 
+ #ifdef ORTHROS_EXTRAS
+ 			// (a shared world has no 100 % reward: the ammo runs out)
+-			if (m_nAmmoTotal > 0 && (m_nAmmoTotal < 25000 || isPlayer) && (!isPlayer || OrthrosMmo::IsActive() || CStats::GetPercentageProgress() < 100.0f || m_eWeaponType == WEAPONTYPE_DETONATOR))
++			if (m_nAmmoTotal > 0 && (m_nAmmoTotal < 25000 || isPlayer) && (!isPlayer || OrthrosMmo::IsActive() || CStats::GetPercentageProgress() < 100.0f || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_DETONATOR))
+ #else
+-			if (m_nAmmoTotal > 0 && (m_nAmmoTotal < 25000 || isPlayer) && (!isPlayer || CStats::GetPercentageProgress() < 100.0f || m_eWeaponType == WEAPONTYPE_DETONATOR))
++			if (m_nAmmoTotal > 0 && (m_nAmmoTotal < 25000 || isPlayer) && (!isPlayer || CStats::GetPercentageProgress() < 100.0f || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_DETONATOR))
+ #endif
+ 				m_nAmmoTotal--;
+ 
+-			if (m_eWeaponState == WEAPONSTATE_READY && m_eWeaponType == WEAPONTYPE_FLAMETHROWER)
++			if (m_eWeaponState == WEAPONSTATE_READY && BaseWeaponType(m_eWeaponType) == WEAPONTYPE_FLAMETHROWER)
+ 				DMAudio.PlayOneShot(((CPhysical*)shooter)->m_audioEntityId, SOUND_WEAPON_FLAMETHROWER_FIRE, 0.0f);
+ 
+ 			m_eWeaponState = WEAPONSTATE_FIRING;
+@@ -444,7 +459,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 			m_nTimer = CTimer::GetTimeInMilliseconds() + GetInfo()->m_nReload;
+ 			m_eWeaponState = WEAPONSTATE_FIRING;
+ 
+-			if (shooter->IsPed() && m_eWeaponType != WEAPONTYPE_CHAINSAW)
++			if (shooter->IsPed() && BaseWeaponType(m_eWeaponType) != WEAPONTYPE_CHAINSAW)
+ 			{
+ 				DMAudio.PlayOneShot(((CPed*)shooter)->m_audioEntityId, SOUND_MELEE_ATTACK_START, m_eWeaponType << 8);
+ 			}
+@@ -453,7 +468,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
+ 		fired = FireMelee(shooter, *source);
+ 	}
+ 
+-	if ( m_eWeaponType == WEAPONTYPE_UNARMED || m_eWeaponType == WEAPONTYPE_BASEBALLBAT )
++	if ( m_eWeaponType == WEAPONTYPE_UNARMED || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_BASEBALLBAT )
+ 		return true;
+ 	else
+ 		return fired;
+@@ -528,12 +543,12 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 
+ 	if (shooterPed == FindPlayerPed())
+ 	{
+-		if (m_eWeaponType == WEAPONTYPE_GOLFCLUB || m_eWeaponType == WEAPONTYPE_NIGHTSTICK ||
+-			(m_eWeaponType >= WEAPONTYPE_BASEBALLBAT && m_eWeaponType <= WEAPONTYPE_CHAINSAW))
++		if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_GOLFCLUB || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_NIGHTSTICK ||
++			(BaseWeaponType(m_eWeaponType) >= WEAPONTYPE_BASEBALLBAT && BaseWeaponType(m_eWeaponType) <= WEAPONTYPE_CHAINSAW))
+ 		{	
+ 			CGlass::BreakGlassPhysically(fireSource, info->m_fRadius);
+ 			
+-			if (m_eWeaponType == WEAPONTYPE_CHAINSAW)
++			if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 				CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_PED, FindPlayerPed(), FindPlayerPed(), 1000);
+ 		}
+ 	}
+@@ -551,7 +566,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 		{
+ 			bool collided = false;
+ 
+-			if (victimPed->m_nPedState == PED_DRIVING && (m_eWeaponType == WEAPONTYPE_UNARMED || m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE
++			if (victimPed->m_nPedState == PED_DRIVING && (m_eWeaponType == WEAPONTYPE_UNARMED || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_BRASSKNUCKLE
+ 				|| info->IsFlagSet(WEAPONFLAG_FIGHTMODE)))
+ 				continue;
+ 
+@@ -604,7 +619,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 
+ 							int32 localDir = victimPed->GetLocalDirection(posOffset);
+ 
+-							bool isHeavy = m_eWeaponType >= WEAPONTYPE_GOLFCLUB && m_eWeaponType <= WEAPONTYPE_KATANA && m_eWeaponType != WEAPONTYPE_HAMMER;
++							bool isHeavy = BaseWeaponType(m_eWeaponType) >= WEAPONTYPE_GOLFCLUB && BaseWeaponType(m_eWeaponType) <= WEAPONTYPE_KATANA && BaseWeaponType(m_eWeaponType) != WEAPONTYPE_HAMMER;
+ 
+ 							if (shooterPed->m_fDamageImpulse == 0.0f)
+ 							{
+@@ -677,7 +692,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 									CParticle::AddParticle(PARTICLE_BLOOD, bloodPos, dir);
+ 								}
+ 
+-								if (m_eWeaponType == WEAPONTYPE_CHAINSAW)
++								if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 								{
+ 									if (victimPed->m_nPedState != PED_DEAD && !((CTimer::GetFrameCounter() + 17) & 1)
+ 										|| victimPed->m_nPedState == PED_DEAD && !((CTimer::GetFrameCounter() + 17) & 3))
+@@ -715,11 +730,11 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 							{
+ 								if ( victimPed->m_fHealth > 0.0f
+ 									&& (victimPed->m_fHealth < 30.0f && victimPedHealth > 30.0f ||
+-										(isHeavy || m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE) && !victimPed->IsPlayer()) )
++										(isHeavy || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_BRASSKNUCKLE) && !victimPed->IsPlayer()) )
+ 								{
+ 									posOffset.Normalise();
+ 									victimPed->bIsStanding = false;
+-									if(m_eWeaponType == WEAPONTYPE_CHAINSAW)
++									if(BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 										victimPed->ApplyMoveForce(posOffset.x*-2.0f, posOffset.y*-2.0f, 2.0f);
+ 									else
+ 										victimPed->ApplyMoveForce(posOffset.x*-5.0f, posOffset.y*-5.0f, 3.0f);
+@@ -737,7 +752,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 							{
+ 								posOffset.Normalise();
+ 								victimPed->bIsStanding = false;
+-								if(m_eWeaponType == WEAPONTYPE_CHAINSAW)
++								if(BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 									victimPed->ApplyMoveForce(posOffset.x*-1.0f, posOffset.y*-1.0f, 1.0f);
+ 								else
+ 									victimPed->ApplyMoveForce(posOffset.x*-5.0f, posOffset.y*-5.0f, 3.0f);
+@@ -745,8 +760,8 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 
+ 							m_eWeaponState = WEAPONSTATE_MELEE_MADECONTACT;
+ 
+-							if (m_eWeaponType != WEAPONTYPE_KNIFE && m_eWeaponType != WEAPONTYPE_MACHETE
+-								&& m_eWeaponType != WEAPONTYPE_KATANA && m_eWeaponType != WEAPONTYPE_CHAINSAW) {
++							if (BaseWeaponType(m_eWeaponType) != WEAPONTYPE_KNIFE && BaseWeaponType(m_eWeaponType) != WEAPONTYPE_MACHETE
++								&& BaseWeaponType(m_eWeaponType) != WEAPONTYPE_KATANA && BaseWeaponType(m_eWeaponType) != WEAPONTYPE_CHAINSAW) {
+ 
+ 								if (victimPed->m_nPedType == PEDTYPE_COP)
+ 									CEventList::RegisterEvent(EVENT_ASSAULT_POLICE, EVENT_ENTITY_PED, victimPed, shooterPed, 2000);
+@@ -778,7 +793,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 			CEventList::RegisterEvent(EVENT_ASSAULT, EVENT_ENTITY_VEHICLE, nearCar, shooterPed, 2000);
+ 		}
+ 		float oldHealth = nearCar->m_fHealth;
+-		if (m_eWeaponType == WEAPONTYPE_CHAINSAW)
++		if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 		{
+ 			for( int32 i=0; i<4; i++ )
+ 			{
+@@ -786,7 +801,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 				CParticle::AddParticle(PARTICLE_SPARK, gaTempSphereColPoints[0].point, gaTempSphereColPoints[0].normal * 0.1f);
+ 			}
+ 		}
+-		if (m_eWeaponType == WEAPONTYPE_CHAINSAW)
++		if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 		{
+ 			nearCar->VehicleDamage(info->m_nDamage * (0.00075f * nearCar->pHandling->fMass), gaTempSphereColPoints[0].pieceB);
+ 
+@@ -857,7 +872,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
+ 			}
+ 		}
+ 	}
+-	if (m_eWeaponType == WEAPONTYPE_CHAINSAW)
++	if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_CHAINSAW)
+ 	{
+ 		CEntity *nearStatic = (CObject*)CWorld::TestSphereAgainstWorld(fireSource, info->m_fRadius, nil, true, false, false, true, false, false);
+ 		if (nearStatic)
+@@ -1013,7 +1028,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+ 					recoilMult += 0.6f;
+ 
+ 
+-				if (m_eWeaponType == WEAPONTYPE_SILENCED_INGRAM)
++				if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_SILENCED_INGRAM)
+ 					recoilMult += 0.4f;
+ 
+ 				if (shooterPed->bIsDucking)
+@@ -1079,7 +1094,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+ 			CheckForShootingVehicleOccupant(&victim, &point, m_eWeaponType, source, target);
+ 
+ 		int32 rotSpeed = 1;
+-		if ( m_eWeaponType == WEAPONTYPE_M4 )
++		if ( BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M4 )
+ 			rotSpeed = 4;
+ 
+ 		CVector bulletPos;
+@@ -1124,7 +1139,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+ 			CWorld::pIgnoreEntity = nil;
+ 
+ 			int32 rotSpeed = 1;
+-			if (m_eWeaponType == WEAPONTYPE_M4)
++			if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M4)
+ 				rotSpeed = 4;
+ 
+ 			CVector bulletPos;
+@@ -1157,7 +1172,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+ 			CWorld::bIncludeBikers = false;
+ 
+ 			int32 rotSpeed = 1;
+-			if (m_eWeaponType == WEAPONTYPE_M4)
++			if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M4)
+ 				rotSpeed = 4;
+ 
+ 			CVector bulletPos;
+@@ -1189,7 +1204,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+ 			MakePedsJumpAtShot((CPhysical*)shooter, fireSource, &target);
+ 	}
+ 
+-	switch ( m_eWeaponType )
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::ShotEffects(m_eWeaponType, *fireSource, CVector(ahead.x, ahead.y, 0.0f)))
++		; // (an Orthros weapon's own instead of the flash and the case: nails)
++	else
++#endif
++	switch ( BaseWeaponType(m_eWeaponType) )
+ 	{
+ 		case WEAPONTYPE_M4:
+ 		case WEAPONTYPE_RUGER:
+@@ -1484,7 +1504,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
+ 				else
+ 				{
+ 					if ( victimPed->bCanBeShotInVehicle && (IsShotgun(m_eWeaponType) ||
+-						(!victimPed->IsPlayer() && (m_eWeaponType == WEAPONTYPE_HELICANNON || m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_PYTHON))))
++						(!victimPed->IsPlayer() && (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_HELICANNON || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M60 || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_PYTHON))))
+ 					{
+ 						posOffset.Normalise();
+ 						victimPed->bIsStanding = false;
+@@ -1514,7 +1534,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
+ 								asoc->blendAmount = 0.0f;
+ 								asoc->blendDelta  = 8.0f;
+ 
+-								if ( m_eWeaponType == WEAPONTYPE_M4 )
++								if ( BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M4 )
+ 									victimPlayer->m_nHitAnimDelayTimer = CTimer::GetTimeInMilliseconds() + 2500;
+ 								else
+ 									victimPlayer->m_nHitAnimDelayTimer = CTimer::GetTimeInMilliseconds() + 1000;
+@@ -1543,7 +1563,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
+ 				if ( CGame::nastyGame )
+ 				{
+ 					uint8 bloodAmount = 8;
+-					if ( IsShotgun(m_eWeaponType) || m_eWeaponType == WEAPONTYPE_HELICANNON )
++					if ( IsShotgun(m_eWeaponType) || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_HELICANNON )
+ 						bloodAmount = 32;
+ 
+ 					CVector dir = (point->point - victim->GetPosition()) * 0.01f;
+@@ -1555,7 +1575,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
+ 							CParticle::AddParticle(PARTICLE_BLOOD_SMALL, point->point, dir);
+ 					}
+ 
+-					if (m_eWeaponType == WEAPONTYPE_MINIGUN)
++					if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_MINIGUN)
+ 					{
+ 						CParticle::AddParticle(PARTICLE_TEST, point->point, CVector(0.f, 0.f, 0.f), nil, 0.f, 0, 0, 0, 0);
+ 						CParticle::AddParticle(PARTICLE_TEST, point->point + CVector(0.2f, -0.2f, 0.f), CVector(0.f, 0.f, 0.f), nil, 0.f, 0, 0, 0, 0);
+@@ -1792,7 +1812,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
+ 	int shootsAtOnce;
+ 	int checkObstacleOnShootNo;
+ 	float angleRange;
+-	switch (m_eWeaponType) {
++	switch (BaseWeaponType(m_eWeaponType)) {
+ 		case WEAPONTYPE_SHOTGUN:
+ 			angleRange = DEGTORAD(9.0f);
+ 			checkObstacleOnShootNo = 1;
+@@ -2188,10 +2208,14 @@ CWeapon::FireProjectile(CEntity *shooter, CVector *fireSource, float power)
+ 	CVector source, target;
+ 	eWeaponType projectileType = m_eWeaponType;
+ 
+-	if ( m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER )
++	if ( BaseWeaponType(m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER )
+ 	{
+ 		source = *fireSource;
+ 		projectileType = WEAPONTYPE_ROCKET;
++#ifdef ORTHROS_EXTRAS
++		if (OrthrosExtras::LaunchedModel(m_eWeaponType) >= 0)
++			projectileType = m_eWeaponType; // (a homing rocket, a 40 mm grenade: Orthros' own projectiles)
++#endif
+ 
+ 		if ( shooter->IsPed() && ((CPed*)shooter)->IsPlayer() )
+ 		{
+@@ -2234,7 +2258,7 @@ CWeapon::FireProjectile(CEntity *shooter, CVector *fireSource, float power)
+ 
+ 	if ( !CWorld::GetIsLineOfSightClear(source, target, true, true, false, true, false, false, false) )
+ 	{
+-		if ( m_eWeaponType != WEAPONTYPE_GRENADE )
++		if ( BaseWeaponType(m_eWeaponType) != WEAPONTYPE_GRENADE )
+ 			CProjectileInfo::RemoveNotAdd(shooter, projectileType, *fireSource);
+ 		else
+ 		{
+@@ -2566,7 +2590,7 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
+ 
+ 	CVector bulletPos;
+ 
+-	if ( CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 4)) )
++	if ( CHeli::TestBulletCollision(&source, &target, &bulletPos, (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M60 || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_HELICANNON ? 20 : 4)) )
+ 	{
+ 		for ( int32 i = 0; i < 16; i++ )
+ 			CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f));
+@@ -2575,7 +2599,7 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
+ 	if ( shooter == FindPlayerPed() )
+ 	{
+ 		float mult;
+-		switch (m_eWeaponType) {
++		switch (BaseWeaponType(m_eWeaponType)) {
+ 			case WEAPONTYPE_M4:
+ 				mult = 0.0003f;
+ 				break;
+@@ -3083,7 +3107,7 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
+ 		{
+ 			if ( IsShotgun(m_eWeaponType) && AEHANDLE_IS_OK(audioEntity) )
+ 			{
+-				uint32 timePassed = m_nTimer - CWeaponInfo::ms_aReloadSampleTime[m_eWeaponType];
++				uint32 timePassed = m_nTimer - CWeaponInfo::ms_aReloadSampleTime[BaseWeaponType(m_eWeaponType)];
+ 				if ( CTimer::GetPreviousTimeInMilliseconds() < timePassed && CTimer::GetTimeInMilliseconds() >= timePassed )
+ 					DMAudio.PlayOneShot(audioEntity, SOUND_WEAPON_RELOAD, 0.0f);
+ 			}
+@@ -3102,13 +3126,13 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
+ 
+ 		case WEAPONSTATE_RELOADING:
+ 		{
+-			if  ( AEHANDLE_IS_OK(audioEntity) && m_eWeaponType < WEAPONTYPE_TOTALWEAPONS)
++			if  ( AEHANDLE_IS_OK(audioEntity) && BaseWeaponType(m_eWeaponType) < WEAPONTYPE_TOTALWEAPONS)
+ 			{
+ 				CAnimBlendAssociation *reloadAssoc = nil;
+ 				if (pedToAdjustSound) {
+ 					if (CPed::GetReloadAnim(info) && (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload || !pedToAdjustSound->IsPlayer())) {
+ #ifdef FIRING_AND_AIMING // shotgun sound
+-						if (m_eWeaponType == WEAPONTYPE_SHOTGUN) {
++						if (BaseWeaponType(m_eWeaponType) == WEAPONTYPE_SHOTGUN) {
+ 							reloadAssoc = RpAnimBlendClumpGetAssociation(pedToAdjustSound->GetClump(), ANIM_WEAPON_FIRE);
+ 							if (!reloadAssoc)
+ 								reloadAssoc = RpAnimBlendClumpGetAssociation(pedToAdjustSound->GetClump(), ANIM_WEAPON_CROUCHFIRE);
+@@ -3154,7 +3178,7 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
+ 					}
+ 				}
+ 				else {
+-					uint32 timePassed = m_nTimer - CWeaponInfo::ms_aReloadSampleTime[m_eWeaponType];
++					uint32 timePassed = m_nTimer - CWeaponInfo::ms_aReloadSampleTime[BaseWeaponType(m_eWeaponType)];
+ 					if (CTimer::GetPreviousTimeInMilliseconds() < timePassed && CTimer::GetTimeInMilliseconds() >= timePassed)
+ 						DMAudio.PlayOneShot(audioEntity, SOUND_WEAPON_RELOAD, m_eWeaponType);
+ 				}
+@@ -3299,9 +3323,9 @@ CWeapon::IsTypeMelee(void)
+ bool
+ CWeapon::IsType2Handed(void)
+ {
+-	return m_eWeaponType == WEAPONTYPE_FLAMETHROWER || m_eWeaponType == WEAPONTYPE_HELICANNON || m_eWeaponType == WEAPONTYPE_M60 ||
+-		m_eWeaponType == WEAPONTYPE_M4 || IsShotgun(m_eWeaponType) ||
+-		m_eWeaponType == WEAPONTYPE_RUGER || m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || m_eWeaponType == WEAPONTYPE_LASERSCOPE;
++	return BaseWeaponType(m_eWeaponType) == WEAPONTYPE_FLAMETHROWER || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_HELICANNON || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M60 ||
++		BaseWeaponType(m_eWeaponType) == WEAPONTYPE_M4 || IsShotgun(m_eWeaponType) ||
++		BaseWeaponType(m_eWeaponType) == WEAPONTYPE_RUGER || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_SNIPERRIFLE || BaseWeaponType(m_eWeaponType) == WEAPONTYPE_LASERSCOPE;
+ }
+ 
+ void
+@@ -3414,7 +3438,7 @@ CWeapon::HasWeaponAmmoToBeUsed(void)
+ {
+ 	// FIX: This is better (not bug tho)
+ //#if 0
+-	if (m_eWeaponType <= WEAPONTYPE_CHAINSAW)
++	if (BaseWeaponType(m_eWeaponType) <= WEAPONTYPE_CHAINSAW)
+ //#else
+ //	if (CWeaponInfo::GetWeaponInfo(m_eWeaponType)->m_eWeaponFire == WEAPON_FIRE_MELEE)
+ //#endif
+@@ -3429,7 +3453,7 @@ CPed::IsPedDoingDriveByShooting(void)
+ #ifdef FIX_BUGS
+ 	if (FindPlayerPed() == this && CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nWeaponSlot == WEAPONSLOT_SUBMACHINEGUN) {
+ #else
+-	if (FindPlayerPed() == this && GetWeapon()->m_eWeaponType == WEAPONTYPE_UZI) {
++	if (FindPlayerPed() == this && BaseWeaponType(GetWeapon()->m_eWeaponType) == WEAPONTYPE_UZI) {
+ #endif
+ 		if (TheCamera.Cams[TheCamera.ActiveCam].LookingLeft || TheCamera.Cams[TheCamera.ActiveCam].LookingRight)
+ 			return true;
+@@ -3530,7 +3554,12 @@ CWeapon::Save(uint8*& buf)
+ 	CopyToBuf(buf, m_nAmmoTotal);
+ 	CopyToBuf(buf, m_nTimer);
+ 	CopyToBuf(buf, m_bAddRotOffset);
++#ifdef ORTHROS_EXTRAS
++	CopyToBuf(buf, m_nLauncherRounds); // (in the padding: the game's saves have 0 there)
++	ZeroSaveBuf(buf, 2);
++#else
+ 	ZeroSaveBuf(buf, 3);
++#endif
+ }
+ 
+ void
+@@ -3542,7 +3571,12 @@ CWeapon::Load(uint8*& buf)
+ 	CopyFromBuf(buf, m_nAmmoTotal);
+ 	CopyFromBuf(buf, m_nTimer);
+ 	CopyFromBuf(buf, m_bAddRotOffset);
++#ifdef ORTHROS_EXTRAS
++	CopyFromBuf(buf, m_nLauncherRounds);
++	SkipSaveBuf(buf, 2);
++#else
+ 	SkipSaveBuf(buf, 3);
++#endif
+ }
+ 
+ #undef CopyFromBuf
+diff --git a/src/weapons/Weapon.h b/src/weapons/Weapon.h
+index fba9f1c8..a4182d37 100644
+--- a/src/weapons/Weapon.h
++++ b/src/weapons/Weapon.h
+@@ -22,6 +22,9 @@ public:
+ 	int32 m_nAmmoTotal;
+ 	uint32 m_nTimer;
+ 	bool m_bAddRotOffset;
++#ifdef ORTHROS_EXTRAS
++	uint8 m_nLauncherRounds; // (an Orthros weapon's grenade launcher's rounds: in the padding, saved in it)
++#endif
+ 	
+ 	static bool bPhotographHasBeenTaken;
+ 	
+@@ -75,7 +78,7 @@ public:
+ 	static void BlowUpExplosiveThings(CEntity *thing);
+ 	bool HasWeaponAmmoToBeUsed(void);
+ 	
+-	static bool IsShotgun(int weapon) { return weapon == WEAPONTYPE_SHOTGUN || weapon == WEAPONTYPE_SPAS12_SHOTGUN || weapon == WEAPONTYPE_STUBBY_SHOTGUN; }
++	static bool IsShotgun(int weapon) { weapon = BaseWeaponType(weapon); return weapon == WEAPONTYPE_SHOTGUN || weapon == WEAPONTYPE_SPAS12_SHOTGUN || weapon == WEAPONTYPE_STUBBY_SHOTGUN; }
+ 
+ 	static bool ProcessLineOfSight(CVector const &point1, CVector const &point2, CColPoint &point, CEntity *&entity, eWeaponType type, CEntity *shooter, bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects, bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects);
+ 
+diff --git a/src/weapons/WeaponEffects.cpp b/src/weapons/WeaponEffects.cpp
+index 9d128931..013d4ef7 100644
+--- a/src/weapons/WeaponEffects.cpp
++++ b/src/weapons/WeaponEffects.cpp
+@@ -87,7 +87,7 @@ CWeaponEffects::Render(void)
+ 
+ 	if ( gCrossHair.m_bActive )
+ 	{
+-		float size = aCrossHairSize[FindPlayerPed()->GetWeapon()->m_eWeaponType];
++		float size = aCrossHairSize[BaseWeaponType(FindPlayerPed()->GetWeapon()->m_eWeaponType)];
+ 		
+ 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE,      (void *)FALSE);
+ 		RwRenderStateSet(rwRENDERSTATEZTESTENABLE,       (void *)FALSE);
+diff --git a/src/weapons/WeaponInfo.cpp b/src/weapons/WeaponInfo.cpp
+index 45517fdb..f41437ae 100644
+--- a/src/weapons/WeaponInfo.cpp
++++ b/src/weapons/WeaponInfo.cpp
+@@ -8,6 +8,20 @@
+ #include "Weapon.h"
+ #include "ModelInfo.h"
+ #include "ModelIndices.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_weapons.h"
++
++// (each type's base, BaseWeaponType: the game's types their own, Orthros' weapons' set by their data — the fists until)
++unsigned char OrthrosWeaponBase[NUM_WEAPONTYPES] = {
++	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
++	32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
++};
++// (and the weapon whose sounds each makes, SoundWeaponType: its base's unless its data names another)
++unsigned char OrthrosWeaponSound[NUM_WEAPONTYPES] = {
++	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
++	32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
++};
++#endif
+ 
+ uint16 CWeaponInfo::ms_aReloadSampleTime[WEAPONTYPE_TOTALWEAPONS] =
+ {
+@@ -57,7 +71,7 @@ int32 CWeaponInfo::ms_aMaxAmmoForWeapon[WEAPONTYPE_TOTALWEAPONS] =
+ 	-1, -1, -1, -1, -1, -1, -1, -1, -1
+ };
+ 
+-CWeaponInfo aWeaponInfo[WEAPONTYPE_TOTALWEAPONS];
++CWeaponInfo aWeaponInfo[NUM_WEAPONTYPES];
+ char CWeaponInfo::ms_aWeaponNames[WEAPONTYPE_TOTALWEAPONS][32] =
+ {
+ 	"Unarmed",
+@@ -109,7 +123,7 @@ void
+ CWeaponInfo::Initialise(void)
+ {
+ 	debug("Initialising CWeaponInfo...\n");
+-	for (int i = 0; i < WEAPONTYPE_TOTALWEAPONS; i++) {
++	for (int i = 0; i < NUM_WEAPONTYPES; i++) {
+ 		aWeaponInfo[i].m_eWeaponFire = WEAPON_FIRE_INSTANT_HIT;
+ 		aWeaponInfo[i].m_fRange = 0.0f;
+ 		aWeaponInfo[i].m_nFiringRate = 0;
+@@ -137,6 +151,9 @@ CWeaponInfo::Initialise(void)
+ 	}
+ 	debug("Loading weapon data...\n");
+ 	LoadWeaponData();
++#ifdef ORTHROS_EXTRAS
++	OrthrosExtras::LoadOrthrosWeapons(); // (Orthros' weapons beyond the game's, data/orthros/weapons.dat)
++#endif
+ 	debug("CWeaponInfo ready\n");
+ }
+ 
+diff --git a/src/weapons/WeaponType.h b/src/weapons/WeaponType.h
+index c68c520f..b614fec6 100644
+--- a/src/weapons/WeaponType.h
++++ b/src/weapons/WeaponType.h
+@@ -54,6 +54,31 @@ enum eWeaponType
+ 	WEAPONTYPE_ANYWEAPON
+ };
+ 
++#ifdef ORTHROS_EXTRAS
++// Orthros' weapons beyond the game's 37 (src/extras/orthros_weapons.cpp, read from data/orthros/weapons.dat): types of
++// their own after the game's special ones (health, armour... any weapon), each one with its own CWeaponInfo — figures,
++// model, animations — and acting as one of the game's weapons, its base, wherever the game decides by a weapon's type
++// (how it fires, its sounds and effects, how the camera and the peds treat it): BaseWeaponType, the type itself for
++// the game's types (its game unchanged). A type keeps its number in the data (saves and a shared world keep it).
++enum {
++	WEAPONTYPE_ORTHROS_FIRST = WEAPONTYPE_ANYWEAPON + 1,
++	NUM_ORTHROS_WEAPONTYPES = 160,
++	NUM_WEAPONTYPES = WEAPONTYPE_ORTHROS_FIRST + NUM_ORTHROS_WEAPONTYPES, // (the types' tables' size; fits a byte)
++};
++extern unsigned char OrthrosWeaponBase[NUM_WEAPONTYPES], OrthrosWeaponSound[NUM_WEAPONTYPES];
++// (the game's weapon a type acts as: itself for the game's types, an Orthros weapon's base — the fists for none)
++inline eWeaponType BaseWeaponType(int t) { return t >= 0 && t < NUM_WEAPONTYPES ? (eWeaponType)OrthrosWeaponBase[t] : (eWeaponType)t; }
++// (the game's weapon whose sounds it makes: its base's unless its data names another)
++inline eWeaponType SoundWeaponType(int t) { return t >= 0 && t < NUM_WEAPONTYPES ? (eWeaponType)OrthrosWeaponSound[t] : (eWeaponType)t; }
++// (a weapon one can hold: the game's 37, or an Orthros weapon the data declares)
++inline bool IsWeaponType(int t) { return (t >= 0 && t < WEAPONTYPE_TOTALWEAPONS) || (t >= WEAPONTYPE_ORTHROS_FIRST && t < NUM_WEAPONTYPES && OrthrosWeaponBase[t] != WEAPONTYPE_UNARMED); }
++#else
++enum { NUM_WEAPONTYPES = WEAPONTYPE_TOTALWEAPONS };
++inline eWeaponType BaseWeaponType(int t) { return (eWeaponType)t; }
++inline eWeaponType SoundWeaponType(int t) { return (eWeaponType)t; }
++inline bool IsWeaponType(int t) { return t >= 0 && t < WEAPONTYPE_TOTALWEAPONS; }
++#endif
++
+ enum {
+ 	WEAPONSLOT_UNARMED = 0,
+ 	WEAPONSLOT_MELEE,

@@ -10,7 +10,8 @@ recipe give the same bytes.
 Usage:
   python3 -I tools/re3/mods.py build <recipe> --installers <dir> --game <base dir> --engine <release dir> --out <new dir>
                                      [--include <fragment>]...      (fragments besides the recipe's own include list)
-  python3 -I tools/re3/mods.py check <recipe> --installers <dir>         (the archives against their receipts)
+  python3 -I tools/re3/mods.py check <recipe> --installers <dir> [--game <base dir>]  (the archives against their receipts;
+      the added models' numbers, names and dictionaries — never twice, never the game's: build checks them too)
   python3 -I tools/re3/mods.py img-list <file.img>                       (a CD image's directory)
 
 A recipe (JSON):
@@ -303,7 +304,8 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
         module = importlib.import_module(recipe['tool'])
         if not tools:
             module.check(recipe, installers)
-            return {}
+            # (its added models' numbers and names, without making them: check_models sees every fragment's)
+            return {'vehicles': {'added': module.models(recipe)}} if hasattr(module, 'models') else {}
         out = SCRATCH / 'tools' / recipe['tool']
         if out.exists():
             shutil.rmtree(out)
@@ -334,11 +336,66 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
                         known[img['name']].setdefault('files', []).extend(img.get('files', []))
                     else:
                         recipe['images'].append(img)
+            elif key == 'weapons':  # (Orthros' added weapons — tools/re3/weapons.py —: one section, whichever file has it)
+                if 'weapons' in recipe:
+                    raise SystemExit(f'{name}: weapons twice')
+                recipe['weapons'] = value
             elif isinstance(value, list):
                 recipe.setdefault(key, []).extend(value)
             else:
                 raise SystemExit(f'{name}: {key} cannot be included')
     return recipe
+
+
+# ---------------------------------------------------------------- the models' numbers
+# (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it)
+MODEL_LIMIT = 6700
+
+
+def added_models(recipe):
+    """Every model the recipe adds under a number of its own — its vehicles (its fragments' ones too), Orthros' weapons
+    —: [(number, model name, its dictionary's name, where)]."""
+    out = [(v['id'], v['model'], v.get('txdName', v['model']), 'vehicles') for v in recipe.get('vehicles', {}).get('added', [])]
+    w = recipe.get('weapons')
+    for i, e in enumerate(w['list'] if w else []):
+        out.append((w['firstModel'] + i, 'o_' + e['id'], 'o_' + e['id'], 'weapons'))
+    return out
+
+
+def game_models(game):
+    """The game's own model definitions (its IDE files): {number: name}, and their names."""
+    numbers = {}
+    for ide in pathlib.Path(game, 'data').rglob('*'):
+        if ide.suffix.lower() != '.ide':
+            continue
+        for line in ide.read_bytes().decode('latin-1').splitlines():
+            f = [x.strip() for x in line.split('#')[0].split(',')]
+            if len(f) > 2 and f[0].isdigit():
+                numbers.setdefault(int(f[0]), f[1].lower())
+    return numbers
+
+
+def check_models(recipe, game=None):
+    """Two models on one number — whatever the recipe's files —, a model's or a dictionary's name twice, a number
+    past the engine's limit, and (the game's folder given) a number or a name the game's own definitions hold: refused.
+    (2026-11-30: the special vehicles and the weapons both took 6300.)"""
+    numbers, names, txds = {}, {}, {}
+    game_numbers = game_models(game) if game else {}
+    game_names = set(game_numbers.values())
+    for n, name, txd, where in added_models(recipe):
+        what = f'{name} ({where})'
+        if not 0 < n < MODEL_LIMIT:
+            raise SystemExit(f'model {n}, {what}: outside 1-{MODEL_LIMIT - 1}')
+        if n in numbers:
+            raise SystemExit(f'model {n}: {numbers[n]} and {what}')
+        if n in game_numbers:
+            raise SystemExit(f'model {n}, {what}: the game\'s {game_numbers[n]}')
+        if name.lower() in names or name.lower() in game_names:
+            raise SystemExit(f'model name {name}: twice ({names.get(name.lower(), "the game")}, {what})')
+        if txd.lower() in txds:
+            raise SystemExit(f'dictionary {txd}: twice ({txds[txd.lower()]}, {what})')
+        numbers[n], names[name.lower()], txds[txd.lower()] = what, what, what
+    return len(numbers)
 
 
 def build(args):
@@ -347,6 +404,7 @@ def build(args):
         raise SystemExit(f'{out} exists and is not empty: a build goes to a new folder')
     included = []
     recipe = load_recipe(args.recipe, args.include, args.installers, args.game, included)
+    check_models(recipe, args.game)
     src = Sources(recipe, args.installers, args.game, args.engine)
     out.mkdir(parents=True, exist_ok=True)
     made = {}
@@ -509,6 +567,7 @@ def build(args):
 
 def check(args):
     recipe = load_recipe(args.recipe, (), args.installers, tools=False)
+    print(f'{check_models(recipe, args.game)} added models: no number, name or dictionary twice')
     src = Sources(recipe, args.installers)
     for sid in recipe['sources']:
         src.check(sid)
@@ -534,6 +593,7 @@ def main():
     c = sub.add_parser('check')
     c.add_argument('recipe')
     c.add_argument('--installers', required=True)
+    c.add_argument('--game', help='the game\'s base folder: the added models checked against its own')
     i = sub.add_parser('img-list')
     i.add_argument('img')
     args = p.parse_args()

@@ -301,6 +301,13 @@ and scales). Puppet transforms are applied every frame from the buffered states.
   owns (and its own player); puppets are skipped. A remote shot only draws (trace, muzzle flash, sound).
 * The local player's death: EVENT with killer netid (from the last network damage) and weapon; every client prints
   the kill line; the puppet plays its death and is revived at the respawn state.
+* Orthros' weapons (`revc-orthros-new-weapons.patch`; docs/browser-ports.md "Orthros' weapons"): types 48-207 after the
+  game's, a byte as the game's in every record — the player's state (the weapon in hand), shots, TARGETED damage
+  (its method), projectiles, the character's weapons on the account (`CHAR_SAVE`) —; a type is valid when the version's
+  data declares it (`IsWeaponType`: every client reads the same `data/orthros/weapons.dat`, so the same numbers). A
+  puppet holds its owner's weapon (its model streamed, as the game's); a remote shot's flash is its base weapon's (none
+  for nails); the projectiles of Orthros' weapons (a 40 mm grenade, a flare, a homing rocket, a thrown satchel charge:
+  their own models) are replayed as the game's, their blast or fire their owner's EVENT.
 * GODMODE (2026-11-30, an administrator's as every code of the help's list; docs/browser-ports.md "GODMODE"): the damage
   of the others reaches a player only through his own engine — a TARGETED hit applied by the game's `InflictDamage`,
   `VehicleDamage`, `BurstTyre` on what it owns, explosions and flames replayed and applied by each client to its own
@@ -327,7 +334,7 @@ With `?mmotest` on the page URL (`OrthrosNetTesting()`), the engine reads one co
 admin, inWorld, pos, area, health, maxHealth, infiniteSprint, stamina, money, wanted, weapon, vehicle, players: [{slot, name, pos, dist, area, away,
 visible, stars}], owned: {peds, vehicles}, puppets: {peds, vehicles}, lobby: {characters}, chat: [last lines],
 fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the main menu), `leave`,
-`tp <x> <y> <z>`, `weapon <id> <ammo>`, `fire` (one shot), `aim <slot>` (turn to a remote player), `car <model>`,
+`tp <x> <y> <z>`, `weapon <id> <ammo>`, `fire` (one shot — at its target as a pad's lock with the auto-aim, whatever the camera looks at), `aim <slot>` (turn to a remote player), `car <model>`,
 `say <text>`, `cheat <code>`, `teleport <index>`, `die`, `money <n>`, `key <rsKey>`, `menu` (open the pause menu);
 GODMODE's (`src/extras/orthros_godmode.cpp`): `godhurt bullet [damage]|explosion|fire|fall [height]|drown|tyres|blowup|burn|left`,
 its state under `godmode`; the special vehicles' (`src/extras/orthros_aircraft.cpp`): `aircraftplace <model>` (a plane

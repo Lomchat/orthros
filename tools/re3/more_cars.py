@@ -450,6 +450,10 @@ def check(spec, installers):
     for sid, src in spec['sources'].items():
         print(f'{sid}: ok ({archive_of(os.path.join(installers, src["folder"]), src)[0]})')
 
+def models(spec):
+    """The vehicles' numbers and model names, without making them (mods.py check: no number or name twice)."""
+    return [{'id': v['id'], 'model': v['model']} for v in spec['vehicles']]
+
 def fragment(spec, installers, game_base, out, only=()):
     """Writes the vehicles' files into `out` (new) and returns the recipe's part (mods.py merges it)."""
     game = Game(game_base)

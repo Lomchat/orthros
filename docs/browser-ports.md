@@ -1458,6 +1458,33 @@ patrols of added vehicles (`src/extras/orthros_vehicles.h/.cpp`, `VEHICLE_ROLE` 
 `orthros_mods.cpp`), the collisions' pool (`config.h`), 256 added handling names and their accessors' `int32` ids
 (`HandlingMgr.h/.cpp`, the garage's call), `CDarkel`'s table guarded (`Darkel.cpp`). Nothing more read at the start.
 
+`revc-orthros-new-weapons.patch` (2026-11-30, the owner: "oui toutes les armes, go") applies after `-plus-r22`'s
+twenty-four patches (the mods', Vice Extended's aiming and the special vehicles' among them; checked on a fresh copy of
+the pinned sources), and after `revc-orthros-vext-fixes.patch` as well (applied on it): Orthros' weapons beyond the game's 37 ("Orthros'
+weapons" below), all under `ORTHROS_EXTRAS` — `WeaponType.h` (the types 48-207 after the game's special ones,
+`NUM_WEAPONTYPES`, `BaseWeaponType`, `SoundWeaponType`, `IsWeaponType`), `CWeaponInfo`'s table to `NUM_WEAPONTYPES` and
+`OrthrosExtras::LoadOrthrosWeapons` after the game's `weapon.dat`, the models made by `LoadOrthrosWeaponModels` before
+the streaming starts (`CFileLoader::LoadLevel`), `TXDSTORESIZE` +200 and `WEAPONMODELSIZE` +200 (`config.h`); every
+place the game decides by a weapon's type — how it fires (`CWeapon::Fire`, `FireInstantHit`, `FireProjectile`…), its
+effects, the camera, the HUD, the peds' and vehicles' damage, the pickups, the scripts' "damaged by any weapon" —
+asks its base instead (`BaseWeaponType(t)`: the type itself for the game's, so its game is unchanged), the sounds its
+sound's (`AudioLogic.cpp`); the checks of a valid weapon (`< WEAPONTYPE_TOTALWEAPONS`) `IsWeaponType` (the pickups, the
+shared world's state, shots and characters); the specials in `orthros_weapons.cpp` with a call in `CWeapon::Fire`
+(flare, 40 mm grenades, extinguisher), `FireInstantHit` (nails, black powder), `FireProjectile`, `CProjectileInfo`'s
+`AddProjectile` / `Update` / `RemoveProjectile`, `CPlayerPed::ProcessPlayerWeapon` (the grenade launcher's input) and
+`CPad::GetLookBehindForPed` (none while it is in hand); the launcher's rounds in `CWeapon`'s padding
+(`m_nLauncherRounds`, saved in it: the game's saves have 0 there), refilled by `CPed::GiveWeapon`, shown by the HUD
+("40mm: 9"); the arsenal's grid to `NUM_WEAPONTYPES`; the shared world's projectiles of Orthros' weapons
+(`OnProjectile`), its remote shots' effects (`MuzzleFlash`), the test command `launcher` and the combat state's
+`launcherShots`, `launcherRounds` (`mmo_combat.cpp`), a rocket launcher's `fire` from its own camera, and `fire` at a
+target shooting it as a pad's lock with the auto-aim does (`CPad::IsAffectedByController`, the menu's auto-aim,
+`bIsAutoAiming` for the shot: with Vice Extended's aiming a player's shot follows the crosshair otherwise, and `fire`
+missed whatever it named since plus-r20); `MODELINFOSIZE` 6700 (the weapons' models 6500-6699). Checked with the
+mods' folder built with the weapons: `mmo-check --scenario newweapons --admins` (78 s, 17/17 on plus-r21: an AK-47's bullets and
+a double-barrelled shotgun's pellets hurt the other player, who sees the weapon in hand; the M16's grenade and an RPG-7's
+rocket kill a ped; a flare seen; the inventory; kept on the character) and `--scenario freenewweapons` (138 s, 15/15: the
+arsenal's 85, four given, saved, reloaded: kept; `data/proof/vice-city-new-weapons-2026-11-30/`). Not yet in a release.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1886,8 +1913,9 @@ the page starts it as any re3 version (no `modes`).
     `data/proof/vice-city-inventory-2026-11-29/`; the map: `data/proof/vice-city-keys-2026-11-30/`.
 - **ARSENAL** (`src/extras/orthros_arsenal.cpp`, `revc-orthros-arsenal.patch`), the 3 key (or its line in the help's
   list clicked; the `ARSENAL` code until 2026-11-30): every weapon one holds —
-  33: the fists, the rocket launcher's rocket, the remote grenades' detonator (given with them, the first one thrown)
-  and the Hunter's cannon left out — in a grid of cards (the garage's, `orthros_cards.h`) over the game paused as
+  33 of the game's: the fists, the rocket launcher's rocket, the remote grenades' detonator (given with them, the first
+  one thrown) and the Hunter's cannon left out; with `revc-orthros-new-weapons.patch` Orthros' 52 too, in their kinds'
+  tabs ("Orthros' weapons" below) — in a grid of cards (the garage's, `orthros_cards.h`) over the game paused as
   the help's list is (not in the shared world). Tabs above: every weapon ("All", by kind under the kinds' headings), melee
   (11 — the brass knuckles, the bare hands' weapon slot in `weapon.dat`, among them since 2026-11-30: before, in no
   tab), pistols (2), submachine guns (4), shotguns (3), assault rifles (2), sniper rifles (2), heavy weapons (4),
@@ -1926,6 +1954,59 @@ the page starts it as any re3 version (no `modes`).
   hand's forward, where `weapon.dat` puts the muzzles — and its top up, anything else along its longest spread with
   its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
   cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
+- **Orthros' weapons** (`revc-orthros-new-weapons.patch`, 2026-11-30, the owner: "oui toutes les armes, go"): 52
+  weapons beyond the game's 37, from mods' models (the `weapons` section of the mods' recipe, its fragment `tools/re3/mods/new-weapons.json`, built by
+  `tools/re3/weapons.py` through the mods' tool:
+  "Orthros' weapons' data" below), each one a weapon type of its own (48 and up, after the game's special types —
+  health, armour… any weapon —; a byte in saves and the shared world) with its own `CWeaponInfo` — its figures, model,
+  animations (one of the game's groups: pistol, Python, shotgun, Uzi, rifle, M60, flamethrower, grenade, melee…),
+  slot — and acting as one of the game's weapons, its **base**, wherever the game decides by a weapon's type: how it
+  fires (bullets, pellets, a rocket, a throw, a blow), its effects (flash, cases, impacts), its camera (a sniper's
+  scope, a rocket launcher's), the peds' and vehicles' damage, its pickup's glow and ammunition, the scripts' "damaged by
+  any weapon"; its sounds a game weapon's of its choosing (a Desert Eagle's the Python's, a nail gun's the silenced
+  Ingram's). They are the arsenal's and the inventory's as the game's are (the weapons' module `orthros_weapons`: their
+  names in English and French from their data, their kinds, figures, icons — the texture named after the model in its
+  own dictionary —), given, carried, dropped and picked up, saved (the type's number in the save: a free game with them
+  saves and loads; the game's own saves are unchanged), and in the shared world kept on the character and seen in its
+  hand, their shots and projectiles seen and their damage dealt as any weapon's. Their kinds: pistols (Colt .45 M1911,
+  Glock 17, Beretta 92, silenced pistol, Desert Eagle, Colt Anaconda, Equalizer, flare gun, nail gun), submachine guns
+  (MAC-10, MP5K, Skorpion, PPSh-41), shotguns (Atchisson AA-12, double-barrelled), assault rifles (M16 Little Friend, AK-47,
+  Steyr AUG, AS Val, OTs-14 Groza, SKS, country rifle, musket), sniper rifles (SVD, VSS Vintorez, M21), heavy weapons
+  (M249, PKM, RPG-7, M72 LAW, heat-seeking launcher, grenade launcher), satchel charges, a fire extinguisher, and 17 melee
+  weapons (fire axe, chisel, hockey stick, crowbar, shovel, cane, pool cue, flowers, two dildos, two vibrators,
+  butterfly knife, switchblade, dagger, throwing knife, stun gun, spiked bat). What some do of their own (their data's
+  `special`, `orthros_weapons.cpp`):
+  - the **M16 Little Friend**'s 40 mm grenade launcher under its barrel: the game's look-behind input on foot (the
+    middle mouse button, Caps Lock, a pad's right stick; the camera no longer looks behind while it is in hand) fires a
+    grenade where the player aims — the camera's line — on an arc, at about 45 m/s, its blast (the game's grenade's)
+    where it hits a wall, the ground or a ped, or at 8 s; one every 1.5 s, 10 rounds given with it (again when given
+    again), shown under the ammunition ("40mm: 9"), kept in the save;
+  - the **grenade launcher** (the game's beta one): the same grenades as its own fire, aimed as a rocket launcher;
+  - the **flare gun**: a flare instead of a bullet, the tear gas canister's model on an arc — a red light and corona,
+    red smoke, flames in its trail —; a ped it reaches catches fire (the molotov's fire, as the shared world shows a
+    blast), else it burns where it lands for 12 s, then goes out;
+  - the **heat-seeking launcher**: a rocket that steers towards its target — the one locked on, else the nearest
+    vehicle (or ped) within 25° of the aim and 150 m —, 6° a frame at most, the game's rocket's blast;
+  - the **nail gun**: nails — no flash, no case thrown, a breath of dust, the silenced Ingram's sound;
+  - the **musket**: black powder — a cloud of white smoke ahead of the muzzle, a reload of 3 s after each shot;
+  - the **fire extinguisher**: a white spray where the player aims, the fires within its reach put out, no damage;
+  - the **satchel charges**: thrown as the remote grenades, their own model in flight, the detonator given.
+  A pistol, a rifle… without anything special is the game's weapon of its kind with its own model and figures.
+  **Orthros' weapons' data**: Orthros' mods' `data/orthros/weapons.dat` (UTF-8), a line a weapon — its type, the game's
+  `weapon.dat` columns (its model by its name), then `model=` its model's number (6500-6699, past the game's
+  6500 — `MODELINFOSIZE` raised to 6700 —; `mods.py build` and `check` refuse an added model's number, name or
+  dictionary twice, or one of the game's: the special vehicles' 6300-6304 and the weapons' first numbers met there once; the engine makes it as the IDE's `weap` lines do, before the streaming reads the CD images' directories, so no IDE of
+  its own), `txd=`, `ifp=` (the animations' file its model needs), `draw=`, `base=` and `sound=` (an id of the game's
+  weapons: `m4`, `colt45`, `rocketlauncher`…), `ammo=` (what the arsenal gives), `rounds=` (a launcher's), `special=`
+  (`launcher`, `grenades`, `flare`, `homing`, `nails`, `powder`, `extinguisher`), `en=` and `fr=` (`_` for a space) —,
+  their models and dictionaries in the CD image `models/orthros/weapons.img` (the mods' `mods.dat` line). Built from the
+  archives in `data/installers/vice-city-mods/weapons-*` by `tools/re3/weapons.py` (`build`, or the mods' tool's
+  `weapons` section): each model renamed `o_<id>`, its icon renamed after it, its textures brought to 256 pixels at most
+  (mip levels dropped, else DXT1 encoded again), the vertices no triangle uses dropped (thousands in some conversions):
+  9.5 MB for the 52 (the same archives give the same bytes). A weapon's type and model number are its line's place in
+  the recipe: a line is never moved nor removed (saves and the shared world know a weapon by its type); a type the data
+  no longer declares is no weapon (`IsWeaponType`): a save's or a character's is dropped.
+
 - **GODMODE** (`src/extras/orthros_godmode.cpp`, `revc-orthros-godmode.patch`, 2026-11-30, the owner: "il me rend
   invincible (vie fixée au max) … quand je suis dans un véhicule, il ne se blesse pas non plus, aucun dégât"), a code
   too (typed, or its line in the help's list clicked — 0, "Weapons and health": "Invincible, vehicle too" / "Invincible,

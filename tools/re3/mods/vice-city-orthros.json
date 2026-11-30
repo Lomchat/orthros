@@ -3,7 +3,8 @@
  "about": "Vice City — Orthros Edition's mods (docs/browser-ports.md, \"Mods of Orthros' Edition\"): built by tools/re3/mods.py into a folder laid over the version folder 1.1-orthros.",
  "include": [
   "special-vehicles.json",
-  "more-cars.json"
+  "more-cars.json",
+  "new-weapons.json"
  ],
  "sources": {
   "hd-effects": {

@@ -116,6 +116,10 @@
 //               melee tab: 11 weapons, the brass knuckles among them; the heavy weapons' tab clicked, the mouse over the minigun's card selects it (lit, still), its click gives it (500
 //               rounds more, in hand, its tab telling it at once) and the grid stays; S orders by damage; Esc closes it,
 //               the game going on with the minigun (photographed)
+//   newweapons  Orthros' weapons beyond the game's (orthros_weapons.cpp; needs --admins): each given from the arsenal
+//               (arsenalgive), seen in A's hand by B; an AK-47's bullets and a double-barrelled shotgun's pellets hurt B,
+//               the M16's grenade launcher (launcher) and an RPG-7 kill or hurt a ped made in front of A, the flare gun's
+//               flare seen by B; A's inventory shows them; A leaves and joins again: kept on its character
 //   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
 //               car of its own on Ocean Drive — with --lang en,fr A's page in English, B's in French —, the figure shown
 //               at 0 at a stop, in its page's unit (mph, km/h), none on foot; its entry in B's Display page
@@ -141,6 +145,10 @@
 //   freevext    alone, in the free mode out of the mansion: THUGSTOOLS' Ruger aimed freely (the right button held) while
 //               walking (W held: GunMove, the player moving), Left Alt read as the walk with its press and release kept from
 //               the browser, V's fourth view the first person (photographed aiming), back to the third with V
+//   freenewweapons alone, the free mode: the game completed at 100 % loads; 3 opens the arsenal — the game's 33 and
+//               Orthros' weapons, the heavy weapons' tab (RPG-7, M72 LAW…: photographed) —; some given (AK-47, M16 Little
+//               Friend, RPG-7, flare gun), one in hand (photographed); the inventory shows them (photographed); the game
+//               saved from the pause menu, the page reloaded, "Continue": they are kept
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -190,12 +198,12 @@ import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
  * freekeys, freelayout, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
- * freelook, freevext, freemods (alone: Orthros' mods) and freeplanes (alone: the special vehicles); render (the draw distance's photographs and measures); search (the grids' search field
+ * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
- * (two players: the special vehicles). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes']);
+ * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -2540,6 +2548,86 @@ async function main() {
         await B.cmd('key ESC');
         await B.page.setViewportSize({ width: o.width, height: o.height });
       },
+      async newweapons() {
+        // (Orthros' weapons beyond the game's 37 — orthros_weapons.cpp —, each from the arsenal: an AK-47's bullets and a
+        // double-barrelled shotgun's pellets hurt B, who sees A hold them; the M16's grenade launcher and an RPG-7 at a ped
+        // made in front of A; the flare gun's flare a projectile B sees; A's inventory shows them; kept on A's character)
+        if (!o.admins) return skip('newweapons', 'Orthros\' weapons', 'needs --admins (the test commands: give, tp, spawn, launcher)');
+        const C = (s) => s?.combat ?? {};
+        const typeOf = {};
+        async function give(c, id) {
+          await c.cmd(`arsenalgive ${id}`);
+          const r = await until(c, 240000, (s) => arsenalOf(s)?.last?.weapon === id && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.held >= 48);
+          if (r.ok) typeOf[id] = arsenalOf(r.state).held;
+          return r;
+        }
+        if (!(await together('newweapons', PLACES.hotel, 6))) return;
+        // -- bullets: an AK-47, seen in A's hand by B, its shots hurt B
+        const ak = await give(A, 'ak47');
+        const seenAk = ak.ok ? await until(B, 60000, (s) => playerIn(s, A.name)?.weapon === typeOf.ak47 && playerIn(s, A.name)?.weaponShown === true) : { ok: false };
+        if (!await check('newweapons', 'an AK-47 given from the arsenal (an Orthros type), seen in A\'s hand by B', ak.ok && seenAk.ok,
+          { type: typeOf.ak47, last: arsenalOf(ak.state)?.last, held: arsenalOf(ak.state)?.held, Bsees: playerIn(seenAk.state, A.name) })) return;
+        const hp0 = (await B.read())?.health;
+        const shot = await shootUntil(A, B, (s) => s?.health < hp0 || dead(s), 20);
+        await check('newweapons', 'its bullets hurt B', shot.ok, { shots: shot.shots, health: [hp0, shot.state?.health] });
+        await healed();
+        // -- pellets: the double-barrelled shotgun
+        const db = await give(A, 'doublebarrel');
+        const hp1 = (await B.read())?.health;
+        const pellets = db.ok ? await shootUntil(A, B, (s) => s?.health < hp1 || dead(s), 12) : { ok: false };
+        await check('newweapons', 'a double-barrelled shotgun\'s pellets hurt B', db.ok && pellets.ok, { type: typeOf.doublebarrel, shots: pellets.shots, health: [hp1, pellets.state?.health] });
+        await healed();
+        await A.cmd('look off');
+        // -- explosives at a ped made 12 m in front of A (B out of the way)
+        await B.cmd(tpCommand(offset(PLACES.hotel, 0, 25)));
+        await until(B, 60000, (s) => distance(s?.pos, offset(PLACES.hotel, 0, 25)) < 4);
+        async function target(label) {
+          await A.cmd('spawn civ 12 0');
+          const sp = await until(A, 90000, (s) => C(s).spawned && !C(s).spawned.dead);
+          const aimed = sp.ok ? await lookAt(A, 'spawned', 4) : { ok: false };
+          if (!await check('newweapons', `a ped made 12 m in front of A (${label})`, sp.ok && aimed.ok, { spawned: C(sp.state).spawned ?? null, look: C(aimed.state).look ?? null })) return null;
+          return C(sp.state).spawned;
+        }
+        const gl = await give(A, 'm16gl');
+        const t1 = gl.ok ? await target('grenade launcher') : null;
+        if (t1) {
+          const before = C(await A.read());
+          await A.cmd('launcher');
+          const boom = await until(A, 90000, (s) => C(s).spawned?.dead === true || (C(s).spawned?.health ?? t1.health) < t1.health || !C(s).spawned);
+          const seen = await until(B, 30000, (s) => (C(s).seen?.projectiles ?? 0) > 0 || (C(s).seen?.explosions ?? 0) > 0);
+          await check('newweapons', 'the M16\'s grenade launcher (the look-behind input; `launcher`): a grenade, the ped killed or hurt; B told of it',
+            boom.ok && (C(boom.state).launcherShots ?? 0) > (before.launcherShots ?? 0) && C(boom.state).launcherRounds === 9,
+            { rounds: [before.launcherRounds, C(boom.state).launcherRounds], shots: C(boom.state).launcherShots, spawned: C(boom.state).spawned ?? null, Bseen: C(seen.state).seen ?? null });
+        }
+        const rpg = await give(A, 'rpg7');
+        const t2 = rpg.ok ? await target('RPG-7') : null;
+        if (t2) {
+          await A.cmd('fire');
+          const boom = await until(A, 90000, (s) => C(s).spawned?.dead === true || (C(s).spawned?.health ?? t2.health) < t2.health || !C(s).spawned);
+          await check('newweapons', 'an RPG-7\'s rocket: the ped killed or hurt', boom.ok, { lastFire: C(boom.state).lastFire ?? null, spawned: C(boom.state).spawned ?? null });
+        }
+        const flare = await give(A, 'flaregun');
+        if (flare.ok && await target('flare gun')) {
+          const p0 = C(await B.read()).seen?.projectiles ?? 0;
+          await A.cmd('fire');
+          const flew = await until(B, 60000, (s) => (C(s).seen?.projectiles ?? 0) > p0);
+          await check('newweapons', 'a flare fired: a projectile B sees', flew.ok, { lastFire: C((await A.read())).lastFire ?? null, Bseen: C(flew.state).seen ?? null });
+        }
+        await A.cmd('look off');
+        // -- the inventory shows them; kept on A's character
+        const inv = await openInventory(A, (s) => !!invCard(s, typeOf.flaregun));
+        await check('newweapons', 'A\'s inventory: a card for each Orthros weapon carried', inv.ok && !!invCard(inv.state, typeOf.rpg7) && !!invCard(inv.state, typeOf.m16gl),
+          { types: typeOf, cards: (invOf(inv.state)?.cards ?? []).map((c) => c[1]) });
+        await photo('newweapons-inventory', [A]);
+        await A.press('Tab');
+        await sleep(Math.min(4000, Math.max(0, left())));
+        await A.cmd('leave');
+        const out = await until(A, 90000, (s) => s?.inWorld === false);
+        const again = out.ok ? await join(A) : { ok: false };
+        const kept = again.ok ? await until(A, 30000, (s) => carried(s, typeOf.rpg7) > 0 && carried(s, typeOf.flaregun) > 0) : { ok: false };
+        await check('newweapons', 'A leaves and joins again: its Orthros weapons kept', kept.ok, { weapons: kept.state?.weapons, types: typeOf });
+        A.slot = kept.state?.slot ?? A.slot;
+      },
       async speedometer() {
         // (each player in a car of its own on Ocean Drive, 140 m apart: at a stop the figure is 0, in the page's unit; each
         // launched toward the other in turn — `ram`, an administrator's — and accelerating, its figure follows the car's
@@ -3143,6 +3231,104 @@ async function main() {
           const back = await holdV();
           await check('freevext', 'V again: back to the third person', back.ok && V(back.state).firstPerson === false, { vext: V(back.state) });
         }
+      },
+      async freenewweapons() {
+        // (one page, the free mode: the game completed at 100 % loads — the original save —; the arsenal lists the game's
+        // weapons and Orthros' — the heavy weapons' tab photographed —; some given, one in hand photographed; the
+        // inventory shows them; the game saved, the page reloaded, "Continue": kept)
+        const [P] = clients;
+        if (!await freeGame('freenewweapons')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const photo720 = async (label) => {
+          await P.page.setViewportSize({ width: 1280, height: 720 });
+          const u0 = (await P.read())?._page?.updates ?? 0;
+          await until(P, 60000, (s) => (s?._page?.updates ?? 0) >= u0 + 3);
+          await photo(label, [P]);
+          await P.page.setViewportSize({ width: o.width, height: o.height });
+        };
+        await P.press('Digit3');
+        const open = await until(P, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
+        if (!await check('freenewweapons', '3 opens the arsenal: the game\'s 33 weapons and Orthros\' (50 or more)',
+          open.ok && arsenalOf(open.state).weapons >= 83, { weapons: arsenalOf(open.state)?.weapons })) return;
+        // (a tab clicked — again while the game, at a frame a second or less here, has not taken it —, then its pictures
+        // left to be made: every model of the tab read, none failed)
+        const tabClick = async (tab) => {
+          for (let i = 0; i < 4; i++) {
+            await mouseOn(P, arsenalOf(open.state), arsenalOf(open.state).tabs[tab]);
+            await P.page.mouse.down(); await sleep(400); await P.page.mouse.up();
+            if ((await until(P, 20000, (s) => arsenalOf(s)?.tab === tab)).ok) return;
+          }
+        };
+        const madeAll = (s) => arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown || (arsenalOf(s).models?.failed ?? 0) > 0;
+        await tabClick(HEAVY);
+        const heavy = await until(P, 300000, (s) => arsenalOf(s)?.tab === HEAVY && arsenalCard(s, 'rpg7') && arsenalCard(s, 'm72law') && madeAll(s));
+        await check('freenewweapons', 'the heavy weapons\' tab: the RPG-7, the M72 LAW… beside the game\'s, their pictures made (no model failed)',
+          heavy.ok && (arsenalOf(heavy.state).models?.failed ?? 0) === 0,
+          { cards: (arsenalOf(heavy.state)?.cards ?? []).map((c) => c[0]), pictures: arsenalOf(heavy.state)?.pictures, models: arsenalOf(heavy.state)?.models });
+        await P.page.mouse.move(4, 4);
+        await photo720('newweapons-arsenal-heavy');
+        await tabClick(RIFLES);
+        const rifles = await until(P, 300000, (s) => arsenalOf(s)?.tab === RIFLES && arsenalCard(s, 'ak47') && madeAll(s));
+        await P.page.mouse.move(4, 4);
+        await photo720('newweapons-arsenal-rifles');
+        await check('freenewweapons', 'the assault rifles\' tab: the AK-47, the M16 Little Friend… beside the M4 and the Kruger, their pictures made (no model failed)',
+          rifles.ok && !!arsenalCard(rifles.state, 'm16gl') && (arsenalOf(rifles.state).models?.failed ?? 0) === 0,
+          { cards: (arsenalOf(rifles.state)?.cards ?? []).map((c) => c[0]), pictures: arsenalOf(rifles.state)?.pictures, models: arsenalOf(rifles.state)?.models });
+        const typeOf = {};
+        for (const id of ['ak47', 'flaregun', 'rpg7', 'm16gl']) {
+          await P.cmd(`arsenalgive ${id}`);
+          const r = await until(P, 240000, (s) => arsenalOf(s)?.last?.weapon === id && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.held >= 48);
+          typeOf[id] = r.ok ? arsenalOf(r.state).held : null;
+        }
+        await check('freenewweapons', 'four given (AK-47, flare gun, RPG-7, M16 Little Friend): Orthros\' types, carried',
+          Object.values(typeOf).every((t) => t >= 48), { types: typeOf, carried: arsenalOf(await P.read())?.carried });
+        // (one weapon a slot, as the game's: the M16, an assault rifle too, took the AK-47's place)
+        const kept = ['flaregun', 'rpg7', 'm16gl'].map((id) => typeOf[id]);
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => arsenalOf(s)?.open === false);
+        // (the player turned towards the camera — back, the game's S, held a few frames —: the weapon seen in his hands)
+        await P.cmd('arsenalgive m16gl');
+        await until(P, 60000, (s) => arsenalOf(s)?.held === typeOf.m16gl);
+        await P.page.keyboard.down('s');
+        const u0 = (await P.read())?._page?.updates ?? 0;
+        await until(P, 30000, (s) => (s?._page?.updates ?? 0) >= u0 + 8);
+        await P.page.keyboard.up('s');
+        await sleep(2500);
+        await photo720('newweapons-in-hand');
+        const inv = await openInventory(P, (s) => !!invCard(s, typeOf.m16gl));
+        await check('freenewweapons', 'the inventory: a card for each carried (the M16 in the AK-47\'s place)', inv.ok && kept.every((t) => !!invCard(inv.state, t)) && !invCard(inv.state, typeOf.ak47),
+          { cards: (invOf(inv.state)?.cards ?? []).map((c) => c[1]) });
+        await photo720('newweapons-inventory');
+        await P.press('Tab');
+        await until(P, 20000, (s) => invOf(s)?.open === false);
+        // -- saved from the pause menu (as freesaves), the page reloaded, "Continue": kept
+        await P.cmd('menu');
+        const pause = await until(P, Math.max(1000, left() - 90000), (s) => s?.menuActive === true);
+        if (!await check('freenewweapons', 'the pause menu', pause.ok, {})) return;
+        await sleep(1000);
+        await menuRow(P, 1);
+        const saveScreen = await until(P, 30000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+        if (!await check('freenewweapons', 'its "Save Game": the save screen', saveScreen.ok, { cursor: saveScreen.state?.lobbyMenu?.cursor })) return;
+        const file = /^userfiles\/GTAVCfree\d+\.b$/;
+        const earlier = await savedFiles(P, file);
+        await sleep(800);
+        await menuRow(P, 0); await sleep(1200);
+        await menuRow(P, 2);
+        let savedFile = null;
+        for (const end = Date.now() + 30000; !savedFile && Date.now() < end;) {
+          await sleep(200);
+          const written = await savedFiles(P, file);
+          savedFile = Object.keys(written.engine).find((p) => written.engine[p] !== earlier.engine[p]) ?? null;
+        }
+        if (!await check('freenewweapons', 'the game saved with Orthros\' weapons', !!savedFile, { file: savedFile })) return;
+        await sleep(3000);
+        if (!(await reload(P)).ok || !await freePage('freenewweapons')) return;
+        await P.cmd('key ENTER'); // (Continue: that save)
+        const resumed = await until(P, 300000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false &&
+          kept.every((t) => (s?.weapons ?? arsenalOf(s)?.carried ?? []).some((w) => w[0] === t)));
+        await check('freenewweapons', 'reloaded, "Continue": the saved game, its Orthros weapons kept', resumed.ok,
+          { weapons: resumed.state?.weapons ?? arsenalOf(resumed.state)?.carried, types: typeOf });
       },
       async freearsenal() {
         // (one page, the free mode, out of the Vercetti mansion: 3 opens the arsenal's grid over the paused game, the

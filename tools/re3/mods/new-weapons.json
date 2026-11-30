@@ -1,0 +1,902 @@
+{
+ "about": "Orthros' weapons beyond the game's 37 (tools/re3/weapons.py; docs/browser-ports.md, \"Orthros' weapons\"): a fragment of vice-city-orthros.json (its include).",
+ "sources": {
+  "weapons-atchisson": {
+   "archive": "weapons-atchisson/1382273258_aa_shotgun_1972_vc.rar",
+   "sha256": "7230821298f132eaff004f17465873f2500171607b78c708cb45bff7aaf80533",
+   "page": "https://libertycity.net/files/gta-vice-city/66192-atchisson-assault-shotgun-1972.html"
+  },
+  "weapons-gtav-pack": {
+   "archive": "weapons-gtav-pack/1454761851_gta-v-weapon-pack.rar",
+   "sha256": "e25d2af3e047bbd5455df12038cdad69acf07495e71ba43326916f4acda060a0",
+   "page": "https://libertycity.net/files/gta-vice-city/92493-gta-v-weapon-pack.html"
+  },
+  "weapons-idae": {
+   "archive": "weapons-idae/improved-default-armoury-extended_1646119978_373138.7z",
+   "sha256": "44d6bc8b0c710e0f74b998235a52607e8b882ab14104fd922b0b4152e0d22436",
+   "page": "https://libertycity.net/files/gta-vice-city/171217-improved-default-armoury-extended.html"
+  },
+  "weapons-m16-little-friend": {
+   "archive": "weapons-m16-little-friend/m16-little-friend-vc-style_1732974018_464505.rar",
+   "sha256": "34237ef1fa9a63454878d49254d763c0d051f8cb4de4d709cf9707c25f673806",
+   "page": "https://libertycity.net/files/gta-vice-city/216988-m16-little-friend-vc-style.html"
+  },
+  "weapons-paranoia2": {
+   "archive": "weapons-paranoia2/1471534791_p2s_w-n_pack.rar",
+   "sha256": "2c3fd2a00242f7120088c5e18bf300de27d24e296ecfdb87964abce96c920877",
+   "page": "https://libertycity.net/files/gta-vice-city/97341-weapon-pack-from-paranoia-2-savior.html"
+  },
+  "weapons-rpg7b2": {
+   "archive": "weapons-rpg7b2/1380446989_rpgbf3forvc.rar",
+   "sha256": "917205f64a1ed67bdabc6c74dfe0c03756a027e0736ead2e1529c4bb9b121550",
+   "page": "https://libertycity.net/files/gta-vice-city/65108-rpg-7b2-from-battlefield-3-vc-edition.html"
+  },
+  "weapons-scarface": {
+   "archive": "weapons-scarface/scarface-ganpak_1702298119_445696.7z",
+   "sha256": "a6107dc758915eadff03e34e1421f1f5951b65d3ee297eca52e5163d4e58870a",
+   "page": "https://libertycity.net/files/gta-vice-city/201261-collection-of-weapons-from-scarface-the-world-is-yours.html"
+  },
+  "weapons-serious-sam-2": {
+   "archive": "weapons-serious-sam-2/mini-pak-oruzhija-iz-serious-sam-ii_1722254960_755790.rar",
+   "sha256": "118c79e2986d927a4eccdb98705b4524ecba350065133e19164cae9ae8c84484",
+   "page": "https://libertycity.net/files/gta-vice-city/211559-mini-weapon-pack-from-serious-sam-ii.html"
+  },
+  "weapons-soviet": {
+   "archive": "weapons-soviet/1416753668_red_vodka_boris_tools.rar",
+   "sha256": "5271deea819e8c7688a1695da032eb97ea6def82c063b34a2f241898be6eb31f",
+   "page": "https://libertycity.net/files/gta-vice-city/82846-pack-of-soviet-weapons.html"
+  },
+  "weapons-spiked-bat": {
+   "archive": "weapons-spiked-bat/1402068167_spiked_bat_from_manhunt.rar",
+   "sha256": "1fe9b495a06383fb39e786c49a5441ef65592fcc325eb56820276517a05a0a8f",
+   "page": "https://libertycity.net/files/gta-vice-city/77875-manhunt-spiked-bat-to-vice-city.html"
+  },
+  "weapons-ss3-double-barrel": {
+   "archive": "weapons-ss3-double-barrel/dvustvolnyjj-drobovik-iz-serious-sam-3_1696596557_759411.rar",
+   "sha256": "20840a1b40c030e1f8dd69ee8f2d4f88303f5e884daebbbc0760dab8006a1a79",
+   "page": "https://libertycity.net/files/gta-vice-city/198336-double-barreled-shotgun-from-serious-sam-3.html"
+  }
+ },
+ "weapons": {
+  "#": [
+   "Orthros' weapons beyond the game's for Vice City — Orthros Edition (tools/re3/weapons.py; docs/browser-ports.md, \"Orthros' weapons\").",
+   "Each one: its model and dictionary in an archive, the texture of the dictionary that is its HUD icon (named after the model it replaced),",
+   "the game's weapon it acts as (base: an id of orthros_weapons), its kind (slot) when not the template's, the weapon.dat line it starts from",
+   "(template: the replaced model's weapon by default, game:<name> or <source>:<file>:<name>), its own figures, sounds, specials, names.",
+   "Types from 48 and models from 6500 (to 6699) in this order: never reorder or remove a line (saves and the shared world know a weapon by its type)."
+  ],
+  "image": "weapons",
+  "firstType": 48,
+  "firstModel": 6500,
+  "textureLimit": 256,
+  "list": [
+   {
+    "id": "colt1911",
+    "name": {
+     "en": "Colt .45 M1911",
+     "fr": "Colt .45 M1911"
+    },
+    "dff": "weapons-scarface:weapon pack/colt45.dff",
+    "txd": "weapons-scarface:weapon pack/colt45.txd",
+    "icon": "colt45",
+    "base": "colt45",
+    "figures": {
+     "clip": 7,
+     "damage": 30
+    },
+    "credit": "yancho (Scarface: The World Is Yours)"
+   },
+   {
+    "id": "glock17",
+    "name": {
+     "en": "Glock 17",
+     "fr": "Glock 17"
+    },
+    "dff": "weapons-paranoia2:Glock/colt45.dff",
+    "txd": "weapons-paranoia2:Glock/colt45.txd",
+    "icon": "colt45",
+    "base": "colt45",
+    "template": "weapons-paranoia2:weapon.dat:Colt45",
+    "figures": {
+     "clip": 17,
+     "damage": 24
+    },
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "beretta92",
+    "name": {
+     "en": "Beretta 92",
+     "fr": "Beretta 92"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/Beretta/colt45.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/Beretta/colt45.txd",
+    "icon": "colt45",
+    "base": "colt45",
+    "figures": {
+     "clip": 15,
+     "damage": 26
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "silencedpistol",
+    "name": {
+     "en": "Silenced pistol",
+     "fr": "Pistolet silencieux"
+    },
+    "dff": "weapons-idae:IDA eX/VC Weapons/Beta Pistol/colt45.dff",
+    "txd": "weapons-idae:IDA eX/VC Weapons/Beta Pistol/colt45.txd",
+    "icon": "colt45",
+    "base": "colt45",
+    "sound": "ingram",
+    "figures": {
+     "clip": 12,
+     "damage": 25
+    },
+    "credit": "Rockstar (VC beta), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "deagle",
+    "name": {
+     "en": "Desert Eagle",
+     "fr": "Desert Eagle"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Desert Eagle/python.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Desert Eagle/python.txd",
+    "icon": "python",
+    "base": "python",
+    "figures": {
+     "clip": 7,
+     "damage": 120
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "anaconda",
+    "name": {
+     "en": "Colt Anaconda",
+     "fr": "Colt Anaconda"
+    },
+    "dff": "weapons-serious-sam-2:python.dff",
+    "txd": "weapons-serious-sam-2:python.txd",
+    "icon": "python",
+    "base": "python",
+    "figures": {
+     "clip": 6,
+     "damage": 140
+    },
+    "credit": "Croteam (Serious Sam II), Tarhi"
+   },
+   {
+    "id": "equalizer",
+    "name": {
+     "en": "Equalizer",
+     "fr": "Equalizer"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/Equalizer/python.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/Equalizer/python.txd",
+    "icon": "python",
+    "base": "python",
+    "figures": {
+     "clip": 6,
+     "damage": 150
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "flaregun",
+    "name": {
+     "en": "Flare gun",
+     "fr": "Pistolet de détresse"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Flaregun/python .dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Flaregun/python .txd",
+    "icon": "python",
+    "base": "python",
+    "special": "flare",
+    "ammo": 20,
+    "figures": {
+     "clip": 1,
+     "reload": 1500,
+     "damage": 10,
+     "range": 60.0
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "nailgun",
+    "name": {
+     "en": "Nail gun",
+     "fr": "Cloueur"
+    },
+    "dff": "weapons-idae:IDA eX/VC Weapons/Nailgun/ingramsl.dff",
+    "txd": "weapons-idae:IDA eX/VC Weapons/Nailgun/ingramsl.txd",
+    "icon": "ingramsl",
+    "base": "ingram",
+    "sound": "ingram",
+    "special": "nails",
+    "figures": {
+     "clip": 50,
+     "damage": 12,
+     "range": 25.0
+    },
+    "credit": "Rockstar (VC beta), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "mac10",
+    "name": {
+     "en": "MAC-10",
+     "fr": "MAC-10"
+    },
+    "dff": "weapons-scarface:weapon pack/ingramsl.dff",
+    "txd": "weapons-scarface:weapon pack/ingramsl.txd",
+    "icon": "ingramsl",
+    "base": "ingram",
+    "sound": "uzi",
+    "figures": {
+     "clip": 30,
+     "damage": 20
+    },
+    "credit": "yancho (Scarface: The World Is Yours)"
+   },
+   {
+    "id": "mp5k",
+    "name": {
+     "en": "MP5K",
+     "fr": "MP5K"
+    },
+    "dff": "weapons-idae:IDA eX/VC Weapons/MP5K/mp5lng.dff",
+    "txd": "weapons-idae:IDA eX/VC Weapons/MP5K/mp5lng.txd",
+    "icon": "mp5lng",
+    "base": "mp5",
+    "figures": {
+     "clip": 30,
+     "damage": 30,
+     "range": 40.0
+    },
+    "credit": "Rockstar (VC beta), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "skorpion",
+    "name": {
+     "en": "Skorpion vz. 61",
+     "fr": "Skorpion vz. 61"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/Skorpion/tec9.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/Skorpion/tec9.txd",
+    "icon": "tec9",
+    "base": "tec9",
+    "figures": {
+     "clip": 20,
+     "damage": 20
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "ppsh41",
+    "name": {
+     "en": "PPSh-41",
+     "fr": "PPSh-41"
+    },
+    "dff": "weapons-soviet:ППШ/tec9.dff",
+    "txd": "weapons-soviet:ППШ/tec9.txd",
+    "icon": "tec9",
+    "base": "tec9",
+    "template": "weapons-soviet:weapon.dat:Tec9",
+    "sound": "uzi",
+    "figures": {
+     "clip": 71,
+     "damage": 22,
+     "range": 45.0
+    },
+    "credit": "Rus_Ivan, Art29"
+   },
+   {
+    "id": "atchisson",
+    "name": {
+     "en": "Atchisson AA-12",
+     "fr": "Atchisson AA-12"
+    },
+    "dff": "weapons-atchisson:shotgspa.dff",
+    "txd": "weapons-atchisson:shotgspa.txd",
+    "icon": "shotgspa",
+    "base": "spas12",
+    "figures": {
+     "clip": 20,
+     "damage": 95
+    },
+    "credit": "Renegade"
+   },
+   {
+    "id": "doublebarrel",
+    "name": {
+     "en": "Double-barrelled shotgun",
+     "fr": "Fusil à double canon"
+    },
+    "dff": "weapons-ss3-double-barrel:chromegun.dff",
+    "txd": "weapons-ss3-double-barrel:chromegun.txd",
+    "icon": "chromegun",
+    "base": "shotgun",
+    "figures": {
+     "clip": 2,
+     "damage": 130,
+     "reload": 900
+    },
+    "credit": "Croteam (Serious Sam 3), Tarhi"
+   },
+   {
+    "id": "m16gl",
+    "name": {
+     "en": "M16 Little Friend",
+     "fr": "M16 Little Friend"
+    },
+    "dff": "weapons-m16-little-friend:M-16 Little Friend/M-16/m4.dff",
+    "txd": "weapons-m16-little-friend:M-16 Little Friend/M-16/m4.txd",
+    "icon": "m4",
+    "base": "m4",
+    "special": "launcher",
+    "rounds": 10,
+    "figures": {
+     "clip": 30,
+     "damage": 40
+    },
+    "credit": "Slingshot 735, ALT_99"
+   },
+   {
+    "id": "ak47",
+    "name": {
+     "en": "AK-47",
+     "fr": "AK-47"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/AK47/ruger.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/AK47/ruger.txd",
+    "icon": "ruger",
+    "base": "ruger",
+    "sound": "m4",
+    "figures": {
+     "clip": 30,
+     "damage": 42
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "aug",
+    "name": {
+     "en": "Steyr AUG",
+     "fr": "Steyr AUG"
+    },
+    "dff": "weapons-idae:IDA eX/VC Weapons/Steyr Aug/m4.dff",
+    "txd": "weapons-idae:IDA eX/VC Weapons/Steyr Aug/m4.txd",
+    "icon": "m4",
+    "base": "m4",
+    "figures": {
+     "clip": 30,
+     "damage": 38
+    },
+    "credit": "Rockstar (VC beta), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "asval",
+    "name": {
+     "en": "AS Val",
+     "fr": "AS Val"
+    },
+    "dff": "weapons-soviet:АС ВАЛ/mp5lng.dff",
+    "txd": "weapons-soviet:АС ВАЛ/mp5lng.txd",
+    "icon": "mp5lng",
+    "base": "mp5",
+    "template": "weapons-soviet:weapon.dat:Mp5",
+    "slot": 6,
+    "sound": "ingram",
+    "figures": {
+     "clip": 20,
+     "damage": 38,
+     "range": 60.0
+    },
+    "credit": "Kot23rus, Art29"
+   },
+   {
+    "id": "groza",
+    "name": {
+     "en": "OTs-14 Groza",
+     "fr": "OTs-14 Groza"
+    },
+    "dff": "weapons-paranoia2:ОЦ-14/mp5lng.dff",
+    "txd": "weapons-paranoia2:ОЦ-14/mp5lng.txd",
+    "icon": "mp5lng",
+    "base": "mp5",
+    "template": "weapons-paranoia2:weapon.dat:Mp5",
+    "slot": 6,
+    "sound": "m4",
+    "figures": {
+     "clip": 20,
+     "damage": 40,
+     "range": 60.0
+    },
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "sks",
+    "name": {
+     "en": "SKS",
+     "fr": "SKS"
+    },
+    "dff": "weapons-soviet:СКС/chromegun.dff",
+    "txd": "weapons-soviet:СКС/chromegun.txd",
+    "icon": "chromegun",
+    "base": "ruger",
+    "slot": 6,
+    "sound": "ruger",
+    "figures": {
+     "clip": 10,
+     "damage": 55,
+     "range": 90.0,
+     "reload": 1600
+    },
+    "credit": "Art29"
+   },
+   {
+    "id": "countryrifle",
+    "name": {
+     "en": "Country rifle",
+     "fr": "Carabine de chasse"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Cuntgun/ruger.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Cuntgun/ruger.txd",
+    "icon": "ruger",
+    "base": "ruger",
+    "figures": {
+     "clip": 1,
+     "damage": 80,
+     "reload": 1100,
+     "range": 100.0
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "musket",
+    "name": {
+     "en": "Musket",
+     "fr": "Mousquet"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Musket/chromegun.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Musket/chromegun.txd",
+    "icon": "chromegun",
+    "base": "ruger",
+    "slot": 6,
+    "special": "powder",
+    "ammo": 30,
+    "figures": {
+     "clip": 1,
+     "damage": 165,
+     "reload": 3000,
+     "range": 80.0
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "svd",
+    "name": {
+     "en": "SVD Dragunov",
+     "fr": "SVD Dragounov"
+    },
+    "dff": "weapons-soviet:СВД/laser.dff",
+    "txd": "weapons-soviet:СВД/laser.txd",
+    "icon": "laser",
+    "base": "sniper",
+    "figures": {
+     "clip": 10,
+     "damage": 125
+    },
+    "credit": "Ettubrutesbro, WangChung, Art29"
+   },
+   {
+    "id": "vintorez",
+    "name": {
+     "en": "VSS Vintorez",
+     "fr": "VSS Vintorez"
+    },
+    "dff": "weapons-paranoia2:ВСС/laser.dff",
+    "txd": "weapons-paranoia2:ВСС/laser.txd",
+    "icon": "laser",
+    "base": "sniper",
+    "sound": "ingram",
+    "figures": {
+     "clip": 10,
+     "damage": 90,
+     "range": 90.0
+    },
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "m21",
+    "name": {
+     "en": "M21",
+     "fr": "M21"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/M21/sniper.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/M21/sniper.txd",
+    "icon": "sniper",
+    "base": "sniper",
+    "figures": {
+     "clip": 10,
+     "damage": 120,
+     "rate": 150
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "m249",
+    "name": {
+     "en": "M249 SAW",
+     "fr": "M249 SAW"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/M249/m60.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/M249/m60.txd",
+    "icon": "m60",
+    "base": "m60",
+    "figures": {
+     "clip": 200,
+     "damage": 95
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "pkm",
+    "name": {
+     "en": "PKM",
+     "fr": "PKM"
+    },
+    "dff": "weapons-paranoia2:ПКМ/m60.dff",
+    "txd": "weapons-paranoia2:ПКМ/m60.txd",
+    "icon": "m60",
+    "base": "m60",
+    "figures": {
+     "clip": 100,
+     "damage": 120
+    },
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "rpg7",
+    "name": {
+     "en": "RPG-7",
+     "fr": "RPG-7"
+    },
+    "dff": "weapons-rpg7b2:rocketla.dff",
+    "txd": "weapons-rpg7b2:rocketla.txd",
+    "icon": "rocketla",
+    "base": "rocketlauncher",
+    "credit": "DICE (Battlefield 3), Cyrex"
+   },
+   {
+    "id": "m72law",
+    "name": {
+     "en": "M72 LAW",
+     "fr": "M72 LAW"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/M72 Law/rocketla.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/M72 Law/rocketla.txd",
+    "icon": "rocketla",
+    "base": "rocketlauncher",
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "heatseeker",
+    "name": {
+     "en": "Heat-seeking launcher",
+     "fr": "Lance-missiles à guidage"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Heatseek/rocketla.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Heatseek/rocketla.txd",
+    "icon": "rocketla",
+    "base": "rocketlauncher",
+    "special": "homing",
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "grenadelauncher",
+    "name": {
+     "en": "Grenade launcher",
+     "fr": "Lance-grenades"
+    },
+    "dff": "weapons-idae:IDA eX/VC Weapons/Grenade Launcher/rocketla.dff",
+    "txd": "weapons-idae:IDA eX/VC Weapons/Grenade Launcher/rocketla.txd",
+    "icon": "rocketla",
+    "base": "rocketlauncher",
+    "special": "grenades",
+    "ammo": 12,
+    "figures": {
+     "clip": 1,
+     "reload": 1300
+    },
+    "credit": "Rockstar (VC beta), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "satchel",
+    "name": {
+     "en": "Satchel charges",
+     "fr": "Charges à distance"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/satchel/grenade.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/satchel/grenade.txd",
+    "icon": "grenade",
+    "base": "detonategrenade",
+    "template": "game:DetonateGrenade",
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "extinguisher",
+    "name": {
+     "en": "Fire extinguisher",
+     "fr": "Extincteur"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Fire Ex/flame.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Fire Ex/flame.txd",
+    "icon": "flame",
+    "base": "flamethrower",
+    "slot": 9,
+    "sound": "teargas",
+    "special": "extinguisher",
+    "ammo": 500,
+    "figures": {
+     "damage": 0
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "axe",
+    "name": {
+     "en": "Fire axe",
+     "fr": "Hache"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/Axe/cleaver.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/Axe/cleaver.txd",
+    "icon": "cleaver",
+    "base": "cleaver",
+    "figures": {
+     "damage": 28
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "chisel",
+    "name": {
+     "en": "Chisel",
+     "fr": "Burin"
+    },
+    "dff": "weapons-idae:IDA eX/LCS Weapons/Chisel/screwdriver.dff",
+    "txd": "weapons-idae:IDA eX/LCS Weapons/Chisel/screwdriver.txd",
+    "icon": "screwdriver",
+    "base": "screwdriver",
+    "credit": "Rockstar (LCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "hockeystick",
+    "name": {
+     "en": "Hockey stick",
+     "fr": "Crosse de hockey"
+    },
+    "dff": "weapons-idae:IDA eX/LCS Weapons/Hockey Stick/golfclub.dff",
+    "txd": "weapons-idae:IDA eX/LCS Weapons/Hockey Stick/golfclub.txd",
+    "icon": "golfclub",
+    "base": "golfclub",
+    "credit": "Rockstar (LCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "crowbar",
+    "name": {
+     "en": "Crowbar",
+     "fr": "Pied-de-biche"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Crowbar/hammer.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Crowbar/hammer.txd",
+    "icon": "hammer",
+    "base": "hammer",
+    "figures": {
+     "damage": 24
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "shovel",
+    "name": {
+     "en": "Shovel",
+     "fr": "Pelle"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Shovel/bat.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Shovel/bat.txd",
+    "icon": "bat",
+    "base": "baseballbat",
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "cane",
+    "name": {
+     "en": "Cane",
+     "fr": "Canne"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/cane/golfclub.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/cane/golfclub.txd",
+    "icon": "golfclub",
+    "base": "golfclub",
+    "figures": {
+     "damage": 15
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "poolcue",
+    "name": {
+     "en": "Pool cue",
+     "fr": "Queue de billard"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/poolcue/golfclub.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/poolcue/golfclub.txd",
+    "icon": "golfclub",
+    "base": "golfclub",
+    "figures": {
+     "damage": 18
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "flowers",
+    "name": {
+     "en": "Flowers",
+     "fr": "Bouquet de fleurs"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Flower/hammer.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Flower/hammer.txd",
+    "icon": "hammer",
+    "base": "hammer",
+    "figures": {
+     "damage": 2
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "purpledildo",
+    "name": {
+     "en": "Purple dildo",
+     "fr": "Godemiché violet"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Dildo1/hammer.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Dildo1/hammer.txd",
+    "icon": "hammer",
+    "base": "hammer",
+    "figures": {
+     "damage": 8
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "dildo",
+    "name": {
+     "en": "Dildo",
+     "fr": "Godemiché"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Dildo2/screwdriver.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Dildo2/screwdriver.txd",
+    "icon": "screwdriver",
+    "base": "screwdriver",
+    "figures": {
+     "damage": 8
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "vibrator",
+    "name": {
+     "en": "Vibrator",
+     "fr": "Vibromasseur"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Vibe1/nitestick.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Vibe1/nitestick.txd",
+    "icon": "nitestick",
+    "base": "nightstick",
+    "figures": {
+     "damage": 8
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "silvervibrator",
+    "name": {
+     "en": "Silver vibrator",
+     "fr": "Vibromasseur argenté"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Vibe2/Knifecur.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Vibe2/Knifecur.txd",
+    "icon": "Knifecur",
+    "base": "knife",
+    "figures": {
+     "damage": 8
+    },
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "butterflyknife",
+    "name": {
+     "en": "Butterfly knife",
+     "fr": "Couteau papillon"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/Butknife/screwdriver.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/Butknife/screwdriver.txd",
+    "icon": "screwdriver",
+    "base": "screwdriver",
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "switchblade",
+    "name": {
+     "en": "Switchblade",
+     "fr": "Cran d'arrêt"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Switchblade/knifecur.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Switchblade/knifecur.txd",
+    "icon": "knifecur",
+    "base": "knife",
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "dagger",
+    "name": {
+     "en": "Dagger",
+     "fr": "Dague"
+    },
+    "dff": "weapons-idae:IDA eX/VCS Weapons/Dagger/knifecur.dff",
+    "txd": "weapons-idae:IDA eX/VCS Weapons/Dagger/knifecur.txd",
+    "icon": "knifecur",
+    "base": "knife",
+    "figures": {
+     "damage": 24
+    },
+    "credit": "Rockstar (VCS), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "throwingknife",
+    "name": {
+     "en": "Throwing knife",
+     "fr": "Couteau de lancer"
+    },
+    "dff": "weapons-idae:IDA eX/SA Weapons/Throwing Knife/knifecur.dff",
+    "txd": "weapons-idae:IDA eX/SA Weapons/Throwing Knife/knifecur.txd",
+    "icon": "knifecur",
+    "base": "knife",
+    "credit": "Rockstar (SA), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "stungun",
+    "name": {
+     "en": "Stun gun",
+     "fr": "Shocker électrique"
+    },
+    "dff": "weapons-idae:IDA eX/VC Weapons/Stun Gun/screwdriver.dff",
+    "txd": "weapons-idae:IDA eX/VC Weapons/Stun Gun/screwdriver.txd",
+    "icon": "screwdriver",
+    "base": "screwdriver",
+    "figures": {
+     "damage": 35
+    },
+    "credit": "Rockstar (VC beta), IDAE: Yhdf, Cleoude, Huggito Baggio"
+   },
+   {
+    "id": "spikedbat",
+    "name": {
+     "en": "Spiked bat",
+     "fr": "Batte cloutée"
+    },
+    "dff": "weapons-spiked-bat:spiked_bat_from_manhunt/bat.dff",
+    "txd": "weapons-spiked-bat:spiked_bat_from_manhunt/Иконка из Manhunt/bat.txd",
+    "icon": "bat",
+    "base": "baseballbat",
+    "figures": {
+     "damage": 32
+    },
+    "credit": "Rockstar (Manhunt), TheCrazyGamer"
+   }
+  ]
+ }
+}
