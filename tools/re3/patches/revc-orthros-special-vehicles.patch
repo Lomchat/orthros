@@ -1,0 +1,1690 @@
+diff --git a/src/audio/AudioLogic.cpp b/src/audio/AudioLogic.cpp
+index 7a57c936..a19e4211 100644
+--- a/src/audio/AudioLogic.cpp
++++ b/src/audio/AudioLogic.cpp
+@@ -47,6 +47,9 @@
+ #include "Script.h"
+ #include "Wanted.h"
+ #include "debugmenu.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ #ifndef GTA_PS2
+ #define CHANNEL_PLAYER_VEHICLE_ENGINE m_nActiveSamples
+@@ -1057,7 +1060,12 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
+ 				ProcessEngineDamage(params);
+ 				break;
+ 			case VEHICLE_APPEARANCE_BOAT:
++				break;
+ 			case VEHICLE_APPEARANCE_PLANE:
++#ifdef ORTHROS_EXTRAS
++				ProcessOrthrosPlane(params);
++				ProcessEngineDamage(params);
++#endif
+ 				break;
+ 			default:
+ 				if (ProcessVehicleRoadNoise(params)) {
+@@ -1122,6 +1130,52 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
+ 	ProcessRainOnVehicle(params);
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++// Orthros' planes (orthros_aircraft.cpp): a propeller's engine as the Skimmer's, a jet's as the airport's airliners'; its
++// pitch and loudness follow the engine's speed (the throttle, idling while it runs), a copy's its owner's.
++void
++cAudioManager::ProcessOrthrosPlane(cVehicleParams& params)
++{
++	const float engine = OrthrosExtras::PlaneEngine(params.m_pVehicle);
++	const bool jet = (params.m_pVehicle->pHandling->Flags & OrthrosExtras::HANDLING_ORTHROS_JET) != 0;
++	const float maxDist = jet ? JUMBO_ENGINE_SOUND_MAX_DIST : CAR_HELI_ENGINE_MAX_DIST;
++	if (engine <= 0.0f || params.m_fDistance >= SQR(maxDist))
++		return;
++	CalculateDistance(params.m_bDistanceCalculated, params.m_fDistance);
++	for (int32 part = 0; part < 2; part++) {
++		uint8 Vol;
++		if (jet) {
++			// (the engine's roar, then its turbine's whine)
++			Vol = part == 0 ? (uint8)(45.0f + 82.0f * engine) : (uint8)(10.0f + 30.0f * engine);
++			m_sQueueSample.m_nSampleIndex = part == 0 ? SFX_JUMBO_ENGINE : SFX_JUMBO_WHINE;
++			m_sQueueSample.m_nFrequency = part == 0 ? (uint32)(14000.0f + 10000.0f * engine) : (uint32)(26000.0f + 18000.0f * engine);
++		} else {
++			// (the propeller near, its drone far)
++			Vol = part == 0 ? (uint8)(40.0f + 87.0f * engine) : (uint8)(20.0f + 55.0f * engine);
++			m_sQueueSample.m_nSampleIndex = part == 0 ? SFX_SEAPLANE_PRO1 : SFX_SEAPLANE_PRO3;
++			m_sQueueSample.m_nFrequency = (uint32)(SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex) * (0.6f + 0.7f * engine));
++		}
++		m_sQueueSample.m_nVolume = ComputeVolume(Vol, maxDist, m_sQueueSample.m_fDistance);
++		if (m_sQueueSample.m_nVolume == 0)
++			continue;
++		m_sQueueSample.m_nCounter = part == 0 ? 3 : 88;
++		m_sQueueSample.m_nBankIndex = SFX_BANK_0;
++		m_sQueueSample.m_bIs2D = FALSE;
++		m_sQueueSample.m_nPriority = 1;
++		m_sQueueSample.m_nLoopCount = 0;
++		SET_EMITTING_VOLUME(Vol);
++		SET_LOOP_OFFSETS(m_sQueueSample.m_nSampleIndex)
++		m_sQueueSample.m_fSpeedMultiplier = 4.0f;
++		m_sQueueSample.m_MaxDistance = maxDist;
++		m_sQueueSample.m_bStatic = FALSE;
++		m_sQueueSample.m_nFramesToPlay = 4;
++		SET_SOUND_REVERB(TRUE);
++		SET_SOUND_REFLECTION(FALSE);
++		AddSampleToRequestedQueue();
++	}
++}
++#endif
++
+ bool8
+ cAudioManager::ProcessCarHeli(cVehicleParams& params)
+ {
+diff --git a/src/audio/AudioManager.h b/src/audio/AudioManager.h
+index 84637e8f..3f36405e 100644
+--- a/src/audio/AudioManager.h
++++ b/src/audio/AudioManager.h
+@@ -376,6 +376,9 @@ public:
+ 	// vehicles
+ 	void ProcessVehicle(CVehicle *vehicle);
+ 	bool8 ProcessCarHeli(cVehicleParams &params);
++#ifdef ORTHROS_EXTRAS
++	void ProcessOrthrosPlane(cVehicleParams &params); // (Orthros' planes' engines: AudioLogic.cpp)
++#endif
+ 	void ProcessRainOnVehicle(cVehicleParams &params);
+ 	bool8 ProcessReverseGear(cVehicleParams &params);
+ 	void ProcessModelHeliVehicle(cVehicleParams &params);
+diff --git a/src/core/Cam.cpp b/src/core/Cam.cpp
+index 70e357a4..f72e2dff 100644
+--- a/src/core/Cam.cpp
++++ b/src/core/Cam.cpp
+@@ -29,6 +29,9 @@
+ #include "DMAudio.h"
+ #include "Bike.h"
+ #include "Pickups.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ bool PrintDebugCode = false;
+ int16 DebugCamMode;
+@@ -317,7 +320,11 @@ CCam::Process(void)
+ 		if((Mode == MODE_CAM_ON_A_STRING || Mode == MODE_1STPERSON || Mode == MODE_BEHINDBOAT || Mode == MODE_BEHINDCAR) &&
+ 		   CamTargetEntity->IsVehicle()){
+ 			bool bDisableLR = CamTargetEntity &&
+-				(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI || CamTargetEntity->GetModelIndex() == MI_RCBARON);
++				(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI || CamTargetEntity->GetModelIndex() == MI_RCBARON
++#ifdef ORTHROS_EXTRAS
++				 || OrthrosExtras::IsPlane((CVehicle*)CamTargetEntity) // (Q/E: Orthros' planes' rudder)
++#endif
++				);
+ 			if(CPad::GetPad(0)->GetLookBehindForCar()){
+ 				LookBehind();
+ 				if(DirectionWasLooking != LOOKING_BEHIND)
+@@ -5148,7 +5155,11 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
+ 
+ #ifdef GTA_PC_CONTROLS
+ 	// FIX: Disable mouse movement in drive-by, it's buggy. Original SA bug.
+-	if (/*bFreeMouseCam &&*/ CCamera::m_bUseMouse3rdPerson && !pad->ArePlayerControlsDisabled() && nextDirectionIsForward) {
++	if (/*bFreeMouseCam &&*/ CCamera::m_bUseMouse3rdPerson && !pad->ArePlayerControlsDisabled() && nextDirectionIsForward
++#ifdef ORTHROS_EXTRAS
++	    && !OrthrosExtras::MouseFliesPlane() // (the mouse flies Orthros' planes)
++#endif
++	   ) {
+ 		float mouseY = pad->GetMouseY() * 2.0f;
+ 		float mouseX = pad->GetMouseX() * -2.0f;
+ 
+diff --git a/src/extras/mmo/mmo_entities.cpp b/src/extras/mmo/mmo_entities.cpp
+index 9fd14a70..70ef1390 100644
+--- a/src/extras/mmo/mmo_entities.cpp
++++ b/src/extras/mmo/mmo_entities.cpp
+@@ -21,6 +21,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include "orthros_aircraft.h"
+ #include "mmo_internal.h"
+ #include "AnimBlendAssociation.h"
+ #include "AnimManager.h"
+@@ -624,6 +625,10 @@ WriteVehicle(Out &o, CVehicle *veh, uint32 netid, uint8 kind, uint8 flags, int32
+ 		} else if (veh->GetModelIndex() == MI_RHINO || veh->GetModelIndex() == MI_FIRETRUCK) {
+ 			e1 = Fixed16(car->m_fCarGunLR, EXTRA_SCALE);
+ 			e2 = Fixed16(car->m_fCarGunUD, EXTRA_SCALE);
++		} else if (OrthrosExtras::IsPlane(veh)) {
++			// (Orthros' planes: their engine's speed, their nozzles — orthros_aircraft.cpp)
++			e1 = Fixed16(OrthrosExtras::PlaneEngine(veh), EXTRA_SCALE);
++			e2 = Fixed16(OrthrosExtras::PlaneNozzles(veh), EXTRA_SCALE);
+ 		}
+ 	} else if (veh->IsBike()) {
+ 		CBike *bike = (CBike *)veh;
+@@ -965,7 +970,7 @@ SendStates(double now)
+ 		}
+ 		const uint8 flags = FlagsOf(e);
+ 		float distance;
+-		const float range = (flags & EF_DRIVEN) ? CREATE_RANGE : SEND_RANGE;
++		const float range = ((flags & EF_DRIVEN) ? CREATE_RANGE : SEND_RANGE) * OrthrosExtras::SeenFarther(e->GetModelIndex());
+ 		if (NearestPlayer(e->GetPosition(), d->area, range, false, false, &distance) < 0) {
+ 			d->nextSend = 0.0;
+ 			continue;
+@@ -1410,7 +1415,7 @@ InRange(const State &s)
+ {
+ 	if (s.area != CGame::currArea)
+ 		return false;
+-	return (s.pos - FindPlayerCoors()).Magnitude() <= CREATE_RANGE;
++	return (s.pos - FindPlayerCoors()).Magnitude() <= CREATE_RANGE * (s.kind == KIND_AUTOMOBILE ? OrthrosExtras::SeenFarther(s.model) : 1.0f);
+ }
+ 
+ static int32
+@@ -1904,11 +1909,12 @@ UpkeepPuppets(double now)
+ 				d->ownerMissing = now;
+ 		} else
+ 			d->ownerMissing = 0.0;
+-		const bool far = d->area != CGame::currArea || (e->GetPosition() - here).Magnitude() > DELETE_RANGE;
++		const bool far = d->area != CGame::currArea || (e->GetPosition() - here).Magnitude() > DELETE_RANGE * OrthrosExtras::SeenFarther(e->GetModelIndex());
+ 		// (no states lately, its owner's player far from it: it went with them — a car they drove away, teleported)
+ 		RemotePlayer *owner = Player(ne->owner);
+ 		const bool silent = now - d->lastState > SILENCE ||
+-		                    (now - d->lastState > OWNER_FAR && owner && owner->hasState && (owner->pos - e->GetPosition()).Magnitude() > DELETE_RANGE);
++		                    (now - d->lastState > OWNER_FAR && owner && owner->hasState &&
++		                     (owner->pos - e->GetPosition()).Magnitude() > DELETE_RANGE * OrthrosExtras::SeenFarther(e->GetModelIndex()));
+ 		const bool orphan = d->ownerMissing != 0.0 && now - d->ownerMissing > ORPHAN;
+ 		if (far || silent || orphan || d->rebuild) {
+ 			// (made again from its last state when it comes back to life)
+@@ -2075,7 +2081,8 @@ CarParts(CAutomobile *car, const State &s)
+ 	else if (car->GetModelIndex() == MI_RHINO || car->GetModelIndex() == MI_FIRETRUCK) {
+ 		car->m_fCarGunLR = s.e1 / EXTRA_SCALE;
+ 		car->m_fCarGunUD = s.e2 / EXTRA_SCALE;
+-	}
++	} else if (OrthrosExtras::IsPlane(car))
++		OrthrosExtras::SetPlaneState(car, s.e1 / EXTRA_SCALE, s.e2 / EXTRA_SCALE);
+ }
+ 
+ static void
+@@ -2626,7 +2633,7 @@ Entities_Reset(void)
+ 			continue;
+ 		}
+ 		const bool handedOver = d->announced && now - d->lastSent < 15000.0 &&
+-		                        NearestPlayer(e->GetPosition(), d->area, CREATE_RANGE, true, false, nil) >= 0;
++		                        NearestPlayer(e->GetPosition(), d->area, CREATE_RANGE * OrthrosExtras::SeenFarther(e->GetModelIndex()), true, false, nil) >= 0;
+ 		const bool keep = e == FindPlayerVehicle() || DrivenByLocalPlayer(e) ||
+ 		                  (e->IsPed() && ((CPed *)e)->InVehicle() && ((CPed *)e)->m_pMyVehicle == FindPlayerVehicle());
+ 		d->netid = 0;
+diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
+index 13f6a997..689368e9 100644
+--- a/src/extras/mmo/mmo_internal.h
++++ b/src/extras/mmo/mmo_internal.h
+@@ -351,5 +351,9 @@ void Social_Debug(void);
+ // The local player out of any interior, as the game's interiors thread takes them out (the main map shown, the
+ // interior's colours and rubbish undone, every interior's "inside" flag cleared): before a teleport, a world prepared.
+ void Social_LeaveInterior(void);
++// The player taken to (x, y, z) facing `heading` (degrees) behind the teleport's fade, out of any interior, the scene
++// loaded there, then `then` called (before the fade in); in any game, the story's too. False: not now (told).
++bool Social_TeleportThen(float x, float y, float z, float heading, void (*then)(void));
++bool Social_Teleporting(void); // (a teleport under way: its fades go on in any game)
+ }
+ #endif
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index 6f2b7fda..9d4ae528 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -674,6 +674,36 @@ MovePlayer(const Place &place)
+ 		TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
+ }
+ 
++// (a place of another module's, and what it does there behind the black: the GARAGE's planes on the runway —
++// orthros_aircraft.cpp —, in any game, the story's too)
++static Place teleportOther;
++static void (*teleportThen)(void);
++
++bool
++Social_Teleporting(void)
++{
++	return teleportState != TP_NONE;
++}
++
++bool
++Social_TeleportThen(float x, float y, float z, float heading, void (*then)(void))
++{
++	if (teleportState != TP_NONE || !MayTeleport(true))
++		return false;
++	teleportOther.name = teleportOther.district = nil;
++	teleportOther.x = x;
++	teleportOther.y = y;
++	teleportOther.z = z;
++	teleportOther.heading = heading;
++	teleportThen = then;
++	teleportTo = &teleportOther;
++	teleportState = TP_FADE_OUT;
++	teleportSince = Now();
++	TheCamera.SetFadeColour(0, 0, 0);
++	TheCamera.Fade(TELEPORT_FADE, FADE_OUT);
++	return true;
++}
++
+ static void
+ ProcessTeleport(void)
+ {
+@@ -684,10 +714,15 @@ ProcessTeleport(void)
+ 		if (Wasted()) {
+ 			// (wasted or busted meanwhile: the game's own fades take over)
+ 			teleportState = TP_NONE;
++			teleportThen = nil;
+ 			return;
+ 		}
+-		if (MayTeleport(false))
++		if (MayTeleport(false)) {
+ 			MovePlayer(*teleportTo);
++			if (teleportThen)
++				teleportThen();
++		}
++		teleportThen = nil;
+ 		teleportState = TP_FADE_IN;
+ 		teleportSince = Now();
+ 		TheCamera.Fade(TELEPORT_FADE, FADE_IN);
+@@ -854,8 +889,8 @@ Social_BeginProcess(void)
+ {
+ 	if (!IsActive()) {
+ 		CloseChat();
+-		// (a free game's teleport goes on: its fades, its scene)
+-		if (!OrthrosExtras::bFreeMode)
++		// (a free game's teleport goes on: its fades, its scene; in the story, only another module's — the GARAGE's planes)
++		if (!OrthrosExtras::bFreeMode && teleportThen == nil)
+ 			teleportState = TP_NONE;
+ 		ProcessTeleport();
+ 		UpdateControls();
+@@ -882,6 +917,7 @@ Social_Reset(void)
+ 	if (teleportState == TP_FADE_OUT)
+ 		TheCamera.Fade(TELEPORT_FADE, FADE_IN);
+ 	teleportState = TP_NONE;
++	teleportThen = nil;
+ 	UpdateControls();
+ }
+ 
+diff --git a/src/extras/mmo/mmo_weak.cpp b/src/extras/mmo/mmo_weak.cpp
+index e6f77018..ebf05ea9 100644
+--- a/src/extras/mmo/mmo_weak.cpp
++++ b/src/extras/mmo/mmo_weak.cpp
+@@ -252,6 +252,8 @@ WEAK void Social_OnChat(int32, int32, const char *, const char *) {}
+ WEAK void Social_OnDenied(int32, int32) {}
+ WEAK void Social_AddLine(int32, const char *) {}
+ WEAK void Social_BeginProcess(void) {}
++WEAK bool Social_TeleportThen(float, float, float, float, void (*)(void)) { return false; }
++WEAK bool Social_Teleporting(void) { return false; }
+ WEAK void Social_RenderOverlay(void) {}
+ WEAK bool Social_KeyDown(int32) { return false; }
+ WEAK void Social_TextInput(const char *) {}
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 1932e257..8b9017d5 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -12,6 +12,7 @@
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
+ #include "orthros_speedometer.h"
++#include "orthros_aircraft.h"
+ #include "Frontend.h"
+ #include "PlayerPed.h"
+ #include "PlayerInfo.h"
+@@ -1256,7 +1257,8 @@ TestStep(double now)
+ 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+ 	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
+ 	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd) ||
+-	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd))
++	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) ||
++	    OrthrosExtras::AircraftTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1403,6 +1405,7 @@ PublishDebug(double now)
+ 	Social_Debug();
+ 	OrthrosExtras::GarageDebug();
+ 	OrthrosExtras::SpeedometerDebug();
++	OrthrosExtras::AircraftDebug();
+ 	OrthrosExtras::DressingDebug();
+ 	OrthrosExtras::InventoryDebug();
+ 	OrthrosExtras::ArsenalDebug();
+@@ -1454,7 +1457,7 @@ BeginProcess(void)
+ {
+ 	// (a free game's teleport list, no shared world: only the social module's part of it)
+ 	if (Dormant()) {
+-		if (OrthrosExtras::bFreeMode)
++		if (OrthrosExtras::bFreeMode || Social_Teleporting())
+ 			Social_BeginProcess();
+ 		return;
+ 	}
+diff --git a/src/extras/orthros_aircraft.cpp b/src/extras/orthros_aircraft.cpp
+new file mode 100644
+index 00000000..07de68a6
+--- /dev/null
++++ b/src/extras/orthros_aircraft.cpp
+@@ -0,0 +1,934 @@
++// Orthros' special vehicles: planes, VTOL, armed aircraft, quads (orthros_aircraft.h).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#include "AnimBlendAssociation.h"
++#include "AnimManager.h"
++#include "RpAnimBlend.h"
++#include "Automobile.h"
++#include "Bike.h"
++#include "Camera.h"
++#include "CarCtrl.h"
++#include "ControllerConfig.h"
++#include "General.h"
++#include "HandlingMgr.h"
++#include "Hud.h"
++#include "ModelIndices.h"
++#include "NodeName.h"
++#include "Pad.h"
++#include "PlayerInfo.h"
++#include "PlayerPed.h"
++#include "Pools.h"
++#include "Stats.h"
++#include "Streaming.h"
++#include "Timer.h"
++#include "VehicleModelInfo.h"
++#include "SimpleModelInfo.h"
++#include "Weapon.h"
++#include "ProjectileInfo.h"
++#include "World.h"
++#include "Zones.h"
++#include "DMAudio.h"
++#include "AudioManager.h"
++
++namespace OrthrosExtras
++{
++
++// ---------------------------------------------------------------- tuning
++// (lift fades out above this height: no plane climbs out of the city's sky — the airport's airliners fly at 100-200 m)
++static const float CEILING = 350.0f;
++// (the mouse's stick: its push per unit the mouse moves — scaled by the game's mouse sensitivity, 0.0025 by default —,
++// and its way back to the middle, per fiftieth of a second)
++static const float MOUSE_STICK = 0.008f, MOUSE_RETURN = 0.94f;
++// (the nozzles turning, in fiftieths of a second; the weapons' rates, ms)
++static const float NOZZLE_STEPS = 75.0f;
++// (a plane rolling straight: its yaw's share kept each fiftieth of a second)
++static const float TAXI_YAW_DAMP = 0.8f;
++static const uint32 ROCKET_EVERY = 350, GUN_EVERY = 60;
++// (the moving parts' throw: degrees at full stick)
++static const float AILERON_DEG = 22.0f, ELEVATOR_DEG = 22.0f, RUDDER_DEG = 25.0f, HANDLEBARS_DEG = 28.0f;
++
++struct Input { float throttle, pitch, roll, yaw; }; // (-1..1; pitch > 0 the nose up, roll and yaw > 0 to the right)
++
++enum { PART_PROP, PART_AILERON_L, PART_AILERON_R, PART_ELEVATOR, PART_RUDDER, PART_NOZZLE, PART_HANDLEBARS };
++struct Part { RwFrame *frame; RwMatrix base; int8 kind; };
++enum { MAX_PARTS = 16 };
++
++// (each vehicle's, by its slot in the vehicles' pool: its owner checked at each use — a slot taken again starts anew)
++struct State
++{
++	const CVehicle *veh;
++	int32 handle;       // (the vehicles pool's: its slot and its allocation's id — a slot taken again starts anew)
++	int32 model;
++	RpClump *clump;     // (the parts found in this one)
++	int32 numParts;
++	Part parts[MAX_PARTS];
++	Input in;           // the controls of its last step (its parts follow them)
++	float engine;       // 0..1
++	float nozzles, nozzlesTarget;
++	float stickPitch, stickRoll; // the mouse's stick
++	float prop;         // the propeller's angle
++	bool hornWas;
++	uint32 lastRocket, lastGun;
++	int8 gunSide;
++	bool remote;        // (a shared world's copy: its state its owner's)
++	CVector seenPos;    // (a copy's place at its last drawing, the wall time then: its smoothness, the checks')
++	double seenAt;
++	int32 drawn, told;  // (the checks': its drawings, a copy's states applied)
++};
++static State states[NUMVEHICLES];
++
++static struct {
++	bool forced;        // (the checks' controls, "aircraftinput")
++	Input in;
++	int32 rockets, shots;
++	int32 placing;      // (a plane waiting for its runway: its model, -1 none)
++	uint8 colour1, colour2;
++	float runway[3];
++	bool placed;
++	int32 want;         // (aircraftplace: the model waited for, -1 none)
++	// (a copy of another's plane seen flying: its frames drawn, its largest step off its own speed's, the steps more
++	// than 2 m off, the steps backwards; its model and speed)
++	struct { int32 model, frames, jumps, backs; float maxErr, kmh; } seen;
++} test = { false, { 0, 0, 0, 0 }, 0, 0, -1, 0, 0, { 0, 0, 0 }, false, -1, { -1 } };
++
++static bool IsPlaneModel(int32 model);
++
++static uint32
++Flags(const CVehicle *veh)
++{
++	return veh && veh->pHandling ? veh->pHandling->Flags : 0;
++}
++
++bool
++IsPlane(const CVehicle *veh)
++{
++	return veh && ((CVehicle *)veh)->IsCar() && (Flags(veh) & HANDLING_IS_PLANE) && ((CVehicle *)veh)->GetModelIndex() != MI_RCBARON;
++}
++
++bool
++IsQuad(const CVehicle *veh)
++{
++	return veh && ((CVehicle *)veh)->IsCar() && (Flags(veh) & HANDLING_IS_BIKE);
++}
++
++static State *
++StateOf(const CVehicle *veh)
++{
++	const int32 i = CPools::GetVehiclePool()->GetJustIndex_NoFreeAssert((CVehicle *)veh);
++	if (i < 0 || i >= NUMVEHICLES)
++		return nil;
++	State &s = states[i];
++	const int32 handle = CPools::GetVehiclePool()->GetIndex((CVehicle *)veh);
++	if (s.veh != veh || s.handle != handle || s.model != ((CVehicle *)veh)->GetModelIndex()) {
++		memset(&s, 0, sizeof(s));
++		s.veh = veh;
++		s.handle = handle;
++		s.model = ((CVehicle *)veh)->GetModelIndex();
++	}
++	return &s;
++}
++
++// ---------------------------------------------------------------- the moving parts
++// (by their names, as San Andreas' planes and bikes name them — any model's dummies, "_pos"/"_dummy", left alone)
++static int32
++PartKind(const char *name)
++{
++	char n[32];
++	int32 k = 0;
++	for (; name[k] && k < 31; k++)
++		n[k] = (char)tolower((unsigned char)name[k]);
++	n[k] = 0;
++	if (strstr(n, "_pos") || strstr(n, "dummy"))
++		return -1;
++	if (strstr(n, "prop") || strcmp(n, "flywheel") == 0)
++		return PART_PROP;
++	if (strncmp(n, "aileron_l", 9) == 0)
++		return PART_AILERON_L;
++	if (strncmp(n, "aileron_r", 9) == 0)
++		return PART_AILERON_R;
++	if (strncmp(n, "elevator", 8) == 0)
++		return PART_ELEVATOR;
++	if (strncmp(n, "rudder", 6) == 0)
++		return PART_RUDDER;
++	if (strncmp(n, "dysz", 4) == 0 || strncmp(n, "nozzle", 6) == 0 || strncmp(n, "thrust", 6) == 0)
++		return PART_NOZZLE;
++	if (strncmp(n, "handlebar", 9) == 0)
++		return PART_HANDLEBARS;
++	return -1;
++}
++
++static RwFrame *
++FindPartsCB(RwFrame *frame, void *data)
++{
++	State *s = (State *)data;
++	const char *name = GetFrameNodeName(frame);
++	const int32 kind = name ? PartKind(name) : -1;
++	if (kind >= 0 && s->numParts < MAX_PARTS) {
++		Part &p = s->parts[s->numParts++];
++		p.frame = frame;
++		p.base = *RwFrameGetMatrix(frame);
++		p.kind = kind;
++	}
++	RwFrameForAllChildren(frame, FindPartsCB, data);
++	return frame;
++}
++
++// (a plane's own wheels: an atomic on a frame named "wheel…" that is not the generic wheel the IDE line names — the
++// generic ones then hidden, as the Hunter's skids hide its)
++struct Wheels { RpGeometry *generic; bool own; bool hide; };
++static RpAtomic *
++WheelsCB(RpAtomic *atomic, void *data)
++{
++	Wheels *w = (Wheels *)data;
++	const char *name = GetFrameNodeName(RpAtomicGetFrame(atomic));
++	if (name == nil || strncasecmp(name, "wheel", 5) != 0)
++		return atomic;
++	if (RpAtomicGetGeometry(atomic) != w->generic)
++		w->own = true;
++	else if (w->hide)
++		RpAtomicSetFlags(atomic, 0);
++	return atomic;
++}
++
++static void
++FindParts(State &s, CVehicle *veh)
++{
++	RpClump *clump = (RpClump *)veh->m_rwObject;
++	if (clump == s.clump)
++		return;
++	s.clump = clump;
++	s.numParts = 0;
++	if (clump == nil)
++		return;
++	RwFrameForAllChildren(RpClumpGetFrame(clump), FindPartsCB, &s);
++	HideGenericWheels(clump, veh->GetModelIndex());
++}
++
++void
++HideGenericWheels(RpClump *clump, int32 model)
++{
++	if (clump == nil || !IsPlaneModel(model))
++		return;
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
++	CBaseModelInfo *wheel = mi->m_wheelId >= 0 ? CModelInfo::GetModelInfo(mi->m_wheelId) : nil;
++	RpAtomic *generic = wheel && wheel->GetModelType() == MITYPE_SIMPLE ? (RpAtomic *)((CSimpleModelInfo *)wheel)->GetRwObject() : nil;
++	Wheels w = { generic ? RpAtomicGetGeometry(generic) : nil, false, false };
++	if (w.generic == nil)
++		return;
++	RpClumpForAllAtomics(clump, WheelsCB, &w);
++	w.hide = w.own;
++	if (w.own)
++		RpClumpForAllAtomics(clump, WheelsCB, &w);
++}
++
++static void
++TurnPart(const Part &p, int32 axis, float angle)
++{
++	CMatrix base(&((Part &)p).base, false);
++	CMatrix turn;
++	if (axis == 0)
++		turn.SetRotateX(angle);
++	else if (axis == 1)
++		turn.SetRotateY(angle);
++	else
++		turn.SetRotateZ(angle);
++	CMatrix m(RwFrameGetMatrix(p.frame), false);
++	m = base * turn;
++	m.UpdateRW();
++	base.Detach();
++}
++
++// ---------------------------------------------------------------- the controls
++static bool
++BoundKeyDown(e_ControllerAction action, bool withArrows)
++{
++	static const eControllerType types[2] = { KEYBOARD, OPTIONAL_EXTRA };
++	for (int32 t = 0; t < 2; t++) {
++		const int32 key = ControlsManager.GetControllerKeyAssociatedWithAction(action, types[t]);
++		if (key == rsNULL || key == 0)
++			continue;
++		if (!withArrows && (key == rsUP || key == rsDOWN || key == rsLEFT || key == rsRIGHT))
++			continue;
++		if (ControlsManager.GetIsKeyboardKeyDown((RsKeyCodes)key))
++			return true;
++	}
++	return false;
++}
++
++static bool
++ArrowBound(e_ControllerAction action, int32 arrow)
++{
++	return ControlsManager.GetControllerKeyAssociatedWithAction(action, KEYBOARD) == arrow ||
++	       ControlsManager.GetControllerKeyAssociatedWithAction(action, OPTIONAL_EXTRA) == arrow;
++}
++
++static Input
++ReadInput(State &s)
++{
++	if (test.forced)
++		return test.in;
++	Input in = { 0, 0, 0, 0 };
++	CPad *pad = CPad::GetPad(0);
++	if (pad->ArePlayerControlsDisabled())
++		return in;
++	// (the arrows Up/Down are the elevator's in a plane: the throttle's keys are the others bound to it, W/S)
++	const bool up = ControlsManager.GetIsKeyboardKeyDown(rsUP), down = ControlsManager.GetIsKeyboardKeyDown(rsDOWN);
++	float accel = pad->GetAccelerate() / 255.0f, brake = pad->GetBrake() / 255.0f;
++	if (up && ArrowBound(VEHICLE_ACCELERATE, rsUP) && !BoundKeyDown(VEHICLE_ACCELERATE, false))
++		accel = 0.0f;
++	if (down && ArrowBound(VEHICLE_BRAKE, rsDOWN) && !BoundKeyDown(VEHICLE_BRAKE, false))
++		brake = 0.0f;
++	in.throttle = accel - brake;
++	// (the mouse: a stick it pushes, back to the middle by itself)
++	const float sens = MOUSE_STICK * Clamp(TheCamera.m_fMouseAccelHorzntl / 0.0025f, 0.3f, 3.0f);
++	const float back = Pow(MOUSE_RETURN, CTimer::GetTimeStep());
++	s.stickRoll = Clamp(s.stickRoll * back + pad->GetMouseX() * sens, -1.0f, 1.0f);
++	// (the game's mouse Y is > 0 for the mouse pushed forward — up the screen — with its default "invert" setting: the nose
++	// down then, as San Andreas' mouse flying; the setting flips both)
++	s.stickPitch = Clamp(s.stickPitch * back - pad->GetMouseY() * sens, -1.0f, 1.0f);
++	float pitch = (down ? 1.0f : 0.0f) - (up ? 1.0f : 0.0f) + pad->GetSteeringUpDown() / 128.0f + s.stickPitch;
++	if (Abs(pad->GetCarGunUpDown()) > 1.0f)
++		pitch -= pad->GetCarGunUpDown() / 128.0f;
++	in.pitch = Clamp(pitch, -1.0f, 1.0f);
++	in.roll = Clamp(pad->GetSteeringLeftRight() / 128.0f + s.stickRoll, -1.0f, 1.0f);
++	in.yaw = (pad->GetLookRight() ? 1.0f : 0.0f) - (pad->GetLookLeft() ? 1.0f : 0.0f);
++	return in;
++}
++
++bool
++MouseFliesPlane()
++{
++	CVehicle *veh = FindPlayerVehicle();
++	return veh && IsPlane(veh) && veh->pDriver == FindPlayerPed();
++}
++
++// ---------------------------------------------------------------- the flight
++// (the game's plane — CVehicle::FlyingControl, FLIGHT_MODEL_PLANE —, its thrust as the seaplane's — the flying line's
++// numbers as they are —, its lift faded out above CEILING; every push scaled by `share`: the VTOL's part of it)
++static void
++FlyAsPlane(CAutomobile *v, const tFlyingHandlingData *f, const Input &in, float share)
++{
++	if (share <= 0.0f)
++		return;
++	const float step = CTimer::GetTimeStep() * share;
++	const float fwd = DotProduct(v->GetMoveSpeed(), v->GetForward());
++	const CVector tail = v->GetColModel()->boundingBox.min.y * v->GetForward();
++
++	float thrust;
++	if (fwd > 0.0f || in.throttle > 0.0f)
++		thrust = (in.throttle - f->fThrustFallOff * fwd) * f->fThrust;
++	else
++		thrust = Min(in.throttle - f->fThrustFallOff * 8.0f * fwd, 0.0f) * f->fThrust;
++	v->ApplyMoveForce(thrust * v->GetForward() * v->m_fMass * step);
++
++	const float side = -DotProduct(v->GetMoveSpeed(), v->GetRight());
++	v->ApplyMoveForce(v->m_fMass * v->GetRight() * f->fSideSlip * side * Abs(side) * step);
++
++	// (yaw: the ailerons' banked turn — the game's plane couples them — and the rudder)
++	const float tailSide = -DotProduct(v->GetSpeed(tail), v->GetRight());
++	const float yaw = f->fYawStab * tailSide * Abs(tailSide) + f->fYaw * Clamp(in.roll * 0.6f + in.yaw, -1.0f, 1.0f) * fwd;
++	v->ApplyTurnForce(yaw * v->GetRight() * v->m_fTurnMass * step, tail);
++
++	v->ApplyTurnForce(v->GetRight() * in.roll * f->fRoll * fwd * v->m_fTurnMass * step, v->GetUp());
++	const CVector level = CrossProduct(v->GetForward(), CVector(0.0f, 0.0f, 1.0f));
++	const CVector stab = v->GetUp().z > 0.0f ? level : -level;
++	const float stabDirection = v->GetRight().z > 0.0f ? -1.0f : 1.0f;
++	const float stabSpeed = f->fRollStab * stabDirection * (1.0f - DotProduct(v->GetRight(), stab)) * (1.0f - Abs(v->GetForward().z));
++	v->ApplyTurnForce(stabSpeed * v->m_fTurnMass * v->GetRight() * share, v->GetUp());
++
++	const float tailUp = -DotProduct(v->GetSpeed(tail), v->GetUp());
++	const float pitch = f->fPitchStab * tailUp * Abs(tailUp) - f->fPitch * in.pitch * fwd;
++	v->ApplyTurnForce(pitch * v->m_fTurnMass * v->GetUp() * step, tail);
++
++	const float attack = DotProduct(v->GetMoveSpeed(), v->GetUp()) / Max(0.01f, v->GetMoveSpeed().Magnitude());
++	float lift = (f->fFormLift - f->fAttackLift * attack) * SQR(fwd) * v->m_fMass * step;
++	if (GRAVITY * v->m_fMass * step < lift && v->GetPosition().z > CEILING)
++		lift = 0.9f * GRAVITY * v->m_fMass * step;
++	v->ApplyMoveForce(lift * v->GetUp());
++
++	const float rX = Pow(f->vecTurnRes.x, step), rY = Pow(f->vecTurnRes.y, step), rZ = Pow(f->vecTurnRes.z, step);
++	CVector turn = Multiply3x3(v->m_vecTurnSpeed, v->GetMatrix());
++	turn.x *= rX;
++	const float resistance = turn.y * (1.0f / (f->vecSpeedRes.y * SQR(turn.y) + 1.0f)) * rY - turn.y;
++	turn.z *= rZ;
++	v->m_vecTurnSpeed = Multiply3x3(v->GetMatrix(), turn);
++	v->ApplyTurnForce(-v->GetUp() * resistance * v->m_fTurnMass * share, v->GetRight() + Multiply3x3(v->GetMatrix(), v->m_vecCentreOfMass));
++}
++
++// (nozzles down: the game's helicopter — CVehicle::FlyingControl, FLIGHT_MODEL_HELI — on the Hunter's flying line; W/S
++// up and down, the arrows/mouse/A-D tilting it, Q/E turning it; its push scaled by `share`)
++static void
++Hover(CAutomobile *v, const Input &in, float share)
++{
++	if (share <= 0.0f)
++		return;
++	const tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer(HANDLING_HUNTER);
++	const float step = CTimer::GetTimeStep() * share;
++	v->m_vecMoveSpeed *= Pow(f->fMoveRes, step);
++	const float upSpeed = DotProduct(v->m_vecMoveSpeed, v->GetUp());
++	float throttle = in.throttle < 0.0f ? in.throttle * 2.0f : in.throttle;
++	float thrust = f->fThrust * throttle + 0.95f - f->fThrustFallOff * upSpeed;
++	if (v->GetPosition().z > CEILING)
++		thrust *= 10.0f / (v->GetPosition().z - CEILING + 10.0f);
++	v->ApplyMoveForce(GRAVITY * v->GetUp() * thrust * v->m_fMass * step);
++
++	if (v->GetUp().z > 0.0f) {
++		const float upRight = Clamp(v->GetRight().z, -f->fFormLift, f->fFormLift);
++		v->ApplyTurnForce(-upRight * f->fAttackLift * v->m_fTurnMass * step * v->GetUp(), v->GetRight());
++		const float upFwd = Clamp(v->GetForward().z, -f->fFormLift, f->fFormLift);
++		v->ApplyTurnForce(-upFwd * f->fAttackLift * v->m_fTurnMass * step * v->GetUp(), v->GetForward());
++	} else {
++		const float upRight = v->GetRight().z < 0.0f ? -f->fFormLift : f->fFormLift;
++		v->ApplyTurnForce(-upRight * f->fAttackLift * v->m_fTurnMass * step * v->GetUp(), v->GetRight());
++		const float upFwd = v->GetForward().z < 0.0f ? -f->fFormLift : f->fFormLift;
++		v->ApplyTurnForce(-upFwd * f->fAttackLift * v->m_fTurnMass * step * v->GetUp(), v->GetForward());
++	}
++
++	const float roll = -in.roll, yaw = in.yaw;
++	v->ApplyTurnForce(in.pitch * v->GetUp() * f->fPitch * v->m_fTurnMass * step, v->GetForward());
++	v->ApplyTurnForce(roll * v->GetUp() * f->fRoll * v->m_fTurnMass * step, v->GetRight());
++	const float side = -DotProduct(v->GetMoveSpeed(), v->GetRight());
++	v->ApplyMoveForce(v->m_fMass * v->GetRight() * f->fSideSlip * side * Abs(side) * step);
++	const float yawAccel = f->fYawStab * side * Abs(side) + f->fYaw * yaw;
++	v->ApplyTurnForce(yawAccel * v->GetRight() * v->m_fTurnMass * step, -v->GetForward());
++	v->ApplyTurnForce(yaw * v->GetForward() * f->fYaw * v->m_fTurnMass * step, v->GetRight());
++
++	const float rX = Pow(f->vecTurnRes.x, step), rY = Pow(f->vecTurnRes.y, step), rZ = Pow(f->vecTurnRes.z, step);
++	CVector turn = Multiply3x3(v->m_vecTurnSpeed, v->GetMatrix());
++	const float multiplier = Pow(1.0f / (f->vecSpeedRes.z * SQR(turn.z) + 1.0f) * rZ, step);
++	const float resistance = turn.z * multiplier - turn.z;
++	turn.x *= rX;
++	turn.y *= rY;
++	turn.z *= multiplier;
++	v->m_vecTurnSpeed = Multiply3x3(v->GetMatrix(), turn);
++	v->ApplyTurnForce(-v->GetRight() * resistance * v->m_fTurnMass * share, v->GetForward() + Multiply3x3(v->GetMatrix(), v->m_vecCentreOfMass));
++}
++
++void
++PlaneControl(CAutomobile *v)
++{
++	State *s = StateOf(v);
++	if (s == nil || v->pFlyingHandling == nil)
++		return;
++	s->remote = false;
++	const bool driven = v->GetStatus() == STATUS_PLAYER;
++	Input in = { 0, 0, 0, 0 };
++	if (driven)
++		in = ReadInput(*s);
++	s->in = in;
++	// (the engine: its speed follows the throttle, idling while it runs)
++	const float want = v->bEngineOn || driven ? 0.25f + 0.75f * Max(0.0f, in.throttle) : 0.0f;
++	s->engine += (want - s->engine) * Min(1.0f, 0.04f * CTimer::GetTimeStep());
++
++	if (Flags(v) & HANDLING_ORTHROS_VTOL) {
++		const bool horn = driven && !test.forced && CPad::GetPad(0)->GetHorn();
++		if (horn && !s->hornWas)
++			s->nozzlesTarget = s->nozzlesTarget > 0.5f ? 0.0f : 1.0f;
++		s->hornWas = horn;
++		const float delta = CTimer::GetTimeStep() / NOZZLE_STEPS;
++		s->nozzles = s->nozzlesTarget > s->nozzles ? Min(s->nozzlesTarget, s->nozzles + delta) : Max(s->nozzlesTarget, s->nozzles - delta);
++	} else
++		s->nozzles = s->nozzlesTarget = 0.0f;
++
++	FlyAsPlane(v, v->pFlyingHandling, in, 1.0f - s->nozzles);
++	Hover(v, in, s->nozzles);
++
++	// (rolling on its wheels, kept straight while the player does not steer: a tail-dragger's light tail wheels would
++	// let it swing round — a pilot's feet on the rudder, here the game's)
++	if (v->m_nWheelsOnGround > 0 && Abs(v->m_fSteerAngle) < DEGTORAD(2.0f) && Abs(in.yaw) < 0.1f && Abs(in.roll) < 0.1f) {
++		CVector turn = Multiply3x3(v->m_vecTurnSpeed, v->GetMatrix());
++		turn.z *= Pow(TAXI_YAW_DAMP, CTimer::GetTimeStep());
++		v->m_vecTurnSpeed = Multiply3x3(v->GetMatrix(), turn);
++	}
++
++	const float move = v->m_vecMoveSpeed.MagnitudeSqr();
++	if (move > SQR(1.5f))
++		v->m_vecMoveSpeed *= 1.5f / Sqrt(move);
++	const float turn = v->m_vecTurnSpeed.MagnitudeSqr();
++	if (turn > SQR(0.2f))
++		v->m_vecTurnSpeed *= 0.2f / Sqrt(turn);
++}
++
++// ---------------------------------------------------------------- the weapons
++bool
++IsArmedAircraft(const CEntity *e)
++{
++	return e && ((CEntity *)e)->IsVehicle() && IsPlane((const CVehicle *)e) && (Flags((const CVehicle *)e) & HANDLING_ORTHROS_ARMED);
++}
++
++// (where they fit on the model: the rockets under the wings, the guns in the nose, from its collision's box)
++static CVector
++RocketPod(CAutomobile *v, float side)
++{
++	const CColModel *col = v->GetColModel();
++	const CBox &b = col->boundingBox;
++	const float span = Max(-b.min.x, b.max.x);
++	return CVector(side * Min(span * 0.45f, 3.5f), b.max.y * 0.1f, b.min.z * 0.5f);
++}
++
++static CVector
++GunMuzzle(CAutomobile *v, float side)
++{
++	const CBox &b = v->GetColModel()->boundingBox;
++	return CVector(side * 0.65f, b.max.y * 0.85f, b.min.z * 0.4f);
++}
++
++void
++PlaneWeapons(CAutomobile *v)
++{
++	if (!IsArmedAircraft(v) || v->GetStatus() != STATUS_PLAYER)
++		return;
++	State *s = StateOf(v);
++	if (s == nil)
++		return;
++	CPad *pad = CPad::GetPad(0);
++	if (pad->ArePlayerControlsDisabled())
++		return;
++	const uint32 now = CTimer::GetTimeInMilliseconds();
++	const float ahead = Max(DotProduct(v->m_vecMoveSpeed, v->GetForward()), 0.0f) * CTimer::GetTimeStep();
++	if (pad->CarGunJustDown() && now > s->lastRocket + ROCKET_EVERY) {
++		CWeapon gun(WEAPONTYPE_ROCKETLAUNCHER, 100);
++		for (int32 side = -1; side <= 1; side += 2) {
++			CVector source = v->GetMatrix() * RocketPod(v, (float)side) + ahead * v->GetForward();
++			gun.FireProjectile(v, &source, 0.0f);
++		}
++		CStats::RoundsFiredByPlayer++;
++		DMAudio.PlayOneShot(v->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
++		s->lastRocket = now;
++		test.rockets++;
++	} else if (pad->GetHandBrake() && v->m_nWheelsOnGround == 0 && now > v->m_nGunFiringTime + GUN_EVERY) {
++		CWeapon gun(WEAPONTYPE_HELICANNON, 5000);
++		s->gunSide = s->gunSide > 0 ? -1 : 1;
++		CVector source = v->GetMatrix() * GunMuzzle(v, s->gunSide) + v->m_vecMoveSpeed * CTimer::GetTimeStep();
++		gun.FireInstantHit(v, &source);
++		gun.AddGunshell(v, source, CVector2D(0.0f, 0.1f), 0.025f);
++		CStats::RoundsFiredByPlayer++;
++		DMAudio.PlayOneShot(v->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
++		v->m_nGunFiringTime = now;
++		test.shots++;
++	}
++}
++
++// ---------------------------------------------------------------- the parts drawn
++void
++PlanePreRender(CAutomobile *v)
++{
++	State *s = StateOf(v);
++	if (s == nil)
++		return;
++	FindParts(*s, v);
++	s->drawn++;
++	// (a copy's controls: its turning, in its own axes; its engine and nozzles its owner's)
++	Input in = s->in;
++	if (s->remote || v->GetStatus() != STATUS_PLAYER) {
++		const CVector turn = Multiply3x3(v->m_vecTurnSpeed, v->GetMatrix());
++		in.pitch = Clamp(turn.x * 40.0f, -1.0f, 1.0f);
++		in.roll = Clamp(turn.y * 40.0f, -1.0f, 1.0f);
++		in.yaw = Clamp(-turn.z * 40.0f, -1.0f, 1.0f);
++		if (!s->remote)
++			s->engine += ((v->bEngineOn ? 0.25f : 0.0f) - s->engine) * Min(1.0f, 0.04f * CTimer::GetTimeStep());
++	}
++	if (s->remote) {
++		const double now = OrthrosMmo::Now();
++		const CVector pos = v->GetPosition();
++		if (s->seenAt > 0.0 && now - s->seenAt < 500.0 && v->m_vecMoveSpeed.Magnitude() > 0.05f) {
++			const CVector step = pos - s->seenPos;
++			const float err = (step - v->m_vecMoveSpeed * (float)((now - s->seenAt) / 20.0)).Magnitude();
++			test.seen.model = v->GetModelIndex();
++			test.seen.frames++;
++			test.seen.maxErr = Max(test.seen.maxErr, err);
++			if (err > 2.0f)
++				test.seen.jumps++;
++			if (DotProduct(step, v->m_vecMoveSpeed) < 0.0f)
++				test.seen.backs++;
++			test.seen.kmh = v->m_vecMoveSpeed.Magnitude() * 180.0f;
++		}
++		s->seenPos = pos;
++		s->seenAt = now;
++	}
++	s->prop += s->engine * 1.2f * CTimer::GetTimeStep();
++	if (s->prop > TWOPI)
++		s->prop = fmodf(s->prop, TWOPI);
++	for (int32 i = 0; i < s->numParts; i++) {
++		const Part &p = s->parts[i];
++		switch (p.kind) {
++		case PART_PROP: TurnPart(p, 1, s->prop); break;
++		case PART_AILERON_L: TurnPart(p, 0, DEGTORAD(AILERON_DEG) * in.roll); break;
++		case PART_AILERON_R: TurnPart(p, 0, -DEGTORAD(AILERON_DEG) * in.roll); break;
++		case PART_ELEVATOR: TurnPart(p, 0, -DEGTORAD(ELEVATOR_DEG) * in.pitch); break;
++		case PART_RUDDER: TurnPart(p, 2, -DEGTORAD(RUDDER_DEG) * in.yaw); break;
++		case PART_NOZZLE: TurnPart(p, 0, -HALFPI * s->nozzles); break;
++		case PART_HANDLEBARS: TurnPart(p, 2, v->m_fSteerAngle / DEGTORAD(40.0f) * DEGTORAD(HANDLEBARS_DEG)); break;
++		}
++	}
++}
++
++float
++PlaneEngine(const CVehicle *veh)
++{
++	State *s = veh ? StateOf(veh) : nil;
++	return s ? s->engine : 0.0f;
++}
++
++float
++PlaneNozzles(const CVehicle *veh)
++{
++	State *s = veh ? StateOf(veh) : nil;
++	return s ? s->nozzles : 0.0f;
++}
++
++void
++SetPlaneState(CVehicle *veh, float engine, float nozzles)
++{
++	State *s = StateOf(veh);
++	if (s == nil)
++		return;
++	s->remote = true;
++	s->told++;
++	s->engine = Clamp(engine, 0.0f, 1.0f);
++	s->nozzles = s->nozzlesTarget = Clamp(nozzles, 0.0f, 1.0f);
++}
++
++// ---------------------------------------------------------------- the quads' riders
++static AssocGroupId QuadGroup(CVehicle *veh);
++bool
++QuadRiderAnims(CPed *ped, CVehicle *veh, bool driver)
++{
++	if (!IsQuad(veh))
++		return false;
++	// (the model's anims — its IDE's: a motorbike's riding group; the dirt bike's when it names none)
++	const AssocGroupId group = QuadGroup(veh);
++	const int32 block = CAnimManager::GetAnimationBlockIndex(CAnimManager::GetAnimGroupName(group));
++	if (block < 0 || !CAnimManager::GetAnimationBlock(block)->isLoaded) {
++		// (not in yet: asked, the car's sitting until it is)
++		if (block >= 0)
++			CStreaming::RequestAnim(block, STREAMFLAGS_DEPENDENCY);
++		return false;
++	}
++	ped->m_pVehicleAnim = CAnimManager::BlendAnimation(ped->GetClump(), group, driver ? ANIM_BIKE_RIDE : ANIM_BIKE_RIDE_P, 100.0f);
++	return true;
++}
++
++// (its group: the model's anims if a motorbike's, the dirt bike's otherwise)
++static AssocGroupId
++QuadGroup(CVehicle *veh)
++{
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(veh->GetModelIndex());
++	AssocGroupId group = ASSOCGRP_BIKE_DIRT;
++	if (mi->m_animFileIndex >= 0) {
++		const char *name = CAnimManager::GetAnimationBlock(mi->m_animFileIndex)->name;
++		for (int32 g = ASSOCGRP_BIKE_STANDARD; g <= ASSOCGRP_BIKE_DIRT; g++)
++			if (strcasecmp(CAnimManager::GetAnimGroupName((AssocGroupId)g), name) == 0)
++				group = (AssocGroupId)g;
++	}
++	return group;
++}
++
++bool
++QuadRiderDrive(CPed *ped, CVehicle *veh)
++{
++	if (!IsQuad(veh))
++		return false;
++	// (leaning into the turns as a motorbike's rider: its left and right anims held at the steering's share — the
++	// car's steering: > 0 to the left)
++	// (the riding pose put on once its anims are in, if they were not at the getting on)
++	if (RpAnimBlendClumpGetAssociation(ped->GetClump(), ANIM_BIKE_RIDE) == nil &&
++	    (ped->m_nPedState != PED_DRIVING || !QuadRiderAnims(ped, veh, veh->pDriver == ped)))
++		return true;
++	const AssocGroupId group = QuadGroup(veh);
++	CAnimBlendAssociation *left = RpAnimBlendClumpGetAssociation(ped->GetClump(), ANIM_BIKE_LEFT);
++	CAnimBlendAssociation *right = RpAnimBlendClumpGetAssociation(ped->GetClump(), ANIM_BIKE_RIGHT);
++	if (left == nil)
++		left = CAnimManager::AddAnimation(ped->GetClump(), group, ANIM_BIKE_LEFT);
++	if (right == nil)
++		right = CAnimManager::AddAnimation(ped->GetClump(), group, ANIM_BIKE_RIGHT);
++	const float lock = Max(DEGTORAD(10.0f), DEGTORAD(veh->pHandling->fSteeringLock));
++	const float lean = Clamp(veh->m_fSteerAngle / lock, -1.0f, 1.0f);
++	CAnimBlendAssociation *on = lean > 0.0f ? left : right, *off = lean > 0.0f ? right : left;
++	on->blendAmount = Abs(lean);
++	on->SetCurrentTime(Abs(lean) * on->hierarchy->totalLength);
++	on->flags &= ~ASSOC_RUNNING;
++	off->blendAmount = 0.0f;
++	return true;
++}
++
++// ---------------------------------------------------------------- the GARAGE's planes: on the runway
++// (Escobar International's long runway, its north end, facing south along it — the airliners' take-off path,
++// data/paths/flight.dat; others waiting there put further down it, 45 m apart)
++static const float RUNWAY_X = -1640.0f, RUNWAY_Y = -1065.0f, RUNWAY_HEADING = 180.0f, RUNWAY_STEP = 45.0f;
++
++static bool
++RunwayFree(const CVector &pos, float radius)
++{
++	int16 n = 0;
++	CEntity *found[4];
++	CWorld::FindObjectsInRange(pos, radius, true, &n, 4, found, false, true, false, false, false);
++	return n == 0;
++}
++
++// (behind the black, the player there on foot: the plane made, the player put at its controls)
++static void
++MakeOnRunway(void)
++{
++	const int32 model = test.placing;
++	test.placing = -1;
++	if (model >= 0)
++		CStreaming::SetModelIsDeletable(model);
++	CPlayerPed *ped = FindPlayerPed();
++	if (model < 0 || ped == nil || ped->InVehicle())
++		return;
++	if (!CStreaming::HasModelLoaded(model)) {
++		// (let go meanwhile — the garage gives its models back —: read again now, behind the fade as the scene was)
++		CStreaming::RequestModel(model, STREAMFLAGS_PRIORITY);
++		CStreaming::LoadAllRequestedModels(false);
++		if (!CStreaming::HasModelLoaded(model))
++			return;
++	}
++	CAutomobile *plane = new CAutomobile(model, RANDOM_VEHICLE);
++	if (plane == nil)
++		return;
++	const float radius = plane->GetColModel()->boundingSphere.radius;
++	CVector pos(RUNWAY_X, RUNWAY_Y, 0.0f);
++	for (int32 i = 0; i < 5 && !RunwayFree(CVector(pos.x, pos.y, ped->GetPosition().z), radius); i++)
++		pos.y -= RUNWAY_STEP; // (six places at most: the last one taken whatever is there)
++	bool found = false;
++	const float ground = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, ped->GetPosition().z + 20.0f, &found);
++	pos.z = (found ? ground : ped->GetPosition().z) + plane->GetDistanceFromCentreOfMassToBaseOfModel() + 0.2f;
++	plane->SetHeading(DEGTORAD(RUNWAY_HEADING));
++	plane->SetPosition(pos);
++	plane->SetStatus(STATUS_ABANDONED);
++	plane->m_nDoorLock = CARLOCK_UNLOCKED;
++	plane->bHasBeenOwnedByPlayer = true;
++	plane->m_currentColour1 = test.colour1;
++	plane->m_currentColour2 = test.colour2;
++	plane->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
++	CCarCtrl::JoinCarWithRoadSystem(plane);
++	plane->AutoPilot.m_nCarMission = MISSION_NONE;
++	plane->AutoPilot.m_nTempAction = TEMPACT_NONE;
++	CWorld::Add(plane);
++	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, plane);
++	ped->WarpPedIntoCar(plane);
++	plane->bEngineOn = true;
++	// (the camera behind it, looking along the runway: the string's camera starts where its source is)
++	const CVector behind = pos - plane->GetForward() * (radius + 6.0f) + CVector(0.0f, 0.0f, 3.0f);
++	for (int32 i = 0; i < 3; i++)
++		TheCamera.Cams[i].Source = behind;
++	TheCamera.RestoreWithJumpCut();
++	test.placed = true;
++	test.runway[0] = pos.x;
++	test.runway[1] = pos.y;
++	test.runway[2] = pos.z;
++	debug("Orthros aircraft: model %d on the runway at %.1f %.1f %.1f\n", model, pos.x, pos.y, pos.z);
++}
++
++// (the player out of his vehicle where he is — the script's way, WARP_PLAYER_FROM_CAR_TO_COORD)
++static void
++OutOfVehicle(CPlayerPed *ped)
++{
++	CVehicle *veh = ped->m_pMyVehicle;
++	if (!ped->bInVehicle || veh == nil)
++		return;
++	CVector pos = veh->GetPosition() - veh->GetRight() * (veh->GetColModel()->boundingBox.max.x + 1.0f);
++	if (veh->pDriver == ped) {
++		veh->RemoveDriver();
++		veh->SetStatus(STATUS_ABANDONED);
++		veh->bEngineOn = false;
++		veh->AutoPilot.m_nCruiseSpeed = 0;
++	} else
++		veh->RemovePassenger(ped);
++	ped->RemoveInCarAnims();
++	ped->bInVehicle = false;
++	ped->m_pMyVehicle = nil;
++	ped->SetPedState(PED_IDLE);
++	ped->bUsesCollision = true;
++	ped->SetMoveSpeed(0.0f, 0.0f, 0.0f);
++	ped->ReplaceWeaponWhenExitingVehicle();
++	if (ped->m_pVehicleAnim)
++		ped->m_pVehicleAnim->blendDelta = -1000.0f;
++	ped->m_pVehicleAnim = nil;
++	ped->SetMoveState(PEDMOVE_NONE);
++	CAnimManager::BlendAnimation(ped->GetClump(), ped->m_animGroup, ANIM_STD_IDLE, 1000.0f);
++	ped->RestartNonPartialAnims();
++	AudioManager.PlayerJustLeftCar();
++	pos.z += ped->GetDistanceFromCentreOfMassToBaseOfModel();
++	ped->Teleport(pos);
++}
++
++static bool
++IsPlaneModel(int32 model)
++{
++	CBaseModelInfo *base = CModelInfo::GetModelInfo(model);
++	if (base == nil || base->GetModelType() != MITYPE_VEHICLE || model == MI_RCBARON)
++		return false;
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)base;
++	return mi->m_vehicleType == VEHICLE_TYPE_CAR &&
++	       (mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId)->Flags & HANDLING_IS_PLANE);
++}
++
++float
++PlanePower(int32 model)
++{
++	if (model < 0 || model >= MODELINFOSIZE || !IsPlaneModel(model))
++		return -1.0f;
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
++	const tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer(mi->m_handlingId);
++	return f ? f->fThrust / GRAVITY * 0.45f : 0.0f;
++}
++
++float
++SeenFarther(int32 model)
++{
++	return model >= 0 && model < MODELINFOSIZE && IsPlaneModel(model) ? 2.0f : 1.0f;
++}
++
++int32
++PlacePlane(int32 model, uint8 colour1, uint8 colour2)
++{
++	if (!IsPlaneModel(model))
++		return 0;
++	// (a plane waiting for a teleport that did not happen — wasted meanwhile, the world left —: given up)
++	if (test.placing >= 0 && !OrthrosMmo::Social_Teleporting()) {
++		CStreaming::SetModelIsDeletable(test.placing);
++		test.placing = -1;
++	}
++	if (test.placing >= 0)
++		return -1;
++	if (!OrthrosMmo::Social_TeleportThen(RUNWAY_X - 22.0f, RUNWAY_Y, 13.0f, RUNWAY_HEADING, MakeOnRunway))
++		return -1; // (not now: the player told why)
++	test.placing = model;
++	test.colour1 = colour1;
++	test.colour2 = colour2;
++	test.placed = false;
++	// (its model kept loaded until it is made; the player out of his vehicle — left where it is — before the fade ends
++	// and the teleport moves him)
++	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE);
++	CPlayerPed *ped = FindPlayerPed();
++	if (ped->InVehicle())
++		OutOfVehicle(ped);
++	return 1;
++}
++
++// ---------------------------------------------------------------- checks
++bool
++AircraftTestCommand(const char *cmd)
++{
++	if (strncmp(cmd, "aircraftinput ", 14) == 0) {
++		Input in;
++		if (strcmp(cmd + 14, "off") == 0) {
++			test.forced = false;
++			return true;
++		}
++		if (sscanf(cmd + 14, "%f %f %f %f", &in.throttle, &in.pitch, &in.roll, &in.yaw) == 4) {
++			test.forced = true;
++			test.in = in;
++		}
++		return true;
++	}
++	if (strncmp(cmd, "aircraftplace ", 14) == 0) {
++		// (a plane by its model, as the GARAGE makes it: asked of the streaming, made once read — AircraftDebug)
++		int32 id = -1;
++		if (cmd[14] >= '0' && cmd[14] <= '9')
++			id = atoi(cmd + 14);
++		else
++			CModelInfo::GetModelInfo(cmd + 14, &id);
++		test.want = id;
++		if (test.want > 0 && test.want < MODELINFOSIZE && IsPlaneModel(test.want))
++			CStreaming::RequestModel(test.want, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
++		else
++			test.want = -1;
++		return true;
++	}
++	if (strcmp(cmd, "aircraftseen") == 0) {
++		memset(&test.seen, 0, sizeof(test.seen));
++		test.seen.model = -1;
++		return true;
++	}
++	if (strcmp(cmd, "aircraftvtol") == 0) {
++		CVehicle *veh = FindPlayerVehicle();
++		State *s = veh && IsPlane(veh) && (Flags(veh) & HANDLING_ORTHROS_VTOL) ? StateOf(veh) : nil;
++		if (s)
++			s->nozzlesTarget = s->nozzlesTarget > 0.5f ? 0.0f : 1.0f;
++		return true;
++	}
++	if (strcmp(cmd, "aircraftfire") == 0) {
++		// (the rockets fired as the fire key does, whatever the pad says)
++		CVehicle *veh = FindPlayerVehicle();
++		if (IsArmedAircraft(veh)) {
++			CAutomobile *v = (CAutomobile *)veh;
++			CWeapon gun(WEAPONTYPE_ROCKETLAUNCHER, 100);
++			const float ahead = Max(DotProduct(v->m_vecMoveSpeed, v->GetForward()), 0.0f) * CTimer::GetTimeStep();
++			for (int32 side = -1; side <= 1; side += 2) {
++				CVector source = v->GetMatrix() * RocketPod(v, (float)side) + ahead * v->GetForward();
++				gun.FireProjectile(v, &source, 0.0f);
++			}
++			test.rockets++;
++		}
++		return true;
++	}
++	return false;
++}
++
++void
++AircraftDebug()
++{
++	if (test.want >= 0 && CStreaming::HasModelLoaded(test.want) && test.placing < 0 && !OrthrosMmo::Social_Teleporting()) {
++		const int32 model = test.want;
++		test.want = -1;
++		CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
++		uint8 c1, c2;
++		mi->ChooseVehicleColour(c1, c2);
++		PlacePlane(model, c1, c2);
++	}
++	CVehicle *veh = FindPlayerVehicle();
++	const bool plane = IsPlane(veh), quad = IsQuad(veh);
++	State *s = plane ? StateOf(veh) : nil;
++	const float kmh = veh ? veh->m_vecMoveSpeed.Magnitude() * 180.0f : 0.0f;
++	float alt = 0.0f;
++	if (veh) {
++		bool found = false;
++		const float ground = CWorld::FindGroundZFor3DCoord(veh->GetPosition().x, veh->GetPosition().y, veh->GetPosition().z, &found);
++		alt = found ? veh->GetPosition().z - ground : veh->GetPosition().z;
++	}
++	int32 projectiles = 0; // (the game's flying now: the rockets fired)
++	for (int32 i = 0; i < NUM_PROJECTILES; i++)
++		if (gaProjectileInfo[i].m_bInUse)
++			projectiles++;
++	// (every plane in the pool but the player's: model, a copy or not, its drawings, its states applied, its distance)
++	char copies[400];
++	int32 n = 0, k = 0;
++	copies[0] = 0;
++	for (int32 i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0 && k < 4; i--) {
++		CVehicle *other = CPools::GetVehiclePool()->GetSlot(i);
++		if (other == nil || other == veh || !IsPlane(other))
++			continue;
++		State *o = StateOf(other);
++		n += snprintf(copies + n, sizeof(copies) - n, "%s[%d,%d,%d,%d,%.0f]", k++ ? "," : "", other->GetModelIndex(), o->remote ? 1 : 0,
++		              o->drawn, o->told, (other->GetPosition() - FindPlayerCoors()).Magnitude());
++		if (n >= (int32)sizeof(copies))
++			break;
++	}
++	OrthrosMmo::DebugAppend(",\"aircraft\":{\"copies\":[%s],", copies);
++	OrthrosMmo::DebugAppend("\"model\":%d,\"plane\":%s,\"quad\":%s,\"airborne\":%s,\"alt\":%.1f,\"z\":%.1f,\"kmh\":%.1f,"
++		"\"engine\":%.2f,\"nozzles\":%.2f,\"input\":[%.2f,%.2f,%.2f,%.2f],\"parts\":%d,\"rockets\":%d,\"shots\":%d,"
++		"\"placing\":%d,\"placed\":%s,\"runway\":[%.1f,%.1f,%.1f],\"rider\":%d,\"want\":%d,"
++		"\"seen\":{\"model\":%d,\"frames\":%d,\"jumps\":%d,\"backs\":%d,\"maxErr\":%.2f,\"kmh\":%.1f},\"heading\":%.1f,\"pitch\":%.2f,"
++		"\"astride\":%s,\"projectiles\":%d,\"health\":%.0f,\"upZ\":%.2f}",
++		veh ? veh->GetModelIndex() : -1, plane ? "true" : "false", quad ? "true" : "false",
++		veh && veh->IsCar() && ((CAutomobile *)veh)->m_nWheelsOnGround == 0 ? "true" : "false", alt,
++		veh ? veh->GetPosition().z : 0.0f, kmh, s ? s->engine : 0.0f, s ? s->nozzles : 0.0f,
++		s ? s->in.throttle : 0.0f, s ? s->in.pitch : 0.0f, s ? s->in.roll : 0.0f, s ? s->in.yaw : 0.0f,
++		s ? s->numParts : 0, test.rockets, test.shots, test.placing, test.placed ? "true" : "false",
++		test.runway[0], test.runway[1], test.runway[2],
++		quad && FindPlayerPed()->m_pVehicleAnim ? FindPlayerPed()->m_pVehicleAnim->animId : -1, test.want,
++		test.seen.model, test.seen.frames, test.seen.jumps, test.seen.backs, test.seen.maxErr, test.seen.kmh,
++		veh ? RADTODEG(veh->GetForward().Heading()) : 0.0f, veh ? veh->GetForward().z : 0.0f,
++		quad && FindPlayerPed()->m_pVehicleAnim && FindPlayerPed()->m_pVehicleAnim->animId == ANIM_BIKE_RIDE ? "true" : "false",
++		projectiles, veh ? veh->m_fHealth : 0.0f, veh ? veh->GetUp().z : 0.0f);
++}
++
++}
++#endif
+diff --git a/src/extras/orthros_aircraft.h b/src/extras/orthros_aircraft.h
+new file mode 100644
+index 00000000..764bf317
+--- /dev/null
++++ b/src/extras/orthros_aircraft.h
+@@ -0,0 +1,83 @@
++#pragma once
++
++// Orthros' special vehicles (orthros_aircraft.cpp), each told by its handling data, never by its model:
++//   - planes: a car whose handling has the game's HANDLING_IS_PLANE flag (VC's own cars never have it: only the RC
++//     Baron, which keeps its own flight) flies as the game's generic plane (CVehicle::FlyingControl's plane model, the
++//     game's numbers of its flying line, `$` in handling.cfg — any handling may have one since this patch), under
++//     Orthros' controls: W/S the throttle (and the brakes on the ground), A/D the ailerons (a banked turn), Q/E the
++//     rudder, the arrows Up/Down the elevator (nose down/up; the throttle's are W/S then), and the mouse as San
++//     Andreas' "mouse flying" — a stick it pushes, coming back to the middle by itself: forward the nose down, sideways
++//     the roll —; the gamepad's sticks as the game's. Its wheels roll on the ground (taxi, brakes, the front wheel
++//     steering), its engine's thrust takes it up once fast enough; above 350 m its lift fades out. Its moving parts
++//     turn with it (the frames named as San Andreas' planes name them: propeller, ailerons, elevators, rudder,
++//     nozzles), its engine sounds (a propeller's: the Skimmer's; a jet's: the airport's airliners'), and the GARAGE puts
++//     it on the airport's runway (PlacePlane);
++//   - HANDLING_ORTHROS_JET: a jet (its engines' sound, no propeller);
++//   - HANDLING_ORTHROS_VTOL: vertical take-off and landing — the horn (Shift) turns its nozzles down and up again
++//     (1.5 s): nozzles down it hovers as the game's helicopters (the Hunter's flying line), W/S up and down, the
++//     arrows/mouse tilting it to move, Q/E turning it; between the two the thrust turns with them;
++//   - HANDLING_ORTHROS_ARMED: the Hunter's weapons, wherever they fit on the model: rockets on the fire key (two at a
++//     time, from under its wings), its machine guns on the handbrake key in the air (on the ground it brakes);
++//   - quads: a car whose handling has HANDLING_IS_BIKE — four wheels and a car's physics, its rider astride it in a
++//     motorbike's riding pose (the model's anims, an IDE's `biked`…), leaning into the turns.
++// The flags are handling.cfg's (its flags' high bits, free in VC's: hexadecimal, below 0x80000000).
++
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++class CVehicle;
++class CAutomobile;
++class CPed;
++class CEntity;
++
++namespace OrthrosExtras
++{
++	enum {
++		HANDLING_ORTHROS_JET = 0x10000000,
++		HANDLING_ORTHROS_VTOL = 0x20000000,
++		HANDLING_ORTHROS_ARMED = 0x40000000,
++	};
++
++	// A plane of Orthros' kind (a car with HANDLING_IS_PLANE, the RC Baron aside); a quad (a car with HANDLING_IS_BIKE).
++	bool IsPlane(const CVehicle *veh);
++	bool IsQuad(const CVehicle *veh);
++	// Its flight, each step of its physics while it moves (CAutomobile::ProcessControl, instead of the cheat's plane).
++	void PlaneControl(CAutomobile *plane);
++	// An armed plane (its rockets aimed along it, its guns too: CProjectileInfo::AddProjectile, CWeapon's aiming).
++	bool IsArmedAircraft(const CEntity *e);
++	// Its weapons (an armed one, the player's), each step of its physics.
++	void PlaneWeapons(CAutomobile *plane);
++	// Its moving parts, before it is drawn (CAutomobile::PreRender).
++	void PlanePreRender(CAutomobile *plane);
++	// A plane's model drawn with its own wheels (a frame "wheel…" with a mesh of its own: the generic wheels its IDE
++	// line names hidden) — the vehicles' and the GARAGE's pictures'.
++	void HideGenericWheels(RpClump *clump, int32 model);
++	// The mouse flies the player's plane now: the camera leaves it alone (CCam::Process_FollowCar_SA).
++	bool MouseFliesPlane();
++	// Its engine's state for its sounds and copies: 0 to 1 (a propeller's speed, a jet's thrust); its nozzles' angle
++	// (VTOL: 0 forward, 1 down). Set from a shared world's state on a copy (OrthrosMmo's entities).
++	float PlaneEngine(const CVehicle *veh);
++	float PlaneNozzles(const CVehicle *veh);
++	void SetPlaneState(CVehicle *veh, float engine, float nozzles);
++	// A quad's rider: the riding pose's group and anims (CPed::AddInCarAnims); false: not a quad's.
++	bool QuadRiderAnims(CPed *ped, CVehicle *veh, bool driver);
++	// Its rider leaning into the turns (CPed::DriveVehicle, each frame); false: not a quad's.
++	bool QuadRiderDrive(CPed *ped, CVehicle *veh);
++	// The GARAGE's vehicle of that model, if a plane: made on the airport's runway with the player at its controls,
++	// behind the teleport's fade (out of his vehicle first); not a plane: the garage puts it as any vehicle.
++	// 1 placed (on its way), -1 not now (the player told why), 0 not a plane.
++	int32 PlacePlane(int32 model, uint8 colour1, uint8 colour2);
++
++	// How much farther than other vehicles a vehicle of that model is shared with the other players of a shared world
++	// (OrthrosMmo's entities): a plane, seen in the sky, twice as far; 1 for any other.
++	float SeenFarther(int32 model);
++	// A plane's power as the GARAGE's cards show it, on the helicopters' scale (their flying lines' thrust: the share of
++	// their weight they lift beyond hovering): its thrust against gravity, times 0.45; -1 for any other vehicle.
++	float PlanePower(int32 model);
++
++	bool AircraftTestCommand(const char *cmd);
++	// The checks' state: ,"aircraft":{"model","plane","quad","airborne","alt","kmh","engine","nozzles","vtol",
++	// "input":[throttle,pitch,roll,yaw],"rockets","shots","placing"}
++	void AircraftDebug();
++}
++#endif
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 74b6d1f5..000fc11d 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -64,6 +64,7 @@
+ #include "Boat.h"
+ #include "Pools.h"
+ #include "skeleton.h"
++#include "orthros_aircraft.h"
+ 
+ namespace OrthrosExtras
+ {
+@@ -121,7 +122,12 @@ enum {
+ 	N_PARAMEDIC = 1 << 22, N_TAXI = 1 << 23, N_PIZZA = 1 << 24, N_ICE_CREAM = 1 << 25, N_HYDRAULICS = 1 << 26,
+ 	N_RAMS = 1 << 27, N_FOUR_WHEEL = 1 << 28, N_SAND = 1 << 29, N_JUMPS = 1 << 30,
+ };
+-static const struct { uint32 bit; const char *id, *en, *fr, *shortEn, *shortFr; bool mission; } notes[] = {
++// (Orthros' special vehicles, orthros_aircraft.cpp: their notes told by their handling — past 32 bits)
++static const uint64 N_PLANE = 1ull << 31, N_VTOL = 1ull << 32, N_QUAD = 1ull << 33;
++static const struct { uint64 bit; const char *id, *en, *fr, *shortEn, *shortFr; bool mission; } notes[] = {
++	{ N_PLANE, "plane", "Plane: put on the airport's runway (W/S throttle, mouse or arrows to fly)", "Avion : posé sur la piste de l'aéroport (Z/S gaz, souris ou flèches pour piloter)", "Plane (runway)", "Avion (piste)", false },
++	{ N_VTOL, "vtol", "Vertical take-off: Shift turns its nozzles", "Décollage vertical : Maj oriente les tuyères", "Vertical take-off (Shift)", "Décollage vertical (Maj)", false },
++	{ N_QUAD, "quad", "Quad: four wheels, ridden astride", "Quad : quatre roues, à califourchon", "Quad", "Quad", false },
+ 	{ N_ROCKETS, "rockets", "Armed: machine gun and rockets", "Armé : mitrailleuse et roquettes", "Gun and rockets", "Mitrailleuse et roquettes", false },
+ 	{ N_GUN, "gun", "Armed: machine gun", "Armé : mitrailleuse", "Machine gun", "Mitrailleuse", false },
+ 	{ N_CANNON, "cannon", "Armed: cannon", "Armé : canon", "Cannon", "Canon", false },
+@@ -157,7 +163,7 @@ static const struct { uint32 bit; const char *id, *en, *fr, *shortEn, *shortFr;
+ 
+ // (each by its model's name; its label the game's own name for it — the game's text, its key in the model's
+ // definition —, a suffix telling apart those whose names are the same)
+-struct VehicleDef { const char *model; int8 cat; const char *suffix[2]; uint32 notes; };
++struct VehicleDef { const char *model; int8 cat; const char *suffix[2]; uint64 notes; };
+ static const VehicleDef builtinVehicles[] = {
+ 	{ "banshee", CAT_SPORT, { nil, nil }, 0 },
+ 	{ "cheetah", CAT_SPORT, { nil, nil }, 0 },
+@@ -348,7 +354,7 @@ LoadVehicles(void)
+ 			continue;
+ 		}
+ 		// (its notes: the garage's notes' ids)
+-		uint32 bits = 0;
++		uint64 bits = 0;
+ 		char list[sizeof(added->notes)];
+ 		strcpy(list, added->notes);
+ 		for (char *id = strtok(list, ", "); id; id = strtok(nil, ", "))
+@@ -390,6 +396,8 @@ KnowVehicles(void)
+ 		if (air) {
+ 			tFlyingHandlingData *f = mod_HandlingManager.GetFlyingPointer((uint8)mi->m_handlingId);
+ 			data.power[v] = f ? f->fThrust : 0.0f;
++			if (PlanePower(data.model[v]) >= 0.0f) // (Orthros' planes: their thrust on the helicopters' scale)
++				data.power[v] = PlanePower(data.model[v]);
+ 		} else
+ 			data.power[v] = data.accel[v];
+ 		if (data.family[v] == F_LAND) {
+@@ -422,16 +430,24 @@ Label(int32 v, wchar *out, int32 size)
+ 
+ // (what is special about it — `notes`' bits —: its table's, and what the game's data tell now; no mission's in a shared
+ // world)
+-static uint32
++static uint64
+ Notes(int32 v)
+ {
+-	uint32 n = vehicles[v].notes;
++	uint64 n = vehicles[v].notes;
+ 	if (CVehicleModelInfo *mi = VehicleInfo(v)) {
+ 		const tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
+ 		if (data.family[v] == F_LAND && mi->m_vehicleType == VEHICLE_TYPE_CAR && h->Transmission.nDriveType == '4')
+ 			n |= N_FOUR_WHEEL;
+ 		if (h->Flags & HANDLING_GOOD_INSAND)
+ 			n |= N_SAND;
++		if (mi->m_vehicleType == VEHICLE_TYPE_CAR && (h->Flags & HANDLING_IS_PLANE) && data.model[v] != MI_RCBARON)
++			n |= N_PLANE;
++		if (h->Flags & OrthrosExtras::HANDLING_ORTHROS_VTOL)
++			n |= N_VTOL;
++		if (h->Flags & OrthrosExtras::HANDLING_ORTHROS_ARMED)
++			n |= N_ROCKETS;
++		if (mi->m_vehicleType == VEHICLE_TYPE_CAR && (h->Flags & HANDLING_IS_BIKE))
++			n |= N_QUAD;
+ 		const int32 model = data.model[v];
+ 		if (CVehicle::bAllTaxisHaveNitro && (model == MI_TAXI || model == MI_CABBIE || model == MI_ZEBRA || model == MI_KAUFMAN))
+ 			n |= N_JUMPS;
+@@ -465,7 +481,7 @@ static struct {
+ 	struct { uint8 colour1, colour2; int8 variation; bool chosen; } paint[MAX_VEHICLES];
+ 	float turn;           // (the list's preview's turn, degrees from the pictures' angle: a full one in 18 s)
+ 	double turnedAt;      // (the pause mode's time of its last step, 0: from the start again)
+-	uint32 noted[MAX_VEHICLES]; // (the notes drawn under each card as last drawn — the checks')
++	uint64 noted[MAX_VEHICLES]; // (the notes drawn under each card as last drawn — the checks')
+ 	struct { float left, top, right, bottom; int32 row; } places[64];
+ 	int32 numPlaces;
+ 	float barLeft, barTop, barRight, barBottom, viewLeft, viewTop, viewRight, viewBottom;
+@@ -896,6 +912,7 @@ Build(Shown &s)
+ 			Hide(nodes[CAR_WINDSCREEN]);
+ 			Hide(nodes[CAR_BUMP_REAR]);
+ 		}
++		HideGenericWheels(s.clump, s.model); // (Orthros' planes: their own wheels — orthros_aircraft.cpp)
+ 	} else if (mi->m_vehicleType == VEHICLE_TYPE_BOAT && s.model == MI_SKIMMER)
+ 		Hide(nodes[BOAT_WINDSCREEN]); // (the seaplane's blurred propeller)
+ 	RwFrame *root = RpClumpGetFrame(s.clump);
+@@ -1132,6 +1149,15 @@ Spawn(int32 v)
+ 	if (!CStreaming::HasModelLoaded(model))
+ 		return false;
+ 	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
++	// (a plane: on the airport's runway, the player at its controls — orthros_aircraft.cpp)
++	if (const int32 placed = PlacePlane(model, garage.colour1, garage.colour2)) {
++		if (placed > 0) {
++			CStats::CheatedCount += 1000;
++			CPad::bHasPlayerCheated = true;
++			garage.last.ok = true;
++		}
++		return placed > 0;
++	}
+ 
+ 	CVehicle *base = ped->InVehicle() ? ped->m_pMyVehicle : nil;
+ 	CVector from = base ? base->GetPosition() : ped->GetPosition();
+@@ -1685,7 +1711,7 @@ DrawPreview(void)
+ 	y += STAT_ROW + 3.0f;
+ 
+ 	// (what is special about it — its drive told above)
+-	const uint32 special = Notes(v) & ~N_FOUR_WHEEL;
++	const uint64 special = Notes(v) & ~(uint64)N_FOUR_WHEEL;
+ 	for (int32 i = 0; i < (int32)ARRAY_SIZE(notes) && y + STAT_ROW <= LIST_B + 2.0f; i++) {
+ 		if (!(special & notes[i].bit))
+ 			continue;
+@@ -1706,13 +1732,13 @@ static const char *const viewNames[2][2] = { { "Grid", "Grille" }, { "List", "Li
+ static void
+ DrawNotes(int32 v, float left, float right, float y)
+ {
+-	const uint32 special = Notes(v);
++	const uint64 special = Notes(v);
+ 	if (special == 0)
+ 		return;
+ 	const int32 lang = French() ? 1 : 0;
+ 	enum { MAX_LINE = 160 };
+ 	wchar items[ARRAY_SIZE(notes)][48], sep[8];
+-	uint32 bits[ARRAY_SIZE(notes)];
++	uint64 bits[ARRAY_SIZE(notes)];
+ 	int32 n = 0, placed = 0;
+ 	for (const auto &note : notes)
+ 		if (special & note.bit) {
+diff --git a/src/peds/PedAI.cpp b/src/peds/PedAI.cpp
+index 8f1505da..04dd6cd4 100644
+--- a/src/peds/PedAI.cpp
++++ b/src/peds/PedAI.cpp
+@@ -30,6 +30,9 @@
+ #include "Weather.h"
+ #include "GameLogic.h"
+ #include "Streaming.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ CVector vecPedCarDoorAnimOffset;
+ CVector vecPedCarDoorLoAnimOffset;
+@@ -6095,6 +6098,10 @@ CPed::AddInCarAnims(CVehicle* car, bool isDriver)
+ 		} else {
+ 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_BOAT_DRIVE, 100.0f);
+ 		}
++#ifdef ORTHROS_EXTRAS
++	} else if (OrthrosExtras::QuadRiderAnims(this, car, isDriver)) {
++		// (a quad: ridden astride, as a motorbike — orthros_aircraft.cpp)
++#endif
+ 	} else if (car->IsBike()) {
+ 		if (isDriver) {
+ 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ((CBike*)car)->m_bikeAnimType, ANIM_BIKE_RIDE, 100.0f);
+diff --git a/src/peds/PedFight.cpp b/src/peds/PedFight.cpp
+index f49fab58..9f940ae4 100644
+--- a/src/peds/PedFight.cpp
++++ b/src/peds/PedFight.cpp
+@@ -27,6 +27,9 @@
+ #include "Bike.h"
+ #include "Glass.h"
+ #include "SpecialFX.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ uint16 nPlayerInComboMove;
+ RpClump* flyingClumpTemp;
+@@ -3883,6 +3886,10 @@ CPed::DriveVehicle(void)
+ 		return;
+ 
+ 	CVehicle *veh = m_pMyVehicle;
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::QuadRiderDrive(this, veh)) // (a quad's rider: orthros_aircraft.cpp)
++		return;
++#endif
+ 	if (veh->IsBike()) {
+ 		CBike *bike = (CBike*)veh;
+ 		float blendDelta = 1.0f;
+diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
+index 1b1a7404..01259d1b 100644
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -53,6 +53,9 @@
+ #include "Bike.h"
+ #include "Wanted.h"
+ #include "SaveBuf.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ bool bAllCarCheat;
+ 
+@@ -1413,6 +1416,14 @@ CAutomobile::ProcessControl(void)
+ 					if(m_aWheelSpeed[1] < 0.154f && m_aWheelSpeed[1] > 0.0044f)
+ 						playRotorSound = true;
+ 			}
++#ifdef ORTHROS_EXTRAS
++		}else if(OrthrosExtras::IsPlane(this)){
++			// (Orthros' planes: their own flight and weapons, orthros_aircraft.cpp)
++			if(CTimer::GetTimeStep() > 0.0f){
++				OrthrosExtras::PlaneControl(this);
++				OrthrosExtras::PlaneWeapons(this);
++			}
++#endif
+ 		}else if(isPlane && m_vecMoveSpeed.Magnitude() > 0.0f && CTimer::GetTimeStep() > 0.0f){
+ 			if(GetModelIndex() == MI_DODO)
+ 				FlyingControl(FLIGHT_MODEL_DODO);
+@@ -2972,6 +2983,11 @@ CAutomobile::PreRender(void)
+ 		mat.Translate(pos);
+ 		mat.UpdateRW();
+ 	}
++#ifdef ORTHROS_EXTRAS
++	// (Orthros' planes and quads: their propellers, control surfaces, nozzles, handlebars)
++	if(OrthrosExtras::IsPlane(this) || OrthrosExtras::IsQuad(this))
++		OrthrosExtras::PlanePreRender(this);
++#endif
+ }
+ 
+ void
+diff --git a/src/weapons/ProjectileInfo.cpp b/src/weapons/ProjectileInfo.cpp
+index f209570c..815d9188 100644
+--- a/src/weapons/ProjectileInfo.cpp
++++ b/src/weapons/ProjectileInfo.cpp
+@@ -13,6 +13,9 @@
+ #include "Explosion.h"
+ #include "Weapon.h"
+ #include "World.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ #ifdef SQUEEZE_PERFORMANCE
+ uint32 projectileInUse;
+@@ -76,7 +79,11 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
+ 		{
+ 			float vy = 0.35f;
+ 			time = CTimer::GetTimeInMilliseconds() + 2000;
+-			if (entity->GetModelIndex() == MI_SPARROW || entity->GetModelIndex() == MI_HUNTER || entity->GetModelIndex() == MI_SENTINEL) {
++			if (entity->GetModelIndex() == MI_SPARROW || entity->GetModelIndex() == MI_HUNTER || entity->GetModelIndex() == MI_SENTINEL
++#ifdef ORTHROS_EXTRAS
++			    || OrthrosExtras::IsArmedAircraft(entity) // (Orthros' armed planes: along them, with their speed)
++#endif
++			   ) {
+ 				matrix = ped->GetMatrix();
+ 				matrix.GetPosition() = pos;
+ 				CVector vecSpeed = ((CPhysical*)entity)->m_vecMoveSpeed;
+diff --git a/src/weapons/Weapon.cpp b/src/weapons/Weapon.cpp
+index 875c7316..67b4e5fd 100644
+--- a/src/weapons/Weapon.cpp
++++ b/src/weapons/Weapon.cpp
+@@ -37,6 +37,9 @@
+ #include "Sprite.h"
+ #include "Pickups.h"
+ #include "SaveBuf.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_aircraft.h"
++#endif
+ 
+ float fReloadAnimSampleFraction[5] = {  0.5f,  0.7f,  0.75f,  0.75f,  0.7f };
+ float fSeaSparrowAimingAngle = 10.0f;
+@@ -1035,7 +1038,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
+ 	else
+ 	{
+ 		uint32 model = shooter->GetModelIndex();
+-		if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW)
++		if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW
++#ifdef ORTHROS_EXTRAS
++		    || OrthrosExtras::IsArmedAircraft(shooter) // (Orthros' armed planes: the Hunter's guns)
++#endif
++		   )
+ 		{
+ 			float inaccuracyMult = 0.6f;
+ 			target = shooter->GetForward();
+@@ -2885,7 +2892,11 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
+ 
+ 			uint32 model = vehicle->GetModelIndex();
+ 			float pedDist;
+-			if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW)
++			if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW
++#ifdef ORTHROS_EXTRAS
++			    || OrthrosExtras::IsArmedAircraft(vehicle)
++#endif
++			   )
+ 			{
+ 				float distToVictim = (victim->GetPosition() - vehicle->GetPosition()).Magnitude();
+ 				pedDist = lineDist / Max(5.f, distToVictim);
+@@ -2905,7 +2916,11 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
+ 	}
+ 	uint32 model = vehicle->GetModelIndex();
+ 	float maxAimDistance = CAR_DRIVEBYAUTOAIMING_MAXDIST;
+-	if (model == MI_HUNTER)
++	if (model == MI_HUNTER
++#ifdef ORTHROS_EXTRAS
++	    || OrthrosExtras::IsArmedAircraft(vehicle)
++#endif
++	   )
+ 	{
+ 		maxAimDistance = Tan(DEGTORAD(fHunterAimingAngle));
+ 	}

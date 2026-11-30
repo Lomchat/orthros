@@ -1,0 +1,140 @@
+{
+ "about": "Orthros' special vehicles (docs/browser-ports.md, \"Special vehicles\"): planes, a VTOL jet, a quad — their part of the recipe, to merge into tools/re3/mods/vice-city-orthros.json (sources, images, vehicles.added). What makes them fly or ride astride is their handling's flags (revc-orthros-special-vehicles.patch); their flying lines ($) need its flying data for any handling.",
+ "sources": {
+  "special-vehicles": {
+   "archive": "orthros-special-vehicles/orthros-special-vehicles.zip",
+   "sha256": "f94173c0ab40993624a94b3910022c99e31cdc929ed99bed1ccf4c1c9363bdd7",
+   "page": "made here: tools/re3/mods/biplane.py and the receipt of data/installers/vice-city-mods/orthros-special-vehicles/",
+   "author": "MW_29 (Hydra, Shamal, Dodo: San Andreas models), AiExcel (Biplane, Splitz-6: Vice City Stories models)"
+  }
+ },
+ "images": [
+  {
+   "name": "specials",
+   "files": []
+  }
+ ],
+ "vehicles": {
+  "added": [
+   {
+    "model": "hydra",
+    "id": 6300,
+    "image": "specials",
+    "dff": "special-vehicles:hydra.dff",
+    "txd": "special-vehicles:hydra.txd",
+    "col": {
+     "from": "special-vehicles:hydra.col",
+     "name": "hydra"
+    },
+    "ide": "car, HYDRA, ORSV000, null, ignore, 0, 7, 0, 237, 0.27",
+    "handling": [
+     "HYDRA 9000.0 1.0 10.0 1.2 0.0 0.0 -0.5 75 0.65 0.90 0.50 1 270.0 8.0 4 P 1.5 0.45 0 35.0 5.0 0.10 0.0 0.5 100000 1.25 -0.17 0.5 0.0 70040000 0 1",
+     "$ HYDRA 0.010 0.6 -0.00018 0.006 0.1 0.0013 -0.007 0.0002 0.008 0.005 0.1 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+    ],
+    "carcols": "0,0 1,1",
+    "name": {
+     "en": "Hydra",
+     "fr": "Hydra"
+    },
+    "kind": "air",
+    "sound": "skimmer",
+    "notes": ""
+   },
+   {
+    "model": "shamal",
+    "id": 6301,
+    "image": "specials",
+    "dff": "special-vehicles:shamal.dff",
+    "txd": "special-vehicles:shamal.txd",
+    "col": {
+     "from": "special-vehicles:shamal.col",
+     "name": "lear"
+    },
+    "ide": "car, SHAMAL, ORSV001, null, ignore, 0, 7, 0, 237, 0.67",
+    "handling": [
+     "SHAMAL 15000.0 1.0 10.0 1.2 0.0 0.0 0.0 75 0.65 0.90 0.50 1 250.0 8.0 4 P 1.5 0.15 0 26.0 5.0 0.10 0.30 0.35 250000 1.25 -0.17 0.5 0.0 10040000 1 0",
+     "$ SHAMAL 0.0075 0.7 -0.00018 0.006 0.1 0.0013 -0.007 0.0002 0.008 0.005 0.1 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+    ],
+    "carcols": "1,3 14,75",
+    "name": {
+     "en": "Shamal",
+     "fr": "Shamal"
+    },
+    "kind": "air",
+    "sound": "skimmer",
+    "notes": ""
+   },
+   {
+    "model": "biplane",
+    "id": 6302,
+    "image": "specials",
+    "dff": "special-vehicles:biplane.dff",
+    "txd": "special-vehicles:biplane.txd",
+    "col": {
+     "from": "special-vehicles:biplane.col",
+     "name": "biplane"
+    },
+    "ide": "car, BIPLANE, ORSV002, null, ignore, 0, 7, 0, 237, 0.55",
+    "handling": [
+     "BIPLANE 1100.0 1.0 9.0 1.0 0.0 0.2 -0.2 75 0.70 0.85 0.50 1 180.0 5.0 F P 3.0 0.70 0 30.0 2.0 0.15 0.0 0.3 30000 0.30 -0.15 0.5 0.0 40010 0 1",
+     "$ BIPLANE 0.006 1.0 -0.00018 0.006 0.1 0.0016 -0.007 0.00025 0.008 0.012 0.19 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+    ],
+    "carcols": "1,3 3,1 6,6",
+    "name": {
+     "en": "Biplane",
+     "fr": "Biplan"
+    },
+    "kind": "air",
+    "sound": "skimmer",
+    "notes": ""
+   },
+   {
+    "model": "splitz6",
+    "id": 6303,
+    "image": "specials",
+    "dff": "special-vehicles:splitz6.dff",
+    "txd": "special-vehicles:splitz6.txd",
+    "col": {
+     "from": "special-vehicles:splitz6.col",
+     "name": "rancher"
+    },
+    "ide": "car, SPLITZ6, ORSV003, biked, ignore, 0, 7, 0, 252, 0.7",
+    "handling": [
+     "SPLITZ6 650.0 1.6 2.8 1.4 0.0 0.0 -0.3 75 1.10 0.85 0.50 4 115.0 22.0 4 P 8.0 0.50 0 35.0 1.4 0.12 0.2 0.6 15000 0.25 -0.15 0.5 0.5 4010010 0 1"
+    ],
+    "carcols": "3,3 42,42 53,53 66,66 14,14 32,32",
+    "name": {
+     "en": "Splitz-6",
+     "fr": "Splitz-6"
+    },
+    "kind": "suv",
+    "sound": "bfinject",
+    "notes": ""
+   },
+   {
+    "model": "sadodo",
+    "id": 6304,
+    "image": "specials",
+    "dff": "special-vehicles:sadodo.dff",
+    "txd": "special-vehicles:sadodo.txd",
+    "col": {
+     "from": "special-vehicles:sadodo.col",
+     "name": "dodo"
+    },
+    "ide": "car, SADODO, ORSV004, null, ignore, 0, 7, 0, 237, 0.45",
+    "handling": [
+     "SADODO 2200.0 1.0 10.0 1.2 0.0 0.1 0.0 75 0.65 0.90 0.50 1 180.0 6.0 F P 2.5 0.45 0 26.0 5.0 0.10 0.30 0.35 25000 1.25 -0.17 0.5 0.0 40000 1 0",
+     "$ SADODO 0.006 1.0 -0.00018 0.006 0.1 0.0015 -0.007 0.00022 0.008 0.012 0.19 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+    ],
+    "carcols": "1,3 14,75",
+    "name": {
+     "en": "Dodo",
+     "fr": "Dodo"
+    },
+    "kind": "air",
+    "sound": "skimmer",
+    "notes": ""
+   }
+  ]
+ }
+}

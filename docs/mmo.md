@@ -203,8 +203,10 @@ pseudo-record into the engine queue after a reconnection: `u16 len=2 | u8 0xFE |
 
 ### Engine-owned ranges (the server never reads them)
 
-* ENTITY kinds (0x21): 1 ped, 2 automobile (cars, flyable helis, Dodo), 3 bike, 4 boat, 5 police heli (CHeli),
-  6 plane, 7 object. Flags: bit 0 driven by its owner's player (locks it), bit 1 law entity (wanted player's police),
+* ENTITY kinds (0x21): 1 ped, 2 automobile (cars, flyable helis, Orthros' planes and quads), 3 bike, 4 boat, 5 police
+  heli (CHeli), 6 plane, 7 object. An Orthros plane's state carries its engine's speed and its nozzles in the extras
+  (e1, e2; `orthros_aircraft.cpp`: its copy's propeller, sound and nozzles), and a plane is shared twice as far as other
+  vehicles (`SeenFarther`: sent within 500 m, a copy made within 600 m and deleted beyond 660 m). Flags: bit 0 driven by its owner's player (locks it), bit 1 law entity (wanted player's police),
   bit 2 parked (from a car generator), bit 3 mission/script, bit 4 dead/wrecked.
 * EVENT subs (0x23) and TARGETED subs (0x24), by module: 0x01–0x1F players, 0x20–0x3F combat, 0x40–0x5F entities,
   0x60–0x7F world, 0x80–0x9F social, 0xA0–0xBF session.
@@ -328,7 +330,9 @@ fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the m
 `tp <x> <y> <z>`, `weapon <id> <ammo>`, `fire` (one shot), `aim <slot>` (turn to a remote player), `car <model>`,
 `say <text>`, `cheat <code>`, `teleport <index>`, `die`, `money <n>`, `key <rsKey>`, `menu` (open the pause menu);
 GODMODE's (`src/extras/orthros_godmode.cpp`): `godhurt bullet [damage]|explosion|fire|fall [height]|drown|tyres|blowup|burn|left`,
-its state under `godmode`; the draw distance's (`src/extras/orthros_render.cpp`): `render lod|island|neo|alpha|budget
+its state under `godmode`; the special vehicles' (`src/extras/orthros_aircraft.cpp`): `aircraftplace <model>` (a plane
+put on the runway as the GARAGE does), `aircraftinput <throttle> <pitch> <roll> <yaw>|off`, `aircraftvtol`,
+`aircraftfire`, `aircraftseen` (the smoothness count of the copies seen), its state under `aircraft`; the draw distance's (`src/extras/orthros_render.cpp`): `render lod|island|neo|alpha|budget
 <value>`, `view <x y z> <tx ty tz>|off` (the camera fixed there), its state under `render` ({ drawDistance, lodScale,
 lodMultiplier, island, farClip, fogStart, weather, streaming: { used, available, requested }, view, msaa, ps2Alpha,
 colourFilter, motionBlur, neo });

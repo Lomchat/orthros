@@ -173,11 +173,12 @@ import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
  * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
- * freelook, freevext and freemods (alone: Orthros' mods); render (the draw distance's photographs and measures); search (the grids' search field
- * in the shared world); swim, move, vext and modsvehicles (two players: an added vehicle seen by the other). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext']);
+ * freelook, freevext, freemods (alone: Orthros' mods) and freeplanes (alone: the special vehicles); render (the draw distance's photographs and measures); search (the grids' search field
+ * in the shared world); swim, move, vext, modsvehicles (two players: an added vehicle seen by the other), planes and quad
+ * (two players: the special vehicles). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -247,6 +248,8 @@ export function parseArgs(argv) {
     skin: opt('skin', null),
     weapon: num('weapon', 26, 1, 255),
     car: num('car', 130, 1, 65535),
+    planes: String(opt('planes', 'shamal,hydra')).split(',').map((p) => p.trim()).filter(Boolean),
+    quad: opt('quad', 'splitz6'),
     exitKey: opt('exit-key', 'f'),
     // (Orthros' mods, freemods and modsvehicles: the added vehicles' number, the garage's tabs to photograph — page by
     // page, at most --mods-pages each —, an added vehicle and an original one to drive, a weapon to hold — the
@@ -266,7 +269,7 @@ export function parseArgs(argv) {
   };
 }
 const VALUED = new Set(['url', 'seconds', 'scenario', 'players', 'admins', 'lang', 'skin', 'weapon', 'car', 'exit-key', 'width', 'height',
-  'mods-vehicles', 'mods-tabs', 'mods-pages', 'mods-car', 'mods-original', 'mods-weapon', 'mods-skin', 'mods-steps']);
+  'mods-vehicles', 'mods-tabs', 'mods-pages', 'mods-car', 'mods-original', 'mods-weapon', 'mods-skin', 'mods-steps', 'planes', 'quad']);
 /** 'all' (the two-player scenarios, then any named one), one scenario or a comma list → the scenarios in their order. */
 export function scenarioList(text) {
   const wanted = String(text).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -2388,6 +2391,179 @@ async function main() {
           { afloat: afloat.ok, pos: vec(sailing.state?.pos), meter: meter(sailing.state) });
         await A.cmd('stop');
         await hideTab(B, false);
+      },
+      async freeplanes() {
+        // (alone, the free mode: each plane named by --planes but the last by its model — as the GARAGE makes it — put
+        // on the airport's runway with the player at its controls (the controls held by `aircraftinput`: throttle,
+        // pitch, roll, yaw); full throttle: it rolls and takes off; pulled up: it climbs; banked: it turns. The last, the
+        // VTOL jet: its nozzles turned down, it rises straight up; its rockets fired)
+        const [P] = clients;
+        if (!await freeGame('freeplanes')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const air = (s) => s?.aircraft ?? null;
+        const turned = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+        let last = null;
+        const place = async (plane) => {
+          await P.cmd('aircraftinput off');
+          await P.cmd('garagemenu'); await P.cmd('garagemenu'); // (the garage's list read: its added vehicles)
+          await P.cmd(`garagespawn ${plane}`); // (the GARAGE's own way: a plane put on the runway)
+          const r = await until(P, 240000, (s) => air(s)?.placed === true && air(s)?.plane === true && air(s)?.model !== last && s?.teleporting === false);
+          last = air(r.state)?.model ?? last;
+          return r;
+        };
+        let first = true;
+        for (const plane of o.planes.slice(0, -1)) {
+          const placed = await place(plane);
+          if (!await check('freeplanes', `the ${plane} on the runway, the player at its controls`, placed.ok, { aircraft: air(placed.state), pos: vec(placed.state?.pos) })) return;
+          await photo(`planes-${plane}-runway`, [P]);
+          if (first) {
+            // (the keyboard's own controls, once: W the throttle; the Down arrow the elevator — the nose up —, not the
+            // brakes it is bound to as well; the keys held on the page)
+            await P.page.keyboard.down('KeyW');
+            const throttle = await until(P, 60000, (s) => air(s)?.input?.[0] > 0.9 && air(s)?.engine > 0.6);
+            await P.page.keyboard.down('ArrowDown');
+            const elevator = await until(P, 30000, (s) => air(s)?.input?.[1] > 0.9 && air(s)?.input?.[0] > 0.9);
+            await P.page.keyboard.up('ArrowDown'); await P.page.keyboard.up('KeyW');
+            // (the mouse's stick: moved down the screen, the nose up — moved again and again until a state shows it)
+            const box = await P.page.locator('canvas').first().boundingBox().catch(() => null);
+            let mouse = { ok: false };
+            if (box) {
+              const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+              for (let i = 0; i < 12 && !mouse.ok; i++) {
+                await P.page.mouse.move(cx, cy - 60); await P.page.mouse.move(cx, cy + 60, { steps: 6 });
+                mouse = await until(P, 700, (s) => air(s)?.input?.[1] > 0.05);
+              }
+            }
+            await check('freeplanes', 'the mouse: moved down, the nose up (San Andreas\' mouse flying)', mouse.ok, { input: air(mouse.state)?.input });
+            await check('freeplanes', 'the keys: W the throttle, the Down arrow the nose up (not the brakes)', throttle.ok && elevator.ok,
+              { throttle: air(throttle.state)?.input, elevator: air(elevator.state)?.input, engine: air(elevator.state)?.engine });
+            first = false;
+          }
+          await P.cmd('aircraftinput 1 0 0 0');
+          const fast = await until(P, 300000, (s) => air(s)?.kmh > 130);
+          await P.cmd('aircraftinput 1 0.7 0 0');
+          const high = plane === o.planes[0] ? 10 : 25; // (the first lands again on the runway: not too high, not too far)
+          const up = await until(P, 180000, (s) => air(s)?.airborne === true && air(s)?.alt > high);
+          await check('freeplanes', `the ${plane}: full throttle it rolls, pulled up it takes off and climbs`, fast.ok && up.ok, { fast: air(fast.state), up: air(up.state) });
+          await photo(`planes-${plane}-climb`, [P]);
+          if (!up.ok) continue;
+          if (plane === o.planes[0]) {
+            // (the first lands again straight ahead, on the long runway: throttle back, the nose held level — it sinks
+            // as it slows —, then the brakes; whole, wheels down, upright)
+            // (an approach flown as a pilot does, a state every half second: the sink held near 1.5 m/s by the
+            // elevator, the speed by the throttle, the nose raised for the flare under 3 m)
+            let down = { ok: false }, last = air(await P.read());
+            for (const end = Date.now() + 180000; Date.now() < end;) {
+              await sleep(500);
+              const st = await P.read(); const a = air(st);
+              if (!a?.plane) break;
+              if (a.airborne === false && a.alt < 4) { down = { ok: true, state: st }; break; }
+              const vz = (a.z - last.z) / 0.5; last = a;
+              const pitch = a.alt < 3 ? 0.6 : Math.max(-0.4, Math.min(0.6, 0.25 + 0.25 * (-1.5 - vz)));
+              const throttle = a.kmh < 100 ? 0.8 : a.kmh > 130 ? 0.3 : 0.55;
+              await P.cmd(`aircraftinput ${throttle.toFixed(2)} ${pitch.toFixed(2)} 0 0`);
+            }
+            await P.cmd('aircraftinput -1 0 0 0');
+            const stop = await until(P, 120000, (s) => air(s)?.kmh < 15);
+            const st = air(stop.state);
+            await check('freeplanes', `the ${plane}: throttled back, it lands and stops, whole and upright`, down.ok && stop.ok && st.health > 500 && st.upZ > 0.8,
+              { touchdown: air(down.state), stopped: st });
+            await photo(`planes-${plane}-landed`, [P]);
+            continue;
+          }
+          await P.cmd('aircraftinput 0.8 0.2 0.8 0');
+          const h0 = air(up.state).heading;
+          const bank = await until(P, 180000, (s) => turned(air(s)?.heading, h0) > 40 && air(s)?.alt > 10);
+          await check('freeplanes', `the ${plane}: banked, it turns, still flying`, bank.ok, { from: h0, at: air(bank.state) });
+          await photo(`planes-${plane}-turn`, [P]);
+          await P.cmd('aircraftinput 0.8 0.1 -0.3 0');
+          await clip(`planes-${plane}-flight`, P, 60);
+        }
+        const vtol = o.planes[o.planes.length - 1];
+        const on = await place(vtol);
+        if (!await check('freeplanes', `the ${vtol} on the runway`, on.ok, { aircraft: air(on.state) })) return;
+        await P.cmd('aircraftvtol');
+        const down = await until(P, 60000, (s) => air(s)?.nozzles > 0.95);
+        await P.cmd('aircraftinput 0.7 0 0 0');
+        const rise = await until(P, 120000, (s) => air(s)?.airborne === true && air(s)?.alt > 12);
+        await check('freeplanes', `the ${vtol}: nozzles down, it rises straight up`, down.ok && rise.ok && air(rise.state).kmh < 80, { down: air(down.state), rise: air(rise.state) });
+        await photo(`planes-${vtol}-vtol`, [P]);
+        await clip(`planes-${vtol}-hover`, P, 40);
+        const before = air(rise.state)?.rockets ?? 0;
+        await P.cmd('aircraftfire');
+        const fired = await until(P, 30000, (s) => (air(s)?.rockets ?? 0) > before && (air(s)?.projectiles ?? 0) > 0);
+        await check('freeplanes', `the ${vtol}: its rockets fired, in flight`, fired.ok, { rockets: air(fired.state)?.rockets, projectiles: air(fired.state)?.projectiles });
+        await photo(`planes-${vtol}-rockets`, [P]);
+        await P.cmd('aircraftinput off');
+      },
+      async planes() {
+        // (A's plane on the runway — as the GARAGE makes it —, B on foot beside it: A takes off and flies past; B sees
+        // the copy of A's plane flying, smoothly — each frame's step against the copy's speed: none more than 2 m off,
+        // none backwards —, its engine and nozzles A's; the VTOL jet's rockets fired by A seen by B)
+        const air = (s) => s?.aircraft ?? null;
+        const plane = o.planes[0] ?? 'shamal';
+        const side = [-1590, -1170, 14];
+        await B.cmd(tpCommand(side));
+        await A.cmd('garagemenu'); await A.cmd('garagemenu'); // (the garage's list read: its added vehicles)
+        await A.cmd(`garagespawn ${plane}`);
+        const placed = await untilBoth(180000, (a, b) => air(a)?.placed === true && air(a)?.plane === true && a?.teleporting === false && distance(b?.pos, side) < 6);
+        if (!await check('planes', `A's ${plane} on the runway, B beside it`, placed.ok, { A: air(placed.a), B: vec(placed.b?.pos) })) return;
+        await B.cmd('aircraftseen');
+        await A.cmd('aircraftinput 1 0 0 0');
+        const fast = await until(A, 300000, (s) => air(s)?.kmh > 125);
+        await A.cmd('aircraftinput 1 0.6 0 0');
+        const up = await until(A, 180000, (s) => air(s)?.airborne === true && air(s)?.alt > 15);
+        const seen = await until(B, 60000, (s) => air(s)?.seen?.frames > 40 && air(s).seen.kmh > 100);
+        const sn = air(seen.state)?.seen;
+        await check('planes', 'B sees A\'s plane fly, smoothly (no step 2 m off its speed, none backwards)',
+          fast.ok && up.ok && seen.ok && sn.jumps === 0 && sn.backs === 0, { A: air(up.state), seen: sn });
+        await photo('planes-seen', [B]);
+        await B.cmd(`aim ${A.slot}`); // (B's camera on A: its plane in the clip)
+        await clip('planes-seen-by-B', B, 50);
+        await A.cmd('aircraftinput off');
+        const vtol = o.planes[1];
+        if (!vtol) return;
+        await A.cmd('garagemenu'); await A.cmd('garagemenu'); // (the garage's list read: its added vehicles)
+        await A.cmd(`garagespawn ${vtol}`);
+        const on = await until(A, 180000, (s) => air(s)?.placed === true && air(s)?.plane === true && air(s)?.model !== air(placed.a)?.model && s?.teleporting === false);
+        const p0 = (await B.read())?.combat?.seen?.projectiles ?? 0;
+        await A.cmd('aircraftfire');
+        const shot = await until(B, 60000, (s) => (s?.combat?.seen?.projectiles ?? 0) > p0);
+        await check('planes', `A's ${vtol} fires its rockets: B sees them`, on.ok && shot.ok, { A: air(on.state), seen: shot.state?.combat?.seen });
+      },
+      async quad() {
+        // (the quad — --quad, its model's name: a car whose handling says HANDLING_IS_BIKE — out of A's GARAGE in front of
+        // A; A gets on (the enter key), seated astride as on a motorbike, launched toward B: it rolls, its copy seen by B;
+        // photographed from both)
+        const air = (s) => s?.aircraft ?? null;
+        const side = offset(PLACES.hotel, 14, -70), other = offset(PLACES.hotel, 14, 70);
+        await A.cmd('aircraftinput off');
+        await A.cmd(tpCommand(side)); await B.cmd(tpCommand(other));
+        await untilBoth(60000, (a, b) => distance(a?.pos, side) < 8 && distance(b?.pos, other) < 4);
+        for (let i = 0; i < 4 && (await A.read())?.vehicle; i++) { // (A on foot first: out of the plane of the scenario before)
+          await A.cmd(`key ${o.exitKey}`);
+          await until(A, 20000, (s) => !s?.vehicle);
+        }
+        await A.cmd('garagemenu'); await A.cmd('garagemenu'); // (the garage's list read: its added vehicles)
+        await A.cmd(`garagespawn ${o.quad}`);
+        const made = await until(A, 60000, (s) => s?.garage?.last?.ok === true && s.garage.last.model === o.quad);
+        let on = { ok: false };
+        for (let i = 0; i < 4 && !on.ok; i++) {
+          await A.cmd(`key ${o.exitKey}`); // (the enter key, held for the engine's frames)
+          on = await until(A, 30000, (s) => air(s)?.quad === true);
+        }
+        const astride = await until(A, 30000, (s) => air(s)?.astride === true);
+        if (!await check('quad', 'the quad out of the GARAGE, A gets on it, seated astride (a motorbike\'s riding pose)', made.ok && on.ok && astride.ok,
+          { last: made.state?.garage?.last, aircraft: air(astride.state) })) return;
+        await photo('quad-astride', [A]);
+        await A.cmd(`ram ${B.slot} 0.35`); await A.cmd('sprint 5');
+        const rolls = await until(A, 60000, (s) => air(s)?.kmh > 20);
+        const seen = await until(B, 60000, (s) => (s?.near ?? []).some((e) => e?.m === air(rolls.state)?.model && e?.copy === true));
+        await check('quad', 'the quad rolls, seen by B', rolls.ok && seen.ok, { A: air(rolls.state), seenByB: seen.ok });
+        await photo('quad-rolling', [A, B]);
+        await clip('quad-rolling', A, 40);
+        await A.cmd('stop');
       },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then

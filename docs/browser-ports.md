@@ -2070,6 +2070,65 @@ the page starts it as any re3 version (no `modes`).
   15/17 (391 s) and `freevext` 7/8 (162 s) — the walk while aiming a heavy weapon and the drive-by's hit, each passed in
   an earlier run, failed there: in those runs `GunMove_FWD` plays at full blend but the state's `walk.animDelta` stays 0
   (the root motion not extracted), against -0.002, 0.05 when it walked — to find before a release.
+- **Special vehicles: planes, a VTOL jet, a quad** (`src/extras/orthros_aircraft.h/.cpp`,
+  `revc-orthros-special-vehicles.patch`, 2026-11-30, the owner: "ok, go" for the research's special vehicles — the VCS
+  biplane and quad, San Andreas' Shamal, Hydra and Dodo —, "pilotables et agréables"). Everything is told by a vehicle's
+  handling line, never by its model, so any added vehicle gets it from its data:
+  - **planes**: a car whose handling has the game's `HANDLING_IS_PLANE` (VC's own cars never have it: only the RC
+    Baron, which keeps its own flight) flies as the game's generic plane — `CVehicle::FlyingControl`'s plane model,
+    rewritten in `PlaneControl` with the numbers of the vehicle's own flying line (`$` in the handling data: an added
+    handling's, read beside the game's table of its aircraft by the mods' patch), its thrust as the seaplane's (no tenth),
+    its lift fading out above 350 m — instead of the flying-cars cheat's. Its wheels roll on the ground (taxi, brakes,
+    the front wheels steering; kept straight while the player does not steer — the game a pilot's feet on the rudder:
+    a tail-dragger's light tail wheels let it swing round otherwise), its engine's thrust takes it up once fast enough. Controls (keyboard and mouse, as San
+    Andreas' planes): W/S the throttle (and the brakes on the ground), A/D the ailerons — a banked turn, the game's plane
+    coupling them with the rudder —, Q/E the rudder (the camera's look left/right is off in a plane, as in a
+    helicopter), the arrows Up/Down the elevator — the nose down/up; the arrows' default throttle is then W/S' alone —,
+    and the mouse as San Andreas' "mouse flying": a stick it pushes, coming back to the middle by itself (forward the
+    nose down — the game's mouse inversion setting applies —, sideways the roll; its push scaled by the game's mouse
+    sensitivity); the gamepad's sticks and the numeric keypad's turret keys as the game's. The free camera's mouse look
+    is off while the mouse flies a plane. Its moving parts turn with it, found by their frame's name as San Andreas'
+    planes name them: the propeller (`prop*`, `flywheel`) with the engine's speed, the ailerons (`aileron_l*`,
+    `aileron_r*`), the elevators (`elevator*`), the rudder (`rudder*`), the nozzles (`nozzle*`, `thrust*`, `dysz*`);
+    a copy's from its turning. Its engine sounds (`cAudioManager::ProcessOrthrosPlane`): a propeller's as the Skimmer's,
+    a jet's (`HANDLING_ORTHROS_JET`) as the airport's airliners', their pitch and loudness following the engine's speed
+    (the throttle, idling while it runs). The GARAGE puts a plane on Escobar International's long runway, at its north
+    end facing south along it (the airliners' take-off path, `data/paths/flight.dat`), the player at its controls and the camera behind it —
+    behind the teleport's fade (`OrthrosMmo::Social_TeleportThen`, in any game: the story's too), out of his vehicle
+    first, the scene loaded there; another plane waiting there: further down the runway (45 m apart); a teleport refused (a
+    cutscene, a vehicle of another's in the shared world…) or given up (wasted meanwhile): no plane, the player told why. Its cards' notes:
+    "Plane (runway)" / "Avion (piste)".
+  - **`HANDLING_ORTHROS_VTOL`** (0x20000000): vertical take-off and landing — the horn (Shift, a gamepad's L3) turns
+    its nozzles down, and up again, in 1.5 s; nozzles down it hovers as the game's helicopters (`Hover`: the Hunter's
+    flying line) — W/S up and down, the arrows/mouse/A-D tilting it to move, Q/E turning it —; between the two the
+    plane's and the hover's pushes share the work. Note "Vertical take-off (Shift)".
+  - **`HANDLING_ORTHROS_ARMED`** (0x40000000): the Hunter's weapons where they fit on the model (from its collision's
+    box): two rockets at a time on the fire key (from under the wings, along the plane with its speed: the Hunter's
+    case of `CProjectileInfo::AddProjectile`), the Hunter's machine guns on the handbrake key in the air (on the ground
+    it brakes), aimed as the Hunter's (`CWeapon::FireInstantHit`, `DoDriveByAutoAiming`). Note "Gun and rockets".
+  - **`HANDLING_ORTHROS_JET`** (0x10000000): a jet's engine sound, no propeller.
+  - **quads**: a car whose handling has `HANDLING_IS_BIKE` — four wheels and a car's physics —, ridden astride:
+    `CPed::AddInCarAnims` gives its rider a motorbike's riding pose (the model's anims, its definition's `biked`…; the
+    dirt bike's when it names none), `CPed::DriveVehicle` leans him into the turns (the motorbike's left and right
+    anims at the steering's share), its handlebars (`handlebar*`) turn; the camera is a motorbike's. Note "Quad".
+  The flags are the handling line's flags' high bits, free in VC's (hexadecimal, below 0x80000000). In a shared world
+  a plane's copy flies as its owner's (`mmo_entities.cpp`: its engine's speed and its nozzles in the state's extras,
+  its moving parts from its turning), shared twice as far as other vehicles (`SeenFarther`: 500 m, 600 m for a
+  driven one); its rockets are projectiles as the Hunter's (`mmo_combat.cpp`). No change to the saved games (nothing
+  of a plane's own is saved: a plane loaded starts with its engine stopped and its nozzles forward).
+  The models (`tools/re3/mods/special-vehicles.json`, their part of the mods' recipe — `tools/re3/mods.py`): San
+  Andreas' Hydra, Shamal and Dodo as MW_29 converted them for Vice City (gtagarage.com 22172, 22181, 22157: their DFF,
+  TXD and COL as they are), the Vice City Stories biplane and Splitz-6 ATV of AiExcel's VCS Vehicles Full Pack (the
+  ATV as it is; the biplane, a replacement of the wrecked Dodo, made a car by `tools/re3/mods/biplane.py`: four wheel
+  dummies where its wheels are — its own wheels shown, the generic ones hidden —, the pilot's seat, its three blades
+  taken out of its body onto a frame `prop` at their hub, and a collision of its own); their numbers 6300-6304, their
+  handling lines (with their flying lines) and names (English, French) in the recipe; all of them in one archive of
+  `data/installers/vice-city-mods/orthros-special-vehicles/`, each file's provenance in its receipt.
+  Test commands `aircraftplace <model>` (a plane as the GARAGE makes it), `aircraftinput <throttle> <pitch> <roll>
+  <yaw>|off` (the controls held), `aircraftvtol`, `aircraftfire`, `aircraftseen`; state key `aircraft` (model, plane,
+  quad, airborne, alt, kmh, engine, nozzles, input, parts, rockets, shots, placing, placed, runway, rider, seen: a
+  copy's frames, steps more than 2 m off its speed, steps backwards). Checks: `mmo-check --scenario freeplanes` (alone)
+  and `--scenario planes` (two players).
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed
