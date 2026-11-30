@@ -1,18 +1,18 @@
 diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
-index 8c80aef1..3d104db2 100644
+index 2e3ab6b3..e6aa34a5 100644
 --- a/src/extras/mmo/mmo_skins.cpp
 +++ b/src/extras/mmo/mmo_skins.cpp
 @@ -19,7 +19,7 @@
  //     meanwhile. A few models are kept while the page is open (going back over the list is instant), the neighbours'
  //     bytes asked ahead; everything is freed when the page closes.
  //   - The skins' models (Skins_ModelState, Skins_DrawModel): the same reading, for the picker and for any other caller —
--//     the game's DRESSING grid (orthros_dressing.cpp), its cards' pictures and its live model —, a few kept, the others
-+//     the game's DRESSING grid (orthros_dressing.cpp), its cards' pictures, the inventory's skin —, a few kept, the others
+-//     the game's dressing grid (orthros_dressing.cpp), its cards' pictures and its live model —, a few kept, the others
++//     the game's dressing grid (orthros_dressing.cpp), its cards' pictures, the inventory's skin —, a few kept, the others
  //     asked for in turn.
  // Test commands (lobby): "mpskins" (the picker opened from the character or new character page shown), "mpfilter
  // male|female|all", "mppick <model>", "mpconfirm", "mpcancel", "mpturn <degrees>|off" (the preview's turn held: 0 faces
 diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
-index 3e91b3d9..98f4a8ce 100644
+index 4451bf04..5cb5f7f1 100644
 --- a/src/extras/orthros_arsenal.cpp
 +++ b/src/extras/orthros_arsenal.cpp
 @@ -6,7 +6,11 @@
@@ -926,7 +926,7 @@ index 5954f829..697dd04a 100644
  	// "choices":[[[l,t,r,b]…]…],"scroll":{"at","target","max","content","view","dragging"} (pixels),
  	// and "place":[l,t,r,b],"placeOf":name unless the caller writes its own (`place`
 diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
-index 71415728..e8f99068 100644
+index 143bfd69..bd4f8bc9 100644
 --- a/src/extras/orthros_dressing.cpp
 +++ b/src/extras/orthros_dressing.cpp
 @@ -5,13 +5,14 @@
@@ -1063,7 +1063,7 @@ index 71415728..e8f99068 100644
  	Cards::Debug(grid, SkinName);
  	OrthrosMmo::DebugAppend("}");
 diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
-index b8f0b99f..a147fd2d 100644
+index 3a3c92e9..2c7d0436 100644
 --- a/src/extras/orthros_garage.cpp
 +++ b/src/extras/orthros_garage.cpp
 @@ -5,24 +5,26 @@
