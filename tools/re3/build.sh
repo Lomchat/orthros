@@ -4,7 +4,8 @@
 # CMake options, "cmake": Orthros' modified game's -DREVC_ORTHROS_EXTRAS=ON) into a release
 # data/engines/<id>/ per build of "builds": the engine compiled to WebAssembly (engine/revc.mjs, an Emscripten ES module,
 # and engine/revc.wasm), with a build's patches if it names any (tools/re3/patches/), the engine's own game files
-# (gamefiles/: laid over the game's by the server) and the sources' licence notices (notices/).
+# (gamefiles/: laid over the game's by the server) and the sources' licence notices (notices/: the sources' licences and
+# the patches' own notices, the patched tree's notices/ — the credits of what they took from others).
 # The sources are cloned with their submodules in data/engines/src/<repository name> and stay as pinned; a build works
 # on a copy in scratch. The compiler is the pinned Emscripten image, without network; its SDL2 and mpg123 ports come
 # from a cache in data/engines/ (made once, with network, the archives checked against the lock). The pinned commit's
@@ -93,6 +94,10 @@ shutil.copytree(build / 'src/gamefiles', staging / 'gamefiles')
 (staging / 'notices').mkdir()
 for src, dst in (('LICENSE.md', 'reVC-LICENSE.md'), ('PROOF_OF_USAGE.md', 'reVC-PROOF_OF_USAGE.md'), ('vendor/librw/LICENSE', 'librw-LICENSE')):
     if (build / 'src' / src).is_file(): shutil.copy2(build / 'src' / src, staging / 'notices' / dst)
+# (the patches' own notices — the credits of what they took from others: Vice Extended's — in the tree's notices/)
+if (build / 'src/notices').is_dir():
+    for f in sorted((build / 'src/notices').iterdir()):
+        if f.is_file(): shutil.copy2(f, staging / 'notices' / f.name)
 files = {str(f.relative_to(staging)): sha(f) for f in sorted(staging.rglob('*')) if f.is_file() and f.parts[len(staging.parts)] in ('engine', 'gamefiles')}
 want = spec.get('files') or {}
 built = {k: v for k, v in files.items() if k.startswith('engine/')} # (the game files come from the pinned commit as they are)

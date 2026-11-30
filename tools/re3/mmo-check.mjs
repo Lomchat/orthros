@@ -122,6 +122,20 @@
 //               once: the save back in the engine's files, "Continue" takes it up (its weather and place), and reloaded
 //               again: "Load Game" lists it (its first row loads it; photographed). About a minute; minutes the first
 //               time on an account (the game completed at 100 % starts in the mansion, slow to draw here)
+//   swim        the shared world's swimming (orthros_swim.cpp; needs --admins: tp and the swim test commands): A and B
+//               dropped over the sea swim at its surface, unhurt; B sees A's copy where A is with A's own animations —
+//               treading water, the breaststroke (walk), the crawl (sprint), the dive under water (photographed from B)
+//   freeswim    alone, in the free mode: fallen 14 m into the sea — treading water, unhurt, no weapon —, the
+//               breaststroke, the crawl, a dive under water and back up (the breath), swum to a beach and walked out, a
+//               quay climbed, a car driven into the sea left swimming, a boat boarded from the water (the enter key),
+//               another climbed onto (the jump key, Vice Extended's way; photographed)
+//   move        the shared world's movements on foot (orthros_move.cpp; needs --admins): A crouches (Vice Extended's
+//               stance), walks crouched, climbs a ledge found near the hotel; B sees A's copy play each where A is
+//   freemove    alone, in the free mode: the crouch, its walk (the camera lowered), a roll aside (a pistol aimed and a
+//               side key), standing up; a low ledge, a high wall (hanging from its edge, pulled up) and a fence found by
+//               climbfind and climbed with the jump key; a pedestrian put there climbs the low one too (photographed)
+//   freelook    alone, in the free mode: clips of the game's own frames (clip()) from the side — the crouch's walk and
+//               roll, a low and a high climb and its pull, treading water, the breaststroke, the crawl, a dive
 // Orthros' window keys are pressed on the page as a keyboard sends them (a client's press(code[, key])): Playwright's own
 // press (the US layout), or the event another layout sends for that place, dispatched to the page (an AZERTY's Digit1 is
 // "&"); the engine's `key` command gives the game an rsKeyCode, behind the keyboard's layer that reads their place.
@@ -130,15 +144,18 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freesaves|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freesaves|swim|freeswim|move|freemove|freelook|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
-//     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
+//     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300] [--discard]
+// --discard: the pages' rasterizer discarded but for the photographs (the swim's scenes: the sea under SwiftShader drew a
+// frame every few seconds, slower than the checks' waits).
 // --admins: every player made an admin of the test server (its <mmo dir>/admins.json, re-read by the server) before
 // it joins; never the live server's. Without it, the admin checks are skipped. A QA account the test server does not
 // know (its accounts made anew) is replaced by a new one.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn as spawnChild } from 'node:child_process';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
@@ -147,11 +164,12 @@ import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
- * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal and freesearch (alone); render
- * (the draw distance's photographs and measures); search (the grids' search field in the shared world). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch']);
+ * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove
+ * and freelook (alone); render (the draw distance's photographs and measures); search (the grids' search field in the
+ * shared world); swim and move (two players). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -188,7 +206,15 @@ export const RENDER_SETTINGS = Object.freeze([
   { name: 'orthros-max-neo', cmds: ['render lod 3', 'render island 2', 'render neo 1'] },
 ]);
 
-/** The command line: { manifest, url, seconds, scenarios, admins, lang, skin, weapon, car, exitKey, width, height }. */
+/** Water for the swimming scenarios (orthros_swim.cpp's "swimfind" found the beach and the quay): the sea off Ocean
+ * Beach (deep, open), 14 m over it, a point 30 m from the beach's shore and its heading there, a point 0.75 m from a
+ * quay at Viceport's docks (its top 1.05 m over the water) and its heading, the beach's sand for a car. */
+export const SWIM = Object.freeze({
+  sea: [850, -1278, 7.5], drop: [850, -1278, 20], beach: [694.36, -1275.95, 6.3], beachHeading: 67.5,
+  quay: [-634.92, -1466.01, 6.4], quayHeading: -21.5, sand: [600, -1264, -200],
+});
+
+/** The command line: { manifest, url, seconds, scenarios, admins, lang, skin, weapon, car, exitKey, width, height, discard }. */
 export function parseArgs(argv) {
   const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : d; };
   const positional = argv.filter((a, i) => !a.startsWith('--') && !(i > 0 && argv[i - 1].startsWith('--') && VALUED.has(argv[i - 1].slice(2))));
@@ -216,6 +242,7 @@ export function parseArgs(argv) {
     exitKey: opt('exit-key', 'f'),
     width: num('width', 480, 320, 3840),
     height: num('height', 300, 240, 2160),
+    discard: argv.includes('--discard'),
   };
 }
 const VALUED = new Set(['url', 'seconds', 'scenario', 'players', 'admins', 'lang', 'skin', 'weapon', 'car', 'exit-key', 'width', 'height']);
@@ -551,6 +578,23 @@ async function main() {
       // (render: its WebGL draws and the engine's work a frame measured; MMO_RENDER_DISCARD=1 draws nothing — the CPU's
       // cost alone, many frames a second —, no photographs then)
       if (o.scenarios.includes('render')) await addProbe(c.page, { discard: RENDER_DISCARD });
+      // (--discard: the pages' WebGL rasterizer discarded - the scenes' logic at the frame rate of the engine's own work,
+      // not of this server's software GPU -, drawn again for each photograph; tools/bench/port-perf.mjs's way)
+      if (o.discard) await c.page.addInitScript(() => {
+        const RD = 0x8C89, contexts = [], get = HTMLCanvasElement.prototype.getContext;
+        window.__discard = true;
+        HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+          const gl = get.call(this, type, ...rest);
+          if (gl && /webgl2/.test(type) && !contexts.includes(gl)) {
+            contexts.push(gl);
+            const disable = gl.disable.bind(gl);
+            gl.disable = (cap) => (cap === RD && window.__discard ? undefined : disable(cap));
+            gl.enable(RD);
+          }
+          return gl;
+        };
+        window.__setDiscard = (on) => { window.__discard = on; for (const gl of contexts) on ? gl.enable(RD) : gl.disable(RD); };
+      });
       c.page.setDefaultTimeout(120000);
       c.page.on('pageerror', (error) => console.log('PAGE ERROR', c.tag, error.message));
       c.page.on('crash', () => console.log('CRASH', c.tag));
@@ -2430,6 +2474,282 @@ async function main() {
         // (the shared world: B's three grids' search field, the world not paused — searchGrids)
         await searchGrids(B, 'search');
       },
+      async swim() {
+        // (the owner's wish of 2026-11-30: no more drowning — the shared world's players swim, each copy with its owner's
+        // own animations, where its owner is)
+        if (!o.admins) return skip('swim', 'A swims, B sees it', 'needs --admins (tp and the swim test commands)');
+        const h0 = (await A.read())?.health;
+        await A.cmd(tpCommand(SWIM.sea)); await B.cmd(tpCommand(offset(SWIM.sea, 0, 8)));
+        const both = await untilBoth(90000, (a, b) => swimOf(a)?.mode === 'surface' && swimOf(b)?.mode === 'surface' && Math.abs(swimOf(a).depth) < 0.4);
+        if (!await check('swim', 'both dropped over the sea swim at its surface, unhurt', both.ok && both.a?.health >= h0,
+          { A: swimOf(both.a), B: swimOf(both.b)?.mode, health: [h0, both.a?.health] })) return;
+        const { group, firstAnim } = swimOf(both.a);
+        // (an animation of A's copy on B: the swim's group, its kth animation, mostly blended in)
+        const plays = (b, ...k) => (playerIn(b, A.name)?.puppetAnims ?? []).some((x) => x[0] === group && k.includes(x[1] - firstAnim) && x[3] > 0.5);
+        const view = async (label) => { await B.cmd(`aim ${A.slot}`); await sleep(1500); await photo(label); };
+        const tread = await untilBoth(30000, (a, b) => plays(b, 0) && seesAt(b, a, A.name, 3).ok);
+        await check('swim', 'B sees A treading water where A is', tread.ok, { anims: playerIn(tread.b, A.name)?.puppetAnims, at: seesAt(tread.b, tread.a, A.name, 3) });
+        await view('swim-tread');
+        await A.cmd('walk 6');
+        const breast = await untilBoth(40000, (a, b) => /breast/i.test(swimOf(a)?.anim ?? '') && swimOf(a).speed > 0.8 && plays(b, 1) && seesAt(b, a, A.name, 3).ok);
+        await check('swim', 'A swims the breaststroke (walk), B sees it where A is', breast.ok, { A: swimOf(breast.a), anims: playerIn(breast.b, A.name)?.puppetAnims });
+        await view('swim-breaststroke');
+        await A.cmd('sprint 6');
+        const crawl = await untilBoth(40000, (a, b) => /crawl/i.test(swimOf(a)?.anim ?? '') && swimOf(a).speed > 1.6 && plays(b, 2) && seesAt(b, a, A.name, 4).ok);
+        await check('swim', 'A swims the crawl (sprint), faster, B sees it', crawl.ok, { A: swimOf(crawl.a), anims: playerIn(crawl.b, A.name)?.puppetAnims });
+        await view('swim-crawl');
+        await A.cmd('stop'); await A.cmd('swimdown 3');
+        const under = await untilBoth(40000, (a, b) => swimOf(a)?.mode === 'under' && swimOf(a).depth > 1.2 && plays(b, 5, 6, 7, 8));
+        await check('swim', 'A dives under water (the crouch key), B sees it dive', under.ok, { A: swimOf(under.a), anims: playerIn(under.b, A.name)?.puppetAnims });
+        await view('swim-under');
+        await A.cmd('swimup 4');
+        const up = await until(A, 180000, (s) => swimOf(s)?.mode === 'surface' && swimOf(s).breath > 29);
+        await check('swim', 'A back up (the jump key), its breath whole again', up.ok, { A: swimOf(up.state) });
+      },
+      async freeswim() {
+        // (one page, the free mode: the swim's every way in and out, as the owner plays)
+        const [P] = clients;
+        if (!await freeGame('freeswim')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        const h0 = swimOf(await P.read())?.health;
+        await P.cmd(`swimtp ${SWIM.drop.join(' ')}`);
+        const sea = await until(P, 90000, (s) => swimOf(s)?.mode === 'surface' && Math.abs(swimOf(s).depth) < 0.3 && /tread/i.test(swimOf(s).anim));
+        if (!await check('freeswim', 'fallen 14 m into the sea: treading water at its surface, unhurt, no weapon in hand', sea.ok &&
+          swimOf(sea.state).health >= h0 && !swimOf(sea.state).weaponShown, { swim: swimOf(sea.state), h0 })) return;
+        await photo('freeswim-tread');
+        await P.cmd('swimmove 5');
+        const breast = await until(P, 40000, (s) => /breast/i.test(swimOf(s)?.anim ?? '') && swimOf(s).speed > 1.0);
+        await check('freeswim', 'the walk key: the breaststroke', breast.ok, { swim: swimOf(breast.state) });
+        await photo('freeswim-breaststroke');
+        await P.cmd('swimmove 5 sprint');
+        const crawl = await until(P, 40000, (s) => /crawl/i.test(swimOf(s)?.anim ?? '') && swimOf(s).speed > 2.0);
+        await check('freeswim', 'the sprint key: the crawl, faster', crawl.ok, { swim: swimOf(crawl.state) });
+        await photo('freeswim-crawl');
+        await P.cmd('swimmove 0'); await P.cmd('swimdown 1.5');
+        const under = await until(P, 40000, (s) => swimOf(s)?.mode === 'under' && swimOf(s).depth > 1.5 && swimOf(s).breath < 30);
+        await check('freeswim', 'the crouch key: a dive under water, its breath running', under.ok, { swim: swimOf(under.state) });
+        await photo('freeswim-under');
+        const up = await until(P, 180000, (s) => swimOf(s)?.mode === 'surface' && swimOf(s).breath > 29);
+        await check('freeswim', 'let go: back up at the surface, its breath whole again', up.ok, { swim: swimOf(up.state) });
+        // (out of the water: the beach)
+        await P.cmd(`swimtp ${SWIM.beach.join(' ')}`); await sleep(2000); await P.cmd(`swimface ${SWIM.beachHeading}`); await sleep(1000); await P.cmd('swimmove 60');
+        const shore = await until(P, 180000, (s) => swimOf(s)?.shore >= 1 && swimOf(s).mode === 'off');
+        await check('freeswim', 'swum to the beach: he stands up and walks out', shore.ok, { swim: swimOf(shore.state) });
+        await sleep(1500); await photo('freeswim-beach'); await P.cmd('swimmove 0');
+        // (a quay: pushing forward against it - the walk keys toward it -, he climbs it; seen from his right)
+        await P.cmd(`swimtp ${SWIM.quay.join(' ')}`); await sleep(2000); await P.cmd(`swimface ${SWIM.quayHeading}`);
+        await until(P, 30000, (s) => swimOf(s)?.mode === 'surface' && Math.abs(swimOf(s).depth) < 0.3);
+        await P.cmd('swimmove 3');
+        const climbing = await until(P, 60000, (s) => swimOf(s)?.mode === 'climb');
+        await P.cmd(`swimface ${SWIM.quayHeading} 90`);
+        await photo('freeswim-climb');
+        const climbed = await until(P, 60000, (s) => swimOf(s)?.climbs >= 1 && swimOf(s).mode === 'off' && s?.swimPhys?.standing && s.swimPhys.pos[2] > swimOf(s).level + 1.6);
+        await check('freeswim', 'pushing against a quay 1 m high: he climbs it, standing on it', climbing.ok && climbed.ok, { swim: swimOf(climbed.state), phys: climbed.state?.swimPhys });
+        await photo('freeswim-quay');
+        // (a car driven into the sea: he swims out of it as it sinks)
+        await P.cmd(`swimtp ${SWIM.sand.join(' ')}`); await sleep(2000); await P.cmd('swimface 0'); await P.cmd('garagespawn admiral'); await sleep(3000); await P.cmd('key F');
+        const driving = await until(P, 60000, (s) => s?.swimPhys?.driving === true && s.swimPhys.vehicle === 175); // (the Admiral)
+        await P.cmd(`swimtp ${offset(SWIM.sea, 0, 0, 2).join(' ')}`);
+        const out = await until(P, 90000, (s) => swimOf(s)?.ejects >= 1 && swimOf(s).mode === 'surface');
+        await check('freeswim', 'a car driven into the sea: he swims out of it as it sinks, unhurt', driving.ok && out.ok && swimOf(out.state).health > 0,
+          { driving: driving.ok, swim: swimOf(out.state) });
+        await photo('freeswim-sunk');
+        // (then a boat beside him: the enter key)
+        await P.cmd('garagespawn squalo'); await sleep(3000); await P.cmd('key F');
+        const boat = await until(P, 40000, (s) => swimOf(s)?.boats >= 1 && s?.swimPhys?.driving === true);
+        await check('freeswim', 'a boat beside him: the enter key boards it from the water', boat.ok, { swim: swimOf(boat.state), phys: boat.state?.swimPhys, garage: boat.state?.garage?.last });
+        await photo('freeswim-boat');
+        // (and Vice Extended's way: the jump key in front of a boat climbs onto its deck)
+        await P.cmd('key F'); await sleep(3000);
+        await P.cmd(`swimtp ${offset(SWIM.sea, 30, 0, 2).join(' ')}`);
+        await until(P, 60000, (s) => swimOf(s)?.mode === 'surface');
+        await P.cmd('garagespawn squalo'); await sleep(3000);
+        const at = await P.read();
+        const bp = at?.garage?.last?.pos, me = at?.swimPhys?.pos;
+        if (bp && me) {
+          const heading = Math.atan2(-(bp[0] - me[0]), bp[1] - me[1]) * 180 / Math.PI;
+          await P.cmd(`swimface ${heading.toFixed(1)}`); await sleep(500);
+          const b0 = swimOf(at)?.boats ?? 0;
+          for (let i = 0; i < 6; i++) {
+            await P.cmd('swimmove 0.6'); await sleep(1200); await P.cmd('swimjump');
+            const r = await until(P, 4000, (s) => swimOf(s)?.boats > b0);
+            if (r.ok) break;
+          }
+          const deck = await until(P, 20000, (s) => swimOf(s)?.boats > b0 && swimOf(s).mode === 'off' && swimOf(s).last === 'deck');
+          await check('freeswim', 'swum to a boat: the jump key climbs onto its deck', deck.ok, { swim: swimOf(deck.state), phys: deck.state?.swimPhys, boat: bp });
+          await photo('freeswim-deck');
+        } else await check('freeswim', 'swum to a boat: the jump key climbs onto its deck', false, { why: 'no boat made', garage: at?.garage?.last });
+      },
+      async freemove() {
+        // (one page, the free mode: Vice Extended's movements on foot — the crouch, its walk and its roll, the climbs —, as
+        // the owner plays; each step waited for in the engine's state, photographed)
+        const [P] = clients;
+        if (!await freeGame('freemove')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        const loaded = await until(P, 20000, (s) => moveOf(s)?.loaded === true);
+        if (!await check('freemove', 'the movements\' animations loaded (anim/orthros_move.ifp)', loaded.ok, { move: moveOf(loaded.state) })) return;
+        // (the crouch: the game's key, Vice Extended's stance; walking crouched; up again)
+        await P.cmd('movecrouch');
+        const crouch = await until(P, 30000, (s) => moveOf(s)?.ducking && moveOf(s).crouch && moveOf(s).stance > 0.9);
+        await check('freemove', 'the crouch key: crouched in Vice Extended\'s stance', crouch.ok, { move: moveOf(crouch.state) });
+        await photo('freemove-crouch');
+        const p0 = moveOf(await P.read())?.pos;
+        await P.cmd('swimmove 4');
+        const walk = await until(P, 40000, (s) => moveOf(s)?.ducking && /crouch_forward/i.test(moveOf(s).anim) && distance(moveOf(s).pos, p0) > 0.8);
+        await check('freemove', 'the walk key crouched: walking crouched, the camera lowered with him', walk.ok && moveOf(walk.state).camDrop > 0.1,
+          { move: moveOf(walk.state), from: p0 });
+        await photo('freemove-crouchwalk');
+        await P.cmd('swimmove 0');
+        const still = await until(P, 20000, (s) => moveOf(s)?.ducking && moveOf(s).stance > 0.9 && !/crouch_forward/i.test(moveOf(s).anim));
+        await check('freemove', 'stopped: still crouched, in the stance', still.ok, { move: moveOf(still.state) });
+        // (the roll: a pistol aimed - the target key held - and a side key)
+        await P.cmd('arsenalgive colt45'); await sleep(1500);
+        await P.cmd('holdkeys 1.5 aim right');
+        const roll = await until(P, 30000, (s) => moveOf(s)?.rolls >= 1);
+        await sleep(300); await photo('freemove-roll');
+        const rolled = await until(P, 30000, (s) => moveOf(s)?.rolls >= 1 && moveOf(s).ducking && !/roll/i.test(moveOf(s).anim));
+        await check('freemove', 'crouched, aiming, a side key: a roll aside, crouched again after it', roll.ok && rolled.ok, { move: moveOf(rolled.state) });
+        await P.cmd('movecrouch');
+        const up = await until(P, 20000, (s) => moveOf(s) && !moveOf(s).ducking && moveOf(s).stance < 0);
+        await check('freemove', 'the crouch key again: standing up', up.ok, { move: moveOf(up.state) });
+        // (the climbs: a place found on the ground in front of each kind, faced, the jump key)
+        for (const kind of ['low', 'high', 'fence']) {
+          // (each looked for from the hotel's door, on the street)
+          await P.cmd(`swimtp ${PLACES.hotel.join(' ')}`); await sleep(2500);
+          const n = moveOf(await P.read())?.find?.count ?? 0;
+          await P.cmd(`climbfind ${kind} 40`);
+          const found = await until(P, 60000, (s) => moveOf(s)?.find?.count > n);
+          const f = moveOf(found.state)?.find;
+          if (!f?.ok) { await check('freemove', `a ${kind} climb found within 30 m`, false, { find: f }); continue; }
+          await P.cmd(`swimtp ${f.pos.join(' ')}`); await sleep(1500); await P.cmd(`swimface ${f.heading}`); await sleep(1500);
+          const before = moveOf(await P.read());
+          await P.cmd('swimjump');
+          const started = await until(P, 20000, (s) => moveOf(s)?.climbs > before.climbs);
+          await P.cmd(`swimface ${f.heading} 90`); await sleep(400); await photo(`freemove-climb-${kind}`);
+          if (kind === 'high') {
+            const hang = await until(P, 20000, (s) => moveOf(s)?.hanging);
+            await photo('freemove-climb-hang');
+            await check('freemove', 'a high wall: jumped up to its edge, hanging from it', hang.ok, { move: moveOf(hang.state), find: f });
+            await P.cmd('swimjump');
+          }
+          const done = await until(P, 30000, (s) => moveOf(s)?.climbs > before.climbs && !moveOf(s).climbing && moveOf(s).standing);
+          const m = moveOf(done.state);
+          const risen = m && before.pos ? m.pos[2] - before.pos[2] : 0;
+          const ok = started.ok && done.ok && (kind === 'fence' ? distance(m.pos, before.pos) > 1.0 : risen > Math.min(0.5, f.h * 0.5));
+          await check('freemove', `the jump key before ${kind === 'fence' ? 'a fence: vaulted over it' : `a ${kind} ledge (${f.h.toFixed(2)} m): climbed onto it`}`, ok,
+            { move: m, from: before.pos, risen, find: f });
+          await P.cmd(`swimface ${f.heading}`); await sleep(1200); await photo(`freemove-climbed-${kind}`);
+          if (kind === 'low') {
+            // (a pedestrian of the game's, the nearest, put at the same place and jumping at it: it climbs too)
+            const m0 = moveOf(await P.read());
+            await P.cmd(`swimtp ${PLACES.hotel.join(' ')}`); await sleep(1500); // (the player off the ledge's top)
+            await P.cmd('pedclimbtest');
+            const tried = await until(P, 20000, (s) => moveOf(s)?.pedTests > (m0.pedTests ?? 0));
+            if (!moveOf(tried.state)?.pedFound) await skip('freemove', 'a pedestrian climbs the same ledge', 'no pedestrian near the player');
+            else {
+              const ped = await until(P, 20000, (s) => moveOf(s)?.pedClimbs > m0.pedClimbs);
+              await sleep(500); await photo('freemove-ped-climb');
+              await check('freemove', 'a pedestrian of the game\'s jumping at the same ledge climbs it', ped.ok, { move: moveOf(ped.state) });
+            }
+          }
+        }
+      },
+      async freelook() {
+        // (one page, the free mode: the movements filmed from the side for their look — clips of the game's own frames,
+        // clip(): the crouch's walk and roll, a low and a high climb, the swims at the surface, a dive; no check of its own
+        // but that each was reached)
+        const [P] = clients;
+        if (!await freeGame('freelook')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        const film = async (label, frames, cam) => { if (cam) { await P.cmd(`swimcam ${cam}`); await sleep(800); } await clip(label, P, frames); };
+        // the crouch
+        await P.cmd('movecrouch');
+        const crouched = await until(P, 30000, (s) => moveOf(s)?.ducking && moveOf(s).stance > 0.9);
+        await check('freelook', 'crouched', crouched.ok, { move: moveOf(crouched.state) });
+        await P.cmd('swimcam 2.5 3.5 0.8'); await sleep(800); await P.cmd('swimmove 3');
+        await film('crouch-walk', 45);
+        await P.cmd('swimmove 0'); await P.cmd('swimcam off'); await sleep(1000);
+        await P.cmd('arsenalgive colt45'); await sleep(1500);
+        await P.cmd('swimcam 0 -4 1.2'); await sleep(800); await P.cmd('holdkeys 1.2 aim right');
+        await film('crouch-roll', 30);
+        await P.cmd('swimcam off'); await P.cmd('movecrouch'); await until(P, 20000, (s) => moveOf(s) && !moveOf(s).ducking);
+        // the climbs
+        for (const kind of ['low', 'high']) {
+          await P.cmd(`swimtp ${PLACES.hotel.join(' ')}`); await sleep(2500);
+          const n = moveOf(await P.read())?.find?.count ?? 0;
+          await P.cmd(`climbfind ${kind} 30`);
+          const f = moveOf((await until(P, 60000, (s) => moveOf(s)?.find?.count > n)).state)?.find;
+          if (!await check('freelook', `a ${kind} climb found`, f?.ok === true, { find: f })) continue;
+          await P.cmd(`swimtp ${f.pos.join(' ')}`); await sleep(1500); await P.cmd(`swimface ${f.heading}`); await sleep(1200);
+          await P.cmd('swimcam 3.5 0.3 1.0'); await sleep(800);
+          await P.cmd('swimjump');
+          await film(`climb-${kind}`, kind === 'high' ? 30 : 40);
+          if (kind === 'high') { await P.cmd('swimjump'); await film('climb-pull', 40); }
+          await P.cmd('swimcam off'); await sleep(1000);
+        }
+        // the swims (Vice Extended's animations at the surface, Orthros' own under it), filmed close from the side
+        await P.cmd(`swimtp ${SWIM.sea.join(' ')}`);
+        const sea = await until(P, 60000, (s) => swimOf(s)?.mode === 'surface' && Math.abs(swimOf(s).depth) < 0.6);
+        await check('freelook', 'swimming', sea.ok, { swim: swimOf(sea.state) });
+        await P.cmd('swimface 90'); await sleep(1500);
+        await film('swim-tread', 30, '2.4 0.3 0.5');
+        await P.cmd('swimcam 2.2 1.8 0.6'); await sleep(800); await P.cmd('swimmove 6');
+        await film('swim-breast', 50);
+        await P.cmd('swimmove 0'); await P.cmd('swimcam off'); await sleep(2000);
+        await P.cmd('swimcam 2.6 3.2 0.7'); await sleep(800); await P.cmd('swimmove 5 sprint');
+        await film('swim-crawl', 45);
+        await P.cmd('swimmove 0'); await P.cmd('swimcam off'); await sleep(1500);
+        await P.cmd('swimcam 3 1 1.2'); await sleep(800); await P.cmd('swimdown 2');
+        await film('swim-dive', 45);
+        await P.cmd('swimcam off');
+      },
+      async move() {
+        // (the shared world: B sees A's movements on foot on A's copy, with A's own animations, where A is)
+        if (!o.admins) return skip('move', 'A crouches and climbs, B sees it', 'needs --admins (tp and the test commands)');
+        const m0 = moveOf(await A.read());
+        if (!await check('move', 'the movements\' animations loaded', m0?.loaded === true, { move: m0 })) return;
+        const { group, ids } = m0;
+        // (an animation of A's copy on B: [group, id] mostly blended in)
+        const copyPlays = (b, g, test) => (playerIn(b, A.name)?.puppetAnims ?? []).some((x) => x[0] === g && test(x[1]) && x[3] > 0.5);
+        const view = async (label) => { await B.cmd(`aim ${A.slot}`); await sleep(1500); await photo(label); };
+        await A.cmd(tpCommand(PLACES.hotel)); await B.cmd(tpCommand(offset(PLACES.hotel, 0, 6)));
+        await untilBoth(60000, (a, b) => seesAt(b, a, A.name, 3).ok);
+        await A.cmd('crouch');
+        const crouch = await untilBoth(40000, (a, b) => moveOf(a)?.ducking && copyPlays(b, ids.std, (id) => id === ids.duck) && seesAt(b, a, A.name, 3).ok);
+        await check('move', 'A crouches: B sees A\'s copy crouched (Vice Extended\'s stance)', crouch.ok, { A: moveOf(crouch.a), anims: playerIn(crouch.b, A.name)?.puppetAnims });
+        await view('move-crouch');
+        await A.cmd('walk 4');
+        const walk = await untilBoth(40000, (a, b) => /crouch_forward/i.test(moveOf(a)?.anim ?? '') && copyPlays(b, group, (id) => id === ids.first + 7) && seesAt(b, a, A.name, 3).ok);
+        await check('move', 'A walks crouched: B sees A\'s copy walking crouched where A is', walk.ok, { A: moveOf(walk.a), anims: playerIn(walk.b, A.name)?.puppetAnims });
+        await view('move-crouchwalk');
+        await A.cmd('stop'); await A.cmd('crouch');
+        await until(A, 20000, (s) => moveOf(s) && !moveOf(s).ducking);
+        // (a climb: a ledge found near the hotel, faced, the jump key)
+        const n = moveOf(await A.read())?.find?.count ?? 0;
+        await A.cmd('climbfind low 30');
+        const found = await until(A, 60000, (s) => moveOf(s)?.find?.count > n);
+        const f = moveOf(found.state)?.find;
+        if (!await check('move', 'a ledge to climb found near A', f?.ok === true, { find: f })) return;
+        await A.cmd(`swimtp ${f.pos.join(' ')}`); await B.cmd(tpCommand(offset(f.pos, 4, 0, 0.5)));
+        await sleep(2500); await A.cmd(`swimface ${f.heading}`); await sleep(1500);
+        const c0 = moveOf(await A.read()).climbs;
+        await A.cmd('jump');
+        const climb = await untilBoth(30000, (a, b) => moveOf(a)?.climbs > c0 && copyPlays(b, group, (id) => id >= ids.first && id <= ids.first + 5));
+        await check('move', 'A climbs a ledge: B sees A\'s copy climbing (Vice Extended\'s climb)', climb.ok, { A: moveOf(climb.a), anims: playerIn(climb.b, A.name)?.puppetAnims });
+        await view('move-climb');
+        const on = await untilBoth(30000, (a, b) => moveOf(a)?.climbs > c0 && !moveOf(a).climbing && moveOf(a).standing && seesAt(b, a, A.name, 2).ok);
+        await check('move', 'A on the ledge: B sees A\'s copy standing there', on.ok, { A: moveOf(on.a), at: seesAt(on.b, on.a, A.name, 2) });
+        await view('move-climbed');
+      },
     };
     /** the main menu's free mode page (true: shown, its cursor on its first row, Continue) */
     async function freePage(scenario) {
@@ -2601,13 +2921,57 @@ async function main() {
      * meter (src/web/data-meter.js, shown here by the test machine's slow frames) hidden while it is taken */
     async function photo(label, list = clients, timeout = 30000) {
       const meter = (hidden) => (c) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
+      const draw = (on) => Promise.all(list.map((c) => c.page?.evaluate((d) => window.__setDiscard?.(d), !on).catch(() => {})));
+      if (o.discard) { await draw(true); await sleep(2500); } // (a few frames drawn first)
       for (const c of list) {
         if (!c.page) continue;
         await meter(true)(c);
         await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout }).catch(() => {});
         await meter(false)(c);
       }
+      if (o.discard) await draw(false);
     }
+    /**
+     * A clip of one page's own frames, each one of the game's: the engine's frames held on requestAnimationFrame, released
+     * one at a time, each drawn (the rasterizer on with --discard) and photographed — `frames` of them, written as
+     * <out>/clip-<label>/NNNN.png and <out>/clip-<label>.mp4 at 16.67 frames a second (a frame is up to ~60 ms of the
+     * game's time here: about its own speed). The page's other animation frames are released with the engine's.
+     */
+    async function clip(label, c = clients[0], frames = 50) {
+      const dir = path.join(out, `clip-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}`);
+      fs.mkdirSync(dir, { recursive: true });
+      if (o.discard) await c.page.evaluate(() => window.__setDiscard?.(false)).catch(() => {});
+      // (the page's loading meter hidden meanwhile: the frames held, it would say the game is working)
+      const meter = (hidden) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
+      await meter(true);
+      await c.page.evaluate(() => {
+        if (!window.__clip) {
+          const raf = window.requestAnimationFrame.bind(window), held = [];
+          const k = window.__clip = { on: false, held, release: () => { for (const cb of held.splice(0)) raf(cb); } };
+          window.requestAnimationFrame = (cb) => { if (k.on) { held.push(cb); return 0; } return raf(cb); };
+        }
+        window.__clip.on = true;
+      });
+      const waitHeld = () => c.page.waitForFunction(() => window.__clip.held.length > 0, null, { timeout: 60000, polling: 20 }).then(() => true, () => false);
+      for (let i = 0; i < frames; i++) {
+        if (!await waitHeld()) { console.log('CLIP', label, 'no frame asked for: stopped at', i); break; }
+        await c.page.evaluate(() => window.__clip.release());
+        await waitHeld(); // (the engine's frame done: its next one asked for)
+        await c.page.screenshot({ path: path.join(dir, `${String(i).padStart(4, '0')}.png`), timeout: 30000 }).catch(() => {});
+      }
+      await c.page.evaluate(() => { window.__clip.on = false; window.__clip.release(); });
+      await meter(false);
+      if (o.discard) await c.page.evaluate(() => window.__setDiscard?.(true)).catch(() => {});
+      await new Promise((resolve) => {
+        const ff = spawnChild('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '16.67', '-i', path.join(dir, '%04d.png'), '-c:v', 'libx264',
+          '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', dir + '.mp4'], { stdio: 'ignore' });
+        ff.on('exit', resolve); ff.on('error', resolve);
+      });
+      console.log('CLIP', label, dir + '.mp4');
+    }
+    /** the swim's state in the engine's (orthros_swim.cpp's debug key) */
+    const swimOf = (s) => s?.swim ?? null;
+    const moveOf = (s) => s?.move ?? null;
     /** the inventory's state in the engine's (orthros_inventory.cpp's debug key); a weapon's card ([slot, weapon, ammo, its
      * place, its Drop button's]); the rounds of a weapon the player carries (the session's state; 0 without it) */
     const invOf = (s) => s?.inventory ?? null;

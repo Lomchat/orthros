@@ -361,6 +361,47 @@ its tab's and heading's notes as last drawn, null not drawn), held, carried: [[t
 the grid's — `Cards::Debug`: tab, columns, keyed, choice, pictures, cards, tabs, choices, place, placeOf }; `held` and
 `carried` are the player's weapons in any game, the free mode's too). The grids' cards are still (no live model: the
 `garageturn`, `dressingturn` and `arsenalturn` commands are gone since `revc-orthros-cards-still.patch`).
+The movements on foot's (`src/extras/orthros_move.cpp`, an administrator's in a shared world, anyone's in the free
+mode): `movecrouch` (the crouch key one frame: the free mode's — the shared world's players module has `crouch`,
+`walk`, `sprint`, `jump`), `holdkeys <seconds> [aim] [left|right|forward|back] [sprint]` (those keys held in the game's
+time: the aim key is the game's target key), `climbtest` (a climb looked for in front of the player now) and `climbfind
+low|high|fence <radius>` (around the player, a place on the ground in front of something to climb of that kind and
+the heading to face it), `pedclimbtest` (the game's ped nearest the player put at the last `climbfind`'s place, jumping
+at its climb), its state under `move` ({ loaded, ducking, crouch (bCrouchWhenShooting), stance (the crouch's
+blend, -1 none), anim (the movements' strongest animation), camDrop, climbing, hanging, vault, pedState, climbs, hangs,
+vaults, rolls, crouchWalks, pedClimbs (the game's peds' climbs), last (the player's last climb: low|high|fence|
+fencehigh), found, kind, h (`climbtest`'s), find: { count, kind, ok, pos, heading, h }, pedTests, pedFound, pos,
+standing, group (the
+movements' animation group), ids: { duck, std, first } (the crouch's stance's animation and group, the group's first
+animation) }). The swim's (`src/extras/orthros_swim.cpp`, an administrator's in a shared world, anyone's in the free
+mode): `swimtp <x> <y> <z>` (the free mode's `tp`), `swimface <degrees> [camera degrees]` (the player turned, the camera
+behind him or round him), `swimmove <seconds> [sprint]` (the walk keys held toward where the player faces, whatever
+the camera, the sprint key too — on land as well) and `swimdown|swimup <seconds>` (the crouch key, the jump key), held
+in the game's time, `swimjump`, `swimclimb` (an edge in front climbed now), `swimcam <right> <forward> <up>|off` (the game's fixed
+camera at that offset from the player, looking at him: the checks' side views), `swimfind edge|beach <radius>` (around
+the player, the nearest deep water with an edge to climb or a shore to swim to), its state under `swim` ({ loaded,
+mode: off|surface|under|climb, anim, animId, animTime, animSpeed, speed, fast, stamina, level, water, depth, inWater,
+weaponShown, edge, entries, shore, climbs, boats, ejects, dives, last (entered|shore|climb|climblow|boat|deck|
+ejected|dive), enterKeys, carSought, boatTried (the enter key in the water), health, breath, camZ, group,
+firstAnim }), `swimPhys` (the controls' frames and velocity, the ped's; driving) and `swimFind`. mmo-check's `clip()`
+films a page's own frames one at a time (the engine's frames held on requestAnimationFrame, each released, drawn and
+photographed; an mp4 at 16.67 frames a second: about the game's speed at the test machine's ~60 ms a frame).
+
+### Movements on foot and swimming (2026-11-30)
+
+The players crouch, walk crouched, roll, climb and swim (`src/extras/orthros_move.cpp`, `orthros_swim.cpp`;
+docs/browser-ports.md "Orthros' modified Vice City": Vice Extended's movements and Orthros' swim), each client its own
+player, the same rule for all. Nothing of it is on the wire: their animations are an animation group of the game's
+(`ASSOCGRP_ORTHROS_MOVE`, anim/orthros_move.ifp loaded at the start as `ped.ifp`), and the crouch's stance and the
+sprints with a weapon replace the game's in its own groups, so a player's copy mirrors them as any other — its owner's
+strongest ones, their time, speed and blend (PLAYER_STATE's animations) — at its owner's place: the crouch's stance,
+its walk and rolls, the climbs (the copy's place follows its owner's up the wall), the swims at the surface, the dive
+and the strokes under water. The new ped states (`PED_CLIMBING`, `PED_ROLL`) are only in PLAYER_STATE's informative
+ped state (the clients run one release). A copy never climbs, crouches nor swims by itself: puppets run no AI nor
+buoyancy (`PuppetPedControl`), and the climbs and the swim ask `IsPuppet`. The game's peds a client owns climb there;
+their copies on the others (mmo_entities: positions and move states only) slide up instead of climbing. Checked by
+`tools/re3/mmo-check.mjs --scenario move,swim --admins …` (A crouches, walks crouched, climbs a ledge found near the
+hotel; B sees A's copy play each where A is; then the swim's): 2026-11-30, 17/17 in 90 s over `-plus-r18`.
 
 ## 8. Test plan
 

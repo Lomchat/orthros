@@ -1293,6 +1293,22 @@ two runs after), `--scenario scroll,arsenal` (25/25, 223 s: the wheel's glide se
 card hovered, the join again), `--scenario freevehicles,freearsenal --width 1280 --height 720` (22/22, 165 s;
 photographs in `data/proof/vice-city-cards-hover-2026-11-30/`).
 
+`revc-orthros-vext-move.patch` (2026-11-30) applies after `-plus-r18`'s twenty patches (checked on a fresh copy of the
+pinned sources; written over `-plus-r16`'s, rebased): the movements on foot of Vice Extended and the swimming ("Movements on foot" and "Swimming" below), all
+under `ORTHROS_EXTRAS` — `src/extras/orthros_move.h/.cpp` (the crouch, the climbs, the sprints with a weapon, their
+animations' file and the game's groups), `src/extras/orthros_swim.cpp` (the swim, the work of the `swim` branch's
+`revc-orthros-swim-wip.patch` taken up: it supersedes it), one grouped member in `CPed` (`m_orthrosMove`, the climb's
+state) and two ped states (`PED_CLIMBING`, `PED_ROLL`, where Vice Extended has them: not in control, still shootable —
+the states after them are numbered one more or two more than the game's; nothing saves them), `NUMANIMATIONS` 500
+(`config.h`), one-line calls in `Ped.cpp`, `PedAI.cpp`, `PlayerPed.cpp`, `Cam.cpp`, `AnimManager.cpp`, the vehicles'
+drowning (`Automobile.cpp`, `Bike.cpp`, `Boat.cpp`), `PlayerInfo.cpp` and `main.cpp`, the test commands and state keys
+(`mmo_wire.cpp`); the animations' file `gamefiles/anim/orthros_move.ifp` (a binary part of the patch, 313 KB: build.sh
+copies the fork's `gamefiles/` into the release) and the credits `notices/ViceExtended-movements.md`, which build.sh now
+copies into the release's `notices/` with the sources' licences (any file of the patched tree's `notices/`). The file
+is made again, the same bytes, by `python3 tools/re3/anims/move.py <Vice City's folder> <out .ifp>` (Vice Extended's
+`ped.ifp` downloaded from its pinned commit, its digest checked, or `--vext <file>`). Read at a game's start with
+`ped.ifp`: no learned order or launch set reset.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1845,6 +1861,118 @@ the page starts it as any re3 version (no `modes`).
   patch: 12/12 in 413 s (the speedometer's own checks 83 s, the rest the two players' join on a loaded machine); on
   plus-r14 with the patch (the shared speeds), `--scenario vehicles,speedometer`: 18/18 in 256 s (the garage's 118 s,
   the speedometer's 103 s with the boat's 24 s; photographs: `data/proof/vice-city-speedometer-2026-11-30/`).
+- **Movements on foot** (`src/extras/orthros_move.cpp`, `revc-orthros-vext-move.patch`, 2026-11-30, D142, the owner:
+  "reprends tous les ajouts de Vice Extended"): Vice Extended's crouch, climbs and sprints with a weapon, in the story,
+  the free mode and the shared world, on the game's own keys — no new key: Orthros' 0, 1, 2, 3, 9 and Tab, the
+  game's Action on E and the enter key F stay as they are; C, Space, Shift, the right mouse button and the walk keys
+  are at the same places on an AZERTY and a QWERTY keyboard. Always on: none of Vice Extended's `features.ini`
+  switches (its `EnableClimbing`, `EnableSwimming`), nothing to set.
+  - **The crouch** (C, the game's `PED_DUCK`): Vice Extended's stance — its `Crouch_Idle` plays in the place of the
+    game's own crouch (`ANIM_STD_DUCK_WEAPON`, a partial animation, looping) for every ped: the player, the police and
+    the gangs crouching to shoot —; the walk keys walk crouched (`Crouch_Forward`, turning to the way as on foot;
+    backward while aiming: `Crouch_Backward`), the follow camera lowered with him (0.6 m still, 0.3 m walking, 0.4 m
+    aiming, eased: in `CCam::Process_FollowPedWithMouse`, as Vice Extended); aiming (the right mouse button, the game's
+    target key) and a side key: a roll aside (`Crouch_Roll_L`, `Crouch_Roll_R`, the ped state `PED_ROLL`), crouched
+    again after it. He stands up with C, the jump key (no jump then), the sprint key, a fight with his fists or a
+    throw; never crouched with a heavy weapon or the chainsaw. The game's 60 s crouch timer is pushed back while the
+    player crouches: he stays down until he stands up. The game's peds crouching walk crouched too (Vice Extended's "AI
+    crouch").
+  - **The climbs** (the jump key in front of it): a wall, a ledge or a low roof whose top is at most 2.25 m over the
+    ped's centre less 0.25 m (about 3 m over the ground), flat, with room to stand, is climbed onto (`CLIMB_Stand`, then
+    `CLIMB_Stand_finish`); higher than 1.5 m, he jumps up to its edge (`CLIMB_jump`) and hangs from it (`CLIMB_idle`)
+    until the jump key pulls him up (`CLIMB_Pull`), F lets go; a fence (nothing to stand on behind its top) is vaulted
+    (`CLIMB_jump_B`). The look is Vice Extended's (`CanPedClimbingThis`: lines and spheres in front, above, on the top;
+    the weapons' and the beach ball's models not climbed, nor a vehicle; not inside an interior), started when the jump
+    launches or found in the air while rising (the game's "hit the wall" kept for what is too high to climb). While
+    climbing he is moved by the climb (no gravity, no collision response: `CPed::ProcessEntityCollision` none), in the
+    state `PED_CLIMBING`. The game's peds climb what they jump at: they jump at an obstacle in their way when the line
+    2.85 m over their centre is clear (`CPed::CanPedJumpThis`, the game's own test raised), at most once in 2 s, and pull
+    themselves up at once from hanging. A copy of the shared world (another client's ped or player) never climbs on its
+    own.
+  - **The sprints with a weapon**: Vice Extended's `sprint_armed` (two-handed guns), `sprint_rocket` (the rocket
+    launcher), `sprint_csaw` (the chainsaw) and the player's own `SPRINT_civi` for the bat take the sprint's place in
+    the game's weapons' groups (the game ran there); its play speeds as Vice Extended's: the sprint at 0.85 with a
+    shotgun, a rifle or a sniper rifle, 0.75 with the M60 or the rocket launcher, the run at 0.75 with the chainsaw, the
+    minigun or the flamethrower (`RunSpeed`, `SprintSpeed`). The player's gang members walk their own walk, not his.
+  - **The animations** are Vice Extended's, as they are, taken by name from its 2.6 release's `anim/ped.ifp` (its
+    additions: `CLIMB_*`, `Crouch_*`, `Swim_*`, `sprint_*`) into Orthros' own file `anim/orthros_move.ifp` (block
+    `orthros_move`, made by `tools/re3/anims/move.py`), beside the game's `ped.ifp`, never in its place; Orthros' own
+    swims under water are there too. One animation group (`ASSOCGRP_ORTHROS_MOVE`, 23 animations loaded after `ped.ifp`:
+    `NUMANIMATIONS` is 500 instead of 450, the game's 410 and a cutscene's on top); the crouch's stance and the sprints
+    replace the game's in its groups at their making (`MoveAnimGroups`: an association made again from another
+    hierarchy, its id, group and flags kept), so the game's code and the shared world's copies play them as the game's
+    own. A game folder without the file has none of these moves (the game's own then).
+  - The game's files call it once each, under `ORTHROS_EXTRAS`: `CAnimManager::LoadAnimFiles`, `CPed::ProcessControl`
+    (after the buoyancy: the climbs' steps), `CPed::SetJump`, `CPed::FinishLaunchCB`, `CPed::InTheAir`,
+    `CPed::PedLandCB`, `CPed::ProcessEntityCollision`, `CPed::CanPedJumpThis`, `CPed::SetMoveAnim`, `CPed::SetDuck`,
+    `CPed::Duck`, `CPed::ClearDuck`, `CPlayerPed::SetRealMoveAnim` (the crouch's animations; the run's and the sprint's
+    speeds), `CPlayerPed::ProcessPlayerWeapon` (no crouch with a
+    heavy weapon), the jump key of `PlayerControlZelda` and `PlayerControl1stPersonRunAround` (crouched: he stands up),
+    `CCam::Process_FollowPedWithMouse`.
+  - Checks: `tools/re3/mmo-check.mjs --scenario freemove` (alone, the free mode: the crouch, its walk, a roll, standing
+    up, a low and a high climb and a fence found by `climbfind` and climbed, a pedestrian of the game's climbing the
+    low one) and `--scenario move` (two players, `--admins`: B sees A's copy crouch, walk crouched and climb where A
+    is); `--scenario freelook` films them from the side (clips of the game's own frames). Its test commands and the
+    `move` state: docs/mmo.md, "Test hooks". 2026-11-30, the patch over `-plus-r18`'s (a scratch build): `freemove`
+    15/15 in 254 s, `freeswim` 14/14 in 166 s, `move,swim` 17/17 in 90 s (written over `-plus-r16`'s: 15/15, 14/14,
+    17/17 in 238, 156 and 315 s). Not seen on a real GPU nor at 60 frames a second (SwiftShader here: 0.4 to 5 frames
+    a second): the feel of the moves is to judge by the owner. Photographs and clips:
+    `data/proof/vice-city-vext-move-2026-11-30/`.
+- **Swimming** (`src/extras/orthros_swim.cpp`, the same patch, 2026-11-30, the owner's wish: "J'aimerais pouvoir nager,
+  ça me saoule de mourir dès que je vais dans l'eau"), in the story, the free mode and the shared world: the player no
+  longer drowns, he swims (the game's other peds keep its rules: they drown). Orthros' own swim (the `swim` branch's
+  work, paused then taken up) with Vice Extended's animations at the surface: Vice Extended's own swim only floats at
+  the surface (no diving, no air, a climb out only onto what its land climb takes, a boat with the jump key), Orthros'
+  does all of it and the shared world's copies; Vice Extended's strokes at the surface, filmed side by side with
+  Orthros' keyframed ones (`mmo-check --scenario freelook`, 2026-11-30), looked better: natural, weighted, the head
+  out as it should be — Orthros' own surface strokes are left out of the file (`tools/re3/anims/swim_anims.py` still
+  makes them).
+  - **In**: falling or jumping into water whose bottom is more than 1.25 m down, or walking in until it is 1.39 m deep
+    (over the chest); a fall's plunge braked by the water, then up to the surface (a splash). While he swims the game's
+    buoyancy and drowning (`CPed::ProcessBuoyancy`) are the swim's (`SwimBuoyancy`, called first), with the water's
+    level wherever deep (the game's own lookup ignored a surface more than 3 m over the ped: the player put on the sea's
+    bottom drowned there) unless something stands between (a tunnel). A vehicle sinking with him in it (a car, a bike,
+    a capsized boat: the game's `bIsDrowning`, which hurt its occupants to death and refused the exit key) puts him out
+    at the surface beside it, swimming; the exit key in a vehicle floating in the water as well. GODMODE's way out of
+    the water (a drowning player put on dry land) no longer happens on foot: a swimmer is not drowning.
+  - **At the surface**: his centre held 0.41 m under the water's level (Vice Extended's: the head out), its waves
+    included, by a damped spring of the swim's own (the game's gravity left out); the walk keys or the stick move him
+    as on foot, relative to the camera (turning to the way, 150° a second): the breaststroke (`Swim_Breast`) at 1.35
+    m/s, the crawl (`Swim_Crawl`) with the sprint key at 2.6 m/s, with the sprint's stamina (`UseSprintEnergy`: the
+    100 % game's infinite sprint and the shared world's too), each stroke played at the speed it swims (their own
+    translation, 2.3 and 2.8 m/s, taken out: `ASSOC_HAS_TRANSLATION`); still, he treads water (`Swim_Tread`). No weapon:
+    out of his hand while he swims (one taken meanwhile, the inventory's, too), no attack, no aim; back in his hand out
+    of the water.
+  - **Under water** (Orthros' own: Vice Extended has none): the crouch key (C) dives where the bottom is at least 2.2 m
+    down — a duck dive, head first, the legs out of the water —; there the walk keys swim on (1.5 m/s, 2.3 with the
+    sprint key), the crouch key held goes down (1.4 m/s), the jump key held up (1.7 m/s), let go he rises slowly (0.5
+    m/s), the body pitched head down or up as he goes (three strokes blended). 30 s of air: a bar under the wanted
+    stars while it is not full (red under a quarter); out of air he rises by himself and loses 6 health a second
+    (`WEAPONTYPE_DROWNING`); at the surface it fills again in 3 s. The camera stays over the surface: he is seen through
+    the water (the game draws neither the surface's underside nor any fog).
+  - **Out**: where the bottom comes within 1.25 m of the surface (a beach, a bank) he stands up and walks on; an edge
+    in front — a quay, a pontoon —, its top flat, at most 1.85 m over the water, room to stand on it, is climbed by
+    pushing forward against it a quarter of a second or with the jump key: the hands planted on its edge, he pulls up,
+    presses, puts a knee on it and stands (Orthros' own two climbs out of the water, the high one, 2 s, over 0.68 m, the
+    low one, 1.5 s); a boat within 6 m is boarded with the enter key, the game's own boarding (`SetEnterCar`, as from a
+    quay) at once — the swim looks for it itself: the game's own search wants a vehicle's centre within 2 m of the
+    player's height, and a boat's is higher over a swimmer —; a car is never sought from the water (a car sunk under
+    him). The jump key in front of a boat climbs onto its deck (Vice Extended's way). The crawl throws water up in front
+    of him (Vice Extended's spray).
+  - **The camera** kept 0.45 m over the water while he swims; the game's "fallen into water" camera not used for a
+    swimmer. His own splashes (a fall, a vehicle left) do not wet the screen.
+  - **The animations**: at the surface Vice Extended's (`Swim_Tread`, `Swim_Breast`, `Swim_Crawl`), under the water and
+    out of it Orthros' own (`OSWIM_under`, `OSWIM_underdown`, `OSWIM_underup`, `OSWIM_dive`, `OSWIM_climb`,
+    `OSWIM_climblow`: keyframes made on the game's ped skeleton by `tools/re3/anims/` — `swim_anims.py`, `rig.py`,
+    `ifp.py`), all in `anim/orthros_move.ifp` (above).
+  - The game's files call it once each, under `ORTHROS_EXTRAS`: `CPed::ProcessBuoyancy` (first), `CPed::CheckIfInTheAir`,
+    `CPlayerPed::ProcessControl` (after the driving state's return: the swim's controls instead of the walk's and the
+    weapons'), `CCam::IsTargetInWater` and `CCam::Process`, `CAutomobile`, `CBike` and `CBoat` drowning their occupant,
+    `CPlayerInfo::Process` (the exit key in the water), main.cpp's 2D stuff (the breath's bar).
+  - Checks: `tools/re3/mmo-check.mjs --scenario freeswim` (alone, the free mode: in from 14 m up, the breaststroke, the
+    crawl, a dive and back up, a beach, a quay climbed, a car driven into the sea, a boat boarded from the water) and
+    `--scenario swim` (two players, `--admins`: each sees the other's swim); its test commands and the `swim` state:
+    docs/mmo.md, "Test hooks".
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed
@@ -2055,6 +2183,13 @@ never stopped there, and `tools/re3/check.mjs` uses it — a fault of the headle
   forks `Lomchat/reVC` and `Lomchat/librw` (branch `orthros`, the browser build): the engine of the `revc-web-*`
   releases, built by `tools/re3/build.sh`; OpenAL Soft's headers from reVC's `vendor/` (LGPL 2), Emscripten's
   ports SDL2 2.32.8 (zlib) and mpg123 (LGPL 2.1) linked in.
+- Vice Extended (Cowboy69's modification of reVC, `github.com/Cowboy-69/gta-extended`, as published in
+  `github.com/x87/gta-extended-2025`; its port into reVC by AltronMaxX, `github.com/AltronMaxX/reVC`; no licence file,
+  "keep derivate work open source and give proper credit"), taken with the owner's permission (DECISIONS.md D142): the
+  code of its crouch, climbs and sprints with a weapon, rewritten into `src/extras/orthros_move.cpp`, and seventeen of
+  the animations its 2.6 release adds to `anim/ped.ifp` (at `4864324f`), copied into Orthros' own
+  `gamefiles/anim/orthros_move.ifp` (`revc-orthros-vext-move.patch`; credits in the release's
+  `notices/ViceExtended-movements.md`).
 - A saved game of Vice City completed at 100 %, from GTA Save N Play (`gtasnp.com/Go49AJ`, a player's upload,
   downloaded unmodified on 2026-10-20 at the owner's request): the free mode's game completed at 100 %, `orthros/freemode.b` in the
   `vice-city-orthros` version folder, outside Git; its source and digest in that manifest's `installedFrom`.
