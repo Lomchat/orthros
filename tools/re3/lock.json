@@ -743,6 +743,90 @@
         "engine/revc.mjs": "26943bdeb5ac4c7a25625ae9ec84880ae981ebf2658b1980beaa5cca4b2a04ff",
         "engine/revc.wasm": "2799615b88a196cc6f6b3341b48c7e723e74a280c654bc2b6d2f139bfe95e62e"
       }
+    },
+    {
+      "id": "revc-web-e312f97-plus-r16",
+      "patches": [
+        [
+          "vendor/librw",
+          "librw-webgl-samples.patch"
+        ],
+        [
+          ".",
+          "revc-lazy-sfx.patch"
+        ],
+        [
+          ".",
+          "revc-fuzzy-stream-seek.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage-grid.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-inventory.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-arsenal.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-teleport-map.patch"
+        ],
+        [
+          "vendor/librw",
+          "librw-clear-depthmask.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing-fix.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-scroll.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-keys.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-still.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-speedometer.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-godmode.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-render-distance.patch"
+        ]
+      ],
+      "cmake": [
+        "-DREVC_ORTHROS_EXTRAS=ON"
+      ],
+      "files": {
+        "engine/revc.mjs": "7d9d70f7be6f759837abc085b1ae2d30b4bb70ca78fadc1297f7be52e89667a8",
+        "engine/revc.wasm": "e7a762edc8bce1e7c78cd35139f6f3edae771ccc2dce68bbf12e8a98bc9c8e43"
+      }
     }
   ]
 }
