@@ -1261,6 +1261,12 @@ its vertical take-off and rockets, San Andreas' Dodo — and the six-wheeled qua
 `special-vehicles.json` fragment's, `models/orthros/specials.img`). Checked by the session on the same tree
 (`freeplanes` 12/12, `quad` 7/7, `freesaves` 17/17).
 
+`revc-web-e312f97-plus-r23` adds `revc-orthros-vext-fixes.patch` (the heavy weapons' aimed walk with Vice Extended's
+upper-body firing poses, its free camera on as in Vice Extended — the owner's choice on 2026-11-30: everywhere, no
+option —, the drive-by aimed with the mouse) on top of `-plus-r22`'s (2026-11-30), with `src/web/escape.js` keeping
+Alt's default from the browser. Checked by the session (`vext` ×6, the drive-by's shot hitting B in every pass that
+reached it; `freevext` 9/9).
+
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
 teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
