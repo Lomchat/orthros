@@ -1458,9 +1458,10 @@ patrols of added vehicles (`src/extras/orthros_vehicles.h/.cpp`, `VEHICLE_ROLE` 
 `orthros_mods.cpp`), the collisions' pool (`config.h`), 256 added handling names and their accessors' `int32` ids
 (`HandlingMgr.h/.cpp`, the garage's call), `CDarkel`'s table guarded (`Darkel.cpp`). Nothing more read at the start.
 
-`revc-orthros-new-weapons.patch` (2026-11-30, the owner: "oui toutes les armes, go") applies after `-plus-r22`'s
-twenty-four patches (the mods', Vice Extended's aiming and the special vehicles' among them; checked on a fresh copy of
-the pinned sources), and after `revc-orthros-vext-fixes.patch` as well (applied on it): Orthros' weapons beyond the game's 37 ("Orthros'
+`revc-orthros-new-weapons.patch` (2026-11-30, the owner: "oui toutes les armes, go") applies after `-plus-r26`'s
+twenty-eight patches (the mods', Vice Extended's, the special vehicles' and the more cars' among them; checked on fresh
+copies of the pinned sources: applied after `-plus-r26`'s, `-plus-r25`'s twenty-seven and `-plus-r22`'s twenty-four,
+built on `-plus-r26`'s and `-plus-r22`'s): Orthros' weapons beyond the game's 37 ("Orthros'
 weapons" below), all under `ORTHROS_EXTRAS` — `WeaponType.h` (the types 48-207 after the game's special ones,
 `NUM_WEAPONTYPES`, `BaseWeaponType`, `SoundWeaponType`, `IsWeaponType`), `CWeaponInfo`'s table to `NUM_WEAPONTYPES` and
 `OrthrosExtras::LoadOrthrosWeapons` after the game's `weapon.dat`, the models made by `LoadOrthrosWeaponModels` before
@@ -1484,14 +1485,15 @@ planes and the garage (`AircraftDebug`, `GarageDebug`, published every 500 ms un
 only while a game is played (`gGameState`): between a game's end and the next one's start — the shared world left and
 joined again — the pools are deleted (`CPools::ShutDown`) and not made again yet, and that read of the freed pool
 crashed the page now and then ("memory access out of bounds", seen with the weapons over `revc-orthros-vext-fixes.patch`;
-test pages only). Checked with the mods' folder built with the weapons (`mods.py build`: the mods, the special vehicles
-and the weapons), on plus-r22 with this patch: `mmo-check --scenario newweapons,combat --admins` (290 s, 27/27) and
-`--scenario freenewweapons` (131 s, 15/15); and on plus-r22 with `revc-orthros-vext-fixes.patch` and this patch:
-`--scenario newweapons,basic,combat --admins` (404 s, 35/35: an AK-47's bullets and a double-barrelled shotgun's
-pellets hurt the other player, who sees the weapon in hand; the M16's grenade and an RPG-7's rocket kill a ped; a flare
-seen; the inventory; kept on the character when A leaves and joins again; B leaves and joins again; `combat`'s `fire`
-kills B) and `--scenario freenewweapons` (172 s, 15/15: the arsenal's 85, four given, saved, reloaded: kept;
-`data/proof/vice-city-new-weapons-2026-11-30/`). Not yet in a release.
+test pages only). Checked on `-plus-r26` with this patch and the mods' folder built with the weapons (`mods.py build`:
+the mods, the special vehicles, the more cars and the weapons; 2026-11-30): `mmo-check --scenario newweapons --admins`
+(302 s, 17/17: an AK-47's bullets and a double-barrelled shotgun's pellets hurt the other player, who sees the weapon in
+hand; the M16's grenade and an RPG-7's rocket kill a ped — each at its own place: a ped made where a blast had just
+killed one died in its fire now and then —; a flare seen; the inventory; kept on the character when A leaves and joins
+again), `--scenario basic,combat --admins` (8/8 and 10/10: B leaves and joins again; `combat`'s `fire` kills B) and
+`--scenario freenewweapons` (148 s, 15/15: the arsenal's 85, four given, saved, reloaded: kept); earlier on `-plus-r22`
+(`newweapons,combat` 27/27, `freenewweapons` 15/15) and on it with `revc-orthros-vext-fixes.patch` (`newweapons,basic,combat`
+35/35, `freenewweapons` 15/15); `data/proof/vice-city-new-weapons-2026-11-30/`. Not yet in a release.
 
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
@@ -2003,7 +2005,8 @@ the page starts it as any re3 version (no `modes`).
   **Orthros' weapons' data**: Orthros' mods' `data/orthros/weapons.dat` (UTF-8), a line a weapon — its type, the game's
   `weapon.dat` columns (its model by its name), then `model=` its model's number (6500-6699, past the game's
   6500 — `MODELINFOSIZE` raised to 6700 —; `mods.py build` and `check` refuse an added model's number, name or
-  dictionary twice, or one of the game's: the special vehicles' 6300-6304 and the weapons' first numbers met there once; the engine makes it as the IDE's `weap` lines do, before the streaming reads the CD images' directories, so no IDE of
+  dictionary twice, or one of the game's — every fragment's, a tool's too (`check` asks the tool's `models(spec)`:
+`more_cars.py`'s 5800-5901) —: the special vehicles' 6300-6304 and the weapons' first numbers met there once; the engine makes it as the IDE's `weap` lines do, before the streaming reads the CD images' directories, so no IDE of
   its own), `txd=`, `ifp=` (the animations' file its model needs), `draw=`, `base=` and `sound=` (an id of the game's
   weapons: `m4`, `colt45`, `rocketlauncher`…), `ammo=` (what the arsenal gives), `rounds=` (a launcher's), `special=`
   (`launcher`, `grenades`, `flare`, `homing`, `nails`, `powder`, `extinguisher`), `en=` and `fr=` (`_` for a space) —,

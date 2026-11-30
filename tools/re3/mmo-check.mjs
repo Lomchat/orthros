@@ -118,8 +118,8 @@
 //               the game going on with the minigun (photographed)
 //   newweapons  Orthros' weapons beyond the game's (orthros_weapons.cpp; needs --admins): each given from the arsenal
 //               (arsenalgive), seen in A's hand by B; an AK-47's bullets and a double-barrelled shotgun's pellets hurt B,
-//               the M16's grenade launcher (launcher) and an RPG-7 kill or hurt a ped made in front of A, the flare gun's
-//               flare seen by B; A's inventory shows them; A leaves and joins again: kept on its character
+//               the M16's grenade launcher (launcher) and an RPG-7 kill or hurt a ped made 12 m from A (each its own
+//               place), the flare gun's flare seen by B; A's inventory shows them; A leaves and joins again: kept on its character
 //   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
 //               car of its own on Ocean Drive — with --lang en,fr A's page in English, B's in French —, the figure shown
 //               at 0 at a stop, in its page's unit (mph, km/h), none on foot; its entry in B's Display page
@@ -2578,14 +2578,15 @@ async function main() {
         await check('newweapons', 'a double-barrelled shotgun\'s pellets hurt B', db.ok && pellets.ok, { type: typeOf.doublebarrel, shots: pellets.shots, health: [hp1, pellets.state?.health] });
         await healed();
         await A.cmd('look off');
-        // -- explosives at a ped made 12 m in front of A (B out of the way)
+        // -- explosives at a ped made 12 m from A (B out of the way, 25 m north), each at its own place: where a blast killed
+        // the last one its fire may still burn, and a ped made there died before the shot now and then
         await B.cmd(tpCommand(offset(PLACES.hotel, 0, 25)));
         await until(B, 60000, (s) => distance(s?.pos, offset(PLACES.hotel, 0, 25)) < 4);
-        async function target(label) {
-          await A.cmd('spawn civ 12 0');
+        async function target(label, at = '12 0') {
+          await A.cmd(`spawn civ ${at}`);
           const sp = await until(A, 90000, (s) => C(s).spawned && !C(s).spawned.dead);
           const aimed = sp.ok ? await lookAt(A, 'spawned', 4) : { ok: false };
-          if (!await check('newweapons', `a ped made 12 m in front of A (${label})`, sp.ok && aimed.ok, { spawned: C(sp.state).spawned ?? null, look: C(aimed.state).look ?? null })) return null;
+          if (!await check('newweapons', `a ped made 12 m from A (${label})`, sp.ok && aimed.ok, { spawned: C(sp.state).spawned ?? null, look: C(aimed.state).look ?? null })) return null;
           return C(sp.state).spawned;
         }
         const gl = await give(A, 'm16gl');
@@ -2600,14 +2601,14 @@ async function main() {
             { rounds: [before.launcherRounds, C(boom.state).launcherRounds], shots: C(boom.state).launcherShots, spawned: C(boom.state).spawned ?? null, Bseen: C(seen.state).seen ?? null });
         }
         const rpg = await give(A, 'rpg7');
-        const t2 = rpg.ok ? await target('RPG-7') : null;
+        const t2 = rpg.ok ? await target('RPG-7', '-12 0') : null;
         if (t2) {
           await A.cmd('fire');
           const boom = await until(A, 90000, (s) => C(s).spawned?.dead === true || (C(s).spawned?.health ?? t2.health) < t2.health || !C(s).spawned);
           await check('newweapons', 'an RPG-7\'s rocket: the ped killed or hurt', boom.ok, { lastFire: C(boom.state).lastFire ?? null, spawned: C(boom.state).spawned ?? null });
         }
         const flare = await give(A, 'flaregun');
-        if (flare.ok && await target('flare gun')) {
+        if (flare.ok && await target('flare gun', '0 -12')) {
           const p0 = C(await B.read()).seen?.projectiles ?? 0;
           await A.cmd('fire');
           const flew = await until(B, 60000, (s) => (C(s).seen?.projectiles ?? 0) > p0);
