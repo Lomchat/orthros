@@ -373,7 +373,9 @@ low|high|fence <radius>` (around the player, a place on the ground in front of s
 the heading to face it), `pedclimbtest` (the game's ped nearest the player put at the last `climbfind`'s place, jumping
 at its climb), its state under `move` ({ loaded, ducking, crouch (bCrouchWhenShooting), stance (the crouch's
 blend, -1 none), anim (the movements' strongest animation), camDrop, climbing, hanging, vault, pedState, climbs, hangs,
-vaults, rolls, crouchWalks, pedClimbs (the game's peds' climbs), last (the player's last climb: low|high|fence|
+vaults, rolls, rollKeys (the crouch or jump keys pressed during a roll: he stands up at its end), jumps (the player's
+jumps launched), airFrames (the last one's frames looking for a climb in the air), crouchWalks, pedClimbs (the game's
+peds' climbs), last (the player's last climb: low|high|fence|
 fencehigh), found, kind, h (`climbtest`'s), find: { count, kind, ok, pos, heading, h }, pedTests, pedFound, pos,
 standing, group (the
 movements' animation group), ids: { duck, std, first } (the crouch's stance's animation and group, the group's first

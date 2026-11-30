@@ -1,0 +1,111 @@
+diff --git a/src/extras/orthros_move.cpp b/src/extras/orthros_move.cpp
+index 1988a004..9e925f9a 100644
+--- a/src/extras/orthros_move.cpp
++++ b/src/extras/orthros_move.cpp
+@@ -63,6 +63,11 @@ static struct {
+ 	// what happened, for the checks
+ 	int climbs, hangs, vaults, rolls, crouchWalks, pedClimbs;
+ 	char lastClimb[16];
++	// the crouch or the jump key pressed during a roll (the player's controls are not read then): he stands up at its end
++	bool standAfterRoll;
++	int rollKeys;
++	// the player's jumps launched, and the frames of his last one in the air looking for something to climb
++	int jumps, airFrames;
+ } move;
+ 
+ // ---------------------------------------------------------------- the animations
+@@ -215,6 +220,22 @@ FinishRollCB(CAnimBlendAssociation *assoc, void *arg)
+ 	CrouchBase(ped);
+ }
+ 
++// A roll's end: the player's control back (Vice Extended's); the crouch or the jump key pressed during it stands him up
++// now - with the aim and a side key still held, Vice Extended's rolls follow one another, and the key was lost.
++static void
++EndRoll(CPed *ped)
++{
++	CPlayerPed::bDontAllowWeaponChange = false;
++	ped->RestorePreviousState();
++	if (ped->m_nPedState == PED_ROLL)
++		ped->SetIdle();
++	if (move.standAfterRoll && ped == FindPlayerPed() && ped->bIsDucking) {
++		ped->ClearDuck(true);
++		ped->bCrouchWhenShooting = false;
++	}
++	move.standAfterRoll = false;
++}
++
+ // The player's crouch (Vice Extended's CPlayerPed::ProcessCrouch).
+ static void
+ PlayerCrouch(CPlayerPed *ped)
+@@ -239,7 +260,7 @@ PlayerCrouch(CPlayerPed *ped)
+ 
+ 	if (ped->m_nPedState == PED_ROLL) {
+ 		if (!rolling)
+-			ped->RestorePreviousState();
++			EndRoll(ped);
+ 		return;
+ 	}
+ 	const bool aiming = ped->bIsAimingGun || pad->GetTarget();
+@@ -265,6 +286,7 @@ PlayerCrouch(CPlayerPed *ped)
+ 			ped->SetHeading(face);
+ 			CPlayerPed::bDontAllowWeaponChange = true;
+ 			ped->SetPedState(PED_ROLL);
++			move.standAfterRoll = false; // (a key kept by a roll ended otherwise - a death, a script - not this one's)
+ 			if (stance) {
+ 				stance->blendAmount = 0.0f;
+ 				stance->blendDelta = 0.0f;
+@@ -706,17 +728,23 @@ MoveProcess(CPed *ped)
+ 		CAnimBlendAssociation *l = Assoc(ped, ANIM_ORTHROS_CROUCH_ROLL_L), *r = Assoc(ped, ANIM_ORTHROS_CROUCH_ROLL_R);
+ 		const bool rolling = (l && l->blendDelta >= 0.0f && l->IsRunning()) || (r && r->blendDelta >= 0.0f && r->IsRunning());
+ 		if (!ped->bIsStanding || !rolling) {
+-			CPlayerPed::bDontAllowWeaponChange = false;
+-			ped->RestorePreviousState();
+-			if (ped->m_nPedState == PED_ROLL)
+-				ped->SetIdle();
++			EndRoll(ped);
+ 			if (!ped->bIsStanding) {
+ 				ped->ClearDuck();
+ 				ped->bCrouchWhenShooting = false;
+ 			}
++		} else if (ped == FindPlayerPed()) {
++			// (rolling still: the crouch or the jump key pressed now kept for the roll's end)
++			CPad *pad = CPad::GetPad(0);
++			if (pad->DuckJustDown() || pad->JumpJustDown()) {
++				move.standAfterRoll = true;
++				move.rollKeys++;
++			}
+ 		}
+ 	}
+ 	if (m.readyToClimb) {
++		if (ped == FindPlayerPed())
++			move.airFrames++;
+ 		CColPoint front, top, over;
+ 		if (ped->m_nPedState != PED_JUMP || ped->bIsStanding)
+ 			m.readyToClimb = false;
+@@ -794,6 +822,10 @@ MoveJumpAllowed(CPed *ped)
+ void
+ ClimbJumpLaunch(CPed *ped, CAnimBlendAssociation *launch)
+ {
++	if (ped == FindPlayerPed()) {
++		move.jumps++;
++		move.airFrames = 0;
++	}
+ 	CColPoint front, top, over;
+ 	if (launch && CanClimb(ped, front, top, over))
+ 		launch->blendDelta = 4.25f;
+@@ -1041,13 +1073,13 @@ MoveDebug()
+ 			}
+ 	OrthrosMmo::DebugAppend(",\"move\":{\"loaded\":%s,\"ducking\":%s,\"crouch\":%s,\"stance\":%.2f,\"anim\":\"%s\",\"camDrop\":%.2f,"
+ 	                        "\"climbing\":%s,\"hanging\":%s,\"vault\":%s,\"pedState\":%d,\"climbs\":%d,\"hangs\":%d,\"vaults\":%d,"
+-	                        "\"rolls\":%d,\"crouchWalks\":%d,\"pedClimbs\":%d,\"last\":\"%s\",\"found\":%d,\"kind\":\"%s\",\"h\":%.2f,"
++	                        "\"rolls\":%d,\"rollKeys\":%d,\"jumps\":%d,\"airFrames\":%d,\"crouchWalks\":%d,\"pedClimbs\":%d,\"last\":\"%s\",\"found\":%d,\"kind\":\"%s\",\"h\":%.2f,"
+ 	                        "\"find\":{\"count\":%d,\"kind\":\"%s\",\"ok\":%s,\"pos\":[%.2f,%.2f,%.2f],\"heading\":%.1f,\"h\":%.2f},"
+ 	                        "\"pedTests\":%d,\"pedFound\":%s,\"pos\":[%.2f,%.2f,%.2f],\"standing\":%s,\"group\":%d,\"ids\":{\"duck\":%d,\"std\":%d,\"first\":%d}}",
+ 	                        move.loaded ? "true" : "false", ped && ped->bIsDucking ? "true" : "false",
+ 	                        ped && ped->bCrouchWhenShooting ? "true" : "false", stance ? stance->blendAmount : -1.0f, main, move.camDrop,
+ 	                        m && m->climbing ? "true" : "false", m && m->hanging ? "true" : "false", m && m->vault ? "true" : "false",
+-	                        ped ? (int)ped->m_nPedState : -1, move.climbs, move.hangs, move.vaults, move.rolls, move.crouchWalks,
++	                        ped ? (int)ped->m_nPedState : -1, move.climbs, move.hangs, move.vaults, move.rolls, move.rollKeys, move.jumps, move.airFrames, move.crouchWalks,
+ 	                        move.pedClimbs, move.lastClimb, moveTest.found, moveTest.kind, moveTest.h, moveTest.finds, moveTest.findKind,
+ 	                        moveTest.findOk ? "true" : "false", moveTest.findPos.x, moveTest.findPos.y, moveTest.findPos.z,
+ 	                        moveTest.findHeading, moveTest.findH, moveTest.pedTests, moveTest.pedFound ? "true" : "false",

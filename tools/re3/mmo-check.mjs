@@ -3249,12 +3249,15 @@ async function main() {
         await sleep(300); await photo('freemove-roll');
         const rolled = await until(P, 30000, (s) => moveOf(s)?.rolls >= 1 && moveOf(s).ducking && !/roll/i.test(moveOf(s).anim));
         await check('freemove', 'crouched, aiming, a side key: a roll aside, crouched again after it', roll.ok && rolled.ok, { move: moveOf(rolled.state) });
+        // (the aim and the side key held on: Vice Extended's rolls may follow one another - the key pressed during one stands
+        // him up at its end, a few seconds at the test machine's frames)
         await P.cmd('movecrouch');
-        const up = await until(P, 20000, (s) => moveOf(s) && !moveOf(s).ducking && moveOf(s).stance < 0);
+        const up = await until(P, 90000, (s) => moveOf(s) && !moveOf(s).ducking && moveOf(s).stance < 0);
         await check('freemove', 'the crouch key again: standing up', up.ok, { move: moveOf(up.state) });
         // (the climbs: a place found on the ground in front of each kind, faced, the jump key)
         for (const kind of ['low', 'high', 'fence']) {
-          // (each looked for from the hotel's door, on the street)
+          // (each looked for from the hotel's door, on the street; the last climb over first)
+          await until(P, 120000, (s) => moveOf(s) && !moveOf(s).climbing);
           await P.cmd(`swimtp ${PLACES.hotel.join(' ')}`); await sleep(2500);
           const n = moveOf(await P.read())?.find?.count ?? 0;
           await P.cmd(`climbfind ${kind} 40`);
@@ -3264,15 +3267,17 @@ async function main() {
           await P.cmd(`swimtp ${f.pos.join(' ')}`); await sleep(1500); await P.cmd(`swimface ${f.heading}`); await sleep(1500);
           const before = moveOf(await P.read());
           await P.cmd('swimjump');
-          const started = await until(P, 20000, (s) => moveOf(s)?.climbs > before.climbs);
+          // (the climb's start: a few frames, half a minute at the test machine's slowest)
+          const started = await until(P, 60000, (s) => moveOf(s)?.climbs > before.climbs);
           await P.cmd(`swimface ${f.heading} 90`); await sleep(400); await photo(`freemove-climb-${kind}`);
           if (kind === 'high') {
-            const hang = await until(P, 20000, (s) => moveOf(s)?.hanging);
+            const hang = await until(P, 60000, (s) => moveOf(s)?.hanging);
             await photo('freemove-climb-hang');
             await check('freemove', 'a high wall: jumped up to its edge, hanging from it', hang.ok, { move: moveOf(hang.state), find: f });
             await P.cmd('swimjump');
           }
-          const done = await until(P, 30000, (s) => moveOf(s)?.climbs > before.climbs && !moveOf(s).climbing && moveOf(s).standing);
+          // (the high wall's pull-up: long under SwiftShader)
+          const done = await until(P, kind === 'high' ? 180000 : 60000, (s) => moveOf(s)?.climbs > before.climbs && !moveOf(s).climbing && moveOf(s).standing);
           const m = moveOf(done.state);
           const risen = m && before.pos ? m.pos[2] - before.pos[2] : 0;
           const ok = started.ok && done.ok && (kind === 'fence' ? distance(m.pos, before.pos) > 1.0 : risen > Math.min(0.5, f.h * 0.5));

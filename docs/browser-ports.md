@@ -1248,7 +1248,8 @@ drive-by, first person, its menus and keys, the GPS; `gamefiles/anim/orthros_vex
 `notices/ViceExtended-aiming.md`) on top of `-plus-r19`'s (2026-11-30). Checked by the session on the same tree (`aim`
 13/13, `vext` 15/17 and `freevext` 7/8 on plus-r19's base: the heavy weapons' aimed walk and the drive-by's shot
 missed at times, fixed next). Not installed alone: as built, `freemove` passed 11/14 on it (standing up after
-a roll and the low ledge's climb missed, under a third of a frame a second; to be looked at with the fixes).
+a roll and the low ledge's climb missed, under a third of a frame a second; the cause and its fix:
+`revc-orthros-vext-move-fixes.patch`, below).
 
 `revc-web-e312f97-plus-r21` adds `revc-orthros-mods.patch` (Orthros' mods: `data/orthros/mods.dat` and its archives
 before `gta3.img`, the garage's and the dressing's added entries from data files, unknown handling names, own wheels,
@@ -1279,6 +1280,24 @@ a second while playing): `mmo-check --scenario freelayout --width 1280 --height 
 an AZERTY page, the on-foot controls' page photographed) and `--scenario freekeys,freesearch` 23/23 (91 s; a US
 keyboard), as over plus-r19's before; `data/proof/vice-city-key-positions-2026-11-30/`. The planes' keys
 (`revc-orthros-special-vehicles.patch`) are the bound keys' state: read by their places as well.
+
+`revc-orthros-vext-move-fixes.patch` (2026-11-30) applies after `-plus-r24`'s twenty-six patches (checked on a fresh
+copy of the pinned sources), under `ORTHROS_EXTRAS`, in the movements' module (`src/extras/orthros_move.cpp`): **the
+crouch or the jump key pressed during a roll stands the player up at its end** (`EndRoll`; the state's
+`move.rollKeys`, and the player's jumps launched and their frames looking for a climb in the air: `move.jumps`,
+`move.airFrames`). The player's controls are not read in `PED_ROLL` (Vice Extended's as well), and with the aim and a
+side key held on, Vice Extended's rolls follow one another (plus-r19 too: `freemove`'s 1.5 s hold makes two): the key
+pressed in the second roll was lost — `freemove`'s "the crouch key again", whose check after the roll had seen the
+second roll's first frame (its animation still at nought: not named), then Space, the player still crouched, stood him
+up instead of jumping at the low ledge (Orthros' and Vice Extended's rule). A key-by-key trace of a run on plus-r24
+showed it: C injected in `PED_ROLL` and read by no one, Space read by `PlayerControlZelda` with `bIsDucking` set. The
+test's own misses, under a frame a second: the fence's Space while the high wall's pull-up still went on (read by no one
+in `PED_CLIMBING`; twice), the low and the high ledge's climbs' start waited 20 s (they climbed), once a fence's plain
+jump (no vault found in the air). `freemove` now waits up to 60 s for a climb's start, 90 s for the stand-up, 180 s for
+the high wall's pull-up, and for a climb's end before the next one. Checked on dev builds of the patch (scratch server,
+SwiftShader at 0-5 frames a second): `freemove` 15/15 in 363 s (the roll's check in the second roll again: C kept,
+`rollKeys` 1, he stood up at its end) and 15/15 in 400 s, `freevext` 9/9 in 104 s; the trace, the runs on plus-r24 and
+plus-r19: `data/proof/vice-city-vext-move-fixes-2026-11-30/`.
 
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
@@ -2007,8 +2026,9 @@ the page starts it as any re3 version (no `modes`).
     backward while aiming: `Crouch_Backward`), the follow camera lowered with him (0.6 m still, 0.3 m walking, 0.4 m
     aiming, eased: in `CCam::Process_FollowPedWithMouse`, as Vice Extended); aiming (the right mouse button, the game's
     target key) and a side key: a roll aside (`Crouch_Roll_L`, `Crouch_Roll_R`, the ped state `PED_ROLL`), crouched
-    again after it. He stands up with C, the jump key (no jump then), the sprint key, a fight with his fists or a
-    throw; never crouched with a heavy weapon or the chainsaw. The game's 60 s crouch timer is pushed back while the
+    again after it — the keys held on, the rolls follow one another, as in Vice Extended. He stands up with C, the jump
+    key (no jump then; either pressed during a roll stands him up at its end: `revc-orthros-vext-move-fixes.patch`), the
+    sprint key, a fight with his fists or a throw; never crouched with a heavy weapon or the chainsaw. The game's 60 s crouch timer is pushed back while the
     player crouches: he stays down until he stands up. The game's peds crouching walk crouched too (Vice Extended's "AI
     crouch").
   - **The climbs** (the jump key in front of it): a wall, a ledge or a low roof whose top is at most 2.25 m over the
