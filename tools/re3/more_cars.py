@@ -102,134 +102,8 @@ class Source:
                 if key in self.lower: return self.members[self.lower[key]]
         sys.exit(f'member {name} not found (have: {sorted(self.members)[:40]})')
 
-# ---------------------------------------------------------------- RenderWare chunks
-CONTAINERS = {0x3, 0x6, 0x7, 0x8, 0xE, 0xF, 0x10, 0x14, 0x15, 0x16, 0x1A}
-class Chunk:
-    __slots__ = ('type', 'version', 'data', 'kids')
-    def __init__(self, type, version, data=b'', kids=None):
-        self.type, self.version, self.data, self.kids = type, version, data, kids
-    def find(self, type): return [k for k in (self.kids or []) if k.type == type]
-def parse_chunks(buf, off=0, end=None, depth=0):
-    end = len(buf) if end is None else end; out = []
-    while off + 12 <= end:
-        t, s, v = struct.unpack_from('<III', buf, off); a = off + 12; b = min(a + s, end)
-        if t in CONTAINERS and depth < 12:
-            out.append(Chunk(t, v, kids=parse_chunks(buf, a, b, depth + 1)))
-        else:
-            out.append(Chunk(t, v, data=bytes(buf[a:b])))
-        off = b
-    return out
-def write_chunks(chunks):
-    out = bytearray()
-    for c in chunks:
-        body = write_chunks(c.kids) if c.kids is not None else c.data
-        out += struct.pack('<III', c.type, len(body), c.version) + body
-    return bytes(out)
-
-def rw_version(v):
-    return ((v >> 14 & 0x3FF00) + 0x30000) | (v >> 16 & 0x3F) if v & 0xFFFF0000 else v << 8
-
-class Dff:
-    """A clump's frames (names, local matrices, parents), atomics and geometries, editable in place."""
-    def __init__(self, data):
-        self.top = parse_chunks(data)
-        clumps = [c for c in self.top if c.type == 0x10]
-        if not clumps: raise ValueError('no clump')
-        self.clump = clumps[0]
-        fl = self.clump.find(0xE)[0]
-        st = fl.kids[0].data; n = struct.unpack_from('<i', st, 0)[0]
-        self.frames = []
-        exts = [c for c in fl.kids[1:] if c.type == 3]
-        for i in range(n):
-            o = 4 + 56 * i
-            rot = struct.unpack_from('<9f', st, o); pos = struct.unpack_from('<3f', st, o + 36)
-            parent = struct.unpack_from('<i', st, o + 48)[0]
-            name_chunk = None
-            if i < len(exts):
-                for k in exts[i].kids:
-                    if k.type == 0x253F2FE: name_chunk = k
-            self.frames.append({'rot': rot, 'pos': pos, 'parent': parent, 'nameChunk': name_chunk, 'ext': exts[i] if i < len(exts) else None})
-        gl = self.clump.find(0x1A)[0]
-        self.geometries = [g for g in gl.kids if g.type == 0xF]
-        self.atomics = []
-        for a in self.clump.find(0x14):
-            fi, gi = struct.unpack_from('<ii', a.kids[0].data, 0)
-            self.atomics.append({'frame': fi, 'geometry': gi, 'chunk': a})
-    def name(self, i):
-        c = self.frames[i]['nameChunk']
-        return c.data.split(b'\0')[0].decode('latin-1') if c else ''
-    def rename(self, i, new):
-        c = self.frames[i]['nameChunk']
-        if c is None:
-            c = Chunk(0x253F2FE, self.clump.version, b''); self.frames[i]['ext'].kids.append(c); self.frames[i]['nameChunk'] = c
-        c.data = new.encode('latin-1')
-    def world_pos(self, i):
-        """A frame's origin in the clump's space (the frames' rotations applied)."""
-        p = (0.0, 0.0, 0.0)
-        while i >= 0:
-            f = self.frames[i]; r = f['rot']
-            p = (p[0] * r[0] + p[1] * r[3] + p[2] * r[6] + f['pos'][0],
-                 p[0] * r[1] + p[1] * r[4] + p[2] * r[7] + f['pos'][1],
-                 p[0] * r[2] + p[1] * r[5] + p[2] * r[8] + f['pos'][2])
-            i = f['parent']
-        return p
-    def to_clump(self, i, v):
-        """A point of frame i's space in the clump's space."""
-        while i >= 0:
-            f = self.frames[i]; r = f['rot']
-            v = (v[0] * r[0] + v[1] * r[3] + v[2] * r[6] + f['pos'][0],
-                 v[0] * r[1] + v[1] * r[4] + v[2] * r[7] + f['pos'][1],
-                 v[0] * r[2] + v[1] * r[5] + v[2] * r[8] + f['pos'][2])
-            i = f['parent']
-        return v
-    def geometry_vertices(self, gi):
-        g = self.geometries[gi]; st = g.kids[0].data; v = rw_version(g.version)
-        fmt, ntri, nvert, nmorph = struct.unpack_from('<Iiii', st, 0)
-        if fmt & 0x01000000: return []
-        o = 16 + (12 if v < 0x34000 else 0)
-        ntex = (fmt >> 16) & 0xFF or (2 if fmt & 0x80 else (1 if fmt & 4 else 0))
-        if fmt & 8: o += 4 * nvert
-        o += 8 * nvert * ntex + 8 * ntri
-        hasv = struct.unpack_from('<i', st, o + 16)[0]; o += 24
-        return [struct.unpack_from('<3f', st, o + 12 * k) for k in range(nvert)] if hasv else []
-    def materials(self):
-        """Every material's Struct chunk (its colour at bytes 4-7)."""
-        out = []
-        for g in self.geometries:
-            for ml in g.find(0x8):
-                for m in ml.find(0x7): out.append(m.kids[0])
-        return out
-    def body_bounds(self):
-        """The body's box in the clump's space: every atomic but the damaged parts, the low details and the wheels."""
-        mn, mx = [1e9] * 3, [-1e9] * 3
-        for a in self.atomics:
-            n = self.name(a['frame']).lower(); par = self.frames[a['frame']]['parent']
-            pn = self.name(par).lower() if par >= 0 else ''
-            if '_dam' in n or '_vlo' in n or '_lo' in n.replace('_lod', '') or n.startswith('wheel') or pn.startswith('wheel'):
-                continue
-            for v in self.geometry_vertices(a['geometry']):
-                if max(abs(c) for c in v) > 50: continue  # (stray vertices no triangle uses, in some mods)
-                w = self.to_clump(a['frame'], v)
-                for k in range(3): mn[k] = min(mn[k], w[k]); mx[k] = max(mx[k], w[k])
-        return mn, mx
-    def collision(self):
-        """The COL data embedded in the clump's extension (the other games' models), or None."""
-        for e in self.clump.find(3):
-            for k in e.kids:
-                if k.type == 0x253F2FA: return k.data
-        return None
-    def drop_collision(self):
-        for e in self.clump.find(3): e.kids = [k for k in e.kids if k.type != 0x253F2FA]
-    def texture_names(self):
-        out = set()
-        for g in self.geometries:
-            for ml in g.find(0x8):
-                for m in ml.find(0x7):
-                    for t in m.find(0x6):
-                        st = t.find(0x2)
-                        if st: out.add(st[0].data.split(b'\0')[0].decode('latin-1').lower())
-        return out
-    def bytes(self): return write_chunks([self.clump])  # (the clump alone: some mods carry bytes after it)
+# ---------------------------------------------------------------- RenderWare chunks (rwfiles': one reader for every tool)
+Chunk, parse_chunks, write_chunks, rw_version, Dff = rw.Chunk, rw.parse_chunks, rw.write_chunks, rw.rw_version, rw.Dff
 
 def txd_textures(chunks):
     """{lower-case name: TextureNative chunk} of a texture dictionary."""
@@ -376,6 +250,13 @@ class Game:
             if sec == 'cars' and l:
                 w = [x.strip() for x in l.split(',')]
                 self.ide[w[1].lower()] = w
+        self.vehicle_txds = sorted({w[2].lower() for w in self.ide.values()} & {n[:-4] for n in self.dir if n.endswith('.txd')})
+        # (the textures any model finds when its own dictionary lacks them: the generic dictionary's)
+        self.generic = set()
+        for rel in ('models/generic.txd', 'models/generic/wheels.txd'):
+            if os.path.exists(self.path(rel)):
+                count, _, _, natives, _ = rw.txd_natives(open(self.path(rel), 'rb').read())
+                self.generic |= {rw.Texture(raw).key for raw, _ in natives[:count]}
         self.colours, self.carcols = [], {}
         sec = None
         for line in open(self.path('data/carcols.dat'), encoding='latin-1'):
@@ -487,12 +368,23 @@ def fragment(spec, installers, game_base, out, only=()):
                 if dff.name(i) == ren[0]: dff.rename(i, ren[1])
         dff_bytes = dff.bytes()
         txd_bytes = rw.txd_for_game(s.get(v['txd']), trim=True)
+        wanted = dff.wanted_textures()  # (its materials' and their environment maps')
         if v.get('sharedTxd'):
             # (the textures its model wants and its dictionary lacks: in the generic one, where the engine looks
             # for a texture a model's own dictionary has not — EXTENDED_PIPELINES' find callback)
             have = txd_textures(parse_chunks(txd_bytes)); shared = parse_chunks(rw.txd_for_game(s.get(v['sharedTxd']), trim=True))
             for n, c in txd_textures(shared).items():
-                if n in dff.texture_names() and n not in have: generic.setdefault(n, (c, shared[0].version))
+                if n in wanted and n not in have: generic.setdefault(n, (c, shared[0].version))
+        # (what it still asks for and would not find: from the game's dictionary of the vehicle it was made to replace,
+        # then its archive's other dictionaries — rwfiles.txd_completed, as the mods' tool does its vehicles')
+        own_txd = v['txd'].replace('\\', '/').lower()
+        stems = list(dict.fromkeys([v['ide'], os.path.splitext(os.path.basename(own_txd))[0]]))
+        candidates = [(f"the game's {n}.txd", game.model(n + '.txd')) for n in stems if n + '.txd' in game.dir]
+        candidates += [(k, data) for k, data in sorted(s.members.items()) if k.lower().endswith('.txd') and k.lower() != own_txd]
+        candidates += [(f"the game's {n}.txd", (lambda n=n: game.model(n + '.txd'))) for n in game.vehicle_txds if n not in stems]
+        txd_bytes, taken, missing = rw.txd_completed(txd_bytes, wanted, game.generic | set(generic), candidates)
+        if taken:
+            print(f"{m}: " + '; '.join(f'{n} from {w}' for n, w in taken))
         open(os.path.join(out, 'models', m + '.dff'), 'wb').write(dff_bytes)
         open(os.path.join(out, 'models', m + '.txd'), 'wb').write(txd_bytes)
         # its collision: the mod's own COL1, the other games' embedded one, else the replaced vehicle's fitted to it
@@ -534,6 +426,8 @@ def fragment(spec, installers, game_base, out, only=()):
                       'name': {'en': v['name'][0], 'fr': v['name'][1]}, 'kind': ORIGIN_NOTES.get(origin, 'real'),
                       'sound': v.get('role') or v['ide'], 'notes': ','.join(v.get('notes', [])),
                       **({'role': v['role'], 'patrol': bool(v.get('patrol'))} if v.get('role') else {}),
+                      'texturesFrom': [],  # (its dictionary completed here already)
+                      **({'texturesNowhere': v['texturesNowhere']} if v.get('texturesNowhere') else {}),
                       # (a heavy dictionary lightened by the mods' tool, as its Probe V12's: textures above 512 pixels
                       # halved to it, DXT with mipmaps — a car seldom covers 400 pixels of the screen)
                       **({'txdResize': {'size': 512, 'dxt': True, 'mips': True}} if len(txd_bytes) > 1500000 else {})})
