@@ -19,26 +19,28 @@
 //               (when the engine publishes `weather`), the teleport list
 //   garage      a car stored in a hideout by A, found there by B
 //   vehicles    the garage (its key, 1), everyone's: B (an ordinary player without --admins) opens its grid in the
-//               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card changes nothing
-//               (still cards: its picture's pixels, nothing selected nor framed, no model asked), its click makes that
-//               vehicle next to B, seen by A as a copy
+//               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, lit
+//               and framed, still (its picture's pixels the same over a second and a half, no model asked), C its next
+//               colours (its picture made again), its click makes that vehicle next to B, seen by A as a copy
 //   dressing    the dressing (its key, 2), everyone's: B opens its grid of skins in the shared world — not paused —, its
 //               first cards' pictures photographed before any hover, the "Women" button shows the women's skins, their
-//               cards' pictures made; the mouse over a card changes nothing (its picture still, nothing selected),
+//               cards' pictures made; the mouse over a card selects it, lit and framed, still (its picture's pixels),
 //               its click dresses B in it — the character's skin —, A sees B wear it
 //   scroll      the cards' grids scrolled to the pixel (orthros_cards.cpp; the dressing's grid, the longest, opened by B):
 //               a notch of the wheel glides to its target in real time (the glide held at 1.5 s: 63 % of the way then),
-//               notches add up, the scrollbar's thumb dragged moves it continuously, End and Home glide to the ends
-//               with the selected card whole (framed: the keys'); half way, lines cut at both edges (photographed); a
-//               card cut at an edge hovered (nothing selected, the frame gone at the click) then clicked: that skin worn
+//               the card the grid glided to under the still mouse selected, notches add up, the scrollbar's thumb
+//               dragged moves it continuously, End and Home glide to the ends with the selected card whole; half way,
+//               lines cut at both edges (photographed); a card cut at an edge hovered (selected, lit and framed; the
+//               mouse over its hidden part selects nothing) then clicked: that skin worn
 //   inventory   the inventory (Tab), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
 //               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
 //               front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
 //   arsenal     the arsenal (its key, 3), everyone's: B opens its grid in the shared world — not paused —, each kind's tab
 //               and heading tell the weapon B carries of it (a check and its name, a dash when none); a Kruger given
-//               (arsenalgive): shown at once; the assault rifles' tab clicked, the mouse over the M4's card changes
-//               nothing, its click gives B an M4 (150 rounds more), in its hand — the arsenal still open —, the rifles'
-//               tab telling the M4 in the same state; Left frames the Kruger's card (the keys' selection); seen in B's
+//               (arsenalgive): shown at once; the assault rifles' tab clicked, the mouse over the M4's card selects it,
+//               lit and framed, still (no model asked), its click gives B an M4 (150 rounds more), in its hand — the
+//               arsenal still open —, the rifles' tab telling the M4 in the same state; Left selects the Kruger's card
+//               (the keys', the mouse still); seen in B's
 //               hand by A; B leaves and joins again: the M4 kept
 //   godmode     GODMODE (--admins: the cheats, hit and godhurt are an administrator's): typed by A, on; B's hits applied
 //               by A's engine without damage; the game's damage done to A (godhurt: a bullet, a blast, a fire, a 12 m
@@ -81,10 +83,10 @@
 //               selects a marker, V shows the list with that row, Down and Enter move the player to the next one; opened
 //               again: the list (the view kept), Esc closes it (photographed: --width 1280 --height 720 for the owner's)
 //   freevehicles alone, in the free mode as freemode starts it: 1 opens the garage's grid over the paused game, the
-//               pictures of the cards shown made all the same, the mouse over a card changes nothing (its picture's pixels
-//               the same), what is special under the cards (none under the Banshee's, four-wheel drive under the Comet's; the
+//               pictures of the cards shown made all the same, the mouse over a card selects it, lit and framed, still
+//               (its picture's pixels the same), what is special under the cards (none under the Banshee's, four-wheel drive under the Comet's; the
 //               emergency tab: the Rhino's cannon, proof and blast, the fire truck's water cannon; the Voodoo's
-//               hydraulics), Right frames the next card (the keys'), C makes its picture again in its next colours, S
+//               hydraulics), Right selects the next card (the keys'), C makes its picture again in its next colours, S
 //               ordering by top speed, V the list — its preview turning — and back (photographed: --width 1280
 //               --height 720 for the owner's)
 //   freedressing alone, in the free mode: 2 opens the dressing's grid of skins over the paused game, the city's people's
@@ -96,7 +98,7 @@
 //               the player put on it takes it again (its rounds)
 //   freearsenal alone, in the free mode: 3 opens the arsenal's grid over the paused game, 33 weapons, the pictures of
 //               the cards shown made, each kind's tab and heading telling the weapon carried of it (photographed); the
-//               melee tab: 11 weapons, the brass knuckles among them; the heavy weapons' tab clicked, the mouse over the minigun's card changes nothing, its click gives it (500
+//               melee tab: 11 weapons, the brass knuckles among them; the heavy weapons' tab clicked, the mouse over the minigun's card selects it (lit, still), its click gives it (500
 //               rounds more, in hand, its tab telling it at once) and the grid stays; S orders by damage; Esc closes it,
 //               the game going on with the minigun (photographed)
 //   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
@@ -1583,8 +1585,8 @@ async function main() {
       },
       async vehicles() {
         // (the garage is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
-        // it; it opens on its grid of cards; a tab clicked shows its kind's, the mouse over a card selects it, its click
-        // makes it — as soon as its model is loaded —; the vehicle is replicated as any other)
+        // it; it opens on its grid of cards; a tab clicked shows its kind's, the mouse over a card selects it — C acts on
+        // it —, its click makes it — as soon as its model is loaded —; the vehicle is replicated as any other)
         for (const c of [A, B]) await c.cmd('teleport 0'); // (the teleport list, everyone's: both at its first place)
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         await B.page.mouse.move(4, 4); // (over no card: its pictures photographed as made)
@@ -1600,8 +1602,18 @@ async function main() {
         if (!await check('vehicles', 'the motorbikes\' tab clicked shows their cards', bikes.ok,
           { tab: garageOf(bikes.state)?.tab, cards: (garageOf(bikes.state)?.cards ?? []).map((c) => c[0]) })) return;
         const gb = garageOf(bikes.state), bike = [cardOf(bikes.state, 'freeway'), ...gb.cards].find((c) => c && c[0] !== gb.selected);
-        const still = await hoverStill(B, garageOf, bike, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
-        await check('vehicles', `the mouse over a card (${bike?.[0]}) changes nothing: its picture still, nothing selected nor framed, no model asked`, still.ok, still.detail);
+        const lit = await hoverLit(B, garageOf, bike, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
+        await check('vehicles', `the mouse over a card (${bike?.[0]}) selects it, lit and framed; its picture still, no model asked`, lit.ok, lit.detail);
+        // (C: the next colours of the card under the mouse, its picture made again)
+        const c0 = garageOf(await B.read());
+        await B.cmd('key C');
+        const painted = await until(B, 60000, (s) => garageOf(s)?.selected === bike?.[0] && String(garageOf(s)?.colours) !== String(c0?.colours) &&
+          garageOf(s)?.pictures?.made > c0?.pictures?.made && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        await check('vehicles', `C on the card under the mouse (${bike?.[0]}): its next colours, its picture made again`, painted.ok,
+          { selected: garageOf(painted.state)?.selected, colours: [c0?.colours, garageOf(painted.state)?.colours], made: [c0?.pictures?.made, garageOf(painted.state)?.pictures?.made] });
+        // (clicked where it is now: C shows it whole, the grid may have glided under the mouse)
+        const there = cardOf(painted.state ?? await B.read(), bike?.[0]);
+        if (there) await mouseOn(B, garageOf(painted.state ?? await B.read()), there.slice(1));
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const made = await until(B, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === bike?.[0] && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
         if (!await check('vehicles', 'its click makes it next to B', made.ok && distance(garageOf(made.state)?.last?.pos, made.state?.pos) < 12,
@@ -1629,7 +1641,12 @@ async function main() {
         // -- a notch of the wheel, the glide held at 1.5 s (followed at the test machine's few frames a second)
         await B.cmd('cardsease 1500');
         await until(B, 10000, (s) => scrollOf(s)?.ease === 1500);
-        await at(g0.screen[0] * 0.5, (area[0] + area[1]) / 2); await sleep(500);
+        // (the mouse at the area's middle, over the first column's cards — it selects the card under it —, then the
+        // selection taken back to the first card: the glide's own selection seen after the notch)
+        const mx = g0.cards?.[0] ? (g0.cards[0][1] + g0.cards[0][3]) / 2 : g0.screen[0] * 0.5, my = (area[0] + area[1]) / 2;
+        await at(mx, my); await sleep(500);
+        await B.cmd('dressingpick player');
+        await until(B, 10000, (s) => dressOf(s)?.selected === 'player');
         const at0 = scrollOf(await B.read()).at;
         await B.page.mouse.wheel(0, 100);
         const samples = [];
@@ -1653,6 +1670,13 @@ async function main() {
         await check('scroll', 'a notch of the wheel: its target at once, glided to smoothly in real time (the way left shrinking by exp(-dt / 1.5 s))',
           notch > 20 && last.at === last.target && monotonic && between.length >= 2 && pairs.length >= 1 && pairs.every((p) => Math.abs(p.left - p.expected) < 0.03),
           { notchPx: notch, intermediate: between.map((x) => x.at), pairs });
+        // -- the grid glided under the still mouse: the card now under it selected (the first card's no more)
+        await sleep(600);
+        const gw = dressOf(await B.read());
+        const under = (gw?.cards ?? []).find((c) => mx >= c[1] && mx <= c[3] && my >= c[2] && my <= c[4]);
+        if (under && under[0] !== 'player')
+          await check('scroll', `the grid glided under the still mouse: the card now under it (${under[0]}) selected`, gw.selected === under[0], { selected: gw.selected, under: under[0] });
+        else await skip('scroll', 'the card the grid glided to under the mouse selected', under ? 'the first card under the mouse' : 'the mouse between two lines');
         // -- notches add up: two more at once, from the target (not from where the glide is)
         const before = scrollOf(await B.read()).target;
         await B.page.mouse.wheel(0, 100); await B.page.mouse.wheel(0, 100);
@@ -1684,9 +1708,9 @@ async function main() {
         const end = await until(B, 15000, (s) => scrollOf(s)?.target === scrollOf(s)?.max && settled(s) && !!dressOf(s)?.placeOf);
         const full = (g) => Math.max(...(g?.cards ?? []).map((c) => c[4] - c[2]));
         const pe = dressOf(end.state)?.place ?? [0, 0, 0, 0];
-        await check('scroll', 'End: glided to the end, the last card selected — framed, the keys\' — and shown whole',
-          end.ok && dressOf(end.state)?.keyed === true && near(pe[3] - pe[1], full(dressOf(end.state)), 1) && pe[3] <= area[1] + 0.5,
-          { scroll: scrollOf(end.state), selected: dressOf(end.state)?.selected, keyed: dressOf(end.state)?.keyed, place: pe });
+        await check('scroll', 'End: glided to the end, the last card selected and shown whole',
+          end.ok && near(pe[3] - pe[1], full(dressOf(end.state)), 1) && pe[3] <= area[1] + 0.5,
+          { scroll: scrollOf(end.state), selected: dressOf(end.state)?.selected, place: pe });
         await B.cmd('key HOME');
         const home = await until(B, 15000, (s) => scrollOf(s)?.target === 0 && settled(s) && dressOf(s)?.selected === 'player');
         await check('scroll', 'Home: glided back to the start, the first card selected', home.ok, { scroll: scrollOf(home.state), selected: dressOf(home.state)?.selected });
@@ -1716,9 +1740,18 @@ async function main() {
         const g = dressOf(half), f = full(g);
         const pick = [...cutBottom, ...cutTop].find((c) => c[4] - c[2] >= f * 0.25 && c[0] !== g.worn && c[0] !== g.selected);
         if (!pick) return skip('scroll', 'a cut card hovered then clicked', 'no cut card a quarter shown');
-        const still = await hoverStill(B, dressOf, pick, () => true, { pixels: false, keyed: true });
-        await check('scroll', `the mouse over a card cut at an edge (${pick[0]}, ${Math.round((pick[4] - pick[2]) / f * 100)} % shown) changes nothing`, still.ok,
-          { ...still.detail, card: pick });
+        const lit = await hoverLit(B, dressOf, pick);
+        await check('scroll', `the mouse over a card cut at an edge (${pick[0]}, ${Math.round((pick[4] - pick[2]) / f * 100)} % shown) selects it, lit and framed`, lit.ok,
+          { ...lit.detail, card: pick });
+        // (the mouse over a card's hidden part — above the area, a line cut at its top —: nothing selected there)
+        const hidden = (dressOf(await B.read())?.cards ?? []).find((c) => near(c[2], area[0], 0.6) && c[4] - c[2] < f - 1 && c[0] !== pick[0]);
+        if (hidden) {
+          const s0 = scrollOf(await B.read()).stamp;
+          await at((hidden[1] + hidden[3]) / 2, area[0] - 3);
+          const seen = await until(B, 15000, (s) => scrollOf(s)?.stamp > s0 + 1000);
+          await check('scroll', `the mouse over a cut card's hidden part (${hidden[0]}, above the area) selects nothing`, seen.ok && dressOf(seen.state)?.selected === pick[0],
+            { selected: dressOf(seen.state)?.selected, card: hidden });
+        } else await skip('scroll', 'the mouse over a cut card\'s hidden part selects nothing', 'no card cut at the top');
         // (the click on its middle where it is now: a notch of the wheel read late — a frame a second here — may have
         // moved the grid since it was picked)
         const now = (dressOf(await B.read())?.cards ?? []).find((c) => c[0] === pick[0]);
@@ -1731,7 +1764,7 @@ async function main() {
       async dressing() {
         // (the dressing is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
         // it; its grid opens on every skin; the "Women" button shows the women's, their pictures made; the mouse over a
-        // card turns its skin, its click dresses B in it — the character's skin, told to the others: A sees B wear it)
+        // card selects it, still, its click dresses B in it — the character's skin, told to the others: A sees B wear it)
         const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
         for (const c of [A, B]) await c.cmd('teleport 0');
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
@@ -1757,8 +1790,8 @@ async function main() {
         await check('dressing', 'the pictures of the cards shown made', pictured.ok, { pictures: dressOf(pictured.state)?.pictures, seconds: Math.round((Date.now() - started) / 1000) });
         await photo('dressing-women');
         const g = dressOf(pictured.state ?? women.state), pick = g.cards.slice(1).find((c) => !same(c[0], g.worn) && !same(c[0], g.selected)) ?? g.cards[0];
-        const still = await hoverStill(B, dressOf, pick);
-        await check('dressing', `the mouse over a card (${pick[0]}) changes nothing: its picture still, nothing selected`, still.ok, still.detail);
+        const lit = await hoverLit(B, dressOf, pick);
+        await check('dressing', `the mouse over a card (${pick[0]}) selects it, lit and framed; its picture still, no picture made`, lit.ok, lit.detail);
         await photo('dressing-hover');
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const worn = await until(B, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && same(dressOf(s)?.worn, pick[0]) && same(s?.me?.skin, pick[0]));
@@ -2063,8 +2096,8 @@ async function main() {
         const rifles = await until(B, 30000, (s) => arsenalOf(s)?.tab === RIFLES && arsenalCard(s, 'm4'));
         if (!await check('arsenal', 'the assault rifles\' tab clicked shows their cards', rifles.ok,
           { tab: arsenalOf(rifles.state)?.tab, cards: (arsenalOf(rifles.state)?.cards ?? []).map((c) => c[0]) })) return;
-        const still = await hoverStill(B, arsenalOf, arsenalCard(rifles.state, 'm4'));
-        await check('arsenal', 'the mouse over a card (M4) changes nothing: its picture still, nothing selected nor framed', still.ok, still.detail);
+        const lit = await hoverLit(B, arsenalOf, arsenalCard(rifles.state, 'm4'), (a, b) => JSON.stringify(b?.models) === JSON.stringify(a?.models));
+        await check('arsenal', 'the mouse over a card (M4) selects it, lit and framed; its picture still, no model asked', lit.ok, lit.detail);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const given = await until(B, 30000, (s) => s?.weapon === M4 && carried(s, M4) >= Math.max(0, before) + 150 && arsenalOf(s)?.open === true &&
           kindOf(s, RIFLES)?.carried === 'm4' && kindOf(s, RIFLES)?.tabNote === 'm4');
@@ -2072,11 +2105,11 @@ async function main() {
           given.ok,
           { weapon: given.state?.weapon, weapons: given.state?.weapons, before, last: arsenalOf(given.state)?.last, open: arsenalOf(given.state)?.open,
             rifles: kindOf(given.state, RIFLES) })) return;
-        // (the keys move a selection, framed: Left from the M4, the Kruger)
+        // (the keys move the selection, the mouse still over the M4: Left, the Kruger)
         await B.cmd('key LEFT');
-        const keyed = await until(B, 15000, (s) => arsenalOf(s)?.keyed === true && arsenalOf(s)?.selected === 'ruger' && arsenalOf(s)?.placeOf === 'ruger');
-        await check('arsenal', 'Left: the Kruger\'s card selected and framed (the keys\')', keyed.ok,
-          { selected: arsenalOf(keyed.state)?.selected, keyed: arsenalOf(keyed.state)?.keyed, placeOf: arsenalOf(keyed.state)?.placeOf });
+        const keyed = await until(B, 15000, (s) => arsenalOf(s)?.selected === 'ruger' && arsenalOf(s)?.placeOf === 'ruger');
+        await check('arsenal', 'Left: the Kruger\'s card selected (the keys\', the mouse still)', keyed.ok,
+          { selected: arsenalOf(keyed.state)?.selected, placeOf: arsenalOf(keyed.state)?.placeOf });
         await B.cmd('key ESC');
         const closed = await until(B, 20000, (s) => arsenalOf(s)?.open === false);
         const seen = await until(A, 60000, (s) => playerIn(s, B.name)?.weapon === M4 && playerIn(s, B.name)?.weaponShown === true);
@@ -2290,19 +2323,19 @@ async function main() {
         await check('freevehicles', 'under the cards, what is special: nothing under the Banshee\'s, four-wheel drive under the Comet\'s', clean === '' && comet === '4wd', { banshee: clean, comet });
         await photo('garage-grid');
         const g0 = garageOf(pictured.state), pick = cardOf(pictured.state, 'infernus') ?? g0?.cards?.find((c) => c[0] !== g0.selected);
-        const still = await hoverStill(P, garageOf, pick, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
-        await check('freevehicles', `the mouse over a card (${pick?.[0]}) changes nothing: its picture still, nothing selected nor framed, no model asked`, still.ok, still.detail);
+        const lit = await hoverLit(P, garageOf, pick, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
+        await check('freevehicles', `the mouse over a card (${pick?.[0]}) selects it, lit and framed; its picture still, no model asked`, lit.ok, lit.detail);
         await photo('garage-grid-hover');
-        // (the keys' selection framed — Right: the next card —; C, its next colours: its picture made again)
+        // (the keys move the selection — Right: the next card —; C, its next colours: its picture made again)
         const s0 = garageOf(await P.read()), order = (s0?.cards ?? []).map((c) => c[0]), next = order[order.indexOf(s0?.selected) + 1];
         await P.cmd('key RIGHT');
-        const keyed = await until(P, 20000, (s) => garageOf(s)?.keyed === true && garageOf(s)?.selected === next && garageOf(s)?.placeOf === next);
+        const keyed = await until(P, 20000, (s) => garageOf(s)?.selected === next && garageOf(s)?.placeOf === next);
         const k0 = garageOf(keyed.state ?? await P.read());
         await P.cmd('key C');
         const painted = await until(P, 60000, (s) => garageOf(s)?.pictures?.made > k0.pictures.made && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown &&
           String(garageOf(s)?.colours) !== String(k0.colours));
-        await check('freevehicles', `Right: the next card (${next}) selected and framed; C: its next colours, its picture made again`, keyed.ok && painted.ok,
-          { selected: garageOf(keyed.state)?.selected, keyed: garageOf(keyed.state)?.keyed, colours: [k0.colours, garageOf(painted.state)?.colours],
+        await check('freevehicles', `Right: the next card (${next}) selected; C: its next colours, its picture made again`, keyed.ok && painted.ok,
+          { selected: garageOf(keyed.state)?.selected, colours: [k0.colours, garageOf(painted.state)?.colours],
             made: [k0.pictures?.made, garageOf(painted.state)?.pictures?.made] });
         await photo('garage-grid-keyed');
         // (the police, rescue and army tab clicked: the Rhino's cannon, proof and blast, the fire truck's water cannon;
@@ -2365,8 +2398,8 @@ async function main() {
         const heavy = await until(P, 30000, (s) => arsenalOf(s)?.tab === HEAVY && arsenalCard(s, 'minigun') && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
         if (!await check('freearsenal', 'the heavy weapons\' tab clicked shows their cards', heavy.ok,
           { tab: arsenalOf(heavy.state)?.tab, cards: (arsenalOf(heavy.state)?.cards ?? []).map((c) => c[0]) })) return;
-        const still = await hoverStill(P, arsenalOf, arsenalCard(heavy.state, 'minigun'));
-        await check('freearsenal', 'the mouse over a card (minigun) changes nothing: its picture still, nothing selected nor framed', still.ok, still.detail);
+        const lit = await hoverLit(P, arsenalOf, arsenalCard(heavy.state, 'minigun'), (a, b) => JSON.stringify(b?.models) === JSON.stringify(a?.models));
+        await check('freearsenal', 'the mouse over a card (minigun) selects it, lit and framed; its picture still, no model asked', lit.ok, lit.detail);
         await photo('arsenal-heavy-hover');
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
         const given = await until(P, 30000, (s) => arsenalOf(s)?.held === MINIGUN && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.last?.weapon === 'minigun' &&
@@ -2462,8 +2495,8 @@ async function main() {
       const gs = garageOf(sabre.state);
       const first = names(gs)[0];
       await check(scenario, 'garage: F gives the field the focus (its "f" not written); "sabre" typed — its S written, the order kept —: the Sabre and the Sabre Turbo, the first selected',
-        gf.ok && sabre.ok && gs.sort === sort && String(names(gs).sort()) === 'sabre,sabretur' && gs.selected === first && gs.keyed === true,
-        { search: gs?.search, sort: [sort, gs?.sort], cards: names(gs), selected: gs?.selected, keyed: gs?.keyed });
+        gf.ok && sabre.ok && gs.sort === sort && String(names(gs).sort()) === 'sabre,sabretur' && gs.selected === first,
+        { search: gs?.search, sort: [sort, gs?.sort], cards: names(gs), selected: gs?.selected });
       await photo(`${scenario}-garage-sabre`);
       await P.page.keyboard.press('Enter');
       const made = await until(P, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === first);
@@ -2521,7 +2554,7 @@ async function main() {
       const back = await until(P, 60000, (s) => arsenalOf(s)?.search?.text === query && arsenalOf(s)?.search?.results === expected.length && arsenalOf(s)?.cards?.length > 1);
       const order = names(arsenalOf(back.state)), second = order[1];
       await P.page.keyboard.press('ArrowRight');
-      const moved = await until(P, 30000, (s) => arsenalOf(s)?.selected === second && arsenalOf(s)?.keyed === true);
+      const moved = await until(P, 30000, (s) => arsenalOf(s)?.selected === second);
       await P.page.keyboard.press('Enter');
       const given = await until(P, 60000, (s) => arsenalOf(s)?.last?.weapon === second && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.open === true && arsenalOf(s)?.search?.text === query);
       await check(scenario, `arsenal: Backspace finds them again; Right selects the second (${second}), Enter gives it — the grid still open, the search kept`,
@@ -2638,41 +2671,54 @@ async function main() {
       const ok = kinds.length === 9 && kinds.every((k) => k.tabNote === k.carried) && headings.length > 0 && headings.every((k) => k.heading === k.carried);
       return { ok, detail: { kinds } };
     };
+    /** the share of a photograph's pixels of the cards' pink (orthros_cards.cpp's PINK: 255, 150, 225 — the selection's frame) */
+    const pinkShare = (p) => {
+      let n = 0;
+      for (let i = 0; i < p.data.length; i += 4) if (p.data[i] > 200 && p.data[i + 1] > 100 && p.data[i + 1] < 200 && p.data[i + 2] > 170) n++;
+      return n / Math.max(1, p.data.length / 4);
+    };
     /**
-     * the mouse put over a card — its lower part: the cursor clear of its picture's top —: nothing changes. The top of
-     * its picture photographed before and after a second of the engine's frames under the mouse (pixels: the share of
-     * them changed by more than 40 in a channel, under 1 % — a model turning there changes far more —, unless `pixels`
-     * false), the grid's state the same: nothing selected, the selection's frame as it was (`keyed`: the keys' frame
-     * kept), no picture made — the pictures around made first — and `extra(before, after)`, the caller's (no model
-     * asked)
+     * the mouse put over a card — its lower part: the cursor clear of its picture's top —: that card selected, lit and
+     * framed, still. Strips across its left and right edges photographed before and after (the frame: pink after, not
+     * before unless it was selected already); the top of its picture photographed once it is lit and again after a second
+     * and a half of the engine's frames (pixels: the share of them changed by more than 40 in a channel, under 1 % — a
+     * model turning there changes far more —); no picture made nor on its way meanwhile (the pictures around made first:
+     * no model asked for the hover) and `extra(before, after)`, the caller's
      */
-    async function hoverStill(c, of, card, extra = () => true, { pixels = true, keyed = false } = {}) {
+    async function hoverLit(c, of, card, extra = () => true) {
       if (!card) return { ok: false, detail: { why: 'no card' } };
-      // (the pictures of the cards shown and around them made first: none on its way while the mouse is over the card)
-      const idle = await until(c, 60000, (s) => of(s)?.pictures?.loading === 0 && of(s).pictures.shownReady === of(s).pictures.shown);
-      const before = idle.state ?? await c.read(), g0 = of(before);
+      // (the pictures of the cards shown and around them made first: none on its way while the mouse is over the card;
+      // the grid still — a notch of the wheel read late, a frame a second here, moves it —, the card where it is now)
+      const idle = await until(c, 60000, (s) => of(s)?.pictures?.loading === 0 && of(s).pictures.shownReady === of(s).pictures.shown &&
+        of(s)?.scroll?.at === of(s)?.scroll?.target);
+      const before = idle.state ?? await c.read(), g0 = of(before), now = (g0?.cards ?? []).find((x) => x[0] === card[0]);
+      if (!now) return { ok: false, detail: { why: 'the card not shown any more', card: card[0] } };
       const box = await c.page.locator('#canvas').boundingBox(), sx = box.width / g0.screen[0], sy = box.height / g0.screen[1];
-      const [l, t, r, b] = card.slice(1), h = b - t;
-      const clip = { x: box.x + (l + (r - l) * 0.06) * sx, y: box.y + (t + h * 0.04) * sy, width: (r - l) * 0.88 * sx, height: h * 0.34 * sy };
+      const [l, t, r, b] = now.slice(1), h = b - t;
+      const clip = (x0, y0, x1, y1) => ({ x: box.x + x0 * sx, y: box.y + y0 * sy, width: (x1 - x0) * sx, height: (y1 - y0) * sy });
+      const picture = clip(l + (r - l) * 0.06, t + h * 0.04, r - (r - l) * 0.06, t + h * 0.38);
+      const sides = [clip(l - 1, t + h * 0.3, l + 3, t + h * 0.7), clip(r - 3, t + h * 0.3, r + 1, t + h * 0.7)];
       const meter = (hidden) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
-      const shot = async () => { await meter(true); try { return decodePng(new Uint8Array(await c.page.screenshot({ clip, timeout: 20000 }))); } finally { await meter(false); } };
-      const p0 = pixels ? await shot() : null;
+      const shot = async (area) => { await meter(true); try { return decodePng(new Uint8Array(await c.page.screenshot({ clip: area, timeout: 20000 }))); } finally { await meter(false); } };
+      const framed = async () => { let least = 1; for (const side of sides) least = Math.min(least, pinkShare(await shot(side))); return +least.toFixed(2); };
+      const frame0 = await framed();
       await mouseOn(c, g0, [l, t + h * 0.8, r, t + h * 0.9]);
-      const moved = (await c.read()), stamp = of(moved)?.scroll?.stamp ?? 0;
-      const drawn = await until(c, 20000, (s) => (of(s)?.scroll?.stamp ?? 0) > stamp + 1000);
-      const after = drawn.state ?? await c.read(), g1 = of(after);
-      let share = null;
-      if (pixels) {
-        const p1 = await shot();
-        let changed = 0;
-        for (let i = 0; i < p0.data.length; i += 4)
-          if (Math.abs(p0.data[i] - p1.data[i]) > 40 || Math.abs(p0.data[i + 1] - p1.data[i + 1]) > 40 || Math.abs(p0.data[i + 2] - p1.data[i + 2]) > 40) changed++;
-        share = +(changed / Math.max(1, p0.data.length / 4)).toFixed(4);
-      }
-      const ok = drawn.ok && g1?.selected === g0.selected && g1?.keyed === (keyed ? g0.keyed : false) && g1?.pictures?.made === g0.pictures?.made &&
-        (!pixels || share < 0.01) && !!extra(g0, g1);
-      return { ok, detail: { card: card[0], selected: [g0.selected, g1?.selected], keyed: [g0.keyed, g1?.keyed], made: [g0.pictures?.made, g1?.pictures?.made],
-        pixelsChanged: share, framesDrawn: drawn.ok } };
+      const lit = await until(c, 20000, (s) => of(s)?.selected === card[0] && of(s)?.placeOf === card[0]);
+      // (drawn lit — half a second of the engine's frames since —, then a second and a half more)
+      const stamp = of(lit.state ?? await c.read())?.scroll?.stamp ?? 0;
+      const drawn = await until(c, 20000, (s) => (of(s)?.scroll?.stamp ?? 0) > stamp + 500);
+      const frame1 = await framed(), p0 = await shot(picture), stamp0 = of(await c.read())?.scroll?.stamp ?? 0;
+      const later = await until(c, 20000, (s) => (of(s)?.scroll?.stamp ?? 0) > stamp0 + 1500);
+      const p1 = await shot(picture);
+      const g1 = of(later.state ?? await c.read());
+      let changed = 0;
+      for (let i = 0; i < p0.data.length; i += 4)
+        if (Math.abs(p0.data[i] - p1.data[i]) > 40 || Math.abs(p0.data[i + 1] - p1.data[i + 1]) > 40 || Math.abs(p0.data[i + 2] - p1.data[i + 2]) > 40) changed++;
+      const share = +(changed / Math.max(1, p0.data.length / 4)).toFixed(4);
+      const ok = lit.ok && drawn.ok && later.ok && g1?.selected === card[0] && frame1 >= 0.2 && (g0.selected === card[0] || frame0 < 0.05) &&
+        g1?.pictures?.made === g0.pictures?.made && g1?.pictures?.loading === 0 && share < 0.01 && !!extra(g0, g1);
+      return { ok, detail: { card: card[0], selected: [g0.selected, g1?.selected], framed: [frame0, frame1], made: [g0.pictures?.made, g1?.pictures?.made],
+        pixelsChanged: share, framesDrawn: drawn.ok && later.ok } };
     }
     /** the mouse moved onto the middle of a place the engine drew ([left, top, right, bottom] in its pixels) */
     async function mouseOn(c, g, place) {

@@ -1,0 +1,553 @@
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+index 33c47c7..b79f259 100644
+--- a/src/extras/orthros_arsenal.cpp
++++ b/src/extras/orthros_arsenal.cpp
+@@ -6,8 +6,8 @@
+ //     rate of fire as bars against the arsenal's best —, every one or a kind's (the tabs above: melee, pistols,
+ //     submachine guns, shotguns, assault rifles, sniper rifles, heavy weapons, explosives and thrown ones, other), by
+ //     name (by kind first, under their headings, when every weapon is shown), by damage, range or rate of fire (S, or
+-//     the buttons); still cards (the owner's wish, 2026-11-30): the card under the mouse drawn as any other, the one
+-//     chosen with the keys framed;
++//     the buttons); the card under the mouse, or chosen with the keys, lit and framed; still cards (the owner's wish,
++//     2026-11-30: no weapon turning in the grid);
+ //   - the weapon the player carries of each kind (one a kind: the game's weapon slots; the melee kind two, the brass
+ //     knuckles' being the bare hands' slot) after its heading's name — a check and its name, a dash when none — and a
+ //     check in its tab, as the player's weapons are each frame;
+@@ -699,7 +699,7 @@ static int32 GridOrder(int32 *out, int32 max);
+ static void GridHeading(int32 id, wchar *out, int32 size);
+ static void HeadingNote(int32 id, float x, float top, float bottom);
+ static void TabNote(int32 tab, float left, float top, float right, float bottom);
+-static void GridCard(int32 w, float left, float right, float top, bool marked);
++static void GridCard(int32 w, float left, float right, float top, bool lit);
+ static int32 GridModel(int32 w, int32 use);
+ static void GridRender(int32 w, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void Choose(int32 w);
+@@ -917,10 +917,10 @@ TabNote(int32 tab, float left, float top, float right, float bottom)
+ 	DrawCheck(left, top + (bottom - top - size) * 0.45f, size);
+ }
+ 
+-// (a card's drawing over its picture: what the player carries of it; its name; its clip and reload, or what it is; its
+-// damage, range and rate of fire as bars — the same whatever the mouse: the keys' selection framed by the grid)
++// (a card's drawing over its picture: what the player carries of it; its name; its clip and reload, or what it is —
++// lit on the lit card —; its damage, range and rate of fire as bars)
+ static void
+-GridCard(int32 w, float left, float right, float top, bool marked)
++GridCard(int32 w, float left, float right, float top, bool lit)
+ {
+ 	wchar text[96];
+ 	char line[96];
+@@ -962,7 +962,7 @@ GridCard(int32 w, float left, float right, float top, bool marked)
+ 		CFont::SetScale(W(0.26f) * room / width, Y(0.54f));
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(right - left);
+-	CFont::SetColor(GREY);
++	CFont::SetColor(lit ? WHITE : GREY);
+ 	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
+ 	CFont::SetCentreOff();
+ 	// (its figures)
+@@ -1006,8 +1006,8 @@ ArsenalDraw(void)
+ 	for (auto &noted : arsenal.headingNoted)
+ 		noted.n = -1;
+ 	float mx, my;
+-	ListMouse(&mx, &my);
+-	Cards::Draw(cards, Cards::ChoicesLeft(), mx, my);
++	const bool moved = Cards::MouseMoved(cards, &mx, &my);
++	Cards::Draw(cards, Cards::ChoicesLeft(), mx, my, moved);
+ }
+ 
+ static void
+diff --git a/src/extras/orthros_cards.cpp b/src/extras/orthros_cards.cpp
+index 6a4a81e..b02e5a7 100644
+--- a/src/extras/orthros_cards.cpp
++++ b/src/extras/orthros_cards.cpp
+@@ -1,7 +1,8 @@
+ // A grid of cards over the game (orthros_cards.h): its lines, its scrolling — to the pixel, in real time, the lines cut
+ // at its edges by a GL scissor —, its keys and mouse, its pictures — each item's model drawn once into a texture of its
+-// own, kept for the session, the caller's model and drawing —, still: the card under the mouse drawn as any other, the
+-// keys' selection framed. Moved out of the garage (orthros_garage.cpp), whose grid it was, for every grid of Orthros'.
++// own, kept for the session, the caller's model and drawing —, still: no model turning; the selection — the card under
++// the mouse, or the keys' — lit and framed. Moved out of the garage (orthros_garage.cpp), whose grid it was, for every
++// grid of Orthros'.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -336,7 +337,7 @@ BuildItems(Grid &g)
+ 	BuildLines(g);
+ 	g.first = 0;
+ 	g.scroll = g.target = 0.0f;
+-	g.dragging = false;
++	g.dragging = g.wheeled = false;
+ 	g.numCards = 0;
+ }
+ 
+@@ -656,7 +657,6 @@ Open(Grid &g)
+ {
+ 	Allocate(g);
+ 	g.selected = -1;
+-	g.keyed = false;
+ 	g.drawn = false;
+ 	g.scrolledAt = OrthrosMmo::Now();
+ 	ListMouse(&g.seenX, &g.seenY);
+@@ -713,10 +713,10 @@ SetChoice(Grid &g, int32 choice, int32 option)
+ 
+ // ---------------------------------------------------------------- the search: typed, found
+ // (the text typed changed — `started`: from nothing —: a search from every kind, the first tab, when it starts — the
+-// choices kept —; the cards found from the top, the first one selected — what Enter chooses —, framed when typed (`keyed`);
++// choices kept —; the cards found from the top, the first one selected — what Enter chooses —;
+ // the search emptied: the tab's cards, the card selected kept in view)
+ static void
+-SearchChanged(Grid &g, bool started, bool keyed)
++SearchChanged(Grid &g, bool started)
+ {
+ 	if (started && g.spec->numTabs > 0)
+ 		g.tab = 0;
+@@ -729,15 +729,14 @@ SearchChanged(Grid &g, bool started, bool keyed)
+ 			Select(g, -1);
+ 	} else
+ 		Show(g, g.selected);
+-	g.keyed = keyed && g.selected >= 0;
+ }
+ 
+ static void
+-ClearSearch(Grid &g, bool keyed)
++ClearSearch(Grid &g)
+ {
+ 	g.search.text[0] = 0;
+ 	g.search.length = 0;
+-	SearchChanged(g, false, keyed);
++	SearchChanged(g, false);
+ }
+ 
+ static bool
+@@ -763,7 +762,7 @@ SearchKey(Grid &g, int32 key)
+ 			return true;
+ 		}
+ 		if ((key == rsESC || key == rsBACKSP) && s.length > 0) {
+-			ClearSearch(g, true);
++			ClearSearch(g);
+ 			return true;
+ 		}
+ 		return false;
+@@ -773,14 +772,14 @@ SearchKey(Grid &g, int32 key)
+ 	case rsESC:
+ 		s.focused = false;
+ 		if (s.length > 0)
+-			ClearSearch(g, true);
++			ClearSearch(g);
+ 		else
+ 			CloseList();
+ 		break;
+ 	case rsBACKSP:
+ 		if (s.length > 0) {
+ 			s.text[--s.length] = 0;
+-			SearchChanged(g, false, true);
++			SearchChanged(g, false);
+ 		}
+ 		break;
+ 	case rsENTER: case rsPADENTER:
+@@ -815,15 +814,16 @@ SearchText(Grid &g, const char *utf8)
+ 		changed = true;
+ 	}
+ 	if (changed)
+-		SearchChanged(g, started, true);
++		SearchChanged(g, started);
+ }
+ 
+ // ---------------------------------------------------------------- input
+-// (the keys move the selection: framed from then on — Enter chooses what is shown —, until a click)
++// (the keys move the selection — the mouse takes it back when it moves —; Enter chooses it)
+ bool
+ Key(Grid &g, int32 key)
+ {
+ 	const int32 page = Max(1, CardLinesShown(g) - 1);
++	g.wheeled = false; // (the keys' selection: not the card the grid glides under the mouse)
+ 	switch (key) {
+ 	case rsENTER: case rsPADENTER:
+ 		if (g.selected >= 0 && g.spec->chosen)
+@@ -852,7 +852,6 @@ Key(Grid &g, int32 key)
+ 		break;
+ 	}
+ 	}
+-	g.keyed = true;
+ 	return true;
+ }
+ 
+@@ -878,12 +877,11 @@ Drag(Grid &g, float y)
+ bool
+ Click(Grid &g, float x, float y)
+ {
+-	g.keyed = false;
+ 	// (the search field: its clear button empties it, the field then ready to type; the field clicked takes the focus,
+ 	// anything else clicked takes it away)
+ 	auto &s = g.search;
+ 	if (FieldShown(g) && s.length > 0 && In(s.clear, x, y)) {
+-		ClearSearch(g, false);
++		ClearSearch(g);
+ 		s.focused = true;
+ 		s.swallow = false;
+ 		return true;
+@@ -914,6 +912,7 @@ Click(Grid &g, float x, float y)
+ 		Thumb(g, &top, &size);
+ 		g.dragOffset = y >= top && y <= top + size ? y - top : size / 2.0f;
+ 		g.dragging = true;
++		g.wheeled = false;
+ 		Drag(g, y);
+ 		return true;
+ 	}
+@@ -935,6 +934,7 @@ Wheel(Grid &g, int32 steps)
+ {
+ 	if (g.items == nil || steps == 0)
+ 		return;
++	g.wheeled = true;
+ 	ScrollTo(g, g.target + steps * WHEEL_STEP, true);
+ }
+ 
+@@ -1295,14 +1295,14 @@ DrawPictureIn(Grid &g, int32 v, float left, float top, float right, float bottom
+ 	sprite.m_pTexture = nil; // (the picture's own: not the sprite's to destroy)
+ }
+ 
+-// (a card, `top` in the game's units: its ground, its picture — the one before while it is made again —, the caller's
+-// drawing; the keys' selection framed, nothing else changed)
++// (a card, `top` in the game's units: its ground, its picture — still: the one before while it is made again —, the
++// caller's drawing; the selection lit — its ground green, the caller's texts — and framed)
+ static void
+-DrawCard(Grid &g, int32 v, float left, float right, float top, bool marked)
++DrawCard(Grid &g, int32 v, float left, float right, float top, bool lit)
+ {
+ 	const float picL = left + W(3.0f), picR = right - W(3.0f), picT = Y(top + PICTURE_T), picB = Y(top + PICTURE_T + PictureHeight(g));
+ 	const float cardT = Y(top), cardB = Y(top + CardHeight(g));
+-	CSprite2d::DrawRect(CRect(left, cardT, right, cardB), CRGBA(0, 0, 0, 150));
++	CSprite2d::DrawRect(CRect(left, cardT, right, cardB), lit ? CRGBA(25, 130, 70, 235) : CRGBA(0, 0, 0, 150));
+ 	CSprite2d::DrawRect(CRect(picL, picT, picR, picB), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120),
+ 		CRGBA(49, 101, 148, 120));
+ 	if (g.pictures.texture[v] && g.pictures.state[v] != PIC_FAILED)
+@@ -1312,8 +1312,8 @@ DrawCard(Grid &g, int32 v, float left, float right, float top, bool marked)
+ 	CFont::SetDropShadowPosition(1);
+ 	CFont::SetDropColor(BLACK);
+ 	if (g.spec->card)
+-		g.spec->card(v, left, right, top, marked);
+-	if (marked) {
++		g.spec->card(v, left, right, top, lit);
++	if (lit) {
+ 		// (a frame inside its edges: the menus' pink, as the tab shown)
+ 		const float t = Max(2.0f, W(1.5f));
+ 		CSprite2d::DrawRect(CRect(left, cardT, right, cardT + t), PINK);
+@@ -1324,7 +1324,7 @@ DrawCard(Grid &g, int32 v, float left, float right, float top, bool marked)
+ }
+ 
+ void
+-Draw(Grid &g, float x, float mx, float my)
++Draw(Grid &g, float x, float mx, float my, bool moved)
+ {
+ 	Allocate(g);
+ 	CFont::SetBackgroundOff();
+@@ -1400,8 +1400,10 @@ Draw(Grid &g, float x, float mx, float my)
+ 	if (g.numLines == 0)
+ 		g.last = -1;
+ 
+-	// (the cards' places — each its part inside the area —: where a click chooses)
++	// (the cards' places first — each its part inside the area: where a click chooses —: the one under the mouse, when
++	// it moved or the grid glided under it after the wheel, selected before they are drawn)
+ 	const float areaT = Y(GRID_T), areaB = Y(GRID_B);
++	const bool hover = moved || g.wheeled;
+ 	for (int32 l = g.first; l <= g.last; l++) {
+ 		const float y = GRID_T + g.lineY[l] - g.scroll;
+ 		if (g.items[g.lines[l]] >= 0)
+@@ -1410,8 +1412,12 @@ Draw(Grid &g, float x, float mx, float my)
+ 				if (bottom - top < 1.0f)
+ 					continue;
+ 				g.cards[g.numCards++] = { cl, top, cl + cardW, bottom, g.items[i] };
++				if (hover && In(g.cards[g.numCards - 1], mx, my))
++					Select(g, g.items[i]);
+ 			}
+ 	}
++	if (!gliding)
++		g.wheeled = false;
+ 
+ 	// (drawn whole, cut at the area's edges: the texts written so far — the choices, the tabs — drawn first, uncut;
+ 	// the cards' own drawn before the cut ends)
+@@ -1443,7 +1449,7 @@ Draw(Grid &g, float x, float mx, float my)
+ 			const float cl = left + (i - g.lines[l]) * (cardW + gap);
+ 			if (Y(y + cardH) - areaT < 1.0f || areaB - Y(y) < 1.0f)
+ 				continue;
+-			DrawCard(g, v, cl, cl + cardW, y, g.keyed && v == g.selected);
++			DrawCard(g, v, cl, cl + cardW, y, v == g.selected);
+ 			if (v == g.selected) {
+ 				g.place[0] = cl;
+ 				g.place[1] = Max(Y(y), areaT);
+@@ -1494,7 +1500,7 @@ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ 	}
+ 	for (int32 i = 0; i < g.numCards; i++)
+ 		shownReady += p.state[g.cards[i].item] == PIC_READY;
+-	OrthrosMmo::DebugAppend(",\"tab\":%d,\"columns\":%d,\"keyed\":%s,\"choice\":[", g.tab, g.columns, g.keyed ? "true" : "false");
++	OrthrosMmo::DebugAppend(",\"tab\":%d,\"columns\":%d,\"choice\":[", g.tab, g.columns);
+ 	for (int32 c = 0; c < g.spec->numChoices; c++)
+ 		OrthrosMmo::DebugAppend("%s%d", c ? "," : "", g.choice[c]);
+ 	OrthrosMmo::DebugAppend("],\"pictures\":{\"ready\":%d,\"loading\":%d,\"failed\":%d,\"made\":%d,\"size\":[%d,%d],\"shown\":%d,\"shownReady\":%d},\"cards\":[",
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index 73c4c1c..9e9a934 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -10,9 +10,11 @@
+ //     notches adding up), the scrollbar dragged, the arrows, Page Up/Down, Home/End (the selected card kept in view),
+ //     in real time whatever the frame rate; the lines cut at the grid's edges, top and bottom (a GL scissor: nothing
+ //     over the tabs nor the footer);
+-//   - still cards (since API version 3, the owner's wish of 2026-11-30): the card under the mouse is drawn as any
+-//     other — no model turning, no light —; a click on a card chooses it; the keys move a selection, framed while it
+-//     is theirs (from a key to the next click), and Enter chooses it;
++//   - one selection, lit (its ground green, a pink frame, the caller's texts lit): the card under the mouse — when it
++//     moves, or the grid glides under it after the wheel —, or the keys' (the arrows… move it, the mouse takes it back
++//     when it moves); Enter and the caller's keys (the garage's C) act on it, a click on a card chooses it;
++//   - still cards (since API version 3, the owner's wish of 2026-11-30): no model turning in a card, none asked for the
++//     selection — its picture is the one made (API version 4: the selection under the mouse again, 2026-11-30);
+ //   - each card's picture: the caller's model drawn once into a texture of the item's own (by a camera of the module's,
+ //     put where the game's is: the preview's place and light), kept for the session — made again when the caller's
+ //     drawing of it changed (Redraw) —; those of the cards shown first, a few at a time, at the start of a frame
+@@ -45,8 +47,9 @@ namespace Cards
+ 	// the lines cut at the grid's edges, the cards' places the visible part of each; TestCommand. 3: still cards — no
+ 	// live model (USE_LIVE, Turn, Hold gone), nothing selected under the mouse, the selection framed while the keys'
+ 	// (`keyed`; card's `marked`) —, Redraw, the headings' and tabs' notes. 4: the search field (Spec::words, Words,
+-	// Grid::search).
+-	enum { VERSION = 4 };
++	// Grid::search). 5: the card under the mouse selected again (Draw's `moved`), the selection always lit and framed
++	// (card's `lit`; `keyed` gone), still.
++	enum { VERSION = 5 };
+ 
+ 	enum { MAX_TABS = 16, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24 };
+ 
+@@ -102,9 +105,9 @@ namespace Cards
+ 		// In a tab (nil: nothing; tabNoteWidth: its room): the caller's note in the room kept after its name (pixels).
+ 		void (*tabNote)(int32 tab, float left, float top, float right, float bottom);
+ 		// A card's own drawing, over its ground and picture: `left` and `right` in pixels, `top` its top in the game's
+-		// units (its picture from top + 2 to top + 2 + pictureHeight, the rest under it the caller's); `marked`: the
+-		// selection the keys moved (framed by the grid), the same drawing otherwise — the mouse over it changes nothing.
+-		void (*card)(int32 item, float left, float right, float top, bool marked);
++		// units (its picture from top + 2 to top + 2 + pictureHeight, the rest under it the caller's); `lit`: the
++		// selection (the card under the mouse, or the keys'), its texts lit — its ground and frame the grid's.
++		void (*card)(int32 item, float left, float right, float top, bool lit);
+ 		// An item's model (USE_*): MODEL_*.
+ 		int32 (*model)(int32 item, int32 use);
+ 		// Its model drawn into its picture by the module's camera, filling (left, top)-(right, bottom) — the picture's
+@@ -122,16 +125,15 @@ namespace Cards
+ 	struct Box { float left, top, right, bottom; };
+ 
+ 	// A grid's state: one for each caller, static (zeroed before its constructor: `static Cards::Grid grid(&spec);`),
+-	// kept for the session (its tab, choices and pictures). The caller reads `tab`, `choice`, `selected` and `keyed`
+-	// (and sets it: its own key acting on the selection — the garage's C); the rest is the module's.
++	// kept for the session (its tab, choices and pictures). The caller reads `tab`, `choice` and `selected`; the rest
++	// is the module's.
+ 	struct Grid
+ 	{
+ 		explicit Grid(const Spec *s) : spec(s) {}
+ 		const Spec *spec;
+ 		int32 tab;
+ 		int32 choice[MAX_CHOICES];
+-		int32 selected = -1;           // an item, -1 if none: what Enter chooses (the keys move it; a click sets it)
+-		bool keyed;                    // the selection framed: the keys' — from a key to the next click, or the opening
++		int32 selected = -1;           // an item, -1 if none: what Enter chooses (the mouse and the keys move it)
+ 
+ 		// (the module's)
+ 		int32 *items, numItems;        // the cards in order: items and headings (-1 - id)
+@@ -142,7 +144,7 @@ namespace Cards
+ 		// a line shown); the scrollbar dragged (the mouse's offset from its thumb's top).
+ 		float scroll, target;
+ 		double scrolledAt;             // (wall time of the last step: the glide in real time)
+-		bool dragging;
++		bool dragging, wheeled;        // (wheeled: the card under the mouse selected as the grid glides under it)
+ 		float dragOffset;
+ 		bool drawn;                    // (drawn since it opened: a line shown before that is at once, not glided to)
+ 		// the cards as last drawn: each card's visible part, in pixels (a line cut at an edge: its part inside)
+@@ -152,7 +154,7 @@ namespace Cards
+ 		float barLeft, barTop, barRight, barBottom;
+ 		float place[4];                // the selected card as last drawn, in pixels (the checks' mouse goes there)
+ 		int32 placeOf = -1;            // (its item)
+-		float seenX = -1.0f, seenY = -1.0f; // (the mouse as last drawn: MouseMoved)
++		float seenX = -1.0f, seenY = -1.0f; // (the mouse as last drawn: a move selects the card under it)
+ 		int32 pictureWidth, pictureHeight; // the pictures' size as last laid out, in pixels
+ 		struct
+ 		{
+@@ -182,7 +184,7 @@ namespace Cards
+ 
+ 	enum { PIC_NONE, PIC_LOADING, PIC_READY, PIC_FAILED };
+ 
+-	// The list opened: the grid's cards built again (its tab and choices kept), nothing selected nor framed, the pictures
++	// The list opened: the grid's cards built again (its tab and choices kept), nothing selected, the pictures
+ 	// that could not be made tried again, the mouse's place known (call it after OpenList); the grid of the open list
+ 	// (the search field's keys and text: OrthrosExtras' ListSearchKey, ListTextInput).
+ 	void Open(Grid &g);
+@@ -197,22 +199,22 @@ namespace Cards
+ 	// until then.
+ 	void Redraw(Grid &g, int32 item);
+ 
+-	// The mouse over the list (ListMouse), and whether it moved since the last call (the caller's own view: the
+-	// garage's list selects the row under it).
++	// The mouse over the list (ListMouse), and whether it moved since the last call: call it once a frame, from draw.
+ 	bool MouseMoved(Grid &g, float *mx, float *my);
+ 	// The grid drawn: its choices from `x` (pixels: ChoicesLeft() for a grid alone), the search field after them, its
+-	// tabs, its cards — the mouse (`mx`, `my`) lights the choices and tabs under it, not the cards.
+-	void Draw(Grid &g, float x, float mx, float my);
++	// tabs, its cards; the card under the mouse selected when it `moved`, or when the grid glides under it after the
++	// wheel.
++	void Draw(Grid &g, float x, float mx, float my, bool moved);
+ 	float ChoicesLeft();
+ 	// The grid not drawn this frame (the caller's other view: the garage's list): its places forgotten — nothing of it
+ 	// clicked, nor published —, the search field without the focus.
+ 	void Hide(Grid &g);
+-	// A key (rsKeyCodes): the arrows, Page Up/Down, Home/End, Tab and Shift+Tab, a choice's letter (the selection framed
+-	// then), Enter (chosen), Esc and Backspace (the list closed). False: not the grid's. (The search field's keys come
+-	// before the caller's: OrthrosExtras' ListSearchKey, from ListKeyDown.)
++	// A key (rsKeyCodes): the arrows, Page Up/Down, Home/End, Tab and Shift+Tab, a choice's letter, Enter (chosen), Esc
++	// and Backspace (the list closed). False: not the grid's. (The search field's keys come before the caller's:
++	// OrthrosExtras' ListSearchKey, from ListKeyDown.)
+ 	bool Key(Grid &g, int32 key);
+ 	// A click: the search field (its focus; its clear button), a choice, a tab, the scrollbar, a card (chosen); the
+-	// selection no longer framed, the field's focus gone off it. False: on nothing of the grid's.
++	// field's focus gone off it. False: on nothing of the grid's.
+ 	bool Click(Grid &g, float x, float y);
+ 	void Wheel(Grid &g, int32 steps);
+ 
+@@ -241,7 +243,7 @@ namespace Cards
+ 	// (the checks follow the glide at a few frames a second) — true if `cmd` is one.
+ 	bool TestCommand(const char *cmd);
+ 
+-	// The checks' state (OrthrosMmo::DebugAppend, inside the caller's object): ,"tab","columns","choice":[…],"keyed",
++	// The checks' state (OrthrosMmo::DebugAppend, inside the caller's object): ,"tab","columns","choice":[…],
+ 	// "pictures":{ready,loading,failed,made,size,shown,shownReady},"cards":[[name,l,t,r,b]…],"tabs":[[l,t,r,b]…],
+ 	// "choices":[[[l,t,r,b]…]…],"scroll":{"at","target","max","content","view","dragging"} (pixels),
+ 	// "search":{"text" (UTF-8),"focused","results","hidden","field":[l,t,r,b],"clear":[l,t,r,b]} (a grid with words),
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+index bde4be9..4ed3933 100644
+--- a/src/extras/orthros_dressing.cpp
++++ b/src/extras/orthros_dressing.cpp
+@@ -5,8 +5,8 @@
+ //   - its tabs the list's categories (every skin first, under their categories' headings), its choice the men, the
+ //     women or both (G, or the buttons), its order the list's (by category, Tommy's outfits in the game's order, the
+ //     others by name in the language shown), the tab and the choice kept for the session;
+-//   - still cards (the owner's wish, 2026-11-30): the card under the mouse drawn as any other, the one chosen with the
+-//     keys framed; the skin worn marked;
++//   - the card under the mouse, or chosen with the keys, lit and framed; still cards (the owner's wish, 2026-11-30: no
++//     skin turning in the grid); the skin worn marked;
+ //   - a click on a card (or Enter) closes the grid and dresses the player in that skin, as the shared world's session
+ //     dresses a character (OrthrosMmo::Session_Dress; a cheat in a story game, as the game's own skin codes); in a
+ //     shared world it is the character's skin then — kept on the account, seen by the others —; not in a vehicle.
+@@ -63,7 +63,7 @@ static const float PICTURE_T = 2.0f, PICTURE_H = 94.0f;
+ 
+ static int32 Order(int32 *out, int32 max);
+ static void Heading(int32 id, wchar *out, int32 size);
+-static void Card(int32 i, float left, float right, float top, bool marked);
++static void Card(int32 i, float left, float right, float top, bool lit);
+ static int32 Model(int32 i, int32 use);
+ static void Render(int32 i, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void Chosen(int32 i);
+@@ -141,7 +141,7 @@ Find(int32 i, Cards::Words &w)
+ }
+ 
+ static void
+-Card(int32 i, float left, float right, float top, bool marked)
++Card(int32 i, float left, float right, float top, bool lit)
+ {
+ 	wchar text[64];
+ 	char line[64];
+@@ -157,7 +157,7 @@ Card(int32 i, float left, float right, float top, bool marked)
+ 	GameText(line, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(W(0.29f), Y(0.6f));
+-	CFont::SetColor(i == dressing.current ? CRGBA(97, 194, 247, 255) : CRGBA(185, 185, 185, 255));
++	CFont::SetColor(i == dressing.current ? CRGBA(97, 194, 247, 255) : lit ? CRGBA(255, 255, 255, 255) : CRGBA(185, 185, 185, 255));
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(right - left);
+ 	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 15.0f), text);
+@@ -299,8 +299,8 @@ static void
+ Draw(void)
+ {
+ 	float mx, my;
+-	ListMouse(&mx, &my);
+-	Cards::Draw(grid, Cards::ChoicesLeft(), mx, my);
++	const bool moved = Cards::MouseMoved(grid, &mx, &my);
++	Cards::Draw(grid, Cards::ChoicesLeft(), mx, my, moved);
+ }
+ 
+ // ---------------------------------------------------------------- tests (?mmotest) and debug
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index ec4d3ae..acbea36 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -5,9 +5,9 @@
+ //   - the grid (the first): a card for each vehicle — its picture, its name, its mass and seats, its figures as bars —,
+ //     every one or a kind's (the tabs above: a click, Tab and Shift+Tab), by name (by kind first, under their headings,
+ //     when every vehicle is shown) or by top speed (S, or the buttons; land vehicles by their top speed, then boats and
+-//     aircraft by their power), scrolled with the wheel, the arrows, Page Up/Down, Home/End; still cards (the owner's
+-//     wish, 2026-11-30): the card under the mouse drawn as any other, the one chosen with the keys framed; each picture
+-//     in the colours its vehicle will have (C: the next of the game's colours for the one chosen with the keys, its
++//     aircraft by their power), scrolled with the wheel, the arrows, Page Up/Down, Home/End; the card under the mouse,
++//     or chosen with the keys, lit and framed; still cards (the owner's wish, 2026-11-30: no vehicle turning in the
++//     grid); each picture in the colours its vehicle will have (C: the next of the game's colours for the lit one, its
+ //     picture made again); under its figures, what is special about it, short (the list's notes);
+ //   - the list: by kind, sorted by name, at the left, scrolled with the wheel, the arrows, Page Up/Down, Home/End
+ //     (Left/Right: the previous or next kind); the vehicle under the mouse, or chosen with the keys, turning in the
+@@ -404,7 +404,7 @@ static struct {
+ // card for each vehicle. Its selection is the garage's, the list's too: the vehicle selected (`cards.selected`).
+ static int32 GridOrder(int32 *out, int32 max);
+ static void GridHeading(int32 id, wchar *out, int32 size);
+-static void GridCard(int32 v, float left, float right, float top, bool marked);
++static void GridCard(int32 v, float left, float right, float top, bool lit);
+ static int32 GridModel(int32 v, int32 use);
+ static void GridRender(int32 v, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void GridSelected(int32 v);
+@@ -540,8 +540,8 @@ NextColourOf(int32 v)
+ 	paint.chosen = true;
+ }
+ 
+-// (C: the selected vehicle's next colours — in the grid, the selection framed as the keys' and shown, its picture
+-// made again)
++// (C: the selected vehicle's next colours — in the grid, the card lit — under the mouse, or the keys' — shown, its
++// picture made again)
+ static void
+ NextColour(void)
+ {
+@@ -550,7 +550,6 @@ NextColour(void)
+ 		return;
+ 	NextColourOf(v);
+ 	if (garage.view == VIEW_GRID) {
+-		cards.keyed = true;
+ 		Cards::Show(cards, v);
+ 		Cards::Redraw(cards, v);
+ 	}
+@@ -1707,15 +1706,15 @@ DrawNotes(int32 v, float left, float right, float y)
+ 	CFont::SetCentreOff();
+ }
+ 
+-// (under a card's picture: the colour's hint on the one chosen with the keys — C acts on it —, its name, its mass and
+-// seats, its figures, what is special about it; the same whatever the mouse)
++// (under a card's picture: the colour's hint on the lit one — C acts on it —, its name, its mass and seats, its
++// figures, what is special about it)
+ static void
+-GridCard(int32 v, float left, float right, float top, bool marked)
++GridCard(int32 v, float left, float right, float top, bool lit)
+ {
+ 	wchar text[64];
+ 	char line[64];
+ 	const float picR = right - W(3.0f), picB = Y(top + PICTURE_T + PICTURE_H);
+-	if (marked) {
++	if (lit) {
+ 		GameText(Tr("C: colour", "C : couleur"), text, ARRAY_SIZE(text));
+ 		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 		CFont::SetScale(W(0.24f), Y(0.5f));
+@@ -1741,7 +1740,7 @@ GridCard(int32 v, float left, float right, float top, bool marked)
+ 	GameText(line, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(W(0.26f), Y(0.54f));
+-	CFont::SetColor(GREY);
++	CFont::SetColor(lit ? WHITE : GREY);
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(right - left);
+ 	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
+@@ -1785,7 +1784,7 @@ GarageDraw(void)
+ 	const float x = Cards::DrawChoice(garage.view == VIEW_GRID ? Cards::ChoicesLeft() : X(LIST_L - 6.0f), Y(BUTTONS_T), Y(BUTTONS_T + BUTTONS_H),
+ 	                                  Tr("View:", "Vue :"), viewNames, 2, garage.view, garage.views, mx, my);
+ 	if (garage.view == VIEW_GRID) {
+-		Cards::Draw(cards, x + W(16.0f), mx, my);
++		Cards::Draw(cards, x + W(16.0f), mx, my, moved);
+ 		memcpy(garage.selectedPlace, cards.place, sizeof(garage.selectedPlace));
+ 		garage.placeOf = cards.placeOf;
+ 	} else {
