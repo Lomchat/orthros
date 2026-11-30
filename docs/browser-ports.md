@@ -1438,9 +1438,9 @@ build the drive-by's shot, the real buttons, hit B in 5 runs out of 5 (`mmo-chec
 (`vext`; `freevext` 9/9 in 108 and 119 s), Left Alt's press and release kept from the browser (`freevext`). The other failures there were the
 test machine's (0-0.1 frame a second: waits since made longer).
 
-`revc-orthros-more-cars.patch` (2026-11-30) applies after `revc-orthros-vext-fixes.patch`, `-plus-r23`'s last (checked
-on a fresh copy of the pinned sources with `-plus-r23`'s twenty-five patches: the tree built and tested; first written
-after `-plus-r21`'s twenty-three, the mods' last): what the vehicles of "More cars" (below) need besides the mods', all
+`revc-orthros-more-cars.patch` (2026-11-30) applies after `revc-orthros-key-positions.patch`, `-plus-r24`'s last
+(checked on fresh copies of the pinned sources with `-plus-r24`'s twenty-six patches and `-plus-r23`'s twenty-five: the
+trees built and tested; first written after `-plus-r21`'s twenty-three, the mods' last): what the vehicles of "More cars" (below) need besides the mods', all
 under `ORTHROS_EXTRAS` — the mods' own wheels extended to the wheels under the `wheel_*_dummy` frames (`OrthrosOwnWheel`
 in `CVehicleModelInfo::PreprocessHierarchy`: one mechanism; the special vehicles' planes, their wheels under the
 dummies, drawn the same — `HideGenericWheels` finds no generic wheel left to hide), the roles and
@@ -2672,9 +2672,11 @@ whole in the background —, `more-cars-generic.txd` and the data files' lines):
 200,000 triangles, an interior and an engine each), the 59 other games' vehicles 18 MB (6). The models themselves cannot
 be lightened without remodelling them; a slow link gets them as the game goes.
 
-**Checked** (2026-11-30; a machine shared with other sessions' checks, load 10 to 41, 0 to 6 frames a second). On
-`-plus-r23` + this patch, the test server's version folder `build/2026-11-30-r23-more-cars` (the mods, the special
-vehicles and these): `tools/re3/mmo-check.mjs --scenario morecars --admins ...` (`MORECARS=saalpha,twcoupe`) 21/21 in
+**Checked** (2026-11-30; a machine shared with other sessions' checks, load 7 to 41, 0 to 6 frames a second). On
+`-plus-r24` + this patch, the test server's version folder `build/2026-11-30-r23-more-cars` (the mods, the special
+vehicles and these; `-plus-r24`'s game files are `-plus-r23`'s): `morecars` with the Alpha alone (`MORECARS_GARAGE=0`)
+9/9 in 781 s (27 km/h), `freesaves` 17/17 in 180 s. On `-plus-r23` + this patch, the same folder:
+`tools/re3/mmo-check.mjs --scenario morecars --admins ...` (`MORECARS=saalpha,twcoupe`) 21/21 in
 319 s — San Andreas' Alpha (its one wheel copied to the others) and the Warriors' coupe each made, seen by the other
 player as a copy of its number, driven by its own engine (26 and 31 km/h: what the frames let through, not top speeds),
 left; the garage listing 246 vehicles (the game's 100, the mods' 55, the special vehicles' 5, these 86), its "All",
@@ -2690,8 +2692,9 @@ QA accounts: a `freesaves` beside a `morecars` met the "Two different saves" dia
 account) — run them one after the other. Photographs: `data/proof/vice-city-more-cars-2026-11-30/` (`r21-*`, `r23-*`;
 the first checks', on `-plus-r16`, without a prefix). What was not checked: every one of the 86 driven (eight of them
 were, over the checks), a patrol car met in a chase, an E-350 sent to an accident (the roles' code is the game's own
-for its vehicles, a model number read differently), the special vehicles' flights with the wheels' one mechanism
-(their models' wheels are each under its dummy, as before: the same drawing; their garage tab photographed).
+for its vehicles, a model number read differently), the special vehicles with the wheels' one mechanism (their models'
+wheels are each under its dummy, as before: the same drawing, by reading — the aircraft tab's pictures were not made
+in time at 0.1 frame a second, no photograph).
 
 ### The profile
 
