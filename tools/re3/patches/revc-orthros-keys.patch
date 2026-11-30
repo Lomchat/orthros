@@ -1,0 +1,1345 @@
+diff --git a/src/core/ControllerConfig.cpp b/src/core/ControllerConfig.cpp
+index 372001d4..5a1cb8a9 100644
+--- a/src/core/ControllerConfig.cpp
++++ b/src/core/ControllerConfig.cpp
+@@ -294,7 +294,12 @@ void CControllerConfigManager::InitDefaultControlConfiguration()
+ 	SetControllerKeyAssociatedWithAction    (PED_JUMPING,                         rsRCTRL,    KEYBOARD);
+ 	SetControllerKeyAssociatedWithAction    (PED_JUMPING,                         ' ',        OPTIONAL_EXTRA);
+ 
++#ifdef ORTHROS_EXTRAS
++	// (Tab is Orthros' inventory: the game's "Action" on E — OrthrosExtras::ControlsLoaded moves a saved one)
++	SetControllerKeyAssociatedWithAction    (PED_ANSWER_PHONE,                    'E',        KEYBOARD);
++#else
+ 	SetControllerKeyAssociatedWithAction    (PED_ANSWER_PHONE,                    rsTAB,      KEYBOARD);
++#endif
+ 																              
+ 	if ( _dwOperatingSystemVersion == OS_WIN98 )											              
+ 		SetControllerKeyAssociatedWithAction(PED_SPRINT,                          rsSHIFT,    OPTIONAL_EXTRA); // BUG: must be KEYBOARD ?											              
+diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
+index 6f5a516e..d97719f1 100644
+--- a/src/core/Pad.cpp
++++ b/src/core/Pad.cpp
+@@ -1315,7 +1315,7 @@ void CPad::AddToPCCheatString(char c)
+ 	KeyBoardCheatString[0] = c;
+ 
+ #ifdef ORTHROS_EXTRAS
+-	// (a shared world: "teleport", the cheats its administrators' only)
++	// (a shared world: the cheats its administrators' only)
+ 	if (OrthrosMmo::CheatString(KeyBoardCheatString))
+ 		return;
+ #endif
+@@ -1646,29 +1646,6 @@ void CPad::AddToPCCheatString(char c)
+ 	if (!_CHEATCMP("TAEHCSREYALRETAW"))
+ 		RenderWaterLayersCheat();
+ #endif
+-#ifdef ORTHROS_EXTRAS
+-	// "HELP"
+-	if (!_CHEATCMP("PLEH")) {
+-		KeyBoardCheatString[0] = ' ';
+-		OrthrosExtras::ToggleCheatList();
+-	}
+-	// "GARAGE"
+-	if (!_CHEATCMP("EGARAG")) {
+-		KeyBoardCheatString[0] = ' ';
+-		OrthrosExtras::ToggleGarage();
+-	}
+-	// "DRESSING"
+-	if (!_CHEATCMP("GNISSERD")) {
+-		KeyBoardCheatString[0] = ' ';
+-		OrthrosExtras::ToggleDressing();
+-	}
+-	// "ARSENAL"
+-	if (!_CHEATCMP("LANESRA")) {
+-		KeyBoardCheatString[0] = ' ';
+-		OrthrosExtras::ToggleArsenal();
+-	}
+-#endif
+-
+ #undef _CHEATCMP
+ }
+ #endif
+diff --git a/src/extras/mmo/mmo.h b/src/extras/mmo/mmo.h
+index 0de8c04e..c2fc8f20 100644
+--- a/src/extras/mmo/mmo.h
++++ b/src/extras/mmo/mmo.h
+@@ -153,13 +153,19 @@ namespace OrthrosMmo
+ 	void GameStarting(bool shared);
+ 
+ 	// ---------------------------------------------------------------- social (mmo_social.cpp)
+-	// CPad::AddToPCCheatString after the character entered the string (reversed in buf): true = taken here (the
+-	// teleport list; a cheat refused or sent as a world cheat), the game's own matching skipped.
++	// CPad::AddToPCCheatString after the character entered the string (reversed in buf): true = taken here (a cheat
++	// refused or sent as a world cheat), the game's own matching skipped.
+ 	bool CheatString(char *reversed);
++	// The teleport's list, Orthros' 9 key (OrthrosExtras::WindowKeyDown): opened — a shared world's, a free game's;
++	// anywhere else the player told where it is — or closed; open now.
++	void ToggleTeleport(void);
++	bool IsTeleportOpen(void);
++	// The chat's line is being typed (Orthros' window keys are its text then).
++	bool ChatOpen(void);
+ 	// CPad::DoCheats on entry: true = the gamepad's cheat combos are off (a shared world: cheats go through the
+ 	// keyboard's gate only).
+ 	bool PadCheatsBlocked(void);
+-	// The HELP list pauses the game except in a shared world.
++	// The help's list (and Orthros' other windows) pauses the game except in a shared world.
+ 	bool ListsPause(void);
+ }
+ #endif
+diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
+index 8c80aef1..2e3ab6b3 100644
+--- a/src/extras/mmo/mmo_skins.cpp
++++ b/src/extras/mmo/mmo_skins.cpp
+@@ -19,7 +19,7 @@
+ //     meanwhile. A few models are kept while the page is open (going back over the list is instant), the neighbours'
+ //     bytes asked ahead; everything is freed when the page closes.
+ //   - The skins' models (Skins_ModelState, Skins_DrawModel): the same reading, for the picker and for any other caller —
+-//     the game's DRESSING grid (orthros_dressing.cpp), its cards' pictures and its live model —, a few kept, the others
++//     the game's dressing grid (orthros_dressing.cpp), its cards' pictures and its live model —, a few kept, the others
+ //     asked for in turn.
+ // Test commands (lobby): "mpskins" (the picker opened from the character or new character page shown), "mpfilter
+ // male|female|all", "mppick <model>", "mpconfirm", "mpcancel", "mpturn <degrees>|off" (the preview's turn held: 0 faces
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index 95fcd4f8..6f2b7fda 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -2,16 +2,16 @@
+ //   - the chat: T (the game's NETWORK_TALK) opens a line at the bottom left, above the radar; Enter sends it, Esc
+ //     cancels; the last 8 lines stay 15 s (all of them while typing), in the game's fonts, names coloured by player;
+ //     the server's notices, the kill feed and refusals among them (Social_AddLine for the other modules);
+-//   - the teleport list: "teleport" typed (as HELP) or sent in the chat opens the game's 17 save points, on the map of
++//   - the teleport list: Orthros' 9 key (OrthrosExtras::WindowKeyDown) opens the game's 17 save points, on the map of
+ //     the pause menu (orthros_map.cpp: a marker on each, the radar's safe house or property, its name under the mouse;
+-//     zoomed and dragged as the menu's map) or in HELP's own list (orthros_extras.cpp: its rendering, mouse and keys) —
++//     zoomed and dragged as the menu's map) or in the help's own list (orthros_extras.cpp: its rendering, mouse and keys) —
+ //     V or the buttons at the top left switch them, the view kept for the session —; the one chosen is reached behind
+ //     a fade, in the player's vehicle when there is one, whatever the wanted level;
+ //   - the cheats' gate: only administrators cheat in a shared world; their world cheats go through the world module,
+-//     slow and fast motion are refused to everyone; HELP keeps working, its list never pausing a shared world; the
+-//     garage ("GARAGE", typed or sent in the chat) is everyone's, its vehicles seen by all as any other; the dressing
+-//     ("DRESSING") too, the skin chosen the character's; the arsenal ("ARSENAL") too, its weapons the player's own, in
+-//     its hand as the others see it.
++//     slow and fast motion are refused to everyone. Orthros' windows on their keys (0 the help, 1 the garage, 2 the
++//     dressing, 3 the arsenal, 9 the teleport, Tab the inventory: orthros_extras.h) are everyone's, none pausing a
++//     shared world: the garage's vehicles seen by all as any other, the dressing's skin the character's, the
++//     arsenal's weapons the player's own, in its hand as the others see it.
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
+@@ -264,48 +264,15 @@ FeedCheat(const char *code)
+ 		CPad::GetPad(0)->AddToPCCheatString(*c);
+ }
+ 
+-// In a shared world, every character typed comes here first: "teleport" opens the list for everyone, HELP its list,
+-// GARAGE the garage, DRESSING the dressing and ARSENAL the arsenal (everyone's too);
+-// the other players' cheats go no further — not one reaches the game's reader, a code of HELP's list refused aloud —;
+-// an administrator's slow or fast motion is refused, a world cheat sent to the server (the world module), a personal
+-// one left to the game.
++// In a shared world, every character typed comes here first: the players' cheats go no further — not one reaches the
++// game's reader, a code of the help's list refused aloud —; an administrator's slow or fast motion is refused, a world
++// cheat sent to the server (the world module), a personal one left to the game.
+ bool
+ CheatString(char *reversed)
+ {
+-	// (the free mode has "teleport" too: the same list, the same way there)
+-	if (!IsActive() && OrthrosExtras::bFreeMode && Typed(reversed, "TELEPORT")) {
+-		reversed[0] = ' ';
+-		OpenTeleportList();
+-		return true;
+-	}
+ 	if (!IsActive())
+ 		return false;
+-	if (Typed(reversed, "TELEPORT")) {
+-		reversed[0] = ' ';
+-		OpenTeleportList();
+-		return true;
+-	}
+ 	const char *code = TypedCheat(reversed);
+-	if (code && strcmp(code, "HELP") == 0) {
+-		reversed[0] = ' ';
+-		OrthrosExtras::ToggleCheatList();
+-		return true;
+-	}
+-	if (code && strcmp(code, "GARAGE") == 0) {
+-		reversed[0] = ' ';
+-		OrthrosExtras::ToggleGarage();
+-		return true;
+-	}
+-	if (code && strcmp(code, "DRESSING") == 0) {
+-		reversed[0] = ' ';
+-		OrthrosExtras::ToggleDressing();
+-		return true;
+-	}
+-	if (code && strcmp(code, "ARSENAL") == 0) {
+-		reversed[0] = ' ';
+-		OrthrosExtras::ToggleArsenal();
+-		return true;
+-	}
+ 	if (!IsAdmin()) {
+ 		if (code) {
+ 			reversed[0] = ' ';
+@@ -622,6 +589,29 @@ OpenTeleportList(void)
+ 		SetView(teleportView, false);
+ }
+ 
++void
++ToggleTeleport(void)
++{
++	if (OrthrosExtras::IsListOpen(&teleportList)) {
++		OrthrosExtras::CloseList();
++		return;
++	}
++	// (a shared world's and a free game's: the story has none — the player told where it is)
++	if (!IsActive() && !OrthrosExtras::bFreeMode) {
++		wchar text[96];
++		GameText(Say("Teleport: in the free mode and in multiplayer", "Téléportation : en mode libre et en multijoueur"), text, ARRAY_SIZE(text));
++		CHud::SetHelpMessage(text, true);
++		return;
++	}
++	OpenTeleportList();
++}
++
++bool
++IsTeleportOpen(void)
++{
++	return OrthrosExtras::IsListOpen(&teleportList);
++}
++
+ static void
+ StartTeleport(const Place *place)
+ {
+@@ -733,6 +723,12 @@ CloseChat(void)
+ 	chatOpen = false;
+ }
+ 
++bool
++ChatOpen(void)
++{
++	return chatOpen;
++}
++
+ // (controls off while typing or teleporting; again each frame: a respawn gives every one of them back)
+ static void
+ UpdateControls(void)
+@@ -746,9 +742,9 @@ UpdateControls(void)
+ 	controlsOff = off;
+ }
+ 
+-// (a line typed or a test's "say": "teleport" opens the list, "garage" the garage, "dressing" the dressing, "arsenal" the arsenal; an administrator's cheat code is typed for the cheats' reader — in a
+-// shared world T opens the chat, so a code with a T in it is typed here; one begun with the chat's own letter lost that
+-// letter to it, put back —; anything else is said to everyone)
++// (a line typed or a test's "say": an administrator's cheat code is typed for the cheats' reader — in a shared world T
++// opens the chat, so a code with a T in it is typed here; one begun with the chat's own letter lost that letter to it,
++// put back —; anything else is said to everyone)
+ static void
+ Submit(const char *latin1)
+ {
+@@ -787,22 +783,6 @@ Submit(const char *latin1)
+ 		for (int32 i = 0; i < 2; i++) {
+ 			if (candidates[i] == nil)
+ 				continue;
+-			if (strcmp(candidates[i], "TELEPORT") == 0) {
+-				OpenTeleportList();
+-				return;
+-			}
+-			if (strcmp(candidates[i], "GARAGE") == 0) {
+-				OrthrosExtras::ToggleGarage();
+-				return;
+-			}
+-			if (strcmp(candidates[i], "DRESSING") == 0) {
+-				OrthrosExtras::ToggleDressing();
+-				return;
+-			}
+-			if (strcmp(candidates[i], "ARSENAL") == 0) {
+-				OrthrosExtras::ToggleArsenal();
+-				return;
+-			}
+ 			// (codes are the administrators' only: anyone else's line that spells one is said, not refused and lost)
+ 			if (IsAdmin() && IsCheatCode(candidates[i])) {
+ 				FeedCheat(candidates[i]);
+@@ -1184,8 +1164,15 @@ Social_Debug(void)
+ 	chat[n++] = ']';
+ 	chat[n] = 0;
+ 	JsonEscape(notice, sizeof(notice), lastNotice);
+-	DebugAppend(",\"chat\":%s,\"chatOpen\":%s,\"teleportList\":%s,\"teleporting\":%s,\"notice\":\"%s\"", chat,
+-	            chatOpen ? "true" : "false", OrthrosExtras::IsListOpen(&teleportList) ? "true" : "false",
++	// (the line being typed, its ASCII: the checks' digits — its Latin-1 is no JSON)
++	char ascii[MAX_CHAT + 1], typed[MAX_CHAT * 2 + 8];
++	int32 k = 0;
++	for (const char *c = chatOpen ? input : ""; *c && k < MAX_CHAT; c++)
++		ascii[k++] = (uint8)*c < 0x80 ? *c : '?';
++	ascii[k] = 0;
++	JsonEscape(typed, sizeof(typed), ascii);
++	DebugAppend(",\"chat\":%s,\"chatOpen\":%s,\"chatInput\":\"%s\",\"teleportList\":%s,\"teleporting\":%s,\"notice\":\"%s\"", chat,
++	            chatOpen ? "true" : "false", typed, OrthrosExtras::IsListOpen(&teleportList) ? "true" : "false",
+ 	            teleportState != TP_NONE ? "true" : "false", notice);
+ 	// (the teleport's view and its map as last drawn — its markers' and the views' buttons' places, in pixels: the checks'
+ 	// mouse goes there —; the list's row selected)
+diff --git a/src/extras/mmo/mmo_weak.cpp b/src/extras/mmo/mmo_weak.cpp
+index 684d84ea..e6f77018 100644
+--- a/src/extras/mmo/mmo_weak.cpp
++++ b/src/extras/mmo/mmo_weak.cpp
+@@ -81,6 +81,9 @@ WEAK void GameStarting(bool) {}
+ WEAK bool CheatString(char *) { return false; }
+ WEAK bool PadCheatsBlocked(void) { return false; }
+ WEAK bool ListsPause(void) { return true; }
++WEAK void ToggleTeleport(void) {}
++WEAK bool IsTeleportOpen(void) { return false; }
++WEAK bool ChatOpen(void) { return false; }
+ 
+ // ---------------------------------------------------------------- mmo_internal.h: core services
+ WEAK void CommitRecord(const uint8 *, int32, bool) {}
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index a4b78253..fd2bfb93 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1403,6 +1403,7 @@ PublishDebug(double now)
+ 	OrthrosExtras::DressingDebug();
+ 	OrthrosExtras::InventoryDebug();
+ 	OrthrosExtras::ArsenalDebug();
++	OrthrosExtras::WindowsDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+index 3e91b3d9..4451bf04 100644
+--- a/src/extras/orthros_arsenal.cpp
++++ b/src/extras/orthros_arsenal.cpp
+@@ -1,4 +1,4 @@
+-// The arsenal (the ARSENAL code, typed while playing or chosen in HELP's list): every weapon of the game one can hold,
++// The arsenal (Orthros' 3 key while playing, or chosen in the help's list): every weapon of the game one can hold,
+ // in a grid of cards over the game paused as HELP's list pauses it (the cards' grid is the garage's and the dressing's
+ // too: orthros_cards.cpp; this file is what is a weapon's):
+ //   - a card for each weapon — its picture (its model, as the game draws it in a hand), its name (the game's own text
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+index 71415728..143bfd69 100644
+--- a/src/extras/orthros_dressing.cpp
++++ b/src/extras/orthros_dressing.cpp
+@@ -1,4 +1,4 @@
+-// The dressing (the DRESSING code, typed while playing or chosen in HELP's list): every skin of the game — Tommy's
++// The dressing (Orthros' 2 key while playing, or chosen in the help's list): every skin of the game — Tommy's
+ // outfits, the story's characters, the city's people: the shared world's list (mmo_skins.cpp), its categories, genders
+ // and English and French names — in a grid of cards (orthros_cards.cpp), over the game paused as HELP's list pauses it
+ // (not in a shared world, where it is everyone's, as the garage):
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index b52fa2cc..0e4f125e 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -7,6 +7,7 @@
+ #include "Sprite2d.h"
+ #include "Frontend.h"
+ #include "Pad.h"
++#include "ControllerConfig.h"
+ #include "Timer.h"
+ #include "FileMgr.h"
+ #include "Script.h"
+@@ -131,7 +132,6 @@ struct Cheat { const char *code, *en, *fr; };
+ struct CheatGroup { const char *en, *fr; const Cheat *cheats; int count; };
+ 
+ static const Cheat weapons[] = {
+-	{ "ARSENAL", "Every weapon, to choose", "Toutes les armes, au choix" },
+ 	{ "ASPIRINE", "Full health", "Santé au maximum" },
+ 	{ "ICANTTAKEITANYMORE", "Suicide", "Suicide" },
+ 	{ "NUTTERTOOLS", "Weapons, set 3", "Armes, lot 3" },
+@@ -192,7 +192,6 @@ static const Cheat tommy[] = {
+ 	{ "CERTAINDEATH", "Cigar", "Cigare" },
+ 	{ "CHEATSHAVEBEENCRACKED", "Ricardo Diaz", "Ricardo Diaz" },
+ 	{ "DEEPFRIEDMARSBARS", "Fat Tommy", "Tommy gros" },
+-	{ "DRESSING", "Every skin, to choose", "Toutes les apparences, au choix" },
+ 	{ "FOXYLITTLETHING", "Mercedes", "Mercedes" },
+ 	{ "IDONTHAVETHEMONEYSONNY", "Sonny Forelli", "Sonny Forelli" },
+ 	{ "ILOOKLIKEHILARY", "Hilary King", "Hilary King" },
+@@ -207,8 +206,6 @@ static const Cheat tommy[] = {
+ };
+ static const Cheat other[] = {
+ 	{ "CHASESTAT", "Chase statistics", "Statistiques de poursuite" },
+-	{ "GARAGE", "Every vehicle, to choose", "Tous les véhicules, au choix" },
+-	{ "HELP", "This list", "Cette liste" },
+ 	{ "KANGAROO", "Super jump", "Super saut" },
+ };
+ // (in the order of the kinds, CHEAT_*)
+@@ -261,19 +258,35 @@ CheatKind(int i)
+ 	return kind;
+ }
+ 
+-// (HELP's list: the cheats by kind; a code chosen is as if typed — its letters given to the cheats' reader one by one,
+-// the keyboard's way, once the list has closed; HELP itself only closes the list)
++// (Orthros' keys, the help's first group: each key's name and its window, in WindowKeyDown's order)
++static const Cheat windowKeys[NUM_WINDOW_KEYS] = {
++	{ "0", "Help: this list", "Aide : cette liste" },
++	{ "1", "Garage: every vehicle", "Garage : tous les véhicules" },
++	{ "2", "Dressing: every skin", "Dressing : toutes les apparences" },
++	{ "3", "Arsenal: every weapon", "Arsenal : toutes les armes" },
++	{ "9", "Teleport (free mode, online)", "Téléportation (libre, en ligne)" },
++	{ "Tab", "Inventory and map", "Inventaire et carte" },
++};
++
++static void OpenWindow(int32 key);
++
++// (the help's list: Orthros' keys, then the cheats by kind; a key chosen opens its window, a code chosen is as if
++// typed — its letters given to the cheats' reader one by one, the keyboard's way —, once the list has closed)
+ static int
+ CheatGroupHeading(int group, wchar *heading, int size)
+ {
+-	GameText(French() ? groups[group].fr : groups[group].en, heading, size);
+-	return groups[group].count;
++	if (group == 0) {
++		GameText(French() ? "Touches d'Orthros" : "Orthros' keys", heading, size);
++		return NUM_WINDOW_KEYS;
++	}
++	GameText(French() ? groups[group - 1].fr : groups[group - 1].en, heading, size);
++	return groups[group - 1].count;
+ }
+ 
+ static void
+ CheatRow(int group, int row, wchar *name, wchar *desc, int size)
+ {
+-	const Cheat &cheat = groups[group].cheats[row];
++	const Cheat &cheat = group == 0 ? windowKeys[row] : groups[group - 1].cheats[row];
+ 	GameText(cheat.code, name, size);
+ 	GameText(French() ? cheat.fr : cheat.en, desc, size);
+ }
+@@ -281,17 +294,20 @@ CheatRow(int group, int row, wchar *name, wchar *desc, int size)
+ static void
+ CheatChosen(int group, int row)
+ {
+-	const char *code = groups[group].cheats[row].code;
+-	if (strcmp(code, "HELP") != 0)
+-		for (const char *c = code; *c; c++)
+-			CPad::GetPad(0)->AddToPCCheatString(*c);
++	if (group == 0) {
++		if (row != KEY_HELP)
++			OpenWindow(row);
++		return;
++	}
++	for (const char *c = groups[group - 1].cheats[row].code; *c; c++)
++		CPad::GetPad(0)->AddToPCCheatString(*c);
+ }
+ 
+ static const List cheatList = {
+-	{ "CHEATS", "CHEATS" },
+-	{ "Click a code, or type it while playing  -  HELP, Enter or Esc: close",
+-	  "Cliquez sur un code, ou tapez-le en jouant  -  HELP, Entrée ou Echap : fermer" },
+-	ARRAY_SIZE(groups), false, 1.0f, 0.0f, CheatGroupHeading, CheatRow, CheatChosen,
++	{ "HELP", "AIDE" },
++	{ "Click a key or a code, or type a code while playing  -  0, Enter or Esc: close",
++	  "Cliquez sur une touche ou un code, ou tapez un code en jouant  -  0, Entrée ou Echap : fermer" },
++	ARRAY_SIZE(groups) + 1, false, 1.0f, 0.0f, CheatGroupHeading, CheatRow, CheatChosen,
+ };
+ 
+ // ---------------------------------------------------------------- lists over the game
+@@ -558,6 +574,90 @@ ToggleCheatList()
+ 		OpenList(&cheatList);
+ }
+ 
++// ---------------------------------------------------------------- Orthros' windows' keys
++static uint32 keysTaken; // (the keys whose press was taken: their release is taken too)
++
++// (a key's window, open now)
++static bool
++WindowOpen(int32 key)
++{
++	switch (key) {
++	case KEY_HELP: return openList == &cheatList;
++	case KEY_GARAGE: return IsGarageOpen();
++	case KEY_DRESSING: return IsDressingOpen();
++	case KEY_ARSENAL: return IsArsenalOpen();
++	case KEY_TELEPORT: return OrthrosMmo::IsTeleportOpen();
++	case KEY_INVENTORY: return IsInventoryOpen();
++	}
++	return false;
++}
++
++// (a key's window opened, no list being open: each with its own rules — the teleport's places and the inventory refused
++// while the game holds the player, the teleport outside a shared world or a free game)
++static void
++OpenWindow(int32 key)
++{
++	switch (key) {
++	case KEY_HELP: ToggleCheatList(); break;
++	case KEY_GARAGE: ToggleGarage(); break;
++	case KEY_DRESSING: ToggleDressing(); break;
++	case KEY_ARSENAL: ToggleArsenal(); break;
++	case KEY_TELEPORT: OrthrosMmo::ToggleTeleport(); break;
++	case KEY_INVENTORY: InventoryAsked(); break;
++	}
++}
++
++bool
++WindowKeyDown(int32 key, bool repeat)
++{
++	// (the game's, or the text's: its menus — the lobby's pages and their fields —, the chat's line, out of a game)
++	if (key < 0 || key >= NUM_WINDOW_KEYS || gGameState != GS_PLAYING_GAME || FrontEndMenuManager.m_bMenuActive ||
++	    OrthrosMmo::ChatOpen())
++		return false;
++	// (Tab in a window that draws itself, the inventory aside: its own — the grids' kinds, the teleport map's places)
++	if (key == KEY_INVENTORY && openList && openList->key && !IsInventoryOpen())
++		return false;
++	keysTaken |= 1u << key;
++	if (repeat)
++		return true;
++	// (its window closed; another one closed, then its own opened)
++	const bool open = WindowOpen(key);
++	CloseList();
++	if (!open)
++		OpenWindow(key);
++	return true;
++}
++
++bool
++WindowKeyUp(int32 key)
++{
++	if (key < 0 || key >= NUM_WINDOW_KEYS || !(keysTaken & (1u << key)))
++		return false;
++	keysTaken &= ~(1u << key);
++	return true;
++}
++
++void
++WindowsDebug()
++{
++	static const char *const names[NUM_WINDOW_KEYS] = { "help", "garage", "dressing", "arsenal", "teleport", "inventory" };
++	const char *open = openList ? "other" : "none";
++	for (int32 k = 0; k < NUM_WINDOW_KEYS; k++)
++		if (WindowOpen(k))
++			open = names[k];
++	OrthrosMmo::DebugAppend(",\"window\":\"%s\",\"actionKeys\":[%d,%d]", open, ControlsManager.m_aSettings[PED_ANSWER_PHONE][KEYBOARD].m_Key,
++	                        ControlsManager.m_aSettings[PED_ANSWER_PHONE][OPTIONAL_EXTRA].m_Key);
++}
++
++void
++ControlsLoaded()
++{
++	// (the order of the action's keys kept: only the key changed)
++	for (int32 type = KEYBOARD; type <= OPTIONAL_EXTRA; type++)
++		if (ControlsManager.m_aSettings[PED_ANSWER_PHONE][type].m_Key == rsTAB)
++			ControlsManager.m_aSettings[PED_ANSWER_PHONE][type].m_Key = 'E';
++}
++
+ void
+ ProcessCheatList()
+ {
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 62b92948..c72df96a 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -2,17 +2,21 @@
+ 
+ // Orthros' additions to the game, for its own modified Vice City (built with -DREVC_ORTHROS_EXTRAS=ON, which defines
+ // ORTHROS_EXTRAS; the browser build without it is reVC as it is):
+-//   - the HELP cheat: the cheats by kind, in the game's own fonts and colours, over the paused game (its list drawn
+-//     for other lists too: the teleport's list view, beside its map — orthros_map.cpp, the pause menu's map);
+-//   - the GARAGE code (orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
++//   - Orthros' windows on keys of their own, by their place on the keyboard whatever its layout (WindowKeyDown): 0 the
++//     help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the teleport (a shared world's, a free game's:
++//     mmo_social.cpp), Tab the inventory;
++//   - the help (0): Orthros' keys, then the cheats by kind, in the game's own fonts and colours, over the paused game
++//     (its list drawn for other lists too: the teleport's list view, beside its map — orthros_map.cpp, the pause
++//     menu's map);
++//   - the garage (1, orthros_garage.cpp): every vehicle of the game in a grid of cards — each its picture and
+ //     figures, a kind's tab above, sorted by name or top speed —, or in a list by kind; the one under the mouse
+ //     turning, the one chosen made in front of the player;
+-//   - the DRESSING code (orthros_dressing.cpp): every skin in a grid of cards (orthros_cards.cpp, the garage's grid),
++//   - the dressing (2, orthros_dressing.cpp): every skin in a grid of cards (orthros_cards.cpp, the garage's grid),
+ //     by category, men or women; the one under the mouse standing and turning, the one chosen worn by the player;
+-//   - the inventory (orthros_inventory.cpp, the I key): the player's skin seen from the front and a card for each weapon
+-//     he carries — its figures from the game's data (orthros_weapons.cpp) —, one taken in hand or dropped on the ground
+-//     as a dead ped's weapons are;
+-//   - the ARSENAL code (orthros_arsenal.cpp): every weapon one holds in the same grid — its picture, its clip, damage,
++//   - the inventory (Tab, orthros_inventory.cpp): the player's skin seen from the front, a card for each weapon he
++//     carries — its figures from the game's data (orthros_weapons.cpp) —, one taken in hand or dropped on the ground
++//     as a dead ped's weapons are, and the map of Vice City with the player on it (orthros_map.cpp);
++//   - the arsenal (3, orthros_arsenal.cpp): every weapon one holds in the same grid — its picture, its clip, damage,
+ //     range and rate of fire from the game's data, a kind's tab above, sorted by name or a figure —; the one under
+ //     the mouse turning, the one chosen given to the player;
+ //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+@@ -36,8 +40,8 @@ namespace OrthrosExtras
+ 	// UTF-8 (or Latin-1) to the game's text: the accented letters at the codes its fonts use, '?' for what they lack.
+ 	void GameText(const char *utf8, wchar *out, int size);
+ 
+-	// The cheats HELP lists, every keyboard code of the game (the shared world's gate reads them): their number, a code
+-	// ("ASPIRINE", nil past the last) and its kind (CHEAT_*, the list's groups).
++	// The cheats the help lists, every keyboard code of the game (the shared world's gate reads them): their number, a
++	// code ("ASPIRINE", nil past the last) and its kind (CHEAT_*, the list's groups after Orthros' keys).
+ 	enum { CHEAT_WEAPONS, CHEAT_POLICE, CHEAT_VEHICLES, CHEAT_TRAFFIC, CHEAT_WEATHER, CHEAT_PEDS, CHEAT_TOMMY, CHEAT_OTHER };
+ 	int NumCheats();
+ 	const char *CheatCode(int i);
+@@ -115,7 +119,24 @@ namespace OrthrosExtras
+ 	void AskModelAgain(int32 model); // (dropped from the queue meanwhile: asked again)
+ 	void LetModelGo(int32 model, const PreviewAsked &asked);
+ 
+-	// The garage (orthros_garage.cpp): its list opened or closed ("GARAGE", typed or chosen in HELP's list); the shared
++	// Orthros' windows' keys, by their place on the keyboard — the row of digits above the letters, Tab —, whatever the
++	// layout (an AZERTY's 1 types "&": the platform's layer gives the key's place, SDL's scancode in sdl2.cpp). A key
++	// opens its window and closes it again; another one closes the window open and opens its own. They are the game's
++	// (or the text's) in its menus — the shared world's lobby and its text fields among them —, while the chat's line is
++	// typed and out of a game; Tab is the open window's own where it has a use for it (the grids' kinds, the teleport
++	// map's places), the inventory's otherwise. The numeric keypad stays the game's (its default controls use it).
++	enum { KEY_HELP, KEY_GARAGE, KEY_DRESSING, KEY_ARSENAL, KEY_TELEPORT, KEY_INVENTORY, NUM_WINDOW_KEYS };
++	// A key pressed (repeat: held down): true = taken, the game never sees it — nor its release (WindowKeyUp).
++	bool WindowKeyDown(int32 key, bool repeat);
++	bool WindowKeyUp(int32 key);
++	// The game's controls read (the defaults, the player's saved ones: sdl2.cpp): an action on Tab — the game's own
++	// "Action", PED_ANSWER_PHONE, whose default it was — moved to E, Tab being the inventory's.
++	void ControlsLoaded();
++	// The shared world's test state (?mmotest): the window open ("window": help, garage, dressing, arsenal, teleport,
++	// inventory, none) and the game's Action's keys ("actionKeys": rsKeyCodes, the keyboard's and the extra one).
++	void WindowsDebug();
++
++	// The garage (orthros_garage.cpp): its list opened or closed (1, or chosen in the help's list); the shared
+ 	// world's test commands ("garagemenu", "garagepick <model>", "garagecolour", "garageturn <degrees>|off",
+ 	// "garagespawn [model]") and its key in the debug state ("garage").
+ 	void ToggleGarage();
+@@ -126,7 +147,7 @@ namespace OrthrosExtras
+ 	bool GarageTestCommand(const char *cmd);
+ 	void GarageDebug();
+ 
+-	// The dressing (orthros_dressing.cpp): every skin in a grid of cards ("DRESSING", typed or chosen in HELP's list), the
++	// The dressing (orthros_dressing.cpp): every skin in a grid of cards (2, or chosen in the help's list), the
+ 	// one chosen worn; the shared world's test commands ("dressingmenu", "dressingpick <model>", "dressingturn
+ 	// <degrees>|off", "dressingwear <model>"; "dressingsave <slot>" alone) and its key in the debug state ("dressing").
+ 	// DressingProcess once a frame, before anything is drawn (ProcessCheatList): the open grid's models read and its
+@@ -138,19 +159,20 @@ namespace OrthrosExtras
+ 	void DressingDebug();
+ 
+ 	// The inventory (orthros_inventory.cpp): the player's skin and weapons over the game, a weapon taken in hand or
+-	// dropped. Opened or closed by I (InventoryKeyDown, events.cpp: a key pressed while playing, the game's as well — the
+-	// cheats' reader has it) or the shared world's test command "inventory" ("invgoto": the player on the last weapon
+-	// dropped; its key in the debug state: "inventory"). Once a frame (ProcessCheatList): its cards and its skin's
+-	// preview as they are now.
++	// dropped, the map with the player on it. Opened or closed by Tab (WindowKeyDown; refused while the game holds the
++	// player: a fade, a cutscene) or the shared world's test command "inventory" ("invgoto": the player on the last
++	// weapon dropped; its key in the debug state: "inventory"). Once a frame (ProcessCheatList): its cards and its
++	// skin's preview as they are now.
+ 	void ToggleInventory();
+ 	bool IsInventoryOpen();
+-	void InventoryKeyDown(int32 key);
++	// Tab pressed, no list open (WindowKeyDown): opened, unless the game holds the player (refused).
++	void InventoryAsked();
+ 	void InventoryProcess();
+ 	bool InventoryTestCommand(const char *cmd);
+ 	void InventoryDebug();
+ 
+ 	// The arsenal (orthros_arsenal.cpp): every weapon one holds in a grid of cards (orthros_cards.h), its list opened or
+-	// closed ("ARSENAL", typed or chosen in HELP's list); a card chosen gives the player its weapon. Once a frame
++	// closed (3, or chosen in the help's list); a card chosen gives the player its weapon. Once a frame
+ 	// (ProcessCheatList, before anything is drawn): its models asked, its pictures drawn, the weapons chosen given once
+ 	// their models are in. The shared world's test commands ("arsenalmenu", "arsenalpick <weapon>", "arsenalgive
+ 	// [weapon]", "arsenalturn <degrees>|off") and its key in the debug state ("arsenal").
+@@ -160,9 +182,9 @@ namespace OrthrosExtras
+ 	bool ArsenalTestCommand(const char *cmd);
+ 	void ArsenalDebug();
+ 
+-	// HELP's list opened or closed.
++	// The help's list opened or closed.
+ 	void ToggleCheatList();
+-	// A list is open (HELP's or another).
++	// A list is open (the help's or another).
+ 	bool IsCheatListOpen();
+ 	// Once a frame, before the frontend: the open list's keys from a pad (the keyboard's are taken at the key, events.cpp).
+ 	void ProcessCheatList();
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index b8f0b99f..3a3c92e9 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -1,4 +1,4 @@
+-// The garage (the GARAGE code, typed while playing or chosen in HELP's list): every vehicle of the game one can drive,
++// The garage (Orthros' 1 key while playing, or chosen in the help's list): every vehicle of the game one can drive,
+ // over the game paused as HELP's list pauses it (orthros_extras.cpp: the list's frame, keys, mouse and pause; this list
+ // draws itself), in one of two views — V, or the buttons at the top left, switch them; the view, the tab and the order
+ // kept for the session:
+diff --git a/src/extras/orthros_inventory.cpp b/src/extras/orthros_inventory.cpp
+index 36f0090e..0a7a9534 100644
+--- a/src/extras/orthros_inventory.cpp
++++ b/src/extras/orthros_inventory.cpp
+@@ -1,10 +1,10 @@
+-// The inventory (the I key while playing, or the "inventory" test command): over the game paused as HELP's list pauses
+-// it (orthros_extras.cpp: the list's frame, keys, mouse and pause; this list draws itself), in the game's own fonts and
+-// colours:
++// The inventory (Orthros' Tab key while playing — OrthrosExtras::WindowKeyDown —, or the "inventory" test command):
++// over the game paused as the help's list pauses it (orthros_extras.cpp: the list's frame, keys, mouse and pause; this
++// list draws itself), in the game's own fonts and colours, from the left:
+ //   - at the left, the player as he is now — the skin worn, seen from the front in its idle stance (the shared world's
+ //     skins' models, mmo_skins.cpp: read from the game's files, drawn in front of the game's camera) —, its
+ //     name under it (the skins' list's, English or French), his health and armour;
+-//   - at the right, a card for each weapon he carries, in the game's order (its weapon slots: the fists first): the
++//   - a card for each weapon he carries, in two columns, in the game's order (its weapon slots: the fists first): the
+ //     HUD's icon, the weapon's name and kind, its ammo (and clip), its figures as bars (orthros_weapons.cpp: the game's
+ //     own data — damage, range, rate of fire —, against the best of the game's weapons), the one in hand marked;
+ //   - the card under the mouse (or chosen with the arrows) is lit; a click on it (or Enter) takes that weapon in hand;
+@@ -12,13 +12,15 @@
+ //     one, the fists at last —, on the ground 1.8 m in front of him as a dead ped's weapons land: a pickup with its ammo,
+ //     PICKUP_ONCE_TIMEOUT (20 s of play), taken again by touching it. The fists are not dropped, nor anything in a
+ //     vehicle (a dead ped's weapons stay in its vehicle too); an empty gun is dropped without a pickup (a dead ped's
+-//     leaves none).
+-// I, Esc or Backspace close it. The other keys stay the cheats' reader's (a code with an I opens the inventory as it is
+-// typed, and still works: the inventory closes once a code is taken).
++//     leaves none);
++//   - the map of Vice City, the pause menu's, whole (orthros_map.cpp), the player's arrow where he is, the name of the
++//     place under it.
++// Tab, Esc or Backspace close it; Orthros' other window keys close it and open their own (WindowKeyDown). The other
++// keys stay the cheats' reader's (the inventory closes once a code is taken).
+ // In a shared world the inventory is everyone's and does not pause the game (the player's controls are off while it is
+ // open); the weapon dropped leaves the character (its account's state saved soon after, as for any change of weapons)
+ // and its pickup is the shared world's (OrthrosMmo::PickupCreated: seen and taken by the others as a dead ped's).
+-// Test commands (?mmotest): "inventory" (opened or closed, as I), "invgoto" (the player put on the last weapon dropped:
++// Test commands (?mmotest): "inventory" (opened or closed, as Tab), "invgoto" (the player put on the last weapon dropped:
+ // a test's walk to it). Debug state: "inventory".
+ #include "common.h"
+ 
+@@ -26,6 +28,7 @@
+ #include "orthros_extras.h"
+ #include "orthros_weapons.h"
+ #include "orthros_cards.h"
++#include "orthros_map.h"
+ #include "mmo_internal.h"
+ #include "Font.h"
+ #include "Sprite2d.h"
+@@ -38,6 +41,8 @@
+ #include "WeaponInfo.h"
+ #include "ModelInfo.h"
+ #include "Pickups.h"
++#include "Zones.h"
++#include "Text.h"
+ #include "main.h"
+ #include "skeleton.h"
+ 
+@@ -67,7 +72,7 @@ static struct {
+ 	char skin[24];         // (the model worn)
+ 	int32 preview;         // (its model's state: OrthrosMmo::SKIN_MODEL_*)
+ 	int32 drops;
+-	int32 refused;         // (the player's controls when I was last refused: the game holding him — a fade, a cutscene)
++	int32 refused;         // (the player's controls when Tab was last refused: the game holding him — a fade, a cutscene)
+ 	struct { int32 weapon, ammo, handle; CVector pos; } last; // (the last weapon dropped, its pickup's handle: -1 none)
+ } inv = { false, 0, -1.0f, -1.0f, {}, 0, "", 0, 0, 0, { -1, 0, -1, CVector(0.0f, 0.0f, 0.0f) } };
+ 
+@@ -76,10 +81,14 @@ static void InventoryKey(int32 key);
+ static void InventoryClick(float x, float y);
+ static void InventoryClosed(void);
+ 
++// (the map: no markers of its own)
++static const Map::Spec mapSpec = { 0, nil, nil, nil, 0, nil };
++static Map::View mapView(&mapSpec);
++
+ static List inventoryList = {
+ 	{ "INVENTORY", "INVENTAIRE" },
+-	{ "Click or Enter: in hand  -  Drop, J or Del: drop it  -  Arrows: choose  -  I or Esc: close",
+-	  "Clic ou Entrée : en main  -  Jeter, J ou Suppr : la jeter  -  Flèches : choisir  -  I ou Echap : fermer" },
++	{ "Click or Enter: in hand  -  Drop, J or Del: drop it  -  Arrows: choose  -  Tab or Esc: close",
++	  "Clic ou Entrée : en main  -  Jeter, J ou Suppr : la jeter  -  Flèches : choisir  -  Tab ou Echap : fermer" },
+ 	0, true, 1.0f, 0.0f, nil, nil, nil, InventoryDraw, InventoryKey, InventoryClick, nil, InventoryClosed,
+ };
+ 
+@@ -244,14 +253,13 @@ static void
+ InventoryKey(int32 key)
+ {
+ 	switch (key) {
+-	case rsESC: case rsBACKSP: CloseList(); return;
++	case rsESC: case rsBACKSP: case rsTAB: CloseList(); return;
+ 	case rsENTER: case rsPADENTER: TakeInHand(inv.selected); return;
+ 	case 'J': case rsDEL: case rsPADDEL: DropSelected(); return;
+ 	case rsLEFT: case rsPADLEFT: Step(-1); return;
+ 	case rsRIGHT: case rsPADRIGHT: Step(1); return;
+ 	case rsUP: case rsPADUP: Step(-2); return;
+ 	case rsDOWN: case rsPADDOWN: Step(2); return;
+-	case 'I': CloseList(); break; // (and the cheats' reader's, as any letter)
+ 	default: break;
+ 	}
+ 	// (the cheats' reader's, as while playing; a code taken closes the inventory — the code's own list may have already)
+@@ -294,6 +302,7 @@ InventoryClosed(void)
+ {
+ 	inv.open = false;
+ 	OrthrosMmo::Skins_FreeModels();
++	Map::Close(mapView);
+ }
+ 
+ void
+@@ -315,6 +324,7 @@ ToggleInventory()
+ 	SkinOf(ped, inv.skin, sizeof(inv.skin));
+ 	BuildCards(ped);
+ 	inv.preview = SkinModel();
++	Map::Open(mapView);
+ }
+ 
+ bool
+@@ -324,10 +334,10 @@ IsInventoryOpen()
+ }
+ 
+ void
+-InventoryKeyDown(int32 key)
++InventoryAsked()
+ {
+-	// (I while playing: no list open — HELP's leaves the letters to the cheats' reader —, the player's controls his)
+-	if (key != 'I' || IsCheatListOpen())
++	// (no list open, the player's controls his)
++	if (IsCheatListOpen())
+ 		return;
+ 	if (CPad::GetPad(0)->ArePlayerControlsDisabled())
+ 		inv.refused = CPad::GetPad(0)->DisablePlayerControls;
+@@ -354,21 +364,70 @@ InventoryProcess()
+ }
+ 
+ // ---------------------------------------------------------------- drawing
+-// (in the game's 640 x 448 units, kept in proportion and centred as the menus' pages are)
+-static float X(float x) { return SCALE_AND_CENTER_X(x); }
+-static float Y(float y) { return SCREEN_SCALE_Y(y); }
+-static float W(float w) { return SCREEN_SCALE_X(w); }
++// The layout, in the game's units (SCREEN_SCALE_X/Y: 448 high, as wide as the screen's shape makes them — 640 on a 4:3
++// screen, 853 on a 16:9 one): side by side from the left, the player (his picture PED_T to PED_B, his name and figures
++// under it), the cards in two columns (CARD_H high) and the map (square, the name of the place he is in under it),
++// centred on the screen; the map as wide as the screen leaves it, as high as the player's picture at most (their names
++// in line); on a screen too narrow for a map of MAP_MIN, the whole scaled down together, its fonts too (lay.f, from the
++// top of the panels).
++static const float TOP = 62.0f, MARGIN = 20.0f, GAP = 12.0f, PLAYER_W = 156.0f, CARDS_W = 392.0f, MAP_MIN = 180.0f;
++static const float PED_T = TOP, PED_B = 350.0f, MAP_MAX = PED_B - TOP, CARD_H = 64.0f, CARD_GAP = 6.0f, ICON = 44.0f, TEXT_L = 54.0f,
++	FIGURE_ROW = 8.0f;
++static struct { float f, left, map; } lay = { 1.0f, 0.0f, MAP_MIN };
++
++static void
++LayOut(void)
++{
++	const float unitX = SCREEN_SCALE_X(1.0f), unitY = SCREEN_SCALE_Y(1.0f);
++	const float width = SCREEN_WIDTH / unitX - 2.0f * MARGIN, panels = PLAYER_W + GAP + CARDS_W + GAP;
++	lay.f = 1.0f;
++	lay.map = Min(width - panels, MAP_MAX * unitY / unitX); // (its side, in the width's units)
++	if (lay.map < MAP_MIN) {
++		lay.f = width / (panels + MAP_MIN);
++		lay.map = MAP_MIN;
++	}
++	lay.left = (SCREEN_WIDTH - SCREEN_SCALE_X((panels + lay.map) * lay.f)) / 2.0f;
++}
++
++static float W(float w) { return SCREEN_SCALE_X(w * lay.f); }           // a width
++static float H(float h) { return SCREEN_SCALE_Y(h * lay.f); }           // a height
++static float X(float x) { return lay.left + W(x); }                     // a place from the panels' left
++static float GameY(float y) { return TOP + (y - TOP) * lay.f; }         // a place from the top, in the game's units
++static float Y(float y) { return SCREEN_SCALE_Y(GameY(y)); }            // the same, in pixels
+ 
+ static const CRGBA PINK(255, 150, 225, 255), CYAN(97, 194, 247, 255), WHITE(255, 255, 255, 255), GREY(185, 185, 185, 255),
+ 	BLACK(0, 0, 0, 255);
+-// Layout: the player at the left (his picture PED_T to PED_B), the cards at the right in two columns (CARD_H high).
+-static const float PED_L = 24.0f, PED_R = 200.0f, PED_T = 62.0f, PED_B = 350.0f, CARDS_L = 212.0f, CARDS_R = 616.0f, CARDS_T = 62.0f;
+-static const float CARD_H = 64.0f, CARD_GAP = 6.0f, ICON = 44.0f, TEXT_L = 54.0f, FIGURE_ROW = 8.0f;
++
++// (a panel's name under it: its heading, narrowed to its width, and a line under it)
++static void
++DrawCaption(float left, float right, float y, const wchar *name, const wchar *line)
++{
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	if (name && name[0]) {
++		CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++		CFont::SetScale(W(0.56f), H(1.0f));
++		const float width = CFont::GetStringWidth((wchar *)name, true), room = right - left - W(10.0f);
++		if (width > room)
++			CFont::SetScale(W(0.56f) * room / width, H(1.0f));
++		CFont::SetColor(PINK);
++		CFont::PrintString((left + right) / 2.0f, Y(y + 5.0f), (wchar *)name);
++	}
++	if (line && line[0]) {
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.32f), H(0.66f));
++		CFont::SetColor(GREY);
++		CFont::PrintString((left + right) / 2.0f, Y(y + 29.0f), (wchar *)line);
++	}
++	CFont::SetCentreOff();
++}
+ 
+ static void
+ DrawPlayer(CPlayerPed *ped)
+ {
+-	const float left = X(PED_L), right = X(PED_R), top = Y(PED_T), bottom = Y(PED_B);
++	const float left = X(0.0f), right = X(PLAYER_W), top = Y(PED_T), bottom = Y(PED_B);
+ 	// (a darker panel behind him, as the garage's preview has; another behind his name)
+ 	CSprite2d::DrawRect(CRect(left, top, right, bottom), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120), CRGBA(49, 101, 148, 120));
+ 	CSprite2d::DrawRect(CRect(left, bottom, right, Y(PED_B + 50.0f)), CRGBA(0, 0, 0, 150));
+@@ -377,30 +436,15 @@ DrawPlayer(CPlayerPed *ped)
+ 		// (over the game's world: its depth cleared, the list's backdrop drawn already)
+ 		RwRGBA black = { 0, 0, 0, 255 };
+ 		RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
+-		OrthrosMmo::Skins_DrawModel(OrthrosMmo::Skins_Index(inv.skin), (left + right) / 2.0f, bottom - Y(10.0f), Y(PED_B - PED_T - 34.0f), 0.0f, nil);
++		OrthrosMmo::Skins_DrawModel(OrthrosMmo::Skins_Index(inv.skin), (left + right) / 2.0f, bottom - H(10.0f), H(PED_B - PED_T - 34.0f), 0.0f, nil);
+ 	} else
+-		Cards::DrawWaiting(left, top, right, bottom, inv.preview == OrthrosMmo::SKIN_MODEL_FAILED, 1.0f);
+-	wchar text[96];
++		Cards::DrawWaiting(left, top, right, bottom, inv.preview == OrthrosMmo::SKIN_MODEL_FAILED, lay.f);
++	wchar name[96], text[96];
+ 	char line[96];
+-	CFont::SetDropShadowPosition(1);
+-	CFont::SetDropColor(BLACK);
+-	OrthrosMmo::Skins_Label(inv.skin, text, ARRAY_SIZE(text));
+-	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+-	CFont::SetScale(W(0.56f), Y(1.0f));
+-	const float width = CFont::GetStringWidth(text, true), room = right - left - W(10.0f);
+-	if (width > room)
+-		CFont::SetScale(W(0.56f) * room / width, Y(1.0f));
+-	CFont::SetCentreOn();
+-	CFont::SetCentreSize(right - left);
+-	CFont::SetColor(PINK);
+-	CFont::PrintString((left + right) / 2.0f, Y(PED_B + 5.0f), text);
++	OrthrosMmo::Skins_Label(inv.skin, name, ARRAY_SIZE(name));
+ 	snprintf(line, sizeof(line), Tr("Health %d  -  Armour %d", "Santé %d  -  Gilet %d"), (int32)(ped->m_fHealth + 0.5f), (int32)(ped->m_fArmour + 0.5f));
+ 	GameText(line, text, ARRAY_SIZE(text));
+-	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-	CFont::SetScale(W(0.32f), Y(0.66f));
+-	CFont::SetColor(GREY);
+-	CFont::PrintString((left + right) / 2.0f, Y(PED_B + 29.0f), text);
+-	CFont::SetCentreOff();
++	DrawCaption(left, right, PED_B, name, text);
+ }
+ 
+ // (a card, its place `left`..`right` pixels, `top` in the game's units: the icon — the weapon in hand marked under it —,
+@@ -421,13 +465,13 @@ DrawCard(CPlayerPed *ped, Card &c, float left, float right, float top, float mx,
+ 	// (its icon, over the garage's pictures' ground)
+ 	const float iconL = left + W(5.0f), iconT = Y(top + 5.0f), iconR = iconL + W(ICON), iconB = Y(top + 5.0f + ICON);
+ 	CSprite2d::DrawRect(CRect(iconL, iconT, iconR, iconB), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120), CRGBA(49, 101, 148, 120));
+-	DrawWeaponIcon(c.type, iconL + W(2.0f), iconT + Y(2.0f), iconR - W(2.0f), iconB - Y(2.0f));
++	DrawWeaponIcon(c.type, iconL + W(2.0f), iconT + H(2.0f), iconR - W(2.0f), iconB - H(2.0f));
+ 	CFont::SetDropShadowPosition(1);
+ 	CFont::SetDropColor(BLACK);
+ 	if (inHand) {
+ 		GameText(Tr("IN HAND", "EN MAIN"), text, ARRAY_SIZE(text));
+ 		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-		CFont::SetScale(W(0.24f), Y(0.5f));
++		CFont::SetScale(W(0.24f), H(0.5f));
+ 		CFont::SetCentreOn();
+ 		CFont::SetCentreSize(iconR - iconL);
+ 		CFont::SetColor(CYAN);
+@@ -438,14 +482,14 @@ DrawCard(CPlayerPed *ped, Card &c, float left, float right, float top, float mx,
+ 	const float textL = left + W(TEXT_L), textR = right - W(5.0f), nameR = droppable ? right - W(50.0f) : textR;
+ 	WeaponName(c.type, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+-	CFont::SetScale(W(0.42f), Y(0.7f));
++	CFont::SetScale(W(0.42f), H(0.7f));
+ 	const float width = CFont::GetStringWidth(text, true);
+ 	if (width > nameR - textL)
+-		CFont::SetScale(W(0.42f) * (nameR - textL) / width, Y(0.7f));
++		CFont::SetScale(W(0.42f) * (nameR - textL) / width, H(0.7f));
+ 	CFont::SetColor(PINK);
+ 	CFont::PrintString(textL, Y(top + 3.0f), text);
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-	CFont::SetScale(W(0.26f), Y(0.54f));
++	CFont::SetScale(W(0.26f), H(0.54f));
+ 	GameText(WeaponKind(c.type), text, ARRAY_SIZE(text));
+ 	CFont::SetColor(GREY);
+ 	CFont::PrintString(textL, Y(top + 15.5f), text);
+@@ -466,14 +510,15 @@ DrawCard(CPlayerPed *ped, Card &c, float left, float right, float top, float mx,
+ 		CFont::SetColor(weapon.m_nAmmoTotal > 0 ? WHITE : PINK);
+ 		CFont::PrintString(textL, Y(top + 23.5f), text);
+ 	}
+-	// (its figures)
++	// (its figures: the cards' bars, given the game's units this layout puts them at)
+ 	static const char *const figureNames[NUM_FIGURES][2] = { { "Damage", "Dégâts" }, { "Range", "Portée" }, { "Rate", "Cadence" } };
+ 	float y = top + 33.0f;
+ 	for (int32 k = 0; k < NUM_FIGURES; k++) {
+ 		if (k == FIGURE_RATE && f.rate <= 0.0f)
+ 			continue;
+ 		WeaponFigureText(f, k, line, sizeof(line));
+-		Cards::DrawBar(textL, textR, y, FIGURE_ROW, W(34.0f), W(34.0f), 0.8f, Tr(figureNames[k][0], figureNames[k][1]), WeaponShare(f, k), line);
++		Cards::DrawBar(textL, textR, GameY(y), FIGURE_ROW * lay.f, W(34.0f), W(34.0f), 0.8f * lay.f, Tr(figureNames[k][0], figureNames[k][1]),
++		               WeaponShare(f, k), line);
+ 		y += FIGURE_ROW;
+ 	}
+ 	c.dropL = c.dropT = c.dropR = c.dropB = 0.0f;
+@@ -486,21 +531,39 @@ DrawCard(CPlayerPed *ped, Card &c, float left, float right, float top, float mx,
+ 		CSprite2d::DrawRect(CRect(c.dropL, c.dropT, c.dropR, c.dropB), under ? CRGBA(25, 130, 70, 255) : CRGBA(0, 0, 0, 190));
+ 		GameText(Tr("Drop", "Jeter"), text, ARRAY_SIZE(text));
+ 		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-		CFont::SetScale(W(0.3f), Y(0.62f));
++		CFont::SetScale(W(0.3f), H(0.62f));
+ 		CFont::SetCentreOn();
+ 		CFont::SetCentreSize(c.dropR - c.dropL);
+ 		CFont::SetColor(under ? WHITE : PINK);
+-		CFont::PrintString((c.dropL + c.dropR) / 2.0f, c.dropT + Y(2.0f), text);
++		CFont::PrintString((c.dropL + c.dropR) / 2.0f, c.dropT + H(2.0f), text);
+ 		CFont::SetCentreOff();
+ 	}
+ }
+ 
++// (the map at the right of the cards: the pause menu's whole, the player's arrow on it — orthros_map.cpp —, the name
++// of the place he is in under it, the game's own: the zone the HUD names, CPlaceName)
++static void
++DrawMap(void)
++{
++	const float left = X(PLAYER_W + GAP + CARDS_W + GAP), side = W(lay.map), top = Y(TOP);
++	CSprite2d::DrawRect(CRect(left, top, left + side, top + side), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120), CRGBA(49, 101, 148, 120));
++	Map::DrawWhole(mapView, left, top, side);
++	const float below = TOP + side / SCREEN_SCALE_Y(lay.f); // (its bottom, in the game's units before the scale)
++	CSprite2d::DrawRect(CRect(left, top + side, left + side, Y(below + 50.0f)), CRGBA(0, 0, 0, 150));
++	CVector pos = FindPlayerCoors();
++	CZone *zone = CTheZones::FindSmallestNavigationZoneForPosition(&pos, false, true);
++	if (zone == nil)
++		zone = CTheZones::FindSmallestNavigationZoneForPosition(&pos, true, false);
++	DrawCaption(left, left + side, below, zone ? zone->GetTranslatedName() : nil, TheText.Get("MAP_YAH"));
++}
++
+ static void
+ InventoryDraw(void)
+ {
+ 	CPlayerPed *ped = FindPlayerPed();
+ 	if (ped == nil)
+ 		return;
++	LayOut();
+ 	CFont::SetBackgroundOff();
+ 	CFont::SetPropOn();
+ 	CFont::SetJustifyOff();
+@@ -514,15 +577,15 @@ InventoryDraw(void)
+ 	inv.seenY = my;
+ 	DrawPlayer(ped);
+ 	// (the cards in two columns; under the mouse, when it moved, one selected before they are drawn)
+-	const float left = X(CARDS_L), right = X(CARDS_R), gap = W(CARD_GAP), cardW = (right - left - gap) / 2.0f;
++	const float left = X(PLAYER_W + GAP), right = X(PLAYER_W + GAP + CARDS_W), gap = W(CARD_GAP), cardW = (right - left - gap) / 2.0f;
+ 	for (int32 i = 0; i < inv.numCards; i++) {
+-		const float l = left + (i % 2) * (cardW + gap), t = Y(CARDS_T + (i / 2) * (CARD_H + CARD_GAP));
+-		if (moved && Inside(l, t, l + cardW, t + Y(CARD_H), mx, my))
++		const float l = left + (i % 2) * (cardW + gap), t = Y(TOP + (i / 2) * (CARD_H + CARD_GAP));
++		if (moved && Inside(l, t, l + cardW, t + H(CARD_H), mx, my))
+ 			inv.selected = inv.cards[i].slot;
+ 	}
+ 	for (int32 i = 0; i < inv.numCards; i++) {
+ 		const float l = left + (i % 2) * (cardW + gap);
+-		DrawCard(ped, inv.cards[i], l, l + cardW, CARDS_T + (i / 2) * (CARD_H + CARD_GAP), mx, my);
++		DrawCard(ped, inv.cards[i], l, l + cardW, TOP + (i / 2) * (CARD_H + CARD_GAP), mx, my);
+ 	}
+ 	// (why nothing can be dropped in a vehicle, under the cards)
+ 	if (ped->bInVehicle) {
+@@ -530,12 +593,14 @@ InventoryDraw(void)
+ 		GameText(Tr("Get out of the vehicle to drop a weapon or take one in hand",
+ 		            "Sortez du véhicule pour jeter une arme ou en prendre une en main"), text, ARRAY_SIZE(text));
+ 		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-		CFont::SetScale(W(0.3f), Y(0.62f));
++		CFont::SetScale(W(0.3f), H(0.62f));
+ 		CFont::SetDropShadowPosition(1);
+ 		CFont::SetDropColor(BLACK);
+ 		CFont::SetColor(CYAN);
+-		CFont::PrintString(left, Y(CARDS_T + 5.0f * (CARD_H + CARD_GAP)), text);
++		CFont::PrintString(left, Y(TOP + 5.0f * (CARD_H + CARD_GAP)), text);
+ 	}
++	DrawMap();
++	CFont::SetDropShadowPosition(0);
+ }
+ 
+ // ---------------------------------------------------------------- tests (?mmotest) and debug
+@@ -571,11 +636,19 @@ InventoryDebug()
+ 	const int32 slot = inv.last.handle >= 0 ? CPickups::GetActualPickupIndex(inv.last.handle) : -1;
+ 	const bool live = slot >= 0 && CPickups::aPickUps[slot].m_eType != PICKUP_NONE && !CPickups::aPickUps[slot].m_bRemoved;
+ 	OrthrosMmo::DebugAppend(",\"inventory\":{\"open\":%s,\"listOpen\":%s,\"skin\":\"%s\",\"preview\":\"%s\",\"selected\":%d,\"inHand\":%d,"
+-	                        "\"controls\":%d,\"refused\":%d,\"vehicle\":%s,\"screen\":[%d,%d],\"drops\":%d,\"last\":{\"weapon\":%d,\"ammo\":%d,\"pickup\":\"%s\",\"pos\":[%.2f,%.2f,%.2f]},\"cards\":[",
++	                        "\"controls\":%d,\"refused\":%d,\"vehicle\":%s,\"screen\":[%d,%d],\"drops\":%d,\"last\":{\"weapon\":%d,\"ammo\":%d,\"pickup\":\"%s\",\"pos\":[%.2f,%.2f,%.2f]}",
+ 	                        inv.open ? "true" : "false", IsListOpen(&inventoryList) ? "true" : "false", inv.skin,
+ 	                        preview, inv.selected, ped ? ped->m_currentWeapon : -1, (int)CPad::GetPad(0)->DisablePlayerControls, inv.refused,
+ 	                        ped && ped->bInVehicle ? "true" : "false", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, inv.drops, inv.last.weapon,
+ 	                        inv.last.ammo, inv.last.handle < 0 ? "none" : live ? "live" : "gone", inv.last.pos.x, inv.last.pos.y, inv.last.pos.z);
++	// (its map as last drawn — its place and the player's arrow, in pixels —, the place's zone)
++	CVector pos = ped ? ped->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
++	CZone *zone = ped ? CTheZones::FindSmallestNavigationZoneForPosition(&pos, false, true) : nil;
++	if (ped && zone == nil)
++		zone = CTheZones::FindSmallestNavigationZoneForPosition(&pos, true, false);
++	OrthrosMmo::DebugAppend(",\"map\":{\"zone\":\"%.8s\",\"layout\":{\"scale\":%.2f,\"left\":%.0f}", zone ? zone->name : "", lay.f, lay.left);
++	Map::Debug(mapView);
++	OrthrosMmo::DebugAppend("},\"cards\":[");
+ 	// (each card: its slot, weapon and ammo, its place and its Drop button's as last drawn — the checks' mouse goes there)
+ 	for (int32 i = 0; i < inv.numCards && ped; i++) {
+ 		const Card &c = inv.cards[i];
+diff --git a/src/extras/orthros_map.cpp b/src/extras/orthros_map.cpp
+index cecb4d8e..19f2d35e 100644
+--- a/src/extras/orthros_map.cpp
++++ b/src/extras/orthros_map.cpp
+@@ -1,5 +1,5 @@
+ // A map of Vice City over the game, the pause menu's own (orthros_map.h): its tiles, its zoom, its "You are here", and
+-// the caller's markers on it — the teleport's places (mmo_social.cpp).
++// the caller's markers on it — the teleport's places (mmo_social.cpp); or whole in a square — the inventory's.
+ // The tiles are the menu's nine (MODELS/FRONTEN2.TXD, the menu's names for them: FrontendFilenames), read into a
+ // dictionary of the map's own while it is shown and let go when it closes, as the menu does with its own — never the
+ // menu's: the pause menu opening meanwhile loads and frees its copy as it always does. The map's place on the screen
+@@ -20,6 +20,7 @@
+ #include "CdStream.h"
+ #include "PlayerInfo.h"
+ #include "Pad.h"
++#include "Timer.h"
+ #include "skeleton.h"
+ 
+ extern const char *FrontendFilenames[][2]; // (Frontend.cpp: the menu's sprites' texture and mask names)
+@@ -45,6 +46,7 @@ static const CRGBA PINK(255, 150, 225, 255), WHITE(225, 225, 225, 255), BLACK(0,
+ // ---------------------------------------------------------------- the tiles
+ static CSprite2d tiles[9];
+ static bool tilesLoaded;
++static int32 tilesUsers; // (the maps open: the tiles let go with the last one)
+ 
+ static void
+ LoadTiles(void)
+@@ -203,6 +205,10 @@ MarkerBeside(const View &v, float dx, float dy)
+ void
+ Open(View &v)
+ {
++	if (!v.opened) {
++		v.opened = true;
++		tilesUsers++;
++	}
+ 	LoadTiles();
+ 	LayOut(v);
+ 	v.selected = -1;
+@@ -217,7 +223,13 @@ Close(View &v)
+ {
+ 	v.dragging = false;
+ 	v.numPlaces = 0;
+-	FreeTiles();
++	if (!v.opened)
++		return;
++	v.opened = false;
++	if (--tilesUsers <= 0) {
++		tilesUsers = 0;
++		FreeTiles();
++	}
+ }
+ 
+ void
+@@ -366,6 +378,64 @@ DrawLegend(const View &v)
+ 	CFont::SetDropShadowPosition(0);
+ }
+ 
++// (inside the frontend's map: the menu's tiles; the markers' places, the one under the mouse selected when `select`; each
++// marker's sprite on its shadow, as the menu's arrow, the selected one larger, drawn last)
++static void
++DrawTilesAndMarkers(View &v, float scale, bool select, float mx, float my)
++{
++	CRadar::InitFrontEndMap();
++	if (tilesLoaded)
++		FrontEndMenuManager.DrawMapTiles(tiles, 255);
++	const int32 n = Min(v.spec->numMarkers, (int32)MAX_MARKERS);
++	v.halfW = W(MARKER * scale);
++	v.halfH = Y(MARKER * scale);
++	int32 sprites[MAX_MARKERS];
++	for (int32 i = 0; i < n; i++) {
++		float x, y;
++		v.spec->marker(i, &x, &y, &sprites[i]);
++		const CVector2D p = OnScreen(x, y);
++		v.places[i].x = p.x;
++		v.places[i].y = p.y;
++	}
++	v.numPlaces = n;
++	if (select)
++		v.selected = MarkerAt(v, mx, my);
++	for (int32 pass = 0; pass < 2; pass++)
++		for (int32 i = 0; i < n; i++) {
++			if ((i == v.selected) != (pass == 1))
++				continue;
++			const float f = i == v.selected ? LIT : 1.0f, hw = v.halfW * f, hh = v.halfH * f, x = v.places[i].x, y = v.places[i].y;
++			const float s = Max(1.0f, W(scale));
++			CRadar::RadarSprites[sprites[i]]->Draw(CRect(x - hw + s, y - hh + s, x + hw + s, y + hh + s), CRGBA(0, 0, 0, 200));
++			CRadar::RadarSprites[sprites[i]]->Draw(CRect(x - hw, y - hh, x + hw, y + hh), CRGBA(255, 255, 255, 255));
++		}
++}
++
++// (inside the frontend's map: the player where the menu shows him — on the map only, else false —, kept for the checks)
++static bool
++PlayerOnMap(View &v, CVector2D &p)
++{
++	const CVector &me = FindPlayerCentreOfWorld_NoSniperShift();
++	p = OnScreen(me.x, me.y);
++	const bool onMap = p.x >= v.centreX - v.size && p.x <= v.centreX + v.size && p.y >= v.centreY - v.size && p.y <= v.centreY + v.size;
++	v.player[0] = onMap ? p.x : -1.0f;
++	v.player[1] = onMap ? p.y : -1.0f;
++	return onMap;
++}
++
++// (the menu's "You are here" without its words, `scale` times its size: CRadar::DrawYouAreHereSprite's arrow, its place
++// beside the point, its shadow and its blinking — 500 ms shown, 200 ms not)
++static void
++DrawArrow(float x, float y, float scale)
++{
++	if (CTimer::GetTimeInMillisecondsPauseMode() % 700 >= 500)
++		return;
++	const float left = x - W(8.0f * scale), top = y - Y(40.0f * scale), right = x + W(40.0f * scale), bottom = y + Y(8.0f * scale);
++	const float sx = W(2.0f * scale), sy = Y(2.0f * scale);
++	CRadar::MapHereSprite.Draw(CRect(left + sx, top + sy, right + sx, bottom + sy), CRGBA(0, 0, 0, 255));
++	CRadar::MapHereSprite.Draw(CRect(left, top, right, bottom), CRGBA(255, 255, 255, 255));
++}
++
+ void
+ Draw(View &v)
+ {
+@@ -387,46 +457,15 @@ Draw(View &v)
+ 		FrontEndMenuManager.ClampMapCentre();
+ 	}
+ 
+-	const int32 n = Min(v.spec->numMarkers, (int32)MAX_MARKERS);
+-	v.halfW = W(MARKER);
+-	v.halfH = Y(MARKER);
+ 	{
+ 		FrontendMap map(v);
+-		CRadar::InitFrontEndMap();
+-		if (tilesLoaded)
+-			FrontEndMenuManager.DrawMapTiles(tiles, 255);
+-		// (the markers' places; the one under the mouse selected once it moves)
+-		int32 sprites[MAX_MARKERS];
+-		for (int32 i = 0; i < n; i++) {
+-			float x, y;
+-			v.spec->marker(i, &x, &y, &sprites[i]);
+-			const CVector2D p = OnScreen(x, y);
+-			v.places[i].x = p.x;
+-			v.places[i].y = p.y;
+-		}
+-		v.numPlaces = n;
+-		if (moved && !v.dragging)
+-			v.selected = MarkerAt(v, mx, my);
+-		// (each sprite on its shadow, as the menu's arrow; the selected one larger, drawn last)
+-		for (int32 pass = 0; pass < 2; pass++)
+-			for (int32 i = 0; i < n; i++) {
+-				if ((i == v.selected) != (pass == 1))
+-					continue;
+-				const float f = i == v.selected ? LIT : 1.0f, hw = v.halfW * f, hh = v.halfH * f, x = v.places[i].x, y = v.places[i].y;
+-				const float s = Max(1.0f, W(1.0f));
+-				CRadar::RadarSprites[sprites[i]]->Draw(CRect(x - hw + s, y - hh + s, x + hw + s, y + hh + s), CRGBA(0, 0, 0, 200));
+-				CRadar::RadarSprites[sprites[i]]->Draw(CRect(x - hw, y - hh, x + hw, y + hh), CRGBA(255, 255, 255, 255));
+-			}
++		DrawTilesAndMarkers(v, 1.0f, moved && !v.dragging, mx, my);
+ 		// (the bands the title, the view's buttons and the footer stand on — the map under them when zoomed)
+ 		CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, Y(TOP - 2.0f)), CRGBA(0, 0, 0, 150));
+ 		CSprite2d::DrawRect(CRect(0.0f, SCREEN_HEIGHT - Y(BOTTOM - 2.0f), SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 150));
+ 		// (the player, as the menu shows him — on the map only)
+-		const CVector &me = FindPlayerCentreOfWorld_NoSniperShift();
+-		const CVector2D p = OnScreen(me.x, me.y);
+-		const bool onMap = p.x >= v.centreX - v.size && p.x <= v.centreX + v.size && p.y >= v.centreY - v.size && p.y <= v.centreY + v.size;
+-		v.player[0] = onMap ? p.x : -1.0f;
+-		v.player[1] = onMap ? p.y : -1.0f;
+-		if (onMap)
++		CVector2D p;
++		if (PlayerOnMap(v, p))
+ 			CRadar::DrawYouAreHereSprite(p.x, p.y);
+ 	}
+ 	FontsAsUsual();
+@@ -436,6 +475,29 @@ Draw(View &v)
+ 	FontsAsUsual();
+ }
+ 
++void
++DrawWhole(View &v, float left, float top, float side)
++{
++	FontsAsUsual();
++	v.size = side / 2.0f;
++	v.centreX = left + v.size;
++	v.centreY = top + v.size;
++	v.dragging = false;
++	v.selected = -1;
++	// (the markers and the arrow as much smaller as the map is than the menu's whole one, not too small to see)
++	const float scale = Clamp(v.size / WholeSize(), 0.5f, 1.0f);
++	{
++		FrontendMap map(v);
++		DrawTilesAndMarkers(v, scale, false, 0.0f, 0.0f);
++		CVector2D p;
++		if (PlayerOnMap(v, p))
++			DrawArrow(p.x, p.y, scale);
++	}
++	// (laid out for the screen again when the full view is drawn)
++	v.laidW = v.laidH = 0.0f;
++	FontsAsUsual();
++}
++
+ void
+ Debug(const View &v)
+ {
+diff --git a/src/extras/orthros_map.h b/src/extras/orthros_map.h
+index 6ad252e7..09a258c4 100644
+--- a/src/extras/orthros_map.h
++++ b/src/extras/orthros_map.h
+@@ -8,8 +8,10 @@
+ // of the world: the one under the mouse — or chosen with the keys: Tab and Shift+Tab in their order, the arrows towards
+ // the nearest one that way — is larger, its name and a line under it beside it; a click on it, or Enter, chooses it. A
+ // legend of the caller's at the bottom left.
++// Or the map whole in a square of the caller's, not moved (DrawWhole): its tiles, the markers if any, the player's arrow.
+ // The caller owns the list over the game (OrthrosExtras::List, draw / key / click / wheel / closed: orthros_extras.h) and
+-// calls the map from it, as the grids of cards (orthros_cards.h) are called — the teleport's (mmo_social.cpp).
++// calls the map from it, as the grids of cards (orthros_cards.h) are called — the teleport's (mmo_social.cpp), the
++// inventory's (orthros_inventory.cpp).
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "common.h"
+@@ -57,13 +59,18 @@ namespace Map
+ 		int32 numPlaces;
+ 		float halfW, halfH;                 // (a marker's half size as last drawn, in pixels)
+ 		float player[2];                    // the player as last drawn (-1: not on the map)
++		bool opened = false;                // (its tiles asked for: let go when it closes)
+ 	};
+ 
+-	// The map shown (its tiles loaded) on the whole of it, nothing selected; or given up (its tiles let go).
++	// The map shown (its tiles loaded) on the whole of it, nothing selected; or given up (its tiles let go once no map
++	// shows them).
+ 	void Open(View &v);
+ 	void Close(View &v);
+-	// Drawn (from the list's draw).
++	// Drawn (from the list's draw): over the screen, between the title's band and the footer's.
+ 	void Draw(View &v);
++	// Drawn whole in a square of the screen (pixels: its left, top and side), not moved: its tiles, the markers, the
++	// player's arrow — the menu's, scaled to the square, without its words —; no label, legend or bands.
++	void DrawWhole(View &v, float left, float top, float side);
+ 	// A key (rsKeyCodes): Tab and Shift+Tab, the arrows, Enter (chosen), Page Up/Down (zoom). False: not the map's.
+ 	bool Key(View &v, int32 key);
+ 	// A click: a marker chosen, or a drag begun. False: off the map.
+diff --git a/src/skel/events.cpp b/src/skel/events.cpp
+index 5e78d885..6b962266 100644
+--- a/src/skel/events.cpp
++++ b/src/skel/events.cpp
+@@ -30,8 +30,6 @@ HandleKeyDown(RsKeyStatus *keyStatus)
+ 	// list's: arrows, Enter, Esc -; the game never sees them)
+ 	if ( OrthrosExtras::ListKeyDown(c) )
+ 		return rsEVENTPROCESSED;
+-	// (I while playing: the inventory opened - the key the game's as well, the cheats' reader has it)
+-	OrthrosExtras::InventoryKeyDown(c);
+ #endif
+ 
+ 	if ( c != rsNULL )
+diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
+index 043a7074..a56395cb 100644
+--- a/src/skel/sdl2/sdl2.cpp
++++ b/src/skel/sdl2/sdl2.cpp
+@@ -1340,6 +1340,25 @@ windowIconifyCB(int iconified) {
+     WindowIconified = !!iconified;
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++// (a key of Orthros' windows: the row of digits above the letters, Tab — the numeric keypad is the game's controls')
++static bool
++OrthrosWindowKey(SDL_Scancode scancode, bool down, bool repeat)
++{
++    int key;
++    switch (scancode) {
++    case SDL_SCANCODE_0: key = OrthrosExtras::KEY_HELP; break;
++    case SDL_SCANCODE_1: key = OrthrosExtras::KEY_GARAGE; break;
++    case SDL_SCANCODE_2: key = OrthrosExtras::KEY_DRESSING; break;
++    case SDL_SCANCODE_3: key = OrthrosExtras::KEY_ARSENAL; break;
++    case SDL_SCANCODE_9: key = OrthrosExtras::KEY_TELEPORT; break;
++    case SDL_SCANCODE_TAB: key = OrthrosExtras::KEY_INVENTORY; break;
++    default: return false;
++    }
++    return down ? OrthrosExtras::WindowKeyDown(key, repeat) : OrthrosExtras::WindowKeyUp(key);
++}
++#endif
++
+ void inputEventHandler() {
+     SDL_Event event;
+ 
+@@ -1347,6 +1366,12 @@ void inputEventHandler() {
+         switch (event.type) {
+             case SDL_KEYDOWN:	/* fall-through */
+             case SDL_KEYUP:
++#ifdef ORTHROS_EXTRAS
++                // (Orthros' windows' keys by their place on the keyboard — the scancode —, whatever its layout: an
++                // AZERTY's 1 is "&", the keycode; taken, neither the game nor the cheats' reader sees them)
++                if (OrthrosWindowKey(event.key.keysym.scancode, event.type == SDL_KEYDOWN, event.key.repeat != 0))
++                    break;
++#endif
+                 keypressCB(event.key.keysym.sym, event.type, 0);
+                 break;
+ 
+@@ -1575,6 +1600,9 @@ main(int argc, char *argv[])
+ 
+ #ifdef LOAD_INI_SETTINGS
+         LoadINIControllerSettings();
++#ifdef ORTHROS_EXTRAS
++        OrthrosExtras::ControlsLoaded(); // (the game's Action off Tab, Orthros' inventory: saved so below)
++#endif
+         if (connectedPadButtons != 0)
+             ControlsManager.InitDefaultControlConfigJoyPad(connectedPadButtons); // add (connected-saved) amount of new button assignments on top of ours
+ 

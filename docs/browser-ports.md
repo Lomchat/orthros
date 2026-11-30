@@ -981,7 +981,7 @@ A version whose `runtime` is `re3` runs the game's original files on a decompile
 WebAssembly (owner's decision D099, 2026-10-19): reVC for Grand Theft Auto: Vice City, the first — a game of its own
 on the home (`vice-city-revc`, "Grand Theft Auto: Vice City — reVC"), over the files of the Windows game's card
 (`vice-city`), without a copy of them. A second card, `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros
-Edition"), runs the same engine built with Orthros' additions (the HELP cheat, a free mode: below, "Orthros' modified
+Edition"), runs the same engine built with Orthros' additions (its windows on keys — the help, the garage… —, a free mode: below, "Orthros' modified
 Vice City"), the first left as reVC is. Single player only for now; nothing in it prevents a multiplayer later. The engine release is built by
 `tools/re3/build.sh` into `data/engines/<release>/`, outside Git like the GoldSrc engines. Nothing in the server or the
 page names a game: release, arguments, environment and settings come from the manifest, the module's name from the
@@ -1205,6 +1205,13 @@ the grid photographed before any hover: the faces right).
 in real time, its lines cut at the area's edges by a GL scissor) on top of `-plus-r11`'s (2026-11-29). Checked as built
 with `mmo-check --scenario scroll` (217 s, 9/9).
 
+`revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
+windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
+teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
+`GARAGE`, `DRESSING`, `ARSENAL` and `TELEPORT` and the chat's words gone, the game's Action moved from Tab to E, and the
+inventory's map (`Map::DrawWhole`). Nothing read at the start. Checked with `mmo-check --scenario freekeys` (one page,
+the free mode: an AZERTY's 1 sent as the page's event, `code` Digit1 and `key` "&") and the scenarios it changed.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1327,24 +1334,46 @@ runs the release `revc-web-e312f97-plus-r12` (since 2026-11-29; first `-plus-r1`
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
 
-- **HELP**, a cheat code like the game's (typed while playing, story or free mode): the game pauses under a list of
-  its 65 codes — the original's and reVC's own (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and
-  Orthros' `GARAGE`, `DRESSING` and `ARSENAL` (below) — by
+- **Orthros' keys** (`revc-orthros-keys.patch`, 2026-11-30, the owner: "au lieu de cheat codes… sur les touches 1, 2
+  et 3 directement", "comme les jeux qui lancent des sorts avec ces touches"): **0** the help, **1** the garage, **2**
+  the dressing, **3** the arsenal, **9** the teleport, **Tab** the inventory, while playing (the story, the free mode,
+  the shared world: everyone's there, none pausing it). A key opens its window and closes it again; another of them
+  closes the window open and opens its own. They are read by their place on the keyboard, whatever its layout — the
+  row of digits above the letters, where an AZERTY's 1 types "&": the browser's `KeyboardEvent.code` (Digit1…), SDL's
+  scancode, taken in `sdl2.cpp` before the game's keymap (which reads the character: `SDLK_1` never comes from an
+  AZERTY) by `OrthrosExtras::WindowKeyDown`; a key taken is neither the game's nor the cheats' reader's, its release
+  neither. They are the game's (or the text's) in its menus — the shared world's lobby and its text fields are menu
+  pages —, while the chat's line is typed (a 1 is typed there) and out of a game. The numeric keypad is not used: the
+  game's default controls hold it (fire on 0, looking around and the turrets on 1-9, the weapons on . and Enter).
+  None of these keys is the game's but Tab, its "Action" on foot (`PED_ANSWER_PHONE`: buying a property, the
+  pickups to take with a key; its texts say `~k~~PED_ANSWER_PHONE~`): the action moved to **E** (no key of the game's
+  on foot — the look right in a vehicle — at the same place on a French keyboard), in the defaults and in a player's
+  saved controls (`OrthrosExtras::ControlsLoaded`, after the settings are read; saved so), its texts then naming E.
+  Tab is the open window's where it has a use (the grids' kinds — the garage, the dressing, the arsenal —, the
+  teleport map's places), the inventory's otherwise; on the page its default is prevented (SDL's, for Tab: the page's
+  focus never moves). The codes `HELP`, `GARAGE`, `DRESSING`, `ARSENAL` and `TELEPORT` are gone, and the chat's words
+  "garage", "teleport"… are lines like any other; the game's own codes keep their rules (only administrators cheat in
+  a shared world, docs/mmo.md). Test state `window` (the window open) and `actionKeys`; checked by `mmo-check --scenario
+  freekeys` (an AZERTY's 1 sent as the page's event, `code` Digit1 and `key` "&"; the others pressed by Playwright).
+- **The help** (0; the `HELP` code until 2026-11-30), titled "HELP" / "AIDE": the game pauses under a list of Orthros'
+  keys first ("Orthros' keys" / "Touches d'Orthros": 0 Help, 1 Garage, 2 Dressing, 3 Arsenal, 9 Teleport, Tab
+  Inventory and map — a key's line clicked opens its window), then the game's 61 codes — the original's and reVC's own
+  (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones) — by
   kind (weapons and health, police, vehicles, traffic and driving, weather and time, pedestrians, Tommy, other),
   sorted, each with what it does, in English or French as the game (the French accents at the codes the game's French
   text uses). The game's fonts and colours: the menu's pink title, the HUD's blue for the kinds, the codes in white,
   their effect in the menus' pink; two or three columns and a size to fit the screen. The mouse is free over it (the
   system's cursor, the page's pointer lock released): the code under it has the menus' green selection behind it, and
-  a click closes the list and gives the code's letters to the cheats' reader as if typed (HELP's own line only closes
+  a click closes the list and gives the code's letters to the cheats' reader as if typed (the 0 key's line only closes
   the list); that click is not the game's until released, and the mouse's moves over the list do not turn the camera.
-  HELP again, Enter, Backspace or Esc close it — at the key, whatever the frame rate, and that Esc does not open the
+  0 again, Enter, Backspace or Esc close it — at the key, whatever the frame rate, and that Esc does not open the
   pause menu.
-- **GARAGE** (D137, `src/extras/orthros_garage.cpp`), a code too (typed, or its line in HELP's list clicked; in the
-  shared world also sent in the chat): every vehicle of the game one drives — 100, the airport's train, the wrecked
+- **GARAGE** (D137, `src/extras/orthros_garage.cpp`), the 1 key (or its line in the help's list clicked; the `GARAGE`
+  code until 2026-11-30): every vehicle of the game one drives — 100, the airport's train, the wrecked
   Dodo, the police's piloted helicopter and the four remote-controlled toys left out — in 13 kinds (sports cars, muscle
   cars, saloons and coupes, 4x4s, vans, trucks and buses, police/rescue/army, taxis, special, racing, motorbikes,
   boats, helicopters and planes), sorted by the game's own names (its text: French names in French), over the game
-  paused as HELP's list is (the same list machinery: a `List` that draws itself — `draw`, `key`, `click`, `wheel`,
+  paused as the help's list is (the same list machinery: a `List` that draws itself — `draw`, `key`, `click`, `wheel`,
   `closed`). Two views, switched with V or the "View: Grid | List" buttons at the top left, the view, the tab and the
   order kept for the session (`revc-orthros-garage-grid.patch`, a trial of the grid asked by the owner on 2026-11-29):
   - **the grid** (the first view): a card for each vehicle — its picture, its name in the game's heading font, its
@@ -1426,10 +1455,10 @@ the page starts it as any re3 version (no `modes`).
 - **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch; its cards 1.3
   times larger since `revc-orthros-dressing-fix.patch`, the owner's wish: 99 x 125 units at least, the picture 94
   high, two lines and their headings on a screen — its own `Cards::Spec` sizes, the garage's and the arsenal's
-  kept), a code too (typed, its line in HELP's list — Tommy's kind — clicked, in the shared world also sent in the
-  chat): every skin of the shared world's list (`mmo_skins.cpp`: 168 — Tommy's outfits, the story's characters, police and services, gangs,
+  kept), the 2 key (or its line in the help's list clicked; the `DRESSING` code until 2026-11-30): every skin of the
+  shared world's list (`mmo_skins.cpp`: 168 — Tommy's outfits, the story's characters, police and services, gangs,
   jobs and extras, Vice City's people, each with its English and French names) in a grid of cards (the module above),
-  over the game paused as HELP's list (not in the shared world, where it is everyone's as the garage). Tabs: every skin
+  over the game paused as the help's list (not in the shared world, where it is everyone's as the garage). Tabs: every skin
   (under its categories' headings) or one category; the choice "Show: All | Men | Women" ("Afficher : Tous | Garçons |
   Filles", G); the list's order (by category, Tommy's outfits in the game's order, the others by name in the language
   shown); tab and choice kept for the session. A card: the skin standing in its idle stance (the picture: the stance's
@@ -1451,8 +1480,9 @@ the page starts it as any re3 version (no `modes`).
   pedestrian worn, saved, reloaded, still worn: 240 s, most of it the free mode's start). Test commands `dressingmenu`, `dressingpick <model>`, `dressingturn
   <degrees>|off`, `dressingwear <model>`, alone `dressingsave <slot>` (the game saved as the pause menu's "Save Game"
   does); state key `dressing`.
-- **The inventory**, the **I** key while playing (`src/extras/orthros_inventory.cpp`, `revc-orthros-inventory.patch`
-  after the cards' and DRESSING's patches, 2026-11-29), in the story, the free mode and the shared world: over the game paused as HELP's list is (the same list
+- **The inventory**, the **Tab** key while playing (I until 2026-11-30; `src/extras/orthros_inventory.cpp`,
+  `revc-orthros-inventory.patch` after the cards' and DRESSING's patches, 2026-11-29; its map since
+  `revc-orthros-keys.patch`), in the story, the free mode and the shared world: over the game paused as the help's list is (the same list
   machinery, a `List` that draws itself; in the shared world the game goes on and the player's controls are off while
   it is open), titled "INVENTORY" / "INVENTAIRE":
   - at the left the player as he is — the skin he wears (the model in his slot: an outfit, a cheat's character, a
@@ -1478,12 +1508,16 @@ the page starts it as any re3 version (no `modes`).
     `CPed::CreateDeadPedPickupCoors`) as a dead ped's weapons are: a `PICKUP_ONCE_TIMEOUT` pickup of the weapon's model
     with all its rounds, there 20 s of play, taken again by walking onto it. The fists are not dropped, nor anything in
     a vehicle (a dead ped's weapons stay in its vehicle too: a line under the cards says so), and an empty gun leaves no
-    pickup (a dead ped's leaves none). I, Esc or Backspace close it.
-  - I is no key of the game's (its default controls, Orthros' page) and keeps its place and letter on a French keyboard
-    (the engine reads the letter typed); it is refused while the game holds the player (a cutscene, a fade) and while
-    another list is open (HELP's leaves the letters to the cheats' reader). The key stays the game's too: the cheats'
-    reader still gets it, and the letters typed while the inventory is open as well — a code with an I in it
-    (`ASPIRINE`) opens the inventory as it is typed and still works; the inventory closes once a code is taken.
+    pickup (a dead ped's leaves none). Tab, Esc or Backspace close it.
+  - at the right the map of Vice City (`revc-orthros-keys.patch`): the pause menu's whole, in a square as high as the
+    player's picture at most, the player's arrow on it — the teleport's map module (`orthros_map.cpp`,
+    `Map::DrawWhole`: the menu's tiles by `DrawMapTiles`, the menu's "You are here" arrow, its blinking and shadow,
+    sized to the square, without its words) — and under it the name of the place he is in, the game's own (the zone the
+    HUD names) and the game's "You are here" ("Vous êtes ici"). No markers: the teleport's places are the 9 key's.
+    The three panels — the player, the weapons, the map — side by side, centred, the map as wide as the screen leaves
+    it; on a screen too narrow for a map of 180 units (4:3), all of them scaled down together, their fonts too.
+  - Tab (the key's rules: "Orthros' keys" above) is refused while the game holds the player (a cutscene, a fade). The
+    letters typed while the inventory is open stay the cheats' reader's; the inventory closes once a code is taken.
   - In the shared world it is everyone's: the weapon dropped leaves the character (its account's state saved within a
     second, as for any change of weapons) and its pickup is the shared world's, as a dead ped's (`OrthrosMmo::
     PickupCreated`: told to the players within 300 m, up to 9,999 rounds; the first one on it takes it, claimed from
@@ -1492,15 +1526,15 @@ the page starts it as any re3 version (no `modes`).
     `live` / `gone`). Checked 2026-11-29 with `tools/re3/mmo-check.mjs`: `--scenario inventory` (two players, `--admins`:
     A's M4's Drop clicked, the world not paused, the M4 and its rounds 1.8 m in front of A, seen by B, B on it takes
     them, A's pickup gone; 10/10 in 45-62 s, the inventory's own steps ~20 s after the joins) and `--scenario
-    freeinventory` (alone, the free mode: `THUGSTOOLS`, I over the paused game, the skin ready, the pistol's card under
+    freeinventory` (alone, the free mode: `THUGSTOOLS`, Tab over the paused game, the skin ready, the pistol's card under
     the mouse and Enter, J, another weapon in hand, closed, the player on the pickup takes the pistol and its rounds
     again; 7/7 in 58-85 s, its own steps ~20 s after the free mode's start and fade); photographs in
-    `data/proof/vice-city-inventory-2026-11-29/`.
-- **ARSENAL** (`src/extras/orthros_arsenal.cpp`, `revc-orthros-arsenal.patch`), a code too (typed, or its line in
-  HELP's list clicked — "Weapons and health" —; in the shared world also sent in the chat): every weapon one holds —
+    `data/proof/vice-city-inventory-2026-11-29/`; the map: `data/proof/vice-city-keys-2026-11-30/`.
+- **ARSENAL** (`src/extras/orthros_arsenal.cpp`, `revc-orthros-arsenal.patch`), the 3 key (or its line in the help's
+  list clicked; the `ARSENAL` code until 2026-11-30): every weapon one holds —
   33: the fists, the rocket launcher's rocket, the remote grenades' detonator (given with them, the first one thrown)
   and the Hunter's cannon left out — in a grid of cards (the garage's, `orthros_cards.h`) over the game paused as
-  HELP's list is (not in the shared world). Tabs above: every weapon ("All", by kind under the kinds' headings), melee
+  the help's list is (not in the shared world). Tabs above: every weapon ("All", by kind under the kinds' headings), melee
   (11), pistols (2), submachine guns (4), shotguns (3), assault rifles (2), sniper rifles (2), heavy weapons (4),
   explosives and thrown ones (4), other (the camera) — the kinds are the game's weapon slots —; the order by name, damage, range or rate of fire (S, or the
   "Sort" buttons; the highest first); the wheel, the arrows, Page Up/Down, Home/End, Tab and Shift+Tab. Each card: the
@@ -1530,8 +1564,9 @@ the page starts it as any re3 version (no `modes`).
   its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
   cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
 - **teleport** (`src/extras/mmo/mmo_social.cpp`, `revc-orthros-teleport-map.patch` after the arsenal's, 2026-11-29),
-  typed as a code in the free mode (or sent in the shared world's chat, everyone's there): the game's 17 save points
-  (9 safe houses, 8 businesses, their names and districts the game's texts), over the game paused as HELP's list is
+  the 9 key in the free mode and the shared world (everyone's there; typed as a code or sent in the chat until
+  2026-11-30; in the story the HUD's help box says where it is): the game's 17 save points
+  (9 safe houses, 8 businesses, their names and districts the game's texts), over the game paused as the help's list is
   (not in the shared world). Two views, V or the "Vue : Carte | Liste" buttons at the top left (the garage's) switching
   them, the view kept for the session, the place selected carried from one to the other:
   - **the map** (the first, the owner's wish: "la vue principale soit la carte du jeu"): the pause menu's own map —
@@ -1547,8 +1582,8 @@ the page starts it as any re3 version (no `modes`).
     the left button held on the map drags it (`ClampMapCentre`: as far as the menu lets its map go); a place chosen with
     the keys outside the middle part brings the map to it. The module is `src/extras/orthros_map.cpp` (`Map::Spec`:
     markers, labels, legend; `Map::View`: its place and selection), called from the list as the grids of cards are.
-  - **the list**: HELP's columns as before (safe houses, businesses; the arrows and Enter, a click), drawn by the list
-    machinery for a list that draws itself (`OrthrosExtras::DrawRows`, `RowsKey`, `RowsClick`: HELP's own code).
+  - **the list**: the help's columns as before (safe houses, businesses; the arrows and Enter, a click), drawn by the list
+    machinery for a list that draws itself (`OrthrosExtras::DrawRows`, `RowsKey`, `RowsClick`: the help's own code).
   Refusals as before (`MayTeleport`: wasted or busted, getting in or out of a vehicle, the game holding the player,
   another's vehicle); Esc or Backspace closes it. Checked by `tools/re3/mmo-check.mjs --scenario freeteleport` (one
   page, the free mode, 1280×720): the map over the paused game with its 17 markers and tiles, the mouse over the third

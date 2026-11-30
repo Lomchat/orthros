@@ -11,16 +11,17 @@
 //   basic       each sees the other at its place (2 m), away from the page shown to the other, leave + join again keeps
 //               the money and the place, a dropped connection comes back (the engine joins again) — a server restart's
 //               effect on the page
-//   chat        a line each way, seen by both
+//   chat        a line each way, seen by both; "garage" said is a line, no window; the chat's line open, a 1 pressed is
+//               typed there (Orthros' window keys are its text then), no window
 //   combat      shots from A hurt B, B dies, respawns ($100 less, no weapon, elsewhere), A sees B there
 //   population  ambient peds and cars around both: owned by one, copies on the other; B leaves: A's copies become its own
 //   world       cheats: refused for a non-admin, an admin's wanted level shown to the other (stars), world cheats on both
 //               (when the engine publishes `weather`), the teleport list
 //   garage      a car stored in a hideout by A, found there by B
-//   vehicles    the garage menu (GARAGE), everyone's: B (an ordinary player without --admins) opens its grid in the
+//   vehicles    the garage (its key, 1), everyone's: B (an ordinary player without --admins) opens its grid in the
 //               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, its
 //               click makes that vehicle next to B, seen by A as a copy
-//   dressing    the dressing (DRESSING), everyone's: B opens its grid of skins in the shared world — not paused —, its
+//   dressing    the dressing (its key, 2), everyone's: B opens its grid of skins in the shared world — not paused —, its
 //   scroll      the cards' grids scrolled to the pixel (orthros_cards.cpp; the dressing's grid, the longest, opened by B):
 //               a notch of the wheel glides to its target in real time (the glide held at 1.5 s: 63 % of the way then),
 //               notches add up, the scrollbar's thumb dragged moves it continuously, End and Home glide to the ends
@@ -29,10 +30,10 @@
 //               first cards' pictures photographed before any hover, the "Women" button shows the women's skins, their
 //               cards' pictures made; the mouse over a card turns its skin,
 //               its click dresses B in it — the character's skin —, A sees B wear it
-//   inventory   the inventory (I), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
+//   inventory   the inventory (Tab), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
 //               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
 //               front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
-//   arsenal     the arsenal (ARSENAL), everyone's: B opens its grid in the shared world — not paused —, clicks the assault
+//   arsenal     the arsenal (its key, 3), everyone's: B opens its grid in the shared world — not paused —, clicks the assault
 //               rifles' tab, the mouse over the M4's card selects it, its click gives B an M4 (150 rounds more), in its
 //               hand — the arsenal still open —, seen in B's hand by A; B leaves and joins again: the M4 kept
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
@@ -54,23 +55,29 @@
 //   perks       every character: 200 health at most and the infinite sprint; a new character (made, checked, deleted):
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
-//               "teleport" typed (the cheats' reader), a place chosen with the arrows and Enter, the player moved there
-//   freeteleport alone, in the free mode: "teleport" typed opens the map (the pause menu's, a marker on each place) over
+//               the teleport's key (9) opens its list, a place chosen with the arrows and Enter, the player moved there
+//   freekeys    alone, in the free mode: Orthros' windows on their keys, by their place on the keyboard — an AZERTY's 1
+//               (the page's event: code Digit1, key "&") opens the garage over the paused game, 2 the dressing instead,
+//               2 again closes it; 0 the help (photographed), Tab the inventory instead — its map, the player's arrow on
+//               it, the place's name (photographed: --width 1280 --height 720) —, Tab closes it; 9 the teleport, 3 the arsenal instead,
+//               Esc; Tab's default prevented (the page's focus never moves); in the pause menu 1 opens nothing; GARAGE
+//               typed opens nothing (the codes gone); the game's Action on E (Tab is the inventory's)
+//   freeteleport alone, in the free mode: the teleport's key (9) opens the map (the pause menu's, a marker on each place) over
 //               the paused game, the mouse over a marker selects it, the wheel zooms there, the map dragged with the left
 //               button held (away from the markers), the marker's click moves the player there; opened again, Tab
 //               selects a marker, V shows the list with that row, Down and Enter move the player to the next one; opened
 //               again: the list (the view kept), Esc closes it (photographed: --width 1280 --height 720 for the owner's)
-//   freevehicles alone, in the free mode as freemode starts it: GARAGE typed opens the grid over the paused game, the
+//   freevehicles alone, in the free mode as freemode starts it: 1 opens the garage's grid over the paused game, the
 //               pictures of the cards shown made all the same, the card under the mouse turning its vehicle, S ordering
 //               by top speed, V the list and back (photographed: --width 1280 --height 720 for the owner's)
-//   freedressing alone, in the free mode: DRESSING typed opens the grid of skins over the paused game, the city's people's
+//   freedressing alone, in the free mode: 2 opens the dressing's grid of skins over the paused game, the city's people's
 //               tab clicked, a card's click dresses the player in that pedestrian; the game saved (dressingsave 1),
 //               the page reloaded, "Continue": the player still wears it (the saved game keeps it)
-//   freeinventory alone, in the free mode out of the mansion: THUGSTOOLS's weapons, I opens the inventory over the paused
-//               game (the skin seen from the front, a card for each weapon; photographed), the mouse over the pistol's
-//               card and Enter take it in hand, J drops it (another weapon in hand, its rounds on the ground), I closes it,
+//   freeinventory alone, in the free mode out of the mansion: THUGSTOOLS's weapons, Tab opens the inventory over the
+//               paused game (the skin seen from the front, a card for each weapon; photographed), the mouse over the pistol's
+//               card and Enter take it in hand, J drops it (another weapon in hand, its rounds on the ground), Tab closes it,
 //               the player put on it takes it again (its rounds)
-//   freearsenal alone, in the free mode: ARSENAL typed opens its grid over the paused game, 33 weapons, the pictures of
+//   freearsenal alone, in the free mode: 3 opens the arsenal's grid over the paused game, 33 weapons, the pictures of
 //               the cards shown made; the heavy weapons' tab clicked, the minigun's card under the mouse turning, its
 //               click gives it (500 rounds more, in hand) and the grid stays; S orders by damage; Esc closes it, the game
 //               going on with the minigun (photographed)
@@ -80,12 +87,15 @@
 //               once: the save back in the engine's files, "Continue" takes it up (its weather and place), and reloaded
 //               again: "Load Game" lists it (its first row loads it; photographed). About a minute; minutes the first
 //               time on an account (the game completed at 100 % starts in the mansion, slow to draw here)
+// Orthros' window keys are pressed on the page as a keyboard sends them (a client's press(code[, key])): Playwright's own
+// press (the US layout), or the event another layout sends for that place, dispatched to the page (an AZERTY's Digit1 is
+// "&"); the engine's `key` command gives the game an rsKeyCode, behind the keyboard's layer that reads their place.
 // Results: one CHECK line (JSON) per check, RESULTS (JSON) at the end; exit 0 when every check passed. On a failed check
 // both pages are photographed, with their last states and logs, under /tmp/orthros-scratch/mmo-check/<run>/.
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
@@ -100,10 +110,10 @@ import { v8LogArgs } from '../dev/v8-logs.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
- * freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+ * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -400,6 +410,17 @@ async function main() {
         return { ...(m.state ?? {}), _page: { link: m.link.state(), refusal: m.link.refusal(), joined: m.link.joined(), updates: m.updates, stats: m.link.stats() } };
       });
       c.cmd = async (text) => { console.log('COMMAND', tag, text); await c.page.evaluate((t) => window.orthrosMmo.command(t), text); };
+      /** a key pressed by its place on the keyboard (KeyboardEvent.code: Digit1, Tab…): Playwright's press (the US
+       * layout's key), or with `key` the event another layout sends for it — an AZERTY's Digit1 is "&" — dispatched to
+       * the page, released 120 ms later */
+      c.press = async (code, key = null) => {
+        console.log('PRESS', tag, code, key ?? '');
+        if (key === null) { await c.page.keyboard.press(code, { delay: 120 }); return; }
+        await c.page.evaluate(([k, code]) => new Promise((done) => {
+          const send = (type) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code, bubbles: true, cancelable: true }));
+          send('keydown'); setTimeout(() => { send('keyup'); done(); }, 120);
+        }), [key, code]);
+      };
       c.pageCall = (fn, arg) => c.page.evaluate(fn, arg);
       clients.push(c);
     }
@@ -641,6 +662,23 @@ async function main() {
           const own = await until(from, 5000, (s) => chatHas(s, text));
           await check('chat', `${from.tag}'s line seen by ${to.tag} and by itself`, r.ok && own.ok, { text, to: r.state?.chat?.slice?.(-3), from: own.state?.chat?.slice?.(-3) });
         }
+        // (the garage's word said is a line — the window is on its key now —; the chat's line open, Orthros' window keys
+        // are its text: a 1 typed there, no window)
+        const word = `garage ${tag}`;
+        await A.cmd(`say ${word}`);
+        const said = await until(B, 20000, (s) => chatHas(s, word));
+        const aAfter = await A.read();
+        await check('chat', '"garage" said: a line, no window', said.ok && aAfter?.window === 'none', { window: aAfter?.window, chat: said.state?.chat?.slice?.(-2) });
+        await B.cmd('chatopen');
+        const typing = await until(B, 10000, (s) => s?.chatOpen === true);
+        await B.press('Digit1');
+        const typed = await until(B, 10000, (s) => s?.chatInput === '1');
+        await sleep(1500);
+        const bAfter = await B.read();
+        await check('chat', 'the chat\'s line open: 1 typed there, no window', typing.ok && typed.ok && bAfter?.window === 'none' && bAfter?.chatOpen === true,
+          { chatOpen: bAfter?.chatOpen, input: bAfter?.chatInput, window: bAfter?.window });
+        await B.cmd('key ESC');
+        await until(B, 10000, (s) => s?.chatOpen === false);
       },
       async combat() {
         await healed();
@@ -1331,14 +1369,14 @@ async function main() {
           { before: g0.map(stored), after: known.states.map(stored) });
       },
       async freemode() {
-        // (one page, no shared world: the game's free mode from its main menu, then "teleport" typed, a place chosen
-        // with the arrows and Enter, the player moved there)
+        // (one page, no shared world: the game's free mode from its main menu, then the teleport's key (9), a place
+        // chosen with the arrows and Enter, the player moved there)
         const [P] = clients;
         if (!await freeGame('freemode')) return;
         const p0 = vec((await P.read())?.freeMode?.pos);
-        await P.cmd('cheat TELEPORT');
+        await P.press('Digit9');
         const open = await until(P, 60000, (s) => s?.teleportList === true);
-        if (!await check('freemode', '"teleport" typed opens the list', open.ok, { teleportList: open.state?.teleportList })) return;
+        if (!await check('freemode', '9 opens the teleport\'s list', open.ok, { teleportList: open.state?.teleportList })) return;
         await P.cmd('key DOWN'); await sleep(3000); await P.cmd('key ENTER');
         const closed = await until(P, 60000, (s) => s?.teleportList === false);
         // (the list's second row: the safehouses' second, the Vercetti Estate — mmo_social.cpp's list)
@@ -1347,23 +1385,82 @@ async function main() {
         await check('freemode', 'a place chosen with the arrows and Enter: the player moved there', closed.ok && moved.ok && distance(moved.state?.freeMode?.pos, estate) < 6,
           { from: p0, to: vec(moved.state?.freeMode?.pos), expected: estate, dist: Math.round(distance(moved.state?.freeMode?.pos, estate) * 10) / 10 });
       },
+      async freekeys() {
+        // (one page, the free mode, out of the mansion: Orthros' windows on their keys, read by their place on the
+        // keyboard — the engine's SDL scancodes —, one opening, the same closing, another taking its place)
+        const [P] = clients;
+        const win = (s) => s?.window ?? null;
+        if (!await freeGame('freekeys')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        const t0 = Date.now();
+        await P.press('Digit1', '&'); // (an AZERTY's 1)
+        const garage = await until(P, 20000, (s) => win(s) === 'garage' && s?.paused === true);
+        await check('freekeys', 'an AZERTY\'s 1 (Digit1, "&") opens the garage over the paused game', garage.ok, { window: win(garage.state), paused: garage.state?.paused });
+        await P.press('Digit2');
+        const dressing = await until(P, 20000, (s) => win(s) === 'dressing');
+        await P.press('Digit2');
+        const none = await until(P, 20000, (s) => win(s) === 'none' && s?.paused === false);
+        await check('freekeys', '2: the dressing instead of the garage; 2 again closes it, the game going on', dressing.ok && none.ok,
+          { dressing: win(dressing.state), after: win(none.state), paused: none.state?.paused });
+        await P.press('Digit0');
+        const help = await until(P, 20000, (s) => win(s) === 'help');
+        if (help.ok) await photo('help');
+        // (Tab is the game's alone: its default prevented — no focus moved on the page —, whatever has the focus)
+        const focus = () => P.page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName || null);
+        const focused = await focus();
+        await P.page.evaluate(() => { window.__tabs = []; window.addEventListener('keydown', (e) => { if (e.code === 'Tab') window.__tabs.push(e.defaultPrevented); }); });
+        await P.press('Tab');
+        const map = (s) => invOf(s)?.map ?? null;
+        const inventory = await until(P, 30000, (s) => win(s) === 'inventory' && map(s)?.tiles === true && map(s)?.player?.[0] >= 0 && invOf(s)?.preview === 'ready');
+        await check('freekeys', '0 the help; Tab: the inventory instead, its map with the player\'s arrow on it, the place named',
+          help.ok && inventory.ok && !!map(inventory.state)?.zone, { help: help.ok, window: win(inventory.state), map: map(inventory.state) });
+        await photo('inventory-map');
+        await P.press('Tab');
+        const shut = await until(P, 20000, (s) => win(s) === 'none' && map(s)?.tiles === false);
+        const tabs = await P.page.evaluate(() => window.__tabs), after = await focus();
+        await check('freekeys', 'Tab closes it, its map let go; the page\'s focus never moved (both presses\' default prevented)',
+          shut.ok && tabs?.length === 2 && tabs.every(Boolean) && after === focused, { window: win(shut.state), tiles: map(shut.state)?.tiles, tabs, focus: [focused, after] });
+        await P.press('Digit9');
+        const teleport = await until(P, 20000, (s) => win(s) === 'teleport');
+        await P.press('Digit3');
+        const arsenal = await until(P, 20000, (s) => win(s) === 'arsenal');
+        await P.cmd('key ESC');
+        const closed = await until(P, 20000, (s) => win(s) === 'none');
+        await check('freekeys', '9 the teleport, 3 the arsenal instead, Esc closes it', teleport.ok && arsenal.ok && closed.ok,
+          { teleport: teleport.ok, arsenal: arsenal.ok, after: win(closed.state) });
+        // (in the game's menus the keys are theirs: the pause menu, 1 pressed, no window)
+        await P.cmd('menu');
+        const menu = await until(P, 20000, (s) => s?.menuActive === true);
+        await P.press('Digit1'); await sleep(1500);
+        const inMenu = await P.read();
+        await P.cmd('key ESC');
+        const back = await until(P, 20000, (s) => s?.menuActive === false);
+        await check('freekeys', 'in the pause menu 1 opens nothing', menu.ok && inMenu?.window === 'none' && back.ok, { menu: inMenu?.menuActive, window: inMenu?.window, back: back.ok });
+        await P.cmd('cheat GARAGE'); await sleep(2000);
+        const code = await P.read();
+        await check('freekeys', 'GARAGE typed opens nothing (the codes gone); the game\'s Action on E, Tab the inventory\'s',
+          win(code) === 'none' && code?.actionKeys?.[0] === 'E'.charCodeAt(0), { window: win(code), actionKeys: code?.actionKeys, seconds: Math.round((Date.now() - t0) / 1000) });
+      },
       async freeteleport() {
         // (one page, the free mode: the teleport's map first — mmo_social.cpp's places in its list's order, a marker
         // each —, then its list, V switching them; the game paused under both)
         const [P] = clients;
         if (!await freeGame('freeteleport')) return;
         const tp = (s) => s?.teleportMap ?? null;
-        /** "teleport" typed until the list is open (refused while the game holds the player: the free mode's start) */
+        /** 9 pressed until the list is open (refused while the game holds the player: the free mode's start) */
         async function openTeleport(ready) {
           let r = { ok: false };
           for (let i = 0; i < 6 && !r.ok; i++) {
-            if ((await P.read())?.teleportList !== true) await P.cmd('cheat TELEPORT');
+            if ((await P.read())?.teleportList !== true) await P.press('Digit9');
             r = await until(P, 15000, (s) => s?.teleportList === true && ready(s));
           }
           return r;
         }
         const open = await openTeleport((s) => s.teleportView === 'map' && tp(s)?.tiles === true && tp(s)?.markers?.length === 17);
-        if (!await check('freeteleport', '"teleport" typed opens the map, a marker on each place, over the paused game', open.ok && open.state?.paused === true,
+        if (!await check('freeteleport', '9 opens the map, a marker on each place, over the paused game', open.ok && open.state?.paused === true,
           { view: open.state?.teleportView, map: tp(open.state), paused: open.state?.paused })) return;
         await photo('freeteleport-map');
         // (the safehouses' third — row and marker 2 —, then their second, the Vercetti Estate)
@@ -1428,9 +1525,9 @@ async function main() {
         for (const c of [A, B]) await c.cmd('teleport 0'); // (the teleport list, everyone's: both at its first place)
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         await B.page.mouse.move(4, 4); // (over no card: its pictures photographed as made)
-        await B.cmd('cheat GARAGE');
+        await B.press('Digit1');
         const open = await until(B, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.tabs?.[BIKES]?.[2] > 0);
-        if (!await check('vehicles', `GARAGE typed opens the garage's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+        if (!await check('vehicles', `1 opens the garage's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && garageOf(open.state).view === 'grid', { admin: B.admin, paused: open.state?.paused, view: garageOf(open.state)?.view })) return;
         await picturesPhoto(B, garageOf, 'garage-before-hover');
         // (the motorbikes' tab clicked, then the mouse over the Freeway's card, from where they were last drawn)
@@ -1458,9 +1555,9 @@ async function main() {
         for (const c of [A, B]) await c.cmd('teleport 0');
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         await B.page.mouse.move(4, 4);
-        await B.cmd('cheat DRESSING');
+        await B.press('Digit2');
         const open = await until(B, 30000, (s) => dressOf(s)?.open === true && scrollOf(s)?.max > 0 && dressOf(s)?.cards?.length > 0);
-        if (!await check('scroll', 'DRESSING opens, its lines taller than its area: the scroll published (pixels)', open.ok, { scroll: scrollOf(open.state) })) return;
+        if (!await check('scroll', '2 opens the dressing, its lines taller than its area: the scroll published (pixels)', open.ok, { scroll: scrollOf(open.state) })) return;
         await B.cmd('dressingpick player'); // (the list's start)
         const top = await until(B, 20000, (s) => dressOf(s)?.selected === 'player' && settled(s) && scrollOf(s).target === 0);
         const area = scrollOf(top.state ?? open.state).area, g0 = dressOf(top.state ?? open.state);
@@ -1564,9 +1661,9 @@ async function main() {
         for (const c of [A, B]) await c.cmd('teleport 0');
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         await B.page.mouse.move(4, 4); // (over no card: the pictures photographed as made, before any hover)
-        await B.cmd('cheat DRESSING');
+        await B.press('Digit2');
         const open = await until(B, 30000, (s) => dressOf(s)?.open === true && dressOf(s)?.choices?.[0]?.[2]?.[2] > 0 && dressOf(s)?.cards?.length > 0);
-        if (!await check('dressing', `DRESSING typed opens the grid of every skin (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+        if (!await check('dressing', `2 opens the grid of every skin (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && dressOf(open.state).count === dressOf(open.state).total,
           { admin: B.admin, paused: open.state?.paused, count: dressOf(open.state)?.count, total: dressOf(open.state)?.total })) return;
         // (the first cards' pictures — Tommy's outfits, the story's characters: the grid at the list's start —,
@@ -1598,7 +1695,7 @@ async function main() {
         await photo('dressing-worn');
       },
       async freedressing() {
-        // (one page, the free mode, out of the Vercetti mansion: DRESSING typed opens the grid over the paused game; the
+        // (one page, the free mode, out of the Vercetti mansion: 2 opens the dressing's grid over the paused game; the
         // city's people's tab clicked, a pedestrian's card clicked: the player wears it; saved, the page reloaded,
         // "Continue": the saved game has the player in it — the game itself put its own model back)
         const [P] = clients;
@@ -1606,9 +1703,9 @@ async function main() {
         if (!await freeGame('freedressing')) return;
         await P.cmd('teleport 0');
         await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
-        await P.cmd('cheat DRESSING');
+        await P.press('Digit2');
         const open = await until(P, 30000, (s) => dressOf(s)?.open === true && dressOf(s)?.tabs?.[6]?.[2] > 0 && dressOf(s)?.pictures?.shown > 0);
-        if (!await check('freedressing', 'DRESSING typed opens the grid over the paused game', open.ok && open.state?.paused === true,
+        if (!await check('freedressing', '2 opens the dressing\'s grid over the paused game', open.ok && open.state?.paused === true,
           { paused: open.state?.paused, count: dressOf(open.state)?.count })) return;
         await mouseOn(P, dressOf(open.state), dressOf(open.state).tabs[6]); // (the city's people: pedestrians of the game's own list)
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
@@ -1642,7 +1739,7 @@ async function main() {
           { worn: dressOf(resumed.state)?.worn, expected: pick[0] });
       },
       async inventory() {
-        // (the inventory is everyone's — I, the shared world going on under it —; a weapon dropped is a pickup of the
+        // (the inventory is everyone's — Tab, the shared world going on under it —; a weapon dropped is a pickup of the
         // shared world's, as a dead ped's: seen by the others, the first one on it takes it — its maker's pickup gone)
         if (!o.admins) return skip('inventory', 'a weapon dropped, taken by B', 'needs --admins (the weapon and tp test commands)');
         for (const c of [A, B]) await c.cmd('teleport 0');
@@ -1652,7 +1749,7 @@ async function main() {
         if (!await check('inventory', 'A armed (M4, pistol)', armed.ok, { weapons: armed.state?.weapons })) return;
         const b0 = carried(await B.read(), 26);
         const open = await openInventory(A);
-        if (!await check('inventory', 'I opens the inventory, the world not paused: a card for each weapon', open.ok && open.state?.paused === false && !!invCard(open.state, 17),
+        if (!await check('inventory', 'Tab opens the inventory, the world not paused: a card for each weapon', open.ok && open.state?.paused === false && !!invCard(open.state, 17),
           { paused: open.state?.paused, controls: invOf(open.state)?.controls, refused: invOf(open.state)?.refused, cards: (invOf(open.state)?.cards ?? []).map((c) => c[1]) })) return;
         const rounds = invCard(open.state, 26)[2]; // (the M4's rounds: the account's own before the command's too)
         await mouseOn(A, invOf(open.state), invCard(open.state, 26).slice(7, 11));
@@ -1663,7 +1760,7 @@ async function main() {
           dropped.ok && invOf(dropped.state).last.ammo === rounds && away > 1.3 && away < 3, { last: invOf(dropped.state)?.last, rounds, pos: vec(dropped.state?.pos), away })) return;
         const seen = await until(B, 30000, (s) => (s?.combat?.pickups ?? []).some((p) => distance(p, at) < 1));
         await check('inventory', 'B sees it (the shared world\'s pickup)', seen.ok, { pickups: seen.state?.combat?.pickups ?? null });
-        await A.cmd('key I');
+        await A.press('Tab');
         await B.cmd(tpCommand(offset(at, 0.3, 0, 0.3)));
         const taken = await until(B, 30000, (s) => carried(s, 26) === b0 + rounds);
         const gone = await until(A, 20000, (s) => invOf(s)?.last?.pickup === 'gone' && invOf(s)?.open === false);
@@ -1671,7 +1768,7 @@ async function main() {
           { B: taken.state?.weapons, before: b0, rounds, A: invOf(gone.state)?.last, open: invOf(gone.state)?.open });
       },
       async freeinventory() {
-        // (one page, the free mode, out of the mansion: the weapons of a cheat; I opens the inventory over the paused game,
+        // (one page, the free mode, out of the mansion: the weapons of a cheat; Tab opens the inventory over the paused game,
         // the skin seen from the front; a card under the mouse and Enter take its weapon in hand, J drops it; once closed,
         // the player on its pickup takes it again)
         const [P] = clients;
@@ -1683,7 +1780,7 @@ async function main() {
         }
         await P.cmd('cheat THUGSTOOLS'); await sleep(1500);
         const open = await openInventory(P, (s) => (invOf(s).cards ?? []).length >= 8 && invOf(s).preview === 'ready' && invCard(s, 17)?.[5] > 0);
-        if (!await check('freeinventory', 'I opens the inventory over the paused game: the skin seen from the front, a card for each weapon',
+        if (!await check('freeinventory', 'Tab opens the inventory over the paused game: the skin seen from the front, a card for each weapon',
           open.ok && open.state?.paused === true, { paused: open.state?.paused, skin: invOf(open.state)?.skin, preview: invOf(open.state)?.preview,
             cards: (invOf(open.state)?.cards ?? []).map((c) => c[1]) })) return;
         await photo('inventory');
@@ -1698,15 +1795,15 @@ async function main() {
           pointed.ok && held.ok && dropped.ok && invOf(dropped.state).last.ammo === rounds,
           { pointed: pointed.ok, held: held.ok, last: invOf(dropped.state)?.last, rounds, inHand: invOf(dropped.state)?.inHand });
         await photo('inventory-dropped');
-        await P.cmd('key I');
+        await P.press('Tab');
         const closed = await until(P, 10000, (s) => invOf(s)?.open === false && s?.paused === false);
         await P.cmd('invgoto');
         const taken = await until(P, 30000, (s) => invOf(s)?.last?.pickup === 'gone');
-        await P.cmd('key I');
+        await P.press('Tab');
         const again = await until(P, 20000, (s) => invOf(s)?.open === true && invCard(s, 17)?.[2] === rounds);
-        await check('freeinventory', 'I closes it; the player on its pickup takes the pistol again, its rounds', closed.ok && taken.ok && again.ok,
+        await check('freeinventory', 'Tab closes it; the player on its pickup takes the pistol again, its rounds', closed.ok && taken.ok && again.ok,
           { closed: closed.ok, taken: taken.ok, card: invCard(again.state, 17) ?? null });
-        await P.cmd('key I');
+        await P.press('Tab');
       },
       async arsenal() {
         // (the arsenal is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
@@ -1716,9 +1813,9 @@ async function main() {
         await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
         const before = carried(await B.read(), M4);
         await B.page.mouse.move(4, 4); // (over no card: its pictures photographed as made)
-        await B.cmd('cheat ARSENAL');
+        await B.press('Digit3');
         const open = await until(B, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.tabs?.[RIFLES]?.[2] > 0);
-        if (!await check('arsenal', `ARSENAL typed opens the arsenal's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
+        if (!await check('arsenal', `3 opens the arsenal's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && arsenalOf(open.state).weapons === 33, { admin: B.admin, paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
         await picturesPhoto(B, arsenalOf, 'arsenal-before-hover');
         await mouseOn(B, arsenalOf(open.state), arsenalOf(open.state).tabs[RIFLES]);
@@ -1818,16 +1915,16 @@ async function main() {
           { weather: forced(loaded.state), expected: weather, pos: vec(loaded.state?.freeMode?.pos), savedAt });
       },
       async freevehicles() {
-        // (one page, the free mode, out of the Vercetti mansion — slow to draw on the test machine —: GARAGE typed opens
+        // (one page, the free mode, out of the Vercetti mansion — slow to draw on the test machine —: 1 opens
         // the grid over the paused game, the pictures of the cards shown made all the same — the models read by the
         // garage —; the card under the mouse turns its vehicle; S orders by top speed; V shows the list and the grid again)
         const [P] = clients;
         if (!await freeGame('freevehicles')) return;
         await P.cmd('teleport 0');
         await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
-        await P.cmd('cheat GARAGE');
+        await P.press('Digit1');
         const open = await until(P, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.pictures?.shown > 0);
-        if (!await check('freevehicles', 'GARAGE typed opens the grid over the paused game, 100 vehicles',
+        if (!await check('freevehicles', '1 opens the garage\'s grid over the paused game, 100 vehicles',
           open.ok && open.state?.paused === true && garageOf(open.state).vehicles === 100 && garageOf(open.state).view === 'grid',
           { paused: open.state?.paused, vehicles: garageOf(open.state)?.vehicles, view: garageOf(open.state)?.view })) return;
         const pictured = await until(P, 90000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
@@ -1849,7 +1946,7 @@ async function main() {
         await check('freevehicles', 'V shows the list, then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
       },
       async freearsenal() {
-        // (one page, the free mode, out of the Vercetti mansion: ARSENAL typed opens the grid over the paused game, the
+        // (one page, the free mode, out of the Vercetti mansion: 3 opens the arsenal's grid over the paused game, the
         // pictures of the cards shown made; the heavy weapons' tab, the minigun turning under the mouse, its click gives
         // it — the grid stays —; S orders by damage; Esc closes it, the minigun in hand)
         const [P] = clients;
@@ -1857,9 +1954,9 @@ async function main() {
         await P.cmd('teleport 0');
         await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
         const before = carried(await P.read(), MINIGUN);
-        await P.cmd('cheat ARSENAL');
+        await P.press('Digit3');
         const open = await until(P, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
-        if (!await check('freearsenal', 'ARSENAL typed opens the grid over the paused game, 33 weapons',
+        if (!await check('freearsenal', '3 opens the arsenal\'s grid over the paused game, 33 weapons',
           open.ok && open.state?.paused === true && arsenalOf(open.state).weapons === 33, { paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
         const pictured = await until(P, 90000, (s) => arsenalOf(s)?.pictures?.shown > 0 && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
         await check('freearsenal', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
@@ -1977,12 +2074,12 @@ async function main() {
     /** the rounds the player carries of a weapon type (the engine's "weapons" — the arsenal's "carried" in the free mode —:
      * [type, ammo]…), 0 if none */
     const carried = (s, weapon) => (s?.weapons ?? arsenalOf(s)?.carried ?? []).find((w) => w[0] === weapon)?.[1] ?? 0;
-    /** I pressed until the inventory is open (a key the game refuses while it holds the player — a teleport's fade —
+    /** Tab pressed until the inventory is open (a key the game refuses while it holds the player — a teleport's fade —
      * pressed again), and drawn: its cards' places known — then `ready(state)` */
     async function openInventory(c, ready = () => true) {
       let r = { ok: false };
       for (let i = 0; i < 5 && !r.ok; i++) {
-        if (invOf(await c.read())?.open !== true) await c.cmd('key I');
+        if (invOf(await c.read())?.open !== true) await c.press('Tab');
         r = await until(c, 8000, (s) => invOf(s)?.open === true && invOf(s).cards?.[0]?.[6] > 0 && ready(s));
       }
       return r;

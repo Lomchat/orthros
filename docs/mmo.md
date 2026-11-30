@@ -23,21 +23,27 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
 6. Missions and activities are disabled in the multiplayer.
 7. Garages are not personal: whatever is in any garage persists on the server; everyone can use every garage. Street
    cars despawn as in the game.
-8. "teleport" typed (like HELP) opens a list of all the game's save points; choosing one teleports there. For everyone,
+8. The teleport (the 9 key since 2026-11-30 — "teleport" typed until then) opens a list of all the game's save points;
+   choosing one teleports there. For everyone,
    even with a wanted level. Since 2026-11-29 (the owner: "la vue principale soit la carte du jeu … et laisse la vue
    liste aussi") it opens on the pause menu's map of Vice City with a marker on each place — the radar's safe house or
    property sprite, its name and district under the mouse —, a click teleporting there; the list as before one key
-   (V) or button ("Vue : Carte | Liste") away, the view kept for the session. The same for the garage (D137, 2026-11-29: "ouvert à tous sans limite"): GARAGE typed or
-   "garage" sent in the chat opens it for every player, admin or not, and makes as many vehicles as asked; they are the
-   player's own, replicated as any other. DRESSING (2026-11-29) too: every skin in a grid of cards, the shared world
+   (V) or button ("Vue : Carte | Liste") away, the view kept for the session. The same for the garage (D137, 2026-11-29: "ouvert à tous sans limite"): the 1 key
+   opens it for every player, admin or not, and makes as many vehicles as asked; they are the
+   player's own, replicated as any other. The dressing (2026-11-29, the 2 key) too: every skin in a grid of cards, the shared world
    going on under it; the skin chosen is the character's — sent at once (`PLAYER_INFO`), kept on the account, seen by
    the others (docs/browser-ports.md, "DRESSING"). The inventory too (2026-11-29, the owner: the garage, the skins'
-   and the weapons' grids and the inventory "ouverts à tous"): I opens it for every player, the world going on under
+   and the weapons' grids and the inventory "ouverts à tous"): Tab opens it for every player, the world going on under
    it; a weapon dropped leaves the character and lies on the ground as a dead ped's, seen and taken by the others.
-   The arsenal too (2026-11-29, the owner: everyone gives himself the weapons he wants): ARSENAL typed or "arsenal"
-   sent in the chat opens it for every player; a weapon given is the character's own, as one picked up — saved with
-   its weapons soon after they changed, in its hand as the others see it (the player's state: the weapon held) —; the
-   game not paused under it.
+   The arsenal too (2026-11-29, the owner: everyone gives himself the weapons he wants): the 3 key opens it for every
+   player; a weapon given is the character's own, as one picked up — saved with its weapons soon after they changed,
+   in its hand as the others see it (the player's state: the weapon held) —; the game not paused under it.
+   Since 2026-11-30 (the owner: "au lieu de cheat codes… sur les touches 1, 2 et 3 directement"; docs/browser-ports.md,
+   "Orthros' keys") these windows are on keys of their own, read by their place on the keyboard (an AZERTY's too):
+   0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the teleport, Tab the inventory — everyone's, none
+   pausing the shared world; the chat's line open, they are its text. The codes HELP, GARAGE, DRESSING, ARSENAL and
+   TELEPORT and the chat's words ("garage", "teleport"…) are gone: those words are said as any line. The game's own
+   codes keep decision 10's rule.
 9. Text chat on T, and names over heads.
 10. A server admin list containing lomchat; only admins may use cheats in the multiplayer, the others are refused.
 Also: combat everywhere (PvP), money / weapons / position kept except on death, a few players (not thousands),
@@ -245,7 +251,7 @@ Files and owners (one agent each during the build-up; headers `mmo.h` = hooks ca
 | mmo_entities.cpp | entities | ambient replication: local entities found by pool scan → netid; ENTITY_STATE for those near any remote player (peds 6 Hz, vehicles 10 Hz within 250 m); puppets (create when the model is loaded, kinematic ProcessControl, interpolation 100 ms behind, CanBeDeleted false); ownership: generation predicate, migration instead of removal, claim on entering a remote car, OWNER handling (puppet ↔ real conversion), law entities (wanted player's police: kept by their owner), car generators link, car parks |
 | mmo_combat.cpp | combat | shooter-authoritative damage (peds, vehicles, tyres, melee impulses, knock-off, car vs ped), shot visuals (bullet traces, sniper bullets, flame shots), projectiles, explosions and fires (each owner damages only its own entities), deaths and kill feed, pickups (dynamic ones created and taken, static ones taken) |
 | mmo_world.cpp | world | clock from the server (CClock), weather (deterministic from the clock + forced var), traffic lights on the shared clock, world cheats as absolute bits + world events, garages (records + locks, door mirror) |
-| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s), server notices and kill feed lines, teleport list ("teleport" typed or sent in chat: the 17 save points on the pause menu's map — orthros_map.cpp: a marker each, clicked, Tab / arrows / Enter, wheel zoom and drag — or in HELP's list, V or the buttons switching them; clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), HELP list not pausing in MMO, GARAGE, DRESSING and ARSENAL (typed or "garage" / "dressing" / "arsenal" in the chat) everyone's |
+| mmo_social.cpp | social | chat (T opens a line; Enter sends; Esc cancels; history of 8 lines, 15 s; Orthros' window keys are its text while it is open: `ChatOpen`), server notices and kill feed lines, teleport list (the 9 key — `ToggleTeleport`, OrthrosExtras::WindowKeyDown —: the 17 save points on the pause menu's map — orthros_map.cpp: a marker each, clicked, Tab / arrows / Enter, wheel zoom and drag — or in the help's list, V or the buttons switching them; clicked or chosen with arrows/Enter; fade, LoadScene, teleport; in a vehicle the vehicle goes too), admin gate for cheats (non-admins: "reserved to administrators"; admins: world cheats → WORLD_SET/WORLD_EVENT, personal ones as in the game, slow/fast motion refused), Orthros' windows (0 help, 1 garage, 2 dressing, 3 arsenal, 9 teleport, Tab inventory) not pausing in MMO, everyone's |
 
 ### Frame order (one main-loop iteration)
 
@@ -317,12 +323,18 @@ and the mouse), its state under `garage` ({ open, listOpen, rows, vehicles, sele
 screen, last: { model, index, ok, pos, here }, view: grid|list, tab: 0 all, 1 + a kind, sort: name|speed, columns,
 jobs, pictures: { ready, loading, failed, made, size, shown, shownReady }, cards: [[model, left, top, right, bottom]],
 tabs: [[left, top, right, bottom]], views, sorts } — places in the screen's pixels, as last drawn: a card, a tab or a
-button to put the mouse on); the inventory's (`src/extras/orthros_inventory.cpp`; opened with `key I`, its weapons
-dropped with `key J` or a click on their Drop button): `inventory` (any player's: opened or closed) and `invgoto` (an
+button to put the mouse on); the inventory's (`src/extras/orthros_inventory.cpp`; opened with Tab pressed on the page,
+its weapons dropped with `key J` or a click on their Drop button): `inventory` (any player's: opened or closed) and `invgoto` (an
 administrator's: the player on the last weapon dropped), its state under `inventory` ({ open, listOpen, skin, preview:
 none|loading|ready|failed, selected, inHand (weapon slots), controls (the player's, `DisablePlayerControls`), refused
-(their value when I was last refused), vehicle, screen, drops, last: { weapon, ammo, pickup: none|live|gone, pos },
-cards: [[slot, weapon, ammo, left, top, right, bottom, dropLeft, dropTop, dropRight, dropBottom]] });
+(their value when Tab was last refused), vehicle, screen, drops, last: { weapon, ammo, pickup: none|live|gone, pos },
+map: { zone (the game's zone key of the player's place), layout: { scale, left }, and orthros_map's: screen, tiles,
+size, centre, player: [x, y] (-1 off the map), markers }, cards: [[slot, weapon, ammo, left, top, right, bottom,
+dropLeft, dropTop, dropRight, dropBottom]] }); Orthros' windows: `window` (help|garage|dressing|arsenal|teleport|
+inventory|none) and `actionKeys` (the game's Action's keys, rsKeyCodes: 69, E, by default); the chat's line being
+typed: `chatInput` (its ASCII). Orthros' window keys are pressed on the page (mmo-check's `press(code[, key])`:
+Playwright's press, or another layout's event dispatched — an AZERTY's Digit1 with the key "&"), never by `key`, which
+gives the game an rsKeyCode behind the layer that reads the keys' places;
 the arsenal's (any player's, `src/extras/orthros_arsenal.cpp`): `arsenalmenu`,
 `arsenalpick <weapon>`, `arsenalgive [weapon]`, `arsenalturn <degrees>|off` (a weapon by its id: `colt45`, `m4`,
 `minigun`…; its tabs and orders through `key TAB`, `key S` and the mouse), its state under `arsenal` ({ open, listOpen,
@@ -340,18 +352,19 @@ any game, the free mode's too).
 * `node --test tests/mmo-link.test.js`: framing, drain format, overflow, reconnection + LINK_RESET, away.
 * Engine: every module builds (`/tmp/orthros-scratch/mmo/dev/build.sh <src> <build> <id>`), then
   `tools/re3/mmo-check.mjs` (two pages in one Chromium, two accounts, `?mmotest`): join both, see each other
-  (positions within 2 m), chat both ways, shoot → damage → death → respawn at hospital with −$100 and no weapons,
+  (positions within 2 m), chat both ways ("garage" said a line, no window; the chat's line open, a 1 typed there and
+  no window), shoot → damage → death → respawn at hospital with −$100 and no weapons,
   ambient peds/cars near both present on both (same netids), owner migration when one walks away, wanted level →
   remote stars + cops visible to the other, world cheat by the admin applied on both, refused for the other, teleport
   list, garages store/restore across clients, leave + rejoin restores state, server restart → page reconnects;
-  `vehicles` (~40 s with the joins, a few of them its own): the garage's grid opened by an ordinary player (the world
+  `vehicles` (~40 s with the joins, a few of them its own): the garage's grid opened by an ordinary player (1; the world
   not paused), the motorbikes' tab clicked, the mouse over a card and its click, the vehicle seen by the other as a
   copy; `freevehicles` (alone, the free mode; `--width 1280 --height 720` for its photographs): the grid over the
   paused game, the pictures of the cards shown made all the same, the mouse over a card turning its vehicle, S
   ordering by top speed, V showing the list and the grid again (three photographs: the grid, a card under the mouse,
-  the order by speed); `inventory` (`--admins`, ~50 s with the joins, ~20 s its own): I opens A's inventory (the world
+  the order by speed); `inventory` (`--admins`, ~50 s with the joins, ~20 s its own): Tab opens A's inventory (the world
   not paused), the M4's Drop clicked, the M4 and its rounds on the ground in front of A, seen by B, taken by B on it,
-  A's pickup gone; `freeinventory` (alone, the free mode, `--width 1280 --height 720`): I over the paused game, the
+  A's pickup gone; `freeinventory` (alone, the free mode, `--width 1280 --height 720`): Tab over the paused game, the
   skin's preview ready, a card under the mouse and Enter, J, another weapon in hand, the pickup taken again (two
   photographs); `arsenal` (~50 s with the joins, ~20 s its own): the arsenal opened by an ordinary player (the
   world not paused), the assault rifles' tab clicked, the mouse over the M4's card and its click: an M4 in B's hand,
@@ -403,9 +416,15 @@ them loads a scene: they share one GPU process):
   `infiniteSprint`, `stamina`); a new character starts with 200 health, $5000 and a pistol at the hotel; a sprint does
   not tire.
 * freemode (`--scenario freemode`, one page, no shared world): the menu's free mode (ArrowDown, Enter, Enter, each sent
-  again until the menu's page and row show it was read), "teleport" typed, the second place chosen with the arrows and
+  again until the menu's page and row show it was read), 9 pressed, the second place chosen with the arrows and
   Enter, the player moved there (the debug state's `freeMode.pos`).
-* freeteleport (`--scenario freeteleport`, one page, the free mode): "teleport" typed opens the map over the paused game
+* freekeys (`--scenario freekeys`, one page, the free mode, ~70 s with the start, ~15 s its own; `--width 1280
+  --height 720` for its photographs): Orthros' window keys — an AZERTY's 1 (the page's event: code Digit1, key "&")
+  opens the garage over the paused game, 2 the dressing instead, 2 again closes it; 0 the help (photographed), Tab the
+  inventory instead with its map, the player's arrow on it and the place's name (photographed), Tab closes it, the
+  map's tiles let go, both Tabs' default prevented (the page's focus never moves); 9 the teleport, 3 the arsenal
+  instead, Esc; in the pause menu 1 opens nothing; `GARAGE` typed opens nothing; the game's Action on E.
+* freeteleport (`--scenario freeteleport`, one page, the free mode): 9 opens the map over the paused game
   (the debug state's `teleportView`, `teleportMap`: its 17 markers' places in pixels, its tiles loaded), the mouse over
   the third marker selects it, its click moves the player there; opened again, Tab selects the first marker, V shows
   the list on that row (`teleportRow`), Down and Enter move the player to the second place; opened again: the list
@@ -435,9 +454,9 @@ the other player's copy was made (its special model still streaming).
   name (Tommy's outfits, story characters, police and services, gangs, jobs and extras, Vice City's people), a live
   3D preview turning in its idle stance, keys, mouse, wheel, scrollbar; the models read from the game's archives by the
   picker itself before any game is loaded (never blocking a frame). The same models (`Skins_ModelState`,
-  `Skins_DrawModel`, twelve kept) serve the in-game DRESSING grid (`orthros_dressing.cpp`), its pictures and its live
+  `Skins_DrawModel`, twelve kept) serve the in-game dressing grid (`orthros_dressing.cpp`, the 2 key), its pictures and its live
   skin; a skin chosen there is worn by `Session_Dress` (`ApplySkin`, then `SetMySkin` in the world). The inventory
-  (`orthros_inventory.cpp`, the I key) draws the player's own skin with them, seen from the front over the game.
+  (`orthros_inventory.cpp`, the Tab key) draws the player's own skin with them, seen from the front over the game.
 * Fixed meanwhile: the player's idle animations freed under another player's copy (a crash when two players stood
   idle together); the browser's streamed sound waiting forever on its two channels (a page frozen at 100 % CPU — also
   in reVC's card).
