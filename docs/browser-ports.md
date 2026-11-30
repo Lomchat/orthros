@@ -3009,6 +3009,23 @@ runs it on its folder at its end and fails on any finding; on a folder already t
 10 s for the 146. On the r23 build: 145 lod findings (27 vehicles), 51 missing textures (34), 36 wheels (17), 6 formats
 (4), 1 vertices; after: none.
 
+**Checked** (2026-11-30, a machine loaded by other projects, load 15 to 57): the folder
+`data/installers/vice-city-mods/build/2026-11-30-r28-models` (main's recipe: the mods, the special vehicles, the more
+cars, the weapons, Vice Extended's tuning) in a test server's copy of the version, engine plus-r28:
+`--scenario freemods --mods-steps garage,drive` — the garage's 246 vehicles, the real cars' tab page by page (the 930's
+card drawn, the 928 S textured, the 959 white as its first colour), the SA, LCS, aircraft, VCS and Bully tabs, the 930
+and the Dodge Ram made and driven —, and `--scenario freesaves` alone; before, the same tabs and the San Andreas Alpha
+on the installed folders (the Alpha's wheels 0.48 m in arches of 0.70), and after on the same recipe's first fixed
+builds (the 928 S driven: its 14 textures; the Alpha: its wheels 0.70 m, on the ground). Photographs:
+`data/proof/vice-city-mods-models-2026-11-30/` (`compare-*.png`: the Porsches' cards and the Alpha's wheels, before
+and after). Not checked in the browser: a vehicle seen past 70 m (the seven far models: read back, drawn offline),
+every one of the 146 driven.
+
+**Weight**: 298.9 MB → 301.9 MB (+3.0 MB; compressed, what a player downloads more: +1.2 MB, in
+`models/orthros/vehicles.img`, read as the game needs its models) — the 928 S' recovered textures (+1.46 MB, lightened
+to 512 pixels as its dictionary is past 1.5 MB), the seven far models (+0.9 MB), the textures taken for the others, San
+Andreas' environment maps in the generic dictionary (+131 KB).
+
 ### The profile
 
 The engine writes among the mounted game files, so the profile is every regular file under `/game` that is not a
