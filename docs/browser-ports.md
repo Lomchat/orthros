@@ -1247,7 +1247,13 @@ its surface swimming over Orthros' swimming; `gamefiles/anim/orthros_move.ifp`; 
 drive-by, first person, its menus and keys, the GPS; `gamefiles/anim/orthros_vext.ifp`; its credits in
 `notices/ViceExtended-aiming.md`) on top of `-plus-r19`'s (2026-11-30). Checked by the session on the same tree (`aim`
 13/13, `vext` 15/17 and `freevext` 7/8 on plus-r19's base: the heavy weapons' aimed walk and the drive-by's shot
-missed at times, fixed next).
+missed at times, fixed next). Not installed alone: as built, `freemove` passed 11/14 on it (standing up after
+a roll and the low ledge's climb missed, under a third of a frame a second; to be looked at with the fixes).
+
+`revc-web-e312f97-plus-r21` adds `revc-orthros-mods.patch` (Orthros' mods: `data/orthros/mods.dat` and its archives
+before `gta3.img`, the garage's and the dressing's added entries from data files, unknown handling names, own wheels,
+raised limits — "Mods of Orthros' Edition" below) on top of `-plus-r20`'s (2026-11-30); the version's files from
+`tools/re3/mods.py build` (`data/installers/vice-city-mods/build/2026-11-30/`) installed with it.
 
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
@@ -1470,7 +1476,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r19` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r21` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
