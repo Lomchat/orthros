@@ -1215,6 +1215,12 @@ still turning —, what is special under each garage card, the weapon carried of
 knuckles in its melee tab) on top of `-plus-r13`'s (2026-11-30). Checked as built with `mmo-check --scenario
 vehicles,arsenal` (224 s of scenario, 14/14).
 
+`revc-web-e312f97-plus-r15` adds `revc-orthros-speedometer.patch` (the speedometer in the HUD; the speeds' unit in one
+place for it and the garage) on top of `-plus-r14`'s (2026-11-30). Checked as built with `mmo-check --scenario
+speedometer` on a saturated machine (load 21, under a frame a second): none on foot, 0 at a stop, the Display entry
+off and on, the boat followed; the driving checks missed their 8 % (the figure shown a frame older than the speed read
+while accelerating) and the exit was not over in time — the same source passed 18/18 just before on the session's run.
+
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
 teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
@@ -1355,7 +1361,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r14` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r15` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
