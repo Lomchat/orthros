@@ -1300,7 +1300,13 @@ cheats in HELP, the regeneration, the army's tanks firing, the pause map's colle
 filter, the garage's kinds by type, notes true of each vehicle) on top of `-plus-r29`'s (2026-11-30); the version's
 files from `build/2026-11-30-r30/`, made by `mods.py build` from the recipe once both the models' fixes ("the added
 vehicles read as the game reads them") and the kinds and extensions were merged: 146 added vehicles read with nothing
-wrong.
+wrong. Checked as built: `freecollections` 21/21, `freesaves` 16/16.
+
+`revc-web-e312f97-plus-r31` adds `revc-orthros-cards-equipped.patch` (green for what the player has — the inventory's
+weapons, the outfit worn, the parts fitted, the vehicle he is in —, the selection a pink frame on a lighter ground; the
+weapons' notes blue under their cards; the planes made ahead of the player on a clear place, the runway gone; the four
+added dildos hidden by `weapons.dat`'s `hidden=1`) on top of `-plus-r30`'s (2026-11-30); the version's files from
+`build/2026-11-30-r30-equipped/`.
 
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
@@ -1729,7 +1735,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r30` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r31` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
