@@ -73,9 +73,11 @@
 //               again: the list (the view kept), Esc closes it (photographed: --width 1280 --height 720 for the owner's)
 //   freevehicles alone, in the free mode as freemode starts it: 1 opens the garage's grid over the paused game, the
 //               pictures of the cards shown made all the same, the mouse over a card changes nothing (its picture's pixels
-//               the same), Right frames the next card (the keys'), C makes its picture again in its next colours, S
-//               ordering by top speed, V the list — its preview still — and back (photographed: --width 1280 --height 720
-//               for the owner's)
+//               the same), what is special under the cards (none under the Banshee's, four-wheel drive under the Comet's; the
+//               emergency tab: the Rhino's cannon, proof and blast, the fire truck's water cannon; the Voodoo's
+//               hydraulics), Right frames the next card (the keys'), C makes its picture again in its next colours, S
+//               ordering by top speed, V the list — its preview turning — and back (photographed: --width 1280
+//               --height 720 for the owner's)
 //   freedressing alone, in the free mode: 2 opens the dressing's grid of skins over the paused game, the city's people's
 //               tab clicked, a card's click dresses the player in that pedestrian; the game saved (dressingsave 1),
 //               the page reloaded, "Continue": the player still wears it (the saved game keeps it)
@@ -85,7 +87,7 @@
 //               the player put on it takes it again (its rounds)
 //   freearsenal alone, in the free mode: 3 opens the arsenal's grid over the paused game, 33 weapons, the pictures of
 //               the cards shown made, each kind's tab and heading telling the weapon carried of it (photographed); the
-//               heavy weapons' tab clicked, the mouse over the minigun's card changes nothing, its click gives it (500
+//               melee tab: 11 weapons, the brass knuckles among them; the heavy weapons' tab clicked, the mouse over the minigun's card changes nothing, its click gives it (500
 //               rounds more, in hand, its tab telling it at once) and the grid stays; S orders by damage; Esc closes it,
 //               the game going on with the minigun (photographed)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
@@ -133,6 +135,7 @@ const BIKES = 11; // (the garage's motorbikes' tab: every vehicle's first, then 
 // (the arsenal's assault rifles' and heavy weapons' tabs: every weapon's first, then the 9 kinds — orthros_arsenal.cpp —;
 // the game's weapon types of the M4 and the minigun)
 const RIFLES = 5, HEAVY = 7, M4 = 26, MINIGUN = 33;
+const EMERGENCY = 7, MELEE = 1; // (the garage's police, rescue and army tab; the arsenal's melee weapons')
 /** Places of Vice City the scenarios use (a test tool's knowledge of the game it checks — never the runtime's). */
 export const PLACES = Object.freeze({
   hotel: [233.5, -1278.45, 11.0],     // the Ocean View hotel's door, Ocean Drive (new characters start here)
@@ -1965,6 +1968,9 @@ async function main() {
         const pictured = await until(P, 90000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
         await check('freevehicles', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
           { pictures: garageOf(pictured.state)?.pictures, jobs: garageOf(pictured.state)?.jobs, seconds: Math.round((Date.now() - started) / 1000) });
+        // (what is special about each vehicle under its card: none under the Banshee's, four-wheel drive under the Comet's)
+        const clean = noteOf(pictured.state, 'banshee'), comet = noteOf(pictured.state, 'comet');
+        await check('freevehicles', 'under the cards, what is special: nothing under the Banshee\'s, four-wheel drive under the Comet\'s', clean === '' && comet === '4wd', { banshee: clean, comet });
         await photo('garage-grid');
         const g0 = garageOf(pictured.state), pick = cardOf(pictured.state, 'infernus') ?? g0?.cards?.find((c) => c[0] !== g0.selected);
         const still = await hoverStill(P, garageOf, pick, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
@@ -1982,16 +1988,35 @@ async function main() {
           { selected: garageOf(keyed.state)?.selected, keyed: garageOf(keyed.state)?.keyed, colours: [k0.colours, garageOf(painted.state)?.colours],
             made: [k0.pictures?.made, garageOf(painted.state)?.pictures?.made] });
         await photo('garage-grid-keyed');
+        // (the police, rescue and army tab clicked: the Rhino's cannon, proof and blast, the fire truck's water cannon;
+        // the Voodoo's hydraulics; the taxis' jump told when their missions are done — its state shown, not checked)
+        await mouseOn(P, garageOf(painted.state ?? keyed.state), garageOf(painted.state ?? keyed.state)?.tabs?.[EMERGENCY]);
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const service = await until(P, 60000, (s) => garageOf(s)?.tab === EMERGENCY && noteOf(s, 'rhino') !== null && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        const has = (s, model, ids) => ids.every((id) => (noteOf(s, model) ?? '').split(',').includes(id));
+        await check('freevehicles', 'the emergency tab: the Rhino\'s cannon, proof, blast and missions, the fire truck\'s water cannon and siren, under their cards (two lines)',
+          service.ok && has(service.state, 'rhino', ['cannon', 'proof', 'rams', 'vigilante']) && has(service.state, 'firetruk', ['watercannon', 'siren']),
+          { notes: garageOf(service.state)?.notes });
+        await sleep(500); await photo('garage-emergency');
+        await P.cmd('garagepick voodoo');
+        const voodoo = await until(P, 20000, (s) => has(s, 'voodoo', ['hydraulics']));
+        await P.cmd('garagepick taxi');
+        const taxi = await until(P, 20000, (s) => noteOf(s, 'taxi') !== null);
+        await check('freevehicles', 'the Voodoo\'s hydraulics under its card', voodoo.ok, { voodoo: noteOf(voodoo.state, 'voodoo'), taxi: noteOf(taxi.state, 'taxi') });
         await P.cmd('key S');
         const fast = await until(P, 60000, (s) => garageOf(s)?.sort === 'speed' && garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
         await check('freevehicles', 'S orders the cards by top speed, their pictures made', fast.ok, { sort: garageOf(fast.state)?.sort, first: garageOf(fast.state)?.cards?.[0]?.[0] });
         await photo('garage-grid-speed');
         await P.cmd('key V');
-        const list = await until(P, 60000, (s) => garageOf(s)?.view === 'list' && garageOf(s)?.open === true && garageOf(s)?.preview === 'ready');
+        const list = await until(P, 60000, (s) => garageOf(s)?.view === 'list' && garageOf(s)?.open === true && garageOf(s)?.preview === 'ready' && garageOf(s)?.panel?.[2] > 0);
+        // (the list's preview turning — the owner's: the list's may turn, the grid's not —: its angle and its pixels a
+        // second and a half of the engine's frames apart)
+        const turning = await changesOver(P, garageOf, (s) => garageOf(s)?.panel, (s) => garageOf(s)?.turn);
         await photo('garage-list');
         await P.cmd('key V');
         const back = await until(P, 20000, (s) => garageOf(s)?.view === 'grid' && garageOf(s)?.open === true);
-        await check('freevehicles', 'V shows the list (its preview ready, still), then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
+        await check('freevehicles', 'V shows the list, its preview turning, then the grid again', list.ok && turning.ok && back.ok,
+          { list: list.ok, grid: back.ok, ...turning.detail });
       },
       async freearsenal() {
         // (one page, the free mode, out of the Vercetti mansion: 3 opens the arsenal's grid over the paused game, the
@@ -2012,6 +2037,12 @@ async function main() {
         const told = kindsTold(pictured.state);
         await check('freearsenal', 'each kind\'s tab and heading tell the weapon carried of it (a check and its name, a dash when none)', told.ok, told.detail);
         await photo('arsenal-grid');
+        // (the brass knuckles — the bare hands' weapon slot — among the melee weapons: 11 in their tab)
+        await mouseOn(P, arsenalOf(pictured.state), arsenalOf(pictured.state).tabs[MELEE]);
+        await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+        const melee = await until(P, 20000, (s) => arsenalOf(s)?.tab === MELEE && arsenalCard(s, 'brassknuckle'));
+        await check('freearsenal', 'the melee tab: 11 weapons, the brass knuckles among them', melee.ok && arsenalOf(melee.state).cards.length === 11,
+          { cards: (arsenalOf(melee.state)?.cards ?? []).map((c) => c[0]) });
         await mouseOn(P, arsenalOf(pictured.state), arsenalOf(pictured.state).tabs[HEAVY]);
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
         const heavy = await until(P, 30000, (s) => arsenalOf(s)?.tab === HEAVY && arsenalCard(s, 'minigun') && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
@@ -2151,6 +2182,28 @@ async function main() {
     /** the arsenal's state (orthros_arsenal.cpp's debug key); a card shown ([weapon, left, top, right, bottom]) */
     const arsenalOf = (s) => s?.arsenal ?? null;
     const arsenalCard = (s, weapon) => (arsenalOf(s)?.cards ?? []).find((c) => c[0] === weapon) ?? null;
+    /** the notes under a garage's card shown as last drawn ("rhino" → "cannon,proof,rams,…", "" none), null if not shown */
+    const noteOf = (s, model) => (garageOf(s)?.notes ?? []).find((n) => n[0] === model)?.[1] ?? null;
+    /**
+     * something turning: its place (`box(state)`, [l, t, r, b] in the engine's pixels) photographed, and its angle
+     * (`angle(state)`) read, a second and a half apart: { ok — the angle moved more than 5° and more than 2 % of its
+     * pixels by more than 40 —, detail }
+     */
+    async function changesOver(c, of, box, angle) {
+      const s0 = await c.read(), b = box(s0), g0 = of(s0);
+      if (!b || !(b[2] > b[0])) return { ok: false, detail: { why: 'no place' } };
+      const page = await c.page.locator('#canvas').boundingBox(), sx = page.width / g0.screen[0], sy = page.height / g0.screen[1];
+      const clip = { x: page.x + b[0] * sx, y: page.y + b[1] * sy, width: (b[2] - b[0]) * sx, height: (b[3] - b[1]) * sy };
+      const shot = async () => decodePng(new Uint8Array(await c.page.screenshot({ clip, timeout: 20000 })));
+      const p0 = await shot(), a0 = angle(await c.read());
+      await sleep(1500); // (the paused game's frames go on: a few a second here)
+      const p1 = await shot(), a1 = angle(await c.read());
+      let changed = 0;
+      for (let i = 0; i < p0.data.length; i += 4)
+        if (Math.abs(p0.data[i] - p1.data[i]) > 40 || Math.abs(p0.data[i + 1] - p1.data[i + 1]) > 40 || Math.abs(p0.data[i + 2] - p1.data[i + 2]) > 40) changed++;
+      const share = +(changed / Math.max(1, p0.data.length / 4)).toFixed(4), turned = ((a1 - a0) % 360 + 360) % 360;
+      return { ok: turned > 5 && share > 0.02, detail: { angles: [a0, a1], pixelsChanged: share } };
+    }
     /** a kind's state in the arsenal's (its tab: 1 + its index): { tab, slot, carried, tabNote, heading } — the weapon the
      * player carries of it ("" none) and its tab's and heading's notes as last drawn ("" a dash, null not drawn) */
     const kindOf = (s, tab) => (arsenalOf(s)?.kinds ?? []).find((k) => k.tab === tab) ?? null;

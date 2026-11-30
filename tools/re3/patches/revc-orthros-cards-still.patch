@@ -12,22 +12,23 @@ index 8c80aef1..3d104db2 100644
  // Test commands (lobby): "mpskins" (the picker opened from the character or new character page shown), "mpfilter
  // male|female|all", "mppick <model>", "mpconfirm", "mpcancel", "mpturn <degrees>|off" (the preview's turn held: 0 faces
 diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
-index 3e91b3d9..4cc731b9 100644
+index 3e91b3d9..98f4a8ce 100644
 --- a/src/extras/orthros_arsenal.cpp
 +++ b/src/extras/orthros_arsenal.cpp
-@@ -6,7 +6,10 @@
+@@ -6,7 +6,11 @@
  //     rate of fire as bars against the arsenal's best —, every one or a kind's (the tabs above: melee, pistols,
  //     submachine guns, shotguns, assault rifles, sniper rifles, heavy weapons, explosives and thrown ones, other), by
  //     name (by kind first, under their headings, when every weapon is shown), by damage, range or rate of fire (S, or
 -//     the buttons); the card under the mouse, or chosen with the keys, is lit and its weapon turns in its picture;
 +//     the buttons); still cards (the owner's wish, 2026-11-30): the card under the mouse drawn as any other, the one
 +//     chosen with the keys framed;
-+//   - the weapon the player carries of each kind (one a kind: the game's weapon slots) after its heading's name — a
-+//     check and its name, a dash when none — and a check in its tab, as the player's weapons are each frame;
++//   - the weapon the player carries of each kind (one a kind: the game's weapon slots; the melee kind two, the brass
++//     knuckles' being the bare hands' slot) after its heading's name — a check and its name, a dash when none — and a
++//     check in its tab, as the player's weapons are each frame;
  //   - its name, kind and figures are the shared weapons module's (orthros_weapons.h, the inventory's too): the game's
  //     data (data/weapon.dat, CWeaponInfo) — a shot's damage, a shotgun's pellets counted, the range, the clip, the
  //     reload, the shots a minute a player keeps up —;
-@@ -20,8 +23,8 @@
+@@ -20,8 +24,8 @@
  // In a shared world the arsenal is everyone's, without limit, and does not pause the game; the weapon given is the
  // player's own as a weapon picked up is: its character's (saved on the server with the others soon after it changed:
  // mmo_session's signature), in its hand as the others see it (the player's state: the weapon held, mmo_players).
@@ -38,25 +39,47 @@ index 3e91b3d9..4cc731b9 100644
  // its models are asked of the streaming when its card is first wanted and kept while the arsenal is open (33 small
  // models). A weapon's copy lies on its side, along its vertices' principal directions: a gun's barrel to the right and
  // its top up, anything else its grip (its model's origin, where the hand holds it) at the left and below; the minigun
-@@ -95,6 +98,17 @@ Info(int32 w)
+@@ -95,6 +99,39 @@ Info(int32 w)
  	return CWeaponInfo::GetWeaponInfo((eWeaponType)w);
  }
  
-+// (the weapon the player carries of a kind — a weapon slot —: its type, -1 if none of the arsenal's)
++// (a weapon's kind: its weapon slot — the bare hands' one, the brass knuckles', counted with the melee weapons)
 +static int32
-+CarriedOfKind(int32 slot)
++KindOf(int32 w)
++{
++	const int32 slot = Info(w)->m_nWeaponSlot;
++	return slot == WEAPONSLOT_UNARMED ? WEAPONSLOT_MELEE : slot;
++}
++
++// (the weapons the player carries of a kind — a weapon slot —: one a slot, the melee kind's two — a melee weapon and
++// the brass knuckles, the bare hands' slot —; their types into `out`, their number)
++static int32
++CarriedOfKind(int32 kind, int32 out[2])
 +{
 +	CPlayerPed *ped = FindPlayerPed();
-+	if (ped == nil || slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
-+		return -1;
-+	const int32 w = ped->GetWeapon(slot).m_eWeaponType;
-+	return Offered(w) ? w : -1;
++	int32 n = 0;
++	if (ped == nil || kind < 0 || kind >= TOTAL_WEAPON_SLOTS)
++		return 0;
++	const int32 slots[2] = { kind, kind == WEAPONSLOT_MELEE ? WEAPONSLOT_UNARMED : -1 };
++	for (int32 slot : slots)
++		if (slot >= 0 && Offered(ped->GetWeapon(slot).m_eWeaponType))
++			out[n++] = ped->GetWeapon(slot).m_eWeaponType;
++	return n;
++}
++
++// (those weapons' ids joined — "knife+brassknuckle", "" none —: the checks')
++static void
++KindIds(int32 n, const int32 w[2], char *out, int32 size)
++{
++	out[0] = 0;
++	for (int32 i = 0; i < n; i++)
++		snprintf(out + strlen(out), size - strlen(out), "%s%s", i ? "+" : "", WeaponId(w[i]));
 +}
 +
  static WeaponFigures
  Figures(int32 w)
  {
-@@ -576,7 +590,7 @@ RenderCopy(WeaponCopy &c, float left, float top, float right, float bottom, floa
+@@ -576,7 +613,7 @@ RenderCopy(WeaponCopy &c, float left, float top, float right, float bottom, floa
  }
  
  // ---------------------------------------------------------------- the weapons' models, for the grid
@@ -65,7 +88,7 @@ index 3e91b3d9..4cc731b9 100644
  // and not removable while the arsenal is open — 33 small models and the animations they need: the streaming keeps them
  // all —, its copy made once they are in; all let go when it closes. The game paused under it, its streaming idle: the
  // requests read by the arsenal itself, as the garage reads its own.
-@@ -660,21 +674,27 @@ enum { SORT_NAME, SORT_DAMAGE, SORT_RANGE, SORT_RATE };
+@@ -660,21 +697,27 @@ enum { SORT_NAME, SORT_DAMAGE, SORT_RANGE, SORT_RATE };
  static const float PICTURE_ANGLE = 25.0f;
  static int32 GridOrder(int32 *out, int32 max);
  static void GridHeading(int32 id, wchar *out, int32 size);
@@ -90,13 +113,22 @@ index 3e91b3d9..4cc731b9 100644
  static struct {
  	bool open;
  	int32 remembered = -1; // (the weapon selected when it last closed: selected again at its next opening)
-+	// (the notes as last drawn, the checks': by tab and by heading — a weapon slot —, the weapon shown, -1 for none,
-+	// -2 not drawn)
-+	int32 tabNoted[NUM_KINDS + 1], headingNoted[TOTAL_WEAPON_SLOTS];
++	// (the notes as last drawn, the checks': by tab and by heading — a weapon slot —, the weapons shown — their number,
++	// -1 not drawn —, the types)
++	struct Noted { int32 n, w[2]; } tabNoted[NUM_KINDS + 1], headingNoted[TOTAL_WEAPON_SLOTS];
  } arsenal;
  
  static float
-@@ -739,7 +759,7 @@ GridHeading(int32 id, wchar *out, int32 size)
+@@ -700,7 +743,7 @@ Order(int32 *out, int32 tab, int32 sort)
+ 			continue;
+ 		bool any = false;
+ 		for (int32 w = 0; w < NUM_TYPES; w++) {
+-			if (!Offered(w) || (int32)Info(w)->m_nWeaponSlot != tabSlots[k])
++			if (!Offered(w) || KindOf(w) != tabSlots[k])
+ 				continue;
+ 			if (headings && !any) {
+ 				out[n++] = -1 - tabSlots[k]; // (a heading's id: its weapon slot)
+@@ -739,7 +782,7 @@ GridHeading(int32 id, wchar *out, int32 size)
  static int32
  GridModel(int32 w, int32 use)
  {
@@ -105,7 +137,7 @@ index 3e91b3d9..4cc731b9 100644
  		return Cards::MODEL_NONE;
  	if (models.state[w] == M_NONE)
  		AskWeapon(w);
-@@ -761,7 +781,7 @@ GridRender(int32 w, float left, float top, float right, float bottom, float angl
+@@ -761,7 +804,7 @@ GridRender(int32 w, float left, float top, float right, float bottom, float angl
  static const float PICTURE_T = 2.0f, PICTURE_H = 45.0f, FIGURE_ROW = 7.5f;
  static float Y(float y) { return SCREEN_SCALE_Y(y); }
  static float W(float w) { return SCREEN_SCALE_X(w); }
@@ -114,7 +146,7 @@ index 3e91b3d9..4cc731b9 100644
  
  // (a duration the language's way: 0.45 s, 0,45 s)
  static void
-@@ -777,15 +797,78 @@ Seconds(int32 ms, char *out, int32 size)
+@@ -777,15 +820,91 @@ Seconds(int32 ms, char *out, int32 size)
  				*c = ',';
  }
  
@@ -146,23 +178,36 @@ index 3e91b3d9..4cc731b9 100644
 +	Stroke(bx - (cx - bx) * 0.06f, by - (cy - by) * 0.06f, cx, cy, half, CHECK);
 +}
 +
-+// After a kind's heading (`id` its weapon slot): a check and the name of the weapon the player carries of it, a dash
++// After a kind's heading (`id` its weapon slot): a check and the names of the weapons the player carries of it, a dash
 +// when none — the HUD's, each frame: a weapon taken shown at once.
-+static void
+ static void
+-GridCard(int32 w, float left, float right, float top, bool lit)
 +HeadingNote(int32 id, float x, float top, float bottom)
 +{
-+	const int32 w = CarriedOfKind(id);
++	int32 w[2];
++	const int32 n = CarriedOfKind(id, w);
 +	if (id >= 0 && id < TOTAL_WEAPON_SLOTS)
-+		arsenal.headingNoted[id] = w;
++		arsenal.headingNoted[id] = { n, { n > 0 ? w[0] : -1, n > 1 ? w[1] : -1 } };
 +	const float h = bottom - top, size = h * 0.72f;
 +	x += W(8.0f);
-+	if (w < 0) {
++	if (n == 0) {
 +		CSprite2d::DrawRect(CRect(x, top + h * 0.5f, x + W(8.0f), top + h * 0.5f + Max(2.0f, Y(1.5f))), GREY);
 +		return;
 +	}
 +	DrawCheck(x, top + (h - size) * 0.5f, size);
-+	wchar text[48];
-+	WeaponName(w, text, ARRAY_SIZE(text));
++	wchar text[100], name[48];
++	WeaponName(w[0], text, ARRAY_SIZE(text));
++	if (n > 1) {
++		WeaponName(w[1], name, ARRAY_SIZE(name));
++		int32 k = 0;
++		while (text[k])
++			k++;
++		text[k++] = ',';
++		text[k++] = ' ';
++		for (int32 i = 0; name[i] && k < (int32)ARRAY_SIZE(text) - 1; i++)
++			text[k++] = name[i];
++		text[k] = 0;
++	}
 +	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
 +	CFont::SetScale(W(0.36f), Y(0.72f));
 +	CFont::SetColor(WHITE);
@@ -175,9 +220,10 @@ index 3e91b3d9..4cc731b9 100644
 +{
 +	if (tab < 1 || tab > NUM_KINDS)
 +		return;
-+	const int32 w = CarriedOfKind(tabSlots[tab - 1]);
-+	arsenal.tabNoted[tab] = w;
-+	if (w < 0)
++	int32 w[2];
++	const int32 n = CarriedOfKind(tabSlots[tab - 1], w);
++	arsenal.tabNoted[tab] = { n, { n > 0 ? w[0] : -1, n > 1 ? w[1] : -1 } };
++	if (n == 0)
 +		return;
 +	const float size = Min(right - left, (bottom - top) * 0.6f);
 +	DrawCheck(left, top + (bottom - top - size) * 0.45f, size);
@@ -185,8 +231,7 @@ index 3e91b3d9..4cc731b9 100644
 +
 +// (a card's drawing over its picture: what the player carries of it; its name; its clip and reload, or what it is; its
 +// damage, range and rate of fire as bars — the same whatever the mouse: the keys' selection framed by the grid)
- static void
--GridCard(int32 w, float left, float right, float top, bool lit)
++static void
 +GridCard(int32 w, float left, float right, float top, bool marked)
  {
  	wchar text[96];
@@ -197,7 +242,7 @@ index 3e91b3d9..4cc731b9 100644
  	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
  	CFont::SetScale(W(0.24f), Y(0.5f));
  	const int32 carried = Carried(w);
-@@ -797,23 +880,6 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+@@ -797,23 +916,6 @@ GridCard(int32 w, float left, float right, float top, bool lit)
  		GameText(line, text, ARRAY_SIZE(text));
  		CFont::SetColor(CYAN);
  		CFont::PrintString(picL + W(3.0f), picT + Y(1.5f), text);
@@ -221,7 +266,7 @@ index 3e91b3d9..4cc731b9 100644
  	}
  	// (its name, the cards' way)
  	WeaponName(w, text, ARRAY_SIZE(text));
-@@ -839,7 +905,7 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+@@ -839,7 +941,7 @@ GridCard(int32 w, float left, float right, float top, bool lit)
  		CFont::SetScale(W(0.26f) * room / width, Y(0.54f));
  	CFont::SetCentreOn();
  	CFont::SetCentreSize(right - left);
@@ -230,7 +275,7 @@ index 3e91b3d9..4cc731b9 100644
  	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
  	CFont::SetCentreOff();
  	// (its figures)
-@@ -867,22 +933,24 @@ static List arsenalList = {
+@@ -867,22 +969,24 @@ static List arsenalList = {
  	0, true, 1.0f, 0.0f, nil, nil, nil, ArsenalDraw, ArsenalKey, ArsenalClick, ArsenalWheel, ArsenalClosed,
  };
  
@@ -250,10 +295,10 @@ index 3e91b3d9..4cc731b9 100644
  static void
  ArsenalDraw(void)
  {
-+	for (int32 &n : arsenal.tabNoted)
-+		n = -2;
-+	for (int32 &n : arsenal.headingNoted)
-+		n = -2;
++	for (auto &noted : arsenal.tabNoted)
++		noted.n = -1;
++	for (auto &noted : arsenal.headingNoted)
++		noted.n = -1;
  	float mx, my;
 -	const bool moved = Cards::MouseMoved(cards, &mx, &my);
 -	Cards::Draw(cards, Cards::ChoicesLeft(), mx, my, moved);
@@ -262,7 +307,7 @@ index 3e91b3d9..4cc731b9 100644
  }
  
  static void
-@@ -978,10 +1046,6 @@ ArsenalTestCommand(const char *cmd)
+@@ -978,10 +1082,6 @@ ArsenalTestCommand(const char *cmd)
  		}
  		return true;
  	}
@@ -273,7 +318,7 @@ index 3e91b3d9..4cc731b9 100644
  	if (strcmp(cmd, "arsenalgive") == 0 || strncmp(cmd, "arsenalgive ", 12) == 0) {
  		const int32 w = cmd[11] == ' ' ? Named(cmd + 12) : cards.selected;
  		if (w < 0)
-@@ -1003,18 +1067,32 @@ ArsenalDebug()
+@@ -1003,18 +1103,39 @@ ArsenalDebug()
  		loading += models.state[w] == M_LOADING;
  		failed += models.state[w] == M_FAILED;
  	}
@@ -292,17 +337,24 @@ index 3e91b3d9..4cc731b9 100644
  			OrthrosMmo::DebugAppend("%s\"%s\"", k++ ? "," : "", WeaponId(p.weapon));
  	OrthrosMmo::DebugAppend("],\"last\":{\"weapon\":\"%s\",\"type\":%d,\"ok\":%s,\"ammo\":%d,\"given\":%d}", WeaponId(last.weapon),
  	                        last.weapon, last.ok ? "true" : "false", last.ammo, last.given);
-+	// (each kind's tab, its weapon slot, the weapon the player carries of it — "" none —, and its notes as last drawn —
-+	// the tab's, the heading's: the weapon shown, "" none, null not drawn)
++	// (each kind's tab, its weapon slot, the weapons the player carries of it — "knife+brassknuckle", "" none —, and its
++	// notes as last drawn — the tab's, the heading's: the weapons shown, "" none, null not drawn)
 +	OrthrosMmo::DebugAppend(",\"kinds\":[");
 +	for (int32 k = 0; k < NUM_KINDS; k++) {
-+		const int32 slot = tabSlots[k], noted[2] = { arsenal.tabNoted[k + 1], arsenal.headingNoted[slot] };
-+		OrthrosMmo::DebugAppend("%s{\"tab\":%d,\"slot\":%d,\"carried\":\"%s\"", k ? "," : "", k + 1, slot, WeaponId(CarriedOfKind(slot)));
++		const int32 slot = tabSlots[k];
++		int32 w[2];
++		char ids[48];
++		KindIds(CarriedOfKind(slot, w), w, ids, sizeof(ids));
++		OrthrosMmo::DebugAppend("%s{\"tab\":%d,\"slot\":%d,\"carried\":\"%s\"", k ? "," : "", k + 1, slot, ids);
 +		for (int32 i = 0; i < 2; i++) {
-+			if (noted[i] == -2)
++			const int32 n = i ? arsenal.headingNoted[slot].n : arsenal.tabNoted[k + 1].n;
++			const int32 *shown = i ? arsenal.headingNoted[slot].w : arsenal.tabNoted[k + 1].w;
++			if (n < 0)
 +				OrthrosMmo::DebugAppend(",\"%s\":null", i ? "heading" : "tabNote");
-+			else
-+				OrthrosMmo::DebugAppend(",\"%s\":\"%s\"", i ? "heading" : "tabNote", WeaponId(noted[i]));
++			else {
++				KindIds(n, shown, ids, sizeof(ids));
++				OrthrosMmo::DebugAppend(",\"%s\":\"%s\"", i ? "heading" : "tabNote", ids);
++			}
 +		}
 +		OrthrosMmo::DebugAppend("}");
 +	}
@@ -1011,7 +1063,7 @@ index 71415728..e8f99068 100644
  	Cards::Debug(grid, SkinName);
  	OrthrosMmo::DebugAppend("}");
 diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
-index b8f0b99f..13db28ce 100644
+index b8f0b99f..a147fd2d 100644
 --- a/src/extras/orthros_garage.cpp
 +++ b/src/extras/orthros_garage.cpp
 @@ -5,24 +5,26 @@
@@ -1024,13 +1076,13 @@ index b8f0b99f..13db28ce 100644
 +//     aircraft by their power), scrolled with the wheel, the arrows, Page Up/Down, Home/End; still cards (the owner's
 +//     wish, 2026-11-30): the card under the mouse drawn as any other, the one chosen with the keys framed; each picture
 +//     in the colours its vehicle will have (C: the next of the game's colours for the one chosen with the keys, its
-+//     picture made again);
++//     picture made again); under its figures, what is special about it, short (the list's notes);
  //   - the list: by kind, sorted by name, at the left, scrolled with the wheel, the arrows, Page Up/Down, Home/End
 -//     (Left/Right: the previous or next kind); the vehicle under the mouse, or chosen with the keys, turns in the
 -//     preview at the right, in the colours it will have (C, or a click on the preview), its name, its kind, its figures
-+//     (Left/Right: the previous or next kind); the vehicle under the mouse, or chosen with the keys, still in the
-+//     preview at the right (its picture's angle), in the colours it will have (C, or a click on the preview), its name,
-+//     its kind, its figures
++//     (Left/Right: the previous or next kind); the vehicle under the mouse, or chosen with the keys, turning in the
++//     preview at the right (the owner, 2026-11-30: the list's may turn, the grid's not), in the colours it will have
++//     (C, or a click on the preview), its name, its kind, its figures
  //     (the game's handling data: top speed, acceleration, braking and grip against the other vehicles of the list —
  //     power for boats and aircraft —, mass, seats, drive, gears, engine) and what is special about it;
  //   - a click on a vehicle (or Enter) closes the garage and makes it — at once, or as soon as its model is loaded — in
@@ -1049,9 +1101,133 @@ index b8f0b99f..13db28ce 100644
  // itself), draws a copy of it in front of the game's camera over a cleared depth buffer, without its lower details,
  // damaged parts and blurred blades, and puts the game's lights back after (OrthrosExtras' preview helpers, the shared
  // world's skins' too). The grid's pictures are the same drawing, once, into a texture of each vehicle's own, kept for
-@@ -330,7 +332,8 @@ Label(int32 v, wchar *out, int32 size)
+@@ -103,41 +105,52 @@ static const char *const tabNames[NUM_CATS + 1][2] = {
+ 	{ "Aircraft", "Aériens" },
+ };
+ 
+-// (what is special about a vehicle, in this order; a mission's note not in a shared world, which has none)
++// What is special about a vehicle, in this order — its long text the list's preview's, its short one its card's —; a
++// mission's note not in a shared world, which has none. Most are the vehicles' table's (`notes` below); the last three
++// the game's data tell, read when shown (Notes): four-wheel drive (its handling's drive; the list's preview says it in
++// its drive's line), off-road in sand (its handling's flag: half the sand's drag) and the taxis' jump (the horn, once
++// their missions are done — CVehicle::bAllTaxisHaveNitro). The Voodoo's hydraulics and the Rhino's blast are the game's
++// code's (CAutomobile::HydraulicControl, BlowUpCarsInPath).
+ enum {
+ 	N_ROCKETS = 1 << 0, N_GUN = 1 << 1, N_CANNON = 1 << 2, N_PROOF = 1 << 3, N_WATER_CANNON = 1 << 4, N_FLOATS = 1 << 5,
+ 	N_SEAPLANE = 1 << 6, N_SIREN = 1 << 7, N_JINGLE = 1 << 8, N_ARMY = 1 << 9, N_ARMOURED = 1 << 10, N_NEWS = 1 << 11,
+ 	N_BAND = 1 << 12, N_CUBANS = 1 << 13, N_GOLF = 1 << 14, N_TUG = 1 << 15, N_SAIL = 1 << 16, N_FISHING = 1 << 17,
+ 	N_STADIUM_RACE = 1 << 18, N_STADIUM_DERBY = 1 << 19, N_VIGILANTE = 1 << 20, N_FIREFIGHTER = 1 << 21,
+-	N_PARAMEDIC = 1 << 22, N_TAXI = 1 << 23, N_PIZZA = 1 << 24, N_ICE_CREAM = 1 << 25,
++	N_PARAMEDIC = 1 << 22, N_TAXI = 1 << 23, N_PIZZA = 1 << 24, N_ICE_CREAM = 1 << 25, N_HYDRAULICS = 1 << 26,
++	N_RAMS = 1 << 27, N_FOUR_WHEEL = 1 << 28, N_SAND = 1 << 29, N_JUMPS = 1 << 30,
+ };
+-static const struct { uint32 bit; const char *en, *fr; bool mission; } notes[] = {
+-	{ N_ROCKETS, "Armed: machine gun and rockets", "Armé : mitrailleuse et roquettes", false },
+-	{ N_GUN, "Armed: machine gun", "Armé : mitrailleuse", false },
+-	{ N_CANNON, "Armed: cannon", "Armé : canon", false },
+-	{ N_PROOF, "Bullet and explosion proof", "Insensible aux balles et aux explosions", false },
+-	{ N_WATER_CANNON, "Water cannon", "Lance à eau", false },
+-	{ N_FLOATS, "Lands on water", "Se pose sur l'eau", false },
+-	{ N_SEAPLANE, "Seaplane: takes off from water", "Hydravion : décolle de l'eau", false },
+-	{ N_SIREN, "Siren", "Sirène", false },
+-	{ N_JINGLE, "The ice cream van's tune", "La musique du marchand de glaces", false },
+-	{ N_ARMY, "Army truck", "Camion de l'armée", false },
+-	{ N_ARMOURED, "Armoured van", "Fourgon blindé", false },
+-	{ N_NEWS, "The TV news' helicopter", "L'hélicoptère de la télévision", false },
+-	{ N_BAND, "The band Love Fist's limousine", "La limousine du groupe Love Fist", false },
+-	{ N_CUBANS, "The Cuban gang's car", "La voiture du gang cubain", false },
+-	{ N_GOLF, "Golf cart", "Voiturette de golf", false },
+-	{ N_TUG, "Airport baggage tug", "Tracteur à bagages d'aéroport", false },
+-	{ N_SAIL, "Sailing boat", "Voilier", false },
+-	{ N_FISHING, "Fishing boat", "Bateau de pêche", false },
+-	{ N_STADIUM_RACE, "The stadium's race car", "Voiture de course du stade", false },
+-	{ N_STADIUM_DERBY, "The stadium's derby car", "Voiture du derby du stade", false },
+-	{ N_VIGILANTE, "Vigilante missions", "Missions de justicier", true },
+-	{ N_FIREFIGHTER, "Firefighter missions", "Missions de pompier", true },
+-	{ N_PARAMEDIC, "Paramedic missions", "Missions d'ambulancier", true },
+-	{ N_TAXI, "Taxi missions", "Missions de taxi", true },
+-	{ N_PIZZA, "Pizza deliveries", "Livraisons de pizzas", true },
+-	{ N_ICE_CREAM, "Ice cream sales", "Vente de glaces", true },
++static const struct { uint32 bit; const char *id, *en, *fr, *shortEn, *shortFr; bool mission; } notes[] = {
++	{ N_ROCKETS, "rockets", "Armed: machine gun and rockets", "Armé : mitrailleuse et roquettes", "Gun and rockets", "Mitrailleuse et roquettes", false },
++	{ N_GUN, "gun", "Armed: machine gun", "Armé : mitrailleuse", "Machine gun", "Mitrailleuse", false },
++	{ N_CANNON, "cannon", "Armed: cannon", "Armé : canon", "Cannon", "Canon", false },
++	{ N_PROOF, "proof", "Bullet and explosion proof", "Insensible aux balles et aux explosions", "Armoured", "Blindé", false },
++	{ N_RAMS, "rams", "Blows up the vehicles it rams", "Fait exploser les véhicules qu'il percute", "Blows up what it hits", "Explose ce qu'il heurte", false },
++	{ N_HYDRAULICS, "hydraulics", "Hydraulics: the horn raises it, it hops", "Suspension hydraulique : le klaxon la lève, elle sautille", "Hydraulics (horn)", "Hydraulique (klaxon)", false },
++	{ N_JUMPS, "jumps", "Jumps when the horn sounds (the taxi missions done)", "Saute au klaxon (missions de taxi finies)", "Jumps (horn)", "Saute (klaxon)", false },
++	{ N_WATER_CANNON, "watercannon", "Water cannon", "Lance à eau", "Water cannon", "Lance à eau", false },
++	{ N_FLOATS, "floats", "Lands on water", "Se pose sur l'eau", "Lands on water", "Se pose sur l'eau", false },
++	{ N_SEAPLANE, "seaplane", "Seaplane: takes off from water", "Hydravion : décolle de l'eau", "Seaplane", "Hydravion", false },
++	{ N_SAND, "sand", "Off-road: at ease in sand", "Tout-terrain : à l'aise dans le sable", "Off-road (sand)", "Tout-terrain (sable)", false },
++	{ N_FOUR_WHEEL, "4wd", "Four-wheel drive", "4 roues motrices", "4-wheel drive", "4 roues motrices", false },
++	{ N_SIREN, "siren", "Siren", "Sirène", "Siren", "Sirène", false },
++	{ N_JINGLE, "jingle", "The ice cream van's tune", "La musique du marchand de glaces", "Ice cream tune", "Musique de glacier", false },
++	{ N_ARMY, "army", "Army truck", "Camion de l'armée", "Army", "Armée", false },
++	{ N_ARMOURED, "armoured", "Armoured van", "Fourgon blindé", "Armoured van", "Fourgon blindé", false },
++	{ N_NEWS, "news", "The TV news' helicopter", "L'hélicoptère de la télévision", "TV news", "Télévision", false },
++	{ N_BAND, "band", "The band Love Fist's limousine", "La limousine du groupe Love Fist", "Love Fist's limo", "Limousine de Love Fist", false },
++	{ N_CUBANS, "cubans", "The Cuban gang's car", "La voiture du gang cubain", "Cuban gang", "Gang cubain", false },
++	{ N_GOLF, "golf", "Golf cart", "Voiturette de golf", "Golf cart", "Voiturette de golf", false },
++	{ N_TUG, "tug", "Airport baggage tug", "Tracteur à bagages d'aéroport", "Baggage tug", "Tracteur à bagages", false },
++	{ N_SAIL, "sail", "Sailing boat", "Voilier", "Sailing boat", "Voilier", false },
++	{ N_FISHING, "fishing", "Fishing boat", "Bateau de pêche", "Fishing boat", "Bateau de pêche", false },
++	{ N_STADIUM_RACE, "race", "The stadium's race car", "Voiture de course du stade", "Stadium race", "Course du stade", false },
++	{ N_STADIUM_DERBY, "derby", "The stadium's derby car", "Voiture du derby du stade", "Stadium derby", "Derby du stade", false },
++	{ N_VIGILANTE, "vigilante", "Vigilante missions", "Missions de justicier", "Vigilante missions", "Missions de justicier", true },
++	{ N_FIREFIGHTER, "firefighter", "Firefighter missions", "Missions de pompier", "Firefighter missions", "Missions de pompier", true },
++	{ N_PARAMEDIC, "paramedic", "Paramedic missions", "Missions d'ambulancier", "Paramedic missions", "Missions d'ambulancier", true },
++	{ N_TAXI, "taxi", "Taxi missions", "Missions de taxi", "Taxi missions", "Missions de taxi", true },
++	{ N_PIZZA, "pizza", "Pizza deliveries", "Livraisons de pizzas", "Pizza deliveries", "Livraison de pizzas", true },
++	{ N_ICE_CREAM, "icecream", "Ice cream sales", "Vente de glaces", "Ice cream sales", "Vente de glaces", true },
+ };
+ 
+ // (each by its model's name; its label the game's own name for it — the game's text, its key in the model's
+@@ -154,7 +167,7 @@ static const VehicleDef vehicles[] = {
+ 	{ "sabre", CAT_MUSCLE, { nil, nil }, 0 },
+ 	{ "sabretur", CAT_MUSCLE, { nil, nil }, 0 },
+ 	{ "stallion", CAT_MUSCLE, { nil, nil }, 0 },
+-	{ "voodoo", CAT_MUSCLE, { nil, nil }, 0 },
++	{ "voodoo", CAT_MUSCLE, { nil, nil }, N_HYDRAULICS },
+ 	{ "admiral", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "blistac", CAT_SALOON, { nil, nil }, 0 },
+ 	{ "esperant", CAT_SALOON, { nil, nil }, 0 },
+@@ -201,7 +214,7 @@ static const VehicleDef vehicles[] = {
+ 	{ "fbiranch", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
+ 	{ "firetruk", CAT_SERVICE, { nil, nil }, N_WATER_CANNON | N_SIREN | N_FIREFIGHTER },
+ 	{ "police", CAT_SERVICE, { nil, nil }, N_SIREN | N_VIGILANTE },
+-	{ "rhino", CAT_SERVICE, { nil, nil }, N_CANNON | N_PROOF | N_VIGILANTE },
++	{ "rhino", CAT_SERVICE, { nil, nil }, N_CANNON | N_PROOF | N_RAMS | N_VIGILANTE },
+ 	{ "vicechee", CAT_SERVICE, { " (Vice Squad)", " (brigade des moeurs)" }, N_SIREN | N_VIGILANTE },
+ 	{ "cabbie", CAT_TAXI, { nil, nil }, N_TAXI },
+ 	{ "kaufman", CAT_TAXI, { nil, nil }, N_TAXI },
+@@ -329,8 +342,32 @@ Label(int32 v, wchar *out, int32 size)
+ 		GameText(suffix, out + n, size - n);
  }
  
++// (what is special about it — `notes`' bits —: its table's, and what the game's data tell now; no mission's in a shared
++// world)
++static uint32
++Notes(int32 v)
++{
++	uint32 n = vehicles[v].notes;
++	if (CVehicleModelInfo *mi = VehicleInfo(v)) {
++		const tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
++		if (data.family[v] == F_LAND && mi->m_vehicleType == VEHICLE_TYPE_CAR && h->Transmission.nDriveType == '4')
++			n |= N_FOUR_WHEEL;
++		if (h->Flags & HANDLING_GOOD_INSAND)
++			n |= N_SAND;
++		const int32 model = data.model[v];
++		if (CVehicle::bAllTaxisHaveNitro && (model == MI_TAXI || model == MI_CABBIE || model == MI_ZEBRA || model == MI_KAUFMAN))
++			n |= N_JUMPS;
++	}
++	if (OrthrosMmo::IsActive())
++		for (const auto &note : notes)
++			if (note.mission)
++				n &= ~note.bit;
++	return n;
++}
++
  // ---------------------------------------------------------------- the garage's state
 -// (a preview given up after 30 s and 300 frames both: a slow machine's frames are long, its loads take frames)
 +// (the list's preview asked for once the selection rested — scrolling through the list reads nothing —, given up after
@@ -1059,7 +1235,7 @@ index b8f0b99f..13db28ce 100644
  static const double LOAD_DELAY_MS = 120.0, LOAD_GIVE_UP_MS = 30000.0;
  static const int32 LOAD_GIVE_UP_FRAMES = 300;
  static int32 garageFrame;
-@@ -343,7 +346,11 @@ static struct {
+@@ -343,7 +380,14 @@ static struct {
  	int32 view = VIEW_GRID;
  	int32 rows[MAX_ROWS]; // the list's: a vehicle (its index in `vehicles`) or a kind's heading (-1 - its kind)
  	int32 numRows, first, visibleRows = 25;
@@ -1069,10 +1245,13 @@ index b8f0b99f..13db28ce 100644
 +	// (the colours each vehicle comes in — its picture's, the list's preview's —: its first ones in the game's list for
 +	// it until C is pressed on it, the next ones the game's choice from there; kept for the session)
 +	struct { uint8 colour1, colour2; int8 variation; bool chosen; } paint[NUM_VEHICLES];
++	float turn;           // (the list's preview's turn, degrees from the pictures' angle: a full one in 18 s)
++	double turnedAt;      // (the pause mode's time of its last step, 0: from the start again)
++	uint32 noted[NUM_VEHICLES]; // (the notes drawn under each card as last drawn — the checks')
  	struct { float left, top, right, bottom; int32 row; } places[64];
  	int32 numPlaces;
  	float barLeft, barTop, barRight, barBottom, viewLeft, viewTop, viewRight, viewBottom;
-@@ -359,7 +366,7 @@ static struct {
+@@ -359,16 +403,18 @@ static struct {
  // card for each vehicle. Its selection is the garage's, the list's too: the vehicle selected (`cards.selected`).
  static int32 GridOrder(int32 *out, int32 max);
  static void GridHeading(int32 id, wchar *out, int32 size);
@@ -1081,18 +1260,20 @@ index b8f0b99f..13db28ce 100644
  static int32 GridModel(int32 v, int32 use);
  static void GridRender(int32 v, float left, float top, float right, float bottom, float angle, RwCamera *camera);
  static void GridSelected(int32 v);
-@@ -367,8 +374,8 @@ static void Choose(int32 v);
+ static void Choose(int32 v);
++// (a card 114 units high — the cards' module's 98 and two lines under its figures: what is special about it)
++static const float CARD_H = 114.0f;
  static const char *const sortNames[2][2] = { { "Name", "Nom" }, { "Top speed", "Vitesse" } };
  static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 2, sortNames, 'S' } };
  static const Cards::Spec gridSpec = {
 -	NUM_VEHICLES, NUM_CATS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, 35.0f,
 -	GridOrder, GridHeading, GridCard, GridModel, GridRender, GridSelected, Choose,
-+	NUM_VEHICLES, NUM_CATS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, 35.0f, 0.0f,
++	NUM_VEHICLES, NUM_CATS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, 35.0f, 0.0f,
 +	GridOrder, GridHeading, nil, nil, GridCard, GridModel, GridRender, GridSelected, Choose,
  };
  static Cards::Grid cards(&gridSpec);
  
-@@ -464,29 +471,55 @@ ShowRow(int32 r)
+@@ -464,29 +510,70 @@ ShowRow(int32 r)
  		garage.first = 0;
  }
  
@@ -1130,18 +1311,13 @@ index b8f0b99f..13db28ce 100644
 +	mi->ChooseVehicleColour(paint.colour1, paint.colour2);
 +	paint.variation = mi->m_lastColorVariation;
 +	paint.chosen = true;
- }
- 
--// (selected — the grid's selection, the list's too —: in its picture's colours, turning from its picture's angle)
++}
++
 +// (C: the selected vehicle's next colours — in the grid, the selection framed as the keys' and shown, its picture
 +// made again)
- static void
--GridSelected(int32 v)
++static void
 +NextColour(void)
- {
--	FirstColours(v, &garage.colour1, &garage.colour2);
--	if (CVehicleModelInfo *mi = VehicleInfo(v))
--		mi->m_lastColorVariation = 0;
++{
 +	const int32 v = cards.selected;
 +	if (v < 0)
 +		return;
@@ -1151,17 +1327,37 @@ index b8f0b99f..13db28ce 100644
 +		Cards::Show(cards, v);
 +		Cards::Redraw(cards, v);
 +	}
-+}
-+
-+// (selected — the grid's selection, the list's too —: the list's preview asked a moment after)
-+static void
+ }
+ 
+-// (selected — the grid's selection, the list's too —: in its picture's colours, turning from its picture's angle)
++// (selected — the grid's selection, the list's too —: the list's preview asked a moment after, turning from the
++// pictures' angle)
+ static void
+-GridSelected(int32 v)
 +GridSelected(int32)
 +{
 +	garage.selectedAt = OrthrosMmo::Now();
++	garage.turn = 0.0f;
++	garage.turnedAt = 0.0;
++}
++
++// (the list's preview's angle: a full turn in 18 s from the pictures', in the pause mode's time — the garage pauses the
++// game)
++static float
++PreviewAngle(void)
+ {
+-	FirstColours(v, &garage.colour1, &garage.colour2);
+-	if (CVehicleModelInfo *mi = VehicleInfo(v))
+-		mi->m_lastColorVariation = 0;
++	const double now = CTimer::GetTimeInMillisecondsPauseMode();
++	if (garage.turnedAt > 0.0)
++		garage.turn = (float)fmod(garage.turn + (now - garage.turnedAt) * 0.02, 360.0);
++	garage.turnedAt = now;
++	return garage.turn + gridSpec.pictureAngle;
  }
  
  static void
-@@ -530,7 +563,7 @@ StepKind(int32 direction)
+@@ -530,7 +617,7 @@ StepKind(int32 direction)
  }
  
  // ---------------------------------------------------------------- the models drawn
@@ -1170,7 +1366,7 @@ index b8f0b99f..13db28ce 100644
  // grid's pictures being made — a few at a time, freed once drawn —.
  enum { P_NONE, P_LOADING, P_READY, P_FAILED };
  enum { CACHE = 4, JOBS = 4, POOL = CACHE + JOBS };
-@@ -744,7 +777,8 @@ PollModels(void)
+@@ -744,7 +831,8 @@ PollModels(void)
  {
  	const double now = OrthrosMmo::Now();
  	garageFrame++;
@@ -1180,7 +1376,7 @@ index b8f0b99f..13db28ce 100644
  	if (want >= 0) {
  		Shown *s = Find(want);
  		if (s == nil)
-@@ -798,7 +832,7 @@ PollModels(void)
+@@ -798,7 +886,7 @@ PollModels(void)
  static int32
  PreviewState(void)
  {
@@ -1189,7 +1385,7 @@ index b8f0b99f..13db28ce 100644
  		return P_NONE;
  	Shown *s = Find(data.model[cards.selected]);
  	return s ? s->state : P_LOADING;
-@@ -889,9 +923,9 @@ RenderShown(Shown &s, float left, float top, float right, float bottom, float an
+@@ -889,9 +977,9 @@ RenderShown(Shown &s, float left, float top, float right, float bottom, float an
  	EndPreviewLight();
  }
  
@@ -1201,7 +1397,7 @@ index b8f0b99f..13db28ce 100644
  static int32
  ModelState(const Shown *s)
  {
-@@ -904,37 +938,27 @@ GridModel(int32 v, int32 use)
+@@ -904,37 +992,27 @@ GridModel(int32 v, int32 use)
  	if (data.model[v] < 0)
  		return use == Cards::USE_PICTURE ? Cards::MODEL_FAILED : Cards::MODEL_NONE;
  	Shown *s = Find(data.model[v]);
@@ -1248,7 +1444,7 @@ index b8f0b99f..13db28ce 100644
  }
  
  // ---------------------------------------------------------------- making the vehicle
-@@ -1052,6 +1076,7 @@ Make(int32 v)
+@@ -1052,6 +1130,7 @@ Make(int32 v)
  	if (v < 0 || data.model[v] < 0)
  		return;
  	EndPending();
@@ -1256,7 +1452,7 @@ index b8f0b99f..13db28ce 100644
  	const int32 model = data.model[v];
  	if (CStreaming::HasModelLoaded(model)) {
  		Spawn(v);
-@@ -1269,7 +1294,7 @@ ToggleGarage()
+@@ -1269,7 +1348,7 @@ ToggleGarage()
  		v = Cards::FirstItem(cards);
  	if (v >= 0) {
  		Select(v);
@@ -1265,31 +1461,112 @@ index b8f0b99f..13db28ce 100644
  		garage.first = Max(0, RowOf(v) - garage.visibleRows / 2);
  		ShowRow(RowOf(v));
  		Cards::Show(cards, v);
-@@ -1430,11 +1455,13 @@ DrawPreview(void)
+@@ -1430,11 +1509,13 @@ DrawPreview(void)
  	Shown *s = Find(data.model[v]);
  	const int32 state = PreviewState();
  	if (s && s->state == P_READY) {
 -		// (the turning vehicle — the grid's turn: a full one in 18 s from its picture's angle —, over the game's world: its
 -		// depth cleared, the list's backdrop drawn already)
-+		// (the vehicle still, at its picture's angle, in the colours it will have, over the game's world: its depth
-+		// cleared, the list's backdrop drawn already)
++		// (the vehicle turning — a full turn in 18 s from its picture's angle —, in the colours it will have, over the
++		// game's world: its depth cleared, the list's backdrop drawn already)
  		RwRGBA black = { 0, 0, 0, 255 };
  		RwCameraClear(Scene.camera, &black, rwCAMERACLEARZ);
 -		RenderShown(*s, garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom, Cards::Turn(cards), garage.colour1, garage.colour2);
 +		uint8 colour1, colour2;
 +		Colours(v, &colour1, &colour2);
-+		RenderShown(*s, garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom, gridSpec.pictureAngle, colour1, colour2);
++		RenderShown(*s, garage.viewLeft, garage.viewTop, garage.viewRight, garage.viewBottom, PreviewAngle(), colour1, colour2);
  		s->used = OrthrosMmo::Now();
  	} else {
  		// (the placeholder: the model on its way, or none)
-@@ -1542,16 +1569,15 @@ DrawPreview(void)
+@@ -1526,9 +1607,10 @@ DrawPreview(void)
+ 	DrawLine(y + 2.0f, line, WHITE);
+ 	y += STAT_ROW + 3.0f;
+ 
+-	// (what is special about it)
++	// (what is special about it — its drive told above)
++	const uint32 special = Notes(v) & ~N_FOUR_WHEEL;
+ 	for (int32 i = 0; i < (int32)ARRAY_SIZE(notes) && y + STAT_ROW <= LIST_B + 2.0f; i++) {
+-		if (!(vehicles[v].notes & notes[i].bit) || (notes[i].mission && OrthrosMmo::IsActive()))
++		if (!(special & notes[i].bit))
+ 			continue;
+ 		snprintf(line, sizeof(line), "- %s", lang ? notes[i].fr : notes[i].en);
+ 		DrawLine(y, line, CYAN);
+@@ -1542,16 +1624,83 @@ DrawPreview(void)
  static const float BUTTONS_T = 16.0f, BUTTONS_H = 14.0f, PICTURE_T = 2.0f, PICTURE_H = 45.0f, FIGURE_ROW = 7.5f;
  static const char *const viewNames[2][2] = { { "Grid", "Grille" }, { "List", "Liste" } };
  
 -// (under a card's picture — the vehicle turning in it when it is lit —: the colour's hint, its name, its mass and
 -// seats, its figures)
++// (what is special about a vehicle under its card's figures, short, in at most two lines from `y` (units): its notes
++// one after the other — a line broken between two —, narrowed to fit; none, nothing)
++static void
++DrawNotes(int32 v, float left, float right, float y)
++{
++	const uint32 special = Notes(v);
++	if (special == 0)
++		return;
++	const int32 lang = French() ? 1 : 0;
++	enum { MAX_LINE = 160 };
++	wchar items[ARRAY_SIZE(notes)][48], sep[8];
++	uint32 bits[ARRAY_SIZE(notes)];
++	int32 n = 0, placed = 0;
++	for (const auto &note : notes)
++		if (special & note.bit) {
++			bits[n] = note.bit;
++			GameText(lang ? note.shortFr : note.shortEn, items[n++], ARRAY_SIZE(items[0]));
++		}
++	GameText(" - ", sep, ARRAY_SIZE(sep));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	// (the widest scale — narrowed a step at a time, down to two thirds — that fits them in two lines)
++	const float room = right - left, sy = Y(0.52f);
++	float sx = W(0.25f);
++	wchar lines[2][MAX_LINE];
++	for (int32 tries = 0; tries < 8; tries++, sx *= 0.94f) {
++		CFont::SetScale(sx, sy);
++		int32 line = 0, len = 0;
++		lines[0][0] = lines[1][0] = 0;
++		bool fits = true;
++		placed = 0;
++		for (int32 i = 0; i < n && fits; i++) {
++			wchar try_[MAX_LINE];
++			int32 k = 0;
++			for (int32 j = 0; j < len; j++)
++				try_[k++] = lines[line][j];
++			if (len > 0)
++				for (int32 j = 0; sep[j] && k < MAX_LINE - 1; j++)
++					try_[k++] = sep[j];
++			for (int32 j = 0; items[i][j] && k < MAX_LINE - 1; j++)
++				try_[k++] = items[i][j];
++			try_[k] = 0;
++			if (CFont::GetStringWidth(try_, true) <= room || len == 0) {
++				memcpy(lines[line], try_, (k + 1) * sizeof(wchar));
++				len = k;
++				fits = CFont::GetStringWidth(try_, true) <= room;
++				placed = i + 1;
++			} else if (line == 0) {
++				line = 1;
++				len = 0;
++				i--;
++			} else
++				fits = false;
++		}
++		if (fits || tries == 7)
++			break;
++	}
++	// (the notes drawn, the checks': those that fitted)
++	for (int32 i = 0; i < placed; i++)
++		garage.noted[v] |= bits[i];
++	CFont::SetColor(CYAN);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	for (int32 l = 0; l < 2; l++)
++		if (lines[l][0])
++			CFont::PrintString((left + right) / 2.0f, Y(y + l * 7.0f), lines[l]);
++	CFont::SetCentreOff();
++}
++
 +// (under a card's picture: the colour's hint on the one chosen with the keys — C acts on it —, its name, its mass and
-+// seats, its figures; the same whatever the mouse)
++// seats, its figures, what is special about it; the same whatever the mouse)
  static void
 -GridCard(int32 v, float left, float right, float top, bool lit)
 +GridCard(int32 v, float left, float right, float top, bool marked)
@@ -1303,7 +1580,7 @@ index b8f0b99f..13db28ce 100644
  		GameText(Tr("C: colour", "C : couleur"), text, ARRAY_SIZE(text));
  		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
  		CFont::SetScale(W(0.24f), Y(0.5f));
-@@ -1569,7 +1595,7 @@ GridCard(int32 v, float left, float right, float top, bool lit)
+@@ -1569,7 +1718,7 @@ GridCard(int32 v, float left, float right, float top, bool lit)
  	tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
  	char mass[24];
  	Mass(h->fMass, mass, sizeof(mass));
@@ -1312,7 +1589,7 @@ index b8f0b99f..13db28ce 100644
  	if (seats > 0)
  		snprintf(line, sizeof(line), seats > 1 ? Tr("%s  -  %d seats", "%s  -  %d places") : Tr("%s  -  %d seat", "%s  -  %d place"), mass, seats);
  	else
-@@ -1577,7 +1603,7 @@ GridCard(int32 v, float left, float right, float top, bool lit)
+@@ -1577,7 +1726,7 @@ GridCard(int32 v, float left, float right, float top, bool lit)
  	GameText(line, text, ARRAY_SIZE(text));
  	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
  	CFont::SetScale(W(0.26f), Y(0.54f));
@@ -1321,7 +1598,21 @@ index b8f0b99f..13db28ce 100644
  	CFont::SetCentreOn();
  	CFont::SetCentreSize(right - left);
  	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
-@@ -1619,7 +1645,7 @@ GarageDraw(void)
+@@ -1597,11 +1746,13 @@ GridCard(int32 v, float left, float right, float top, bool lit)
+ 	} else
+ 		Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr("Power", "Puissance"),
+ 			data.power[v] / Max(0.0001f, data.maxPower[data.family[v]]), nil);
++	DrawNotes(v, left + W(4.0f), right - W(4.0f), y + FIGURE_ROW + 1.0f);
+ }
+ 
+ static void
+ GarageDraw(void)
+ {
++	memset(garage.noted, 0, sizeof(garage.noted));
+ 	CFont::SetBackgroundOff();
+ 	CFont::SetPropOn();
+ 	CFont::SetJustifyOff();
+@@ -1619,7 +1770,7 @@ GarageDraw(void)
  	const float x = Cards::DrawChoice(garage.view == VIEW_GRID ? Cards::ChoicesLeft() : X(LIST_L - 6.0f), Y(BUTTONS_T), Y(BUTTONS_T + BUTTONS_H),
  	                                  Tr("View:", "Vue :"), viewNames, 2, garage.view, garage.views, mx, my);
  	if (garage.view == VIEW_GRID) {
@@ -1330,7 +1621,7 @@ index b8f0b99f..13db28ce 100644
  		memcpy(garage.selectedPlace, cards.place, sizeof(garage.selectedPlace));
  		garage.placeOf = cards.placeOf;
  	} else {
-@@ -1666,10 +1692,6 @@ GarageTestCommand(const char *cmd)
+@@ -1666,10 +1817,6 @@ GarageTestCommand(const char *cmd)
  		NextColour();
  		return true;
  	}
@@ -1341,7 +1632,7 @@ index b8f0b99f..13db28ce 100644
  	if (strcmp(cmd, "garagespawn") == 0 || strncmp(cmd, "garagespawn ", 12) == 0) {
  		int32 v = cmd[11] == ' ' ? VehicleNamed(cmd + 12) : cards.selected;
  		if (v < 0) {
-@@ -1677,10 +1699,9 @@ GarageTestCommand(const char *cmd)
+@@ -1677,10 +1824,9 @@ GarageTestCommand(const char *cmd)
  			return true;
  		}
  		if (cmd[11] == ' ') {
@@ -1354,7 +1645,7 @@ index b8f0b99f..13db28ce 100644
  		}
  		if (garage.open)
  			CloseList();
-@@ -1717,12 +1738,15 @@ GarageDebug()
+@@ -1717,17 +1863,34 @@ GarageDebug()
  			here++;
  	}
  	static const char *const states[] = { "none", "loading", "ready", "failed" };
@@ -1371,3 +1662,22 @@ index b8f0b99f..13db28ce 100644
  	                        garage.selectedPlace[3], garage.placeOf >= 0 ? vehicles[garage.placeOf].model : "", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, pending.v >= 0 ? vehicles[pending.v].model : "", garage.last.model, garage.last.index,
  	                        garage.last.ok ? "true" : "false", garage.last.pos[0], garage.last.pos[1], garage.last.pos[2], here);
  	// (the grid: its view, tab and order; the pictures made, those of the cards shown; the cards shown, the tabs and the
+ 	// buttons as last drawn — in pixels, the checks' mouse goes there)
+ 	Cards::Debug(cards, VehicleModelName, false);
++	// (the notes under each card shown as last drawn — "" none —; the list's preview: its panel and its turn)
++	OrthrosMmo::DebugAppend(",\"notes\":[");
++	for (int32 i = 0; i < cards.numCards; i++) {
++		const int32 v = cards.cards[i].item;
++		OrthrosMmo::DebugAppend("%s[\"%s\",\"", i ? "," : "", VehicleModelName(v));
++		int32 k = 0;
++		for (const auto &note : notes)
++			if (v >= 0 && v < NUM_VEHICLES && (garage.noted[v] & note.bit))
++				OrthrosMmo::DebugAppend("%s%s", k++ ? "," : "", note.id);
++		OrthrosMmo::DebugAppend("\"]");
++	}
++	OrthrosMmo::DebugAppend("],\"panel\":[%.0f,%.0f,%.0f,%.0f],\"turn\":%.1f", garage.view == VIEW_LIST ? garage.viewLeft : 0.0f,
++	                        garage.view == VIEW_LIST ? garage.viewTop : 0.0f, garage.view == VIEW_LIST ? garage.viewRight : 0.0f,
++	                        garage.view == VIEW_LIST ? garage.viewBottom : 0.0f, garage.turn);
+ 	OrthrosMmo::DebugAppend(",\"view\":\"%s\",\"sort\":\"%s\",\"jobs\":%d,\"views\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]],"
+ 	                        "\"sorts\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]]}",
+ 	                        garage.view == VIEW_GRID ? "grid" : "list", cards.choice[0] == SORT_NAME ? "name" : "speed", jobs,

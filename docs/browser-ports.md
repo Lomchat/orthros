@@ -1219,9 +1219,11 @@ the free mode: an AZERTY's 1 sent as the page's event, `code` Digit1 and `key` "
 
 `revc-orthros-cards-still.patch` (2026-11-30, the owner's wish — "aucun changement entre un élément que la souris
 survole ou pas") applies after `-plus-r13`'s fourteen patches (rebased on them the same day): still cards in every grid (the cards' API version 3: no
-live model, nothing selected under the mouse, the keys' selection framed), the garage's list preview still, each
-vehicle's colours kept (its picture made again by C), and the weapon carried of each kind in ARSENAL's headings and tabs
-(the bullets below). All under `ORTHROS_EXTRAS`; nothing read at the start.
+live model, nothing selected under the mouse, the keys' selection framed), each vehicle's colours kept (its picture
+made again by C) and what is special about it under its card — its list view's preview still turning, the owner's
+precision: "dans la vue liste du garage on peut laisser les voitures tourner, c'est intéressant, mais pas dans la
+grille" —, the weapon carried of each kind in ARSENAL's headings and tabs, and the brass knuckles in ARSENAL's melee
+tab (the bullets below). All under `ORTHROS_EXTRAS`; nothing read at the start.
 
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
@@ -1403,7 +1405,20 @@ the page starts it as any re3 version (no `modes`).
     Up/Down, Home/End, Tab, S, C) move a selection framed in pink (the keys' only: a click takes the frame away), Enter
     makes it. Each picture is in the colours its vehicle will come in: its first ones in the game's list for it, the
     next ones for the framed card with C (kept for the session, the picture made again in them — the one before shown
-    meanwhile —; the list's preview and the vehicle made take them too). The pictures: each vehicle drawn once into a
+    meanwhile —; the list's preview and the vehicle made take them too). Under its figures, what is special about it
+    (the owner, 2026-11-30: "je veux voir écrit sous chacun les particularités du véhicule"; the cards 114 units high,
+    16 more than the cards' module's), short, at most two lines narrowed to fit, cyan, nothing for a vehicle with none:
+    the list's notes (armed — machine gun and rockets, machine gun, cannon —, bullet and blast proof, siren, water
+    cannon, lands on water, seaplane, the ice cream tune, army, armoured van, TV news, Love Fist's limousine, the Cuban
+    gang, golf cart, baggage tug, sailing and fishing boats, the stadium's race and derby cars, the missions it starts
+    but in the shared world) and, since then, what the game's data and code tell: four-wheel drive ("4 roues
+    motrices", its
+    handling's drive: Comet, Deluxo, Infernus, the Landstalker, Mesa, Patriot, Rancher, Sandking, Bobcat, Walton,
+    ambulance, Barracks, FBI car and Rancher, police car, Rhino, baggage tug, Caddy, Cuban Hermes, Burrito gang van,
+    Love Fist's limousine), off-road in sand (its handling's flag, half the sand's drag: the BF Injection, the Sandking),
+    the Voodoo's hydraulics (`CAutomobile::HydraulicControl`: the horn raises it, it hops), the taxis' jump on the horn
+    once their missions are done (`CVehicle::bAllTaxisHaveNitro`: the Taxi, Cabbie, Zebra and Kaufman cabs, told only
+    then), the Rhino blowing up the vehicles it rams (`BlowUpCarsInPath`). The pictures: each vehicle drawn once into a
     texture of its own kept for the session
     (a camera of the garage's own — `rwRASTERTYPECAMERATEXTURE` and a depth buffer the pictures share —, put where
     the game's camera is with a view window as narrow as the screen's for that many pixels, in the world only while it
@@ -1414,12 +1429,12 @@ the page starts it as any re3 version (no `modes`).
     (30 s and 300 frames) is tried again at the next opening; the cards' size changed (a window resized): made again;
   - **the list**: at the left the list (the wheel, Up/Down, Page Up/Down, Home/End, Left/Right a kind; land vehicles
     with their top speed, km/h in French, mph in English); at the right the vehicle under the mouse (or chosen with the
-    keys) in a preview — still since 2026-11-30, at its picture's angle (35°), the grids' rule —, in the colours it will
-    have (C or a click on the preview: the next of its colours from the game's `carcols`, its card's too), its name,
-    its kind, its figures from the game's handling data — top speed,
+    keys) turning slowly in a preview (a full turn in 18 s from its picture's angle; the list's may turn, the grid's not:
+    the owner, 2026-11-30), in the colours it will have (C or a click on the preview: the next of its colours from the
+    game's `carcols`, its card's too), its name, its kind, its figures from the game's handling data — top speed,
     acceleration, braking and grip as bars against the list's best land vehicle (power for boats and aircraft), mass,
-    seats, drive, gears, engine — and what is special about it (armed, siren, floats, the missions it starts — not in
-    the shared world, which has none).
+    seats, drive, gears, engine — and what is special about it (the grid's notes in full but its drive: armed, siren,
+    floats, the missions it starts — not in the shared world, which has none —…).
 
   A click on a vehicle (or Enter) closes the garage and makes it in front of the player (of
   the player's vehicle when there is one), its driver's side turned to him, unlocked, on the ground there or on the
@@ -1568,7 +1583,8 @@ the page starts it as any re3 version (no `modes`).
   33: the fists, the rocket launcher's rocket, the remote grenades' detonator (given with them, the first one thrown)
   and the Hunter's cannon left out — in a grid of cards (the garage's, `orthros_cards.h`) over the game paused as
   the help's list is (not in the shared world). Tabs above: every weapon ("All", by kind under the kinds' headings), melee
-  (11), pistols (2), submachine guns (4), shotguns (3), assault rifles (2), sniper rifles (2), heavy weapons (4),
+  (11 — the brass knuckles, the bare hands' weapon slot in `weapon.dat`, among them since 2026-11-30: before, in no
+  tab), pistols (2), submachine guns (4), shotguns (3), assault rifles (2), sniper rifles (2), heavy weapons (4),
   explosives and thrown ones (4), other (the camera) — the kinds are the game's weapon slots —; the order by name, damage, range or rate of fire (S, or the
   "Sort" buttons; the highest first); the wheel, the arrows, Page Up/Down, Home/End, Tab and Shift+Tab. Each card: the
   weapon's picture (its model as the game draws it in a hand — the one the game gives the weapon to, its pickup's: the
@@ -1585,8 +1601,9 @@ the page starts it as any re3 version (no `modes`).
   as any other, the one chosen with the keys framed, no weapon turning (the lit card's "Replaces:" line gone with it:
   the kinds tell it). The weapon carried of each kind (the owner, 2026-11-30: "à côté de chaque titre de type d'armes,
   il doit être écrit, avec un symbole ou autre, si on a déjà une arme équipée de ce type ou pas"; the game has one
-  weapon a slot): after each kind's heading a green check and its name ("✔ M4" — the check drawn, the game's fonts have
-  none), a grey dash when none; in each kind's tab a green check right after its name when one is carried (the room
+  weapon a slot, the melee kind two — a melee weapon and the brass knuckles —): after each kind's heading a green check
+  and its name ("✔ M4", "✔ Couteau, Poing américain" — the check drawn, the game's fonts have none), a grey dash when
+  none; in each kind's tab a green check right after its name when one is carried (the room
   kept in every tab, the name and its check centred together); read from the player's weapons each frame, so a weapon
   taken in the grid shows at once. A click (or Enter)
   gives the weapon — at

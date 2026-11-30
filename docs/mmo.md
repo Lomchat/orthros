@@ -320,7 +320,8 @@ fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the m
 the garage's (any player's, `src/extras/orthros_garage.cpp`): `garagemenu`, `garagepick <model>`, `garagecolour`,
 `garagespawn [model]` (its views, tabs and orders through `key V`, `key TAB`, `key S`
 and the mouse), its state under `garage` ({ open, listOpen, rows, vehicles, selected, keyed (the selection framed: the
-keys'), preview (the list view's), colours (the selected vehicle's), place, placeOf,
+keys'), preview (the list view's), colours (the selected vehicle's), notes ([[model, "cannon,proof,…"]]: what is
+special under each card shown, "" none), panel and turn (the list view's preview: its place and its angle), place, placeOf,
 screen, last: { model, index, ok, pos, here }, view: grid|list, tab: 0 all, 1 + a kind, sort: name|speed, columns,
 jobs, pictures: { ready, loading, failed, made, size, shown, shownReady }, cards: [[model, left, top, right, bottom]],
 tabs: [[left, top, right, bottom]], views, sorts } — places in the screen's pixels, as last drawn: a card, a tab or a
@@ -340,8 +341,8 @@ the arsenal's (any player's, `src/extras/orthros_arsenal.cpp`): `arsenalmenu`,
 `arsenalpick <weapon>`, `arsenalgive [weapon]` (a weapon by its id: `colt45`, `m4`,
 `minigun`…; its tabs and orders through `key TAB`, `key S` and the mouse), its state under `arsenal` ({ open, listOpen,
 weapons, selected, models: { ready, loading, failed }, screen, pending, last: { weapon, type, ok, ammo, given
-}, kinds: [{ tab, slot, carried, tabNote, heading }] (each kind's weapon carried, "" none, and its tab's and heading's
-notes as last drawn, null not drawn), held, carried: [[type, ammo]], copy (the selected weapon's axes and extents), and
+}, kinds: [{ tab, slot, carried, tabNote, heading }] (each kind's weapons carried — "knife+brassknuckle" —, "" none, and
+its tab's and heading's notes as last drawn, null not drawn), held, carried: [[type, ammo]], copy (the selected weapon's axes and extents), and
 the grid's — `Cards::Debug`: tab, columns, keyed, choice, pictures, cards, tabs, choices, place, placeOf }; `held` and
 `carried` are the player's weapons in any game, the free mode's too). The grids' cards are still (no live model: the
 `garageturn`, `dressingturn` and `arsenalturn` commands are gone since `revc-orthros-cards-still.patch`).
@@ -364,9 +365,11 @@ the grid's — `Cards::Debug`: tab, columns, keyed, choice, pictures, cards, tab
   not paused), the motorbikes' tab clicked, the mouse over a card changing nothing (its picture's pixels compared, the
   selection, no model asked) and its click, the vehicle seen by the other as a copy; `freevehicles` (alone, the free
   mode; `--width 1280 --height 720` for its photographs): the grid over the paused game, the pictures of the cards
-  shown made all the same, the mouse over a card changing nothing, Right framing the next card and C making its picture
-  again in its next colours, S ordering by top speed, V showing the list (its preview still) and the grid again
-  (photographs: the grid, a card under the mouse, the framed card, the order by speed, the list); `inventory` (`--admins`, ~50 s with the joins, ~20 s its own): Tab opens A's inventory (the world
+  shown made all the same, what is special under the cards (the Comet's four-wheel drive, nothing under the Banshee's; the
+  emergency tab: the Rhino's cannon, proof and blast, the fire truck's water cannon; the Voodoo's hydraulics), the
+  mouse over a card changing nothing, Right framing the next card and C making its picture again in its next colours,
+  S ordering by top speed, V showing the list (its preview turning: its angle and pixels) and the grid again
+  (photographs: the grid, a card under the mouse, the framed card, the emergency tab, the order by speed, the list); `inventory` (`--admins`, ~50 s with the joins, ~20 s its own): Tab opens A's inventory (the world
   not paused), the M4's Drop clicked, the M4 and its rounds on the ground in front of A, seen by B, taken by B on it,
   A's pickup gone; `freeinventory` (alone, the free mode, `--width 1280 --height 720`): Tab over the paused game, the
   skin's preview ready, a card under the mouse and Enter, J, another weapon in hand, the pickup taken again (two
@@ -376,7 +379,8 @@ the grid's — `Cards::Debug`: tab, columns, keyed, choice, pictures, cards, tab
   hand, 150 rounds more, the arsenal still open, the rifles' tab telling the M4; Left framing the Kruger's card; Esc; A
   sees the M4 in B's hand; B leaves and joins again with it; `freearsenal` (alone, the free mode, ~60 s, ~15 s its
   own; `--width 1280 --height 720` for its photographs): the grid over the paused game, 33 weapons, the pictures of
-  the cards shown made, the kinds told, the heavy weapons' tab, the mouse over the minigun's card changing nothing,
+  the cards shown made, the kinds told, the melee tab's 11 (the brass knuckles among them), the heavy weapons' tab,
+  the mouse over the minigun's card changing nothing,
   its click: 500 rounds more, in hand, the grid still open, its tab telling it; S by damage; Esc, the game going
   on; `freesaves` (alone, the free mode, ~60 s): a save from the pause menu kept in the
   browser at once, the page reloaded at once, "Continue" and "Load Game" on it (docs/browser-ports.md, "The free
