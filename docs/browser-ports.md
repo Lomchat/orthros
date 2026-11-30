@@ -1376,6 +1376,28 @@ checks brought to plus-r27's and plus-r28's: the arsenal's 85 weapons — the ga
 in five runs: the page stopped on "memory access out of bounds" in `malloc` while the streaming read a large model
 (`CStreaming::FinishLoadingLargeFile`, the grid's pictures being made after three stars), not seen again.
 
+`revc-orthros-cards-equipped.patch` (2026-11-30) applies after `-plus-r30`'s thirty-two patches (`-plus-r29`'s and
+`revc-orthros-cards-collections.patch`; checked on a fresh copy of the pinned sources, built): the owner's wishes of
+2026-11-30, all under `ORTHROS_EXTRAS` — the grids' equipped items green, the selection's own look, the blue notes
+shared by the GARAGE and ARSENAL (`orthros_cards.h/.cpp`, API version 7: "Equipped items green" in the cards module's
+bullet below; `orthros_garage.cpp`, `orthros_arsenal.cpp`, `orthros_dressing.cpp`), the planes made ahead of the
+player as any vehicle where their whole shape is clear, the runway and its teleport gone (`orthros_garage.cpp`'s
+`ClearPlaceAhead`; `orthros_aircraft.cpp`'s `PlacePlane`, `MakeOnRunway`, `OutOfVehicle`, `aircraftplace` and its
+state, `mmo_social.cpp`'s `Social_TeleportThen`/`Social_Teleporting` removed; test commands `aircraftat`, `garageboard`
+for the checks' flights), the dildos and vibrators hidden from ARSENAL by their data (`orthros_weapons.h`'s
+`WeaponHidden`: `weapons.dat`'s `hidden=1` — their types kept: a save or a shared world holding one still loads, the
+weapon in the inventory as before; Vice City's own weapons have none: VC has no dildo — San Andreas' four, Orthros'
+weapons 48+, are the ones hidden). With the mods' folder `data/installers/vice-city-mods/build/2026-11-30-r30-equipped/`
+(`2026-11-30-r30`'s files but `weapons.dat`: the four hidden). Checked on dev builds of it (scratch server, SwiftShader,
+1280 × 720, French): `mmo-check --scenario freeequipped` 10/10 in 107 s (a Shamal ahead of the player on Ocean Drive, two
+places tried; ARSENAL's 81 weapons, "gode" and "vibro" finding nothing; the .45 and the M4 given, both green; the skin
+worn, the Sabre the player is in, its spoiler fitted, green), `freevehicles` 12/12 then `freecollections` 18/18 in one
+run, `freearsenal` 9/9, `freesearch` 11/11, `freesaves` 17/17, `--scenario collections` 8/8 (the favourites in the
+shared world: B's star kept after B's page reloaded and B back in the world); `data/proof/vice-city-cards-equipped-2026-11-30/`.
+Seen once, in a long chained run: the page stopped publishing its state right after `garagespawn shamal`, before the
+model was read, nothing in its logs; `freeequipped` alone passed twice. The flights' scenarios (`freeplanes`,
+`planes`) are brought to the plane put ahead (`aircraftat`, `garageboard`), not run.
+
 `revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
 the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
 them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
@@ -1990,6 +2012,20 @@ the page starts it as any re3 version (no `modes`).
   heading "#favourites", "#all" or the caller's "#<id>"), `favourites`, `filter` {value, shown, open, button,
   options [[value, count, l, t, r, b]…]}. The footer: "Espace : favori", "X : extension" after "F : rechercher" (a list's
   footer narrowed to one line). Checked with `mmo-check --scenario freecollections` (alone, the free mode: below).
+  **Equipped items green** in every grid since `revc-orthros-cards-equipped.patch` (API version 7, 2026-11-30, the
+  owner: "si on a déjà équipé un élément, au lieu d'écrire quelque part porté, équipé ou autre, on change le fond de
+  l'item sur la grille : au lieu de bleu on met vert"): a caller tells what the player has now (`Spec::equipped`) —
+  ARSENAL every weapon he carries (any weapon slot, not only the one in his hand), DRESSING the skin he wears, the
+  GARAGE the vehicle he is in (its card, and its row in the list view), the tuning view the parts on his car (each
+  kind's "none" when it has none) —: its card's ground and its picture's ground green instead of the menus' blue; the
+  words that said it are gone ("Porté", "Sur vous : N", "Sur le véhicule"). Green means only that: the selection — the
+  card under the mouse or the keys' — is its pink frame and a lightened ground (slate; a lighter green on an equipped
+  card), the list view's selected row likewise (and a pink edge). What is special about an item is said in blue under
+  its figures, the vehicles' and the weapons' alike (`Cards::DrawNotes`: short notes one after the other, two lines at
+  most, narrowed to fit): ARSENAL's cards 114 units high as the GARAGE's, an Orthros weapon's special ("Grenades de
+  40 mm", "Missiles à guidage"… — yellow over its picture until then) and the rounds carried of a gun ("150
+  munitions"); ARSENAL's checks after its headings' and tabs' names (the weapon carried of each kind) stay. Published:
+  each card's ninth value, `equipped` (0/1). Checked with `mmo-check --scenario freeequipped` (alone, the free mode).
 - **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch; its cards 1.3
   times larger since `revc-orthros-dressing-fix.patch`, the owner's wish: 99 x 125 units at least, the picture 94
   high, two lines and their headings on a screen — its own `Cards::Spec` sizes, the garage's and the arsenal's
@@ -2528,12 +2564,14 @@ the page starts it as any re3 version (no `modes`).
     `aileron_r*`), the elevators (`elevator*`), the rudder (`rudder*`), the nozzles (`nozzle*`, `thrust*`, `dysz*`);
     a copy's from its turning. Its engine sounds (`cAudioManager::ProcessOrthrosPlane`): a propeller's as the Skimmer's,
     a jet's (`HANDLING_ORTHROS_JET`) as the airport's airliners', their pitch and loudness following the engine's speed
-    (the throttle, idling while it runs). The GARAGE puts a plane on Escobar International's long runway, at its north
-    end facing south along it (the airliners' take-off path, `data/paths/flight.dat`), the player at its controls and the camera behind it —
-    behind the teleport's fade (`OrthrosMmo::Social_TeleportThen`, in any game: the story's too), out of his vehicle
-    first, the scene loaded there; another plane waiting there: further down the runway (45 m apart); a teleport refused (a
-    cutscene, a vehicle of another's in the shared world…) or given up (wasted meanwhile): no plane, the player told why. Its cards' notes:
-    "Plane (runway)" / "Avion (piste)".
+    (the throttle, idling while it runs). The GARAGE puts a plane ahead of the player as any vehicle, where its whole
+    shape is clear (since `revc-orthros-cards-equipped.patch`, the owner: "ils devraient spawn devant moi comme les autres
+    véhicules"; until then on Escobar International's long runway, behind a teleport): its nose away from him, its
+    nearest part 2 m past his front, tried 4 m further each time up to 50 m, straight ahead, then turned 45° and 90°
+    either way; a place taken when its collision box, sampled every 2.5 m with spheres of 0.9 m at 1.6 m and 3.2 m above
+    the ground under it, touches no building, vehicle or object (`CWorld::TestSphereAgainstWorld`) on dry ground nowhere
+    1.5 m higher or lower than under its middle — none: no plane, the player told to try an open place. Its cards' notes:
+    "Plane (W/S throttle)" / "Avion (Z/S : gaz)".
   - **`HANDLING_ORTHROS_VTOL`** (0x20000000): vertical take-off and landing — the horn (Shift, a gamepad's L3) turns
     its nozzles down, and up again, in 1.5 s; nozzles down it hovers as the game's helicopters (`Hover`: the Hunter's
     flying line) — W/S up and down, the arrows/mouse/A-D tilting it to move, Q/E turning it —; between the two the
@@ -2561,9 +2599,10 @@ the page starts it as any re3 version (no `modes`).
   taken out of its body onto a frame `prop` at their hub, and a collision of its own); their numbers 6300-6304, their
   handling lines (with their flying lines) and names (English, French) in the recipe; all of them in one archive of
   `data/installers/vice-city-mods/orthros-special-vehicles/`, each file's provenance in its receipt.
-  Test commands `aircraftplace <model>` (a plane as the GARAGE makes it), `aircraftinput <throttle> <pitch> <roll>
-  <yaw>|off` (the controls held), `aircraftvtol`, `aircraftfire`, `aircraftseen`; state key `aircraft` (model, plane,
-  quad, airborne, alt, kmh, engine, nozzles, input, parts, rockets, shots, placing, placed, runway, rider, seen: a
+  Test commands `aircraftat <x> <y> <z> <heading>` (the player on foot put at a runway's end; the GARAGE's
+  `garagespawn` then puts the plane ahead of him, `garageboard` him at its controls), `aircraftinput <throttle> <pitch>
+  <roll> <yaw>|off` (the controls held), `aircraftvtol`, `aircraftfire`, `aircraftseen`; state key `aircraft` (model, plane,
+  quad, airborne, alt, kmh, engine, nozzles, input, parts, rockets, shots, rider, seen: a
   copy's frames, steps more than 2 m off its speed, steps backwards, `copies`: every plane in the pool). Checks:
   `mmo-check --scenario freeplanes --planes biplane,shamal,sadodo,hydra` (alone: each plane out of the GARAGE onto the
   runway — `garagespawn` —, the keyboard's W and Down arrow and the mouse's stick, full throttle, take-off and climb, the

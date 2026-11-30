@@ -115,7 +115,8 @@
    "the game's weapon it acts as (base: an id of orthros_weapons), its kind (slot) when not the template's, the weapon.dat line it starts from",
    "(template: the replaced model's weapon by default, game:<name> or <source>:<file>:<name>), its own figures, sounds, specials, names.",
    "Types from 48 and models from 6500 (to 6699) in this order: never reorder or remove a line (saves and the shared world know a weapon by its type).",
-   "Each one's extension (the game or pack it comes from: the arsenal's badge and filter, orthros_cards.h) is an id of the recipe's `extensions`."
+   "Each one's extension (the game or pack it comes from: the arsenal's badge and filter, orthros_cards.h) is an id of the recipe's `extensions`.",
+   "A weapon \"hidden\": never offered by the arsenal (its grid, its search), still a weapon by its type (saves, the shared world): the owner's choice of 2026-11-30, the dildos and vibrators. Never remove a line: hide it."
   ],
   "image": "weapons",
   "firstType": 48,
@@ -853,6 +854,7 @@
    {
     "id": "purpledildo",
     "extension": "sa",
+    "hidden": true,
     "name": {
      "en": "Purple dildo",
      "fr": "Godemiché violet"
@@ -869,6 +871,7 @@
    {
     "id": "dildo",
     "extension": "sa",
+    "hidden": true,
     "name": {
      "en": "Dildo",
      "fr": "Godemiché"
@@ -885,6 +888,7 @@
    {
     "id": "vibrator",
     "extension": "sa",
+    "hidden": true,
     "name": {
      "en": "Vibrator",
      "fr": "Vibromasseur"
@@ -901,6 +905,7 @@
    {
     "id": "silvervibrator",
     "extension": "sa",
+    "hidden": true,
     "name": {
      "en": "Silver vibrator",
      "fr": "Vibromasseur argenté"

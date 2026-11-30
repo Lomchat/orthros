@@ -135,6 +135,12 @@
 //               Stories" (badges; the favourites' heading too), X the next one; the dressing's filter and the fan-made
 //               outfits, a star; the arsenal's filter (San Andreas' weapons), a star; the page reloaded: every star back
 //               (then taken off). About 3 minutes; photographed: --width 1280 --height 720
+//   freeequipped alone, in the free mode: a Shamal made by the GARAGE ahead of the player in town where it is clear (no
+//               runway); the ARSENAL without the dildos (81 weapons, "gode" and "vibro" find nothing); green cards — two
+//               weapons given, the skin worn, the Sabre the player is in, its spoiler fitted (photographed: --width 1280
+//               --height 720)
+//   collections the grids' favourites in the shared world: B's star on the Comet (Space), kept in B's profile, back after
+//               B's page reloaded and B in the world again
 //   freesearch  alone, in the free mode: each grid's search field (searchGrids) — the garage's: F gives it the focus,
 //               "sabre" typed (its S written, the order kept) finds the Sabre and the Sabre Turbo, Enter makes the first;
 //               the dressing's: a click gives it the focus, "méca" ("méch" in English) — its é by the page's events of
@@ -213,9 +219,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -2784,16 +2790,23 @@ async function main() {
         const turned = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
         let last = null;
         const place = async (plane) => {
+          // (the player on foot at the long runway's north end, facing south along it — aircraftat —, the GARAGE's plane
+          // ahead of him as any vehicle, the player put at its controls — garageboard)
           await P.cmd('aircraftinput off');
-          await P.cmd(`garagespawn ${plane}`); // (the GARAGE's own way: a plane put on the runway)
-          const r = await until(P, 240000, (s) => air(s)?.placed === true && air(s)?.plane === true && air(s)?.model !== last && s?.teleporting === false);
+          if (air(await P.read())?.model >= 0) { await P.cmd(`key ${o.exitKey.toUpperCase()}`); await until(P, 60000, (s) => air(s)?.model === -1); }
+          await P.cmd('aircraftat -1640 -1040 14 180');
+          await sleep(3000);
+          await P.cmd(`garagespawn ${plane}`);
+          await until(P, 120000, (s) => garageOf(s)?.last?.model === plane && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+          await P.cmd('garageboard');
+          const r = await until(P, 120000, (s) => air(s)?.plane === true && air(s)?.model !== last);
           last = air(r.state)?.model ?? last;
           return r;
         };
         let first = true;
         for (const plane of o.planes.slice(0, -1)) {
           const placed = await place(plane);
-          if (!await check('freeplanes', `the ${plane} on the runway, the player at its controls`, placed.ok, { aircraft: air(placed.state), pos: vec(placed.state?.pos) })) return;
+          if (!await check('freeplanes', `the ${plane} ahead of the player on the runway, he at its controls`, placed.ok, { aircraft: air(placed.state), pos: vec(placed.state?.pos) })) return;
           await photo(`planes-${plane}-runway`, [P]);
           if (first) {
             // (the keyboard's own controls, once: W the throttle; the Down arrow the elevator — the nose up —, not the
@@ -2883,8 +2896,12 @@ async function main() {
         const plane = o.planes[0] ?? 'shamal';
         const side = [-1590, -1170, 14];
         await B.cmd(tpCommand(side));
+        // (A on foot at the long runway's north end, facing south: the GARAGE's plane ahead of A, A put at its controls)
+        await A.cmd('aircraftat -1640 -1040 14 180'); await sleep(3000);
         await A.cmd(`garagespawn ${plane}`);
-        const placed = await untilBoth(180000, (a, b) => air(a)?.placed === true && air(a)?.plane === true && a?.teleporting === false && distance(b?.pos, side) < 6);
+        await until(A, 120000, (s) => garageOf(s)?.last?.model === plane && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+        await A.cmd('garageboard');
+        const placed = await untilBoth(180000, (a, b) => air(a)?.plane === true && distance(b?.pos, side) < 6);
         if (!await check('planes', `A's ${plane} on the runway, B beside it`, placed.ok, { A: air(placed.a), B: vec(placed.b?.pos) })) return;
         await B.cmd('aircraftseen');
         await A.cmd('aircraftinput 1 0 0 0');
@@ -2901,8 +2918,11 @@ async function main() {
         await A.cmd('aircraftinput off');
         const vtol = o.planes[1];
         if (!vtol) return;
+        await A.cmd(`key ${o.exitKey.toUpperCase()}`); await until(A, 60000, (s) => air(s)?.model === -1);
         await A.cmd(`garagespawn ${vtol}`);
-        const on = await until(A, 180000, (s) => air(s)?.placed === true && air(s)?.plane === true && air(s)?.model !== air(placed.a)?.model && s?.teleporting === false);
+        await until(A, 120000, (s) => garageOf(s)?.last?.model === vtol && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+        await A.cmd('garageboard');
+        const on = await until(A, 180000, (s) => air(s)?.plane === true && air(s)?.model !== air(placed.a)?.model);
         const p0 = (await B.read())?.combat?.seen?.projectiles ?? 0;
         await A.cmd('aircraftfire');
         const shot = await until(B, 60000, (s) => (s?.combat?.seen?.projectiles ?? 0) > p0);
@@ -3295,8 +3315,8 @@ async function main() {
         };
         await P.press('Digit3');
         const open = await until(P, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
-        if (!await check('freenewweapons', '3 opens the arsenal: the game\'s 33 weapons and Orthros\' (50 or more)',
-          open.ok && arsenalOf(open.state).weapons >= 83, { weapons: arsenalOf(open.state)?.weapons })) return;
+        if (!await check('freenewweapons', '3 opens the arsenal: the game\'s 33 weapons and Orthros\' (46 or more: 52 less the 4 hidden)',
+          open.ok && arsenalOf(open.state).weapons >= 79, { weapons: arsenalOf(open.state)?.weapons })) return;
         // (a tab clicked — again while the game, at a frame a second or less here, has not taken it —, then its pictures
         // left to be made: every model of the tab read, none failed)
         const tabClick = async (tab) => {
@@ -3436,6 +3456,7 @@ async function main() {
         // off, the QA account's profile as before)
         const [P] = clients, G = garageOf, D = dressOf, A = arsenalOf, S = 'freecollections';
         if (!await freeGame(S)) return;
+        await closeGrids(P);
         await P.cmd('teleport 0');
         await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
         const click = (g, place) => clickOn(P, g, place), ready = gridReady;
@@ -3451,9 +3472,12 @@ async function main() {
         }
         const filter = (of, value) => pickFilter(P, of, value);
         await P.press('Digit1');
-        // (sorted by name — an order another scenario left, by speed, kept for the session: S)
-        for (let i = 0; i < 3 && (await until(P, 30000, (s) => G(s)?.open === true)).state && G(await P.read())?.choice?.[0] !== 0; i++) {
-          await P.cmd('key S');
+        // (sorted by name — an order another scenario left, by speed, kept for the session: its "Name" button clicked,
+        // S toggles)
+        for (let i = 0; i < 3; i++) {
+          const g = await until(P, 30000, (s) => G(s)?.open === true && (G(s)?.sorts?.[0]?.[2] ?? 0) > 0);
+          if (G(g.state)?.choice?.[0] === 0) break;
+          await clickOn(P, G(g.state), G(g.state).sorts[0]);
           await until(P, 20000, (s) => G(s)?.choice?.[0] === 0);
         }
         const open = await until(P, 120000, (s) => G(s)?.open === true && G(s)?.choice?.[0] === 0 && ready(G)(s));
@@ -3604,6 +3628,121 @@ async function main() {
         await check(S, 'the page reloaded: the garage\'s, the dressing\'s and the arsenal\'s favourites back (then taken off)',
           back.ok && ['comet', 'vcsambul', 'rdelorea'].every((m) => gBack.includes(m)) && dFavs.includes('plylcs') && aFavs.includes('m4') && cleared,
           { garage: gBack, dressing: dFavs, arsenal: aFavs, opened: [back.ok, dBack.ok, aBack.ok], cleared });
+      },
+      async freeequipped() {
+        // (alone, the free mode, out of the mansion — the owner's wishes of 2026-11-30, orthros_cards.h API 7 —: a plane
+        // made by the GARAGE ahead of the player in town, where its whole shape is clear (no runway, no teleport); the
+        // ARSENAL without the dildos (hidden by their data); green cards for what the player has: two weapons carried —
+        // not only the one in hand —, the skin worn, the car he is in, a part fitted on it)
+        const [P] = clients, G = garageOf, D = dressOf, A = arsenalOf, S = 'freeequipped';
+        if (!await freeGame(S)) return;
+        await closeGrids(P);
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const card = (of, s, name) => (of(s)?.cards ?? []).find((c) => c[0] === name) ?? null;
+        const green = (of, s, name) => card(of, s, name)?.[8] === 1;
+        // (a plane ahead)
+        const at = vec((await P.read())?.freeMode?.pos);
+        await P.cmd('garagespawn shamal');
+        const plane = await until(P, 120000, (s) => G(s)?.last?.model === 'shamal' && G(s)?.last?.ok === true && G(s)?.last?.here > 0);
+        const pp = G(plane.state)?.last?.pos, me = vec(plane.state?.freeMode?.pos), away = pp && me ? distance(pp, me) : -1;
+        await check(S, `a Shamal made ahead of the player in town where it is clear (${G(plane.state)?.last?.tries} places tried): no runway, no teleport`,
+          plane.ok && away > 4 && away < 70 && Math.abs(pp[2] - me[2]) < 6 && distance(pp, [-1640, -1065, 13]) > 300 && distance(me, at) < 5,
+          { last: G(plane.state)?.last, player: me, away });
+        await sleep(3000); await photo('equipped-plane-ahead');
+        // (the arsenal: the dildos and vibrators hidden — none in its grid, none found —; two weapons given: both green)
+        await P.press('Digit3');
+        const aOpen = await until(P, 30000, (s) => A(s)?.open === true && gridReady(A)(s));
+        await P.cmd('key F'); await until(P, 20000, (s) => A(s)?.search?.focused === true);
+        await P.page.keyboard.type(o.lang === 'en' ? 'dildo' : 'gode', { delay: 200 });
+        const gode = await until(P, 30000, (s) => (A(s)?.search?.text ?? '').length >= 4);
+        await P.cmd('key ESC'); await until(P, 20000, (s) => A(s)?.search?.text === '');
+        await P.cmd('key F'); await until(P, 20000, (s) => A(s)?.search?.focused === true);
+        await P.page.keyboard.type('vibro', { delay: 200 });
+        const vibro = await until(P, 30000, (s) => A(s)?.search?.text === 'vibro');
+        await P.cmd('key ESC'); await until(P, 20000, (s) => A(s)?.search?.text === '');
+        await check(S, 'the ARSENAL without the dildos and vibrators: 81 weapons, "gode" and "vibro" find nothing',
+          aOpen.ok && A(aOpen.state).weapons === 81 && gode.ok && A(gode.state).search.results === 0 && vibro.ok && A(vibro.state).search.results === 0,
+          { weapons: A(aOpen.state)?.weapons, gode: A(gode.state)?.search, vibro: A(vibro.state)?.search });
+        for (const w of ['colt45', 'm4']) await P.cmd(`arsenalgive ${w}`);
+        await until(P, 60000, (s) => A(s)?.last?.weapon === 'm4' && A(s)?.last?.ok === true);
+        await P.cmd('arsenalpick colt45');
+        const pistol = await until(P, 30000, (s) => green(A, s, 'colt45') && card(A, s, 'python')?.[8] === 0 && gridReady(A)(s));
+        await P.cmd('arsenalpick m4');
+        const rifle = await until(P, 30000, (s) => green(A, s, 'm4') && A(s)?.held !== undefined);
+        await check(S, 'two weapons given: the .45 and the M4 green — both carried, one in hand —, the .357 not',
+          pistol.ok && rifle.ok, { held: A(rifle.state)?.held, carried: A(rifle.state)?.carried, pistol: card(A, pistol.state, 'colt45'), python: card(A, pistol.state, 'python') });
+        await P.cmd('arsenalpick colt45'); await until(P, 20000, (s) => gridReady(A)(s));
+        await sleep(500); await photo('equipped-arsenal');
+        await P.cmd('key ESC'); await until(P, 20000, (s) => A(s)?.open === false);
+        // (the dressing: the skin worn green)
+        await P.press('Digit2');
+        const dOpen = await until(P, 30000, (s) => D(s)?.open === true && !!D(s)?.worn);
+        const worn = D(dOpen.state)?.worn;
+        await P.cmd(`dressingpick ${worn}`);
+        const wornCard = await until(P, 60000, (s) => green(D, s, worn) && (D(s)?.cards ?? []).some((c) => c[0] !== worn && c[8] === 0) && gridReady(D)(s));
+        await check(S, `the dressing: the skin worn (${worn}) green, the others not`, dOpen.ok && wornCard.ok, { worn, card: card(D, wornCard.state, worn) });
+        await sleep(500); await photo('equipped-dressing');
+        await P.cmd('key ESC'); await until(P, 20000, (s) => D(s)?.open === false);
+        // (in a Sabre: its card green in the garage; a spoiler fitted: its tuning card green)
+        const T = (s) => s?.tuning ?? {};
+        let inCar = { ok: false };
+        for (let i = 0; i < 3 && !inCar.ok; i++) {
+          await P.cmd('garagespawn sabre'); await sleep(3000); await P.cmd('key F');
+          inCar = await until(P, 60000, (s) => T(s).vehicle === 205);
+        }
+        await P.press('Digit1');
+        await until(P, 30000, (s) => G(s)?.open === true);
+        await P.cmd('garagepick sabre');
+        const car = await until(P, 60000, (s) => green(G, s, 'sabre') && (G(s)?.cards ?? []).some((c) => c[0] !== 'sabre' && c[8] === 0) && gridReady(G)(s));
+        await check(S, 'in a Sabre: its card green in the garage, the others not', inCar.ok && car.ok, { card: card(G, car.state, 'sabre') });
+        await sleep(500); await photo('equipped-garage-car');
+        await P.cmd('key ESC'); await until(P, 20000, (s) => G(s)?.open === false);
+        await P.cmd('tuneset 1 2');
+        await P.cmd('garageview tuning'); await sleep(500); await P.press('Digit1');
+        const tune = (s) => G(s)?.tune ?? {};
+        await until(P, 120000, (s) => G(s)?.open === true && G(s)?.view === 'tuning' && (tune(s).cards?.length ?? 0) > 2);
+        await P.cmd('tunepick 1 2');
+        const part = await until(P, 120000, (s) => green(tune, s, 'spoiler:2') && card(tune, s, 'spoiler:1')?.[8] === 0 && tune(s).pictures?.shownReady === tune(s).pictures?.shown);
+        await check(S, 'a spoiler fitted: its tuning card green, the other spoilers not', part.ok, { fitted: card(tune, part.state, 'spoiler:2'), other: card(tune, part.state, 'spoiler:1') });
+        await sleep(500); await photo('equipped-tuning');
+        await P.cmd('garageview grid');
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => G(s)?.open === false);
+      },
+      async collections() {
+        // (the grids' favourites in the shared world — B's —: a star put with Space on the Comet, first under "All", kept
+        // in B's profile; B's page reloaded, B back in the world: the star there — then taken off)
+        const G = garageOf;
+        await B.press('Digit1');
+        const open = await until(B, 60000, (s) => G(s)?.open === true && G(s)?.pictures?.shown > 0);
+        await clearStars(B, G, 'garagepick');
+        await B.cmd('garagepick comet');
+        await until(B, 20000, (s) => G(s)?.selected === 'comet');
+        await B.cmd('key SPACE');
+        const starred = await until(B, 30000, (s) => (G(s)?.favourites ?? []).includes('comet') && G(s)?.first?.[0] === '#favourites');
+        await check('collections', 'B in the shared world (the game going on): Space puts a star on the Comet, first under "All"',
+          open.ok && starred.ok && starred.state?.paused === false, { first: G(starred.state)?.first?.slice(0, 3), paused: starred.state?.paused });
+        await B.cmd('key ESC');
+        await until(B, 20000, (s) => G(s)?.open === false);
+        const file = /orthros_favourites\.txt$/;
+        let saved = await savedFiles(B, file);
+        for (const at = Date.now(); Date.now() - at < 15000; saved = await savedFiles(B, file)) {
+          const [path0] = Object.keys(saved.engine);
+          if (path0 && saved.kept[path0] === saved.engine[path0]) break;
+          await sleep(300);
+        }
+        const [favPath] = Object.keys(saved.engine);
+        await check('collections', 'the favourites\' file in B\'s profile (IndexedDB)', !!favPath && saved.kept[favPath] === saved.engine[favPath], saved);
+        await reload(B);
+        const r = await join(B);
+        await B.press('Digit1');
+        const back = await until(B, 120000, (s) => G(s)?.open === true && Array.isArray(G(s)?.favourites));
+        const favs = G(back.state)?.favourites ?? [];
+        const cleared = await clearStars(B, G, 'garagepick');
+        await B.cmd('key ESC');
+        await check('collections', 'B\'s page reloaded, B back in the world: the Comet\'s star kept (then taken off)', r.ok && back.ok && favs.includes('comet') && cleared,
+          { joined: r.ok, favourites: favs, cleared });
       },
       async freesearch() {
         // (one page, the free mode, out of the Vercetti mansion: the three grids' search field, searchGrids)
@@ -4372,6 +4511,15 @@ async function main() {
       const box = await c.page.locator('#canvas').boundingBox();
       const [x, y] = [box.x + (place[0] + place[2]) / 2 * box.width / g.screen[0], box.y + (place[1] + place[3]) / 2 * box.height / g.screen[1]];
       await c.page.mouse.move(x - 20, y - 2); await c.page.mouse.move(x, y, { steps: 3 });
+    }
+    /** a grid an earlier scenario left open (the garage, the dressing, the arsenal) closed: Esc, its search emptied first */
+    async function closeGrids(c) {
+      for (let i = 0; i < 4; i++) {
+        const s0 = await c.read();
+        if (!(s0?.garage?.open || s0?.dressing?.open || s0?.arsenal?.open)) return;
+        await c.cmd('key ESC');
+        await until(c, 20000, (s) => !(s?.garage?.open || s?.dressing?.open || s?.arsenal?.open));
+      }
     }
     /** a click at the middle of a place the engine drew */
     async function clickOn(c, g, place) { await mouseOn(c, g, place); await c.page.mouse.down(); await sleep(150); await c.page.mouse.up(); }

@@ -1,0 +1,1130 @@
+diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
+index 9410cde5..8f1b0edd 100644
+--- a/src/extras/mmo/mmo_internal.h
++++ b/src/extras/mmo/mmo_internal.h
+@@ -353,9 +353,5 @@ void Social_Debug(void);
+ // The local player out of any interior, as the game's interiors thread takes them out (the main map shown, the
+ // interior's colours and rubbish undone, every interior's "inside" flag cleared): before a teleport, a world prepared.
+ void Social_LeaveInterior(void);
+-// The player taken to (x, y, z) facing `heading` (degrees) behind the teleport's fade, out of any interior, the scene
+-// loaded there, then `then` called (before the fade in); in any game, the story's too. False: not now (told).
+-bool Social_TeleportThen(float x, float y, float z, float heading, void (*then)(void));
+-bool Social_Teleporting(void); // (a teleport under way: its fades go on in any game)
+ }
+ #endif
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index f29f1d00..2fe8c3a7 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -674,36 +674,6 @@ MovePlayer(const Place &place)
+ 		TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
+ }
+ 
+-// (a place of another module's, and what it does there behind the black: the GARAGE's planes on the runway —
+-// orthros_aircraft.cpp —, in any game, the story's too)
+-static Place teleportOther;
+-static void (*teleportThen)(void);
+-
+-bool
+-Social_Teleporting(void)
+-{
+-	return teleportState != TP_NONE;
+-}
+-
+-bool
+-Social_TeleportThen(float x, float y, float z, float heading, void (*then)(void))
+-{
+-	if (teleportState != TP_NONE || !MayTeleport(true))
+-		return false;
+-	teleportOther.name = teleportOther.district = nil;
+-	teleportOther.x = x;
+-	teleportOther.y = y;
+-	teleportOther.z = z;
+-	teleportOther.heading = heading;
+-	teleportThen = then;
+-	teleportTo = &teleportOther;
+-	teleportState = TP_FADE_OUT;
+-	teleportSince = Now();
+-	TheCamera.SetFadeColour(0, 0, 0);
+-	TheCamera.Fade(TELEPORT_FADE, FADE_OUT);
+-	return true;
+-}
+-
+ static void
+ ProcessTeleport(void)
+ {
+@@ -714,15 +684,10 @@ ProcessTeleport(void)
+ 		if (Wasted()) {
+ 			// (wasted or busted meanwhile: the game's own fades take over)
+ 			teleportState = TP_NONE;
+-			teleportThen = nil;
+ 			return;
+ 		}
+-		if (MayTeleport(false)) {
++		if (MayTeleport(false))
+ 			MovePlayer(*teleportTo);
+-			if (teleportThen)
+-				teleportThen();
+-		}
+-		teleportThen = nil;
+ 		teleportState = TP_FADE_IN;
+ 		teleportSince = Now();
+ 		TheCamera.Fade(TELEPORT_FADE, FADE_IN);
+@@ -892,8 +857,8 @@ Social_BeginProcess(void)
+ {
+ 	if (!IsActive()) {
+ 		CloseChat();
+-		// (a free game's teleport goes on: its fades, its scene; in the story, only another module's — the GARAGE's planes)
+-		if (!OrthrosExtras::bFreeMode && teleportThen == nil)
++		// (a free game's teleport goes on: its fades, its scene)
++		if (!OrthrosExtras::bFreeMode)
+ 			teleportState = TP_NONE;
+ 		ProcessTeleport();
+ 		UpdateControls();
+@@ -920,7 +885,6 @@ Social_Reset(void)
+ 	if (teleportState == TP_FADE_OUT)
+ 		TheCamera.Fade(TELEPORT_FADE, FADE_IN);
+ 	teleportState = TP_NONE;
+-	teleportThen = nil;
+ 	UpdateControls();
+ }
+ 
+diff --git a/src/extras/mmo/mmo_weak.cpp b/src/extras/mmo/mmo_weak.cpp
+index ebf05ea9..e6f77018 100644
+--- a/src/extras/mmo/mmo_weak.cpp
++++ b/src/extras/mmo/mmo_weak.cpp
+@@ -252,8 +252,6 @@ WEAK void Social_OnChat(int32, int32, const char *, const char *) {}
+ WEAK void Social_OnDenied(int32, int32) {}
+ WEAK void Social_AddLine(int32, const char *) {}
+ WEAK void Social_BeginProcess(void) {}
+-WEAK bool Social_TeleportThen(float, float, float, float, void (*)(void)) { return false; }
+-WEAK bool Social_Teleporting(void) { return false; }
+ WEAK void Social_RenderOverlay(void) {}
+ WEAK bool Social_KeyDown(int32) { return false; }
+ WEAK void Social_TextInput(const char *) {}
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 871747ea..5367b8b4 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1464,7 +1464,7 @@ BeginProcess(void)
+ {
+ 	// (a free game's teleport list, no shared world: only the social module's part of it)
+ 	if (Dormant()) {
+-		if (OrthrosExtras::bFreeMode || Social_Teleporting())
++		if (OrthrosExtras::bFreeMode)
+ 			Social_BeginProcess();
+ 		return;
+ 	}
+diff --git a/src/extras/orthros_aircraft.cpp b/src/extras/orthros_aircraft.cpp
+index dc5692f1..0a33e1dd 100644
+--- a/src/extras/orthros_aircraft.cpp
++++ b/src/extras/orthros_aircraft.cpp
+@@ -86,15 +86,10 @@ static struct {
+ 	bool forced;        // (the checks' controls, "aircraftinput")
+ 	Input in;
+ 	int32 rockets, shots;
+-	int32 placing;      // (a plane waiting for its runway: its model, -1 none)
+-	uint8 colour1, colour2;
+-	float runway[3];
+-	bool placed;
+-	int32 want;         // (aircraftplace: the model waited for, -1 none)
+ 	// (a copy of another's plane seen flying: its frames drawn, its largest step off its own speed's, the steps more
+ 	// than 2 m off, the steps backwards; its model and speed)
+ 	struct { int32 model, frames, jumps, backs; float maxErr, kmh; } seen;
+-} test = { false, { 0, 0, 0, 0 }, 0, 0, -1, 0, 0, { 0, 0, 0 }, false, -1, { -1 } };
++} test = { false, { 0, 0, 0, 0 }, 0, 0, { -1 } };
+ 
+ static bool IsPlaneModel(int32 model);
+ 
+@@ -657,108 +652,6 @@ QuadRiderDrive(CPed *ped, CVehicle *veh)
+ 	return true;
+ }
+ 
+-// ---------------------------------------------------------------- the GARAGE's planes: on the runway
+-// (Escobar International's long runway, its north end, facing south along it — the airliners' take-off path,
+-// data/paths/flight.dat; others waiting there put further down it, 45 m apart)
+-static const float RUNWAY_X = -1640.0f, RUNWAY_Y = -1065.0f, RUNWAY_HEADING = 180.0f, RUNWAY_STEP = 45.0f;
+-
+-static bool
+-RunwayFree(const CVector &pos, float radius)
+-{
+-	int16 n = 0;
+-	CEntity *found[4];
+-	CWorld::FindObjectsInRange(pos, radius, true, &n, 4, found, false, true, false, false, false);
+-	return n == 0;
+-}
+-
+-// (behind the black, the player there on foot: the plane made, the player put at its controls)
+-static void
+-MakeOnRunway(void)
+-{
+-	const int32 model = test.placing;
+-	test.placing = -1;
+-	if (model >= 0)
+-		CStreaming::SetModelIsDeletable(model);
+-	CPlayerPed *ped = FindPlayerPed();
+-	if (model < 0 || ped == nil || ped->InVehicle())
+-		return;
+-	if (!CStreaming::HasModelLoaded(model)) {
+-		// (let go meanwhile — the garage gives its models back —: read again now, behind the fade as the scene was)
+-		CStreaming::RequestModel(model, STREAMFLAGS_PRIORITY);
+-		CStreaming::LoadAllRequestedModels(false);
+-		if (!CStreaming::HasModelLoaded(model))
+-			return;
+-	}
+-	CAutomobile *plane = new CAutomobile(model, RANDOM_VEHICLE);
+-	if (plane == nil)
+-		return;
+-	const float radius = plane->GetColModel()->boundingSphere.radius;
+-	CVector pos(RUNWAY_X, RUNWAY_Y, 0.0f);
+-	for (int32 i = 0; i < 5 && !RunwayFree(CVector(pos.x, pos.y, ped->GetPosition().z), radius); i++)
+-		pos.y -= RUNWAY_STEP; // (six places at most: the last one taken whatever is there)
+-	bool found = false;
+-	const float ground = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, ped->GetPosition().z + 20.0f, &found);
+-	pos.z = (found ? ground : ped->GetPosition().z) + plane->GetDistanceFromCentreOfMassToBaseOfModel() + 0.2f;
+-	plane->SetHeading(DEGTORAD(RUNWAY_HEADING));
+-	plane->SetPosition(pos);
+-	plane->SetStatus(STATUS_ABANDONED);
+-	plane->m_nDoorLock = CARLOCK_UNLOCKED;
+-	plane->bHasBeenOwnedByPlayer = true;
+-	plane->m_currentColour1 = test.colour1;
+-	plane->m_currentColour2 = test.colour2;
+-	plane->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
+-	CCarCtrl::JoinCarWithRoadSystem(plane);
+-	plane->AutoPilot.m_nCarMission = MISSION_NONE;
+-	plane->AutoPilot.m_nTempAction = TEMPACT_NONE;
+-	CWorld::Add(plane);
+-	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, plane);
+-	ped->WarpPedIntoCar(plane);
+-	plane->bEngineOn = true;
+-	// (the camera behind it, looking along the runway: the string's camera starts where its source is)
+-	const CVector behind = pos - plane->GetForward() * (radius + 6.0f) + CVector(0.0f, 0.0f, 3.0f);
+-	for (int32 i = 0; i < 3; i++)
+-		TheCamera.Cams[i].Source = behind;
+-	TheCamera.RestoreWithJumpCut();
+-	test.placed = true;
+-	test.runway[0] = pos.x;
+-	test.runway[1] = pos.y;
+-	test.runway[2] = pos.z;
+-	debug("Orthros aircraft: model %d on the runway at %.1f %.1f %.1f\n", model, pos.x, pos.y, pos.z);
+-}
+-
+-// (the player out of his vehicle where he is — the script's way, WARP_PLAYER_FROM_CAR_TO_COORD)
+-static void
+-OutOfVehicle(CPlayerPed *ped)
+-{
+-	CVehicle *veh = ped->m_pMyVehicle;
+-	if (!ped->bInVehicle || veh == nil)
+-		return;
+-	CVector pos = veh->GetPosition() - veh->GetRight() * (veh->GetColModel()->boundingBox.max.x + 1.0f);
+-	if (veh->pDriver == ped) {
+-		veh->RemoveDriver();
+-		veh->SetStatus(STATUS_ABANDONED);
+-		veh->bEngineOn = false;
+-		veh->AutoPilot.m_nCruiseSpeed = 0;
+-	} else
+-		veh->RemovePassenger(ped);
+-	ped->RemoveInCarAnims();
+-	ped->bInVehicle = false;
+-	ped->m_pMyVehicle = nil;
+-	ped->SetPedState(PED_IDLE);
+-	ped->bUsesCollision = true;
+-	ped->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+-	ped->ReplaceWeaponWhenExitingVehicle();
+-	if (ped->m_pVehicleAnim)
+-		ped->m_pVehicleAnim->blendDelta = -1000.0f;
+-	ped->m_pVehicleAnim = nil;
+-	ped->SetMoveState(PEDMOVE_NONE);
+-	CAnimManager::BlendAnimation(ped->GetClump(), ped->m_animGroup, ANIM_STD_IDLE, 1000.0f);
+-	ped->RestartNonPartialAnims();
+-	AudioManager.PlayerJustLeftCar();
+-	pos.z += ped->GetDistanceFromCentreOfMassToBaseOfModel();
+-	ped->Teleport(pos);
+-}
+-
+ static bool
+ IsPlaneModel(int32 model)
+ {
+@@ -786,33 +679,6 @@ SeenFarther(int32 model)
+ 	return model >= 0 && model < MODELINFOSIZE && IsPlaneModel(model) ? 2.0f : 1.0f;
+ }
+ 
+-int32
+-PlacePlane(int32 model, uint8 colour1, uint8 colour2)
+-{
+-	if (!IsPlaneModel(model))
+-		return 0;
+-	// (a plane waiting for a teleport that did not happen — wasted meanwhile, the world left —: given up)
+-	if (test.placing >= 0 && !OrthrosMmo::Social_Teleporting()) {
+-		CStreaming::SetModelIsDeletable(test.placing);
+-		test.placing = -1;
+-	}
+-	if (test.placing >= 0)
+-		return -1;
+-	if (!OrthrosMmo::Social_TeleportThen(RUNWAY_X - 22.0f, RUNWAY_Y, 13.0f, RUNWAY_HEADING, MakeOnRunway))
+-		return -1; // (not now: the player told why)
+-	test.placing = model;
+-	test.colour1 = colour1;
+-	test.colour2 = colour2;
+-	test.placed = false;
+-	// (its model kept loaded until it is made; the player out of his vehicle — left where it is — before the fade ends
+-	// and the teleport moves him)
+-	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE);
+-	CPlayerPed *ped = FindPlayerPed();
+-	if (ped->InVehicle())
+-		OutOfVehicle(ped);
+-	return 1;
+-}
+-
+ // ---------------------------------------------------------------- checks
+ bool
+ AircraftTestCommand(const char *cmd)
+@@ -829,18 +695,18 @@ AircraftTestCommand(const char *cmd)
+ 		}
+ 		return true;
+ 	}
+-	if (strncmp(cmd, "aircraftplace ", 14) == 0) {
+-		// (a plane by its model, as the GARAGE makes it: asked of the streaming, made once read — AircraftDebug)
+-		int32 id = -1;
+-		if (cmd[14] >= '0' && cmd[14] <= '9')
+-			id = atoi(cmd + 14);
+-		else
+-			CModelInfo::GetModelInfo(cmd + 14, &id);
+-		test.want = id;
+-		if (test.want > 0 && test.want < MODELINFOSIZE && IsPlaneModel(test.want))
+-			CStreaming::RequestModel(test.want, STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_PRIORITY);
+-		else
+-			test.want = -1;
++	if (strncmp(cmd, "aircraftat ", 11) == 0) {
++		// (the checks' flights: the player on foot put at a place — a runway's end —, facing `heading` degrees, the
++		// scene's collisions read there first; the GARAGE then puts a plane ahead of him, garageboard puts him in it)
++		CVector pos;
++		float heading = 0.0f;
++		CPlayerPed *ped = FindPlayerPed();
++		if (ped && !ped->InVehicle() && sscanf(cmd + 11, "%f %f %f %f", &pos.x, &pos.y, &pos.z, &heading) >= 3) {
++			CStreaming::LoadSceneCollision(pos);
++			ped->Teleport(pos);
++			ped->m_fRotationCur = ped->m_fRotationDest = DEGTORAD(heading);
++			ped->SetHeading(DEGTORAD(heading));
++		}
+ 		return true;
+ 	}
+ 	if (strcmp(cmd, "aircraftseen") == 0) {
+@@ -879,14 +745,6 @@ AircraftDebug()
+ 	// (the world only while a game is played: between a game's end and the next one's start — the shared world left and
+ 	// joined again — the pools are deleted, CPools::ShutDown, and not made again yet; this state is published meanwhile)
+ 	const bool playing = gGameState == GS_PLAYING_GAME;
+-	if (playing && test.want >= 0 && CStreaming::HasModelLoaded(test.want) && test.placing < 0 && !OrthrosMmo::Social_Teleporting()) {
+-		const int32 model = test.want;
+-		test.want = -1;
+-		CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
+-		uint8 c1, c2;
+-		mi->ChooseVehicleColour(c1, c2);
+-		PlacePlane(model, c1, c2);
+-	}
+ 	CVehicle *veh = playing ? FindPlayerVehicle() : nil;
+ 	const bool plane = IsPlane(veh), quad = IsQuad(veh);
+ 	State *s = plane ? StateOf(veh) : nil;
+@@ -918,16 +776,15 @@ AircraftDebug()
+ 	OrthrosMmo::DebugAppend(",\"aircraft\":{\"copies\":[%s],", copies);
+ 	OrthrosMmo::DebugAppend("\"model\":%d,\"plane\":%s,\"quad\":%s,\"airborne\":%s,\"alt\":%.1f,\"z\":%.1f,\"kmh\":%.1f,"
+ 		"\"engine\":%.2f,\"nozzles\":%.2f,\"input\":[%.2f,%.2f,%.2f,%.2f],\"parts\":%d,\"rockets\":%d,\"shots\":%d,"
+-		"\"placing\":%d,\"placed\":%s,\"runway\":[%.1f,%.1f,%.1f],\"rider\":%d,\"want\":%d,"
++		"\"rider\":%d,"
+ 		"\"seen\":{\"model\":%d,\"frames\":%d,\"jumps\":%d,\"backs\":%d,\"maxErr\":%.2f,\"kmh\":%.1f},\"heading\":%.1f,\"pitch\":%.2f,"
+ 		"\"astride\":%s,\"projectiles\":%d,\"health\":%.0f,\"upZ\":%.2f}",
+ 		veh ? veh->GetModelIndex() : -1, plane ? "true" : "false", quad ? "true" : "false",
+ 		veh && veh->IsCar() && ((CAutomobile *)veh)->m_nWheelsOnGround == 0 ? "true" : "false", alt,
+ 		veh ? veh->GetPosition().z : 0.0f, kmh, s ? s->engine : 0.0f, s ? s->nozzles : 0.0f,
+ 		s ? s->in.throttle : 0.0f, s ? s->in.pitch : 0.0f, s ? s->in.roll : 0.0f, s ? s->in.yaw : 0.0f,
+-		s ? s->numParts : 0, test.rockets, test.shots, test.placing, test.placed ? "true" : "false",
+-		test.runway[0], test.runway[1], test.runway[2],
+-		quad && FindPlayerPed()->m_pVehicleAnim ? FindPlayerPed()->m_pVehicleAnim->animId : -1, test.want,
++		s ? s->numParts : 0, test.rockets, test.shots,
++		quad && FindPlayerPed()->m_pVehicleAnim ? FindPlayerPed()->m_pVehicleAnim->animId : -1,
+ 		test.seen.model, test.seen.frames, test.seen.jumps, test.seen.backs, test.seen.maxErr, test.seen.kmh,
+ 		veh ? RADTODEG(veh->GetForward().Heading()) : 0.0f, veh ? veh->GetForward().z : 0.0f,
+ 		quad && FindPlayerPed()->m_pVehicleAnim && FindPlayerPed()->m_pVehicleAnim->animId == ANIM_BIKE_RIDE ? "true" : "false",
+diff --git a/src/extras/orthros_aircraft.h b/src/extras/orthros_aircraft.h
+index 764bf317..736cb6b7 100644
+--- a/src/extras/orthros_aircraft.h
++++ b/src/extras/orthros_aircraft.h
+@@ -10,8 +10,8 @@
+ //     the roll —; the gamepad's sticks as the game's. Its wheels roll on the ground (taxi, brakes, the front wheel
+ //     steering), its engine's thrust takes it up once fast enough; above 350 m its lift fades out. Its moving parts
+ //     turn with it (the frames named as San Andreas' planes name them: propeller, ailerons, elevators, rudder,
+-//     nozzles), its engine sounds (a propeller's: the Skimmer's; a jet's: the airport's airliners'), and the GARAGE puts
+-//     it on the airport's runway (PlacePlane);
++//     nozzles), its engine sounds (a propeller's: the Skimmer's; a jet's: the airport's airliners'); the GARAGE puts it
++//     ahead of the player as any vehicle, where its whole shape is clear (orthros_garage.cpp);
+ //   - HANDLING_ORTHROS_JET: a jet (its engines' sound, no propeller);
+ //   - HANDLING_ORTHROS_VTOL: vertical take-off and landing — the horn (Shift) turns its nozzles down and up again
+ //     (1.5 s): nozzles down it hovers as the game's helicopters (the Hunter's flying line), W/S up and down, the
+@@ -63,10 +63,6 @@ namespace OrthrosExtras
+ 	bool QuadRiderAnims(CPed *ped, CVehicle *veh, bool driver);
+ 	// Its rider leaning into the turns (CPed::DriveVehicle, each frame); false: not a quad's.
+ 	bool QuadRiderDrive(CPed *ped, CVehicle *veh);
+-	// The GARAGE's vehicle of that model, if a plane: made on the airport's runway with the player at its controls,
+-	// behind the teleport's fade (out of his vehicle first); not a plane: the garage puts it as any vehicle.
+-	// 1 placed (on its way), -1 not now (the player told why), 0 not a plane.
+-	int32 PlacePlane(int32 model, uint8 colour1, uint8 colour2);
+ 
+ 	// How much farther than other vehicles a vehicle of that model is shared with the other players of a shared world
+ 	// (OrthrosMmo's entities): a plane, seen in the sky, twice as far; 1 for any other.
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+index fb0c6ee5..5bccc46e 100644
+--- a/src/extras/orthros_arsenal.cpp
++++ b/src/extras/orthros_arsenal.cpp
+@@ -58,6 +58,7 @@
+ #include "DMAudio.h"
+ #include "Lights.h"
+ #include "skeleton.h"
++#include "crossplatform.h"
+ 
+ namespace OrthrosExtras
+ {
+@@ -93,7 +94,7 @@ static const char *const tabNames[NUM_KINDS + 1][2] = {
+ static bool
+ Offered(int32 w)
+ {
+-	return w != WEAPONTYPE_UNARMED && WeaponListed(w);
++	return w != WEAPONTYPE_UNARMED && WeaponListed(w) && !WeaponHidden(w);
+ }
+ 
+ static CWeaponInfo *
+@@ -710,10 +711,13 @@ static void GridWords(int32 w, Cards::Words &words);
+ static const char *const sortNames[4][2] = { { "Name", "Nom" }, { "Damage", "Dégâts" }, { "Range", "Portée" }, { "Rate of fire", "Cadence" } };
+ static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 4, sortNames, 'S' } };
+ static const float TAB_NOTE = 9.0f; // (a tab's room for its check, in the game's units)
++// (a card 114 units high, as the garage's: two lines under its figures — what is special about it, its rounds carried)
++static const float CARD_H = 114.0f;
++static bool WeaponEquipped(int32 w);
+ static const Cards::Spec gridSpec = {
+-	NUM_TYPES, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, PICTURE_ANGLE, TAB_NOTE,
++	NUM_TYPES, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, PICTURE_ANGLE, TAB_NOTE,
+ 	GridOrder, GridHeading, HeadingNote, TabNote, GridCard, GridModel, GridRender, nil, Choose, GridWords,
+-	WeaponId, "arsenal", WeaponExtension,
++	WeaponId, "arsenal", WeaponExtension, WeaponEquipped,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
+@@ -934,30 +938,6 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+ 	wchar text[96];
+ 	char line[96];
+ 	const CWeaponInfo *info = Info(w);
+-	// (at its picture's bottom left: its top left is the extension's badge, its top right the star — orthros_cards.h)
+-	const float picL = left + W(3.0f), picB = Y(top + PICTURE_T + PICTURE_H);
+-	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-	CFont::SetScale(W(0.24f), Y(0.5f));
+-	const int32 carried = Carried(w);
+-	if (carried >= 0) {
+-		if (info->m_eWeaponFire == WEAPON_FIRE_MELEE)
+-			snprintf(line, sizeof(line), "%s", Tr("Carried", "Sur vous"));
+-		else
+-			snprintf(line, sizeof(line), Tr("Carried: %d", "Sur vous : %d"), carried);
+-		GameText(line, text, ARRAY_SIZE(text));
+-		CFont::SetColor(CYAN);
+-		CFont::PrintString(picL + W(3.0f), picB - Y(8.5f), text);
+-	}
+-	// (what is special about an Orthros weapon — its grenade launcher's input, its flares… —: at the picture's foot)
+-	if (WeaponSpecialNote(w)[0]) {
+-		GameText(WeaponSpecialNote(w), text, ARRAY_SIZE(text));
+-		const float width = CFont::GetStringWidth(text, true), room = right - left - W(12.0f);
+-		if (width > room)
+-			CFont::SetScale(W(0.24f) * room / width, Y(0.5f));
+-		CFont::SetColor(CRGBA(255, 190, 60, 255));
+-		CFont::PrintString(picL + W(3.0f), Y(top + PICTURE_T + PICTURE_H - 7.0f), text);
+-		CFont::SetScale(W(0.24f), Y(0.5f));
+-	}
+ 	// (its name, the cards' way)
+ 	WeaponName(w, text, ARRAY_SIZE(text));
+ 	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
+@@ -994,6 +974,26 @@ GridCard(int32 w, float left, float right, float top, bool lit)
+ 		Cards::DrawBar(figL, figR, y, FIGURE_ROW, nameW, valueW, scale, Tr(figureNames[k][0], figureNames[k][1]), WeaponShare(f, k), line);
+ 		y += FIGURE_ROW;
+ 	}
++	// (under its figures, the vehicles' way — the cards' notes, blue —: what is special about an Orthros weapon — its
++	// grenade launcher's input, its flares… —, and the rounds the player carries of a gun he has — carried: its card
++	// green, orthros_cards.h's "equipped")
++	wchar notes[2][Cards::NOTE_SIZE];
++	int32 n = 0;
++	if (WeaponSpecialNote(w)[0])
++		GameText(WeaponSpecialNote(w), notes[n++], Cards::NOTE_SIZE);
++	const int32 carried = Carried(w);
++	if (carried > 0 && info->m_eWeaponFire != WEAPON_FIRE_MELEE) {
++		snprintf(line, sizeof(line), Tr("%d rounds", "%d munitions"), carried);
++		GameText(line, notes[n++], Cards::NOTE_SIZE);
++	}
++	Cards::DrawNotes(notes, n, left + W(4.0f), right - W(4.0f), y + 1.0f);
++}
++
++// (a weapon the player carries — any of his weapons, not only the one in his hand —: its card green)
++static bool
++WeaponEquipped(int32 w)
++{
++	return gGameState == GS_PLAYING_GAME && Carried(w) >= 0;
+ }
+ 
+ // ---------------------------------------------------------------- the list over the game
+diff --git a/src/extras/orthros_cards.cpp b/src/extras/orthros_cards.cpp
+index e73302b1..d4e4ecf2 100644
+--- a/src/extras/orthros_cards.cpp
++++ b/src/extras/orthros_cards.cpp
+@@ -1444,6 +1444,62 @@ DrawWaiting(float left, float top, float right, float bottom, bool failed, float
+ 	CFont::SetCentreOff();
+ }
+ 
++int32
++DrawNotes(const wchar (*items)[NOTE_SIZE], int32 n, float left, float right, float y)
++{
++	if (n <= 0)
++		return 0;
++	enum { MAX_LINE = 160 };
++	wchar sep[8];
++	GameText(" - ", sep, ARRAY_SIZE(sep));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	// (the widest scale — narrowed a step at a time, down to two thirds — that fits them in two lines)
++	const float room = right - left, sy = Y(0.52f);
++	float sx = W(0.25f);
++	wchar lines[2][MAX_LINE];
++	int32 placed = 0;
++	for (int32 tries = 0; tries < 8; tries++, sx *= 0.94f) {
++		CFont::SetScale(sx, sy);
++		int32 line = 0, len = 0;
++		lines[0][0] = lines[1][0] = 0;
++		bool fits = true;
++		placed = 0;
++		for (int32 i = 0; i < n && fits; i++) {
++			wchar try_[MAX_LINE];
++			int32 k = 0;
++			for (int32 j = 0; j < len; j++)
++				try_[k++] = lines[line][j];
++			if (len > 0)
++				for (int32 j = 0; sep[j] && k < MAX_LINE - 1; j++)
++					try_[k++] = sep[j];
++			for (int32 j = 0; items[i][j] && k < MAX_LINE - 1; j++)
++				try_[k++] = items[i][j];
++			try_[k] = 0;
++			if (CFont::GetStringWidth(try_, true) <= room || len == 0) {
++				memcpy(lines[line], try_, (k + 1) * sizeof(wchar));
++				len = k;
++				fits = CFont::GetStringWidth(try_, true) <= room;
++				placed = i + 1;
++			} else if (line == 0) {
++				line = 1;
++				len = 0;
++				i--;
++			} else
++				fits = false;
++		}
++		if (fits || tries == 7)
++			break;
++	}
++	CFont::SetColor(CYAN);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	for (int32 l = 0; l < 2; l++)
++		if (lines[l][0])
++			CFont::PrintString((left + right) / 2.0f, Y(y + l * 7.0f), lines[l]);
++	CFont::SetCentreOff();
++	return placed;
++}
++
+ // (a stroke `half` pixels thick each side of its line: Draw2DPolygon's fan goes from its third corner to its fourth,
+ // second and first)
+ static void
+@@ -1807,17 +1863,26 @@ DrawPictureIn(Grid &g, int32 v, float left, float top, float right, float bottom
+ 	sprite.m_pTexture = nil; // (the picture's own: not the sprite's to destroy)
+ }
+ 
++static bool
++Equipped(const Grid &g, int32 v)
++{
++	return g.spec->equipped && g.spec->equipped(v);
++}
++
+ // (a card, `top` in the game's units: its ground, its picture — still: the one before while it is made again —, the
+-// caller's drawing, its extension's badge and its star over its picture; the selection lit — its ground green, the
+-// caller's texts — and framed)
++// caller's drawing, its extension's badge and its star over its picture. An equipped item's ground green, its picture's
++// ground too — the menus' blue else —; the selection framed pink, its ground lightened, the caller's texts lit — green
++// is never the selection's: "equipped" only)
+ static void
+ DrawCard(Grid &g, int32 v, float left, float right, float top, bool lit, float mx, float my)
+ {
+ 	const float picL = left + W(3.0f), picR = right - W(3.0f), picT = Y(top + PICTURE_T), picB = Y(top + PICTURE_T + PictureHeight(g));
+ 	const float cardT = Y(top), cardB = Y(top + CardHeight(g));
+-	CSprite2d::DrawRect(CRect(left, cardT, right, cardB), lit ? CRGBA(25, 130, 70, 235) : CRGBA(0, 0, 0, 150));
+-	CSprite2d::DrawRect(CRect(picL, picT, picR, picB), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), CRGBA(49, 101, 148, 120),
+-		CRGBA(49, 101, 148, 120));
++	const bool equipped = Equipped(g, v);
++	const CRGBA ground = equipped ? (lit ? CRGBA(45, 160, 95, 230) : CRGBA(20, 110, 60, 215)) : lit ? CRGBA(78, 86, 112, 215) : CRGBA(0, 0, 0, 150);
++	const CRGBA foot = equipped ? CRGBA(60, 170, 100, 150) : CRGBA(49, 101, 148, 120);
++	CSprite2d::DrawRect(CRect(left, cardT, right, cardB), ground);
++	CSprite2d::DrawRect(CRect(picL, picT, picR, picB), CRGBA(0, 0, 0, 110), CRGBA(0, 0, 0, 110), foot, foot);
+ 	if (g.pictures.texture[v] && g.pictures.state[v] != PIC_FAILED)
+ 		DrawPictureIn(g, v, picL, picT, picR, picB);
+ 	else
+@@ -2062,8 +2127,9 @@ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ 	for (int32 i = 0; i < g.numCards; i++) {
+ 		const auto &c = g.cards[i];
+ 		const OrthrosMods::Extension *e = OrthrosMods::GetExtension(g.extension[c.item]);
+-		OrthrosMmo::DebugAppend("%s[\"%s\",%.0f,%.0f,%.0f,%.0f,%d,\"%s\",[%.0f,%.0f,%.0f,%.0f]]", i ? "," : "", name(c.item), c.left, c.top, c.right,
+-		                        c.bottom, g.favourite[c.item] ? 1 : 0, e ? e->id : "", c.star.left, c.star.top, c.star.right, c.star.bottom);
++		OrthrosMmo::DebugAppend("%s[\"%s\",%.0f,%.0f,%.0f,%.0f,%d,\"%s\",[%.0f,%.0f,%.0f,%.0f],%d]", i ? "," : "", name(c.item), c.left, c.top,
++		                        c.right, c.bottom, g.favourite[c.item] ? 1 : 0, e ? e->id : "", c.star.left, c.star.top, c.star.right, c.star.bottom,
++		                        Equipped(g, c.item) ? 1 : 0);
+ 	}
+ 	// (the cards' first items, a heading "#<id>"; the favourites; the extension filter — its option in force, its button,
+ 	// its options as last drawn)
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index d9c31bae..2d45f38b 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -10,7 +10,7 @@
+ //     notches adding up), the scrollbar dragged, the arrows, Page Up/Down, Home/End (the selected card kept in view),
+ //     in real time whatever the frame rate; the lines cut at the grid's edges, top and bottom (a GL scissor: nothing
+ //     over the tabs nor the footer);
+-//   - one selection, lit (its ground green, a pink frame, the caller's texts lit): the card under the mouse — when it
++//   - one selection, lit (its ground lightened, a pink frame, the caller's texts lit): the card under the mouse — when it
+ //     moves, or the grid glides under it after the wheel —, or the keys' (the arrows… move it, the mouse takes it back
+ //     when it moves); Enter and the caller's keys (the garage's C) act on it, a click on a card chooses it;
+ //   - still cards (since API version 3, the owner's wish of 2026-11-30): no model turning in a card, none asked for the
+@@ -43,7 +43,12 @@
+ //         extension only, in every tab, with the search and the choices (an order, a filter) as they are, the
+ //         favourites' heading too; kept for the session as the tab;
+ //   - the selection a card's place, an item shown twice (its favourite's copy) lit once: the one under the mouse or the
+-//     keys'.
++//     keys';
++//   - equipped items green (since API version 7, the owner's wish of 2026-11-30; Spec::equipped: the weapons carried,
++//     the skin worn, the tuning parts fitted, the vehicle the player is in): the card's ground and its picture's
++//     ground green instead of the menus' blue — the only meaning green has on a card: the selection is the pink frame
++//     and a lightened ground —; what is special about an item in blue under its figures, the vehicles' and the weapons'
++//     alike (DrawNotes).
+ // The caller owns the list over the game (OrthrosExtras::List, draw/key/click/wheel/closed: orthros_extras.h) and
+ // calls the grid from it — the garage keeps a view of its own beside the grid (its list). docs: /tmp's cards-api.md,
+ // docs/browser-ports.md.
+@@ -63,8 +68,9 @@ namespace Cards
+ 	// Grid::search). 5: the card under the mouse selected again (Draw's `moved`), the selection always lit and framed
+ 	// (card's `lit`; `keyed` gone), still. 6: favourites (Spec::id, Spec::favourites; their heading first in the first
+ 	// tab, an item shown twice: Grid::at the card selected) and extensions (Spec::extension: badges, the filter), the tab
+-	// shown no longer underlined.
+-	enum { VERSION = 6 };
++	// shown no longer underlined. 7: equipped items green (Spec::equipped), the selection lightened instead of green,
++	// the blue notes under a card the module's (DrawNotes).
++	enum { VERSION = 7 };
+ 
+ 	enum { MAX_TABS = 24, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24, MAX_FILTERS = 26 };
+ 	// (the module's own headings, after the caller's ids: the favourites', and every item's after them)
+@@ -144,6 +150,9 @@ namespace Cards
+ 		// The extension an item comes from (OrthrosMods' extensions.dat id, the item's data's — vehicles.dat's, skins.dat's
+ 		// —; nil or "": the game's own): its card's badge, the "Extension" filter. Nil: neither.
+ 		const char *(*extension)(int32 item);
++		// (API version 7) An item the player has now — a weapon carried, the skin worn, a part fitted, the vehicle he is
++		// in —: its card green (nil: none).
++		bool (*equipped)(int32 item);
+ 	};
+ 
+ 	struct Box { float left, top, right, bottom; };
+@@ -289,6 +298,11 @@ namespace Cards
+ 	void DrawName(wchar *text, float left, float right, float y, float scale = 1.0f);
+ 	// a word in the middle of a picture's place: its model on its way ("Loading..."), or none ("No preview").
+ 	void DrawWaiting(float left, float top, float right, float bottom, bool failed, float scale);
++	// what is special about an item, under its figures: `n` short notes (the game's text) one after the other, " - "
++	// between them, in at most two lines from `y` (units), narrowed to fit (down to two thirds), the HUD's blue, centred
++	// between left and right (pixels); the number of notes drawn (those that fit).
++	enum { MAX_NOTES = 12, NOTE_SIZE = 48 };
++	int32 DrawNotes(const wchar (*items)[NOTE_SIZE], int32 n, float left, float right, float y);
+ 
+ 	// The shared world's test commands (?mmotest), every grid's: "cardsease <ms>|off" — the glide's time constant held
+ 	// (the checks follow the glide at a few frames a second) — true if `cmd` is one.
+@@ -300,7 +314,7 @@ namespace Cards
+ 	// "search":{"text" (UTF-8),"focused","results","hidden","field":[l,t,r,b],"clear":[l,t,r,b]} (a grid with words),
+ 	// and "place":[l,t,r,b],"placeOf":name unless the caller writes its own (`place`
+ 	// false: the garage's, its list's or its grid's) — `name` an item's (for the cards and placeOf). Since API version
+-	// 6 each card [name,l,t,r,b,favourite (0/1),extension id ("" the game's own),[star l,t,r,b]], the cards' first
++	// 6 each card [name,l,t,r,b,favourite (0/1),extension id ("" the game's own),[star l,t,r,b],equipped (0/1, API 7)], the cards' first
+ 	// items ("first": their names, a heading "#<id>" — "#favourites", "#all" the module's), the favourites ("favourites":
+ 	// names) and the filter ("filter":{"value" ("all", "native" or an id),"shown","open","button":[l,t,r,b],
+ 	// "options":[[value,count,l,t,r,b]…]}).
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+index 1b3c2688..498ff16d 100644
+--- a/src/extras/orthros_dressing.cpp
++++ b/src/extras/orthros_dressing.cpp
+@@ -72,9 +72,10 @@ static void Chosen(int32 i);
+ static void Find(int32 i, Cards::Words &w);
+ static const char *SkinName(int32 i);
+ static const char *SkinExtension(int32 i) { return OrthrosMmo::Skins_Extension(i); }
++static bool SkinWorn(int32 i);
+ static Cards::Spec spec = {
+ 	0, ARRAY_SIZE(tabNames), tabNames, ARRAY_SIZE(choices), choices, 99.0f, 125.0f, PICTURE_H, 20.0f, 0.0f,
+-	Order, Heading, nil, nil, Card, Model, Render, nil, Chosen, Find, SkinName, "dressing", SkinExtension,
++	Order, Heading, nil, nil, Card, Model, Render, nil, Chosen, Find, SkinName, "dressing", SkinExtension, SkinWorn,
+ };
+ static Cards::Grid grid(&spec);
+ 
+@@ -156,17 +157,14 @@ Card(int32 i, float left, float right, float top, bool lit)
+ 	char line[64];
+ 	OrthrosMmo::Skins_Label(OrthrosMmo::Skins_Model(i), text, ARRAY_SIZE(text));
+ 	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 1.5f, 1.0f);
+-	// (its category and gender; the one worn said so)
++	// (its category and gender — the one worn: its card green, orthros_cards.h's "equipped")
+ 	const int32 c = OrthrosMmo::Skins_Category(i), lang = French() ? 1 : 0;
+-	if (i == dressing.current)
+-		snprintf(line, sizeof(line), "%s", Tr("Worn", "Porté"));
+-	else
+-		snprintf(line, sizeof(line), "%s  -  %s", c >= 0 && c + 1 < (int32)ARRAY_SIZE(tabNames) ? tabNames[c + 1][lang] : "",
+-		         OrthrosMmo::Skins_Female(i) ? Tr("woman", "femme") : Tr("man", "homme"));
++	snprintf(line, sizeof(line), "%s  -  %s", c >= 0 && c + 1 < (int32)ARRAY_SIZE(tabNames) ? tabNames[c + 1][lang] : "",
++	         OrthrosMmo::Skins_Female(i) ? Tr("woman", "femme") : Tr("man", "homme"));
+ 	GameText(line, text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(W(0.29f), Y(0.6f));
+-	CFont::SetColor(i == dressing.current ? CRGBA(97, 194, 247, 255) : lit ? CRGBA(255, 255, 255, 255) : CRGBA(185, 185, 185, 255));
++	CFont::SetColor(lit ? CRGBA(255, 255, 255, 255) : CRGBA(185, 185, 185, 255));
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(right - left);
+ 	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 15.0f), text);
+@@ -304,9 +302,17 @@ DressingProcess()
+ 	Cards::Process(grid);
+ }
+ 
++// (the skin the player wears: its card green)
++static bool
++SkinWorn(int32 i)
++{
++	return i >= 0 && i == dressing.current;
++}
++
+ static void
+ Draw(void)
+ {
++	dressing.current = Worn(); // (the one worn now: its card green)
+ 	float mx, my;
+ 	const bool moved = Cards::MouseMoved(grid, &mx, &my);
+ 	Cards::Draw(grid, Cards::ChoicesLeft(), mx, my, moved);
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 3af6e2b6..6c2ded1e 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -143,7 +143,7 @@ enum {
+ // (Orthros' special vehicles, orthros_aircraft.cpp: their notes told by their handling — past 32 bits)
+ static const uint64 N_PLANE = 1ull << 31, N_VTOL = 1ull << 32, N_QUAD = 1ull << 33;
+ static const struct { uint64 bit; const char *id, *en, *fr, *shortEn, *shortFr; bool mission; } notes[] = {
+-	{ N_PLANE, "plane", "Plane: put on the airport's runway (W/S throttle, mouse or arrows to fly)", "Avion : posé sur la piste de l'aéroport (Z/S gaz, souris ou flèches pour piloter)", "Plane (runway)", "Avion (piste)", false },
++	{ N_PLANE, "plane", "Plane: W/S throttle, mouse or arrows to fly", "Avion : Z/S gaz, souris ou flèches pour piloter", "Plane (W/S throttle)", "Avion (Z/S : gaz)", false },
+ 	{ N_VTOL, "vtol", "Vertical take-off: Shift turns its nozzles", "Décollage vertical : Maj oriente les tuyères", "Vertical take-off (Shift)", "Décollage vertical (Maj)", false },
+ 	{ N_QUAD, "quad", "Quad: four wheels, ridden astride", "Quad : quatre roues, à califourchon", "Quad", "Quad", false },
+ 	{ N_ROCKETS, "rockets", "Armed: machine gun and rockets", "Armé : mitrailleuse et roquettes", "Gun and rockets", "Mitrailleuse et roquettes", false },
+@@ -561,7 +561,7 @@ static struct {
+ 	float selectedPlace[4]; // (the selected row's — or card's — place as last drawn, in pixels: the checks' mouse goes there)
+ 	int32 placeOf = -1;     // (the vehicle drawn there)
+ 	int8 seats[MAX_VEHICLES]; // (each vehicle's, known from its model once its picture or preview was made)
+-	struct { char model[16]; int32 index = -1; bool ok; float pos[3]; } last;
++	struct { char model[16]; int32 index = -1; bool ok; float pos[3]; int32 tries; } last;
+ } garage;
+ 
+ // The grid (orthros_cards.h): a tab — 0 every vehicle, 1 + a kind its vehicles —, an order — by name or top speed —, a
+@@ -576,6 +576,7 @@ static void Choose(int32 v);
+ static void GridWords(int32 v, Cards::Words &w);
+ static const char *VehicleModelName(int32 v);
+ static const char *VehicleExtension(int32 v);
++static bool VehicleEquipped(int32 v);
+ // (a card 114 units high — the cards' module's 98 and two lines under its figures: what is special about it)
+ static const float CARD_H = 114.0f;
+ static const char *const sortNames[2][2] = { { "Name", "Nom" }, { "Top speed", "Vitesse" } };
+@@ -583,7 +584,7 @@ static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 2, sortName
+ static Cards::Spec gridSpec = { // (its counts once the vehicles are known: KnowVehicles)
+ 	0, 0, (const char *const (*)[2])tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, 35.0f, 0.0f,
+ 	GridOrder, GridHeading, nil, nil, GridCard, GridModel, GridRender, GridSelected, Choose, GridWords,
+-	VehicleModelName, "garage", VehicleExtension,
++	VehicleModelName, "garage", VehicleExtension, VehicleEquipped,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
+@@ -1201,8 +1202,64 @@ Tell(const char *en, const char *fr)
+ 	CHud::SetHelpMessage(text, true);
+ }
+ 
++// (a long vehicle — a plane: its wings wide —, ahead of the player: its nose away from him, its nearest part 2 m past his
++// front (`ahead`: his vehicle's front), tried 4 m further each time up to 50 m, straight ahead, then turned 45° and 90°
++// either way; a place taken when its whole shape is clear — its box sampled every 2.5 m, a sphere of 0.9 m at 1.6 m
++// and at 3.2 m above the ground there, none touching a building, a vehicle or an object (the world's collisions:
++// CWorld::TestSphereAgainstWorld) —, on dry ground nowhere 1.5 m higher or lower than under its middle. Its middle's
++// place, its heading and the ground there; false: no such place)
++static bool
++ClearPlaceAhead(CVehicle *vehicle, const CVector &from, const CVector &forward, float ahead, CVector *out, float *outHeading, float *outGround)
++{
++	const CColModel *col = vehicle->GetColModel();
++	const CVector bmin = col ? col->boundingBox.min : CVector(-5.0f, -5.0f, 0.0f), bmax = col ? col->boundingBox.max : CVector(5.0f, 5.0f, 2.0f);
++	static const float turns[] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f };
++	const float base = atan2f(-forward.x, forward.y);
++	for (float extra = 0.0f; extra <= 48.0f; extra += 4.0f)
++		for (float turn : turns) {
++			garage.last.tries++;
++			const float h = base + DEGTORAD(turn), c = cosf(h), sn = sinf(h);
++			// (its box's axes in the world: its right (cos h, sin h), its forward (-sin h, cos h))
++			const CVector right(c, sn, 0.0f), fwd(-sn, c, 0.0f);
++			// (its nearest corner to the player 2 m past his front, along his forward)
++			float nearest = 1e9f;
++			for (int32 k = 0; k < 4; k++) {
++				const CVector corner = right * (k & 1 ? bmax.x : bmin.x) + fwd * (k & 2 ? bmax.y : bmin.y);
++				nearest = Min(nearest, DotProduct(corner, forward));
++			}
++			const CVector middle = from + forward * (ahead + 2.0f + extra - nearest);
++			bool foundMiddle = false;
++			const float ground = CWorld::FindGroundZFor3DCoord(middle.x, middle.y, from.z + 8.0f, &foundMiddle);
++			if (!foundMiddle || Abs(ground - from.z) > 6.0f)
++				continue;
++			bool clear = true;
++			for (float x = bmin.x + 0.5f; x <= bmax.x - 0.4f && clear; x += 2.5f)
++				for (float y = bmin.y + 0.5f; y <= bmax.y - 0.4f && clear; y += 2.5f) {
++					const CVector at = middle + right * x + fwd * y;
++					bool found = false;
++					const float z = CWorld::FindGroundZFor3DCoord(at.x, at.y, ground + 6.0f, &found);
++					float waterZ;
++					if (!found || Abs(z - ground) > 1.5f || (CWaterLevel::GetWaterLevel(at.x, at.y, ground + 2.0f, &waterZ, true) && waterZ > z))
++						clear = false;
++					else {
++						static const float above[] = { 1.6f, 3.2f };
++						for (float a : above)
++							if (CWorld::TestSphereAgainstWorld(CVector(at.x, at.y, ground + a), 0.9f, nil, true, true, false, true, false, false))
++								clear = false;
++					}
++				}
++			if (!clear)
++				continue;
++			*out = middle;
++			*outHeading = h;
++			*outGround = ground;
++			return true;
++		}
++	return false;
++}
++
+ // (in front of the player — of the player's vehicle —, its driver's side turned to him; on the ground there, on the
+-// water where there is water above it)
++// water where there is water above it; a plane, its nose away from him, where it is clear: ClearPlaceAhead)
+ static bool
+ Spawn(int32 v)
+ {
+@@ -1223,15 +1280,9 @@ Spawn(int32 v)
+ 	if (!CStreaming::HasModelLoaded(model))
+ 		return false;
+ 	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
+-	// (a plane: on the airport's runway, the player at its controls — orthros_aircraft.cpp)
+-	if (const int32 placed = PlacePlane(model, garage.colour1, garage.colour2)) {
+-		if (placed > 0) {
+-			CStats::CheatedCount += 1000;
+-			CPad::bHasPlayerCheated = true;
+-			garage.last.ok = true;
+-		}
+-		return placed > 0;
+-	}
++	// (a plane — Orthros' planes, orthros_aircraft.h: their handling's flag — put ahead as any vehicle, where its whole
++	// shape is clear: ClearPlaceAhead)
++	const bool plane = PlanePower(model) >= 0.0f;
+ 
+ 	CVehicle *base = ped->InVehicle() ? ped->m_pMyVehicle : nil;
+ 	CVector from = base ? base->GetPosition() : ped->GetPosition();
+@@ -1258,16 +1309,27 @@ Spawn(int32 v)
+ 	if (vehicle == nil)
+ 		return false;
+ 
+-	bool found = false;
+-	const float groundZ = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, from.z + 3.0f, &found);
+-	float waterZ = -100.0f;
+-	const bool water = CWaterLevel::GetWaterLevel(pos.x, pos.y, from.z + 3.0f, &waterZ, true) && (!found || waterZ > groundZ);
+-	if (water)
+-		pos.z = waterZ + (vehicle->IsBoat() ? 0.5f : vehicle->GetDistanceFromCentreOfMassToBaseOfModel());
+-	else
+-		pos.z = (found ? groundZ : from.z - 1.0f) + vehicle->GetDistanceFromCentreOfMassToBaseOfModel() + 0.1f;
+-	// (its forward to the player's left: its left side, the driver's, faces him)
+-	vehicle->SetHeading(atan2f(-forward.x, forward.y) + HALFPI);
++	bool found = false, water = false;
++	float heading = atan2f(-forward.x, forward.y) + HALFPI; // (its forward to the player's left: its left side, the driver's, faces him)
++	if (plane) {
++		float ground;
++		garage.last.tries = 0;
++		if (!ClearPlaceAhead(vehicle, from, forward, ahead, &pos, &heading, &ground)) {
++			delete vehicle;
++			Tell("No room ahead for that plane: try in an open place", "Pas assez de place devant vous pour cet avion : essayez dans un endroit dégagé");
++			return false;
++		}
++		pos.z = ground + vehicle->GetDistanceFromCentreOfMassToBaseOfModel() + 0.2f;
++	} else {
++		const float groundZ = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, from.z + 3.0f, &found);
++		float waterZ = -100.0f;
++		water = CWaterLevel::GetWaterLevel(pos.x, pos.y, from.z + 3.0f, &waterZ, true) && (!found || waterZ > groundZ);
++		if (water)
++			pos.z = waterZ + (vehicle->IsBoat() ? 0.5f : vehicle->GetDistanceFromCentreOfMassToBaseOfModel());
++		else
++			pos.z = (found ? groundZ : from.z - 1.0f) + vehicle->GetDistanceFromCentreOfMassToBaseOfModel() + 0.1f;
++	}
++	vehicle->SetHeading(heading);
+ 	vehicle->SetPosition(pos);
+ 	vehicle->SetStatus(STATUS_ABANDONED);
+ 	vehicle->m_nDoorLock = CARLOCK_UNLOCKED;
+@@ -1425,10 +1487,11 @@ static int32 TuneModel(int32 item, int32 use);
+ static void TuneRender(int32 item, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void TuneChosen(int32 item);
+ static void TuneWords(int32 item, Cards::Words &w);
++static bool TuneEquipped(int32 item);
+ static const float TUNE_CARD_H = 72.0f;
+ static Cards::Spec tuneSpec = {
+ 	0, 0, (const char *const (*)[2])tuneTabNames, 0, nil, 0.0f, TUNE_CARD_H, 0.0f, 35.0f, 0.0f,
+-	TuneOrder, TuneHeading, nil, nil, TuneCard, TuneModel, TuneRender, nil, TuneChosen, TuneWords,
++	TuneOrder, TuneHeading, nil, nil, TuneCard, TuneModel, TuneRender, nil, TuneChosen, TuneWords, nil, nil, nil, TuneEquipped,
+ };
+ static Cards::Grid tuneCards(&tuneSpec);
+ // (the vehicle the pictures show: its model, its garage index, its tuning then — another, or its parts changed: the
+@@ -1949,8 +2012,13 @@ DrawList(float mx, float my, bool moved)
+ 		// (the mouse moved over it: selected)
+ 		if (moved && mx >= rowLeft && mx <= rowRight && my >= top && my <= bottom)
+ 			Select(v);
++		// (the vehicle the player is in green, as its card; the selected row lightened and edged pink — green is never the
++		// selection's)
++		if (VehicleEquipped(v))
++			CSprite2d::DrawRect(CRect(rowLeft, top, rowRight, bottom), CRGBA(20, 110, 60, 215));
+ 		if (v == cards.selected) {
+-			CSprite2d::DrawRect(CRect(rowLeft, top, rowRight, bottom), GREEN);
++			CSprite2d::DrawRect(CRect(rowLeft, top, rowRight, bottom), VehicleEquipped(v) ? CRGBA(45, 160, 95, 230) : CRGBA(78, 86, 112, 215));
++			CSprite2d::DrawRect(CRect(rowLeft, top, rowLeft + Max(2.0f, W(1.5f)), bottom), PINK);
+ 			garage.selectedPlace[0] = rowLeft;
+ 			garage.selectedPlace[1] = top;
+ 			garage.selectedPlace[2] = rowRight;
+@@ -2156,8 +2224,8 @@ DrawPreview(void)
+ static const float BUTTONS_T = 16.0f, BUTTONS_H = 14.0f, PICTURE_T = 2.0f, PICTURE_H = 45.0f, FIGURE_ROW = 7.5f;
+ static const char *const viewNames[NUM_VIEWS][2] = { { "Grid", "Grille" }, { "List", "Liste" }, { "Tuning", "Tuning" } };
+ 
+-// (what is special about a vehicle under its card's figures, short, in at most two lines from `y` (units): its notes
+-// one after the other — a line broken between two —, narrowed to fit; none, nothing)
++// (what is special about a vehicle under its card's figures, short, in at most two lines from `y` (units) — the cards'
++// module's notes, the weapons' too —; none, nothing)
+ static void
+ DrawNotes(int32 v, float left, float right, float y)
+ {
+@@ -2165,63 +2233,18 @@ DrawNotes(int32 v, float left, float right, float y)
+ 	if (special == 0)
+ 		return;
+ 	const int32 lang = French() ? 1 : 0;
+-	enum { MAX_LINE = 160 };
+-	wchar items[ARRAY_SIZE(notes)][48], sep[8];
+-	uint64 bits[ARRAY_SIZE(notes)];
+-	int32 n = 0, placed = 0;
++	wchar items[Cards::MAX_NOTES][Cards::NOTE_SIZE];
++	uint64 bits[Cards::MAX_NOTES];
++	int32 n = 0;
+ 	for (const auto &note : notes)
+-		if (special & note.bit) {
++		if ((special & note.bit) && n < Cards::MAX_NOTES) {
+ 			bits[n] = note.bit;
+-			GameText(lang ? note.shortFr : note.shortEn, items[n++], ARRAY_SIZE(items[0]));
+-		}
+-	GameText(" - ", sep, ARRAY_SIZE(sep));
+-	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+-	// (the widest scale — narrowed a step at a time, down to two thirds — that fits them in two lines)
+-	const float room = right - left, sy = Y(0.52f);
+-	float sx = W(0.25f);
+-	wchar lines[2][MAX_LINE];
+-	for (int32 tries = 0; tries < 8; tries++, sx *= 0.94f) {
+-		CFont::SetScale(sx, sy);
+-		int32 line = 0, len = 0;
+-		lines[0][0] = lines[1][0] = 0;
+-		bool fits = true;
+-		placed = 0;
+-		for (int32 i = 0; i < n && fits; i++) {
+-			wchar try_[MAX_LINE];
+-			int32 k = 0;
+-			for (int32 j = 0; j < len; j++)
+-				try_[k++] = lines[line][j];
+-			if (len > 0)
+-				for (int32 j = 0; sep[j] && k < MAX_LINE - 1; j++)
+-					try_[k++] = sep[j];
+-			for (int32 j = 0; items[i][j] && k < MAX_LINE - 1; j++)
+-				try_[k++] = items[i][j];
+-			try_[k] = 0;
+-			if (CFont::GetStringWidth(try_, true) <= room || len == 0) {
+-				memcpy(lines[line], try_, (k + 1) * sizeof(wchar));
+-				len = k;
+-				fits = CFont::GetStringWidth(try_, true) <= room;
+-				placed = i + 1;
+-			} else if (line == 0) {
+-				line = 1;
+-				len = 0;
+-				i--;
+-			} else
+-				fits = false;
++			GameText(lang ? note.shortFr : note.shortEn, items[n++], Cards::NOTE_SIZE);
+ 		}
+-		if (fits || tries == 7)
+-			break;
+-	}
+ 	// (the notes drawn, the checks': those that fitted)
++	const int32 placed = Cards::DrawNotes(items, n, left, right, y);
+ 	for (int32 i = 0; i < placed; i++)
+ 		garage.noted[v] |= bits[i];
+-	CFont::SetColor(CYAN);
+-	CFont::SetCentreOn();
+-	CFont::SetCentreSize(right - left);
+-	for (int32 l = 0; l < 2; l++)
+-		if (lines[l][0])
+-			CFont::PrintString((left + right) / 2.0f, Y(y + l * 7.0f), lines[l]);
+-	CFont::SetCentreOff();
+ }
+ 
+ // (under a card's picture: the colour's hint on the lit one — C acts on it —, its name, its mass and seats, its
+@@ -2281,11 +2304,21 @@ GridCard(int32 v, float left, float right, float top, bool lit)
+ 	DrawNotes(v, left + W(4.0f), right - W(4.0f), y + FIGURE_ROW + 1.0f);
+ }
+ 
+-// (a tuning card: the option's name, and what it is on the vehicle — on it now, or the kind's "none")
++// (a part on the vehicle now — its kind's "none" when that kind has none —: its card green, orthros_cards.h's
++// "equipped")
++static bool
++TuneEquipped(int32 item)
++{
++	CVehicle *veh = TuneVehicle();
++	int32 slot, option;
++	TuneItem(item, &slot, &option);
++	return veh && OrthrosExtras::TuningGet(veh, slot) == option;
++}
++
++// (a tuning card: the option's name, and what a click does — nothing said of one on the vehicle: its card is green)
+ static void
+ TuneCard(int32 item, float left, float right, float top, bool lit)
+ {
+-	CVehicle *veh = TuneVehicle();
+ 	int32 slot, option;
+ 	TuneItem(item, &slot, &option);
+ 	char name[64];
+@@ -2293,12 +2326,12 @@ TuneCard(int32 item, float left, float right, float top, bool lit)
+ 	wchar text[64];
+ 	GameText(name, text, ARRAY_SIZE(text));
+ 	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
+-	const bool on = veh && OrthrosExtras::TuningGet(veh, slot) == option;
+-	GameText(on ? Tr("On the vehicle", "Sur le véhicule") : option == 0 ? Tr("Takes it off", "La retire")
+-	                                                                     : Tr("Click: fit it", "Clic : la poser"), text, ARRAY_SIZE(text));
++	if (TuneEquipped(item))
++		return;
++	GameText(option == 0 ? Tr("Takes it off", "La retire") : Tr("Click: fit it", "Clic : la poser"), text, ARRAY_SIZE(text));
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(W(0.26f), Y(0.54f));
+-	CFont::SetColor(on ? CYAN : lit ? WHITE : GREY);
++	CFont::SetColor(lit ? WHITE : GREY);
+ 	CFont::SetCentreOn();
+ 	CFont::SetCentreSize(right - left);
+ 	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
+@@ -2421,6 +2454,23 @@ GarageTestCommand(const char *cmd)
+ 			Cards::Show(tuneCards, tuneBase[tunePick[0]] + tunePick[1]);
+ 		return true;
+ 	}
++	if (strcmp(cmd, "garageboard") == 0) {
++		// (the player at the wheel of the last vehicle made, near where it was made — the checks' flights: the game's
++		// enter key walks him to it, slowly at their frame rates)
++		CPlayerPed *ped = FindPlayerPed();
++		const CVector made(garage.last.pos[0], garage.last.pos[1], garage.last.pos[2]);
++		CVehicle *found = nil;
++		for (int32 i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0 && garage.last.ok && found == nil; i--) {
++			CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
++			if (vehicle && vehicle->GetModelIndex() == garage.last.index && (vehicle->GetPosition() - made).Magnitude() < 10.0f)
++				found = vehicle;
++		}
++		if (ped && found && !ped->InVehicle() && found->pDriver == nil) {
++			ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, found);
++			ped->WarpPedIntoCar(found);
++		}
++		return true;
++	}
+ 	if (strcmp(cmd, "garagecolour") == 0) {
+ 		NextColour();
+ 		return true;
+@@ -2451,6 +2501,14 @@ VehicleModelName(int32 v)
+ 	return v >= 0 && v < numVehicles ? vehicles[v].model : "";
+ }
+ 
++// (the vehicle the player is in: its card green — orthros_cards.h's "equipped")
++static bool
++VehicleEquipped(int32 v)
++{
++	CVehicle *veh = gGameState == GS_PLAYING_GAME ? FindPlayerVehicle() : nil;
++	return veh && v >= 0 && v < numVehicles && data.model[v] == veh->GetModelIndex();
++}
++
+ // (the extension a vehicle comes from: its vehicles.dat line's, "" the game's own)
+ static const char *
+ VehicleExtension(int32 v)
+@@ -2517,12 +2575,12 @@ GarageDebug()
+ 		Colours(cards.selected, &colour1, &colour2);
+ 	OrthrosMmo::DebugAppend(",\"garage\":{\"open\":%s,\"listOpen\":%s,\"rows\":%d,\"vehicles\":%d,\"first\":%d,\"visible\":%d,"
+ 	                        "\"selected\":\"%s\",\"preview\":\"%s\",\"cached\":%d,\"colours\":[%d,%d],\"place\":[%.0f,%.0f,%.0f,%.0f],"
+-	                        "\"placeOf\":\"%s\",\"screen\":[%d,%d],\"pending\":\"%s\",\"last\":{\"model\":\"%s\",\"index\":%d,\"ok\":%s,\"pos\":[%.2f,%.2f,%.2f],\"here\":%d}",
++	                        "\"placeOf\":\"%s\",\"screen\":[%d,%d],\"pending\":\"%s\",\"last\":{\"model\":\"%s\",\"index\":%d,\"ok\":%s,\"pos\":[%.2f,%.2f,%.2f],\"here\":%d,\"tries\":%d}",
+ 	                        garage.open ? "true" : "false", IsCheatListOpen() ? "true" : "false", garage.numRows, count, garage.first,
+ 	                        garage.visibleRows, cards.selected >= 0 ? vehicles[cards.selected].model : "", states[PreviewState()], cached,
+ 	                        colour1, colour2, garage.selectedPlace[0], garage.selectedPlace[1], garage.selectedPlace[2],
+ 	                        garage.selectedPlace[3], garage.placeOf >= 0 ? vehicles[garage.placeOf].model : "", (int)SCREEN_WIDTH, (int)SCREEN_HEIGHT, pending.v >= 0 ? vehicles[pending.v].model : "", garage.last.model, garage.last.index,
+-	                        garage.last.ok ? "true" : "false", garage.last.pos[0], garage.last.pos[1], garage.last.pos[2], here);
++	                        garage.last.ok ? "true" : "false", garage.last.pos[0], garage.last.pos[1], garage.last.pos[2], here, garage.last.tries);
+ 	// (the grid: its view, tab and order; the pictures made, those of the cards shown; the cards shown, the tabs and the
+ 	// buttons as last drawn — in pixels, the checks' mouse goes there)
+ 	Cards::Debug(cards, VehicleModelName, false);
+diff --git a/src/extras/orthros_weapons.cpp b/src/extras/orthros_weapons.cpp
+index 333e7387..c420a0a9 100644
+--- a/src/extras/orthros_weapons.cpp
++++ b/src/extras/orthros_weapons.cpp
+@@ -113,6 +113,7 @@ static const char *const kinds[TOTAL_WEAPON_SLOTS][2][2] = {
+ enum { ORTHROS_NAME_SIZE = 40 };
+ static struct OrthrosWeapon {
+ 	char id[24], en[ORTHROS_NAME_SIZE], fr[ORTHROS_NAME_SIZE], extension[16];
++	bool hidden;
+ 	int16 ammo, launcherRounds;
+ 	int8 special;
+ } orthrosWeapons[NUM_ORTHROS_WEAPONTYPES];
+@@ -127,6 +128,13 @@ Orthros(int32 type)
+ 	return w->id[0] ? w : nil;
+ }
+ 
++bool
++WeaponHidden(int32 type)
++{
++	const OrthrosWeapon *w = Orthros(type);
++	return w && w->hidden;
++}
++
+ const char *
+ WeaponExtension(int32 type)
+ {
+@@ -386,7 +394,7 @@ DrawWeaponIcon(int32 type, float left, float top, float right, float bottom, uin
+ // columns (its model by its name), then key=value fields — model=<id> (6500-6699: past the game's numbers, MODELINFOSIZE raised), txd=<its
+ // dictionary> (its model's name by default: its icon the texture named after the model), ifp=<the animations' file
+ // its model needs, the IDE's, or null>, draw=<its draw distance>; base=, sound=, ammo=, rounds=, en=, fr=, ext= (its
+-// extension: the arsenal's badge and filter), special=
++// extension: the arsenal's badge and filter), hidden=1 (never offered by the arsenal), special=
+ // (below) —. '#' a comment, ENDWEAPONDATA the end.
+ enum { MAX_WORDS = 48 };
+ static char weaponsText[96 * 1024];
+@@ -555,6 +563,9 @@ LoadOrthrosWeapons()
+ 			OrthrosName(value, w.fr);
+ 		if ((value = Field(words, n, "ext"))) // (the game or pack it comes from: the arsenal's badge and filter)
+ 			strncpy(w.extension, value, sizeof(w.extension) - 1);
++		// (hidden=1: never offered by the arsenal — its grid, its search —, a weapon all the same — kept in a save, in a
++		// shared world, by its type —; the owner's choice, 2026-11-30: the dildos)
++		w.hidden = (value = Field(words, n, "hidden")) && value[0] == '1';
+ 		if ((value = Field(words, n, "special")))
+ 			w.special = strcmp(value, "launcher") == 0 ? WEAPONSPECIAL_GRENADE_LAUNCHER :
+ 			            strcmp(value, "flare") == 0     ? WEAPONSPECIAL_FLARE :
+diff --git a/src/extras/orthros_weapons.h b/src/extras/orthros_weapons.h
+index d41f6c75..a20dae65 100644
+--- a/src/extras/orthros_weapons.h
++++ b/src/extras/orthros_weapons.h
+@@ -55,6 +55,9 @@ namespace OrthrosExtras
+ 	// The extension it comes from (its weapons.dat line's ext=: the game or pack — the arsenal's badge and filter,
+ 	// orthros_cards.h —), "" for the game's own.
+ 	const char *WeaponExtension(int32 type);
++	// Hidden from the arsenal (its weapons.dat line's hidden=1): never offered — its grid, its search —, a weapon all the
++	// same (a save, a shared world, a pickup, the inventory keep it by its type). The game's own: none hidden.
++	bool WeaponHidden(int32 type);
+ 	int32 WeaponNamed(const char *id);
+ 	// Its own model: the one the game gives the weapon to (a pickup of it gives it; the remote grenades' is their
+ 	// second, `bomb`), -1 if none (the fists).
