@@ -1276,6 +1276,11 @@ top of `-plus-r23`'s (2026-11-30), with the page's `src/web/keyboard-layout.js` 
 and standing the player up at its end — Vice Extended's rolls chain while the keys are held) on top of `-plus-r24`'s
 (2026-11-30). Checked by the session on the same tree (`freemove` 15/15 twice, `freevext` 9/9).
 
+`revc-web-e312f97-plus-r26` adds `revc-orthros-more-cars.patch` (86 vehicles more: roles and patrols, wheels under
+`wheel_*_dummy`, 256 handlings, `NUMCOLMODELS` 5000 — "More cars" below) on top of `-plus-r25`'s (2026-11-30); the
+version's files from `build/2026-11-30-r23-more-cars/` (the mods', the special vehicles' and the more cars'
+fragments: 146 vehicles added, the garage's 246).
+
 `revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
 the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
 them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
@@ -1570,7 +1575,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r25` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r26` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
