@@ -1265,6 +1265,19 @@ is drawn"), under `ORTHROS_EXTRAS` — the menu's slider and an ini file's value
 `src/extras/orthros_render.cpp` (the test commands `render` and `view`, the state key `render`). Nothing read at the
 start.
 
+`revc-orthros-cards-hover.patch` (2026-11-30) applies after `-plus-r16`'s eighteen patches (checked on a fresh copy of
+the pinned sources; not yet in a release): the owner's precision on the still cards — "quand j'ai dit retirer les
+animations de la grille, je voulais dire le truc qui fait tourner les objets. Mais le fait que ça mette en couleur ce
+qu'on survole, faut garder ça, avec le C pour changer de couleur et tout, sinon on comprend pas bien ce qu'on
+survole" —: in every grid the card under the mouse selected and lit again, the cards still (the cards' API version 4,
+below). `orthros_cards.h/.cpp` and the three grids' card drawing and `Cards::Draw` call; all under `ORTHROS_EXTRAS`,
+nothing read at the start. Checked on its build with `mmo-check`: `--scenario vehicles,dressing,scroll,arsenal` (every
+hover check passed — the card selected and framed, its picture's pixels still, no picture made nor model asked, C on the
+hovered vehicle —; B's page crashed once in WebAssembly when joining again at the arsenal's end, not seen again in the
+two runs after), `--scenario scroll,arsenal` (25/25, 223 s: the wheel's glide selecting under the still mouse, a cut
+card hovered, the join again), `--scenario freevehicles,freearsenal --width 1280 --height 720` (22/22, 165 s;
+photographs in `data/proof/vice-city-cards-hover-2026-11-30/`).
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1440,11 +1453,11 @@ the page starts it as any re3 version (no `modes`).
     a line as fit the screen's width; above them the tabs, every vehicle ("All", by kind under the kinds' headings) or
     one kind (a click, Tab and Shift+Tab), and the order, by name or by top speed (S, or the "Sort" buttons: land
     vehicles by their top speed, then boats and aircraft by their power); scrolled with the wheel, the scrollbar, the
-    arrows, Page Up/Down, Home/End. Still cards since `revc-orthros-cards-still.patch` (2026-11-30): the card under the
-    mouse is drawn as any other — no vehicle turning, no light —, a click on it makes its vehicle; the arrows (Page
-    Up/Down, Home/End, Tab, S, C) move a selection framed in pink (the keys' only: a click takes the frame away), Enter
-    makes it. Each picture is in the colours its vehicle will come in: its first ones in the game's list for it, the
-    next ones for the framed card with C (kept for the session, the picture made again in them — the one before shown
+    arrows, Page Up/Down, Home/End. Still cards since `revc-orthros-cards-still.patch` (2026-11-30: no vehicle turning
+    in a card); the card under the mouse, or chosen with the keys (the arrows, Page Up/Down, Home/End), is the
+    selection — lit and framed in pink since `revc-orthros-cards-hover.patch` —, Enter or a click makes its vehicle.
+    Each picture is in the colours its vehicle will come in: its first ones in the game's list for it, the
+    next ones for the lit card with C (kept for the session, the picture made again in them — the one before shown
     meanwhile —; the list's preview and the vehicle made take them too). Under its figures, what is special about it
     (the owner, 2026-11-30: "je veux voir écrit sous chacun les particularités du véhicule"; the cards 114 units high,
     16 more than the cards' module's), short, at most two lines narrowed to fit, cyan, nothing for a vehicle with none:
@@ -1512,6 +1525,16 @@ the page starts it as any re3 version (no `modes`).
   acting on it, the garage's C) and it is framed then — a pink frame inside the card's edges, nothing else of the card
   changed (`marked` to the caller: the garage's colour hint) — until a click (`keyed`, published). `Redraw` makes an
   item's picture again (the garage's colours), the one before shown until the new one is drawn.
+  The card under the mouse selected again since `revc-orthros-cards-hover.patch` (API version 4, the same day: the
+  owner meant the turning, not the light — "le fait que ça mette en couleur ce qu'on survole, faut garder ça"): as
+  before version 3, the card under the mouse is selected when the mouse moves (`Draw`'s `moved`, the caller's
+  `MouseMoved`) or when the grid glides under it after the wheel (`wheeled`; a key, the scrollbar or a list built again
+  end it), over the part of it shown only (a line cut at an edge: not over its hidden part); the keys move the
+  selection, the mouse takes it back when it moves. One selection, always shown: lit — its ground green, a pink frame
+  inside its edges, its texts lit by the caller (`lit` to `card`: the garage's colour hint and mass, the dressing's
+  category, the arsenal's clip line) —, what Enter, C and a click act on. Still: its picture stays the one made, no
+  model asked for it. `keyed` is gone: with the mouse selecting again, a frame for the keys' selection only would show
+  nothing for the mouse's while C and Enter act on it — the confusion the owner saw.
   Scrolled to the pixel as a web page is since `revc-orthros-cards-scroll.patch` (2026-11-29, the owner's wish — "on
   dirait qu'il n'y a plus rien alors qu'on peut encore défiler" —, API version 2): the scroll and its target in the
   game's units, each line's top known; the wheel adds a notch (60 units, about half a card's line) to the target —
@@ -1527,9 +1550,10 @@ the page starts it as any re3 version (no `modes`).
   wheel). Published: `scroll` {at, target, max, content, view, area, dragging, lines, bar, thumb, ease,
   stamp — the wall time of the glide's last step}; `cardsease <ms>|off` holds the glide's time constant for the
   checks. `mmo-check --scenario scroll` (the dressing's grid: a notch glided to in real time — the way left against
-  exp(-dt / 1.5 s) between published states —, notches adding up, the thumb dragged, End and Home (the keys' frame),
-  half way cut at both edges and photographed, a cut card hovered — nothing changed — then clicked). The garage's list
-  view keeps its own row scrolling.
+  exp(-dt / 1.5 s) between published states —, the card it brought under the still mouse selected, notches adding up,
+  the thumb dragged, End and Home, half way cut at both edges and photographed, a cut card hovered — selected, lit and
+  framed; the mouse over a cut card's hidden part selects nothing — then clicked). The garage's list view keeps its
+  own row scrolling.
   The pictures' depth (`librw-clear-depthmask.patch`, vendor/librw, 2026-11-29): the second to fourth pictures made in
   a frame were drawn without writing depth — librw's `clearCamera` put GL's depth mask back to the write state last
   asked (`rwStateCache.zwrite`: off, the previous picture's preview light ended in the menus' states) instead of the
@@ -1550,8 +1574,8 @@ the page starts it as any re3 version (no `modes`).
   Filles", G); the list's order (by category, Tommy's outfits in the game's order, the others by name in the language
   shown); tab and choice kept for the session. A card: the skin standing in its idle stance (the picture: the stance's
   start, 20° from facing), its name, its category and gender — "Worn" ("Porté") on the one worn, selected at the
-  opening —; still cards since 2026-11-30 (the module above): the card under the mouse drawn as any other, the one
-  chosen with the keys framed, no skin turning; each skin's model let go once its picture is drawn. A click (or
+  opening —; still cards since 2026-11-30 (the module above): no skin turning, each skin's model let go once its
+  picture is drawn; the card under the mouse, or chosen with the keys, lit and framed (API version 4). A click (or
   Enter) closes the grid and dresses the player in that skin as the shared world's session dresses a character
   (`OrthrosMmo::Session_Dress`: Tommy's outfits and the story's characters in the player's own slot, the way the game's
   scripts change his clothes; a pedestrian as the game's random look cheat does), counted as a cheat in a story game;
@@ -1637,9 +1661,9 @@ the page starts it as any re3 version (no `modes`).
   the rate of fire as the shots a minute a player keeps up, its reloads counted — a shot each loop of its firing
   animation (the loop's start and end, 30 frames a second), or its firing delay when longer or when it has no loop —,
   none for melee and thrown weapons and the camera. What the player carries of it shows at the picture's top
-  ("Carried: 150", "Sur vous : 150"). Still cards since 2026-11-30 (the cards' module): the card under the mouse drawn
-  as any other, the one chosen with the keys framed, no weapon turning (the lit card's "Replaces:" line gone with it:
-  the kinds tell it). The weapon carried of each kind (the owner, 2026-11-30: "à côté de chaque titre de type d'armes,
+  ("Carried: 150", "Sur vous : 150"). Still cards since 2026-11-30 (the cards' module): no weapon turning (the lit
+  card's "Replaces:" line gone with it: the kinds tell it — not back with the light); the card under the mouse, or
+  chosen with the keys, lit and framed (API version 4). The weapon carried of each kind (the owner, 2026-11-30: "à côté de chaque titre de type d'armes,
   il doit être écrit, avec un symbole ou autre, si on a déjà une arme équipée de ce type ou pas"; the game has one
   weapon a slot, the melee kind two — a melee weapon and the brass knuckles —): after each kind's heading a green check
   and its name ("✔ M4", "✔ Couteau, Poing américain" — the check drawn, the game's fonts have none), a grey dash when
