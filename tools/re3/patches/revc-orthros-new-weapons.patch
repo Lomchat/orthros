@@ -694,6 +694,48 @@ index 292d5617..7e3dcc28 100644
  		    numPendingWeapons < (int32)ARRAY_SIZE(pendingWeapons)) {
  			pendingWeapons[numPendingWeapons].type = type;
  			pendingWeapons[numPendingWeapons].ammo = Clamp(ammo, 1, 99999);
+diff --git a/src/extras/orthros_aircraft.cpp b/src/extras/orthros_aircraft.cpp
+index 07de68a6..dc5692f1 100644
+--- a/src/extras/orthros_aircraft.cpp
++++ b/src/extras/orthros_aircraft.cpp
+@@ -33,6 +33,7 @@
+ #include "Zones.h"
+ #include "DMAudio.h"
+ #include "AudioManager.h"
++#include "crossplatform.h"
+ 
+ namespace OrthrosExtras
+ {
+@@ -875,7 +876,10 @@ AircraftTestCommand(const char *cmd)
+ void
+ AircraftDebug()
+ {
+-	if (test.want >= 0 && CStreaming::HasModelLoaded(test.want) && test.placing < 0 && !OrthrosMmo::Social_Teleporting()) {
++	// (the world only while a game is played: between a game's end and the next one's start — the shared world left and
++	// joined again — the pools are deleted, CPools::ShutDown, and not made again yet; this state is published meanwhile)
++	const bool playing = gGameState == GS_PLAYING_GAME;
++	if (playing && test.want >= 0 && CStreaming::HasModelLoaded(test.want) && test.placing < 0 && !OrthrosMmo::Social_Teleporting()) {
+ 		const int32 model = test.want;
+ 		test.want = -1;
+ 		CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(model);
+@@ -883,7 +887,7 @@ AircraftDebug()
+ 		mi->ChooseVehicleColour(c1, c2);
+ 		PlacePlane(model, c1, c2);
+ 	}
+-	CVehicle *veh = FindPlayerVehicle();
++	CVehicle *veh = playing ? FindPlayerVehicle() : nil;
+ 	const bool plane = IsPlane(veh), quad = IsQuad(veh);
+ 	State *s = plane ? StateOf(veh) : nil;
+ 	const float kmh = veh ? veh->m_vecMoveSpeed.Magnitude() * 180.0f : 0.0f;
+@@ -901,7 +905,7 @@ AircraftDebug()
+ 	char copies[400];
+ 	int32 n = 0, k = 0;
+ 	copies[0] = 0;
+-	for (int32 i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0 && k < 4; i--) {
++	for (int32 i = playing ? CPools::GetVehiclePool()->GetSize() - 1 : -1; i >= 0 && k < 4; i--) {
+ 		CVehicle *other = CPools::GetVehiclePool()->GetSlot(i);
+ 		if (other == nil || other == veh || !IsPlane(other))
+ 			continue;
 diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
 index b79f2598..2cdebaa9 100644
 --- a/src/extras/orthros_arsenal.cpp
@@ -736,6 +778,28 @@ index b79f2598..2cdebaa9 100644
  	// (its name, the cards' way)
  	WeaponName(w, text, ARRAY_SIZE(text));
  	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 074264db..c372dfb9 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -64,6 +64,7 @@
+ #include "Boat.h"
+ #include "Pools.h"
+ #include "skeleton.h"
++#include "crossplatform.h"
+ #include "orthros_aircraft.h"
+ 
+ namespace OrthrosExtras
+@@ -1983,7 +1984,8 @@ GarageDebug()
+ 	// (the vehicles of the last one's model within 10 m of where it was made: it is in the world)
+ 	int32 here = 0;
+ 	const CVector made(garage.last.pos[0], garage.last.pos[1], garage.last.pos[2]);
+-	for (int32 i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0 && garage.last.ok; i--) {
++	// (the pools only while a game is played: deleted between a game's end and the next one's start, AircraftDebug)
++	for (int32 i = gGameState == GS_PLAYING_GAME ? CPools::GetVehiclePool()->GetSize() - 1 : -1; i >= 0 && garage.last.ok; i--) {
+ 		CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
+ 		if (vehicle && vehicle->GetModelIndex() == garage.last.index && (vehicle->GetPosition() - made).Magnitude() < 10.0f)
+ 			here++;
 diff --git a/src/extras/orthros_move.cpp b/src/extras/orthros_move.cpp
 index 1988a004..3fe100b2 100644
 --- a/src/extras/orthros_move.cpp

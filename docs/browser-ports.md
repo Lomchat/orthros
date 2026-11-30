@@ -1479,11 +1479,19 @@ shared world's state, shots and characters); the specials in `orthros_weapons.cp
 `launcherShots`, `launcherRounds` (`mmo_combat.cpp`), a rocket launcher's `fire` from its own camera, and `fire` at a
 target shooting it as a pad's lock with the auto-aim does (`CPad::IsAffectedByController`, the menu's auto-aim,
 `bIsAutoAiming` for the shot: with Vice Extended's aiming a player's shot follows the crosshair otherwise, and `fire`
-missed whatever it named since plus-r20); `MODELINFOSIZE` 6700 (the weapons' models 6500-6699). Checked with the
-mods' folder built with the weapons: `mmo-check --scenario newweapons --admins` (78 s, 17/17 on plus-r21: an AK-47's bullets and
-a double-barrelled shotgun's pellets hurt the other player, who sees the weapon in hand; the M16's grenade and an RPG-7's
-rocket kill a ped; a flare seen; the inventory; kept on the character) and `--scenario freenewweapons` (138 s, 15/15: the
-arsenal's 85, four given, saved, reloaded: kept; `data/proof/vice-city-new-weapons-2026-11-30/`). Not yet in a release.
+missed whatever it named since plus-r20); `MODELINFOSIZE` 6700 (the weapons' models 6500-6699); the test state of the
+planes and the garage (`AircraftDebug`, `GarageDebug`, published every 500 ms under `?mmotest`) reads the vehicle pool
+only while a game is played (`gGameState`): between a game's end and the next one's start — the shared world left and
+joined again — the pools are deleted (`CPools::ShutDown`) and not made again yet, and that read of the freed pool
+crashed the page now and then ("memory access out of bounds", seen with the weapons over `revc-orthros-vext-fixes.patch`;
+test pages only). Checked with the mods' folder built with the weapons (`mods.py build`: the mods, the special vehicles
+and the weapons), on plus-r22 with this patch: `mmo-check --scenario newweapons,combat --admins` (290 s, 27/27) and
+`--scenario freenewweapons` (131 s, 15/15); and on plus-r22 with `revc-orthros-vext-fixes.patch` and this patch:
+`--scenario newweapons,basic,combat --admins` (404 s, 35/35: an AK-47's bullets and a double-barrelled shotgun's
+pellets hurt the other player, who sees the weapon in hand; the M16's grenade and an RPG-7's rocket kill a ped; a flare
+seen; the inventory; kept on the character when A leaves and joins again; B leaves and joins again; `combat`'s `fire`
+kills B) and `--scenario freenewweapons` (172 s, 15/15: the arsenal's 85, four given, saved, reloaded: kept;
+`data/proof/vice-city-new-weapons-2026-11-30/`). Not yet in a release.
 
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
