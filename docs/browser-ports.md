@@ -1314,6 +1314,28 @@ is made again, the same bytes, by `python3 tools/re3/anims/move.py <Vice City's 
 `ped.ifp` downloaded from its pinned commit, its digest checked, or `--vext <file>`). Read at a game's start with
 `ped.ifp`: no learned order or launch set reset.
 
+`revc-orthros-vext-other.patch` (2026-11-30) applies after `-plus-r19`'s twenty-one patches (checked on a fresh copy of
+the pinned sources): Vice Extended's additions other than the movements on foot (below, "Vice Extended"), in Vice
+Extended's own code under its own macros, defined in `core/config.h` for `ORTHROS_EXTRAS` only — `FIRING_AND_AIMING`,
+`FIRST_PERSON`, `IMPROVED_MENU_AND_INPUT`, `EX_ROCKET_LAUNCHER_THIRD_PERSON_AIM`, `EX_PED_ANIMS_IN_CAR`, `FEATURES_INI`.
+Its code was merged from `x87/gta-extended-2025` three ways (its base: re3's `4b747e56`, a few days before the last
+commit the history it sits on names), each of its other macros resolved as undefined (`tools/re3/vext/punifdef.py`, the
+way to take more of it), its changes outside any macro left out (its mirror mode, its audio, its formatting) — what it
+changed of a function outside them is in the macro's `#else`. Around it, `src/extras/orthros_vext.h/.cpp` (features.ini's
+values, the animations' file, the menus' texts, the state key `vext`, the test commands `vextfp`, `vextaim` — the vehicle
+camera's drive-by aim turned at a player's copy, its one line in `CCam::Process_FollowCar_SA` — and `vextmarker`), Orthros' game file
+`gamefiles/anim/orthros_vext.ifp` (43 of Vice Extended's animations — 19 of its `anim/ped.ifp`, the 24 bike drive-by
+poses of its `models/ViceEx/anims.img` —: `tools/re3/anims/vext_anims.py`, 180 KB, loaded with `anim/ped.ifp`), its credits `notices/ViceExtended-aiming.md` (build.sh copies the patched tree's `notices/` into
+the release's, as the movements' `ViceExtended-movements.md`), `NUMANIMATIONS` 500 for Orthros' edition (the game's 410, these 43 and the movements port's
+about 27: 480), `MENUPAGE_CONTROLLER_SETTINGS` named the controls'
+page in a build without the gamepad's (Vice Extended's entries name it). Vice Extended's aiming and first person read its
+movements on foot (the crouch's roll, the swims, the climbs) through `VEXT_ROLLING`, `VEXT_SWIMMING`,
+`VEXT_CLIMBING(_UP)` (`core/common.h`): Orthros' movements port's `OrthrosExtras::Swimming` and `Climbing` (it has no
+roll: false), or Vice Extended's own under its macros (`CROUCH`, `SWIMMING`, `CLIMBING`, not defined); its wanted
+system's hiding (`IMPROVED_TECH_PART`) through `VEXT_PLAYER_HIDES` (false); four of its blocks need both its movements'
+macros and its aiming's (`#if defined CROUCH && defined FIRING_AND_AIMING`…), kept as they are (dead). The movements
+port's crouch comes first in `CPlayerPed::SetRealMoveAnim` (its stance, walk and rolls), then the aiming's walk.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1978,6 +2000,53 @@ the page starts it as any re3 version (no `modes`).
     crawl, a dive and back up, a beach, a quay climbed, a car driven into the sea, a boat boarded from the water) and
     `--scenario swim` (two players, `--admins`: each sees the other's swim); its test commands and the `swim` state:
     docs/mmo.md, "Test hooks".
+- **Vice Extended** (D142; `revc-orthros-vext-other.patch`, 2026-11-30): the reVC mod of Cowboy69
+  (`github.com/x87/gta-extended-2025`; AltronMaxX's port to reVC, `github.com/AltronMaxX/reVC`), its additions other than
+  the movements on foot (Orthros' movements port has those: `orthros_move.cpp`), in its own code — credited in the
+  release's `notices/ViceExtended-aiming.md` —; story, free mode and shared world alike:
+  - **free aim with any gun**: the right mouse button (the game's target button) held aims every gun over the shoulder
+    — pistols, submachine guns, shotguns, rifles, the M60, the minigun, the flamethrower, the rocket launcher (Vice
+    Extended's `RocketLauncherThirdPersonAiming`, on) —, the crosshair where the shot goes, no lock-on (the sniper
+    rifles and the camera keep their scope); **walking and running while aiming** (its `GunMove_*` / `Gun_stand`
+    animations, the camera eased over the right shoulder, the vertical look 44° up and 65° down), a recoil on each shot
+    (`RecoilWhenFiring`, on); peds react to a gun aimed at them;
+  - **the first person**: V's fourth view on foot (after the game's three; in a vehicle too), its page in Options >
+    Controls, "First person camera" ("Vue subjective": field of view, 90 by default; auto-centering in a vehicle, on;
+    the drive-by aim relative to the vehicle, off; the "DOOM mode", off);
+  - **the drive-by from any seat**: in a car, a boat or on a bike, with a handgun or a submachine gun, the right button
+    aims out of the vehicle all around, the left fires; the radio and the handbrake untouched while aiming; Vice Extended's seated poses (`CAR_sit_DB`, `Drive_*_DB`,
+    `DRIVE_BOAT_*_DB`, and on a bike its four bike kinds' `BIKE*_DB` poses);
+  - **deaths in vehicles** (`EX_PED_ANIMS_IN_CAR`): the occupants' own death animations, dead drivers slumped on the horn,
+    the dead scorched when the vehicle blows up;
+  - **its controls and menus** (`IMPROVED_MENU_AND_INPUT`): Reload weapon on **R**, Walk on **Left Alt** (its own keys),
+    the radar zoomed out while **M** is held (its T is the shared world's chat), all three in the controls' pages; the
+    Mouse settings page's look and aim sensitivities (X and Y apart) and "Invert vertically"; the radio's next and
+    previous stations; its gamepad pages are not built (no gamepad menu in the browser build). Keys read by their
+    character, as the game's: the same letters on AZERTY and QWERTY; none of Orthros' (0-1-2-3-9, Tab, E). A settings
+    file keeps the game's actions only (its three keep their defaults: `LoadSettings`); `reVC.ini` saves them all;
+  - **the GPS** (`EX_GPS`): in a car, the route to the marker put on the pause menu's map drawn on the radar and on the
+    map (the game's car paths), its entry "GPS" in the Display page (on);
+  - features.ini's other switches at Vice Extended's defaults (`orthros_vext.cpp`: none on but the recoil and the
+    rocket launcher's aim); its menus' texts the game's files lack in English and French (`OrthrosVext::Text`).
+  In the shared world nothing is new on the wire: the aim is the player's (`SetAimFlag`: PLAYER_STATE's aim flag, yaw and
+  pitch), its animations mirrored as any (group and id: Vice Extended's are in the game's groups, `anim/orthros_vext.ifp`
+  on every client), the hits the shooter's (`mmo_combat.cpp`), in first person and from a vehicle alike (docs/mmo.md).
+  Not ported yet (each a later step): its tuning (`VEHICLE_MODS`, with `IMPROVED_VEHICLES(_2)`: it needs Vice Extended's
+  own vehicle models, attachment frames and parts — `models/ViceEx/vehicles.img`, `veh_mods/*.dff`, `generic/wheels.dff`
+  —, its mod garages, made by its own `main.scm`, and a shop window — Orthros' GARAGE would be its place —), its new weapons, its photo mode, its distant lights, its clothes, its new cheats, its weapon sights
+  (their textures are not in its sources), its hiding from the police (`WANTED_PATHS`), its script's missions changes.
+  Checked 2026-11-30 (dev builds of this patch on a scratch server, headless SwiftShader at 0-4 frames a second, load
+  13-38; `data/proof/vice-city-vext-other-2026-11-30/`): `mmo-check --scenario vext --admins` — the pistol aimed freely
+  with the right button (no lock-on), its shot hurting B (applied by B); A's M4 aimed while walking (W: `GunMove_FWD`),
+  B seeing A's copy aim and play it; V's fourth view the first person, its shot hurting B; A aiming out of a
+  Landstalker's wheel with an Uzi (`CAR_sit_DB`), B seeing A's copy aim from its seat, the drive-by's shot hurting B
+  (`MMO_VEXT_STEPS=driveby`: 11/11 in 61 s; the vehicle camera aimed by `vextaim`: the test's `look` turns the on-foot
+  camera only); the GPS's route on A's radar. Alone, `--scenario freevext`: 8/8 in 104 s (the free mode, THUGSTOOLS'
+  Ruger aimed while walking and moving, V to the first person and back). The game's `aim` scenario 13/13 (125 s) and
+  `freekeys` 11/11 (80 s, French, an AZERTY's 1) pass on this build. Open: on plus-r19 (with the movements port) `vext`
+  15/17 (391 s) and `freevext` 7/8 (162 s) — the walk while aiming a heavy weapon and the drive-by's hit, each passed in
+  an earlier run, failed there: in those runs `GunMove_FWD` plays at full blend but the state's `walk.animDelta` stays 0
+  (the root motion not extracted), against -0.002, 0.05 when it walked — to find before a release.
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

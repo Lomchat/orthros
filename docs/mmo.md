@@ -527,3 +527,23 @@ the other player's copy was made (its special model still streaming).
   idle together); the browser's streamed sound waiting forever on its two channels (a page frozen at 100 % CPU — also
   in reVC's card).
 * Checks: `mmo-check.mjs` scenarios `away`, `aim` (real mouse clicks: M4, shotgun, bat), `stars`.
+
+## 12. Vice Extended's aiming, first person and drive-by (2026-11-30)
+
+Orthros' Vice City takes Vice Extended's free aim, first person and drive-by (docs/browser-ports.md, "Vice Extended";
+D142). Nothing new on the wire: they are the player's own states and the game's own shots.
+* The aim: Vice Extended aims through the game's `SetAimFlag` (`bIsAimingGun`, `m_fLookDirection`) and
+  `m_fFPSMoveHeading` (the pitch), which PLAYER_STATE already carries (flag `PF_AIMING`, aim yaw and pitch): the copy
+  aims its arm as before, on foot or seated (the drive-by).
+* The animations: Vice Extended's walking aim (`GunMove_*`, `Gun_stand`), seated drive-by poses (`CAR_sit_DB`,
+  `Drive_*_DB`, `DRIVE_BOAT_*_DB`) and deaths in vehicles (`CAR_die_*`) are in the game's own groups (the standard one;
+  `anim/orthros_vext.ifp` on every client): PLAYER_STATE's strongest animations name them by group and id, the copy plays
+  them as any other.
+* The hits: the shooter's engine fires as in the game (on foot, in first person, out of a vehicle); a copy hit goes to
+  its owner through `mmo_combat.cpp` (`PedDamage`), as every other hit.
+* The first person is the local camera's only (the others see the player as ever).
+* Checks: `mmo-check.mjs --scenario vext --admins` (A's pistol aimed freely, its shot hurting B; A's M4 aimed while
+  walking — B sees A's copy aim and play `GunMove_FWD` —; A's shot in the first person hurting B; A aiming out of a car
+  with an Uzi, B seeing A's copy aim from its seat, the drive-by's shot hurting B — `vextaim` turning the vehicle camera
+  —; docs/browser-ports.md for what is still open) and
+  `--scenario freevext` (alone, the free mode). The `aim` scenario passes as before with them (13/13, 125 s).
