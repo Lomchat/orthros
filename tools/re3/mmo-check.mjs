@@ -121,9 +121,11 @@
 //               click hurts B (the shooter decides: mmo_combat); A walks aiming an M4 (Vice Extended's GunMove
 //               animations), B sees A's copy do it; A in the first-person camera (V's fourth view) hurts B; A at a car's wheel aims
 //               with the right button and fires at B (drive-by): B hurt, B sees A's copy seated and aiming (photographed);
-//               a marker on the map (vextmarker): the GPS' route on A's radar (photographed)
+//               a marker on the map (vextmarker): the GPS' route on A's radar (photographed); MMO_VEXT_STEPS=aim,walk,fp,
+//               driveby runs only those steps
 //   freevext    alone, in the free mode out of the mansion: THUGSTOOLS' Ruger aimed freely (the right button held) while
-//               walking (W held: GunMove), V's fourth view the first person (photographed aiming), back to the third with V
+//               walking (W held: GunMove, the player moving), Left Alt read as the walk with its press and release kept from
+//               the browser, V's fourth view the first person (photographed aiming), back to the third with V
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -712,10 +714,10 @@ async function main() {
       return r;
     }
     /** the crosshair kept on a target ("look": <slot>, e<netid>, spawned), until its line meets it within `deg` */
-    async function lookAt(c, target, deg = 2.5) {
+    async function lookAt(c, target, deg = 2.5, ms = 60000) {
       if (!c.mouseAt) await mouseHome(c);
       await c.cmd(`look ${target} 90`);
-      return until(c, 60000, (s) => s?.combat?.look?.active === true && s.combat.look.err >= 0 && s.combat.look.err < deg);
+      return until(c, ms, (s) => s?.combat?.look?.active === true && s.combat.look.err >= 0 && s.combat.look.err < deg);
     }
     /** clicks (each held until the weapon fired) until `done(state of watched)` or `max` clicks */
     async function clickUntil(c, watched, done, max = 8, wait = 15000, target = null) {
@@ -1118,16 +1120,22 @@ async function main() {
         await healed();
         if (!(await together('vext', PLACES.hotel, 10))) return;
         await mouseHome(A);
+        // (MMO_VEXT_STEPS=aim,walk,fp,driveby: only those steps; all by default)
+        const steps = (process.env.MMO_VEXT_STEPS ?? 'aim,walk,fp,driveby').split(',');
+        let look = { state: null };
+        if (steps.includes('aim')) {
         // 1. the pistol — a weapon the game locks on a target — aimed freely with the right button: its shot hurts B
         await A.cmd('weapon 17 500');
         await until(A, 15000, (s) => s?.weapon === 17);
         await A.page.mouse.down({ button: 'right' });
         const aimed = await until(A, 30000, (s) => V(s).aiming === true);
         await check('vext', 'the pistol aimed freely, the right button held (Vice Extended\'s aim, no lock-on)', aimed.ok, { vext: V(aimed.state) });
-        let look = await lookAt(A, B.slot, 1.5);
+        look = await lookAt(A, B.slot, 1.5);
         await hurtB('the pistol aimed freely hurts B (A\'s hit, applied by B)', { look: look.state?.combat?.look });
         await A.page.mouse.up({ button: 'right' });
         await A.cmd('look off');
+        }
+        if (steps.includes('walk')) {
         // 2. the M4 aimed while walking: Vice Extended's GunMove animations, seen by B on A's copy (a pistol keeps the
         // game's own run and fire)
         await healed();
@@ -1138,8 +1146,8 @@ async function main() {
         await A.cmd('look off');
         const from = (await A.read())?.pos;
         await A.page.keyboard.down('KeyW'); // (the walk key held, as a player does)
-        const walking = await until(A, 30000, (s) => V(s).aiming === true && anim(V(s).anims, 'GunMove_') && distance(s?.pos, from) > 0.5);
-        await check('vext', 'A walks (W) while aiming an M4 (Vice Extended\'s GunMove animations)', walking.ok, { vext: V(walking.state), moved: distance(walking.state?.pos, from) });
+        const walking = await until(A, 60000, (s) => V(s).aiming === true && anim(V(s).anims, 'GunMove_') && distance(s?.pos, from) > 1);
+        await check('vext', 'A walks (W) while aiming an M4 (GunMove, its root motion: A moves)', walking.ok, { vext: V(walking.state), moved: distance(walking.state?.pos, from) });
         const seen = await until(B, 30000, (s) => copyOf(s)?.aimingGun === true && anim(copyOf(s)?.anims, 'GunMove_'));
         await check('vext', 'B sees A\'s copy aim and walk aiming (GunMove)', seen.ok, { copy: copyOf(seen.state) });
         await B.cmd(`look ${A.slot} 20`); await sleep(1500); // (B's camera on A's copy for the photograph)
@@ -1148,6 +1156,8 @@ async function main() {
         await A.page.keyboard.up('KeyW');
         await A.page.mouse.up({ button: 'right' });
         await A.cmd('look off');
+        }
+        if (steps.includes('fp')) {
         // 3. the first person: V's fourth view (pressed; the test command when the frames are too slow for a press)
         await healed();
         let fp = { ok: false }, how = 'V';
@@ -1161,40 +1171,51 @@ async function main() {
         await A.page.mouse.up({ button: 'right' });
         await A.cmd('look off'); await A.cmd('vextfp off');
         await until(A, 20000, (s) => V(s).firstPerson === false);
+        }
+        if (steps.includes('driveby')) {
         // 4. the drive-by: an Uzi in hand, A at a car's wheel, the right button aims out of the car, a click fires at B
         await A.cmd('weapon 23 500');
         await until(A, 15000, (s) => s?.weapon === 23);
-        await A.cmd(`car ${o.car}`);
-        const inCar = await until(A, 120000, (s) => V(s).seated === true);
+        // (on the beach's sand, flat and open: in front of the hotel the car stood askew on a planter's edge, B by the
+        // porch's pillars; B there first, the car's copy made while B is near)
+        await A.cmd(tpCommand(SWIM.sand)); await B.cmd(tpCommand([SWIM.sand[0], SWIM.sand[1] + 12, SWIM.sand[2]]));
+        await until(A, 60000, (s) => Math.hypot((s?.pos?.[0] ?? 0) - SWIM.sand[0], (s?.pos?.[1] ?? 0) - SWIM.sand[1]) < 3);
+        // (asked again once: at the test machine's slowest frames the new place's streaming may outlast the first)
+        let inCar = { ok: false };
+        for (let i = 0; i < 2 && !inCar.ok; i++) { await A.cmd(`car ${o.car}`); inCar = await until(A, 120000, (s) => V(s).seated === true); }
         if (!await check('vext', 'A at a car\'s wheel, an Uzi carried', inCar.ok, { vext: V(inCar.state) })) return;
         await healed();
-        // (B 10 m in front of A's car: the drive-by's crosshair, the camera's middle, on it)
+        // (B 8 m on the driver's side, out of the car's way: aiming lets the handbrake go, Vice Extended's — a car
+        // rolled onto a B put in front of it)
         const car = V((await until(A, 15000, (s) => !!V(s).car)).state).car;
         if (car) {
-          const spot = [car.pos[0] + car.fwd[0] * 10, car.pos[1] + car.fwd[1] * 10, car.pos[2] + 0.5];
+          const spot = [car.pos[0] - car.fwd[1] * 8, car.pos[1] + car.fwd[0] * 8, SWIM.sand[2]];
           await B.cmd(tpCommand(spot));
-          await until(A, 60000, (s) => distance(playerIn(s, B.name)?.pos, spot) < 2);
+          await until(A, 90000, (s) => { const p = playerIn(s, B.name)?.pos; return !!p && Math.hypot(p[0] - spot[0], p[1] - spot[1]) < 2; });
         }
         await A.page.mouse.down({ button: 'right' });
-        const dbAim = await until(A, 30000, (s) => V(s).aiming === true && V(s).seated === true);
-        await check('vext', 'A aims out of the car (drive-by, the right button)', dbAim.ok, { vext: V(dbAim.state) });
-        await A.cmd(`vextaim ${B.slot} 120`); // (the vehicle camera turned at B, as the mouse would)
-        look = { state: null };
-        const dbSeen = await until(B, 30000, (s) => copyOf(s)?.seated === true && copyOf(s)?.aimingGun === true);
+        // (the free camera on, Vice Extended's: the vehicle camera the mouse turns, the drive-by's aim)
+        const dbAim = await until(A, 90000, (s) => V(s).aiming === true && V(s).seated === true && V(s).freeCam === true);
+        await check('vext', 'A aims out of the car (drive-by, the right button, the free camera)', dbAim.ok, { vext: V(dbAim.state) });
+        // (the test's look turns the vehicle camera too — the mouse's way —, its crosshair's line on B)
+        look = await lookAt(A, B.slot, 3, 120000);
+        await check('vext', 'the drive-by\'s crosshair on B (the test\'s look, the vehicle camera)', look.ok, { look: look.state?.combat?.look });
+        // (B's frames: 0.1 a second at times)
+        const dbSeen = await until(B, 90000, (s) => copyOf(s)?.seated === true && copyOf(s)?.aimingGun === true);
         await check('vext', 'B sees A\'s copy aiming from the car', dbSeen.ok, { copy: copyOf(dbSeen.state) });
         await B.cmd(`look ${A.slot} 20`); await sleep(1500);
         await photo('vext-driveby', [B, A]);
         await B.cmd('look off');
-        await hurtB('A\'s drive-by hurts B (A\'s hit, applied by B)', {}, null);
-        await A.cmd(`vextaim ${B.slot} 0`);
+        await hurtB('A\'s drive-by hurts B (A\'s hit, applied by B: the left button)', { look: look.state?.combat?.look }, B.slot);
         await A.page.mouse.up({ button: 'right' });
         await A.cmd('look off');
         // 5. the GPS: a marker on the map up Ocean Drive, the route on A's radar while it drives (photographed)
         await A.cmd('vextmarker 300 -700');
-        const gps = await until(A, 15000, (s) => V(s).gps?.on === true && V(s).gps?.marker === true);
+        const gps = await until(A, 60000, (s) => V(s).gps?.on === true && V(s).gps?.marker === true); // (0.1 fps at times)
         await check('vext', 'the GPS: the map\'s marker set, A in a car (the route drawn on the radar)', gps.ok, { gps: V(gps.state).gps });
         await sleep(3000);
         await photo('vext-gps', [A]);
+        }
       },
       async stars() {
         // (the wanted level as in the game: a local cop, a copy of another's, a copy civilian killed)
@@ -2859,12 +2880,22 @@ async function main() {
         for (let i = 0; i < 12 && !armed.ok; i++) { await P.page.mouse.wheel(0, 120); armed = await until(P, 4000, (s) => V(s).weapon === RUGER); }
         if (!await check('freevext', 'the Ruger in hand (THUGSTOOLS, the wheel)', armed.ok, { vext: V(armed.state) })) return;
         await P.page.mouse.down({ button: 'right' });
+        const from = (await P.read())?.freeMode?.pos;
         await P.page.keyboard.down('KeyW');
-        const walking = await until(P, 60000, (s) => V(s).aiming === true && V(s).moving === true && (V(s).anims ?? []).some((a) => a.startsWith('GunMove_')));
-        await check('freevext', 'the Ruger aimed freely (right button) while walking (W): GunMove', walking.ok, { vext: V(walking.state) });
+        const walking = await until(P, 60000, (s) => V(s).aiming === true && (V(s).anims ?? []).some((a) => a.startsWith('GunMove_')) && distance(s?.freeMode?.pos, from) > 1);
+        await check('freevext', 'the Ruger aimed freely (right button) while walking (W): GunMove, the player moves', walking.ok,
+          { vext: V(walking.state), moved: distance(walking.state?.freeMode?.pos, from) });
         await photo('freevext-aim-walk');
         await P.page.keyboard.up('KeyW');
         await P.page.mouse.up({ button: 'right' });
+        // (Left Alt, the walk: its press and release kept from the browser — a Windows browser's menu —, the game reads it)
+        await P.pageCall(() => { window.__altSeen = []; for (const t of ['keydown', 'keyup']) window.addEventListener(t, (e) => { if (e.key === 'Alt') window.__altSeen.push([t, e.defaultPrevented]); }); });
+        await P.page.keyboard.down('AltLeft');
+        const walkKey = await until(P, 20000, (s) => V(s).walk?.walkKey === true);
+        await P.page.keyboard.up('AltLeft');
+        const altSeen = await P.pageCall(() => window.__altSeen);
+        await check('freevext', 'Left Alt: the walk key read by the game, its press and release kept from the browser',
+          walkKey.ok && altSeen.length >= 2 && altSeen.every(([, prevented]) => prevented), { walkKey: V(walkKey.state).walk?.walkKey, altSeen });
         let fp = { ok: false };
         for (let i = 0; i < 5 && !fp.ok; i++) { await holdV(); fp = await until(P, 3000, (s) => V(s).firstPerson === true); }
         await check('freevext', 'V\'s fourth view: the first person', fp.ok, { vext: V(fp.state) });

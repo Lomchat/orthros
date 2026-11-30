@@ -36,6 +36,13 @@ export function escapeToGame(win = window) {
     if (e.key !== 'Escape' || !keepUp) return;
     keepUp = false; e.preventDefault(); e.stopImmediatePropagation();
   }, true);
+  // Alt alone is the game's (Vice City's walk, a game's own binding): a browser on Windows moves the focus to its menu
+  // at its release unless the page keeps the key's default — SDL keeps the release's, not the press's while the game
+  // takes text. Its default kept here, pressed and released, the event still the game's; not in a field of the page's
+  // own (AltGr, AltGraph, is another key).
+  const field = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? ''));
+  for (const type of ['keydown', 'keyup'])
+    win.addEventListener(type, (e) => { if (e.key === 'Alt' && !field(e.target)) e.preventDefault(); }, true);
   const screen = () => { screenChange = win.performance.now(); };
   doc.addEventListener('fullscreenchange', screen);
   try { if (win.top !== win) win.top.document.addEventListener('fullscreenchange', screen); } catch { /* another origin */ }

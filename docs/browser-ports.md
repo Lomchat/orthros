@@ -1365,6 +1365,41 @@ the data and their models from the mods' images (`mmo_skins.cpp`), a vehicle's o
 added motorbike's riding (`Bike.cpp`). What it reads at the start: `data/orthros/mods.dat`
 and the files it names, when the version has them; nothing without.
 
+`revc-orthros-vext-fixes.patch` (2026-11-30) applies after `-plus-r20`'s twenty-two patches, and after `-plus-r22`'s
+twenty-four (checked on fresh copies of the pinned sources; built on both), all under `ORTHROS_EXTRAS`:
+- **The walk while aiming a heavy gun stood still** (`GunMove_FWD` played, the player on the spot, now and then): the
+  animations' velocity extraction (`FrameUpdateCallBackWithVelocityExtraction*`) weighs the whole animations' root motion
+  by what the partial ones leave (`1 - their blend`); the game's standing fire poses of the rifles, the submachine guns,
+  the Python, the shotgun and the flamethrower (`RIFLE_fire`, `UZI_fire`, `buddy_fire`, `python_fire`, `shotgun_fire`,
+  `FLAME_fire`) move the whole body, root included, and play at full blend while a gun is aimed: no weight left for the
+  walk's (a walk that started while the pose was still fading in moved, the runs that passed). Vice Extended ships its
+  own copies of them, the upper body only (15 bones, no root: its `models/ViceEx/anims.img`); they are in Orthros' file
+  now (`anim/orthros_vext.ifp`: 49 animations, `tools/re3/anims/vext_anims.py`) and the groups take them instead of the
+  game's (`OrthrosVext::Override`, `CAnimBlendAssocGroup::CreateAssociations`) — every ped's, the copies of the shared
+  world alike.
+- **The drive-by's aim did not follow the mouse** (its shots hit now and then): Vice Extended turns the game's free
+  camera on (`CCamera::bFreeCam`: its default `true`, "restore the defaults" too) and takes its toggle out of the menu;
+  the port had taken the toggle out but kept the default off. The vehicle camera stayed the game's
+  (`Process_Cam_On_A_String`), not the one Vice Extended's aiming from a seat turns with the mouse
+  (`Process_FollowCar_SA`): the crosshair stayed ahead of the car (on its roof at times), and a shot hit only a B in front
+  of it — when the car, its handbrake let go while aiming (Vice Extended's) on the sloping street, had not rolled onto
+  him (the earlier runs that passed; `vextaim` turned nothing). Now on, as in Vice Extended, on foot as well: the player
+  walks where the camera looks (`PlayerControlZelda`, the free camera's) instead of turning with the mouse
+  (`PlayerControl1stPersonRunAround`) — Vice Extended's controls. The state's `vext.freeCam`. The check drives on the
+  beach's sand (flat and open: by the hotel the car stood askew on a planter's edge, B by the porch's pillars), B 8 m on
+  the driver's side, and the test's `look` steers the vehicle camera too (`OrthrosVext::AimTest` in
+  `CCam::Process_FollowCar_SA`, once the frame's vectors are worked out: the angles turned by the angle between the
+  crosshair's line and the target, `OrthrosMmo::Combat_LookAt`, and the vectors worked out again, a few passes — a
+  correction a frame late lagged 3 degrees behind a car that moves —; `LookStep` only measures there): the check fires
+  with the real buttons (right held, left clicked), as on foot (`vextaim` kept).
+- The state's `vext.walk` (move state, the pad's speed, the animations' move, the walk key).
+Nothing read at the start but the animations' file (31 KB more). Checked 2026-11-30 (dev builds on a scratch server,
+headless SwiftShader at 0-5 frames a second, load 15-30; `data/proof/vice-city-vext-fixes-2026-11-30/`): with the final
+build the drive-by's shot, the real buttons, hit B in 5 runs out of 5 (`mmo-check --scenario vext`,
+`MMO_VEXT_STEPS=walk,driveby`, 244-535 s; the last 14/14 in 248 s), the aiming walk moved the player in every run
+(`vext`; `freevext` 9/9 in 108 and 119 s), Left Alt's press and release kept from the browser (`freevext`). The other failures there were the
+test machine's (0-0.1 frame a second: waits since made longer).
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -2069,13 +2104,17 @@ the page starts it as any re3 version (no `modes`).
   with the right button (no lock-on), its shot hurting B (applied by B); A's M4 aimed while walking (W: `GunMove_FWD`),
   B seeing A's copy aim and play it; V's fourth view the first person, its shot hurting B; A aiming out of a
   Landstalker's wheel with an Uzi (`CAR_sit_DB`), B seeing A's copy aim from its seat, the drive-by's shot hurting B
-  (`MMO_VEXT_STEPS=driveby`: 11/11 in 61 s; the vehicle camera aimed by `vextaim`: the test's `look` turns the on-foot
-  camera only); the GPS's route on A's radar. Alone, `--scenario freevext`: 8/8 in 104 s (the free mode, THUGSTOOLS'
+  (`MMO_VEXT_STEPS=driveby`: 11/11 in 61 s, B in front of the car: the free camera was off, `vextaim` turned nothing —
+  `revc-orthros-vext-fixes.patch`, above); the GPS's route on A's radar. Alone, `--scenario freevext`: 8/8 in 104 s (the free mode, THUGSTOOLS'
   Ruger aimed while walking and moving, V to the first person and back). The game's `aim` scenario 13/13 (125 s) and
-  `freekeys` 11/11 (80 s, French, an AZERTY's 1) pass on this build. Open: on plus-r19 (with the movements port) `vext`
-  15/17 (391 s) and `freevext` 7/8 (162 s) — the walk while aiming a heavy weapon and the drive-by's hit, each passed in
-  an earlier run, failed there: in those runs `GunMove_FWD` plays at full blend but the state's `walk.animDelta` stays 0
-  (the root motion not extracted), against -0.002, 0.05 when it walked — to find before a release.
+  `freekeys` 11/11 (80 s, French, an AZERTY's 1) pass on this build. The walk while aiming a heavy weapon and the
+  drive-by's hit failed now and then on plus-r19: fixed by `revc-orthros-vext-fixes.patch` (above: the game's fire poses'
+  root motion; the free camera, Vice Extended's, left off).
+  Left Alt (the walk) in a browser on Windows: a lone Alt's release moves the focus to the browser's menu unless the page
+  keeps its default; SDL keeps the release's but not the press's while the game takes text (`Emscripten_HandleKey`):
+  the shared input module (`src/web/escape.js`, every game's page) keeps both, the event still the game's, not in a
+  field of the page's own (AltGr is another key). Checked by `freevext` (the walk key read, the press and release's
+  default kept).
 - **Special vehicles: planes, a VTOL jet, a quad** (`src/extras/orthros_aircraft.h/.cpp`,
   `revc-orthros-special-vehicles.patch`, 2026-11-30, the owner: "ok, go" for the research's special vehicles — the VCS
   biplane and quad, San Andreas' Shamal, Hydra and Dodo —, "pilotables et agréables"). Everything is told by a vehicle's

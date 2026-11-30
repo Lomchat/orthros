@@ -10,8 +10,13 @@ they are, go in Orthros' anim/orthros_vext.ifp, an ANPK block named "orthros_vex
 game's (src/extras/orthros_vext.cpp): the aiming walk (GunMove_*, Gun_stand), the seated drive-by poses (CAR_*_DB,
 Drive_*_DB, DRIVE_BOAT_*_DB), the deaths in a vehicle (CAR_die_*) and, from the bikes' animations of its own
 models/ViceEx/anims.img (beside its anims.dir; in its sources' history: x87/gta-extended-2025 at 90546624^), the four
-bike kinds' drive-by poses (BIKEs/v/h/d_*_DB). The movements on foot (climbs, crouch, swims, sprints) are not here:
-anim/orthros_move.ifp has them.
+bike kinds' drive-by poses (BIKEs/v/h/d_*_DB) and its standing fire poses of the rifles, the submachine guns, the
+Python, the shotgun and the flamethrower (RIFLE_fire, UZI_fire, buddy_fire, python_fire, shotgun_fire, FLAME_fire): the
+upper body only, where the game's move the whole body — the game's, playing at full blend while a gun is aimed, left no
+weight to the walk's root motion (the animations' velocity extraction gives partial animations their blend first):
+the player aiming one of them walked on the spot. The engine takes these six instead of the game's
+(OrthrosVext::Override). The movements on foot (climbs, crouch, swims, sprints) are not here: anim/orthros_move.ifp has
+them.
 Checked: the file's sha256 is printed; the same input gives the same bytes."""
 import hashlib, struct, sys
 
@@ -23,6 +28,7 @@ ANIMS = [
     'CAR_die_horn_ds', 'CAR_die_ds', 'CAR_die_ps',
 ]
 BIKE_ANIMS = [f'BIKE{k}_{a}_DB' for k in 'svhd' for a in ('Ride', 'Still', 'Left', 'Right', 'pushes', 'passenger')]
+FIRE_ANIMS = ['RIFLE_fire', 'UZI_fire', 'buddy_fire', 'python_fire', 'shotgun_fire', 'FLAME_fire'] # (OrthrosVext::Override)
 BLOCK = b'orthros_vext'
 
 def pad4(n): return (n + 3) & ~3
@@ -41,8 +47,9 @@ def animations(b):
             continue
         p = start + 8
         assert b[p:p + 4] == b'INFO'
+        count = struct.unpack_from('<I', b, p + 8)[0]  # (the block's animations: some files are padded past them)
         p += 8 + pad4(struct.unpack_from('<I', b, p + 4)[0])
-        while p < end:
+        for _ in range(count):
             assert b[p:p + 4] == b'NAME', b[p:p + 4]
             nsize = struct.unpack_from('<I', b, p + 4)[0]
             name = b[p + 8:p + 8 + nsize].split(b'\0')[0].decode('latin1')
@@ -65,13 +72,13 @@ def main():
     src, img, dst = sys.argv[1], sys.argv[2], sys.argv[3]
     anims = animations(open(src, 'rb').read())
     for name, data in img_entries(img).items():
-        if name.startswith('bike') and name.endswith('.ifp'):
-            anims.update({k: v for k, v in animations(data).items() if k in BIKE_ANIMS})
-    missing = [a for a in ANIMS + BIKE_ANIMS if a not in anims]
+        if name.endswith('.ifp'):
+            anims.update({k: v for k, v in animations(data).items() if k in BIKE_ANIMS + FIRE_ANIMS})
+    missing = [a for a in ANIMS + BIKE_ANIMS + FIRE_ANIMS if a not in anims]
     if missing:
         sys.exit(f'{src}, {img}: not Vice Extended\'s, missing {missing}')
     name = BLOCK + b'\0' * (pad4(len(BLOCK) + 1) - len(BLOCK))
-    every = ANIMS + BIKE_ANIMS
+    every = ANIMS + BIKE_ANIMS + FIRE_ANIMS
     info = struct.pack('<I', len(every)) + name
     body = b'INFO' + struct.pack('<I', len(info)) + info + b''.join(anims[a] for a in every)
     data = b'ANPK' + struct.pack('<I', len(body)) + body

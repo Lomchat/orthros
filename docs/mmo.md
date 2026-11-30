@@ -548,6 +548,6 @@ D142). Nothing new on the wire: they are the player's own states and the game's 
 * The first person is the local camera's only (the others see the player as ever).
 * Checks: `mmo-check.mjs --scenario vext --admins` (A's pistol aimed freely, its shot hurting B; A's M4 aimed while
   walking — B sees A's copy aim and play `GunMove_FWD` —; A's shot in the first person hurting B; A aiming out of a car
-  with an Uzi, B seeing A's copy aim from its seat, the drive-by's shot hurting B — `vextaim` turning the vehicle camera
-  —; docs/browser-ports.md for what is still open) and
+  with an Uzi, B seeing A's copy aim from its seat, the drive-by's shot hurting B — the real buttons, Vice Extended's free
+  camera on, the test's `look` now turning the vehicle camera too (`Combat_LookAt`) —) and
   `--scenario freevext` (alone, the free mode). The `aim` scenario passes as before with them (13/13, 125 s).

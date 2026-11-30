@@ -1,0 +1,555 @@
+diff --git a/gamefiles/anim/orthros_vext.ifp b/gamefiles/anim/orthros_vext.ifp
+index b76898fc4f3e171fcbcec9bc08b844a92c1dc096..b639f3d501bf2c7d94e54347afab43fc65d18887 100644
+GIT binary patch
+delta 28987
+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
+W7JL&W{o8V97~6<KCfEz1y8RzU=3WN?
+
+delta 34
+qcmZ4Um1oayE<s1X0Pih(nHW6%-26ot7#Or01zQCfw+b??-U|TL9tz<A
+
+diff --git a/src/animation/AnimBlendAssocGroup.cpp b/src/animation/AnimBlendAssocGroup.cpp
+index 82e050b9..63fa1066 100644
+--- a/src/animation/AnimBlendAssocGroup.cpp
++++ b/src/animation/AnimBlendAssocGroup.cpp
+@@ -184,7 +184,9 @@ CAnimBlendAssocGroup::CreateAssociations(const char *blockName, RpClump *clump,
+ 	for(i = 0; i < numAssocs; i++){
+ #ifdef ORTHROS_EXTRAS
+ 		// (Vice Extended's animations the game's files lack: Orthros' anim/orthros_vext.ifp)
+-		CAnimBlendHierarchy *anim = CAnimManager::GetAnimation(animNames[i], animBlock);
++		CAnimBlendHierarchy *anim = OrthrosVext::Override(animNames[i]);
++		if (anim == nil)
++			anim = CAnimManager::GetAnimation(animNames[i], animBlock);
+ 		if (anim == nil)
+ 			anim = OrthrosVext::Animation(animNames[i], animBlock);
+ 		assocList[i].Init(clump, anim);
+diff --git a/src/core/Cam.cpp b/src/core/Cam.cpp
+index cadbc1d8..252287b4 100644
+--- a/src/core/Cam.cpp
++++ b/src/core/Cam.cpp
+@@ -44,7 +44,11 @@ extern float fRangePlayerRadius;
+ extern float fCloseNearClipLimit;
+ 
+ #ifdef FREE_CAM
++#ifdef IMPROVED_MENU_AND_INPUT // (Vice Extended's: on, its menu without the toggle; its aiming from a vehicle needs it)
++bool CCamera::bFreeCam = true;
++#else
+ bool CCamera::bFreeCam = false;
++#endif
+ int nPreviousMode = -1;
+ #endif
+ 
+@@ -6214,9 +6218,6 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
+ 	} else if (car->IsBoat())
+ 		if (Alpha > DEGTORAD(0.0f)) Alpha = DEGTORAD(0.0f);
+ #endif
+-#if defined FIRING_AND_AIMING && defined ORTHROS_EXTRAS
+-	OrthrosVext::AimTest(Source, Alpha, Beta); // (the checks' drive-by aim at another player: "vextaim")
+-#endif
+ 
+ 	Front.x = -(Cos(Beta) * Cos(Alpha));
+ 	Front.y = -(Sin(Beta) * Cos(Alpha));
+@@ -6253,6 +6254,17 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
+ #endif
+ 
+ 	Source = TargetCoors - newDistance * Front;
++#if defined FIRING_AND_AIMING && defined ORTHROS_EXTRAS
++	// (the checks' drive-by aim at another player, "vextaim" or the test's look: the angles turned until this frame's
++	// crosshair's line is on it)
++	for (int i = 0; i < 6 && OrthrosVext::AimTest(Source, Front, Up, FOV, Alpha, Beta); i++) {
++		Front.x = -(Cos(Beta) * Cos(Alpha));
++		Front.y = -(Sin(Beta) * Cos(Alpha));
++		Front.z = Sin(Alpha);
++		GetVectorsReadyForRW();
++		Source = TargetCoors - newDistance * Front;
++	}
++#endif
+ 
+ #ifdef IMPROVED_MENU_AND_INPUT
+ 	float waterLevel;
+diff --git a/src/core/MenuScreensCustom.cpp b/src/core/MenuScreensCustom.cpp
+index 632a81bc..8e0b3c7e 100644
+--- a/src/core/MenuScreensCustom.cpp
++++ b/src/core/MenuScreensCustom.cpp
+@@ -153,7 +153,9 @@ void RestoreDefDisplay(int8 action) {
+ 	#ifdef CUTSCENE_BORDERS_SWITCH
+ 		FrontEndMenuManager.m_PrefsCutsceneBorders = true;
+ 	#endif
+-	#ifdef FREE_CAM
++	#if defined FREE_CAM && defined IMPROVED_MENU_AND_INPUT
++		TheCamera.bFreeCam = true; // (Vice Extended's: always on, see Cam.cpp)
++	#elif defined FREE_CAM
+ 		TheCamera.bFreeCam = false;
+ 	#endif
+ 	#ifdef PED_CAR_DENSITY_SLIDERS
+diff --git a/src/extras/mmo/mmo_combat.cpp b/src/extras/mmo/mmo_combat.cpp
+index fc8c7467..7f2cf993 100644
+--- a/src/extras/mmo/mmo_combat.cpp
++++ b/src/extras/mmo/mmo_combat.cpp
+@@ -2070,6 +2070,19 @@ AngleDiff(float a, float b)
+ 	return d;
+ }
+ 
++// (the test's look, the target's point: a vehicle's camera turned there, the drive-by's aim: orthros_vext.cpp)
++bool
++Combat_LookAt(CVector *at)
++{
++	CEntity *target = Now() < look.until ? LookTarget() : nil;
++	if (target == nil)
++		return false;
++	*at = target->GetPosition();
++	if (target->IsPed())
++		at->z += 0.2f;
++	return true;
++}
++
+ static void
+ LookStep(void)
+ {
+@@ -2102,6 +2115,8 @@ LookStep(void)
+ 	const float cosErr = DotProduct(ray, want) / (ray.Magnitude() * want.Magnitude());
+ 	look.err = RADTODEG(Acos(Clamp(cosErr, -1.0f, 1.0f)));
+ 	look.miss = want.Magnitude() * Sin(DEGTORAD(look.err));
++	if (me->bInVehicle) // (a vehicle's camera turns itself at the target: Combat_LookAt, CCam::Process_FollowCar_SA)
++		return;
+ 	cam.Beta += dBeta;
+ 	cam.Alpha = Clamp(cam.Alpha + dAlpha, -DEGTORAD(89.0f), DEGTORAD(44.0f));
+ }
+diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
+index 13f6a997..b27efd21 100644
+--- a/src/extras/mmo/mmo_internal.h
++++ b/src/extras/mmo/mmo_internal.h
+@@ -195,6 +195,7 @@ extern bool bReplaying;
+ 
+ // Debug JSON (?mmotest): modules append `,"key":value` fragments from their <Module>_Debug().
+ void DebugAppend(const char *fmt, ...);
++bool Combat_LookAt(CVector *at); // (the test's look target's point while it lasts: mmo_combat.cpp)
+ 
+ // ================================================================ module handlers (weak defaults: mmo_weak.cpp)
+ // session (mmo_session.cpp)
+diff --git a/src/extras/orthros_vext.cpp b/src/extras/orthros_vext.cpp
+index 2d2b338f..3742784d 100644
+--- a/src/extras/orthros_vext.cpp
++++ b/src/extras/orthros_vext.cpp
+@@ -7,11 +7,14 @@
+ #include "Frontend.h"
+ #include "FileMgr.h"
+ #include "Timer.h"
++#include "General.h"
+ #include "AnimManager.h"
+ #include "AnimBlendHierarchy.h"
+ #include "AnimBlendAssociation.h"
+ #include "RpAnimBlend.h"
+ #include "Camera.h"
++#include "Draw.h"
++#include "Pad.h"
+ #include "Radar.h"
+ #include "Hud.h"
+ #include "Pools.h"
+@@ -90,6 +93,18 @@ LoadAnims()
+ 	vextBlock = CAnimManager::GetAnimationBlock("orthros_vext");
+ }
+ 
++CAnimBlendHierarchy *
++Override(const char *name)
++{
++	static const char *const fires[] = { "RIFLE_fire", "UZI_fire", "buddy_fire", "python_fire", "shotgun_fire", "FLAME_fire" };
++	if (vextBlock == nil)
++		return nil;
++	for (int i = 0; i < (int)ARRAY_SIZE(fires); i++)
++		if (CGeneral::faststricmp(name, fires[i]) == 0)
++			return CAnimManager::GetAnimation(name, vextBlock);
++	return nil;
++}
++
+ CAnimBlendHierarchy *
+ Animation(const char *name, CAnimBlock *block)
+ {
+@@ -187,17 +202,19 @@ Debug()
+ 	if (player == nil || player->GetClump() == nil)
+ 		return;
+ 	const CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+-	OrthrosMmo::DebugAppend(",\"vext\":{\"aiming\":%s,\"aimingGun\":%s,\"camMode\":%d,\"firstPerson\":%s,\"fov\":%.1f,"
++	OrthrosMmo::DebugAppend(",\"vext\":{\"aiming\":%s,\"aimingGun\":%s,\"camMode\":%d,\"freeCam\":%s,\"firstPerson\":%s,\"fov\":%.1f,"
+ 	                        "\"pedState\":%d,\"seated\":%s,\"weapon\":%d,\"moving\":%s,\"anims\":",
+-	                        player->bIsPlayerAiming ? "true" : "false", player->bIsAimingGun ? "true" : "false", cam.Mode,
++	                        player->bIsPlayerAiming ? "true" : "false", player->bIsAimingGun ? "true" : "false", cam.Mode, CCamera::bFreeCam ? "true" : "false",
+ 	                        cam.Mode == CCam::MODE_REAL_1ST_PERSON ? "true" : "false", cam.FOV, player->m_nPedState,
+ 	                        player->bInVehicle ? "true" : "false", player->GetWeapon()->m_eWeaponType,
+ 	                        player->m_vecMoveSpeed.Magnitude2D() * 50.0f > 0.3f ? "true" : "false");
+ 	AppendAnims(player);
+ 	// (the walk: its state, the pad's speed, the animations' move and the ped's)
+-	OrthrosMmo::DebugAppend(",\"walk\":{\"moveState\":%d,\"moveSpeed\":%.3f,\"animDelta\":[%.4f,%.4f],\"moved\":[%.4f,%.4f],\"standing\":%s}",
++	OrthrosMmo::DebugAppend(",\"walk\":{\"moveState\":%d,\"moveSpeed\":%.3f,\"animDelta\":[%.4f,%.4f],\"moved\":[%.4f,%.4f],\"standing\":%s,"
++	                        "\"walkKey\":%s}",
+ 	                        player->m_nMoveState, player->m_fMoveSpeed, player->m_vecAnimMoveDelta.x, player->m_vecAnimMoveDelta.y,
+-	                        player->m_moved.x, player->m_moved.y, player->bIsStanding ? "true" : "false");
++	                        player->m_moved.x, player->m_moved.y, player->bIsStanding ? "true" : "false",
++	                        CPad::GetPad(0)->GetPedWalk() ? "true" : "false");
+ 	if (player->bInVehicle && player->m_pMyVehicle) {
+ 		// (the vehicle's place and forward: a check puts a target in front of it)
+ 		const CVector pos = player->m_pMyVehicle->GetPosition(), fwd = player->m_pMyVehicle->GetForward();
+@@ -228,33 +245,43 @@ Debug()
+ 
+ static struct { int32 slot; uint32 until; } aimTest = { -1, 0 };
+ 
+-void
+-AimTest(const CVector &source, float &alpha, float &beta)
++bool
++AimTest(const CVector &source, const CVector &front, const CVector &up, float fov, float &alpha, float &beta)
+ {
+-	if (aimTest.slot < 0 || CTimer::GetTimeInMilliseconds() > aimTest.until)
+-		return;
+-	const OrthrosMmo::RemotePlayer *p = OrthrosMmo::Player(aimTest.slot);
+-	if (p == nil || p->puppet == nil)
+-		return;
+-	// (the shot's line is the crosshair's, Find3rdPersonCamTargetVector — off the screen's middle —: turned by the angle
+-	// between it and the target, as the test's "look" does on foot; Front's heading is beta + pi, its pitch alpha)
+-	CPlayerPed *me = FindPlayerPed();
+-	if (me == nil)
+-		return;
+-	CVector raySource, rayEnd;
+-	TheCamera.Find3rdPersonCamTargetVector(100.0f, me->GetPosition(), raySource, rayEnd);
+-	const CVector ray = rayEnd - raySource, want = p->puppet->GetPosition() + CVector(0.0f, 0.0f, 0.2f) - raySource;
+-	if (ray.MagnitudeSqr() < 0.0001f || want.MagnitudeSqr() < 0.25f)
+-		return;
++	CPlayerPed *player = FindPlayerPed();
++	CVector at;
++	bool target = false;
++	if (player && player->bIsPlayerAiming) {
++		if (aimTest.slot >= 0 && CTimer::GetTimeInMilliseconds() <= aimTest.until) {
++			const OrthrosMmo::RemotePlayer *p = OrthrosMmo::Player(aimTest.slot);
++			if (p && p->puppet) {
++				at = p->puppet->GetPosition() + CVector(0.0f, 0.0f, 0.2f);
++				target = true;
++			}
++		} else
++			target = OrthrosMmo::Combat_LookAt(&at); // (the test's look: its target, as on foot)
++	}
++	if (!target)
++		return false;
++	// (the shot's line is the crosshair's, off the screen's middle: worked out as Find3rdPersonCamTargetVector does, from
++	// this frame's vectors; turned by the angle between it and the target, as the test's look does on foot)
++	const float angleX = DEGTORAD((CCamera::m_f3rdPersonCHairMultX - 0.5f) * 1.8f * 0.5f * fov * CDraw::GetAspectRatio());
++	const float angleY = DEGTORAD((0.5f - CCamera::m_f3rdPersonCHairMultY) * 1.8f * 0.5f * fov);
++	CVector ray = front + up * Tan(angleY) + CrossProduct(front, up) * Tan(angleX);
++	ray.Normalise();
++	const CVector raySource = source + DotProduct(player->GetPosition() - source, ray) * ray;
++	const CVector want = at - raySource;
++	if (want.MagnitudeSqr() < 0.25f)
++		return false;
+ 	float dBeta = Atan2(want.y, want.x) - Atan2(ray.y, ray.x);
+ 	while (dBeta > PI) dBeta -= TWOPI;
+ 	while (dBeta < -PI) dBeta += TWOPI;
+ 	const float dAlpha = Atan2(want.z, want.Magnitude2D()) - Atan2(ray.z, ray.Magnitude2D());
+-	if (!(Abs(dBeta) <= PI && Abs(dAlpha) <= PI))
+-		return;
+-	beta += dBeta;
+-	alpha += dAlpha;
+-	(void)source;
++	if (!(Abs(dBeta) <= PI && Abs(dAlpha) <= PI) || Abs(dBeta) + Abs(dAlpha) < DEGTORAD(0.05f))
++		return false;
++	beta = CGeneral::LimitRadianAngle(beta + dBeta);
++	alpha = Clamp(alpha + dAlpha, -DEGTORAD(60.0f), DEGTORAD(60.0f));
++	return true;
+ }
+ 
+ bool
+diff --git a/src/extras/orthros_vext.h b/src/extras/orthros_vext.h
+index 72b68f46..a6848610 100644
+--- a/src/extras/orthros_vext.h
++++ b/src/extras/orthros_vext.h
+@@ -27,14 +27,20 @@ namespace OrthrosVext
+ 	// Extended's, by name — its bikes' drive-by poses too, which it keeps in its own copies of the bikes' blocks —; without
+ 	// Orthros' file, the nearest of the game's (a bike's own pose for its "_DB" one, the armed walk for the aiming one).
+ 	CAnimBlendHierarchy *Animation(const char *name, CAnimBlock *block);
++	// The animations of Orthros' file the game's groups take instead of the game's (nil for any other name): Vice
++	// Extended's standing fire poses of the guns one walks with while aiming — the upper body only; the game's move the
++	// whole body and, at full blend while a gun is aimed, left the walk's root motion no weight (the player walked on the
++	// spot: CAnimBlendNode velocity extraction weighs whole animations by what the partial ones leave).
++	CAnimBlendHierarchy *Override(const char *name);
+ 	// The texts of Vice Extended's menu entries the game's text files lack (CText::Get, after the game's): nil for others.
+ 	wchar *Text(const char *key);
+ 	// The checks' state (?mmotest, key "vext": the player's aim, camera and animations, the other players' copies') and
+ 	// test commands (vextfp on|off: the first-person camera as V gives it).
+ 	void Debug();
+ 	bool TestCommand(const char *cmd);
+-	// (vextaim <slot> <seconds>: the vehicle camera's aim — the drive-by's — turned at that player's copy, as the mouse
+-	// would: CCam::Process_FollowCar_SA asks each frame)
+-	void AimTest(const CVector &source, float &alpha, float &beta);
++	// (vextaim <slot> <seconds>, or the test's look: the vehicle camera's aim, the drive-by's, turned at that player's copy
++	// or the look's target, as the mouse would; CCam::Process_FollowCar_SA asks each frame, once its vectors are this
++	// frame's: true when alpha and beta were turned, the vectors to work out again)
++	bool AimTest(const CVector &source, const CVector &front, const CVector &up, float fov, float &alpha, float &beta);
+ }
+ #endif
