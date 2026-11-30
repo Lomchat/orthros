@@ -1,0 +1,2698 @@
+diff --git a/notices/ViceExtended-tuning.md b/notices/ViceExtended-tuning.md
+new file mode 100644
+index 00000000..aac73afc
+--- /dev/null
++++ b/notices/ViceExtended-tuning.md
+@@ -0,0 +1,23 @@
++# Vice Extended — its tuning in Orthros' edition of Vice City
++
++Orthros' Vice City (the "Orthros Edition", built with `-DREVC_ORTHROS_EXTRAS=ON`) includes code and files of
++**Vice Extended**, a mod of reVC by **Cowboy69**:
++
++- source: https://github.com/x87/gta-extended-2025 (its history, from the original `Cowboy-69/gta-extended`
++  repository) — the mod's own page: https://libertycity.net/files/gta-vice-city/167639-vice-extended-october-2025-update.html
++
++Taken from Vice Extended, under its own macro `VEHICLE_MODS` (`src/core/config.h`, defined for Orthros' edition only):
++
++- its tuning: the parts on its cars' `vm_` frames (spoilers, side skirts, roof and bonnet scoops, bonnet vents), the
++  wheels, the engine, brakes, suspension, armour, bulletproof tyres and hydraulics (`CAutomobile::SetUpgrade`,
++  `RemoveUpgrade`, `SetWheels`, `TrySetRandomCarMod`, the parts' damage and the settings' physics) — without its mod
++  garage, its window tint, its paint shop nor its supercharger; Orthros' garage gives them (src/extras/orthros_tuning.cpp);
++- the files they need, from its 2.6 release's game files in its sources' history (`gamefiles/` at 098e7835): its 13 cars
++  with their `vm_` frames (`models/ViceEx/vehicles.img`), its parts (`models/veh_mods/*.dff`), its wheels
++  (`models/generic/wheels.DFF` and `.TXD`) and two textures of its `models/generic.txd` — installed as one of Orthros'
++  mods (the version's files: tools/re3/mods/vext-tuning.json), not in this release.
++
++Vice Extended's sources carry no licence file; its author lets it be reused with attribution. Orthros uses them by its
++owner's decision (D142), credited here and in Orthros' documentation (docs/browser-ports.md, "Vice Extended's tuning").
++reVC's own notices (reVC-LICENSE.md, reVC-PROOF_OF_USAGE.md) apply to the rest of the engine; its aiming:
++ViceExtended-aiming.md; its movements on foot: ViceExtended-movements.md.
+diff --git a/src/control/CarCtrl.cpp b/src/control/CarCtrl.cpp
+index 7486391a..c814df74 100644
+--- a/src/control/CarCtrl.cpp
++++ b/src/control/CarCtrl.cpp
+@@ -359,6 +359,12 @@ CCarCtrl::GenerateOneRandomCar()
+ 	pVehicle->AutoPilot.m_nPrevRouteNode = 0;
+ 	pVehicle->AutoPilot.m_nCurrentRouteNode = curNodeId;
+ 	pVehicle->AutoPilot.m_nNextRouteNode = nextNodeId;
++
++#ifdef VEHICLE_MODS // TrySetRandomCarMod for vehicle in traffic
++	if (pVehicle->IsCar())
++		((CAutomobile*)pVehicle)->TrySetRandomCarMod();
++#endif
++
+ 	switch (carClass) {
+ 	case COPS:
+ 		pVehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
+diff --git a/src/control/Garages.cpp b/src/control/Garages.cpp
+index d27c6aa0..049e38e1 100644
+--- a/src/control/Garages.cpp
++++ b/src/control/Garages.cpp
+@@ -26,6 +26,9 @@
+ #include "World.h"
+ #include "VarConsole.h"
+ #include "SaveBuf.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_tuning.h"
++#endif
+ 
+ #define ROTATED_DOOR_OPEN_SPEED (0.015f)
+ #define ROTATED_DOOR_CLOSE_SPEED (0.02f)
+@@ -1865,6 +1868,9 @@ void CStoredCar::StoreCar(CVehicle* pVehicle)
+ 	if (pVehicle->bMeleeProof) m_nFlags |= FLAG_MELEEPROOF;
+ 	if (pVehicle->IsCar() || pVehicle->IsBike())
+ 		m_nCarBombType = ((CAutomobile*)pVehicle)->m_bombType; // NB: cast to CAutomobile is original behaviour
++#ifdef ORTHROS_EXTRAS
++	OrthrosExtras::TuningStore(pVehicle, &m_nFlags, m_nOrthrosTuning); // (Vice Extended's tuning kept: orthros_tuning.h)
++#endif
+ }
+ 
+ CVehicle* CStoredCar::RestoreCar()
+@@ -1916,6 +1922,9 @@ CVehicle* CStoredCar::RestoreCar()
+ 	if (m_nFlags & FLAG_EXPLOSIONPROOF) pVehicle->bExplosionProof = true;
+ 	if (m_nFlags & FLAG_COLLISIONPROOF) pVehicle->bCollisionProof = true;
+ 	if (m_nFlags & FLAG_MELEEPROOF) pVehicle->bMeleeProof = true;
++#ifdef ORTHROS_EXTRAS
++	OrthrosExtras::TuningRestore(pVehicle, m_nFlags, m_nOrthrosTuning); // (a record of the game's own: nothing)
++#endif
+ 	return pVehicle;
+ }
+ 
+@@ -2374,6 +2383,10 @@ const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
+ 	m_nVariationA = other.m_nVariationA;
+ 	m_nVariationB = other.m_nVariationB;
+ 	m_nCarBombType = other.m_nCarBombType;
++#ifdef ORTHROS_EXTRAS
++	m_nOrthrosTuning[0] = other.m_nOrthrosTuning[0];
++	m_nOrthrosTuning[1] = other.m_nOrthrosTuning[1];
++#endif
+ 	return *this;
+ }
+ 
+diff --git a/src/control/Garages.h b/src/control/Garages.h
+index da3bf963..48a94476 100644
+--- a/src/control/Garages.h
++++ b/src/control/Garages.h
+@@ -81,6 +81,9 @@ class CStoredCar
+ 	int8 m_nVariationA;
+ 	int8 m_nVariationB;
+ 	int8 m_nCarBombType;
++#ifdef ORTHROS_EXTRAS
++	uint8 m_nOrthrosTuning[2]; // (the struct's padding: Vice Extended's tuning settings, orthros_tuning.h; the parts in m_nFlags)
++#endif
+ public:
+ 	void Init() { m_nModelIndex = 0; }
+ 	void Clear() { m_nModelIndex = 0; }
+diff --git a/src/core/Cam.cpp b/src/core/Cam.cpp
+index 81d92ccc..ff684836 100644
+--- a/src/core/Cam.cpp
++++ b/src/core/Cam.cpp
+@@ -6035,8 +6035,12 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
+ #endif
+ 
+ 	bool correctAlpha = true;
++#ifdef VEHICLE_MODS // hydraulics
++	if (!isCar || !((CAutomobile*)car)->bHasHydraulics) {
++#else
+ 	//	if (SA checks if we aren't in work car, why?) {
+ 	if (!isCar || car->GetModelIndex() != MI_VOODOO) {
++#endif
+ 		correctAlpha = false;
+ 	}
+ 	else {
+diff --git a/src/core/Streaming.cpp b/src/core/Streaming.cpp
+index 4adbadfb..ee344219 100644
+--- a/src/core/Streaming.cpp
++++ b/src/core/Streaming.cpp
+@@ -1408,6 +1408,13 @@ CStreaming::RemoveAllUnusedModels(void)
+ 		RemoveLoadedVehicle();
+ 
+ 	for(i = NUM_DEFAULT_MODELS; i < MODELINFOSIZE; i++){
++#ifdef VEHICLE_MODS // for new wheels and vehicle mods (Vice Extended's: loaded at the start from their model files, never streamed)
++		if (i >= MI_FIRST_NEW_WHEEL && i < NUM_NEW_WHEEL_MODELS)
++			continue;
++
++		if (i >= MI_FIRST_VEH_MOD && i < NUM_VEH_MODS)
++			continue;
++#endif
+ 		if(ms_aInfoForModel[i].m_loadState == STREAMSTATE_LOADED &&
+ 		    CModelInfo::GetModelInfo(i)->GetNumRefs() == 0) {
+ 			RemoveModel(i);
+diff --git a/src/core/config.h b/src/core/config.h
+index 9730e5cb..c32e3be8 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -14,7 +14,9 @@ enum Config {
+ 	MAX_CDCHANNELS = 5,
+ 
+ #ifdef ORTHROS_EXTRAS
+-	MODELINFOSIZE = 6700,	// (+ Orthros' weapons' models, 6500-6699 past the game's: data/orthros/weapons.dat)
++	// (+ Orthros' weapons' models, 6500-6699 past the game's: data/orthros/weapons.dat; Vice Extended's tuning parts and new
++	// wheels at 7000 - 7057, ModelIndices.h)
++	MODELINFOSIZE = 7100,
+ #else
+ 	MODELINFOSIZE = 6500,	// 4900 on PS2
+ #endif
+@@ -27,7 +29,11 @@ enum Config {
+ 	EXTRADIRSIZE = 256,
+ 	CUTSCENEDIRSIZE = 512,
+ 
++#ifdef ORTHROS_EXTRAS
++	SIMPLEMODELSIZE = 3885 + 64, // (Vice Extended's tuning parts and new wheels: 31 more)
++#else
+ 	SIMPLEMODELSIZE = 3885,
++#endif
+ 	TIMEMODELSIZE = 385,
+ 	CLUMPMODELSIZE = 5,
+ #ifdef ORTHROS_EXTRAS
+@@ -555,6 +561,8 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
+ #define EX_PED_ANIMS_IN_CAR  // dying in a vehicle: its animations, dead drivers, scorched passengers
+ #define FEATURES_INI         // its features.ini switches: Orthros' values, no file (orthros_vext.cpp)
+ #define EX_GPS               // in a vehicle, the route to the map's marker on the radar (Display: GPS)
++#define VEHICLE_MODS         // its tuning: parts on its cars' vm_ frames, wheels, engine, brakes, suspension, armour, tyres,
++                             // hydraulics (src/extras/orthros_tuning.cpp: the garage's tuning, saves, the shared world)
+ #endif
+ 
+ #endif // __GTA_CONFIG_H__
+diff --git a/src/extras/mmo/mmo_entities.cpp b/src/extras/mmo/mmo_entities.cpp
+index abd3f9a4..bf17d0bd 100644
+--- a/src/extras/mmo/mmo_entities.cpp
++++ b/src/extras/mmo/mmo_entities.cpp
+@@ -22,6 +22,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include "orthros_aircraft.h"
++#include "orthros_tuning.h"
+ #include "mmo_internal.h"
+ #include "AnimBlendAssociation.h"
+ #include "AnimManager.h"
+@@ -126,6 +127,8 @@ struct State {
+ 	uint8 numPassengers;
+ 	uint8 seats[MAX_PASSENGERS];
+ 	uint32 passengers[MAX_PASSENGERS];
++	bool hasTuning;        // (a state from a build with Vice Extended's tuning: its code after the passengers)
++	uint32 tuning;
+ };
+ 
+ struct Sample {
+@@ -144,7 +147,7 @@ struct EntData {
+ 	bool announced;        // a state was sent for it: the server knows it, its deletion is told (ENTITY_GONE)
+ 	double nextSend, lastSent;
+ 	uint8 sentFlags, sentSeat, sentPedState, sentHealth;
+-	uint32 sentVehicle, sentDamage;
++	uint32 sentVehicle, sentDamage, sentTuning;
+ 	bool claiming, giving;
+ 	double claimAt;
+ 	// puppet
+@@ -662,6 +665,7 @@ WriteVehicle(Out &o, CVehicle *veh, uint32 netid, uint8 kind, uint8 flags, int32
+ 		o.U8(i);
+ 		o.U32(id);
+ 	}
++	o.U32(OrthrosExtras::TuningCode(veh)); // (Vice Extended's tuning: orthros_tuning.h; 0 none)
+ }
+ 
+ static bool
+@@ -732,6 +736,9 @@ ReadState(In &in, State &s)
+ 				s.numPassengers++;
+ 			}
+ 		}
++		// (Vice Extended's tuning, from a build that sends it)
++		s.hasTuning = in.Ok() && in.Left() >= 4;
++		s.tuning = s.hasTuning ? in.U32() : 0;
+ 	} else
+ 		return false;
+ 	if (!in.Ok() || s.netid == 0 || IsPlayerNetId(s.netid))
+@@ -904,6 +911,7 @@ SendState(NetEntity *ne, EntData *d, uint8 flags, double now)
+ 		uint32 sig = 0;
+ 		WriteVehicle(o, (CVehicle *)e, ne->netid, ne->kind, flags, d->area, d->cargen, &sig);
+ 		d->sentDamage = sig;
++		d->sentTuning = OrthrosExtras::TuningCode((CVehicle *)e);
+ 		d->sentVehicle = ((CVehicle *)e)->pDriver ? NetIdOf(((CVehicle *)e)->pDriver) : 0;
+ 	}
+ 	d->sentFlags = flags;
+@@ -934,6 +942,8 @@ Changed(CEntity *e, EntData *d, uint8 flags)
+ 	DamageOf(veh, &engine, &wheels, &doors, &panels, &lights);
+ 	if (DamageSig(engine, wheels, doors, panels, lights) != d->sentDamage)
+ 		return true;
++	if (OrthrosExtras::TuningCode(veh) != d->sentTuning) // (a part put on or taken off: at once)
++		return true;
+ 	return (veh->pDriver ? NetIdOf(veh->pDriver) : 0) != d->sentVehicle;
+ }
+ 
+@@ -2076,6 +2086,8 @@ CarParts(CAutomobile *car, const State &s)
+ 	car->m_nDriveWheelsOnGround = onGround;
+ 	car->bTaxiLight = (s.vflags & VF_TAXILIGHT) != 0;
+ 	car->m_fGasPedalAudio = s.gas;
++	if (s.hasTuning && OrthrosExtras::TuningCode(car) != s.tuning) // (its owner's parts and settings: orthros_tuning.h)
++		OrthrosExtras::TuningApply(car, s.tuning);
+ 	if (car->IsRealHeli())
+ 		car->m_aWheelSpeed[1] = s.e1 / EXTRA_SCALE;
+ 	else if (car->GetModelIndex() == MI_RHINO || car->GetModelIndex() == MI_FIRETRUCK) {
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 4fa53b06..871747ea 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -14,6 +14,7 @@
+ #include "orthros_speedometer.h"
+ #include "orthros_vext.h"
+ #include "orthros_aircraft.h"
++#include "orthros_tuning.h"
+ #include "Frontend.h"
+ #include "PlayerPed.h"
+ #include "PlayerInfo.h"
+@@ -1259,7 +1260,8 @@ TestStep(double now)
+ 	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
+ 	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd) ||
+ 	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) || OrthrosExtras::SwimTestCommand(cmd) ||
+-	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd) || OrthrosExtras::AircraftTestCommand(cmd))
++	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd) || OrthrosExtras::AircraftTestCommand(cmd) ||
++	    OrthrosExtras::TuningTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1416,6 +1418,7 @@ PublishDebug(double now)
+ 	OrthrosExtras::SwimDebug();
+ 	OrthrosExtras::MoveDebug();
+ 	OrthrosVext::Debug();
++	OrthrosExtras::TuningDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/mmo/mmo_world.cpp b/src/extras/mmo/mmo_world.cpp
+index a6faf90c..aef3c43f 100644
+--- a/src/extras/mmo/mmo_world.cpp
++++ b/src/extras/mmo/mmo_world.cpp
+@@ -28,6 +28,7 @@
+ #include "Vehicle.h"
+ #include "VehicleModelInfo.h"
+ #include "Weather.h"
++#include "orthros_tuning.h"
+ 
+ #include <ctype.h>
+ #include <math.h>
+@@ -587,7 +588,7 @@ CarsIn(const uint8 *cars)
+ }
+ 
+ // CStoredCar's bytes: i32 model, 3 f32 position, 3 f32 forward vector, i32 flags, i8 colours (2), radio, variations
+-// (2), bomb, 2 bytes of padding
++// (2), bomb, 2 bytes of padding (Vice Extended's tuning in the flags' high bits and the padding: orthros_tuning.h)
+ enum { SC_MODEL = 0, SC_POS = 4, SC_FORWARD = 16, SC_FLAGS = 28, SC_RADIO = 34, SC_VARIATION = 35, SC_BOMB = 37, SC_PAD = 38 };
+ static const int32 STORED_FLAGS = 0x1F; // (CStoredCar's proofs)
+ 
+@@ -619,7 +620,8 @@ Sanitize(int32 h, uint8 *cars)
+ 			v[k] /= length;
+ 		memcpy(c + SC_FORWARD, v + 3, 3 * sizeof(float));
+ 		memcpy(&flags, c + SC_FLAGS, 4);
+-		flags &= STORED_FLAGS;
++		OrthrosExtras::TuningSanitize(&flags, c + SC_PAD); // (a car's tuning kept when its bits are valid)
++		flags &= STORED_FLAGS | OrthrosExtras::TUNING_STORED_FLAGS;
+ 		memcpy(c + SC_FLAGS, &flags, 4);
+ 		if (c[SC_RADIO] > RADIO_OFF)
+ 			c[SC_RADIO] = RADIO_OFF;
+@@ -627,7 +629,6 @@ Sanitize(int32 h, uint8 *cars)
+ 			if ((int8)c[SC_VARIATION + k] < -1 || (int8)c[SC_VARIATION + k] > 5)
+ 				c[SC_VARIATION + k] = (uint8)-1;
+ 		c[SC_BOMB] = 0;
+-		c[SC_PAD] = c[SC_PAD + 1] = 0;
+ 	}
+ }
+ 
+@@ -643,7 +644,10 @@ Normalize(uint8 *cars)
+ 			memset(c, 0, STORED_CAR_BYTES);
+ 			continue;
+ 		}
+-		c[SC_PAD] = c[SC_PAD + 1] = 0;
++		int32 flags;
++		memcpy(&flags, c + SC_FLAGS, 4);
++		OrthrosExtras::TuningSanitize(&flags, c + SC_PAD); // (the padding zeroed unless it holds a car's tuning)
++		memcpy(c + SC_FLAGS, &flags, 4);
+ 		c[SC_BOMB] = 0;
+ 	}
+ }
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 40a9504f..8f199b43 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -66,6 +66,7 @@
+ #include "skeleton.h"
+ #include "crossplatform.h"
+ #include "orthros_aircraft.h"
++#include "orthros_tuning.h"
+ 
+ namespace OrthrosExtras
+ {
+@@ -466,9 +467,10 @@ Notes(int32 v)
+ static const double LOAD_DELAY_MS = 120.0, LOAD_GIVE_UP_MS = 30000.0;
+ static const int32 LOAD_GIVE_UP_FRAMES = 300;
+ static int32 garageFrame;
+-// The garage's two views: the grid (the first; orthros_cards.cpp's, `cards`: its tab, its order and its pictures kept
+-// for the session, its selection the garage's) and the list.
+-enum { VIEW_GRID, VIEW_LIST };
++// The garage's three views: the grid (the first; orthros_cards.cpp's, `cards`: its tab, its order and its pictures kept
++// for the session, its selection the garage's), the list, and the tuning of the vehicle the player is in (a grid of its
++// own, `tuneCards`: Vice Extended's parts and settings, orthros_tuning.h).
++enum { VIEW_GRID, VIEW_LIST, VIEW_TUNING, NUM_VIEWS };
+ enum { SORT_NAME, SORT_SPEED };
+ static struct {
+ 	bool open;
+@@ -486,7 +488,7 @@ static struct {
+ 	struct { float left, top, right, bottom; int32 row; } places[64];
+ 	int32 numPlaces;
+ 	float barLeft, barTop, barRight, barBottom, viewLeft, viewTop, viewRight, viewBottom;
+-	Cards::Box views[2];   // (the views' buttons, as last drawn)
++	Cards::Box views[NUM_VIEWS]; // (the views' buttons, as last drawn)
+ 	int32 remembered = -1; // (the vehicle selected when it last closed: selected again at its next opening)
+ 	float selectedPlace[4]; // (the selected row's — or card's — place as last drawn, in pixels: the checks' mouse goes there)
+ 	int32 placeOf = -1;     // (the vehicle drawn there)
+@@ -1259,6 +1261,8 @@ Make(int32 v)
+ 	garage.last.ok = false;
+ }
+ 
++static void TuneProcess(void); // (the tuning's: below)
++
+ void
+ GarageProcess()
+ {
+@@ -1266,6 +1270,8 @@ GarageProcess()
+ 		PollModels();
+ 		if (garage.view == VIEW_GRID)
+ 			Cards::Process(cards);
++		else if (garage.view == VIEW_TUNING)
++			TuneProcess();
+ 	}
+ 	if (pending.v < 0)
+ 		return;
+@@ -1327,6 +1333,284 @@ GridWords(int32 v, Cards::Words &w)
+ 		}
+ }
+ 
++// ---------------------------------------------------------------- the tuning (Vice Extended's: orthros_tuning.h)
++// The third view: what Vice Extended's tuning gives the vehicle the player is in — a card for each option of a kind its
++// frames take (its wheels, spoilers, side skirts, scoops, bonnet vents; its engine, brakes, suspension, armour, tyres,
++// hydraulics), the kind's "none" first; the first tab every kind under its heading, the others one kind each; each
++// picture the vehicle as that option would make it (its other parts as they are, its colours); a click (or Enter) puts
++// it on — "none" takes the kind off —, free, as the garage makes a vehicle; the list stays open. Out of a vehicle, or in
++// one Vice Extended's tuning does not take (a bike, a boat, an aircraft, the emergency vehicles…), the view says so.
++static int32 tuneBase[OrthrosExtras::NUM_TUNE_SLOTS + 1]; // (each kind's first item, its "none"; the last: the items' number)
++static const char *tuneTabNames[OrthrosExtras::NUM_TUNE_SLOTS + 1][2];
++static int32 TuneOrder(int32 *out, int32 max);
++static void TuneHeading(int32 id, wchar *out, int32 size);
++static void TuneCard(int32 item, float left, float right, float top, bool lit);
++static int32 TuneModel(int32 item, int32 use);
++static void TuneRender(int32 item, float left, float top, float right, float bottom, float angle, RwCamera *camera);
++static void TuneChosen(int32 item);
++static void TuneWords(int32 item, Cards::Words &w);
++static const float TUNE_CARD_H = 72.0f;
++static Cards::Spec tuneSpec = {
++	0, 0, (const char *const (*)[2])tuneTabNames, 0, nil, 0.0f, TUNE_CARD_H, 0.0f, 35.0f, 0.0f,
++	TuneOrder, TuneHeading, nil, nil, TuneCard, TuneModel, TuneRender, nil, TuneChosen, TuneWords,
++};
++static Cards::Grid tuneCards(&tuneSpec);
++// (the vehicle the pictures show: its model, its garage index, its tuning then — another, or its parts changed: the
++// pictures made again)
++static struct { int32 model = -1, v = -1; uint32 code; uint8 colour1, colour2; bool open; } tune;
++
++static void
++TuneInit(void)
++{
++	if (tuneBase[OrthrosExtras::NUM_TUNE_SLOTS] > 0)
++		return;
++	tuneTabNames[0][0] = "All";
++	tuneTabNames[0][1] = "Tout";
++	int32 n = 0;
++	for (int32 s = 0; s < OrthrosExtras::NUM_TUNE_SLOTS; s++) {
++		tuneBase[s] = n;
++		n += OrthrosExtras::TuningOptions(s) + 1;
++		tuneTabNames[s + 1][0] = OrthrosExtras::TuningSlotName(s, 0);
++		tuneTabNames[s + 1][1] = OrthrosExtras::TuningSlotName(s, 1);
++	}
++	tuneBase[OrthrosExtras::NUM_TUNE_SLOTS] = n;
++	tuneSpec.numItems = n;
++	tuneSpec.numTabs = OrthrosExtras::NUM_TUNE_SLOTS + 1;
++}
++
++static void
++TuneItem(int32 item, int32 *slot, int32 *option)
++{
++	*slot = 0;
++	while (*slot + 1 < OrthrosExtras::NUM_TUNE_SLOTS && item >= tuneBase[*slot + 1])
++		(*slot)++;
++	*option = item - tuneBase[*slot];
++}
++
++// (the player's vehicle, when Vice Extended's tuning takes it)
++static CVehicle *
++TuneVehicle(void)
++{
++	CVehicle *veh = FindPlayerVehicle();
++	return veh && OrthrosExtras::TuningModifiable(veh) ? veh : nil;
++}
++
++// (a kind shown: one of its options at least fits the vehicle)
++static bool
++TuneKindShown(CVehicle *veh, int32 slot)
++{
++	for (int32 o = 1; o <= OrthrosExtras::TuningOptions(slot); o++)
++		if (OrthrosExtras::TuningFits(veh, slot, o))
++			return true;
++	return false;
++}
++
++static int32
++TuneOrder(int32 *out, int32 max)
++{
++	CVehicle *veh = TuneVehicle();
++	int32 n = 0;
++	for (int32 s = 0; veh && s < OrthrosExtras::NUM_TUNE_SLOTS; s++) {
++		if ((tuneCards.tab != 0 && tuneCards.tab != s + 1) || !TuneKindShown(veh, s))
++			continue;
++		if (tuneCards.tab == 0 && n < max)
++			out[n++] = -1 - s;
++		for (int32 o = 0; o <= OrthrosExtras::TuningOptions(s) && n < max; o++)
++			if (o == 0 || OrthrosExtras::TuningFits(veh, s, o))
++				out[n++] = tuneBase[s] + o;
++	}
++	return n;
++}
++
++static void
++TuneHeading(int32 id, wchar *out, int32 size)
++{
++	GameText(OrthrosExtras::TuningSlotName(id), out, size);
++}
++
++static void
++TuneWords(int32 item, Cards::Words &w)
++{
++	int32 slot, option;
++	TuneItem(item, &slot, &option);
++	char name[64];
++	OrthrosExtras::TuningOptionName(slot, option, name, sizeof(name));
++	w.Add(name);
++	w.Add(OrthrosExtras::TuningSlotName(slot));
++}
++
++static const char *
++TuneItemName(int32 item)
++{
++	// (the checks': "<kind>:<option>")
++	static const char *const kinds[] = { "wheels", "spoiler", "skirts", "roofscoop", "bonnetscoop", "vents", "engine", "brakes",
++		"suspension", "armour", "tyres", "hydraulics" };
++	static char name[32];
++	int32 slot, option;
++	if (item < 0)
++		return "";
++	TuneItem(item, &slot, &option);
++	snprintf(name, sizeof(name), "%s:%d", kinds[slot], option);
++	return name;
++}
++
++// (the vehicle the pictures show: its model asked for as a picture's, kept while the view is open — every card draws it)
++static int32
++TuneModel(int32 item, int32 use)
++{
++	if (tune.v < 0)
++		return use == Cards::USE_PICTURE ? Cards::MODEL_FAILED : Cards::MODEL_NONE;
++	if (use != Cards::USE_PICTURE)
++		return Cards::MODEL_NONE;
++	Shown *s = Find(data.model[tune.v]);
++	if (s == nil && (s = Start(tune.v, true)) == nil)
++		return Cards::MODEL_BUSY;
++	s->job = false; // (the preview's way: kept, its pictures many)
++	s->used = OrthrosMmo::Now();
++	return ModelState(s);
++}
++
++// (a part's model on one of the picture's frames, for its drawing: its atomic, nil when not there)
++static RpAtomic *
++TuneAttach(Shown &s, int32 node, int32 model)
++{
++	CBaseModelInfo *mi = model >= 0 ? CModelInfo::GetModelInfo(model) : nil;
++	if (node < 0 || node >= (int32)ARRAY_SIZE(s.nodes) || s.nodes[node] == nil || mi == nil || mi->GetRwObject() == nil)
++		return nil;
++	RpAtomic *atomic = (RpAtomic *)mi->CreateInstance();
++	if (atomic == nil)
++		return nil;
++	RwFrameDestroy(RpAtomicGetFrame(atomic));
++	RpAtomicSetFrame(atomic, s.nodes[node]);
++	RpClumpAddAtomic(s.clump, atomic);
++	OrthrosExtras::TuningPaintAtomic(atomic, tune.colour1, tune.colour2);
++	return atomic;
++}
++
++static void
++TuneRender(int32 item, float left, float top, float right, float bottom, float angle, RwCamera *camera)
++{
++	CVehicle *veh = TuneVehicle();
++	Shown *s = tune.v >= 0 ? Find(data.model[tune.v]) : nil;
++	if (veh == nil || s == nil || s->state != P_READY)
++		return;
++	int32 slot, option;
++	TuneItem(item, &slot, &option);
++	// (the vehicle as this option would make it: its other parts as they are)
++	int32 want[OrthrosExtras::TUNE_FIRST_SETTING];
++	for (int32 k = 0; k < OrthrosExtras::TUNE_FIRST_SETTING; k++)
++		want[k] = k == slot ? option : OrthrosExtras::TuningGet(veh, k);
++	RpAtomic *added[16];
++	int32 numAdded = 0;
++	RpAtomic *hidden[8];
++	int32 numHidden = 0;
++	auto add = [&](int32 node, int32 model) {
++		RpAtomic *a = numAdded < (int32)ARRAY_SIZE(added) ? TuneAttach(*s, node, model) : nil;
++		if (a)
++			added[numAdded++] = a;
++	};
++	using namespace OrthrosExtras;
++	if (want[TUNE_SPOILER] > 0)
++		add(s->nodes[CAR_SPOILER_OK] ? CAR_SPOILER_OK : CAR_SPOILER_DAM, TuningModel(TUNE_SPOILER, want[TUNE_SPOILER]));
++	if (want[TUNE_SKIRTS] > 0) {
++		add(CAR_SKIRT_L, MI_SIDE_SKIRT_L_1);
++		add(CAR_SKIRT_R, MI_SIDE_SKIRT_R_1);
++	}
++	if (want[TUNE_ROOF_SCOOP] > 0)
++		add(CAR_RF_SCOOP, MI_RF_SCOOP_1);
++	if (want[TUNE_BONNET_SCOOP] > 0)
++		add(CAR_BNT_SCOOP_OK, TuningModel(TUNE_BONNET_SCOOP, want[TUNE_BONNET_SCOOP]));
++	if (want[TUNE_VENTS] > 0) {
++		const int32 left = want[TUNE_VENTS] == 1 ? MI_BNT_VENT_L_1 : MI_BNT_VENT_L_2;
++		add(CAR_VENT_L_OK, left);
++		add(CAR_VENT_R_OK, left + 2); // (Vice Extended's: L, L_DAM, R, R_DAM)
++	}
++	// (its wheels: the model's own hidden, the option's on their frames)
++	if (want[TUNE_WHEELS] > 0) {
++		static const int32 wheels[] = { CAR_WHEEL_RF, CAR_WHEEL_RM, CAR_WHEEL_RB, CAR_WHEEL_LF, CAR_WHEEL_LM, CAR_WHEEL_LB };
++		for (int32 node : wheels) {
++			RpAtomic *own = FrameAtomic(s->nodes[node]);
++			if (own == nil || !(RpAtomicGetFlags(own) & rpATOMICRENDER) || numHidden >= (int32)ARRAY_SIZE(hidden))
++				continue;
++			RpAtomicSetFlags(own, 0);
++			hidden[numHidden++] = own;
++			add(node, TuningModel(TUNE_WHEELS, want[TUNE_WHEELS]));
++		}
++	}
++	RenderShown(*s, left, top, right, bottom, angle, tune.colour1, tune.colour2, camera);
++	for (int32 i = 0; i < numAdded; i++) {
++		RpClumpRemoveAtomic(s->clump, added[i]);
++		RpAtomicSetFrame(added[i], nil);
++		RpAtomicDestroy(added[i]);
++	}
++	for (int32 i = 0; i < numHidden; i++)
++		RpAtomicSetFlags(hidden[i], rpATOMICRENDER);
++}
++
++// (every picture made again: the vehicle's parts or colours changed)
++static void
++TuneRedrawAll(void)
++{
++	for (int32 i = 0; i < tuneSpec.numItems; i++)
++		Cards::Redraw(tuneCards, i);
++}
++
++// (the vehicle the view shows: the player's, known again — its pictures made again for another vehicle or other parts)
++static void
++TuneFollow(void)
++{
++	TuneInit();
++	CVehicle *veh = TuneVehicle();
++	const int32 model = veh ? veh->GetModelIndex() : -1;
++	const uint32 code = veh ? OrthrosExtras::TuningCode(veh) : 0;
++	const uint8 c1 = veh ? veh->m_currentColour1 : 0, c2 = veh ? veh->m_currentColour2 : 0;
++	if (model == tune.model && code == tune.code && c1 == tune.colour1 && c2 == tune.colour2)
++		return;
++	const bool other = model != tune.model;
++	tune.model = model;
++	tune.code = code;
++	tune.colour1 = c1;
++	tune.colour2 = c2;
++	tune.v = -1;
++	for (int32 v = 0; v < numVehicles && model >= 0; v++)
++		if (data.model[v] == model)
++			tune.v = v;
++	if (other)
++		Cards::Rebuild(tuneCards);
++	TuneRedrawAll();
++}
++
++// (once a frame while the tuning is shown: the player's vehicle, its parts and colours as they are now; the pictures)
++static void
++TuneProcess(void)
++{
++	TuneFollow();
++	Cards::Process(tuneCards);
++}
++
++static void
++TuneChosen(int32 item)
++{
++	CVehicle *veh = TuneVehicle();
++	if (veh == nil || item < 0)
++		return;
++	int32 slot, option;
++	TuneItem(item, &slot, &option);
++	OrthrosExtras::TuningSet(veh, slot, option);
++	char name[64];
++	OrthrosExtras::TuningOptionName(slot, option, name, sizeof(name));
++	char line[96];
++	if (OrthrosExtras::TuningGet(veh, slot) != option)
++		snprintf(line, sizeof(line), "%s", Tr("That part does not fit this vehicle", "Cette pièce ne va pas sur ce véhicule"));
++	else
++		snprintf(line, sizeof(line), option > 0 ? Tr("Fitted: %s", "Posé : %s") : Tr("Taken off: %s", "Retiré : %s"),
++		         option > 0 ? name : OrthrosExtras::TuningSlotName(slot));
++	static wchar text[128];
++	GameText(line, text, ARRAY_SIZE(text));
++	CHud::SetHelpMessage(text, true);
++	TuneFollow();
++}
++
+ // ---------------------------------------------------------------- input
+ static void GarageDraw(void);
+ static void GarageKey(int32 key);
+@@ -1339,8 +1623,12 @@ static const char *const gridFooter[2] = {
+ 	"Clic ou Entrée : le faire venir  -  C : couleur  -  Tab : catégorie  -  S : tri  -  V : liste  -  Echap : fermer",
+ };
+ static const char *const listFooter[2] = {
+-	"Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  V: grid  -  Esc: close",
+-	"Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  V : grille  -  Echap : fermer",
++	"Mouse over: preview  -  Click or Enter: get it  -  C: another colour  -  V: tuning  -  Esc: close",
++	"Survol : aperçu  -  Clic ou Entrée : le faire venir  -  C : autre couleur  -  V : tuning  -  Echap : fermer",
++};
++static const char *const tuneFooter[2] = {
++	"Click or Enter: fit it (none: take it off)  -  Tab: kind  -  V: grid  -  Esc: close",
++	"Clic ou Entrée : la poser (aucun : la retirer)  -  Tab : catégorie  -  V : grille  -  Echap : fermer",
+ };
+ static List garageList = {
+ 	{ "GARAGE", "GARAGE" },
+@@ -1352,16 +1640,31 @@ static void
+ SetFooter(void)
+ {
+ 	for (int32 lang = 0; lang < 2; lang++)
+-		garageList.footer[lang] = garage.view == VIEW_GRID ? gridFooter[lang] : listFooter[lang];
++		garageList.footer[lang] = garage.view == VIEW_GRID ? gridFooter[lang] : garage.view == VIEW_LIST ? listFooter[lang] : tuneFooter[lang];
+ }
+ 
+ // (a view: the vehicle selected shown in it — in the grid, every vehicle's tab when the tab shown lacks it)
+ static void
+ SetView(int32 view)
+ {
++	if (garage.view == VIEW_TUNING && view != VIEW_TUNING && tune.open) {
++		Cards::Close(tuneCards);
++		tune.open = false;
++	}
+ 	garage.view = view;
+ 	Cards::Hide(cards);
++	Cards::Hide(tuneCards);
+ 	SetFooter();
++	if (view == VIEW_TUNING) {
++		// (the tuning's grid opened for the player's vehicle)
++		TuneFollow();
++		if (!tune.open) {
++			Cards::Open(tuneCards);
++			tune.open = true;
++		}
++		Cards::Show(tuneCards, Cards::FirstItem(tuneCards));
++		return;
++	}
+ 	const int32 v = cards.selected;
+ 	if (view == VIEW_GRID) {
+ 		if (!Cards::Shows(cards, v) && cards.tab != 0) {
+@@ -1379,12 +1682,19 @@ static void
+ GarageKey(int32 key)
+ {
+ 	switch (key) {
+-	case rsENTER: case rsPADENTER: Choose(cards.selected); return;
++	case rsENTER: case rsPADENTER: if (garage.view != VIEW_TUNING) { Choose(cards.selected); return; } break;
+ 	case rsESC: case rsBACKSP: CloseList(); return;
+-	case 'c': case 'C': NextColour(); return;
+-	case 'v': case 'V': SetView(garage.view == VIEW_GRID ? VIEW_LIST : VIEW_GRID); return;
++	case 'c': case 'C': if (garage.view != VIEW_TUNING) { NextColour(); return; } break;
++	case 'v': case 'V': SetView((garage.view + 1) % NUM_VIEWS); return;
+ 	default: break;
+ 	}
++	if (garage.view == VIEW_TUNING) {
++		if (key == rsENTER || key == rsPADENTER)
++			TuneChosen(tuneCards.selected);
++		else
++			Cards::Key(tuneCards, key);
++		return;
++	}
+ 	if (garage.view == VIEW_GRID) {
+ 		Cards::Key(cards, key);
+ 		return;
+@@ -1412,12 +1722,16 @@ In(const B &b, float x, float y)
+ static void
+ GarageClick(float x, float y)
+ {
+-	for (int32 i = 0; i < 2; i++)
++	for (int32 i = 0; i < NUM_VIEWS; i++)
+ 		if (In(garage.views[i], x, y)) {
+ 			if (garage.view != i)
+ 				SetView(i);
+ 			return;
+ 		}
++	if (garage.view == VIEW_TUNING) {
++		Cards::Click(tuneCards, x, y);
++		return;
++	}
+ 	if (garage.view == VIEW_GRID) {
+ 		Cards::Click(cards, x, y);
+ 		return;
+@@ -1444,7 +1758,9 @@ GarageClick(float x, float y)
+ static void
+ GarageWheel(int32 steps)
+ {
+-	if (garage.view == VIEW_GRID)
++	if (garage.view == VIEW_TUNING)
++		Cards::Wheel(tuneCards, steps);
++	else if (garage.view == VIEW_GRID)
+ 		Cards::Wheel(cards, steps);
+ 	else
+ 		garage.first = Clamp(garage.first + steps * 3, 0, Max(0, garage.numRows - garage.visibleRows));
+@@ -1456,6 +1772,10 @@ GarageClosed(void)
+ 	garage.open = false;
+ 	garage.remembered = cards.selected;
+ 	Cards::Close(cards);
++	if (tune.open) {
++		Cards::Close(tuneCards);
++		tune.open = false;
++	}
+ 	FreeAllShown();
+ }
+ 
+@@ -1478,6 +1798,8 @@ ToggleGarage()
+ 	// (the grid's cards built again, nothing selected, its pictures that could not be made tried again)
+ 	Cards::Open(cards);
+ 	SetFooter();
++	if (garage.view == VIEW_TUNING)
++		SetView(VIEW_TUNING);
+ 	int32 v = garage.remembered >= 0 ? garage.remembered : RowIsVehicle(1) ? garage.rows[1] : -1;
+ 	if (garage.view == VIEW_GRID && !Cards::Shows(cards, v))
+ 		v = Cards::FirstItem(cards);
+@@ -1748,7 +2070,7 @@ DrawPreview(void)
+ // The views' buttons at the top left, the grid's own after them (orthros_cards.cpp: its order, its tabs, its cards);
+ // under a card's picture (45 units high), its name, its mass and seats, its figures. In the game's units.
+ static const float BUTTONS_T = 16.0f, BUTTONS_H = 14.0f, PICTURE_T = 2.0f, PICTURE_H = 45.0f, FIGURE_ROW = 7.5f;
+-static const char *const viewNames[2][2] = { { "Grid", "Grille" }, { "List", "Liste" } };
++static const char *const viewNames[NUM_VIEWS][2] = { { "Grid", "Grille" }, { "List", "Liste" }, { "Tuning", "Tuning" } };
+ 
+ // (what is special about a vehicle under its card's figures, short, in at most two lines from `y` (units): its notes
+ // one after the other — a line broken between two —, narrowed to fit; none, nothing)
+@@ -1875,6 +2197,58 @@ GridCard(int32 v, float left, float right, float top, bool lit)
+ 	DrawNotes(v, left + W(4.0f), right - W(4.0f), y + FIGURE_ROW + 1.0f);
+ }
+ 
++// (a tuning card: the option's name, and what it is on the vehicle — on it now, or the kind's "none")
++static void
++TuneCard(int32 item, float left, float right, float top, bool lit)
++{
++	CVehicle *veh = TuneVehicle();
++	int32 slot, option;
++	TuneItem(item, &slot, &option);
++	char name[64];
++	OrthrosExtras::TuningOptionName(slot, option, name, sizeof(name));
++	wchar text[64];
++	GameText(name, text, ARRAY_SIZE(text));
++	Cards::DrawName(text, left, right, top + PICTURE_T + PICTURE_H + 0.5f);
++	const bool on = veh && OrthrosExtras::TuningGet(veh, slot) == option;
++	GameText(on ? Tr("On the vehicle", "Sur le véhicule") : option == 0 ? Tr("Takes it off", "La retire")
++	                                                                     : Tr("Click: fit it", "Clic : la poser"), text, ARRAY_SIZE(text));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.26f), Y(0.54f));
++	CFont::SetColor(on ? CYAN : lit ? WHITE : GREY);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	CFont::PrintString((left + right) / 2.0f, Y(top + PICTURE_T + PICTURE_H + 12.5f), text);
++	CFont::SetCentreOff();
++}
++
++// (the tuning's view: its grid, or why there is none)
++static void
++DrawTuning(float x, float mx, float my, bool moved)
++{
++	CVehicle *veh = TuneVehicle();
++	if (veh == nil || !OrthrosExtras::TuningInstalled() || tune.v < 0) {
++		Cards::Hide(tuneCards);
++		const char *why = FindPlayerVehicle() == nil ? Tr("Get into a car: its tuning is here (Vice Extended's parts and settings).",
++		                                                  "Montez dans une voiture : son tuning est ici (les pièces et réglages de Vice Extended).")
++		                  : !OrthrosExtras::TuningInstalled() ? Tr("This game folder has no tuning parts.", "Ce dossier de jeu n'a pas de pièces de tuning.")
++		                  : Tr("No tuning for this vehicle: Vice Extended's parts go on cars (not on bikes, boats, aircraft nor emergency vehicles).",
++		                       "Pas de tuning pour ce véhicule : les pièces de Vice Extended vont sur les voitures (pas les motos, bateaux, aéronefs ni véhicules d'urgence).");
++		wchar text[200];
++		GameText(why, text, ARRAY_SIZE(text));
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetScale(W(0.4f), Y(0.8f));
++		CFont::SetColor(WHITE);
++		CFont::SetCentreOn();
++		CFont::SetCentreSize(W(440.0f));
++		CFont::PrintString(SCREEN_WIDTH / 2.0f, SCREEN_HEIGHT / 2.0f - Y(10.0f), text);
++		CFont::SetCentreOff();
++		return;
++	}
++	Cards::Draw(tuneCards, x, mx, my, moved);
++	memcpy(garage.selectedPlace, tuneCards.place, sizeof(garage.selectedPlace));
++	garage.placeOf = -1;
++}
++
+ static void
+ GarageDraw(void)
+ {
+@@ -1889,13 +2263,16 @@ GarageDraw(void)
+ 	garage.placeOf = -1;
+ 	memset(garage.views, 0, sizeof(garage.views));
+ 	float mx, my;
+-	const bool moved = Cards::MouseMoved(cards, &mx, &my);
++	const bool moved = Cards::MouseMoved(garage.view == VIEW_TUNING ? tuneCards : cards, &mx, &my);
+ 	// (the views' buttons, at the left of what is shown; the grid's own after them)
+ 	CFont::SetDropShadowPosition(1);
+ 	CFont::SetDropColor(BLACK);
+-	const float x = Cards::DrawChoice(garage.view == VIEW_GRID ? Cards::ChoicesLeft() : X(LIST_L - 6.0f), Y(BUTTONS_T), Y(BUTTONS_T + BUTTONS_H),
+-	                                  Tr("View:", "Vue :"), viewNames, 2, garage.view, garage.views, mx, my);
+-	if (garage.view == VIEW_GRID) {
++	const float x = Cards::DrawChoice(garage.view != VIEW_LIST ? Cards::ChoicesLeft() : X(LIST_L - 6.0f), Y(BUTTONS_T), Y(BUTTONS_T + BUTTONS_H),
++	                                  Tr("View:", "Vue :"), viewNames, NUM_VIEWS, garage.view, garage.views, mx, my);
++	if (garage.view == VIEW_TUNING) {
++		Cards::Hide(cards);
++		DrawTuning(x + W(16.0f), mx, my, moved);
++	} else if (garage.view == VIEW_GRID) {
+ 		Cards::Draw(cards, x + W(16.0f), mx, my, moved);
+ 		memcpy(garage.selectedPlace, cards.place, sizeof(garage.selectedPlace));
+ 		garage.placeOf = cards.placeOf;
+@@ -1904,6 +2281,8 @@ GarageDraw(void)
+ 		DrawList(mx, my, moved);
+ 		DrawPreview();
+ 	}
++	if (garage.view != VIEW_TUNING)
++		Cards::Hide(tuneCards);
+ }
+ 
+ // ---------------------------------------------------------------- tests (?mmotest) and debug
+@@ -1917,6 +2296,8 @@ VehicleNamed(const char *model)
+ 	return -1;
+ }
+ 
++static int32 tunePick[2];
++
+ bool
+ GarageTestCommand(const char *cmd)
+ {
+@@ -1940,6 +2321,22 @@ GarageTestCommand(const char *cmd)
+ 		}
+ 		return true;
+ 	}
++	if (strncmp(cmd, "garageview ", 11) == 0) {
++		// garageview <grid|list|tuning>: the garage's view, as its buttons
++		const int32 view = strcmp(cmd + 11, "tuning") == 0 ? VIEW_TUNING : strcmp(cmd + 11, "list") == 0 ? VIEW_LIST : VIEW_GRID;
++		if (garage.open)
++			SetView(view);
++		else
++			garage.view = view;
++		return true;
++	}
++	if (sscanf(cmd, "tunepick %d %d", &tunePick[0], &tunePick[1]) == 2) {
++		// tunepick <kind> <option>: that card selected and shown in the tuning's grid (its place for the checks' mouse)
++		TuneInit();
++		if (garage.open && garage.view == VIEW_TUNING && tunePick[0] >= 0 && tunePick[0] < OrthrosExtras::NUM_TUNE_SLOTS)
++			Cards::Show(tuneCards, tuneBase[tunePick[0]] + tunePick[1]);
++		return true;
++	}
+ 	if (strcmp(cmd, "garagecolour") == 0) {
+ 		NextColour();
+ 		return true;
+@@ -2020,12 +2417,18 @@ GarageDebug()
+ 	                        garage.view == VIEW_LIST ? garage.viewTop : 0.0f, garage.view == VIEW_LIST ? garage.viewRight : 0.0f,
+ 	                        garage.view == VIEW_LIST ? garage.viewBottom : 0.0f, garage.turn);
+ 	OrthrosMmo::DebugAppend(",\"view\":\"%s\",\"sort\":\"%s\",\"jobs\":%d,\"views\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]],"
+-	                        "\"sorts\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]]}",
+-	                        garage.view == VIEW_GRID ? "grid" : "list", cards.choice[0] == SORT_NAME ? "name" : "speed", jobs,
++	                        "\"sorts\":[[%.0f,%.0f,%.0f,%.0f],[%.0f,%.0f,%.0f,%.0f]]",
++	                        garage.view == VIEW_GRID ? "grid" : garage.view == VIEW_LIST ? "list" : "tuning", cards.choice[0] == SORT_NAME ? "name" : "speed", jobs,
+ 	                        garage.views[0].left, garage.views[0].top, garage.views[0].right, garage.views[0].bottom, garage.views[1].left,
+ 	                        garage.views[1].top, garage.views[1].right, garage.views[1].bottom, cards.choices[0][0].left, cards.choices[0][0].top,
+ 	                        cards.choices[0][0].right, cards.choices[0][0].bottom, cards.choices[0][1].left, cards.choices[0][1].top,
+ 	                        cards.choices[0][1].right, cards.choices[0][1].bottom);
++	// (the tuning's view: its button, the vehicle it shows, its grid as last drawn — "kind:option" cards)
++	OrthrosMmo::DebugAppend(",\"tuneView\":[%.0f,%.0f,%.0f,%.0f],\"tune\":{\"model\":%d,\"code\":%u,\"open\":%s",
++	                        garage.views[2].left, garage.views[2].top, garage.views[2].right, garage.views[2].bottom, tune.model, tune.code,
++	                        tune.open ? "true" : "false");
++	Cards::Debug(tuneCards, TuneItemName);
++	OrthrosMmo::DebugAppend("}}");
+ }
+ }
+ #endif
+diff --git a/src/extras/orthros_tuning.cpp b/src/extras/orthros_tuning.cpp
+new file mode 100644
+index 00000000..976bfbbb
+--- /dev/null
++++ b/src/extras/orthros_tuning.cpp
+@@ -0,0 +1,477 @@
++// Vice Extended's tuning in Orthros' Vice City (orthros_tuning.h): its parts, wheels and settings for each car as one
++// state - what the garage's tuning view shows and changes, what a garage of the game stores, what the shared world's
++// copies show. The parts are Vice Extended's own code (CAutomobile::SetUpgrade, RemoveUpgrade, SetWheels, under
++// VEHICLE_MODS); their models are the mods' (tools/re3/mods/vext-tuning.json: its cars with their vm_ frames, its parts'
++// and wheels' models at Orthros' numbers 7000 - 7060, ModelIndices.h).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_tuning.h"
++#include "orthros_extras.h"
++#include "orthros_aircraft.h"
++#include "mmo_internal.h"
++#include "Frontend.h"
++#include "General.h"
++#include "ModelInfo.h"
++#include "ModelIndices.h"
++#include "VehicleModelInfo.h"
++#include "Automobile.h"
++#include "Garages.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "Pools.h"
++
++namespace OrthrosExtras
++{
++#ifdef VEHICLE_MODS
++static bool
++French()
++{
++	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH;
++}
++
++// (the wheels in their menu's order: the game's ten, then Vice Extended's six - its wheels.DFF's; the 1-based number the
++// state keeps)
++static const int32 wheelModels[] = { MI_WHEEL_RIM, MI_WHEEL_OFFROAD, MI_WHEEL_TRUCK, MI_WHEEL_SPORT, MI_WHEEL_SALOON,
++	MI_WHEEL_LIGHTVAN, MI_WHEEL_CLASSIC, MI_WHEEL_ALLOY, MI_WHEEL_LIGHTTRUCK, MI_WHEEL_SMALLCAR, MI_WHEEL_CLASSIC2,
++	MI_WHEEL_SALOON2, MI_WHEEL_LIGHTTRUCK2, MI_WHEEL_OFFROAD2, MI_WHEEL_SALOON3, MI_WHEEL_16 };
++static const char *const wheelNames[][2] = {
++	{ "Plain rim", "Jante simple" }, { "Off-road", "Tout-terrain" }, { "Truck", "Camion" }, { "Sport", "Sport" },
++	{ "Saloon", "Berline" }, { "Light van", "Fourgonnette" }, { "Classic", "Classique" }, { "Alloy", "Alliage" },
++	{ "Light truck", "Pick-up" }, { "Small car", "Citadine" }, { "Classic II", "Classique II" }, { "Saloon II", "Berline II" },
++	{ "Light truck II", "Pick-up II" }, { "Off-road II", "Tout-terrain II" }, { "Saloon III", "Berline III" },
++	{ "Spoked", "À rayons" },
++};
++
++static const struct
++{
++	const char *name[2];
++	int32 options;  // (its options: 1 .. options)
++	int32 bits;     // (its place in the code: bits wide)
++	const char *option[2]; // (an option's name: "%d" its number)
++} slots[NUM_TUNE_SLOTS] = {
++	{ { "Wheels", "Jantes" }, ARRAY_SIZE(wheelModels), 5, { nil, nil } },
++	{ { "Spoiler", "Aileron" }, 9, 4, { "Spoiler %d", "Aileron %d" } },
++	{ { "Side skirts", "Bas de caisse" }, 1, 1, { "Side skirts", "Bas de caisse" } },
++	{ { "Roof scoop", "Écope de toit" }, 1, 1, { "Roof scoop", "Écope de toit" } },
++	{ { "Bonnet scoop", "Écope de capot" }, 4, 3, { "Bonnet scoop %d", "Écope de capot %d" } },
++	{ { "Bonnet vents", "Ouïes de capot" }, 2, 2, { nil, nil } },
++	{ { "Engine", "Moteur" }, 4, 3, { "Engine, level %d", "Moteur, niveau %d" } },
++	{ { "Brakes", "Freins" }, 4, 3, { "Brakes, level %d", "Freins, niveau %d" } },
++	{ { "Suspension", "Suspension" }, 3, 2, { "Lowered, level %d", "Rabaissée, niveau %d" } },
++	{ { "Armour", "Blindage" }, 4, 3, { "Armour, level %d", "Blindage, niveau %d" } },
++	{ { "Tyres", "Pneus" }, 1, 1, { "Bulletproof tyres", "Pneus pare-balles" } },
++	{ { "Hydraulics", "Hydraulique" }, 1, 1, { "Hydraulics", "Suspension hydraulique" } },
++};
++
++int32
++TuningOptions(int32 slot)
++{
++	return slot >= 0 && slot < NUM_TUNE_SLOTS ? slots[slot].options : 0;
++}
++
++const char *
++TuningSlotName(int32 slot, int32 lang)
++{
++	return slot >= 0 && slot < NUM_TUNE_SLOTS ? slots[slot].name[lang < 0 ? French() : lang != 0] : "";
++}
++
++void
++TuningOptionName(int32 slot, int32 option, char *out, int32 size)
++{
++	const int32 lang = French();
++	out[0] = '\0';
++	if (slot < 0 || slot >= NUM_TUNE_SLOTS)
++		return;
++	if (option <= 0) {
++		static const char *const none[][2] = { { "Its own wheels", "Jantes d'origine" }, { "None", "Aucun" }, { "Standard", "De série" } };
++		snprintf(out, size, "%s", none[slot == TUNE_WHEELS ? 0 : slot < TUNE_FIRST_SETTING ? 1 : 2][lang]);
++	} else if (slot == TUNE_WHEELS)
++		snprintf(out, size, "%s", option <= (int32)ARRAY_SIZE(wheelNames) ? wheelNames[option - 1][lang] : "");
++	else if (slot == TUNE_VENTS)
++		snprintf(out, size, "%s", option == 1 ? (lang ? "Ouïes ovales" : "Oval vents") : (lang ? "Ouïes carrées" : "Square vents"));
++	else
++		snprintf(out, size, slots[slot].option[lang], option);
++}
++
++int32
++TuningModel(int32 slot, int32 option)
++{
++	if (option <= 0)
++		return -1;
++	switch (slot) {
++	case TUNE_WHEELS: return option <= (int32)ARRAY_SIZE(wheelModels) ? wheelModels[option - 1] : -1;
++	case TUNE_SPOILER: return MI_SPOILER_1 + option - 1;
++	case TUNE_SKIRTS: return MI_SIDE_SKIRT_L_1;
++	case TUNE_ROOF_SCOOP: return MI_RF_SCOOP_1;
++	case TUNE_BONNET_SCOOP: return MI_BNT_SCOOP_1 + option - 1;
++	case TUNE_VENTS: return option == 1 ? MI_BNT_VENT_L_1 : MI_BNT_VENT_L_2;
++	}
++	return -1;
++}
++
++int32
++TuningWheelNumber(int32 model)
++{
++	for (int32 i = 0; i < (int32)ARRAY_SIZE(wheelModels); i++)
++		if (wheelModels[i] == model)
++			return i + 1;
++	return 0;
++}
++
++static bool
++Ready(int32 model)
++{
++	CBaseModelInfo *mi = model >= 0 && model < MODELINFOSIZE ? CModelInfo::GetModelInfo(model) : nil;
++	return mi && mi->GetRwObject();
++}
++
++bool
++TuningModelsReady(int32 modelIndex)
++{
++	// (a part's every model: the skirts' two sides, the vents' four)
++	if (modelIndex == MI_SIDE_SKIRT_L_1 || modelIndex == MI_SIDE_SKIRT_R_1)
++		return Ready(MI_SIDE_SKIRT_L_1) && Ready(MI_SIDE_SKIRT_R_1);
++	if (modelIndex >= MI_BNT_VENT_L_1 && modelIndex <= MI_BNT_VENT_R_1_DAM)
++		return Ready(MI_BNT_VENT_L_1) && Ready(MI_BNT_VENT_L_1_DAM) && Ready(MI_BNT_VENT_R_1) && Ready(MI_BNT_VENT_R_1_DAM);
++	if (modelIndex >= MI_BNT_VENT_L_2 && modelIndex <= MI_BNT_VENT_R_2_DAM)
++		return Ready(MI_BNT_VENT_L_2) && Ready(MI_BNT_VENT_L_2_DAM) && Ready(MI_BNT_VENT_R_2) && Ready(MI_BNT_VENT_R_2_DAM);
++	return Ready(modelIndex);
++}
++
++bool
++TuningInstalled(void)
++{
++	return Ready(MI_SPOILER_1) && Ready(MI_WHEEL_CLASSIC2);
++}
++
++bool
++TuningModifiable(CVehicle *veh)
++{
++	if (veh == nil || !veh->IsCar())
++		return false;
++	CAutomobile *car = (CAutomobile *)veh;
++	if (car->IsRealHeli() || IsPlane(veh) || car->GetVehicleAppearance() != VEHICLE_APPEARANCE_CAR)
++		return false;
++	// (Vice Extended's CGarages::IsCarModifiable: not the emergency vehicles, the bus, the tank, the coach...)
++	switch (veh->GetModelIndex()) {
++	case MI_FIRETRUCK: case MI_AMBULAN: case MI_POLICE: case MI_ENFORCER: case MI_BUS: case MI_RHINO: case MI_BARRACKS:
++	case MI_DODO: case MI_COACH: case MI_FBIRANCH:
++	case MI_RCBANDIT: case MI_RCBARON: case MI_RCRAIDER: case MI_RCGOBLIN: case MI_CADDY:
++		return false;
++	}
++	return true;
++}
++
++bool
++TuningFits(CVehicle *veh, int32 slot, int32 option)
++{
++	if (!TuningModifiable(veh) || option < 0 || option > TuningOptions(slot))
++		return false;
++	CAutomobile *car = (CAutomobile *)veh;
++	RwFrame **n = car->m_aCarNodes;
++	if (option > 0 && slot < TUNE_FIRST_SETTING && !TuningModelsReady(TuningModel(slot, option)))
++		return false;
++	switch (slot) {
++	case TUNE_WHEELS: return n[CAR_WHEEL_RF] && n[CAR_WHEEL_LF] && n[CAR_WHEEL_RB] && n[CAR_WHEEL_LB];
++	case TUNE_SPOILER: return n[CAR_SPOILER_OK] || n[CAR_SPOILER_DAM];
++	case TUNE_SKIRTS: return n[CAR_SKIRT_L] && n[CAR_SKIRT_R];
++	case TUNE_ROOF_SCOOP: return n[CAR_RF_SCOOP] != nil;
++	case TUNE_BONNET_SCOOP: return n[CAR_BNT_SCOOP_OK] && n[CAR_BNT_SCOOP_DAM];
++	case TUNE_VENTS: return n[CAR_VENT_L_OK] && n[CAR_VENT_L_DAM] && n[CAR_VENT_R_OK] && n[CAR_VENT_R_DAM];
++	}
++	return true;
++}
++
++static int32
++Level(float added)
++{
++	// (Vice Extended's levels: 0.5 to 2.0 in its menu's units, 1/2500 of the game's)
++	return Clamp((int32)(added * 2500.0f / 0.5f + 0.5f), 0, 4);
++}
++
++int32
++TuningGet(CVehicle *veh, int32 slot)
++{
++	if (!TuningModifiable(veh))
++		return 0;
++	CAutomobile *car = (CAutomobile *)veh;
++	const int32 m = slot >= 0 && slot < NUM_UPGRADES ? car->m_aUpgrades[slot].m_nUpgradeModelIndex : 0;
++	switch (slot) {
++	case TUNE_WHEELS: {
++		if (m == ((CVehicleModelInfo *)CModelInfo::GetModelInfo(car->GetModelIndex()))->m_wheelId)
++			return 0;
++		return TuningWheelNumber(m);
++	}
++	case TUNE_SPOILER: return m >= MI_SPOILER_1 && m <= MI_SPOILER_9 ? m - MI_SPOILER_1 + 1 : 0;
++	case TUNE_SKIRTS: return m != 0;
++	case TUNE_ROOF_SCOOP: return m != 0;
++	case TUNE_BONNET_SCOOP: return m >= MI_BNT_SCOOP_1 && m <= MI_BNT_SCOOP_4 ? m - MI_BNT_SCOOP_1 + 1 : 0;
++	case TUNE_VENTS: return m >= MI_BNT_VENT_L_1 && m <= MI_BNT_VENT_R_1_DAM ? 1 : m >= MI_BNT_VENT_L_2 && m <= MI_BNT_VENT_R_2_DAM ? 2 : 0;
++	case TUNE_ENGINE: return Level(car->m_fAddEngineAcceleration);
++	case TUNE_BRAKES: return Level(car->m_fAddBrakeDeceleration);
++	case TUNE_SUSPENSION: return Clamp(car->m_nAddSuspensionForceLevel - 1, 0, 3);
++	case TUNE_ARMOUR: return Clamp(car->m_nArmorLevel, 0, 4);
++	case TUNE_TYRES: return car->bTyresDontBurst;
++	case TUNE_HYDRAULICS: return car->bHasHydraulics;
++	}
++	return 0;
++}
++
++void
++TuningSet(CVehicle *veh, int32 slot, int32 option)
++{
++	if (!TuningFits(veh, slot, option))
++		return;
++	CAutomobile *car = (CAutomobile *)veh;
++	switch (slot) {
++	case TUNE_WHEELS: {
++		const int32 model = option > 0 ? wheelModels[option - 1] : ((CVehicleModelInfo *)CModelInfo::GetModelInfo(car->GetModelIndex()))->m_wheelId;
++		if (!Ready(model))
++			return;
++		car->SetWheels(model);
++		car->m_aUpgrades[UPGRADE_WHEELS].m_nUpgradeModelIndex = model;
++		car->m_aUpgrades[UPGRADE_WHEELS].m_nTempUpgradeModelIndex = model;
++		return;
++	}
++	case TUNE_SPOILER: case TUNE_SKIRTS: case TUNE_ROOF_SCOOP: case TUNE_BONNET_SCOOP: case TUNE_VENTS:
++		// (Vice Extended's own: its upgrade types in the same order as these slots)
++		if (option > 0)
++			car->SetUpgrade(TuningModel(slot, option), false);
++		else
++			car->RemoveUpgrade((eUpgradeTypes)slot, false);
++		return;
++	case TUNE_ENGINE: car->m_fAddEngineAcceleration = option * 0.5f / 2500.0f; return;
++	case TUNE_BRAKES: car->m_fAddBrakeDeceleration = option * 0.5f / 2500.0f; return;
++	case TUNE_SUSPENSION:
++		car->m_nAddSuspensionForceLevel = option + 1;
++		car->m_nTempAddSuspensionForceLevel = option + 1;
++		return;
++	case TUNE_ARMOUR: car->m_nArmorLevel = option; return;
++	case TUNE_TYRES: car->bTyresDontBurst = option != 0; return;
++	case TUNE_HYDRAULICS: car->bHasHydraulics = option != 0; return;
++	}
++}
++
++uint32
++TuningCode(CVehicle *veh)
++{
++	if (!TuningModifiable(veh))
++		return 0;
++	uint32 code = 0;
++	int32 at = 0;
++	for (int32 s = 0; s < NUM_TUNE_SLOTS; s++) {
++		code |= (uint32)TuningGet(veh, s) << at;
++		at += slots[s].bits;
++	}
++	return code;
++}
++
++// (each kind's option in a code, -1 when one is out of range: a code from elsewhere)
++static bool
++Decode(uint32 code, int32 *options)
++{
++	int32 at = 0;
++	for (int32 s = 0; s < NUM_TUNE_SLOTS; s++) {
++		options[s] = (code >> at) & ((1u << slots[s].bits) - 1);
++		if (options[s] > slots[s].options)
++			return false;
++		at += slots[s].bits;
++	}
++	return (code >> at) == 0;
++}
++
++void
++TuningApply(CVehicle *veh, uint32 code)
++{
++	int32 options[NUM_TUNE_SLOTS];
++	if (!TuningModifiable(veh) || !Decode(code, options))
++		return;
++	for (int32 s = 0; s < NUM_TUNE_SLOTS; s++)
++		if (TuningGet(veh, s) != options[s])
++			TuningSet(veh, s, options[s]);
++}
++
++// ---------------------------------------------------------------- stored cars (CStoredCar)
++enum { STORED_MARK = (int32)0x80000000, PARTS_BITS = 16, SETTINGS_MASK = 0x1FFF };
++
++void
++TuningStore(CVehicle *veh, int32 *flags, uint8 *pad)
++{
++	const uint32 code = TuningCode(veh);
++	*flags &= ~TUNING_STORED_FLAGS;
++	pad[0] = pad[1] = 0;
++	if (code == 0)
++		return;
++	*flags |= STORED_MARK | (int32)((code & 0xFFFF) << 8);
++	const uint32 settings = (code >> PARTS_BITS) & SETTINGS_MASK;
++	pad[0] = settings & 0xFF;
++	pad[1] = settings >> 8;
++}
++
++static bool
++StoredCode(int32 flags, const uint8 *pad, uint32 *code)
++{
++	if (!(flags & STORED_MARK))
++		return false;
++	*code = ((uint32)flags >> 8 & 0xFFFF) | (uint32)((pad[0] | pad[1] << 8) & SETTINGS_MASK) << PARTS_BITS;
++	int32 options[NUM_TUNE_SLOTS];
++	return Decode(*code, options);
++}
++
++void
++TuningRestore(CVehicle *veh, int32 flags, const uint8 *pad)
++{
++	uint32 code;
++	if (StoredCode(flags, pad, &code))
++		TuningApply(veh, code);
++}
++
++void
++TuningSanitize(int32 *flags, uint8 *pad)
++{
++	uint32 code;
++	if (StoredCode(*flags, pad, &code) && ((uint32)*flags & ~(uint32)TUNING_STORED_FLAGS & 0xE0) == 0)
++		return;
++	*flags &= ~TUNING_STORED_FLAGS;
++	pad[0] = pad[1] = 0;
++}
++
++// ---------------------------------------------------------------- the parts' paint
++// (a part's materials painted as the car's: those its model gives Vice Extended's colour codes - the game's own, green
++// for the first colour, pink for the second -, found the first time its geometry is drawn: shared by every instance of
++// the model, each car sets them before it draws, as the game does its body's)
++static struct Painted { RpGeometry *geometry; uint32 first, second; } painted[64];
++
++static Painted *
++PaintedOf(RpGeometry *geometry)
++{
++	for (Painted &p : painted)
++		if (p.geometry == geometry)
++			return &p;
++	for (Painted &p : painted)
++		if (p.geometry == nil) {
++			p.geometry = geometry;
++			for (int32 i = 0; i < geometry->matList.numMaterials && i < 32; i++) {
++				const RwRGBA &c = geometry->matList.materials[i]->color;
++				if (c.red == 0x3C && c.green == 0xFF && c.blue == 0)
++					p.first |= 1u << i;
++				else if (c.red == 0xFF && c.green == 0 && c.blue == 0xAF)
++					p.second |= 1u << i;
++			}
++			return &p;
++		}
++	return nil;
++}
++
++void
++TuningPaintAtomic(RpAtomic *atomic, uint8 colour1, uint8 colour2)
++{
++	RpGeometry *geometry = RpAtomicGetGeometry(atomic);
++	Painted *p = geometry ? PaintedOf(geometry) : nil;
++	for (int32 i = 0; p && i < geometry->matList.numMaterials && i < 32; i++)
++		if (p->first & (1u << i))
++			geometry->matList.materials[i]->color = CVehicleModelInfo::ms_vehicleColourTable[colour1];
++		else if (p->second & (1u << i))
++			geometry->matList.materials[i]->color = CVehicleModelInfo::ms_vehicleColourTable[colour2];
++}
++
++static RwObject *
++PaintCB(RwObject *object, void *data)
++{
++	CAutomobile *car = (CAutomobile *)data;
++	TuningPaintAtomic((RpAtomic *)object, car->m_currentColour1, car->m_currentColour2);
++	return object;
++}
++
++void
++TuningPaint(CAutomobile *car)
++{
++	for (int32 node = CAR_SPOILER_OK; node <= CAR_VENT_R_DAM; node++)
++		if (car->m_aCarNodes[node])
++			RwFrameForAllObjects(car->m_aCarNodes[node], PaintCB, car);
++}
++
++// ---------------------------------------------------------------- the checks
++static struct { int32 stores; uint32 restored; int32 restoredModel; } tuneTest = { 0, 0, -1 };
++
++void
++TuningDebug(void)
++{
++	CVehicle *veh = FindPlayerVehicle();
++	OrthrosMmo::DebugAppend(",\"tuning\":{\"installed\":%s,\"vehicle\":%d,\"modifiable\":%s,\"code\":%u,\"slots\":[",
++	                        TuningInstalled() ? "true" : "false", veh ? veh->GetModelIndex() : -1, TuningModifiable(veh) ? "true" : "false",
++	                        veh ? TuningCode(veh) : 0);
++	for (int32 s = 0; s < NUM_TUNE_SLOTS; s++) {
++		// (each kind: the option on, and how many of its options this vehicle takes)
++		int32 fits = 0;
++		for (int32 o = 1; o <= TuningOptions(s); o++)
++			fits += TuningFits(veh, s, o);
++		OrthrosMmo::DebugAppend("%s[%d,%d]", s ? "," : "", TuningGet(veh, s), fits);
++	}
++	OrthrosMmo::DebugAppend("],\"stores\":%d,\"restored\":%u,\"restoredModel\":%d,\"near\":[", tuneTest.stores, tuneTest.restored,
++	                        tuneTest.restoredModel);
++	// (the tuned cars around the player, 60 m: the shared world's copies among them - the checks' "B sees A's parts")
++	const CVector at = FindPlayerCoors();
++	int32 n = 0;
++	for (int32 i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0 && n < 8; i--) {
++		CVehicle *v = CPools::GetVehiclePool()->GetSlot(i);
++		const uint32 code = v ? TuningCode(v) : 0;
++		if (code == 0 || v == veh || (v->GetPosition() - at).Magnitude() > 60.0f)
++			continue;
++		OrthrosMmo::DebugAppend("%s[%d,%u,%s]", n++ ? "," : "", v->GetModelIndex(), code, OrthrosMmo::IsPuppet(v) ? "true" : "false");
++	}
++	OrthrosMmo::DebugAppend("]}");
++}
++
++bool
++TuningTestCommand(const char *cmd)
++{
++	CVehicle *veh = FindPlayerVehicle();
++	int32 slot, option;
++	uint32 code;
++	if (sscanf(cmd, "tuneset %d %d", &slot, &option) == 2) {
++		if (veh)
++			TuningSet(veh, slot, option);
++		return true;
++	}
++	if (sscanf(cmd, "tunecode %x", &code) == 1) {
++		if (veh)
++			TuningApply(veh, code);
++		return true;
++	}
++	if (strcmp(cmd, "tunerandom") == 0) {
++		if (veh && TuningModifiable(veh))
++			((CAutomobile *)veh)->TrySetRandomCarMod(true);
++		return true;
++	}
++	if (strcmp(cmd, "tunestore") == 0) {
++		// (the player's car stored as a garage of the game stores it, and made again 6 m to its right: its parts read back)
++		if (veh == nil)
++			return true;
++		CStoredCar stored;
++		stored.StoreCar(veh);
++		CVehicle *copy = stored.RestoreCar();
++		tuneTest.stores++;
++		if (copy) {
++			copy->SetPosition(veh->GetPosition() + veh->GetRight() * 6.0f + CVector(0.0f, 0.0f, 0.5f));
++			CWorld::Add(copy);
++			tuneTest.restored = TuningCode(copy);
++			tuneTest.restoredModel = copy->GetModelIndex();
++		}
++		return true;
++	}
++	return false;
++}
++#else
++bool TuningModifiable(CVehicle *) { return false; }
++void TuningStore(CVehicle *, int32 *, uint8 *) {}
++void TuningRestore(CVehicle *, int32, const uint8 *) {}
++void TuningSanitize(int32 *flags, uint8 *pad) { *flags &= ~TUNING_STORED_FLAGS; pad[0] = pad[1] = 0; }
++uint32 TuningCode(CVehicle *) { return 0; }
++void TuningApply(CVehicle *, uint32) {}
++void TuningDebug(void) {}
++bool TuningTestCommand(const char *) { return false; }
++#endif
++}
++#endif
+diff --git a/src/extras/orthros_tuning.h b/src/extras/orthros_tuning.h
+new file mode 100644
+index 00000000..7c7d42c1
+--- /dev/null
++++ b/src/extras/orthros_tuning.h
+@@ -0,0 +1,70 @@
++#pragma once
++
++// Vice Extended's tuning in Orthros' Vice City (orthros_tuning.cpp; its code under VEHICLE_MODS, core/config.h): the parts
++// its cars take on their vm_ frames (spoilers, side skirts, roof and bonnet scoops, bonnet vents), the wheels (the
++// game's ten, its own six), and its settings (engine, brakes, suspension, armour, bulletproof tyres, hydraulics) — one
++// state for each car, its "code", the same in the garage's tuning view (orthros_garage.cpp), the cars a garage of the
++// game keeps (CStoredCar), the shared world's copies and the traffic's random parts.
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++class CVehicle;
++class CAutomobile;
++
++namespace OrthrosExtras
++{
++	// The kinds of tuning, the garage's tuning tabs, in their order.
++	enum TuningSlot {
++		TUNE_WHEELS, TUNE_SPOILER, TUNE_SKIRTS, TUNE_ROOF_SCOOP, TUNE_BONNET_SCOOP, TUNE_VENTS,
++		TUNE_ENGINE, TUNE_BRAKES, TUNE_SUSPENSION, TUNE_ARMOUR, TUNE_TYRES, TUNE_HYDRAULICS,
++		NUM_TUNE_SLOTS
++	};
++	enum { TUNE_FIRST_SETTING = TUNE_ENGINE };
++
++	// A kind's options: 1 .. TuningOptions(slot) (0: none, the car as made — its own wheels, no part, the settings at
++	// their lowest); its name and an option's (UTF-8, English or French as the menus).
++	int32 TuningOptions(int32 slot);
++	const char *TuningSlotName(int32 slot, int32 lang = -1); // (lang: 0 English, 1 French, -1 the menus')
++	void TuningOptionName(int32 slot, int32 option, char *out, int32 size);
++	// The models an option puts on (a part's, a wheel's; -1: a setting), its first.
++	int32 TuningModel(int32 slot, int32 option);
++	// A wheel's number among them (1 .. 16), 0 for another model (CAutomobile::SetWheelNumber).
++	int32 TuningWheelNumber(int32 model);
++
++	// A vehicle Vice Extended's tuning takes (its CGarages::IsCarModifiable: a car, not the emergency vehicles, the bus,
++	// the tank, the aircraft…), and an option it takes (its frames for a part); whether the mods' tuning models are
++	// there (the version's files: tools/re3/mods/vext-tuning.json).
++	bool TuningModifiable(CVehicle *veh);
++	bool TuningFits(CVehicle *veh, int32 slot, int32 option);
++	bool TuningModelsReady(int32 modelIndex);
++	bool TuningInstalled(void);
++
++	// An option on a car now (0 none), one put on (0 takes it off).
++	int32 TuningGet(CVehicle *veh, int32 slot);
++	void TuningSet(CVehicle *veh, int32 slot, int32 option);
++
++	// The whole state in 29 bits (0: nothing — a car as made): the shared world's states, the stored cars' records.
++	uint32 TuningCode(CVehicle *veh);
++	void TuningApply(CVehicle *veh, uint32 code);
++
++	// CStoredCar (a garage of the game, the saves, the shared world's hideouts): the parts in its flags' bits 8-23 with a
++	// mark in bit 31, the settings in its padding's two bytes (m_nOrthrosTuning) — the game's own records have no mark:
++	// nothing read from them, the 40 bytes as they were.
++	void TuningStore(CVehicle *veh, int32 *flags, uint8 *pad);
++	void TuningRestore(CVehicle *veh, int32 flags, const uint8 *pad);
++	// (a record from elsewhere — a shared world's — : its flags' and padding's tuning kept when valid, else cleared)
++	void TuningSanitize(int32 *flags, uint8 *pad);
++	enum { TUNING_STORED_FLAGS = (int32)0x80FFFF00 };
++
++	// CAutomobile::Render: its parts' painted materials in its colours (they share their models' materials).
++	void TuningPaint(CAutomobile *car);
++	// (a part's atomic so painted, in those colours: the garage's pictures)
++	void TuningPaintAtomic(RpAtomic *atomic, uint8 colour1, uint8 colour2);
++
++	// The checks' state (?mmotest, "tuning") and test commands: "tuneset <slot> <option>", "tunecode <hex>" (the player's
++	// vehicle), "tunerandom" (Vice Extended's traffic parts on it, forced), "tunestore" (stored as a garage of the game
++	// stores it and made again in its place: the parts kept).
++	void TuningDebug(void);
++	bool TuningTestCommand(const char *cmd);
++}
++#endif
+diff --git a/src/modelinfo/ModelIndices.h b/src/modelinfo/ModelIndices.h
+index 038242e4..831ccdd0 100644
+--- a/src/modelinfo/ModelIndices.h
++++ b/src/modelinfo/ModelIndices.h
+@@ -467,6 +467,48 @@ enum
+ 
+ 
+ 	NUM_DEFAULT_MODELS,// = 300
++
++
++#ifdef VEHICLE_MODS
++	// Vice Extended's tuning: its new wheels and its parts, at Orthros' own numbers (Vice Extended's 6600 and 6620 are other
++	// mods' here) - the models of the mods' fragment tools/re3/mods/vext-tuning.json (data/orthros/vexttune.ide)
++	MI_FIRST_NEW_WHEEL = 7000,
++	MI_WHEEL_CLASSIC2 = MI_FIRST_NEW_WHEEL,
++	MI_WHEEL_SALOON2,
++	MI_WHEEL_LIGHTTRUCK2,
++	MI_WHEEL_OFFROAD2,
++	MI_WHEEL_SALOON3,
++	MI_WHEEL_16,
++	NUM_NEW_WHEEL_MODELS,
++
++	MI_FIRST_VEH_MOD = 7020,
++	MI_SPOILER_1 = MI_FIRST_VEH_MOD,
++	MI_SPOILER_2,
++	MI_SPOILER_3,
++	MI_SPOILER_4,
++	MI_SPOILER_5,
++	MI_SPOILER_6,
++	MI_SPOILER_7,
++	MI_SPOILER_8,
++	MI_SPOILER_9,
++	MI_SIDE_SKIRT_L_1 = 7030,
++	MI_SIDE_SKIRT_R_1,
++	MI_BNT_SCOOP_1 = 7040,
++	MI_BNT_SCOOP_2,
++	MI_BNT_SCOOP_3,
++	MI_BNT_SCOOP_4,
++	MI_RF_SCOOP_1 = 7045,
++	MI_BNT_VENT_L_1 = 7050,
++	MI_BNT_VENT_L_1_DAM,
++	MI_BNT_VENT_R_1,
++	MI_BNT_VENT_R_1_DAM,
++	MI_BNT_VENT_L_2,
++	MI_BNT_VENT_L_2_DAM,
++	MI_BNT_VENT_R_2,
++	MI_BNT_VENT_R_2_DAM,
++	NUM_VEH_MODS,
++#endif
++
+ };
+ 
+ enum{
+diff --git a/src/modelinfo/VehicleModelInfo.cpp b/src/modelinfo/VehicleModelInfo.cpp
+index 084f61fc..87a9be53 100644
+--- a/src/modelinfo/VehicleModelInfo.cpp
++++ b/src/modelinfo/VehicleModelInfo.cpp
+@@ -44,6 +44,10 @@ enum {
+ 	VEHICLE_FLAG_ANGLECULL	= 0x1000,
+ 	VEHICLE_FLAG_REARDOOR	= 0x2000,
+ 	VEHICLE_FLAG_FRONTDOOR	= 0x4000,
++#ifdef VEHICLE_MODS // vehicle flags
++	VEHICLE_FLAG_VEHMOD_OK = 0x8000,
++	VEHICLE_FLAG_VEHMOD_DAM = 0x10000, // (Vice Extended's 0x16000: the doors' flags with it, never read on these empty frames)
++#endif
+ };
+ 
+ RwObjectNameIdAssocation carIds[] = {
+@@ -66,6 +70,21 @@ RwObjectNameIdAssocation carIds[] = {
+ 	{ "boot_dummy",		CAR_BOOT,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_COLLAPSE },
+ 	{ "bump_rear_dummy",	CAR_BUMP_REAR,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_COLLAPSE },
+ 	{ "windscreen_dummy",	CAR_WINDSCREEN,	VEHICLE_FLAG_WINDSCREEN | VEHICLE_FLAG_DRAWLAST | VEHICLE_FLAG_FRONT | VEHICLE_FLAG_COLLAPSE },
++#ifdef VEHICLE_MODS
++	{ "vm_spoiler_ok",	CAR_SPOILER_OK,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_spoiler_dam",	CAR_SPOILER_DAM,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_VEHMOD_DAM},
++	{ "vm_skirt_l",		CAR_SKIRT_L,	VEHICLE_FLAG_LEFT | VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_skirt_r",		CAR_SKIRT_R,	VEHICLE_FLAG_RIGHT | VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_rf_scoop",	CAR_RF_SCOOP,	VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_bnt_scoop_ok",	CAR_BNT_SCOOP_OK,	VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_bnt_scoop_dam",	CAR_BNT_SCOOP_DAM,	VEHICLE_FLAG_VEHMOD_DAM},
++	{ "vm_vent_l_ok",		CAR_VENT_L_OK,	VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_vent_l_dam",		CAR_VENT_L_DAM,	VEHICLE_FLAG_VEHMOD_DAM},
++	{ "vm_vent_r_ok",		CAR_VENT_R_OK,	VEHICLE_FLAG_VEHMOD_OK},
++	{ "vm_vent_r_dam",		CAR_VENT_R_DAM,	VEHICLE_FLAG_VEHMOD_DAM},
++	//{ "vm_supercharger",	CAR_SUPERCHARGER,	VEHICLE_FLAG_VEHMOD_DAM},
++#endif
++
+ 
+ 	{ "ped_frontseat",	CAR_POS_FRONTSEAT,	VEHICLE_FLAG_POS | CLUMP_FLAG_NO_HIERID },
+ 	{ "ped_backseat",	CAR_POS_BACKSEAT,	VEHICLE_FLAG_POS | CLUMP_FLAG_NO_HIERID },
+@@ -275,6 +294,10 @@ CVehicleModelInfo::ConvertAnimFileIndex(void)
+ RwFrame*
+ CVehicleModelInfo::CollapseFramesCB(RwFrame *frame, void *data)
+ {
++#ifdef VEHICLE_MODS // don't move upgrade frame
++	if (strstr(GetFrameNodeName(frame), "vm_"))
++		return frame;
++#endif
+ 	RwFrameForAllChildren(frame, CollapseFramesCB, data);
+ 	RwFrameForAllObjects(frame, MoveObjectsCB, data);
+ 	RwFrameDestroy(frame);
+@@ -302,6 +325,13 @@ CVehicleModelInfo::HideDamagedAtomicCB(RpAtomic *atomic, void *data)
+ RpAtomic*
+ CVehicleModelInfo::HideAllComponentsAtomicCB(RpAtomic *atomic, void *data)
+ {
++#ifdef VEHICLE_MODS
++	if (strstr(GetFrameNodeName(RpAtomicGetFrame(atomic)), "supercharger") ||
++		strstr(GetFrameNodeName(RpAtomicGetFrame(atomic)), "carb") ||
++		strstr(GetFrameNodeName(RpAtomicGetFrame(atomic)), "flywheel"))
++		return atomic;
++#endif
++
+ 	if(CVisibilityPlugins::GetAtomicId(atomic) & (uintptr)data)
+ 		RpAtomicSetFlags(atomic, 0);
+ 	else
+@@ -774,6 +804,9 @@ CVehicleModelInfo::PreprocessHierarchy(void)
+ 
+ 		SetVehicleComponentFlags(assoc.frame, desc[i].flags);
+ 
++
++
++
+ 		if(desc[i].flags & VEHICLE_FLAG_ADD_WHEEL){
+ #ifdef ORTHROS_EXTRAS
+ 			if(OrthrosOwnWheel(m_clump, assoc.frame, desc[i].name, m_vehicleType, ownWheels))
+diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
+index cadebd52..af04fd8f 100644
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -56,6 +56,7 @@
+ #include "orthros_vehicles.h"
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_aircraft.h"
++#include "orthros_tuning.h"
+ #endif
+ 
+ bool bAllCarCheat;
+@@ -246,6 +247,34 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
+ 		bExplosionProof = true;
+ 		bBulletProof = true;
+ 	}
++
++#ifdef VEHICLE_MODS // init (Vice Extended's, its window tint, colours and supercharger aside)
++	m_nWindowTintLevel = 1;
++	m_nTempWindowTintLevel = 1;
++	m_nAddSuspensionForceLevel = 1;
++	m_nTempAddSuspensionForceLevel = 1;
++	m_nRimsColor = 1;
++	m_nTempRimsColor = 1;
++	m_nSpoilerColor = -1;
++	m_nTempSpoilerColor = -1;
++	m_fAddBrakeDeceleration = 0.0f;
++	m_fCarbRotation = 0.0f;
++	m_aDefaultBonnetOkAtomic = nil;
++	m_aDefaultBonnetDamAtomic = nil;
++	bHasHydraulics = GetModelIndex() == MI_VOODOO;
++
++	for (int upgradeID = 0; upgradeID < NUM_UPGRADES; upgradeID++) {
++		if (upgradeID == UPGRADE_WHEELS) {
++			m_aUpgrades[UPGRADE_WHEELS].m_nUpgradeModelIndex = mi->m_wheelId;
++			m_aUpgrades[UPGRADE_WHEELS].m_nTempUpgradeModelIndex = mi->m_wheelId;
++			SetWheelNumber(mi->m_wheelId);
++		} else {
++			m_aUpgrades[upgradeID].m_nUpgradeModelIndex = 0;
++			m_aUpgrades[upgradeID].m_nTempUpgradeModelIndex = 0;
++			m_aUpgrades[upgradeID].m_nUpgradeNumber = 0;
++		}
++	}
++#endif
+ }
+ 
+ void
+@@ -654,6 +683,11 @@ CAutomobile::ProcessControl(void)
+ 
+ 	VehicleDamage(0.0f, 0);
+ 
++#ifdef VEHICLE_MODS // hydraulics
++	if (bHasHydraulics)
++		HydraulicControl();
++#endif
++
+ 	// special control
+ 	switch(GetModelIndex()){
+ 	case MI_FIRETRUCK:
+@@ -663,9 +697,11 @@ CAutomobile::ProcessControl(void)
+ 		TankControl();
+ 		BlowUpCarsInPath();
+ 		break;
++#ifndef VEHICLE_MODS // hydraulics
+ 	case MI_VOODOO:
+ 		HydraulicControl();
+ 		break;
++#endif
+ 	default:
+ 		if(CVehicle::bCheat3 || carHasNitro){
+ 			// Make vehicle jump when horn is sounded
+@@ -809,7 +845,25 @@ CAutomobile::ProcessControl(void)
+ 				if(i == CARWHEEL_REAR_LEFT || i == CARWHEEL_REAR_RIGHT)
+ 					bias = 1.0f - bias;
+ 
++#ifdef VEHICLE_MODS // suspension
++				float addSuspensionForceLevel = 1.0f;
++				switch (m_nAddSuspensionForceLevel) {
++					case 2:
++						addSuspensionForceLevel = 1.5f;
++						break;
++					case 3:
++						addSuspensionForceLevel = 2.0f;
++						break;
++					case 4:
++						addSuspensionForceLevel = 2.5f;
++						break;
++					default:
++						break;
++				}
++				ApplySpringCollisionAlt(pHandling->fSuspensionForceLevel / addSuspensionForceLevel,
++#else
+ 				ApplySpringCollisionAlt(pHandling->fSuspensionForceLevel,
++#endif
+ 					springDirections[i], contactPoints[i],
+ 					m_aSuspensionSpringRatio[i], bias, m_aWheelColPoints[i].normal);
+ 
+@@ -863,7 +917,11 @@ CAutomobile::ProcessControl(void)
+ 		fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
+ 		if(!strongGrip1 && !CVehicle::bCheat3)
+ 			gripCheat = false;
++#ifdef VEHICLE_MODS // engine acceleration
++		float acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, gripCheat, m_fAddEngineAcceleration);
++#else
+ 		float acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, gripCheat);
++#endif
+ 		acceleration /= m_fForceMultiplier;
+ 
+ 		if(IsRealHeli() || IsRealPlane())
+@@ -888,7 +946,11 @@ CAutomobile::ProcessControl(void)
+ 				ApplyTurnForce(-GRAVITY*Min(m_fTurnMass, 2500.0f)*GetUp(), -1.0f*GetForward());
+ 		}
+ 
++#ifdef VEHICLE_MODS // brake deceleration
++		brake = m_fBrakePedal * (pHandling->fBrakeDeceleration + m_fAddBrakeDeceleration) * CTimer::GetTimeStep();
++#else
+ 		brake = m_fBrakePedal * pHandling->fBrakeDeceleration * CTimer::GetTimeStep();
++#endif
+ 		bool neutralHandling = GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && (pHandling->Flags & HANDLING_NEUTRALHANDLING);
+ 		float brakeBiasFront = neutralHandling ? 1.0f : 2.0f*pHandling->fBrakeBias;
+ 		float brakeBiasRear  = neutralHandling ? 1.0f : 2.0f-pHandling->fBrakeBias;	// looks like a bug, but it was correct in III...
+@@ -1406,7 +1468,11 @@ CAutomobile::ProcessControl(void)
+ 					m_bSirenOrAlarm = !m_bSirenOrAlarm;
+ 				}else
+ 					m_nCarHornTimer = 0;
++#ifdef VEHICLE_MODS // hydraulics
++			}else if(!bHasHydraulics && !CVehicle::bCheat3 && !carHasNitro){
++#else
+ 			}else if(GetModelIndex() != MI_VOODOO && !CVehicle::bCheat3 && !carHasNitro){
++#endif
+ 				if(!IsAlarmOn()){
+ 					if(Pads[0].GetHorn())
+ 						m_nCarHornTimer = 1;
+@@ -3019,6 +3085,9 @@ CAutomobile::Render(void)
+ 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
+ 
+ 	mi->SetVehicleColour(m_currentColour1, m_currentColour2);
++#ifdef VEHICLE_MODS
++	OrthrosExtras::TuningPaint(this); // (Vice Extended's parts painted as the car: orthros_tuning.cpp)
++#endif
+ 
+ 	if(IsRealHeli()){
+ 		RpAtomic *atomic = nil;
+@@ -4431,8 +4500,26 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
+ 			}
+ 		}
+ 
+-		float damage = (impulse-minImpulse)*pHandling->fCollisionDamageMultiplier*0.6f*damageMultiplier;
+-
++		float damage = (impulse - minImpulse) * pHandling->fCollisionDamageMultiplier * 0.6f * damageMultiplier;
++#ifdef VEHICLE_MODS // armor
++		float absorbedDamage = 1.0f;
++		switch (m_nArmorLevel)
++		{
++		case 1:
++			absorbedDamage = 1.25f;
++			break;
++		case 2:
++			absorbedDamage = 1.5f;
++			break;
++		case 3:
++			absorbedDamage = 1.75f;
++			break;
++		case 4:
++			absorbedDamage = 2.0f;
++			break;
++		}
++		damage /= absorbedDamage;
++#endif
+ 		if(GetModelIndex() == MI_SECURICA && m_pDamageEntity && m_pDamageEntity->GetStatus() == STATUS_PLAYER)
+ 			damage *= 7.0f;
+ 
+@@ -5568,6 +5655,20 @@ CAutomobile::ProcessSwingingDoor(int32 component, eDoors door)
+ 		// make both doors invisible on car
+ 		SetComponentVisibility(m_aCarNodes[CAR_BONNET], ATOMIC_FLAG_NONE);
+ 		Damage.SetDoorStatus(DOOR_BONNET, DOOR_STATUS_MISSING);
++#ifdef VEHICLE_MODS // hide bonnet upgrades after bonnet rip off
++		if (m_aCarNodes[CAR_BNT_SCOOP_OK] && GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]))
++			RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]), 0);
++		if (m_aCarNodes[CAR_BNT_SCOOP_DAM] && GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]))
++			RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]), 0);
++		if (m_aCarNodes[CAR_VENT_L_OK] && GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]))
++			RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]), 0);
++		if (m_aCarNodes[CAR_VENT_L_DAM] && GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]))
++			RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]), 0);
++		if (m_aCarNodes[CAR_VENT_R_OK] && GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]))
++			RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]), 0);
++		if (m_aCarNodes[CAR_VENT_R_DAM] && GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]))
++			RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]), 0);
++#endif
+ 
+ 		if(comp){
+ 			if(CGeneral::GetRandomNumber() & 1)
+@@ -5597,6 +5698,11 @@ CAutomobile::Fix(void)
+ 	RpClumpForAllAtomics((RpClump*)m_rwObject, CVehicleModelInfo::HideAllComponentsAtomicCB, (void*)ATOMIC_FLAG_DAM);
+ 
+ 	for(component = CAR_BUMP_FRONT; component < NUM_CAR_NODES; component++){
++#ifdef VEHICLE_MODS // not to change matrix upgrades after car fix
++		if (component >= CAR_SPOILER_OK && component <= CAR_SUPERCHARGER)
++			continue;
++#endif
++
+ 		if(m_aCarNodes[component]){
+ 			CMatrix mat(RwFrameGetMatrix(m_aCarNodes[component]));
+ 			mat.SetTranslate(mat.GetPosition());
+@@ -5880,6 +5986,29 @@ CAutomobile::SetDoorDamage(int32 component, eDoors door, bool noFlyingComponents
+ 	case DOOR_STATUS_SMASHED:
+ 		// show damaged part
+ 		SetComponentVisibility(m_aCarNodes[component], ATOMIC_FLAG_DAM);
++#ifdef VEHICLE_MODS // show damaged upgrade after hit
++		if (component == CAR_BOOT) {
++			if (m_aCarNodes[CAR_SPOILER_DAM]) {
++				if (m_aCarNodes[CAR_SPOILER_OK] && GetFirstObject(m_aCarNodes[CAR_SPOILER_OK]))
++					RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_OK]), 0);
++				if (GetFirstObject(m_aCarNodes[CAR_SPOILER_DAM]))
++					RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_DAM]), rpATOMICRENDER);
++			}
++		} else if (component == CAR_BONNET) {
++			if (m_aCarNodes[CAR_BNT_SCOOP_OK] && GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]), 0);
++			if (m_aCarNodes[CAR_BNT_SCOOP_DAM] && GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]), rpATOMICRENDER);
++			if (m_aCarNodes[CAR_VENT_L_OK] && GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]), 0);
++			if (m_aCarNodes[CAR_VENT_L_DAM] && GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]), rpATOMICRENDER);
++			if (m_aCarNodes[CAR_VENT_R_OK] && GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]), 0);
++			if (m_aCarNodes[CAR_VENT_R_DAM] && GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]), rpATOMICRENDER);
++		}
++#endif
+ 		break;
+ 	case DOOR_STATUS_SWINGING:
+ 		// turn off angle cull for swinging doors
+@@ -5896,6 +6025,29 @@ CAutomobile::SetDoorDamage(int32 component, eDoors door, bool noFlyingComponents
+ 		}
+ 		// hide both
+ 		SetComponentVisibility(m_aCarNodes[component], ATOMIC_FLAG_NONE);
++#ifdef VEHICLE_MODS // hide ok and dam upgrade after hit
++		if (component == CAR_BOOT) {
++			if (m_aCarNodes[CAR_SPOILER_DAM]) {
++				if (m_aCarNodes[CAR_SPOILER_OK] && GetFirstObject(m_aCarNodes[CAR_SPOILER_OK]))
++					RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_OK]), 0);
++				if (GetFirstObject(m_aCarNodes[CAR_SPOILER_DAM]))
++					RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_DAM]), 0);
++			}
++		} else if (component == CAR_BONNET) {
++			if (m_aCarNodes[CAR_BNT_SCOOP_OK] && GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]), 0);
++			if (m_aCarNodes[CAR_BNT_SCOOP_DAM] && GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]), 0);
++			if (m_aCarNodes[CAR_VENT_L_OK] && GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]), 0);
++			if (m_aCarNodes[CAR_VENT_L_DAM] && GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]), 0);
++			if (m_aCarNodes[CAR_VENT_R_OK] && GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]), 0);
++			if (m_aCarNodes[CAR_VENT_R_DAM] && GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]))
++				RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]), 0);
++		}
++#endif
+ 		break;
+ 	}
+ }
+@@ -6103,3 +6255,546 @@ CAutomobile::Load(uint8*& buf)
+ 	SetupDamageAfterLoad();
+ }
+ #endif
++
++#ifdef VEHICLE_MODS
++// ---------------------------------------------------------------- Vice Extended's tuning (its Automobile.cpp's functions)
++// Vice Extended's parts on a car of the traffic, one in fourteen or so (its TrySetRandomCarMod, its features.ini's
++// RandomVehicleModsInTraffic on): its wheels, its suspension and its model parts - each at one chance in two -, those its
++// frames take. Not its window tint, nor its colours (the game's own, Orthros' garage's).
++void CAutomobile::TrySetRandomCarMod(bool bForce)
++{
++	if (!OrthrosExtras::TuningModifiable(this))
++		return;
++
++	if (!bForce && CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.93f)
++		return;
++
++	if (CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		m_nAddSuspensionForceLevel = CGeneral::GetRandomNumberInRange(1, 5);
++
++	if (bForce || CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		SetWheels(OrthrosExtras::TuningModel(OrthrosExtras::TUNE_WHEELS,
++		                                     CGeneral::GetRandomNumberInRange(1, OrthrosExtras::TuningOptions(OrthrosExtras::TUNE_WHEELS) + 1)));
++
++	if (bForce || CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		SetUpgrade(CGeneral::GetRandomNumberInRange(MI_SPOILER_1, MI_SPOILER_9 + 1), false);
++
++	if (bForce || CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		SetUpgrade(CGeneral::GetRandomNumberInRange(MI_BNT_SCOOP_1, MI_BNT_SCOOP_4 + 1), false);
++
++	if (bForce || CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		SetUpgrade(MI_SIDE_SKIRT_L_1, false);
++
++	if (bForce || CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		SetUpgrade(MI_RF_SCOOP_1, false);
++
++	if (bForce || CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f)
++		SetUpgrade(CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.5f ? MI_BNT_VENT_L_1 : MI_BNT_VENT_L_2, false);
++}
++
++void CAutomobile::SetWheels(int modelIndex)
++{
++	if (!OrthrosExtras::TuningModelsReady(modelIndex))
++		return;
++	SetWheelNumber(modelIndex);
++	m_aUpgrades[UPGRADE_WHEELS].m_nUpgradeModelIndex = modelIndex; // (Orthros: the wheels on, whoever put them)
++	m_aUpgrades[UPGRADE_WHEELS].m_nTempUpgradeModelIndex = modelIndex;
++
++	for (int nodeID = CAR_WHEEL_RF; nodeID <= CAR_WHEEL_LB; nodeID++) {
++		if (!m_aCarNodes[nodeID])
++			continue;
++
++		RpAtomic* wheelAtomic = nil;
++		RwFrameForAllObjects(m_aCarNodes[nodeID], GetCurrentAtomicObjectCB, &wheelAtomic);
++
++		if (!wheelAtomic)
++			continue;
++
++		CBaseModelInfo *wheelInfo = CModelInfo::GetModelInfo(modelIndex);
++		RpAtomic* newWheelAtomic = wheelInfo && wheelInfo->GetRwObject() ? (RpAtomic*)wheelInfo->CreateInstance() : nil;
++
++		if (!newWheelAtomic)
++			continue;
++
++		RpClumpRemoveAtomic(GetClump(), wheelAtomic);
++		RpAtomicDestroy(wheelAtomic);
++
++		RwFrameDestroy(RpAtomicGetFrame(newWheelAtomic));
++		RpAtomicSetFrame(newWheelAtomic, m_aCarNodes[nodeID]);
++		RpClumpAddAtomic(GetClump(), newWheelAtomic);
++	}
++}
++void CAutomobile::SetWheelNumber(int modelIndex)
++{
++	// (Orthros' sixteen wheels: the game's ten, Vice Extended's six - orthros_tuning.cpp)
++	m_aUpgrades[UPGRADE_WHEELS].m_nUpgradeNumber = Max(1, OrthrosExtras::TuningWheelNumber(modelIndex));
++}
++
++int CAutomobile::GetWheelModelIndexFromWheelNumber()
++{
++	const int model = OrthrosExtras::TuningModel(OrthrosExtras::TUNE_WHEELS, m_aUpgrades[UPGRADE_WHEELS].m_nUpgradeNumber);
++	return model >= 0 ? model : MI_WHEEL_RIM;
++}
++
++RwObject* GetOkAtomicObjectCB(RwObject* object, void* data)
++{
++	RpAtomic* atomic = (RpAtomic*)object;
++	if (CVisibilityPlugins::GetAtomicId(atomic) & ATOMIC_FLAG_OK)
++		((RpAtomic**)data)[0] = atomic;
++	return object;
++}
++
++RwObject* GetDamAtomicObjectCB(RwObject* object, void* data)
++{
++	RpAtomic* atomic = (RpAtomic*)object;
++	if (CVisibilityPlugins::GetAtomicId(atomic) & ATOMIC_FLAG_DAM)
++		((RpAtomic**)data)[0] = atomic;
++	return object;
++}
++
++void CAutomobile::SetUpgrade(int modelIndex, bool temporary)
++{
++	if (!OrthrosExtras::TuningModelsReady(modelIndex)) // (Orthros: a game folder without the mods' tuning models)
++		return;
++	CMatrix mat;
++
++	// spoilers
++	if (modelIndex >= MI_SPOILER_1 && modelIndex <= MI_SPOILER_9) {
++		if (!m_aCarNodes[CAR_SPOILER_OK] && !m_aCarNodes[CAR_SPOILER_DAM])
++			return;
++
++		RpAtomic* newOkUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(modelIndex)->CreateInstance();
++		RpAtomic* newDamUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(modelIndex)->CreateInstance();
++
++		if (!newOkUpgradeAtomic || !newDamUpgradeAtomic)
++			return;
++
++		RwFrameDestroy(RpAtomicGetFrame(newOkUpgradeAtomic));
++		RwFrameDestroy(RpAtomicGetFrame(newDamUpgradeAtomic));
++
++		// ok upgrade
++		RpAtomic* currentOkUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_OK]);
++
++		if (currentOkUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkUpgradeAtomic);
++			RpAtomicDestroy(currentOkUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newOkUpgradeAtomic, m_aCarNodes[CAR_SPOILER_OK]);
++		RpClumpAddAtomic(GetClump(), newOkUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newOkUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_SPOILER_OK]));
++		mat.UpdateRW();
++
++		if (m_aCarNodes[CAR_SPOILER_DAM]) {
++			CVisibilityPlugins::SetAtomicFlag(newOkUpgradeAtomic, ATOMIC_FLAG_OK);
++			if (Damage.GetDoorStatus(DOOR_BOOT) == DOOR_STATUS_SMASHED)
++				RpAtomicSetFlags(newOkUpgradeAtomic, 0);
++
++			// dam upgrade
++			RpAtomic* currentDamUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_DAM]);
++
++			if (currentDamUpgradeAtomic) {
++				RpClumpRemoveAtomic(GetClump(), currentDamUpgradeAtomic);
++				RpAtomicDestroy(currentDamUpgradeAtomic);
++			}
++
++			RpAtomicSetFrame(newDamUpgradeAtomic, m_aCarNodes[CAR_SPOILER_DAM]);
++			RpClumpAddAtomic(GetClump(), newDamUpgradeAtomic);
++
++			CVehicleModelInfo::SetEnvironmentMapCB(newDamUpgradeAtomic, nil);
++
++			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_SPOILER_DAM]));
++			mat.UpdateRW();
++
++			CVisibilityPlugins::SetAtomicFlag(newDamUpgradeAtomic, ATOMIC_FLAG_DAM);
++			if (Damage.GetDoorStatus(DOOR_BOOT) == DOOR_STATUS_OK)
++				RpAtomicSetFlags(newDamUpgradeAtomic, 0);
++		}
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_SPOILER].m_nUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_SPOILER].m_nTempUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_SPOILER].m_nUpgradeNumber = (modelIndex + 1) - MI_SPOILER_1;
++		}
++
++		return;
++	}
++
++	// side skirts
++	if (modelIndex >= MI_SIDE_SKIRT_L_1 && modelIndex <= MI_SIDE_SKIRT_R_1) {
++		if (!m_aCarNodes[CAR_SKIRT_L] || !m_aCarNodes[CAR_SKIRT_R])
++			return;
++
++		RpAtomic* newLeftUpgradeAtomic = nil;
++		RpAtomic* newRightUpgradeAtomic = nil;
++		if (modelIndex == MI_SIDE_SKIRT_L_1 || modelIndex == MI_SIDE_SKIRT_R_1) {
++			newLeftUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_SIDE_SKIRT_L_1)->CreateInstance();
++			newRightUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_SIDE_SKIRT_R_1)->CreateInstance();
++		}
++
++		if (!newLeftUpgradeAtomic || !newRightUpgradeAtomic)
++			return;
++
++		RwFrameDestroy(RpAtomicGetFrame(newLeftUpgradeAtomic));
++		RwFrameDestroy(RpAtomicGetFrame(newRightUpgradeAtomic));
++
++		RpAtomic* currentLeftUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SKIRT_L]);
++		RpAtomic* currentRightUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SKIRT_R]);
++		if (currentLeftUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentLeftUpgradeAtomic);
++			RpAtomicDestroy(currentLeftUpgradeAtomic);
++		}
++		if (currentRightUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentRightUpgradeAtomic);
++			RpAtomicDestroy(currentRightUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newLeftUpgradeAtomic, m_aCarNodes[CAR_SKIRT_L]);
++		RpClumpAddAtomic(GetClump(), newLeftUpgradeAtomic);
++
++		RpAtomicSetFrame(newRightUpgradeAtomic, m_aCarNodes[CAR_SKIRT_R]);
++		RpClumpAddAtomic(GetClump(), newRightUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newLeftUpgradeAtomic, nil);
++		CVehicleModelInfo::SetEnvironmentMapCB(newRightUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_SKIRT_L]));
++		mat.UpdateRW();
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_SKIRT_R]));
++		mat.UpdateRW();
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_SKIRTS].m_nUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_SKIRTS].m_nTempUpgradeModelIndex = modelIndex;
++			if (modelIndex == MI_SIDE_SKIRT_L_1 || modelIndex == MI_SIDE_SKIRT_R_1)
++				m_aUpgrades[UPGRADE_SKIRTS].m_nUpgradeNumber = 1;
++		}
++
++		return;
++	}
++
++	// bonnet scoop
++	if (modelIndex >= MI_BNT_SCOOP_1 && modelIndex <= MI_BNT_SCOOP_4) {
++		if (!m_aCarNodes[CAR_BNT_SCOOP_OK] || !m_aCarNodes[CAR_BNT_SCOOP_DAM])
++			return;
++
++		RpAtomic* newOkUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(modelIndex)->CreateInstance();
++		RpAtomic* newDamUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(modelIndex)->CreateInstance();
++
++		if (!newOkUpgradeAtomic || !newDamUpgradeAtomic)
++			return;
++
++		RwFrameDestroy(RpAtomicGetFrame(newOkUpgradeAtomic));
++		RwFrameDestroy(RpAtomicGetFrame(newDamUpgradeAtomic));
++
++		// ok upgrade
++		RpAtomic* currentOkUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]);
++		if (currentOkUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkUpgradeAtomic);
++			RpAtomicDestroy(currentOkUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newOkUpgradeAtomic, m_aCarNodes[CAR_BNT_SCOOP_OK]);
++		RpClumpAddAtomic(GetClump(), newOkUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newOkUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BNT_SCOOP_OK]));
++		mat.UpdateRW();
++
++		CVisibilityPlugins::SetAtomicFlag(newOkUpgradeAtomic, ATOMIC_FLAG_OK);
++		if (Damage.GetDoorStatus(DOOR_BONNET) == DOOR_STATUS_SMASHED)
++			RpAtomicSetFlags(newOkUpgradeAtomic, 0);
++
++		// dam upgrade
++		RpAtomic* currentDamUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]);
++
++		if (currentDamUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentDamUpgradeAtomic);
++			RpAtomicDestroy(currentDamUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newDamUpgradeAtomic, m_aCarNodes[CAR_BNT_SCOOP_DAM]);
++		RpClumpAddAtomic(GetClump(), newDamUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newDamUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BNT_SCOOP_DAM]));
++		mat.UpdateRW();
++
++		CVisibilityPlugins::SetAtomicFlag(newDamUpgradeAtomic, ATOMIC_FLAG_DAM);
++		if (Damage.GetDoorStatus(DOOR_BONNET) == DOOR_STATUS_OK)
++			RpAtomicSetFlags(newDamUpgradeAtomic, 0);
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_BONNET_SCOOP].m_nUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_BONNET_SCOOP].m_nTempUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_BONNET_SCOOP].m_nUpgradeNumber = (modelIndex + 1) - MI_BNT_SCOOP_1;
++		}
++
++		return;
++	}
++
++	// roof scoop
++	if (modelIndex >= MI_RF_SCOOP_1 && modelIndex <= MI_RF_SCOOP_1) {
++		if (!m_aCarNodes[CAR_RF_SCOOP])
++			return;
++
++		RpAtomic* newUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(modelIndex)->CreateInstance();
++
++		if (!newUpgradeAtomic)
++			return;
++
++		RwFrameDestroy(RpAtomicGetFrame(newUpgradeAtomic));
++
++		RpAtomic* currentUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_RF_SCOOP]);
++		if (currentUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentUpgradeAtomic);
++			RpAtomicDestroy(currentUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newUpgradeAtomic, m_aCarNodes[CAR_RF_SCOOP]);
++		RpClumpAddAtomic(GetClump(), newUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_RF_SCOOP]));
++		mat.UpdateRW();
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_ROOF_SCOOP].m_nUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_ROOF_SCOOP].m_nTempUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_ROOF_SCOOP].m_nUpgradeNumber = (modelIndex + 1) - MI_RF_SCOOP_1;
++		}
++
++		return;
++	}
++
++	// bonnet vents
++	if (modelIndex >= MI_BNT_VENT_L_1 && modelIndex <= MI_BNT_VENT_R_2_DAM) {
++		if (!m_aCarNodes[CAR_VENT_L_OK] || !m_aCarNodes[CAR_VENT_L_DAM] ||
++			!m_aCarNodes[CAR_VENT_R_OK] || !m_aCarNodes[CAR_VENT_R_DAM])
++			return;
++
++		RpAtomic* newOkLeftUpgradeAtomic = nil;
++		RpAtomic* newDamLeftUpgradeAtomic = nil;
++		RpAtomic* newOkRightUpgradeAtomic = nil;
++		RpAtomic* newDamRightUpgradeAtomic = nil;
++		if (modelIndex == MI_BNT_VENT_L_1 || modelIndex == MI_BNT_VENT_R_1) {
++			newOkLeftUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_L_1)->CreateInstance();
++			newDamLeftUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_L_1_DAM)->CreateInstance();
++			newOkRightUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_R_1)->CreateInstance();
++			newDamRightUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_R_1_DAM)->CreateInstance();
++		} else if (modelIndex == MI_BNT_VENT_L_2 || modelIndex == MI_BNT_VENT_R_2) {
++			newOkLeftUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_L_2)->CreateInstance();
++			newDamLeftUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_L_2_DAM)->CreateInstance();
++			newOkRightUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_R_2)->CreateInstance();
++			newDamRightUpgradeAtomic = (RpAtomic*)CModelInfo::GetModelInfo(MI_BNT_VENT_R_2_DAM)->CreateInstance();
++		}
++
++		if (!newOkLeftUpgradeAtomic || !newDamLeftUpgradeAtomic || !newOkRightUpgradeAtomic || !newDamRightUpgradeAtomic)
++			return;
++
++		RwFrameDestroy(RpAtomicGetFrame(newOkLeftUpgradeAtomic));
++		RwFrameDestroy(RpAtomicGetFrame(newDamLeftUpgradeAtomic));
++		RwFrameDestroy(RpAtomicGetFrame(newOkRightUpgradeAtomic));
++		RwFrameDestroy(RpAtomicGetFrame(newDamRightUpgradeAtomic));
++
++		// ok upgrade
++		RpAtomic* currentOkLeftUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]);
++		RpAtomic* currentOkRightUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]);
++		if (currentOkLeftUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkLeftUpgradeAtomic);
++			RpAtomicDestroy(currentOkLeftUpgradeAtomic);
++		}
++		if (currentOkRightUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkRightUpgradeAtomic);
++			RpAtomicDestroy(currentOkRightUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newOkLeftUpgradeAtomic, m_aCarNodes[CAR_VENT_L_OK]);
++		RpClumpAddAtomic(GetClump(), newOkLeftUpgradeAtomic);
++		RpAtomicSetFrame(newOkRightUpgradeAtomic, m_aCarNodes[CAR_VENT_R_OK]);
++		RpClumpAddAtomic(GetClump(), newOkRightUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newOkLeftUpgradeAtomic, nil);
++		CVehicleModelInfo::SetEnvironmentMapCB(newOkRightUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_VENT_L_OK]));
++		mat.UpdateRW();
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_VENT_R_OK]));
++		mat.UpdateRW();
++
++		CVisibilityPlugins::SetAtomicFlag(newOkLeftUpgradeAtomic, ATOMIC_FLAG_OK);
++		if (Damage.GetDoorStatus(DOOR_BONNET) == DOOR_STATUS_SMASHED)
++			RpAtomicSetFlags(newOkLeftUpgradeAtomic, 0);
++		CVisibilityPlugins::SetAtomicFlag(newOkRightUpgradeAtomic, ATOMIC_FLAG_OK);
++		if (Damage.GetDoorStatus(DOOR_BONNET) == DOOR_STATUS_SMASHED)
++			RpAtomicSetFlags(newOkRightUpgradeAtomic, 0);
++
++		// dam upgrade
++		RpAtomic* currentDamLeftUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]);
++		RpAtomic* currentDamRightUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]);
++		if (currentDamLeftUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentDamLeftUpgradeAtomic);
++			RpAtomicDestroy(currentDamLeftUpgradeAtomic);
++		}
++		if (currentDamRightUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentDamRightUpgradeAtomic);
++			RpAtomicDestroy(currentDamRightUpgradeAtomic);
++		}
++
++		RpAtomicSetFrame(newDamLeftUpgradeAtomic, m_aCarNodes[CAR_VENT_L_DAM]);
++		RpClumpAddAtomic(GetClump(), newDamLeftUpgradeAtomic);
++		RpAtomicSetFrame(newDamRightUpgradeAtomic, m_aCarNodes[CAR_VENT_R_DAM]);
++		RpClumpAddAtomic(GetClump(), newDamRightUpgradeAtomic);
++
++		CVehicleModelInfo::SetEnvironmentMapCB(newDamLeftUpgradeAtomic, nil);
++		CVehicleModelInfo::SetEnvironmentMapCB(newDamRightUpgradeAtomic, nil);
++
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_VENT_L_DAM]));
++		mat.UpdateRW();
++		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_VENT_R_DAM]));
++		mat.UpdateRW();
++
++		CVisibilityPlugins::SetAtomicFlag(newDamLeftUpgradeAtomic, ATOMIC_FLAG_DAM);
++		if (Damage.GetDoorStatus(DOOR_BONNET) == DOOR_STATUS_OK)
++			RpAtomicSetFlags(newDamLeftUpgradeAtomic, 0);
++		CVisibilityPlugins::SetAtomicFlag(newDamRightUpgradeAtomic, ATOMIC_FLAG_DAM);
++		if (Damage.GetDoorStatus(DOOR_BONNET) == DOOR_STATUS_OK)
++			RpAtomicSetFlags(newDamRightUpgradeAtomic, 0);
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_VENTS].m_nUpgradeModelIndex = modelIndex;
++			m_aUpgrades[UPGRADE_VENTS].m_nTempUpgradeModelIndex = modelIndex;
++
++			if (modelIndex == MI_BNT_VENT_L_1 || modelIndex == MI_BNT_VENT_R_1)
++				m_aUpgrades[UPGRADE_VENTS].m_nUpgradeNumber = 1;
++
++			if (modelIndex == MI_BNT_VENT_L_2 || modelIndex == MI_BNT_VENT_R_2)
++				m_aUpgrades[UPGRADE_VENTS].m_nUpgradeNumber = 2;
++		}
++
++		return;
++	}
++
++}
++
++void CAutomobile::RemoveUpgrade(eUpgradeTypes upgradeType, bool temporary)
++{
++	if (upgradeType == UPGRADE_SPOILER) {
++		if (!m_aCarNodes[CAR_SPOILER_OK] && !m_aCarNodes[CAR_SPOILER_DAM])
++			return;
++
++		RpAtomic* currentOkUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_OK]);
++		if (currentOkUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkUpgradeAtomic);
++			RpAtomicDestroy(currentOkUpgradeAtomic);
++		}
++
++		if (m_aCarNodes[CAR_SPOILER_DAM]) {
++			RpAtomic* currentDamUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SPOILER_DAM]);
++			if (currentDamUpgradeAtomic) {
++				RpClumpRemoveAtomic(GetClump(), currentDamUpgradeAtomic);
++				RpAtomicDestroy(currentDamUpgradeAtomic);
++			}
++		}
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_SPOILER].m_nUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_SPOILER].m_nTempUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_SPOILER].m_nUpgradeNumber = 0;
++		}
++	} else if (upgradeType == UPGRADE_SKIRTS) {
++		if (!m_aCarNodes[CAR_SKIRT_L] || !m_aCarNodes[CAR_SKIRT_R])
++			return;
++
++		RpAtomic* currentLeftUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SKIRT_L]);
++		RpAtomic* currentRightUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_SKIRT_R]);
++		if (currentLeftUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentLeftUpgradeAtomic);
++			RpAtomicDestroy(currentLeftUpgradeAtomic);
++		}
++		if (currentRightUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentRightUpgradeAtomic);
++			RpAtomicDestroy(currentRightUpgradeAtomic);
++		}
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_SKIRTS].m_nUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_SKIRTS].m_nTempUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_SKIRTS].m_nUpgradeNumber = 0;
++		}
++	} else if (upgradeType == UPGRADE_ROOF_SCOOP) {
++		if (!m_aCarNodes[CAR_RF_SCOOP])
++			return;
++
++		RpAtomic* currentUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_RF_SCOOP]);
++		if (currentUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentUpgradeAtomic);
++			RpAtomicDestroy(currentUpgradeAtomic);
++		}
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_ROOF_SCOOP].m_nUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_ROOF_SCOOP].m_nTempUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_ROOF_SCOOP].m_nUpgradeNumber = 0;
++		}
++	} else if (upgradeType == UPGRADE_BONNET_SCOOP) {
++		if (!m_aCarNodes[CAR_BNT_SCOOP_OK] || !m_aCarNodes[CAR_BNT_SCOOP_DAM])
++			return;
++
++		RpAtomic* currentOkUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_OK]);
++		RpAtomic* currentDamUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_BNT_SCOOP_DAM]);
++		if (currentOkUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkUpgradeAtomic);
++			RpAtomicDestroy(currentOkUpgradeAtomic);
++		}
++		if (currentDamUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentDamUpgradeAtomic);
++			RpAtomicDestroy(currentDamUpgradeAtomic);
++		}
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_BONNET_SCOOP].m_nUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_BONNET_SCOOP].m_nTempUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_BONNET_SCOOP].m_nUpgradeNumber = 0;
++		}
++	} else if (upgradeType == UPGRADE_VENTS) {
++		if (!m_aCarNodes[CAR_VENT_L_OK] || !m_aCarNodes[CAR_VENT_L_DAM] ||
++			!m_aCarNodes[CAR_VENT_R_OK] || !m_aCarNodes[CAR_VENT_R_DAM])
++			return;
++
++		RpAtomic* currentOkLeftUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_OK]);
++		RpAtomic* currentDamLeftUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_L_DAM]);
++		RpAtomic* currentOkRightUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_OK]);
++		RpAtomic* currentDamRightUpgradeAtomic = (RpAtomic*)GetFirstObject(m_aCarNodes[CAR_VENT_R_DAM]);
++		if (currentOkLeftUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkLeftUpgradeAtomic);
++			RpAtomicDestroy(currentOkLeftUpgradeAtomic);
++		}
++		if (currentDamLeftUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentDamLeftUpgradeAtomic);
++			RpAtomicDestroy(currentDamLeftUpgradeAtomic);
++		}
++		if (currentOkRightUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentOkRightUpgradeAtomic);
++			RpAtomicDestroy(currentOkRightUpgradeAtomic);
++		}
++		if (currentDamRightUpgradeAtomic) {
++			RpClumpRemoveAtomic(GetClump(), currentDamRightUpgradeAtomic);
++			RpAtomicDestroy(currentDamRightUpgradeAtomic);
++		}
++
++		if (!temporary) {
++			m_aUpgrades[UPGRADE_VENTS].m_nUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_VENTS].m_nTempUpgradeModelIndex = 0;
++			m_aUpgrades[UPGRADE_VENTS].m_nUpgradeNumber = 0;
++		}
++	}
++}
++#endif
+diff --git a/src/vehicles/Automobile.h b/src/vehicles/Automobile.h
+index c91bb270..044f3fb6 100644
+--- a/src/vehicles/Automobile.h
++++ b/src/vehicles/Automobile.h
+@@ -15,6 +15,24 @@ enum {
+ 	CARWHEEL_REAR_RIGHT
+ };
+ 
++#ifdef VEHICLE_MODS // upgrade types
++enum eUpgradeTypes {
++	UPGRADE_WHEELS,
++	UPGRADE_SPOILER,
++	UPGRADE_SKIRTS,
++	UPGRADE_ROOF_SCOOP,
++	UPGRADE_BONNET_SCOOP,
++	UPGRADE_VENTS,
++	UPGRADE_SUPERCHARGER,
++	NUM_UPGRADES,
++};
++
++struct sUpgradeInfo {
++	int m_nUpgradeModelIndex;
++	int m_nTempUpgradeModelIndex;
++	int m_nUpgradeNumber;
++};
++#endif
+ 
+ class CAutomobile : public CVehicle
+ {
+@@ -79,6 +97,23 @@ public:
+ 	float m_fGasPedalAudio;
+ 	tWheelState m_aWheelState[4];
+ 
++#ifdef VEHICLE_MODS
++	int m_nWindowTintLevel;
++	int m_nTempWindowTintLevel;
++	int m_nAddSuspensionForceLevel;
++	int m_nTempAddSuspensionForceLevel;
++	int m_nRimsColor;
++	int m_nTempRimsColor;
++	int m_nSpoilerColor;
++	int m_nTempSpoilerColor;
++	float m_fAddBrakeDeceleration;
++	sUpgradeInfo m_aUpgrades[NUM_UPGRADES];
++	float m_fCarbRotation;
++	RpAtomic* m_aDefaultBonnetOkAtomic;
++	RpAtomic* m_aDefaultBonnetDamAtomic;
++	bool bHasHydraulics;
++#endif
++
+ 	static bool m_sAllTaxiLights;
+ 
+ 	CAutomobile(int32 id, uint8 CreatedBy);
+@@ -158,6 +193,15 @@ public:
+ 	void ShowAllComps(void);
+ 	void ReduceHornCounter(void);
+ 
++#ifdef VEHICLE_MODS
++	void TrySetRandomCarMod(bool bForce = false);
++	void SetWheels(int modelIndex);
++	void SetWheelNumber(int modelIndex);
++	int GetWheelModelIndexFromWheelNumber();
++	void SetUpgrade(int modelIndex, bool temporary);
++	void RemoveUpgrade(eUpgradeTypes upgradeType, bool temporary);
++#endif
++
+ 	void PopBoot(void);
+ 	void PopBootUsingPhysics(void);
+ 	void CloseAllDoors(void);
+diff --git a/src/vehicles/Bike.cpp b/src/vehicles/Bike.cpp
+index a8dc5f4b..7f5808e0 100644
+--- a/src/vehicles/Bike.cpp
++++ b/src/vehicles/Bike.cpp
+@@ -39,6 +39,10 @@
+ #include "Bike.h"
+ #include "Debug.h"
+ #include "SaveBuf.h"
++#ifdef VEHICLE_MODS
++#include "Garages.h"
++#endif
++#include "main.h"
+ 
+ const uint32 CBike::nSaveStructSize =
+ #ifdef COMPATIBLE_SAVES
+@@ -738,7 +742,11 @@ CBike::ProcessControl(void)
+ 		fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
+ 		if(!CVehicle::bCheat3)
+ 			gripCheat = false;
++#ifdef VEHICLE_MODS // engine acceleration
++		acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, gripCheat, m_fAddEngineAcceleration);
++#else
+ 		acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, gripCheat);
++#endif
+ 		acceleration /= m_fForceMultiplier;
+ 
+ 		brake = m_fBrakePedal * pHandling->fBrakeDeceleration * CTimer::GetTimeStep();
+@@ -2246,6 +2254,25 @@ CBike::VehicleDamage(void)
+ 
+ 	if(impulse > 25.0f && GetStatus() != STATUS_WRECKED){
+ 		float damage = (impulse-25.0f)*pHandling->fCollisionDamageMultiplier;
++#ifdef VEHICLE_MODS // armor
++		float absorbedDamage = 1.0f;
++		switch (m_nArmorLevel)
++		{
++		case 1:
++			absorbedDamage = 1.25f;
++			break;
++		case 2:
++			absorbedDamage = 1.5f;
++			break;
++		case 3:
++			absorbedDamage = 1.75f;
++			break;
++		case 4:
++			absorbedDamage = 2.0f;
++			break;
++		}
++		damage /= absorbedDamage;
++#endif
+ 		if(damage > 0.0f){
+ 			if(damage > 5.0f &&
+ 			   pDriver &&
+diff --git a/src/vehicles/CarGen.cpp b/src/vehicles/CarGen.cpp
+index 957ed839..6a0f5dca 100644
+--- a/src/vehicles/CarGen.cpp
++++ b/src/vehicles/CarGen.cpp
+@@ -118,6 +118,9 @@ void CCarGenerator::DoInternalProcessing()
+ 		else {
+ 			CAutomobile* pCar = new CAutomobile(mi, PARKED_VEHICLE);
+ 			pVehicle = pCar;
++#ifdef VEHICLE_MODS // TrySetRandomCarMod for parked vehicles (Vice Extended's)
++			pCar->TrySetRandomCarMod();
++#endif
+ 		}
+ 		// pVehicle->GetDistanceFromCentreOfMassToBaseOfModel();
+ 		pVehicle->bLightsOn = false;
+diff --git a/src/vehicles/Transmission.cpp b/src/vehicles/Transmission.cpp
+index 1aeabfe0..8d24df4e 100644
+--- a/src/vehicles/Transmission.cpp
++++ b/src/vehicles/Transmission.cpp
+@@ -55,8 +55,13 @@ cTransmission::CalculateGearForSimpleCar(float speed, uint8 &gear)
+ 	}
+ }
+ 
++#ifdef VEHICLE_MODS // additional engine acceleration
+ float
+-cTransmission::CalculateDriveAcceleration(const float &gasPedal, uint8 &gear, float &time, const float &velocity, bool cheat)
++cTransmission::CalculateDriveAcceleration(const float &gasPedal, uint8 &gear, float &time, const float &velocity, bool cheat, float additionalAccel)
++#else
++float
++cTransmission::CalculateDriveAcceleration(const float& gasPedal, uint8& gear, float& time, const float& velocity, bool cheat)
++#endif
+ {
+ 	static float fAcceleration = 0.0f;
+ 	static float fVelocity;
+@@ -121,7 +126,11 @@ cTransmission::CalculateDriveAcceleration(const float &gasPedal, uint8 &gear, fl
+ 	else
+ 		fCheat = 1.0f;
+ 	float targetVelocity = Gears[gear].fMaxVelocity*speedMul*fCheat;
++#ifdef VEHICLE_MODS // engine acceleration
++	float accel = (targetVelocity - fVelocity) * ((fEngineAcceleration + additionalAccel) * accelMul) / Abs(targetVelocity);
++#else
+ 	float accel = (targetVelocity - fVelocity) * (fEngineAcceleration*accelMul) / Abs(targetVelocity);
++#endif
+ 	if(Abs(fVelocity) < Abs(Gears[gear].fMaxVelocity*fCheat))
+ 		fAcceleration = gasPedal * accel * CTimer::GetTimeStep();
+ 	else
+diff --git a/src/vehicles/Transmission.h b/src/vehicles/Transmission.h
+index 3fa4993c..1b27996f 100644
+--- a/src/vehicles/Transmission.h
++++ b/src/vehicles/Transmission.h
+@@ -25,7 +25,11 @@ public:
+ 
+ 	void InitGearRatios(void);
+ 	void CalculateGearForSimpleCar(float speed, uint8 &gear);
++#ifdef VEHICLE_MODS // additional engine acceleration
++	float CalculateDriveAcceleration(const float &gasPedal, uint8 &gear, float &time, const float &velocity, bool cheat, float additionalAccel = 0.0f);
++#else
+ 	float CalculateDriveAcceleration(const float &gasPedal, uint8 &gear, float &time, const float &velocity, bool cheat);
++#endif
+ };
+ 
+ #endif // __GTA_TRANSMISSION_H__
+diff --git a/src/vehicles/Vehicle.cpp b/src/vehicles/Vehicle.cpp
+index 4a779ba7..4e97062f 100644
+--- a/src/vehicles/Vehicle.cpp
++++ b/src/vehicles/Vehicle.cpp
+@@ -188,6 +188,10 @@ CVehicle::CVehicle(uint8 CreatedBy)
+ 	AutoPilot.m_bStayInCurrentLevel = false;
+ 	AutoPilot.m_bIgnorePathfinding = false;
+ 	AutoPilot.m_nSwitchDistance = 20;
++#ifdef VEHICLE_MODS
++	m_nArmorLevel = 0;
++	m_fAddEngineAcceleration = 0.0f;
++#endif
+ }
+ 
+ CVehicle::~CVehicle()
+@@ -1268,6 +1272,27 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
+ 				SetStatus(STATUS_PHYSICS);
+ 			}
+ 		}
++
++#ifdef VEHICLE_MODS // armor
++		float absorbedDamage = 1.0f;
++		switch (m_nArmorLevel)
++		{
++		case 1:
++			absorbedDamage = 1.25f;
++			break;
++		case 2:
++			absorbedDamage = 1.5f;
++			break;
++		case 3:
++			absorbedDamage = 1.75f;
++			break;
++		case 4:
++			absorbedDamage = 2.0f;
++			break;
++		}
++		damage /= absorbedDamage;
++#endif
++
+ 		m_nLastWeaponDamage = weaponType;
+ 		m_pLastDamageEntity = damagedBy;
+ 		float oldHealth = m_fHealth;
+diff --git a/src/vehicles/Vehicle.h b/src/vehicles/Vehicle.h
+index a5f48de7..7b195667 100644
+--- a/src/vehicles/Vehicle.h
++++ b/src/vehicles/Vehicle.h
+@@ -42,6 +42,20 @@ enum eCarNodes
+ 	CAR_BONNET,
+ 	CAR_BOOT,
+ 	CAR_WINDSCREEN,
++#ifdef VEHICLE_MODS // car nodes
++	CAR_SPOILER_OK,
++	CAR_SPOILER_DAM,
++	CAR_SKIRT_L,
++	CAR_SKIRT_R,
++	CAR_RF_SCOOP,
++	CAR_BNT_SCOOP_OK,
++	CAR_BNT_SCOOP_DAM,
++	CAR_VENT_L_OK,
++	CAR_VENT_L_DAM,
++	CAR_VENT_R_OK,
++	CAR_VENT_R_DAM,
++	CAR_SUPERCHARGER,
++#endif
+ 	NUM_CAR_NODES,
+ };
+ 
+@@ -278,6 +292,10 @@ public:
+ 	CStoredCollPoly m_aCollPolys[2];     // poly which is under front/rear part of car
+ 	float m_fSteerInput;
+ 	eVehicleType m_vehType;
++#ifdef VEHICLE_MODS // (Vice Extended's, on every vehicle: its armour, its engine's tuning - orthros_tuning.cpp)
++	int m_nArmorLevel;
++	float m_fAddEngineAcceleration;
++#endif
+ 
+ 	static void *operator new(size_t) throw();
+ 	static void *operator new(size_t sz, int slot) throw();

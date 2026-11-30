@@ -4,7 +4,8 @@
  "include": [
   "special-vehicles.json",
   "more-cars.json",
-  "new-weapons.json"
+  "new-weapons.json",
+  "vext-tuning.json"
  ],
  "sources": {
   "hd-effects": {

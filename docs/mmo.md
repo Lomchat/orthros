@@ -208,6 +208,8 @@ pseudo-record into the engine queue after a reconnection: `u16 len=2 | u8 0xFE |
   (e1, e2; `orthros_aircraft.cpp`: its copy's propeller, sound and nozzles), and a plane is shared twice as far as other
   vehicles (`SeenFarther`: sent within 500 m, a copy made within 600 m and deleted beyond 660 m). Flags: bit 0 driven by its owner's player (locks it), bit 1 law entity (wanted player's police),
   bit 2 parked (from a car generator), bit 3 mission/script, bit 4 dead/wrecked.
+  A vehicle's state ends with its tuning code (u32, Vice Extended's tuning: `orthros_tuning.h`; 0 none — §13): an
+  older client's reading stops before it, a newer one reads it only when it is there.
 * EVENT subs (0x23) and TARGETED subs (0x24), by module: 0x01–0x1F players, 0x20–0x3F combat, 0x40–0x5F entities,
   0x60–0x7F world, 0x80–0x9F social, 0xA0–0xBF session.
 * World variables (WORLD n × {id, value}): 1 forced weather (-1 none), 2 world cheat bits (bit list in the world
@@ -560,3 +562,27 @@ D142). Nothing new on the wire: they are the player's own states and the game's 
   with an Uzi, B seeing A's copy aim from its seat, the drive-by's shot hurting B — the real buttons, Vice Extended's free
   camera on, the test's `look` now turning the vehicle camera too (`Combat_LookAt`) —) and
   `--scenario freevext` (alone, the free mode). The `aim` scenario passes as before with them (13/13, 125 s).
+
+## 13. Vice Extended's tuning (2026-11-30)
+
+Orthros' Vice City takes Vice Extended's tuning (docs/browser-ports.md, "Vice Extended's tuning"; D142): its parts on its
+cars' frames, its wheels and its settings (engine, brakes, suspension, armour, tyres, hydraulics), put on in the garage's
+tuning view, at random in the traffic.
+* The wire: each vehicle's ENTITY_STATE ends with its tuning code (u32: 29 bits — wheels 5, spoiler 4, skirts 1, roof
+  scoop 1, bonnet scoop 3, vents 2, engine 3, brakes 3, suspension 2, armour 3, tyres 1, hydraulics 1; each an option
+  number, 0 none). A part put on or taken off sends the state at once (`Changed`); a copy whose code differs takes it
+  (`TuningApply`: the owner's parts, wheels and settings), the traffic's random parts alike. An older client stops
+  reading before the code (its copies stay plain); a newer one reads it only when the state has it.
+* The hideouts' records (keys 0x0100 + index, `CStoredCar`'s 40 bytes): the parts in the flags' bits 8-23 with a mark in
+  bit 31, the settings in the two bytes of padding — kept from and to the server when valid (`TuningSanitize`), cleared
+  otherwise; a record without the mark is the game's, as before.
+* Test hooks: the state's `tuning` ({ installed, vehicle (the player's model), modifiable, code, slots: [[option on,
+  options its frames take]…] (the 12 kinds), stores, restored, restoredModel (the last `tunestore`'s copy), near: [[model,
+  code, copy]…] (the tuned vehicles within 60 m, copies of the shared world told) }); the garage's `tune` ({ model, code,
+  open, the cards grid's state: "kind:option" cards }) and `tuneView` (its button); the commands `tuneset <kind>
+  <option>`, `tunecode <hex>`, `tunerandom` (Vice Extended's random parts forced), `tunestore` (the player's car stored
+  as a garage of the game stores it and made again 6 m away), `garageview <grid|list|tuning>`, `tunepick <kind>
+  <option>` (that card selected, its place known: the checks' mouse clicks it).
+* Checks: `mmo-check.mjs --scenario freetune` (alone: a Sabre's spoiler and wheels put on by a click on their cards, the
+  spoiler taken off, stored and made again with its parts) and `--scenario tune --admins` (B sees A's parts on A's car's
+  copy, then without the spoiler).

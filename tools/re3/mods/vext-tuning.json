@@ -1,0 +1,108 @@
+{
+ "about": "Vice Extended's tuning (docs/browser-ports.md, \"Vice Extended's tuning\"; D142): its cars with the frames its parts go on, its parts and its wheels, from its own files (its 2.6 release's game files in its git history: data/installers/vice-city-mods/orthros-vext-tuning/, made by tools/re3/mods/vext_tuning_archive.py) - their part of the recipe, merged into tools/re3/mods/vice-city-orthros.json. Its 13 cars (models/ViceEx/vehicles.img: Banshee, Blista Compact, Comet, Deluxo, Greenwood, Infernus, Phoenix, Rancher, Sabre, Sabre Turbo, Sentinel, Sentinel XS, Stinger) in the mods' vehicles image (models/orthros/vehicles.img, after gta3.img: they stand for the game's; no image of their own - the engine takes eight). Its parts and wheels are objects at Orthros' numbers 7000 - 7057 (revc-orthros-vext-tuning.patch's ModelIndices.h; Vice Extended's 6600 and 6620 are other mods' here), loaded at the start as Vice Extended loads them (MODELFILE), their textures added to the generic dictionary. Vice Extended's IDE gives its parts the flags 70 (a copy of its wheels' distances): 0 here, a part being drawn with its car.",
+ "sources": {
+  "vext-tuning": {
+   "archive": "orthros-vext-tuning/orthros-vext-tuning.zip",
+   "sha256": "f85718775aecdaade060b408cb91f4f9b9eee08fba6fd05447f09104ebf67fa2",
+   "page": "https://github.com/x87/gta-extended-2025 (098e7835, gamefiles/: its 2.6 release's game files)",
+   "author": "Cowboy69 (Vice Extended)"
+  }
+ },
+ "files": [
+  {
+   "from": "vext-tuning:veh_mods/spoilers.dff",
+   "to": "models/orthros/vext/spoilers.dff"
+  },
+  {
+   "from": "vext-tuning:veh_mods/skirts.dff",
+   "to": "models/orthros/vext/skirts.dff"
+  },
+  {
+   "from": "vext-tuning:veh_mods/scoops.dff",
+   "to": "models/orthros/vext/scoops.dff"
+  },
+  {
+   "from": "vext-tuning:veh_mods/vents.dff",
+   "to": "models/orthros/vext/vents.dff"
+  },
+  {
+   "from": "vext-tuning:generic/wheels.dff",
+   "to": "models/orthros/vext/wheels.dff"
+  }
+ ],
+ "txds": [
+  {
+   "out": "models/orthros/vext/tuning.txd",
+   "base": "vext-tuning:generic/wheels.txd",
+   "take": [
+    {
+     "from": "vext-tuning:generic/generic.txd",
+     "textures": [
+      "scoopsbody",
+      "vehiclegeneric256"
+     ]
+    }
+   ]
+  }
+ ],
+ "texdictions": [
+  "MODELS\\ORTHROS\\VEXT\\TUNING.TXD"
+ ],
+ "images": [
+  {
+   "name": "vehicles",
+   "files": [
+    {
+     "from": "vext-tuning:vehicles/*.dff"
+    },
+    {
+     "from": "vext-tuning:vehicles/*.txd"
+    }
+   ]
+  }
+ ],
+ "objects": [
+  {
+   "ide": "data/orthros/vexttune.ide",
+   "lines": [
+    "7000, wheel_classic2, generic, 2, 20, 70, 0",
+    "7001, wheel_saloon2, generic, 2, 20, 70, 0",
+    "7002, wheel_lighttruck2, generic, 2, 20, 70, 0",
+    "7003, wheel_offroad2, generic, 2, 20, 70, 0",
+    "7004, wheel_saloon3, generic, 2, 20, 70, 0",
+    "7005, wheel16, generic, 2, 20, 70, 0",
+    "7020, spl_b_bab_m, generic, 1, 70, 0",
+    "7021, spl_b_bar_l, generic, 1, 70, 0",
+    "7022, spl_b_bar_m, generic, 1, 70, 0",
+    "7023, spl_b_bbb_m, generic, 1, 70, 0",
+    "7024, spl_b_bbr_l, generic, 1, 70, 0",
+    "7025, spl_b_bbr_m, generic, 1, 70, 0",
+    "7026, spl_b_mab_m, generic, 1, 70, 0",
+    "7027, spl_b_mar_m, generic, 1, 70, 0",
+    "7028, spl_sentxs, generic, 1, 70, 0",
+    "7030, wg_l_b_ssk, generic, 1, 70, 0",
+    "7031, wg_r_b_ssk, generic, 1, 70, 0",
+    "7040, bnt_b_sc_l, generic, 1, 70, 0",
+    "7041, bnt_b_sc_m, generic, 1, 70, 0",
+    "7042, bnt_scoop1, generic, 1, 70, 0",
+    "7043, bnt_scoop2, generic, 1, 70, 0",
+    "7045, rf_b_sc_r, generic, 1, 70, 0",
+    "7050, bntl_b_ov, generic, 1, 70, 0",
+    "7051, bntl_b_ov_dam, generic, 1, 70, 0",
+    "7052, bntr_b_ov, generic, 1, 70, 0",
+    "7053, bntr_b_ov_dam, generic, 1, 70, 0",
+    "7054, bntl_b_sq, generic, 1, 70, 0",
+    "7055, bntl_b_sq_dam, generic, 1, 70, 0",
+    "7056, bntr_b_sq, generic, 1, 70, 0",
+    "7057, bntr_b_sq_dam, generic, 1, 70, 0"
+   ],
+   "modelFiles": [
+    "models/orthros/vext/wheels.dff",
+    "models/orthros/vext/spoilers.dff",
+    "models/orthros/vext/skirts.dff",
+    "models/orthros/vext/scoops.dff",
+    "models/orthros/vext/vents.dff"
+   ]
+  }
+ ]
+}

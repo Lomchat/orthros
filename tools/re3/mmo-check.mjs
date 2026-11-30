@@ -169,6 +169,11 @@
 //               climbfind and climbed with the jump key; a pedestrian put there climbs the low one too (photographed)
 //   freelook    alone, in the free mode: clips of the game's own frames (clip()) from the side — the crouch's walk and
 //               roll, a low and a high climb and its pull, treading water, the breaststroke, the crawl, a dive
+//   freetune    alone, in the free mode: Vice Extended's tuning (orthros_tuning.h) in the garage's tuning view — a Sabre,
+//               whose frames take every part: a spoiler and wheels fitted by a click on their cards, the spoiler taken
+//               off ("none"), the car stored as a garage of the game stores it and made again with its parts (photographed)
+//   tune        the shared world (needs --admins): A in a Sabre gets a spoiler and wheels (the test's tuning code); B sees
+//               A's car's copy with them, then without the spoiler
 // Orthros' window keys are pressed on the page as a keyboard sends them (a client's press(code[, key])): Playwright's own
 // press (the US layout), or the event another layout sends for that place, dispatched to the page (an AZERTY's Digit1 is
 // "&"); the engine's `key` command gives the game an rsKeyCode, behind the keyboard's layer that reads their place.
@@ -177,7 +182,7 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|vext|freemode|freekeys|freelayout|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freevext|freesaves|swim|freeswim|move|freemove|freelook|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|vext|tune|freetune|freemode|freekeys|freelayout|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freevext|freesaves|swim|freeswim|move|freemove|freelook|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300] [--discard]
@@ -201,9 +206,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -1146,6 +1151,28 @@ async function main() {
               lastSent: a?.combat?.lastSent, received: r.state?.combat?.lastReceived, fires: a?.combat?.playerFires, look: a?.combat?.look });
         }
         await A.cmd('look off');
+      },
+      async tune() {
+        // (Vice Extended's tuning in the shared world: A in a Sabre gets a spoiler and Vice Extended's wheels — the test's
+        // code, as the garage's cards set them —; B sees A's car's copy with them, then the spoiler taken off)
+        if (!o.admins) return skip('tune', 'A\'s parts seen by B', 'needs --admins (a car given by a test command)');
+        const T = (s) => s?.tuning ?? {};
+        await healed();
+        if (!(await together('tune', PLACES.hotel, 10))) return;
+        let inCar = { ok: false };
+        for (let i = 0; i < 2 && !inCar.ok; i++) { await A.cmd('car 205'); inCar = await until(A, 120000, (s) => T(s).modifiable === true && T(s).vehicle === 205); }
+        if (!await check('tune', 'A in a Sabre: Vice Extended\'s tuning takes it', inCar.ok, { tuning: T(inCar.state) })) return;
+        // (wheels 11 — Classic II — and spoiler 3: the code's first five bits the wheels, the next four the spoiler)
+        const code = 11 | 3 << 5;
+        await A.cmd(`tunecode ${code.toString(16)}`);
+        const onA = await until(A, 30000, (s) => T(s).code === code);
+        const seen = await until(B, 90000, (s) => (T(s).near ?? []).some(([model, c, copy]) => model === 205 && c === code && copy === true));
+        await check('tune', 'A\'s spoiler and wheels on its car; B sees its copy with them (the state\'s tuning code)', onA.ok && seen.ok,
+          { A: T(onA.state).code, B: T(seen.state).near });
+        await B.cmd(`look ${A.slot} 20`); await sleep(2500); await photo('tune-B-sees-A', [B, A]); await B.cmd('look off');
+        await A.cmd('tuneset 1 0');
+        const off = await until(B, 90000, (s) => (T(s).near ?? []).some(([model, c, copy]) => model === 205 && c === 11 && copy === true));
+        await check('tune', 'A takes the spoiler off: B\'s copy follows (wheels kept)', off.ok, { B: T(off.state).near });
       },
       async vext() {
         // (Vice Extended's aiming, orthros_vext.h: free aim with a pistol, walking while aiming with an M4, the first
@@ -3583,6 +3610,69 @@ async function main() {
             }
           }
         }
+      },
+      async freetune() {
+        // (one page, the free mode: Vice Extended's tuning in the garage's third view — a Sabre, whose frames take every
+        // part —: a spoiler and wheels fitted by a click on their cards, the spoiler taken off with its kind's "none";
+        // the car stored as a garage of the game stores it — the 100 % save's records unchanged, its tuning in their
+        // spare bits — and made again beside it with its parts)
+        const [P] = clients, T = (s) => s?.tuning ?? {}, slotOf = (s, k) => T(s).slots?.[k]?.[0], fitsOf = (s, k) => T(s).slots?.[k]?.[1];
+        const tuneGrid = (s) => garageOf(s)?.tune ?? {};
+        if (!await freeGame('freetune')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        let inCar = { ok: false };
+        for (let i = 0; i < 3 && !inCar.ok; i++) {
+          await P.cmd('garagespawn sabre'); await sleep(3000); await P.cmd('key F');
+          inCar = await until(P, 60000, (s) => T(s).modifiable === true && T(s).vehicle === 205);
+        }
+        const fits = [16, 9, 1, 1, 4, 2, 4, 4, 3, 4, 1, 1];
+        await check('freetune', 'in a Sabre: Vice Extended\'s tuning installed, its frames taking every part (16 wheels, 9 spoilers, skirts, scoops, vents; the settings)',
+          inCar.ok && T(inCar.state).installed === true && fits.every((n, k) => fitsOf(inCar.state, k) === n), { tuning: T(inCar.state) });
+        if (!inCar.ok) return;
+        // (1, then the tuning view: its cards, their pictures made)
+        await P.cmd('garageview tuning'); await sleep(500); await P.press('Digit1');
+        const open = await until(P, 120000, (s) => garageOf(s)?.open === true && garageOf(s)?.view === 'tuning' && (tuneGrid(s).cards?.length ?? 0) > 4 &&
+          tuneGrid(s).pictures?.shown > 0 && tuneGrid(s).pictures.shownReady === tuneGrid(s).pictures.shown);
+        await check('freetune', '1, then the tuning view: the Sabre\'s parts as cards, their pictures made (the car as each part would make it)', open.ok,
+          { view: garageOf(open.state)?.view, cards: (tuneGrid(open.state).cards ?? []).map((c) => c[0]).slice(0, 12), pictures: tuneGrid(open.state).pictures });
+        await photo('freetune-grid');
+        const fit = async (kind, option, slot, label) => {
+          // (the card selected first — asked again at the test machine's slowest frames —, then the mouse on it)
+          let picked = { ok: false };
+          for (let i = 0; i < 3 && !picked.ok; i++) {
+            await P.cmd(`tunepick ${kind} ${option}`);
+            picked = await until(P, 40000, (s) => tuneGrid(s).placeOf === `${['wheels', 'spoiler'][kind]}:${option}` && (tuneGrid(s).place?.[2] ?? 0) > 0);
+          }
+          if (!picked.ok) return check('freetune', label, false, { picked: tuneGrid(picked.state).placeOf });
+          await mouseOn(P, garageOf(picked.state), tuneGrid(picked.state).place);
+          await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+          const done = await until(P, 60000, (s) => slotOf(s, slot) === option);
+          await check('freetune', label, picked.ok && done.ok, { picked: tuneGrid(picked.state).placeOf, tuning: T(done.state) });
+          return done;
+        };
+        await fit(1, 3, 1, 'a click on the "Spoiler 3" card: fitted on the Sabre (its spoiler frame)');
+        await fit(0, 11, 0, 'a click on the "Classic II" wheels\' card (Vice Extended\'s own): on its four wheels');
+        // (the grid's pictures made again with the parts: then the car seen, the garage closed)
+        await until(P, 60000, (s) => tuneGrid(s).pictures?.shownReady === tuneGrid(s).pictures?.shown);
+        await photo('freetune-grid-fitted');
+        await P.cmd('garagemenu');
+        await until(P, 20000, (s) => garageOf(s)?.open === false);
+        await sleep(2000); await photo('freetune-car');
+        // (the spoiler taken off: its kind's "none")
+        await P.cmd('garageview tuning'); await P.cmd('garagemenu');
+        await until(P, 60000, (s) => garageOf(s)?.open === true && garageOf(s)?.view === 'tuning');
+        await fit(1, 0, 1, 'a click on the spoiler\'s "None" card: taken off, the wheels kept');
+        await P.cmd('garagemenu');
+        // (stored and made again, as a garage of the game does at a save or when the player comes back)
+        const before = await P.read(), code = T(before).code;
+        await P.cmd('tunestore');
+        const stored = await until(P, 90000, (s) => T(s).stores > (T(before).stores ?? 0) && T(s).restoredModel === 205); // (0 frames a second at times)
+        await check('freetune', 'stored as a garage of the game stores a car (its 40-byte record), made again: its tuning kept',
+          stored.ok && code > 0 && T(stored.state).restored === code && T(stored.state).restoredModel === 205,
+          { code, restored: T(stored.state).restored, restoredModel: T(stored.state).restoredModel });
       },
       async freelook() {
         // (one page, the free mode: the movements filmed from the side for their look — clips of the game's own frames,

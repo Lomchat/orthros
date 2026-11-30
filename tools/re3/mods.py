@@ -43,6 +43,10 @@ A recipe (JSON):
   data      {handling: <file>, carcols: <file>}: the bases of those two (the game's by default).
   texdictions [path]: texture dictionaries the game loads into its generic one (mods.dat TEXDICTION: their textures
             found by any model whose own dictionary lacks them — the other games' shared vehicle textures).
+  objects   [{ide, lines, modelFiles}]: simple objects added (Vice Extended's tuning parts and wheels: vext-tuning.json),
+            their IDE (`ide`, its "objs" section's `lines`: "id, model, txd, meshes, distances..., flags"), then their
+            model files loaded at the start (`modelFiles`: paths of the version folder written by `files`; mods.dat
+            MODELFILE: a file's atomics given to the objects of their names; their textures: texdictions above).
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
   skins     [{model, image, dff, txd, category, gender, name: {en, fr}}]: skins added (special models — no IDE
             entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat (the
@@ -348,8 +352,9 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
 
 
 # ---------------------------------------------------------------- the models' numbers
-# (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it)
-MODEL_LIMIT = 6700
+# (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it,
+# revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057)
+MODEL_LIMIT = 7100
 
 
 def added_models(recipe):
@@ -359,6 +364,11 @@ def added_models(recipe):
     w = recipe.get('weapons')
     for i, e in enumerate(w['list'] if w else []):
         out.append((w['firstModel'] + i, 'o_' + e['id'], 'o_' + e['id'], 'weapons'))
+    # (added objects - Vice Extended's tuning parts and wheels -: their dictionary the game's generic one, shared)
+    for group in recipe.get('objects', []):
+        for line in group['lines']:
+            f = [x.strip() for x in line.split(',')]
+            out.append((int(f[0]), f[1], None, 'objects'))
     return out
 
 
@@ -392,9 +402,11 @@ def check_models(recipe, game=None):
             raise SystemExit(f'model {n}, {what}: the game\'s {game_numbers[n]}')
         if name.lower() in names or name.lower() in game_names:
             raise SystemExit(f'model name {name}: twice ({names.get(name.lower(), "the game")}, {what})')
-        if txd.lower() in txds:
+        if txd and txd.lower() in txds:
             raise SystemExit(f'dictionary {txd}: twice ({txds[txd.lower()]}, {what})')
-        numbers[n], names[name.lower()], txds[txd.lower()] = what, what, what
+        numbers[n], names[name.lower()] = what, what
+        if txd:
+            txds[txd.lower()] = what
     return len(numbers)
 
 
@@ -548,6 +560,17 @@ def build(args):
             dat.append(line)
         write(out, 'data/orthros/vehicles.dat', ('\n'.join(dat) + '\n').encode('utf-8'), made)
 
+    # (added objects: their definitions, then their model files — their textures in the generic dictionary: texdictions)
+    for group in recipe.get('objects', []):
+        ide = ['# Orthros\' added objects (tools/re3/mods.py): their model numbers are Orthros\' own.', 'objs']
+        ide += group['lines'] # (their numbers and names checked with the others': check_models)
+        ide.append('end')
+        write(out, group['ide'], ('\r\n'.join(ide) + '\r\n').encode('latin-1'), made)
+        mods_dat.append('IDE ' + group['ide'].upper().replace('/', chr(92)))
+        for path in group.get('modelFiles', []):
+            if path.lower() not in made:
+                raise SystemExit(f'objects: model file {path} not written by the recipe\'s files')
+            mods_dat.append('MODELFILE ' + path.upper().replace('/', chr(92)))
     write(out, 'data/orthros/mods.dat', ('\r\n'.join(mods_dat) + '\r\n').encode('latin-1'), made)
 
     # the build's own record: what each file is, where it comes from

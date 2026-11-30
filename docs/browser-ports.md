@@ -1286,6 +1286,28 @@ weapon, models 6500-6699, `data/orthros/weapons.dat`; ARSENAL's 85) on top of `-
 version's files from `build/2026-11-30-r26-weapons/` (the recipe's four fragments; `mods.py` refuses a model number,
 name or dictionary twice).
 
+`revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
+of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
+`MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
+`VEHICLE_MODS` (`core/config.h`, Orthros' edition only). Its code merged three ways as `revc-orthros-vext-other.patch`'s (`tools/re3/vext/punifdef.py`, its other macros
+undefined): the `vm_` frames in `CVehicleModelInfo`'s node table (never collapsed), `CAutomobile::SetUpgrade`,
+`RemoveUpgrade`, `SetWheels` and `TrySetRandomCarMod` (from its `IMPROVED_VEHICLES` block, without its window tint, its
+colours and its supercharger), its parts' damage (hidden with a bonnet torn off, their damaged models after a hit), its
+settings' physics (`cTransmission::CalculateDriveAcceleration`'s added acceleration, the brakes' added deceleration, the
+suspension's force, the armour dividing collision and weapon damage, the hydraulics on any car and the camera with
+them), the traffic's and the car generators' random parts. Orthros' own: `src/extras/orthros_tuning.h/.cpp` (a car's
+tuning as one code of 29 bits, the parts painted in their car's colours, the stored cars' and the shared world's bits,
+the state key `tuning`, the test commands `tuneset`, `tunecode`, `tunerandom`, `tunestore`), the garage's third view
+(`orthros_garage.cpp`'s `tuneCards`), `MODELINFOSIZE` 7100 and `SIMPLEMODELSIZE` 3949 (the parts and new wheels at
+7000 - 7057, past the weapons' 6500 - 6699), `CStreaming::RemoveAllUnusedModels` leaving them loaded (Vice Extended's: they are no image's, loaded once at the
+start — the game emptied them at a game's start, and no part could be put on), `CStoredCar`'s padding named
+(`m_nOrthrosTuning`), its credits `notices/ViceExtended-tuning.md`. Nothing more read at the start without the mods'
+tuning files (no part offered then). Checked on dev builds (scratch server, SwiftShader at 0-9 frames a second, 640 × 360) with the whole mods'
+folder `data/installers/vice-city-mods/build/2026-11-30-r27-tuning/`: `mmo-check --scenario freetune` 10/10 in 265 s (a
+Sabre's spoiler and wheels put on by clicks on their cards, the spoiler taken off, stored and made again with its tuning),
+`--scenario tune --admins` 9/9 in 43 s (B sees A's parts on its car's copy, then without the spoiler), `freesaves` 17/17
+in 179 s; `data/proof/vice-city-vext-tuning-2026-11-30/`.
+
 `revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
 the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
 them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
@@ -1693,7 +1715,9 @@ the page starts it as any re3 version (no `modes`).
   boats, helicopters and planes), sorted by the game's own names (its text: French names in French), over the game
   paused as the help's list is (the same list machinery: a `List` that draws itself — `draw`, `key`, `click`, `wheel`,
   `closed`). Two views, switched with V or the "View: Grid | List" buttons at the top left, the view, the tab and the
-  order kept for the session (`revc-orthros-garage-grid.patch`, a trial of the grid asked by the owner on 2026-11-29):
+  order kept for the session (`revc-orthros-garage-grid.patch`, a trial of the grid asked by the owner on 2026-11-29) —
+  and since 2026-11-30 a third, "Tuning", the vehicle the player is in tuned with Vice Extended's parts and settings
+  (`revc-orthros-vext-tuning.patch`: "Vice Extended's tuning" below):
   - **the grid** (the first view): a card for each vehicle — its picture, its name in the game's heading font, its
     mass and seats, its top speed, acceleration, braking and grip as bars (power for boats and aircraft) —, as many in
     a line as fit the screen's width; above them the tabs, every vehicle ("All", by kind under the kinds' headings) or
@@ -2277,9 +2301,8 @@ the page starts it as any re3 version (no `modes`).
   In the shared world nothing is new on the wire: the aim is the player's (`SetAimFlag`: PLAYER_STATE's aim flag, yaw and
   pitch), its animations mirrored as any (group and id: Vice Extended's are in the game's groups, `anim/orthros_vext.ifp`
   on every client), the hits the shooter's (`mmo_combat.cpp`), in first person and from a vehicle alike (docs/mmo.md).
-  Not ported yet (each a later step): its tuning (`VEHICLE_MODS`, with `IMPROVED_VEHICLES(_2)`: it needs Vice Extended's
-  own vehicle models, attachment frames and parts — `models/ViceEx/vehicles.img`, `veh_mods/*.dff`, `generic/wheels.dff`
-  —, its mod garages, made by its own `main.scm`, and a shop window — Orthros' GARAGE would be its place —), its new weapons, its photo mode, its distant lights, its clothes, its new cheats, its weapon sights
+  Not ported yet (each a later step): its tuning's window tint, paint shop and mod garages (its tuning itself: "Vice
+  Extended's tuning" below), its new weapons, its photo mode, its distant lights, its clothes, its new cheats, its weapon sights
   (their textures are not in its sources), its hiding from the police (`WANTED_PATHS`), its script's missions changes.
   Checked 2026-11-30 (dev builds of this patch on a scratch server, headless SwiftShader at 0-4 frames a second, load
   13-38; `data/proof/vice-city-vext-other-2026-11-30/`): `mmo-check --scenario vext --admins` — the pistol aimed freely
@@ -2297,6 +2320,39 @@ the page starts it as any re3 version (no `modes`).
   the shared input module (`src/web/escape.js`, every game's page) keeps both, the event still the game's, not in a
   field of the page's own (AltGr is another key). Checked by `freevext` (the walk key read, the press and release's
   default kept).
+- **Vice Extended's tuning** (D142, `revc-orthros-vext-tuning.patch`, `src/extras/orthros_tuning.h/.cpp`, 2026-11-30, the
+  owner's wish: Vice Extended's tuning in the GARAGE), in the story, the free mode and the shared world:
+  - **The parts**: on Vice Extended's 13 cars whose models have its `vm_` frames — Banshee, Blista Compact, Comet,
+    Deluxo, Greenwood, Infernus, Phoenix, Rancher, Sabre, Sabre Turbo, Sentinel, Sentinel XS, Stinger, each its own set
+    (the Sabres and the Blista take every one) —: 9 spoilers, side skirts, a roof scoop, 4 bonnet scoops, 2 kinds of
+    bonnet vents (oval, square), painted in the car's first colour, their damaged models shown after a hit. The wheels on
+    any car it takes: the game's ten and Vice Extended's own six (Classic II, Saloon II, Light truck II, Off-road II,
+    Saloon III, Spoked; its `wheels.DFF` draws the game's ten too). Its settings on any car it takes: the engine (4
+    levels: its acceleration added, 0.5 to 2 of its units), the brakes (4), the suspension lowered (3), the armour (4:
+    the damage divided by 1.25 to 2), bulletproof tyres, hydraulics. The cars it takes: not the emergency vehicles, the
+    bus, the tank, the coach, the Dodo (its `CGarages::IsCarModifiable`), nor the aircraft, boats, bikes and toys.
+  - **In the garage**: its third view, "Tuning" (V after the list, or its button after "Grid" and "List"), for the vehicle
+    the player is in: a card for each option its frames take, each kind's "none" first — the first tab every kind under
+    its heading, then one tab a kind (wheels, spoiler, side skirts, roof scoop, bonnet scoop, bonnet vents, engine,
+    brakes, suspension, armour, tyres, hydraulics) —, each picture the car as that option would make it (its other parts,
+    its colours: the parts' models put on the picture's copy for its drawing); the shared grid's search, hover and
+    scrolling (`orthros_cards`). A click (or Enter) puts it on — "none" takes the kind off —, free, as the garage makes
+    a vehicle, the list open, its pictures made again; the help line says what was done. Out of a car, in one it does
+    not take, or without the mods' files, the view says so. Not ported: Vice Extended's window tint, its paint shop
+    (rims, spoiler), its supercharger (dead there: no model has its frame), its mod garages (its `main.scm`) and its
+    debug-menu shop.
+  - **In the traffic**: Vice Extended's random parts (one car in fourteen: its wheels, its suspension and each part at one
+    chance in two), the car generators' parked cars too.
+  - **Saves**: a car a garage of the game keeps keeps its tuning — `CStoredCar` stays 40 bytes: the parts in its flags'
+    bits 8-23 with a mark in bit 31, the settings in its 2 bytes of padding; the game's own records have no mark, so the
+    game completed at 100 % and every older save load as before (nothing read from their padding). A car left in the
+    street (the vehicles' pool's records, `COMPATIBLE_SAVES`' fixed blocks) does not keep it.
+  - **The shared world**: a vehicle's state ends with its tuning code (4 bytes: an older client's reading stops before
+    them, a newer one reads them only when they are there); a part put on or taken off is sent at once; a copy takes its
+    owner's — the traffic's random parts alike. The hideouts' records keep the bits when valid (`TuningSanitize`).
+  - **The files**: the mods' fragment `tools/re3/mods/vext-tuning.json` ("Mods of Orthros' Edition" below), built with
+    the rest into `data/installers/vice-city-mods/build/2026-11-30-r27-tuning/`. Checked 2026-11-30
+    (`data/proof/vice-city-vext-tuning-2026-11-30/`): see `revc-orthros-vext-tuning.patch` above.
 - **Special vehicles: planes, a VTOL jet, a quad** (`src/extras/orthros_aircraft.h/.cpp`,
   `revc-orthros-special-vehicles.patch`, 2026-11-30, the owner: "ok, go" for the research's special vehicles — the VCS
   biplane and quad, San Andreas' Shamal, Hydra and Dodo —, "pilotables et agréables"). Everything is told by a vehicle's
@@ -2573,7 +2629,12 @@ fragments, one file a pack beside it (`tools/re3/mods/more-cars.json`), merged a
 files, kinds and added vehicles; a fragment with a `tool` is that tool's spec (`tools/re3/more_cars.py`: its `fragment`
 makes the files in scratch and returns the part merged); `--include` adds one for a build. Every texture dictionary the
 tool writes is one the game reads (`rwfiles.txd_for_game`: San Andreas' D3D9 natives told the D3D8 way, the device id
-0 — "More cars" below; the mods' own packs had none, 236 dictionaries checked).
+0 — "More cars" below; the mods' own packs had none, 236 dictionaries checked). Added objects (`objects`: their IDE's `objs`
+lines, then their model files — `MODELFILE`: a DFF's atomics given to the objects of their names, loaded once at the
+start —, their textures in the generic dictionary through `texdictions`) are Vice Extended's tuning parts and wheels
+(`tools/re3/mods/vext-tuning.json`: its 13 cars with their `vm_` frames in the `vehicles` image, standing for the game's;
+its parts and wheels at 7000 - 7057; its archive `data/installers/vice-city-mods/orthros-vext-tuning/`, made from its
+git history by `tools/re3/mods/vext_tuning_archive.py` — "Vice Extended's tuning" above).
 
 **Adding a pack**: download its archive into a new folder of `data/installers/vice-city-mods/` with its `receipt.json`
 (page, URL, bytes, sha256, date); add it to the recipe's `sources` (its archive and digest); then, by kind — a
