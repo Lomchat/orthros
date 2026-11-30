@@ -2971,7 +2971,12 @@ build of the r23 more cars, read so):
   transparent ones' callback sorts them). Each such part named "<part>_hi" ("_hi_ok", "_hi_dam" for a part's states),
   the frames the game finds by name kept (`rwfiles.COMPONENT_FRAMES`), in a model drawn by detail (a plane's parts,
   drawn at every distance by design, kept); seven models without a "_vlo" part, drawn as nothing past 70 m (the 959,
-  288 GTO, Regal, Celica Supra, Dodge Ram, Hellenbach GT, Little Willie), get one: their chassis' geometry, shared.
+  288 GTO, Regal, Celica Supra, Dodge Ram, Hellenbach GT, Little Willie), get one (`far_geometry`): their "_hi" parts at
+  rest (not their damaged states) and their own wheels as the game puts them — own wheels are drawn as the body's
+  "_hi" parts, so past 70 m without it — merged, one material a colour and a texture, then clustered on a grid of 32
+  cells along the model's longest side (each cell's first vertex standing for the others of its material): the 959's
+  90,012 triangles drawn as 5,334 past 70 m, the Regal's 152,046 as 6,849. A geometry of its own, not the chassis'
+  shared: the game sets a geometry's materials up per atomic, its reflections toned down (x 0.25) each time.
 - **Own wheels not a unit across** (17 vehicles): the game puts a wheel on its dummy and scales the dummy by the
   definition's wheel scale (`CAutomobile::PreRender`, the dummy's own scale dropped), which its physics takes for the
   wheel's size (the suspension lines); the shared wheel is a unit across. San Andreas' cars' wheels (modelled 0.66 to
@@ -2992,8 +2997,10 @@ its collisions; vehicles.ide), its findings by family: files (a model, dictionar
 MatFX pass' texture in neither its dictionary nor the generic ones), vertices (not finite or past 50 m), mesh (an index
 past the vertices, textured without UVs, a chunk past its parent), frames (its kind's wheels' dummies), wheels (own
 wheels not a unit across, one far from the others, left and right not facing), lod (no "_vlo", a part of more than 300
-triangles drawn at every distance), glass (an opaque windscreen), collision (none; its box against the body's and the
-chassis' — a helicopter's rotors are body parts), size (a dictionary past 4 MB, a model past 12 MB). `mods.py build`
+triangles drawn at every distance), paint (the game keeps a model's materials of its two paint colours in tables of
+24 and 20 — the last a zero —, filled without a bound: `FindEditableMaterialList`; four vehicles are at 23), glass (an
+opaque windscreen), collision (none; its box against the body's and the chassis' — a helicopter's rotors are body
+parts), size (a dictionary past 4 MB, a model past 12 MB). `mods.py build`
 runs it on its folder at its end and fails on any finding; on a folder already there:
 
     python3 -I tools/re3/mods.py check tools/re3/mods/vice-city-orthros.json --installers data/installers/vice-city-mods \
