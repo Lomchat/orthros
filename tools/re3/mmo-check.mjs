@@ -206,9 +206,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -3673,6 +3673,72 @@ async function main() {
         await check('freetune', 'stored as a garage of the game stores a car (its 40-byte record), made again: its tuning kept',
           stored.ok && code > 0 && T(stored.state).restored === code && T(stored.state).restoredModel === 205,
           { code, restored: T(stored.state).restored, restoredModel: T(stored.state).restoredModel });
+      },
+      async freerest() {
+        // (one page, the free mode: the rest of Vice Extended — its police paths read, the police's new eyes (more cops
+        // a star; in the mansion, out of their sight: hidden; unseen for long: lost, the stars gone), its new cheats on
+        // and off, the health coming back up to half, the pause menu map's overlays of collectibles)
+        const [P] = clients;
+        const V = (s) => s?.vext ?? {}, C = (s) => V(s).cheats ?? {}, POL = (s) => V(s).police ?? {};
+        if (!await freeGame('freerest')) return;
+        const s0 = await P.read();
+        await check('freerest', 'Vice Extended\'s police paths read (data/vext/wanted_paths.ipl: 91), the health\'s regeneration on',
+          V(s0).wantedPaths === 91 && V(s0).regen === true, { wantedPaths: V(s0).wantedPaths, regen: V(s0).regen });
+        // (the police, in the mansion — where the free mode starts —: two stars, Vice Extended's five cops; no cop sees
+        // through its walls: hidden; then as if unseen for long: lost, the stars gone)
+        await P.cmd('cheat YOUWONTTAKEMEALIVE');
+        const wanted = await until(P, 30000, (s) => POL(s).level === 2 && POL(s).maxCops === 5);
+        await check('freerest', 'two stars: Vice Extended\'s five cops (the game\'s three)', wanted.ok, { police: POL(wanted.state) });
+        const hidden = await until(P, 60000, (s) => POL(s).hides === true);
+        await check('freerest', 'in the mansion, out of the cops\' sight: hidden from the police (unseen for 0.5 s on foot)', hidden.ok,
+          { police: POL(hidden.state), pos: hidden.state?.freeMode?.pos });
+        await P.cmd('vextunseen 600000');
+        const lost = await until(P, 30000, (s) => POL(s).level === 0);
+        await check('freerest', 'unseen for long (25 s and 5 s a star): lost by the police, the stars gone', lost.ok, { police: POL(lost.state) });
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        // (its cheats, each on then off: as typed, through the game's reader)
+        const flags = { BIGHEADS: 'bigHeads', AEZAKMI: 'noWanted', RCROCKET: 'rcRocket', AIRWAYS: 'airWays', IAMINVINCIBLE: 'invincible' };
+        const on = {};
+        for (const [code, flag] of Object.entries(flags)) {
+          await P.cmd(`cheat ${code}`);
+          on[code] = (await until(P, 30000, (s) => C(s)[flag] === true)).ok;
+          if (code === 'BIGHEADS') { await sleep(1500); await photo('freerest-bigheads'); }
+          if (code === 'AEZAKMI') {
+            await P.cmd('cheat YOUWONTTAKEMEALIVE');
+            await sleep(3000);
+            on.noStars = POL(await P.read()).level === 0;
+          }
+        }
+        for (const code of Object.keys(flags)) await P.cmd(`cheat ${code}`);
+        const off = await until(P, 30000, (s) => Object.values(flags).every((f) => C(s)[f] === false));
+        await check('freerest', 'its cheats typed: BIGHEADS, AEZAKMI (no star then), RCROCKET, AIRWAYS, IAMINVINCIBLE on, then off again',
+          Object.keys(flags).every((c) => on[c]) && on.noStars && off.ok, { on, cheats: C(off.state) });
+        // (the health: down to 20, standing still it comes back up)
+        await P.cmd('vexthealth 20');
+        const low = await until(P, 30000, (s) => V(s).health <= 21);
+        const healed = low.ok ? await until(P, 120000, (s) => V(s).health > 25) : low;
+        await check('freerest', 'health at 20, standing still out of a fight: it comes back up (to half at most)',
+          low.ok && healed.ok && V(healed.state).health <= 50.5, { low: V(low.state).health, health: V(healed.state).health });
+        // (the pause menu's map: Tab's overlays — the hidden packages, the rampages —, a package and a rampage put near)
+        await P.cmd('vextpickups'); await sleep(1000);
+        await P.cmd('menu');
+        const pause = await until(P, 90000, (s) => s?.menuActive === true);
+        if (!await check('freerest', 'the pause menu', pause.ok, {})) return;
+        await P.cmd('vextmap'); await sleep(1500);
+        // (the page's Tab first, as a player presses it — again at the slowest frames —, then the game's key)
+        let packages = { ok: false };
+        for (let i = 0; i < 3 && !packages.ok; i++) { await P.press('Tab'); packages = await until(P, 10000, (s) => V(s).collect?.shown === 1); }
+        await sleep(1500); await photo('freerest-map-packages');
+        await P.cmd('key TAB');
+        const rampages = await until(P, 20000, (s) => V(s).collect?.shown === 2);
+        await sleep(1500); await photo('freerest-map-rampages');
+        const cl = V(rampages.state).collect ?? {};
+        await check('freerest', 'on the map, Tab: the hidden packages\' overlay, then the rampages\' (their icons read; the package and rampage put near counted)',
+          packages.ok && rampages.ok && cl.icons === true && cl.packages >= 1 && cl.rampages >= 1, { collect: cl });
+        await P.cmd('vextcollect 0'); await P.cmd('key ESC');
       },
       async freelook() {
         // (one page, the free mode: the movements filmed from the side for their look — clips of the game's own frames,

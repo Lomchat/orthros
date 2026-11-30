@@ -1308,6 +1308,31 @@ Sabre's spoiler and wheels put on by clicks on their cards, the spoiler taken of
 `--scenario tune --admins` 9/9 in 43 s (B sees A's parts on its car's copy, then without the spoiler), `freesaves` 17/17
 in 179 s; `data/proof/vice-city-vext-tuning-2026-11-30/`.
 
+`revc-orthros-vext-rest.patch` (2026-11-30) applies after `-plus-r28`'s thirty patches (checked on a fresh copy of the
+pinned sources): the rest of Vice Extended that works without its `main.scm` (the game's own script stays: the free
+mode, its 100 % save and the shared world depend on it), a first lot — its police, AI, cheats and fixes ("Vice
+Extended" below) —, under its own macros `IMPROVED_TECH_PART`, `WANTED_PATHS` and `NEW_CHEATS` (`core/config.h`,
+Orthros' edition only), merged three ways as `revc-orthros-vext-other.patch`'s (`tools/re3/vext/punifdef.py`), the
+hunks naming the macro kept. Of `IMPROVED_TECH_PART`'s 280 blocks, those left out: its larger draw, LOD and spawn
+distances and its densities (the frame rate), its screenshot gallery and photo saving (no folder in the browser), its
+sprints and their speeds (Orthros' own, `orthros_move.cpp`), the engine cut while the exit key is held (the exit
+key's meaning changed), the menu's Back on release (the page's Escape), the sniper's trail, the ped zoom distances, the
+teargas' particles and the reload's sound (Orthros' weapons) and its new radar icons (made by its script: with the
+game's, a property for sale would show a business). Its `features.ini`: the health back up to half and the army's
+tanks firing on (`orthros_vext.cpp`; the tank's turret no longer turned by the player's keys when the army drives
+it). Orthros' own: `OrthrosVext::LoadWantedPaths` (its 91 paths, `gamefiles/data/vext/wanted_paths.ipl`, read after the
+game's levels), the pause menu map's overlays (`DrawMapCollectibles`, `MapCollectiblesInput`; their icons
+`gamefiles/models/orthros_vext.txd`, drawn for Orthros by `tools/re3/vext/map_icons.py`), its eight cheats in HELP's list
+(AIRWAYS and BIGHEADS world cheats in the shared world: docs/mmo.md §14), what MSVC let Vice Extended write and clang
+does not (a temporary for a line of sight's point, a macro given more arguments, a void in a `?:`), a path node read
+only when found, its paths' numbers checked; its credits `notices/ViceExtended-rest.md`. Not in this lot (each a later
+step): the rest of its rendering (distant lights, YCbCr, photo mode, mirror, outer space), its icons and sights, its
+vehicles (`IMPROVED_VEHICLES`/`_2`, the Bryx lights, its new vehicles), its pedestrians' variations. Checked on dev builds (scratch server, SwiftShader at 0-60 frames a second, 640 × 360) with the
+version's files of `build/2026-11-30-r27-tuning/` (no mods' change in this lot): `mmo-check --scenario freerest` 12/12
+in 66 s (alone, the free mode: the 91 paths read; in the mansion two stars, five cops, hidden from them, then lost — the
+stars gone; the eight cheats' five toggles on and off, AEZAKMI keeping the stars away; the health from 20 back up; the
+map's overlays, a package and a rampage put near counted), `freesaves` 16/16; `data/proof/vice-city-vext-rest-2026-11-30/`.
+
 `revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
 the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
 them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
@@ -2296,14 +2321,22 @@ the page starts it as any re3 version (no `modes`).
     file keeps the game's actions only (its three keep their defaults: `LoadSettings`); `reVC.ini` saves them all;
   - **the GPS** (`EX_GPS`): in a car, the route to the marker put on the pause menu's map drawn on the radar and on the
     map (the game's car paths), its entry "GPS" in the Display page (on);
-  - features.ini's other switches at Vice Extended's defaults (`orthros_vext.cpp`: none on but the recoil and the
-    rocket launcher's aim); its menus' texts the game's files lack in English and French (`OrthrosVext::Text`).
+  - features.ini's other switches (`orthros_vext.cpp`, no file): the recoil, the rocket launcher's aim, the health's
+    regeneration and the army's tanks firing on (the last two since `revc-orthros-vext-rest.patch`: "Vice Extended's
+    police, cheats and collectibles" below), the rest off — a car on its roof still burns, the dive aside from a car
+    still answers the jump key, no camera shake at speed (it moves the drive-by's aim), no turn signals (they need its
+    own cars' light frames, `IMPROVED_VEHICLES_2`, not ported); its menus' texts the game's files lack in English and
+    French (`OrthrosVext::Text`).
   In the shared world nothing is new on the wire: the aim is the player's (`SetAimFlag`: PLAYER_STATE's aim flag, yaw and
   pitch), its animations mirrored as any (group and id: Vice Extended's are in the game's groups, `anim/orthros_vext.ifp`
   on every client), the hits the shooter's (`mmo_combat.cpp`), in first person and from a vehicle alike (docs/mmo.md).
   Not ported yet (each a later step): its tuning's window tint, paint shop and mod garages (its tuning itself: "Vice
-  Extended's tuning" below), its new weapons, its photo mode, its distant lights, its clothes, its new cheats, its weapon sights
-  (their textures are not in its sources), its hiding from the police (`WANTED_PATHS`), its script's missions changes.
+  Extended's tuning" below), its new weapons, its photo mode, its distant lights, YCbCr correction, mirror mode and outer
+  space, its key, button and radio icons and its weapon sights (the keys' and the sights' textures are not in its
+  sources), its vehicles (`IMPROVED_VEHICLES`/`_2`: more colours, lights, turn signals; the Bryx lights; its new
+  vehicles), its pedestrians' variations and its clothes; its autosave, its newspapers and its missions' changes are its
+  script's (its own `main.scm`, not used). Its police, cheats and collectibles: "Vice Extended's police, cheats and
+  collectibles" below.
   Checked 2026-11-30 (dev builds of this patch on a scratch server, headless SwiftShader at 0-4 frames a second, load
   13-38; `data/proof/vice-city-vext-other-2026-11-30/`): `mmo-check --scenario vext --admins` — the pistol aimed freely
   with the right button (no lock-on), its shot hurting B (applied by B); A's M4 aimed while walking (W: `GunMove_FWD`),
@@ -2320,6 +2353,30 @@ the page starts it as any re3 version (no `modes`).
   the shared input module (`src/web/escape.js`, every game's page) keeps both, the event still the game's, not in a
   field of the page's own (AltGr is another key). Checked by `freevext` (the walk key read, the press and release's
   default kept).
+- **Vice Extended's police, cheats and collectibles** (D142, `revc-orthros-vext-rest.patch`, 2026-11-30, the owner's
+  wish: everything of Vice Extended that works with the game's own script), in the story, the free mode and the shared
+  world alike (each player's own police):
+  - **The police see or not**: a cop sees the player when his head is in the cop's sight (in front of him, nothing
+    between their heads; crouched or behind a high vehicle he is harder to see), within 150 m once wanted, after 0.35 s;
+    unseen 0.5 s on foot (3 s in a vehicle) the player is hidden — the stars flash, the police radio stops calling his
+    place, the cops go to the place he was last seen and search around it (into the water's edge, the SWAT throwing tear
+    gas), the helicopters circle it, the police cars follow Vice Extended's 91 paths off the roads towards it, no
+    roadblock is set —; unseen 25 s and 5 s a star, he is lost: the stars gone. More cops a star (5, 7, 10, 10 from two
+    stars; the game's 3, 4, 6, 8), crimes seen from 70 m (the game's 14), a shot at one star near a cop two stars.
+  - **The AI**: better aim for the cops and pedestrians, the army's M4 and the roadblocks' weapons by unit, headshots with
+    any gun on the street's pedestrians, drivers fleeing shots and blasts, cops no longer bouncing about a car's door;
+    the army's Rhinos firing at a six-star player.
+  - **Fixes**: the doors open as one jumps or crawls out of a car, getting off a bike on the right while turning right,
+    grenades, molotovs and rockets shot in flight explode, explosive objects go off when hit hard, the clothes kept
+    after death or arrest, a pickup one pays for comes back after 5 s, the moon moves with the time, the cheats' vehicles
+    beside the player, a phone call skipped with the vehicle's exit key, the health back up to half after 4.5 s out of
+    a fight.
+  - **Its cheats** in HELP's list (each "(Vice Extended)"): BIGSMOKE (tear gas), COWBOY69 (Python, 69 rounds, another
+    look), IAMINVINCIBLE (invincible on foot), PHOTOGRAPHER (camera), RCROCKET (rockets steered by the camera), AEZAKMI
+    (never wanted), AIRWAYS (cars hover, wheels flat), BIGHEADS (big heads) — the last four on/off. In a shared world an
+    administrator's only, as all; AIRWAYS and BIGHEADS change everyone's (world cheats: docs/mmo.md §14).
+  - **Collectibles on the map**: in the pause menu's map, Tab (or L1) shows the hidden packages left, then the rampages,
+    then nothing, their count under the city's logo (Orthros' icons: a box, a skull).
 - **Vice Extended's tuning** (D142, `revc-orthros-vext-tuning.patch`, `src/extras/orthros_tuning.h/.cpp`, 2026-11-30, the
   owner's wish: Vice Extended's tuning in the GARAGE), in the story, the free mode and the shared world:
   - **The parts**: on Vice Extended's 13 cars whose models have its `vm_` frames — Banshee, Blista Compact, Comet,
