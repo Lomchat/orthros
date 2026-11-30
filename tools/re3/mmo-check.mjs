@@ -73,6 +73,7 @@
 //               140 m away, by `ram` at no speed; the throttle held by `sprint`): over 25 km/h on the speedometer,
 //               photographed at 1280 x 720; A out of it (--exit-key). Then B's garage: every vehicle listed (the game's
 //               100 and the added), "All" and each added kind's tab photographed with their pictures made
+//               (MORECARS_GARAGE=0: not)
 //   perks       every character: 200 health at most and the infinite sprint; a new character (made, checked, deleted):
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
@@ -2459,7 +2460,7 @@ async function main() {
         const byModel = Object.fromEntries(spec.vehicles.map((v) => [v.model, v]));
         // (a police car last: made by `car`, it is locked as the game's are — CARLOCK_LOCKED_INITIALLY, its role's —,
         // the player kept in it; the garage's are made unlocked)
-        // (MORECARS= empty: the garage alone)
+        // (MORECARS= empty: the garage alone; MORECARS_GARAGE=0: no garage)
         const wanted = (process.env.MORECARS ?? 'p959,saalpha,twcoupe,lcskurum,blyscoot,ltdpol').split(',').filter((m) => byModel[m]);
         const meter = (s) => s?.speedometer ?? null;
         const places = [offset(PLACES.hotel, 14, -70), offset(PLACES.hotel, 14, 70)];
@@ -2471,10 +2472,11 @@ async function main() {
           await B.cmd(tpCommand(watch));
           await A.cmd(tpCommand(places[0]));
           await untilBoth(60000, (a, b) => distance(a?.pos, places[0]) < 6 && distance(b?.pos, watch) < 6);
+          // (its model streamed in frames: two minutes a try, at a tenth of a frame a second)
           let inCar = { ok: false };
-          for (let i = 0; i < 3 && !inCar.ok; i++) {
+          for (let i = 0; i < 3 && !inCar.ok && left() > 150000; i++) {
             await A.cmd(`car ${v.id}`);
-            inCar = await until(A, 60000, (s) => s?.vehicle === v.id);
+            inCar = await until(A, 120000, (s) => s?.vehicle === v.id);
           }
           const netid = (inCar.state ?? await A.read())?.playerVehicle;
           if (!await check('morecars', `${v.name[0]} (${v.id}): A in it`, inCar.ok, { vehicle: inCar.state?.vehicle, model: v.id, netid })) continue;
@@ -2501,13 +2503,17 @@ async function main() {
           await A.page.setViewportSize({ width: o.width, height: o.height });
           await check('morecars', `${v.name[0]}: driven by its engine (over 25 km/h)`, top > 25 && s1?.vehicle === v.id, { top: Math.round(top), vehicle: s1?.vehicle });
           await A.cmd('stop');
-          // (out of it: the next one is made only for a player on foot)
+          // (out of it: the next one is made only for a player on foot — once the car has stopped, the getting out given
+          // two minutes a try: at a tenth of a frame a second, its second and a half of the game's time takes minutes)
+          await until(A, 120000, (s) => (meter(s)?.actual ?? 0) < 5);
           let out = { ok: false };
-          for (let i = 0; i < 3 && !out.ok; i++) { await A.cmd(`key ${o.exitKey}`); out = await until(A, 45000, (s) => !s?.vehicle); }
+          for (let i = 0; i < 3 && !out.ok && left() > 150000; i++) { await A.cmd(`key ${o.exitKey}`); out = await until(A, 120000, (s) => !s?.vehicle); }
+          await check('morecars', `${v.name[0]}: A out of it`, out.ok, { vehicle: out.state?.vehicle });
           await hideTab(B, false);
         }
         // (the garage lists them, at B's: its grid at 1280 x 720, every vehicle's tab then each kind's in turn, the
-        // pictures of the cards shown made — photographed)
+        // pictures of the cards shown made — photographed; MORECARS_GARAGE=0: the drives alone)
+        if (process.env.MORECARS_GARAGE === '0') return;
         await B.page.setViewportSize({ width: 1280, height: 720 });
         // (the key pressed again while the grid is not open: at the test machine's slowest frames a press may be lost)
         let open = { ok: false };
