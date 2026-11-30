@@ -1265,6 +1265,13 @@ is drawn"), under `ORTHROS_EXTRAS` — the menu's slider and an ini file's value
 `src/extras/orthros_render.cpp` (the test commands `render` and `view`, the state key `render`). Nothing read at the
 start.
 
+`revc-orthros-cards-search.patch` (2026-11-30) applies after `-plus-r16`'s eighteen patches (checked on a fresh copy of
+the pinned sources): the grids' search field (the cards module's bullet below, API version 4), all under
+`ORTHROS_EXTRAS` — `orthros_cards.h/.cpp` (the field, its words and their folding, the filter, its keys and text), the
+three hooks in `orthros_extras.h/.cpp` (`ListSearchKey` before a list's own keys, `ListTyping` in `WindowKeyDown`,
+`ListFooter` for the footer), the typed text handed on by `sdl2.cpp` (`ListTextInput`, beside the shared world's), and
+each grid's `words` (`orthros_garage.cpp`, `orthros_dressing.cpp`, `orthros_arsenal.cpp`). Not yet in a release.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1539,6 +1546,44 @@ the page starts it as any re3 version (no `modes`).
   drawn live (live models gone since API version 3). librw now puts back the mask GL had; every picture of every grid
   (garage, dressing, arsenal) is drawn with its depth. `mmo-check` photographs each grid as it opens, before any hover (`garage-before-hover`,
   `arsenal-before-hover`, `dressing-all-before-hover`: the faces' check by eye).
+  A search field in every grid since `revc-orthros-cards-search.patch` (API version 4, 2026-11-30, the owner: "ajouter
+  une fonction de recherche textuelle dans les grilles, que ce soit garage, arsenal ou dressing"), the module's — a
+  caller only tells what each item is found by (`Spec::words`: `Words::Add` of its name as shown, its model's name, its
+  kind's — heading's and tab's — names and, the garage's, what is special about it; the dressing's "homme"/"femme" and
+  its buttons' words; in the language shown, an item never found by a word it does not show but its model's name). The
+  field sits after the choices, as dark as their buttons, the menus' standard font: a magnifier drawn (the game's fonts
+  have none), the text typed — its end kept in view — or "Rechercher (F)" / "Search (F)", a blinking caret and the
+  pink underline of the tab shown while it has the focus, a cross that empties it, and after it the count found
+  ("3 résultats (+2 ailleurs)": those the tab and choices hide). Filtered as it is typed: each word typed must start one
+  of an item's words, in any order, case and accents aside (both folded to lower-case ASCII: the game's text through
+  GameText's mapping read backwards, UTF-8 through Latin-1); the headings left without a card go, the lines close up;
+  nothing found, a word in the grid ("Aucun résultat pour" and the text typed in white, how many the tab and choices
+  hide, Backspace and Esc).
+  The choices made:
+  - **Its scope**: a search starts from every kind — the first tab, "All", is shown when the first letter is typed —,
+    a tab clicked then (or Tab) narrows it; the choices stay as the player set them (an order, DRESSING's men or women:
+    a filter the player chose), what they hide counted after the field and in the "nothing found" word. The first card
+    found is selected and framed at each letter: what Enter chooses unless the keys moved it.
+  - **The keys**: the grids' letters are shortcuts (C, S, V, G…), so the field takes the keyboard only once asked: **F**
+    (Ctrl+F too, the browsers' habit — SDL keeps that one from the browser's own find) or a click on it. With the focus,
+    every key is the field's (`ListSearchKey`, called by `ListKeyDown` before the list's own): the letters, digits and
+    the rest are written from the text the keyboard types (SDL's text events, `ListTextInput`: an AZERTY's "é" on the 2
+    key, a dead key's accent), never a shortcut, never Orthros' windows' keys (`WindowKeyDown` leaves 0-3, 9 and Tab to
+    the text while `ListTyping()`), never the cheats' reader nor the game (the list takes every key); Backspace rubs the
+    last one out (never closing the list), the arrows, Page Up/Down, Home/End and Tab still move in the grid, Enter
+    chooses the card selected, Esc empties the field and takes the focus away, then (empty) closes the list. Without the
+    focus, the shortcuts are back; Esc and Backspace empty a field that holds text before closing the list. The mouse
+    works as before: a click elsewhere takes the focus away, the cross empties the field. The footer says it: "F :
+    rechercher" among the list's keys (`ListFooter`), the field's keys while it has the focus.
+  - **Kept?** Forgotten when the list closes (`Close`): the garage and the dressing close on their choice, the next
+    opening shows the whole grid again — a filter left from before would hide cards without the player asking. The tab
+    the search showed (All) stays the grid's, as a tab clicked does.
+  Published (the grid's state): `search` {text (UTF-8), focused, results, hidden, field, clear}. Checked with
+  `mmo-check --scenario freesearch` (alone, the free mode) and `--scenario search` (B in the shared world): F and
+  "sabre" in the garage (its S written, the order kept; the Sabre and the Sabre Turbo; Enter makes the first), a click
+  and "méca" in DRESSING (its é sent as an AZERTY's 2 key: the dressing stays open; the mechanic alone; Esc, Esc), Ctrl+F
+  and "fusil" in ARSENAL (seven shotguns and rifles from every kind, "fusilx" nothing, Backspace, Right and Enter give
+  the second, the grid open; Esc, Esc).
 - **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch; its cards 1.3
   times larger since `revc-orthros-dressing-fix.patch`, the owner's wish: 99 x 125 units at least, the picture 94
   high, two lines and their headings on a screen — its own `Cards::Spec` sizes, the garage's and the arsenal's

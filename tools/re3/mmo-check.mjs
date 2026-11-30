@@ -106,6 +106,14 @@
 //               and accelerating: the figure follows the car's speed (photographed at 1280 x 720 whatever --width and
 //               --height: 640 x 360 draws faster here); out of the car, it is gone; then A in a boat at sea, launched
 //               and at full throttle: the figure follows it (photographed)
+//   search      the grids' search field (orthros_cards.cpp), B's in the shared world — the world not paused —, as freesearch
+//   freesearch  alone, in the free mode: each grid's search field (searchGrids) — the garage's: F gives it the focus,
+//               "sabre" typed (its S written, the order kept) finds the Sabre and the Sabre Turbo, Enter makes the first;
+//               the dressing's: a click gives it the focus, "méca" ("méch" in English) — its é by the page's events of
+//               an AZERTY's 2 key, no window opened nor closed — finds the mechanic alone, Esc empties it, Esc closes
+//               it; the arsenal's: Ctrl+F, "fusil" ("rifle") finds every shotgun and rifle from every kind, an "x" more
+//               nothing, Backspace them again, Right and Enter give the second — the grid still open —, Esc empties
+//               it, Esc closes it (photographed: --width 1280 --height 720 --lang fr for the owner's)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -120,7 +128,7 @@
 //
 // Start it through the browser slot guard (CLAUDE.md, "Shared server budget"):
 //   tools/with-browser-slot.sh node tools/re3/mmo-check.mjs [vice-city-orthros] --url http://127.0.0.1:8080
-//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesaves|all]
+//     [--seconds 900] [--scenario basic|chat|combat|population|world|garage|vehicles|dressing|inventory|arsenal|crowd|perks|search|freemode|freekeys|freeteleport|freevehicles|freedressing|freeinventory|freearsenal|freesearch|freesaves|all]
 //     [--players 2..4]
 //     [--admins <test server's admins.json>]
 //     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300]
@@ -137,11 +145,11 @@ import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
- * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone); render (the draw
- * distance's photographs and measures). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+ * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal and freesearch (alone); render
+ * (the draw distance's photographs and measures); search (the grids' search field in the shared world). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -2377,6 +2385,18 @@ async function main() {
         await check('freearsenal', 'Esc closes it, the game going on, the minigun in hand', closed.ok,
           { open: arsenalOf(closed.state)?.open, paused: closed.state?.paused, held: arsenalOf(closed.state)?.held });
       },
+      async freesearch() {
+        // (one page, the free mode, out of the Vercetti mansion: the three grids' search field, searchGrids)
+        const [P] = clients;
+        if (!await freeGame('freesearch')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        await searchGrids(P, 'freesearch');
+      },
+      async search() {
+        // (the shared world: B's three grids' search field, the world not paused — searchGrids)
+        await searchGrids(B, 'search');
+      },
     };
     /** the main menu's free mode page (true: shown, its cursor on its first row, Continue) */
     async function freePage(scenario) {
@@ -2416,6 +2436,102 @@ async function main() {
       await sleep(Math.min(20000, Math.max(0, left()))); // (the start's fade)
       inFreeGame = true;
       return true;
+    }
+    /**
+     * the grids' search field (orthros_cards.cpp) on `P`'s page, the grids opened by their keys: the garage's — F (its "f"
+     * not written), "sabre" typed (its S written, the order kept): the Sabre and the Sabre Turbo, Enter makes the first —;
+     * the dressing's — a click on the field, "m", an AZERTY's "é" (the page's events of its 2 key: no window opened nor
+     * closed) and "ca" ("ch" in English): the mechanic alone, Esc empties it (every skin back), Esc closes it —; the
+     * arsenal's — Ctrl+F, "fusil" ("rifle" in English): every shotgun and rifle from every kind, an "x" more finds nothing,
+     * Backspace finds them again, Right and Enter give the second one, the grid still open, Esc empties it, Esc closes it
+     * (photographed: the arsenal's filtered grid, its "nothing found")
+     */
+    async function searchGrids(P, scenario) {
+      const french = P.lang === 'fr';
+      const names = (g) => (g?.cards ?? []).map((c) => c[0]);
+      const type = (text) => P.page.keyboard.type(text, { delay: 150 });
+      // -- the garage
+      await P.press('Digit1');
+      const g0 = await until(P, 60000, (s) => garageOf(s)?.open === true && garageOf(s)?.view === 'grid' && garageOf(s)?.search?.field?.[2] > 0);
+      if (!await check(scenario, '1 opens the garage\'s grid, its search field drawn after the buttons', g0.ok, { search: garageOf(g0.state)?.search ?? null })) return;
+      const sort = garageOf(g0.state).sort; // (the order a scenario before left: kept)
+      await P.page.keyboard.press('KeyF');
+      const gf = await until(P, 20000, (s) => garageOf(s)?.search?.focused === true);
+      await type('sabre');
+      const sabre = await until(P, 60000, (s) => garageOf(s)?.search?.text === 'sabre' && garageOf(s)?.search?.results === 2);
+      const gs = garageOf(sabre.state);
+      const first = names(gs)[0];
+      await check(scenario, 'garage: F gives the field the focus (its "f" not written); "sabre" typed — its S written, the order kept —: the Sabre and the Sabre Turbo, the first selected',
+        gf.ok && sabre.ok && gs.sort === sort && String(names(gs).sort()) === 'sabre,sabretur' && gs.selected === first && gs.keyed === true,
+        { search: gs?.search, sort: [sort, gs?.sort], cards: names(gs), selected: gs?.selected, keyed: gs?.keyed });
+      await photo(`${scenario}-garage-sabre`);
+      await P.page.keyboard.press('Enter');
+      const made = await until(P, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === first);
+      await check(scenario, `garage: Enter makes the first card found (${first}), the garage closed`, made.ok, { open: garageOf(made.state)?.open, last: garageOf(made.state)?.last });
+      // -- the dressing
+      await P.press('Digit2');
+      const d0 = await until(P, 60000, (s) => dressOf(s)?.open === true && dressOf(s)?.search?.field?.[2] > 0);
+      if (!await check(scenario, '2 opens the dressing, its search field drawn', d0.ok, { search: dressOf(d0.state)?.search ?? null })) return;
+      await mouseOn(P, dressOf(d0.state), dressOf(d0.state).search.field);
+      await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+      const df = await until(P, 20000, (s) => dressOf(s)?.search?.focused === true);
+      await type('m');
+      await until(P, 20000, (s) => dressOf(s)?.search?.text === 'm');
+      // (an AZERTY's 2 key without Shift: "é" — its place is Orthros' dressing key —, the page's events as that keyboard sends them)
+      await P.page.evaluate(() => new Promise((done) => {
+        const send = (type, extra = {}) => window.dispatchEvent(new KeyboardEvent(type, { key: 'é', code: 'Digit2', keyCode: 50, bubbles: true, cancelable: true, ...extra }));
+        send('keydown'); send('keypress', { keyCode: 233, charCode: 233 }); setTimeout(() => { send('keyup'); done(); }, 120);
+      }));
+      await type(french ? 'ca' : 'ch');
+      const word = french ? 'méca' : 'méch';
+      const meca = await until(P, 60000, (s) => dressOf(s)?.search?.text === word && dressOf(s)?.search?.results === 1);
+      const dm = dressOf(meca.state);
+      await check(scenario, `dressing: a click gives the field the focus; "${word}" typed — its é by an AZERTY's 2 key, the dressing still open —: the mechanic alone (accents aside)`,
+        df.ok && meca.ok && dm.open === true && String(names(dm)) === 'HMYAP' && meca.state?.window === 'dressing',
+        { search: dm?.search, cards: names(dm), open: dm?.open, window: meca.state?.window });
+      await photo(`${scenario}-dressing-meca`);
+      await P.cmd('key ESC');
+      const emptied = await until(P, 30000, (s) => dressOf(s)?.search?.text === '' && dressOf(s)?.search?.focused === false && dressOf(s)?.open === true && dressOf(s)?.count >= Math.max(2, dressOf(d0.state).count));
+      await P.cmd('key ESC');
+      const dclosed = await until(P, 30000, (s) => dressOf(s)?.open === false);
+      await check(scenario, 'dressing: Esc empties the field — the skins back (every kind\'s tab), the focus gone —, Esc again closes it', emptied.ok && dclosed.ok,
+        { search: dressOf(emptied.state)?.search, count: dressOf(emptied.state)?.count, total: dressOf(emptied.state)?.total, open: dressOf(dclosed.state)?.open });
+      // -- the arsenal
+      await P.press('Digit3');
+      const a0 = await until(P, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.search?.field?.[2] > 0);
+      if (!await check(scenario, '3 opens the arsenal, its search field drawn', a0.ok, { search: arsenalOf(a0.state)?.search ?? null })) return;
+      const choice = arsenalOf(a0.state).choice?.[0]; // (the order a scenario before left: kept)
+      await P.page.keyboard.press('Control+KeyF');
+      const af = await until(P, 20000, (s) => arsenalOf(s)?.search?.focused === true);
+      const query = french ? 'fusil' : 'rifle';
+      const expected = french ? ['shotgun', 'spas12', 'stubby', 'm4', 'ruger', 'sniper', 'laserscope'] : ['m4', 'ruger', 'sniper', 'laserscope'];
+      await type(query);
+      const found = await until(P, 60000, (s) => arsenalOf(s)?.search?.text === query && arsenalOf(s)?.search?.results === expected.length &&
+        arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
+      const af1 = arsenalOf(found.state);
+      await check(scenario, `arsenal: Ctrl+F gives the field the focus; "${query}" typed: ${expected.length} weapons from every kind (the first tab), their headings`,
+        af.ok && found.ok && af1.tab === 0 && names(af1).length > 0 && names(af1).every((w) => expected.includes(w)) && af1.choice?.[0] === choice,
+        { search: af1?.search, tab: af1?.tab, cards: names(af1), choice: af1?.choice });
+      await sleep(500); await photo(`${scenario}-arsenal-${query}`);
+      await type('x');
+      const nothing = await until(P, 60000, (s) => arsenalOf(s)?.search?.text === `${query}x` && arsenalOf(s)?.search?.results === 0 && arsenalOf(s)?.cards?.length === 0);
+      await check(scenario, `arsenal: "${query}x" finds nothing (no card, a word says so)`, nothing.ok, { search: arsenalOf(nothing.state)?.search, cards: names(arsenalOf(nothing.state)) });
+      await sleep(500); await photo(`${scenario}-arsenal-nothing`);
+      await P.page.keyboard.press('Backspace');
+      const back = await until(P, 60000, (s) => arsenalOf(s)?.search?.text === query && arsenalOf(s)?.search?.results === expected.length && arsenalOf(s)?.cards?.length > 1);
+      const order = names(arsenalOf(back.state)), second = order[1];
+      await P.page.keyboard.press('ArrowRight');
+      const moved = await until(P, 30000, (s) => arsenalOf(s)?.selected === second && arsenalOf(s)?.keyed === true);
+      await P.page.keyboard.press('Enter');
+      const given = await until(P, 60000, (s) => arsenalOf(s)?.last?.weapon === second && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.open === true && arsenalOf(s)?.search?.text === query);
+      await check(scenario, `arsenal: Backspace finds them again; Right selects the second (${second}), Enter gives it — the grid still open, the search kept`,
+        back.ok && moved.ok && given.ok, { order, selected: arsenalOf(moved.state)?.selected, last: arsenalOf(given.state)?.last, open: arsenalOf(given.state)?.open });
+      await P.cmd('key ESC');
+      const aEmptied = await until(P, 30000, (s) => arsenalOf(s)?.search?.text === '' && arsenalOf(s)?.open === true);
+      await P.cmd('key ESC');
+      const aClosed = await until(P, 30000, (s) => arsenalOf(s)?.open === false);
+      await check(scenario, 'arsenal: Esc empties the field, Esc again closes it', aEmptied.ok && aClosed.ok,
+        { search: arsenalOf(aEmptied.state)?.search, open: arsenalOf(aClosed.state)?.open });
     }
     /** the page loaded again (the same browser profile, as the player's reload), the engine publishing its state */
     async function reload(c) {

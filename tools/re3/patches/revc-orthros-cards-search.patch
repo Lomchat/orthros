@@ -1,0 +1,1024 @@
+diff --git a/src/extras/orthros_arsenal.cpp b/src/extras/orthros_arsenal.cpp
+index 5cb5f7f1..33c47c79 100644
+--- a/src/extras/orthros_arsenal.cpp
++++ b/src/extras/orthros_arsenal.cpp
+@@ -703,12 +703,13 @@ static void GridCard(int32 w, float left, float right, float top, bool marked);
+ static int32 GridModel(int32 w, int32 use);
+ static void GridRender(int32 w, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void Choose(int32 w);
++static void GridWords(int32 w, Cards::Words &words);
+ static const char *const sortNames[4][2] = { { "Name", "Nom" }, { "Damage", "Dégâts" }, { "Range", "Portée" }, { "Rate of fire", "Cadence" } };
+ static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 4, sortNames, 'S' } };
+ static const float TAB_NOTE = 9.0f; // (a tab's room for its check, in the game's units)
+ static const Cards::Spec gridSpec = {
+ 	NUM_TYPES, NUM_KINDS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, 0.0f, 0.0f, PICTURE_ANGLE, TAB_NOTE,
+-	GridOrder, GridHeading, HeadingNote, TabNote, GridCard, GridModel, GridRender, nil, Choose,
++	GridOrder, GridHeading, HeadingNote, TabNote, GridCard, GridModel, GridRender, nil, Choose, GridWords,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
+@@ -779,6 +780,26 @@ GridHeading(int32 id, wchar *out, int32 size)
+ 	GameText(WeaponKindName(id, true), out, size);
+ }
+ 
++// (what the grid's search finds a weapon by, in the language shown: its name, its model's and its id, its kind — the
++// card's, its heading's and its tab's names)
++static void
++GridWords(int32 w, Cards::Words &words)
++{
++	if (!Offered(w))
++		return;
++	wchar text[64];
++	WeaponName(w, text, ARRAY_SIZE(text));
++	words.Add(text);
++	words.Add(WeaponId(w));
++	if (CBaseModelInfo *mi = WeaponModel(w) >= 0 ? CModelInfo::GetModelInfo(WeaponModel(w)) : nil)
++		words.Add(mi->GetModelName());
++	words.Add(WeaponKindName(KindOf(w), false));
++	words.Add(WeaponKindName(KindOf(w), true));
++	for (int32 k = 0; k < NUM_KINDS; k++)
++		if (tabSlots[k] == KindOf(w))
++			words.Add(tabNames[k + 1][French() ? 1 : 0]);
++}
++
+ static int32
+ GridModel(int32 w, int32 use)
+ {
+diff --git a/src/extras/orthros_cards.cpp b/src/extras/orthros_cards.cpp
+index c49b0cc0..6a4a81e2 100644
+--- a/src/extras/orthros_cards.cpp
++++ b/src/extras/orthros_cards.cpp
+@@ -49,6 +49,10 @@ static const float CARD_W = 112.0f, CARD_H = 98.0f, PICTURE_H = 45.0f;
+ static const float WHEEL_STEP = 60.0f, ARRIVED = 0.05f, EASE_MS = 70.0f;
+ static float easeMs = EASE_MS;
+ enum { PICTURES_A_FRAME = 4, JOBS = 4 };
++// The search field: its width after the choices (the game's units); each item's words, folded, at most INDEX_BYTES.
++static const float FIELD_W = 150.0f;
++enum { INDEX_BYTES = 768 };
++static Grid *active; // (the open list's grid: the search field's keys and text go to it)
+ 
+ static float CardWidth(const Grid &g) { return g.spec->cardWidth > 0.0f ? g.spec->cardWidth : CARD_W; }
+ static float CardHeight(const Grid &g) { return g.spec->cardHeight > 0.0f ? g.spec->cardHeight : CARD_H; }
+@@ -77,6 +81,206 @@ Allocate(Grid &g)
+ 	g.pictures.wanted = new int32[n];
+ }
+ 
++// ---------------------------------------------------------------- the search: words, folded
++// (a Latin-1 letter's own without its accent, from 0xC0 to 0xFF; a space: none — a word's edge)
++static const char LATIN[] = "aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuyty";
++
++// (a character as the search reads it: a letter in lower case without its accent, a digit; 0 for anything else — the
++// words' edges)
++static char
++Fold(uint32 c)
++{
++	if (c >= 'A' && c <= 'Z')
++		return (char)(c - 'A' + 'a');
++	if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
++		return (char)c;
++	return c >= 0xC0 && c <= 0xFF && LATIN[c - 0xC0] != ' ' ? LATIN[c - 0xC0] : 0;
++}
++
++// (the next character of UTF-8, the pointer moved past it; a byte that starts none taken as Latin-1, as GameText does)
++static uint32
++NextCodePoint(const uint8 *&s)
++{
++	uint32 c = *s++;
++	const int32 more = c >= 0xC0 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF8 ? 3 : 0;
++	int32 k = 0;
++	while (k < more && (s[k] & 0xC0) == 0x80)
++		k++;
++	if (more == 0 || k < more)
++		return c;
++	c &= 0x3F >> more;
++	for (int32 i = 0; i < more; i++)
++		c = c << 6 | (*s++ & 0x3F);
++	return c;
++}
++
++// (a Latin-1 character as the game's fonts print it, GameText's: '?' for one they lack)
++static wchar
++FontChar(uint32 c)
++{
++	const char utf8[3] = { (char)(c < 0x80 ? c : 0xC0 | c >> 6), (char)(c < 0x80 ? 0 : 0x80 | (c & 0x3F)), 0 };
++	wchar out[2];
++	GameText(utf8, out, ARRAY_SIZE(out));
++	return out[0];
++}
++
++// (the game's text's character as Latin-1: its accented letters are at the codes its fonts use — GameText's mapping,
++// read backwards once —; 0 for one it does not know)
++static uint32
++FromGameText(wchar c)
++{
++	static uint8 latin[128];
++	static bool known;
++	if (!known) {
++		known = true;
++		for (uint32 cp = 0xC0; cp <= 0xFF; cp++) {
++			const wchar f = FontChar(cp);
++			if (f >= 0x80 && f < 0x100 && latin[f - 0x80] == 0)
++				latin[f - 0x80] = (uint8)cp;
++		}
++	}
++	return c < 0x80 ? c : c < 0x100 ? latin[c - 0x80] : 0;
++}
++
++// (a character typed into the field: printable ASCII but '~' — the fonts' colour tokens —, the Latin-1 letters the game's
++// fonts draw — the chat's rule)
++static bool
++Typable(uint32 c)
++{
++	if (c < 0x20 || c == '~' || c == 0x7F || (c >= 0x80 && c < 0xA0) || c > 0xFF)
++		return false;
++	return c < 0x80 || (FontChar(c) != 0 && FontChar(c) != '?');
++}
++
++// (a folded character into the words: a letter or a digit, or one space between two words)
++static void
++Put(Words &w, char c)
++{
++	if (w.out == nil || w.length >= w.size - 2)
++		return;
++	if (c)
++		w.out[w.length++] = c;
++	else if (w.length > 0 && w.out[w.length - 1] != ' ')
++		w.out[w.length++] = ' ';
++	w.out[w.length] = 0;
++}
++
++void
++Words::Add(const char *utf8)
++{
++	for (const uint8 *s = (const uint8 *)(utf8 ? utf8 : ""); *s;)
++		Put(*this, Fold(NextCodePoint(s)));
++	Put(*this, 0);
++}
++
++void
++Words::Add(const wchar *text)
++{
++	for (; text && *text; text++)
++		Put(*this, Fold(FromGameText(*text)));
++	Put(*this, 0);
++}
++
++// (Latin-1 to UTF-8: the text typed shown — GameText — and published)
++static void
++Latin1ToUtf8(const char *in, char *out, int32 size)
++{
++	int32 n = 0;
++	for (const uint8 *s = (const uint8 *)in; *s && n < size - 2; s++) {
++		if (*s >= 0x80) {
++			out[n++] = (char)(0xC0 | *s >> 6);
++			out[n++] = (char)(0x80 | (*s & 0x3F));
++		} else
++			out[n++] = (char)*s;
++	}
++	out[n] = 0;
++}
++
++static bool
++Searching(const Grid &g)
++{
++	return g.spec->words && g.search.length > 0;
++}
++
++// (each item's words, once a list's opening — at its first search: its language, its notes as they are then —: " word
++// word … ", a space before each)
++static void
++Index(Grid &g)
++{
++	auto &s = g.search;
++	if (s.indexed)
++		return;
++	const int32 n = g.spec->numItems;
++	if (s.index == nil)
++		s.index = new char[n * INDEX_BYTES];
++	for (int32 v = 0; v < n; v++) {
++		Words w = { s.index + v * INDEX_BYTES, INDEX_BYTES, 1 };
++		w.out[0] = ' ';
++		w.out[1] = 0;
++		g.spec->words(v, w);
++	}
++	s.indexed = true;
++}
++
++// (an item found: each word typed the start of one of its words — in any order —; never an item without words)
++static bool
++Matches(const Grid &g, int32 v)
++{
++	const char *words = g.search.index + v * INDEX_BYTES;
++	if (words[0] == 0 || words[1] == 0)
++		return false;
++	char word[MAX_SEARCH + 2] = " ";
++	int32 n = 1;
++	for (int32 i = 0; i <= g.search.length; i++) {
++		const char c = i < g.search.length ? Fold((uint8)g.search.text[i]) : 0;
++		if (c) {
++			word[n++] = c;
++			continue;
++		}
++		if (n > 1) {
++			word[n] = 0;
++			if (strstr(words, word) == nil)
++				return false;
++			n = 1;
++		}
++	}
++	return true;
++}
++
++// (the cards of the tab and choices the search finds — a heading kept when a card it finds follows it —; how many it
++// finds there, how many more the tab and choices hide)
++static void
++FilterItems(Grid &g)
++{
++	auto &s = g.search;
++	s.results = s.hidden = 0;
++	if (!Searching(g))
++		return;
++	Index(g);
++	int32 n = 0, heading = 0;
++	bool pending = false;
++	for (int32 i = 0; i < g.numItems; i++) {
++		const int32 item = g.items[i];
++		if (item < 0) {
++			heading = item;
++			pending = true;
++			continue;
++		}
++		if (item >= g.spec->numItems || !Matches(g, item))
++			continue;
++		if (pending)
++			g.items[n++] = heading;
++		pending = false;
++		g.items[n++] = item;
++		s.results++;
++	}
++	g.numItems = n;
++	int32 all = 0;
++	for (int32 v = 0; v < g.spec->numItems; v++)
++		all += Matches(g, v);
++	s.hidden = Max(0, all - s.results);
++}
++
+ // ---------------------------------------------------------------- the lines
+ static float
+ LineHeight(const Grid &g, int32 l)
+@@ -123,11 +327,12 @@ ScrollTo(Grid &g, float target, bool glide)
+ 		g.scroll = g.target;
+ }
+ 
+-// (the cards drawn before forgotten: the next frame's are the new ones')
++// (the cards drawn before forgotten: the next frame's are the new ones'; those the search finds)
+ static void
+ BuildItems(Grid &g)
+ {
+ 	g.numItems = Clamp(g.spec->order(g.items, g.spec->numItems + MAX_HEADINGS), 0, g.spec->numItems + MAX_HEADINGS);
++	FilterItems(g);
+ 	BuildLines(g);
+ 	g.first = 0;
+ 	g.scroll = g.target = 0.0f;
+@@ -435,6 +640,17 @@ Redraw(Grid &g, int32 item)
+ }
+ 
+ // ---------------------------------------------------------------- opening and closing
++// (the search forgotten: nothing typed, no focus, its words read again at the next one — the language may have changed)
++static void
++ForgetSearch(Grid &g)
++{
++	auto &s = g.search;
++	s.text[0] = 0;
++	s.length = s.results = s.hidden = 0;
++	s.focused = s.swallow = s.indexed = false;
++	s.field = s.clear = {};
++}
++
+ void
+ Open(Grid &g)
+ {
+@@ -448,18 +664,23 @@ Open(Grid &g)
+ 	for (int32 v = 0; v < g.spec->numItems; v++)
+ 		if (g.pictures.state[v] == PIC_FAILED)
+ 			g.pictures.state[v] = PIC_NONE;
++	ForgetSearch(g);
++	active = &g;
+ 	BuildItems(g);
+ }
+ 
+ void
+ Close(Grid &g)
+ {
++	if (active == &g)
++		active = nil;
+ 	if (g.items == nil)
+ 		return;
+ 	for (int32 v = 0; v < g.spec->numItems; v++)
+ 		if (g.pictures.state[v] == PIC_LOADING)
+ 			g.pictures.state[v] = PIC_NONE;
+ 	g.pictures.numWanted = 0;
++	ForgetSearch(g);
+ }
+ 
+ void
+@@ -490,6 +711,113 @@ SetChoice(Grid &g, int32 choice, int32 option)
+ 	SelectCard(g, FirstCard(g));
+ }
+ 
++// ---------------------------------------------------------------- the search: typed, found
++// (the text typed changed — `started`: from nothing —: a search from every kind, the first tab, when it starts — the
++// choices kept —; the cards found from the top, the first one selected — what Enter chooses —, framed when typed (`keyed`);
++// the search emptied: the tab's cards, the card selected kept in view)
++static void
++SearchChanged(Grid &g, bool started, bool keyed)
++{
++	if (started && g.spec->numTabs > 0)
++		g.tab = 0;
++	BuildItems(g);
++	if (Searching(g) || !Shows(g, g.selected)) {
++		const int32 first = FirstCard(g);
++		if (first >= 0)
++			SelectCard(g, first);
++		else
++			Select(g, -1);
++	} else
++		Show(g, g.selected);
++	g.keyed = keyed && g.selected >= 0;
++}
++
++static void
++ClearSearch(Grid &g, bool keyed)
++{
++	g.search.text[0] = 0;
++	g.search.length = 0;
++	SearchChanged(g, false, keyed);
++}
++
++static bool
++FieldShown(const Grid &g)
++{
++	return g.spec->words && g.search.field.right > g.search.field.left;
++}
++
++// (a key of the open list's, the search field's first: F, Ctrl+F too, gives it the focus — the "f" it types not written
++// —; Esc or Backspace empty it, then are the list's. With the focus, every key is its own: letters, digits and the rest
++// typed (their text comes apart: SearchText), Backspace the last one rubbed out, the arrows, Page Up/Down, Home/End and
++// Tab the grid's, Enter the selected card chosen, Esc the field emptied — the focus gone —, or, empty, the list closed)
++static bool
++SearchKey(Grid &g, int32 key)
++{
++	auto &s = g.search;
++	if (!FieldShown(g))
++		return false;
++	if (!s.focused) {
++		if (key == 'F' || key == 'f') {
++			s.focused = true;
++			s.swallow = true;
++			return true;
++		}
++		if ((key == rsESC || key == rsBACKSP) && s.length > 0) {
++			ClearSearch(g, true);
++			return true;
++		}
++		return false;
++	}
++	s.swallow = false;
++	switch (key) {
++	case rsESC:
++		s.focused = false;
++		if (s.length > 0)
++			ClearSearch(g, true);
++		else
++			CloseList();
++		break;
++	case rsBACKSP:
++		if (s.length > 0) {
++			s.text[--s.length] = 0;
++			SearchChanged(g, false, true);
++		}
++		break;
++	case rsENTER: case rsPADENTER:
++		if (g.selected >= 0 && g.spec->chosen)
++			g.spec->chosen(g.selected);
++		break;
++	case rsUP: case rsPADUP: case rsDOWN: case rsPADDOWN: case rsLEFT: case rsPADLEFT: case rsRIGHT: case rsPADRIGHT:
++	case rsPGUP: case rsPADPGUP: case rsPGDN: case rsPADPGDN: case rsHOME: case rsPADHOME: case rsEND: case rsPADEND: case rsTAB:
++		Key(g, key);
++		break;
++	}
++	return true;
++}
++
++// (text typed while the field has the focus: the characters the game's fonts draw, MAX_SEARCH at most)
++static void
++SearchText(Grid &g, const char *utf8)
++{
++	auto &s = g.search;
++	if (!s.focused || !FieldShown(g))
++		return;
++	const bool started = s.length == 0;
++	bool changed = false;
++	for (const uint8 *p = (const uint8 *)utf8; *p;) {
++		const uint32 c = NextCodePoint(p);
++		const bool swallow = s.swallow;
++		s.swallow = false;
++		if ((swallow && (c == 'f' || c == 'F')) || !Typable(c) || s.length >= MAX_SEARCH)
++			continue;
++		s.text[s.length++] = (char)c;
++		s.text[s.length] = 0;
++		changed = true;
++	}
++	if (changed)
++		SearchChanged(g, started, true);
++}
++
+ // ---------------------------------------------------------------- input
+ // (the keys move the selection: framed from then on — Enter chooses what is shown —, until a click)
+ bool
+@@ -551,6 +879,21 @@ bool
+ Click(Grid &g, float x, float y)
+ {
+ 	g.keyed = false;
++	// (the search field: its clear button empties it, the field then ready to type; the field clicked takes the focus,
++	// anything else clicked takes it away)
++	auto &s = g.search;
++	if (FieldShown(g) && s.length > 0 && In(s.clear, x, y)) {
++		ClearSearch(g, false);
++		s.focused = true;
++		s.swallow = false;
++		return true;
++	}
++	if (FieldShown(g) && In(s.field, x, y)) {
++		s.focused = true;
++		s.swallow = false;
++		return true;
++	}
++	s.focused = false;
+ 	for (int32 c = 0; c < g.spec->numChoices; c++)
+ 		for (int32 i = 0; i < g.spec->choices[c].count && i < MAX_OPTIONS; i++)
+ 			if (In(g.choices[c][i], x, y)) {
+@@ -623,6 +966,8 @@ Hide(Grid &g)
+ 	g.barLeft = g.barTop = g.barRight = g.barBottom = 0.0f;
+ 	g.pictures.numWanted = 0;
+ 	g.dragging = false;
++	g.search.field = g.search.clear = {};
++	g.search.focused = false;
+ }
+ 
+ bool
+@@ -720,6 +1065,148 @@ DrawWaiting(float left, float top, float right, float bottom, bool failed, float
+ 	CFont::SetCentreOff();
+ }
+ 
++// (a stroke `half` pixels thick each side of its line: Draw2DPolygon's fan goes from its third corner to its fourth,
++// second and first)
++static void
++Stroke(float x0, float y0, float x1, float y1, float half, const CRGBA &colour)
++{
++	const float dx = x1 - x0, dy = y1 - y0, length = sqrtf(dx * dx + dy * dy);
++	if (length <= 0.0f)
++		return;
++	const float nx = -dy / length * half, ny = dx / length * half;
++	CSprite2d::Draw2DPolygon(x0 - nx, y0 - ny, x1 - nx, y1 - ny, x0 + nx, y0 + ny, x1 + nx, y1 + ny, colour);
++}
++
++// (a magnifier in the square from (x, top), `size` pixels — the game's fonts have none —: a ring, its handle down to
++// the right)
++static void
++DrawMagnifier(float x, float top, float size, const CRGBA &colour)
++{
++	RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
++	const float r = size * 0.3f, cx = x + size * 0.4f, cy = top + size * 0.4f, half = Max(0.8f, size * 0.07f);
++	const float outer = r + half, inner = r - half;
++	enum { SEGMENTS = 20 };
++	for (int32 i = 0; i < SEGMENTS; i++) {
++		const float a0 = i * 6.2831853f / SEGMENTS, a1 = (i + 1) * 6.2831853f / SEGMENTS;
++		CSprite2d::Draw2DPolygon(cx + outer * cosf(a0), cy + outer * sinf(a0), cx + outer * cosf(a1), cy + outer * sinf(a1),
++		                         cx + inner * cosf(a0), cy + inner * sinf(a0), cx + inner * cosf(a1), cy + inner * sinf(a1), colour);
++	}
++	Stroke(cx + outer * 0.7071f, cy + outer * 0.7071f, x + size * 0.96f, top + size * 0.96f, half * 1.3f, colour);
++}
++
++// (a cross in the square from (x, top), `size` pixels: the field's clear button)
++static void
++DrawCross(float x, float top, float size, const CRGBA &colour)
++{
++	RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
++	const float half = Max(0.8f, size * 0.08f);
++	Stroke(x, top, x + size, top + size, half, colour);
++	Stroke(x + size, top, x, top + size, half, colour);
++}
++
++// (the search field after the choices, as dark as their buttons — lit under the mouse, its focus underlined pink as the
++// tab shown —: its magnifier, the text typed — its end kept in view — or what it is for, the caret blinking while it
++// has the focus, the clear button once something is typed; after it, how many cards it finds — and the tab and
++// choices hide)
++static void
++DrawSearch(Grid &g, float x, float mx, float my)
++{
++	auto &s = g.search;
++	const float top = Y(BUTTONS_T), bottom = Y(BUTTONS_T + BUTTONS_H), h = bottom - top, right = x + W(FIELD_W);
++	s.field = { x, top, right, bottom };
++	s.clear = {};
++	const bool under = In(s.field, mx, my);
++	CSprite2d::DrawRect(CRect(x, top, right, bottom), s.focused ? CRGBA(0, 0, 0, 215) : under ? CRGBA(25, 130, 70, 120) : CRGBA(0, 0, 0, 150));
++	if (s.focused)
++		CSprite2d::DrawRect(CRect(x, bottom - Max(2.0f, Y(1.5f)), right, bottom), PINK);
++	const float icon = h * 0.7f;
++	DrawMagnifier(x + W(4.0f), top + (h - icon) / 2.0f, icon, s.focused || s.length > 0 ? WHITE : GREY);
++	const float textL = x + W(4.0f) + icon + W(4.0f);
++	float textR = right - W(4.0f);
++	if (s.length > 0) {
++		const float size = h * 0.42f, cx = right - W(5.0f) - size;
++		s.clear = { cx - W(3.0f), top, right, bottom };
++		DrawCross(cx, top + (h - size) / 2.0f, size, In(s.clear, mx, my) ? WHITE : GREY);
++		textR = cx - W(5.0f);
++	}
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetScale(W(0.32f), Y(0.66f));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	char utf8[MAX_SEARCH * 2 + 1];
++	wchar text[64];
++	Latin1ToUtf8(s.text, utf8, sizeof(utf8));
++	GameText(s.length > 0 ? utf8 : Tr("Search (F)", "Rechercher (F)"), text, ARRAY_SIZE(text));
++	wchar *shown = text;
++	while (s.length > 0 && shown[0] && shown[1] && CFont::GetStringWidth(shown, true) > textR - textL)
++		shown++;
++	CFont::SetColor(s.length > 0 ? WHITE : GREY);
++	CFont::PrintString(textL, top + Y(1.5f), shown);
++	if (s.focused && fmod(OrthrosMmo::Now(), 1000.0) < 600.0) {
++		const float at = textL + (s.length > 0 ? CFont::GetStringWidth(shown, true) + W(0.5f) : 0.0f);
++		CSprite2d::DrawRect(CRect(at, top + Y(2.5f), at + Max(1.0f, W(0.8f)), bottom - Y(2.5f)), WHITE);
++	}
++	if (s.length == 0)
++		return;
++	// (what it finds)
++	char line[80];
++	if (s.results == 0)
++		snprintf(line, sizeof(line), "%s", Tr("Nothing found", "Aucun résultat"));
++	else
++		snprintf(line, sizeof(line), Tr("%d result%s", "%d résultat%s"), s.results, s.results > 1 ? "s" : "");
++	GameText(line, text, ARRAY_SIZE(text));
++	int32 counted = 0;
++	while (text[counted])
++		counted++;
++	if (s.hidden > 0) {
++		snprintf(line, sizeof(line), Tr(" (+%d elsewhere)", " (+%d ailleurs)"), s.hidden);
++		GameText(line, text + counted, ARRAY_SIZE(text) - counted);
++		// (clear of the list's title, top right: on a narrow screen the count alone)
++		if (right + W(6.0f) + CFont::GetStringWidth(text, true) > SCREEN_WIDTH - W(150.0f))
++			text[counted] = 0;
++	}
++	CFont::SetColor(s.results == 0 ? PINK : GREY);
++	CFont::PrintString(right + W(6.0f), top + Y(1.5f), text);
++}
++
++// (nothing found: a word in the grid's area — what was typed, white after the pink words, the two centred together —,
++// how many the tab and choices hide, how to go on)
++static void
++DrawNothingFound(const Grid &g, float left, float right)
++{
++	const auto &s = g.search;
++	char utf8[MAX_SEARCH * 2 + 1], line[160];
++	wchar text[160], typed[MAX_SEARCH + 1];
++	Latin1ToUtf8(s.text, utf8, sizeof(utf8));
++	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++	CFont::SetDropShadowPosition(1);
++	CFont::SetDropColor(BLACK);
++	const float middle = (left + right) / 2.0f;
++	GameText(Tr("Nothing found for", "Aucun résultat pour"), text, ARRAY_SIZE(text));
++	GameText(utf8, typed, ARRAY_SIZE(typed));
++	CFont::SetScale(W(0.5f), Y(1.0f));
++	const float said = CFont::GetStringWidth(text, true), gap = W(4.0f);
++	const float x = middle - (said + gap + CFont::GetStringWidth(typed, true)) / 2.0f;
++	CFont::SetColor(PINK);
++	CFont::PrintString(x, Y(GRID_T + 60.0f), text);
++	CFont::SetColor(WHITE);
++	CFont::PrintString(x + said + gap, Y(GRID_T + 60.0f), typed);
++	CFont::SetCentreOn();
++	CFont::SetCentreSize(right - left);
++	CFont::SetScale(W(0.34f), Y(0.7f));
++	if (s.hidden > 0) {
++		snprintf(line, sizeof(line), Tr("%d more in other tabs or with other choices", "%d autre%s dans d'autres onglets ou avec d'autres choix"), s.hidden,
++		         s.hidden > 1 ? "s" : "");
++		GameText(line, text, ARRAY_SIZE(text));
++		CFont::SetColor(WHITE);
++		CFont::PrintString(middle, Y(GRID_T + 80.0f), text);
++	}
++	GameText(Tr("Backspace: correct it  -  Esc: clear the search", "Retour arrière : corriger  -  Echap : effacer la recherche"), text, ARRAY_SIZE(text));
++	CFont::SetColor(GREY);
++	CFont::PrintString(middle, Y(GRID_T + (s.hidden > 0 ? 96.0f : 80.0f)), text);
++	CFont::SetCentreOff();
++}
++
+ // (the tabs across the grid's width, each as wide as its name — and its note's room, right after it: the two centred
+ // together — and an equal share of the room left — narrower names when they do not fit —; the one shown pink and
+ // underlined, the one under the mouse lit; the caller's note in each)
+@@ -858,6 +1345,10 @@ Draw(Grid &g, float x, float mx, float my)
+ 		x = DrawChoice(x, Y(BUTTONS_T), Y(BUTTONS_T + BUTTONS_H), Tr(choice.label[0], choice.label[1]), choice.names,
+ 		               Min(choice.count, (int32)MAX_OPTIONS), g.choice[c], g.choices[c], mx, my) + W(16.0f);
+ 	}
++	if (g.spec->words)
++		DrawSearch(g, x, mx, my);
++	else
++		g.search.field = g.search.clear = {};
+ 
+ 	const int32 lang = French() ? 1 : 0;
+ 	const float left = W(GRID_MARGIN), right = SCREEN_WIDTH - W(GRID_MARGIN) - W(10.0f), gap = W(CARD_GAP);
+@@ -965,6 +1456,8 @@ Draw(Grid &g, float x, float mx, float my)
+ 	CFont::DrawFonts();
+ 	ClipEnd();
+ 	(void)lang;
++	if (Searching(g) && g.search.results == 0)
++		DrawNothingFound(g, left, right);
+ 
+ 	// (the scrollbar, as the menus' lists have theirs: its thumb the share of the lines shown, where they are)
+ 	if (MaxScroll(g) > 0.0f) {
+@@ -1036,7 +1529,71 @@ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ 	if (place)
+ 		OrthrosMmo::DebugAppend(",\"place\":[%.0f,%.0f,%.0f,%.0f],\"placeOf\":\"%s\"", g.place[0], g.place[1], g.place[2], g.place[3],
+ 		                        g.placeOf >= 0 ? name(g.placeOf) : "");
++	// (the search: the text typed — UTF-8, its quotes and backslashes escaped —, the focus, what it finds and what the tab
++	// and choices hide, the field and its clear button as last drawn)
++	if (g.spec->words) {
++		const auto &s = g.search;
++		char utf8[MAX_SEARCH * 2 + 1], json[MAX_SEARCH * 4 + 1];
++		Latin1ToUtf8(s.text, utf8, sizeof(utf8));
++		int32 n = 0;
++		for (const char *c = utf8; *c && n < (int32)sizeof(json) - 2; c++) {
++			if (*c == '"' || *c == '\\')
++				json[n++] = '\\';
++			json[n++] = *c;
++		}
++		json[n] = 0;
++		OrthrosMmo::DebugAppend(",\"search\":{\"text\":\"%s\",\"focused\":%s,\"results\":%d,\"hidden\":%d,\"field\":[%.0f,%.0f,%.0f,%.0f],"
++		                        "\"clear\":[%.0f,%.0f,%.0f,%.0f]}",
++		                        json, s.focused ? "true" : "false", s.results, s.hidden, s.field.left, s.field.top, s.field.right, s.field.bottom,
++		                        s.clear.left, s.clear.top, s.clear.right, s.clear.bottom);
++	}
++}
++
++// ---------------------------------------------------------------- the search field's footer
++static const char *
++Footer(const char *footer, char *out, int32 size)
++{
++	if (active == nil || !FieldShown(*active))
++		return footer;
++	if (active->search.focused)
++		return Tr("Type to search  -  Enter: choose  -  Arrows: move  -  Tab: kind  -  Esc: clear",
++		          "Tapez pour chercher  -  Entrée : choisir  -  Flèches : se déplacer  -  Tab : catégorie  -  Echap : effacer");
++	// (F's after the others but the last — Esc's)
++	const char *f = Tr("F: search", "F : rechercher"), *last = nil;
++	for (const char *p = strstr(footer, "  -  "); p; p = strstr(p + 1, "  -  "))
++		last = p;
++	if (last)
++		snprintf(out, size, "%.*s  -  %s%s", (int)(last - footer), footer, f, last);
++	else
++		snprintf(out, size, "%s  -  %s", footer, f);
++	return out;
++}
+ }
++
++// ---------------------------------------------------------------- the open list's search field (orthros_extras.h)
++void
++ListTextInput(const char *utf8)
++{
++	if (Cards::active)
++		Cards::SearchText(*Cards::active, utf8);
++}
++
++bool
++ListSearchKey(int32 key)
++{
++	return Cards::active && Cards::SearchKey(*Cards::active, key);
++}
++
++bool
++ListTyping()
++{
++	return Cards::active && Cards::active->search.focused && Cards::FieldShown(*Cards::active);
++}
++
++const char *
++ListFooter(const char *footer, char *out, int32 size)
++{
++	return Cards::Footer(footer, out, size);
+ }
+ }
+ #endif
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index 697dd04a..73c4c1c6 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -19,7 +19,16 @@
+ //     (Process);
+ //   - after a heading's text and in each tab, the caller's own note if it has one (the arsenal: the weapon carried of
+ //     that kind);
+-//   - the state the checks read (Debug): the cards, tabs and choices as last drawn, in pixels, the pictures made.
++//   - the state the checks read (Debug): the cards, tabs and choices as last drawn, in pixels, the pictures made;
++//   - a search field after the choices (since API version 4, the owner's wish of 2026-11-30; a grid whose caller tells
++//     each item's words, Spec::words): the cards filtered as it is typed — every word typed the start of one of an
++//     item's words, case and accents aside —, from every kind (the first tab, "All", shown when a search starts; a
++//     tab then narrows it, the choices — an order, a filter — kept), the headings left without a card gone, a word
++//     when nothing is found. F (Ctrl+F too) or a click gives it the focus: every key is then its own — the letters
++//     and digits typed there (the text the keyboard types, whatever its layout: SDL's text events, ListTextInput),
++//     never a shortcut, a cheat's letter nor Orthros' windows' keys —, the arrows and Tab still move in the grid,
++//     Enter chooses the card selected (the first one found unless the keys moved it); Esc empties the field (the
++//     focus gone), then closes the list. Forgotten when the list closes.
+ // The caller owns the list over the game (OrthrosExtras::List, draw/key/click/wheel/closed: orthros_extras.h) and
+ // calls the grid from it — the garage keeps a view of its own beside the grid (its list). docs: /tmp's cards-api.md,
+ // docs/browser-ports.md.
+@@ -35,10 +44,22 @@ namespace Cards
+ 	// API version (cards-api.md): bumped at every change a caller may see. 2: scrolled to the pixel (scroll, target),
+ 	// the lines cut at the grid's edges, the cards' places the visible part of each; TestCommand. 3: still cards — no
+ 	// live model (USE_LIVE, Turn, Hold gone), nothing selected under the mouse, the selection framed while the keys'
+-	// (`keyed`; card's `marked`) —, Redraw, the headings' and tabs' notes.
+-	enum { VERSION = 3 };
++	// (`keyed`; card's `marked`) —, Redraw, the headings' and tabs' notes. 4: the search field (Spec::words, Words,
++	// Grid::search).
++	enum { VERSION = 4 };
+ 
+-	enum { MAX_TABS = 16, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64 };
++	enum { MAX_TABS = 16, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24 };
++
++	// An item's words for the search (Spec::words): each Add a phrase — its name as shown, its model's name, its kind,
++	// what is special about it… —, kept folded (lower case, no accents, a word's letters and digits). In the language
++	// shown, as the player reads them (an item found by a word it does not show would surprise), its model's name aside.
++	struct Words
++	{
++		void Add(const char *utf8);
++		void Add(const wchar *text); // (the game's text: TheText's, GameText's)
++		char *out;                   // (the module's: " word word…", `size` bytes at most)
++		int32 size, length;
++	};
+ 
+ 	// A model's state, as the caller tells it (Spec::model).
+ 	enum { MODEL_NONE = -1, MODEL_LOADING, MODEL_READY, MODEL_FAILED, MODEL_BUSY };
+@@ -93,6 +114,9 @@ namespace Cards
+ 		void (*selected)(int32 item);
+ 		// A card clicked, or Enter on the selected one.
+ 		void (*chosen)(int32 item);
++		// Its words for the search (nil: no search field): Words::Add for each; nothing added, never found — an item never
++		// shown. Asked once a list's opening, at its first search.
++		void (*words)(int32 item, Words &w);
+ 	};
+ 
+ 	struct Box { float left, top, right, bottom; };
+@@ -140,14 +164,29 @@ namespace Cards
+ 			int32 *wanted, numWanted;  // (the items to picture first: the cards shown, then those around them)
+ 			int32 made;                // (pictures drawn since the start)
+ 		} pictures;
++		// The search (Spec::words): the text typed (Latin-1: the letters the game's fonts draw), the field's focus — every
++		// key its own —, the cards found and those the tab and choices hide; the field and its clear button as last drawn
++		// (pixels; empty: not drawn — the garage's list).
++		struct
++		{
++			char text[MAX_SEARCH + 1];
++			int32 length;
++			bool focused;
++			bool swallow;              // (F gave the focus: the text it types, coming next, not written)
++			int32 results, hidden;
++			Box field, clear;
++			char *index;               // (each item's words folded, INDEX_BYTES each; made again at a list's opening)
++			bool indexed;
++		} search;
+ 	};
+ 
+ 	enum { PIC_NONE, PIC_LOADING, PIC_READY, PIC_FAILED };
+ 
+ 	// The list opened: the grid's cards built again (its tab and choices kept), nothing selected nor framed, the pictures
+-	// that could not be made tried again, the mouse's place known (call it after OpenList).
++	// that could not be made tried again, the mouse's place known (call it after OpenList); the grid of the open list
++	// (the search field's keys and text: OrthrosExtras' ListSearchKey, ListTextInput).
+ 	void Open(Grid &g);
+-	// The list closed: the pictures on their way given up (the caller lets its models go).
++	// The list closed: the pictures on their way given up (the caller lets its models go), the search forgotten.
+ 	void Close(Grid &g);
+ 	// The cards built again — the caller's own filter changed —, from the top.
+ 	void Rebuild(Grid &g);
+@@ -161,18 +200,19 @@ namespace Cards
+ 	// The mouse over the list (ListMouse), and whether it moved since the last call (the caller's own view: the
+ 	// garage's list selects the row under it).
+ 	bool MouseMoved(Grid &g, float *mx, float *my);
+-	// The grid drawn: its choices from `x` (pixels: ChoicesLeft() for a grid alone), its tabs, its cards — the mouse
+-	// (`mx`, `my`) lights the choices and tabs under it, not the cards.
++	// The grid drawn: its choices from `x` (pixels: ChoicesLeft() for a grid alone), the search field after them, its
++	// tabs, its cards — the mouse (`mx`, `my`) lights the choices and tabs under it, not the cards.
+ 	void Draw(Grid &g, float x, float mx, float my);
+ 	float ChoicesLeft();
+ 	// The grid not drawn this frame (the caller's other view: the garage's list): its places forgotten — nothing of it
+-	// clicked, nor published.
++	// clicked, nor published —, the search field without the focus.
+ 	void Hide(Grid &g);
+ 	// A key (rsKeyCodes): the arrows, Page Up/Down, Home/End, Tab and Shift+Tab, a choice's letter (the selection framed
+-	// then), Enter (chosen), Esc and Backspace (the list closed). False: not the grid's.
++	// then), Enter (chosen), Esc and Backspace (the list closed). False: not the grid's. (The search field's keys come
++	// before the caller's: OrthrosExtras' ListSearchKey, from ListKeyDown.)
+ 	bool Key(Grid &g, int32 key);
+-	// A click: a choice, a tab, the scrollbar, a card (chosen); the selection no longer framed. False: on nothing of the
+-	// grid's.
++	// A click: the search field (its focus; its clear button), a choice, a tab, the scrollbar, a card (chosen); the
++	// selection no longer framed, the field's focus gone off it. False: on nothing of the grid's.
+ 	bool Click(Grid &g, float x, float y);
+ 	void Wheel(Grid &g, int32 steps);
+ 
+@@ -204,6 +244,7 @@ namespace Cards
+ 	// The checks' state (OrthrosMmo::DebugAppend, inside the caller's object): ,"tab","columns","choice":[…],"keyed",
+ 	// "pictures":{ready,loading,failed,made,size,shown,shownReady},"cards":[[name,l,t,r,b]…],"tabs":[[l,t,r,b]…],
+ 	// "choices":[[[l,t,r,b]…]…],"scroll":{"at","target","max","content","view","dragging"} (pixels),
++	// "search":{"text" (UTF-8),"focused","results","hidden","field":[l,t,r,b],"clear":[l,t,r,b]} (a grid with words),
+ 	// and "place":[l,t,r,b],"placeOf":name unless the caller writes its own (`place`
+ 	// false: the garage's, its list's or its grid's) — `name` an item's (for the cards and placeOf).
+ 	void Debug(const Grid &g, const char *(*name)(int32 item), bool place = true);
+diff --git a/src/extras/orthros_dressing.cpp b/src/extras/orthros_dressing.cpp
+index bd4f8bc9..bde4be92 100644
+--- a/src/extras/orthros_dressing.cpp
++++ b/src/extras/orthros_dressing.cpp
+@@ -67,9 +67,10 @@ static void Card(int32 i, float left, float right, float top, bool marked);
+ static int32 Model(int32 i, int32 use);
+ static void Render(int32 i, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void Chosen(int32 i);
++static void Find(int32 i, Cards::Words &w);
+ static Cards::Spec spec = {
+ 	0, ARRAY_SIZE(tabNames), tabNames, ARRAY_SIZE(choices), choices, 99.0f, 125.0f, PICTURE_H, 20.0f, 0.0f,
+-	Order, Heading, nil, nil, Card, Model, Render, nil, Chosen,
++	Order, Heading, nil, nil, Card, Model, Render, nil, Chosen, Find,
+ };
+ static Cards::Grid grid(&spec);
+ 
+@@ -124,6 +125,21 @@ Heading(int32 id, wchar *out, int32 size)
+ 	GameText(OrthrosMmo::Skins_CategoryName(id, French()), out, size);
+ }
+ 
++// (what the grid's search finds a skin by, in the language shown: its name, its model's, its category — its heading's
++// and its tab's names —, a man or a woman — its card's word and its button's)
++static void
++Find(int32 i, Cards::Words &w)
++{
++	wchar text[64];
++	const int32 c = OrthrosMmo::Skins_Category(i), lang = French() ? 1 : 0;
++	w.Add(OrthrosMmo::Skins_Label(OrthrosMmo::Skins_Model(i), text, ARRAY_SIZE(text)));
++	w.Add(OrthrosMmo::Skins_Model(i));
++	w.Add(OrthrosMmo::Skins_CategoryName(c, lang == 1));
++	if (c >= 0 && c + 1 < (int32)ARRAY_SIZE(tabNames))
++		w.Add(tabNames[c + 1][lang]);
++	w.Add(OrthrosMmo::Skins_Female(i) ? Tr("woman women", "femme filles") : Tr("man men", "homme garçons"));
++}
++
+ static void
+ Card(int32 i, float left, float right, float top, bool marked)
+ {
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 7ee69762..0d0d6948 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -480,9 +480,10 @@ ListKeyDown(int32 key)
+ {
+ 	if (openList == nil)
+ 		return false;
+-	// (a list that draws itself: every key its own)
++	// (a list that draws itself: every key its own — a grid's search field's first)
+ 	if (openList->key) {
+-		openList->key(key);
++		if (!ListSearchKey(key))
++			openList->key(key);
+ 		return true;
+ 	}
+ 	// (HELP's: closed at Esc, Enter or Backspace; every other key the game's)
+@@ -612,9 +613,10 @@ OpenWindow(int32 key)
+ bool
+ WindowKeyDown(int32 key, bool repeat)
+ {
+-	// (the game's, or the text's: its menus — the lobby's pages and their fields —, the chat's line, out of a game)
++	// (the game's, or the text's: its menus — the lobby's pages and their fields —, the chat's line, a grid's search
++	// field, out of a game)
+ 	if (key < 0 || key >= NUM_WINDOW_KEYS || gGameState != GS_PLAYING_GAME || FrontEndMenuManager.m_bMenuActive ||
+-	    OrthrosMmo::ChatOpen())
++	    OrthrosMmo::ChatOpen() || ListTyping())
+ 		return false;
+ 	// (Tab in a window that draws itself, the inventory aside: its own — the grids' kinds, the teleport map's places)
+ 	if (key == KEY_INVENTORY && openList && openList->key && !IsInventoryOpen())
+@@ -678,9 +680,11 @@ ProcessCheatList()
+ 	if (pad->GetEscapeJustDown() || pad->GetEnterJustDown() || pad->GetBackspaceJustDown()) {
+ 		// (the key is the list's: the frontend does not open its pause menu on that Esc)
+ 		CPad::OldKeyState.ESC = CPad::NewKeyState.ESC;
+-		if (openList->key)
+-			openList->key(pad->GetEnterJustDown() ? rsENTER : pad->GetEscapeJustDown() ? rsESC : rsBACKSP);
+-		else if (openList->keys && pad->GetEnterJustDown() && selected < NumRows(openList))
++		const int32 key = pad->GetEnterJustDown() ? rsENTER : pad->GetEscapeJustDown() ? rsESC : rsBACKSP;
++		if (openList->key) {
++			if (!ListSearchKey(key))
++				openList->key(key);
++		} else if (openList->keys && pad->GetEnterJustDown() && selected < NumRows(openList))
+ 			ChooseRow(selected);
+ 		else
+ 			CloseList();
+@@ -818,7 +822,8 @@ RenderCheatList()
+ 	}
+ 	const List &list = *openList;
+ 	const int lang = French() ? 1 : 0;
+-	wchar text[128];
++	wchar text[192];
++	char footer[192];
+ 	const CRGBA pink(255, 150, 225, 255), grey(185, 185, 185, 255), black(0, 0, 0, 255);
+ 	numPlaces = 0;
+ 
+@@ -847,8 +852,8 @@ RenderCheatList()
+ 	else
+ 		RenderColumns(list);
+ 
+-	// (how to use it, at the bottom)
+-	GameText(list.footer[lang], text, ARRAY_SIZE(text));
++	// (how to use it, at the bottom — a grid's search field's keys too)
++	GameText(ListFooter(list.footer[lang], footer, sizeof(footer)), text, ARRAY_SIZE(text));
+ 	CFont::SetDropShadowPosition(1);
+ 	CFont::SetDropColor(black);
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index c46503d7..c46c8118 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -86,6 +86,16 @@ namespace OrthrosExtras
+ 	void ListMouse(float *x, float *y);
+ 	// The left button held now, as the pads last read it (a drag over the open list).
+ 	bool ListLeftDown();
++	// The grids' search field (orthros_cards.cpp: the open list's grid, its field drawn): the text typed (sdl2.cpp's
++	// SDL_TEXTINPUT, UTF-8) written there while it has the focus; a key of the open list's (ListKeyDown) its own first —
++	// F gives it the focus, Esc empties it; with the focus, every key — true: taken; whether it has the focus
++	// (WindowKeyDown leaves Orthros' windows' keys to the text then).
++	void ListTextInput(const char *utf8);
++	bool ListSearchKey(int32 key);
++	bool ListTyping();
++	// The open list's footer as shown (UTF-8): its own, F's after it where a grid shows its field, the field's keys while
++	// it has the focus — into `out`, or `footer` itself.
++	const char *ListFooter(const char *footer, char *out, int32 size);
+ 	// A list that draws itself showing its rows as a list of rows does (its groups' functions given — the teleport's
+ 	// list view, beside its map): drawn in HELP's columns (DrawRows, from its draw), chosen with the arrows and Enter,
+ 	// Esc and Backspace closing the list (RowsKey: false for any other key), or clicked (RowsClick: false off its rows).
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 74dd784a..ec4d3aea 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -409,13 +409,14 @@ static int32 GridModel(int32 v, int32 use);
+ static void GridRender(int32 v, float left, float top, float right, float bottom, float angle, RwCamera *camera);
+ static void GridSelected(int32 v);
+ static void Choose(int32 v);
++static void GridWords(int32 v, Cards::Words &w);
+ // (a card 114 units high — the cards' module's 98 and two lines under its figures: what is special about it)
+ static const float CARD_H = 114.0f;
+ static const char *const sortNames[2][2] = { { "Name", "Nom" }, { "Top speed", "Vitesse" } };
+ static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 2, sortNames, 'S' } };
+ static const Cards::Spec gridSpec = {
+ 	NUM_VEHICLES, NUM_CATS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, 35.0f, 0.0f,
+-	GridOrder, GridHeading, nil, nil, GridCard, GridModel, GridRender, GridSelected, Choose,
++	GridOrder, GridHeading, nil, nil, GridCard, GridModel, GridRender, GridSelected, Choose, GridWords,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
+@@ -1193,6 +1194,28 @@ GridHeading(int32 id, wchar *out, int32 size)
+ 	GameText(catNames[id][French() ? 1 : 0], out, size);
+ }
+ 
++// (what the grid's search finds a vehicle by, in the language shown: its name, its model's, its kind — its heading's and
++// its tab's names —, what is special about it — its card's words and the list's)
++static void
++GridWords(int32 v, Cards::Words &w)
++{
++	if (data.model[v] < 0)
++		return;
++	const int32 lang = French() ? 1 : 0;
++	wchar text[64];
++	Label(v, text, ARRAY_SIZE(text));
++	w.Add(text);
++	w.Add(vehicles[v].model);
++	w.Add(catNames[vehicles[v].cat][lang]);
++	w.Add(tabNames[vehicles[v].cat + 1][lang]);
++	const uint32 n = Notes(v);
++	for (const auto &note : notes)
++		if (n & note.bit) {
++			w.Add(lang ? note.shortFr : note.shortEn);
++			w.Add(lang ? note.fr : note.en);
++		}
++}
++
+ // ---------------------------------------------------------------- input
+ static void GarageDraw(void);
+ static void GarageKey(int32 key);
+diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
+index a56395cb..11c0767d 100644
+--- a/src/skel/sdl2/sdl2.cpp
++++ b/src/skel/sdl2/sdl2.cpp
+@@ -1394,9 +1394,10 @@ void inputEventHandler() {
+                 if (event.button.button == SDL_BUTTON_LEFT && !OrthrosExtras::CheatListClick(event.button.x, event.button.y))
+                     OrthrosMmo::OverlayClick(event.button.x, event.button.y);
+                 break;
+-            // (typed text, UTF-8: the shared world's text fields)
++            // (typed text, UTF-8: the shared world's text fields, a grid's search field)
+             case SDL_TEXTINPUT:
+                 OrthrosMmo::TextInput(event.text.text);
++                OrthrosExtras::ListTextInput(event.text.text);
+                 break;
+ #endif
+ 
