@@ -67,6 +67,12 @@
 //               (the kill line on all, B back with 200 health, $100 less, no weapon), the last player leaves (dropped by
 //               all, its entities taken over) and comes back (its money and place), a world cheat on all, a car stored
 //               in a hideout by C known by all
+//   morecars    the vehicles added from mods (tools/re3/mods/more-cars.json; --admins: `ram`): a few of every source (MORECARS,
+//               a comma list of their models, else six), each made under A by `car <number>`, seen by B 26 m away as a
+//               copy of that number (its network id), then driven along Ocean Drive by its own engine (turned toward B,
+//               140 m away, by `ram` at no speed; the throttle held by `sprint`): over 25 km/h on the speedometer,
+//               photographed at 1280 x 720; A out of it (--exit-key). Then B's garage: every vehicle listed (the game's
+//               100 and the added), "All" and each added kind's tab photographed with their pictures made
 //   perks       every character: 200 health at most and the infinite sprint; a new character (made, checked, deleted):
 //               200 health, $5000 and a pistol at the hotel, a sprint that does not tire
 //   freemode    alone, one page and no shared world: the menu's free mode (ArrowDown, Enter, Enter as check.mjs --keys),
@@ -184,9 +190,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
  * freekeys, freelayout, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
  * freelook, freevext, freemods (alone: Orthros' mods) and freeplanes (alone: the special vehicles); render (the draw distance's photographs and measures); search (the grids' search field
- * in the shared world); swim, move, vext, modsvehicles (two players: an added vehicle seen by the other), planes and quad
+ * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
 export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes']);
 export const MAX_PLAYERS = 4;
@@ -2441,6 +2447,90 @@ async function main() {
         const kept = again.ok ? await until(B, 30000, (s) => carried(s, M4) >= 150) : { ok: false };
         await check('arsenal', 'B leaves and joins again: the M4 kept', kept.ok, { out: out.ok, joined: again.ok, weapons: kept.state?.weapons });
         B.slot = kept.state?.slot ?? B.slot;
+      },
+      async morecars() {
+        // (the vehicles added from mods, tools/re3/mods/more-cars.json: a few of every source — the real cars' heavy models
+        // with wheels of their own, a role's car, San Andreas' with its one wheel copied and its collision converted,
+        // The Warriors', Liberty City Stories' on the game's wheels, Bully's scooter on an added bike's handling —, each
+        // made under A by `car <model>`, seen by B as a copy of that model, then driven by its own engine along Ocean
+        // Drive — turned toward B by `ram`, an administrator's, at no speed; the throttle held by `sprint` —: its speed
+        // read by the speedometer, its photograph taken at 1280 x 720)
+        const spec = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'mods/more-cars.json'), 'utf8'));
+        const byModel = Object.fromEntries(spec.vehicles.map((v) => [v.model, v]));
+        // (a police car last: made by `car`, it is locked as the game's are — CARLOCK_LOCKED_INITIALLY, its role's —,
+        // the player kept in it; the garage's are made unlocked)
+        // (MORECARS= empty: the garage alone)
+        const wanted = (process.env.MORECARS ?? 'p959,saalpha,twcoupe,lcskurum,blyscoot,ltdpol').split(',').filter((m) => byModel[m]);
+        const meter = (s) => s?.speedometer ?? null;
+        const places = [offset(PLACES.hotel, 14, -70), offset(PLACES.hotel, 14, 70)];
+        if (!A.admin) { await skip('morecars', 'the drives', 'not an administrator: --admins'); return; }
+        const watch = offset(places[0], 8, 25);
+        for (const m of wanted) {
+          const v = byModel[m];
+          // (B 26 m away while A gets in: the copies a player's page lists are within 120 m)
+          await B.cmd(tpCommand(watch));
+          await A.cmd(tpCommand(places[0]));
+          await untilBoth(60000, (a, b) => distance(a?.pos, places[0]) < 6 && distance(b?.pos, watch) < 6);
+          let inCar = { ok: false };
+          for (let i = 0; i < 3 && !inCar.ok; i++) {
+            await A.cmd(`car ${v.id}`);
+            inCar = await until(A, 60000, (s) => s?.vehicle === v.id);
+          }
+          const netid = (inCar.state ?? await A.read())?.playerVehicle;
+          if (!await check('morecars', `${v.name[0]} (${v.id}): A in it`, inCar.ok, { vehicle: inCar.state?.vehicle, model: v.id, netid })) continue;
+          const seen = await until(B, 60000, (s) => (s?.near ?? []).some((e) => e.id === netid && e.m === v.id && e.copy === true));
+          await check('morecars', `${v.name[0]}: B sees it (a copy of model ${v.id})`, seen.ok,
+            { netid, copy: (seen.state?.near ?? []).find((e) => e.id === netid) ?? null });
+          await B.cmd(tpCommand(places[1]));
+          await until(B, 60000, (s) => distance(s?.pos, places[1]) < 6);
+          await hideTab(B, true);
+          // (a motorbike not turned: `ram` would tip it over; the throttle held 12 s of the game's time — minutes of
+          // the test machine's at its slowest frames)
+          if (v.type !== 'bike') await A.cmd(`ram ${B.slot} 0`);
+          await A.cmd('sprint 12');
+          let top = 0, s1 = null;
+          const end = Date.now() + 180000;
+          while (Date.now() < end) {
+            s1 = await A.read().catch(() => null);
+            top = Math.max(top, meter(s1)?.actual ?? 0);
+            if (top > 25 || (s1?.speedometer && !s1.vehicle)) break;
+            await sleep(400);
+          }
+          await A.page.setViewportSize({ width: 1280, height: 720 });
+          await photo(`morecars-${m}`, [A]);
+          await A.page.setViewportSize({ width: o.width, height: o.height });
+          await check('morecars', `${v.name[0]}: driven by its engine (over 25 km/h)`, top > 25 && s1?.vehicle === v.id, { top: Math.round(top), vehicle: s1?.vehicle });
+          await A.cmd('stop');
+          // (out of it: the next one is made only for a player on foot)
+          let out = { ok: false };
+          for (let i = 0; i < 3 && !out.ok; i++) { await A.cmd(`key ${o.exitKey}`); out = await until(A, 45000, (s) => !s?.vehicle); }
+          await hideTab(B, false);
+        }
+        // (the garage lists them, at B's: its grid at 1280 x 720, every vehicle's tab then each kind's in turn, the
+        // pictures of the cards shown made — photographed)
+        await B.page.setViewportSize({ width: 1280, height: 720 });
+        // (the key pressed again while the grid is not open: at the test machine's slowest frames a press may be lost)
+        let open = { ok: false };
+        for (let i = 0; i < 3 && !open.ok; i++) {
+          if (!garageOf(await B.read())?.open) await B.press('Digit1');
+          open = await until(B, 90000, (s) => garageOf(s)?.open === true && garageOf(s)?.pictures?.shown > 0);
+        }
+        await check('morecars', `the garage lists the ${spec.vehicles.length} added vehicles among its own`, open.ok && garageOf(open.state).vehicles >= 100 + spec.vehicles.length,
+          { vehicles: garageOf(open.state)?.vehicles });
+        // (the tabs past the game's thirteen kinds and "All" are the mods': the real cars and a game each)
+        for (let tab = 0, t0 = garageOf(open.state)?.tab; tab < 24 && open.ok && left() > 120000; tab++) {
+          const s0 = await B.read();
+          if (tab === 0 || tab >= 14) {
+            const shown = await until(B, 180000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+            await photo(`morecars-garage-tab${tab}`, [B]);
+            await check('morecars', `the garage's tab ${tab}: its cards' pictures made`, shown.ok, { tab: garageOf(shown.state)?.tab, pictures: garageOf(shown.state)?.pictures });
+          }
+          await B.cmd('key TAB');
+          const next = await until(B, 20000, (s) => garageOf(s)?.tab !== garageOf(s0)?.tab);
+          if (garageOf(next.state)?.tab === t0) break;
+        }
+        await B.cmd('key ESC');
+        await B.page.setViewportSize({ width: o.width, height: o.height });
       },
       async speedometer() {
         // (each player in a car of its own on Ocean Drive, 140 m apart: at a stop the figure is 0, in the page's unit; each

@@ -9,12 +9,18 @@ recipe give the same bytes.
 
 Usage:
   python3 -I tools/re3/mods.py build <recipe> --installers <dir> --game <base dir> --engine <release dir> --out <new dir>
+                                     [--include <fragment>]...      (fragments besides the recipe's own include list)
   python3 -I tools/re3/mods.py check <recipe> --installers <dir>         (the archives against their receipts)
   python3 -I tools/re3/mods.py img-list <file.img>                       (a CD image's directory)
 
 A recipe (JSON):
+  include   [file]: recipes beside this one (a pack each: tools/re3/mods/special-vehicles.json, more-cars.json…) merged
+            into it — their sources, images (one of the same name: its files added), vehicles' kinds (one of the same
+            id once) and added ones, lists (files, txds, texdictions…) —, in order. A fragment with a "tool" is that
+            tool's spec (tools/re3/<tool>.py): its `fragment` makes the files in a scratch folder (a {folder} source)
+            and returns the part merged.
   sources   {id: {archive (relative to --installers), sha256, page, author}}: the downloaded archives; or {folder}: a
-            folder another tool made (tools/re3/more-cars.py's output), its files as they are.
+            folder a fragment's tool made, its files as they are.
             A file is named "<source>:<path in the archive>" (* and ? its wildcards, case-blind; brackets are the names'
             own), "game:<path>"
             (the game's base folder), "game-img:<name>" (a file of the game's models/gta3.img), "engine:<path>" (the
@@ -34,8 +40,8 @@ A recipe (JSON):
             the collisions (models/orthros/vehicles.col), handling.cfg and carcols.dat (the game's with the added
             lines), text.dat, vehicles.dat.
   data      {handling: <file>, carcols: <file>}: the bases of those two (the game's by default).
-  include   [file]: recipes beside this one (a pack each: tools/re3/mods/special-vehicles.json…) merged into it — their
-            sources, images (one of the same name: its files added), vehicles' kinds and added ones, lists —, in order.
+  texdictions [path]: texture dictionaries the game loads into its generic one (mods.dat TEXDICTION: their textures
+            found by any model whose own dictionary lacks them — the other games' shared vehicle textures).
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
   skins     [{model, image, dff, txd, category, gender, name: {en, fr}}]: skins added (special models — no IDE
             entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat (the
@@ -46,10 +52,12 @@ A txds entry may go into an image instead of a file ({image, name}); its `take` 
 dxt}: a picture made a texture (8888, or DXT1/DXT5 with `dxt`, with its mipmaps, halved to `size` at most); a taken
 texture {size, mips, dxt} is redone so; `limit` (and `compress`: from that many pixels) lightens the dictionary's own.
 An image's file may be {resize: {size, dxt, mips}}: each texture of a dictionary halved to `size` at most.
+Every texture dictionary written is one the game reads (rwfiles.txd_for_game: D3D9 natives told the D3D8 way, device 0).
 """
 import argparse
 import fnmatch
 import hashlib
+import importlib
 import json
 import os
 import pathlib
@@ -85,7 +93,7 @@ class Sources:
 
     def check(self, sid):
         src = self.recipe['sources'][sid]
-        if src.get('folder'):  # (a folder another tool made — tools/re3/more-cars.py's —: its files as they are)
+        if src.get('folder'):  # (a folder a fragment's tool made — tools/re3/more_cars.py's —: its files as they are)
             path = pathlib.Path(src['folder'])
             path = path if path.is_absolute() else self.installers / path
             if not path.is_dir():
@@ -180,6 +188,8 @@ def write(out, rel, data, made):
     path.parent.mkdir(parents=True, exist_ok=True)
     if rel.lower() in made:
         raise SystemExit(f'{rel} written twice')
+    if rel.lower().endswith('.txd'):
+        data = rw.txd_for_game(data)
     path.write_bytes(data)
     made[rel.lower()] = rel
 
@@ -282,12 +292,27 @@ def lines_with_end(text, section_end, extra, before_marker):
     raise SystemExit(f'no "{before_marker}" line ({section_end})')
 
 
-def load_recipe(path):
-    """A recipe and the fragments its `include` names (paths beside it, in their order), merged into it."""
+def load_recipe(path, extra=(), installers=None, game=None, included=None, tools=True):
+    """A recipe and the fragments its `include` names (paths beside it, in their order) — then `extra`'s, the command
+    line's —, merged into it; `included` lists their paths. A fragment with a "tool" is that tool's spec:
+    tools/re3/<tool>.py's fragment(spec, installers, game, scratch folder) makes the files and returns the part merged
+    (`tools` false: its check(spec, installers), its archives against their receipts, and nothing merged)."""
     path = pathlib.Path(path)
     recipe = json.loads(path.read_text())
-    for name in recipe.pop('include', []):
-        part = load_recipe(path.parent / name)
+    if recipe.get('tool'):
+        module = importlib.import_module(recipe['tool'])
+        if not tools:
+            module.check(recipe, installers)
+            return {}
+        out = SCRATCH / 'tools' / recipe['tool']
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        return module.fragment(recipe, installers, game, out)
+    for name in [path.parent / n for n in recipe.pop('include', [])] + [pathlib.Path(e) for e in extra or []]:
+        if included is not None:
+            included.append(name)
+        part = load_recipe(name, (), installers, game, included, tools)
         for key, value in part.items():
             if key in ('schema', 'about'):
                 continue
@@ -298,8 +323,10 @@ def load_recipe(path):
                 recipe.setdefault('sources', {}).update(value)
             elif key == 'vehicles':
                 mine = recipe.setdefault('vehicles', {})
-                for k in ('kinds', 'added'):
-                    mine.setdefault(k, []).extend(value.get(k, []))
+                # (a kind of the same id once: the real cars' is the mods' and the more cars')
+                kinds = mine.setdefault('kinds', [])
+                kinds.extend(k for k in value.get('kinds', []) if all(k[0] != m[0] for m in kinds))
+                mine.setdefault('added', []).extend(value.get('added', []))
             elif key == 'images':
                 known = {i['name']: i for i in recipe.setdefault('images', [])}
                 for img in value:
@@ -315,17 +342,22 @@ def load_recipe(path):
 
 
 def build(args):
-    recipe = load_recipe(args.recipe)
-    src = Sources(recipe, args.installers, args.game, args.engine)
     out = pathlib.Path(args.out)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f'{out} exists and is not empty: a build goes to a new folder')
+    included = []
+    recipe = load_recipe(args.recipe, args.include, args.installers, args.game, included)
+    src = Sources(recipe, args.installers, args.game, args.engine)
     out.mkdir(parents=True, exist_ok=True)
     made = {}
     mods_dat = ['# Orthros\' mods (tools/re3/mods.py): read after data/default.dat (orthros_mods.h). Written by the tool.']
 
     for f in recipe.get('files', []):
         write(out, f['to'], src.file(f['from']), made)
+    # (texture dictionaries added to the game's generic one — TEXDICTION, as data/default.dat's: their textures found by
+    # a model whose own dictionary lacks them, EXTENDED_PIPELINES' find callback)
+    for path in recipe.get('texdictions', []):
+        mods_dat.append(f'TEXDICTION {path}')
 
     image_extra = {}
     for spec in recipe.get('txds', []):
@@ -383,7 +415,7 @@ def build(args):
             if n.lower() in seen:
                 raise SystemExit(f'{name}: {n} twice')
             seen[n.lower()] = n
-        files.sort(key=lambda f: f[0].lower())
+        files = sorted(((n, rw.txd_for_game(d) if n.lower().endswith('.txd') else d) for n, d in files), key=lambda f: f[0].lower())
         path = out / f'models/orthros/{name}.img'
         path.parent.mkdir(parents=True, exist_ok=True)
         rw.img_write(files, path, path.with_suffix('.dir'))
@@ -452,7 +484,10 @@ def build(args):
         for k in vehicles.get('kinds', []):
             dat.append('kind|' + '|'.join(k))
         for v in added:
-            dat.append(f'vehicle|{v["model"]}|{v["kind"]}|{v["sound"]}|{v.get("notes", "")}')
+            line = f'vehicle|{v["model"]}|{v["kind"]}|{v["sound"]}|{v.get("notes", "")}'
+            if v.get('role'):  # (the vanilla vehicle it plays, and whether it patrols in its place: orthros_vehicles.h)
+                line += f'|{v["role"]}|{1 if v.get("patrol") else 0}'
+            dat.append(line)
         write(out, 'data/orthros/vehicles.dat', ('\n'.join(dat) + '\n').encode('utf-8'), made)
 
     write(out, 'data/orthros/mods.dat', ('\r\n'.join(mods_dat) + '\r\n').encode('latin-1'), made)
@@ -460,7 +495,10 @@ def build(args):
     # the build's own record: what each file is, where it comes from
     files = {str(p.relative_to(out)): {'size': p.stat().st_size, 'sha256': sha256(p)} for p in sorted(out.rglob('*')) if p.is_file()}
     record = {'recipe': os.path.basename(args.recipe), 'recipeSha256': sha256(args.recipe),
-              'sources': {k: {'archive': v['archive'], 'sha256': v['sha256'], 'page': v.get('page')} for k, v in recipe['sources'].items() if k in src.used},
+              'sources': {k: ({'archive': v['archive'], 'sha256': v['sha256'], 'page': v.get('page')} if 'archive' in v else
+                              {'tool': v['tool'], 'archives': v['archives']} if v.get('tool') else
+                              {'folder': v['folder']}) for k, v in recipe['sources'].items() if k in src.used},
+              'included': [{'fragment': os.path.basename(p), 'sha256': sha256(p)} for p in included],
               'files': files}
     (out / 'build.json').write_text(json.dumps(record, indent=1) + '\n')
     total = sum(f['size'] for f in files.values())
@@ -470,7 +508,7 @@ def build(args):
 
 
 def check(args):
-    recipe = load_recipe(args.recipe)
+    recipe = load_recipe(args.recipe, (), args.installers, tools=False)
     src = Sources(recipe, args.installers)
     for sid in recipe['sources']:
         src.check(sid)
@@ -492,6 +530,7 @@ def main():
     b.add_argument('--game', required=True)
     b.add_argument('--engine', required=True)
     b.add_argument('--out', required=True)
+    b.add_argument('--include', action='append', help='a fragment of the recipe merged in, besides its include list')
     c = sub.add_parser('check')
     c.add_argument('recipe')
     c.add_argument('--installers', required=True)

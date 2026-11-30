@@ -120,6 +120,68 @@ class Txd:
         return chunk(CHUNK_TEXDICT, body, self.lib)
 
 
+# D3D9 formats a D3D8 native tells by its alpha flag alone (A8R8G8B8, X8R8G8B8, R8G8B8, A1R5G5B5, X1R5G5B5, R5G6B5,
+# P8 — the raster format says which); DXTn by its compression byte
+_D3D9_PLAIN = (0x15, 0x16, 0x14, 0x19, 0x18, 0x17, 0x29, 0x1A)
+_DXT = {b'DXT1': 1, b'DXT2': 3, b'DXT3': 3, b'DXT4': 5, b'DXT5': 5}
+
+
+def txd_for_game(data, trim=False):
+    """A texture dictionary as Vice City's engine reads it, the bytes themselves when they already are: San Andreas'
+    D3D9 natives (platform 9: the engine takes D3D8's only) told the D3D8 way — the same pixels and levels, the D3D
+    format become the alpha flag, the flags byte the DXT compression —, the device id after the count 0 (the engine
+    reads the two as one 32-bit number: D3D9's 2 made it look for 131,072 textures more); with `trim`, nothing after
+    the dictionary (a mod's file may carry megabytes the game never reads; a CD image's padding is kept otherwise).
+    Lenient: a chunk running past its parent is cut."""
+    kind, size, lib = struct.unpack_from('<III', data, 0)
+    if kind != CHUNK_TEXDICT:
+        raise ValueError(f'not a texture dictionary (0x{kind:x})')
+    end = min(12 + size, len(data))
+    count = device = None
+    struct_lib, natives, changed = lib, [], False
+    at = 12
+    while at + 12 <= end:
+        k, s, l = struct.unpack_from('<III', data, at)
+        e = min(at + 12 + s, end)
+        if k == CHUNK_STRUCT and count is None:
+            count, device = struct.unpack_from('<HH', data, at + 12)
+            struct_lib = l
+        elif k == CHUNK_TEXNATIVE:
+            raw = data[at:e]
+            # (a native is its struct and its extension, both within it; else — a size past its parent, a chunk of
+            # junk after the struct, as the 928 S' last texture: 454 MB declared — the struct and an empty extension)
+            skind, ss, slib = struct.unpack_from('<III', raw, 12)
+            if skind != CHUNK_STRUCT or 24 + ss > len(raw):
+                raise ValueError(f'a native texture without its struct (0x{skind:x})')
+            tail = 24 + ss
+            well = e - at - 12 == s and tail + 12 <= len(raw)
+            if well:
+                xk, xs, _ = struct.unpack_from('<III', raw, tail)
+                well = xk == CHUNK_EXTENSION and tail + 12 + xs == len(raw)
+            if not well:
+                raw, changed = chunk(CHUNK_TEXNATIVE, raw[12:tail] + chunk(CHUNK_EXTENSION, b'', slib), l), True
+            if struct.unpack_from('<I', raw, 24)[0] == 9:
+                b = bytearray(raw)
+                st = 24  # (the native's struct payload)
+                four, flags = bytes(b[st + 76:st + 80]), b[st + 87]
+                dxt = _DXT.get(four, 0)
+                if not dxt and struct.unpack_from('<I', four)[0] not in _D3D9_PLAIN:
+                    raise ValueError(f'texture {bytes(b[st + 8:st + 40]).split(bytes(1))[0]}: D3D9 format {four!r} not convertible')
+                struct.pack_into('<I', b, st, 8)
+                struct.pack_into('<I', b, st + 76, 1 if flags & 1 else 0)
+                b[st + 87] = dxt
+                raw, changed = bytes(b), True
+            natives.append(raw)
+        at = e
+    if count is None:
+        raise ValueError('texture dictionary without its struct')
+    natives = natives[:count]
+    if not changed and device == 0 and len(natives) == count and (not trim or 12 + size == len(data)):
+        return data
+    body = chunk(CHUNK_STRUCT, struct.pack('<HH', len(natives), 0), struct_lib) + b''.join(natives)
+    return chunk(CHUNK_TEXDICT, body + chunk(CHUNK_EXTENSION, b'', lib), lib)
+
+
 # ---------------------------------------------------------------- texture pixels (contact sheets only)
 def _565(c):
     return ((c >> 11 & 31) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31)
