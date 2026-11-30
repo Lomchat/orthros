@@ -1313,6 +1313,33 @@ Sabre's spoiler and wheels put on by clicks on their cards, the spoiler taken of
 `--scenario tune --admins` 9/9 in 43 s (B sees A's parts on its car's copy, then without the spoiler), `freesaves` 17/17
 in 179 s; `data/proof/vice-city-vext-tuning-2026-11-30/`.
 
+`revc-orthros-cards-collections.patch` (2026-11-30) applies after `-plus-r28`'s thirty patches (checked on a fresh copy
+of the pinned sources, built; first written over `-plus-r26`'s, rebased on the new weapons' and the tuning's): the
+owner's wishes of 2026-11-30 for every grid — favourites, extensions, kinds by
+type, notes true of the vehicle, no underline under the tab shown ("Favourites and extensions" in the cards module's
+bullet below; the GARAGE's kinds and notes) —, all under `ORTHROS_EXTRAS`: `orthros_cards.h/.cpp` (API version 6: a
+card's place selected — an item may be shown twice —, the stars and their file, the badges, the "Extension" filter and
+its list, the module's headings), `orthros_mods.h/.cpp` (`data/orthros/extensions.dat`, `vehicles.dat`'s eighth field),
+`orthros_garage.cpp` (17 kinds by type, a vehicle's family by its type — never its kind —, the published audit, the
+list view's star), `orthros_dressing.cpp` and `mmo/mmo_skins.cpp` (a skin's extension, `skins.dat`'s `extension` lines),
+`orthros_arsenal.cpp` and `orthros_weapons.h/.cpp` (a weapon's extension, `weapons.dat`'s `ext=`; its "carried" note at
+its picture's bottom left), `orthros_extras.cpp` (a list's footer narrowed to one line). Nothing read at the start;
+`extensions.dat` and the favourites' file read at a grid's first opening. With the mods' folder of this recipe
+(`tools/re3/mods.py`: the kinds and extensions of `vice-city-orthros.json`'s fragments; an older folder's pack kinds still
+read, as tabs of their own): `data/installers/vice-city-mods/build/2026-11-30-r28-collections/` (the r27-tuning folder's
+files but `extensions.dat`, `vehicles.dat`, `skins.dat` and `weapons.dat`). Checked on dev builds of it (scratch server,
+SwiftShader at 1-8 frames a second, 1280 × 720, French): `mmo-check --scenario freecollections` 22/22 in 338 s (the
+garage's audit empty; helicopters and planes apart, the Air Ambulance without four-wheel drive, its VCS badge; a star
+clicked — the card kept in place, not chosen — and taken off from its favourites' copy; Space on three cards, the
+favourites first under "Tous"; the filter "Natif", then "VCS", X the next one; the dressing's filter and the fan-made
+outfits, a star; the arsenal's filter "SA", a star on the M4; the favourites' file in IndexedDB, the page reloaded: every
+star back), and the grids' scenarios as before — `freevehicles` 12/12, `freearsenal` 9/9, `freesearch` 11/11 (their
+checks brought to plus-r27's and plus-r28's: the arsenal's 85 weapons — the game's 33 among them, its search on "Natif"
+—, V's third view, the tuning; stars a run left taken off first); `data/proof/vice-city-cards-collections-2026-11-30/`.
+`mods.py check --game` (and every build) audits the added vehicles' kinds, notes and extensions (146: right). Seen once
+in five runs: the page stopped on "memory access out of bounds" in `malloc` while the streaming read a large model
+(`CStreaming::FinishLoadingLargeFile`, the grid's pictures being made after three stars), not seen again.
+
 `revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
 the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
 them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
@@ -1715,9 +1742,23 @@ the page starts it as any re3 version (no `modes`).
   pause menu.
 - **GARAGE** (D137, `src/extras/orthros_garage.cpp`), the 1 key (or its line in the help's list clicked; the `GARAGE`
   code until 2026-11-30): every vehicle of the game one drives — 100, the airport's train, the wrecked
-  Dodo, the police's piloted helicopter and the four remote-controlled toys left out — in 13 kinds (sports cars, muscle
-  cars, saloons and coupes, 4x4s, vans, trucks and buses, police/rescue/army, taxis, special, racing, motorbikes,
-  boats, helicopters and planes), sorted by the game's own names (its text: French names in French), over the game
+  Dodo, the police's piloted helicopter and the four remote-controlled toys left out — in 17 kinds by what a vehicle is,
+  never the pack it comes from (`revc-orthros-cards-collections.patch`, the owner's wish of 2026-11-30: "toutes les
+  voitures de course dans voitures de course, avion dans avion etc., pas de séparation en fonction du mod/extension"):
+  sports cars, muscle cars, saloons and coupes (limousines among them), classic cars (before the 1970s), 4x4s and
+  off-road (the quad too), vans and pick-ups, trucks and buses, race cars (the stadium's, the NASCAR stock cars, the
+  bangers, the go-kart), motorbikes, police, military vehicles, ambulances and fire trucks, taxis and services (armoured
+  vans, ice cream vans, hearses), carts and machines (golf cart, baggage tug, forklift, bulldozer, lawn mower), boats,
+  helicopters, planes — two-wheelers, boats, helicopters and planes by their type, whatever they are for (a police
+  helicopter a helicopter); cars and trucks by what they are for, else by their body; each vehicle in one. The game's own
+  in the garage's table (`builtinVehicles`), an added one's by its `vehicles.dat` line (its recipe fragment's `kind`).
+  A vehicle's family — what its figures and notes are — comes from its type (its definition's and its handling's flags:
+  the game's helicopters are "car"s flying by their handling, the Skimmer a boat that flies), never from its kind: in
+  r26 the VCS helicopters, in a pack's kind, showed land figures and "4 roues motrices" (copied from a car's handling's
+  drive) — four-wheel drive and sand now told of land vehicles only. The engine publishes `garage.audit` (each vehicle
+  its data contradict: a type its kind does not take, four-wheel drive or sand off the land, a siren, the ice cream
+  tune, an armoured van's or a water cannon the game's code does not give it — its model's or its role's —, the army's
+  note out of the military kind): empty. Sorted by the game's own names (its text: French names in French), over the game
   paused as the help's list is (the same list machinery: a `List` that draws itself — `draw`, `key`, `click`, `wheel`,
   `closed`). Two views, switched with V or the "View: Grid | List" buttons at the top left, the view, the tab and the
   order kept for the session (`revc-orthros-garage-grid.patch`, a trial of the grid asked by the owner on 2026-11-29) —
@@ -1876,6 +1917,43 @@ the page starts it as any re3 version (no `modes`).
   and "méca" in DRESSING (its é sent as an AZERTY's 2 key: the dressing stays open; the mechanic alone; Esc, Esc), Ctrl+F
   and "fusil" in ARSENAL (seven shotguns and rifles from every kind, "fusilx" nothing, Backspace, Right and Enter give
   the second, the grid open; Esc, Esc).
+  **Favourites and extensions** in every grid since `revc-orthros-cards-collections.patch` (API version 6, 2026-11-30,
+  the owner: "un badge, en haut à gauche de chaque carte, qui dit de quelle extension ça fait partie", "un nouveau filtre
+  par extension, où 'tout' est sélectionné de base", "une petite étoile en haut à droite de chaque carte", "favoris, qui
+  devra être la première catégorie affichée quand on appuie sur 'tous'"), the module's — a caller tells each item's id
+  and the grid's name in the favourites' file (`Spec::id`, `Spec::favourites`) and each item's extension
+  (`Spec::extension`: an id of `data/orthros/extensions.dat`, its data's — `vehicles.dat`'s eighth field, `skins.dat`'s,
+  `weapons.dat`'s `ext=` —, never a model's name in the code). GARAGE, DRESSING and ARSENAL have both:
+  - **The star**, at each card's picture's top right: a click puts it or takes it off without choosing the card (the
+    card clicked kept where it is on the screen, the cards built again under it); Space — or `*`, the keypad's too — on
+    the selected card (Space is not one of the grids' letters — C, S, V, G, F —, nor a window's key — 0-3, 9, Tab —; the
+    search field, focused, writes it). The garage's list view: Space on its vehicle, a star before its name.
+  - **The favourites** under the first tab ("All"/"Tous", "Toutes"), first, under a heading of their own (a gold star,
+    "Favourites"/"Favoris"), in the order shown; each item also in its kind — two cards, one item: the selection is a
+    card's place (`Grid::at`), lit once —; taken off either copy, it leaves both. A heading of the first tab's name
+    after them when the order has none of its own (sorted by speed, by damage). Under another tab, the stars only.
+  - **Kept** in the player's profile: `userfiles/orthros_favourites.txt` ("<grid> <id>" a line, every grid's; read at a
+    grid's first opening, written at each star, an id the grid does not know kept), a file the engine writes as its
+    settings, so the page keeps it in the browser and on the account (`profile-keeper.js`: saved once the engine closes
+    it) — solo, the free mode and the shared world alike (one profile).
+  - **The badge**, at each card's picture's top left: its extension's short name (`extensions.dat`'s badge: VCS, LCS, SA,
+    Warriors, Bully, Réelle, HD, Mod… — the HUD's blue line under it, on the menus' dark ground); none for the game's own.
+  - **The filter** "Extension :" after the choices (before the search field), "Tout" at first: a button — the option in
+    force, its badge's name, an arrow —, green when one extension is chosen; a click opens its list over the grid (each
+    option's full name and its items' number: Tout, Natif — the game's own —, then each extension of the grid's items in
+    `extensions.dat`'s order; Up/Down, Enter, Esc while it is open; a click elsewhere closes it), X (Shift+X) the next
+    (previous) option. One extension shown, in every tab: with the tab, the choices (the order, DRESSING's men/women)
+    and the search as they are — they narrow it further, the search's "elsewhere" counting what the filter hides —, the
+    favourites' heading too; a tab without any of it gives way to "All" when the extension is chosen; kept for the
+    session as the tab. Shown when the grid's items come from two of them at least.
+  - **No underline** under the tab shown (the owner: "des underscores autour du nom de la catégorie, pas utile, la
+    coloration suffit"): pink, as before; the search field's focus keeps its line. The headings' line (a rule across
+    the grid under each kind's name) moved under their letters: touching them, the spaces between their words showed
+    as underscores too ("muscle_cars").
+  Published: each card `[name, l, t, r, b, favourite, extension, [star l, t, r, b]]`, `first` (the cards' first items, a
+  heading "#favourites", "#all" or the caller's "#<id>"), `favourites`, `filter` {value, shown, open, button,
+  options [[value, count, l, t, r, b]…]}. The footer: "Espace : favori", "X : extension" after "F : rechercher" (a list's
+  footer narrowed to one line). Checked with `mmo-check --scenario freecollections` (alone, the free mode: below).
 - **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch; its cards 1.3
   times larger since `revc-orthros-dressing-fix.patch`, the owner's wish: 99 x 125 units at least, the picture 94
   high, two lines and their headings on a screen — its own `Cards::Spec` sizes, the garage's and the arsenal's
@@ -2583,13 +2661,22 @@ files: without them the game as it is):
   by the mod's when loaded (`CTxdStore::LoadTxd`).
 - `data/orthros/text.dat` (`KEY|English|French`, UTF-8): the texts the game's text files lack — the added vehicles'
   names, under their definitions' game names —, asked for as the game's (`CText::Get` → `OrthrosExtras::Text`).
+- `data/orthros/extensions.dat` (`extension|id|badge en|badge fr|name en|name fr`, since
+  `revc-orthros-cards-collections.patch`): the games and packs the added items come from — the grids' badges and their
+  "Extension" filter (orthros_cards.h), in the filter's order; an item of none is the game's own. Written from the
+  recipe's `extensions` (its fragments' merged, an id once).
 - `data/orthros/vehicles.dat`: the garage's added kinds (`kind|id|tab en|tab fr|heading en|heading fr`) and vehicles
-  (`vehicle|model|kind|sound|notes`): the garage lists the game's 100 vehicles, then these (its table is no longer
-  fixed: `MAX_VEHICLES`, the tabs up to 24 — `Cards::MAX_TABS`), each in one of its kinds (`sport`, `muscle`, `saloon`,
-  `suv`, `van`, `truck`, `service`, `taxi`, `special`, `race`, `bike`, `boat`, `air`) or an added one, its notes the
-  garage's own ids (`siren`, `army`…); an added vehicle makes the sounds of the original it names (the audio's tables
+  (`vehicle|model|kind|sound|notes|role|patrol|extension`): the garage lists the game's 100 vehicles, then these (its
+  table is no longer fixed: `MAX_VEHICLES`, the tabs up to 24 — `Cards::MAX_TABS`), each in one of its kinds — what it
+  is, since `revc-orthros-cards-collections.patch`: `sport`, `muscle`, `saloon`, `classic`, `suv`, `van`, `truck`,
+  `race`, `bike`, `police`, `military`, `emergency`, `service`, `utility`, `boat`, `heli`, `plane` (before it: `air`, a
+  helicopter's or a plane's by its type, `taxi` the services', `special` the machines'), or an added one (a `kind`
+  line, its own tab; one of the garage's ids there is no second tab) —, its notes the garage's own ids (`siren`,
+  `army`…: `mods.py` refuses one not true of it), its role and patrol (the more cars', `orthros_vehicles.h`), its
+  extension (an id of `extensions.dat`); an added vehicle makes the sounds of the original it names (the audio's tables
   have the game's vehicles only: `OrthrosMods::SoundModel` in `cAudioManager::ProcessVehicle`).
-- `data/orthros/skins.dat` (`skin|model|category|m or f|English|French`): skins added to the shared list
+- `data/orthros/skins.dat` (`skin|model|category|m or f|English|French|extension`; `extension|model|extension` for a
+  game's skin a mod replaced — the HD pedestrians —: the dressing's badge and filter): skins added to the shared list
   (`mmo_skins.cpp`: the dressing, the lobby's picker, the inventory) — special models (a DFF in a mods' image without an
   IDE entry, worn by name as Tommy's outfits are); an added outfit of Tommy's comes after the game's twelve, named by
   its own texts. The skins' module reads the models from the mods' images too (their directories read as gta3.dir's,
@@ -2646,8 +2733,13 @@ git history by `tools/re3/mods/vext_tuning_archive.py` — "Vice Extended's tuni
 replaced model or dictionary: a file of an image (`images[].files`: `{from: "<source>:<path in the archive>"}`, globs
 allowed); an added vehicle: an entry of `vehicles.added` (model name, a free number, its DFF, TXD and collision — the
 entry renamed to the model —, its IDE line's fields from its type on, its handling line(s) if its own, its colours,
-English and French names, garage kind, sound, notes); an added skin: `skins`; a texture of a dictionary the game reads
-whole (HUD, particles): `txds[].take`. Build, copy, restart nothing (the server lists the version's tree again when it
+English and French names, garage kind — what it is, one of the garage's (`mods.py`'s `KINDS`: never the pack's name) —,
+extension — the game or pack it comes from, an id of the recipe's `extensions` (a new one declared there: its badge's
+short name and its full name, English and French) —, sound, notes); an added skin: `skins` (its `extension` too; an
+image's replaced pedestrians: their file entry's `extension`); a texture of a dictionary the game reads
+whole (HUD, particles): `txds[].take`. `mods.py check --game` (and every build) refuses a kind that does not take the
+vehicle's type (a helicopter among the cars…), a note not true of it (a siren without a siren's role…) or an extension not
+declared. Build, copy, restart nothing (the server lists the version's tree again when it
 changes); the engine is not rebuilt.
 
 **What is installed** (2026-11-30):
@@ -2769,9 +2861,11 @@ downloaded when the mods are built (`mods.py build`, above: the same command; a 
 - **Colours**: the real cars', from palettes of the time (sports, Ferrari, Lamborghini, executive, family, muscle,
   Japanese, trucks) as the game palette's nearest; a role's vehicle the original's (`carcols.dat`).
 - **Names**: the cars' own, English and French (`text.dat`, keys `OC…`).
-- **The garage**: the real cars in the mods' "Real cars" kind, the other games' in one kind each — LCS, SA, Warriors,
-  Bully (`vehicles.dat`'s kinds: the tabs after the game's) —, their notes the role's (siren, armoured van, the ice cream
-  van's tune).
+- **The garage**: each vehicle's kind — what it is (sports car, saloon, van, police, race car…) — and its extension —
+  the game or pack it comes from: `real` (the real cars), `lcs`, `sa`, `warriors`, `bully` — in its fragment's entry
+  (`kind`, `extension`, written by the tool into `vehicles.dat`; until `revc-orthros-cards-collections.patch` the real
+  cars and each game had a kind of their own, a tab after the game's), their notes the role's (siren, armoured van, the
+  ice cream van's tune).
 - **Roles** (`revc-orthros-more-cars.patch`, `src/extras/orthros_vehicles.h/.cpp`): the game tells its police cars,
   taxis, ambulances, fire trucks, armoured vans and ice cream van by their model numbers; an added vehicle with a role
   (`vehicles.dat`'s sixth field, a vanilla vehicle's name) is told there as that one (`VEHICLE_ROLE`): its siren and its

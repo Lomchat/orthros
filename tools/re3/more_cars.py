@@ -5,7 +5,8 @@ the recipe includes it.
 
 The fragment says, for each added vehicle, the mod archive it comes from (an installer folder of
 data/installers/vice-city-mods/ and its receipt's sha256), the files in it, the Vice City vehicle the mod was made to
-replace, its real figures, names, colours, garage kind, traffic class, role. `fragment` reads them and the game's own
+replace, its real figures, names, colours, garage kind (what it is) and extension (the pack or game it comes from),
+traffic class, role. `fragment` reads them and the game's own
 files (read only: gta3.img for the replaced vehicles' models, vehicles.col for their collisions, handling.cfg,
 default.ide and carcols.dat), writes into a new scratch folder
 
@@ -17,8 +18,8 @@ default.ide and carcols.dat), writes into a new scratch folder
   models/orthros-more-cars-generic.txd  the textures other games keep in a shared dictionary (San Andreas' vehicle.txd):
                                       laid over the game's generic one (TEXDICTION), found by any model lacking them
 
-and returns the part of the recipe mods.py merges: sources, files, texdictions, images, vehicles (kinds and added —
-IDE fields, handling lines, colours as the game palette's nearest, names, kind, sound, notes, role and patrol).
+and returns the part of the recipe mods.py merges: sources, files, texdictions, images, vehicles (added — IDE fields,
+handling lines, colours as the game palette's nearest, names, kind, extension, sound, notes, role and patrol).
 
 The archives are untrusted data: read with the system's libarchive into memory, nothing in them executed; the models
 rewritten only through a RenderWare chunk parser. The same inputs give the same files (no time, no randomness).
@@ -432,14 +433,6 @@ def handling_line(v, game):
     if 'com' in h: setf(5, h['com'][0]); setf(6, h['com'][1]); setf(7, h['com'][2])
     return ' '.join(w[:33])
 
-# the vehicles of other games: a garage kind each (the mods' recipe's own kinds: VCS, the real cars)
-ORIGIN_NOTES = {'lcs': 'lcs', 'sa': 'sa', 'warriors': 'warriors', 'bully': 'bully'}
-KINDS = [['real', 'Real cars', 'Réelles', 'Real cars', 'Voitures réelles'],
-         ['lcs', 'LCS', 'LCS', 'Liberty City Stories', 'Liberty City Stories'],
-         ['sa', 'SA', 'SA', 'San Andreas', 'San Andreas'],
-         ['warriors', 'Warriors', 'Warriors', 'The Warriors', 'The Warriors'],
-         ['bully', 'Bully', 'Bully', 'Bully', 'Bully']]
-
 def nearest(game, rgb):
     """The game palette's colour nearest an RGB one (its index)."""
     return min(range(len(game.colours)), key=lambda i: sum((game.colours[i][k] - rgb[k]) ** 2 for k in range(3)))
@@ -524,14 +517,13 @@ def fragment(spec, installers, game_base, out, only=()):
         elif v.get('baseColours'): cc = game.rgb_pairs(game.carcols[v['baseColours']])
         else: cc = v.get('colours') or spec['palettes'][v.get('palette', 'family80')]
         cc = cc[:8]
-        # (the mods' recipe: the real cars in its "real" kind, the other games' in a kind each, the colours the game
-        # palette's nearest — the mods' carcols.dat is the game's with the added lines)
-        origin = v.get('origin')
+        # (the mods' recipe: its kind — what it is — and its extension — where it comes from — the fragment's, the
+        # colours the game palette's nearest — the mods' carcols.dat is the game's with the added lines)
         added.append({'model': m, 'id': v['id'], 'image': 'vehicles', 'dff': f'more-cars:models/{m}.dff', 'txd': f'more-cars:models/{m}.txd',
                       'col': {'from': 'more-cars:models/coll/orthros-more-cars.col', 'name': m}, 'ide': ', '.join(line[3:]),
                       'handling': [handling_line(v, game)] + ([v['bikeLine']] if v.get('bikeLine') else []),
                       'carcols': ' '.join(f'{nearest(game, p[:3])},{nearest(game, p[3:])}' for p in cc),
-                      'name': {'en': v['name'][0], 'fr': v['name'][1]}, 'kind': ORIGIN_NOTES.get(origin, 'real'),
+                      'name': {'en': v['name'][0], 'fr': v['name'][1]}, 'kind': v['kind'], 'extension': v['extension'],
                       'sound': v.get('role') or v['ide'], 'notes': ','.join(v.get('notes', [])),
                       **({'role': v['role'], 'patrol': bool(v.get('patrol'))} if v.get('role') else {}),
                       # (a heavy dictionary lightened by the mods' tool, as its Probe V12's: textures above 512 pixels
@@ -545,7 +537,7 @@ def fragment(spec, installers, game_base, out, only=()):
                                                        'sha256': spec['sources'][k]['sha256'],
                                                        'page': spec['sources'][k].get('page')} for k in used}}},
             'images': [{'name': 'vehicles', 'files': []}],
-            'vehicles': {'kinds': KINDS, 'added': added}}
+            'vehicles': {'added': added}}
     if generic:
         chunks = [generic[n][0] for n in sorted(generic)]
         open(os.path.join(out, 'models/orthros-more-cars-generic.txd'), 'wb').write(txd_of(chunks, list(generic.values())[0][1]))

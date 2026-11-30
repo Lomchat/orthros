@@ -729,7 +729,8 @@
    "name": "peds",
    "files": [
     {
-     "from": "hd-peds-african-american-women:Pack 1 women/*.dff"
+     "from": "hd-peds-african-american-women:Pack 1 women/*.dff",
+     "extension": "hdpeds"
     },
     {
      "from": "hd-peds-african-american-women:Pack 1 women/*.txd",
@@ -740,7 +741,8 @@
      }
     },
     {
-     "from": "hd-peds-african-american-men:Pack 1 Men/*.dff"
+     "from": "hd-peds-african-american-men:Pack 1 Men/*.dff",
+     "extension": "hdpeds"
     },
     {
      "from": "hd-peds-african-american-men:Pack 1 Men/*.txd",
@@ -751,7 +753,8 @@
      }
     },
     {
-     "from": "hd-peds-latin-japanese-1:Pack 2 Women/*.dff"
+     "from": "hd-peds-latin-japanese-1:Pack 2 Women/*.dff",
+     "extension": "hdpeds"
     },
     {
      "from": "hd-peds-latin-japanese-1:Pack 2 Women/*.txd",
@@ -762,7 +765,8 @@
      }
     },
     {
-     "from": "hd-peds-latin-japanese-2:Pack 2 Men/*.dff"
+     "from": "hd-peds-latin-japanese-2:Pack 2 Men/*.dff",
+     "extension": "hdpeds"
     },
     {
      "from": "hd-peds-latin-japanese-2:Pack 2 Men/*.txd",
@@ -773,7 +777,8 @@
      }
     },
     {
-     "from": "hd-peds-white:Pack 3 Men/*.dff"
+     "from": "hd-peds-white:Pack 3 Men/*.dff",
+     "extension": "hdpeds"
     },
     {
      "from": "hd-peds-white:Pack 3 Men/*.txd",
@@ -784,7 +789,8 @@
      }
     },
     {
-     "from": "hd-peds-cortez-crew:Cortez Crew/*.dff"
+     "from": "hd-peds-cortez-crew:Cortez Crew/*.dff",
+     "extension": "hdpeds"
     },
     {
      "from": "hd-peds-cortez-crew:Cortez Crew/*.txd",
@@ -812,7 +818,8 @@
    "name": {
     "en": "Tommy (LCS suit)",
     "fr": "Tommy (Costume LCS)"
-   }
+   },
+   "extension": "mods"
   },
   {
    "model": "plyopen",
@@ -824,7 +831,8 @@
    "name": {
     "en": "Tommy (Open outfit)",
     "fr": "Tommy (Tenue ouverte)"
-   }
+   },
+   "extension": "mods"
   },
   {
    "model": "plysmart",
@@ -836,7 +844,8 @@
    "name": {
     "en": "Tommy (Smart suit)",
     "fr": "Tommy (Costume chic)"
-   }
+   },
+   "extension": "mods"
   },
   {
    "model": "plyrepo",
@@ -848,7 +857,8 @@
    "name": {
     "en": "Tommy (Repo man)",
     "fr": "Tommy (Dépanneur)"
-   }
+   },
+   "extension": "mods"
   },
   {
    "model": "plyvint",
@@ -860,29 +870,73 @@
    "name": {
     "en": "Tommy (Vintage suit)",
     "fr": "Tommy (Costume vintage)"
-   }
+   },
+   "extension": "mods"
   }
  ],
- "vehicles": {
-  "kinds": [
-   [
-    "vcs",
-    "VCS",
-    "VCS",
-    "Vice City Stories",
-    "Vice City Stories"
-   ],
-   [
-    "real",
-    "Real cars",
-    "Réelles",
-    "Real cars",
-    "Voitures réelles"
-   ]
+ "extensions": [
+  [
+   "vcs",
+   "VCS",
+   "VCS",
+   "Vice City Stories",
+   "Vice City Stories"
   ],
+  [
+   "lcs",
+   "LCS",
+   "LCS",
+   "Liberty City Stories",
+   "Liberty City Stories"
+  ],
+  [
+   "sa",
+   "SA",
+   "SA",
+   "San Andreas",
+   "San Andreas"
+  ],
+  [
+   "warriors",
+   "Warriors",
+   "Warriors",
+   "The Warriors",
+   "The Warriors"
+  ],
+  [
+   "bully",
+   "Bully",
+   "Bully",
+   "Bully",
+   "Bully"
+  ],
+  [
+   "real",
+   "Real",
+   "Réelle",
+   "Real cars",
+   "Voitures réelles"
+  ],
+  [
+   "hdpeds",
+   "HD",
+   "HD",
+   "HD pedestrians",
+   "Piétons HD"
+  ],
+  [
+   "mods",
+   "Mod",
+   "Mod",
+   "Fan-made mods",
+   "Créations de fans"
+  ]
+ ],
+ "vehicles": {
   "added": [
    {
     "model": "vcspolar",
+    "extension": "vcs",
     "id": 6000,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Polaris V8/lovefist.dff",
@@ -900,12 +954,13 @@
      "en": "Polaris V8",
      "fr": "Polaris V8"
     },
-    "kind": "vcs",
+    "kind": "muscle",
     "sound": "sabre",
     "notes": ""
    },
    {
     "model": "vcsammo",
+    "extension": "vcs",
     "id": 6001,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Barracks OL Ammotruck/barracks.dff",
@@ -921,12 +976,13 @@
      "en": "Barracks OL Ammo Truck",
      "fr": "Barracks OL munitions"
     },
-    "kind": "vcs",
+    "kind": "military",
     "sound": "barracks",
     "notes": "army"
    },
    {
     "model": "vcsdozer",
+    "extension": "vcs",
     "id": 6002,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Bulldozer/packer.dff",
@@ -944,12 +1000,13 @@
      "en": "Bulldozer",
      "fr": "Bulldozer"
     },
-    "kind": "vcs",
+    "kind": "utility",
     "sound": "packer",
     "notes": ""
    },
    {
     "model": "vcsfork",
+    "extension": "vcs",
     "id": 6003,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Forklift/spand.dff",
@@ -967,12 +1024,13 @@
      "en": "Forklift",
      "fr": "Chariot élévateur"
     },
-    "kind": "vcs",
+    "kind": "utility",
     "sound": "caddy",
     "notes": ""
    },
    {
     "model": "vcsstrf",
+    "extension": "vcs",
     "id": 6004,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Streetfighter/pcj600.dff",
@@ -991,12 +1049,13 @@
      "en": "Streetfighter",
      "fr": "Streetfighter"
     },
-    "kind": "vcs",
+    "kind": "bike",
     "sound": "pcj600",
     "notes": ""
    },
    {
     "model": "vcsvento",
+    "extension": "vcs",
     "id": 6005,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Ventoso/pizzaboy.dff",
@@ -1012,12 +1071,13 @@
      "en": "Ventoso",
      "fr": "Ventoso"
     },
-    "kind": "vcs",
+    "kind": "bike",
     "sound": "faggio",
     "notes": ""
    },
    {
     "model": "vcswgrn",
+    "extension": "vcs",
     "id": 6006,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/WinterGreen/freeway.dff",
@@ -1033,12 +1093,13 @@
      "en": "WinterGreen",
      "fr": "WinterGreen"
     },
-    "kind": "vcs",
+    "kind": "bike",
     "sound": "freeway",
     "notes": ""
    },
    {
     "model": "vcswgrnp",
+    "extension": "vcs",
     "id": 6007,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/VCPD WinterGreen/pizzaboy.dff",
@@ -1054,12 +1115,13 @@
      "en": "VCPD WinterGreen",
      "fr": "WinterGreen de la VCPD"
     },
-    "kind": "vcs",
+    "kind": "bike",
     "sound": "freeway",
     "notes": ""
    },
    {
     "model": "vcsviol",
+    "extension": "vcs",
     "id": 6008,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Violator/jetmax.dff",
@@ -1075,12 +1137,13 @@
      "en": "Violator",
      "fr": "Violator"
     },
-    "kind": "vcs",
+    "kind": "boat",
     "sound": "jetmax",
     "notes": ""
    },
    {
     "model": "vcsyola",
+    "extension": "vcs",
     "id": 6009,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Yola/coastg.dff",
@@ -1099,12 +1162,13 @@
      "en": "Yola",
      "fr": "Yola"
     },
-    "kind": "vcs",
+    "kind": "boat",
     "sound": "coastg",
     "notes": ""
    },
    {
     "model": "vcsambul",
+    "extension": "vcs",
     "id": 6010,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Air Ambulance/vcnmav.dff",
@@ -1120,12 +1184,13 @@
      "en": "Air Ambulance",
      "fr": "Hélico ambulance"
     },
-    "kind": "vcs",
+    "kind": "heli",
     "sound": "vcnmav",
     "notes": ""
    },
    {
     "model": "vcsarmad",
+    "extension": "vcs",
     "id": 6011,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Armadillo/maverick.dff",
@@ -1141,12 +1206,13 @@
      "en": "Armadillo",
      "fr": "Armadillo"
     },
-    "kind": "vcs",
+    "kind": "heli",
     "sound": "maverick",
     "notes": ""
    },
    {
     "model": "vcswilli",
+    "extension": "vcs",
     "id": 6012,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Little Willie/sparrow.dff",
@@ -1165,12 +1231,13 @@
      "en": "Little Willie",
      "fr": "Little Willie"
     },
-    "kind": "vcs",
+    "kind": "heli",
     "sound": "sparrow",
     "notes": ""
    },
    {
     "model": "vcschopp",
+    "extension": "vcs",
     "id": 6013,
     "image": "vehicles",
     "dff": "vcs-vehicles-full-pack:GTA VCS Exclusive vehicles for aditional manual replace on any model/Chopper Flyable/polmav.dff",
@@ -1186,12 +1253,13 @@
      "en": "VCPD Chopper",
      "fr": "Hélico de la VCPD"
     },
-    "kind": "vcs",
+    "kind": "heli",
     "sound": "polmav",
-    "notes": "siren"
+    "notes": ""
    },
    {
     "model": "rmerw123",
+    "extension": "real",
     "id": 6014,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/admiral.dff",
@@ -1209,12 +1277,13 @@
      "en": "Mercedes-Benz W123",
      "fr": "Mercedes-Benz W123"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "admiral",
     "notes": ""
    },
    {
     "model": "rpolara",
+    "extension": "real",
     "id": 6015,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/glendale.dff",
@@ -1232,12 +1301,13 @@
      "en": "Dodge Polara (1961)",
      "fr": "Dodge Polara (1961)"
     },
-    "kind": "real",
+    "kind": "classic",
     "sound": "glendale",
     "notes": ""
    },
    {
     "model": "rolds88",
+    "extension": "real",
     "id": 6016,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/oceanic.dff",
@@ -1255,12 +1325,13 @@
      "en": "Oldsmobile 88 (1955)",
      "fr": "Oldsmobile 88 (1955)"
     },
-    "kind": "real",
+    "kind": "classic",
     "sound": "oceanic",
     "notes": ""
    },
    {
     "model": "rfifthav",
+    "extension": "real",
     "id": 6017,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/greenwoo.dff",
@@ -1278,12 +1349,13 @@
      "en": "Chrysler Fifth Avenue (1986)",
      "fr": "Chrysler Fifth Avenue (1986)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "greenwoo",
     "notes": ""
    },
    {
     "model": "rnovawag",
+    "extension": "real",
     "id": 6018,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/peren.dff",
@@ -1301,12 +1373,13 @@
      "en": "Chevrolet Nova Wagon (1963)",
      "fr": "Chevrolet Nova break (1963)"
     },
-    "kind": "real",
+    "kind": "classic",
     "sound": "peren",
     "notes": ""
    },
    {
     "model": "rcaprice",
+    "extension": "real",
     "id": 6019,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/regina.dff",
@@ -1324,12 +1397,13 @@
      "en": "Chevrolet Caprice Classic Wagon (1984)",
      "fr": "Chevrolet Caprice Classic break (1984)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "regina",
     "notes": ""
    },
    {
     "model": "rbmwe28",
+    "extension": "real",
     "id": 6020,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/sentinel.dff",
@@ -1347,12 +1421,13 @@
      "en": "BMW 5 Series (E28)",
      "fr": "BMW Série 5 (E28)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "sentinel",
     "notes": ""
    },
    {
     "model": "rbmwm5",
+    "extension": "real",
     "id": 6021,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/sentxs.dff",
@@ -1370,12 +1445,13 @@
      "en": "BMW M5 (E28)",
      "fr": "BMW M5 (E28)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "sentxs",
     "notes": ""
    },
    {
     "model": "rlincoln",
+    "extension": "real",
     "id": 6022,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/washing.dff",
@@ -1393,12 +1469,13 @@
      "en": "Lincoln Continental (1985)",
      "fr": "Lincoln Continental (1985)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "washing",
     "notes": ""
    },
    {
     "model": "rdeville",
+    "extension": "real",
     "id": 6023,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/stretch.dff",
@@ -1416,12 +1493,13 @@
      "en": "Cadillac DeVille Stretch (1979)",
      "fr": "Cadillac DeVille limousine (1979)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "stretch",
     "notes": ""
    },
    {
     "model": "rhearse",
+    "extension": "real",
     "id": 6024,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:BONUS/EPISODE 1 HOTFIX/romero.dff",
@@ -1439,12 +1517,13 @@
      "en": "Buick Superior Hearse (1986)",
      "fr": "Corbillard Buick Superior (1986)"
     },
-    "kind": "real",
+    "kind": "service",
     "sound": "romero",
     "notes": ""
    },
    {
     "model": "rhondcrx",
+    "extension": "real",
     "id": 6025,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Honda CRX/blistac.dff",
@@ -1462,12 +1541,13 @@
      "en": "Honda CRX (1986)",
      "fr": "Honda CRX (1986)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "blistac",
     "notes": ""
    },
    {
     "model": "rcadeldo",
+    "extension": "real",
     "id": 6026,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Cadillac Eldorado/esperant.dff",
@@ -1485,12 +1565,13 @@
      "en": "Cadillac Eldorado (1976)",
      "fr": "Cadillac Eldorado (1976)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "esperant",
     "notes": ""
    },
    {
     "model": "rmerceig",
+    "extension": "real",
     "id": 6027,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Mercury Eight Coupe/hermes.dff",
@@ -1508,12 +1589,13 @@
      "en": "Mercury Eight Coupe (1950)",
      "fr": "Mercury Eight Coupé (1950)"
     },
-    "kind": "real",
+    "kind": "classic",
     "sound": "hermes",
     "notes": ""
    },
    {
     "model": "rbuickri",
+    "extension": "real",
     "id": 6028,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Buick Riviera/idaho.dff",
@@ -1531,12 +1613,13 @@
      "en": "Buick Riviera (1975)",
      "fr": "Buick Riviera (1975)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "idaho",
     "notes": ""
    },
    {
     "model": "rdodarie",
+    "extension": "real",
     "id": 6029,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Dodge Aries K Coupe/manana.dff",
@@ -1554,12 +1637,13 @@
      "en": "Dodge Aries K Coupe (1981)",
      "fr": "Dodge Aries K Coupé (1981)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "manana",
     "notes": ""
    },
    {
     "model": "rcutlass",
+    "extension": "real",
     "id": 6030,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Oldsmobile Cutlass S & 442/sabre.dff",
@@ -1577,12 +1661,13 @@
      "en": "Oldsmobile Cutlass S (1972)",
      "fr": "Oldsmobile Cutlass S (1972)"
     },
-    "kind": "real",
+    "kind": "muscle",
     "sound": "sabre",
     "notes": ""
    },
    {
     "model": "rcut442",
+    "extension": "real",
     "id": 6031,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Oldsmobile Cutlass S & 442/sabretur.dff",
@@ -1600,12 +1685,13 @@
      "en": "Oldsmobile Cutlass 442 (1972)",
      "fr": "Oldsmobile Cutlass 442 (1972)"
     },
-    "kind": "real",
+    "kind": "muscle",
     "sound": "sabretur",
     "notes": ""
    },
    {
     "model": "rcutconv",
+    "extension": "real",
     "id": 6032,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Oldsmobile Cutlass Convertible/stallion.dff",
@@ -1623,12 +1709,13 @@
      "en": "Oldsmobile Cutlass Convertible (1969)",
      "fr": "Oldsmobile Cutlass cabriolet (1969)"
     },
-    "kind": "real",
+    "kind": "muscle",
     "sound": "stallion",
     "notes": ""
    },
    {
     "model": "rmercoug",
+    "extension": "real",
     "id": 6033,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Mercury Cougar/virgo.dff",
@@ -1646,12 +1733,13 @@
      "en": "Mercury Cougar (1978)",
      "fr": "Mercury Cougar (1978)"
     },
-    "kind": "real",
+    "kind": "saloon",
     "sound": "virgo",
     "notes": ""
    },
    {
     "model": "rimpala",
+    "extension": "real",
     "id": 6034,
     "image": "vehicles",
     "dff": "reimagined-ep2-coupes:Chevrolet Impala/voodoo.dff",
@@ -1669,12 +1757,13 @@
      "en": "Chevrolet Impala (1959)",
      "fr": "Chevrolet Impala (1959)"
     },
-    "kind": "real",
+    "kind": "classic",
     "sound": "voodoo",
     "notes": ""
    },
    {
     "model": "rdelorea",
+    "extension": "real",
     "id": 6035,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:DeLorean DMC-12/deluxo.dff",
@@ -1692,12 +1781,13 @@
      "en": "DeLorean DMC-12",
      "fr": "DeLorean DMC-12"
     },
-    "kind": "real",
+    "kind": "sport",
     "sound": "deluxo",
     "notes": ""
    },
    {
     "model": "rvette",
+    "extension": "real",
     "id": 6036,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Chevrolet Corvette C4/banshee.dff",
@@ -1715,12 +1805,13 @@
      "en": "Chevrolet Corvette C4",
      "fr": "Chevrolet Corvette C4"
     },
-    "kind": "real",
+    "kind": "sport",
     "sound": "banshee",
     "notes": ""
    },
    {
     "model": "rtestaro",
+    "extension": "real",
     "id": 6037,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Ferrari Testarossa/cheetah.dff",
@@ -1738,12 +1829,13 @@
      "en": "Ferrari Testarossa",
      "fr": "Ferrari Testarossa"
     },
-    "kind": "real",
+    "kind": "sport",
     "sound": "cheetah",
     "notes": ""
    },
    {
     "model": "r911targ",
+    "extension": "real",
     "id": 6038,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Porsche 911 Carrera Targa/comet.dff",
@@ -1761,12 +1853,13 @@
      "en": "Porsche 911 Carrera Targa",
      "fr": "Porsche 911 Carrera Targa"
     },
-    "kind": "real",
+    "kind": "sport",
     "sound": "comet",
     "notes": ""
    },
    {
     "model": "rtransam",
+    "extension": "real",
     "id": 6039,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Pontiac Firebird Trans Am/pheonix.dff",
@@ -1784,12 +1877,13 @@
      "en": "Pontiac Firebird Trans Am",
      "fr": "Pontiac Firebird Trans Am"
     },
-    "kind": "real",
+    "kind": "muscle",
     "sound": "pheonix",
     "notes": ""
    },
    {
     "model": "rcountac",
+    "extension": "real",
     "id": 6040,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Lamborghini Countach LP5000/infernus.dff",
@@ -1807,12 +1901,13 @@
      "en": "Lamborghini Countach LP5000",
      "fr": "Lamborghini Countach LP5000"
     },
-    "kind": "real",
+    "kind": "sport",
     "sound": "infernus",
     "notes": ""
    },
    {
     "model": "rdaytona",
+    "extension": "real",
     "id": 6041,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Ferrari 365 Daytona Spyder/stinger.dff",
@@ -1830,12 +1925,13 @@
      "en": "Ferrari 365 Daytona Spyder",
      "fr": "Ferrari 365 Daytona Spyder"
     },
-    "kind": "real",
+    "kind": "sport",
     "sound": "stinger",
     "notes": ""
    },
    {
     "model": "rnascar1",
+    "extension": "real",
     "id": 6042,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:NASCARs/hotring.dff",
@@ -1853,12 +1949,13 @@
      "en": "NASCAR stock car",
      "fr": "Stock-car NASCAR"
     },
-    "kind": "real",
+    "kind": "race",
     "sound": "hotring",
     "notes": ""
    },
    {
     "model": "rnascar2",
+    "extension": "real",
     "id": 6043,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:NASCARs/hotrina.dff",
@@ -1874,12 +1971,13 @@
      "en": "NASCAR stock car (2)",
      "fr": "Stock-car NASCAR (2)"
     },
-    "kind": "real",
+    "kind": "race",
     "sound": "hotrina",
     "notes": ""
    },
    {
     "model": "rnascar3",
+    "extension": "real",
     "id": 6044,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:NASCARs/hotrinb.dff",
@@ -1895,12 +1993,13 @@
      "en": "NASCAR stock car (3)",
      "fr": "Stock-car NASCAR (3)"
     },
-    "kind": "real",
+    "kind": "race",
     "sound": "hotrinb",
     "notes": ""
    },
    {
     "model": "rbanger1",
+    "extension": "real",
     "id": 6045,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Bloodring Bangers/bloodra.dff",
@@ -1918,12 +2017,13 @@
      "en": "Oldsmobile 88 (derby)",
      "fr": "Oldsmobile 88 (derby)"
     },
-    "kind": "real",
+    "kind": "race",
     "sound": "bloodra",
     "notes": ""
    },
    {
     "model": "rbanger2",
+    "extension": "real",
     "id": 6046,
     "image": "vehicles",
     "dff": "reimagined-ep3-sports-race:Bloodring Bangers/bloodrb.dff",
@@ -1941,12 +2041,13 @@
      "en": "Dodge Polara (derby)",
      "fr": "Dodge Polara (derby)"
     },
-    "kind": "real",
+    "kind": "race",
     "sound": "bloodrb",
     "notes": ""
    },
    {
     "model": "rranger",
+    "extension": "real",
     "id": 6047,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Ford Ranger/bobcat.dff",
@@ -1964,12 +2065,13 @@
      "en": "Ford Ranger",
      "fr": "Ford Ranger"
     },
-    "kind": "real",
+    "kind": "van",
     "sound": "bobcat",
     "notes": ""
    },
    {
     "model": "rsuburb",
+    "extension": "real",
     "id": 6048,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Chevrolet Suburban K20/fbiranch.dff",
@@ -1987,12 +2089,13 @@
      "en": "Chevrolet Suburban K20",
      "fr": "Chevrolet Suburban K20"
     },
-    "kind": "real",
+    "kind": "suv",
     "sound": "fbiranch",
     "notes": ""
    },
    {
     "model": "rblazs10",
+    "extension": "real",
     "id": 6049,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Chevrolet Blazer S10/landstal.dff",
@@ -2010,12 +2113,13 @@
      "en": "Chevrolet Blazer S10",
      "fr": "Chevrolet Blazer S10"
     },
-    "kind": "real",
+    "kind": "suv",
     "sound": "landstal",
     "notes": ""
    },
    {
     "model": "rf350",
+    "extension": "real",
     "id": 6050,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Ford F-350 Cube Van/benson.dff",
@@ -2033,12 +2137,13 @@
      "en": "Ford F-350 Cube Van",
      "fr": "Ford F-350 fourgon"
     },
-    "kind": "real",
+    "kind": "van",
     "sound": "benson",
     "notes": ""
    },
    {
     "model": "rblazk5",
+    "extension": "real",
     "id": 6051,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Chevrolet Blazer K5/rancher.dff",
@@ -2056,12 +2161,13 @@
      "en": "Chevrolet Blazer K5",
      "fr": "Chevrolet Blazer K5"
     },
-    "kind": "real",
+    "kind": "suv",
     "sound": "rancher",
     "notes": ""
    },
    {
     "model": "rwrangle",
+    "extension": "real",
     "id": 6052,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Jeep Wrangler YJ/mesa.dff",
@@ -2079,12 +2185,13 @@
      "en": "Jeep Wrangler YJ",
      "fr": "Jeep Wrangler YJ"
     },
-    "kind": "real",
+    "kind": "suv",
     "sound": "mesa",
     "notes": ""
    },
    {
     "model": "rchev36",
+    "extension": "real",
     "id": 6053,
     "image": "vehicles",
     "dff": "reimagined-ep4-4wd-utility:Chevrolet 3600 Stake Bed/walton.dff",
@@ -2102,12 +2209,13 @@
      "en": "Chevrolet 3600 Stake Bed",
      "fr": "Chevrolet 3600 plateau"
     },
-    "kind": "real",
+    "kind": "van",
     "sound": "walton",
     "notes": ""
    },
    {
     "model": "probev12",
+    "extension": "mods",
     "id": 6054,
     "image": "vehicles",
     "dff": "probe-v12-hd:Probe V12  HD. by [-Z-M-A-N-] for gta VC/Заменить в gta3.img/infernus.dff",

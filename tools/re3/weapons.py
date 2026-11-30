@@ -7,7 +7,7 @@ and icon of which archive each weapon takes, the game's weapon it acts as and it
       (mip levels dropped, else DXT1 decoded, reduced and encoded again), the vertices no triangle uses dropped from
       its geometry (some converters leave thousands);
   data/orthros/weapons.dat — a line a weapon for the engine (src/extras/orthros_weapons.cpp): its type, the game's
-      weapon.dat columns, its model's definition and its own fields;
+      weapon.dat columns, its model's definition and its own fields (ext=: its extension, the arsenal's badge and filter);
   the mods.dat line of its CD image.
 The same archives and recipe give the same bytes. The tool of Orthros' mods calls `build` with its own sources (the
 archives checked against their receipts and extracted); alone, this file does the same for a recipe of weapons only.
@@ -414,6 +414,8 @@ def build(spec, src, game):
             cols[COLUMNS.index('slot')] = str(w['slot'])
         fields = [f'model={first_model + i}', f'txd={model}', f'ifp={anims.get(replaced, "null")}', 'draw=50', f'base={w["base"]}']
         fields += [f'{k}={w[k]}' for k in ('sound', 'ammo', 'rounds', 'special') if k in w]
+        if w.get('extension'):  # (the game or pack it comes from: the arsenal's badge and filter, orthros_cards.h)
+            fields.append(f'ext={w["extension"]}')
         fields += [f'en={w["name"]["en"].replace(" ", "_")}', f'fr={w["name"]["fr"].replace(" ", "_")}']
         lines.append(f'{first_type + i:<4}' + ' '.join(cols) + '  ' + ' '.join(fields))
         report.append({'type': first_type + i, 'model': model, 'id': wid, 'bytes': len(clump) + len(dictionary),
