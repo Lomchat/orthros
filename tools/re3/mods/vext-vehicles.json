@@ -1,0 +1,137 @@
+{
+ "about": "Vice Extended's vehicles (docs/browser-ports.md, \"Vice Extended's vehicles and lights\"; D142), from its own files (its 2.6 release's game files in its git history: data/installers/vice-city-mods/orthros-vext-vehicles/, made by tools/re3/mods/vext_vehicles_archive.py) - their part of the recipe, merged into tools/re3/mods/vice-city-orthros.json. Their extension \"Vice Extended\" (vext; the grids' badge and filter). Its four new vehicles the mods do not have already (its Streetfighter is the mods' VCS one, its Hellenbach the more cars' LCS Hellenbach GT) at Orthros' numbers 7100 - 7103: their IDE, handling.cfg and carcols.dat lines from its newVehicles.ide (its own format: Orthros' handling names, text keys and borrowed sounds - its own sound numbers are the game's Perennial's, Trashmaster's, Taxi's and Sanchez's). And its versions of the game's vehicles other than the tuning's thirteen (models/ViceEx/vehicles.img), in the mods' vehicles image: the frames its lights, turn signals and steering wheel are drawn on (IMPROVED_VEHICLES_2), the game's own models showing its turn signals on their light coronas only.",
+ "sources": {
+  "vext-vehicles": {
+   "archive": "orthros-vext-vehicles/orthros-vext-vehicles.zip",
+   "sha256": "2c24d0d641e405f8b1ef9fdba6060f3a80fe5cc410d6a19874401fcd856f63b7",
+   "page": "https://github.com/x87/gta-extended-2025 (098e7835, gamefiles/: its 2.6 release's game files)",
+   "author": "Cowboy69 (Vice Extended)"
+  }
+ },
+ "extensions": [
+  [
+   "vext",
+   "VE",
+   "VE",
+   "Vice Extended",
+   "Vice Extended"
+  ]
+ ],
+ "images": [
+  {
+   "name": "vehicles",
+   "files": [
+    {
+     "from": "vext-vehicles:vehicles/*.dff"
+    },
+    {
+     "from": "vext-vehicles:vehicles/*.txd"
+    }
+   ]
+  }
+ ],
+ "vehicles": {
+  "added": [
+   {
+    "model": "peren2",
+    "extension": "vext",
+    "id": 7100,
+    "image": "vehicles",
+    "dff": "vext-vehicles:newvehicles/peren2.dff",
+    "txd": "vext-vehicles:newvehicles/peren2.txd",
+    "col": {
+     "from": "vext-vehicles:newvehicles/newvehicles.col",
+     "name": "peren2"
+    },
+    "ide": "car, VEPEREN2, ORVEX01, null, poorfamily, 10, 7, 0, 253, 0.66",
+    "handling": [
+     "VEPEREN2         1200.0 1.9 5.0 1.4 0.0 0.0  0.1  70  0.95 0.80 0.53 5 150.0 13.0 F P 04.17 0.80 0 30.0  1.4  0.1  0.2  0.60 10000 0.37 -0.17 0.5  0.0\t\tA\t\t1  1"
+    ],
+    "carcols": "65,65 4,65 79,65 40,40 34,34 64,34 45,43",
+    "name": {
+     "en": "Perennial II",
+     "fr": "Perennial II"
+    },
+    "kind": "saloon",
+    "sound": "peren",
+    "notes": "",
+    "texturesNowhere": [
+     "xv_licenseplates"
+    ]
+   },
+   {
+    "model": "trash2",
+    "extension": "vext",
+    "id": 7101,
+    "image": "vehicles",
+    "dff": "vext-vehicles:newvehicles/trash2.dff",
+    "txd": "vext-vehicles:newvehicles/trash2.txd",
+    "col": {
+     "from": "vext-vehicles:newvehicles/newvehicles.col",
+     "name": "trash2"
+    },
+    "ide": "car, VETRASH2, ORVEX02, null, big, 10, 7, 0, 255, 1.06",
+    "handling": [
+     "VETRASH2         5500.0 2.9 8.0 3.6 0.0 0.0  0.0  90  0.58 0.8  0.5  4 110.0 07.0 R D 03.17 0.40 0 30.0  1.4  0.06 0.3  0.1  5000  0.45 -0.25 0.55 0.0\t\t2004003\t\t0  1"
+    ],
+    "carcols": "1,75",
+    "name": {
+     "en": "Trashmaster II",
+     "fr": "Trashmaster II"
+    },
+    "kind": "service",
+    "sound": "trash",
+    "notes": ""
+   },
+   {
+    "model": "premier",
+    "extension": "vext",
+    "id": 7102,
+    "image": "vehicles",
+    "dff": "vext-vehicles:newvehicles/premier.dff",
+    "txd": "vext-vehicles:newvehicles/premier.txd",
+    "col": {
+     "from": "vext-vehicles:newvehicles/newvehicles.col",
+     "name": "premier"
+    },
+    "ide": "car, VEPREMIER, ORVEX03, null, normal, 10, 7, 0, 251, 0.7",
+    "handling": [
+     "VEPREMIER        1450.0 2.1 5.4 1.6 0.0 0.0 -0.25 75  1.00 0.8  0.52 5 180.0 19.0 F P 9.1   0.60 0 35.0  1.4  0.1  0.2  0.51 20000 0.25 -0.15 0.5  0.0\t\t8002\t\t0  1"
+    ],
+    "carcols": "37,37 42,42 53,53 62,62 7,7 10,10 11,11 15,15",
+    "name": {
+     "en": "Premier",
+     "fr": "Premier"
+    },
+    "kind": "saloon",
+    "sound": "taxi",
+    "notes": ""
+   },
+   {
+    "model": "manchez",
+    "extension": "vext",
+    "id": 7103,
+    "image": "vehicles",
+    "dff": "vext-vehicles:newvehicles/manchez.dff",
+    "txd": "vext-vehicles:newvehicles/manchez.txd",
+    "col": {
+     "from": "vext-vehicles:newvehicles/newvehicles.col",
+     "name": "manchez"
+    },
+    "ide": "bike, VEMANCHEZ, ORVEX04, biked, motorbike, 10, 7, 0, 23, 0.66",
+    "handling": [
+     "VEMANCHEZ        500.0 1.2 1.8 1.5 0.0 0.05 -0.09 103 1.6 0.9  0.48 5 190.0 50.0 R P 19.0  0.50 0 35.0  0.85 0.15 0.3  0.15 10000 0.15 -0.16 0.5  0.0\t\t10003\t\t1  1",
+     "!\tVEMANCHEZ\t0.35\t0.50\t0.30\t0.09\t48.0\t43.0\t0.92\t0.60\t1.0\t\t0.1\t\t45.0\t-35.0\t-0.007\t1.0\t\t0.5"
+    ],
+    "carcols": "6,6 46,46 53,53 3,3",
+    "name": {
+     "en": "Manchez",
+     "fr": "Manchez"
+    },
+    "kind": "bike",
+    "sound": "sanchez",
+    "notes": ""
+   }
+  ]
+ }
+}

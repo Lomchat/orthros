@@ -1355,6 +1355,39 @@ in 66 s (alone, the free mode: the 91 paths read; in the mansion two stars, five
 stars gone; the eight cheats' five toggles on and off, AEZAKMI keeping the stars away; the health from 20 back up; the
 map's overlays, a package and a rampage put near counted), `freesaves` 16/16; `data/proof/vice-city-vext-rest-2026-11-30/`.
 
+`revc-orthros-vext-rest2.patch` (2026-11-30) applies after `-plus-r29`'s thirty-one patches, after `-plus-r30`'s
+thirty-two and after `-plus-r31`'s thirty-three (checked on fresh copies of the pinned sources): the rest of Vice Extended, a second lot — its vehicles and lights, its icons and sights, its distant
+lights, the story's autosave ("Vice Extended's vehicles, lights and icons" below) —, under its own macros
+`IMPROVED_VEHICLES`, `IMPROVED_VEHICLES_2`, `EX_VCPD_WINTERGREEN`, `EX_RADIO_ICONS`, `EX_WEAPON_SIGHT` and
+`EX_DISTANT_LIGHTS` (`core/config.h`, Orthros' edition only), merged three ways as the first lot's (the hunks naming the
+macro kept; the blocks caught in a merge conflict grafted after the line before them in Vice Extended's file). Left out of
+them: its mod garage's colours, window tint and supercharger (its third and fourth colours too: the game's script,
+garages, saves and the shared world know two — a model's third and fourth paint take the first two; the garages' 40-byte
+record unchanged), the mirror mode's turn of the turn signals, its button icons beyond re3's (their tables' arity), the
+weapon.dat column of its sights (each gun's sight by its slot instead — Orthros' added guns too —: the game's files are
+not changed). Its `particle.cfg` (its five smaller particles' lines, the last one's name joined to its first number:
+separated) and its `particle.txd` (its headlights' texture in two parts) replace re3's among the release's game files.
+Orthros' own: the shared world's copies taking their owner's turn signals (`VF_SIGNAL_LEFT`/`RIGHT`: docs/mmo.md §15),
+any bike playing the police's part getting the VCPD WinterGreen's code (`CBike::IsPoliceBike`, the mods' 6007 given that
+role), the radio logos made lighter (`tools/re3/vext/radio_icons.py`: 128 × 128 DXT5, 200 KB for its 3 MB), the sights and
+the key icons drawn for Orthros (`tools/re3/vext/weapon_sights.py`, `key_icons.py`: Vice Extended's are not in its sources),
+the key icons' token in the help texts (`~$<name>~`, the key's place named as the player's keyboard names it: `CFont`'s
+`DrawKeyIcon`), the distant lights' cost measured (the state's `vext.distantLights`), the story's autosave
+(`OrthrosVext::MissionPassed`/`ProcessAutosave`, `AUTOSAVE_SLOT`: Vice Extended asks for it from its own script); its
+credits `notices/ViceExtended-vehicles.md` and `ViceExtended-icons.md`. Not ported: its YCbCr correction (off in Vice
+Extended too; on the game's frames it lifts the blacks — a car's tyres grey — and lowers the contrast for a little more
+colour: `data/proof/vice-city-vext-rest2-2026-11-30/ycbcr-compare.png`), its photo mode and its pedestrians' variations
+(a later lot). The mods' folder with its vehicles: `build/2026-11-30-r31-vext-rest2/` (main's recipe after `-plus-r31`'s
+merge; the `-r29-` and `-r30-vext-rest2/` ones, built before, superseded; its paint check lets a model have 49 materials
+of each colour, Vice Extended's tables: that folder is for a release with this patch). Checked on dev builds (scratch
+server, SwiftShader at 0-18 frames a second, 640 × 360) with the `-r30-vext-rest2/` folder (the same vehicles): `mmo-check --scenario freelights` 13/13 in 415 s
+(alone, the free mode: the help text's key caps, the radio logos, the pistol's sight; at night the distant lights,
+0.22 ms a frame on average, 0.79 at worst; Vice Extended's Admiral's lights and steering wheel, Z/X/Y; the traffic
+signalling a turn; its Perennial II and Manchez; the WinterGreen a police bike, its siren lights; no autosave there),
+`--scenario storyautosave` 6/6 in 199 s (a story game loaded: a mission passed, the autosave waiting while the script
+runs a mission, then saved once in its own slot), `freesaves` 16/16;
+`data/proof/vice-city-vext-rest2-2026-11-30/`.
+
 `revc-orthros-cards-collections.patch` (2026-11-30) applies after `-plus-r29`'s thirty-one patches (`-plus-r30`; written after `-plus-r28`'s, checked on a fresh copy
 of the pinned sources, built; first written over `-plus-r26`'s, rebased on the new weapons' and the tuning's): the
 owner's wishes of 2026-11-30 for every grid — favourites, extensions, kinds by
@@ -2460,19 +2493,20 @@ the page starts it as any re3 version (no `modes`).
   - features.ini's other switches (`orthros_vext.cpp`, no file): the recoil, the rocket launcher's aim, the health's
     regeneration and the army's tanks firing on (the last two since `revc-orthros-vext-rest.patch`: "Vice Extended's
     police, cheats and collectibles" below), the rest off — a car on its roof still burns, the dive aside from a car
-    still answers the jump key, no camera shake at speed (it moves the drive-by's aim), no turn signals (they need its
-    own cars' light frames, `IMPROVED_VEHICLES_2`, not ported); its menus' texts the game's files lack in English and
-    French (`OrthrosVext::Text`).
+    still answers the jump key, no camera shake at speed (it moves the drive-by's aim); the game's cars' turn signals on
+    their light coronas (`StandardCarsUseTurnSignals`, since `revc-orthros-vext-rest2.patch`); its menus' texts the
+    game's files lack in English and French (`OrthrosVext::Text`).
   In the shared world nothing is new on the wire: the aim is the player's (`SetAimFlag`: PLAYER_STATE's aim flag, yaw and
   pitch), its animations mirrored as any (group and id: Vice Extended's are in the game's groups, `anim/orthros_vext.ifp`
   on every client), the hits the shooter's (`mmo_combat.cpp`), in first person and from a vehicle alike (docs/mmo.md).
   Not ported yet (each a later step): its tuning's window tint, paint shop and mod garages (its tuning itself: "Vice
-  Extended's tuning" below), its new weapons, its photo mode, its distant lights, YCbCr correction, mirror mode and outer
-  space, its key, button and radio icons and its weapon sights (the keys' and the sights' textures are not in its
-  sources), its vehicles (`IMPROVED_VEHICLES`/`_2`: more colours, lights, turn signals; the Bryx lights; its new
-  vehicles), its pedestrians' variations and its clothes; its autosave, its newspapers and its missions' changes are its
-  script's (its own `main.scm`, not used). Its police, cheats and collectibles: "Vice Extended's police, cheats and
-  collectibles" below.
+  Extended's tuning" below), its new weapons, its photo mode, its pedestrians' variations and its clothes; not ported:
+  its YCbCr correction (it lifts the blacks: "revc-orthros-vext-rest2.patch"), its mirror mode (its own librw's mirrored
+  camera), its outer space (no way up there), its button icons beyond re3's, its Bryx lights (map objects lit by the
+  lightning: not in its files), its newspapers (their textures are not in its files, its script unlocks them) and its
+  missions' changes (its own `main.scm`, not used). Its police, cheats and collectibles: "Vice Extended's police,
+  cheats and collectibles" below; its vehicles, lights, icons, distant lights and the story's autosave: "Vice Extended's
+  vehicles, lights and icons" below.
   Checked 2026-11-30 (dev builds of this patch on a scratch server, headless SwiftShader at 0-4 frames a second, load
   13-38; `data/proof/vice-city-vext-other-2026-11-30/`): `mmo-check --scenario vext --admins` — the pistol aimed freely
   with the right button (no lock-on), its shot hurting B (applied by B); A's M4 aimed while walking (W: `GunMove_FWD`),
@@ -2489,6 +2523,27 @@ the page starts it as any re3 version (no `modes`).
   the shared input module (`src/web/escape.js`, every game's page) keeps both, the event still the game's, not in a
   field of the page's own (AltGr is another key). Checked by `freevext` (the walk key read, the press and release's
   default kept).
+- **Vice Extended's vehicles, lights and icons** (D142, `revc-orthros-vext-rest2.patch`, 2026-11-30, the owner's wish:
+  everything of Vice Extended that works with the game's own script), in the story, the free mode and the shared world:
+  - **Its lights** on the vehicles whose models have its frames — its versions of the game's Police, Taxi, Admiral,
+    Ambulance, Cheetah, VCPD Cheetah, Idaho, Patriot, Baggage, Angel, Freeway and PCJ-600, with its tuning's Banshee,
+    Infernus, Sabres (the mods' vehicles image: tools/re3/mods/vext-vehicles.json) and its new vehicles: head, tail, brake
+    and reversing lights lit with their "lightson" textures, broken by hits and shots; the steering wheel turning, the
+    door windows gone with their door. **Turn signals**: the traffic's at its turns, the player's on **Z** (left), **X**
+    (right) and **Y** (hazard lights) in a vehicle — the keys' places, in the controls' pages —, the game's own cars
+    blinking their light coronas; in the shared world each copy shows its owner's.
+  - **Its new vehicles**: Perennial II, Trashmaster II, Premier (cars) and Manchez (a dirt bike), in the traffic and the
+    GARAGE (extension "Vice Extended") — its Streetfighter and Hellenbach are the mods' VCS and LCS ones already.
+  - **The VCPD WinterGreen** (the mods' VCS police bike) a police bike: its rider a cop alone, red siren lights and a
+    black antenna, the siren on the horn, a star for ramming it, patrolling with the police cars.
+  - **Its other vehicle fixes**: more paintable parts a model may have, the steering kept when getting out, wheels torn
+    off by a hard hit, the engine's smoke and fire where its models put them, its smaller particles.
+  - **Its icons**: the help texts' keys drawn as key caps showing the letter of the player's own keyboard (a mouse for
+    its buttons), the radio stations' logos in the audio menu and in a car when the station changes, **weapon sights**
+    by the gun's kind (Display: "Weapon sight" — Complex by default, Simple: a dot, Default: the game's).
+  - **Distant lights**: at night the buildings' and street lamps' lights seen from afar.
+  - **The story's autosave**: after a mission passed, once the player is on foot and free, the game saved in its own
+    row, "Autosave", of Load Game ("Partie sauvegardée automatiquement"); never in the free mode nor a shared world.
 - **Vice Extended's police, cheats and collectibles** (D142, `revc-orthros-vext-rest.patch`, 2026-11-30, the owner's
   wish: everything of Vice Extended that works with the game's own script), in the story, the free mode and the shared
   world alike (each player's own police):

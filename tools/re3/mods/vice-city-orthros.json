@@ -5,7 +5,8 @@
   "special-vehicles.json",
   "more-cars.json",
   "new-weapons.json",
-  "vext-tuning.json"
+  "vext-tuning.json",
+  "vext-vehicles.json"
  ],
  "sources": {
   "hd-effects": {
@@ -1117,7 +1118,9 @@
     },
     "kind": "bike",
     "sound": "freeway",
-    "notes": ""
+    "notes": "",
+    "role": "police",
+    "patrol": true
    },
    {
     "model": "vcsviol",

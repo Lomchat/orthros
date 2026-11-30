@@ -219,9 +219,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -4077,6 +4077,152 @@ async function main() {
         await check('freerest', 'on the map, Tab: the hidden packages\' overlay, then the rampages\' (their icons read; the package and rampage put near counted)',
           packages.ok && rampages.ok && cl.icons === true && cl.packages >= 1 && cl.rampages >= 1, { collect: cl });
         await P.cmd('vextcollect 0'); await P.cmd('key ESC');
+      },
+      async freelights() {
+        // (one page, the free mode, at night: Vice Extended's vehicles and lights — its Admiral's light frames, steering
+        // wheel and turn signals on Z, X and Y; its new Perennial II and Manchez; the mods' VCPD WinterGreen as a police
+        // bike, its siren lights; the traffic signalling its turns)
+        const [P] = clients;
+        const V = (s) => s?.vext ?? {}, L = (s) => V(s).lights ?? {};
+        if (!await freeGame('freelights')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        await P.cmd('vexttime 22 30');
+        // (the icons: a help text's keys as key caps, the radios' logos read, a pistol's sight while aiming)
+        const I = (s) => V(s).icons ?? {};
+        await P.cmd('vexthelp');
+        const help = await until(P, 20000, (s) => I(s).helpIcons >= 3);
+        await sleep(1500); await photo('freelights-help-key-icons');
+        await check('freelights', 'a help text naming three keys: their key caps (Orthros\' key icons), the radios\' logos read', help.ok && I(help.state).keys === true && I(help.state).radio === true,
+          { icons: I(help.state) });
+        await P.cmd('arsenalgive colt45');
+        const armed = await until(P, 20000, (s) => I(s).weaponSight === 2);
+        await P.page.mouse.down({ button: 'right' }); await sleep(2500); await photo('freelights-pistol-sight'); await P.page.mouse.up({ button: 'right' });
+        await check('freelights', 'the pistol in hand: its sight (Vice Extended\'s weapon sights, "complex" by default)', armed.ok && I(armed.state).sights === true && I(armed.state).sightPref === 2,
+          { icons: I(armed.state) });
+        // (Vice Extended's distant lights at night: their cost a frame)
+        const dl = await until(P, 20000, (s) => V(s).distantLights?.on === true && V(s).distantLights.ms > 0);
+        await sleep(1500); await photo('freelights-night-distant-lights');
+        await check('freelights', 'at night, Vice Extended\'s distant lights on (their cost a frame measured)', dl.ok, { distantLights: V(dl.state).distantLights });
+        // (on foot first - F again at the slowest frames -, the vehicle made beside the player, F again until in it)
+        const leave = async () => {
+          let out = { ok: (L(await P.read()).model ?? -1) === -1 };
+          for (let i = 0; i < 4 && !out.ok; i++) { await P.cmd('key F'); out = await until(P, 45000, (s) => L(s).model === -1); }
+          await sleep(1500);
+          return out.ok;
+        };
+        // (each vehicle made at a place of its own along Ocean Drive: F takes the nearest vehicle, the last one's else)
+        let rides = 0;
+        const ride = async (model, id) => {
+          let r = { ok: false };
+          for (let i = 0; i < 3 && !r.ok; i++) {
+            await leave();
+            await P.cmd(`swimtp 245 ${-1300 + 70 * (++rides)} 11`); await sleep(4000);
+            await P.cmd(`garagespawn ${model}`); await sleep(5000);
+            for (let k = 0; k < 3 && !r.ok; k++) { await P.cmd('key F'); r = await until(P, 40000, (s) => L(s).model === id); }
+          }
+          return r;
+        };
+        // (Vice Extended's Admiral: its light frames, its "lights" textures, its steering wheel; Z, X, Y)
+        const admiral = await ride('admiral', 175);
+        await check('freelights', 'in Vice Extended\'s Admiral: its light frames and "lights"/"lightson" textures, its steering wheel',
+          admiral.ok && L(admiral.state).newLights === true && L(admiral.state).lightTextures === true && L(admiral.state).steeringWheel === true,
+          { lights: L(admiral.state) });
+        if (admiral.ok) {
+          // (a key the game may miss at its slowest frames: pressed again while the state has not changed)
+          const sig = async (key, want) => {
+            let r = { ok: false };
+            for (let i = 0; i < 3 && !r.ok; i++) {
+              const before = JSON.stringify(L(await P.read()).signals);
+              await P.cmd(`key ${key}`);
+              r = await until(P, 25000, (s) => JSON.stringify(L(s).signals) === JSON.stringify(want) || JSON.stringify(L(s).signals) !== before);
+              r.ok = JSON.stringify(L(r.state).signals) === JSON.stringify(want);
+              if (!r.ok && JSON.stringify(L(r.state).signals) !== before) break; // (changed, but not to this: a fault, not a lost key)
+            }
+            return r;
+          };
+          const left = await sig('Z', [1, 0]), right = await sig('X', [0, 1]), hazard = await sig('Y', [1, 1]);
+          await sleep(1500); await photo('freelights-admiral-hazard');
+          const off = await sig('Y', [0, 0]);
+          await check('freelights', 'its turn signals: Z left, X right, Y the hazard lights, Y again off', left.ok && right.ok && hazard.ok && off.ok,
+            { left: left.ok, right: right.ok, hazard: hazard.ok, off: off.ok, lights: L(off.state) });
+          await leave();
+        }
+        // (the traffic: a car signalling its turn ahead - here, in the busy streets of the start, before the rides' quieter
+        // places)
+        const traffic = await until(P, 120000, (s) => L(s).trafficSignalling > 0);
+        await check('freelights', 'the traffic signals its turns (a driven car with a turn signal on)', traffic.ok, { lights: L(traffic.state) });
+        // (its new vehicles: the Perennial II, the Manchez)
+        const peren = await ride('peren2', 7100);
+        await check('freelights', 'Vice Extended\'s Perennial II (7100): driven, its light frames', peren.ok && L(peren.state).newLights === true, { lights: L(peren.state) });
+        await sleep(1500); await photo('freelights-perennial2');
+        if (peren.ok) await leave();
+        const manchez = await ride('manchez', 7103);
+        await check('freelights', 'Vice Extended\'s Manchez (7103): ridden', manchez.ok, { lights: L(manchez.state) });
+        await sleep(1500); await photo('freelights-manchez');
+        if (manchez.ok) await leave();
+        // (the mods' VCPD WinterGreen: a police bike — Vice Extended's siren lights and antenna)
+        const wg = await ride('vcswgrnp', 6007);
+        let siren = { ok: false };
+        if (wg.ok) { await P.cmd('vextsiren'); siren = await until(P, 20000, (s) => L(s).siren === true); await sleep(1500); await photo('freelights-police-bike-siren'); }
+        await check('freelights', 'the mods\' VCPD WinterGreen: a police bike (its role), its siren and siren lights on', wg.ok && L(wg.state).policeBike === true && siren.ok,
+          { lights: L(siren.state ?? wg.state) });
+        if (wg.ok) { await P.cmd('vextsiren'); await leave(); }
+        // (no autosave in the free mode: a mission passed changes nothing)
+        await P.cmd('vextmissionpassed'); await sleep(8000);
+        const A = (await P.read())?.vext?.autosave ?? {};
+        await check('freelights', 'the free mode: a mission passed saves nothing (the story\'s autosave only)', A.saves === 0 && A.pending === false && A.slotOk === false, { autosave: A });
+      },
+      async storyautosave() {
+        // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; a mission
+        // passed, the game saved in its autosave row once the player is free, the row listed in "Load Game")
+        const [P] = clients;
+        const A = (s) => s?.vext?.autosave ?? {}, menuOf = (s) => s?.speedometer?.menu ?? null;
+        const start = await until(P, 300000, (s) => s?.menuActive === true && !!s?.vext);
+        if (!await check('storyautosave', 'the main menu', start.ok, {})) return;
+        await P.cmd('vextstoryseed');
+        const seeded = await until(P, 20000, (s) => A(s).firstSlotOk === true);
+        if (!await check('storyautosave', 'the story\'s first save made from the free mode\'s start (a test hook)', seeded.ok, { autosave: A(seeded.state) })) return;
+        async function select(page, entry, key) {
+          for (let i = 0; i < 12; i++) {
+            const m = menuOf((await until(P, 15000, (s) => menuOf(s)?.[0] === page)).state);
+            if (m?.[1] === entry) return true;
+            await P.cmd(`key ${key}`);
+            await until(P, 20000, (s) => menuOf(s)?.[1] !== m?.[1]);
+          }
+          return false;
+        }
+        async function enter(from) {
+          for (let i = 0; i < 4; i++) { await P.cmd('key ENTER'); if ((await until(P, 15000, (s) => !!menuOf(s)?.[0] && menuOf(s)[0] !== from)).ok) return true; }
+          return false;
+        }
+        const reached = await select('FEM_MM', 'FEP_STG', 'UP') && await enter('FEM_MM') && await select('FEP_STG', 'FES_LOA', 'DOWN') &&
+          await enter('FEP_STG') && await select('FET_LG', 'FEM_SL1', 'UP');
+        await photo('storyautosave-load-page');
+        if (!await check('storyautosave', 'Load Game: the story\'s slots, its first one selected (and the autosave row, empty)', reached, { menu: menuOf(await P.read()) })) return;
+        await P.cmd('key ENTER');
+        await select('FET_LG', 'FEM_YES', 'DOWN'); await P.cmd('key ENTER');
+        const inGame = await until(P, 400000, (s) => s?.menuActive === false && A(s).freeMode === false && A(s).freeSaves === false && !!s?.vext?.walk);
+        if (!await check('storyautosave', 'the story game loaded (not the free mode)', inGame.ok, { autosave: A(inGame.state) })) return;
+        await sleep(15000); // (the load's fade)
+        await P.cmd('vextmissionpassed');
+        // (on a mission - the loaded game's script starts its own -: nothing saved while it lasts; then let go, as the
+        // mission's end would - vextnomission, each time the script sets it again -, the player free: saved)
+        const waiting = await until(P, 20000, (s) => A(s).pending === true);
+        let held = null, saved = { ok: false, state: waiting.state };
+        for (const end = Date.now() + 150000; waiting.ok && Date.now() < end;) {
+          const s = await P.read();
+          saved.state = s;
+          if (A(s).saves === 1) { saved.ok = true; break; }
+          if (A(s).waits === 'mission') { held ??= A(s); await sleep(5000); await P.cmd('vextnomission'); }
+          await sleep(2000);
+        }
+        await check('storyautosave', 'on a mission: the autosave waits (nothing saved while it lasts)', waiting.ok && (held ? held.saves === 0 : true), { autosave: held ?? A(waiting.state) });
+        await sleep(1000); await photo('storyautosave-saved');
+        await check('storyautosave', 'a mission passed: the game autosaved once the player is free (its own slot, listed)',
+          saved.ok && A(saved.state).result === 0 && A(saved.state).slotOk === true && A(saved.state).pending === false, { autosave: A(saved.state) });
       },
       async freelook() {
         // (one page, the free mode: the movements filmed from the side for their look — clips of the game's own frames,

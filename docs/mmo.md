@@ -603,3 +603,24 @@ cheats and collectibles"; D142). Nothing new on the wire: each player's police i
   map), `vextcollect <0-2>`.
 * Checks: `mmo-check.mjs --scenario freerest` (alone, the free mode: the paths read; in the mansion two stars, five
   cops, hidden, lost; the cheats on and off; the health back up; the map's overlays).
+
+## 15. Vice Extended's turn signals (2026-11-30)
+
+Orthros' Vice City takes Vice Extended's vehicles and lights (docs/browser-ports.md, "Vice Extended's vehicles, lights
+and icons"; D142).
+* The wire: a vehicle's ENTITY_STATE flags (u16) carry its turn signals — `VF_SIGNAL_LEFT` (1 << 12), `VF_SIGNAL_RIGHT`
+  (1 << 13), both the hazard lights —; a copy (`OrthrosMmo::IsPuppet`) takes them, its own AI's signals left aside. An
+  older client ignores the two bits.
+* The VCPD WinterGreen as a police bike, the distant lights, the icons and the story's autosave are each player's own
+  game's (the autosave never in a shared world).
+* Test hooks: the state's `vext.lights` ({ model, newLights, lightTextures, signals: [left, right], lightsOn,
+  steeringWheel, policeBike, siren, traffic, trafficSignalling }), `vext.icons` ({ keys, radio, sights, sightPref,
+  weaponSight, helpIcons }), `vext.distantLights` ({ on, ms, msMax }), `vext.autosave` ({ pending, saves, result,
+  slotOk, firstSlotOk, freeSaves, freeMode, onMission, waits: what a pending autosave waits for — "mission",
+  "cutscene", "fade", "vehicle", "control"… }); the commands `vexttime <h> <m>`, `vextsiren`, `vexthelp`,
+  `vextmissionpassed`, `vextnomission` (the script's "on a mission" flag cleared, as a mission's end does),
+  `vextstoryseed` (the free mode's start copied as the story's first save).
+* Checks: `mmo-check.mjs --scenario freelights` (alone, the free mode at night: the icons, a pistol's sight, the distant
+  lights' cost, Vice Extended's Admiral's lights and Z/X/Y, its Perennial II and Manchez, the WinterGreen's siren, the
+  traffic's signals, no autosave there) and `--scenario storyautosave` (a story game: a mission passed autosaves).
+

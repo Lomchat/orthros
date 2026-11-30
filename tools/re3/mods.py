@@ -374,7 +374,7 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
 # ---------------------------------------------------------------- the models' numbers
 # (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it,
 # revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057)
-MODEL_LIMIT = 7100
+MODEL_LIMIT = 7200
 
 
 def added_models(recipe):
@@ -617,11 +617,12 @@ def vehicle_problems(folder, game, engine=None):
                 tris = dff.layout(a['geometry'])['triangles']
                 if tris > ALWAYS_DRAWN_TRIANGLES:
                     add('lod', f'{n or "(no name)"}: {tris} triangles drawn at every distance (neither _hi nor _vlo)')
-        # its paint: the game keeps a model's materials of the paint's two colours in tables of 24 and 20, the last a
-        # zero, filled without a bound (CVehicleModelInfo::FindEditableMaterialList: one more writes past them)
+        # its paint: the game keeps a model's materials of the paint's two colours in tables of 24 and 20 — of 50 each since
+        # revc-orthros-vext-rest2.patch (Vice Extended's IMPROVED_VEHICLES): a folder with more is for that release on —,
+        # the last a zero, filled without a bound (CVehicleModelInfo::FindEditableMaterialList: one more writes past them)
         used = {a['geometry'] for a in dff.atomics if 0 <= a['geometry'] < len(dff.geometries)}
         mats = [m['colour'][:3] for gi in used for m in dff.geometry_materials(gi)]
-        for colour, room, which in (((60, 255, 0), 23, 'first'), ((255, 0, 175), 19, 'second')):
+        for colour, room, which in (((60, 255, 0), 49, 'first'), ((255, 0, 175), 49, 'second')):
             if mats.count(colour) > room:
                 add('paint', f'{mats.count(colour)} materials of the {which} colour: the game keeps {room}')
         # its windscreen
