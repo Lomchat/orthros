@@ -3016,7 +3016,7 @@ cars, the weapons, Vice Extended's tuning) in a test server's copy of the versio
 page (the 930's card drawn, the 928 S textured, the 959 white as its first colour), the SA tab, the Dodge Ram (its far
 model made, its right rear wheel the first's) made, driven and left, the 930 made and driven; its getting out, at
 under a frame a second against a wall, ended after the check's tries (photographed out of it a moment later) —, and
-`--scenario freesaves` alone; on the same recipe's build before the far models' change (the cards and near views the
+`--scenario freesaves` alone 17/17 in 186 s; on the same recipe's build before the far models' change (the cards and near views the
 same), 17/17 in 891 s: the real cars', SA, LCS, aircraft, VCS and Bully tabs, the 930 and the Alpha made, driven and
 left; before, the same tabs and the San Andreas Alpha
 on the installed folders (the Alpha's wheels 0.48 m in arches of 0.70), and after on the same recipe's first fixed
