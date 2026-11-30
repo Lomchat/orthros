@@ -3012,9 +3012,13 @@ runs it on its folder at its end and fails on any finding; on a folder already t
 **Checked** (2026-11-30, a machine loaded by other projects, load 15 to 57): the folder
 `data/installers/vice-city-mods/build/2026-11-30-r28-models` (main's recipe: the mods, the special vehicles, the more
 cars, the weapons, Vice Extended's tuning) in a test server's copy of the version, engine plus-r28:
-`--scenario freemods --mods-steps garage,drive` — the garage's 246 vehicles, the real cars' tab page by page (the 930's
-card drawn, the 928 S textured, the 959 white as its first colour), the SA, LCS, aircraft, VCS and Bully tabs, the 930
-and the Dodge Ram made and driven —, and `--scenario freesaves` alone; before, the same tabs and the San Andreas Alpha
+`--scenario freemods --mods-steps garage,drive` 12/13 in 1,435 s — the garage's 246 vehicles, the real cars' tab page by
+page (the 930's card drawn, the 928 S textured, the 959 white as its first colour), the SA tab, the Dodge Ram (its far
+model made, its right rear wheel the first's) made, driven and left, the 930 made and driven; its getting out, at
+under a frame a second against a wall, ended after the check's tries (photographed out of it a moment later) —, and
+`--scenario freesaves` alone; on the same recipe's build before the far models' change (the cards and near views the
+same), 17/17 in 891 s: the real cars', SA, LCS, aircraft, VCS and Bully tabs, the 930 and the Alpha made, driven and
+left; before, the same tabs and the San Andreas Alpha
 on the installed folders (the Alpha's wheels 0.48 m in arches of 0.70), and after on the same recipe's first fixed
 builds (the 928 S driven: its 14 textures; the Alpha: its wheels 0.70 m, on the ground). Photographs:
 `data/proof/vice-city-mods-models-2026-11-30/` (`compare-*.png`: the Porsches' cards and the Alpha's wheels, before
