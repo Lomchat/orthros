@@ -1103,6 +1103,106 @@
         "engine/revc.mjs": "cc9ad88d0192468d44bc19ee6574f7b43cc400950ce18d1e9da53396b4371393",
         "engine/revc.wasm": "5f5d3681493a33ccfbfccb3710951ffa40033468d9b4da653102a583e8ab88f2"
       }
+    },
+    {
+      "id": "revc-web-e312f97-plus-r20",
+      "patches": [
+        [
+          "vendor/librw",
+          "librw-webgl-samples.patch"
+        ],
+        [
+          ".",
+          "revc-lazy-sfx.patch"
+        ],
+        [
+          ".",
+          "revc-fuzzy-stream-seek.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-garage-grid.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-inventory.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-arsenal.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-teleport-map.patch"
+        ],
+        [
+          "vendor/librw",
+          "librw-clear-depthmask.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-dressing-fix.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-scroll.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-keys.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-still.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-speedometer.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-godmode.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-render-distance.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-search.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-cards-hover.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-vext-move.patch"
+        ],
+        [
+          ".",
+          "revc-orthros-vext-other.patch"
+        ]
+      ],
+      "cmake": [
+        "-DREVC_ORTHROS_EXTRAS=ON"
+      ],
+      "files": {
+        "engine/revc.mjs": "a1a83b6653b0fb895ef22c48c698671271616d84e91e219086788ed912f7ebc3",
+        "engine/revc.wasm": "39ea0f5eb9da0be91d505850fb51dd8ac85f2e1893bee4f5c9559124670c5849"
+      }
     }
   ]
 }

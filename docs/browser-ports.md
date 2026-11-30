@@ -1243,6 +1243,12 @@ its surface swimming over Orthros' swimming; `gamefiles/anim/orthros_move.ifp`; 
 `notices/ViceExtended-movements.md`) on top of `-plus-r18`'s (2026-11-30). Checked by the session on the same tree
 (`freemove` 15/15, `freeswim` 14/14, `move,swim` 17/17 with two players).
 
+`revc-web-e312f97-plus-r20` adds `revc-orthros-vext-other.patch` (Vice Extended's free aim and aiming on the move,
+drive-by, first person, its menus and keys, the GPS; `gamefiles/anim/orthros_vext.ifp`; its credits in
+`notices/ViceExtended-aiming.md`) on top of `-plus-r19`'s (2026-11-30). Checked by the session on the same tree (`aim`
+13/13, `vext` 15/17 and `freevext` 7/8 on plus-r19's base: the heavy weapons' aimed walk and the drive-by's shot
+missed at times, fixed next).
+
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
 teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
