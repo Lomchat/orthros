@@ -1355,8 +1355,9 @@ the page starts it as any re3 version (no `modes`).
   "garage", "teleport"… are lines like any other; the game's own codes keep their rules (only administrators cheat in
   a shared world, docs/mmo.md). Test state `window` (the window open) and `actionKeys`; checked by `mmo-check --scenario
   freekeys` (an AZERTY's 1 sent as the page's event, `code` Digit1 and `key` "&"; the others pressed by Playwright).
-  2026-11-30, the patch built over `-plus-r12`'s: `freekeys` 10/10 at 1280 × 720 (French, ~85 s with the free mode's
-  start and fade, ~20 s its own), 1920 × 1080 and 1024 × 768 (English); `chat,vehicles,dressing,scroll,inventory,arsenal
+  2026-11-30, the patch built over `-plus-r12`'s: `freekeys` 7/7 at 1280 × 720 (French; ~30 s its own after the free
+  mode's start and fade, its two photographs included), and before its focus and pause menu checks, at 1920 × 1080
+  and 1024 × 768 (English); `chat,vehicles,dressing,scroll,inventory,arsenal
   --admins` 41/41 (331 s); `freemode` 6/6, `freeteleport` 12/12, `freevehicles,freearsenal` 16/16, `freeinventory`
   3/3, `freedressing` 11/11 (`freemode` now switches the teleport to its list with V: since the map view its Down chose
   the map's first place). Photographs: `data/proof/vice-city-keys-2026-11-30/`.
