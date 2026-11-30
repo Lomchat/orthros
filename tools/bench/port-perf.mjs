@@ -113,6 +113,21 @@ export async function addProbe(target, { discard = false, stacks = [] } = {}) {
   }, { discard, stacks, sync: SYNC_CALLS });
 }
 
+/**
+ * WebGL contexts made without multisampling (`antialias: false`, whatever the page asks): a game's own anti-aliasing
+ * setting on — the Orthros Edition's default, 4x in Chrome — costs SwiftShader 4 to 5 times a frame; the checks that
+ * are not about it run without (the game still believes it on). MMO_MSAA=1 keeps the page's choice.
+ */
+export async function noMultisampling(target) {
+  if (process.env.MMO_MSAA === '1') return;
+  await target.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, attributes, ...rest) {
+      return getContext.call(this, kind, /webgl/.test(kind) ? { ...(attributes ?? {}), antialias: false } : attributes, ...rest);
+    };
+  });
+}
+
 /** The WebGL renderer of the page's canvas (its context as the engine made it; null before), for the checks' logs. */
 export const rendererOf = (page, selector = '#canvas') => page.evaluate((selector) => {
   const c = document.querySelector(selector), gl = c?.getContext('webgl2') ?? c?.getContext('webgl');

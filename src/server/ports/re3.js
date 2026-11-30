@@ -33,6 +33,15 @@ function iniOk(ini) {
       && Object.entries(keys).every(([key, value]) => keyOk(key) && valueOk(value))));
 }
 
+/** re3.unchosen: { <file>: { <section>: { <key>: [<value>...] } } }, every key one of `defaults`' (names without case). */
+function unchosenOk(unchosen, defaults) {
+  const find = (obj, name) => Object.entries(obj ?? {}).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
+  return within(unchosen, 8) && Object.entries(unchosen).every(([file, sections]) => within(sections, 16)
+    && Object.entries(sections).every(([section, keys]) => within(keys, 32)
+      && Object.entries(keys).every(([key, values]) => Array.isArray(values) && values.length >= 1 && values.length <= 8 && values.every(valueOk)
+        && find(find(find(defaults, file), section), key) !== undefined)));
+}
+
 /** What is wrong with a version's `re3` entry, or null. */
 export function re3Problem(r) {
   if (!isObject(r)) return 're3 obligatoire pour le runtime re3';
@@ -49,6 +58,10 @@ export function re3Problem(r) {
   // without '=' and not opening a comment, as a key)
   if (r.defaults !== undefined && (!iniOk(r.defaults) || !Object.values(r.defaults).every((sections) => Object.keys(sections).every((section) => !/=|^[;#]/.test(section)))))
     return 're3.defaults : { <fichier>: { <section>: { <clé>: <valeur> } } } (section sans « = » ni « ; » ou « # » au début)';
+  // (the values of a default's key that are no player's choice — the engine's own default, a range's old end —: each
+  // key one of re3.defaults', 1 to 8 values)
+  if (r.unchosen !== undefined && !unchosenOk(r.unchosen, r.defaults))
+    return 're3.unchosen : { <fichier>: { <section>: { <clé>: [<valeur>, …] } } }, des clés de re3.defaults, 1 à 8 valeurs chacune';
   // (ways to play the game, in the page's order: each its command-line arguments after re3.args)
   if (r.modes !== undefined && (!within(r.modes, 4) || Object.keys(r.modes).length < 1 || !Object.entries(r.modes).every(([id, m]) => MODE.test(id) && isObject(m)
     && (m.args === undefined || (Array.isArray(m.args) && m.args.length <= 8 && m.args.every((a) => typeof a === 'string' && ARG.test(a)))))))

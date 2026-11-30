@@ -1034,6 +1034,9 @@ followed (they are drives of its emulated machine). The saved profile's key is t
   them). The schema's patterns say the same; `tests/re3.test.js` checks they agree.
 - `defaults`: settings a profile gets once (`{ <file>: { <section>: { <key>: <value> } } }`, `ini`'s rules; a section
   without `=`, not starting with `;` or `#`), the player's own choice afterwards (below, "The profile").
+- `unchosen`: for keys of `defaults`, the values a profile may hold that are no player's choice — the engine's own
+  default, the old end of a range that grew — (`{ <file>: { <section>: { <key>: [<value>, …] } } }`, 1 to 8 values
+  each, `defaults`' rules; names found whatever their case): a default replaces only those (below, "The profile").
 - `modes`: the ways to play the version, when the engine has them as command-line options (1 to 4,
   `/^[a-z][a-z0-9-]{0,15}$/`, in the page's order), each `args` (8 at most, `args`' rules) put after `args`. With more
   than one, the loading screen asks (a button each, its note under them, the last one chosen first; `?mode=<mode>`
@@ -1244,6 +1247,18 @@ uses now instead of its own (its figures unchanged); one call in `CHud::Draw` (a
 the Display page (`MenuScreensCustom.cpp`), its name among the `ORT_*` texts and its key in the checks' state
 (`mmo_wire.cpp`). Not yet in a release.
 
+`revc-orthros-godmode.patch` (2026-11-30) applies after `-plus-r15`'s sixteen patches: the GODMODE code ("Orthros'
+modified Vice City" below), all under `ORTHROS_EXTRAS` — `src/extras/orthros_godmode.cpp`, its line in the help's list, its
+code in `CPad::AddToPCCheatString`, its reset at each game's start (`StartingGame`), its test command and state key
+(`mmo_wire.cpp`), and a one-line question to it (`OrthrosExtras::Invincible`) in the game's damage paths:
+`CPed::InflictDamage` (`PedFight.cpp`), `CPed::SetDie` and `SetDead` (`Ped.cpp`), `CVehicle::InflictDamage`,
+`CAutomobile::VehicleDamage` / `BlowUpCar` / `BurstTyre`, the same three of `CBike`, `CBoat`'s collision damage and
+`BlowUpCar`, `CFireManager::StartFire` on an entity (`Fire.cpp`). Nothing read at the start.
+`revc-orthros-render-distance.patch` (2026-11-30) applies after it: the draw distance to 3 (below, "How far the city
+is drawn"), under `ORTHROS_EXTRAS` — the menu's slider and an ini file's value (`Frontend.cpp`, `DRAW_DISTANCE_MAX`),
+`src/extras/orthros_render.cpp` (the test commands `render` and `view`, the state key `render`). Nothing read at the
+start.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -1395,8 +1410,8 @@ the page starts it as any re3 version (no `modes`).
   the map's first place). Photographs: `data/proof/vice-city-keys-2026-11-30/`.
 - **The help** (0; the `HELP` code until 2026-11-30), titled "HELP" / "AIDE": the game pauses under a list of Orthros'
   keys first ("Orthros' keys" / "Touches d'Orthros": 0 Help, 1 Garage, 2 Dressing, 3 Arsenal, 9 Teleport, Tab
-  Inventory and map — a key's line clicked opens its window), then the game's 61 codes — the original's and reVC's own
-  (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones) — by
+  Inventory and map — a key's line clicked opens its window), then 62 codes — the game's 61, the original's and reVC's own
+  (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and Orthros' `GODMODE` (below) — by
   kind (weapons and health, police, vehicles, traffic and driving, weather and time, pedestrians, Tommy, other),
   sorted, each with what it does, in English or French as the game (the French accents at the codes the game's French
   text uses). The game's fonts and colours: the menu's pink title, the HUD's blue for the kinds, the codes in white,
@@ -1639,6 +1654,53 @@ the page starts it as any re3 version (no `modes`).
   hand's forward, where `weapon.dat` puts the muzzles — and its top up, anything else along its longest spread with
   its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
   cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
+- **GODMODE** (`src/extras/orthros_godmode.cpp`, `revc-orthros-godmode.patch`, 2026-11-30, the owner: "il me rend
+  invincible (vie fixée au max) … quand je suis dans un véhicule, il ne se blesse pas non plus, aucun dégât"), a code
+  too (typed, or its line in the help's list clicked — 0, "Weapons and health": "Invincible, vehicle too" / "Invincible,
+  véhicule compris"); typed again: off. The game's own message each time: "Cheat mode ON" / "Cheat mode OFF" ("Mode
+  triche activé" / "désactivé", its `CHEATON` / `CHEATOF` texts). While it is on:
+  - the player takes no damage and never dies — bullets, blows, explosions, falls, fire, drowning, cars: the game's
+    `CPed::InflictDamage`, `SetDie` and `SetDead` refuse it for him (`OrthrosExtras::Invincible`, next to the game's
+    own `m_bCanBeDamaged`, which the game sets and clears itself — an arrest —, untouched); his health is kept at its
+    maximum (`CPlayerInfo::m_nMaxHealth`: 100 at a story's start, 150 or 200 with its rewards, 200 in the free mode and
+    the shared world) and his fire put out once a frame (`GodModeProcess`, before the world moves), against what the
+    game sets directly (`m_fHealth = 0` before a `SetDie`). Being knocked down by a blast or a shot, thrown off a bike,
+    arrested are the game's as before (no damage in them). Tommy cannot swim: a second in deep water, he is put on the
+    nearest dry land (`CPed::PlacePedOnDryLand`, the game's way out of a boat, within 5 m), else on the nearest pavement
+    — in a car sinking, the car and he on the nearest road — (a path node 2 m at least above any water there and none
+    within 8 m around it: not a slipway nor a quay's edge, where a car rolls back into the water; failing such a node,
+    the nearest one above the water);
+  - the vehicle he sits in (driver or passenger; not a remote-controlled toy, which blows up as the game wants) takes no
+    damage: `CVehicle::InflictDamage` (weapons, blasts, flames), the collisions' `VehicleDamage` (cars, bikes; a
+    boat's collision damage), `BlowUpCar`, `BurstTyre` and a fire started on it (`CFireManager::StartFire`) are refused
+    as the Rhino's bullets and explosions are (`bBulletProof`, `bExplosionProof` in `CAutomobile`'s constructor) — but
+    without setting any of the vehicle's own flags, which scripts set, the busted state clears for every vehicle and a
+    save keeps —; its health never falls below what it had when he got in (or when the code was typed), nor under
+    250 — a car's engine burns under it and blows up five seconds later —, its fire out. Its panels, doors, lights and
+    tyres stay as they were. The vehicle he leaves is an ordinary one again.
+  Counted as a cheat in a story game (as GARAGE: `CStats::CheatedCount`, `CPad::bHasPlayerCheated`). Not saved: a
+  game started or loaded — a new game, a load, the free mode's Continue, a mission's retry, the shared world's join —
+  starts without it (`GodModeReset` in `StartingGame`). In the shared world it is an administrator's, as every cheat
+  of the help's list (the cheats' gate, docs/mmo.md); the others' shots, blasts and cars hurt a player through his own
+  engine (the shooter's engine tells the victim's, which applies it with the game's own functions: the same refusal).
+  Test command `godhurt bullet [damage]|explosion|fire|fall [height]|drown|tyres|blowup|burn|left|calm` (the game's
+  damage of that kind to the player — and his vehicle —; `left`: to the vehicle he left last; `calm`: the fires and
+  blasts around put out), state key `godmode` ({ on,
+  refused, hurts (the godhurt commands run), rescues, lastRescue, cheated, health, maxHealth, armour, dead, pedState, onFire, inWater, drowning, pos,
+  vehicle and left: { model, health, wrecked, onFire, burst, doors, panels, lights, engine, inWater } }). Checked by
+  `tools/re3/mmo-check.mjs --scenario godmode --admins` (two players at 480 × 300): GODMODE typed by A, on; B's two
+  hits of 80 applied by A's engine, no damage; on foot the game's bullet, a car's blast a metre away, a fire at his
+  feet and on him, a 12 m fall: refused, 200 of 200, alive; thrown in deep water: on dry land a second later; in a car
+  (the Landstalker): a bullet, a blast, flames, its four tyres, a burning engine (its health set to 200: back at once),
+  `BlowUpCar`, a 12 m fall and B's M4 shots — the car at 1,000, no panel, door, light or tyre damaged —; sunk in deep
+  water: the car and A on the nearest road, intact; the car left: shot, damaged; typed again: off, A hurt by his game,
+  then by B's hit. 2026-11-30, the server's load 5 to 30 — the pages at 0.1 to 2 frames a second, 16 to 28 minutes a
+  run —, over `-plus-r15`'s patches with the two: 23/25 in 1,494 s (the last code), the two failures time limits at
+  0.1 frame a second — the 12 m fall's refusal, which comes as he lands, awaited 30 s (now as long as the fall, 300
+  s), and the drowning's rescue a second of the game's time later (still in the water, drowning, 200 of 200 when
+  read) —, which the run before passed (21/25 with the rescue's first node choice: the car fished out onto a slipway's
+  node, back in the water, and A's F to leave the car never taken at 0.1 frame a second, which the next two checks
+  need); over `-plus-r14`'s: 24/25 (the fall's limit). Each step waits for its command to have run (`hurts`).
 - **teleport** (`src/extras/mmo/mmo_social.cpp`, `revc-orthros-teleport-map.patch` after the arsenal's, 2026-11-29),
   the 9 key in the free mode and the shared world (everyone's there; typed as a code or sent in the chat until
   2026-11-30; in the story the HUD's help box says where it is): the game's 17 save points
@@ -1757,6 +1819,75 @@ mansion draws under a frame a second (the page's thread idle 93 % of the time: t
 game lets its pause menu open only once its screen has faded in after the load — minutes there, a second or two at
 60 frames a second.
 
+### How far the city is drawn (Orthros Edition)
+
+2026-11-30, the owner: "niveau moteur de jeu, on peut augmenter la distance de rendu ? Mets au max par défaut, tout au
+max." What limits the view in reVC (`src/extras/orthros_render.cpp` tells it in full):
+
+- the camera's far plane, the time cycle's (`data/timecyc.dat`, by weather and hour: 2,000 m clear, 1,150 cloudy, 650
+  rainy or in the hurricane, 150-250 in the fog), the fog thickening linearly from its start (10-100 m) to it — what
+  the weather means to show, left as it is;
+- each model's draw distance (its IDE line) times the camera's LOD multiplier (70 / the field of view, times the menu's
+  "Draw distance", `CRenderer::ms_lodDistScale`: 0.925 to 1.8, 1.2 by default; the scan of the detailed objects' sectors
+  goes to 300 m times it). The far view is the LOD models' (1,078 low copies of the city's blocks, 6.5 MB in all; a
+  quarter of them 700 m, the median 800, the 90th percentile 2,000): at the game's maximum, 1.8, most end at 1,260-1,440 m
+  of a clear day's 2,000;
+- the map memory option ("Island loading", `NO_ISLAND_LOADING`): low (the engine's default), an island's LOD models are
+  drawn on that island only, the other one as a single low model; high, both islands' — the other shore's skyline;
+- the streaming's memory (123 MB of models, the budget of a 256 MB machine): 23 to 45 MB used at every setting below.
+
+`revc-orthros-render-distance.patch`: the menu's draw distance goes to 3 (`DRAW_DISTANCE_MAX`; the slider's 16 steps
+over 0.925-3, an ini file's value clamped to it), every model drawn 3 times its own distance: the LOD models reach a
+clear day's fog (700 m × 3 = 2,100 m), the detailed ones (trees, props, the blocks' details) come in 3 times farther —
+less popping in. A separate, larger scale for the LOD models alone was tried (detailed models kept at 1.8, LOD models
+1.67 times farther): about as many draws, 1 ms less a frame, the near popping kept — not kept.
+
+Measured with `tools/re3/mmo-check.mjs --scenario render` (A's camera fixed — `view` —, B's page frozen, noon, clear
+weather; 1280 × 720; `MMO_RENDER_DISCARD=1`: every WebGL call made, the rasterizer discarded — the CPU's cost, 50 to 170
+frames a setting —; the engine's work a frame from the bench probe, `tools/bench/port-perf.mjs`; the streaming's memory
+from the engine), 2026-11-30, the engine then over `-plus-r13`'s patches, the server's load 10-20:
+
+| view, setting | draws a frame | engine's work p50 / p90 (ms) | streaming (MB) |
+|---|---|---|---|
+| above Ocean Drive, the game's default (1.2, islands low) | 818 | 3.7 / 5.6 | 23.5 |
+| — the game's maximum (1.8) | 1,424 | 5.4 / 7.6 | 24.2 |
+| — 1.8, islands high | 1,464 | 5.7 / 7.8 | 24.5 |
+| — 3, islands high (the new defaults) | 2,193 | 7.3 / 10.8 | 28.0 |
+| — 4, islands high (past the slider: measured only) | 3,067 | 8.1 / 10.9 | 34.8 |
+| — 3, islands high, the Neo pipelines | 4,790 | 27.0 / 38.2 | 34.8 |
+| over the bay, the game's default | 860 | 3.8 / 5.6 | 34.8 |
+| — the game's maximum | 1,308 | 4.4 / 5.8 | 35.8 |
+| — 1.8, islands high | 1,362 | 4.9 / 6.2 | 37.4 |
+| — 3, islands high (the new defaults) | 3,287 | 7.6 / 9.1 | 41.4 |
+| — 4, islands high (past the slider) | 3,328 | 8.0 / 10.1 | 44.6 |
+| — 3, islands high, the Neo pipelines | 6,123 | 195 / 213 | 44.6 |
+
+Photographs (`data/proof/vice-city-godmode-render-2026-11-30/`, with the measures): the bay from 80 m above the hotel,
+west to Starfish Island and the mainland, at the game's default, the game's maximum and the new defaults (SwiftShader
+at 1280 × 720 — 12 cores for that run, a frame every 10 to 25 s: the streaming never settled and the clock moved
+between them; compare the far shore, the palms and the blocks, not the light), and the help's list with GODMODE.
+What a GPU does with it is not measured here (SwiftShader draws a frame of the bay in 5-30 s at this load): 3,300
+draws of Vice City's low-polygon models are little for the owner's RTX 4050; the CPU's share — the engine and Chrome's
+WebGL calls — doubles (7.5 ms instead of 3.8 on this server's cores), within a 60 Hz frame on the owner's laptop.
+
+The defaults, `re3.defaults` (with `re3.unchosen`, "The profile" below): `DrawDistance` 3, `IslandLoading` 2 (high),
+`MultiSampling` 2 (4x — any level asks Chrome for its antialiased context, 4x, `librw-webgl-samples.patch`). Left as
+they are: the PS2 alpha test (on in the engine's defaults already), the colour filter (the PS2's, the engine's
+default), the motion blur (off: in reVC it replaces the colour filter with the PS2's trails — a blend of the last
+frame, a look, not more detail), the Neo pipelines (vehicles, rim light, light maps, road gloss: 2 to 7 times the draws
+and 4 to 50 times the engine's work, above), the pedestrians' and cars' densities (the game's play, not its picture),
+the brightness. The resolution is the page's: the game renders at its canvas' size in CSS pixels, which is the
+screen's own at a device pixel ratio of 1 (every re3 session's telemetry of the last days: `dpr` 1); a higher ratio
+would need SDL's `SDL_WINDOW_ALLOW_HIGHDPI` and the mouse mapped again (not done).
+Multisampling: on a GPU it is four samples a pixel for every draw and a resolve at each of the colour filter's screen
+copies — memory bandwidth, which an RTX 4050 has plenty of for this game; under SwiftShader it cost 4 to 5 times the
+frame (r1 against r2, above); its CPU cost is nil (one resolve call). The owner plays on his laptop's RTX 4050:
+on. A player on an integrated GPU turns it off in the Graphics menu ("Anti-aliasing"). The checks run without it
+(`tools/bench/port-perf.mjs` `noMultisampling`: their pages' WebGL contexts made with `antialias: false`, the game
+believing it on; `MMO_MSAA=1` keeps it): with the default's 4x every SwiftShader page of `tools/re3/mmo-check.mjs` and
+`tools/re3/check.mjs` would draw 4 to 5 times slower (r1 against r2, above), on a server where a page already draws a
+frame every one to ten seconds.
+
 ### The profile
 
 The engine writes among the mounted game files, so the profile is every regular file under `/game` that is not a
@@ -1783,6 +1914,15 @@ section of its file it reads and writes back whole); a default the manifest chan
 new profiles and, once, for the profiles that already had them off (checked in headless Chromium 2026-10-20: a new
 profile, one with `Subtitles = 0`, one turned off again after its default). The files a version's defaults name stay
 out of the shared first-launch profile, as the languages' do.
+
+A key of `re3.unchosen` (2026-11-30, the owner: "tout au max par défaut" — without overwriting a setting a player chose
+himself) is set only when the profile's value is no choice: missing, one of the listed values (the engine's own
+default, which the engine writes out with every other setting the first time it saves its file — `1.200000` for 1.2:
+numbers compare as numbers —, or the old end of a range that grew), or the default the file last got from the
+manifest (a default changed later replaces the one before, not a value the player moved since). Any other value is the
+player's and stays; the default is recorded all the same (the file is not asked again until the manifest changes it).
+A value can only be told from a choice where the player moved it: a setting put back by hand at the engine's default
+takes the new one once. Keys without `unchosen` keep the rule above (set once, whatever the profile holds).
 
 ### State (2026-10-20)
 

@@ -1,0 +1,250 @@
+diff --git a/src/core/Frontend.cpp b/src/core/Frontend.cpp
+index ebc07d6c..71dcd50d 100644
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -4,6 +4,12 @@
+ #include "common.h"
+ #include "orthros_extras.h"
+ #include "mmo.h"
++#ifdef ORTHROS_EXTRAS
++// (the draw distance past the game's 1.8: its slider's end — orthros_render.cpp)
++#define DRAW_DISTANCE_MAX OrthrosExtras::DRAW_DISTANCE_MAX
++#else
++#define DRAW_DISTANCE_MAX 1.8f
++#endif
+ #ifndef PS2_MENU
+ #include "crossplatform.h"
+ #include "platform.h"
+@@ -726,10 +732,10 @@ CMenuManager::CheckSliderMovement(int value)
+ 		break;
+ 	case MENUACTION_DRAWDIST:
+ 		if(value > 0)
+-			m_PrefsLOD += ((1.8f - 0.925f) / MENUSLIDER_LOGICAL_BARS);
++			m_PrefsLOD += ((DRAW_DISTANCE_MAX - 0.925f) / MENUSLIDER_LOGICAL_BARS);
+ 		else
+-			m_PrefsLOD -= ((1.8f - 0.925f) / MENUSLIDER_LOGICAL_BARS);
+-		m_PrefsLOD = Clamp(m_PrefsLOD, 0.925f, 1.8f);
++			m_PrefsLOD -= ((DRAW_DISTANCE_MAX - 0.925f) / MENUSLIDER_LOGICAL_BARS);
++		m_PrefsLOD = Clamp(m_PrefsLOD, 0.925f, DRAW_DISTANCE_MAX);
+ 		CRenderer::ms_lodDistScale = m_PrefsLOD;
+ 		break;
+ 
+@@ -1559,7 +1565,7 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
+ 							ProcessSlider(m_PrefsBrightness / 384.0f, SLIDER_Y(70.0f), HOVEROPTION_INCREASE_BRIGHTNESS, HOVEROPTION_DECREASE_BRIGHTNESS, SCREEN_WIDTH, true);
+ 							break;
+ 						case MENUACTION_DRAWDIST:
+-							ProcessSlider((m_PrefsLOD - 0.925f) / 0.875f, SLIDER_Y(99.0f), HOVEROPTION_INCREASE_DRAWDIST, HOVEROPTION_DECREASE_DRAWDIST, SCREEN_WIDTH, true);
++							ProcessSlider((m_PrefsLOD - 0.925f) / (DRAW_DISTANCE_MAX - 0.925f), SLIDER_Y(99.0f), HOVEROPTION_INCREASE_DRAWDIST, HOVEROPTION_DECREASE_DRAWDIST, SCREEN_WIDTH, true);
+ 							break;
+ 						case MENUACTION_MUSICVOLUME:
+ 							if(m_nPrefsAudio3DProviderIndex != NO_AUDIO_PROVIDER)
+@@ -3183,6 +3189,9 @@ CMenuManager::LoadSettings()
+ #endif
+ #ifdef LEGACY_MENU_OPTIONS
+ 	m_PrefsVsync = m_PrefsVsyncDisp;
++#endif
++#ifdef ORTHROS_EXTRAS
++	m_PrefsLOD = Clamp(m_PrefsLOD, 0.925f, DRAW_DISTANCE_MAX); // (an ini file's value as the slider has them)
+ #endif
+ 	CRenderer::ms_lodDistScale = m_PrefsLOD;
+ 
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 0a163000..1932e257 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1256,7 +1256,7 @@ TestStep(double now)
+ 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+ 	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
+ 	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd) ||
+-	    OrthrosExtras::GodModeTestCommand(cmd))
++	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1408,6 +1408,7 @@ PublishDebug(double now)
+ 	OrthrosExtras::ArsenalDebug();
+ 	OrthrosExtras::WindowsDebug();
+ 	OrthrosExtras::GodModeDebug();
++	OrthrosExtras::RenderDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 60cb6f4f..7ee69762 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -664,6 +664,7 @@ void
+ ProcessCheatList()
+ {
+ 	GodModeProcess();
++	RenderProcess();
+ 	GarageProcess();
+ 	DressingProcess();
+ 	InventoryProcess();
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index fb38ebef..c46503d7 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -197,6 +197,14 @@ namespace OrthrosExtras
+ 	bool GodModeTestCommand(const char *cmd);
+ 	void GodModeDebug();
+ 
++	// How far the city is drawn (orthros_render.cpp): the menu's draw distance up to DRAW_DISTANCE_MAX (the game's: 1.8;
++	// at 3 a sunny day's LOD models reach the fog's end). Test commands "render <setting> <value>", "view <x y z> <tx ty
++	// tz>|off"; RenderProcess once a frame; debug key "render".
++	static const float DRAW_DISTANCE_MAX = 3.0f;
++	bool RenderTestCommand(const char *cmd);
++	void RenderProcess();
++	void RenderDebug();
++
+ 	// The help's list opened or closed.
+ 	void ToggleCheatList();
+ 	// A list is open (the help's or another).
+diff --git a/src/extras/orthros_render.cpp b/src/extras/orthros_render.cpp
+new file mode 100644
+index 00000000..6940e998
+--- /dev/null
++++ b/src/extras/orthros_render.cpp
+@@ -0,0 +1,142 @@
++// How far the city is drawn (Orthros' modified Vice City, under ORTHROS_EXTRAS).
++// The game draws a model up to its draw distance (its IDE line) times the camera's LOD multiplier — 70 / the field of
++// view, times the menu's "Draw distance" (CRenderer::ms_lodDistScale, 0.925 to 1.8 in the game's menu, 1.2 by
++// default) —, and nothing past the camera's far plane (the time cycle's, by weather and hour: 2,000 m in clear weather,
++// 1,150 cloudy, 650 in the rain, 150 to 250 in the fog — the fog thickening linearly to it). The far view is made of the
++// LOD models (big buildings: low-detail copies of a block, 1,078 models, 6.5 MB in all; 700 m draw distance for a
++// quarter of them, 800 the median, 2,000 the 90th percentile), the near one of the detailed models (100 m median).
++// The game's maximum leaves a clear day's LOD models gone well before the fog hides them (1,260 m for the first
++// quarter at 1.8), and an island's LOD models are drawn only on that island (the other one as a single low model)
++// unless the map memory option ("Island loading") is high. Here the menu's draw distance goes to DRAW_DISTANCE_MAX
++// (orthros_extras.h; Frontend.cpp: the slider's range and steps, an ini file's value clamped to it): at 3, every LOD
++// model reaches the clear day's fog (700 m x 3 = 2,100 m), the detailed ones 3 times their own distance.
++// Test commands (?mmotest; in the shared world an administrator's): "render lod <scale>" (the menu's draw distance),
++// "render island <0-2>" (the map memory option, as the menu sets it), "render neo 0|1" (the Xbox-like pipelines),
++// "render alpha 0|1" (the PS2 alpha test), "render budget <MB>" (the streaming's memory); "view <x> <y> <z> <tx> <ty>
++// <tz>" (the camera fixed there, looking at that point; the player put below it) and "view off". Debug state: "render".
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#include "Frontend.h"
++#include "Renderer.h"
++#include "Camera.h"
++#include "Timecycle.h"
++#include "Streaming.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "Game.h"
++#include "Weather.h"
++#include "RwHelper.h"
++#include "custompipes.h"
++#include "postfx.h"
++
++void IslandLoadingAfterChange(int8 before, int8 after); // (MenuScreensCustom.cpp: the option's change, as the menu does it)
++
++namespace OrthrosExtras
++{
++static struct
++{
++	bool fixed;
++	CVector pos, at;
++} view;
++
++static bool
++Command(const char *cmd, const char *word, const char **args)
++{
++	const size_t k = strlen(word);
++	if (strncmp(cmd, word, k) != 0 || (cmd[k] != ' ' && cmd[k] != '\0'))
++		return false;
++	*args = cmd + k;
++	while (**args == ' ')
++		(*args)++;
++	return true;
++}
++
++static void
++FixView()
++{
++	TheCamera.SetCamPositionForFixedMode(view.pos, CVector(0.0f, 0.0f, 0.0f));
++	TheCamera.TakeControlNoEntity(view.at, JUMP_CUT, CAMCONTROL_SCRIPT);
++}
++
++bool
++RenderTestCommand(const char *cmd)
++{
++	const char *args;
++	if (Command(cmd, "view", &args)) {
++		CPlayerPed *player = FindPlayerPed();
++		if (strcmp(args, "off") == 0) {
++			view.fixed = false;
++			TheCamera.Restore();
++			return true;
++		}
++		CVector pos, at;
++		if (player == nil || sscanf(args, "%f %f %f %f %f %f", &pos.x, &pos.y, &pos.z, &at.x, &at.y, &at.z) != 6)
++			return true;
++		view.fixed = true;
++		view.pos = pos;
++		view.at = at;
++		// (the player below the camera: the world around him loaded, his collision too)
++		CVector feet = pos;
++		CStreaming::LoadSceneCollision(feet);
++		bool found;
++		feet.z = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z, &found);
++		if (found) {
++			feet.z += 1.0f;
++			FindPlayerEntity()->Teleport(feet);
++		}
++		CStreaming::LoadScene(pos);
++		FixView();
++		return true;
++	}
++	if (!Command(cmd, "render", &args))
++		return false;
++	char key[16] = "";
++	float value = 0.0f;
++	if (sscanf(args, "%15s %f", key, &value) != 2)
++		return true;
++	if (strcmp(key, "lod") == 0)
++		CRenderer::ms_lodDistScale = FrontEndMenuManager.m_PrefsLOD = Clamp(value, 0.925f, DRAW_DISTANCE_MAX);
++	else if (strcmp(key, "island") == 0) {
++		const int8 before = FrontEndMenuManager.m_PrefsIslandLoading, after = (int8)Clamp((int)value, 0, 2);
++		if (after != before)
++			IslandLoadingAfterChange(before, after);
++		FrontEndMenuManager.m_PrefsIslandLoading = after;
++	} else if (strcmp(key, "neo") == 0) {
++		// (the menu's Xbox-like pipelines: the vehicles' Neo pipeline, the peds' rim light, the world's light maps, the
++		// roads' gloss)
++		CustomPipes::VehiclePipeSwitch = value != 0.0f ? CustomPipes::VEHICLEPIPE_NEO : CustomPipes::VEHICLEPIPE_MATFX;
++		CustomPipes::RimlightEnable = CustomPipes::LightmapEnable = CustomPipes::GlossEnable = value != 0.0f;
++	} else if (strcmp(key, "alpha") == 0)
++		gPS2alphaTest = value != 0.0f;
++	else if (strcmp(key, "budget") == 0 && value >= 65.0f && value <= 2048.0f)
++		CStreaming::ms_memoryAvailable = (size_t)(value * 1024.0f * 1024.0f);
++	return true;
++}
++
++void
++RenderProcess()
++{
++	// (the fixed view kept: a script or a cutscene may have taken the camera meanwhile)
++	if (view.fixed && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_FIXED)
++		FixView();
++}
++
++void
++RenderDebug()
++{
++	OrthrosMmo::DebugAppend(",\"render\":{\"drawDistance\":%.3f,\"lodScale\":%.3f,\"lodMultiplier\":%.3f,\"island\":%d,"
++	                        "\"farClip\":%.0f,\"fogStart\":%.0f,\"weather\":%d,"
++	                        "\"streaming\":{\"used\":%.1f,\"available\":%.1f,\"requested\":%d},\"view\":%s,"
++	                        "\"msaa\":%d,\"ps2Alpha\":%d,\"colourFilter\":%d,\"motionBlur\":%d,\"neo\":[%d,%d,%d,%d]}",
++	                        FrontEndMenuManager.m_PrefsLOD, CRenderer::ms_lodDistScale, TheCamera.LODDistMultiplier,
++	                        FrontEndMenuManager.m_PrefsIslandLoading, CTimeCycle::GetFarClip(), CTimeCycle::GetFogStart(),
++	                        CWeather::NewWeatherType, CStreaming::ms_memoryUsed / 1048576.0, CStreaming::ms_memoryAvailable / 1048576.0,
++	                        CStreaming::ms_numModelsRequested, view.fixed ? "true" : "false",
++	                        FrontEndMenuManager.m_nPrefsMSAALevel, gPS2alphaTest, CPostFX::EffectSwitch, CPostFX::MotionBlurOn,
++	                        CustomPipes::VehiclePipeSwitch, CustomPipes::RimlightEnable, CustomPipes::LightmapEnable, CustomPipes::GlossEnable);
++}
++}
++#endif

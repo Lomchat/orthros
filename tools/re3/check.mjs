@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { chromium } from 'playwright';
-import { rendererOf } from '../bench/port-perf.mjs';
+import { rendererOf, noMultisampling } from '../bench/port-perf.mjs';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const [name] = args;
@@ -128,6 +128,7 @@ const heartbeat = setInterval(async () => {
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addInitScript(probe);
+  await noMultisampling(context); // (SwiftShader without the game's 4x anti-aliasing)
   const player = await signIn(context);
   const page = await boot(context);
   await page.waitForTimeout(4000);
@@ -197,6 +198,7 @@ try {
       console.log('ACCOUNT COPY', JSON.stringify(cloud?.versions?.slice(0, 3) ?? null));
       const other = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       await other.addInitScript(probe);
+      await noMultisampling(other); // (SwiftShader without the game's 4x anti-aliasing)
       await signIn(other, false); // (the account's copy kept: it is what this other device must find)
       again = await boot(other);
     } else again = await boot(context);

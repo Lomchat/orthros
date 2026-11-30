@@ -40,6 +40,11 @@
 //               nothing, its click gives B an M4 (150 rounds more), in its hand — the arsenal still open —, the rifles'
 //               tab telling the M4 in the same state; Left frames the Kruger's card (the keys' selection); seen in B's
 //               hand by A; B leaves and joins again: the M4 kept
+//   godmode     GODMODE (--admins: the cheats, hit and godhurt are an administrator's): typed by A, on; B's hits applied
+//               by A's engine without damage; the game's damage done to A (godhurt: a bullet, a blast, a fire, a 12 m
+//               fall) refused, full health; thrown in deep water: put on dry land; in a car (--car): every damage
+//               (godhurt: bullet, blast, fire, tyres, burning engine, blown up, a fall) and B's shots leave it intact;
+//               the car left: an ordinary one again; typed again: off, A hurt again
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -49,6 +54,10 @@
 //               a cop of B's (a copy on A) shot by A: hurt at B, A's stars, seen over A by B; a civilian of B's killed
 //               by A: A's crime counted (chaos)
 // Run only when named (--scenario crowd,perks or all,crowd…):
+//   render      the draw distance (--admins; --width 1280 --height 720 for the owner's screen): A's camera fixed at each
+//               of RENDER_VIEWS (B's page frozen meanwhile), the clock at noon, clear weather; each of RENDER_SETTINGS
+//               applied in turn, the streaming left to settle, then photographed and measured over 8 s — the WebGL
+//               draws a frame, the engine's work a frame (p50, p90), the streaming's memory —, a RENDER line each
 //   crowd       --players 3 or 4 (one more device each, every one an administrator of the test server with --admins):
 //               every player lists and sees every other at one place (2 m, its copy with its name), every line seen by
 //               all, an admin's wanted stars seen by all, the shared entities audited (each network id owned by one
@@ -124,11 +133,13 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 import { decodePng } from '../../src/gfx/codecs/png.js';
+import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 
-export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal']);
+export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
- * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
+ * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory and freearsenal (alone); render (the draw
+ * distance's photographs and measures). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
 export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal']);
 export const MAX_PLAYERS = 4;
@@ -150,6 +161,22 @@ export const PLACES = Object.freeze({
   garageOut: [446.0, 638.4, 11.6],    // in front of the Vice Point hideout's door (hideout 0)
   garageIn: [454.06, 638.38, 11.6],   // inside it
 });
+
+const RENDER_DISCARD = process.env.MMO_RENDER_DISCARD === '1';
+/** The draw distance's views (the render scenario): a camera's place and the point it looks at. */
+export const RENDER_VIEWS = Object.freeze([
+  { name: 'ocean-drive', pos: [255, -1350, 45], at: [255, -150, 20] },         // above Ocean Drive, looking north along it
+  { name: 'bay', pos: [240, -1250, 80], at: [-600, -200, 20] },                  // from above the hotel, west across the bay
+]);
+/** The draw distance's settings compared (render test commands; island: the map memory option, 2 high; neo: the
+ * Xbox-like pipelines). */
+export const RENDER_SETTINGS = Object.freeze([
+  { name: 'game-default', cmds: ['render lod 1.2', 'render island 0', 'render neo 0'] },
+  { name: 'game-max', cmds: ['render lod 1.8', 'render island 0', 'render neo 0'] },
+  { name: 'game-max-island', cmds: ['render lod 1.8', 'render island 2', 'render neo 0'] },
+  { name: 'orthros-max', cmds: ['render lod 3', 'render island 2', 'render neo 0'] },
+  { name: 'orthros-max-neo', cmds: ['render lod 3', 'render island 2', 'render neo 1'] },
+]);
 
 /** The command line: { manifest, url, seconds, scenarios, admins, lang, skin, weapon, car, exitKey, width, height }. */
 export function parseArgs(argv) {
@@ -425,6 +452,7 @@ async function main() {
     // ---- one device per player (two by default; --players up to four)
     for (const [i, tag] of TAGS.slice(0, o.players).entries()) {
       const context = await browser.newContext({ viewport: { width: o.width, height: o.height } });
+      await noMultisampling(context); // (SwiftShader without the game's 4x: MMO_MSAA=1 keeps it)
       const who = await signIn(context, i);
       const c = { tag, context, page: null, username: who.username, name: characterName(who.username), world: who.world, lang: langOf(i), url: pageUrlOf(i) };
       c.read = async () => c.page.evaluate(() => {
@@ -510,6 +538,9 @@ async function main() {
     // ---- the pages: the engine at its main menu, publishing its state
     for (const c of clients) {
       c.page = await c.context.newPage();
+      // (render: its WebGL draws and the engine's work a frame measured; MMO_RENDER_DISCARD=1 draws nothing — the CPU's
+      // cost alone, many frames a second —, no photographs then)
+      if (o.scenarios.includes('render')) await addProbe(c.page, { discard: RENDER_DISCARD });
       c.page.setDefaultTimeout(120000);
       c.page.on('pageerror', (error) => console.log('PAGE ERROR', c.tag, error.message));
       c.page.on('crash', () => console.log('CRASH', c.tag));
@@ -1801,6 +1832,165 @@ async function main() {
         await check('inventory', 'B on it takes the M4 and its rounds, A\'s pickup gone', taken.ok && gone.ok,
           { B: taken.state?.weapons, before: b0, rounds, A: invOf(gone.state)?.last, open: invOf(gone.state)?.open });
       },
+      async godmode() {
+        // (GODMODE, an administrator's in the shared world: A invincible — B's hits applied by A's engine and refused, the
+        // game's own damage of every kind refused —, A's car undamaged; the car left an ordinary one again; typed again:
+        // off, A hurt again)
+        if (!o.admins) return skip('godmode', 'A invincible, its car undamaged', 'needs --admins (the cheats, hit and godhurt are an administrator\'s)');
+        const god = (s) => s?.godmode ?? {};
+        const full = (s) => Number.isFinite(god(s).health) && god(s).health >= god(s).maxHealth && god(s).dead === false;
+        const look = (s) => ({ health: god(s).health, max: god(s).maxHealth, armour: god(s).armour, dead: god(s).dead, fire: god(s).onFire, state: god(s).pedState });
+        await healed();
+        // (both at the hotel, B 4 m away: B's hits name A's slot, no sight needed)
+        await A.cmd(tpCommand(PLACES.hotel)); await B.cmd(tpCommand(offset(PLACES.hotel, 4)));
+        const placed = await untilBoth(60000, (a, b) => distance(a?.pos, PLACES.hotel) < 3 && distance(b?.pos, offset(PLACES.hotel, 4)) < 3);
+        if (!await check('godmode', 'both at the hotel', placed.ok, { A: vec(placed.a?.pos), B: vec(placed.b?.pos) })) return;
+        await A.cmd('cheat GODMODE');
+        const on = await until(A, 30000, (s) => god(s).on === true);
+        if (!await check('godmode', 'GODMODE typed: on (A an administrator)', on.ok, { godmode: god(on.state) })) return;
+        // (the others' damage: told by them, applied by A's own engine — refused)
+        const applied = (s) => s?.combat?.hitsApplied ?? 0, a0 = await A.read();
+        await B.cmd(`hit ${A.slot} 80`); await B.cmd(`hit ${A.slot} 80`);
+        const hit = await until(A, 40000, (s) => applied(s) >= applied(a0) + 2);
+        await sleep(1000);
+        const afterHit = await A.read();
+        await check('godmode', 'B\'s two hits of 80 applied by A\'s engine: no damage', hit.ok && full(afterHit), { applied: [applied(a0), applied(afterHit)], ...look(afterHit) });
+        // (the game's own damage, kind by kind: each refused — the hooks asked —, the health at its maximum, alive)
+        // (a fall: up first — the teleport —, then come down at least 5 m from there, on its feet: the street or an awning)
+        // (a command runs a frame or more after it is sent — seconds here: its counter waited for, then the hooks asked)
+        async function hurt(kind, settle, what) {
+          const s0 = await A.read(), r0 = god(s0).refused ?? 0, h0 = god(s0).hurts ?? 0, z0 = god(s0).pos?.[2] ?? 0;
+          let peak = -Infinity, last = null;
+          await A.cmd(`godhurt ${kind}`);
+          const ran = await until(A, 60000, (s) => (god(s).hurts ?? 0) > h0);
+          // (a fall asks only as it lands: minutes of frames here)
+          const asked = kind === 'burn' ? ran : await until(A, Math.max(30000, kind.startsWith('fall') ? settle : 0), (s) => (god(s).refused ?? 0) > r0);
+          const settled = await until(A, settle, (s) => {
+            if (!kind.startsWith('fall')) return what(s);
+            const z = god(s).pos?.[2] ?? 0, still = last !== null && Math.abs(z - last) < 0.2;
+            peak = Math.max(peak, z); last = z;
+            return peak > z0 + 5 && z < peak - 5 && still && what(s);
+          });
+          await sleep(1000);
+          const state = await A.read();
+          // (its fires and blasts put out: the next steps drawn at their pace; run before the next step counts its own)
+          const h1 = god(state).hurts ?? 0;
+          await A.cmd('godhurt calm');
+          await until(A, 60000, (s) => (god(s).hurts ?? 0) > h1);
+          return { asked: ran.ok && asked.ok, settled: settled.ok, state };
+        }
+        const standing = (s) => Number.isFinite(god(s).pedState) && god(s).pos && god(s).inWater === false;
+        for (const [kind, settle] of [['bullet 120', 3000], ['explosion', 8000], ['fire', 5000], ['fall 12', 300000]]) {
+          const r = await hurt(kind, settle, (s) => standing(s) && full(s));
+          await check('godmode', `on foot, ${kind.split(' ')[0]}: refused, full health, alive`, r.asked && r.settled && full(r.state) && god(r.state).onFire === false, look(r.state));
+        }
+        const rescues0 = god(await A.read()).rescues ?? 0;
+        await A.cmd('godhurt drown');
+        // (a second of the game's time in the water: twenty frames, a minute or more here)
+        let wetSeen = false;
+        const ashore = await until(A, 300000, (s) => { wetSeen ||= god(s).inWater === true; return (god(s).rescues ?? 0) > rescues0 && god(s).inWater === false; });
+        const wet = { ok: wetSeen };
+        await sleep(1000);
+        const dry = await A.read();
+        await check('godmode', 'thrown in deep water: put on dry land, alive at full health', ashore.ok && full(dry),
+          { wet: wet.ok, rescue: god(dry).lastRescue, ...look(dry) });
+        // (in a car: no damage of any kind, from A's game or B's shots)
+        let inCar = { ok: false };
+        for (let i = 0; i < 2 && !inCar.ok; i++) { await A.cmd(`car ${o.car}`); inCar = await until(A, 120000, (s) => god(s).vehicle?.model > 0); }
+        if (!await check('godmode', 'A in a car', inCar.ok, { vehicle: god(inCar.state).vehicle })) return;
+        const v0 = god(inCar.state).vehicle;
+        const intact = (v) => !!v && v.health >= v0.health && !v.wrecked && !v.onFire && v.burst === 0 && v.doors === v0.doors && v.panels === v0.panels;
+        for (const [kind, settle] of [['bullet 400', 3000], ['explosion', 8000], ['fire', 5000], ['tyres', 3000], ['burn', 20000], ['blowup', 3000], ['fall 12', 300000]]) {
+          // (what the game sets directly — a burning engine's health — is put back within a frame)
+          const r = await hurt(kind, settle, (s) => intact(god(s).vehicle) && god(s).vehicle.inWater === false);
+          await check('godmode', `in the car, ${kind.split(' ')[0]}: the car undamaged, A at full health`, r.asked && r.settled && intact(god(r.state).vehicle) && full(r.state),
+            { vehicle: god(r.state).vehicle, before: v0, ...look(r.state) });
+        }
+        // (in a car sinking: the car and A on the nearest road, both intact)
+        const carRescues = god(await A.read()).rescues ?? 0;
+        await A.cmd('godhurt drown');
+        // (the car's time in the water may fall between two states at this frame rate: the rescue tells it)
+        let carWet = false;
+        // (a car floats a while before it sinks: minutes at this frame rate)
+        const fished = await until(A, 600000, (s) => { carWet ||= god(s).vehicle?.inWater === true; return (god(s).rescues ?? 0) > carRescues && god(s).vehicle?.inWater === false; });
+        await sleep(1000);
+        const road = await A.read();
+        await check('godmode', 'in the car thrown in deep water: the car and A on the nearest road, intact', fished.ok && !!god(road).vehicle && intact(god(road).vehicle) && full(road),
+          { seenInWater: carWet, rescue: god(road).lastRescue, vehicle: god(road).vehicle, ...look(road) });
+        // (both back on Ocean Drive — A's car with A —, B 8 m away with an M4)
+        const street = offset(PLACES.hotel, 14, 0);
+        await A.cmd(tpCommand(street)); await B.cmd(tpCommand(offset(street, 0, 8)));
+        await B.cmd('weapon 26 300');
+        await until(B, 30000, (s) => carried(s, 26) > 0 && distance(s?.pos, offset(street, 0, 8)) < 3);
+        await until(A, 30000, (s) => distance(god(s).pos, street) < 4);
+        const c0 = await A.read();
+        const shot = await shootUntil(B, A, (s) => applied(s) >= applied(c0) + 3, 20);
+        await check('godmode', 'B\'s shots at A\'s car applied by A\'s engine: the car undamaged', shot.ok && intact(god(shot.state).vehicle) && full(shot.state),
+          { shots: shot.shots, applied: [applied(c0), applied(shot.state)], vehicle: god(shot.state).vehicle });
+        // (the car left: an ordinary one again)
+        let out = { ok: false };
+        for (let i = 0; i < 3 && !out.ok; i++) { await A.cmd(`key ${o.exitKey}`); out = await until(A, 60000, (s) => !god(s).vehicle && god(s).left?.model === v0.model); }
+        const l0 = god(out.state).left;
+        await A.cmd('godhurt left 300');
+        const damaged = await until(A, 20000, (s) => god(s).left && god(s).left.health < l0.health);
+        await check('godmode', 'the car left: an ordinary one again (shot: damaged)', out.ok && damaged.ok, { before: l0, after: god(damaged.state).left });
+        // (typed again: off, hurt again)
+        await A.cmd('cheat GODMODE');
+        const off = await until(A, 30000, (s) => god(s).on === false);
+        const life = (s) => god(s).health + god(s).armour, h0 = await A.read();
+        await A.cmd('godhurt bullet 30');
+        const own = await until(A, 30000, (s) => life(s) < life(h0) - 5);
+        await B.cmd(`hit ${A.slot} 30`);
+        const remote = await until(A, 40000, (s) => life(s) < life(own.state) - 5);
+        await check('godmode', 'GODMODE typed again: off, A hurt again (A\'s game, then B\'s hit)', off.ok && own.ok && remote.ok,
+          { before: look(h0), own: look(own.state), remote: look(remote.state) });
+        await A.cmd('cheat ASPIRINE');
+      },
+      async render() {
+        if (!o.admins) return skip('render', 'the draw distance measured', 'needs --admins (the view, render and time test commands)');
+        // (the settings the profile started with — the manifest's defaults —, and the WebGL context's multisampling)
+        const start = (await A.read())?.render ?? {};
+        const antialias = await A.page.evaluate(() => document.querySelector('#canvas')?.getContext('webgl2')?.getContextAttributes()?.antialias ?? null);
+        console.log('RENDER-START', JSON.stringify({ drawDistance: start.drawDistance, island: start.island, msaa: start.msaa, ps2Alpha: start.ps2Alpha, neo: start.neo, colourFilter: start.colourFilter, motionBlur: start.motionBlur, antialias }));
+        await hideTab(B, true); // (B's page frozen: its drawing out of the shared GPU process)
+        await A.cmd('weather 0'); await A.cmd('cheat LEAVEMEALONE');
+        const probe = () => A.page.evaluate(() => ({ draws: perfProbe.draws, frames: perfProbe.frames, work: perfProbe.work.length, at: performance.now() }));
+        const pct = (a, q) => (a.length ? a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * q))] : null);
+        const results = [];
+        // (MMO_RENDER_SETTINGS / MMO_RENDER_VIEWS=<name>,…: some of them only)
+        const only = (list, env) => (process.env[env] ? list.filter((x) => process.env[env].split(',').includes(x.name)) : list);
+        const settings = only(RENDER_SETTINGS, 'MMO_RENDER_SETTINGS'), views = only(RENDER_VIEWS, 'MMO_RENDER_VIEWS');
+        for (const view of views) {
+          await A.cmd(`view ${[...view.pos, ...view.at].join(' ')}`);
+          const fixed = await until(A, 30000, (s) => s?.render?.view === true);
+          if (!await check('render', `${view.name}: the camera fixed`, fixed.ok, { render: fixed.state?.render })) continue;
+          for (const setting of settings) {
+            for (const c of setting.cmds) await A.cmd(c);
+            await A.cmd('time 12 0');
+            // (the streaming settled: nothing requested over three looks in a row, at most 60 s)
+            let calm = 0;
+            const settled = await until(A, 60000, (s) => { calm = s?.render?.streaming?.requested === 0 ? calm + 1 : 0; return calm >= 3; });
+            await sleep(2000);
+            const p0 = await probe();
+            await sleep(RENDER_DISCARD ? 10000 : 8000);
+            const p1 = await probe();
+            const work = await A.page.evaluate((from) => perfProbe.work.slice(from), p0.work);
+            const st = (await A.read())?.render ?? {};
+            const r = { view: view.name, setting: setting.name, settled: settled.ok, drawsPerFrame: Math.round((p1.draws - p0.draws) / Math.max(1, p1.frames - p0.frames)),
+              fps: Math.round(1000 * (p1.frames - p0.frames) / (p1.at - p0.at) * 100) / 100, workP50: pct(work, 0.5), workP90: pct(work, 0.9),
+              streamingMB: st.streaming?.used, lodScale: st.lodScale, island: st.island, msaa: st.msaa, farClip: st.farClip, fogStart: st.fogStart };
+            results.push(r); console.log('RENDER', JSON.stringify(r));
+            if (!RENDER_DISCARD) await photo(`render-${view.name}-${setting.name}`, [A], 240000); // (a frame every few seconds here)
+          }
+        }
+        await check('render', 'every view measured in every setting', results.length === views.length * settings.length, { results: results.length });
+        fs.writeFileSync(path.join(out, 'render.json'), JSON.stringify(results, null, 1));
+        for (const c of RENDER_SETTINGS[0].cmds) await A.cmd(c);
+        await A.cmd('view off');
+        // (the help's list (0) at this size: its codes, GODMODE among them)
+        if (!RENDER_DISCARD) { await A.press('Digit0'); await sleep(4000); await photo('render-help', [A]); await A.press('Digit0'); }
+        await hideTab(B, false);
+      },
       async freeinventory() {
         // (one page, the free mode, out of the mansion: the weapons of a cheat; Tab opens the inventory over the paused game,
         // the skin seen from the front; a card under the mouse and Enter take its weapon in hand, J drops it; once closed,
@@ -2260,12 +2450,12 @@ async function main() {
     }, re.source);
     /** a photograph of every page, kept whatever the checks (the garage's previews) — the game's frame: the page's data
      * meter (src/web/data-meter.js, shown here by the test machine's slow frames) hidden while it is taken */
-    async function photo(label, list = clients) {
+    async function photo(label, list = clients, timeout = 30000) {
       const meter = (hidden) => (c) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
       for (const c of list) {
         if (!c.page) continue;
         await meter(true)(c);
-        await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout: 30000 }).catch(() => {});
+        await c.page.screenshot({ path: path.join(out, `photo-${label.replace(/[^A-Za-z0-9_-]+/g, '_')}-${c.tag}.png`), timeout }).catch(() => {});
         await meter(false)(c);
       }
     }

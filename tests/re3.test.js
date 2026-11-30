@@ -10,7 +10,7 @@ import { loadGameCatalog } from '../src/server/game-catalog.js';
 import { gameLayers } from '../src/server/game-files.js';
 import { re3Problem, re3Modes } from '../src/server/ports/re3.js';
 import { createServer } from '../src/server/server.js';
-import { setIni, setIniDefaults, readIni, bytesToText, textToBytes } from '../src/shared/ini.js';
+import { setIni, setIniDefaults, sameIniValue, readIni, bytesToText, textToBytes } from '../src/shared/ini.js';
 import { profileSnapshot, restoreProfile, setProfileIni, toCloud, findPath, casePath, languageIni, envPreRun } from '../src/ports/re3/profile.js';
 import { mountFiles } from '../src/vfs/emscripten-files.js';
 
@@ -66,6 +66,12 @@ test('an re3 version needs no executable and is checked by its own rules', (t) =
   assert.equal(re3Problem({ engine: ENGINE }), null);
   assert.equal(re3Problem({ engine: ENGINE, module: 'engine/main.mjs', args: ['+set', 'a=b', '-x.y'], solo: {}, languages: { en: {}, fr: { env: { A_1: '' }, ini: { 'sub/a.ini': { 'Main Section': { 'Some key': 'v w' } } } } } }), null);
   assert.equal(re3Problem({ engine: ENGINE, defaults: { 'reVC.ini': { Display: { Subtitles: '1' } } } }), null);
+  // (the values of a default's key that are no choice: keys of re3.defaults, names without case, 1 to 8 values)
+  const defaults = { 'reVC.ini': { Display: { DrawDistance: '3' } } };
+  assert.equal(re3Problem({ engine: ENGINE, defaults, unchosen: { 'revc.ini': { display: { drawdistance: ['1.2', '1.8'] } } } }), null);
+  for (const unchosen of [{ 'reVC.ini': { Display: { Subtitles: ['0'] } } }, { 'reVC.ini': { Display: { DrawDistance: [] } } }, { 'reVC.ini': { Display: { DrawDistance: '1.2' } } },
+    { 'reVC.ini': { Display: { DrawDistance: [' 1.2'] } } }, { 'other.ini': { Display: { DrawDistance: ['1.2'] } } }])
+    assert.match(re3Problem({ engine: ENGINE, defaults, unchosen }), /re3.unchosen/, JSON.stringify(unchosen));
   // (ways to play: their own arguments, in order; none, a single game)
   assert.equal(re3Problem({ engine: ENGINE, modes: { story: {}, free: { args: ['-freemode'] } } }), null);
   assert.deepEqual(re3Modes({ engine: ENGINE, modes: { story: {}, free: {} } }), ['story', 'free']);
@@ -270,6 +276,25 @@ test('defaults go in an ini file once, recorded there: then the player\'s choice
   assert.equal(setIniDefaults(off, { Display: { Subtitles: '2' } }), '[general]\nlanguage=0\n[display]\nsubtitles=2\n[orthrosdefaults]\ndisplay.subtitles=2\n');
   assert.equal(setIniDefaults('', defaults), '[Display]\nSubtitles=1\n\n[OrthrosDefaults]\nDisplay.Subtitles=1\n', 'a new file');
   assert.deepEqual([...readIni('\xef\xbb\xbf[A]\nk = v \n;c=1\n[a]\nK=w\nx=a=b').get('a')], [['k', 'w'], ['x', 'a=b']]);
+});
+
+test('a default replaces a value no player chose (unchosen), never one a player chose; a changed default replaces the one before', () => {
+  const defaults = { Display: { DrawDistance: '3' }, Graphics: { IslandLoading: '2' } };
+  const unchosen = { display: { drawdistance: ['1.2', '1.8'] }, Graphics: { IslandLoading: ['0'] } };
+  // (an existing profile: the engine's own values written out — replaced —, or a value the player chose — kept)
+  const engine = '[Display]\r\nDrawDistance = 1.200000\r\n[Graphics]\r\nIslandLoading = 0\r\n';
+  const once = setIniDefaults(engine, defaults, unchosen);
+  assert.equal(once, '[Display]\r\nDrawDistance = 3\r\n[Graphics]\r\nIslandLoading = 2\r\n\r\n[OrthrosDefaults]\r\nDisplay.DrawDistance=3\r\nGraphics.IslandLoading=2\r\n');
+  assert.equal(setIniDefaults(once, defaults, unchosen), once, 'got already');
+  const chosen = setIniDefaults('[Display]\nDrawDistance = 1.254687\n[Graphics]\nIslandLoading = 1\n', defaults, unchosen);
+  assert.equal(chosen, '[Display]\nDrawDistance = 1.254687\n[Graphics]\nIslandLoading = 1\n\n[OrthrosDefaults]\nDisplay.DrawDistance=3\nGraphics.IslandLoading=2\n');
+  assert.equal(setIniDefaults('[Display]\nDrawDistance=1.800000\n', defaults, unchosen).split('\n')[1], 'DrawDistance=3', 'the old end of the range: the new end');
+  assert.match(setIniDefaults('', defaults, unchosen), /^\[Display\]\nDrawDistance=3\n/, 'a new file');
+  // (the manifest's default changed: the profile still at the one before gets it, a player's choice since stays)
+  const later = { Display: { DrawDistance: '3.5' }, Graphics: { IslandLoading: '2' } };
+  assert.match(setIniDefaults(once, later, unchosen), /DrawDistance = 3\.5\r\n[^]*Display\.DrawDistance=3\.5/);
+  assert.match(setIniDefaults(once.replace('DrawDistance = 3', 'DrawDistance = 2.4'), later, unchosen), /DrawDistance = 2\.4\r\n[^]*Display\.DrawDistance=3\.5/);
+  assert.ok(sameIniValue('1.200000', '1.2') && !sameIniValue('1.254687', '1.2') && sameIniValue('On', 'on') && !sameIniValue('1', 'one'));
 });
 
 test('the INI editor sets keys in place and keeps everything else byte for byte', () => {

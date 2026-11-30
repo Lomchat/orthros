@@ -548,9 +548,12 @@ async function start(mode = null) {
   for (const [file, sections] of languageIni(r.languages, language)) {
     try { log(`${file}: ${setProfileIni(FS, ROOT, file, sections, gameNodes)} (${language})`); } catch (error) { log(`${file}: not set (${error.message})`); }
   }
-  // (the version's defaults — re3.defaults —, set once in a profile: the player's later choice stays)
+  // (the version's defaults — re3.defaults —, set once in a profile: the player's later choice stays; a value of
+  // re3.unchosen — the engine's own default — is no choice: a new default replaces it, any other value stays)
   for (const [file, sections] of Object.entries(r.defaults ?? {})) {
-    try { log(`${file}: ${setProfileIni(FS, ROOT, file, sections, gameNodes, setIniDefaults)} (defaults)`); } catch (error) { log(`${file}: defaults not set (${error.message})`); }
+    const unchosen = Object.entries(r.unchosen ?? {}).find(([f]) => f.toLowerCase() === file.toLowerCase())?.[1];
+    const edit = (text, own) => setIniDefaults(text, own, unchosen);
+    try { log(`${file}: ${setProfileIni(FS, ROOT, file, sections, gameNodes, edit)} (defaults)`); } catch (error) { log(`${file}: defaults not set (${error.message})`); }
   }
   FS.chdir(ROOT);
   step('game', 'active', '', 0.3); status(S.starting);
