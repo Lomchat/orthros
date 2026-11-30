@@ -1342,6 +1342,17 @@ system's hiding (`IMPROVED_TECH_PART`) through `VEXT_PLAYER_HIDES` (false); four
 macros and its aiming's (`#if defined CROUCH && defined FIRING_AND_AIMING`…), kept as they are (dead). The movements
 port's crouch comes first in `CPlayerPed::SetRealMoveAnim` (its stance, walk and rolls), then the aiming's walk.
 
+`revc-orthros-mods.patch` (2026-11-30) applies after `-plus-r19`'s twenty-one patches (checked on a fresh copy of the
+pinned sources; first written after plus-r16's, rebased: the grids' search finds the added vehicles by their words, the
+tabs up to 24 — the garage's added kinds): Orthros' mods ("Mods of Orthros' Edition" below), all under `ORTHROS_EXTRAS` — `src/extras/orthros_mods.h/.cpp`
+(`data/orthros/mods.dat` loaded after `default.dat`, `REPLACE`, `text.dat`, `vehicles.dat`, an added vehicle's sound),
+`CGame::Initialise` (`Game.cpp`), `CTxdStore::LoadTxd` (`TxdStore.cpp`), `OrthrosExtras::Text`, `cAudioManager::
+ProcessVehicle` (`AudioLogic.cpp`), the handling file's added names (`HandlingMgr.h/.cpp`), the limits (`config.h`,
+`CarCtrl.h`, `Cards::MAX_TABS`), the garage's list read from the data (`orthros_garage.cpp`), the skins' list read from
+the data and their models from the mods' images (`mmo_skins.cpp`), a vehicle's own wheels (`VehicleModelInfo.cpp`), an
+added motorbike's riding (`Bike.cpp`). What it reads at the start: `data/orthros/mods.dat`
+and the files it names, when the version has them; nothing without.
+
 `revc-orthros-arsenal.patch` (2026-11-29) applies after `-plus-r8`'s eight patches (the cards' grid shared by the
 garage, the dressing and the arsenal, `src/extras/orthros_cards.h`, its API version 1): the ARSENAL code (the bullet
 below), all under `ORTHROS_EXTRAS`. It makes `src/extras/orthros_weapons.h/.cpp` the one module of the weapons' names,
@@ -2178,6 +2189,163 @@ on. A player on an integrated GPU turns it off in the Graphics menu ("Anti-alias
 believing it on; `MMO_MSAA=1` keeps it): with the default's 4x every SwiftShader page of `tools/re3/mmo-check.mjs` and
 `tools/re3/check.mjs` would draw 4 to 5 times slower (r1 against r2, above), on a server where a page already draws a
 frame every one to ten seconds.
+
+### Mods of Orthros' Edition
+
+Since 2026-11-30 (the owner's choices, D142; their licences do not matter to him: he alone plays his game) Orthros'
+Edition can carry mods of Vice City made of files — models, textures, data files —, laid over the game's without a
+change to them, and read by the game as its own. What cannot work is said in the research report
+(`data/proof/vice-city-mods-research-2026-11-30/rapport.md`): `.asi`, `.dll`, CLEO, limit adjusters, ENB/ReShade.
+
+**The mechanism** (`revc-orthros-mods.patch`, `src/extras/orthros_mods.h/.cpp`, all under `ORTHROS_EXTRAS`, optional
+files: without them the game as it is):
+
+- `data/orthros/mods.dat`, a level file of the game's own format loaded after `data/default.dat` and before
+  `gta_vc.dat` (`OrthrosMods::LoadLevel`, from `CGame::Initialise`): its `CDIMAGE` lines add the mods' CD images
+  (`models/orthros/<group>.img` and its `.dir`), its `IDE` the added vehicles' definitions, its `COLFILE 0` their
+  collisions. The game reads the images' directories from the last to the first, `models/gta3.img` last, and keeps the
+  first entry of a name (`CStreaming::LoadCdDirectory`): a model or texture dictionary of a mods' image replaces the
+  game's of that name, without the 327 MB image being touched; a new name adds one. Each image is read at random as
+  the game needs it and loaded whole in the background (`OrthrosFileComplete`, as gta3.img): the mods are in small
+  images by kind — a change to one kind reloads that image only. At most 6 (the game's 8 CD images, gta3.img one of
+  them). Orthros' own line, which the game's reader skips: `REPLACE <file> <mod's file>` — a texture dictionary the
+  engine lays over the game's (its PS2 `particle.txd`, in the release's `gamefiles/`, above the version folder) replaced
+  by the mod's when loaded (`CTxdStore::LoadTxd`).
+- `data/orthros/text.dat` (`KEY|English|French`, UTF-8): the texts the game's text files lack — the added vehicles'
+  names, under their definitions' game names —, asked for as the game's (`CText::Get` → `OrthrosExtras::Text`).
+- `data/orthros/vehicles.dat`: the garage's added kinds (`kind|id|tab en|tab fr|heading en|heading fr`) and vehicles
+  (`vehicle|model|kind|sound|notes`): the garage lists the game's 100 vehicles, then these (its table is no longer
+  fixed: `MAX_VEHICLES`, the tabs up to 24 — `Cards::MAX_TABS`), each in one of its kinds (`sport`, `muscle`, `saloon`,
+  `suv`, `van`, `truck`, `service`, `taxi`, `special`, `race`, `bike`, `boat`, `air`) or an added one, its notes the
+  garage's own ids (`siren`, `army`…); an added vehicle makes the sounds of the original it names (the audio's tables
+  have the game's vehicles only: `OrthrosMods::SoundModel` in `cAudioManager::ProcessVehicle`).
+- `data/orthros/skins.dat` (`skin|model|category|m or f|English|French`): skins added to the shared list
+  (`mmo_skins.cpp`: the dressing, the lobby's picker, the inventory) — special models (a DFF in a mods' image without an
+  IDE entry, worn by name as Tommy's outfits are); an added outfit of Tommy's comes after the game's twelve, named by
+  its own texts. The skins' module reads the models from the mods' images too (their directories read as gta3.dir's,
+  a mods' entry first): an HD pedestrian replaced shows in the dressing as it is in the street.
+- The handling file takes names the game does not know (an added vehicle's own handling): each a handling of its own
+  after the game's (`NUMHANDLINGS + n`, 120 at most), its bike, flying or boat lines (`!`, `$`, `%`) beside them
+  (`cHandlingDataMgr::FindOrAddHandling`). A vehicle's IDE line may also name a handling of the game's (the added
+  vehicle drives as that one).
+- Limits raised: `VEHICLEMODELSIZE` 110 → 360 (the game's 107 vehicles), `TXDSTORESIZE` 1,385 → 1,900 (the game uses
+  1,385 to the last one), `MAX_CAR_MODELS_IN_ARRAY` 25 → 80 (a traffic class's models). The added vehicles' model
+  numbers are above the game's (6000 on; `MODELINFOSIZE` is 6,500, the game's last 4,793): its saves, which hold the
+  game's numbers, are unchanged — the free mode's game completed at 100 % loads as before.
+- A vehicle with wheels of its own — the convention of DMagic1's wheel mod, a Windows plugin: frames `wh_lf`, `wh_rf`,
+  `wh_lb`, `wh_rb` holding the wheels' atomics beside the `wheel_*_dummy` frames — has them turn with the dummies instead
+  of the generic wheel its definition names (`CVehicleModelInfo::PreprocessHierarchy`: moved under the dummy, where they
+  were). The game's vehicles have no such frames.
+- An added motorbike is ridden as the animations its definition names (`bikeh` a Harley, `bikev` a Vespa, `biked` a dirt
+  bike, else a standard one: `CBike::CBike`, which knew only the game's six — a traffic bike of a new number failed its
+  assertion, then the game in the rider's animations).
+- Multiplayer: every player gets the same files from the server, so the same models under the same numbers; entities
+  are replicated by number (`mmo_entities`), and the rules (handling, weapons) are everyone's.
+
+**The tool** — `tools/re3/mods.py` (Python 3, standard library; `tools/re3/rwfiles.py` reads and writes the formats:
+RenderWare chunks, texture dictionaries — D3D8/D3D9, DXT1/3/5, 8888, 888, palettes —, CD images version 1, COL1, PNG)
+builds the folder from the archives as downloaded, and its recipe `tools/re3/mods/vice-city-orthros.json` says which file
+of which archive goes where:
+
+    python3 -I tools/re3/mods.py check tools/re3/mods/vice-city-orthros.json --installers data/installers/vice-city-mods
+    python3 -I tools/re3/mods.py build tools/re3/mods/vice-city-orthros.json --installers data/installers/vice-city-mods \
+      --game data/games/vice-city/base --engine data/engines/<the version's release> --out data/installers/vice-city-mods/build/<date>
+
+It checks each archive's digest, extracts it in scratch with bsdtar (zip, RAR 4 and 5, 7z — nothing in it run; this
+server's 7z leaves RAR 5 files empty, unar fails on some), merges texture dictionaries texture by texture, makes
+textures from pictures, lightens them (halved, DXT-compressed by its own encoder, with mipmaps), writes the CD images
+and `data/orthros/`'s files, and `build.json` (each file's size and digest, the archives used). The same archives and
+recipe give the same bytes; the lightened dictionaries are cached in scratch (minutes in pure Python otherwise). The
+build goes to a new folder; its `data/` and `models/` are copied into `data/games/vice-city-orthros/versions/1.1-orthros/`
+(its `orthros/` kept). Other tools add their part: a source may be a folder another tool made (`{folder}`), and the
+recipe's `weapons` section is `tools/re3/weapons.py`'s (`weapons.add_to_mods`).
+
+**Adding a pack**: download its archive into a new folder of `data/installers/vice-city-mods/` with its `receipt.json`
+(page, URL, bytes, sha256, date); add it to the recipe's `sources` (its archive and digest); then, by kind — a
+replaced model or dictionary: a file of an image (`images[].files`: `{from: "<source>:<path in the archive>"}`, globs
+allowed); an added vehicle: an entry of `vehicles.added` (model name, a free number, its DFF, TXD and collision — the
+entry renamed to the model —, its IDE line's fields from its type on, its handling line(s) if its own, its colours,
+English and French names, garage kind, sound, notes); an added skin: `skins`; a texture of a dictionary the game reads
+whole (HUD, particles): `txds[].take`. Build, copy, restart nothing (the server lists the version's tree again when it
+changes); the engine is not rebuilt.
+
+**What is installed** (2026-11-30):
+
+- Effects (`models/orthros/particle.txd`, REPLACE of the engine's): the engine's PS2 particles, with 37 textures of
+  HD Effects (Nobeus) where they are the same picture sharper — smoke, clouds, explosions, the fire's flame, blood,
+  shadows, leaves, newspapers, sparks, wakes, glass —, each at 256 pixels at most, DXT with mipmaps (the pack's are up
+  to 1024, uncompressed, without mipmaps: 28 MB the game reads at its start; 4 MB now, the engine's own 2.7 MB). Kept
+  the engine's: the boats' icons, the coronas, the moon, the headlights' line, the gun flashes, the rain, the target,
+  the cars' and water's reflections, the water's surface, the second flame (the HD ones are another picture, smaller,
+  or made for an ENB). Water and Shadows Fix: nothing kept — its `particle.cfg` is the game's own, its `timecyc.dat`
+  halves the draw distance (far clip 2,000 → 1,000) and starts the fog at 10 m for its ENB, its particle textures are
+  HD Effects' but its water, reflections and sky ones, made for its ENB.
+- HUD (`models/hud.txd`): Remastered HUD, its textures from 64 pixels DXT-compressed with mipmaps and at most 256
+  (874 KB, the game's 107 KB); the fist's icon HD Weapon Icons'. The weapons' icons (in each weapon's own dictionary,
+  as the game has them): HD Weapon Icons' "Final" pictures (the game's style, sharp, every weapon) at 256 pixels, DXT5
+  — Fixed Weapons VC's own icons are blurred and cover half the weapons. The radar: Hud and Map's 64 tiles (a
+  satellite view of the city), 256 pixels DXT1 (512 in the pack: 2.2 MB instead of 8.3); its `hud.txd` not used. The
+  pause menu's map, which the teleport's (9) and the inventory's (Tab) maps are: made again from the same tiles
+  (`menuMap`: the world the menu's map shows, x from -2220 to 1377 and y from 1667 to -1908 by `CRadar`'s transform,
+  sampled from the radar's), so the radar and every map show the same city.
+- Vehicles: the game's 100 with Fixes and improvements to original cars (`data/default.ide`'s wheels and sizes,
+  `handling.cfg`'s drives and suspensions, `models/coll/vehicles.col`), and added beside them, with numbers of their
+  own (6000 to 6054): 14 of Vice City Stories' own vehicles (AiExcel's VCS Vehicles Full Pack: the Polaris V8, the
+  Barracks OL ammo truck, the bulldozer, the forklift, the Streetfighter, the Ventoso, the WinterGreen and the VCPD's,
+  the Violator and the Yola boats, the Air Ambulance, the Armadillo, Little Willie and the VCPD chopper — the garage's
+  "Vice City Stories" tab; its Splitz-6 and biplane are the special vehicles' work, its Domestobot a remote-controlled
+  toy, its Airtrain nobody drives), 40 real cars Vice City's were drawn after (Rawdogg's GTA VC Reimagined, episodes 1
+  to 4: Mercedes W123, Dodge Polara, Oldsmobile 88, Chrysler Fifth Avenue, Chevrolet Nova and Caprice wagons, BMW E28 5
+  series and M5, Lincoln Continental, Cadillac DeVille limousine, Buick hearse, Honda CRX, Cadillac Eldorado, Mercury
+  Eight, Buick Riviera, Dodge Aries K, Oldsmobile Cutlass S, 442 and convertible, Mercury Cougar, Chevrolet Impala,
+  DeLorean, Corvette C4, Testarossa, Porsche 911 Targa, Trans Am, Countach, Ferrari 365 Daytona, three NASCAR stock
+  cars, the two derby bangers, Ford Ranger, Suburban, Blazer S10 and K5, F-350 cube van, Jeep Wrangler, Chevrolet 3600
+  — the "Real cars" tab, each with its pack's own handling — its real figures — and the sounds of the car it inspired;
+  episode 1's models from episode 2's fix of their windscreens), and Probe V12 HD among the sports cars (its own
+  wheels, its 2048-pixel textures halved to 512). The civilian ones join the traffic of their original's class (a
+  frequency of 4 against the game's 10). No duplicate:
+  the VCS pack's versions of Vice City's vehicles (and the two other VCS packs') are the same cars as the game's,
+  remodelled for the PSP (photographed side by side in the garage: the same shapes) — the game's kept, with the fixes;
+  a pack's variant of another's (the FBI Washington of the Lincoln, the Love Fist limousine of the DeVille, the Cuban
+  of the Mercury) left out.
+- Weapons: Fixed Weapons VC's models and textures (`models/orthros/weapons.img`), the icons above.
+- Pedestrians: ElChango's HD packs (African American, Latin, Japanese, "white" men and women, the Cortez crew: 81
+  pedestrians replaced), their textures halved to 256 (512 without mipmaps in the packs) — and five outfits of Tommy's
+  by Setogaya Jhonson (LCS suit, open outfit, smart suit, repo man, vintage suit), added to the dressing's Tommy (each
+  was made to replace outfit 9 or 5: added under names of their own, the game's outfits kept).
+- The Vercetti mansion: Redecorated Vercetti Mansion's textures (`models/orthros/world.img`).
+- Not installed: The Ultimate Asset Fix (only on Nexus, 5.1 GB, an account needed to download; its own fixes are
+  edits of another pack's — Leftovers Fix — IDE and IPL files, not of the game's), Big Mission Pack (the owner's choice:
+  it breaks the free mode).
+
+**Checks** (`tools/re3/mmo-check.mjs`, the mods' folder in a test server's copy of the version):
+`--scenario freemods` — alone, the free mode's game completed at 100 % ("Continue"), with `--mods-steps` among `villa`
+(the mansion photographed once the start's fade is over), `hud`, `map` (the teleport's map), `garage` (its vehicles
+counted: the game's 100 and `--mods-vehicles`; the tabs `--mods-tabs` photographed page by page), `drive` (each of
+`--mods-car` and `--mods-original` made by `garagespawn` at the Ocean View's door, entered with the game's key, W held
+— in a 480 x 300 window, photographed at 1280 x 720 —, left), `weapon` (`--mods-weapon` given by the arsenal: its rounds
+grow), `dressing` (`--mods-skin`'s card, worn), `fire` (the nearby cars blown up by the game's cheat), `water`; and
+`--scenario modsvehicles` — two players in the shared world: B makes an added vehicle (`garagespawn`), A sees it, the same
+model number. Photographs: `data/proof/vice-city-mods-2026-11-30/`.
+2026-11-30 (a loaded machine: 0.1 to 5 frames a second, a run 10 to 26 minutes): the free mode's "Continue" on the game
+completed at 100 % with the mods (the city in 19-22 s), the mansion, the HUD and radar, the teleport's map, the garage
+(155 vehicles; the added tabs' 54 pictures made), driven: the Polaris V8 (17 km/h within the check's window), the Probe
+V12 on its own wheels (18 km/h), the Mercedes W123 (27 mph), the Streetfighter (31 km/h), the Stinger with the fixes'
+wheels (30 km/h); the M4 given (+150 rounds, its HD icon), the HD jogger's card and worn, the cars blown up (fire).
+The last runs: `--mods-steps drive --mods-car probev12,vcsstrf` 10/10 in 1,069 s; `--scenario modsvehicles --mods-car
+rmerw123` 7/7 in 52 s (B's Mercedes W123, model 6014, seen by A). Found and fixed on the way: every
+added handling read into one slot (the game's word search answers its count, not -1, for a name it does not know: a
+car with a helicopter's flags froze the engine), a traffic motorbike of a new number (`CBike`'s assertion), the own
+wheels drawn by the generic wheels' callback (invisible), the garage's list empty for a test command before any
+opening.
+
+**Weight** (2026-11-30's build: 23 files, 97.5 MB): what the player downloads more — read at the start, about 1.1 MB
+more on the wire (compressed: `particle.txd` 1.05 MB instead of the engine's 0.27, `hud.txd` 0.09 instead of 0.02,
+`fronten2.txd` 0.28 instead of 0.11, the data files and the added vehicles' collisions a few tens of KB): about 13 s
+at the owner's slowest 85 KB/s; read as the game goes and loaded whole in the background, the images, about 41 MB
+compressed (the pedestrians' 24.8 — their models are 37 MB of it raw —, the vehicles' 12.5, the radar's 1.6, the
+world's 1.2, the weapons' 1.0): about 8 minutes at 85 KB/s, a model read on its own as soon as the game asks for it. `src/server/light-copies.js` knows DDS, TGA and ESM only: teaching it the TXD format would
+give slow links lighter dictionaries (the pedestrians' and vehicles' images are the heavy part) — not done.
 
 ### The profile
 

@@ -1,0 +1,1485 @@
+diff --git a/src/audio/AudioLogic.cpp b/src/audio/AudioLogic.cpp
+index fa656d3f..7a57c936 100644
+--- a/src/audio/AudioLogic.cpp
++++ b/src/audio/AudioLogic.cpp
+@@ -1,5 +1,8 @@
+ #include "common.h"
+ 
++#ifdef ORTHROS_EXTRAS
++#include "orthros_mods.h"
++#endif
+ #include "AudioManager.h"
+ #include "audio_enums.h"
+ 
+@@ -1019,7 +1022,12 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
+ 	params.m_pVehicle = veh;
+ 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
+ 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
++#ifdef ORTHROS_EXTRAS
++	// (an added vehicle makes the sounds of one of the game's: their table is the game's vehicles' — orthros_mods.h)
++	params.m_nIndex = OrthrosMods::SoundModel(veh->m_modelIndex) - MI_FIRST_VEHICLE;
++#else
+ 	params.m_nIndex = veh->m_modelIndex - MI_FIRST_VEHICLE;
++#endif
+ 	if (veh->GetStatus() == STATUS_SIMPLE)
+ 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
+ 	else
+diff --git a/src/control/CarCtrl.h b/src/control/CarCtrl.h
+index 71f29393..379397fb 100644
+--- a/src/control/CarCtrl.h
++++ b/src/control/CarCtrl.h
+@@ -14,7 +14,11 @@ class CAutomobile;
+ 
+ enum{
+ 	MAX_CARS_TO_KEEP = 2,
++#ifdef ORTHROS_EXTRAS
++	MAX_CAR_MODELS_IN_ARRAY = 80,	// (Orthros' mods: the added vehicles in the traffic — orthros_mods.h)
++#else
+ 	MAX_CAR_MODELS_IN_ARRAY = 25,
++#endif
+ };
+ 
+ #ifdef FIX_BUGS
+diff --git a/src/core/Game.cpp b/src/core/Game.cpp
+index e1026ad1..ae7a0d06 100644
+--- a/src/core/Game.cpp
++++ b/src/core/Game.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_mods.h"
++#endif
+ #include "orthros_extras.h"
+ #include "mmo.h"
+ #include "platform.h"
+@@ -459,6 +462,9 @@ bool CGame::Initialise(const char* datFile)
+ 	CdStreamAddImage("MODELS\\GTA3.IMG");
+ 
+ 	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
++#ifdef ORTHROS_EXTRAS
++	OrthrosMods::LoadLevel(); // (Orthros' mods: their CD images, definitions and collisions — orthros_mods.h)
++#endif
+ 	CFileLoader::LoadLevel(datFile);
+ 
+ 	LoadingScreen("Loading the Game", "Add Particles", nil);
+diff --git a/src/core/config.h b/src/core/config.h
+index 88ad4d57..cfea6442 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -14,7 +14,11 @@ enum Config {
+ 	MAX_CDCHANNELS = 5,
+ 
+ 	MODELINFOSIZE = 6500,	// 4900 on PS2
++#ifdef ORTHROS_EXTRAS
++	TXDSTORESIZE = 1900,	// (Orthros' mods: their added vehicles' texture dictionaries — orthros_mods.h)
++#else
+ 	TXDSTORESIZE = 1385,
++#endif
+ 	COLSTORESIZE = 31,
+ 	EXTRADIRSIZE = 256,
+ 	CUTSCENEDIRSIZE = 512,
+@@ -24,7 +28,11 @@ enum Config {
+ 	CLUMPMODELSIZE = 5,
+ 	WEAPONMODELSIZE = 37,
+ 	PEDMODELSIZE = 130,
++#ifdef ORTHROS_EXTRAS
++	VEHICLEMODELSIZE = 360,	// (Orthros' mods: the added vehicles — orthros_mods.h)
++#else
+ 	VEHICLEMODELSIZE = 110,
++#endif
+ 	TWODFXSIZE = 1210,
+ #if defined ANDROID
+ 	MAXVEHICLESLOADED = 70,
+diff --git a/src/extras/mmo/mmo_skins.cpp b/src/extras/mmo/mmo_skins.cpp
+index e6aa34a5..6c9de4f0 100644
+--- a/src/extras/mmo/mmo_skins.cpp
++++ b/src/extras/mmo/mmo_skins.cpp
+@@ -32,11 +32,13 @@
+ #include <unistd.h>
+ #include "mmo_internal.h"
+ #include "orthros_extras.h"
++#include "orthros_mods.h"
+ #include "crossplatform.h"
+ #include "main.h"
+ #include "Frontend.h"
+ #include "Text.h"
+ #include "Pad.h"
++#include "FileMgr.h"
+ #include "Font.h"
+ #include "Sprite2d.h"
+ #include "Timer.h"
+@@ -61,7 +63,7 @@ struct SkinDef { const char *model; int8 cat, gender, outfit; const char *en, *f
+ 
+ // Tommy's outfits are named by the game's own texts (OUTFT1..12: its clothes pickups' numbers, the wardrobe's models in
+ // main.scm); OUTFT13 (MC Tommy) has no model.
+-static const SkinDef skins[] = {
++static const SkinDef builtinSkins[] = {
+ 	{ "player", CAT_TOMMY, G_MALE, 1, nil, nil },
+ 	{ "player2", CAT_TOMMY, G_MALE, 2, nil, nil },
+ 	{ "player3", CAT_TOMMY, G_MALE, 3, nil, nil },
+@@ -248,7 +250,58 @@ static const SkinDef skins[] = {
+ 	{ "WFYG1", CAT_PEOPLE, G_FEMALE, 0, "Party girl", "Fêtarde" },
+ 	{ "WFYG2", CAT_PEOPLE, G_FEMALE, 0, "Party girl (2)", "Fêtarde (2)" },
+ };
+-enum { NUM_SKINS = ARRAY_SIZE(skins) };
++// The list: the game's skins above, then Orthros' mods' (data/orthros/skins.dat, orthros_mods.h: added special models —
++// DFFs of the mods' images without an IDE entry, worn by name as Tommy's outfits are —, "skin|<model>|<category: tommy,
++// story, law, gangs, roles, people>|<m or f>|<English>|<French>"), read at the list's first use. An added outfit of
++// Tommy's is named by its own texts and comes after the game's twelve.
++enum { MAX_SKINS = ARRAY_SIZE(builtinSkins) + 64 };
++static SkinDef skins[MAX_SKINS];
++static int32 numSkins;
++static char addedSkinText[MAX_SKINS - ARRAY_SIZE(builtinSkins)][3][48];
++
++static void
++KnowSkins(void)
++{
++	static bool known;
++	if (known)
++		return;
++	known = true;
++	numSkins = 0;
++	for (const SkinDef &d : builtinSkins)
++		skins[numSkins++] = d;
++	static const char *const catIds[] = { "tommy", "story", "law", "gangs", "roles", "people" };
++	CFileMgr::SetDir("");
++	int fd = CFileMgr::OpenFile("DATA\\ORTHROS\\SKINS.DAT", "r");
++	if (fd <= 0)
++		return;
++	char line[256];
++	int32 outfits = 0;
++	while (CFileMgr::ReadLine(fd, line, sizeof(line)) && numSkins < MAX_SKINS) {
++		char *e = line + strlen(line);
++		while (e > line && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' '))
++			*--e = '\0';
++		char *f[6] = {};
++		int32 n = 0;
++		for (char *t = line; t && n < 6; n++) {
++			f[n] = t;
++			t = strchr(t, '|');
++			if (t)
++				*t++ = '\0';
++		}
++		if (n < 6 || strcmp(f[0], "skin") != 0 || Skins_Index(f[1]) >= 0)
++			continue;
++		int32 cat = -1;
++		for (int32 c = 0; c < NUM_CATS; c++)
++			if (strcmp(f[2], catIds[c]) == 0)
++				cat = c;
++		if (cat < 0)
++			continue;
++		char (*text)[48] = addedSkinText[numSkins - ARRAY_SIZE(builtinSkins)];
++		strncpy(text[0], f[1], 47); strncpy(text[1], f[4], 47); strncpy(text[2], f[5], 47);
++		skins[numSkins++] = { text[0], (int8)cat, (int8)(f[3][0] == 'f' ? G_FEMALE : G_MALE), (int8)(cat == CAT_TOMMY ? 13 + outfits++ : 0), text[1], text[2] };
++	}
++	CFileMgr::CloseFile(fd);
++}
+ 
+ static const char *const catNames[NUM_CATS][2] = {
+ 	{ "Tommy Vercetti", "Tommy Vercetti" },
+@@ -264,17 +317,18 @@ Skins_Index(const char *model)
+ {
+ 	if (model == nil)
+ 		return -1;
+-	for (int32 i = 0; i < NUM_SKINS; i++)
++	KnowSkins();
++	for (int32 i = 0; i < numSkins; i++)
+ 		if (strcasecmp(skins[i].model, model) == 0)
+ 			return i;
+ 	return -1;
+ }
+ 
+-int32 Skins_Count(void) { return NUM_SKINS; }
+-int32 Skins_Category(int32 i) { return i >= 0 && i < NUM_SKINS ? skins[i].cat : -1; }
++int32 Skins_Count(void) { KnowSkins(); return numSkins; }
++int32 Skins_Category(int32 i) { KnowSkins(); return i >= 0 && i < numSkins ? skins[i].cat : -1; }
+ int32 Skins_NumCategories(void) { return NUM_CATS; }
+-const char *Skins_Model(int32 i) { return i >= 0 && i < NUM_SKINS ? skins[i].model : "player"; }
+-bool Skins_Female(int32 i) { return i >= 0 && i < NUM_SKINS && skins[i].gender == G_FEMALE; }
++const char *Skins_Model(int32 i) { KnowSkins(); return i >= 0 && i < numSkins ? skins[i].model : "player"; }
++bool Skins_Female(int32 i) { KnowSkins(); return i >= 0 && i < numSkins && skins[i].gender == G_FEMALE; }
+ 
+ const char *
+ Lobby_SkinModel(const char *model)
+@@ -316,7 +370,7 @@ Skins_Label(const char *model, wchar *out, int32 size)
+ 		return out;
+ 	}
+ 	const SkinDef &s = skins[i];
+-	if (s.outfit == 0) {
++	if (s.outfit == 0 || s.en) { // (an added outfit of Tommy's: its own name)
+ 		GameText(Tr(s.en, s.fr), out, size);
+ 		return out;
+ 	}
+@@ -358,7 +412,7 @@ SortKey(const char *utf8, char *out, int32 size)
+ 
+ // ---------------------------------------------------------------- the picker's state
+ enum { F_MALE, F_FEMALE, F_ALL, NUM_FILTERS };
+-enum { MAX_ROWS = NUM_SKINS + NUM_CATS };
++enum { MAX_ROWS = MAX_SKINS + NUM_CATS };
+ enum { CACHE = 12, LOAD_DELAY_MS = 90 };
+ enum { P_NONE, P_LOADING, P_READY, P_FAILED };
+ 
+@@ -366,7 +420,7 @@ enum { P_NONE, P_LOADING, P_READY, P_FAILED };
+ static struct {
+ 	bool open;
+ 	int32 filter;
+-	int32 order[NUM_SKINS], orderLang; // (the skins sorted for the language shown: -1 not sorted yet)
++	int32 order[MAX_SKINS], orderLang; // (the skins sorted for the language shown: -1 not sorted yet)
+ 	int32 rows[MAX_ROWS], numRows;
+ 	int32 selected;                    // (a skin's index, -1 none)
+ 	int32 first;                       // (the first row shown)
+@@ -395,13 +449,14 @@ SortSkins(void)
+ 	const int32 lang = LangFrench() ? 1 : 0;
+ 	if (picker.orderLang == lang)
+ 		return;
+-	static char keys[NUM_SKINS][48];
+-	for (int32 i = 0; i < NUM_SKINS; i++) {
++	KnowSkins();
++	static char keys[MAX_SKINS][48];
++	for (int32 i = 0; i < numSkins; i++) {
+ 		picker.order[i] = i;
+ 		SortKey(skins[i].outfit ? "" : Tr(skins[i].en, skins[i].fr), keys[i], sizeof(keys[i]));
+ 	}
+ 	// (by category, Tommy's outfits in the game's order, the others by name: an insertion sort, a few hundred)
+-	for (int32 i = 1; i < NUM_SKINS; i++) {
++	for (int32 i = 1; i < numSkins; i++) {
+ 		const int32 v = picker.order[i];
+ 		int32 j = i - 1;
+ 		for (; j >= 0; j--) {
+@@ -439,7 +494,7 @@ BuildRows(void)
+ 	SortSkins();
+ 	picker.numRows = 0;
+ 	int32 cat = -1;
+-	for (int32 k = 0; k < NUM_SKINS; k++) {
++	for (int32 k = 0; k < numSkins; k++) {
+ 		const int32 i = picker.order[k];
+ 		if (!InFilter(i))
+ 			continue;
+@@ -537,7 +592,7 @@ int32
+ Skins_Sorted(int32 k)
+ {
+ 	SortSkins();
+-	return k >= 0 && k < NUM_SKINS ? picker.order[k] : -1;
++	return k >= 0 && k < numSkins ? picker.order[k] : -1;
+ }
+ 
+ // ---------------------------------------------------------------- the game's files, read without blocking a frame
+@@ -700,10 +755,15 @@ SampleSeq(const AnimSeq &seq, float time, CQuaternion &q, CVector &t)
+ }
+ 
+ // ---------------------------------------------------------------- the preview's models
+-struct DirEntry { uint32 offset, size; char name[24]; };
++// (the images a skin is read from: models/gta3.img, image 0, and Orthros' mods' — orthros_mods.h —, image 1 + their
++// order in mods.dat: a model in a mod's image wins over gta3.img's, the last image's over the others', as the game's
++// streaming has it)
++enum { MOD_IMAGES = OrthrosMods::MAX_IMAGES };
++struct DirEntry { uint32 offset, size; char name[24]; int8 image; };
+ struct Model {
+ 	int32 skin, state;
+-	uint32 dff[2], txd[2];            // (their places in the image: offset and size in bytes)
++	uint32 dff[2], txd[2];            // (their places in their images: offset and size in bytes)
++	int8 dffImage, txdImage;
+ 	RpClump *clump;
+ 	RwTexDictionary *txdict;
+ 	RpHAnimAnimation *hanim;          // (the hierarchy's interpolator needs one, as CClumpModelInfo::CreateInstance)
+@@ -716,6 +776,8 @@ static struct {
+ 	int imgFd, dirFd, ifpFd;
+ 	int32 dirState, animState;
+ 	DirEntry *dir; int32 dirCount;
++	struct { int imgFd, dirFd; int32 state; DirEntry *dir; int32 count; } mods[MOD_IMAGES]; // (the mods' images)
++	int32 numMods; bool modsKnown;    // (the mods' images: their number once known)
+ 	IdleAnim idle[2];                 // (men's, women's)
+ 	Model models[CACHE];
+ 	uint32 clock;
+@@ -724,9 +786,32 @@ static struct {
+ 	double lastTurn;
+ } preview = { -1, -1, -1, P_NONE, P_NONE, nil, 0 };
+ 
++static int
++ImageFd(int32 image)
++{
++	return image == 0 ? preview.imgFd : preview.mods[image - 1].imgFd;
++}
++
++// (the directories read: gta3.img's, the mods' — read or failed —)
++static bool
++DirReady(void)
++{
++	if (preview.dirState != P_READY || !preview.modsKnown)
++		return false;
++	for (int32 i = 0; i < preview.numMods; i++)
++		if (preview.mods[i].state != P_READY && preview.mods[i].state != P_FAILED)
++			return false;
++	return true;
++}
++
+ static const DirEntry *
+ FindEntry(const char *name)
+ {
++	for (int32 m = preview.numMods - 1; m >= 0; m--)
++		if (preview.mods[m].state == P_READY)
++			for (int32 i = 0; i < preview.mods[m].count; i++)
++				if (strcasecmp(preview.mods[m].dir[i].name, name) == 0)
++					return &preview.mods[m].dir[i];
+ 	for (int32 i = 0; i < preview.dirCount; i++)
+ 		if (strcasecmp(preview.dir[i].name, name) == 0)
+ 			return &preview.dir[i];
+@@ -759,6 +844,14 @@ FreePreview(void)
+ 	delete[] preview.dir;
+ 	preview.dir = nil;
+ 	preview.dirCount = 0;
++	for (int32 i = 0; i < preview.numMods; i++) {
++		auto &m = preview.mods[i];
++		delete[] m.dir;
++		if (m.imgFd >= 0) close(m.imgFd);
++		if (m.dirFd >= 0) close(m.dirFd);
++	}
++	preview.numMods = 0;
++	preview.modsKnown = false;
+ 	if (preview.imgFd >= 0) close(preview.imgFd);
+ 	if (preview.dirFd >= 0) close(preview.dirFd);
+ 	if (preview.ifpFd >= 0) close(preview.ifpFd);
+@@ -789,22 +882,73 @@ PollWholeFile(int &fd, const char *path, int32 state, uint8 **data, uint32 *size
+ 	return P_READY;
+ }
+ 
++// (a directory's entries, of image `image`)
++static DirEntry *
++ParseDirectory(const uint8 *data, uint32 size, int8 image, int32 *count)
++{
++	*count = size / 32;
++	DirEntry *dir = new DirEntry[*count];
++	for (int32 i = 0; i < *count; i++) {
++		memcpy(&dir[i].offset, data + i * 32, 4);
++		memcpy(&dir[i].size, data + i * 32 + 4, 4);
++		memcpy(dir[i].name, data + i * 32 + 8, 24);
++		dir[i].name[23] = '\0';
++		dir[i].image = image;
++	}
++	return dir;
++}
++
++// (the mods' images: each one's directory read once its bytes are here, the image opened; one that cannot be read
++// left out)
++static void
++PollModDirectories(void)
++{
++	if (!preview.modsKnown) {
++		preview.modsKnown = true;
++		preview.numMods = Min(OrthrosMods::NumImages(), (int32)MOD_IMAGES);
++		for (int32 i = 0; i < preview.numMods; i++)
++			preview.mods[i] = { -1, -1, P_NONE, nil, 0 };
++	}
++	for (int32 i = 0; i < preview.numMods; i++) {
++		auto &m = preview.mods[i];
++		if (m.state == P_READY || m.state == P_FAILED)
++			continue;
++		char img[80], dir[80];
++		strncpy(img, OrthrosMods::Image(i), sizeof(img) - 1);
++		img[sizeof(img) - 1] = '\0';
++		for (char *c = img; *c; c++)
++			if (*c == '\\') *c = '/';
++		strcpy(dir, img);
++		char *dot = strrchr(dir, '.');
++		if (dot == nil) {
++			m.state = P_FAILED;
++			continue;
++		}
++		strcpy(dot, ".dir");
++		uint8 *data = nil;
++		uint32 size = 0;
++		m.state = PollWholeFile(m.dirFd, dir, m.state, &data, &size);
++		if (data) {
++			m.dir = ParseDirectory(data, size, (int8)(1 + i), &m.count);
++			delete[] data;
++			close(m.dirFd);
++			m.dirFd = -1;
++		}
++		if (m.state == P_READY && m.imgFd < 0 && (m.imgFd = OpenGameFile(img)) < 0)
++			m.state = P_FAILED;
++	}
++}
++
+ static void
+ PollDirectory(void)
+ {
++	PollModDirectories();
+ 	uint8 *data = nil;
+ 	uint32 size = 0;
+ 	const int32 was = preview.dirState;
+ 	preview.dirState = PollWholeFile(preview.dirFd, "models/gta3.dir", was, &data, &size);
+ 	if (data) {
+-		preview.dirCount = size / 32;
+-		preview.dir = new DirEntry[preview.dirCount];
+-		for (int32 i = 0; i < preview.dirCount; i++) {
+-			memcpy(&preview.dir[i].offset, data + i * 32, 4);
+-			memcpy(&preview.dir[i].size, data + i * 32 + 4, 4);
+-			memcpy(preview.dir[i].name, data + i * 32 + 8, 24);
+-			preview.dir[i].name[23] = '\0';
+-		}
++		preview.dir = ParseDirectory(data, size, 0, &preview.dirCount);
+ 		delete[] data;
+ 		close(preview.dirFd);
+ 		preview.dirFd = -1;
+@@ -975,7 +1119,7 @@ FreeSlot(int32 keep)
+ 
+ // (the image's place of a skin's DFF and TXD, false if it has none)
+ static bool
+-Locate(int32 skin, uint32 dff[2], uint32 txd[2])
++Locate(int32 skin, uint32 dff[2], uint32 txd[2], int8 *dffImage, int8 *txdImage)
+ {
+ 	char name[32];
+ 	snprintf(name, sizeof(name), "%s.dff", skins[skin].model);
+@@ -988,6 +1132,8 @@ Locate(int32 skin, uint32 dff[2], uint32 txd[2])
+ 	dff[1] = d->size * 2048;
+ 	txd[0] = t->offset * 2048;
+ 	txd[1] = t->size * 2048;
++	*dffImage = d->image;
++	*txdImage = t->image;
+ 	return true;
+ }
+ 
+@@ -996,9 +1142,10 @@ static void
+ Prefetch(int32 skin)
+ {
+ 	uint32 dff[2], txd[2];
+-	if (preview.imgFd >= 0 && skin >= 0 && CachedModel(skin) == nil && Locate(skin, dff, txd)) {
+-		BytesReady(preview.imgFd, dff[0], dff[1]);
+-		BytesReady(preview.imgFd, txd[0], txd[1]);
++	int8 dffImage, txdImage;
++	if (preview.imgFd >= 0 && skin >= 0 && CachedModel(skin) == nil && Locate(skin, dff, txd, &dffImage, &txdImage)) {
++		BytesReady(ImageFd(dffImage), dff[0], dff[1]);
++		BytesReady(ImageFd(txdImage), txd[0], txd[1]);
+ 	}
+ }
+ 
+@@ -1007,10 +1154,11 @@ PollModel(Model &m)
+ {
+ 	if (m.state != P_LOADING)
+ 		return;
+-	if (!BytesReady(preview.imgFd, m.dff[0], m.dff[1]) || !BytesReady(preview.imgFd, m.txd[0], m.txd[1]))
++	const int dffFd = ImageFd(m.dffImage), txdFd = ImageFd(m.txdImage);
++	if (!BytesReady(dffFd, m.dff[0], m.dff[1]) || !BytesReady(txdFd, m.txd[0], m.txd[1]))
+ 		return;
+ 	uint8 *dff = (uint8 *)RwMallocAlign(m.dff[1], 2048), *txd = (uint8 *)RwMallocAlign(m.txd[1], 2048);
+-	const bool read = dff && txd && ReadAt(preview.imgFd, m.dff[0], dff, m.dff[1]) && ReadAt(preview.imgFd, m.txd[0], txd, m.txd[1]);
++	const bool read = dff && txd && ReadAt(dffFd, m.dff[0], dff, m.dff[1]) && ReadAt(txdFd, m.txd[0], txd, m.txd[1]);
+ 	const int32 skin = m.skin;
+ 	const bool built = read && BuildModel(m, dff, txd);
+ 	if (dff) RwFreeAlign(dff);
+@@ -1034,7 +1182,7 @@ StartModel(int32 skin)
+ 		return nil;
+ 	m->skin = skin;
+ 	m->state = P_LOADING;
+-	if (!Locate(skin, m->dff, m->txd))
++	if (!Locate(skin, m->dff, m->txd, &m->dffImage, &m->txdImage))
+ 		m->state = P_FAILED;
+ 	else
+ 		PollModel(*m);
+@@ -1056,13 +1204,13 @@ Skins_ModelsFrame(void)
+ int32
+ Skins_ModelState(int32 skin, bool ask)
+ {
+-	if (skin < 0 || skin >= NUM_SKINS || preview.dirState == P_FAILED)
++	if (skin < 0 || skin >= numSkins || preview.dirState == P_FAILED)
+ 		return SKIN_MODEL_FAILED;
+ 	Model *m = CachedModel(skin);
+ 	if (m == nil) {
+ 		if (!ask)
+ 			return SKIN_MODEL_NONE;
+-		if (preview.dirState != P_READY)
++		if (!DirReady())
+ 			return SKIN_MODEL_LOADING;
+ 		if ((m = StartModel(skin)) == nil)
+ 			return SKIN_MODEL_BUSY;
+@@ -1088,7 +1236,7 @@ PollPreview(void)
+ {
+ 	Skins_ModelsFrame();
+ 	const int32 skin = picker.selected;
+-	if (skin < 0 || preview.dirState != P_READY)
++	if (skin < 0 || !DirReady())
+ 		return;
+ 	Model *m = CachedModel(skin);
+ 	if (m == nil && Now() - picker.selectedAt >= LOAD_DELAY_MS && (m = StartModel(skin)) == nil)
+@@ -1605,7 +1753,7 @@ Skins_TestCommand(const char *word, const char *arg)
+ {
+ 	if (strcmp(word, "mpskinlist") == 0) {
+ 		SortSkins();
+-		for (int32 k = 0; k < NUM_SKINS; k++) {
++		for (int32 k = 0; k < numSkins; k++) {
+ 			const SkinDef &s = skins[picker.order[k]];
+ 			debug("skins: %s %s %s '%s' / '%s'\n", catNames[s.cat][0], s.gender == G_FEMALE ? "F" : "M", s.model, s.en ? s.en : "", s.fr ? s.fr : "");
+ 		}
+@@ -1664,7 +1812,7 @@ Skins_Debug(void)
+ 	            "\"preview\":\"%s\",\"cached\":%d,\"anim\":\"%s\",\"total\":%d}",
+ 	            picker.open ? "true" : "false", filters[picker.filter], picker.numRows, count,
+ 	            picker.selected >= 0 ? skins[picker.selected].model : "", picker.current >= 0 ? skins[picker.current].model : "", picker.first,
+-	            states[PreviewState()], cached, states[preview.animState], NUM_SKINS);
++	            states[PreviewState()], cached, states[preview.animState], numSkins);
+ }
+ }
+ #endif
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index 9e9a9346..39d6bfd9 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -51,7 +51,7 @@ namespace Cards
+ 	// (card's `lit`; `keyed` gone), still.
+ 	enum { VERSION = 5 };
+ 
+-	enum { MAX_TABS = 16, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24 };
++	enum { MAX_TABS = 24, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24 };
+ 
+ 	// An item's words for the search (Spec::words): each Add a phrase — its name as shown, its model's name, its kind,
+ 	// what is special about it… —, kept folded (lower case, no accents, a word's letters and digits). In the language
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 0d0d6948..6645611f 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -1,6 +1,7 @@
+ #include "common.h"
+ 
+ #ifdef ORTHROS_EXTRAS
++#include "orthros_mods.h"
+ #include "orthros_extras.h"
+ #include "crossplatform.h"
+ #include "Font.h"
+@@ -113,6 +114,9 @@ Text(const char *key)
+ 		{ "ORT_SPD", "Speedometer", "Compteur de vitesse" },
+ 	};
+ 	static wchar buffers[ARRAY_SIZE(texts)][2][48];
++	// (the mods' texts: the added vehicles' names — orthros_mods.h)
++	if (wchar *mod = OrthrosMods::Text(key))
++		return mod;
+ 	if (strncmp(key, "ORT_", 4) != 0)
+ 		return nil;
+ 	// (the shared world's lobby pages: theirs)
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index acbea367..47c93834 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -36,6 +36,7 @@
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
+ #include "orthros_speedometer.h"
++#include "orthros_mods.h"
+ #include "mmo_internal.h"
+ #include "main.h"
+ #include "Font.h"
+@@ -83,7 +84,7 @@ enum {
+ 	CAT_SPORT, CAT_MUSCLE, CAT_SALOON, CAT_SUV, CAT_VAN, CAT_TRUCK, CAT_SERVICE, CAT_TAXI, CAT_SPECIAL, CAT_RACE,
+ 	CAT_BIKE, CAT_BOAT, CAT_AIR, NUM_CATS
+ };
+-static const char *const catNames[NUM_CATS][2] = {
++static const char *const builtinCatNames[NUM_CATS][2] = {
+ 	{ "Sports cars", "Voitures de sport" },
+ 	{ "Muscle cars", "Muscle cars" },
+ 	{ "Saloons and coupes", "Berlines et coupés" },
+@@ -99,7 +100,7 @@ static const char *const catNames[NUM_CATS][2] = {
+ 	{ "Helicopters and planes", "Hélicoptères et avions" },
+ };
+ // (the grid's tabs: every vehicle, then each kind by a short name)
+-static const char *const tabNames[NUM_CATS + 1][2] = {
++static const char *const builtinTabNames[NUM_CATS + 1][2] = {
+ 	{ "All", "Tous" }, { "Sports", "Sport" }, { "Muscle", "Muscle" }, { "Saloons", "Berlines" }, { "4x4s", "4x4" },
+ 	{ "Vans", "Utilitaires" }, { "Trucks", "Poids lourds" }, { "Emergency", "Urgences" }, { "Taxis", "Taxis" },
+ 	{ "Special", "Spéciaux" }, { "Racing", "Course" }, { "Bikes", "Deux-roues" }, { "Boats", "Bateaux" },
+@@ -157,7 +158,7 @@ static const struct { uint32 bit; const char *id, *en, *fr, *shortEn, *shortFr;
+ // (each by its model's name; its label the game's own name for it — the game's text, its key in the model's
+ // definition —, a suffix telling apart those whose names are the same)
+ struct VehicleDef { const char *model; int8 cat; const char *suffix[2]; uint32 notes; };
+-static const VehicleDef vehicles[] = {
++static const VehicleDef builtinVehicles[] = {
+ 	{ "banshee", CAT_SPORT, { nil, nil }, 0 },
+ 	{ "cheetah", CAT_SPORT, { nil, nil }, 0 },
+ 	{ "comet", CAT_SPORT, { nil, nil }, 0 },
+@@ -259,17 +260,27 @@ static const VehicleDef vehicles[] = {
+ 	{ "sparrow", CAT_AIR, { nil, nil }, 0 },
+ 	{ "vcnmav", CAT_AIR, { nil, nil }, N_NEWS },
+ };
+-enum { NUM_VEHICLES = ARRAY_SIZE(vehicles), MAX_ROWS = NUM_VEHICLES + NUM_CATS };
++// The garage's vehicles: the game's above, then Orthros' mods' (data/orthros/vehicles.dat, orthros_mods.h: added
++// vehicles, each in a kind of the garage's or in one the mods add, after the garage's), read at its first opening.
++enum {
++	MAX_VEHICLES = ARRAY_SIZE(builtinVehicles) + OrthrosMods::MAX_VEHICLES, MAX_CATS = NUM_CATS + OrthrosMods::MAX_KINDS,
++	MAX_ROWS = MAX_VEHICLES + MAX_CATS
++};
++static VehicleDef vehicles[MAX_VEHICLES];
++static int32 numVehicles, numCats = NUM_CATS;
++static const char *catNames[MAX_CATS][2];
++static const char *tabNames[MAX_CATS + 1][2];
++static char addedNames[OrthrosMods::MAX_VEHICLES][24];
+ 
+ // (a vehicle's family, for its figures: on land — wheels —, on water, in the air)
+ enum { F_LAND, F_WATER, F_AIR };
+ 
+ static struct {
+ 	bool known;
+-	int32 model[NUM_VEHICLES];  // its model's index, -1 if the game has none of that name
+-	int8 family[NUM_VEHICLES];
+-	float speed[NUM_VEHICLES];  // top speed, km/h (land)
+-	float accel[NUM_VEHICLES], brake[NUM_VEHICLES], grip[NUM_VEHICLES], power[NUM_VEHICLES];
++	int32 model[MAX_VEHICLES];  // its model's index, -1 if the game has none of that name
++	int8 family[MAX_VEHICLES];
++	float speed[MAX_VEHICLES];  // top speed, km/h (land)
++	float accel[MAX_VEHICLES], brake[MAX_VEHICLES], grip[MAX_VEHICLES], power[MAX_VEHICLES];
+ 	float maxSpeed, maxAccel, maxBrake, maxGrip, maxPower[3];
+ } data;
+ 
+@@ -286,13 +297,79 @@ IsRealHeli(const CVehicleModelInfo *mi)
+ }
+ 
+ // (the models' indices and figures, once: the handling data is the game's, loaded at its start)
++static void SetGridCounts(void);
++
++// (the garage's kinds' ids, for vehicles.dat: CAT_* in order)
++static const char *const catIds[NUM_CATS] = {
++	"sport", "muscle", "saloon", "suv", "van", "truck", "service", "taxi", "special", "race", "bike", "boat", "air"
++};
++
++// (the game's vehicles, then the mods' added kinds and vehicles — a vehicle of a kind no one knows, or a model already
++// listed, left out)
++static void
++LoadVehicles(void)
++{
++	numVehicles = 0;
++	for (const VehicleDef &d : builtinVehicles)
++		vehicles[numVehicles++] = d;
++	for (int32 c = 0; c < NUM_CATS; c++) {
++		catNames[c][0] = builtinCatNames[c][0];
++		catNames[c][1] = builtinCatNames[c][1];
++	}
++	for (int32 t = 0; t <= NUM_CATS; t++) {
++		tabNames[t][0] = builtinTabNames[t][0];
++		tabNames[t][1] = builtinTabNames[t][1];
++	}
++	numCats = NUM_CATS;
++	const char *addedIds[OrthrosMods::MAX_KINDS];
++	for (int32 k = 0; k < OrthrosMods::NumKinds() && numCats < MAX_CATS && numCats + 1 < Cards::MAX_TABS; k++) {
++		const OrthrosMods::Kind *kind = OrthrosMods::GetKind(k);
++		addedIds[numCats - NUM_CATS] = kind->id;
++		catNames[numCats][0] = kind->heading[0];
++		catNames[numCats][1] = kind->heading[1];
++		tabNames[numCats + 1][0] = kind->tab[0];
++		tabNames[numCats + 1][1] = kind->tab[1];
++		numCats++;
++	}
++	for (int32 i = 0; i < OrthrosMods::NumVehicles() && numVehicles < MAX_VEHICLES; i++) {
++		const OrthrosMods::Vehicle *added = OrthrosMods::GetVehicle(i);
++		int32 cat = -1;
++		for (int32 c = 0; c < NUM_CATS && cat < 0; c++)
++			if (strcmp(added->kind, catIds[c]) == 0)
++				cat = c;
++		for (int32 c = NUM_CATS; c < numCats && cat < 0; c++)
++			if (strcmp(added->kind, addedIds[c - NUM_CATS]) == 0)
++				cat = c;
++		bool listed = false;
++		for (int32 v = 0; v < numVehicles && !listed; v++)
++			listed = strcasecmp(vehicles[v].model, added->model) == 0;
++		if (cat < 0 || listed) {
++			debug("Orthros garage: %s left out (kind %s)\n", added->model, added->kind);
++			continue;
++		}
++		// (its notes: the garage's notes' ids)
++		uint32 bits = 0;
++		char list[sizeof(added->notes)];
++		strcpy(list, added->notes);
++		for (char *id = strtok(list, ", "); id; id = strtok(nil, ", "))
++			for (const auto &note : notes)
++				if (strcmp(note.id, id) == 0)
++					bits |= note.bit;
++		char *name = addedNames[numVehicles - ARRAY_SIZE(builtinVehicles)];
++		strncpy(name, added->model, sizeof(addedNames[0]) - 1);
++		vehicles[numVehicles++] = { name, (int8)cat, { nil, nil }, bits };
++	}
++	SetGridCounts();
++}
++
+ static void
+ KnowVehicles(void)
+ {
+ 	if (data.known)
+ 		return;
+ 	data.known = true;
+-	for (int32 v = 0; v < NUM_VEHICLES; v++) {
++	LoadVehicles();
++	for (int32 v = 0; v < numVehicles; v++) {
+ 		int id = -1;
+ 		CBaseModelInfo *base = CModelInfo::GetModelInfo(vehicles[v].model, &id);
+ 		data.model[v] = base && base->GetModelType() == MITYPE_VEHICLE ? id : -1;
+@@ -302,7 +379,7 @@ KnowVehicles(void)
+ 			continue;
+ 		}
+ 		tHandlingData *h = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
+-		const bool air = vehicles[v].cat == CAT_AIR;
++		const bool air = vehicles[v].cat == CAT_AIR || mi->m_vehicleType == VEHICLE_TYPE_HELI || mi->m_vehicleType == VEHICLE_TYPE_PLANE;
+ 		data.family[v] = air ? F_AIR : mi->m_vehicleType == VEHICLE_TYPE_BOAT ? F_WATER : F_LAND;
+ 		// (game units: m per 1/50 s, its accelerations per wheel driven — two, or four)
+ 		const float wheels = h->Transmission.nDriveType == '4' ? 4.0f : 2.0f;
+@@ -385,10 +462,10 @@ static struct {
+ 	uint8 colour1, colour2; // (the vehicle being made's)
+ 	// (the colours each vehicle comes in — its picture's, the list's preview's —: its first ones in the game's list for
+ 	// it until C is pressed on it, the next ones the game's choice from there; kept for the session)
+-	struct { uint8 colour1, colour2; int8 variation; bool chosen; } paint[NUM_VEHICLES];
++	struct { uint8 colour1, colour2; int8 variation; bool chosen; } paint[MAX_VEHICLES];
+ 	float turn;           // (the list's preview's turn, degrees from the pictures' angle: a full one in 18 s)
+ 	double turnedAt;      // (the pause mode's time of its last step, 0: from the start again)
+-	uint32 noted[NUM_VEHICLES]; // (the notes drawn under each card as last drawn — the checks')
++	uint32 noted[MAX_VEHICLES]; // (the notes drawn under each card as last drawn — the checks')
+ 	struct { float left, top, right, bottom; int32 row; } places[64];
+ 	int32 numPlaces;
+ 	float barLeft, barTop, barRight, barBottom, viewLeft, viewTop, viewRight, viewBottom;
+@@ -396,7 +473,7 @@ static struct {
+ 	int32 remembered = -1; // (the vehicle selected when it last closed: selected again at its next opening)
+ 	float selectedPlace[4]; // (the selected row's — or card's — place as last drawn, in pixels: the checks' mouse goes there)
+ 	int32 placeOf = -1;     // (the vehicle drawn there)
+-	int8 seats[NUM_VEHICLES]; // (each vehicle's, known from its model once its picture or preview was made)
++	int8 seats[MAX_VEHICLES]; // (each vehicle's, known from its model once its picture or preview was made)
+ 	struct { char model[16]; int32 index = -1; bool ok; float pos[3]; } last;
+ } garage;
+ 
+@@ -414,12 +491,20 @@ static void GridWords(int32 v, Cards::Words &w);
+ static const float CARD_H = 114.0f;
+ static const char *const sortNames[2][2] = { { "Name", "Nom" }, { "Top speed", "Vitesse" } };
+ static const Cards::Choice gridChoices[] = { { { "Sort:", "Tri :" }, 2, sortNames, 'S' } };
+-static const Cards::Spec gridSpec = {
+-	NUM_VEHICLES, NUM_CATS + 1, tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, 35.0f, 0.0f,
++static Cards::Spec gridSpec = { // (its counts once the vehicles are known: KnowVehicles)
++	0, 0, (const char *const (*)[2])tabNames, ARRAY_SIZE(gridChoices), gridChoices, 0.0f, CARD_H, 0.0f, 35.0f, 0.0f,
+ 	GridOrder, GridHeading, nil, nil, GridCard, GridModel, GridRender, GridSelected, Choose, GridWords,
+ };
+ static Cards::Grid cards(&gridSpec);
+ 
++// (the grid's items and tabs: the vehicles and kinds known)
++static void
++SetGridCounts(void)
++{
++	gridSpec.numItems = numVehicles;
++	gridSpec.numTabs = numCats + 1;
++}
++
+ static bool
+ RowIsVehicle(int32 r)
+ {
+@@ -459,16 +544,16 @@ SpeedKey(int32 v)
+ static int32
+ Order(int32 *out, int32 tab, int32 sort)
+ {
+-	wchar labels[NUM_VEHICLES][48];
+-	for (int32 v = 0; v < NUM_VEHICLES; v++)
++	static wchar labels[MAX_VEHICLES][48];
++	for (int32 v = 0; v < numVehicles; v++)
+ 		Label(v, labels[v], ARRAY_SIZE(labels[v]));
+ 	const bool headings = tab == 0 && sort == SORT_NAME;
+ 	int32 n = 0, start = 0;
+-	for (int32 c = 0; c < NUM_CATS; c++) {
++	for (int32 c = 0; c < numCats; c++) {
+ 		if (tab != 0 && tab != c + 1)
+ 			continue;
+ 		bool any = false;
+-		for (int32 v = 0; v < NUM_VEHICLES; v++) {
++		for (int32 v = 0; v < numVehicles; v++) {
+ 			if (vehicles[v].cat != c || data.model[v] < 0)
+ 				continue;
+ 			if (headings && !any) {
+@@ -608,7 +693,7 @@ static void
+ StepKind(int32 direction)
+ {
+ 	const int32 cat = cards.selected >= 0 ? vehicles[cards.selected].cat : 0;
+-	for (int32 c = cat + direction; c >= 0 && c < NUM_CATS; c += direction)
++	for (int32 c = cat + direction; c >= 0 && c < numCats; c += direction)
+ 		for (int32 r = 0; r < garage.numRows; r++)
+ 			if (garage.rows[r] == -1 - c && RowIsVehicle(r + 1)) {
+ 				Select(garage.rows[r + 1]);
+@@ -1184,7 +1269,7 @@ Choose(int32 v)
+ static int32
+ GridOrder(int32 *out, int32 max)
+ {
+-	return max >= MAX_ROWS ? Order(out, cards.tab, cards.choice[0]) : 0;
++	return max >= numVehicles + numCats ? Order(out, cards.tab, cards.choice[0]) : 0;
+ }
+ 
+ static void
+@@ -1798,7 +1883,8 @@ GarageDraw(void)
+ static int32
+ VehicleNamed(const char *model)
+ {
+-	for (int32 v = 0; v < NUM_VEHICLES; v++)
++	KnowVehicles(); // (the list read: a test command may come before any opening)
++	for (int32 v = 0; v < numVehicles; v++)
+ 		if (strcasecmp(vehicles[v].model, model) == 0)
+ 			return v;
+ 	return -1;
+@@ -1854,7 +1940,7 @@ GarageTestCommand(const char *cmd)
+ static const char *
+ VehicleModelName(int32 v)
+ {
+-	return v >= 0 && v < NUM_VEHICLES ? vehicles[v].model : "";
++	return v >= 0 && v < numVehicles ? vehicles[v].model : "";
+ }
+ 
+ void
+@@ -1898,7 +1984,7 @@ GarageDebug()
+ 		OrthrosMmo::DebugAppend("%s[\"%s\",\"", i ? "," : "", VehicleModelName(v));
+ 		int32 k = 0;
+ 		for (const auto &note : notes)
+-			if (v >= 0 && v < NUM_VEHICLES && (garage.noted[v] & note.bit))
++			if (v >= 0 && v < numVehicles && (garage.noted[v] & note.bit))
+ 				OrthrosMmo::DebugAppend("%s%s", k++ ? "," : "", note.id);
+ 		OrthrosMmo::DebugAppend("\"]");
+ 	}
+diff --git a/src/extras/orthros_mods.cpp b/src/extras/orthros_mods.cpp
+new file mode 100644
+index 00000000..d8b18cc2
+--- /dev/null
++++ b/src/extras/orthros_mods.cpp
+@@ -0,0 +1,289 @@
++// Orthros' mods: the version folder's data/orthros/ files (orthros_mods.h).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_mods.h"
++#include "orthros_extras.h"
++#include "FileMgr.h"
++#include "FileLoader.h"
++#include "Frontend.h"
++#include "ModelInfo.h"
++#include "ModelIndices.h"
++#include "VehicleModelInfo.h"
++
++namespace OrthrosMods
++{
++static const char *const MODS_DAT = "DATA\\ORTHROS\\MODS.DAT";
++
++// (a data file's lines, one at a time, trimmed; comments and blank lines skipped)
++static bool
++EachLine(const char *path, void (*line)(char *text))
++{
++	CFileMgr::SetDir("");
++	int fd = CFileMgr::OpenFile(path, "r");
++	if (fd <= 0)
++		return false;
++	char buffer[512];
++	while (CFileMgr::ReadLine(fd, buffer, sizeof(buffer))) {
++		char *s = buffer;
++		while (*s == ' ' || *s == '\t')
++			s++;
++		char *e = s + strlen(s);
++		while (e > s && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t'))
++			*--e = '\0';
++		if (*s && *s != '#' && *s != ';')
++			line(s);
++	}
++	CFileMgr::CloseFile(fd);
++	return true;
++}
++
++// (`|`-separated fields, in place; their number)
++static int32
++Fields(char *text, char **out, int32 max)
++{
++	int32 n = 0;
++	while (n < max) {
++		out[n++] = text;
++		char *bar = strchr(text, '|');
++		if (bar == nil)
++			break;
++		*bar = '\0';
++		text = bar + 1;
++	}
++	return n;
++}
++
++static void
++Copy(char *out, int32 size, const char *in)
++{
++	strncpy(out, in, size - 1);
++	out[size - 1] = '\0';
++}
++
++// ---------------------------------------------------------------- mods.dat
++static struct {
++	bool read;
++	struct { char from[64], to[64]; } replaced[16];
++	int32 numReplaced;
++	char images[MAX_IMAGES][64];
++	int32 numImages;
++} mods;
++
++static void
++ModsLine(char *text)
++{
++	char *w[3];
++	int32 n = 0;
++	for (char *t = strtok(text, " \t"); t && n < 3; t = strtok(nil, " \t"))
++		w[n++] = t;
++	if (n == 3 && strcmp(w[0], "REPLACE") == 0 && mods.numReplaced < (int32)ARRAY_SIZE(mods.replaced)) {
++		Copy(mods.replaced[mods.numReplaced].from, sizeof(mods.replaced[0].from), w[1]);
++		Copy(mods.replaced[mods.numReplaced].to, sizeof(mods.replaced[0].to), w[2]);
++		mods.numReplaced++;
++	} else if (n >= 2 && strcmp(w[0], "CDIMAGE") == 0 && mods.numImages < MAX_IMAGES)
++		Copy(mods.images[mods.numImages++], sizeof(mods.images[0]), w[1]);
++}
++
++static void
++ReadMods(void)
++{
++	if (mods.read)
++		return;
++	mods.read = true;
++	EachLine(MODS_DAT, ModsLine);
++}
++
++void
++LoadLevel(void)
++{
++	ReadMods();
++	CFileMgr::SetDir("");
++	int fd = CFileMgr::OpenFile(MODS_DAT, "r");
++	if (fd <= 0)
++		return;
++	CFileMgr::CloseFile(fd);
++	debug("Orthros mods: %s (%d images)\n", MODS_DAT, mods.numImages);
++	CFileLoader::LoadLevel(MODS_DAT);
++}
++
++// (paths compared whatever their case and slashes)
++static bool
++SamePath(const char *a, const char *b)
++{
++	for (;; a++, b++) {
++		char x = *a == '\\' ? '/' : tolower(*a), y = *b == '\\' ? '/' : tolower(*b);
++		if (x != y)
++			return false;
++		if (x == 0)
++			return true;
++	}
++}
++
++const char *
++FilePath(const char *path)
++{
++	ReadMods();
++	for (int32 i = 0; i < mods.numReplaced; i++)
++		if (SamePath(path, mods.replaced[i].from)) {
++			CFileMgr::SetDir("");
++			int fd = CFileMgr::OpenFile(mods.replaced[i].to, "rb");
++			if (fd <= 0)
++				return path;
++			CFileMgr::CloseFile(fd);
++			return mods.replaced[i].to;
++		}
++	return path;
++}
++
++int32
++NumImages(void)
++{
++	ReadMods();
++	return mods.numImages;
++}
++
++const char *
++Image(int32 i)
++{
++	ReadMods();
++	return i >= 0 && i < mods.numImages ? mods.images[i] : nil;
++}
++
++// ---------------------------------------------------------------- text.dat
++enum { MAX_TEXTS = 512 };
++static struct {
++	bool read;
++	struct Entry { char key[16]; char *text[2]; wchar *game[2]; } entries[MAX_TEXTS];
++	int32 count;
++} texts;
++
++static char *
++Duplicate(const char *s)
++{
++	char *d = new char[strlen(s) + 1];
++	strcpy(d, s);
++	return d;
++}
++
++static void
++TextLine(char *text)
++{
++	char *f[3];
++	if (Fields(text, f, 3) < 2 || texts.count >= MAX_TEXTS || f[0][0] == '\0')
++		return;
++	auto &e = texts.entries[texts.count++];
++	Copy(e.key, sizeof(e.key), f[0]);
++	e.text[0] = Duplicate(f[1]);
++	e.text[1] = Duplicate(f[2] && f[2][0] ? f[2] : f[1]);
++}
++
++wchar *
++Text(const char *key)
++{
++	if (!texts.read) {
++		texts.read = true;
++		EachLine("DATA\\ORTHROS\\TEXT.DAT", TextLine);
++	}
++	if (key == nil || texts.count == 0)
++		return nil;
++	const int lang = FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_FRENCH ? 1 : 0;
++	for (int32 i = 0; i < texts.count; i++) {
++		auto &e = texts.entries[i];
++		if (strcasecmp(e.key, key) != 0)
++			continue;
++		if (e.game[lang] == nil) {
++			const int32 size = (int32)strlen(e.text[lang]) + 1;
++			e.game[lang] = new wchar[size];
++			OrthrosExtras::GameText(e.text[lang], e.game[lang], size);
++		}
++		return e.game[lang];
++	}
++	return nil;
++}
++
++// ---------------------------------------------------------------- vehicles.dat
++static struct {
++	bool read;
++	Kind kinds[MAX_KINDS];
++	int32 numKinds;
++	Vehicle vehicles[MAX_VEHICLES];
++	int32 numVehicles;
++} added;
++
++static void
++VehicleLine(char *text)
++{
++	char *f[6] = {};
++	const int32 n = Fields(text, f, 6);
++	if (strcmp(f[0], "kind") == 0 && n >= 6 && added.numKinds < MAX_KINDS) {
++		Kind &k = added.kinds[added.numKinds++];
++		Copy(k.id, sizeof(k.id), f[1]);
++		Copy(k.tab[0], sizeof(k.tab[0]), f[2]);
++		Copy(k.tab[1], sizeof(k.tab[1]), f[3]);
++		Copy(k.heading[0], sizeof(k.heading[0]), f[4]);
++		Copy(k.heading[1], sizeof(k.heading[1]), f[5]);
++	} else if (strcmp(f[0], "vehicle") == 0 && n >= 4 && added.numVehicles < MAX_VEHICLES) {
++		Vehicle &v = added.vehicles[added.numVehicles++];
++		Copy(v.model, sizeof(v.model), f[1]);
++		Copy(v.kind, sizeof(v.kind), f[2]);
++		Copy(v.sound, sizeof(v.sound), f[3]);
++		Copy(v.notes, sizeof(v.notes), n >= 5 ? f[4] : "");
++	}
++}
++
++static void
++ReadVehicles(void)
++{
++	if (added.read)
++		return;
++	added.read = true;
++	EachLine("DATA\\ORTHROS\\VEHICLES.DAT", VehicleLine);
++}
++
++int32 NumKinds(void) { ReadVehicles(); return added.numKinds; }
++const Kind *GetKind(int32 i) { ReadVehicles(); return i >= 0 && i < added.numKinds ? &added.kinds[i] : nil; }
++int32 NumVehicles(void) { ReadVehicles(); return added.numVehicles; }
++const Vehicle *GetVehicle(int32 i) { ReadVehicles(); return i >= 0 && i < added.numVehicles ? &added.vehicles[i] : nil; }
++
++int32
++SoundModel(int32 model)
++{
++	if (model >= MI_FIRST_VEHICLE && model <= MI_LAST_VEHICLE)
++		return model;
++	// (an added vehicle's, known once: -2 not yet)
++	static int16 sounds[MODELINFOSIZE];
++	static bool init;
++	if (!init) {
++		init = true;
++		for (int32 i = 0; i < MODELINFOSIZE; i++)
++			sounds[i] = -2;
++	}
++	if (model < 0 || model >= MODELINFOSIZE)
++		return MI_ADMIRAL;
++	if (sounds[model] == -2) {
++		int32 found = -1;
++		CBaseModelInfo *mi = CModelInfo::GetModelInfo(model);
++		ReadVehicles();
++		for (int32 i = 0; mi && i < added.numVehicles && found < 0; i++)
++			if (strcasecmp(added.vehicles[i].model, mi->GetModelName()) == 0) {
++				int32 id = -1;
++				CModelInfo::GetModelInfo(added.vehicles[i].sound, &id);
++				if (id >= MI_FIRST_VEHICLE && id <= MI_LAST_VEHICLE)
++					found = id;
++			}
++		if (found < 0 && mi && mi->GetModelType() == MITYPE_VEHICLE) {
++			switch (((CVehicleModelInfo *)mi)->m_vehicleType) {
++			case VEHICLE_TYPE_BIKE: found = MI_PCJ600; break;
++			case VEHICLE_TYPE_BOAT: found = MI_SPEEDER; break;
++			case VEHICLE_TYPE_HELI: found = MI_MAVERICK; break;
++			case VEHICLE_TYPE_PLANE: found = MI_SPARROW; break;
++			default: found = MI_ADMIRAL; break;
++			}
++		}
++		sounds[model] = found < 0 ? MI_ADMIRAL : found;
++	}
++	return sounds[model];
++}
++}
++#endif
+diff --git a/src/extras/orthros_mods.h b/src/extras/orthros_mods.h
+new file mode 100644
+index 00000000..041c19d9
+--- /dev/null
++++ b/src/extras/orthros_mods.h
+@@ -0,0 +1,53 @@
++#pragma once
++
++// Orthros' mods (docs/browser-ports.md, "Orthros' modified Vice City", "Mods"): files laid over the game's in the version
++// folder, without a change to them, read by the game as its own — and what the game cannot read from files alone, read
++// here from Orthros' own data files, all optional (none there: the game as it is):
++//   - data/orthros/mods.dat: a level file (the game's format, as data/default.dat) loaded after default.dat and before
++//     gta_vc.dat — CD images of the mods' models (CDIMAGE: read before models/gta3.img, a model or texture dictionary
++//     of the same name in them wins), their definitions (IDE: added vehicles, with model numbers of their own),
++//     collisions (COLFILE 0) — and Orthros' own lines, which the game's reader skips:
++//       REPLACE <game file> <mod's file>   a texture dictionary the engine lays over the game's (its own particle.txd)
++//                                          replaced by the mod's (CTxdStore::LoadTxd);
++//   - data/orthros/text.dat: texts the game's text files lack (the added vehicles' names: their definitions' game
++//     names), "KEY|English|French" a line, asked for as any of the game's (CText::Get);
++//   - data/orthros/vehicles.dat: the garage's added kinds and vehicles, and the sounds of the added vehicles —
++//       kind|<id>|<tab, English>|<tab, French>|<heading, English>|<heading, French>
++//       vehicle|<model>|<kind: a garage's own (sport, muscle, saloon, suv, van, truck, service, taxi, special, race,
++//               bike, boat, air) or an added one>|<the original vehicle whose sounds it makes>|<notes: the garage's
++//               note ids, comma-separated, or nothing>
++//   - data/orthros/skins.dat: skins added to the shared list (mmo_skins.cpp: the dressing, the lobby's picker), read
++//     there — "skin|<model>|<category>|<m or f>|<English>|<French>", special models of the mods' images;
++//   - handling.cfg: names the game does not know are handlings of their own (cHandlingDataMgr::FindOrAddHandling).
++// Everything read once, at its first use, UTF-8 text.
++
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++namespace OrthrosMods
++{
++	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6 };
++
++	struct Kind { char id[16]; char tab[2][32]; char heading[2][64]; };
++	struct Vehicle { char model[24]; char kind[16]; char sound[24]; char notes[96]; };
++
++	// From CGame::Initialise, after DEFAULT.DAT: data/orthros/mods.dat loaded as a level file, if there.
++	void LoadLevel(void);
++	// A game file's path, or the mod's file replacing it (REPLACE).
++	const char *FilePath(const char *path);
++	// The mods' CD images (CDIMAGE), in mods.dat's order — the last one's files win over the others' (the game reads
++	// the directories from the last image to the first; models/gta3.img, image 0, last).
++	int32 NumImages(void);
++	const char *Image(int32 i);
++	// A text of text.dat in the game's language (nil: none of that key).
++	wchar *Text(const char *key);
++	// vehicles.dat's kinds and vehicles.
++	int32 NumKinds(void);
++	const Kind *GetKind(int32 i);
++	int32 NumVehicles(void);
++	const Vehicle *GetVehicle(int32 i);
++	// The vehicle whose sounds a vehicle model makes: the model itself for the game's own (MI_FIRST_VEHICLE to
++	// MI_LAST_VEHICLE), its vehicles.dat sound for an added one, else one of the game's of its type.
++	int32 SoundModel(int32 model);
++}
++#endif
+diff --git a/src/modelinfo/VehicleModelInfo.cpp b/src/modelinfo/VehicleModelInfo.cpp
+index d31962ce..5b75a834 100644
+--- a/src/modelinfo/VehicleModelInfo.cpp
++++ b/src/modelinfo/VehicleModelInfo.cpp
+@@ -527,6 +527,79 @@ GetOkAndDamagedAtomicCB(RwObject *object, void *data)
+ 	return object;
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++// Orthros' mods (orthros_mods.h): a model with wheels of its own — the convention of DMagic1's wheel mod for Vice City:
++// a frame "wh_lf" (rf, lb, rb, lm, rm) holding the wheel's atomics, a child of "wheel_lf_dummy" — turns them with the
++// wheel's dummy instead of the generic wheel its definition names (without it, both: the game added the generic one).
++struct OwnWheelSearch { const char *name; RwFrame *found; };
++
++static RwFrame*
++OwnWheelFindCB(RwFrame *frame, void *data)
++{
++	OwnWheelSearch *s = (OwnWheelSearch*)data;
++	if(s->found)
++		return frame;
++	if(CGeneral::faststricmp(GetFrameNodeName(frame), s->name) == 0){
++		s->found = frame;
++		return frame;
++	}
++	RwFrameForAllChildren(frame, OwnWheelFindCB, data);
++	return frame;
++}
++
++struct OwnWheelAtomics { RpAtomic *atomics[8]; int n; };
++
++static RwObject*
++OwnWheelAtomicCB(RwObject *object, void *data)
++{
++	OwnWheelAtomics *a = (OwnWheelAtomics*)data;
++	if(RwObjectGetType(object) == rpATOMIC && a->n < 8)
++		a->atomics[a->n++] = (RpAtomic*)object;
++	return object;
++}
++
++static bool
++OrthrosOwnWheel(RpClump *clump, RwFrame *dummy, const char *dummyName)
++{
++	if(strncmp(dummyName, "wheel_", 6) != 0)
++		return false;
++	char name[16];
++	snprintf(name, sizeof(name), "wh_%.2s", dummyName + 6);
++	OwnWheelSearch search = { name, nil };
++	RwFrameForAllChildren(RpClumpGetFrame(clump), OwnWheelFindCB, &search);
++	if(search.found == nil || search.found == dummy)
++		return false;
++	OwnWheelAtomics own = { {}, 0 };
++	RwFrameForAllObjects(search.found, OwnWheelAtomicCB, &own);
++	if(own.n == 0)
++		return false;
++	// (their geometry brought from their own frame into the dummy's — DMagic1's frames are the dummies' children at
++	// rest, modelled as the generic wheels are: the game turns, steers and scales the dummy, wheel scale included —,
++	// the atomics then the dummy's own objects, as the game's wheels are, drawn as the vehicle's other parts)
++	rw::Matrix inverse, into;
++	rw::Matrix::invert(&inverse, RwFrameGetLTM(dummy));
++	rw::Matrix::mult(&into, RwFrameGetLTM(search.found), &inverse);
++	for(int i = 0; i < own.n; i++){
++		rw::Geometry *geo = own.atomics[i]->geometry;
++		geo->lock(rw::Geometry::LOCKALL);
++		for(int32 m = 0; m < geo->numMorphTargets; m++){
++			rw::MorphTarget *mt = &geo->morphTargets[m];
++			if(mt->vertices)
++				rw::V3d::transformPoints(mt->vertices, mt->vertices, geo->numVertices, &into);
++			if(mt->normals){
++				rw::V3d::transformVectors(mt->normals, mt->normals, geo->numVertices, &into);
++				for(int32 v = 0; v < geo->numVertices; v++)
++					mt->normals[v] = rw::normalize(mt->normals[v]);
++			}
++			mt->boundingSphere = mt->calculateBoundingSphere();
++		}
++		geo->unlock();
++		RpAtomicSetFrame(own.atomics[i], dummy);
++	}
++	return true;
++}
++#endif
++
+ void
+ CVehicleModelInfo::PreprocessHierarchy(void)
+ {
+@@ -598,6 +671,10 @@ CVehicleModelInfo::PreprocessHierarchy(void)
+ 		SetVehicleComponentFlags(assoc.frame, desc[i].flags);
+ 
+ 		if(desc[i].flags & VEHICLE_FLAG_ADD_WHEEL){
++#ifdef ORTHROS_EXTRAS
++			if(OrthrosOwnWheel(m_clump, assoc.frame, desc[i].name))
++				continue;
++#endif
+ 			if(m_wheelId == -1)
+ 				RwFrameDestroy(assoc.frame);
+ 			else{
+diff --git a/src/rw/TxdStore.cpp b/src/rw/TxdStore.cpp
+index df49b3a4..95054d29 100644
+--- a/src/rw/TxdStore.cpp
++++ b/src/rw/TxdStore.cpp
+@@ -1,5 +1,8 @@
+ #include "common.h"
+ 
++#ifdef ORTHROS_EXTRAS
++#include "orthros_mods.h"
++#endif
+ #include "templates.h"
+ #include "General.h"
+ #include "Streaming.h"
+@@ -143,6 +146,9 @@ CTxdStore::LoadTxd(int slot, const char *filename)
+ 	bool ret;
+ 
+ 	ret = false;
++#ifdef ORTHROS_EXTRAS
++	filename = OrthrosMods::FilePath(filename); // (a mod's dictionary over the engine's own — orthros_mods.h)
++#endif
+ #ifdef GTA_PC
+ 	_rwD3D8TexDictionaryEnableRasterFormatConversion(true);
+ #endif
+diff --git a/src/vehicles/Bike.cpp b/src/vehicles/Bike.cpp
+index 6bc71db0..f3d39bc6 100644
+--- a/src/vehicles/Bike.cpp
++++ b/src/vehicles/Bike.cpp
+@@ -84,7 +84,20 @@ CBike::CBike(int32 id, uint8 CreatedBy)
+ 	case MI_SANCHEZ:
+ 		m_bikeAnimType = ASSOCGRP_BIKE_DIRT;
+ 		break;
++#ifdef ORTHROS_EXTRAS
++	default:{
++		// (an added bike — Orthros' mods, orthros_mods.h —: ridden as the animations its definition names say,
++		// bikeh a Harley, bikev a Vespa, biked a dirt bike, else a standard one)
++		const int32 block = mi->GetAnimFileIndex();
++		const char *name = block >= 0 ? CAnimManager::GetAnimationBlock(block)->name : "";
++		m_bikeAnimType = CGeneral::faststricmp(name, "bikeh") == 0 ? ASSOCGRP_BIKE_HARLEY :
++			CGeneral::faststricmp(name, "bikev") == 0 ? ASSOCGRP_BIKE_VESPA :
++			CGeneral::faststricmp(name, "biked") == 0 ? ASSOCGRP_BIKE_DIRT : ASSOCGRP_BIKE_STANDARD;
++		break;
++	}
++#else
+ 	default: assert(0 && "invalid bike model ID");
++#endif
+ 	}
+ 	m_vehType = VEHICLE_TYPE_BIKE;
+ 
+diff --git a/src/vehicles/HandlingMgr.cpp b/src/vehicles/HandlingMgr.cpp
+index 0ccf9eb3..1494e3f3 100644
+--- a/src/vehicles/HandlingMgr.cpp
++++ b/src/vehicles/HandlingMgr.cpp
+@@ -188,8 +188,12 @@ cHandlingDataMgr::LoadHandlingData(void)
+ 					switch(field){
+ 					case  0: break;
+ 					case  1:
++						#ifdef ORTHROS_EXTRAS
++						handlingId = FindOrAddHandling(word);
++#else
+ 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+ 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
++#endif
+ 						bikeHandling = GetBikePointer(handlingId);
+ 						bikeHandling->nIdentifier = (tVehicleType)handlingId;
+ 						break;
+@@ -221,8 +225,12 @@ cHandlingDataMgr::LoadHandlingData(void)
+ 					switch(field){
+ 					case  0: break;
+ 					case  1:
++						#ifdef ORTHROS_EXTRAS
++						handlingId = FindOrAddHandling(word);
++#else
+ 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+ 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
++#endif
+ 						flyingHandling = GetFlyingPointer(handlingId);
+ 						flyingHandling->nIdentifier = (tVehicleType)handlingId;
+ 						break;
+@@ -256,8 +264,12 @@ cHandlingDataMgr::LoadHandlingData(void)
+ 					switch(field){
+ 					case  0: break;
+ 					case  1:
++						#ifdef ORTHROS_EXTRAS
++						handlingId = FindOrAddHandling(word);
++#else
+ 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+ 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
++#endif
+ 						boatHandling = GetBoatPointer(handlingId);
+ 						boatHandling->nIdentifier = (tVehicleType)handlingId;
+ 						break;
+@@ -285,8 +297,12 @@ cHandlingDataMgr::LoadHandlingData(void)
+ 				for(word = strtok(line, delim); word; word = strtok(nil, delim)){
+ 					switch(field){
+ 					case  0:
++						#ifdef ORTHROS_EXTRAS
++						handlingId = FindOrAddHandling(word);
++#else
+ 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+ 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
++#endif
+ 						handling = &HandlingData[handlingId];
+ 						handling->nIdentifier = (tVehicleType)handlingId;
+ 						break;
+@@ -334,6 +350,28 @@ cHandlingDataMgr::LoadHandlingData(void)
+ 	}
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++// (a handling's id by its name: the game's, else an added one's — added at its first line)
++int
++cHandlingDataMgr::FindOrAddHandling(const char *word)
++{
++	int id = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
++	if(id < NUMHANDLINGS) // (NUMHANDLINGS: not one of the game's)
++		return id;
++	for(int i = 0; i < NumExtraHandlings; i++)
++		if(strncmp(ExtraNames[i], word, 13) == 0)
++			return NUMHANDLINGS + i;
++	// (the last one left for the lines past the room: read into it, unused)
++	if(NumExtraHandlings >= NUMEXTRAHANDLINGS - 1){
++		debug("handling.cfg: no room for %s\n", word);
++		return NUMHANDLINGS + NUMEXTRAHANDLINGS - 1;
++	}
++	strncpy(ExtraNames[NumExtraHandlings], word, 13);
++	ExtraNames[NumExtraHandlings][13] = '\0';
++	return NUMHANDLINGS + NumExtraHandlings++;
++}
++#endif
++
+ int
+ cHandlingDataMgr::FindExactWord(const char *word, const char *words, int wordLen, int numWords)
+ {
+@@ -419,6 +457,12 @@ cHandlingDataMgr::GetHandlingId(const char *name)
+ 	for(i = 0; i < NUMHANDLINGS; i++)
+ 		if(strncmp(VehicleNames[i], name, 14) == 0)
+ 			break;
++#ifdef ORTHROS_EXTRAS
++	if(i == NUMHANDLINGS)
++		for(int j = 0; j < NumExtraHandlings; j++)
++			if(strncmp(ExtraNames[j], name, 13) == 0)
++				return NUMHANDLINGS + j;
++#endif
+ 	return i;
+ }
+ 
+@@ -427,6 +471,10 @@ cHandlingDataMgr::GetFlyingPointer(uint8 id)
+ {
+ 	if(id >= HANDLING_SEAPLANE && id <= HANDLING_RCCOPTER)
+ 		return &FlyingHandlingData[id-HANDLING_SEAPLANE];
++#ifdef ORTHROS_EXTRAS
++	if(id >= NUMHANDLINGS && id < NUMHANDLINGS + NUMEXTRAHANDLINGS)
++		return &ExtraFlyingHandlingData[id-NUMHANDLINGS];
++#endif
+ 	return &FlyingHandlingData[0];
+ }
+ 
+@@ -435,5 +483,9 @@ cHandlingDataMgr::GetBoatPointer(uint8 id)
+ {
+ 	if(id >= HANDLING_PREDATOR && id <= HANDLING_SEAPLANE)
+ 		return &BoatHandlingData[id-HANDLING_PREDATOR];
++#ifdef ORTHROS_EXTRAS
++	if(id >= NUMHANDLINGS && id < NUMHANDLINGS + NUMEXTRAHANDLINGS)
++		return &ExtraBoatHandlingData[id-NUMHANDLINGS];
++#endif
+ 	return &BoatHandlingData[0];
+ }
+diff --git a/src/vehicles/HandlingMgr.h b/src/vehicles/HandlingMgr.h
+index d496af25..682541c1 100644
+--- a/src/vehicles/HandlingMgr.h
++++ b/src/vehicles/HandlingMgr.h
+@@ -256,7 +256,22 @@ private:
+ 	float field_8;	//
+ 	float field_C;	// unused it seems
+ 	float field_10;	//
++#ifdef ORTHROS_EXTRAS
++public:
++	// Orthros' mods (orthros_mods.h): handling.cfg's lines of names the game does not know, the added vehicles', each a
++	// handling of its own after the game's (NUMHANDLINGS + n), its bike, flying or boat data beside the game's.
++	enum { NUMEXTRAHANDLINGS = 120 };
++private:
++	tHandlingData HandlingData[NUMHANDLINGS + NUMEXTRAHANDLINGS];
++	tBikeHandlingData ExtraBikeHandlingData[NUMEXTRAHANDLINGS];
++	tFlyingHandlingData ExtraFlyingHandlingData[NUMEXTRAHANDLINGS];
++	tBoatHandlingData ExtraBoatHandlingData[NUMEXTRAHANDLINGS];
++	char ExtraNames[NUMEXTRAHANDLINGS][14];
++	int32 NumExtraHandlings;
++	int FindOrAddHandling(const char *word);
++#else
+ 	tHandlingData HandlingData[NUMHANDLINGS];
++#endif
+ 	tBikeHandlingData BikeHandlingData[NUMBIKEHANDLINGS];
+ 	tFlyingHandlingData FlyingHandlingData[NUMFLYINGHANDLINGS];
+ 	tBoatHandlingData BoatHandlingData[NUMBOATHANDLINGS];
+@@ -271,7 +286,11 @@ public:
+ 	void ConvertBikeDataToGameUnits(tBikeHandlingData *handling);
+ 	int32 GetHandlingId(const char *name);
+ 	tHandlingData *GetHandlingData(tVehicleType id) { return &HandlingData[id]; }
++#ifdef ORTHROS_EXTRAS
++	tBikeHandlingData *GetBikePointer(uint8 id) { return id >= NUMHANDLINGS ? &ExtraBikeHandlingData[id-NUMHANDLINGS] : &BikeHandlingData[id-HANDLING_BIKE]; }
++#else
+ 	tBikeHandlingData *GetBikePointer(uint8 id) { return &BikeHandlingData[id-HANDLING_BIKE]; }
++#endif
+ 	tFlyingHandlingData *GetFlyingPointer(uint8 id);
+ 	tBoatHandlingData *GetBoatPointer(uint8 id);
+ 	bool HasRearWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'F'; }

@@ -173,11 +173,11 @@ import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
  * freekeys, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
- * freelook and freevext (alone); render (the draw distance's photographs and measures); search (the grids' search field
- * in the shared world); swim, move and vext (two players). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext']);
+ * freelook, freevext and freemods (alone: Orthros' mods); render (the draw distance's photographs and measures); search (the grids' search field
+ * in the shared world); swim, move, vext and modsvehicles (two players: an added vehicle seen by the other). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'render', 'search', 'vext', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext']);
 export const MAX_PLAYERS = 4;
 /** The players' tags, in their order (the first one the most senior). */
 export const TAGS = Object.freeze(['A', 'B', 'C', 'D']);
@@ -248,12 +248,25 @@ export function parseArgs(argv) {
     weapon: num('weapon', 26, 1, 255),
     car: num('car', 130, 1, 65535),
     exitKey: opt('exit-key', 'f'),
+    // (Orthros' mods, freemods and modsvehicles: the added vehicles' number, the garage's tabs to photograph — page by
+    // page, at most --mods-pages each —, an added vehicle and an original one to drive, a weapon to hold — the
+    // arsenal's id —, a skin to wear, the steps — garage, drive, weapon, dressing, fire, water — and the vehicle
+    // made by B in the shared world)
+    modsVehicles: num('mods-vehicles', 0, 0, 400),
+    modsTabs: String(opt('mods-tabs', '')).split(',').filter(Boolean).map(Number),
+    modsPages: num('mods-pages', 3, 1, 30),
+    modsCar: opt('mods-car', null),
+    modsOriginal: opt('mods-original', null),
+    modsWeapon: opt('mods-weapon', 'm4'),
+    modsSkin: opt('mods-skin', null),
+    modsSteps: String(opt('mods-steps', 'villa,hud,map,garage,drive,weapon,dressing,fire,water')).split(',').filter(Boolean),
     width: num('width', 480, 320, 3840),
     height: num('height', 300, 240, 2160),
     discard: argv.includes('--discard'),
   };
 }
-const VALUED = new Set(['url', 'seconds', 'scenario', 'players', 'admins', 'lang', 'skin', 'weapon', 'car', 'exit-key', 'width', 'height']);
+const VALUED = new Set(['url', 'seconds', 'scenario', 'players', 'admins', 'lang', 'skin', 'weapon', 'car', 'exit-key', 'width', 'height',
+  'mods-vehicles', 'mods-tabs', 'mods-pages', 'mods-car', 'mods-original', 'mods-weapon', 'mods-skin', 'mods-steps']);
 /** 'all' (the two-player scenarios, then any named one), one scenario or a comma list → the scenarios in their order. */
 export function scenarioList(text) {
   const wanted = String(text).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -2447,6 +2460,143 @@ async function main() {
         await check('freesaves', '"Load Game": the save listed, loaded from its first row (its weather, its place)', loaded.ok && same(loaded.state),
           { weather: forced(loaded.state), expected: weather, pos: vec(loaded.state?.freeMode?.pos), savedAt });
       },
+      async freemods() {
+        // (Orthros' mods, the mods' folder in the version: alone, in the free mode — the villa redecorated, where the game
+        // completed at 100 % starts; out of it, the HUD and the radar; the garage, its vehicles counted, its added kinds'
+        // tabs photographed page by page; an added vehicle and an original one made, entered with the game's key and
+        // driven, W held; a weapon in hand; a skin worn and the dressing's grid; fire — the nearby cars blown up by the
+        // game's cheat —; water)
+        const [P] = clients, steps = new Set(o.modsSteps), meter = (s) => s?.speedometer ?? null;
+        if (!await freeGame('freemods')) return;
+        // (the mansion photographed once the start's fade is over: the screen not faded — TheCamera's status 0)
+        if (steps.has('villa')) { await until(P, 120000, (s) => s?.fade === 0); await sleep(3000); await photo('mods-villa'); }
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        if (steps.has('hud')) { await sleep(4000); await photo('mods-hud'); }
+        if (steps.has('map')) {
+          // (the teleport's map — the pause menu's, made again from the radar's tiles —: photographed, closed)
+          await P.press('Digit9');
+          const map = await until(P, 30000, (s) => s?.teleportList === true || s?.teleportView === 'map');
+          await sleep(4000); await photo('mods-teleport-map');
+          await P.cmd('key ESC');
+          await until(P, 20000, (s) => s?.teleportList !== true);
+          await check('freemods', '9 opens the teleport\'s map (photographed)', map.ok, { view: map.state?.teleportView });
+        }
+        if (steps.has('garage')) {
+          await P.page.mouse.move(4, 4);
+          await P.press('Digit1');
+          const open = await until(P, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.pictures?.shown > 0);
+          const count = garageOf(open.state)?.vehicles;
+          await check('freemods', `1 opens the garage: the game's 100 vehicles and the ${o.modsVehicles} added`, open.ok && count === 100 + o.modsVehicles, { vehicles: count });
+          let last = open.state;
+          for (const t of o.modsTabs) {
+            await mouseOn(P, garageOf(last), garageOf(last)?.tabs?.[t]);
+            await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
+            await P.page.mouse.move(4, 4);
+            let r = await until(P, 90000, (s) => garageOf(s)?.tab === t && garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+            for (let page = 0; page < o.modsPages && r.ok; page++) {
+              await sleep(500); await photo(`mods-garage-tab${t}-${page}`);
+              const sc = garageOf(r.state)?.scroll;
+              if (!sc || sc.at >= sc.max - 1) break;
+              await P.cmd('key PGDN');
+              await until(P, 20000, (s) => garageOf(s)?.scroll?.at > sc.at + 1 && Math.abs(garageOf(s).scroll.at - garageOf(s).scroll.target) < 1);
+              r = await until(P, 90000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+            }
+            await check('freemods', `the garage's tab ${t}: its pictures made`, r.ok, { tab: garageOf(r.state)?.tab, pictures: garageOf(r.state)?.pictures,
+              cards: (garageOf(r.state)?.cards ?? []).map((c) => c[0]) });
+            last = r.state ?? last;
+          }
+          await P.cmd('key ESC');
+          await until(P, 20000, (s) => garageOf(s)?.open === false);
+        }
+        if (steps.has('drive')) {
+          // (each at a save point of its own — the teleport's places: the Ocean View's door, two safe houses by a road,
+          // the north beach's —, the vehicles left there not in the next one's way; made in front of the player)
+          const spots = [[0, [233.5, -1278.45, 11]], [7, [90.8, -806.1, 10.3]], [8, [14.5, -1498.6, 12.2]], [2, [428.4, 609.1, 12]]];
+          let k = 0;
+          for (const model of [...String(o.modsCar ?? '').split(','), o.modsOriginal].filter(Boolean)) {
+            const [place, at] = spots[k++ % spots.length];
+            await P.cmd(`teleport ${place}`);
+            await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, at) < 6);
+            await P.cmd(`garagespawn ${model}`);
+            const made = await until(P, 90000, (s) => garageOf(s)?.last?.model === model && garageOf(s)?.last?.ok === true && garageOf(s).last.here > 0);
+            if (!await check('freemods', `${model} made in front of the player`, made.ok, { last: garageOf(made.state)?.last })) continue;
+            const index = garageOf(made.state).last.index;
+            await sleep(2000); await photo(`mods-made-${model}`);
+            let inside = { ok: false };
+            for (let i = 0; i < 4 && !inside.ok; i++) { await P.cmd(`key ${o.exitKey.toUpperCase()}`); inside = await until(P, 60000, (s) => meter(s)?.model === index); }
+            // (driven in a small window — the test machine draws a frame every few seconds at 1280 x 720 in the city —,
+            // photographed at 1280 x 720: a few of its frames drawn at that size first)
+            await P.page.setViewportSize({ width: 480, height: 300 });
+            await P.page.keyboard.down('w');
+            const moving = await until(P, 240000, (s) => meter(s)?.model === index && meter(s).actual > 8);
+            await P.page.setViewportSize({ width: o.width, height: o.height });
+            const u0 = (await P.read())?._page?.updates ?? 0;
+            await until(P, 60000, (s) => (s?._page?.updates ?? 0) >= u0 + 3);
+            await photo(`mods-drive-${model}`);
+            await P.page.keyboard.up('w');
+            await check('freemods', `${model}: entered with the game's key, W held drives it`, inside.ok && moving.ok, { meter: meter(moving.state ?? inside.state) });
+            await P.page.keyboard.down('s'); // (braked to a stop: the game lets the player out of a stopped vehicle)
+            await until(P, 90000, (s) => (meter(s)?.actual ?? 99) < 3);
+            await P.page.keyboard.up('s');
+            let out = { ok: false };
+            for (let i = 0; i < 5 && !out.ok; i++) { await P.cmd(`key ${o.exitKey.toUpperCase()}`); out = await until(P, 90000, (s) => meter(s)?.model === -1); }
+            if (!await check('freemods', `out of ${model}`, out.ok, { meter: meter(out.state) })) return;
+          }
+        }
+        if (steps.has('weapon')) {
+          // (the M4: the game's weapon type 26 — its rounds grow by the arsenal's 150; read with the arsenal open)
+          await P.press('Digit3');
+          const open = await until(P, 30000, (s) => arsenalOf(s)?.open === true);
+          const before = carried(open.state, M4);
+          await P.cmd(`arsenalgive ${o.modsWeapon}`);
+          const held = await until(P, 60000, (s) => carried(s, M4) > before);
+          await P.cmd('key ESC');
+          await until(P, 20000, (s) => arsenalOf(s)?.open === false);
+          await sleep(3000); await photo(`mods-weapon-${o.modsWeapon}`);
+          await check('freemods', `${o.modsWeapon} given, in hand`, held.ok, { before, after: carried(held.state, M4) });
+        }
+        if (steps.has('dressing') && o.modsSkin) {
+          await P.press('Digit2');
+          const grid = await until(P, 30000, (s) => dressOf(s)?.open === true);
+          await P.cmd(`dressingpick ${o.modsSkin}`);
+          const shown = await until(P, 90000, (s) => dressOf(s)?.pictures?.shown > 0 && dressOf(s).pictures.shownReady === dressOf(s).pictures.shown);
+          await sleep(500); await photo(`mods-dressing-${o.modsSkin}`);
+          await P.cmd(`dressingwear ${o.modsSkin}`);
+          const worn = await until(P, 60000, (s) => dressOf(s)?.open === false);
+          await sleep(3000); await photo(`mods-worn-${o.modsSkin}`);
+          await check('freemods', `the dressing: ${o.modsSkin}'s card, worn`, grid.ok && shown.ok && worn.ok, { dressing: dressOf(worn.state ?? shown.state) });
+        }
+        if (steps.has('fire')) {
+          await P.cmd('garagespawn admiral');
+          await until(P, 60000, (s) => garageOf(s)?.last?.model === 'admiral' && garageOf(s)?.last?.ok === true);
+          await P.cmd('cheat BIGBANG');
+          await sleep(2500); await photo('mods-fire');
+          await sleep(4000); await photo('mods-fire-2');
+        }
+        if (steps.has('water')) {
+          // (places by the sea — the teleport's: the Viceport boatyard, the north beach's —; tp is the shared world's)
+          for (const [place, pos] of [[11, [-660, -1477.8, 13]], [4, [529.7, 1272.2, 16.8]], [2, [428.4, 609.1, 12]]]) {
+            await P.cmd(`teleport ${place}`);
+            await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, pos) < 10);
+            await sleep(6000); await photo(`mods-water-${place}`);
+          }
+        }
+      },
+      async modsvehicles() {
+        // (Orthros' mods in the shared world: an added vehicle made by B from the garage's command, seen by A — the same
+        // model, its own number: every player has the same files)
+        for (const c of [A, B]) await c.cmd('teleport 0');
+        await untilBoth(60000, (a, b) => distance(a?.pos, b?.pos) < 10 && a?.teleporting === false && b?.teleporting === false);
+        const car = String(o.modsCar).split(',')[0];
+        await B.cmd(`garagespawn ${car}`);
+        const made = await until(B, 90000, (s) => garageOf(s)?.last?.model === car && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+        if (!await check('modsvehicles', `B makes ${car} (an added vehicle)`, made.ok, { last: garageOf(made.state)?.last })) return;
+        const { index, pos } = garageOf(made.state).last;
+        const seen = await until(A, 90000, (s) => (s?.near ?? []).some((e) => e.m === index && e.copy === true && distance(e.p, pos) < 8));
+        await sleep(1500); await photo('modsvehicles');
+        await check('modsvehicles', `A sees it there (a copy, model ${index})`, seen.ok, { index, pos });
+      },
       async freevehicles() {
         // (one page, the free mode, out of the Vercetti mansion — slow to draw on the test machine —: 1 opens
         // the grid over the paused game, the pictures of the cards shown made all the same — the models read by the
@@ -2458,7 +2608,7 @@ async function main() {
         await P.press('Digit1');
         const open = await until(P, 30000, (s) => garageOf(s)?.open === true && garageOf(s)?.pictures?.shown > 0);
         if (!await check('freevehicles', '1 opens the garage\'s grid over the paused game, 100 vehicles',
-          open.ok && open.state?.paused === true && garageOf(open.state).vehicles === 100 && garageOf(open.state).view === 'grid',
+          open.ok && open.state?.paused === true && garageOf(open.state).vehicles >= 100 && garageOf(open.state).view === 'grid',
           { paused: open.state?.paused, vehicles: garageOf(open.state)?.vehicles, view: garageOf(open.state)?.view })) return;
         const pictured = await until(P, 90000, (s) => garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
         await check('freevehicles', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
