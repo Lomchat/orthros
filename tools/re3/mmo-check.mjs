@@ -19,23 +19,27 @@
 //               (when the engine publishes `weather`), the teleport list
 //   garage      a car stored in a hideout by A, found there by B
 //   vehicles    the garage (its key, 1), everyone's: B (an ordinary player without --admins) opens its grid in the
-//               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card selects it, its
-//               click makes that vehicle next to B, seen by A as a copy
+//               shared world — the game not paused —, clicks the motorbikes' tab, the mouse over a card changes nothing
+//               (still cards: its picture's pixels, nothing selected nor framed, no model asked), its click makes that
+//               vehicle next to B, seen by A as a copy
 //   dressing    the dressing (its key, 2), everyone's: B opens its grid of skins in the shared world — not paused —, its
+//               first cards' pictures photographed before any hover, the "Women" button shows the women's skins, their
+//               cards' pictures made; the mouse over a card changes nothing (its picture still, nothing selected),
+//               its click dresses B in it — the character's skin —, A sees B wear it
 //   scroll      the cards' grids scrolled to the pixel (orthros_cards.cpp; the dressing's grid, the longest, opened by B):
 //               a notch of the wheel glides to its target in real time (the glide held at 1.5 s: 63 % of the way then),
 //               notches add up, the scrollbar's thumb dragged moves it continuously, End and Home glide to the ends
-//               with the selected card whole; half way, lines cut at both edges (photographed); a card cut at an edge
-//               hovered then clicked: that skin worn
-//               first cards' pictures photographed before any hover, the "Women" button shows the women's skins, their
-//               cards' pictures made; the mouse over a card turns its skin,
-//               its click dresses B in it — the character's skin —, A sees B wear it
+//               with the selected card whole (framed: the keys'); half way, lines cut at both edges (photographed); a
+//               card cut at an edge hovered (nothing selected, the frame gone at the click) then clicked: that skin worn
 //   inventory   the inventory (Tab), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
 //               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
 //               front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
-//   arsenal     the arsenal (its key, 3), everyone's: B opens its grid in the shared world — not paused —, clicks the assault
-//               rifles' tab, the mouse over the M4's card selects it, its click gives B an M4 (150 rounds more), in its
-//               hand — the arsenal still open —, seen in B's hand by A; B leaves and joins again: the M4 kept
+//   arsenal     the arsenal (its key, 3), everyone's: B opens its grid in the shared world — not paused —, each kind's tab
+//               and heading tell the weapon B carries of it (a check and its name, a dash when none); a Kruger given
+//               (arsenalgive): shown at once; the assault rifles' tab clicked, the mouse over the M4's card changes
+//               nothing, its click gives B an M4 (150 rounds more), in its hand — the arsenal still open —, the rifles'
+//               tab telling the M4 in the same state; Left frames the Kruger's card (the keys' selection); seen in B's
+//               hand by A; B leaves and joins again: the M4 kept
 //   away        an away player hurt like anyone: B in its pause menu hurt by A's shots and killed there (the kill line
 //               on A at once), then B's tab hidden (its engine frozen: rAF held, document.hidden, visibilitychange) while
 //               A shoots it: the hits, older than the old 20 s limit, applied when B shows again — B dies of them
@@ -68,8 +72,10 @@
 //               selects a marker, V shows the list with that row, Down and Enter move the player to the next one; opened
 //               again: the list (the view kept), Esc closes it (photographed: --width 1280 --height 720 for the owner's)
 //   freevehicles alone, in the free mode as freemode starts it: 1 opens the garage's grid over the paused game, the
-//               pictures of the cards shown made all the same, the card under the mouse turning its vehicle, S ordering
-//               by top speed, V the list and back (photographed: --width 1280 --height 720 for the owner's)
+//               pictures of the cards shown made all the same, the mouse over a card changes nothing (its picture's pixels
+//               the same), Right frames the next card (the keys'), C makes its picture again in its next colours, S
+//               ordering by top speed, V the list — its preview still — and back (photographed: --width 1280 --height 720
+//               for the owner's)
 //   freedressing alone, in the free mode: 2 opens the dressing's grid of skins over the paused game, the city's people's
 //               tab clicked, a card's click dresses the player in that pedestrian; the game saved (dressingsave 1),
 //               the page reloaded, "Continue": the player still wears it (the saved game keeps it)
@@ -78,9 +84,10 @@
 //               card and Enter take it in hand, J drops it (another weapon in hand, its rounds on the ground), Tab closes it,
 //               the player put on it takes it again (its rounds)
 //   freearsenal alone, in the free mode: 3 opens the arsenal's grid over the paused game, 33 weapons, the pictures of
-//               the cards shown made; the heavy weapons' tab clicked, the minigun's card under the mouse turning, its
-//               click gives it (500 rounds more, in hand) and the grid stays; S orders by damage; Esc closes it, the game
-//               going on with the minigun (photographed)
+//               the cards shown made, each kind's tab and heading telling the weapon carried of it (photographed); the
+//               heavy weapons' tab clicked, the mouse over the minigun's card changes nothing, its click gives it (500
+//               rounds more, in hand, its tab telling it at once) and the grid stays; S orders by damage; Esc closes it,
+//               the game going on with the minigun (photographed)
 //   freesaves   alone, the free mode's "Continue" (the account's latest free save, else the game completed at 100 %), out
 //               of the mansion (teleport 0), the weather forced by a cheat (the saved game's mark), the pause menu's
 //               "Save Game" in the first slot, the save kept in IndexedDB within 2 s (its bytes), the page reloaded at
@@ -107,6 +114,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
+import { decodePng } from '../../src/gfx/codecs/png.js';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), freemode,
@@ -1538,11 +1546,11 @@ async function main() {
         const bikes = await until(B, 30000, (s) => garageOf(s)?.tab === BIKES && cardOf(s, 'freeway'));
         if (!await check('vehicles', 'the motorbikes\' tab clicked shows their cards', bikes.ok,
           { tab: garageOf(bikes.state)?.tab, cards: (garageOf(bikes.state)?.cards ?? []).map((c) => c[0]) })) return;
-        await mouseOn(B, garageOf(bikes.state), cardOf(bikes.state, 'freeway').slice(1));
-        const hovered = await until(B, 20000, (s) => garageOf(s)?.selected === 'freeway');
-        await check('vehicles', 'the mouse over a card selects it (Freeway)', hovered.ok, { selected: garageOf(hovered.state)?.selected });
+        const gb = garageOf(bikes.state), bike = [cardOf(bikes.state, 'freeway'), ...gb.cards].find((c) => c && c[0] !== gb.selected);
+        const still = await hoverStill(B, garageOf, bike, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
+        await check('vehicles', `the mouse over a card (${bike?.[0]}) changes nothing: its picture still, nothing selected nor framed, no model asked`, still.ok, still.detail);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
-        const made = await until(B, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === 'freeway' && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+        const made = await until(B, 60000, (s) => garageOf(s)?.open === false && garageOf(s)?.last?.model === bike?.[0] && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
         if (!await check('vehicles', 'its click makes it next to B', made.ok && distance(garageOf(made.state)?.last?.pos, made.state?.pos) < 12,
           { last: garageOf(made.state)?.last, pos: vec(made.state?.pos) })) return;
         const { index, pos } = garageOf(made.state).last;
@@ -1623,8 +1631,9 @@ async function main() {
         const end = await until(B, 15000, (s) => scrollOf(s)?.target === scrollOf(s)?.max && settled(s) && !!dressOf(s)?.placeOf);
         const full = (g) => Math.max(...(g?.cards ?? []).map((c) => c[4] - c[2]));
         const pe = dressOf(end.state)?.place ?? [0, 0, 0, 0];
-        await check('scroll', 'End: glided to the end, the last card selected and shown whole', end.ok && near(pe[3] - pe[1], full(dressOf(end.state)), 1) && pe[3] <= area[1] + 0.5,
-          { scroll: scrollOf(end.state), selected: dressOf(end.state)?.selected, place: pe });
+        await check('scroll', 'End: glided to the end, the last card selected — framed, the keys\' — and shown whole',
+          end.ok && dressOf(end.state)?.keyed === true && near(pe[3] - pe[1], full(dressOf(end.state)), 1) && pe[3] <= area[1] + 0.5,
+          { scroll: scrollOf(end.state), selected: dressOf(end.state)?.selected, keyed: dressOf(end.state)?.keyed, place: pe });
         await B.cmd('key HOME');
         const home = await until(B, 15000, (s) => scrollOf(s)?.target === 0 && settled(s) && dressOf(s)?.selected === 'player');
         await check('scroll', 'Home: glided back to the start, the first card selected', home.ok, { scroll: scrollOf(home.state), selected: dressOf(home.state)?.selected });
@@ -1634,7 +1643,14 @@ async function main() {
         for (let k = 0; k < steps; k++) await B.page.mouse.wheel(0, 100);
         let half = null, cutTop = [], cutBottom = [];
         for (let tries = 0; tries < 5; tries++) {
-          const r = await until(B, 15000, (s) => settled(s) && scrollOf(s).at > 0);
+          // (settled, and still so a second later: every notch sent read)
+          let r = await until(B, 15000, (s) => settled(s) && scrollOf(s).at > 0);
+          for (let k = 0; k < 10 && r.ok; k++) {
+            await sleep(1200);
+            const again = await B.read();
+            if (settled(again) && scrollOf(again).at === scrollOf(r.state).at) break;
+            r = await until(B, 15000, (s) => settled(s) && scrollOf(s).at > 0);
+          }
           half = r.state; const g = dressOf(half), f = full(g);
           cutTop = (g?.cards ?? []).filter((c) => near(c[2], area[0], 0.6) && c[4] - c[2] < f - 1);
           cutBottom = (g?.cards ?? []).filter((c) => near(c[4], area[1], 0.6) && c[4] - c[2] < f - 1);
@@ -1647,10 +1663,14 @@ async function main() {
         const g = dressOf(half), f = full(g);
         const pick = [...cutBottom, ...cutTop].find((c) => c[4] - c[2] >= f * 0.25 && c[0] !== g.worn && c[0] !== g.selected);
         if (!pick) return skip('scroll', 'a cut card hovered then clicked', 'no cut card a quarter shown');
-        await mouseOn(B, g, pick.slice(1));
-        const hovered = await until(B, 15000, (s) => dressOf(s)?.selected === pick[0]);
-        await check('scroll', `the mouse over a card cut at an edge (${pick[0]}, ${Math.round((pick[4] - pick[2]) / f * 100)} % shown) selects it`, hovered.ok,
-          { selected: dressOf(hovered.state)?.selected, card: pick });
+        const still = await hoverStill(B, dressOf, pick, () => true, { pixels: false, keyed: true });
+        await check('scroll', `the mouse over a card cut at an edge (${pick[0]}, ${Math.round((pick[4] - pick[2]) / f * 100)} % shown) changes nothing`, still.ok,
+          { ...still.detail, card: pick });
+        // (the click on its middle where it is now: a notch of the wheel read late — a frame a second here — may have
+        // moved the grid since it was picked)
+        const now = (dressOf(await B.read())?.cards ?? []).find((c) => c[0] === pick[0]);
+        if (!now) return skip('scroll', 'its click: that skin worn', 'the card scrolled away');
+        await mouseOn(B, g, now.slice(1));
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const worn = await until(B, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && dressOf(s)?.worn?.toLowerCase() === pick[0].toLowerCase());
         await check('scroll', 'its click: that skin worn (the card clicked the one under the mouse)', worn.ok, { last: dressOf(worn.state)?.last, worn: dressOf(worn.state)?.worn });
@@ -1683,11 +1703,10 @@ async function main() {
         const pictured = await until(B, 60000, (s) => dressOf(s)?.choice?.[0] === 2 && dressOf(s)?.pictures?.shown > 0 && dressOf(s).pictures.shownReady === dressOf(s).pictures.shown);
         await check('dressing', 'the pictures of the cards shown made', pictured.ok, { pictures: dressOf(pictured.state)?.pictures, seconds: Math.round((Date.now() - started) / 1000) });
         await photo('dressing-women');
-        const g = dressOf(pictured.state ?? women.state), pick = g.cards.slice(1).find((c) => !same(c[0], g.worn)) ?? g.cards[0];
-        await mouseOn(B, g, pick.slice(1));
-        const live = await until(B, 30000, (s) => dressOf(s)?.selected === pick[0] && dressOf(s)?.preview === 'ready' && dressOf(s)?.placeOf === pick[0]);
-        await check('dressing', `the mouse over a card (${pick[0]}) turns its skin`, live.ok, { selected: dressOf(live.state)?.selected, preview: dressOf(live.state)?.preview });
-        await sleep(1500); await photo('dressing-live');
+        const g = dressOf(pictured.state ?? women.state), pick = g.cards.slice(1).find((c) => !same(c[0], g.worn) && !same(c[0], g.selected)) ?? g.cards[0];
+        const still = await hoverStill(B, dressOf, pick);
+        await check('dressing', `the mouse over a card (${pick[0]}) changes nothing: its picture still, nothing selected`, still.ok, still.detail);
+        await photo('dressing-hover');
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const worn = await until(B, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && same(dressOf(s)?.worn, pick[0]) && same(s?.me?.skin, pick[0]));
         if (!await check('dressing', 'its click dresses B in it: the character\'s skin', worn.ok,
@@ -1718,7 +1737,6 @@ async function main() {
         const g = dressOf(people.state ?? open.state), pick = (g.cards ?? []).slice(2).find((c) => !same(c[0], g.worn)) ?? g.cards?.[0];
         if (!pick) return;
         await mouseOn(P, g, pick.slice(1));
-        await until(P, 30000, (s) => dressOf(s)?.selected === pick[0] && dressOf(s)?.preview === 'ready');
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
         const worn = await until(P, 30000, (s) => dressOf(s)?.open === false && dressOf(s)?.last?.ok === true && same(dressOf(s)?.worn, pick[0]));
         if (!await check('freedressing', `a card's click: the player wears it (${pick[0]}), the game going on`, worn.ok && worn.state?.paused === false,
@@ -1819,19 +1837,34 @@ async function main() {
         const open = await until(B, 30000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.tabs?.[RIFLES]?.[2] > 0);
         if (!await check('arsenal', `3 opens the arsenal's grid (${B.admin ? 'an admin' : 'an ordinary player'}), the world not paused`,
           open.ok && open.state?.paused === false && arsenalOf(open.state).weapons === 33, { admin: B.admin, paused: open.state?.paused, weapons: arsenalOf(open.state)?.weapons })) return;
-        await picturesPhoto(B, arsenalOf, 'arsenal-before-hover');
+        const pictured = await picturesPhoto(B, arsenalOf, 'arsenal-before-hover');
+        // (each kind's tab — and heading, when shown — tells the weapon B carries of it; a Kruger given: told at once)
+        const told = kindsTold(pictured.state ?? open.state);
+        await check('arsenal', 'each kind\'s tab and heading tell the weapon B carries of it (a check and its name, a dash when none)', told.ok, told.detail);
+        await B.cmd('arsenalgive ruger');
+        const ruger = await until(B, 30000, (s) => arsenalOf(s)?.last?.weapon === 'ruger' && arsenalOf(s)?.last?.ok === true && kindOf(s, RIFLES)?.carried === 'ruger' &&
+          kindOf(s, RIFLES)?.tabNote === 'ruger');
+        await check('arsenal', 'a Kruger given: the rifles\' tab tells it', ruger.ok,
+          { last: arsenalOf(ruger.state)?.last, rifles: kindOf(ruger.state, RIFLES) });
         await mouseOn(B, arsenalOf(open.state), arsenalOf(open.state).tabs[RIFLES]);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
         const rifles = await until(B, 30000, (s) => arsenalOf(s)?.tab === RIFLES && arsenalCard(s, 'm4'));
         if (!await check('arsenal', 'the assault rifles\' tab clicked shows their cards', rifles.ok,
           { tab: arsenalOf(rifles.state)?.tab, cards: (arsenalOf(rifles.state)?.cards ?? []).map((c) => c[0]) })) return;
-        await mouseOn(B, arsenalOf(rifles.state), arsenalCard(rifles.state, 'm4').slice(1));
-        const hovered = await until(B, 20000, (s) => arsenalOf(s)?.selected === 'm4');
-        await check('arsenal', 'the mouse over a card selects it (M4)', hovered.ok, { selected: arsenalOf(hovered.state)?.selected });
+        const still = await hoverStill(B, arsenalOf, arsenalCard(rifles.state, 'm4'));
+        await check('arsenal', 'the mouse over a card (M4) changes nothing: its picture still, nothing selected nor framed', still.ok, still.detail);
         await B.page.mouse.down(); await sleep(200); await B.page.mouse.up();
-        const given = await until(B, 30000, (s) => s?.weapon === M4 && carried(s, M4) >= Math.max(0, before) + 150 && arsenalOf(s)?.open === true);
-        if (!await check('arsenal', 'its click gives B an M4 in hand, 150 rounds more, the arsenal still open', given.ok,
-          { weapon: given.state?.weapon, weapons: given.state?.weapons, before, last: arsenalOf(given.state)?.last, open: arsenalOf(given.state)?.open })) return;
+        const given = await until(B, 30000, (s) => s?.weapon === M4 && carried(s, M4) >= Math.max(0, before) + 150 && arsenalOf(s)?.open === true &&
+          kindOf(s, RIFLES)?.carried === 'm4' && kindOf(s, RIFLES)?.tabNote === 'm4');
+        if (!await check('arsenal', 'its click gives B an M4 in hand, 150 rounds more, the arsenal still open, the rifles\' tab telling the M4',
+          given.ok,
+          { weapon: given.state?.weapon, weapons: given.state?.weapons, before, last: arsenalOf(given.state)?.last, open: arsenalOf(given.state)?.open,
+            rifles: kindOf(given.state, RIFLES) })) return;
+        // (the keys move a selection, framed: Left from the M4, the Kruger)
+        await B.cmd('key LEFT');
+        const keyed = await until(B, 15000, (s) => arsenalOf(s)?.keyed === true && arsenalOf(s)?.selected === 'ruger' && arsenalOf(s)?.placeOf === 'ruger');
+        await check('arsenal', 'Left: the Kruger\'s card selected and framed (the keys\')', keyed.ok,
+          { selected: arsenalOf(keyed.state)?.selected, keyed: arsenalOf(keyed.state)?.keyed, placeOf: arsenalOf(keyed.state)?.placeOf });
         await B.cmd('key ESC');
         const closed = await until(B, 20000, (s) => arsenalOf(s)?.open === false);
         const seen = await until(A, 60000, (s) => playerIn(s, B.name)?.weapon === M4 && playerIn(s, B.name)?.weaponShown === true);
@@ -1933,19 +1966,32 @@ async function main() {
         await check('freevehicles', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
           { pictures: garageOf(pictured.state)?.pictures, jobs: garageOf(pictured.state)?.jobs, seconds: Math.round((Date.now() - started) / 1000) });
         await photo('garage-grid');
-        await mouseOn(P, garageOf(pictured.state), cardOf(pictured.state, 'infernus')?.slice(1));
-        const turning = await until(P, 60000, (s) => garageOf(s)?.selected === 'infernus' && garageOf(s)?.preview === 'ready' && garageOf(s)?.placeOf === 'infernus');
-        await check('freevehicles', 'the mouse over a card (Infernus) turns its vehicle', turning.ok, { selected: garageOf(turning.state)?.selected, preview: garageOf(turning.state)?.preview });
-        await photo('garage-grid-infernus');
+        const g0 = garageOf(pictured.state), pick = cardOf(pictured.state, 'infernus') ?? g0?.cards?.find((c) => c[0] !== g0.selected);
+        const still = await hoverStill(P, garageOf, pick, (a, b) => b?.preview === 'none' && b?.cached === a?.cached);
+        await check('freevehicles', `the mouse over a card (${pick?.[0]}) changes nothing: its picture still, nothing selected nor framed, no model asked`, still.ok, still.detail);
+        await photo('garage-grid-hover');
+        // (the keys' selection framed — Right: the next card —; C, its next colours: its picture made again)
+        const s0 = garageOf(await P.read()), order = (s0?.cards ?? []).map((c) => c[0]), next = order[order.indexOf(s0?.selected) + 1];
+        await P.cmd('key RIGHT');
+        const keyed = await until(P, 20000, (s) => garageOf(s)?.keyed === true && garageOf(s)?.selected === next && garageOf(s)?.placeOf === next);
+        const k0 = garageOf(keyed.state ?? await P.read());
+        await P.cmd('key C');
+        const painted = await until(P, 60000, (s) => garageOf(s)?.pictures?.made > k0.pictures.made && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown &&
+          String(garageOf(s)?.colours) !== String(k0.colours));
+        await check('freevehicles', `Right: the next card (${next}) selected and framed; C: its next colours, its picture made again`, keyed.ok && painted.ok,
+          { selected: garageOf(keyed.state)?.selected, keyed: garageOf(keyed.state)?.keyed, colours: [k0.colours, garageOf(painted.state)?.colours],
+            made: [k0.pictures?.made, garageOf(painted.state)?.pictures?.made] });
+        await photo('garage-grid-keyed');
         await P.cmd('key S');
         const fast = await until(P, 60000, (s) => garageOf(s)?.sort === 'speed' && garageOf(s)?.pictures?.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
         await check('freevehicles', 'S orders the cards by top speed, their pictures made', fast.ok, { sort: garageOf(fast.state)?.sort, first: garageOf(fast.state)?.cards?.[0]?.[0] });
         await photo('garage-grid-speed');
         await P.cmd('key V');
-        const list = await until(P, 20000, (s) => garageOf(s)?.view === 'list' && garageOf(s)?.open === true);
+        const list = await until(P, 60000, (s) => garageOf(s)?.view === 'list' && garageOf(s)?.open === true && garageOf(s)?.preview === 'ready');
+        await photo('garage-list');
         await P.cmd('key V');
         const back = await until(P, 20000, (s) => garageOf(s)?.view === 'grid' && garageOf(s)?.open === true);
-        await check('freevehicles', 'V shows the list, then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
+        await check('freevehicles', 'V shows the list (its preview ready, still), then the grid again', list.ok && back.ok, { list: list.ok, grid: back.ok });
       },
       async freearsenal() {
         // (one page, the free mode, out of the Vercetti mansion: 3 opens the arsenal's grid over the paused game, the
@@ -1963,21 +2009,25 @@ async function main() {
         const pictured = await until(P, 90000, (s) => arsenalOf(s)?.pictures?.shown > 0 && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
         await check('freearsenal', 'the pictures of the cards shown made, the game paused', pictured.ok && pictured.state?.paused === true,
           { pictures: arsenalOf(pictured.state)?.pictures, models: arsenalOf(pictured.state)?.models, seconds: Math.round((Date.now() - started) / 1000) });
+        const told = kindsTold(pictured.state);
+        await check('freearsenal', 'each kind\'s tab and heading tell the weapon carried of it (a check and its name, a dash when none)', told.ok, told.detail);
         await photo('arsenal-grid');
         await mouseOn(P, arsenalOf(pictured.state), arsenalOf(pictured.state).tabs[HEAVY]);
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
         const heavy = await until(P, 30000, (s) => arsenalOf(s)?.tab === HEAVY && arsenalCard(s, 'minigun') && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
         if (!await check('freearsenal', 'the heavy weapons\' tab clicked shows their cards', heavy.ok,
           { tab: arsenalOf(heavy.state)?.tab, cards: (arsenalOf(heavy.state)?.cards ?? []).map((c) => c[0]) })) return;
-        await mouseOn(P, arsenalOf(heavy.state), arsenalCard(heavy.state, 'minigun').slice(1));
-        const turning = await until(P, 30000, (s) => arsenalOf(s)?.selected === 'minigun' && arsenalOf(s)?.preview === 'ready' && arsenalOf(s)?.placeOf === 'minigun');
-        await check('freearsenal', 'the mouse over a card (minigun) turns its weapon', turning.ok, { selected: arsenalOf(turning.state)?.selected, preview: arsenalOf(turning.state)?.preview });
-        await photo('arsenal-heavy-minigun');
+        const still = await hoverStill(P, arsenalOf, arsenalCard(heavy.state, 'minigun'));
+        await check('freearsenal', 'the mouse over a card (minigun) changes nothing: its picture still, nothing selected nor framed', still.ok, still.detail);
+        await photo('arsenal-heavy-hover');
         await P.page.mouse.down(); await sleep(200); await P.page.mouse.up();
         const given = await until(P, 30000, (s) => arsenalOf(s)?.held === MINIGUN && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.last?.weapon === 'minigun' &&
-          carried(s, MINIGUN) >= Math.max(0, before) + 500 && arsenalOf(s)?.open === true);
-        await check('freearsenal', 'its click gives the minigun, 500 rounds more, in hand, the grid still open', given.ok,
-          { last: arsenalOf(given.state)?.last, held: arsenalOf(given.state)?.held, carried: arsenalOf(given.state)?.carried, before, open: arsenalOf(given.state)?.open });
+          carried(s, MINIGUN) >= Math.max(0, before) + 500 && arsenalOf(s)?.open === true && kindOf(s, HEAVY)?.carried === 'minigun' && kindOf(s, HEAVY)?.tabNote === 'minigun');
+        await check('freearsenal', 'its click gives the minigun, 500 rounds more, in hand, the grid still open, the heavy weapons\' tab telling it',
+          given.ok,
+          { last: arsenalOf(given.state)?.last, held: arsenalOf(given.state)?.held, carried: arsenalOf(given.state)?.carried, before, open: arsenalOf(given.state)?.open,
+            heavy: kindOf(given.state, HEAVY) });
+        await photo('arsenal-heavy-given');
         await P.cmd('key S');
         const strongest = await until(P, 30000, (s) => arsenalOf(s)?.choice?.[0] === 1 && arsenalOf(s)?.cards?.[0]?.[0] === 'minigun');
         await check('freearsenal', 'S orders them by damage: the heavy weapons\' strongest first (the minigun)', strongest.ok,
@@ -2101,6 +2151,51 @@ async function main() {
     /** the arsenal's state (orthros_arsenal.cpp's debug key); a card shown ([weapon, left, top, right, bottom]) */
     const arsenalOf = (s) => s?.arsenal ?? null;
     const arsenalCard = (s, weapon) => (arsenalOf(s)?.cards ?? []).find((c) => c[0] === weapon) ?? null;
+    /** a kind's state in the arsenal's (its tab: 1 + its index): { tab, slot, carried, tabNote, heading } — the weapon the
+     * player carries of it ("" none) and its tab's and heading's notes as last drawn ("" a dash, null not drawn) */
+    const kindOf = (s, tab) => (arsenalOf(s)?.kinds ?? []).find((k) => k.tab === tab) ?? null;
+    /** every kind's tab note the weapon carried of it, every heading drawn too (one at least) */
+    const kindsTold = (s) => {
+      const kinds = arsenalOf(s)?.kinds ?? [], headings = kinds.filter((k) => k.heading !== null);
+      const ok = kinds.length === 9 && kinds.every((k) => k.tabNote === k.carried) && headings.length > 0 && headings.every((k) => k.heading === k.carried);
+      return { ok, detail: { kinds } };
+    };
+    /**
+     * the mouse put over a card — its lower part: the cursor clear of its picture's top —: nothing changes. The top of
+     * its picture photographed before and after a second of the engine's frames under the mouse (pixels: the share of
+     * them changed by more than 40 in a channel, under 1 % — a model turning there changes far more —, unless `pixels`
+     * false), the grid's state the same: nothing selected, the selection's frame as it was (`keyed`: the keys' frame
+     * kept), no picture made — the pictures around made first — and `extra(before, after)`, the caller's (no model
+     * asked)
+     */
+    async function hoverStill(c, of, card, extra = () => true, { pixels = true, keyed = false } = {}) {
+      if (!card) return { ok: false, detail: { why: 'no card' } };
+      // (the pictures of the cards shown and around them made first: none on its way while the mouse is over the card)
+      const idle = await until(c, 60000, (s) => of(s)?.pictures?.loading === 0 && of(s).pictures.shownReady === of(s).pictures.shown);
+      const before = idle.state ?? await c.read(), g0 = of(before);
+      const box = await c.page.locator('#canvas').boundingBox(), sx = box.width / g0.screen[0], sy = box.height / g0.screen[1];
+      const [l, t, r, b] = card.slice(1), h = b - t;
+      const clip = { x: box.x + (l + (r - l) * 0.06) * sx, y: box.y + (t + h * 0.04) * sy, width: (r - l) * 0.88 * sx, height: h * 0.34 * sy };
+      const meter = (hidden) => c.page.evaluate((h) => { for (const m of document.querySelectorAll('body > canvas[aria-hidden="true"]')) m.style.visibility = h ? 'hidden' : ''; }, hidden).catch(() => {});
+      const shot = async () => { await meter(true); try { return decodePng(new Uint8Array(await c.page.screenshot({ clip, timeout: 20000 }))); } finally { await meter(false); } };
+      const p0 = pixels ? await shot() : null;
+      await mouseOn(c, g0, [l, t + h * 0.8, r, t + h * 0.9]);
+      const moved = (await c.read()), stamp = of(moved)?.scroll?.stamp ?? 0;
+      const drawn = await until(c, 20000, (s) => (of(s)?.scroll?.stamp ?? 0) > stamp + 1000);
+      const after = drawn.state ?? await c.read(), g1 = of(after);
+      let share = null;
+      if (pixels) {
+        const p1 = await shot();
+        let changed = 0;
+        for (let i = 0; i < p0.data.length; i += 4)
+          if (Math.abs(p0.data[i] - p1.data[i]) > 40 || Math.abs(p0.data[i + 1] - p1.data[i + 1]) > 40 || Math.abs(p0.data[i + 2] - p1.data[i + 2]) > 40) changed++;
+        share = +(changed / Math.max(1, p0.data.length / 4)).toFixed(4);
+      }
+      const ok = drawn.ok && g1?.selected === g0.selected && g1?.keyed === (keyed ? g0.keyed : false) && g1?.pictures?.made === g0.pictures?.made &&
+        (!pixels || share < 0.01) && !!extra(g0, g1);
+      return { ok, detail: { card: card[0], selected: [g0.selected, g1?.selected], keyed: [g0.keyed, g1?.keyed], made: [g0.pictures?.made, g1?.pictures?.made],
+        pixelsChanged: share, framesDrawn: drawn.ok } };
+    }
     /** the mouse moved onto the middle of a place the engine drew ([left, top, right, bottom] in its pixels) */
     async function mouseOn(c, g, place) {
       if (!place) return;
