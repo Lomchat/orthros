@@ -1267,6 +1267,15 @@ option —, the drive-by aimed with the mouse) on top of `-plus-r22`'s (2026-11-
 Alt's default from the browser. Checked by the session (`vext` ×6, the drive-by's shot hitting B in every pass that
 reached it; `freevext` 9/9).
 
+`revc-orthros-key-positions.patch` (2026-11-30) applies after `-plus-r23`'s twenty-five patches (`-plus-r24`):
+the game's controls read by the keys' places, the text by their characters, the keys named as the player's keyboard has
+them, the saved keys moved once ("The game's controls by the keys' places" below; with the page's
+`src/web/keyboard-layout.js`). Checked on a dev build of it over plus-r22's (scratch server, SwiftShader under a frame
+a second while playing): `mmo-check --scenario freelayout --width 1280 --height 720 --lang fr --discard` 12/12 (196 s;
+an AZERTY page, the on-foot controls' page photographed) and `--scenario freekeys,freesearch` 23/23 (91 s; a US
+keyboard), as over plus-r19's before; `data/proof/vice-city-key-positions-2026-11-30/`. The planes' keys
+(`revc-orthros-special-vehicles.patch`) are the bound keys' state: read by their places as well.
+
 `revc-orthros-keys.patch` (2026-11-30) applies after `-plus-r12`'s thirteen patches (not yet in a release): Orthros'
 windows on keys of their own instead of codes — 0 the help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the
 teleport, Tab the inventory, read by their place on the keyboard ("Orthros' keys" below) —, the codes `HELP`,
@@ -1555,6 +1564,30 @@ the page starts it as any re3 version (no `modes`).
   --admins` 41/41 (331 s); `freemode` 6/6, `freeteleport` 12/12, `freevehicles,freearsenal` 16/16, `freeinventory`
   3/3, `freedressing` 11/11 (`freemode` now switches the teleport to its list with V: since the map view its Down chose
   the map's first place). Photographs: `data/proof/vice-city-keys-2026-11-30/`.
+- **The game's controls by the keys' places** (`revc-orthros-key-positions.patch`, 2026-11-30, the owner: "que ça
+  marche pour tout le monde, comme ça pas de galère"): every key of the game's controls — the defaults and the keys a
+  player chooses in the controls' pages: walking, the vehicles' keys, jump, crouch, the looks, the Action… — is read by
+  its place on the keyboard, as modern games do: W A S D forward, left, back, right on a US keyboard are Z Q S D on an
+  AZERTY, the same places on a QWERTZ. `sdl2.cpp` gives the game, for the letters', digits' and signs' keys, the
+  character the US layout has at that place (SDL's scancode: the page's `KeyboardEvent.code`); the other keys (arrows,
+  F1-F12, the keypad, Shift…) are the same on every layout. **Text keeps the characters typed** (`RsKeyText`, beside
+  the place, skeleton.h): the cheats' reader (GODMODE typed on an AZERTY, its M on the key right of L), the chat, the
+  grids' search field, the lobby's names (SDL's text events) — and the lettered keys of Orthros' windows, which their
+  footers name: F the search, C the colour, V the view, S the sort, G men / women, J drop. The letter shown is the one
+  read, on any layout (the same places on AZERTY and QWERTY anyway); the window keys 0-3, 9 and Tab stay read by their
+  place (an AZERTY's digits need Shift). **Names**: the controls' pages and the game's texts that name a key
+  (`~k~~…~`) show the character the player's keyboard has at the place (`RsKeyPlaceName`: Z for forward on an AZERTY,
+  "," for a key at a US M), the digits as themselves (their keycap). The page asks Chrome for the layout
+  (`navigator.keyboard.getLayoutMap()`, `src/web/keyboard-layout.js`) before the engine starts and gives it as
+  `Module.orthrosKeyLayout`; without it a letter's name is learnt from its first press (SDL's keycode), US names until
+  then. **Saved controls** (reVC.ini, gta_vc.set) load as before, moved once (`KeysByPlace`, the ini's `[Controller]
+  KeysByPlace=1` since): a key that is the action's default is now its place (an AZERTY's ZQSD at once, whatever its
+  file says), a key a player chose (one not the default) moves to the place of the key that types that character on
+  the keyboard of the first start after the change — an AZERTY player's forward chosen on Z stays on that Z, a key
+  chosen on M stays on M; a player who chose keys on another keyboard than the one used that day gets them where that
+  one types them (the controls' pages show where). Test state: `keyNames` (the names of forward, left, back, right,
+  the Action, a vehicle's enter, look left and right), `pad` (the Action, the looks as the game reads them). Checked by `mmo-check --scenario freelayout` (the page's layout and events an AZERTY's) and
+  `freekeys` (a US keyboard's names).
 - **The help** (0; the `HELP` code until 2026-11-30), titled "HELP" / "AIDE": the game pauses under a list of Orthros'
   keys first ("Orthros' keys" / "Touches d'Orthros": 0 Help, 1 Garage, 2 Dressing, 3 Arsenal, 9 Teleport, Tab
   Inventory and map — a key's line clicked opens its window), then 62 codes — the game's 61, the original's and reVC's own
@@ -2092,7 +2125,9 @@ the page starts it as any re3 version (no `modes`).
     the radar zoomed out while **M** is held (its T is the shared world's chat), all three in the controls' pages; the
     Mouse settings page's look and aim sensitivities (X and Y apart) and "Invert vertically"; the radio's next and
     previous stations; its gamepad pages are not built (no gamepad menu in the browser build). Keys read by their
-    character, as the game's: the same letters on AZERTY and QWERTY; none of Orthros' (0-1-2-3-9, Tab, E). A settings
+    place, as the game's since `revc-orthros-key-positions.patch` ("The game's controls by the keys' places"): R and
+    Left Alt the same keys on AZERTY and QWERTY, M's place an AZERTY's "," (named so in the controls' pages); none of
+    Orthros' (0-1-2-3-9, Tab, E). A settings
     file keeps the game's actions only (its three keep their defaults: `LoadSettings`); `reVC.ini` saves them all;
   - **the GPS** (`EX_GPS`): in a car, the route to the marker put on the pause menu's map drawn on the radar and on the
     map (the game's car paths), its entry "GPS" in the Display page (on);

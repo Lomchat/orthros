@@ -27,6 +27,7 @@ import { engineUrls, openPortData, mountPortFiles } from '../port-files.js';
 import { profileSnapshot, restoreProfile, setProfileIni, languageIni, envPreRun, toCloud } from './profile.js';
 import { setIniDefaults } from '../../shared/ini.js';
 import { SeedWatch, toBase64, fromBase64, seedPathOk } from '../../shared/profile-seed.js';
+import { keyboardLayout } from '../../web/keyboard-layout.js';
 
 const STRINGS = {
   en: {
@@ -503,6 +504,7 @@ async function start(mode = null) {
     if (what === 'conflict') await shell.resolveConflict(cloud);
   }
   world = config.mmo ? createWorld(name, who.user?.username ?? null) : null;
+  const layout = keyboardLayout(); // (the keyboard's: the engine names its keys as the player's keyboard does)
   status(S.init);
   // (the module's own files — its WebAssembly — beside it in the release; each by its content when the server gives it,
   // else under its release: engineUrls)
@@ -513,6 +515,7 @@ async function start(mode = null) {
     canvas: $('canvas'), print: log, printErr: log, locateFile: (file) => at(moduleDir + file), noInitialRun: true,
     onAbort: (reason) => fail(new Error(String(reason))), onExit: (code) => ended(code), orthrosFrame: onFrame, orthrosMouse: onMouseMode,
     ...(world ? { orthrosNet: world.net } : {}), // (the shared world: the engine's way to it)
+    orthrosKeyLayout: await layout, // (its controls read by the keys' places, named by the characters there: Module.orthrosKeyLayout)
     preRun: [envPreRun(own.env, log)], // (the language's environment, before the runtime copies it)
   });
   step('engine', 'done', `${((performance.now() - t) / 1000).toFixed(1)} s`);
