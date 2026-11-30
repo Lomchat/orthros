@@ -2142,8 +2142,10 @@ the page starts it as any re3 version (no `modes`).
   biplane's landing, then failed, made a flown approach since) and 12/12 with the landing (87 s: touchdown at 23 km/h,
   whole and upright); planes + basic 16/17 (234 s: B saw A's biplane over 263 frames at 115 km/h, no step 2 m off its
   speed, none backwards, 0.16 m at most; the quad then failed on a page key, the engine's `key f` since) and quad 7/7
-  (156 s); `freesaves` 16/16 (a free game saved, reloaded, continued and loaded with this engine). Photographs and clips:
-  `data/proof/vice-city-special-vehicles-2026-11-30/`.
+  (156 s); `freesaves` 16/16 (a free game saved, reloaded, continued and loaded with this engine). Rebased after
+  plus-r21's 23 patches (the mods merged, Vice Extended's aiming before it): freeplanes biplane + Hydra 12/12 (84 s; the
+  first try's approach overshot into the sea, a lower circuit since), quad 7/7 (114 s), `freesaves` 17/17 (179 s).
+  Photographs and clips: `data/proof/vice-city-special-vehicles-2026-11-30/`.
 - **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
   "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
   "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed

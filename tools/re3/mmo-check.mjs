@@ -2442,7 +2442,7 @@ async function main() {
           await P.cmd('aircraftinput 1 0 0 0');
           const fast = await until(P, 300000, (s) => air(s)?.kmh > 130);
           await P.cmd('aircraftinput 1 0.7 0 0');
-          const high = plane === o.planes[0] ? 10 : 25; // (the first lands again on the runway: not too high, not too far)
+          const high = plane === o.planes[0] ? 6 : 25; // (the first lands again on the runway: not too high, not too far — the sea is past its end)
           const up = await until(P, 180000, (s) => air(s)?.airborne === true && air(s)?.alt > high);
           await check('freeplanes', `the ${plane}: full throttle it rolls, pulled up it takes off and climbs`, fast.ok && up.ok, { fast: air(fast.state), up: air(up.state) });
           await photo(`planes-${plane}-climb`, [P]);
@@ -2450,7 +2450,7 @@ async function main() {
           if (plane === o.planes[0]) {
             // (the first lands again straight ahead, on the long runway: throttle back, the nose held level — it sinks
             // as it slows —, then the brakes; whole, wheels down, upright)
-            // (an approach flown as a pilot does, a state every half second: the sink held near 1.5 m/s by the
+            // (an approach flown as a pilot does, a state every half second: the sink held near 2.5 m/s by the
             // elevator, the speed by the throttle, the nose raised for the flare under 3 m)
             let down = { ok: false }, last = air(await P.read());
             for (const end = Date.now() + 180000; Date.now() < end;) {
@@ -2459,8 +2459,8 @@ async function main() {
               if (!a?.plane) break;
               if (a.airborne === false && a.alt < 4) { down = { ok: true, state: st }; break; }
               const vz = (a.z - last.z) / 0.5; last = a;
-              const pitch = a.alt < 3 ? 0.6 : Math.max(-0.4, Math.min(0.6, 0.25 + 0.25 * (-1.5 - vz)));
-              const throttle = a.kmh < 100 ? 0.8 : a.kmh > 130 ? 0.3 : 0.55;
+              const pitch = a.alt < 2.5 ? 0.6 : Math.max(-0.5, Math.min(0.6, 0.2 + 0.25 * (-2.5 - vz)));
+              const throttle = a.kmh < 90 ? 0.7 : a.kmh > 120 ? 0.2 : 0.45;
               await P.cmd(`aircraftinput ${throttle.toFixed(2)} ${pitch.toFixed(2)} 0 0`);
             }
             await P.cmd('aircraftinput -1 0 0 0');
