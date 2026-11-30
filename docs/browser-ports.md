@@ -1306,7 +1306,15 @@ wrong. Checked as built: `freecollections` 21/21, `freesaves` 16/16.
 weapons, the outfit worn, the parts fitted, the vehicle he is in —, the selection a pink frame on a lighter ground; the
 weapons' notes blue under their cards; the planes made ahead of the player on a clear place, the runway gone; the four
 added dildos hidden by `weapons.dat`'s `hidden=1`) on top of `-plus-r30`'s (2026-11-30); the version's files from
-`build/2026-11-30-r30-equipped/`.
+`build/2026-11-30-r30-equipped/`. Checked as built: `freeequipped` 9/9, `freeplanes` 11/11, `freesaves` 16/16.
+
+`revc-web-e312f97-plus-r32` adds `revc-orthros-vext-rest2.patch` (Vice Extended, the rest's second lot: its vehicles'
+lights and indicators — Z, X, Y by place —, distant lights, particles, the PC keys' icons drawn with the player's
+letters, the radio logos, the sights, the four VE vehicles 7100-7103, the police WinterGreen, the story's autosave) on
+top of `-plus-r31`'s (2026-11-30); the version's files from `build/2026-11-30-r31-vext-rest2/` (valid only with an
+engine holding this patch: 49 paint materials a colour). Checked as built: `freelights` 13/13 (640 x 360; at 1280 x 720 the machine's load left the
+page a frame every half minute and three of its waits short), `freesaves` 16/16, `freeequipped` 8/9 (the green Sabre
+photographed, the other cards' pictures not made in time).
 
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
@@ -1768,7 +1776,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r31` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r32` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
