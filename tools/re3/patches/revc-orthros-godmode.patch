@@ -1,0 +1,714 @@
+diff --git a/src/core/Fire.cpp b/src/core/Fire.cpp
+index 11a6fcda..325231f3 100644
+--- a/src/core/Fire.cpp
++++ b/src/core/Fire.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ 
+ #include "Vector.h"
+ #include "PlayerPed.h"
+@@ -232,6 +233,10 @@ CFireManager::StartFire(CEntity *entityOnFire, CEntity *fleeFrom, float strength
+ 	CPed *ped = (CPed *)entityOnFire;
+ 	CVehicle *veh = (CVehicle *)entityOnFire;
+ 
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::Invincible(entityOnFire)) // (GODMODE: the player and his vehicle catch no fire)
++		return nil;
++#endif
+ 	if (entityOnFire->IsPed()) {
+ 		if (ped->m_pFire)
+ 			return nil;
+diff --git a/src/core/Pad.cpp b/src/core/Pad.cpp
+index d97719f1..17e8d13c 100644
+--- a/src/core/Pad.cpp
++++ b/src/core/Pad.cpp
+@@ -1646,6 +1646,14 @@ void CPad::AddToPCCheatString(char c)
+ 	if (!_CHEATCMP("TAEHCSREYALRETAW"))
+ 		RenderWaterLayersCheat();
+ #endif
++#ifdef ORTHROS_EXTRAS
++	// "GODMODE"
++	if (!_CHEATCMP("EDOMDOG")) {
++		KeyBoardCheatString[0] = ' ';
++		OrthrosExtras::ToggleGodMode();
++	}
++#endif
++
+ #undef _CHEATCMP
+ }
+ #endif
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 2a8f6e16..0a163000 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1255,7 +1255,8 @@ TestStep(double now)
+ 	if (Session_TestCommand(cmd) || Lobby_TestCommand(cmd) || Players_TestCommand(cmd) || Entities_TestCommand(cmd) ||
+ 	    Combat_TestCommand(cmd) || World_TestCommand(cmd) || Social_TestCommand(cmd) || OrthrosExtras::GarageTestCommand(cmd) ||
+ 	    OrthrosExtras::DressingTestCommand(cmd) || OrthrosExtras::InventoryTestCommand(cmd) ||
+-	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd))
++	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd) ||
++	    OrthrosExtras::GodModeTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1406,6 +1407,7 @@ PublishDebug(double now)
+ 	OrthrosExtras::InventoryDebug();
+ 	OrthrosExtras::ArsenalDebug();
+ 	OrthrosExtras::WindowsDebug();
++	OrthrosExtras::GodModeDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index bb6859fd..60cb6f4f 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -134,6 +134,7 @@ struct CheatGroup { const char *en, *fr; const Cheat *cheats; int count; };
+ 
+ static const Cheat weapons[] = {
+ 	{ "ASPIRINE", "Full health", "Santé au maximum" },
++	{ "GODMODE", "Invincible, vehicle too", "Invincible, véhicule compris" },
+ 	{ "ICANTTAKEITANYMORE", "Suicide", "Suicide" },
+ 	{ "NUTTERTOOLS", "Weapons, set 3", "Armes, lot 3" },
+ 	{ "PRECIOUSPROTECTION", "Full armour", "Gilet pare-balles" },
+@@ -662,6 +663,7 @@ ControlsLoaded()
+ void
+ ProcessCheatList()
+ {
++	GodModeProcess();
+ 	GarageProcess();
+ 	DressingProcess();
+ 	InventoryProcess();
+@@ -1142,6 +1144,7 @@ StartingGame(bool free, bool shared = false)
+ {
+ 	bFreeMode = free;
+ 	sharedGame = shared;
++	GodModeReset(); // (a cheat of the session's game, not saved)
+ 	SetPauseSaveEntry(free);
+ 	OrthrosMmo::GameStarting(shared);
+ }
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index c72df96a..fb38ebef 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -19,6 +19,7 @@
+ //   - the arsenal (3, orthros_arsenal.cpp): every weapon one holds in the same grid — its picture, its clip, damage,
+ //     range and rate of fire from the game's data, a kind's tab above, sorted by name or a figure —; the one under
+ //     the mouse turning, the one chosen given to the player;
++//   - the GODMODE code (orthros_godmode.cpp): the player invincible, the vehicle he is in undamaged; typed again: off;
+ //   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+ //     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
+ //     (orthros/freemode.b), saved from the pause menu anywhere.
+@@ -26,6 +27,8 @@
+ #ifdef ORTHROS_EXTRAS
+ #include "common.h"
+ 
++class CEntity;
++
+ namespace OrthrosExtras
+ {
+ 	// The game being played is a free one.
+@@ -182,6 +185,18 @@ namespace OrthrosExtras
+ 	bool ArsenalTestCommand(const char *cmd);
+ 	void ArsenalDebug();
+ 
++	// GODMODE (orthros_godmode.cpp): the player invincible and the vehicle he is in undamaged, until typed again or another
++	// game starts (GodModeReset). The game's damage paths ask Invincible(entity): true for the player and the vehicle he
++	// sits in while it is on. GodModeProcess once a frame (ProcessCheatList, before the world moves): his health at its
++	// maximum, his vehicle's never lower, fires out, out of deep water. Test command "godhurt <kind>", debug key "godmode".
++	void ToggleGodMode();
++	bool GodMode();
++	bool Invincible(const CEntity *e);
++	void GodModeReset();
++	void GodModeProcess();
++	bool GodModeTestCommand(const char *cmd);
++	void GodModeDebug();
++
+ 	// The help's list opened or closed.
+ 	void ToggleCheatList();
+ 	// A list is open (the help's or another).
+diff --git a/src/extras/orthros_godmode.cpp b/src/extras/orthros_godmode.cpp
+new file mode 100644
+index 00000000..9fb2829e
+--- /dev/null
++++ b/src/extras/orthros_godmode.cpp
+@@ -0,0 +1,393 @@
++// GODMODE (a cheat code, typed while playing or chosen in HELP's list; typed again: off): the player invincible — his
++// health kept at its maximum (CPlayerInfo::m_nMaxHealth: 100 at a story's start, up to 200), never killed — and the
++// vehicle he is in (driver or passenger) undamaged: its health, panels, doors, lights and tyres as they are, never on
++// fire, never blown up. The vehicle he leaves is an ordinary one again; a remote-controlled toy is not his (it blows up
++// as the game wants it to).
++// The game's own damage paths ask Invincible() — the player's InflictDamage, SetDie and SetDead (whatever hurts him:
++// bullets, blows, explosions, falls, fire, drowning, cars), a vehicle's InflictDamage (weapons, explosions, flames),
++// VehicleDamage (collisions: CAutomobile, CBike, CBoat), BlowUpCar and BurstTyre, a fire started on either
++// (CFireManager::StartFire) —, as they ask the game's own invulnerability flags (m_bCanBeDamaged, bCanBeDamaged), which
++// the game sets and clears itself (an arrest, a cutscene): none of them is touched, nothing is saved. Once a frame
++// (GodModeProcess, before the world moves), what the game changes directly is put back: the player's health at its
++// maximum, his fire out; his vehicle's health never below what it had when he got in (or when the code was typed) nor
++// under 250 — the engine's fire, which blows a car up five seconds later —, its fire out. Tommy cannot swim: in deep
++// water (or in a car sinking) for a second, he is put on the nearest dry land (CPed::PlacePedOnDryLand, the game's way
++// out of a boat), else on the nearest pavement or road (his car with him).
++// Counted as a cheat in a story game, as GARAGE. Not saved: a game started or loaded (a new game, a load, the free
++// mode's Continue, a mission's retry, the shared world's join) starts without it. In the shared world, an
++// administrator's only (the cheats' gate, mmo_social.cpp): the damage the others' shots, blasts and cars do to a player
++// is applied by the victim's own engine (mmo_combat.cpp: the shooter tells it), which asks the same paths.
++// Test commands (?mmotest; in the shared world an administrator's): "godhurt bullet [damage]|explosion|fire|fall
++// [height]|drown|tyres|blowup|burn|left", the game's damage of that kind done to the player (and his vehicle; "left": to
++// the vehicle he left last); "godhurt calm": the fires and blasts around put out. Debug state: "godmode".
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#include "Text.h"
++#include "Hud.h"
++#include "Stats.h"
++#include "Pad.h"
++#include "Timer.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "PlayerInfo.h"
++#include "Automobile.h"
++#include "Bike.h"
++#include "Boat.h"
++#include "Fire.h"
++#include "Explosion.h"
++#include "PathFind.h"
++#include "Streaming.h"
++#include "WaterLevel.h"
++#include "Weapon.h"
++
++namespace OrthrosExtras
++{
++static struct
++{
++	bool on;
++	CVehicle *vehicle;    // (the vehicle he is in, as last seen; its health kept at least at `floor`)
++	float floor;
++	CVehicle *left;       // (the vehicle he left last: an ordinary one again — the "left" test command's)
++	uint32 drowningSince; // (the game's time he has been drowning since, 0 if not)
++	int32 rescues;        // (put on dry land)
++	int32 refused;        // (damage refused: the hooks' calls that found the player or his vehicle invincible)
++	int32 hurts;          // (godhurt commands run: a check knows its command has run)
++	float lastRescue[3];
++} god;
++
++static void
++Forget(CVehicle *&veh)
++{
++	if (veh)
++		veh->CleanUpOldReference((CEntity **)&veh);
++	veh = nil;
++}
++
++static void
++Remember(CVehicle *&slot, CVehicle *veh)
++{
++	Forget(slot);
++	slot = veh;
++	if (veh)
++		veh->RegisterReference((CEntity **)&slot);
++}
++
++// (the vehicle the player sits in: not a remote-controlled toy he drives from outside)
++static CVehicle *
++Seated(CPlayerPed *player)
++{
++	return player && player->bInVehicle ? player->m_pMyVehicle : nil;
++}
++
++bool
++GodMode()
++{
++	return god.on;
++}
++
++bool
++Invincible(const CEntity *e)
++{
++	if (!god.on || e == nil)
++		return false;
++	CPlayerPed *player = FindPlayerPed();
++	if (player == nil || (e != player && e != Seated(player)))
++		return false;
++	god.refused++;
++	return true;
++}
++
++static void
++Message(bool on)
++{
++	// (the game's own texts: "Cheat mode ON" / "OFF", "Mode triche activé" / "désactivé")
++	CHud::SetHelpMessage(TheText.Get(on ? "CHEATON" : "CHEATOF"), true);
++}
++
++void
++ToggleGodMode()
++{
++	god.on = !god.on;
++	Message(god.on);
++	if (god.on) {
++		CStats::CheatedCount += 1000;
++		CPad::bHasPlayerCheated = true;
++		Forget(god.vehicle); // (the vehicle he is in now: its health as it is now, below)
++	}
++	god.drowningSince = 0;
++	debug("Orthros GODMODE: %s\n", god.on ? "on" : "off");
++}
++
++void
++GodModeReset()
++{
++	god.on = false;
++	Forget(god.vehicle);
++	Forget(god.left);
++	god.drowningSince = 0;
++}
++
++// (a point `margin` metres or more above any water under it)
++static bool
++AboveWater(float x, float y, float z, float margin)
++{
++	float level;
++	return !CWaterLevel::GetWaterLevelNoWaves(x, y, z, &level) || z >= level + margin;
++}
++
++// (the path node nearest to `pos` — pavements' or roads' — standing above any water there by two metres, and with none
++// within 8 m around it at its height when `wide`: not a slipway nor a quay's edge, where a car rolls back into the
++// water; -1 if none)
++static int32
++DryNode(const CVector &pos, bool roads, bool wide)
++{
++	const int32 first = roads ? 0 : ThePaths.m_numCarPathNodes, last = roads ? ThePaths.m_numCarPathNodes : ThePaths.m_numPathNodes;
++	int32 best = -1;
++	float bestDist = 0.0f;
++	for (int32 i = first; i < last; i++) {
++		CPathNode &node = ThePaths.m_pathNodes[i];
++		if (node.bWaterPath || node.bDisabled)
++			continue;
++		const CVector at = node.GetPosition();
++		const float dist = (at - pos).Magnitude2D();
++		if (best >= 0 && dist >= bestDist)
++			continue;
++		if (!AboveWater(at.x, at.y, at.z, 2.0f))
++			continue;
++		if (wide && !(AboveWater(at.x + 8.0f, at.y, at.z, 0.5f) && AboveWater(at.x - 8.0f, at.y, at.z, 0.5f) &&
++		              AboveWater(at.x, at.y + 8.0f, at.z, 0.5f) && AboveWater(at.x, at.y - 8.0f, at.z, 0.5f)))
++			continue;
++		best = i;
++		bestDist = dist;
++	}
++	return best;
++}
++
++// (Tommy cannot swim: out of the water onto the nearest dry land, else the nearest pavement or road — his car with him)
++static void
++Rescue(CPlayerPed *player, CVehicle *veh)
++{
++	CVector pos = veh ? veh->GetPosition() : player->GetPosition();
++	if (veh == nil && player->PlacePedOnDryLand()) {
++		pos = player->GetPosition();
++	} else {
++		int32 node = veh ? -1 : DryNode(pos, false, true);
++		if (node < 0)
++			node = DryNode(pos, true, true);
++		if (node < 0)
++			node = DryNode(pos, veh != nil, false);
++		if (node < 0)
++			return;
++		pos = ThePaths.m_pathNodes[node].GetPosition();
++		CStreaming::LoadSceneCollision(pos);
++		CEntity *moved = veh ? (CEntity *)veh : (CEntity *)player;
++		pos.z = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + 2.0f, nil) + moved->GetDistanceFromCentreOfMassToBaseOfModel();
++		moved->Teleport(pos);
++		if (veh)
++			veh->SetMoveSpeed(0.0f, 0.0f, 0.0f);
++		else
++			player->SetMoveSpeed(0.0f, 0.0f, 0.0f);
++	}
++	god.rescues++;
++	god.lastRescue[0] = pos.x;
++	god.lastRescue[1] = pos.y;
++	god.lastRescue[2] = pos.z;
++	debug("Orthros GODMODE: out of the water at %.1f %.1f %.1f\n", pos.x, pos.y, pos.z);
++}
++
++void
++GodModeProcess()
++{
++	CPlayerPed *player = FindPlayerPed();
++	CVehicle *veh = Seated(player);
++	// (the vehicle left: an ordinary one again, remembered for the checks)
++	if (god.vehicle && god.vehicle != veh)
++		Remember(god.left, god.vehicle);
++	if (!god.on || player == nil) {
++		Forget(god.vehicle);
++		return;
++	}
++	const float maxHealth = CWorld::Players[CWorld::PlayerInFocus].m_nMaxHealth;
++	if (player->m_fHealth < maxHealth)
++		player->m_fHealth = maxHealth;
++	if (player->m_pFire)
++		player->m_pFire->Extinguish();
++	if (veh) {
++		if (veh != god.vehicle) {
++			Remember(god.vehicle, veh);
++			god.floor = Max(veh->m_fHealth, 250.0f);
++		}
++		if (veh->m_fHealth < god.floor)
++			veh->m_fHealth = god.floor;
++		if (veh->m_pCarFire)
++			veh->ExtinguishCarFire();
++	}
++	// (a second in deep water — a car sinking: its driver drowning —, then out)
++	const bool drowning = veh ? veh->bIsDrowning && !veh->IsBoat() : player->bIsInWater && player->bIsDrowning;
++	if (!drowning || CTimer::GetIsPaused())
++		god.drowningSince = drowning ? god.drowningSince : 0;
++	else if (god.drowningSince == 0)
++		god.drowningSince = CTimer::GetTimeInMilliseconds();
++	else if (CTimer::GetTimeInMilliseconds() - god.drowningSince > 1000) {
++		god.drowningSince = 0;
++		Rescue(player, veh);
++	}
++}
++
++// ---------------------------------------------------------------- test commands and debug (?mmotest)
++static bool
++Command(const char *cmd, const char *word, const char **args)
++{
++	const size_t k = strlen(word);
++	if (strncmp(cmd, word, k) != 0 || (cmd[k] != ' ' && cmd[k] != '\0'))
++		return false;
++	*args = cmd + k;
++	while (**args == ' ')
++		(*args)++;
++	return true;
++}
++
++// (deep water near the player: the first point along the player's forward, then the other ways, 20 m a step up to 600)
++static bool
++WaterNear(CPlayerPed *player, CVector *out)
++{
++	const CVector from = player->GetPosition();
++	for (int32 way = 0; way < 8; way++) {
++		const float angle = player->m_fRotationCur + HALFPI + way * (PI / 4.0f);
++		for (float d = 20.0f; d <= 600.0f; d += 20.0f) {
++			const CVector p = from + d * CVector(Cos(angle), Sin(angle), 0.0f);
++			float level;
++			if (!CWaterLevel::GetWaterLevelNoWaves(p.x, p.y, p.z, &level))
++				continue;
++			bool found;
++			const float ground = CWorld::FindGroundZFor3DCoord(p.x, p.y, level + 50.0f, &found);
++			if (found && ground > level - 3.0f)
++				continue;
++			*out = CVector(p.x, p.y, level + 2.0f);
++			return true;
++		}
++	}
++	return false;
++}
++
++bool
++GodModeTestCommand(const char *cmd)
++{
++	const char *args;
++	if (!Command(cmd, "godhurt", &args))
++		return false;
++	CPlayerPed *player = FindPlayerPed();
++	if (player == nil)
++		return true;
++	CVehicle *veh = Seated(player);
++	CEntity *target = veh ? (CEntity *)veh : (CEntity *)player;
++	const CVector pos = target->GetPosition();
++	char kind[16] = "";
++	float amount = 0.0f;
++	sscanf(args, "%15s %f", kind, &amount);
++	god.hurts++;
++	if (strcmp(kind, "bullet") == 0) {
++		// (a shot of an unseen gunman: the ped's, or the vehicle's he is in)
++		const float damage = amount > 0.0f ? amount : 50.0f;
++		if (veh)
++			veh->InflictDamage(nil, WEAPONTYPE_M4, damage, pos);
++		player->InflictDamage(nil, WEAPONTYPE_M4, damage, PEDPIECE_TORSO, 0);
++	} else if (strcmp(kind, "explosion") == 0) {
++		// (a car's blast a metre away: the game's own explosion, its damage around)
++		CExplosion::AddExplosion(nil, nil, EXPLOSION_CAR, pos + target->GetForward(), 0);
++	} else if (strcmp(kind, "fire") == 0) {
++		// (a fire at his feet, and one started on him — or on his vehicle)
++		gFireManager.StartFire(pos - CVector(0.0f, 0.0f, 0.8f), 1.0f, 1);
++		gFireManager.StartFire(target, nil, 0.8f, 1);
++		if (veh)
++			veh->InflictDamage(nil, WEAPONTYPE_FLAMETHROWER, 500.0f, pos);
++	} else if (strcmp(kind, "fall") == 0) {
++		// (dropped from that height above where he is: the landing's damage, the vehicle's crash)
++		const float height = amount > 0.0f ? Min(amount, 200.0f) : 40.0f;
++		target->Teleport(pos + CVector(0.0f, 0.0f, height));
++		if (veh)
++			veh->SetMoveSpeed(0.0f, 0.0f, -0.5f);
++	} else if (strcmp(kind, "drown") == 0) {
++		// (thrown in the nearest deep water, two metres above it — a car with him)
++		CVector water;
++		if (WaterNear(player, &water)) {
++			CStreaming::LoadSceneCollision(water);
++			target->Teleport(water);
++		} else
++			debug("godhurt drown: no deep water near\n");
++	} else if (strcmp(kind, "tyres") == 0) {
++		for (int32 wheel = CAR_PIECE_WHEEL_LF; veh && wheel <= CAR_PIECE_WHEEL_RR; wheel++)
++			veh->BurstTyre(wheel, true);
++	} else if (strcmp(kind, "blowup") == 0) {
++		if (veh)
++			veh->BlowUpCar(nil);
++	} else if (strcmp(kind, "burn") == 0) {
++		// (its engine on fire as the game makes it: a health under 250 — kept above by GODMODE)
++		if (veh)
++			veh->m_fHealth = 200.0f;
++	} else if (strcmp(kind, "calm") == 0) {
++		// (the fires and blasts around put out: a check's next step drawn at its pace — SwiftShader's smoke is slow)
++		gFireManager.ExtinguishPoint(pos, 40.0f);
++		CExplosion::RemoveAllExplosionsInArea(pos, 40.0f);
++	} else if (strcmp(kind, "left") == 0) {
++		// (the vehicle he left: ordinary again — shot as the first kind, at 300 a shot)
++		if (god.left)
++			god.left->InflictDamage(nil, WEAPONTYPE_M4, amount > 0.0f ? amount : 300.0f, god.left->GetPosition());
++	} else
++		debug("godhurt: unknown kind \"%s\"\n", kind);
++	return true;
++}
++
++static void
++VehicleState(const char *key, CVehicle *veh)
++{
++	if (veh == nil) {
++		OrthrosMmo::DebugAppend(",\"%s\":null", key);
++		return;
++	}
++	int32 burst = 0, doors = 0, engine = 0;
++	uint32 panels = 0, lights = 0;
++	if (veh->IsCar()) {
++		CDamageManager &d = ((CAutomobile *)veh)->Damage;
++		for (int32 i = 0; i < 4; i++)
++			burst += d.m_wheelStatus[i] == WHEEL_STATUS_BURST;
++		for (int32 i = 0; i < 6; i++)
++			doors += d.m_doorStatus[i] != DOOR_STATUS_OK;
++		engine = d.m_engineStatus;
++		panels = d.m_panelStatus;
++		lights = d.m_lightStatus;
++	} else if (veh->IsBike()) {
++		for (int32 i = 0; i < 2; i++)
++			burst += ((CBike *)veh)->m_wheelStatus[i] == WHEEL_STATUS_BURST;
++	}
++	OrthrosMmo::DebugAppend(",\"%s\":{\"model\":%d,\"health\":%.1f,\"wrecked\":%s,\"onFire\":%s,\"burst\":%d,\"doors\":%d,"
++	                        "\"panels\":%u,\"lights\":%u,\"engine\":%d,\"inWater\":%s}",
++	                        key, veh->GetModelIndex(), veh->m_fHealth, veh->GetStatus() == STATUS_WRECKED ? "true" : "false",
++	                        veh->m_pCarFire || veh->m_fHealth < 250.0f ? "true" : "false", burst, doors, panels, lights, engine,
++	                        veh->bIsInWater ? "true" : "false");
++}
++
++void
++GodModeDebug()
++{
++	CPlayerPed *player = FindPlayerPed();
++	OrthrosMmo::DebugAppend(",\"godmode\":{\"on\":%s,\"refused\":%d,\"hurts\":%d,\"rescues\":%d,\"lastRescue\":[%.1f,%.1f,%.1f],\"cheated\":%d",
++	                        god.on ? "true" : "false", god.refused, god.hurts, god.rescues, god.lastRescue[0], god.lastRescue[1],
++	                        god.lastRescue[2], CStats::CheatedCount);
++	if (player)
++		OrthrosMmo::DebugAppend(",\"health\":%.1f,\"maxHealth\":%d,\"armour\":%.1f,\"dead\":%s,\"pedState\":%d,\"onFire\":%s,"
++		                        "\"inWater\":%s,\"drowning\":%s,\"pos\":[%.1f,%.1f,%.1f]",
++		                        player->m_fHealth, (int32)CWorld::Players[CWorld::PlayerInFocus].m_nMaxHealth, player->m_fArmour,
++		                        player->DyingOrDead() || CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING ? "true" : "false",
++		                        player->m_nPedState, player->m_pFire ? "true" : "false", player->bIsInWater ? "true" : "false",
++		                        player->bIsDrowning ? "true" : "false", player->GetPosition().x, player->GetPosition().y,
++		                        player->GetPosition().z);
++	VehicleState("vehicle", Seated(player));
++	VehicleState("left", god.left);
++	OrthrosMmo::DebugAppend("}");
++}
++}
++#endif
+diff --git a/src/peds/Ped.cpp b/src/peds/Ped.cpp
+index 2e80fee6..3b453e4b 100644
+--- a/src/peds/Ped.cpp
++++ b/src/peds/Ped.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ 
+ #include "main.h"
+ #include "Pools.h"
+@@ -7049,6 +7050,10 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
+ 		if (!player->m_bCanBeDamaged)
+ 			return;
+ 	}
++#ifdef ORTHROS_EXTRAS
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player never dies)
++		return;
++#endif
+ 
+ 	m_threatEntity = nil;
+ 	if (DyingOrDead())
+@@ -7117,6 +7122,8 @@ CPed::SetDead(void)
+ #ifdef ORTHROS_EXTRAS
+ 	if (OrthrosMmo::BlockPuppetDeath(this))
+ 		return;
++	if (OrthrosExtras::Invincible(this)) // (GODMODE: the player never dies)
++		return;
+ #endif
+ 	if (!RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_DROWN))
+ 		bUsesCollision = false;
+diff --git a/src/peds/PedFight.cpp b/src/peds/PedFight.cpp
+index a79090c2..f49fab58 100644
+--- a/src/peds/PedFight.cpp
++++ b/src/peds/PedFight.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ 
+ #include "main.h"
+ #include "RpAnimBlend.h"
+@@ -2674,6 +2675,10 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
+ 	if (player == this) {
+ 		if (!player->m_bCanBeDamaged)
+ 			return false;
++#ifdef ORTHROS_EXTRAS
++		if(OrthrosExtras::Invincible(this)) // (GODMODE: the player takes no damage)
++			return false;
++#endif
+ 
+ 		if (damagedBy && damagedBy->IsPed() && ((CPed*)damagedBy)->m_nPedType == PEDTYPE_GANG7)
+ 			return false;
+diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
+index 9e1aee57..1b1a7404 100644
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ #include "main.h"
+ 
+ #include "General.h"
+@@ -4122,6 +4123,10 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
+ 
+ 	if(!bCanBeDamaged)
+ 		return;
++#ifdef ORTHROS_EXTRAS
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle takes no damage)
++		return;
++#endif
+ 
+ 	if(m_pDamageEntity && m_pDamageEntity->IsPed() && ((CPed*)m_pDamageEntity)->bIsStanding){
+ 		float speed = ((CPed*)m_pDamageEntity)->m_vecAnimMoveDelta.y * DotProduct(GetForward(), m_vecDamageNormal);
+@@ -4820,6 +4825,8 @@ CAutomobile::BlowUpCar(CEntity *culprit)
+ #ifdef ORTHROS_EXTRAS
+ 	if(OrthrosMmo::BlockBlowUp(this)) // (a shared world's puppet blows up when its owner's does)
+ 		return;
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle never blows up)
++		return;
+ #endif
+ 	if(!bCanBeDamaged)
+ 		return;
+@@ -4926,6 +4933,8 @@ CAutomobile::BurstTyre(uint8 wheel, bool applyForces)
+ #ifdef ORTHROS_EXTRAS
+ 	if(OrthrosMmo::TyreBurst(this, wheel)) // (a shared world's puppet: to its owner)
+ 		return;
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle's tyres do not burst)
++		return;
+ #endif
+ 	if(GetModelIndex() == MI_RHINO || bTyresDontBurst)
+ 		return;
+diff --git a/src/vehicles/Bike.cpp b/src/vehicles/Bike.cpp
+index 0cf806f4..00c91439 100644
+--- a/src/vehicles/Bike.cpp
++++ b/src/vehicles/Bike.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ #include "General.h"
+ #include "Pad.h"
+ #include "DMAudio.h"
+@@ -2103,6 +2104,10 @@ CBike::VehicleDamage(void)
+ 
+ 	if(!bCanBeDamaged)
+ 		return;
++#ifdef ORTHROS_EXTRAS
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle takes no damage)
++		return;
++#endif
+ 
+ #ifdef ORTHROS_EXTRAS
+ 	if(GetStatus() == STATUS_PLAYER && !OrthrosMmo::IsActive() && CStats::GetPercentageProgress() >= 100.0f) // (no 100 % reward in a shared world)
+@@ -2386,6 +2391,8 @@ CBike::BlowUpCar(CEntity *culprit)
+ #ifdef ORTHROS_EXTRAS
+ 	if(OrthrosMmo::BlockBlowUp(this)) // (a shared world's puppet blows up when its owner's does)
+ 		return;
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle never blows up)
++		return;
+ #endif
+ 	if(!bCanBeDamaged)
+ 		return;
+@@ -2450,6 +2457,8 @@ CBike::BurstTyre(uint8 wheel, bool applyForces)
+ #ifdef ORTHROS_EXTRAS
+ 	if(OrthrosMmo::TyreBurst(this, wheel)) // (a shared world's puppet: to its owner)
+ 		return;
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle's tyres do not burst)
++		return;
+ #endif
+ 	if(bTyresDontBurst)
+ 		return;
+diff --git a/src/vehicles/Boat.cpp b/src/vehicles/Boat.cpp
+index 911a8bd3..483cea83 100644
+--- a/src/vehicles/Boat.cpp
++++ b/src/vehicles/Boat.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ 
+ #include "main.h"
+ #include "General.h"
+@@ -239,6 +240,10 @@ CBoat::ProcessControl(void)
+ 	if(GetStatus() == STATUS_PLAYER && CStats::GetPercentageProgress() >= 100.0f)
+ #endif
+ 		collisionDamage *= 0.5f;
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::Invincible(this)) // (GODMODE: the player's boat takes no damage)
++		collisionDamage = 0.0f;
++#endif
+ 	if (collisionDamage > 25.0f && GetStatus() != STATUS_WRECKED && !bCollisionProof) {
+ #else
+ 	if(collisionDamage > 25.0f && GetStatus() != STATUS_WRECKED){
+@@ -855,6 +860,8 @@ CBoat::BlowUpCar(CEntity *culprit)
+ #ifdef ORTHROS_EXTRAS
+ 	if(OrthrosMmo::BlockBlowUp(this)) // (a shared world's puppet blows up when its owner's does)
+ 		return;
++	if(OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle never blows up)
++		return;
+ #endif
+ 	if(!bCanBeDamaged)
+ 		return;
+diff --git a/src/vehicles/Vehicle.cpp b/src/vehicles/Vehicle.cpp
+index 5abf2459..a5c37049 100644
+--- a/src/vehicles/Vehicle.cpp
++++ b/src/vehicles/Vehicle.cpp
+@@ -1,5 +1,6 @@
+ #include "common.h"
+ #include "mmo.h"
++#include "orthros_extras.h"
+ #include "main.h"
+ 
+ #include "General.h"
+@@ -1132,6 +1133,8 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
+ #ifdef ORTHROS_EXTRAS
+ 	if (OrthrosMmo::VehicleDamage(this, damagedBy, weaponType, damage, pos)) // (a shared world's puppet: to its owner)
+ 		return;
++	if (OrthrosExtras::Invincible(this)) // (GODMODE: the player's vehicle takes no damage)
++		return;
+ #endif
+ 	if (!bCanBeDamaged)
+ 		return;

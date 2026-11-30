@@ -299,6 +299,16 @@ and scales). Puppet transforms are applied every frame from the buffered states.
   owns (and its own player); puppets are skipped. A remote shot only draws (trace, muzzle flash, sound).
 * The local player's death: EVENT with killer netid (from the last network damage) and weapon; every client prints
   the kill line; the puppet plays its death and is revived at the respawn state.
+* GODMODE (2026-11-30, an administrator's as every code of the help's list; docs/browser-ports.md "GODMODE"): the damage
+  of the others reaches a player only through his own engine — a TARGETED hit applied by the game's `InflictDamage`,
+  `VehicleDamage`, `BurstTyre` on what it owns, explosions and flames replayed and applied by each client to its own
+  player —, and that engine refuses it as it refuses the game's own (`OrthrosExtras::Invincible`; a rider knocked off
+  his bike falls as in the game, unhurt):
+  an administrator in GODMODE stays at full health whatever the others do, his car undamaged (checked: `mmo-check
+  --scenario godmode`, B's hits and shots). Two limits, both of the shooter-authoritative design: a car owned by
+  another client — the admin its passenger — is damaged and wrecked by its owner's engine (the admin is not hurt by
+  its blast, his own engine's), and a modified client could ignore damage anyway (the server keeps no health). A
+  server-side rule would need the server to know the health of every character and the hits (it relays them only).
 
 ### Session flow
 
@@ -317,6 +327,11 @@ visible, stars}], owned: {peds, vehicles}, puppets: {peds, vehicles}, lobby: {ch
 fps }`. Commands: `join <name> [skin]` (create if missing, then join; from the main menu), `leave`,
 `tp <x> <y> <z>`, `weapon <id> <ammo>`, `fire` (one shot), `aim <slot>` (turn to a remote player), `car <model>`,
 `say <text>`, `cheat <code>`, `teleport <index>`, `die`, `money <n>`, `key <rsKey>`, `menu` (open the pause menu);
+GODMODE's (`src/extras/orthros_godmode.cpp`): `godhurt bullet [damage]|explosion|fire|fall [height]|drown|tyres|blowup|burn|left`,
+its state under `godmode`; the draw distance's (`src/extras/orthros_render.cpp`): `render lod|island|neo|alpha|budget
+<value>`, `view <x y z> <tx ty tz>|off` (the camera fixed there), its state under `render` ({ drawDistance, lodScale,
+lodMultiplier, island, farClip, fogStart, weather, streaming: { used, available, requested }, view, msaa, ps2Alpha,
+colourFilter, motionBlur, neo });
 the garage's (any player's, `src/extras/orthros_garage.cpp`): `garagemenu`, `garagepick <model>`, `garagecolour`,
 `garagespawn [model]` (its views, tabs and orders through `key V`, `key TAB`, `key S`
 and the mouse), its state under `garage` ({ open, listOpen, rows, vehicles, selected, keyed (the selection framed: the
