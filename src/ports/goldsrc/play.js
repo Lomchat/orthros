@@ -157,7 +157,7 @@ function hideLoader() {
 const fail = error => {
   const crashed = !!engine; // (an engine that ran: its saves are kept, a new start reloads the page — a stopped engine cannot start again)
   session.state = 'error'; shell?.showLoader(); status(S.failed + (error.message ?? error), true); log(error.stack ?? error);
-  report('crash', { message: String(error.message ?? error).slice(0, 300), crashed, log: logs.slice(-30).map((l) => l.slice(0, 200)) });
+  telemetry.crash(error, { crashed, logs });
   relay?.close(); keeper?.stop();
   if (shell) shell.choices.replaceChildren(Object.assign(document.createElement('div'), { className: 'acts' }));
   const again = document.createElement('button'); again.type = 'button'; again.className = 'primary'; again.textContent = S.restart; again.onclick = () => location.reload();

@@ -183,7 +183,7 @@ const fail = (error) => {
   if (session.state === 'error') { log(error?.stack ?? error); return; } // (one report: an abort then its rejection)
   const crashed = profileReady; // (an engine that ran: its profile is kept; a new start reloads the page — a stopped engine cannot start again)
   session.state = 'error'; log(error?.stack ?? error); world?.link.close();
-  report('crash', { message: String(error?.message ?? error).slice(0, 300), crashed, log: logs.slice(-30).map((l) => l.slice(0, 200)) });
+  telemetry.crash(error, { crashed, logs });
   keeper?.stop(); if (cloudTimer) clearInterval(cloudTimer);
   if (!shell) return;
   showEnd(S.failed + (error?.message ?? error), true, [{ label: S.restart, primary: true, onclick: restart }]);

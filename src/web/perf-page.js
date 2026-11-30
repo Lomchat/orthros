@@ -29,19 +29,35 @@ export function beacon(body, url = '/api/telemetry') {
   return false;
 }
 
+/** the frames a port's crash report keeps (portEvents: Error.stackTraceLimit at least this) */
+export const CRASH_FRAMES = 60;
+
 /**
  * A browser port's session events (/api/telemetry: its start, errors, crash, audio, end — a few a session; the GoldSrc
  * and re3 pages): `port` its runtime, `state()` the page's state, `storage` its pageStorage (the env's storage),
- * `bench` a bench suite's run (bench-suite.js). report(event, data) sends one (20 at most a session); end(data) the
- * session's end, once. `session`: the id the passive record shares (portPerf). `send`: beacon (tests: their own).
+ * `bench` a bench suite's run (bench-suite.js). report(event, data) sends one (20 at most a session); crash(error,
+ * { crashed, logs }) the engine's crash; end(data) the session's end, once. `session`: the id the passive record shares
+ * (portPerf). `send`: beacon (tests: their own).
  * @param {{ port: string, state: () => string, storage: { state: any }, bench?: string|null, max?: number, send?: (body: object) => void }} o
  */
 export function portEvents({ port, state, storage, bench = null, max = 20, send = beacon }) {
+  // (a crash's stack deep enough to show who called the faulting function — a fault in malloc is found where the heap
+  // was spoiled, far from it —: V8 keeps 10 frames by default)
+  if (typeof Error.stackTraceLimit === 'number' && Error.stackTraceLimit < CRASH_FRAMES) Error.stackTraceLimit = CRASH_FRAMES;
   const t = { session: crypto.randomUUID().replaceAll('-', '').slice(0, 16), started: performance.now(), sent: 0, ended: false,
     report(event, data = {}) {
       if (t.sent >= max) return; t.sent++;
       send({ session: t.session, game: decodeURIComponent(globalThis.location?.pathname.split('/').filter(Boolean)[2] ?? ''), port, event, ...(bench ? { bench } : {}),
         seconds: Math.round((performance.now() - t.started) / 1000), state: state(), ...data, env: eventEnv(storage.state) });
+    },
+    /**
+     * The engine stopped on an error: its message, its whole stack (the engines' WebAssembly functions are named; each
+     * frame's URL cut to its file — the start event names the engine) and the last 30 lines of the page's log.
+     * `crashed`: an engine that ran (its profile kept).
+     */
+    crash(error, { crashed, logs = [] }) {
+      const stack = error?.stack ? String(error.stack).replace(/\b(?:https?|blob):\S*\/([^/\s)]+)/g, '$1').slice(0, 8000) : null;
+      t.report('crash', { message: String(error?.message ?? error).slice(0, 300), crashed, stack, log: logs.slice(-30).map((l) => String(l).slice(0, 200)) });
     },
     end(data = {}) { if (t.ended) return; t.ended = true; t.report('end', data); } };
   return t;

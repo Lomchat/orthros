@@ -448,6 +448,12 @@ test('a port\'s session events: the page\'s state and storage, 20 at most, the e
   e.end({ frames: null }); e.end({ frames: null });
   assert.deepEqual(sent.map((b) => [b.event, b.port, b.state, b.bench, b.session === e.session]), [['start', 're3', 'loading', 'b1', true], ['end', 're3', 'running', 'b1', true]]);
   assert.equal(sent[0].engine, 'x'); assert.ok(sent[0].env);
+  // (a crash: its whole stack, each frame's URL cut to its file — the faulting function's callers, not only its first frame)
+  const frame = (f) => `    at revc.wasm.${f} (https://h/engines/_c/${'a'.repeat(64)}/revc.wasm:wasm-function[1]:0x2)`;
+  e.crash({ message: 'memory access out of bounds', stack: ['RuntimeError: memory access out of bounds', ...['malloc', 'RpGeometryStreamRead', 'main'].map(frame)].join('\n') }, { crashed: true, logs: ['a', 'b'.repeat(300)] });
+  const c = sent.at(-1);
+  assert.deepEqual([c.event, c.message, c.crashed, c.log.map((l) => l.length)], ['crash', 'memory access out of bounds', true, [1, 200]]);
+  assert.equal(c.stack.split('\n')[2], '    at revc.wasm.RpGeometryStreamRead (revc.wasm:wasm-function[1]:0x2)');
   for (let i = 0; i < 30; i++) e.report('error', {});
   assert.equal(sent.length, 20);
 });
