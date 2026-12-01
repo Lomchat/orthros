@@ -1391,6 +1391,12 @@ outline 0.3 m over its waterline, computed by `mods.py`'s `boat_water_mask` into
 `build/2026-12-01-r43-boats-mask/` (the jet-ski raised; the waterline check). Checked as built: `freewaterline` (the police Reefer, the
 Yola) 5/5, `freesaves` 17/17.
 
+`revc-web-e312f97-plus-r45` adds `revc-orthros-jetpack-aim-swim.patch` (the jetpack's side keys a step aside, every
+weapon aimed and fired in flight with Vice Extended's aim — the rocket launcher on the shoulder, its recoil —; the swim
+three times faster, its animations sped up with it) on top of `-plus-r44`'s (2026-12-01); no change to the version's
+files. Checked as built: `freejetpack` 23/23 (a step aside, the M4 aimed and fired in flight, a rocket from the
+shoulder, a grenade), `freesaves` 17/17; the session's `swim` with two players 11/11 at the crawl's 7.8 m/s.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -2087,7 +2093,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r44` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r45` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
