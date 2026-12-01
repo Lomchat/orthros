@@ -1364,6 +1364,13 @@ to 8000; a model read by `MODELFILE` — in no CD image — never streamed out) 
 `freepara` 17/17, `freesaves` 17/17, `freetune` 9/9 (a first `freepara` and `freesaves` lost their browser to the
 server's earlyoom, another project's build filling the memory).
 
+`revc-web-e312f97-plus-r41` adds `revc-orthros-jetpack.patch` (San Andreas' jetpack: ARSENAL's "Others" card and
+`ROCKETMAN`, flown with the game's controls by place, one-handed weapons aimed in flight, taken off with F — set down
+on the ground, the parachute taking over past 18 m —, replicated; its animations made here, `tools/re3/anims/jetpack.py`)
+on top of `-plus-r40`'s (2026-12-01), with `build/2026-12-01-r40-jetpack/` (`jetpack.json`, model 7600). Checked as
+built: `freejetpack` 19/20 (its last wait, the sea, missed at 0 fps — the photograph shows him in the water, the
+flames out), `freesaves` 17/17; the session's `jetpack` with two players 10/10.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -2003,7 +2010,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r40` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r41` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
