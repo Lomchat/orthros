@@ -123,7 +123,7 @@
 //   moreweapons the weapons added on 2026-12-01 (types 100-118: the owner's list and GTA V's; needs --admins): A's arsenal
 //               offers them, each picked has its model read (none failed), the cards of their extensions (mods, Paranoia 2,
 //               GTA V) photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5
-//               thrown (fire) kills or hurts a ped made 12 m from A, B told of it; a bayonet at arm's length, a real click,
+//               thrown (fire) kills or hurts a ped made 5 m ahead of A, B told of it; a bayonet at arm's length, a real click,
 //               hurts B; the HUD's drawn icon (a GTA V weapon's) photographed
 //   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
 //               car of its own on Ocean Drive — with --lang en,fr A's page in English, B's in French —, the figure shown
@@ -2692,7 +2692,7 @@ async function main() {
         // (the weapons added on 2026-12-01 — the owner's list and GTA V's, types 100 and up —: the arsenal offers them,
         // each one picked there has its model read — none failed —, the cards of the three extensions they come from
         // photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5 thrown at a ped
-        // made 12 m from A: the ped killed or hurt by its blast, B told of the projectile or the blast; a bayonet at arm's
+        // made 5 m ahead of A: the ped killed or hurt by its blast, B told of the projectile or the blast; a bayonet at arm's
         // length, a real click: B hurt; the HUD's drawn icon photographed)
         if (!o.admins) return skip('moreweapons', 'the weapons added on 2026-12-01', 'needs --admins (the test commands: tp, spawn, fire, look)');
         const C = (s) => s?.combat ?? {};
@@ -2717,21 +2717,37 @@ async function main() {
         const open = await until(A, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
         if (!await check('moreweapons', '3 opens the arsenal: 100 weapons (the game\'s 33, Orthros\' 48 shown and the 19 added)',
           open.ok && arsenalOf(open.state).weapons >= 100, { weapons: arsenalOf(open.state)?.weapons })) return;
-        const models = {};
+        // (each one picked — the grid scrolled to its card —: its card shown and the pictures of the cards shown made — its
+        // model read and drawn —, no model failed)
+        const cardsMade = {};
         for (const id of MORE_WEAPONS) {
           await A.cmd(`arsenalpick ${id}`);
-          const r = await until(A, 120000, (s) => arsenalOf(s)?.selected === id && ['ready', 'failed'].includes(arsenalOf(s)?.preview));
-          models[id] = r.ok ? arsenalOf(r.state).preview : (arsenalOf(r.state)?.selected === id ? 'loading' : 'not picked');
+          const r = await until(A, 120000, (s) => arsenalOf(s)?.selected === id && !!arsenalCard(s, id) && gridReady(arsenalOf)(s));
+          cardsMade[id] = r.ok ? 'made' : arsenalOf(r.state)?.selected !== id ? 'not picked' : !arsenalCard(r.state, id) ? 'not shown' : 'picture not made';
         }
-        await check('moreweapons', `the ${MORE_WEAPONS.length} added weapons picked in the arsenal: each one's card shown, its model read (none failed)`,
-          Object.values(models).every((m) => m === 'ready'), { models });
+        const after = arsenalOf(await A.read());
+        await check('moreweapons', `the ${MORE_WEAPONS.length} added weapons picked in the arsenal: each one's card shown, its picture made (no model failed)`,
+          Object.values(cardsMade).every((m) => m === 'made') && (after?.models?.failed ?? 1) === 0, { cards: cardsMade, models: after?.models, pictures: after?.pictures });
+        // (at the owner's size — the filter's list whole —: each extension the added ones come from, its cards from the
+        // top and from the end)
+        await A.page.setViewportSize({ width: 1280, height: 720 });
+        const filtered = {};
         for (const ext of ['mods', 'paranoia2', 'gtav']) {
           const f = await pickFilter(A, arsenalOf, ext);
+          filtered[ext] = f.ok;
           await A.page.mouse.move(4, 4);
-          await photo720(A, `moreweapons-arsenal-${ext}`, gridReady(arsenalOf));
-          if (!f.ok) console.log('MOREWEAPONS filter', ext, 'not picked');
+          await until(A, 120000, gridReady(arsenalOf));
+          await photo(`moreweapons-arsenal-${ext}`, [A]);
+          await A.cmd('key END');
+          await sleep(1500);
+          await until(A, 120000, gridReady(arsenalOf));
+          await photo(`moreweapons-arsenal-${ext}-end`, [A]);
+          await A.cmd('key HOME');
         }
+        await check('moreweapons', 'the arsenal filtered by each extension the added ones come from (Mod, Paranoia 2, GTA V; photographed)',
+          Object.values(filtered).every(Boolean), { filtered });
         await pickFilter(A, arsenalOf, 'all');
+        await A.page.setViewportSize({ width: o.width, height: o.height });
         await A.cmd('key ESC');
         await until(A, 20000, (s) => arsenalOf(s)?.open === false);
         // -- bullets: a silenced AKS-74U, seen in A's hand by B, its shots hurt B
@@ -2743,15 +2759,15 @@ async function main() {
         const shot = await shootUntil(A, B, (s) => s?.health < hp0 || dead(s), 20);
         await check('moreweapons', 'its bullets hurt B', shot.ok, { shots: shot.shots, health: [hp0, shot.state?.health] });
         await healed();
-        // -- the RGD-5: thrown at a ped made 12 m from A (B out of the way, 25 m north)
+        // -- the RGD-5: thrown at a ped made 5 m ahead of A (B out of the way, 25 m north): a throw goes where the player
+        // faces — no crosshair with a grenade in hand —, about 12 m, its blast reaching the ped
         await B.cmd(tpCommand(offset(PLACES.hotel, 0, 25)));
         await until(B, 60000, (s) => distance(s?.pos, offset(PLACES.hotel, 0, 25)) < 4);
         const nade = await give(A, 'rgd5');
-        await A.cmd('spawn civ 12 0');
+        await A.cmd('spawn civ');
         const sp = nade.ok ? await until(A, 90000, (s) => C(s).spawned && !C(s).spawned.dead) : { ok: false };
-        const aimed = sp.ok ? await lookAt(A, 'spawned', 4) : { ok: false };
-        if (await check('moreweapons', 'RGD-5 grenades given, a ped made 12 m from A', nade.ok && sp.ok && aimed.ok,
-          { type: typeOf.rgd5, spawned: C(sp.state).spawned ?? null, look: C(aimed.state).look ?? null })) {
+        if (await check('moreweapons', 'RGD-5 grenades given, a ped made 5 m ahead of A', nade.ok && sp.ok,
+          { type: typeOf.rgd5, spawned: C(sp.state).spawned ?? null, A: vec(sp.state?.pos) })) {
           const t = C(sp.state).spawned, b0 = C(await B.read()).seen ?? {}, n0 = carried(await A.read(), typeOf.rgd5);
           await A.cmd('fire');
           const boom = await until(A, 90000, (s) => C(s).spawned?.dead === true || (C(s).spawned?.health ?? t.health) < t.health || !C(s).spawned);
