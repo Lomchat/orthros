@@ -1,0 +1,622 @@
+diff --git a/src/animation/AnimationId.h b/src/animation/AnimationId.h
+index 81086231..34874872 100644
+--- a/src/animation/AnimationId.h
++++ b/src/animation/AnimationId.h
+@@ -377,6 +377,9 @@ enum AnimationId
+ 	ANIM_ORTHROS_JETPACK_GUN_UP,
+ 	ANIM_ORTHROS_JETPACK_GUN_DOWN,
+ 	ANIM_ORTHROS_JETPACK_LAST = ANIM_ORTHROS_JETPACK_GUN_DOWN,
++	// (in no file: the rocket launcher held on the shoulder in flight, the game's IDLE_ROCKET's arms made an association of
++	// the jetpack's group at run time — OrthrosExtras::JetpackRocketHold)
++	ANIM_ORTHROS_JETPACK_ROCKET_HOLD,
+ #endif
+ };
+ 
+diff --git a/src/extras/mmo/mmo_players.cpp b/src/extras/mmo/mmo_players.cpp
+index f9950acf..b0f60454 100644
+--- a/src/extras/mmo/mmo_players.cpp
++++ b/src/extras/mmo/mmo_players.cpp
+@@ -778,7 +778,9 @@ MirrorAnims(Remote &r, CPed *ped, const PlayerState &s, const PlayerState *next,
+ 				CStreaming::RequestAnim(block, STREAMFLAGS_DEPENDENCY);
+ 			continue;
+ 		}
+-		if ((int32)a.anim < g.firstAnimId || (int32)a.anim >= g.firstAnimId + g.numAssociations)
++		// (the jetpack's rocket launcher on the shoulder: in no group's list, made here as its owner's)
++		const bool rocketHold = a.group == ASSOCGRP_ORTHROS_JETPACK && a.anim == ANIM_ORTHROS_JETPACK_ROCKET_HOLD;
++		if (!rocketHold && ((int32)a.anim < g.firstAnimId || (int32)a.anim >= g.firstAnimId + g.numAssociations))
+ 			continue;
+ 		CAnimBlendAssociation *assoc = nil;
+ 		for (CAnimBlendAssociation *x = RpAnimBlendClumpGetFirstAssociation(clump); x; x = RpAnimBlendGetNextAssociation(x))
+@@ -788,7 +790,7 @@ MirrorAnims(Remote &r, CPed *ped, const PlayerState &s, const PlayerState *next,
+ 			}
+ 		if (assoc == nil) {
+ 			HoldBlock(r, block);
+-			assoc = CAnimManager::AddAnimation(clump, (AssocGroupId)a.group, (AnimationId)a.anim);
++			assoc = rocketHold ? OrthrosExtras::JetpackRocketHold(clump) : CAnimManager::AddAnimation(clump, (AssocGroupId)a.group, (AnimationId)a.anim);
+ 			if (assoc == nil)
+ 				continue;
+ 			assoc->SetCurrentTime(AnimTime(a, assoc, since));
+@@ -1721,7 +1723,7 @@ Players_Debug(void)
+ 			int32 n = 0;
+ 			if (ped->GetClump())
+ 				for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(ped->GetClump()); a && n < 6; a = RpAnimBlendGetNextAssociation(a))
+-					DebugAppend("%s[%d,%d,%.2f,%.2f]", n++ ? "," : "", a->groupId, a->animId, a->currentTime, a->blendAmount);
++					DebugAppend("%s[%d,%d,%.2f,%.2f,%.2f]", n++ ? "," : "", a->groupId, a->animId, a->currentTime, a->blendAmount, a->speed);
+ 			DebugAppend("]");
+ 		}
+ 		{
+diff --git a/src/extras/orthros_jetpack.cpp b/src/extras/orthros_jetpack.cpp
+index af039a09..342c9fb1 100644
+--- a/src/extras/orthros_jetpack.cpp
++++ b/src/extras/orthros_jetpack.cpp
+@@ -3,12 +3,17 @@
+ //     ROCKETMAN (HELP's list; a shared world's administrators' only, as every code); put on at once, on the ground or in
+ //     the air (a fall caught);
+ //   - flown with the game's controls by their places (orthros keys: ZQSD on an AZERTY): up with the jump key (Space) or
+-//     the sprint key (Shift), down with Ctrl (or the crouch key), forward and back with the walk keys, turning with left
+-//     and right (the camera turned with him), the camera free at the mouse — flying forward or back he turns to where it
+-//     looks, as on foot —; hovering, still, when nothing is pressed; on the ground he stands on it, its flames out;
+-//   - a one-handed weapon (the game's aim-with-the-arm weapons: pistols, the Uzi, Tec9, Ingram...) in his right hand,
+-//     fired with the fire button where the camera aims (the mouse's left button: Ctrl is down here); any other weapon
+-//     stays put away while he flies (both hands on the handles);
++//     the sprint key (Shift), down with Ctrl (or the crouch key), forward and back with the walk keys, a step aside with
++//     left and right (the owner's wish, 2026-12-01: no turn), the camera free at the mouse — moving or aiming he turns to
++//     where it looks, as on foot with Vice Extended's camera —; hovering, still, when nothing is pressed; on the ground
++//     he stands on it, its flames out;
++//   - every weapon in hand, aimed and fired as on foot (the owner's wish, 2026-12-01): Vice Extended's free aim
++//     (FIRING_AND_AIMING: the right button held aims — its reticle, a rifle's or a sniper's sight —, the left one fires),
++//     the game's own CPlayerPed::ProcessPlayerWeapon called in flight, its aiming and firing poses over the flight's (the
++//     upper body's), the rocket launcher on his shoulder (the game's own stance with it, its arms); the shots fired here
++//     at the weapon's rate (CPed::Attack's fire frame never comes in flight), a thrown weapon when the button is let go,
++//     as far as it was held; Ctrl stays down — never fire —, the crouch key never crouches; a rocket's recoil pushes
++//     him back;
+ //   - taken off with the exit key (F, Enter): on the ground it is laid behind him (a pickup: walked over, put on again),
+ //     in the air he falls — the game's fall, its damage; 18 m or more over the ground the parachute's
+ //     (orthros_parachute.cpp: never while the jetpack is worn, ended if it is put on);
+@@ -43,6 +48,7 @@
+ #include "AnimManager.h"
+ #include "AnimBlendAssociation.h"
+ #include "AnimBlendHierarchy.h"
++#include "AnimBlendClumpData.h"
+ #include "RpAnimBlend.h"
+ #include "Bones.h"
+ #include "Weapon.h"
+@@ -62,7 +68,9 @@ namespace OrthrosExtras
+ // (m/s, m/s², radians a second)
+ static const float FORWARD_SPEED = 13.0f, BACK_SPEED = 5.0f, CLIMB_SPEED = 6.0f, DESCEND_SPEED = 6.5f;
+ static const float HORIZONTAL_RATE = 1.4f, VERTICAL_RATE = 2.6f; // (how fast the speed reaches the one wanted, a second)
+-static const float TURN_RATE = 1.9f, ALIGN_RATE = 2.6f;
++static const float STRAFE_SPEED = 8.0f;         // (left and right: a step aside, along his right)
++static const float ALIGN_RATE = 3.2f, AIM_ALIGN_RATE = 9.0f; // (toward the camera: moving, aiming)
++static const float ROCKET_RECOIL = 3.0f;        // (a rocket fired in flight: this much speed back along the aim)
+ static const float MAX_HEIGHT = 300.0f; // (the world's: higher, no more climbing)
+ static const float LAY_BEHIND = 1.7f;   // (the jetpack taken off on the ground: this far behind him — out of a pickup's reach, 1.34 m)
+ // (its place on the chest's bone: its origin — its face against his back, the middle of its width and height:
+@@ -84,11 +92,17 @@ static struct {
+ 	CVector lastPos;       // (last frame's place: a wall's stop seen)
+ 	float turn;            // the turn this frame (-1 right .. 1 left)
+ 	float level;           // its engine's level (0..1), the sound's
+-	bool weaponHidden;     // the weapon in hand put away by it (two-handed)
+-	bool gun;              // a one-handed weapon in hand
++	bool weaponHidden;     // (the weapon in hand put away by it: no longer — every weapon is shown)
++	bool gun;              // a weapon in hand
++	bool aiming;           // aiming (the game's own: bIsPlayerAiming)
++	int32 ammoWeapon, ammo, clip; // (last frame's weapon, its ammunition and its clip's: a shot seen — the clip's, the
++	                              // ammunition's never going down at 100 %)
++	float thrownHeld;      // (a thrown weapon's button held this long: thrown when let go)
++	char shotWhy[48];      // (the last shot asked for: its weapon, state, timer, clip — the checks)
+ 	uint32 since;          // put on (game ms)
+ 	// what happened, for the checks
+-	int gives, cheats, takeoffs, landings, layDowns, airDrops, pickedUp, fires, waterStops, controls;
++	int gives, cheats, takeoffs, landings, layDowns, airDrops, pickedUp, fires, waterStops, controls, rockets, aims;
++	int fireFrames, fireCalls, fireOk, throws;
+ 	float maxZ;
+ 	CVector laidAt;       // (the last one laid on the ground: its pickup's place)
+ 	char last[16];
+@@ -136,13 +150,47 @@ IsJetpackAnim(const CAnimBlendAssociation *a)
+ 	return a->groupId == ASSOCGRP_ORTHROS_JETPACK;
+ }
+ 
++// The rocket launcher on his shoulder: the game's own stance with it (the "playerrocket" group's IDLE_ROCKET, as on
++// foot), its arms only — the association's other bones' nodes emptied —, partial over the flight's pose; its own id and
++// the jetpack's group, so that nothing of the game's takes it for its idle and the flight's end removes it.
++static const int32 holdBones[] = { BONE_l_clavicle, BONE_l_upperarm, BONE_l_forearm, BONE_l_hand, BONE_l_finger,
++                                   BONE_r_clavicle, BONE_r_upperarm, BONE_r_forearm, BONE_r_hand, BONE_r_finger };
++
++CAnimBlendAssociation *
++JetpackRocketHold(RpClump *clump)
++{
++	if (clump == nil)
++		return nil;
++	for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(clump); a; a = RpAnimBlendGetNextAssociation(a))
++		if (a->groupId == ASSOCGRP_ORTHROS_JETPACK && a->animId == ANIM_ORTHROS_JETPACK_ROCKET_HOLD)
++			return a;
++	CAnimBlendAssociation *a = CAnimManager::AddAnimation(clump, ASSOCGRP_PLAYERROCKET, ANIM_STD_IDLE);
++	if (a == nil)
++		return nil;
++	CAnimBlendClumpData *data = *RPANIMBLENDCLUMPDATA(clump);
++	for (int32 i = 0; i < a->numNodes && i < data->numFrames; i++) {
++		bool arm = false;
++		for (int32 k = 0; k < (int32)ARRAY_SIZE(holdBones); k++)
++			arm |= data->frames[i].nodeID == holdBones[k];
++		if (!arm)
++			a->GetNode(i)->sequence = nil;
++	}
++	a->animId = ANIM_ORTHROS_JETPACK_ROCKET_HOLD;
++	a->groupId = ASSOCGRP_ORTHROS_JETPACK;
++	a->flags = (a->flags | ASSOC_PARTIAL | ASSOC_REPEAT | ASSOC_RUNNING) & ~(ASSOC_MOVEMENT | ASSOC_HAS_TRANSLATION | ASSOC_DELETEFADEDOUT | ASSOC_FADEOUTWHENDONE);
++	a->blendAmount = 0.0f;
++	a->blendDelta = 0.0f;
++	return a;
++}
++
+ static void
+-SetWeights(CPed *ped, const float weight[NUM_POSES], const float gunWeight[NUM_GUNS], float dt)
++SetWeights(CPed *ped, const float weight[NUM_POSES], const float gunWeight[NUM_GUNS], float hold, float dt)
+ {
+ 	RpClump *clump = ped->GetClump();
+-	// (the game's, faded out: its walk, its idle, a weapon's)
++	// (the game's, faded out: its walk, its idle — not its partial ones: a weapon's aim, fire, reload, throw, over the
++	// flight's pose)
+ 	for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(clump); a; a = RpAnimBlendGetNextAssociation(a))
+-		if (!IsJetpackAnim(a) && a->blendDelta >= 0.0f) {
++		if (!IsJetpackAnim(a) && !(a->flags & ASSOC_PARTIAL) && a->blendDelta >= 0.0f) {
+ 			a->blendDelta = -6.0f;
+ 			a->flags |= ASSOC_DELETEFADEDOUT;
+ 		}
+@@ -164,6 +212,25 @@ SetWeights(CPed *ped, const float weight[NUM_POSES], const float gunWeight[NUM_G
+ 		if (a->blendAmount < 0.0f)
+ 			a->blendAmount = 0.0f;
+ 	}
++	// (the rocket launcher on his shoulder; the weapon's own partial ones — its group the fists' — silenced meanwhile)
++	CAnimBlendAssociation *h = hold > 0.0f ? JetpackRocketHold(clump) : nil;
++	if (h == nil)
++		for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(clump); a; a = RpAnimBlendGetNextAssociation(a))
++			if (a->groupId == ASSOCGRP_ORTHROS_JETPACK && a->animId == ANIM_ORTHROS_JETPACK_ROCKET_HOLD)
++				h = a;
++	if (h) {
++		h->flags &= ~ASSOC_DELETEFADEDOUT;
++		h->blendDelta = 0.0f;
++		h->blendAmount += (hold - h->blendAmount) * k;
++		if (h->blendAmount < 0.01f && hold <= 0.0f)
++			h->blendAmount = 0.0f;
++	}
++	if (hold > 0.0f)
++		for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(clump); a; a = RpAnimBlendGetNextAssociation(a))
++			if ((a->flags & ASSOC_PARTIAL) && !IsJetpackAnim(a) && a->groupId == ASSOCGRP_UNARMED) {
++				a->blendAmount = 0.0f;
++				a->blendDelta = 0.0f;
++			}
+ }
+ 
+ // (the flight's animations faded out: the game's own back)
+@@ -309,19 +376,12 @@ JetpackRender(CPed *ped)
+ }
+ 
+ // ---------------------------------------------------------------- worn, taken off
+-static bool
+-OneHanded(CPed *ped)
+-{
+-	const eWeaponType type = ped->GetWeapon()->m_eWeaponType;
+-	return type != WEAPONTYPE_UNARMED && CWeaponInfo::GetWeaponInfo(type)->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM);
+-}
+-
+-// (the weapon in hand as the jetpack allows: a one-handed one shown, any other put away)
++// (the weapon in hand shown — any: aimed and fired as on foot)
+ static void
+ HandWeapon(CPed *ped)
+ {
+ 	const eWeaponType type = ped->GetWeapon()->m_eWeaponType;
+-	const int32 wanted = OneHanded(ped) ? CWeaponInfo::GetWeaponInfo(type)->m_nModelId : -1;
++	const int32 wanted = type != WEAPONTYPE_UNARMED ? CWeaponInfo::GetWeaponInfo(type)->m_nModelId : -1;
+ 	if (wanted < 0) {
+ 		if (ped->m_pWeaponModel) {
+ 			ped->RemoveWeaponModel(-1);
+@@ -501,7 +561,7 @@ JetpackEngine(const CPed *ped)
+ 
+ // ---------------------------------------------------------------- the tests' keys
+ static struct {
+-	uint32 upUntil, downUntil, fwdUntil, backUntil, leftUntil, rightUntil, fireUntil;
++	uint32 upUntil, downUntil, fwdUntil, backUntil, leftUntil, rightUntil, fireUntil, aimUntil;
+ 	bool exit;
+ } testKeys;
+ 
+@@ -520,22 +580,6 @@ CameraHeading()
+ 	return Atan2(-f.x, f.y);
+ }
+ 
+-static float
+-CameraPitch()
+-{
+-	const CVector &f = TheCamera.Cams[TheCamera.ActiveCam].Front;
+-	return Atan2(f.z, f.Magnitude2D());
+-}
+-
+-// (the walk keys' turn applied to the mouse's camera too: it stays behind him)
+-static void
+-TurnCamera(float delta)
+-{
+-	CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+-	if (cam.Mode == CCam::MODE_FOLLOWPED && cam.CamTargetEntity == FindPlayerPed())
+-		cam.Beta = CGeneral::LimitRadianAngle(cam.Beta + delta);
+-}
+-
+ // CPlayerPed::ProcessControl once the ped's own is done (after the swim's): the jetpack's controls instead of the
+ // walk's and the weapons' (true).
+ bool
+@@ -572,7 +616,8 @@ JetpackPlayerControl(CPlayerPed *ped, CPad *pad)
+ 		if (ped->m_nPedState != PED_IDLE)
+ 			ped->SetPedState(PED_IDLE);
+ 	}
+-	if (ped->m_nPedState != PED_IDLE && ped->m_nPedState != PED_NONE && ped->m_nPedState != PED_AIM_GUN && ped->m_nPedState != PED_ATTACK)
++	if (ped->m_nPedState != PED_IDLE && ped->m_nPedState != PED_NONE && ped->m_nPedState != PED_AIM_GUN && ped->m_nPedState != PED_ATTACK &&
++	    ped->m_nPedState != PED_SNIPER_MODE && ped->m_nPedState != PED_ROCKET_MODE)
+ 		ped->SetPedState(PED_IDLE);
+ 	ped->bIsInTheAir = ped->bIsLanding = ped->bIsDucking = false;
+ 	if (ped->bIsLooking)
+@@ -580,7 +625,7 @@ JetpackPlayerControl(CPlayerPed *ped, CPad *pad)
+ 
+ 	// the controls, by their places (the game's own reading: ZQSD on an AZERTY)
+ 	float lr = 0.0f, ud = 0.0f;
+-	bool up = false, down = false, fire = false;
++	bool up = false, down = false, fire = false, aim = false;
+ 	if (controls) {
+ 		lr = pad->GetPedWalkLeftRight() / 128.0f;
+ 		ud = -pad->GetPedWalkUpDown() / 128.0f;
+@@ -588,6 +633,7 @@ JetpackPlayerControl(CPlayerPed *ped, CPad *pad)
+ 		down = CPad::NewKeyState.LCTRL || CPad::NewKeyState.RCTRL || pad->NewState.LeftShock != 0;
+ 		// (the fire button, not Ctrl: Ctrl is down here — the left mouse button, a pad's)
+ 		fire = pad->GetWeapon() && !((CPad::NewKeyState.LCTRL || CPad::NewKeyState.RCTRL) && !CPad::NewMouseControllerState.LMB);
++		aim = pad->GetTarget();
+ 	}
+ 	if (Held(testKeys.upUntil)) up = true;
+ 	if (Held(testKeys.downUntil)) down = true;
+@@ -596,6 +642,7 @@ JetpackPlayerControl(CPlayerPed *ped, CPad *pad)
+ 	if (Held(testKeys.leftUntil)) lr = -1.0f;
+ 	if (Held(testKeys.rightUntil)) lr = 1.0f;
+ 	if (Held(testKeys.fireUntil)) fire = true;
++	if (Held(testKeys.aimUntil)) aim = true;
+ 	if (down)
+ 		up = false;
+ 	lr = Clamp(lr, -1.0f, 1.0f); // (a keyboard's walk is more than a stick's full travel)
+@@ -603,28 +650,29 @@ JetpackPlayerControl(CPlayerPed *ped, CPad *pad)
+ 	if (Abs(lr) < 0.15f) lr = 0.0f;
+ 	if (Abs(ud) < 0.15f) ud = 0.0f;
+ 
+-	// the heading: turned by left and right (the camera with him); toward the camera when going forward or back
++	// the heading: toward the camera — the mouse's — while he moves, aims or fires, as on foot with Vice Extended's camera
++	// (left and right no longer turn him: a step aside)
+ 	float heading = ped->m_fRotationCur;
+-	const float turn = -lr * TURN_RATE * dt;
+-	heading = CGeneral::LimitRadianAngle(heading + turn);
+-	TurnCamera(turn);
+-	jet.turn = -lr;
++	jet.turn = 0.0f;
++	jet.aiming = ped->bIsPlayerAiming || aim;
+ 	const CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+-	if ((ud != 0.0f || fire) && cam.Mode == CCam::MODE_FOLLOWPED && cam.CamTargetEntity == ped) {
++	if ((ud != 0.0f || lr != 0.0f || fire || jet.aiming) && cam.CamTargetEntity == ped &&
++	    (cam.Mode == CCam::MODE_FOLLOWPED || jet.aiming)) {
+ 		const float diff = CGeneral::LimitRadianAngle(CameraHeading() - heading);
+-		heading = CGeneral::LimitRadianAngle(heading + Clamp(diff, -ALIGN_RATE * dt, ALIGN_RATE * dt));
+-		jet.turn = Clamp(jet.turn + diff * 0.8f, -1.0f, 1.0f);
++		const float rate = (jet.aiming ? AIM_ALIGN_RATE : ALIGN_RATE) * dt;
++		heading = CGeneral::LimitRadianAngle(heading + Clamp(diff, -rate, rate));
++		jet.turn = Clamp(diff * 0.8f, -1.0f, 1.0f);
+ 	}
+ 	ped->m_fRotationCur = ped->m_fRotationDest = heading;
+ 	ped->SetHeading(heading);
+-	const CVector2D forward(-Sin(heading), Cos(heading));
++	const CVector2D forward(-Sin(heading), Cos(heading)), right(Cos(heading), Sin(heading));
+ 
+ 	// the speed: toward the one the keys want (a wall's stop kept: last frame's move, if less)
+ 	const CVector pos = ped->GetPosition();
+ 	const CVector2D moved = CVector2D(pos.x - jet.lastPos.x, pos.y - jet.lastPos.y) / dt;
+ 	if (moved.MagnitudeSqr() < jet.vel.MagnitudeSqr() * 0.25f && jet.vel.MagnitudeSqr() > 1.0f)
+ 		jet.vel = moved;
+-	const CVector2D want = forward * (ud > 0.0f ? ud * FORWARD_SPEED : ud * BACK_SPEED);
++	const CVector2D want = forward * (ud > 0.0f ? ud * FORWARD_SPEED : ud * BACK_SPEED) + right * (lr * STRAFE_SPEED);
+ 	jet.vel += (want - jet.vel) * Min(1.0f, HORIZONTAL_RATE * dt);
+ 	const float wantVz = up ? CLIMB_SPEED : down ? -DESCEND_SPEED : 0.0f;
+ 	jet.vz += (wantVz - jet.vz) * Min(1.0f, VERTICAL_RATE * dt);
+@@ -657,45 +705,109 @@ JetpackPlayerControl(CPlayerPed *ped, CPad *pad)
+ 	jet.level += (target - jet.level) * Min(1.0f, 4.0f * dt);
+ 	m.jetpack = jet.flying ? JETPACK_LIT : JETPACK_WORN;
+ 
+-	// the pose: hovering (or standing), forward, back, turning — by his speed along his heading and his turn
++	// the pose: hovering (or standing), forward, back, leaning aside — by his speed along his heading and across it (a
++	// step aside, a turn toward the camera)
+ 	float weight[NUM_POSES] = {};
+-	const float along = DotProduct2D(jet.vel, forward);
++	const float along = DotProduct2D(jet.vel, forward), across = -DotProduct2D(jet.vel, right) / STRAFE_SPEED; // (> 0: to his left)
++	const float lean = Clamp(across + jet.turn * 0.5f, -1.0f, 1.0f);
+ 	const float fwdW = Clamp(along / FORWARD_SPEED * 1.4f, 0.0f, 1.0f), backW = Clamp(-along / BACK_SPEED, 0.0f, 1.0f);
+-	const float sideW = Clamp(Abs(jet.turn), 0.0f, 1.0f) * (1.0f - 0.5f * fwdW);
++	const float sideW = Clamp(Abs(lean), 0.0f, 1.0f) * (1.0f - 0.5f * fwdW);
+ 	weight[2] = fwdW * (1.0f - sideW * 0.5f);
+ 	weight[3] = backW * (1.0f - sideW * 0.5f);
+-	weight[jet.turn > 0.0f ? 4 : 5] = sideW;
++	weight[lean > 0.0f ? 4 : 5] = sideW;
+ 	const float rest = Max(0.0f, 1.0f - weight[2] - weight[3] - weight[4] - weight[5]);
+ 	weight[!jet.flying && jet.vel.MagnitudeSqr() < 1.0f ? 1 : 0] = rest;
+-	// (a one-handed weapon: the right arm held out at the camera's pitch)
++	// (the weapon in hand: its arms the game's aim's — Vice Extended's —, the jetpack's own gun poses unused)
+ 	float gunWeight[NUM_GUNS] = {};
+ 	HandWeapon(ped);
+-	jet.gun = ped->m_pWeaponModel != nil && OneHanded(ped);
+-	if (jet.gun) {
+-		const float pitch = CameraPitch() + 0.12f; // (the follow camera looks down at him a little)
+-		const float k = Clamp(pitch / DEGTORAD(45.0f), -1.0f, 1.0f);
+-		gunWeight[GUN_LEVEL] = 1.0f - Abs(k);
+-		gunWeight[k > 0.0f ? GUN_UP : GUN_DOWN] = Abs(k);
+-	}
+-	SetWeights(ped, weight, gunWeight, dt);
++	jet.gun = ped->m_pWeaponModel != nil;
++	const bool rocketHeld = jet.gun && BaseWeaponType(ped->GetWeapon()->m_eWeaponType) == WEAPONTYPE_ROCKETLAUNCHER;
++	SetWeights(ped, weight, gunWeight, rocketHeld ? 1.0f : 0.0f, dt);
+ 	const eMoveState move = jet.vel.MagnitudeSqr() < 1.0f ? PEDMOVE_STILL : PEDMOVE_WALK;
+ 	ped->m_nMoveState = move;
+ 	ped->m_nStoredMoveState = move;
+ 
+-	// the weapons: switched as on foot; a one-handed one fired where the camera aims
++	// the weapons: switched as on foot, aimed and fired as on foot — the game's own (Vice Extended's free aim); Ctrl is down
++	// here (never the fire button), the crouch key too (never a crouch): both hidden from it meanwhile
+ 	if (controls)
+ 		ped->ProcessWeaponSwitch(pad);
+-	if (jet.gun && fire) {
+-		// (where the camera aims: the game's free aim reads it from these, as its on-foot aiming leaves them)
+-		ped->m_cachedCamSource = cam.Source;
+-		ped->m_cachedCamFront = cam.Front;
+-		ped->m_cachedCamUp = cam.Up;
+-		CVector source;
+-		ped->m_pedIK.GetComponentPosition(source, PED_HANDR);
+-		source += V(TheCamera.Cams[TheCamera.ActiveCam].Front) * 0.3f;
+-		if (ped->GetWeapon()->Fire(ped, &source))
+-			Event(&jet.fires, "fire");
++	if (pad) {
++		// (Ctrl is one of the fire action's keys — Vice Extended's fire button, LeftShoulder1 —)
++		const int16 fireButton = pad->NewState.LeftShoulder1, shock = pad->NewState.LeftShock;
++		if (pad->NewState.LeftShoulder1 && !CPad::NewMouseControllerState.LMB && (CPad::NewKeyState.LCTRL || CPad::NewKeyState.RCTRL))
++			pad->NewState.LeftShoulder1 = 0;
++		pad->NewState.LeftShock = 0;
++		const bool wasAiming = ped->bIsPlayerAiming;
++		if (controls)
++			ped->ProcessPlayerWeapon(pad);
++		if (ped->bIsPlayerAiming && !wasAiming)
++			Event(&jet.aims, "aim");
++		pad->NewState.LeftShoulder1 = fireButton;
++		pad->NewState.LeftShock = shock;
++	}
++	if (Held(testKeys.fireUntil) && ped->m_nPedState != PED_ATTACK && ped->GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING)
++		ped->SetAttack(nil); // (the tests' fire key: as the game's fire button does)
++	ped->bIsDucking = false;
++	// (the shot itself: CPed::Attack's — its fire animation's frame — never comes in flight, its pose does; fired here
++	// where the camera aims, from the weapon's muzzle, as the first jetpack's pistol was, at the weapon's rate (as the
++	// game's player's shots: its timer past) — CWeapon::Fire keeps its ammunition, its reload; a rocket its projectile —;
++	// a thrown weapon when the button is let go, as far as it was held (the game's own count of it, as on foot); melee
++	// weapons left to the game's)
++	{
++		CWeapon *weapon = ped->GetWeapon();
++		const eWeaponType type = weapon->m_eWeaponType;
++		CWeaponInfo *info = CWeaponInfo::GetWeaponInfo(type);
++		// (a thrown weapon's model leaves his hand while the game starts its throw: not asked of it)
++		const bool thrown = info->m_nWeaponSlot == WEAPONSLOT_PROJECTILE;
++		const bool shoots = type != WEAPONTYPE_UNARMED && info->m_eWeaponFire != WEAPON_FIRE_MELEE && (ped->m_pWeaponModel || thrown) &&
++		                    BaseWeaponType(type) != WEAPONTYPE_CAMERA && BaseWeaponType(type) != WEAPONTYPE_DETONATOR;
++		bool shoot = false;
++		if (fire)
++			jet.fireFrames++;
++		if (shoots && thrown) {
++			if (fire)
++				jet.thrownHeld += dt;
++			else if (jet.thrownHeld > 0.0f) {
++				shoot = true;
++				jet.thrownHeld = 0.0f;
++			}
++		} else {
++			jet.thrownHeld = 0.0f;
++			shoot = shoots && fire;
++		}
++		if (shoot)
++			snprintf(jet.shotWhy, sizeof(jet.shotWhy), "w%d s%d t%d c%d", (int)type, (int)weapon->m_eWeaponState,
++			         (int)(weapon->m_nTimer - CTimer::GetTimeInMilliseconds()), (int)weapon->m_nAmmoInClip);
++		if (shoot && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer &&
++		    (weapon->m_eWeaponState == WEAPONSTATE_READY || weapon->m_eWeaponState == WEAPONSTATE_FIRING)) {
++			ped->m_cachedCamSource = cam.Source;
++			ped->m_cachedCamFront = cam.Front;
++			ped->m_cachedCamUp = cam.Up;
++			CVector source = info->m_vecFireOffset;
++			ped->TransformToNode(source, PED_HANDR);
++			jet.fireCalls++;
++			if (weapon->Fire(ped, &source)) {
++				jet.fireOk++;
++				if (thrown)
++					Event(&jet.throws, "throw");
++			}
++		}
++	}
++	// (a shot seen — its clip down, or its ammunition —; a rocket's recoil: pushed back along the aim)
++	const eWeaponType wtype = ped->GetWeapon()->m_eWeaponType;
++	const int32 ammo = ped->GetWeapon()->m_nAmmoTotal, clip = ped->GetWeapon()->m_nAmmoInClip;
++	if (wtype == jet.ammoWeapon && (clip < jet.clip || ammo < jet.ammo)) {
++		Event(&jet.fires, "fire");
++		if (BaseWeaponType(wtype) == WEAPONTYPE_ROCKETLAUNCHER) {
++			const CVector f = cam.Front;
++			jet.vel -= CVector2D(f.x, f.y) * ROCKET_RECOIL;
++			jet.vz -= f.z * ROCKET_RECOIL;
++			Event(&jet.rockets, "rocket");
++		}
+ 	}
++	jet.ammoWeapon = wtype;
++	jet.ammo = ammo;
++	jet.clip = clip;
+ 	ped->GetWeapon()->Update(ped->m_audioEntityId, ped);
+ 	if (!ped->bIsVisible)
+ 		ped->UpdateRpHAnim();
+@@ -747,6 +859,7 @@ JetpackReset()
+ 	jet.worn = jet.pending = jet.flying = false;
+ 	jet.wearer = nil;
+ 	jet.level = 0.0f;
++	jet.thrownHeld = 0.0f;
+ 	if (CPlayerPed *ped = FindPlayerPed())
+ 		ped->m_orthrosMove.jetpack = JETPACK_NONE;
+ }
+@@ -773,7 +886,7 @@ JetpackTestCommand(const char *cmd)
+ 		return true;
+ 	}
+ 	if (sscanf(cmd, "jetfly %15s %f", what, &seconds) == 2) {
+-		// jetfly up|down|fwd|back|left|right|fire|stop <seconds>: the keys held that long (game time)
++		// jetfly up|down|fwd|back|left|right|fire|aim|stop <seconds>: the keys held that long (game time)
+ 		const uint32 until = CTimer::GetTimeInMilliseconds() + (uint32)(Clamp(seconds, 0.0f, 120.0f) * 1000.0f);
+ 		if (strcmp(what, "stop") == 0)
+ 			testKeys = {};
+@@ -784,6 +897,7 @@ JetpackTestCommand(const char *cmd)
+ 		else if (strcmp(what, "left") == 0) testKeys.leftUntil = until;
+ 		else if (strcmp(what, "right") == 0) testKeys.rightUntil = until;
+ 		else if (strcmp(what, "fire") == 0) testKeys.fireUntil = until;
++		else if (strcmp(what, "aim") == 0) testKeys.aimUntil = until;
+ 		else
+ 			debug("jetfly: %s?\n", what);
+ 		return true;
+@@ -804,10 +918,27 @@ JetpackTestCommand(const char *cmd)
+ 	return false;
+ }
+ 
++// (the strongest of the game's partial animations on him — a weapon's aim, fire, reload —: the checks)
++static const char *
++PartialAnim(CPed *ped)
++{
++	CAnimBlendAssociation *best = nil;
++	if (ped && ped->GetClump())
++		for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(ped->GetClump()); a; a = RpAnimBlendGetNextAssociation(a))
++			if ((a->flags & ASSOC_PARTIAL) && !IsJetpackAnim(a) && a->blendAmount > 0.05f && (best == nil || a->blendAmount > best->blendAmount))
++				best = a;
++	return best && best->hierarchy ? best->hierarchy->name : "";
++}
++
+ void
+ JetpackDebug()
+ {
+ 	CPlayerPed *ped = FindPlayerPed();
++	CAnimBlendAssociation *hold = nil;
++	if (ped && ped->GetClump())
++		for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(ped->GetClump()); a; a = RpAnimBlendGetNextAssociation(a))
++			if (a->groupId == ASSOCGRP_ORTHROS_JETPACK && a->animId == ANIM_ORTHROS_JETPACK_ROCKET_HOLD)
++				hold = a;
+ 	CAnimBlendAssociation *best = nil;
+ 	float weights[NUM_POSES + NUM_GUNS] = {};
+ 	if (ped && ped->GetClump())
+@@ -839,7 +970,9 @@ JetpackDebug()
+ 	                        "\"weights\":[%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f],\"gives\":%d,\"cheats\":%d,\"takeoffs\":%d,"
+ 	                        "\"landings\":%d,\"laid\":%d,\"dropped\":%d,\"pickedUp\":%d,\"fires\":%d,\"waterStops\":%d,\"controls\":%d,"
+ 	                        "\"maxZ\":%.1f,\"laidAt\":[%.2f,%.2f,%.2f],\"last\":\"%s\",\"seen\":%d,\"seenLit\":%d,\"render\":[%u,%u,%u,%u,%u],\"drawAt\":[%.2f,%.2f,%.2f],"
+-	                        "\"swimming\":%s,\"inVehicle\":%s,\"camHeading\":%.1f,\"group\":%d,\"firstAnim\":%d}",
++	                        "\"swimming\":%s,\"inVehicle\":%s,\"camHeading\":%.1f,\"group\":%d,\"firstAnim\":%d,\"aiming\":%s,\"aims\":%d,"
++	                        "\"rockets\":%d,\"ammo\":%d,\"across\":%.2f,\"partial\":\"%s\",\"clip\":%d,\"weaponState\":%d,"
++	                        "\"fireFrames\":%d,\"fireCalls\":%d,\"fireOk\":%d,\"throws\":%d,\"hold\":%.2f,\"thrownHeld\":%.2f,\"shotWhy\":\"%s\"}",
+ 	                        jet.loaded ? "true" : "false", JetpackModel(), model >= 0 && CStreaming::HasModelLoaded(model) ? "true" : "false",
+ 	                        jet.worn ? "true" : "false", jet.pending ? "true" : "false", jet.flying ? "true" : "false",
+ 	                        ped ? ped->m_orthrosMove.jetpack : 0, jet.level, ped ? ped->m_vecMoveSpeed.x * 50.0f : 0.0f,
+@@ -854,7 +987,11 @@ JetpackDebug()
+ 	                        jet.waterStops, jet.controls, jet.maxZ, jet.laidAt.x, jet.laidAt.y, jet.laidAt.z, jet.last, seen, seenLit, rendered.calls, rendered.drawn, rendered.noHier,
+ 	                        rendered.noModel, rendered.flames, rendered.at.x, rendered.at.y, rendered.at.z,
+ 	                        ped && Swimming(ped) ? "true" : "false", ped && ped->bInVehicle ? "true" : "false", RADTODEG(CameraHeading()),
+-	                        (int)ASSOCGRP_ORTHROS_JETPACK, (int)ANIM_ORTHROS_JETPACK_HOVER);
++	                        (int)ASSOCGRP_ORTHROS_JETPACK, (int)ANIM_ORTHROS_JETPACK_HOVER, ped && ped->bIsPlayerAiming ? "true" : "false", jet.aims,
++	                        jet.rockets, ped ? ped->GetWeapon()->m_nAmmoTotal : 0,
++	                        ped ? -DotProduct2D(CVector2D(ped->m_vecMoveSpeed) * 50.0f, CVector2D(ped->GetRight())) : 0.0f, PartialAnim(ped),
++	                        ped ? ped->GetWeapon()->m_nAmmoInClip : 0, ped ? (int)ped->GetWeapon()->m_eWeaponState : -1,
++	                        jet.fireFrames, jet.fireCalls, jet.fireOk, jet.throws, hold ? hold->blendAmount : 0.0f, jet.thrownHeld, jet.shotWhy);
+ }
+ 
+ } // namespace OrthrosExtras
+diff --git a/src/extras/orthros_jetpack.h b/src/extras/orthros_jetpack.h
+index b25e4029..0084f338 100644
+--- a/src/extras/orthros_jetpack.h
++++ b/src/extras/orthros_jetpack.h
+@@ -2,8 +2,9 @@
+ 
+ // The jetpack (orthros_jetpack.cpp), San Andreas' in Orthros' edition of Vice City: worn on the player's back, given by
+ // the arsenal's card "Jetpack" (orthros_arsenal.cpp) or the code ROCKETMAN; flown with the controls by their places
+-// (up: the jump and sprint keys, down: Ctrl or the crouch key, the walk keys forward, back and turning, the camera
+-// free at the mouse), hovering when nothing is pressed, a one-handed weapon in the right hand; taken off with the exit
++// (up: the jump and sprint keys, down: Ctrl or the crouch key, the walk keys forward, back and aside, the camera free at
++// the mouse, his heading its own), hovering when nothing is pressed, every weapon aimed and fired as on foot (Vice
++// Extended's free aim); taken off with the exit
+ // key (on the ground laid there as a pickup, in the air he falls). Its model is the mods' object "jetpack"
+ // (tools/re3/mods/jetpack.json), its animations Orthros' own file anim/orthros_jetpack.ifp (tools/re3/anims/jetpack.py),
+ // its flames the game's particles, its sound the airport's airliners' engine (AudioLogic.cpp). Not saved: a game loads
+@@ -15,6 +16,7 @@ class CEntity;
+ class CPed;
+ class CPlayerPed;
+ class CPad;
++class CAnimBlendAssociation;
+ 
+ namespace OrthrosExtras
+ {
+@@ -41,6 +43,9 @@ namespace OrthrosExtras
+ 	void JetpackCheat();
+ 	uint8 JetpackDrawState(const CPed *ped);
+ 	void JetpackMirror(CPed *ped, bool worn, bool lit);
++	// (the rocket launcher on his shoulder in flight — the game's own stance with it, its arms only —: the association
++	// made here for the local player, made the same on a copy whose owner's state lists it)
++	CAnimBlendAssociation *JetpackRocketHold(RpClump *clump);
+ 	void JetpackProcess();
+ 	void JetpackReset();
+ 	// The arsenal's card: its model (-1 none: no card), worn by the player (its card green), given (put on).
+diff --git a/src/extras/orthros_swim.cpp b/src/extras/orthros_swim.cpp
+index 00bb6df2..f101c678 100644
+--- a/src/extras/orthros_swim.cpp
++++ b/src/extras/orthros_swim.cpp
+@@ -54,7 +54,8 @@ enum { SWIM_OFF, SWIM_SURFACE, SWIM_CLIMB, SWIM_UNDER };
+ // (metres, seconds, m/s)
+ static const float ENTER_STANDING = 0.35f; // the water this far over a standing ped's centre (1.39 m deep): he swims
+ static const float SHORE_DEPTH = 1.25f;    // the ground this near under the surface: he stands up
+-static const float SLOW_SPEED = 1.35f, FAST_SPEED = 2.6f;
++// (three times the first ones — 1.35, 2.6 —: the owner's wish, 2026-12-01, "beaucoup trop lent, fais x3")
++static const float SLOW_SPEED = 4.05f, FAST_SPEED = 7.8f;
+ static const float TURN_SLOW = 2.6f, TURN_FAST = 1.8f, TURN_STILL = 2.2f; // radians a second
+ static const float ABOVE_WATER_STOP = 1.6f; // the ped's centre this far over the surface: not swimming any more
+ // The climbs' animations (tools/re3/anims/swim_anims.py: D0, HREF, the reach's phases, the standing end)
+@@ -65,7 +66,10 @@ static const float CLIMB_HIGH_REACH[2] = { 0.06f, 0.27f }, CLIMB_LOW_REACH[2] =
+ static const float CLIMB_PUSH_SECONDS = 0.25f; // pushing forward against an edge this long: he climbs it
+ // Under water (the crouch key dives, held it goes down, the jump key held up; let go he rises slowly)
+ static const float BREATH_SECONDS = 30.0f, BREATH_REFILL = 10.0f; // (a second of air back each 0.1 s at the surface)
+-static const float UNDER_SPEED = 1.5f, UNDER_FAST = 2.3f, DESCEND = 1.4f, ASCEND = 1.7f, FLOAT_UP = 0.5f;
++// (three times the first ones too — 1.5, 2.3, 1.4, 1.7 —; rising by itself, let go, as before)
++static const float UNDER_SPEED = 4.5f, UNDER_FAST = 6.9f, DESCEND = 4.2f, ASCEND = 5.1f, FLOAT_UP = 0.5f;
++// (the speeds the strokes under water were made for: their play speed follows his)
++static const float UNDER_NATURAL = 1.5f, DESCEND_NATURAL = 1.4f;
+ static const float DIVE_MIN_DEPTH = 2.2f;   // the bottom at least this far under the surface to dive
+ static const float DROWN_DAMAGE = 6.0f;     // health a second once out of air (rising by itself meanwhile)
+ 
+@@ -625,7 +629,7 @@ UnderStep(CPlayerPed *ped, CPad *pad, float input, float dt)
+ 	            (ped->m_fCurrentStamina > 0.0f || (swim.fast && ped->m_fCurrentStamina > -150.0f));
+ 	if (swim.fast)
+ 		ped->UseSprintEnergy();
+-	const float target = diving ? 0.9f : input * (swim.fast ? UNDER_FAST : UNDER_SPEED);
++	const float target = diving ? 2.7f : input * (swim.fast ? UNDER_FAST : UNDER_SPEED);
+ 	swim.speed += (target - swim.speed) * Min(1.0f, 1.5f * dt);
+ 	float wantVz = outOfAir || up ? ASCEND : down ? -DESCEND : FLOAT_UP;
+ 	if (diving)
+@@ -651,7 +655,7 @@ UnderStep(CPlayerPed *ped, CPad *pad, float input, float dt)
+ 	if (!diving) {
+ 		const AnimationId want = swim.vz < -0.5f ? ANIM_ORTHROS_SWIM_UNDER_DOWN : swim.vz > 0.6f ? ANIM_ORTHROS_SWIM_UNDER_UP : ANIM_ORTHROS_SWIM_UNDER;
+ 		CAnimBlendAssociation *a = Blend(ped, want, 2.0f);
+-		a->speed = Clamp(0.55f + Max(swim.speed / UNDER_SPEED, Abs(swim.vz) / DESCEND) * 0.5f, 0.55f, 1.2f);
++		a->speed = Clamp(0.55f + Max(swim.speed / UNDER_NATURAL, Abs(swim.vz) / DESCEND_NATURAL) * 0.5f, 0.55f, 2.8f);
+ 	}
+ 	const eMoveState move = swim.speed < 0.25f ? PEDMOVE_STILL : swim.fast ? PEDMOVE_SPRINT : PEDMOVE_RUN;
+ 	ped->m_nMoveState = move;
+@@ -762,9 +766,9 @@ SwimPlayerControl(CPlayerPed *ped, CPad *pad)
+ 	                         swim.fast ? ANIM_ORTHROS_SWIM_CRAWL : swim.speed < 0.2f ? ANIM_ORTHROS_SWIM_TREAD : ANIM_ORTHROS_SWIM_BREAST;
+ 	CAnimBlendAssociation *assoc = Blend(ped, want, want == ANIM_ORTHROS_SWIM_TREAD ? 2.5f : 3.0f);
+ 	if (want == ANIM_ORTHROS_SWIM_BREAST)
+-		assoc->speed = Clamp(swim.speed / BREAST_NATURAL, 0.5f, 1.25f);
++		assoc->speed = Clamp(swim.speed / BREAST_NATURAL, 0.5f, 2.0f); // (up to 1.76: its stroke kept with his speed)
+ 	else if (want == ANIM_ORTHROS_SWIM_CRAWL)
+-		assoc->speed = Clamp(swim.speed / CRAWL_NATURAL, 0.6f, 1.2f);
++		assoc->speed = Clamp(swim.speed / CRAWL_NATURAL, 0.6f, 3.0f); // (up to 2.8)
+ 	else
+ 		assoc->speed = 1.0f;
+ 	// (the crawl throws water up in front of him: Vice Extended's spray)
