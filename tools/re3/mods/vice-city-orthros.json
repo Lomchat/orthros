@@ -32,11 +32,6 @@
    "page": "https://libertycity.net/files/gta-vice-city/240011-hd-weapon-icons.html",
    "author": "RRT94"
   },
-  "hud-and-map": {
-   "archive": "libertycity-35686-hud-and-map/1324795742_11_hud_and_map.rar",
-   "sha256": "6b785cd101f5c0ba1ae0b4e8cf4eb213fd9293e704157a5e416a7e40c79b18aa",
-   "page": "https://libertycity.net/files/gta-vice-city/35686-hud-and-map.html"
-  },
   "fixes-original-cars": {
    "archive": "libertycity-188761-fixes-original-cars/fiksy-i-dorabotki-vanilnykh-avtomobilejj_1678191665_320340.rar",
    "sha256": "aa2f382cb848677d04bdf8359f7a4e68baffb4720c89ae45699510e6dc18dd85",
@@ -233,6 +228,10 @@
    "limit": 256,
    "compress": 64,
    "take": [
+    {
+     "from": "game:models/hud.txd",
+     "textures": ["radardisc", "radar_centre", "arrow", "radar_north", "radar_save", "radar_avery", "radar_biker", "radar_cortez", "radar_diaz", "radar_kent", "radar_lawyer", "radar_phil", "bikers", "boatyard", "club", "cubans", "filmstudio", "gun", "haitians", "hardware", "icecream", "kcabs", "lovefist", "printworks", "property", "radar_strip", "SunYard", "spray", "tshirt", "tommy", "phone"]
+    },
     {
      "png": "hd-weapon-icons:Final/Fist.png",
      "texture": "fist",
@@ -671,30 +670,12 @@
    ]
   }
  ],
- "menuMap": {
-  "radar": "hud-and-map:gta3.img/radar%02d.txd",
-  "base": "game:models/fronten2.txd",
-  "out": "models/fronten2.txd",
-  "size": 256
- },
  "images": [
   {
    "name": "world",
    "files": [
     {
      "from": "redecorated-vercetti-mansion:Redecorated Vercetti Mansion/*/*.txd"
-    }
-   ]
-  },
-  {
-   "name": "radar",
-   "files": [
-    {
-     "from": "hud-and-map:gta3.img/radar*.txd",
-     "resize": {
-      "size": 256,
-      "dxt1": true
-     }
     }
    ]
   },

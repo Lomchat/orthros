@@ -1,0 +1,263 @@
+diff --git a/src/extras/orthros_cards.cpp b/src/extras/orthros_cards.cpp
+index d4e4ecf2..fba1efda 100644
+--- a/src/extras/orthros_cards.cpp
++++ b/src/extras/orthros_cards.cpp
+@@ -51,6 +51,7 @@ static const float CARD_W = 112.0f, CARD_H = 98.0f, PICTURE_H = 45.0f;
+ // the way in three of them — held longer by the checks, "cardsease <ms>"), the step below which it has arrived.
+ static const float WHEEL_STEP = 60.0f, ARRIVED = 0.05f, EASE_MS = 70.0f;
+ static float easeMs = EASE_MS;
++static bool survey; // (TestCommand "cardssurvey on": every picture made and read back — the checks' survey)
+ enum { PICTURES_A_FRAME = 4, JOBS = 4 };
+ // The search field: its width after the choices (the game's units); each item's words, folded, at most INDEX_BYTES.
+ static const float FIELD_W = 150.0f;
+@@ -87,6 +88,12 @@ Allocate(Grid &g)
+ 	g.pictures.raster = new RwRaster *[n]();
+ 	g.pictures.texture = new RwTexture *[n]();
+ 	g.pictures.wanted = new int32[n];
++	g.pictures.cover = new int16[n];
++	for (int32 v = 0; v < n; v++)
++		g.pictures.cover[v] = -1;
++	g.pictures.span = new int8[n]();
++	g.pictures.asked = new double[n]();
++	g.pictures.took = new int32[n]();
+ }
+ 
+ // ---------------------------------------------------------------- the search: words, folded
+@@ -742,6 +749,35 @@ PictureCamera(Grid &g)
+ 	return true;
+ }
+ 
++// (the survey's: a picture just drawn read back — its pixels drawn over the transparent ground counted, the box they
++// fill measured: an empty picture, or a model framed too small, shows there)
++static void
++ReadBack(Grid &g, int32 v)
++{
++	auto &p = g.pictures;
++	RwRaster *raster = p.raster[v];
++	const int32 w = RwRasterGetWidth(raster), h = RwRasterGetHeight(raster);
++	const uint8 *px = RwRasterLock(raster, 0, rwRASTERLOCKREAD);
++	if (px == nil) {
++		p.cover[v] = -2; // (not readable: not drawn again for it)
++		return;
++	}
++	const int32 stride = raster->stride ? raster->stride : 4 * w;
++	int32 drawn = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
++	for (int32 y = 0; y < h; y++)
++		for (int32 x = 0; x < w; x++)
++			if (px[y * stride + 4 * x + 3] > 8) {
++				drawn++;
++				x0 = Min(x0, x);
++				x1 = Max(x1, x);
++				y0 = Min(y0, y);
++				y1 = Max(y1, y);
++			}
++	RwRasterUnlock(raster);
++	p.cover[v] = (int16)(drawn * 1000LL / Max(1, w * h));
++	p.span[v] = drawn ? (int8)Max(100 * (x1 - x0 + 1) / w, 100 * (y1 - y0 + 1) / h) : 0;
++}
++
+ // (an item's picture drawn from its model by the caller: over a transparent ground, by the grid's camera put where the
+ // game's is — the preview's place and light —, its view window as narrow as the screen's for that many pixels: the
+ // model seen as the live one shows it. In the game's world while it draws, for its lights.)
+@@ -785,6 +821,8 @@ DrawPicture(Grid &g, int32 v)
+ 	RpWorldRemoveCamera(Scene.world, camera);
+ 	p.state[v] = PIC_READY;
+ 	p.made++;
++	if (survey)
++		ReadBack(g, v);
+ }
+ 
+ void
+@@ -805,9 +843,11 @@ Process(Grid &g)
+ 			drawn++;
+ 			if (p.state[v] == PIC_LOADING) // (no camera now: asked again later)
+ 				p.state[v] = PIC_NONE;
++			p.took[v] = (int32)(OrthrosMmo::Now() - p.asked[v]);
+ 			g.spec->model(v, USE_DONE);
+ 		} else if (state == MODEL_FAILED) {
+ 			p.state[v] = PIC_FAILED;
++			p.took[v] = (int32)(OrthrosMmo::Now() - p.asked[v]);
+ 			g.spec->model(v, USE_DONE);
+ 		} else if (state == MODEL_BUSY || state == MODEL_NONE)
+ 			p.state[v] = PIC_NONE;
+@@ -825,6 +865,26 @@ Process(Grid &g)
+ 		if (state == MODEL_NONE)
+ 			continue;
+ 		p.state[v] = PIC_LOADING;
++		p.asked[v] = OrthrosMmo::Now();
++		jobs++;
++	}
++	// (the survey's: then every other card's the grid lists — its tab's, under "All" every item it offers —, in their
++	// order; one drawn before it began drawn again, to be read)
++	for (int32 i = 0; survey && i < g.numItems && jobs < JOBS; i++) {
++		const int32 v = g.items[i];
++		if (v < 0 || v >= n)
++			continue;
++		if (p.state[v] == PIC_READY && p.cover[v] == -1)
++			p.state[v] = PIC_NONE;
++		if (p.state[v] != PIC_NONE)
++			continue;
++		const int32 state = g.spec->model(v, USE_PICTURE);
++		if (state == MODEL_BUSY)
++			break;
++		if (state == MODEL_NONE)
++			continue;
++		p.state[v] = PIC_LOADING;
++		p.asked[v] = OrthrosMmo::Now();
+ 		jobs++;
+ 	}
+ }
+@@ -1317,6 +1377,10 @@ Wheel(Grid &g, int32 steps)
+ bool
+ TestCommand(const char *cmd)
+ {
++	if (strncmp(cmd, "cardssurvey ", 12) == 0) {
++		survey = strcmp(cmd + 12, "on") == 0;
++		return true;
++	}
+ 	if (strncmp(cmd, "cardsease ", 10) == 0) {
+ 		easeMs = strcmp(cmd + 10, "off") == 0 ? EASE_MS : Clamp((float)atof(cmd + 10), 1.0f, 10000.0f);
+ 		return true;
+@@ -2105,6 +2169,59 @@ Draw(Grid &g, float x, float mx, float my, bool moved)
+ }
+ 
+ // ---------------------------------------------------------------- the checks' state
++// (the survey's, the pictures of every card the grid lists (its tab's: under "All" every item it offers): those not
++// made — their model given up on, the ms it took: at once absent or refused, after the arsenal's or garage's wait too
++// slow —, those made too small — nothing drawn, or a speck: their share of the picture's pixels per mille, their
++// widest span per cent —, those not made yet — their picture's state —; the least drawn, the slowest)
++static const int32 SURVEY_LIST = 60, SMALL_COVER = 5, SMALL_SPAN = 30;
++
++static void
++DebugSurvey(const Grid &g, const char *(*name)(int32 item))
++{
++	const auto &p = g.pictures;
++	const int32 n = g.spec->numItems;
++	uint8 *listed = new uint8[n]();
++	int32 items = 0;
++	for (int32 i = 0; i < g.numItems; i++)
++		if (g.items[i] >= 0 && g.items[i] < n && !listed[g.items[i]]) {
++			listed[g.items[i]] = 1;
++			items++;
++		}
++	int32 read = 0, least = -1, slowest = -1, k = 0, failed = 0, small = 0, pending = 0;
++	for (int32 v = 0; v < n; v++) {
++		if (!listed[v])
++			continue;
++		failed += p.state[v] == PIC_FAILED;
++		pending += p.state[v] == PIC_NONE || p.state[v] == PIC_LOADING || (p.state[v] == PIC_READY && p.cover[v] == -1);
++		if (p.state[v] != PIC_READY || p.cover[v] < 0)
++			continue;
++		small += p.cover[v] < SMALL_COVER || p.span[v] < SMALL_SPAN;
++		read++;
++		if (least < 0 || p.cover[v] < p.cover[least])
++			least = v;
++		if (slowest < 0 || p.took[v] > p.took[slowest])
++			slowest = v;
++	}
++	OrthrosMmo::DebugAppend(",\"survey\":{\"items\":%d,\"read\":%d,\"counts\":{\"failed\":%d,\"small\":%d,\"pending\":%d},\"failed\":[", items, read,
++	                        failed, small, pending);
++	for (int32 v = 0; v < n && k < SURVEY_LIST; v++)
++		if (listed[v] && p.state[v] == PIC_FAILED)
++			OrthrosMmo::DebugAppend("%s[\"%s\",%d]", k++ ? "," : "", name(v), p.took[v]);
++	OrthrosMmo::DebugAppend("],\"small\":[");
++	k = 0;
++	for (int32 v = 0; v < n && k < SURVEY_LIST; v++)
++		if (listed[v] && p.state[v] == PIC_READY && p.cover[v] >= 0 && (p.cover[v] < SMALL_COVER || p.span[v] < SMALL_SPAN))
++			OrthrosMmo::DebugAppend("%s[\"%s\",%d,%d]", k++ ? "," : "", name(v), p.cover[v], p.span[v]);
++	OrthrosMmo::DebugAppend("],\"pending\":[");
++	k = 0;
++	for (int32 v = 0; v < n && k < SURVEY_LIST; v++)
++		if (listed[v] && (p.state[v] == PIC_NONE || p.state[v] == PIC_LOADING || (p.state[v] == PIC_READY && p.cover[v] == -1)))
++			OrthrosMmo::DebugAppend("%s[\"%s\",%d]", k++ ? "," : "", name(v), p.state[v]);
++	OrthrosMmo::DebugAppend("],\"least\":[\"%s\",%d,%d],\"slowest\":[\"%s\",%d]}", least < 0 ? "" : name(least), least < 0 ? -1 : p.cover[least],
++	                        least < 0 ? -1 : p.span[least], slowest < 0 ? "" : name(slowest), slowest < 0 ? -1 : p.took[slowest]);
++	delete[] listed;
++}
++
+ void
+ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ {
+@@ -2122,8 +2239,11 @@ Debug(const Grid &g, const char *(*name)(int32 item), bool place)
+ 	OrthrosMmo::DebugAppend(",\"tab\":%d,\"columns\":%d,\"choice\":[", g.tab, g.columns);
+ 	for (int32 c = 0; c < g.spec->numChoices; c++)
+ 		OrthrosMmo::DebugAppend("%s%d", c ? "," : "", g.choice[c]);
+-	OrthrosMmo::DebugAppend("],\"pictures\":{\"ready\":%d,\"loading\":%d,\"failed\":%d,\"made\":%d,\"size\":[%d,%d],\"shown\":%d,\"shownReady\":%d},\"cards\":[",
++	OrthrosMmo::DebugAppend("],\"pictures\":{\"ready\":%d,\"loading\":%d,\"failed\":%d,\"made\":%d,\"size\":[%d,%d],\"shown\":%d,\"shownReady\":%d}",
+ 	                        ready, loading, failed, p.made, p.width, p.height, g.numCards, shownReady);
++	if (survey)
++		DebugSurvey(g, name);
++	OrthrosMmo::DebugAppend(",\"cards\":[");
+ 	for (int32 i = 0; i < g.numCards; i++) {
+ 		const auto &c = g.cards[i];
+ 		const OrthrosMods::Extension *e = OrthrosMods::GetExtension(g.extension[c.item]);
+diff --git a/src/extras/orthros_cards.h b/src/extras/orthros_cards.h
+index 2d45f38b..59a41d58 100644
+--- a/src/extras/orthros_cards.h
++++ b/src/extras/orthros_cards.h
+@@ -69,8 +69,9 @@ namespace Cards
+ 	// (card's `lit`; `keyed` gone), still. 6: favourites (Spec::id, Spec::favourites; their heading first in the first
+ 	// tab, an item shown twice: Grid::at the card selected) and extensions (Spec::extension: badges, the filter), the tab
+ 	// shown no longer underlined. 7: equipped items green (Spec::equipped), the selection lightened instead of green,
+-	// the blue notes under a card the module's (DrawNotes).
+-	enum { VERSION = 7 };
++	// the blue notes under a card the module's (DrawNotes). 8: the checks' survey of every picture ("cardssurvey on":
++	// Grid::pictures' cover, span, asked, took; Debug's "survey").
++	enum { VERSION = 8 };
+ 
+ 	enum { MAX_TABS = 24, MAX_CHOICES = 3, MAX_OPTIONS = 4, MAX_CARDS = 64, MAX_HEADINGS = 64, MAX_SEARCH = 24, MAX_FILTERS = 26 };
+ 	// (the module's own headings, after the caller's ids: the favourites', and every item's after them)
+@@ -214,6 +215,13 @@ namespace Cards
+ 			int32 width, height;       // (their size, in pixels)
+ 			int32 *wanted, numWanted;  // (the items to picture first: the cards shown, then those around them)
+ 			int32 made;                // (pictures drawn since the start)
++			// the survey's (TestCommand "cardssurvey on": every item's picture made, read back): each picture's share of
++			// drawn pixels (per mille; -1 not read), its drawing's widest span (per cent of the picture's), when its model
++			// was asked for and how long it took (ms: to its drawing, or to its model given up on)
++			int16 *cover;
++			int8 *span;
++			double *asked;
++			int32 *took;
+ 		} pictures;
+ 		// The search (Spec::words): the text typed (Latin-1: the letters the game's fonts draw), the field's focus — every
+ 		// key its own —, the cards found and those the tab and choices hide; the field and its clear button as last drawn
+@@ -305,7 +313,9 @@ namespace Cards
+ 	int32 DrawNotes(const wchar (*items)[NOTE_SIZE], int32 n, float left, float right, float y);
+ 
+ 	// The shared world's test commands (?mmotest), every grid's: "cardsease <ms>|off" — the glide's time constant held
+-	// (the checks follow the glide at a few frames a second) — true if `cmd` is one.
++	// (the checks follow the glide at a few frames a second) —, "cardssurvey on|off" — every item's picture made, not
++	// only the cards shown', each read back as drawn: Debug's "survey" (tools/re3/mmo-check.mjs freepictures) — true if
++	// `cmd` is one.
+ 	bool TestCommand(const char *cmd);
+ 
+ 	// The checks' state (OrthrosMmo::DebugAppend, inside the caller's object): ,"tab","columns","choice":[…],
+@@ -317,7 +327,11 @@ namespace Cards
+ 	// 6 each card [name,l,t,r,b,favourite (0/1),extension id ("" the game's own),[star l,t,r,b],equipped (0/1, API 7)], the cards' first
+ 	// items ("first": their names, a heading "#<id>" — "#favourites", "#all" the module's), the favourites ("favourites":
+ 	// names) and the filter ("filter":{"value" ("all", "native" or an id),"shown","open","button":[l,t,r,b],
+-	// "options":[[value,count,l,t,r,b]…]}).
++	// "options":[[value,count,l,t,r,b]…]}). The survey on (API 8), after "pictures", of the cards the grid lists (its
++	// tab's): "survey":{"items","read" (the pictures read back),"counts":{"failed","small","pending"} (the lists'
++	// whole counts),"failed":[[name,ms]…] (given up on, after that long),
++	// "small":[[name,cover ‰,span %]…] (drawn empty or a speck),"pending":[[name,state]…] (not read yet: PIC_NONE,
++	// PIC_LOADING, or PIC_READY drawn before),"least":[name,cover,span],"slowest":[name,ms]} — 60 names a list at most.
+ 	void Debug(const Grid &g, const char *(*name)(int32 item), bool place = true);
+ }
+ }
+diff --git a/src/extras/orthros_garage.cpp b/src/extras/orthros_garage.cpp
+index 6c2ded1e..bc3229e3 100644
+--- a/src/extras/orthros_garage.cpp
++++ b/src/extras/orthros_garage.cpp
+@@ -808,7 +808,10 @@ struct Shown {
+ 	double since, used;
+ 	int32 sinceFrame, seats;
+ 	CVector boxMin, boxMax; // (its drawn parts' bounds, in its own frame)
+-	RwFrame *nodes[32];     // (its parts' frames)
++	// (its parts' frames, by their ids — CClumpModelInfo::FillFrameArray writes each id's: room for every kind's. 32
++	// until 2026-12-01: Vice Extended's tuning and lights took a car's ids past it, a model with those parts wrote
++	// over the next entry — the garage closed after its last cards had been pictured, the game stopped)
++	RwFrame *nodes[Max(Max((int32)NUM_CAR_NODES, (int32)BIKE_NUM_NODES), (int32)NUM_BOAT_NODES)];
+ };
+ static Shown shown[POOL];
+ 

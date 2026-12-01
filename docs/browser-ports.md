@@ -1493,6 +1493,24 @@ their rank (`CMenuManager::PrintMenu`: the selector above them). The mods' folde
 white or black sheets far off — and after: water), `--scenario loadmodes` 5/5 in 44 s, `freesaves` 17/17 and
 `storysaveanywhere` 9/9 on the new menu; `data/proof/vice-city-water-loadmenu-2026-12-01/`.
 
+`revc-orthros-native-map-pictures.patch` (2026-12-01, the owner: "il manque une miniature dans le menu arsenal pour
+batte cloutée, peut-être pour d'autres aussi, à vérifier") applies after `revc-orthros-water-loadmenu.patch` (checked
+on a fresh tree: `-plus-r34`'s thirty-six patches, that one, this one), and after the thirty-six alone (its tests'
+tree): the cards module's survey of every picture (API version 8,
+`cardssurvey on`: the "Pictures' survey" in the cards module's bullet below), and the GARAGE's frames of a vehicle's
+parts kept in room for every id (`Shown::nodes`: 32 until then; since `revc-orthros-vext-rest2.patch`, `-plus-r32`,
+Vice Extended's lights take a car's ids to 56 — a vehicle with those parts pictured wrote over the next model of the
+GARAGE's pool, and the game stopped at the GARAGE's closing, "memory access out of bounds" in `FreeShown`: the live
+`-plus-r34` stopped so once its last cards, the planes, had been pictured). The spiked bat's own fault was its data:
+`weapons.py` (the mods' folder) and `mods.py`'s `item_problems` ("The cards' pictures" in the mods' section). The map
+is the mods' folder's too, no engine change ("The map" there). The mods' folder: `build/2026-12-01-r34-native-map/`
+(main's recipe; installed over a version folder that had the older ones, its `models/fronten2.txd` and
+`models/orthros/radar.img`/`.dir` deleted). Checked on dev builds (scratch server, SwiftShader, 1280 × 720) with that
+folder: `mmo-check --scenario freepictures` 10/10 in 145 s (the ARSENAL's 81 pictures, the dressing's 173, the
+GARAGE's 250, a Sabre's tuning's 62 read back: none given up on, none a speck; the GARAGE closed, the game going on),
+`freemap` 8/8 in 94 s, `freesaves` 16/16; the GARAGE scrolled to its end and closed: the live `-plus-r34` stopped, the
+patched one went on (on `-plus-r34`'s menus: the free mode's page then); `data/proof/vice-city-native-map-2026-12-01/`.
+
 `revc-orthros-cards-collections.patch` (2026-11-30) applies after `-plus-r29`'s thirty-one patches (`-plus-r30`; written after `-plus-r28`'s, checked on a fresh copy
 of the pinned sources, built; first written over `-plus-r26`'s, rebased on the new weapons' and the tuning's): the
 owner's wishes of 2026-11-30 for every grid — favourites, extensions, kinds by
@@ -2170,6 +2188,15 @@ the page starts it as any re3 version (no `modes`).
   40 mm", "Missiles à guidage"… — yellow over its picture until then) and the rounds carried of a gun ("150
   munitions"); ARSENAL's checks after its headings' and tabs' names (the weapon carried of each kind) stay. Published:
   each card's ninth value, `equipped` (0/1). Checked with `mmo-check --scenario freeequipped` (alone, the free mode).
+  **The pictures' survey** since `revc-orthros-native-map-pictures.patch` (API version 8, 2026-12-01, the owner: "il
+  manque une miniature dans le menu arsenal pour batte cloutée, peut-être pour d'autres aussi, à vérifier"): the test
+  command `cardssurvey on` has a grid make the picture of every card it lists (its tab's: under "All" every item it
+  offers), not only the cards shown, and read each back as drawn (`RwRasterLock` of its camera texture: the pixels drawn
+  over the transparent ground counted, the box they fill measured) — `survey` in the grid's published state: the items,
+  the pictures read, the counts, those given up on with the time it took (at once: absent or refused; after the
+  grid's wait: too slow), those drawn empty or a speck (under 5 ‰ of the picture, or spanning under 30 % of it), those
+  not made yet, the least drawn, the slowest. Nothing changes without the command. Checked with `mmo-check --scenario
+  freepictures` (alone, the free mode: the ARSENAL, the dressing, the garage and a Sabre's tuning).
 - **DRESSING** (`src/extras/orthros_dressing.cpp`, `revc-orthros-dressing.patch` after the cards' patch; its cards 1.3
   times larger since `revc-orthros-dressing-fix.patch`, the owner's wish: 99 x 125 units at least, the picture 94
   high, two lines and their headings on a screen — its own `Cards::Spec` sizes, the garage's and the arsenal's
@@ -3047,14 +3074,20 @@ changes); the engine is not rebuilt.
   or made for an ENB). Water and Shadows Fix: nothing kept — its `particle.cfg` is the game's own, its `timecyc.dat`
   halves the draw distance (far clip 2,000 → 1,000) and starts the fog at 10 m for its ENB, its particle textures are
   HD Effects' but its water, reflections and sky ones, made for its ENB.
-- HUD (`models/hud.txd`): Remastered HUD, its textures from 64 pixels DXT-compressed with mipmaps and at most 256
-  (874 KB, the game's 107 KB); the fist's icon HD Weapon Icons'. The weapons' icons (in each weapon's own dictionary,
-  as the game has them): HD Weapon Icons' "Final" pictures (the game's style, sharp, every weapon) at 256 pixels, DXT5
-  — Fixed Weapons VC's own icons are blurred and cover half the weapons. The radar: Hud and Map's 64 tiles (a
-  satellite view of the city), 256 pixels DXT1 (512 in the pack: 2.2 MB instead of 8.3); its `hud.txd` not used. The
-  pause menu's map, which the teleport's (9) and the inventory's (Tab) maps are: made again from the same tiles
-  (`menuMap`: the world the menu's map shows, x from -2220 to 1377 and y from 1667 to -1908 by `CRadar`'s transform,
-  sampled from the radar's), so the radar and every map show the same city.
+- HUD (`models/hud.txd`): Remastered HUD — its sights, viewfinder, laser dot and radio stations' logos —, its
+  textures from 64 pixels DXT-compressed with mipmaps and at most 256; the fist's icon HD Weapon Icons'. The weapons'
+  icons (in each weapon's own dictionary, as the game has them): HD Weapon Icons' "Final" pictures (the game's style,
+  sharp, every weapon) at 256 pixels, DXT5 — Fixed Weapons VC's own icons are blurred and cover half the weapons.
+- The map, the game's own everywhere (the owner, 2026-12-01: "je préférais le natif, avec les icônes natives"): the
+  radar's tiles, the pause menu's map (`fronten2.txd`) — which the teleport's (9) and the inventory's (Tab) maps are —
+  and the radar's 31 sprites of `hud.txd` (its disc, its centre, the player's arrow, the north, the blips — contacts,
+  businesses, safehouses, Sunshine Autos' yard, the phone…) the game's, the same bytes: taken back from
+  `game:models/hud.txd` over Remastered HUD's. Until then Hud and Map's 64 tiles (a satellite view) replaced the
+  radar's (`models/orthros/radar.img`), the menu's map was made again from them (`menuMap`, `fronten2.txd`) and the
+  blips were Remastered HUD's: all three gone from the recipe (a version folder installed before keeps
+  `models/fronten2.txd` and `models/orthros/radar.img`/`.dir`: deleted at the install). Vice Extended's overlays of
+  collectibles on the pause menu's map (Tab: the hidden packages, the rampages) are Orthros' own icons drawn in the
+  radar sprites' style (tools/re3/vext/map_icons.py): unchanged.
 - Vehicles: the game's 100 with Fixes and improvements to original cars (`data/default.ide`'s wheels and sizes,
   `handling.cfg`'s drives and suspensions, `models/coll/vehicles.col`), and added beside them, with numbers of their
   own (6000 to 6054): 14 of Vice City Stories' own vehicles (AiExcel's VCS Vehicles Full Pack: the Polaris V8, the
@@ -3076,6 +3109,13 @@ changes); the engine is not rebuilt.
   a pack's variant of another's (the FBI Washington of the Lincoln, the Love Fist limousine of the DeVille, the Cuban
   of the Mercury) left out.
 - Weapons: Fixed Weapons VC's models and textures (`models/orthros/weapons.img`), the icons above.
+- The cards' pictures: every model of the ARSENAL, the dressing and the garage read as the game reads it at the build's
+  end (`mods.py`'s `item_problems`, beside `vehicle_problems`: the weapons' and skins' models there, their dictionaries
+  read, their vertices near — the arsenal frames a weapon by every vertex —, their meshes whole; a build that would
+  leave a card without its picture fails), and in the engine by `--scenario freepictures` below. 2026-12-01: the spiked
+  bat's card had no picture — its model (Manhunt's, by way of San Andreas) has two vertices no triangle uses, 5.8e25 m
+  away, which framed it to a speck; `weapons.py`'s compaction, which drops unused vertices, stopped at San Andreas'
+  empty mesh extension (0x253F2FD, its flag 0): no longer.
 - Pedestrians: ElChango's HD packs (African American, Latin, Japanese, "white" men and women, the Cortez crew: 81
   pedestrians replaced), their textures halved to 256 (512 without mipmaps in the packs) — and five outfits of Tommy's
   by Setogaya Jhonson (LCS suit, open outfit, smart suit, repo man, vintage suit), added to the dressing's Tommy (each
@@ -3095,7 +3135,12 @@ counted: the game's 100 and `--mods-vehicles`; the tabs `--mods-tabs` photograph
 — in a 480 x 300 window, photographed at 1280 x 720 —, left), `weapon` (`--mods-weapon` given by the arsenal: its rounds
 grow), `dressing` (`--mods-skin`'s card, worn), `fire` (the nearby cars blown up by the game's cheat), `water`; and
 `--scenario modsvehicles` — two players in the shared world: B makes an added vehicle (`garagespawn`), A sees it, the same
-model number. Photographs: `data/proof/vice-city-mods-2026-11-30/`.
+model number; `--scenario freepictures` — alone: every card's picture of the ARSENAL, the dressing, the garage and a
+Sabre's tuning made and read back (orthros_cards' survey, `cardssurvey on`: each picture's drawn pixels counted and
+the box they fill measured), none given up on, none empty or a speck, the spiked bat's card photographed, the
+garage closed after its every picture with the game going on (a card drawn wrong chosen and photographed);
+`--scenario freemap` — alone: the radar in town, the teleport's map, the inventory's, the pause menu's with Vice
+Extended's overlays, photographed. Photographs: `data/proof/vice-city-mods-2026-11-30/`, `data/proof/vice-city-native-map-2026-12-01/`.
 2026-11-30 (a loaded machine: 0.1 to 5 frames a second, a run 10 to 26 minutes): the free mode's "Continue" on the game
 completed at 100 % with the mods (the city in 19-22 s), the mansion, the HUD and radar, the teleport's map, the garage
 (155 vehicles; the added tabs' 54 pictures made), driven: the Polaris V8 (17 km/h within the check's window), the Probe
@@ -3110,10 +3155,10 @@ opening.
 
 **Weight** (2026-11-30's build: 23 files, 97.5 MB): what the player downloads more — read at the start, about 1.1 MB
 more on the wire (compressed: `particle.txd` 1.05 MB instead of the engine's 0.27, `hud.txd` 0.09 instead of 0.02,
-`fronten2.txd` 0.28 instead of 0.11, the data files and the added vehicles' collisions a few tens of KB): about 13 s
+`fronten2.txd` the game's since 2026-12-01, the data files and the added vehicles' collisions a few tens of KB): about 13 s
 at the owner's slowest 85 KB/s; read as the game goes and loaded whole in the background, the images, about 41 MB
-compressed (the pedestrians' 24.8 — their models are 37 MB of it raw —, the vehicles' 12.5, the radar's 1.6, the
-world's 1.2, the weapons' 1.0): about 8 minutes at 85 KB/s, a model read on its own as soon as the game asks for it. `src/server/light-copies.js` knows DDS, TGA and ESM only: teaching it the TXD format would
+compressed (the pedestrians' 24.8 — their models are 37 MB of it raw —, the vehicles' 12.5, the world's 1.2, the
+weapons' 1.0; the radar's 1.6 no more since 2026-12-01): about 8 minutes at 85 KB/s, a model read on its own as soon as the game asks for it. `src/server/light-copies.js` knows DDS, TGA and ESM only: teaching it the TXD format would
 give slow links lighter dictionaries (the pedestrians' and vehicles' images are the heavy part) — not done.
 
 #### More cars
