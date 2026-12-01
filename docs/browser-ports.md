@@ -1382,7 +1382,14 @@ collision past 55,000 bytes read into a buffer of its size) on top of `-plus-r41
 they read the last 2D sprite's vertices past their buffer since the VAOs were enabled: the pink, black or green far
 water, shadows, wakes, tyre marks —; `setAddressU/V`'s cache test the right way) on top of `-plus-r42`'s (2026-12-01); no
 change to the version's files. Checked as built: `freewater` 5/5 (no draw reading past its buffers), `freevehicles`
-12/12, `freesaves` 17/17.
+12/12, `freesaves` 17/17. The six planes of `planes.json` (7700-7705) were installed on it as data only
+(`build/2026-12-01-r43-planes/`).
+
+`revc-web-e312f97-plus-r44` adds `revc-orthros-boats-waterline.patch` (the added boats' water masks — each hull's
+outline 0.3 m over its waterline, computed by `mods.py`'s `boat_water_mask` into `vehicles.dat`, drawn by
+`CBoat::RenderWaterOutPolys` as the game's own rectangles) on top of `-plus-r43`'s (2026-12-01), with
+`build/2026-12-01-r43-boats-mask/` (the jet-ski raised; the waterline check). Checked as built: `freewaterline` (the police Reefer, the
+Yola) 5/5, `freesaves` 17/17.
 
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
@@ -2056,7 +2063,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r43` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r44` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
