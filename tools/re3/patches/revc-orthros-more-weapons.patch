@@ -1,0 +1,41 @@
+diff --git a/src/extras/orthros_weapons.cpp b/src/extras/orthros_weapons.cpp
+index c420a0a9..df4402c1 100644
+--- a/src/extras/orthros_weapons.cpp
++++ b/src/extras/orthros_weapons.cpp
+@@ -469,6 +469,28 @@ LoadOrthrosWeaponModels()
+ 	});
+ }
+ 
++// (a weapon thrown as one of the game's — a grenade, a remote charge, tear gas, a molotov: its own model in flight,
++// ThrownModel —: its model collides as the game's projectile does, with the collision models/coll/weapons.col gives the
++// game's — the IDE's weap lines and Orthros' models have CTempColModels::ms_colModelWeapon, without a sphere: a satchel
++// charge or an RGD-5 went through the ground, walls and peds, and went off in the air at its fuse's end). Shared, not
++// owned: the game's model keeps it)
++static void
++ThrownCollision(int32 type)
++{
++	int32 game;
++	switch (BaseWeaponType(type)) {
++	case WEAPONTYPE_GRENADE:
++	case WEAPONTYPE_DETONATOR_GRENADE: game = MI_GRENADE; break;
++	case WEAPONTYPE_TEARGAS: game = MI_TEARGAS; break;
++	case WEAPONTYPE_MOLOTOV: game = MI_MOLOTOV; break;
++	default: return;
++	}
++	CBaseModelInfo *mi = CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo((eWeaponType)type)->m_nModelId);
++	CBaseModelInfo *from = CModelInfo::GetModelInfo(game);
++	if (mi && from && from->GetColModel() && from->GetColModel()->numSpheres > 0 && mi->GetColModel() != from->GetColModel())
++		mi->SetColModel(from->GetColModel(), false);
++}
++
+ // (a weapon's own figures, from the game's weapon.dat columns: CWeaponInfo::LoadWeaponData's)
+ static bool
+ ReadWeaponColumns(char **col, CWeaponInfo *info, int32 type)
+@@ -580,6 +602,7 @@ LoadOrthrosWeapons()
+ 			OrthrosWeaponBase[type] = OrthrosWeaponSound[type] = WEAPONTYPE_UNARMED;
+ 			return;
+ 		}
++		ThrownCollision(type);
+ 		// (its id: the checks' and WeaponNamed's, its weapon.dat name in lower case)
+ 		int32 k = 0;
+ 		for (; words[1][k] && k < (int32)sizeof(w.id) - 1; k++)

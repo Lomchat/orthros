@@ -123,8 +123,8 @@
 //   moreweapons the weapons added on 2026-12-01 (types 100-118: the owner's list and GTA V's; needs --admins): A's arsenal
 //               offers them, each picked has its model read (none failed), the cards of their extensions (mods, Paranoia 2,
 //               GTA V) photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5
-//               thrown (fire) kills or hurts a ped made 5 m ahead of A, B told of it; a bayonet at arm's length, a real click,
-//               hurts B; the HUD's drawn icon (a GTA V weapon's) photographed
+//               thrown at B (fire): B told of it in flight and of its blast, at B, hurt; a bayonet at arm's length, a real
+//               click, hurts B; the HUD's drawn icon (a GTA V weapon's) photographed
 //   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
 //               car of its own on Ocean Drive — with --lang en,fr A's page in English, B's in French —, the figure shown
 //               at 0 at a stop, in its page's unit (mph, km/h), none on foot; its entry in B's Display page
@@ -2691,8 +2691,8 @@ async function main() {
       async moreweapons() {
         // (the weapons added on 2026-12-01 — the owner's list and GTA V's, types 100 and up —: the arsenal offers them,
         // each one picked there has its model read — none failed —, the cards of the three extensions they come from
-        // photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5 thrown at a ped
-        // made 5 m ahead of A: the ped killed or hurt by its blast, B told of the projectile or the blast; a bayonet at arm's
+        // photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5 thrown at
+        // B: B told of the grenade in flight and of its blast, at B, hurt by it; a bayonet at arm's
         // length, a real click: B hurt; the HUD's drawn icon photographed)
         if (!o.admins) return skip('moreweapons', 'the weapons added on 2026-12-01', 'needs --admins (the test commands: tp, spawn, fire, look)');
         const C = (s) => s?.combat ?? {};
@@ -2731,6 +2731,8 @@ async function main() {
         // (at the owner's size — the filter's list whole —: each extension the added ones come from, its cards from the
         // top and from the end)
         await A.page.setViewportSize({ width: 1280, height: 720 });
+        const u0 = (await A.read())?._page?.updates ?? 0, screen0 = arsenalOf(await A.read())?.screen?.[0];
+        await until(A, 120000, (s) => (s?._page?.updates ?? 0) >= u0 + 3 && arsenalOf(s)?.screen?.[0] !== screen0 && gridReady(arsenalOf)(s));
         const filtered = {};
         for (const ext of ['mods', 'paranoia2', 'gtav']) {
           const f = await pickFilter(A, arsenalOf, ext);
@@ -2759,23 +2761,32 @@ async function main() {
         const shot = await shootUntil(A, B, (s) => s?.health < hp0 || dead(s), 20);
         await check('moreweapons', 'its bullets hurt B', shot.ok, { shots: shot.shots, health: [hp0, shot.state?.health] });
         await healed();
-        // -- the RGD-5: thrown at a ped made 5 m ahead of A (B out of the way, 25 m north): a throw goes where the player
-        // faces — no crosshair with a grenade in hand —, about 12 m, its blast reaching the ped
-        await B.cmd(tpCommand(offset(PLACES.hotel, 0, 25)));
-        await until(B, 60000, (s) => distance(s?.pos, offset(PLACES.hotel, 0, 25)) < 4);
-        const nade = await give(A, 'rgd5');
-        await A.cmd('spawn civ');
-        const sp = nade.ok ? await until(A, 90000, (s) => C(s).spawned && !C(s).spawned.dead) : { ok: false };
-        if (await check('moreweapons', 'RGD-5 grenades given, a ped made 5 m ahead of A', nade.ok && sp.ok,
-          { type: typeOf.rgd5, spawned: C(sp.state).spawned ?? null, A: vec(sp.state?.pos) })) {
-          const t = C(sp.state).spawned, b0 = C(await B.read()).seen ?? {}, n0 = carried(await A.read(), typeOf.rgd5);
-          await A.cmd('fire');
-          const boom = await until(A, 90000, (s) => C(s).spawned?.dead === true || (C(s).spawned?.health ?? t.health) < t.health || !C(s).spawned);
-          const told = await until(B, 30000, (s) => (C(s).seen?.projectiles ?? 0) > (b0.projectiles ?? 0) || (C(s).seen?.explosions ?? 0) > (b0.explosions ?? 0));
-          await check('moreweapons', 'an RGD-5 thrown (`fire`): the ped killed or hurt by its blast, one grenade less, B told of it',
-            boom.ok && told.ok && carried(boom.state, typeOf.rgd5) < n0,
-            { lastFire: C(boom.state).lastFire ?? null, spawned: C(boom.state).spawned ?? null, grenades: [n0, carried(boom.state, typeOf.rgd5)], Bseen: C(told.state).seen ?? null });
+        // -- the RGD-5: thrown at B 7 m ahead of A (`fire <B>`: A turned to B, a throw where A faces — a ped near A would run
+        // from it —): one grenade less, B told of the grenade in flight and of its blast (the game's grenade's), which B's
+        // engine replays — the grenade stopped by B or the ground as the game's is (revc-orthros-more-weapons.patch: its
+        // model collides as the game's grenade's), B hurt — (before the patch: its blast 32.5 m from B, B unhurt; the game's
+        // grenade thrown the same way 1 m from B, B hurt by 82.5 as the RGD-5 now)
+        async function throwAtB(label, arm, carriedOf) {
+          await A.cmd(tpCommand(PLACES.hotel));
+          await B.cmd(tpCommand(offset(PLACES.hotel, 7)));
+          const placed = await untilBoth(60000, (a, b) => distance(a?.pos, PLACES.hotel) < 2 && distance(b?.pos, offset(PLACES.hotel, 7)) < 2);
+          const armed = await arm();
+          if (!await check('moreweapons', `${label} in A's hand, B 7 m ahead of A`, armed && placed.ok, { A: vec(placed.a?.pos), B: vec(placed.b?.pos) })) return null;
+          const b0 = await B.read(), seen0 = C(b0).seen ?? {}, hb = b0?.health, n0 = carriedOf(await A.read());
+          // (turned to B first: a throw leaves along the ped's matrix, which follows its heading at its next frames)
+          await A.cmd(`aim ${B.slot}`);
+          const u0 = (await A.read())?._page?.updates ?? 0;
+          await until(A, 30000, (s) => (s?._page?.updates ?? 0) >= u0 + 6);
+          await A.cmd(`fire ${B.slot}`);
+          const thrown = await until(A, 30000, (s) => carriedOf(s) < n0);
+          const told = await until(B, 60000, (s) => (C(s).seen?.projectiles ?? 0) > (seen0.projectiles ?? 0) && (C(s).seen?.explosions ?? 0) > (seen0.explosions ?? 0));
+          const hurt = await until(B, 30000, (s) => (Number.isFinite(s?.health) && s.health < hb) || dead(s));
+          return { thrown, told, hurt, n0, hb, blast: C(told.state).lastBlast ?? null };
         }
+        const r1 = await throwAtB('RGD-5 grenades', async () => (await give(A, 'rgd5')).ok, (s) => carried(s, typeOf.rgd5));
+        if (r1) await check('moreweapons', 'an RGD-5 thrown at B (`fire`): one grenade less, B told of it in flight and of its blast (a grenade\'s, at B), B hurt',
+          r1.thrown.ok && r1.told.ok && r1.blast?.type === 0 && r1.blast?.dist < 5 && r1.hurt.ok,
+          { grenades: [r1.n0, carried(r1.thrown.state, typeOf.rgd5)], Bseen: C(r1.told.state).seen ?? null, blast: r1.blast, health: [r1.hb, r1.hurt.state?.health] });
         await A.cmd('look off');
         await healed();
         // -- the bayonet: A at arm's length from B (back near A), a real click

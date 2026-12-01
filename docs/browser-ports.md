@@ -1464,6 +1464,28 @@ downloaded by the page, a PNG; P again closed; the pause menu's row), `--scenari
 world: the world going on, A held still, the sky's and character's tabs left out, A hurt: closed), `freesaves` 16/16;
 `data/proof/vice-city-vext-rest3-2026-12-01/`.
 
+`revc-orthros-more-weapons.patch` (2026-12-01, the owner's "oui, go" for the weapons D149 left out) applies after
+`-plus-r37`'s thirty-eight patches (checked on fresh copies of the pinned sources, after `-plus-r35`'s too; first written
+over `-plus-r34`'s): an Orthros weapon thrown as one of the
+game's — a grenade, a remote charge, tear gas, a molotov — flies with its own model (`ThrownModel`), and that model
+had no collision: Orthros' models are made as the IDE's `weap` lines make the game's, with
+`CTempColModels::ms_colModelWeapon` (a bounding sphere, no sphere to collide with), the game's thrown ones taking
+theirs from `models/coll/weapons.col` (loaded with `default.dat`, before Orthros' models exist: a mods' `COLFILE` cannot
+name them). An RGD-5 or a satchel charge went through the ground, walls and peds and went off in the air at its fuse's
+end, some 35 m ahead (`moreweapons` before the patch: its blast 32.5 m from B, B unhurt; the game's grenade thrown the
+same way 1 m from B; with it, the RGD-5's 0.9 m from B, B hurt by 82.5 as by the game's). `OrthrosExtras::ThrownCollision` (in `LoadOrthrosWeapons`, its base known) gives such a model the
+collision of the game's projectile of its base (`MI_GRENADE` for grenades and remote charges, `MI_TEARGAS`,
+`MI_MOLOTOV`), shared, not owned. The other weapons are unchanged. The 19 weapons themselves are data (`new-weapons.json`,
+`weapons.py`), in the mods' folder `data/installers/vice-city-mods/build/2026-12-01-r35-more-weapons/` (main's recipe,
+the same at `-plus-r35` and `-plus-r37`: beside the weapons' files, the game's own map back). Checked on a dev build
+(`-plus-r37`'s patches and this one; scratch server, SwiftShader at a few frames a second, 640 × 360) with that folder:
+`mmo-check --scenario moreweapons --admins` 15/15 in 184 s (the arsenal's 100 weapons, each added one's card and
+picture made, none failed; filtered by Mod, Paranoia 2 and GTA V, photographed; a silenced AKS-74U seen in A's hand by
+B, its bullets hurt B; an RGD-5 thrown at B, its blast 0.9 m from B, B hurt; a bayonet's real click hurts B),
+`freenewweapons` 15/15 in 185 s, `freesaves` 18/18 in 203 s; earlier on `-plus-r34` with it (`moreweapons` 17/17 in
+594 s, `freenewweapons` 15/15, `freesaves` 17/17) and without it (all but the RGD-5's blast);
+`data/proof/vice-city-more-weapons-2026-12-01/`. Not yet in a release.
+
 `revc-orthros-story-save-anywhere.patch` (2026-12-01, the owner's "oui") applies after `-plus-r33`'s thirty-five
 patches (checked on a fresh copy of the pinned sources): the story saved anywhere — the free mode's pause menu row
 "Save Game" (`OrthrosExtras::SetPauseSaveEntry`, its save screen through `m_bActivateSaveMenu`, `C_PcSave::SaveSlot`
@@ -2337,7 +2359,7 @@ the page starts it as any re3 version (no `modes`).
   its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
   cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
 - **Orthros' weapons** (`revc-orthros-new-weapons.patch`, 2026-11-30, the owner: "oui toutes les armes, go"): 71
-  weapons beyond the game's 37 (52, then 19 more on 2026-12-01 — data only, no engine change —), from mods' models (the `weapons` section of the mods' recipe, its fragment `tools/re3/mods/new-weapons.json`, built by
+  weapons beyond the game's 37 (52, then 19 more on 2026-12-01 — data, and `revc-orthros-more-weapons.patch` for thrown ones' collisions —), from mods' models (the `weapons` section of the mods' recipe, its fragment `tools/re3/mods/new-weapons.json`, built by
   `tools/re3/weapons.py` through the mods' tool:
   "Orthros' weapons' data" below), each one a weapon type of its own (48 and up, after the game's special types —
   health, armour… any weapon —; a byte in saves and the shared world) with its own `CWeaponInfo` — its figures, model,
@@ -2358,7 +2380,7 @@ the page starts it as any re3 version (no `modes`).
   Steyr AUG, AS Val, OTs-14 Groza, SKS, country rifle, musket; AK-74, AKMS, special carbine), sniper rifles (SVD, VSS
   Vintorez, M21; Mosin-Nagant, heavy sniper), heavy weapons (M249, PKM, RPG-7, M72 LAW, heat-seeking launcher, grenade
   launcher; RPD, PKP Pecheneg), satchel charges and RGD-5 grenades (thrown as the game's grenade, their own model in
-  flight), a fire extinguisher, and 18 melee weapons (fire axe, chisel, hockey stick, crowbar, shovel, cane, pool cue,
+  flight, colliding as its model does — `revc-orthros-more-weapons.patch` —), a fire extinguisher, and 18 melee weapons (fire axe, chisel, hockey stick, crowbar, shovel, cane, pool cue,
   flowers, two dildos, two vibrators — hidden —, butterfly knife, switchblade, dagger, throwing knife, stun gun, spiked
   bat, bayonet). The 19 of 2026-12-01 (the owner: the ones D149 left out — "oui, go") come from the Soviet weapons' pack
   (art29: Mosin-Nagant, AK-74, AKMS, AKS-74U, APS, Makarov, RPD, TT-33), Paranoia 2's (PKP, RGD-5, bayonet) and GTA V's
