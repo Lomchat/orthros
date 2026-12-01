@@ -1472,6 +1472,27 @@ its reason shown; in Ocean Drive, saved over its first slot; the page reloaded, 
 he was saved, the clock as it was), `storyautosave` 6/6, `freesaves` 16/16;
 `data/proof/vice-city-story-save-anywhere-2026-12-01/`.
 
+`revc-orthros-water-loadmenu.patch` (2026-12-01, the owner's two wishes) applies after `-plus-r34`'s thirty-six patches
+(checked on a fresh copy of the pinned sources). **The water far off**: the owner saw, by day near Starfish Island, a
+pink and white sheet where the water should be beyond the quay's; here, from the bay, black and olive slabs. re3 draws
+the PS2's water (`config.h` leaves `PC_WATER` out): its far polygons, 64 to 256 m a side, repeat the water's texture
+2 to 8 times (UVs up to 8) and bind its raster through the render state (`CWaterLevel::RenderWater`,
+`RenderTransparentWater`) without its addressing; librw binds a raster with the state's addressing — whatever the last
+texture drawn left (`gl3device.cpp`'s `setRasterStage`) —, so after a texture made to clamp the water's edge pixels
+were stretched over the far water, its colour the last texture's and the view's. Fixed in the engine, not the data: the
+water's addressing set to wrap before its raster is bound (`WaterLevel.cpp`, under `ORTHROS_EXTRAS`); the test command
+`waterwrap 0` leaves it as before, for a photograph of both at the same place (`--scenario freewater`,
+`MMO_WATER_AB=1`). The mods' files are not its cause: `particle.txd` and its water textures (`waterclear256`,
+`waterreflection2`, `sandywater`, `waterwake`) are the same before the first Vice Extended lot
+(`build/2026-11-30-r30-equipped/`) and since, every one wrapped; `mods.py check` reads the files, the state of a frame
+is not theirs — nothing for it to find. **Load in either mode**: the main menu's and the pause menu's load and delete
+pages for both modes (the free mode's page gone, "The free mode" below); the slots' rows drawn by their own slot, not
+their rank (`CMenuManager::PrintMenu`: the selector above them). The mods' folder is unchanged
+(`build/2026-11-30-r32-vext-rest3/`). Checked on dev builds (scratch server, SwiftShader at 0-3 frames a second):
+`mmo-check --scenario freewater` with `MMO_WATER_AB=1` (1280 × 720: off Ocean Beach and in the bay, before — pink and
+white or black sheets far off — and after: water), `--scenario loadmodes` 5/5 in 44 s, `freesaves` 17/17 and
+`storysaveanywhere` 9/9 on the new menu; `data/proof/vice-city-water-loadmenu-2026-12-01/`.
+
 `revc-orthros-cards-collections.patch` (2026-11-30) applies after `-plus-r29`'s thirty-one patches (`-plus-r30`; written after `-plus-r28`'s, checked on a fresh copy
 of the pinned sources, built; first written over `-plus-r26`'s, rebased on the new weapons' and the tuning's): the
 owner's wishes of 2026-11-30 for every grid — favourites, extensions, kinds by
@@ -2779,15 +2800,19 @@ the page starts it as any re3 version (no `modes`).
   plus-r21's 23 patches (the mods merged, Vice Extended's aiming before it): freeplanes biplane + Hydra 12/12 (84 s; the
   first try's approach overshot into the sea, a lower circuit since), quad 7/7 (114 s), `freesaves` 17/17 (179 s).
   Photographs and clips: `data/proof/vice-city-special-vehicles-2026-11-30/`.
-- **The free mode**, a game of its own in the main menu: "Free Mode" ("Mode libre") between "Start Game" and
-  "Options", its page as the start page is the story's (`MENUPAGE_FREE_MODE`, defined as the game's own pages are):
-  "Continue" (its most recent save; the first time, the game completed at 100 %), "New Free Game" (the game completed
-  at 100 %, `orthros/freemode.b` from the version folder, loaded as it is — checksum and level read as a slot's), "Load
-  Game" and "Delete Game" (the game's own pages, on its saves, back to its page), "Back". The game completed at 100 %:
-  the whole city open, every property bought with its income, everything unlocked (200 health and armour, the rewards
-  at the mansion). Its saves are files of their own, `userfiles/GTAVCfree<n>.b` (the story's stay `GTAVCsf<n>.b`, in
-  the same profile); back on the story's start page, the lists are the story's again. A game started from them is a
-  free one: its pause menu has "Save Game" (the game's own text, `GMSAVE`; a story game's too since
+- **The free mode**, a game of its own. Since `revc-orthros-water-loadmenu.patch` (the owner's wish, 2026-12-01: from a
+  free game, "Load Game" listed only the story's saves) the main menu has one way for both modes: "Continue" (the latest
+  game of either mode — the story's autosave too —, greyed without any), "New Game" (its page, `MENUPAGE_FREE_MODE`:
+  "Story Mode" — the game's new game — or "Free Mode" — the game completed at 100 %, `orthros/freemode.b` from the
+  version folder, loaded as it is, checksum and level read as a slot's —), "Load Game" and "Delete Game" (the game's own
+  pages, a selector above their slots, "Saves: Story Mode / Free Mode" — Left, Right, Enter or a click —, opened on the
+  mode being played, else the latest game's; a game loaded is of its list's mode), "Multiplayer", "Options", "Quit";
+  the pause menu's "Start New Game" page has the same "New Game", "Load Game" and "Delete Game" (the free mode's own
+  page, its "Continue", "New Free Game", "Load Game" and "Delete Game", is gone: `OrthrosExtras::ContinuePress`,
+  `LoadPress`, `DeletePress`, `SavesModePress`, `ListsFor`). The game completed at 100 %: the whole city open, every
+  property bought with its income, everything unlocked (200 health and armour, the rewards at the mansion). Its saves are
+  files of their own, `userfiles/GTAVCfree<n>.b` (the story's stay `GTAVCsf<n>.b`, in the same profile). A game started
+  from them is a free one: its pause menu has "Save Game" (the game's own text, `GMSAVE`; a story game's too since
   `revc-orthros-story-save-anywhere.patch`, its own rules below): a safe house's save
   screen anywhere, except during a mission (greyed out: its script would be saved half way), without the six hours a
   safe house's save lets pass; a safe house's save and a mission's quick save (retry) go to its files too. The texts
@@ -2796,9 +2821,10 @@ the page starts it as any re3 version (no `modes`).
   above); `tools/re3/mmo-check.mjs --scenario freesaves` (a signed-in QA account) checks it as the owner plays: out of
   the mansion (`teleport 0`), the weather forced by a cheat (the saved game's mark), the pause menu's "Save Game" in
   the first slot, the save in IndexedDB at once (its bytes), the page reloaded at once: the save back among the
-  engine's files, "Continue" on it (its weather and place, not the game completed at 100 %), and after another reload
-  "Load Game" listing it (its first row loads it). About a minute once the account has a free save (an earlier run's:
-  "Continue" starts on it); its first run on an account takes minutes — the game completed at 100 % starts in the
+  engine's files, the main menu's "Continue" on it (its weather and place, not the game completed at 100 %), and after
+  another reload "Load Game" listing it, its selector on Free Mode (its first slot loads it); `--scenario loadmodes`: a
+  free game loaded from the main menu's "Load Game", then a story game from that free game's pause menu (its selector
+  opened on Free Mode, switched to Story Mode). Its first run on an account takes minutes — the game completed at 100 % starts in the
   mansion, a frame every few seconds here, and neither the teleport nor the pause menu is let in before its fade-in
   ends. 2026-11-29: 16/16 in 60 s; the same check on the previous page code failed as the owner saw (the save missing
   from IndexedDB 2 s after it was written, gone after the reload, "Continue" on the game completed at 100 %, nothing

@@ -1,0 +1,556 @@
+diff --git a/src/core/Frontend.cpp b/src/core/Frontend.cpp
+index 9f74ad39..6c2d3393 100644
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -1278,15 +1278,17 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
+ #endif
+ 				if (aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot >= SAVESLOT_1 && aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot <= SAVESLOT_8) {
+ 					CFont::SetRightJustifyOff();
++					// (the row's own slot, not its rank: Orthros' load and delete pages have their selector above the slots)
++					const int slot = aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot - SAVESLOT_1;
+ 
+ 					leftText = nil;
+-					if (Slots[i] == SLOT_OK) {
+-						leftText = GetNameOfSavedGame(i);
+-						rightText = GetSavedGameDateAndTime(i);
++					if (Slots[slot] == SLOT_OK) {
++						leftText = GetNameOfSavedGame(slot);
++						rightText = GetSavedGameDateAndTime(slot);
+ 					}
+ 
+ 					if (!leftText || leftText[0] == '\0') {
+-						sprintf(gString, "FEM_SL%d", i + 1);
++						sprintf(gString, "FEM_SL%d", slot + 1);
+ 						leftText = TheText.Get(gString);
+ 					}
+ 				} else {
+diff --git a/src/core/MenuScreensCustom.cpp b/src/core/MenuScreensCustom.cpp
+index 34c32ff2..377ea4c9 100644
+--- a/src/core/MenuScreensCustom.cpp
++++ b/src/core/MenuScreensCustom.cpp
+@@ -416,9 +416,15 @@ CMenuScreenCustom aScreens[] = {
+ 
+ 	// MENUPAGE_NEW_GAME = 1
+ 	{ "FEP_STG", MENUPAGE_NONE, nil, nil,
++#ifdef ORTHROS_EXTRAS // (a new game of either mode; the saves of either: the selector)
++		MENUACTION_CHANGEMENU, "FES_NGA", {nil, SAVESLOT_NONE, MENUPAGE_FREE_MODE}, 320, 155, MENUALIGN_CENTER,
++		MENUACTION_CFO_DYNAMIC, "FES_LOA", { new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::LoadPress) }, 0, 0, MENUALIGN_CENTER,
++		MENUACTION_CFO_DYNAMIC, "FES_DEL", { new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::DeletePress) }, 0, 0, MENUALIGN_CENTER,
++#else
+ 		MENUACTION_CHANGEMENU, "FES_NGA", {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD}, 320, 155, MENUALIGN_CENTER,
+ 		MENUACTION_CHANGEMENU, "FES_LOA",  {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_LOAD_SLOT}, 0, 0, MENUALIGN_CENTER,
+ 		MENUACTION_CHANGEMENU, "FES_DEL", {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_DELETE_SLOT}, 0, 0, MENUALIGN_CENTER,
++#endif
+ 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, 0}, 0, 0, MENUALIGN_CENTER,
+ 	},
+ 
+@@ -523,15 +529,26 @@ CMenuScreenCustom aScreens[] = {
+ 	},
+ 
+ 	// MENUPAGE_NEW_GAME_RELOAD = 7
++#ifdef ORTHROS_EXTRAS // (reached from the new game's page: Story Mode)
++	{ "FES_NGA", MENUPAGE_FREE_MODE, nil, nil,
++		MENUACTION_LABEL,		"FESZ_QR",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
++		MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,	MENUPAGE_FREE_MODE}, 320, 200, MENUALIGN_CENTER,
++#else
+ 	{ "FES_NGA", MENUPAGE_NEW_GAME, nil, nil,
+ 		MENUACTION_LABEL,		"FESZ_QR",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
+ 		MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 200, MENUALIGN_CENTER,
++#endif
+ 		MENUACTION_NEWGAME,		"FEM_YES",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME_RELOAD}, 320, 225, MENUALIGN_CENTER,
+ 	},
+ 
+ 	// MENUPAGE_CHOOSE_LOAD_SLOT = 8
+ 	{ "FET_LG", MENUPAGE_NEW_GAME, nil, nil,
++#ifdef ORTHROS_EXTRAS // (Orthros: the mode whose saves are listed - Story Mode / Free Mode -, Left, Right, Enter or a click)
++		MENUACTION_CFO_DYNAMIC,	"ORT_SMO",	{ new CCFODynamic(nil, nil, nil, OrthrosExtras::SavesModeDraw, OrthrosExtras::SavesModePress) }, 40, 90, MENUALIGN_LEFT,
++		MENUACTION_CHECKSAVE,	"FEM_SL1", {nil, SAVESLOT_1,		0}, 0, 0, MENUALIGN_LEFT,
++#else
+ 		MENUACTION_CHECKSAVE,	"FEM_SL1", {nil, SAVESLOT_1,		0}, 40, 90, MENUALIGN_LEFT,
++#endif
+ 		MENUACTION_CHECKSAVE,	"FEM_SL2", {nil, SAVESLOT_2,		0}, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_CHECKSAVE,	"FEM_SL3", {nil, SAVESLOT_3,		0}, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_CHECKSAVE,	"FEM_SL4", {nil, SAVESLOT_4,		0}, 0, 0, MENUALIGN_LEFT,
+@@ -547,7 +564,12 @@ CMenuScreenCustom aScreens[] = {
+ 
+ 	// MENUPAGE_CHOOSE_DELETE_SLOT = 9
+ 	{ "FES_DEL", MENUPAGE_NEW_GAME, nil, nil,
+-		MENUACTION_CHECKSAVE,	"FEM_SL1",	{nil, SAVESLOT_1,		0}, 40, 90, MENUALIGN_LEFT,
++#ifdef ORTHROS_EXTRAS // (Orthros: the mode whose saves are listed - Story Mode / Free Mode -, Left, Right, Enter or a click)
++		MENUACTION_CFO_DYNAMIC,	"ORT_SMO",	{ new CCFODynamic(nil, nil, nil, OrthrosExtras::SavesModeDraw, OrthrosExtras::SavesModePress) }, 40, 90, MENUALIGN_LEFT,
++		MENUACTION_CHECKSAVE,	"FEM_SL1", {nil, SAVESLOT_1,		0}, 0, 0, MENUALIGN_LEFT,
++#else
++		MENUACTION_CHECKSAVE,	"FEM_SL1", {nil, SAVESLOT_1,		0}, 40, 90, MENUALIGN_LEFT,
++#endif
+ 		MENUACTION_CHECKSAVE,	"FEM_SL2",	{nil, SAVESLOT_2,		0}, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_CHECKSAVE,	"FEM_SL3",	{nil, SAVESLOT_3,		0}, 0, 0, MENUALIGN_LEFT,
+ 		MENUACTION_CHECKSAVE,	"FEM_SL4",	{nil, SAVESLOT_4,		0}, 0, 0, MENUALIGN_LEFT,
+@@ -711,10 +733,16 @@ CMenuScreenCustom aScreens[] = {
+ 
+ 	// MENUPAGE_START_MENU = 29
+ 	{ "FEM_MM", MENUPAGE_DISABLED, nil, nil,
+-		  MENUACTION_CHANGEMENU,	"FEP_STG",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 170, MENUALIGN_CENTER,
+ #ifdef ORTHROS_EXTRAS
+-		  MENUACTION_CHANGEMENU,	"ORT_FRE",	{nil, SAVESLOT_NONE,	MENUPAGE_FREE_MODE}, 0, 0, MENUALIGN_CENTER,
++		// (Orthros: one way for both modes - the latest game, a new one of either mode, the saves of either: the selector on
++		// their pages -, then the shared world; orthros_extras.h)
++		  MENUACTION_CFO_DYNAMIC,	"ORT_CON",	{ new CCFODynamic(nil, nil, nil, OrthrosExtras::ContinueDraw, OrthrosExtras::ContinuePress) }, 320, 150, MENUALIGN_CENTER,
++		  MENUACTION_CHANGEMENU,	"FES_NGA",	{nil, SAVESLOT_NONE,	MENUPAGE_FREE_MODE}, 0, 0, MENUALIGN_CENTER,
++		  MENUACTION_CFO_DYNAMIC,	"FES_LOA",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::LoadPress) }, 0, 0, MENUALIGN_CENTER,
++		  MENUACTION_CFO_DYNAMIC,	"FES_DEL",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::DeletePress) }, 0, 0, MENUALIGN_CENTER,
+ 		  MENUACTION_CHANGEMENU,	"ORT_MP",	{nil, SAVESLOT_NONE,	MENUPAGE_MMO_CHARACTERS}, 0, 0, MENUALIGN_CENTER,
++#else
++		  MENUACTION_CHANGEMENU,	"FEP_STG",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 170, MENUALIGN_CENTER,
+ #endif
+ 		  MENUACTION_CHANGEMENU,	"FEP_OPT",	{nil, SAVESLOT_NONE,	MENUPAGE_OPTIONS}, 0, 0, MENUALIGN_CENTER,
+ 		  MENUACTION_CHANGEMENU,	"FEP_QUI",	{nil, SAVESLOT_NONE,	MENUPAGE_EXIT}, 0, 0, MENUALIGN_CENTER,
+@@ -889,12 +917,11 @@ CMenuScreenCustom aScreens[] = {
+ #endif
+ 
+ #ifdef ORTHROS_EXTRAS
+-	// MENUPAGE_FREE_MODE: Orthros' free mode, as the start page is the story's
+-	{ "ORT_FRE", MENUPAGE_START_MENU, nil, nil,
+-		MENUACTION_CFO_DYNAMIC,	"ORT_CON",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::FreeModeContinuePress) }, 320, 155, MENUALIGN_CENTER,
+-		MENUACTION_CFO_DYNAMIC,	"ORT_NEW",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::FreeModeNewPress) }, 0, 0, MENUALIGN_CENTER,
+-		MENUACTION_CFO_DYNAMIC,	"FES_LOA",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::FreeModeLoadPress) }, 0, 0, MENUALIGN_CENTER,
+-		MENUACTION_CFO_DYNAMIC,	"FES_DEL",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::FreeModeDeletePress) }, 0, 0, MENUALIGN_CENTER,
++	// MENUPAGE_FREE_MODE: Orthros' new game's page - Story Mode, Free Mode - (the free mode's own page before: its Continue,
++	// Load and Delete are the main menu's for both modes now, orthros_extras.h)
++	{ "FES_NGA", MENUPAGE_START_MENU, nil, nil, // (its "Back": the main menu's or the pause menu's page, ScreenChanged)
++		MENUACTION_CHANGEMENU,	"ORT_STO",	{nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD}, 320, 155, MENUALIGN_CENTER,
++		MENUACTION_CFO_DYNAMIC,	"ORT_FRE",	{ new CCFODynamic(nil, nil, nil, nil, OrthrosExtras::FreeModeNewPress) }, 0, 0, MENUALIGN_CENTER,
+ 		MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE, 0}, 0, 0, MENUALIGN_CENTER,
+ 	},
+ 
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 5d6001aa..53782461 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -27,6 +27,7 @@
+ #include "mmo_internal.h"
+ #include "World.h"
+ #include "Clock.h"
++#include "DMAudio.h"
+ #include "Game.h"
+ #include "Camera.h"
+ #include "CutsceneMgr.h"
+@@ -43,6 +44,8 @@ bool bFreeMode;
+ // ---------------------------------------------------------------- the free mode's saves
+ // (the save files the game's lists and its saves use now: the free mode's when its page or its game asked for them)
+ static bool freeSaves;
++// (the latest game of the two modes - its mode, its slot, the story's autosave too -, read again as the main menu opens)
++static struct { bool known, any, free; int slot; } latest;
+ 
+ bool
+ UsingFreeSaves()
+@@ -122,6 +125,8 @@ Text(const char *key)
+ 		{ "ORT_LMP", "Leave Multiplayer", "Quitter le multijoueur" },
+ 		{ "ORT_CON", "Continue", "Continuer" },
+ 		{ "ORT_NEW", "New Free Game", "Nouvelle partie libre" },
++		{ "ORT_STO", "Story Mode", "Mode histoire" },
++		{ "ORT_SMO", "Saves", "Parties" },
+ 		{ "ORT_SPD", "Speedometer", "Compteur de vitesse" },
+ 	};
+ 	static wchar buffers[ARRAY_SIZE(texts)][2][48];
+@@ -1065,10 +1070,12 @@ LetModelGo(int32 model, const PreviewAsked &asked)
+ }
+ 
+ // ---------------------------------------------------------------- the free mode
+-// A game of its own, chosen in the main menu ("Free Mode": its page, MENUPAGE_FREE_MODE): "Continue" starts it on the
+-// most recent of its saves, "New Free Game" on a game completed at 100 % found among the game's files
+-// (orthros/freemode.b, loaded as it is), "Load Game" and "Delete Game" are the game's own pages on its saves. Its games
+-// save anywhere from the pause menu.
++// A game of its own, started from the new game's page ("New Game": Story Mode or Free Mode, MENUPAGE_FREE_MODE) on a
++// game completed at 100 % found among the game's files (orthros/freemode.b, loaded as it is), saved in files of its own
++// (GTAVCfree<n>.b). The main menu has one way for both modes (the owner's wish, 2026-12-01): "Continue" - the latest game
++// of either -, "New Game", "Load Game" and "Delete Game" - the game's own pages, a selector above their slots for the
++// mode whose saves they list, opened on the mode being played, else the latest game's; a game loaded is of its list's
++// mode -, then the shared world. Its games save anywhere from the pause menu.
+ static const char *FREE_MODE_START = "orthros\\freemode.b";
+ static bool freeModeStart; // (the next load: that game, not a slot)
+ // (that game as the shared world's base — OrthrosMmo's session: the next load is it; the game being played is it)
+@@ -1219,6 +1226,8 @@ PauseSavePress(int8 action)
+ 	FrontEndMenuManager.m_bActivateSaveMenu = true;
+ }
+ 
++bool bWaterWrap = true;
++
+ bool
+ SavingAnywhere()
+ {
+@@ -1244,9 +1253,10 @@ SaveDebug()
+ 	const char *refusal = player ? StorySaveRefusal() : "player";
+ 	const CVector pos = player ? player->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
+ 	OrthrosMmo::DebugAppend(",\"pauseSave\":{\"row\":%s,\"free\":%s,\"refusal\":\"%s\",\"anywhere\":%s,\"pos\":[%.2f,%.2f,%.2f],"
+-	                        "\"clock\":[%d,%d],\"interior\":%d}",
++	                        "\"clock\":[%d,%d],\"interior\":%d,\"lists\":\"%s\",\"latest\":\"%s\"}",
+ 	                        row ? "true" : "false", bFreeMode ? "true" : "false", refusal ? refusal : "", savingAnywhere ? "true" : "false",
+-	                        pos.x, pos.y, pos.z, CClock::GetHours(), CClock::GetMinutes(), CGame::currArea);
++	                        pos.x, pos.y, pos.z, CClock::GetHours(), CClock::GetMinutes(), CGame::currArea, freeSaves ? "free" : "story",
++	                        !latest.known ? "" : !latest.any ? "none" : latest.free ? "free" : "story");
+ }
+ 
+ static void
+@@ -1334,8 +1344,9 @@ CheckLoad(int32 slot)
+ 		StartingGame(false, true);
+ 		return true;
+ 	}
+-	// (a mission's retry: the quick save its start made, in its game's files — the game goes on as it was)
+-	if (slot >= SLOT_COUNT) {
++	// (a mission's retry: the quick save its start made, in its game's files — the game goes on as it was; the story's
++	// autosave is a slot of its list)
++	if (slot >= SLOT_COUNT && slot != AUTOSAVE_SLOT) {
+ 		SaveMenuOpening();
+ 		if (!CheckSlotDataValid(slot))
+ 			return false;
+@@ -1355,79 +1366,182 @@ CheckLoad(int32 slot)
+ 	return true;
+ }
+ 
+-// (the game's load and delete pages, theirs again once the player is back on the story's start page)
++// (the load and delete pages' slots for a mode's saves - the story's autosave row in the story's list only, the back row
++// in its place in the free mode's -, their way back the page they were opened from)
++static int savesPage = MENUPAGE_START_MENU;
++
+ static void
+ ListsFor(bool free)
+ {
+-	const int page = free ? MENUPAGE_FREE_MODE : MENUPAGE_NEW_GAME;
+-	// (the story's autosave row, the load page's ninth: not the free mode's - its back row in its place)
+ 	{
+ 		auto &rows = aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries;
+-		static const auto autosaveRow = rows[8], backRow = rows[9]; // (copies: the page's own rows, once)
++		static int at = -1;
++		static CMenuScreenCustom::CMenuEntry autosaveRow, backRow, endRow; // (copies: the page's own rows, once)
++		if (at < 0) {
++			for (int i = 0; i + 2 < NUM_MENUROWS && at < 0; i++)
++				if (rows[i].m_SaveSlot == SAVESLOT_AUTO)
++					at = i;
++			autosaveRow = rows[at];
++			backRow = rows[at + 1];
++			endRow = rows[at + 2];
++		}
+ 		if (free) {
+-			rows[8] = backRow;
+-			rows[9] = rows[10];
++			rows[at] = backRow;
++			rows[at + 1] = endRow;
+ 		} else {
+-			rows[8] = autosaveRow;
+-			rows[9] = backRow;
++			rows[at] = autosaveRow;
++			rows[at + 1] = backRow;
+ 		}
+ 	}
+-	aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_PreviousPage = page;
+-	aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_PreviousPage = page;
+-	aScreens[MENUPAGE_DELETE_SUCCESSFUL].m_PreviousPage = page;
+-	aScreens[MENUPAGE_DELETE_SUCCESSFUL].m_aEntries[1].m_TargetMenu = page;
++	aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_PreviousPage = savesPage;
++	aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_PreviousPage = savesPage;
++	aScreens[MENUPAGE_DELETE_SUCCESSFUL].m_PreviousPage = savesPage;
++	aScreens[MENUPAGE_DELETE_SUCCESSFUL].m_aEntries[1].m_TargetMenu = savesPage;
+ 	if (freeSaves != free)
+ 		UseFreeSaves(free);
+ }
+ 
++static void
++FindLatestGame(void)
++{
++	const bool was = freeSaves;
++	SYSTEMTIME best, time;
++	latest.any = false;
++	for (int mode = 0; mode < 2; mode++) {
++		UseFreeSaves(mode == 1);
++		for (int i = 0; i < SLOT_ARRAY; i++)
++			if (i != SLOT_COUNT && Slots[i] == SLOT_OK && SlotSaveTime(i, &time) && (!latest.any || Later(time, best))) {
++				latest.any = true;
++				latest.free = mode == 1;
++				latest.slot = i;
++				best = time;
++			}
++	}
++	UseFreeSaves(was);
++	latest.known = true;
++}
++
++// (the mode the saves' selector opens on: the game being played's, else the latest game's - the story's without any)
++static bool
++CurrentMode(void)
++{
++	if (!FrontEndMenuManager.m_bGameNotLoaded && !sharedGame)
++		return bFreeMode;
++	FindLatestGame();
++	return latest.any && latest.free;
++}
++
++static void
++OpenSaves(int screen)
++{
++	savesPage = FrontEndMenuManager.m_nCurrScreen;
++	ListsFor(CurrentMode());
++	FrontEndMenuManager.SwitchToNewScreen(screen);
++}
++
+ void
+ ScreenChanged(int screen)
+ {
+-	if (screen == MENUPAGE_NEW_GAME && freeSaves)
+-		ListsFor(false);
++	if (screen == MENUPAGE_START_MENU)
++		latest.known = false;
++	// (the new game's page: back to the main menu, or the pause menu's "Start New Game" page it was opened from)
++	if (screen == MENUPAGE_FREE_MODE)
++		aScreens[MENUPAGE_FREE_MODE].m_PreviousPage = FrontEndMenuManager.m_bGameNotLoaded ? MENUPAGE_START_MENU : MENUPAGE_NEW_GAME;
+ 	OrthrosMmo::Lobby_ScreenChanged(screen);
+ }
+ 
++wchar *
++ContinueDraw(bool *disabled, bool)
++{
++	if (!latest.known)
++		FindLatestGame();
++	*disabled = !latest.any;
++	return nil;
++}
++
+ void
+-FreeModeContinuePress(int8 action)
++ContinuePress(int8 action)
+ {
+ 	if (action != FEOPTION_ACTION_SELECT)
+ 		return;
+-	ListsFor(true);
+-	const int slot = MostRecentSlot();
+-	if (slot < 0)
+-		freeModeStart = true;
+-	else
+-		FrontEndMenuManager.m_nCurrSaveSlot = slot;
++	FindLatestGame();
++	if (!latest.any)
++		return;
++	savesPage = MENUPAGE_START_MENU;
++	ListsFor(latest.free);
++	FrontEndMenuManager.m_nCurrSaveSlot = latest.slot;
+ 	FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_LOADING_IN_PROGRESS);
+ }
+ 
+ void
+-FreeModeNewPress(int8 action)
++LoadPress(int8 action)
+ {
+-	if (action != FEOPTION_ACTION_SELECT)
+-		return;
+-	ListsFor(true);
+-	freeModeStart = true;
+-	FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_LOADING_IN_PROGRESS);
++	if (action == FEOPTION_ACTION_SELECT)
++		OpenSaves(MENUPAGE_CHOOSE_LOAD_SLOT);
+ }
+ 
+ void
+-FreeModeLoadPress(int8 action)
++DeletePress(int8 action)
+ {
+-	if (action != FEOPTION_ACTION_SELECT)
++	if (action == FEOPTION_ACTION_SELECT)
++		OpenSaves(MENUPAGE_CHOOSE_DELETE_SLOT);
++}
++
++// (the saves' selector: the mode whose saves the page lists - Left, Right, Enter or a click switch it)
++wchar *
++SavesModeDraw(bool *disabled, bool)
++{
++	static wchar text[2][2][32];
++	const int lang = French() ? 1 : 0, mode = freeSaves ? 1 : 0;
++	if (text[lang][mode][0] == 0)
++		GameText(mode ? (lang ? "Mode libre" : "Free Mode") : (lang ? "Mode histoire" : "Story Mode"), text[lang][mode],
++		         ARRAY_SIZE(text[lang][mode]));
++	*disabled = false;
++	return text[lang][mode];
++}
++
++void
++SavesModePress(int8 action)
++{
++	if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
+ 		return;
+-	ListsFor(true);
+-	FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_CHOOSE_LOAD_SLOT);
++	DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
++	ListsFor(!freeSaves);
++}
++
++// (the test hook seedsave: the free mode's start copied as a mode's first save - the menus' checks without playing)
++bool
++SeedFirstSave(bool free)
++{
++	const bool was = freeSaves;
++	UseFreeSaves(free);
++	bool ok = false;
++	int in = CFileMgr::OpenFile(FREE_MODE_START, "rb");
++	if (in) {
++		static uint8 buf[256 * 1024];
++		const int n = CFileMgr::Read(in, (char *)buf, sizeof(buf));
++		CFileMgr::CloseFile(in);
++		char path[300];
++		snprintf(path, sizeof(path), "%s1.b", DefaultPCSaveFileName); // (as C_PcSave::SaveSlot names it)
++		const int out = n > 0 ? CFileMgr::OpenFile(path, "wb") : 0;
++		if (out) {
++			ok = CFileMgr::Write(out, (char *)buf, n) == n;
++			CFileMgr::CloseFile(out);
++		}
++	}
++	UseFreeSaves(was);
++	latest.known = false;
++	return ok;
+ }
+ 
+ void
+-FreeModeDeletePress(int8 action)
++FreeModeNewPress(int8 action)
+ {
+ 	if (action != FEOPTION_ACTION_SELECT)
+ 		return;
+ 	ListsFor(true);
+-	FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_CHOOSE_DELETE_SLOT);
++	freeModeStart = true;
++	FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_LOADING_IN_PROGRESS);
+ }
+ 
+ // ---------------------------------------------------------------- the shared world's base
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index fab81a09..b6f6bb8f 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -20,9 +20,10 @@
+ //     range and rate of fire from the game's data, a kind's tab above, sorted by name or a figure —; the one under
+ //     the mouse turning, the one chosen given to the player;
+ //   - the GODMODE code (orthros_godmode.cpp): the player invincible, the vehicle he is in undamaged; typed again: off;
+-//   - the free mode, a game of its own chosen in the main menu (its page, MENUPAGE_FREE_MODE): its own save files,
+-//     "Continue" from the most recent, "New Free Game" from a game completed at 100 % among the game's files
+-//     (orthros/freemode.b), saved from the pause menu anywhere.
++//   - the free mode, a game of its own chosen in the main menu's "New Game" (MENUPAGE_FREE_MODE) - from a game completed
++//     at 100 % among the game's files (orthros/freemode.b) -, its own save files, saved from the pause menu anywhere; the
++//     main menu's "Continue" (the latest game of either mode), "Load Game" and "Delete Game" for both modes - a selector
++//     on their pages for the mode whose saves they list.
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "common.h"
+@@ -294,14 +295,23 @@ namespace OrthrosExtras
+ 	// The pause menu's "Save Game" in the story (the free mode's row, revc-orthros-story-save-anywhere.patch): its save
+ 	// screen open - no six hours passed as at a safe house (DoGameSpecificStuffBeforeSave) -; the checks' state ("pauseSave").
+ 	bool SavingAnywhere();
++	// The water's texture wrapped before it is drawn (WaterLevel.cpp; the test command "waterwrap 0" leaves it as it was).
++	extern bool bWaterWrap;
+ 	void SaveDebug();
+ 	// A saved game loaded (GenericLoad): a free one's state put right.
+ 	void GameLoaded();
+ 	// The free mode's page.
+-	void FreeModeContinuePress(int8 action);
+ 	void FreeModeNewPress(int8 action);
+-	void FreeModeLoadPress(int8 action);
+-	void FreeModeDeletePress(int8 action);
++	// The main menu's "Continue" - the latest game of either mode, greyed without any -, "Load Game" and "Delete Game" (the
++	// pause menu's "Start New Game" page's too), the selector of their pages (the mode whose saves they list); the test
++	// hook seedsave (vextstoryseed [free]): the free mode's start as a mode's first save.
++	wchar *ContinueDraw(bool *disabled, bool hovering);
++	void ContinuePress(int8 action);
++	void LoadPress(int8 action);
++	void DeletePress(int8 action);
++	wchar *SavesModeDraw(bool *disabled, bool hovering);
++	void SavesModePress(int8 action);
++	bool SeedFirstSave(bool free);
+ 	// The shared world's base (OrthrosMmo's session, src/extras/mmo): the free mode's start loaded as a new free game is,
+ 	// without the free mode's rules (no free saves, no pause "Save Game"); OrthrosMmo::GameLoaded prepares it. Given up
+ 	// before its load: the start page again.
+diff --git a/src/extras/orthros_render.cpp b/src/extras/orthros_render.cpp
+index 6940e998..09e5296a 100644
+--- a/src/extras/orthros_render.cpp
++++ b/src/extras/orthros_render.cpp
+@@ -65,6 +65,11 @@ bool
+ RenderTestCommand(const char *cmd)
+ {
+ 	const char *args;
++	if (Command(cmd, "waterwrap", &args)) {
++		// waterwrap 0|1: the water's texture wrapped before it is drawn (1, Orthros' fix), or left to the state (0, as before)
++		bWaterWrap = atoi(args) != 0;
++		return true;
++	}
+ 	if (Command(cmd, "view", &args)) {
+ 		CPlayerPed *player = FindPlayerPed();
+ 		if (strcmp(args, "off") == 0) {
+diff --git a/src/extras/orthros_vext.cpp b/src/extras/orthros_vext.cpp
+index 8e42b4fe..784925cc 100644
+--- a/src/extras/orthros_vext.cpp
++++ b/src/extras/orthros_vext.cpp
+@@ -792,23 +792,10 @@ TestCommand(const char *cmd)
+ 	}
+ 	// (vextstoryseed: the free mode's start - the version's orthros/freemode.b, the game completed - copied as the story's
+ 	// first save, when it has none: the story's autosave checked in a story game without playing its first missions)
+-	if (strcmp(cmd, "vextstoryseed") == 0) {
+-		if (!OrthrosExtras::UsingFreeSaves()) {
+-			int in = CFileMgr::OpenFile("ORTHROS\\FREEMODE.B", "rb");
+-			if (in) {
+-				static uint8 buf[256 * 1024];
+-				int n = CFileMgr::Read(in, (char *)buf, sizeof(buf));
+-				CFileMgr::CloseFile(in);
+-				char path[300];
+-				snprintf(path, sizeof(path), "%s1.b", DefaultPCSaveFileName); // (as C_PcSave::SaveSlot names it)
+-				int out = n > 0 ? CFileMgr::OpenFile(path, "wb") : 0;
+-				if (out) {
+-					CFileMgr::Write(out, (char *)buf, n);
+-					CFileMgr::CloseFile(out);
+-				}
+-				PcSaveHelper.PopulateSlotInfo();
+-			}
+-		}
++	// (vextstoryseed free: as the free mode's first save - the load menus' checks)
++	if (strcmp(cmd, "vextstoryseed") == 0 || strcmp(cmd, "vextstoryseed free") == 0) {
++		OrthrosExtras::SeedFirstSave(strcmp(cmd, "vextstoryseed free") == 0);
++		PcSaveHelper.PopulateSlotInfo();
+ 		return true;
+ 	}
+ 	// (vextnomission: the script's "on a mission" flag cleared - the loaded test save's own mission let go -, as a mission's
+diff --git a/src/renderer/WaterLevel.cpp b/src/renderer/WaterLevel.cpp
+index c2aecf97..d699b0b9 100644
+--- a/src/renderer/WaterLevel.cpp
++++ b/src/renderer/WaterLevel.cpp
+@@ -30,6 +30,9 @@
+ #include "WaterLevel.h"
+ #include "SurfaceTable.h"
+ #include "WaterCreatures.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#endif
+ 
+ #define RwIm3DVertexSet_RGBA(vert, rgba) RwIm3DVertexSetRGBA(vert, rgba.red, rgba.green, rgba.blue, rgba.alpha) // (RwRGBAAssign(&(_dst)->color, &_src))
+ 
+@@ -970,6 +973,13 @@ CWaterLevel::RenderWater()
+ 	WavesCalculatedThisFrame = false;
+ #endif
+ 	
++#ifdef ORTHROS_EXTRAS
++	// (its texture repeated over the polygons far off - their UVs up to 8 -: wrapped, whatever the last texture drawn left
++	// in the state - librw binds a raster with the state's addressing; a model's texture made to clamp, before, stretched
++	// the water's edge pixels into flat sheets far off -)
++	if (OrthrosExtras::bWaterWrap)
++		RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSWRAP);
++#endif
+ 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, (void *)gpWaterRaster);
+ 	RwRenderStateSet(rwRENDERSTATEFOGENABLE,     (void *)TRUE);
+ 	RwRenderStateSet(rwRENDERSTATESRCBLEND,      (void *)rwBLENDONE);
+@@ -1236,6 +1246,13 @@ CWaterLevel::RenderTransparentWater(void)
+ 	WavesCalculatedThisFrame = false;
+ #endif
+ 	
++#ifdef ORTHROS_EXTRAS
++	// (its texture repeated over the polygons far off - their UVs up to 8 -: wrapped, whatever the last texture drawn left
++	// in the state - librw binds a raster with the state's addressing; a model's texture made to clamp, before, stretched
++	// the water's edge pixels into flat sheets far off -)
++	if (OrthrosExtras::bWaterWrap)
++		RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSWRAP);
++#endif
+ 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, (void *)gpWaterRaster);
+ #ifndef PC_WATER
+ 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);

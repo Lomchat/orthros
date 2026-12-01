@@ -185,6 +185,11 @@
 //   freetune    alone, in the free mode: Vice Extended's tuning (orthros_tuning.h) in the garage's tuning view — a Sabre,
 //               whose frames take every part: a spoiler and wheels fitted by a click on their cards, the spoiler taken
 //               off ("none"), the car stored as a garage of the game stores it and made again with its parts (photographed)
+//   loadmodes   (alone) the load menus for both modes (orthros_extras.h, LoadPress): the main menu's "Load Game" - its
+//               selector switched to Free Mode - loads a free game, its pause menu's "Start New Game", "Load Game" - the
+//               selector opened on Free Mode, switched to Story Mode - a story game (the saves made by vextstoryseed [free])
+//   freewater   (alone) the water far off photographed at noon from places of the bay and the sea (MMO_WATER_SPOTS;
+//               MMO_WATER_AB=1: each place with the water's wrap left to the state - waterwrap 0, as before - then set)
 //   storysaveanywhere (alone) the story saved anywhere from its pause menu (orthros_extras.h, SavingAnywhere): the game
 //               completed at 100 % loaded as the story's first save; "Save Game" refused on a mission; out in a street
 //               (swimtp, the mission's flag let go), saved over that first slot; the page reloaded, "Load Game": the player
@@ -226,9 +231,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -2219,8 +2224,7 @@ async function main() {
           savedFile = Object.keys(now.kept).find((f) => now.kept[f] && now.kept[f] !== earlier.kept[f] && now.kept[f] === now.engine[f]) ?? null;
         }
         if (!await check('freedressing', 'the game saved, kept in the browser', !!savedFile, { file: savedFile })) return;
-        if (!(await reload(P)).ok || !await freePage('freedressing')) return;
-        await P.cmd('key ENTER'); // (Continue: that save)
+        if (!(await reload(P)).ok || !await mainMenuRow('freedressing', 'ORT_CON', '"Continue"')) return; // (that save)
         const resumed = await until(P, 180000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false && !!dressOf(s)?.worn);
         await check('freedressing', '"Continue": the saved game has the player in that skin', resumed.ok && same(dressOf(resumed.state)?.worn, pick[0]),
           { worn: dressOf(resumed.state)?.worn, expected: pick[0] });
@@ -2970,12 +2974,12 @@ async function main() {
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
-        // engine wrote it (src/ports/profile-keeper.js); after the reload, "Continue" takes it up, and "Load Game" has
-        // it — loaded from its first row. The saved game told from the game completed at 100 % by its weather, forced
-        // by a cheat before the save: a saved game's own)
+        // engine wrote it (src/ports/profile-keeper.js); after the reload, the main menu's "Continue" takes it up, and its
+        // "Load Game" has it — its selector on Free Mode, the latest game's, loaded from its first slot. The saved game told
+        // from the game completed at 100 % by its weather, forced by a cheat before the save: a saved game's own)
         const [P] = clients;
-        if (!await freePage('freesaves')) return;
-        await P.cmd('key ENTER'); // (Continue: the account's latest free save — an earlier run's —, else the game completed at 100 %)
+        if (!await mainMenuRow('freesaves', 'FES_NGA', '"New Game"')) return;
+        await menuRow(P, 1); // (Free Mode: the game completed at 100 %)
         const started = await until(P, 300000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
         if (!await check('freesaves', 'the free mode: a player in the city', started.ok, { freeMode: started.state?.freeMode ?? null })) return;
         // (out of the mansion at once — its interior draws at a frame every few seconds here, and the load's fade-in, which
@@ -3021,18 +3025,18 @@ async function main() {
         if (!await check('freesaves', 'the page reloaded: the game\'s main menu', back.ok, {})) return;
         const there = await savedFiles(P, file);
         await check('freesaves', 'the save put back in the engine\'s files', there.engine[savedFile] === digest, { file: savedFile, digest, there: there.engine[savedFile] ?? null });
-        if (!await freePage('freesaves')) return;
-        await P.cmd('key ENTER'); // (Continue)
+        if (!await mainMenuRow('freesaves', 'ORT_CON', '"Continue"')) return;
         const resumed = await until(P, 120000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
         // (the saved game: its weather, and its place when the teleport had moved the player out of the mansion)
         const same = (s) => forced(s) === weather && (!savedAt || distance(s?.freeMode?.pos, savedAt) < 10);
         await check('freesaves', '"Continue": the saved game (its weather, its place), not the game completed at 100 %', resumed.ok && same(resumed.state),
           { weather: forced(resumed.state), expected: weather, start: before, pos: vec(resumed.state?.freeMode?.pos), savedAt, mansion });
         // -- reloaded again: "Load Game" lists it — its first row loads it (an empty row does nothing)
-        if (!(await reload(P)).ok || !await freePage('freesaves')) return;
-        await menuRow(P, 2); // (Load Game)
+        if (!(await reload(P)).ok || !await mainMenuRow('freesaves', 'FES_LOA', '"Load Game"')) return;
+        const lists = await until(P, 30000, (s) => s?.pauseSave?.lists === 'free');
         await sleep(1500); await photo('freesaves-load-game');
-        await menuRow(P, 0); await sleep(1200); // (its first slot: the confirmation, when it holds a game)
+        await check('freesaves', '"Load Game": its selector on Free Mode (the latest game\'s)', lists.ok, { pauseSave: lists.state?.pauseSave });
+        await menuRow(P, 1); await sleep(1200); // (its first slot - under the selector -: the confirmation, when it holds a game)
         await menuRow(P, 2); // (Yes)
         const loaded = await until(P, 120000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
         await check('freesaves', '"Load Game": the save listed, loaded from its first row (its weather, its place)', loaded.ok && same(loaded.state),
@@ -3396,8 +3400,7 @@ async function main() {
         }
         if (!await check('freenewweapons', 'the game saved with Orthros\' weapons', !!savedFile, { file: savedFile })) return;
         await sleep(3000);
-        if (!(await reload(P)).ok || !await freePage('freenewweapons')) return;
-        await P.cmd('key ENTER'); // (Continue: that save)
+        if (!(await reload(P)).ok || !await mainMenuRow('freenewweapons', 'ORT_CON', '"Continue"')) return; // (that save)
         const resumed = await until(P, 300000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false &&
           kept.every((t) => (s?.weapons ?? arsenalOf(s)?.carried ?? []).some((w) => w[0] === t)));
         await check('freenewweapons', 'reloaded, "Continue": the saved game, its Orthros weapons kept', resumed.ok,
@@ -4289,6 +4292,80 @@ async function main() {
         await check('freephoto', 'the pause menu\'s "Photo mode" row: the photo mode', row && byMenu.ok, { photo: F(byMenu.state) });
         if (byMenu.ok) { await P.press('KeyP'); await until(P, 20000, (s) => F(s).on === false); }
       },
+      async freewater() {
+        // (one page, the free mode at noon: the water far from the camera photographed from the same places each run -
+        // the bay between Starfish Island and Washington Beach, the open sea off Ocean Beach -: the owner's pink and white
+        // sheet where the far water should be, 2026-12-01; MMO_WATER_SPOTS=x,y,heading;... other places)
+        const [P] = clients;
+        if (!await freeGame('freewater')) return;
+        await P.cmd('vexttime 12 0');
+        const spots = (process.env.MMO_WATER_SPOTS ?? '-120,-520,270;40,-520,90;-60,-700,0;-200,-330,180;694.36,-1275.95,67.5')
+          .split(';').map((t) => t.split(',').map(Number));
+        let shots = 0;
+        for (const [x, y, h] of spots) {
+          await P.cmd(`swimtp ${x} ${y} -200`);
+          const there = await until(P, 90000, (s) => Math.hypot((s?.freeMode?.pos?.[0] ?? 1e9) - x, (s?.freeMode?.pos?.[1] ?? 1e9) - y) < 8);
+          await P.cmd(`swimface ${h}`);
+          await sleep(6000); // (the scene streamed in, a few frames drawn)
+          if (process.env.MMO_WATER_AB) { // (the same view with the water's wrap left to the state - as before - then set)
+            await P.cmd('waterwrap 0'); await sleep(5000); await photo(`freewater-${x}_${y}_${h}-before`);
+            await P.cmd('waterwrap 1'); await sleep(5000);
+          }
+          await photo(`freewater-${x}_${y}_${h}`);
+          shots += there.ok ? 1 : 0;
+        }
+        await check('freewater', 'the water photographed from each place (at noon)', shots === spots.length, { shots, spots: spots.length });
+      },
+      async loadmodes() {
+        // (one page: the main menu's "Load Game" - its selector on the saves of either mode - loads a free game, then that
+        // free game's pause menu - "Start New Game", "Load Game", its selector opened on Free Mode, switched to Story Mode -
+        // loads a story game; the saves made by the test hook from the game completed at 100 %, one of each mode)
+        const [P] = clients;
+        const S = (s) => s?.pauseSave ?? {}, menuOf = (s) => s?.speedometer?.menu ?? null;
+        const start = await until(P, 300000, (s) => s?.menuActive === true && !!s?.vext);
+        if (!await check('loadmodes', 'the main menu', start.ok, {})) return;
+        await P.cmd('vextstoryseed'); await sleep(1000); await P.cmd('vextstoryseed free');
+        async function select(page, entry, key) {
+          for (let i = 0; i < 12; i++) {
+            const m = menuOf((await until(P, 15000, (s) => menuOf(s)?.[0] === page)).state);
+            if (m?.[1] === entry) return true;
+            await P.cmd(`key ${key}`);
+            await until(P, 20000, (s) => menuOf(s)?.[1] !== m?.[1]);
+          }
+          return false;
+        }
+        async function enter(from) {
+          for (let i = 0; i < 4; i++) { await P.cmd('key ENTER'); if ((await until(P, 15000, (s) => !!menuOf(s)?.[0] && menuOf(s)[0] !== from)).ok) return true; }
+          return false;
+        }
+        // (a slot of the load page's list loaded: its first, Yes)
+        const loadFirst = async () => {
+          if (!await select('FET_LG', 'FEM_SL1', 'DOWN')) return false;
+          await P.cmd('key ENTER');
+          return await select('FET_LG', 'FEM_YES', 'DOWN') && (await P.cmd('key ENTER'), true);
+        };
+        // -- the main menu's "Load Game": Free Mode, its first slot
+        const page = await select('FEM_MM', 'FES_LOA', 'DOWN') && await enter('FEM_MM');
+        const free = page && await savesOf(P, 'free', select);
+        await sleep(1500); await photo('loadmodes-main-load-free');
+        if (!await check('loadmodes', 'the main menu\'s "Load Game": its selector, switched to Free Mode', free, { pauseSave: S(await P.read()) })) return;
+        await loadFirst();
+        const inFree = await until(P, 400000, (s) => s?.menuActive === false && S(s).free === true && !!vec(s?.freeMode?.pos));
+        if (!await check('loadmodes', 'a free game loaded from the main menu', inFree.ok, { pauseSave: S(inFree.state) })) return;
+        // -- its pause menu: "Start New Game", "Load Game" - opened on Free Mode -, Story Mode, its first slot
+        await sleep(15000); // (the load's fade: the pause menu opens after it)
+        await P.cmd('menu');
+        await until(P, 300000, (s) => s?.menuActive === true);
+        const opened = await select('FET_PAU', 'FEH_SGA', 'DOWN') && await enter('FET_PAU') && await select('FEP_STG', 'FES_LOA', 'DOWN') && await enter('FEP_STG');
+        const onFree = await until(P, 20000, (s) => menuOf(s)?.[0] === 'FET_LG' && S(s).lists === 'free');
+        await check('loadmodes', 'the free game\'s pause menu, "Start New Game", "Load Game": its selector on Free Mode (the mode played)', opened && onFree.ok,
+          { pauseSave: S(onFree.state), menu: menuOf(onFree.state) });
+        const story = await savesOf(P, 'story', select);
+        await sleep(1500); await photo('loadmodes-pause-load-story');
+        await loadFirst();
+        const inStory = await until(P, 400000, (s) => s?.menuActive === false && S(s).free === false && S(s).row === true && !!s?.vext?.walk);
+        await check('loadmodes', 'switched to Story Mode: a story game loaded from the free game\'s pause menu', story && inStory.ok, { pauseSave: S(inStory.state) });
+      },
       async storysaveanywhere() {
         // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; the pause
         // menu's "Save Game" - the free mode's row - refused on a mission, its reason shown; the game saved on a street
@@ -4318,8 +4395,8 @@ async function main() {
         }
         // (the main menu's "Load Game", its first slot, Yes: the story game)
         const load = async () => {
-          const reached = await select('FEM_MM', 'FEP_STG', 'UP') && await enter('FEM_MM') && await select('FEP_STG', 'FES_LOA', 'DOWN') &&
-            await enter('FEP_STG') && await select('FET_LG', 'FEM_SL1', 'UP');
+          const reached = await select('FEM_MM', 'FES_LOA', 'DOWN') && await enter('FEM_MM') && await savesOf(P, 'story', select) &&
+            await select('FET_LG', 'FEM_SL1', 'DOWN');
           if (!reached) return { ok: false, state: await P.read() };
           await P.cmd('key ENTER');
           await select('FET_LG', 'FEM_YES', 'DOWN'); await P.cmd('key ENTER');
@@ -4402,8 +4479,8 @@ async function main() {
           for (let i = 0; i < 4; i++) { await P.cmd('key ENTER'); if ((await until(P, 15000, (s) => !!menuOf(s)?.[0] && menuOf(s)[0] !== from)).ok) return true; }
           return false;
         }
-        const reached = await select('FEM_MM', 'FEP_STG', 'UP') && await enter('FEM_MM') && await select('FEP_STG', 'FES_LOA', 'DOWN') &&
-          await enter('FEP_STG') && await select('FET_LG', 'FEM_SL1', 'UP');
+        const reached = await select('FEM_MM', 'FES_LOA', 'DOWN') && await enter('FEM_MM') && await savesOf(P, 'story', select) &&
+          await select('FET_LG', 'FEM_SL1', 'DOWN');
         await photo('storyautosave-load-page');
         if (!await check('storyautosave', 'Load Game: the story\'s slots, its first one selected (and the autosave row, empty)', reached, { menu: menuOf(await P.read()) })) return;
         await P.cmd('key ENTER');
@@ -4521,19 +4598,31 @@ async function main() {
       },
     };
     /** the main menu's free mode page (true: shown, its cursor on its first row, Continue) */
-    async function freePage(scenario) {
+    /** the main menu's row `key` (its rows by their texts' keys: ORT_CON Continue, FES_NGA New Game, FES_LOA Load Game,
+     * FES_DEL Delete Game, ORT_MP Multiplayer…) chosen: the keys check.mjs --keys gives — ArrowDown, Enter —, each sent
+     * again until the menu shows it was read (the menu's page and row, lobbyMenu in the engine's state) */
+    async function mainMenuRow(scenario, key, label) {
       const [P] = clients;
-      // (the keys check.mjs --keys gives — ArrowDown, Enter —, each sent again until the menu shows it was read: the
-      // menu's page and row, lobbyMenu in the engine's state)
-      const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes('ORT_FRE'));
+      const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes(key));
       if (!await check(scenario, 'the main menu', menu.ok, { menuActive: menu.state?.menuActive, menu: menu.state?.lobbyMenu ?? null })) return false;
-      const row = menu.state.lobbyMenu.rows.indexOf('ORT_FRE');
+      const row = menu.state.lobbyMenu.rows.indexOf(key);
       let r = { ok: false };
       for (let i = 0; i < 20 && !r.ok; i++) { await P.cmd('key DOWN'); r = await until(P, 3000, (s) => s?.lobbyMenu?.cursor === row); }
-      for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 6000, (s) => s?.lobbyMenu?.page !== 'start'); if (r.ok) break; }
-      if (!await check(scenario, 'the menu\'s free mode page (ArrowDown, Enter)', r.ok, { menu: r.state?.lobbyMenu ?? null })) return false;
+      for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 6000, (s) => s?.lobbyMenu?.page !== 'start' || s?.menuActive === false); if (r.ok) break; }
+      if (!await check(scenario, `the main menu's ${label} (ArrowDown, Enter)`, r.ok, { menu: r.state?.lobbyMenu ?? null })) return false;
       await sleep(1500); // (the page's own fade: keys read once it is shown)
       return true;
+    }
+    /** the load or delete page's selector set to `mode` ('story' or 'free'): Right on it until its list is that mode's
+     * (`select(page, entry, key)`: the scenario's own row chooser) */
+    async function savesOf(c, mode, select) {
+      for (let i = 0; i < 4; i++) {
+        if ((await c.read())?.pauseSave?.lists === mode) return true;
+        await select('FET_LG', 'ORT_SMO', 'UP');
+        await c.cmd('key RIGHT');
+        if ((await until(c, 20000, (s) => s?.pauseSave?.lists === mode)).ok) return true;
+      }
+      return false;
     }
     /** the row `row` of the menu's page chosen (Down / Up until the cursor is on it), then Enter */
     async function menuRow(c, row) {
@@ -4551,8 +4640,8 @@ async function main() {
     async function freeGame(scenario) {
       if (inFreeGame) return true;
       const [P] = clients;
-      if (!await freePage(scenario)) return false;
-      await P.cmd('key ENTER'); // (its first row: Continue — a new free game on a new profile)
+      if (!await mainMenuRow(scenario, 'FES_NGA', '"New Game"')) return false;
+      await menuRow(P, 1); // (the new game's page: Story Mode, Free Mode, Back)
       const inGame = await until(P, 400000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false);
       if (!await check(scenario, 'the free mode: a player in the city', inGame.ok, { freeMode: inGame.state?.freeMode ?? null, menuActive: inGame.state?.menuActive })) return false;
       await sleep(Math.min(20000, Math.max(0, left()))); // (the start's fade)
