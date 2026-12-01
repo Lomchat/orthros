@@ -3783,6 +3783,36 @@ and left; the jet-ski's rider astride, a motorbike's pose: one page a boat, a pa
 `PatrolModel` as the patrol cars', a model number read differently), the boats in the traffic (their IDE class, as
 the game's), the sounds (headless: none heard), the other ten driven.
 
+**Waterlines** (2026-12-01, the owner: "la plupart des bateaux buguent dans l'eau légèrement, y a de l'eau dedans,
+comme s'ils étaient trop bas"). The game floats a boat by its collision box (`cBuoyancy::ProcessBuoyancyBoat`: nine
+columns, each a share of the box's volume, `fBoatVolumeDistribution` and its per-model variants; the water's depth d
+over the box's bottom where `sum((share * (d - (1 - share)))²) = 9 * height * percent / 100`, `nPercentSubmerged` the
+handling's ninth field). Measured offline for every boat — `tools/re3/mods.py`'s `boat_waterline`, against the top of
+its hull's sides (`boat_rim`) and its upward surfaces inside it —, the added ones float as the game's do: their sides
+0.8 to 3 m over the water (the game's 0.4 to 2), their cockpits' floors under it, as the game's own are (the
+Speeder's at -0.3 m, its water at 0.43). The game keeps the sea out of its boats by drawing, after each, a quad at its
+deck that writes only depth (`CBoat::RenderWaterOutPolys`, `KeepWaterOutVertices`: the Speeder, Reefer, Predator,
+Tropic, Rio, Dinghy, Coast Guard and Marquis, each its numbers); an added boat — Vice City Stories' two too — has
+none, and the sea's translucent surface shows over its floor: photographed in the Police Reefer's cockpit and the
+Yola's bow (`data/proof/vice-city-boats-waterline-2026-12-01/`). Found besides: the jet-ski low (its 2003 collision
+0.45 m under its hull: its sides 0.10 m over the water) — its handling's 16 % made 8 % (0.27 m); the Grotti Squalo
+trimmed bow up (the game's Squalo too, less).
+
+`mods.py`'s check (`vehicle_problems`, family `waterline`): an added boat whose sides stand under 0.25 m over the water
+the game floats it at (the game's lowest, the Dinghy, 0.38) — the jet-ski's, until its fix. `mmo-check --scenario
+freewaterline` (alone): each of `--mods-car` made on the sea off Ocean Beach at noon (`MMO_WEATHER=5`: the hurricane's
+swell), photographed from above its side and level with the water from two sides by a fixed camera (`view`), as soon as
+it has settled (the game deletes a boat left out of view); `freeboats` photographs each boat at cruising speed too.
+
+Not made — a proposal, waiting for the owner's word: the sea kept out of every added boat as the game keeps it out of
+its own. `mods.py` (at the build, every added boat, Vice City Stories' two too) cuts each hull at 0.15 m over its
+waterline (its sides permitting), takes the outline's convex hull shrunk 4 % (16 to 66 points: the Speeder's 26 m², the
+Grotti Squalo's 32, the jet-ski's 3.7 — prototyped) and writes it to `data/orthros/vehicles.dat`; a patch has
+`CBoat::RenderWaterOutPolys` draw it, depth only, for a model the game has no quad of (`OrthrosMods`' reading, a
+triangle fan: a few dozen lines), and the check then measures it against the floors. Its limits: a cockpit floor under
+the mask — the mask over it — hides what is drawn after the boat behind it (a rider's legs seen from above, as with the
+game's own quads at their decks); a hull open below its waterline (a transom gate) is closed by the convex outline.
+
 #### Houses and interiors
 
 The owner (2026-12-01): every house and interior of the listed mods, already bought in the free mode. Those mods are

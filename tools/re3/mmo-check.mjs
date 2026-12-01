@@ -203,7 +203,10 @@
 //               selector opened on Free Mode, switched to Story Mode - a story game (the saves made by vextstoryseed [free])
 //   freeboats   (alone) the mods' boats (tools/re3/mods/boats.json): the GARAGE's boats' tab photographed, then each of
 //               --mods-car made beside the player swimming off Ocean Beach, boarded with the enter key, driven - W held,
-//               its speed read -, photographed, left (a jet-ski's rider astride: its photographs)
+//               its speed read -, photographed, left, at cruising speed too (a jet-ski's rider astride: its photographs)
+//   freewaterline (alone) boats' waterlines: each of --mods-car made on the sea off Ocean Beach at noon (MMO_WEATHER=5:
+//               the hurricane's swell), photographed by a fixed camera (view) from above its side and level with the
+//               water from two sides, as soon as it has settled (the sea inside a hull or not)
 //   freewater   (alone) the water far off photographed at noon from places of the bay and the sea (MMO_WATER_SPOTS;
 //               MMO_WATER_AB=1: each place with the water's wrap left to the state - waterwrap 0, as before - then set),
 //               then from above (MMO_WATER_VIEWS: fixed cameras over the bay, as the owner saw it from a roof); no WebGL
@@ -252,9 +255,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places', 'freewaterline']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces', 'freewaterline']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -3955,6 +3958,13 @@ async function main() {
           const u0 = (await P.read())?._page?.updates ?? 0;
           await until(P, 60000, (s) => (s?._page?.updates ?? 0) >= u0 + 3);
           await photo(`boats-${model}-driven`, [P], 90000);
+          // (at cruising speed too — the stern squats, the sea over a low deck shows then —, 25 km/h or two minutes more)
+          await P.page.setViewportSize({ width: 480, height: 300 });
+          await until(P, 120000, (s) => meter(s)?.model === index && meter(s).actual > 25);
+          await P.page.setViewportSize({ width: o.width, height: o.height });
+          const u1 = (await P.read())?._page?.updates ?? 0;
+          await until(P, 60000, (s) => (s?._page?.updates ?? 0) >= u1 + 3);
+          await photo(`boats-${model}-cruising`, [P], 90000);
           await P.page.keyboard.up('w');
           await check('freeboats', `${model}: boarded with the enter key, W held drives it on the water`, inside.ok && moving.ok,
             { meter: meter(moving.state ?? inside.state) });
@@ -3965,6 +3975,41 @@ async function main() {
           for (let i = 0; i < 5 && !out.ok; i++) { await P.cmd('key F'); out = await until(P, 60000, (s) => meter(s)?.model === -1); }
           await check('freeboats', `out of ${model}`, out.ok, { meter: meter(out.state) });
         }
+      },
+      async freewaterline() {
+        // (one page, the free mode: boats' waterlines — each of --mods-car made on the calm sea off Ocean Beach at noon,
+        // 30 m apart, left to settle, then photographed by a fixed camera — `view` —, from above its side (its cockpit:
+        // the sea inside it or not) and level with the water from two sides (its waterline); 2026-12-01, the owner:
+        // "y a de l'eau dedans, comme s'ils étaient trop bas")
+        const [P] = clients, swim = (s) => s?.swim ?? null;
+        if (!await freeGame('freewaterline')) return;
+        // (calm at noon; MMO_WEATHER=5: the hurricane's swell, which lifts the sea into a hull that does not keep it out)
+        await P.cmd(`weather ${process.env.MMO_WEATHER ?? 0}`); await P.cmd('time 12 0');
+        // (each photographed as soon as it has settled, near the player: the game deletes a boat left out of view)
+        const water = SWIM.sea[2] - 1.68; // (the sea's level off Ocean Beach: 5.82)
+        let k = 0;
+        for (const model of String(o.modsCar ?? '').split(',').filter(Boolean)) {
+          let swimming = { ok: false };
+          for (let i = 0; i < 3 && !swimming.ok; i++) {
+            await P.cmd(`swimtp ${offset(SWIM.sea, 30 * k, 0, 2).join(' ')}`);
+            swimming = await until(P, 60000, (s) => swim(s)?.mode === 'surface');
+          }
+          k++;
+          await P.cmd(`garagespawn ${model}`);
+          const r = await until(P, 300000, (s) => garageOf(s)?.last?.model === model && garageOf(s)?.last?.ok === true && garageOf(s).last.here > 0);
+          if (!await check('freewaterline', `${model} made on the sea`, r.ok, { last: garageOf(r.state)?.last })) continue;
+          const pos = garageOf(r.state).last.pos;
+          await sleep(6000); // (settled on the water)
+          const shots = [['above', [pos[0] + 5, pos[1] + 5, water + 4.5]], ['side-x', [pos[0] + 9, pos[1], water + 1.0]], ['side-y', [pos[0], pos[1] + 11, water + 1.0]]];
+          for (const [name, cam] of shots) {
+            await P.cmd(`view ${[...cam, pos[0], pos[1], water + 0.6].map((x) => x.toFixed(2)).join(' ')}`);
+            const u0 = (await P.read())?._page?.updates ?? 0;
+            await until(P, 60000, (s) => s?.render?.view === true && (s?._page?.updates ?? 0) >= u0 + 4);
+            await sleep(1500); await photo(`waterline-${model}-${name}`, [P], 90000);
+          }
+          await P.cmd('view off'); await sleep(1000);
+        }
+        await P.cmd('view off');
       },
       async freemap() {
         // (one page, the free mode, out of the mansion: the game's own map everywhere — the radar's tiles, its disc, its

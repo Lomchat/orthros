@@ -673,7 +673,8 @@ def vehicle_problems(folder, game, engine=None):
     scale, which the physics takes as the wheel's size —, left and right not facing), lod (no "_vlo" part: nothing
     drawn past the detail distance, 70 m; a heavy part drawn at every distance), paint (more materials of a paint
     colour than the game's tables hold), glass (an opaque windscreen), collision (none, or its box far from the body's),
-    size (a dictionary past 4 MB, a model past 12 MB)."""
+    size (a dictionary past 4 MB, a model past 12 MB), waterline (a boat whose sides stand under 0.25 m over the water
+    the game floats it at: boat_waterline, boat_rim)."""
     out = []
     folder_read = read_mods_folder(folder, game, engine, out)
     if folder_read is None:
@@ -688,6 +689,13 @@ def vehicle_problems(folder, game, engine=None):
     # (the planes — their handling's flag, the folder's handling.cfg —: their wheels measured against their main gear's)
     hp = case_path(folder, 'data/handling.cfg')
     flags = handling_flags(hp.read_bytes().decode('latin-1')) if hp else {}
+    # (the boats' percent submerged: the folder's handling.cfg, else the game's)
+    percents = {}
+    hp = hp or case_path(game, 'data/handling.cfg')
+    for line in hp.read_text(encoding='latin-1').splitlines() if hp else []:
+        w = line.split()
+        if len(w) > 30 and w[0][0] not in ';!$%':
+            percents[w[0].upper()] = float(w[8])
     for d in vehicle_defs(folder):
         model, txd_name, kind = d[1], d[2], d[3].lower()
         wheel_scale = float(d[12]) if len(d) > 12 else 1.0
@@ -786,8 +794,52 @@ def vehicle_problems(folder, game, engine=None):
                     low = 0.15 if kind == 'boat' and axis == 'z' else 0.6
                     if not any(low <= cs / max(hi[k] - lo[k], 1e-3) <= 1.6 for lo, hi in boxes):
                         add('collision', f'{axis}: {cs:.2f} m against the body\'s {bmax[k] - bmin[k]:.2f}')
+                # its waterline, as the game floats it, against the top of its hull's sides: under 0.25 m — the game's
+                # lowest, the Dinghy's, 0.38 — the sea comes over its deck
+                percent = percents.get(d[4].upper())
+                rim = boat_rim(dff) if kind == 'boat' and percent else None
+                if rim is not None:
+                    water = boat_waterline(cmin[2], cmax[2], percent)
+                    if rim - water < 0.25:
+                        add('waterline', f'its sides {rim - water:.2f} m over the water (the water at {water:.2f} with {percent} % '
+                                         f'under, its sides\' top at {rim:.2f})')
         out += problems
     return out
+
+
+# the game's buoyancy (cBuoyancy::ProcessBuoyancyBoat): a boat's collision box in nine columns, each its share of
+# the box's volume (fBoatVolumeDistribution: an added boat's, the game's default), its weight carried when the water's
+# depth over the box's bottom, d, gives sum((share * (d - (1 - share)))²) = 9 * height * percent / 100
+BOAT_VOLUMES = (0.75, 0.9, 0.75, 0.95, 1.0, 0.95, 0.4, 0.7, 0.4)
+
+
+def boat_waterline(zmin, zmax, percent):
+    """The calm water's height in a boat's frame, the game floating it: its collision box's bottom and top, its
+    handling's percent submerged."""
+    target, lo, hi = 9 * (zmax - zmin) * percent / 100.0, 0.0, zmax - zmin
+    for _ in range(50):
+        d = (lo + hi) / 2
+        if sum((f * (d - (1 - f))) ** 2 for f in BOAT_VOLUMES if d > 1 - f) < target:
+            lo = d
+        else:
+            hi = d
+    return zmin + lo
+
+
+def boat_rim(dff):
+    """The top of a boat's hull's sides in its frame: its detailed parts' vertices by its sides (past 85 % of its
+    half width), along the middle of its length — the height most of them stay under (90 %); None without any."""
+    bmin, bmax = dff.body_bounds()
+    half, length = (bmax[0] - bmin[0]) / 2, bmax[1] - bmin[1]
+    zs = []
+    for a in dff.atomics:
+        if not 0 <= a['frame'] < len(dff.frames) or rw.by_detail(dff.name(a['frame']).lower()) == 'vlo':
+            continue
+        for v in dff.geometry_vertices(a['geometry']):
+            x, y, z = dff.to_clump(a['frame'], v)
+            if abs(x) > 0.85 * half and bmin[1] + 0.3 * length < y < bmax[1] - 0.3 * length:
+                zs.append(z)
+    return sorted(zs)[int(0.9 * (len(zs) - 1))] if zs else None
 
 
 _game_txds = {}
