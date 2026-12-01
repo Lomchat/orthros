@@ -1,0 +1,200 @@
+diff --git a/src/extras/orthros_mods.cpp b/src/extras/orthros_mods.cpp
+index 29e95ab2..86cb1f75 100644
+--- a/src/extras/orthros_mods.cpp
++++ b/src/extras/orthros_mods.cpp
+@@ -223,6 +223,11 @@ static struct {
+ 	int32 numKinds;
+ 	Vehicle vehicles[MAX_VEHICLES];
+ 	int32 numVehicles;
++	// (the boats' water masks: each its model's name, its runs in the pool, in vehicles.dat's order)
++	struct { char model[24]; WaterMask mask; int32 first; } masks[MAX_VEHICLES];
++	int32 numMasks;
++	float runs[MAX_MASK_RUNS][3];
++	int32 numRuns;
+ } added;
+ 
+ static void
+@@ -246,6 +251,33 @@ VehicleLine(char *text)
+ 		Copy(v.role, sizeof(v.role), n >= 6 ? f[5] : "");
+ 		v.patrol = n >= 7 && f[6][0] == '1';
+ 		Copy(v.extension, sizeof(v.extension), n >= 8 ? f[7] : "");
++	} else if (strcmp(f[0], "watermask") == 0 && n >= 5) {
++		// watermask|model|height|cell|y:x left,x right;… — a mask's lines one after the other
++		int32 m = added.numMasks - 1;
++		if (m < 0 || strcasecmp(added.masks[m].model, f[1]) != 0) {
++			if (added.numMasks >= MAX_VEHICLES)
++				return;
++			m = added.numMasks++;
++			Copy(added.masks[m].model, sizeof(added.masks[m].model), f[1]);
++			added.masks[m].mask.height = (float)atof(f[2]);
++			added.masks[m].mask.cell = (float)atof(f[3]);
++			added.masks[m].first = added.numRuns;
++			added.masks[m].mask.numRuns = 0;
++		}
++		for (char *item = f[4]; *item && added.numRuns < MAX_MASK_RUNS;) {
++			float y, xl, xr;
++			if (sscanf(item, "%f:%f,%f", &y, &xl, &xr) != 3)
++				break;
++			added.runs[added.numRuns][0] = y;
++			added.runs[added.numRuns][1] = xl;
++			added.runs[added.numRuns][2] = xr;
++			added.numRuns++;
++			added.masks[m].mask.numRuns++;
++			char *next = strchr(item, ';');
++			if (next == nil)
++				break;
++			item = next + 1;
++		}
+ 	}
+ }
+ 
+@@ -307,6 +339,33 @@ const Kind *GetKind(int32 i) { ReadVehicles(); return i >= 0 && i < added.numKin
+ int32 NumVehicles(void) { ReadVehicles(); return added.numVehicles; }
+ const Vehicle *GetVehicle(int32 i) { ReadVehicles(); return i >= 0 && i < added.numVehicles ? &added.vehicles[i] : nil; }
+ 
++const WaterMask *
++GetWaterMask(int32 model)
++{
++	// (an added boat's, known once: -2 not yet, -1 none)
++	static int16 masks[MODELINFOSIZE];
++	static bool init;
++	if (!init) {
++		init = true;
++		for (int32 i = 0; i < MODELINFOSIZE; i++)
++			masks[i] = -2;
++	}
++	if (model <= MI_LAST_VEHICLE || model >= MODELINFOSIZE)
++		return nil;
++	if (masks[model] == -2) {
++		masks[model] = -1;
++		CBaseModelInfo *mi = CModelInfo::GetModelInfo(model);
++		ReadVehicles();
++		for (int32 i = 0; mi && i < added.numMasks; i++)
++			if (strcasecmp(added.masks[i].model, mi->GetModelName()) == 0) {
++				added.masks[i].mask.runs = &added.runs[added.masks[i].first];
++				masks[model] = i;
++				break;
++			}
++	}
++	return masks[model] >= 0 ? &added.masks[masks[model]].mask : nil;
++}
++
+ int32
+ SoundModel(int32 model)
+ {
+diff --git a/src/extras/orthros_mods.h b/src/extras/orthros_mods.h
+index 027409ba..9cd9ad29 100644
+--- a/src/extras/orthros_mods.h
++++ b/src/extras/orthros_mods.h
+@@ -32,7 +32,7 @@
+ 
+ namespace OrthrosMods
+ {
+-	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6, MAX_EXTENSIONS = 24, MAX_SCENES = 8 };
++	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6, MAX_EXTENSIONS = 24, MAX_SCENES = 8, MAX_MASK_RUNS = 8192 };
+ 
+ 	struct Kind { char id[16]; char tab[2][32]; char heading[2][64]; };
+ 	// (role, patrol: the more cars' — orthros_vehicles.h —, after the notes: the vanilla vehicle it plays where the game
+@@ -74,5 +74,11 @@ namespace OrthrosMods
+ 	// The vehicle whose sounds a vehicle model makes: the model itself for the game's own (MI_FIRST_VEHICLE to
+ 	// MI_LAST_VEHICLE), its vehicles.dat sound for an added one, else one of the game's of its type.
+ 	int32 SoundModel(int32 model);
++	// An added boat's water mask (vehicles.dat's watermask lines, tools/re3/mods.py's boat_water_mask): its hull's outline
++	// cut over its waterline, in its frame — at `height`, square cells of `cell` metres, its runs of cells (each its row's
++	// centre y, its first and last cells' centre x) —, drawn after the boat as the game's own boats' quads are
++	// (CBoat::RenderWaterOutPolys: depth only, the sea not drawn inside its hull); nil: none (the game's boats, or no cut).
++	struct WaterMask { float height, cell; const float (*runs)[3]; int32 numRuns; };
++	const WaterMask *GetWaterMask(int32 model);
+ }
+ #endif
+diff --git a/src/vehicles/Boat.cpp b/src/vehicles/Boat.cpp
+index f39bbbc0..0d67b42c 100644
+--- a/src/vehicles/Boat.cpp
++++ b/src/vehicles/Boat.cpp
+@@ -2,6 +2,7 @@
+ #include "mmo.h"
+ #include "orthros_extras.h"
+ #include "orthros_vehicles.h"
++#include "orthros_mods.h"
+ 
+ #include "main.h"
+ #include "General.h"
+@@ -1139,6 +1140,45 @@ CBoat::PreRender(void)
+ RwIm3DVertex KeepWaterOutVertices[4];
+ RwImVertexIndex KeepWaterOutIndices[6];
+ 
++#ifdef ORTHROS_EXTRAS
++// An added boat's water mask (orthros_mods.h: its hull's outline over its waterline, from tools/re3/mods.py), drawn as
++// the game's quads are — depth only, the render states RenderWaterOutPolys set —: its cells' runs, a quad each, in
++// batches
++static void
++RenderAddedWaterOut(CBoat *boat, const OrthrosMods::WaterMask *mask)
++{
++	enum { BATCH = 128 };
++	static RwIm3DVertex vertices[4 * BATCH];
++	static RwImVertexIndex indices[6 * BATCH];
++	const float half = mask->cell * 0.5f;
++	for (int32 first = 0; first < mask->numRuns; first += BATCH) {
++		const int32 n = Min((int32)BATCH, mask->numRuns - first);
++		for (int32 k = 0; k < n; k++) {
++			const float *run = mask->runs[first + k];
++			const float y0 = run[0] - half, y1 = run[0] + half, x0 = run[1] - half, x1 = run[2] + half;
++			RwIm3DVertex *v = &vertices[4 * k];
++			// (as the game's: 0 and 1 its front corners, 2 and 3 its back ones; triangles 0 2 1, 1 2 3)
++			RwIm3DVertexSetPos(&v[0], x0, y1, mask->height);
++			RwIm3DVertexSetPos(&v[1], x1, y1, mask->height);
++			RwIm3DVertexSetPos(&v[2], x0, y0, mask->height);
++			RwIm3DVertexSetPos(&v[3], x1, y0, mask->height);
++			for (int32 i = 0; i < 4; i++) {
++				RwIm3DVertexSetRGBA(&v[i], 255, 255, 255, 255);
++				RwIm3DVertexSetU(&v[i], (i & 1) ? 1.0f : 0.0f);
++				RwIm3DVertexSetV(&v[i], (i & 2) ? 1.0f : 0.0f);
++			}
++			RwImVertexIndex *ix = &indices[6 * k];
++			ix[0] = 4 * k + 0; ix[1] = 4 * k + 2; ix[2] = 4 * k + 1;
++			ix[3] = 4 * k + 1; ix[4] = 4 * k + 2; ix[5] = 4 * k + 3;
++		}
++		if (RwIm3DTransform(vertices, 4 * n, boat->GetMatrix().m_attachment, rwIM3D_VERTEXUV)) {
++			RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, indices, 6 * n);
++			RwIm3DEnd();
++		}
++	}
++}
++#endif
++
+ void
+ CBoat::Render()
+ {
+@@ -1227,6 +1267,32 @@ CBoat::RenderWaterOutPolys(void)
+ 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.023f, -5.322f, 0.787f);
+ 		break;
+ 	default:
++#ifdef ORTHROS_EXTRAS
++		// (an added boat: its mask from the mods' data — its hull's outline over its waterline —, the same render states)
++		if (const OrthrosMods::WaterMask *mask = OrthrosMods::GetWaterMask(GetModelIndex())) {
++			if (CVehicle::bWheelsOnlyCheat)
++				return;
++#ifdef NEW_RENDERER
++			if(!gbNewRenderer)
++#endif
++			{
++				RwRenderStateSet(rwRENDERSTATETEXTURERASTER, gpWaterRaster);
++				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
++				RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
++				RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDZERO);
++				RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
++			}
++			RenderAddedWaterOut(this, mask);
++#ifdef NEW_RENDERER
++			if(!gbNewRenderer)
++#endif
++			{
++				RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
++				RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
++				RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
++			}
++		}
++#endif
+ 		return;
+ 	}
+ 	KeepWaterOutVertices[0].u = 0.0f;

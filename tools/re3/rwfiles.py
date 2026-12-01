@@ -652,6 +652,30 @@ class Dff:
             out['targets'].append((sphere, verts, normals))
         return out
 
+    def geometry_triangles(self, gi):
+        """Its triangles as vertex indices: the struct's, else its mesh's (BinMesh: lists or strips)."""
+        lay, g = self.layout(gi), self.geometries[gi]
+        st = g.kids[0].data
+        if lay['tris'] is not None and lay['triangles']:
+            return [struct.unpack_from('<HHHH', st, lay['tris'] + 8 * i)[0:2] + (struct.unpack_from('<HHHH', st, lay['tris'] + 8 * i)[3],)
+                    for i in range(lay['triangles'])]
+        out = []
+        for e in g.find(3):
+            for k in e.kids or []:
+                if k.type == 0x50E and len(k.data) >= 12:
+                    flags, nmesh, _ = struct.unpack_from('<III', k.data, 0)
+                    o = 12
+                    for _ in range(nmesh):
+                        n, _ = struct.unpack_from('<II', k.data, o)
+                        idx = struct.unpack_from(f'<{n}I', k.data, o + 8)
+                        o += 8 + 4 * n
+                        if flags == 0:
+                            out += [idx[j:j + 3] for j in range(0, n - 2, 3)]
+                        else:
+                            out += [(idx[j], idx[j + 1], idx[j + 2]) if j % 2 == 0 else (idx[j + 1], idx[j], idx[j + 2])
+                                    for j in range(n - 2)]
+        return out
+
     def geometry_vertices(self, gi):
         lay = self.layout(gi)
         if not lay['targets'] or lay['targets'][0][1] is None:

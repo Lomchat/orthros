@@ -3794,7 +3794,7 @@ Speeder's at -0.3 m, its water at 0.43). The game keeps the sea out of its boats
 deck that writes only depth (`CBoat::RenderWaterOutPolys`, `KeepWaterOutVertices`: the Speeder, Reefer, Predator,
 Tropic, Rio, Dinghy, Coast Guard and Marquis, each its numbers); an added boat — Vice City Stories' two too — has
 none, and the sea's translucent surface shows over its floor: photographed in the Police Reefer's cockpit and the
-Yola's bow (`data/proof/vice-city-boats-waterline-2026-12-01/`). Found besides: the jet-ski low (its 2003 collision
+Yola's bow (`data/proof/vice-city-boats-waterline-2026-12-01/`; with the masks: `data/proof/vice-city-boats-mask-2026-12-01/`). Found besides: the jet-ski low (its 2003 collision
 0.45 m under its hull: its sides 0.10 m over the water) — its handling's 16 % made 8 % (0.27 m); the Grotti Squalo
 trimmed bow up (the game's Squalo too, less).
 
@@ -3804,14 +3804,24 @@ freewaterline` (alone): each of `--mods-car` made on the sea off Ocean Beach at 
 swell), photographed from above its side and level with the water from two sides by a fixed camera (`view`), as soon as
 it has settled (the game deletes a boat left out of view); `freeboats` photographs each boat at cruising speed too.
 
-Not made — a proposal, waiting for the owner's word: the sea kept out of every added boat as the game keeps it out of
-its own. `mods.py` (at the build, every added boat, Vice City Stories' two too) cuts each hull at 0.15 m over its
-waterline (its sides permitting), takes the outline's convex hull shrunk 4 % (16 to 66 points: the Speeder's 26 m², the
-Grotti Squalo's 32, the jet-ski's 3.7 — prototyped) and writes it to `data/orthros/vehicles.dat`; a patch has
-`CBoat::RenderWaterOutPolys` draw it, depth only, for a model the game has no quad of (`OrthrosMods`' reading, a
-triangle fan: a few dozen lines), and the check then measures it against the floors. Its limits: a cockpit floor under
-the mask — the mask over it — hides what is drawn after the boat behind it (a rider's legs seen from above, as with the
-game's own quads at their decks); a hull open below its waterline (a transom gate) is closed by the convex outline.
+**The sea kept out of the added boats** (the owner's word, 2026-12-01: "plus d'eau dans les coques"). `mods.py`'s
+`boat_water_mask`, at the build, for every added boat (the mods' and Vice City Stories' two; any added later): its
+hull cut `MASK_OVER_WATER` (0.3 m: the swell, the stern's squat, a boat's trim and roll — 0.15 left the Police Reefer's
+low side wet) over its waterline — under its sides' top; lower, down to 0.1 m over it, when the outline there leaves
+floors under the water uncovered that the outline 0.1 m over it covers: the Yola's transom, lower than its sides, cut
+at 0.5 —, the cut filled where both its row's
+and its column's outermost crossings enclose a 10 cm cell, one cell in from that outline: runs of cells written to
+`data/orthros/vehicles.dat` (`watermask|model|height|cell|y:x left,x right;…`, lines under 512 characters). The outline
+follows the hull's (an open stern is not closed): a stern well or swim platform under the water, open to the sea,
+stays wet — the Nagasaki Dinghy's outboards' well (0.5 m²), the Cartagena Delight's platform (0.3 m²). The LCS ferry
+gets none: its hull is not cut over its waterline (its sides start higher), no sea inside. `revc-orthros-boats-waterline.patch`
+(after `-plus-r43`'s forty-four patches): `OrthrosMods::GetWaterMask` reads those lines, `CBoat::RenderWaterOutPolys`
+draws an added boat's runs where the game's switch has no quad of its model — the same render states, depth only, the
+same two paths (the boat's own drawing; `CRenderer::RenderTransparentWater`'s stencil with `NEW_RENDERER`); the game's
+boats keep their quads. Its limit, the game's quads' too: what is drawn after the boat behind its mask (a rider's legs
+in a cockpit lower than it, seen from above) is hidden. `mods.py`'s check: an added boat whose hull is cut over its
+waterline without a mask, a mask under its water, or floors under the water not under it past 1 m² (family
+`watermask`).
 
 #### Houses and interiors
 

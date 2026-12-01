@@ -48,7 +48,8 @@ A recipe (JSON):
             dictionary lightened; `kind` what it is (one of the garage's kinds, KINDS below: never the pack it comes
             from), `extension` the pack or game it comes from (an id of `extensions`). Written: vehicles.ide, the
             collisions (models/orthros/vehicles.col), handling.cfg and carcols.dat (the game's with the added lines),
-            text.dat, vehicles.dat. `kinds` only for a kind the garage lacks (a tab of its own after the garage's).
+            text.dat, vehicles.dat (a boat's water mask too: boat_water_mask). `kinds` only for a kind the garage lacks
+            (a tab of its own after the garage's).
             Each model made one the game draws well (rwfiles.dff_for_game: its stray vertices put back, its parts drawn
             by detail with a "_vlo" one, its own wheels a unit across — its `ide`'s wheel scale then the size they are
             drawn at), its dictionary completed (rwfiles.txd_completed: a texture its materials name and nothing holds
@@ -674,7 +675,8 @@ def vehicle_problems(folder, game, engine=None):
     drawn past the detail distance, 70 m; a heavy part drawn at every distance), paint (more materials of a paint
     colour than the game's tables hold), glass (an opaque windscreen), collision (none, or its box far from the body's),
     size (a dictionary past 4 MB, a model past 12 MB), waterline (a boat whose sides stand under 0.25 m over the water
-    the game floats it at: boat_waterline, boat_rim)."""
+    the game floats it at: boat_waterline, boat_rim), watermask (a boat's water mask missing, under its water, or leaving
+    a floor the water stands on uncovered: boat_water_mask, boat_floors)."""
     out = []
     folder_read = read_mods_folder(folder, game, engine, out)
     if folder_read is None:
@@ -696,6 +698,17 @@ def vehicle_problems(folder, game, engine=None):
         w = line.split()
         if len(w) > 30 and w[0][0] not in ';!$%':
             percents[w[0].upper()] = float(w[8])
+    # (the boats' water masks: the folder's vehicles.dat)
+    masks = {}
+    vdat = case_path(folder, 'data/orthros/vehicles.dat')
+    for line in vdat.read_text(encoding='utf-8').splitlines() if vdat else []:
+        f = line.split('|')
+        if f[0] == 'watermask' and len(f) >= 5:
+            m = masks.setdefault(f[1].lower(), (float(f[2]), float(f[3]), []))
+            for item in f[4].split(';'):
+                y, xs = item.split(':')
+                xl, xr = xs.split(',')
+                m[2].append((float(y), float(xl), float(xr)))
     for d in vehicle_defs(folder):
         model, txd_name, kind = d[1], d[2], d[3].lower()
         wheel_scale = float(d[12]) if len(d) > 12 else 1.0
@@ -803,6 +816,20 @@ def vehicle_problems(folder, game, engine=None):
                     if rim - water < 0.25:
                         add('waterline', f'its sides {rim - water:.2f} m over the water (the water at {water:.2f} with {percent} % '
                                          f'under, its sides\' top at {rim:.2f})')
+                    # its water mask (vehicles.dat's watermask lines): there when its hull is cut over its waterline,
+                    # over the water, over every floor inside it the water would stand on
+                    mask = masks.get(model.lower())
+                    if mask is None and boat_water_mask(dff, cmin[2], cmax[2], percent):
+                        add('watermask', 'none: the sea drawn inside its hull')
+                    elif mask is not None:
+                        if mask[0] < water + 0.05:
+                            add('watermask', f'at {mask[0]:.2f}, the water at {water:.2f}')
+                        # (its outline follows the hull's: a stern well or a swim platform open to the sea stays
+                        # wet — the Nagasaki Dinghy's outboards' well, 0.5 m², the Cartagena Delight's platform, 0.3 —;
+                        # past 1 m², a floor inside the hull missed)
+                        wet = [a for (x, y, z), a in boat_floors(dff) if z < water and not mask_covers(mask, x, y)]
+                        if sum(wet) > 1.0:
+                            add('watermask', f'{sum(wet):.1f} m² of floor under the water not under it')
         out += problems
     return out
 
@@ -824,6 +851,151 @@ def boat_waterline(zmin, zmax, percent):
         else:
             hi = d
     return zmin + lo
+
+
+# A boat's water mask (revc-orthros-boats-waterline.patch: CBoat::RenderWaterOutPolys draws it after the boat, depth
+# only, as the game's own quads for its boats — KeepWaterOutVertices —: the sea not drawn inside its hull)
+MASK_OVER_WATER = 0.3    # (its height over the calm water: the swell's, the stern squatting under way, a boat's trim and roll)
+MASK_LOWEST = 0.1        # (the lowest it goes over the calm water, the hull's outline open higher up)
+MASK_CELL = 0.1          # (its cells' side, in metres)
+
+
+def col_box(raw):
+    """A collision entry's box's bottom and top (z): COL1's bounds radius, centre, min, max; COL2/3's min, max."""
+    box = struct.unpack_from('<10f', raw, 32)
+    return (box[6], box[9]) if raw[:4] == b'COLL' else (box[2], box[5])
+
+
+def boat_water_mask(dff, zmin, zmax, percent):
+    """A boat's mask: its hull cut over its waterline, filled where both its row's and its column's outermost crossings
+    enclose a cell — an outline that follows the hull's: what lies past its transom, between its outboards, stays open
+    water —, one cell in from it: (its height, its cell, its runs [(y, x left, x right)] — cells' centres; a row's runs
+    left to right) — None without a cut. Its height: MASK_OVER_WATER over the calm water, else as high under it, down to
+    MASK_LOWEST, as covers the floors under the water the outline there covers (0.2 m² more uncovered at most: a transom
+    lower than the sides — the Yola's — leaves the outline open astern higher up), under its sides' top."""
+    water = boat_waterline(zmin, zmax, percent)
+    rim = boat_rim(dff)
+    top = water + MASK_OVER_WATER if rim is None else min(water + MASK_OVER_WATER, rim - 0.05)
+    parts = []
+    for a in dff.atomics:
+        if not 0 <= a['frame'] < len(dff.frames) or rw.by_detail(dff.name(a['frame']).lower()) == 'vlo':
+            continue
+        vs = [dff.to_clump(a['frame'], v) for v in dff.geometry_vertices(a['geometry'])]
+        parts += [[vs[i] for i in t] for t in dff.geometry_triangles(a['geometry']) if max(t) < len(vs)]
+    base = _mask_at(parts, min(top, water + MASK_LOWEST))
+    if base is None:
+        return None
+    wet = [(x, y, a) for (x, y, z), a in boat_floors(dff) if z < water]
+
+    def uncovered(m):
+        return sum(a for x, y, a in wet if not mask_covers(m, x, y))
+    least = uncovered(base) + 0.2
+    h = top
+    while h > water + MASK_LOWEST + 1e-6:
+        m = _mask_at(parts, h)
+        if m is not None and uncovered(m) <= least:
+            return m
+        h -= 0.05
+    return base
+
+
+def _mask_at(parts, h):
+    """The mask of a hull (its triangles in its frame) cut at height h — boat_water_mask's —, or None."""
+    segs = []
+    for q in parts:
+        cut = []
+        for i in range(3):
+            p0, p1 = q[i], q[(i + 1) % 3]
+            if (p0[2] - h) * (p1[2] - h) < 0:
+                f = (h - p0[2]) / (p1[2] - p0[2])
+                cut.append((p0[0] + f * (p1[0] - p0[0]), p0[1] + f * (p1[1] - p0[1])))
+        if len(cut) == 2:
+            segs.append(cut)
+    if not segs:
+        return None
+    c = MASK_CELL
+    xs = [x for s in segs for x, _ in s]
+    ys = [y for s in segs for _, y in s]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    nx, ny = int((x1 - x0) / c) + 1, int((y1 - y0) / c) + 1
+
+    def crossings(axis, at):
+        out = []
+        for (ax, ay), (bx, by) in segs:
+            u0, u1, v0, v1 = (ay, by, ax, bx) if axis == 'row' else (ax, bx, ay, by)
+            if (u0 - at) * (u1 - at) < 0:
+                out.append(v0 + (at - u0) / (u1 - u0) * (v1 - v0))
+        return (min(out), max(out)) if len(out) >= 2 else None
+    rows = [crossings('row', y0 + (j + 0.5) * c) for j in range(ny)]
+    cols = [crossings('col', x0 + (i + 0.5) * c) for i in range(nx)]
+    filled = [[False] * nx for _ in range(ny)]
+    for j, r in enumerate(rows):
+        for i, k in enumerate(cols):
+            x, y = x0 + (i + 0.5) * c, y0 + (j + 0.5) * c
+            # (a column the cut does not cross twice — a hull open at its ends, the LCS ferry's — left to its row)
+            filled[j][i] = bool(r and r[0] < x < r[1] and (k is None or k[0] < y < k[1]))
+    # (one cell in: a cell kept when its four neighbours are filled)
+    inner = [[filled[j][i] and 0 < i < nx - 1 and 0 < j < ny - 1 and filled[j][i - 1] and filled[j][i + 1] and
+              filled[j - 1][i] and filled[j + 1][i] for i in range(nx)] for j in range(ny)]
+    runs = []
+    for j in range(ny):
+        i = 0
+        while i < nx:
+            if inner[j][i]:
+                k = i
+                while k + 1 < nx and inner[j][k + 1]:
+                    k += 1
+                runs.append((round(y0 + (j + 0.5) * c, 2), round(x0 + (i + 0.5) * c, 2), round(x0 + (k + 0.5) * c, 2)))
+                i = k + 1
+            else:
+                i += 1
+    return (round(h, 2), c, runs) if runs else None
+
+
+def boat_floors(dff):
+    """A boat's floors: its detailed parts' upward faces (over 0.9 of the vertical) inside its hull — 60 % of its half width,
+    its length's middle 80 % —, over its hull's bottom: [((x, y, z) of each face's centre, its area)]."""
+    bmin, bmax = dff.body_bounds()
+    half, length = (bmax[0] - bmin[0]) / 2, bmax[1] - bmin[1]
+    out = []
+    for a in dff.atomics:
+        if not 0 <= a['frame'] < len(dff.frames) or rw.by_detail(dff.name(a['frame']).lower()) == 'vlo':
+            continue
+        vs = [dff.to_clump(a['frame'], v) for v in dff.geometry_vertices(a['geometry'])]
+        for t in dff.geometry_triangles(a['geometry']):
+            if max(t) >= len(vs):
+                continue
+            p0, p1, p2 = (vs[i] for i in t)
+            u = [p1[k] - p0[k] for k in range(3)]
+            w = [p2[k] - p0[k] for k in range(3)]
+            n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            ln = math.sqrt(sum(c * c for c in n))
+            c = [(p0[k] + p1[k] + p2[k]) / 3 for k in range(3)]
+            if ln > 1e-9 and abs(n[2]) / ln > 0.9 and abs(c[0]) < 0.6 * half and \
+               bmin[1] + 0.1 * length < c[1] < bmax[1] - 0.1 * length and c[2] > bmin[2] + 0.25:
+                out.append((tuple(c), ln / 2))
+    return out
+
+
+def mask_covers(mask, x, y):
+    """A point of a boat's frame under its mask's cells."""
+    h, c, runs = mask
+    return any(abs(y - ry) <= c / 2 + 1e-6 and xl - c / 2 - 1e-6 <= x <= xr + c / 2 + 1e-6 for ry, xl, xr in runs)
+
+
+def mask_lines(model, mask, width=440):
+    """A mask's vehicles.dat lines: watermask|model|height|cell|y:xl,xr;… (a line under EachLine's 512 characters)."""
+    h, c, runs = mask
+    head, out, cur = f'watermask|{model}|{h:g}|{c:g}|', [], []
+    for y, xl, xr in runs:
+        item = f'{y:g}:{xl:g},{xr:g}'
+        if cur and len(head) + len(';'.join(cur + [item])) > width:
+            out.append(head + ';'.join(cur))
+            cur = []
+        cur.append(item)
+    if cur:
+        out.append(head + ';'.join(cur))
+    return out
 
 
 def boat_rim(dff):
@@ -1054,6 +1226,7 @@ def build(args):
         lines = ['# Orthros\' extensions (tools/re3/mods.py): extension|id|badge en|badge fr|name en|name fr']
         lines += ['extension|' + '|'.join(e) for e in recipe['extensions']]
         write(out, 'data/orthros/extensions.dat', ('\n'.join(lines) + '\n').encode('utf-8'), made)
+    boat_models = {}  # (the boats' models as written: their water masks — boat_water_mask)
     for v in added:
         if v['id'] in ids:
             raise SystemExit(f'{v["model"]}: id {v["id"]} twice')
@@ -1104,6 +1277,8 @@ def build(args):
         if notes:
             print(f'{v["model"]}: ' + '; '.join(notes))
         image_files[v['image']] += [(v['model'] + '.dff', dff), (v.get('txdName', v['model']) + '.txd', txd)]
+        if kind == 'boat':
+            boat_models[v['model']] = dff
     # (Orthros' added weapons — tools/re3/weapons.py, their own section of the recipe —: their files into their image,
     # data/orthros/weapons.dat written)
     if recipe.get('weapons'):
@@ -1130,7 +1305,7 @@ def build(args):
         # handling.cfg and carcols.dat: their bases (the game's, or a mod's) with the added vehicles' lines
         handling = src.file(base.get('handling', 'game:data/handling.cfg')).decode('latin-1')
         lines = [line for v in added for line in ([v['handling']] if isinstance(v['handling'], str) else v['handling'])]
-        text = lines_with_end(handling, 'handling', lines, ';the end')
+        text = text_handling = lines_with_end(handling, 'handling', lines, ';the end')
         if len(text) > 54000:
             raise SystemExit(f'handling.cfg: {len(text)} bytes, the game reads 55,000 at most')
         names = set()
@@ -1163,7 +1338,7 @@ def build(args):
         write(out, 'data/orthros/vehicles.ide', ('\r\n'.join(ide) + '\r\n').encode('latin-1'), made)
         mods_dat.append('IDE DATA\\ORTHROS\\VEHICLES.IDE')
         # their collisions, each under its model's name
-        cols = b''
+        cols, boat_boxes = b'', {}
         for v in added:
             data = src.file(v['col']['from'])
             entries = {n.lower(): (n, four, raw) for n, four, raw in rw.col_entries(data)}
@@ -1171,6 +1346,7 @@ def build(args):
             if want not in entries:
                 raise SystemExit(f'{v["model"]}: no collision {want} in {v["col"]["from"]} ({sorted(entries)[:10]})')
             n, four, raw = entries[want]
+            boat_boxes[v['model']] = col_box(raw)
             raw = bytearray(raw)
             raw[8:30] = v['model'].encode('latin-1').ljust(22, b'\0')
             cols += bytes(raw)
@@ -1183,7 +1359,8 @@ def build(args):
             text.append(f'{key}|{v["name"]["en"]}|{v["name"]["fr"]}')
         write(out, 'data/orthros/text.dat', ('\n'.join(text) + '\n').encode('utf-8'), made)
         dat = ['# Orthros\' added vehicles for the garage (tools/re3/mods.py, orthros_mods.h):',
-               '# vehicle|model|kind|sound|notes|role|patrol|extension']
+               '# vehicle|model|kind|sound|notes|role|patrol|extension',
+               '# a boat\'s water mask: watermask|model|height|cell|y:x left,x right;… (boat_water_mask)']
         for k in vehicles.get('kinds', []):
             dat.append('kind|' + '|'.join(k))
         for v in added:
@@ -1191,6 +1368,23 @@ def build(args):
             # comes from: the grids' badge and filter)
             dat.append(f'vehicle|{v["model"]}|{v["kind"]}|{v["sound"]}|{v.get("notes", "")}|{v.get("role", "")}|'
                        f'{1 if v.get("patrol") else 0}|{v.get("extension", "")}')
+        # (each boat's water mask: the sea not drawn inside its hull — revc-orthros-boats-waterline.patch)
+        percents = {}
+        for line in text_handling.splitlines():
+            w = line.split()
+            if len(w) > 30 and w[0][0] not in ';!$%':
+                percents[w[0].upper()] = float(w[8])
+        for v in added:
+            if v['model'] not in boat_models:
+                continue
+            handling_name = v['ide'].replace(',', ' ').split()[1].upper()
+            zmin, zmax = boat_boxes[v['model']]
+            mask = boat_water_mask(rw.Dff(boat_models[v['model']]), zmin, zmax, percents.get(handling_name, 15.0))
+            if mask:
+                dat += mask_lines(v['model'], mask)
+                print(f'{v["model"]}: its water mask at {mask[0]:g} m, {len(mask[2])} runs')
+            else:
+                print(f'{v["model"]}: no water mask (its hull not cut over its waterline)')
         write(out, 'data/orthros/vehicles.dat', ('\n'.join(dat) + '\n').encode('utf-8'), made)
 
     # (added objects: their definitions, then their model files — their textures in the generic dictionary: texdictions)
