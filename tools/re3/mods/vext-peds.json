@@ -1,0 +1,42 @@
+{
+ "about": "Vice Extended's pedestrians' colours (docs/browser-ports.md, \"Vice Extended's photo mode, pedestrians and pad icons\"; D142): its pedestrians' dictionaries with their clothes in several colours - \"remap\" textures, each new pedestrian wearing the next one (EX_PED_VARIATIONS, revc-orthros-vext-rest3.patch) - from its own files (its 2.6 release's game files in its git history: data/installers/vice-city-mods/orthros-vext-peds/, made by tools/re3/mods/vext_peds_archive.py, only the dictionaries with two colours or more, and its cop's model) - their part of the recipe, merged into tools/re3/mods/vice-city-orthros.json. In the pedestrians' image after the HD pedestrians, only where these have none (fillOnly: an HD pedestrian keeps its own model and textures, Vice Extended's colours being made for the game's models); their textures compressed at their own size (DXT: its colours are 8888), streamed as the game's pedestrians' are. Their extension \"Vice Extended\" (vext; the dressing's badge and filter); their category the game's pedestrian's.",
+ "sources": {
+  "vext-peds": {
+   "archive": "orthros-vext-peds/orthros-vext-peds.zip",
+   "sha256": "79ce3e8857658dc177694ff1d992becb7de8282d8a5628c634f07accf7d3cfad",
+   "page": "https://github.com/x87/gta-extended-2025 (098e7835, gamefiles/: its 2.6 release's game files)",
+   "author": "Cowboy69 (Vice Extended)"
+  }
+ },
+ "extensions": [
+  [
+   "vext",
+   "VE",
+   "VE",
+   "Vice Extended",
+   "Vice Extended"
+  ]
+ ],
+ "images": [
+  {
+   "name": "peds",
+   "files": [
+    {
+     "from": "vext-peds:peds/*.txd",
+     "fillOnly": true,
+     "extension": "vext",
+     "resize": {
+      "size": 256,
+      "dxt": true,
+      "compress": true
+     }
+    },
+    {
+     "from": "vext-peds:peds/cop.dff",
+     "fillOnly": true,
+     "extension": "vext"
+    }
+   ]
+  }
+ ]
+}

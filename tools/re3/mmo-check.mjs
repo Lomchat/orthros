@@ -185,6 +185,9 @@
 //   freetune    alone, in the free mode: Vice Extended's tuning (orthros_tuning.h) in the garage's tuning view — a Sabre,
 //               whose frames take every part: a spoiler and wheels fitted by a click on their cards, the spoiler taken
 //               off ("none"), the car stored as a garage of the game stores it and made again with its parts (photographed)
+//   photo       Vice Extended's photo mode in the shared world (orthros_vext.h; --admins for its last step, vexthealth): A
+//               presses P - the world goes on, A held still -, its menu skips the sky's and the character's tabs, A hurt:
+//               closed. freephoto (alone): the free mode's photo mode, the pedestrians' colours, the pad icons
 //   tune        the shared world (needs --admins): A in a Sabre gets a spoiler and wheels (the test's tuning code); B sees
 //               A's car's copy with them, then without the spoiler
 // Orthros' window keys are pressed on the page as a keyboard sends them (a client's press(code[, key])): Playwright's own
@@ -219,9 +222,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -4174,6 +4177,113 @@ async function main() {
         await P.cmd('vextmissionpassed'); await sleep(8000);
         const A = (await P.read())?.vext?.autosave ?? {};
         await check('freelights', 'the free mode: a mission passed saves nothing (the story\'s autosave only)', A.saves === 0 && A.pending === false && A.slotOk === false, { autosave: A });
+      },
+      async photo() {
+        // (a shared world, which cannot pause: A's photo mode with the world going on - its clock -, A held still - its
+        // controls off -, the sky's and the character's tabs left out - E from the camera's: the light's -; A hurt: closed)
+        const F = (s) => s?.vext?.photo ?? {};
+        await healed();
+        await A.cmd(tpCommand(PLACES.hotel));
+        const placed = await until(A, 60000, (s) => distance(s?.pos, PLACES.hotel) < 3);
+        if (!await check('photo', 'A at the hotel', placed.ok, { A: vec(placed.state?.pos) })) return;
+        let on = { ok: false };
+        for (let i = 0; i < 2 && !on.ok; i++) { await A.press('KeyP'); on = await until(A, 60000, (s) => F(s).on === true); }
+        const c0 = (await A.read())?.world?.clock;
+        const going = await until(A, 45000, (s) => !!s?.world?.clock && s.world.clock !== c0 && F(s).on === true);
+        await check('photo', 'P in a shared world: the photo mode, the world going on (its clock), A held still (its controls off)',
+          on.ok && going.ok && F(going.state).pausesWorld === false && F(going.state).holdsPlayer === true && F(going.state).playerControls === false,
+          { photo: F(going.state ?? on.state), clock: [c0, going.state?.world?.clock] });
+        const hold = async (code, predicate, ms = 30000) => {
+          await A.page.keyboard.down(code);
+          const r = await until(A, ms, predicate);
+          await A.page.keyboard.up(code); await sleep(800);
+          return r;
+        };
+        const menu = await hold('Tab', (s) => F(s).menu === true);
+        const tab = menu.ok ? await hold('KeyE', (s) => F(s).tab !== 0) : menu;
+        await sleep(1500); await photo('photo-world-menu', [A]);
+        await check('photo', 'its menu: E from the camera\'s tab to the light\'s (the character\'s and the sky\'s left out)', menu.ok && tab.ok && F(tab.state).tab === 3,
+          { photo: F(tab.state ?? menu.state) });
+        if (!o.admins) { await hold('KeyP', (s) => F(s).on === false); return skip('photo', 'A hurt: the photo mode closed', 'needs --admins (vexthealth)'); }
+        await A.cmd('vexthealth 40');
+        const closed = await until(A, 30000, (s) => F(s).on === false && F(s).playerControls === true);
+        await check('photo', 'A hurt: the photo mode closed, A\'s controls back', closed.ok, { photo: F(closed.state), health: closed.state?.health });
+        await healed();
+      },
+      async freephoto() {
+        // (one page, the free mode: Vice Extended's pedestrians' colours on the streets and its pad's icons read; its photo
+        // mode on P - the game paused -, its menu on Tab, a tab on E, a skin of the dressing worn by the stand-in, the
+        // camera moved by W, a photo on T downloaded by the page, P again: closed; then the pause menu's row)
+        const [P] = clients;
+        const V = (s) => s?.vext ?? {}, F = (s) => V(s).photo ?? {};
+        // (a key held until the game shows it took it: at a frame or less a second, a short press falls between two frames)
+        const hold = async (code, predicate, ms = 30000) => {
+          await P.page.keyboard.down(code);
+          const r = await until(P, ms, predicate);
+          await P.page.keyboard.up(code); await sleep(800);
+          return r;
+        };
+        if (!await freeGame('freephoto')) return;
+        // (three cab drivers - Vice Extended's hmoca, three colours - made ahead: each the next colour)
+        let peds = { ok: false };
+        for (let i = 0; i < 2 && !peds.ok; i++) { await P.cmd('vextped hmoca 3'); peds = await until(P, 60000, (s) => (V(s).peds?.varied ?? 0) >= 3 && (V(s).peds?.colours ?? 0) >= 3); }
+        await sleep(1500); await photo('freephoto-peds');
+        await check('freephoto', 'Vice Extended\'s pedestrians\' colours: three of a model made, each in its next colour', peds.ok, { peds: V(peds.state).peds });
+        await check('freephoto', 'Vice Extended\'s pad icons (d-pad, select, sticks): their nine textures read', V(peds.state).padIcons === 9, { padIcons: V(peds.state).padIcons });
+        // (P: the photo mode, the game paused - its time still -, the player's controls kept as they were)
+        // (P, its effect waited for - a press again before it shows would close it -; refused during a fade, the free
+        // game's first one long at a frame a second: pressed again then)
+        let on = { ok: false };
+        for (let i = 0; i < 8 && !on.ok; i++) { await P.press('KeyP'); on = await until(P, 30000, (s) => F(s).on === true); }
+        const t0 = F(await P.read()).gameMs;
+        await sleep(4000);
+        const still = await P.read();
+        await check('freephoto', 'P: the photo mode, the game paused (its time still)', on.ok && F(still).pausesWorld === true && F(still).holdsPlayer === false && F(still).gameMs === t0,
+          { photo: F(still), gameMs: [t0, F(still).gameMs] });
+        // (its menu on Tab, the character's tab on E, its clothes - the dressing's skins - on the stand-in)
+        const menu = await hold('Tab', (s) => F(s).menu === true);
+        const tab = menu.ok ? await hold('KeyE', (s) => F(s).tab === 1) : menu;
+        const clothes = tab.ok ? await hold('KeyS', (s) => F(s).item === 1) : tab;
+        const worn = clothes.ok ? await hold('KeyD', (s) => F(s).standIn >= 0) : clothes;
+        await sleep(2000); await photo('freephoto-menu-character');
+        await check('freephoto', 'its menu on Tab, the character\'s tab on E, a skin of the dressing worn by its stand-in (D)', menu.ok && tab.ok && worn.ok,
+          { photo: F(worn.state ?? tab.state ?? menu.state) });
+        // (the menu closed: W moves the camera)
+        await hold('Tab', (s) => F(s).menu === false);
+        const cam0 = F(await P.read()).cam;
+        await P.page.keyboard.down('KeyW');
+        const moved = await until(P, 30000, (s) => distance(F(s).cam, cam0) > 0.5);
+        await P.page.keyboard.up('KeyW');
+        await check('freephoto', 'W: its camera moved', moved.ok, { cam: [cam0, F(moved.state).cam] });
+        // (T: a photo - the frame without the menu -, downloaded by the page as a PNG)
+        const download = P.page.waitForEvent('download', { timeout: 60000 }).catch(() => null);
+        const shot = await hold('KeyT', (s) => F(s).photos >= 1);
+        const file = await download;
+        if (file) await file.saveAs(path.join(out, 'freephoto-downloaded.png')).catch(() => {}); // (the photo itself kept beside the check's)
+        const kept = await P.page.evaluate(() => window.portSession?.engine?.orthrosPhotos ?? null).catch(() => null);
+        await sleep(1500); await photo('freephoto-photo-taken');
+        await check('freephoto', 'T: a photo, downloaded by the page as a PNG', shot.ok && !!file && /^vice-city-\d{8}-\d{6}\.png$/.test(file.suggestedFilename()) && (kept?.[0]?.bytes ?? 0) > 20000,
+          { photos: F(shot.state).photos, file: file?.suggestedFilename() ?? null, kept });
+        // (P again: closed, the stand-in gone, the game going on)
+        let off = { ok: false };
+        for (let i = 0; i < 2 && !off.ok; i++) { await P.press('KeyP'); off = await until(P, 60000, (s) => F(s).on === false); }
+        const t1 = F(await P.read()).gameMs;
+        const going = await until(P, 20000, (s) => F(s).gameMs > t1);
+        await check('freephoto', 'P again: closed, its stand-in gone, the game going on', off.ok && F(off.state).standIn === -1 && going.ok && F(going.state).playerControls === true,
+          { photo: F(going.state ?? off.state) });
+        // (the pause menu's "Photo mode" row: the pad's way in)
+        const menuOf = (s) => s?.speedometer?.menu ?? null;
+        await P.cmd('menu');
+        let row = false;
+        for (let i = 0; i < 12 && !row; i++) {
+          const m = menuOf((await until(P, 15000, (s) => menuOf(s)?.[0] === 'FET_PAU')).state);
+          if (m?.[1] === 'FEM_PHT') { row = true; break; }
+          await P.cmd('key DOWN'); await until(P, 20000, (s) => menuOf(s)?.[1] !== m?.[1]);
+        }
+        let byMenu = { ok: false };
+        for (let i = 0; i < 3 && row && !byMenu.ok; i++) { await P.cmd('key ENTER'); byMenu = await until(P, 20000, (s) => F(s).on === true && s?.menuActive === false); }
+        await check('freephoto', 'the pause menu\'s "Photo mode" row: the photo mode', row && byMenu.ok, { photo: F(byMenu.state) });
+        if (byMenu.ok) { await P.press('KeyP'); await until(P, 20000, (s) => F(s).on === false); }
       },
       async storyautosave() {
         // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; a mission

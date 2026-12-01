@@ -624,3 +624,22 @@ and icons"; D142).
   lights' cost, Vice Extended's Admiral's lights and Z/X/Y, its Perennial II and Manchez, the WinterGreen's siren, the
   traffic's signals, no autosave there) and `--scenario storyautosave` (a story game: a mission passed autosaves).
 
+## 16. Vice Extended's photo mode and pedestrians' colours (2026-12-01)
+
+Orthros' Vice City takes Vice Extended's photo mode and pedestrians' colours (docs/browser-ports.md, "Vice Extended's
+photo mode, pedestrians and pad icons"; D142).
+* A shared world cannot pause: there the photo mode leaves the world going on — the other players, the traffic, the
+  world's clock — and holds its player still (his controls off: `PLAYERCONTROL_ORTHROS_PHOTO`; the others see him
+  standing where he was); its sky's tab is left out (the clock and the weather are the server's) and its character's (a
+  stand-in posed in a world that goes on); it closes when its player is hurt, dies or is busted. Its camera, light and
+  effects are its player's own. Nothing new on the wire.
+* Pedestrians' colours: an owned pedestrian takes its colours by its id once registered (`CPed::SetClothingVariation`),
+  its copies by the same id: the same colours on every screen, no wire change.
+* Test hooks: the state's `vext.photo` ({ on, pausesWorld, holdsPlayer, menu, tab, fov, photos, playerControls, cam,
+  standIn, gameMs }), `vext.padIcons`, `vext.peds` ({ count, varied, models, colours }); the page's
+  `portSession.engine.orthrosPhotos` (the last photos' names and sizes); the commands `vextphoto`, `vextphotoshot`,
+  `vextphotomenu`, `vextphototab <+1|-1>`, `vextped <model> [count]` (pedestrians of that model ahead of the player).
+* Checks: `mmo-check.mjs --scenario freephoto` (alone, the free mode: the pedestrians' colours, the pad icons, P, the
+  game's time still, its menu, the character's tab and a skin on its stand-in, the camera moved, a photo downloaded, P
+  again, the pause menu's row) and `--scenario photo` (a shared world: the world going on, A held, its tabs, closed when
+  hurt).

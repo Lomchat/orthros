@@ -5,7 +5,7 @@ keys by their Windows codes, a QWERTY's letters: Orthros' show the letter of the
 controls by the keys' places since plus-r24 and names them as the player's layout has them: RsKeyPlaceName). So one cap
 per character a layout may put on a key (Latin-1: "k" and its code in hex, "k41" an A, "ke9" an é) — the engine names the
 one the key's place types —, one per other key (the game's RsKeyCodes: "r" and its number, "r1046" the left Shift) and
-one per mouse button ("m1" left ... "m7"): dark caps with a light rim and a white label, in the HUD's colours.
+one per mouse button ("m1" left ... "m7"; "m0" the mouse moved): dark caps with a light rim and a white label, in the HUD's colours.
 
 Writes the engine release's `gamefiles/models/keyicons.txd` (revc-orthros-vext-rest2.patch carries it), DXT5, 32 pixels
 high (32 to 80 wide). The labels use DejaVu Sans Bold (/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf).
@@ -45,7 +45,8 @@ def cap(label, width):
 
 
 def mouse(button):
-    """A mouse, its pressed part lit: 1 left, 2 middle, 3 right, 4 the wheel up, 5 down, 6 and 7 the side buttons."""
+    """A mouse, its pressed part lit: 1 left, 2 middle, 3 right, 4 the wheel up, 5 down, 6 and 7 the side buttons; 0 the mouse
+    moved (the photo mode's hints: lines either side of it)."""
     w, h = 32 * K, 32 * K
     im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
@@ -65,6 +66,10 @@ def mouse(button):
     if button in (6, 7):
         y = 18 * K if button == 6 else 23 * K
         d.rounded_rectangle([5 * K, y, 9 * K, y + 4 * K], radius=K, fill=lit)
+    if button == 0:
+        for x0, x1 in ((1 * K, 5 * K), (27 * K, 31 * K)):
+            for y in (12 * K, 17 * K, 22 * K):
+                d.line([(x0, y), (x1, y)], fill=lit, width=int(1.6 * K))
     return im.resize((32, 32), Image.LANCZOS)
 
 
@@ -77,7 +82,7 @@ def icons():
     for i, label in enumerate(SPECIAL):
         width = 32 if len(label) == 1 else 48 if len(label) <= 3 else 64 if len(label) <= 5 else 80
         out.append((f'r{1000 + i}', cap(label, width)))
-    for b in range(1, 8):
+    for b in range(0, 8):
         out.append((f'm{b}', mouse(b)))
     return out
 

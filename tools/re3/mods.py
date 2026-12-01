@@ -34,8 +34,11 @@ A recipe (JSON):
             from a base and textures taken from others (a texture of the same name replaced in place, else added);
             `replaces`: a game file it stands for (mods.dat REPLACE: the engine's own dictionaries, laid over the
             version's).
-  images    [{name, files: [{from, as}]}]: the mods' CD images (models/orthros/<name>.img), in mods.dat's order;
-            `as` renames a file (one file only).
+  images    [{name, files: [{from, as, resize, extension, fillOnly}]}]: the mods' CD images (models/orthros/<name>.img), in
+            mods.dat's order; `as` renames a file (one file only); `resize` {size, dxt1, dxt, mips, compress} lightens
+            texture dictionaries (lightened); `extension` badges the game's skins its models or dictionaries replace
+            (skins.dat); `fillOnly` takes only the names the image has none of yet (the HD pedestrians kept over Vice
+            Extended's pedestrians' colours).
   vehicles  {kinds: [[id, tab en, tab fr, heading en, heading fr]], added: [vehicle]}: vehicles added with model
             numbers of their own, each {model, id, image, dff, txd, col: {from, name}, ide, handling, carcols, name:
             {en, fr}, kind, extension, sound, notes, txdResize, texturesFrom, texturesNowhere} — `ide` the cars line's
@@ -196,13 +199,19 @@ def cached(key, make):
 
 def lightened(data, r):
     """A texture dictionary lightened (cached): each texture above r['size'] halved to it, DXT1 when r['dxt1'], DXT1 or
-    DXT5 by its alpha when r['dxt'], with its mipmaps when r['mips']."""
+    DXT5 by its alpha when r['dxt'], with its mipmaps when r['mips']; with r['compress'], its uncompressed textures
+    within the size too (DXT at their own size: Vice Extended's pedestrians' 8888 colours), those whose sides are
+    multiples of 4 (WebGL refuses a DXT picture otherwise)."""
     def make():
         txd = rw.Txd(data)
         txd.textures = [rw.texture_resized(t, r['size'], mips=r.get('mips', False), dxt1=r.get('dxt1', False), dxt=r.get('dxt', False))
-                        if max(t.width, t.height) > r['size'] else t for t in txd.textures]
+                        if max(t.width, t.height) > r['size'] or (r.get('compress') and not t.compression.startswith('DXT') and
+                                                                   t.width % 4 == 0 and t.height % 4 == 0)
+                        else t for t in txd.textures]
         return txd.bytes()
-    return cached(b'resize' + json.dumps(r, sort_keys=True).encode() + hashlib.sha256(data).digest(), make)
+    # (the compression's rule in the key: its sides' rule came after its first copies)
+    rule = b'compress-sides4' if r.get('compress') else b''
+    return cached(b'resize' + rule + json.dumps(r, sort_keys=True).encode() + hashlib.sha256(data).digest(), make)
 
 
 def write(out, rel, data, made):
@@ -828,8 +837,14 @@ def build(args):
     for img in recipe.get('images', []):
         for f in img['files']:
             found = src.files(f['from'])
+            if f.get('fillOnly'):
+                # (only the names the image has none of yet: a pack's files kept over a later one's - the HD pedestrians
+                # over Vice Extended's pedestrians' colours)
+                have = {n.lower() for n, _ in image_files[img['name']]}
+                found = [(n, data) for n, data in found if n.lower() not in have]
             if f.get('extension'):
-                skin_extensions += [(n[:-4], f['extension']) for n, _ in found if n.lower().endswith('.dff')]
+                # (a game's skin a mod replaces - its model, or its dictionary: Vice Extended's colours -: its badge)
+                skin_extensions += [(n[:-4], f['extension']) for n, _ in found if n.lower().endswith(('.dff', '.txd'))]
             if f.get('as'):
                 if len(found) != 1:
                     raise SystemExit(f'{f["from"]}: renamed as {f["as"]}, but {len(found)} files')

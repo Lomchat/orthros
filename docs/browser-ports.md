@@ -1385,7 +1385,7 @@ the key icons' token in the help texts (`~$<name>~`, the key's place named as th
 credits `notices/ViceExtended-vehicles.md` and `ViceExtended-icons.md`. Not ported: its YCbCr correction (off in Vice
 Extended too; on the game's frames it lifts the blacks — a car's tyres grey — and lowers the contrast for a little more
 colour: `data/proof/vice-city-vext-rest2-2026-11-30/ycbcr-compare.png`), its photo mode and its pedestrians' variations
-(a later lot). The mods' folder with its vehicles: `build/2026-11-30-r31-vext-rest2/` (main's recipe after `-plus-r31`'s
+(`revc-orthros-vext-rest3.patch` since). The mods' folder with its vehicles: `build/2026-11-30-r31-vext-rest2/` (main's recipe after `-plus-r31`'s
 merge; the `-r29-` and `-r30-vext-rest2/` ones, built before, superseded; its paint check lets a model have 49 materials
 of each colour, Vice Extended's tables: that folder is for a release with this patch). Checked on dev builds (scratch
 server, SwiftShader at 0-18 frames a second, 640 × 360) with the `-r30-vext-rest2/` folder (the same vehicles): `mmo-check --scenario freelights` 13/13 in 415 s
@@ -1395,6 +1395,46 @@ signalling a turn; its Perennial II and Manchez; the WinterGreen a police bike, 
 `--scenario storyautosave` 6/6 in 199 s (a story game loaded: a mission passed, the autosave waiting while the script
 runs a mission, then saved once in its own slot), `freesaves` 16/16;
 `data/proof/vice-city-vext-rest2-2026-11-30/`.
+
+`revc-orthros-vext-rest3.patch` (2026-12-01) applies after `-plus-r32`'s thirty-four patches (`-plus-r31`'s and
+`revc-orthros-vext-rest2.patch`; checked on a fresh copy of the pinned sources): the rest of Vice Extended, its last lot —
+its photo mode, its pedestrians' colours, its pad icons ("Vice Extended's photo mode, pedestrians and pad icons" below)
+—, under its own macros `EX_PHOTO_MODE`, `EX_MORE_BUTTON_ICONS` and `EX_PED_VARIATIONS` (`core/config.h`, Orthros'
+edition only). Its photo mode is its own file (`extras/PhotoMode.cpp`) and its hooks (the game's process and timer, the
+HUD, the streaming around the camera, the sun's angle, the particles and sprites' near plane, the radio's name, the
+antennas), with Orthros' changes: opened by P — one of Orthros' window keys, by its place (`WindowKeyDown`; the other
+window keys wait while it is open, Tab is its menu's, T its photo's: the shared world's chat stays shut) — or the pause
+menu's row (Vice Extended's way, the pad's); its keys' hints drawn with Orthros' key icons (`CControllerConfigManager::
+KeyIconTokenOf`, the player's own keyboard's letters; `models/keyicons.txd` gained "m0", the mouse moved); its "clothes"
+the dressing's skins, worn by its stand-in only (`OrthrosMmo::Players_StandInModel`: a special slot taken for Tommy's
+outfits as a puppet's), Vice Extended's changed the player's own model; the photo the page's download — the canvas's
+picture as the frame is drawn, without the photo mode's menu, a PNG named `vice-city-<date>-<time>.png` (`FrameDrawn`:
+a browser's game has no folder of its own; the File System Access API would need a folder chosen and granted each time,
+OPFS keeps files no one sees outside the page, the clipboard one picture at a time) —; in a shared world, which cannot
+pause, the world goes on, the player held still (his controls off: `PLAYERCONTROL_ORTHROS_PHOTO`), the sky's tab left
+out (the world's clock and weather are the server's) and the character's (a stand-in posed in a world going on), the
+photo mode closed if he is hurt (docs/mmo.md §16); it waits for a fade's end (P refused meanwhile), and loads an
+animation's block when its stand-in takes one (Vice Extended loaded every weapon's at once: a long wait while the game's
+data streams). A fix of re3's font renderer came with it: a string ending with a token — a key icon alone, its menu's
+Q and E — made the renderer step over the string's end and read the next string's header as text (`RenderFontBuffer`;
+the photo mode in a shared world crashed there before it — "memory access out of bounds" —, not since). Its pad icons: re3's button dictionaries have their textures (the
+d-pad's arrows, select, the sticks); its pad buttons' tables (its two layouts' — `FIRING_AND_AIMING`'s fire on R2 —)
+adapted to re3's fifteen-argument macro (`SELECT_ICON`, `DPAD_*`), their five tokens added to the texts' parsers.
+Its pedestrians' colours: each new pedestrian of a model whose dictionary has two "remap" textures or more wears the
+next one (its "shade" ones on its second material); its dictionaries are one of Orthros' mods
+(`tools/re3/mods/vext-peds.json`: 41 of its 80 pedestrians' dictionaries with colours, and its cop's model — the other
+39 are HD pedestrians', kept: `fillOnly`, Vice Extended's colours being made for the game's models —, their 8888
+colours compressed at their own size: +3.1 MB to the pedestrians' image, 17.9 MB as they were, read when a pedestrian of
+that model appears, as the game's are); in a shared world each one's colours by its id. Not ported: its player's
+clothes in colours (its own script's) and its photo mode's capture to a folder (its gallery). Credits
+`notices/ViceExtended-photo.md`. The mods' folder with its pedestrians: `build/2026-11-30-r32-vext-rest3/` (main's recipe
+with `vext-peds.json`; for a release with this patch — an older one shows the game's colours). Checked on dev builds
+(scratch server, SwiftShader at a frame a second or less, 640 × 360) with that folder: `mmo-check --scenario freephoto`
+11/11 in 152 s (alone, the free mode: three of Vice Extended's cab drivers, each in its next colour; the pad's nine added
+icons read; P, the game's time still; Tab, E, S, D: a skin of the dressing on the stand-in; W the camera moved; T a photo
+downloaded by the page, a PNG; P again closed; the pause menu's row), `--scenario photo --admins` 4/4 in 122 s (a shared
+world: the world going on, A held still, the sky's and character's tabs left out, A hurt: closed), `freesaves` 16/16;
+`data/proof/vice-city-vext-rest3-2026-12-01/`.
 
 `revc-orthros-cards-collections.patch` (2026-11-30) applies after `-plus-r29`'s thirty-one patches (`-plus-r30`; written after `-plus-r28`'s, checked on a fresh copy
 of the pinned sources, built; first written over `-plus-r26`'s, rebased on the new weapons' and the tuning's): the
@@ -2531,6 +2571,21 @@ the page starts it as any re3 version (no `modes`).
   the shared input module (`src/web/escape.js`, every game's page) keeps both, the event still the game's, not in a
   field of the page's own (AltGr is another key). Checked by `freevext` (the walk key read, the press and release's
   default kept).
+- **Vice Extended's photo mode, pedestrians and pad icons** (D142, `revc-orthros-vext-rest3.patch`, 2026-12-01, the
+  owner's wish: everything of Vice Extended that works with the game's own script):
+  - **Its photo mode**: **P** (or the pause menu's "Photo mode" row) — the game paused, the HUD gone, a free camera:
+    the mouse's left button held turns it, W A S D Q E move it (Shift faster, Ctrl slower), the right button held with
+    W/S zooms and with A/D tilts; **T** takes the photo — downloaded by the browser, a PNG —, **H** hides the hints,
+    **Tab** opens its menu (Q and E its tabs, W and S its rows, A and D their values): the camera (zoom, tilt, near
+    plane), the character (shown or not, a skin of the dressing worn by a stand-in, an animation and its frame, a weapon,
+    its muzzle flash, turned; moved with the mouse), the sky (the sun's angle, the hour, the weather), a light (its
+    colours, moved with the mouse), the effects (colour filter, intensity, brightness, frames); **P** or Esc closes it.
+    On a pad: its own buttons, shown with their icons. In a shared world the world goes on: the player stands still
+    meanwhile (no sky or character tab there), and it closes if he is hurt.
+  - **Pedestrians' colours**: many of the game's pedestrians in several colours of clothes (Vice Extended's 41 models
+    not among the HD pedestrians, the cop included), the same on every screen of a shared world.
+  - **Pad icons**: the d-pad, select and sticks drawn as icons in the help texts, its buttons named as its two pad
+    layouts have them.
 - **Vice Extended's vehicles, lights and icons** (D142, `revc-orthros-vext-rest2.patch`, 2026-11-30, the owner's wish:
   everything of Vice Extended that works with the game's own script), in the story, the free mode and the shared world:
   - **Its lights** on the vehicles whose models have its frames — its versions of the game's Police, Taxi, Admiral,
@@ -2961,7 +3016,9 @@ changes); the engine is not rebuilt.
 - Pedestrians: ElChango's HD packs (African American, Latin, Japanese, "white" men and women, the Cortez crew: 81
   pedestrians replaced), their textures halved to 256 (512 without mipmaps in the packs) — and five outfits of Tommy's
   by Setogaya Jhonson (LCS suit, open outfit, smart suit, repo man, vintage suit), added to the dressing's Tommy (each
-  was made to replace outfit 9 or 5: added under names of their own, the game's outfits kept).
+  was made to replace outfit 9 or 5: added under names of their own, the game's outfits kept). Vice Extended's
+  pedestrians' colours (`vext-peds.json`, its dictionaries with two colours or more) only for the pedestrians these
+  packs leave as they were (41 and its cop; `fillOnly`), compressed at their own size.
 - The Vercetti mansion: Redecorated Vercetti Mansion's textures (`models/orthros/world.img`).
 - Not installed: The Ultimate Asset Fix (only on Nexus, 5.1 GB, an account needed to download; its own fixes are
   edits of another pack's — Leftovers Fix — IDE and IPL files, not of the game's), Big Mission Pack (the owner's choice:

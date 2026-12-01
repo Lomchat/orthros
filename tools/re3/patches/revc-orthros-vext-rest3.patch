@@ -1,0 +1,4152 @@
+diff --git a/gamefiles/models/keyicons.txd b/gamefiles/models/keyicons.txd
+index 7195e174b45ff5a696a2ca4a673701cefe2fc370..6971992848db562bc48fc144e655a56d7185630b 100644
+GIT binary patch
+delta 398
+zcmZ2+Nod7wAxSX?28KCnSs4ERXBJ=tvRQx_#D3f;*(%A{D#_F;$-GsPWl1Na!9+)!
+z>Az;PoSW{kki|oxg~4-@il-3c`~M6Kp^Tvn9~eBRxtu)6{vXJnxJY%?^bHGH+%4Nd
+zT)!C+D<I054uF+2gfjeRV4R==G~oeI9%w-5e};kyES?isK<celEm56ru!zOkhC#i6
+zNgbqwLuyt8keUP1@(Qj+QxfC|h!G4xBWf7fp+;!!(weT{!{TDg!45NlLt@5%1{MAT
+za1%f}JSR;8x&vfFD9Gaso(I?qrlf5B$H1VfARsV(1JDSo_KF26AZG_KaBu)sIDG;-
+z1LOvf4n_t~A($J0p%5C&;5p$5&<2n<W_C^2>t*p1No$J?1FB<EfVwr*AvAQlKo^U`
+Q^bNf%z1#P8vSiBx04-XEp8x;=
+
+delta 54
+zcmZ2+TWG~4AxSX?1_qgxEDZnuGYc>R*(^W|Vn1q>Y?Wkem1Js_WZo*tvZQmnZ68av
+FJOHk753B$H
+
+diff --git a/notices/ViceExtended-photo.md b/notices/ViceExtended-photo.md
+new file mode 100644
+index 00000000..be0fd325
+--- /dev/null
++++ b/notices/ViceExtended-photo.md
+@@ -0,0 +1,29 @@
++# Vice Extended — its photo mode, pedestrians' colours and pad icons in Orthros' edition of Vice City
++
++Orthros' Vice City (the "Orthros Edition", built with `-DREVC_ORTHROS_EXTRAS=ON`) includes code and files of
++**Vice Extended**, a mod of reVC by **Cowboy69**:
++
++- source: https://github.com/x87/gta-extended-2025 (its history, from the original `Cowboy-69/gta-extended`
++  repository) — the mod's own page: https://libertycity.net/files/gta-vice-city/167639-vice-extended-october-2025-update.html
++
++Taken from Vice Extended, under its own macros (`src/core/config.h`, defined for Orthros' edition only):
++
++- `EX_PHOTO_MODE`: its photo mode (`src/extras/PhotoMode.cpp`) — a free camera, its zoom, tilt and near plane, a
++  stand-in of the player posed with an animation and a weapon, the sun, the time and the weather, a light, colour filters
++  and frames — opened by P (Orthros' key, by its place) or the pause menu's row; Orthros' changes: its keys' hints drawn
++  with Orthros' key icons, its "clothes" the dressing's skins worn by the stand-in only, the photo downloaded by the page
++  (a PNG), the world paused except in a shared world (the player held still there, the sky's and character's tabs left
++  out), its texts in French too;
++- `EX_MORE_BUTTON_ICONS`: its pad icons (the d-pad's, select, the sticks') and its pad buttons' tables for its two pad
++  layouts, adapted to re3's tables (their textures are re3's own button dictionaries');
++- `EX_PED_VARIATIONS`: its pedestrians' clothes in several colours (the dictionaries' "remap" and "shade" textures), not
++  its player's clothes (its own script's); in a shared world each pedestrian's colours by its id, the same on every screen.
++
++Its pedestrians' dictionaries (and its cop's model) are installed as one of Orthros' mods (the version's files:
++tools/re3/mods/vext-peds.json), not in this release.
++
++Vice Extended's sources carry no licence file; its author lets it be reused with attribution. Orthros uses them by its
++owner's decision (D142), credited here and in Orthros' documentation (docs/browser-ports.md, "Vice Extended's photo
++mode, pedestrians and pad icons"). reVC's own notices (reVC-LICENSE.md, reVC-PROOF_OF_USAGE.md) apply to the rest of the
++engine; Vice Extended's vehicles and lights: ViceExtended-vehicles.md; its icons, sights, distant lights and autosave:
++ViceExtended-icons.md.
+diff --git a/src/animation/AnimManager.h b/src/animation/AnimManager.h
+index 4d8aac6f..783f4f2d 100644
+--- a/src/animation/AnimManager.h
++++ b/src/animation/AnimManager.h
+@@ -137,6 +137,9 @@ public:
+ 	static CAnimBlendHierarchy *GetAnimation(const char *name, CAnimBlock *animBlock);
+ 	static CAnimBlendHierarchy *GetAnimation(int32 n) { return &ms_aAnimations[n]; }
+ 	static const char *GetAnimGroupName(AssocGroupId groupId);
++#ifdef EX_PHOTO_MODE
++	static const char *GetAnimBlockName(AssocGroupId groupId) { return ms_aAnimAssocDefinitions[groupId].blockName; }
++#endif
+ 	static CAnimBlendAssociation *CreateAnimAssociation(AssocGroupId groupId, AnimationId animId);
+ 	static CAnimBlendAssociation *GetAnimAssociation(AssocGroupId groupId, AnimationId animId);
+ 	static CAnimBlendAssociation *GetAnimAssociation(AssocGroupId groupId, const char *name);
+diff --git a/src/audio/MusicManager.cpp b/src/audio/MusicManager.cpp
+index 87893249..a99c72c6 100644
+--- a/src/audio/MusicManager.cpp
++++ b/src/audio/MusicManager.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #include <time.h>
+ #include "soundlist.h"
+ #include "MusicManager.h"
+@@ -1426,6 +1429,10 @@ cMusicManager::SetStripClubTrackPos(uint8 scriptObject)
+ void
+ cMusicManager::DisplayRadioStationName()
+ {
++#ifdef EX_PHOTO_MODE // Don't draw a radio station name during photo mode
++	if (CPhotoMode::IsPhotoModeEnabled())
++		return;
++#endif
+ 	uint8 gStreamedSound;
+ 	static wchar *pCurrentStation = nil;
+ 	static uint8 cDisplay = 0;
+diff --git a/src/core/ControllerConfig.cpp b/src/core/ControllerConfig.cpp
+index cc06ec19..7e1cf553 100644
+--- a/src/core/ControllerConfig.cpp
++++ b/src/core/ControllerConfig.cpp
+@@ -2659,6 +2659,200 @@ int32 CControllerConfigManager::GetNumOfSettingsForAction(e_ControllerAction act
+ #define VFB(b)
+ #endif
+ 
++#ifdef EX_MORE_BUTTON_ICONS // Controller buttons (Vice Extended's: its two pad layouts' buttons - FIRING_AND_AIMING's -, the d-pad's)
++// CPad::GetPad(0)->Mode - 0, 1, 2, 3
++// Mode 1 - Standard/Modern
++// Mode 2 - Classic
++#define CONTROLLER_BUTTONS(T, O, X, Q, L1, L2, L3, R1, R2, R3, SELECT, RSU, RSD, RSL, RSR)                                                                                         \
++	{{                                                                                                                                                         \
++	     O,      /* PED_FIREWEAPON */                                                                                                                          \
++	     R2,     /* PED_CYCLE_WEAPON_RIGHT */                                                                                                                  \
++	     L2,     /* PED_CYCLE_WEAPON_LEFT */                                                                                                                   \
++	     nil,    /* GO_FORWARD */                                                                                                                              \
++	     nil,    /* GO_BACK */                                                                                                                                 \
++	     LEFT,    /* GO_LEFT */                                                                                                                                 \
++	     RIGHT,    /* GO_RIGHT */                                                                                                                                \
++	     Q,      /* PED_SNIPER_ZOOM_IN */                                                                                                                      \
++	     X,      /* PED_SNIPER_ZOOM_OUT */                                                                                                                     \
++	     T,      /* VEHICLE_ENTER_EXIT */                                                                                                                      \
++	     SELECT, /* CAMERA_CHANGE_VIEW_ALL_SITUATIONS */                                                                                                       \
++	     Q,      /* PED_JUMPING */                                                                                                                             \
++	     X,      /* PED_SPRINT */                                                                                                                              \
++	     R3,     /* PED_LOOKBEHIND */                                                                                                                          \
++	     L3,     /* PED_DUCK */                                                                                                                                \
++	     L1,     /* PED_ANSWER_PHONE */                                                                                                                        \
++	     VFB(O)  /* VEHICLE_FIREWEAPON */                                                                                                                      \
++	     X,      /* VEHICLE_ACCELERATE */                                                                                                                      \
++	     Q,      /* VEHICLE_BRAKE */                                                                                                                           \
++	     L1,     /* VEHICLE_CHANGE_RADIO_STATION */                                                                                                            \
++	     L3,     /* VEHICLE_HORN */                                                                                                                            \
++	     R3,     /* TOGGLE_SUBMISSIONS */                                                                                                                      \
++	     R1,     /* VEHICLE_HANDBRAKE */                                                                                                                       \
++	     nil,    /* PED_1RST_PERSON_LOOK_LEFT */                                                                                                               \
++	     nil,    /* PED_1RST_PERSON_LOOK_RIGHT */                                                                                                              \
++	     L2,     /* VEHICLE_LOOKLEFT */                                                                                                                        \
++	     R2,     /* VEHICLE_LOOKRIGHT */                                                                                                                       \
++	     nil,    /* VEHICLE_LOOKBEHIND */                                                                                                                      \
++	     RSL,    /* VEHICLE_TURRETLEFT */                                                                                                                      \
++	     RSR,    /* VEHICLE_TURRETRIGHT */                                                                                                                     \
++	     UP,    /* VEHICLE_TURRETUP */                                                                                                                        \
++	     DOWN,    /* VEHICLE_TURRETDOWN */                                                                                                                      \
++	     L2,     /* PED_CYCLE_TARGET_LEFT */                                                                                                                   \
++	     R2,     /* PED_CYCLE_TARGET_RIGHT */                                                                                                                  \
++	     L1,     /* PED_CENTER_CAMERA_BEHIND_PLAYER */                                                                                                         \
++	     R1,     /* PED_LOCK_TARGET */                                                                                                                         \
++	     nil,    /* NETWORK_TALK */                                                                                                                            \
++	     nil,    /* PED_1RST_PERSON_LOOK_UP */                                                                                                                 \
++	     nil,    /* PED_1RST_PERSON_LOOK_DOWN */                                                                                                               \
++	     nil,    /* _CONTROLLERACTION_36 */                                                                                                                    \
++	     nil,    /* TOGGLE_DPAD */                                                                                                                             \
++	     nil,    /* SWITCH_DEBUG_CAM_ON */                                                                                                                     \
++	     nil,    /* TAKE_SCREEN_SHOT */                                                                                                                        \
++	     nil,    /* UNKNOWN_ACTION */                                                                                                                          \
++	     nil,    /* SHOW_MOUSE_POINTER_TOGGLE */                                                                                                               \
++	 },                                                                                                                                                        \
++	 {                                                                                                                                                         \
++	     R2,      /* PED_FIREWEAPON */                                                                                                                          \
++	     DPAD_RIGHT,     /* PED_CYCLE_WEAPON_RIGHT */                                                                                                                  \
++	     DPAD_LEFT,     /* PED_CYCLE_WEAPON_LEFT */                                                                                                                   \
++	     nil,    /* GO_FORWARD */                                                                                                                              \
++	     nil,    /* GO_BACK */                                                                                                                                 \
++	     LEFT,   /* GO_LEFT */                                                                                                                                 \
++	     RIGHT,  /* GO_RIGHT */                                                                                                                                \
++	     DPAD_UP,      /* PED_SNIPER_ZOOM_IN */                                                                                                                      \
++	     DPAD_DOWN,      /* PED_SNIPER_ZOOM_OUT */                                                                                                                     \
++	     T,      /* VEHICLE_ENTER_EXIT */                                                                                                                      \
++	     SELECT, /* CAMERA_CHANGE_VIEW_ALL_SITUATIONS */                                                                                                       \
++	     Q,      /* PED_JUMPING */                                                                                                                             \
++	     X,      /* PED_SPRINT */                                                                                                                              \
++	     R3,     /* PED_LOOKBEHIND */                                                                                                                          \
++	     L3,     /* PED_DUCK */                                                                                                                                \
++	     L1,     /* PED_ANSWER_PHONE */                                                                                                                        \
++	     VFB(O)  /* VEHICLE_FIREWEAPON */                                                                                                                      \
++	     R2,      /* VEHICLE_ACCELERATE */                                                                                                                      \
++	     L2,      /* VEHICLE_BRAKE */                                                                                                                           \
++	     SELECT, /* VEHICLE_CHANGE_RADIO_STATION */                                                                                                            \
++	     L3,     /* VEHICLE_HORN */                                                                                                                            \
++	     DPAD_UP,     /* TOGGLE_SUBMISSIONS */                                                                                                                      \
++	     X,     /* VEHICLE_HANDBRAKE */                                                                                                                       \
++	     nil,    /* PED_1RST_PERSON_LOOK_LEFT */                                                                                                               \
++	     nil,    /* PED_1RST_PERSON_LOOK_RIGHT */                                                                                                              \
++	     L1,     /* VEHICLE_LOOKLEFT */                                                                                                                        \
++	     R1,     /* VEHICLE_LOOKRIGHT */                                                                                                                       \
++	     nil,    /* VEHICLE_LOOKBEHIND */                                                                                                                      \
++	     RSL,    /* VEHICLE_TURRETLEFT */                                                                                                                      \
++	     RSR,    /* VEHICLE_TURRETRIGHT */                                                                                                                     \
++	     UP,    /* VEHICLE_TURRETUP */                                                                                                                        \
++	     DOWN,    /* VEHICLE_TURRETDOWN */                                                                                                                      \
++	     DPAD_LEFT,     /* PED_CYCLE_TARGET_LEFT */                                                                                                                   \
++	     DPAD_RIGHT,     /* PED_CYCLE_TARGET_RIGHT */                                                                                                                  \
++	     L1,     /* PED_CENTER_CAMERA_BEHIND_PLAYER */                                                                                                         \
++	     L2,     /* PED_LOCK_TARGET */                                                                                                                         \
++	     nil,    /* NETWORK_TALK */                                                                                                                            \
++	     nil,    /* PED_1RST_PERSON_LOOK_UP */                                                                                                                 \
++	     nil,    /* PED_1RST_PERSON_LOOK_DOWN */                                                                                                               \
++	     nil,    /* _CONTROLLERACTION_36 */                                                                                                                    \
++	     nil,    /* TOGGLE_DPAD */                                                                                                                             \
++	     nil,    /* SWITCH_DEBUG_CAM_ON */                                                                                                                     \
++	     nil,    /* TAKE_SCREEN_SHOT */                                                                                                                        \
++	     nil,    /* UNKNOWN_ACTION */                                                                                                                          \
++	     nil,    /* SHOW_MOUSE_POINTER_TOGGLE */                                                                                                               \
++	 },                                                                                                                                                        \
++	 {                                                                                                                                                         \
++	     L1,      /* PED_FIREWEAPON */                                                                                                                          \
++	     R2,     /* PED_CYCLE_WEAPON_RIGHT */                                                                                                                  \
++	     L2,     /* PED_CYCLE_WEAPON_LEFT */                                                                                                                   \
++	     nil,    /* GO_FORWARD */                                                                                                                              \
++	     nil,    /* GO_BACK */                                                                                                                                 \
++	     LEFT,    /* GO_LEFT */                                                                                                                                 \
++	     RIGHT,    /* GO_RIGHT */                                                                                                                                \
++	     Q,      /* PED_SNIPER_ZOOM_IN */                                                                                                                      \
++	     X,      /* PED_SNIPER_ZOOM_OUT */                                                                                                                     \
++	     T,      /* VEHICLE_ENTER_EXIT */                                                                                                                      \
++	     SELECT, /* CAMERA_CHANGE_VIEW_ALL_SITUATIONS */                                                                                                       \
++	     Q,      /* PED_JUMPING */                                                                                                                             \
++	     X,      /* PED_SPRINT */                                                                                                                              \
++	     R3,     /* PED_LOOKBEHIND */                                                                                                                          \
++	     L3,     /* PED_DUCK */                                                                                                                                \
++	     L1,     /* PED_ANSWER_PHONE */                                                                                                                        \
++	     VFB(O)  /* VEHICLE_FIREWEAPON */                                                                                                                      \
++	     X,      /* VEHICLE_ACCELERATE */                                                                                                                      \
++	     Q,      /* VEHICLE_BRAKE */                                                                                                                           \
++	     L1,     /* VEHICLE_CHANGE_RADIO_STATION */                                                                                                            \
++	     L3,     /* VEHICLE_HORN */                                                                                                                            \
++	     R3,     /* TOGGLE_SUBMISSIONS */                                                                                                                      \
++	     R1,     /* VEHICLE_HANDBRAKE */                                                                                                                       \
++	     nil,    /* PED_1RST_PERSON_LOOK_LEFT */                                                                                                               \
++	     nil,    /* PED_1RST_PERSON_LOOK_RIGHT */                                                                                                              \
++	     L2,     /* VEHICLE_LOOKLEFT */                                                                                                                        \
++	     R2,     /* VEHICLE_LOOKRIGHT */                                                                                                                       \
++	     nil,    /* VEHICLE_LOOKBEHIND */                                                                                                                      \
++	     RSL,    /* VEHICLE_TURRETLEFT */                                                                                                                      \
++	     RSR,    /* VEHICLE_TURRETRIGHT */                                                                                                                     \
++	     UP,    /* VEHICLE_TURRETUP */                                                                                                                        \
++	     DOWN,    /* VEHICLE_TURRETDOWN */                                                                                                                      \
++	     L2,     /* PED_CYCLE_TARGET_LEFT */                                                                                                                   \
++	     R2,     /* PED_CYCLE_TARGET_RIGHT */                                                                                                                  \
++	     L1,     /* PED_CENTER_CAMERA_BEHIND_PLAYER */                                                                                                         \
++	     R1,     /* PED_LOCK_TARGET */                                                                                                                         \
++	     nil,    /* NETWORK_TALK */                                                                                                                            \
++	     nil,    /* PED_1RST_PERSON_LOOK_UP */                                                                                                                 \
++	     nil,    /* PED_1RST_PERSON_LOOK_DOWN */                                                                                                               \
++	     nil,    /* _CONTROLLERACTION_36 */                                                                                                                    \
++	     nil,    /* TOGGLE_DPAD */                                                                                                                             \
++	     nil,    /* SWITCH_DEBUG_CAM_ON */                                                                                                                     \
++	     nil,    /* TAKE_SCREEN_SHOT */                                                                                                                        \
++	     nil,    /* UNKNOWN_ACTION */                                                                                                                          \
++	     nil,    /* SHOW_MOUSE_POINTER_TOGGLE */                                                                                                               \
++	 },                                                                                                                                                        \
++	 {                                                                                                                                                         \
++	     R1,     /* PED_FIREWEAPON */                                                                                                                          \
++	     R2,     /* PED_CYCLE_WEAPON_RIGHT */                                                                                                                  \
++	     L2,     /* PED_CYCLE_WEAPON_LEFT */                                                                                                                   \
++	     nil,    /* GO_FORWARD */                                                                                                                              \
++	     nil,    /* GO_BACK */                                                                                                                                 \
++	     LEFT,   /* GO_LEFT */                                                                                                                                 \
++	     RIGHT,  /* GO_RIGHT */                                                                                                                                \
++	     Q,      /* PED_SNIPER_ZOOM_IN */                                                                                                                      \
++	     X,      /* PED_SNIPER_ZOOM_OUT */                                                                                                                     \
++	     T,      /* VEHICLE_ENTER_EXIT */                                                                                                                      \
++	     SELECT, /* CAMERA_CHANGE_VIEW_ALL_SITUATIONS */                                                                                                       \
++	     Q,      /* PED_JUMPING */                                                                                                                             \
++	     X,      /* PED_SPRINT */                                                                                                                              \
++	     R3,     /* PED_LOOKBEHIND */                                                                                                                          \
++	     L3,     /* PED_DUCK */                                                                                                                                \
++	     O,     /* PED_ANSWER_PHONE */                                                                                                                        \
++	     VFB(R1) /* VEHICLE_FIREWEAPON */                                                                                                                      \
++	     RSU,    /* VEHICLE_ACCELERATE */                                                                                                                      \
++	     RSD,    /* VEHICLE_BRAKE */                                                                                                                           \
++	     O,      /* VEHICLE_CHANGE_RADIO_STATION */                                                                                                            \
++	     L3,     /* VEHICLE_HORN */                                                                                                                            \
++	     Q,      /* TOGGLE_SUBMISSIONS */                                                                                                                      \
++	     L1,     /* VEHICLE_HANDBRAKE */                                                                                                                       \
++	     nil,    /* PED_1RST_PERSON_LOOK_LEFT */                                                                                                               \
++	     nil,    /* PED_1RST_PERSON_LOOK_RIGHT */                                                                                                              \
++	     L2,     /* VEHICLE_LOOKLEFT */                                                                                                                        \
++	     R2,     /* VEHICLE_LOOKRIGHT */                                                                                                                       \
++	     nil,    /* VEHICLE_LOOKBEHIND */                                                                                                                      \
++	     RSL,    /* VEHICLE_TURRETLEFT */                                                                                                                      \
++	     RSR,    /* VEHICLE_TURRETRIGHT */                                                                                                                     \
++	     UP,    /* VEHICLE_TURRETUP */                                                                                                                        \
++	     DOWN,    /* VEHICLE_TURRETDOWN */                                                                                                                      \
++	     L2,     /* PED_CYCLE_TARGET_LEFT */                                                                                                                   \
++	     R2,     /* PED_CYCLE_TARGET_RIGHT */                                                                                                                  \
++	     O,      /* PED_CENTER_CAMERA_BEHIND_PLAYER */                                                                                                         \
++	     L1,     /* PED_LOCK_TARGET */                                                                                                                         \
++	     nil,    /* NETWORK_TALK */                                                                                                                            \
++	     nil,    /* PED_1RST_PERSON_LOOK_UP */                                                                                                                 \
++	     nil,    /* PED_1RST_PERSON_LOOK_DOWN */                                                                                                               \
++	     nil,    /* _CONTROLLERACTION_36 */                                                                                                                    \
++	     nil,    /* TOGGLE_DPAD */                                                                                                                             \
++	     nil,    /* SWITCH_DEBUG_CAM_ON */                                                                                                                     \
++	     nil,    /* TAKE_SCREEN_SHOT */                                                                                                                        \
++	     nil,    /* UNKNOWN_ACTION */                                                                                                                          \
++	     nil,    /* SHOW_MOUSE_POINTER_TOGGLE */                                                                                                               \
++	 }}
++#else
+ #define CONTROLLER_BUTTONS(T, O, X, Q, L1, L2, L3, R1, R2, R3, SELECT, RSU, RSD, RSL, RSR)                                                                                         \
+ 	{{                                                                                                                                                         \
+ 	     O,      /* PED_FIREWEAPON */                                                                                                                          \
+@@ -2848,12 +3042,22 @@ int32 CControllerConfigManager::GetNumOfSettingsForAction(e_ControllerAction act
+ 	     nil,    /* UNKNOWN_ACTION */                                                                                                                          \
+ 	     nil,    /* SHOW_MOUSE_POINTER_TOGGLE */                                                                                                               \
+ 	 }}
++#endif
+ 
+ #ifdef BUTTON_ICONS
+ #define UP "~U~"
+ #define DOWN "~D~"
+ #define LEFT "~<~"
+ #define RIGHT "~>~"
++#ifdef EX_MORE_BUTTON_ICONS
++#define DPAD_UP "~^~"
++#define DPAD_DOWN "~_~"
++#define DPAD_LEFT "~W~"
++#define DPAD_RIGHT "~R~"
++#define SELECT_ICON(text) "~S~"
++#else
++#define SELECT_ICON(text) text
++#endif
+ #else
+ #define UP "UP"
+ #define DOWN "DOWN"
+@@ -2864,7 +3068,7 @@ int32 CControllerConfigManager::GetNumOfSettingsForAction(e_ControllerAction act
+ const char *XboxButtons_noIcons[][MAX_CONTROLLERACTIONS] = CONTROLLER_BUTTONS("Y", "B", "A", "X", "LB", "LT", "LS", "RB", "RT", "RS", "BACK", "right stick up", "right stick down", "right stick left", "right stick right");
+ 
+ #ifdef BUTTON_ICONS
+-const char *XboxButtons[][MAX_CONTROLLERACTIONS] = CONTROLLER_BUTTONS("~T~", "~O~", "~X~", "~Q~", "~K~", "~M~", "~A~", "~J~", "~V~", "~C~", "BACK", "~H~", "~L~", "~(~", "~)~");
++const char *XboxButtons[][MAX_CONTROLLERACTIONS] = CONTROLLER_BUTTONS("~T~", "~O~", "~X~", "~Q~", "~K~", "~M~", "~A~", "~J~", "~V~", "~C~", SELECT_ICON("BACK"), "~H~", "~L~", "~(~", "~)~");
+ #endif
+ 
+ 
+@@ -2885,7 +3089,7 @@ const char *PlayStationButtons_noIcons[][MAX_CONTROLLERACTIONS] =
+ 
+ #ifdef BUTTON_ICONS
+ const char *PlayStationButtons[][MAX_CONTROLLERACTIONS] =
+-    CONTROLLER_BUTTONS("~T~", "~O~", "~X~", "~Q~", "~K~", "~M~", "~A~", "~J~", "~V~", "~C~", "SELECT", "~H~", "~L~", "~(~", "~)~");
++    CONTROLLER_BUTTONS("~T~", "~O~", "~X~", "~Q~", "~K~", "~M~", "~A~", "~J~", "~V~", "~C~", SELECT_ICON("SELECT"), "~H~", "~L~", "~(~", "~)~");
+ #endif
+ 
+ #undef PS2_TRIANGLE
+@@ -2898,13 +3102,20 @@ const char *NintendoSwitchButtons_noIcons[][MAX_CONTROLLERACTIONS] =
+ 
+ #ifdef BUTTON_ICONS
+ const char *NintendoSwitchButtons[][MAX_CONTROLLERACTIONS] =
+-    CONTROLLER_BUTTONS("~T~", "~O~", "~X~", "~Q~", "~K~", "~M~", "~A~", "~J~", "~V~", "~C~", "BACK", "~H~", "~L~", "~(~", "~)~");
++    CONTROLLER_BUTTONS("~T~", "~O~", "~X~", "~Q~", "~K~", "~M~", "~A~", "~J~", "~V~", "~C~", SELECT_ICON("BACK"), "~H~", "~L~", "~(~", "~)~");
+ #endif
+ 
+ #undef UP
+ #undef DOWN
+ #undef LEFT
+ #undef RIGHT
++#ifdef EX_MORE_BUTTON_ICONS
++#undef DPAD_UP
++#undef DPAD_DOWN
++#undef DPAD_LEFT
++#undef DPAD_RIGHT
++#endif
++#undef SELECT_ICON
+ 
+ #undef CONTROLLER_BUTTONS
+ #undef VFB
+@@ -2913,40 +3124,47 @@ const char *NintendoSwitchButtons[][MAX_CONTROLLERACTIONS] =
+ // (Orthros' key icons in the help texts - Vice Extended's EX_PC_KEY_ICONS -: "~$<name>~", the key cap of the key's place
+ // as the player's keyboard names it - "k" and its character's Latin-1 code, "r" and an RsKeyCode, "m" and a mouse
+ // button: tools/re3/vext/key_icons.py -, drawn by CFont; nil without such an icon: the key's name, as before)
+-static wchar *
+-KeyIconToken(e_ControllerAction action, eContSetOrder order)
++wchar *
++CControllerConfigManager::KeyIconTokenOf(int32 key, bool mouse)
+ {
+ 	if (CFont::KeyIconsSlot == -1)
+ 		return nil;
++	char name[8];
++	if (mouse) {
++		if (key < 0 || key > 7) // (0: the mouse moved)
++			return nil;
++		sprintf(name, "m%d", key);
++	} else if (key >= 0 && key < 256)
++		sprintf(name, "k%02x", RsKeyPlaceName(key) & 0xFF);
++	else if (key >= rsESC && key < rsNULL)
++		sprintf(name, "r%d", key);
++	else
++		return nil;
++	if (!CFont::HasKeyIcon(name))
++		return nil;
++	static wchar token[12];
++	int32 n = 0;
++	token[n++] = '~';
++	token[n++] = '$';
++	for (const char *c = name; *c; c++)
++		token[n++] = *c;
++	token[n++] = '~';
++	token[n] = 0;
++	return token;
++}
++
++static wchar *
++KeyIconToken(e_ControllerAction action, eContSetOrder order)
++{
+ 	for (int32 i = 0; i < MAX_CONTROLLERTYPES; i++) {
+ 		if (ControlsManager.m_aSettings[action][i].m_ContSetOrder != order)
+ 			continue;
+ 		const int32 key = ControlsManager.m_aSettings[action][i].m_Key;
+-		char name[8];
+-		if (i == KEYBOARD || i == OPTIONAL_EXTRA) {
+-			if (key >= 0 && key < 256)
+-				sprintf(name, "k%02x", RsKeyPlaceName(key) & 0xFF);
+-			else if (key >= rsESC && key < rsNULL)
+-				sprintf(name, "r%d", key);
+-			else
+-				return nil;
+-		} else if (i == MOUSE) {
+-			if (key < 1 || key > 7)
+-				return nil;
+-			sprintf(name, "m%d", key);
+-		} else
+-			return nil;
+-		if (!CFont::HasKeyIcon(name))
+-			return nil;
+-		static wchar token[12];
+-		int32 n = 0;
+-		token[n++] = '~';
+-		token[n++] = '$';
+-		for (const char *c = name; *c; c++)
+-			token[n++] = *c;
+-		token[n++] = '~';
+-		token[n] = 0;
+-		return token;
++		if (i == KEYBOARD || i == OPTIONAL_EXTRA)
++			return CControllerConfigManager::KeyIconTokenOf(key, false);
++		if (i == MOUSE)
++			return key >= 1 ? CControllerConfigManager::KeyIconTokenOf(key, true) : nil;
++		return nil;
+ 	}
+ 	return nil;
+ }
+diff --git a/src/core/ControllerConfig.h b/src/core/ControllerConfig.h
+index 5bd12e31..f331687a 100644
+--- a/src/core/ControllerConfig.h
++++ b/src/core/ControllerConfig.h
+@@ -228,6 +228,9 @@ public:
+ 
+ 	int32 GetNumOfSettingsForAction(e_ControllerAction action);
+ 	void  GetWideStringOfCommandKeys(uint16 action, wchar *text, uint16 leight);
++#ifdef ORTHROS_EXTRAS
++	static wchar *KeyIconTokenOf(int32 key, bool mouse); // (Orthros' key icons: a key's or a mouse button's "~$name~", nil without one)
++#endif
+ 	int32 GetControllerKeyAssociatedWithAction(e_ControllerAction action, eControllerType type);
+ 
+ 	void  UpdateJoyButtonState(int32 padnumber);
+diff --git a/src/core/Frontend.cpp b/src/core/Frontend.cpp
+index 48177c48..9f74ad39 100644
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -2,6 +2,9 @@
+ #define WITHWINDOWS
+ #define WITHDINPUT
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #include "orthros_extras.h"
+ #include "orthros_vext.h"
+ #include "mmo.h"
+@@ -4145,6 +4148,13 @@ CMenuManager::Process(void)
+ 
+ 	InitialiseChangedLanguageSettings();
+ 
++#if defined EX_PHOTO_MODE // Exit photo mode by pressing the button
++	if (CPhotoMode::IsPhotoModeEnabled() && (CPad::GetPad(0)->GetEscapeJustDown() || CPad::GetPad(0)->IsAffectedByController && CPad::GetPad(0)->GetCircleJustUp())) {
++		CPhotoMode::DisablePhotoMode();
++		return;
++	}
++#endif
++
+ 	if (m_bMenuActive) {
+ 		UserInput();
+ 		ProcessFileActions();
+@@ -5687,6 +5697,12 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
+ 				DMAudio.Service();
+ 				SwitchToNewScreen(MENUPAGE_OUTRO);
+ 				break;
++#ifdef EX_PHOTO_MODE // Photo mode button in pause menu
++			case MENUACTION_PHOTO_MODE:
++				RequestFrontEndShutDown();
++				CPhotoMode::EnablePhotoMode();
++				break;
++#endif
+ 			case MENUACTION_RESUME:
+ #ifdef LEGACY_MENU_OPTIONS
+ 				if (m_PrefsVsyncDisp != m_PrefsVsync) {
+diff --git a/src/core/Frontend.h b/src/core/Frontend.h
+index a992dd2f..4a7e4ec8 100644
+--- a/src/core/Frontend.h
++++ b/src/core/Frontend.h
+@@ -367,6 +367,9 @@ enum eMenuAction
+ #ifdef EX_WEAPON_SIGHT // Menu
+ 	MENUACTION_WEAPONSIGHT,
+ #endif
++#ifdef EX_PHOTO_MODE // Photo mode button in pause menu
++	MENUACTION_PHOTO_MODE,
++#endif
+ };
+ 
+ enum eCheckHover
+diff --git a/src/core/Game.cpp b/src/core/Game.cpp
+index 5a5e28fb..a301204b 100644
+--- a/src/core/Game.cpp
++++ b/src/core/Game.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_mods.h"
+ #endif
+@@ -892,7 +895,11 @@ void CGame::Process(void)
+ 	CStreaming::Update();
+ 	uint32 processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
+ 	CWindModifiers::Number = 0;
++#ifdef EX_PHOTO_MODE // CGame::Process (the world paused by the photo mode, unless a shared world's)
++	if (!CTimer::GetIsPaused() && !CPhotoMode::PausesWorld())
++#else
+ 	if (!CTimer::GetIsPaused())
++#endif
+ 	{
+ #ifndef MASTER
+ #ifdef ORTHROS_EXTRAS
+@@ -974,7 +981,11 @@ void CGame::Process(void)
+ 		CSpecialFX::Update();
+ 		CRopes::Update();
+ 		CTimeCycle::Update();
+-		if (CReplay::ShouldStandardCameraBeProcessed())
++		if (CReplay::ShouldStandardCameraBeProcessed()
++#ifdef EX_PHOTO_MODE
++		    && !CPhotoMode::IsPhotoModeEnabled() // (its own camera)
++#endif
++		   )
+ 			TheCamera.Process();
+ 		CCullZones::Update();
+ 		if (!CReplay::IsPlayingBack())
+@@ -996,6 +1007,23 @@ void CGame::Process(void)
+ 			POP_MEMID();
+ 		}
+ 	}
++#ifdef EX_PHOTO_MODE // CGame::Process
++	if (CPhotoMode::IsPhotoModeEnabled() && !CTimer::GetIsPaused()) {
++		CPhotoMode::ProcessControl();
++		if (CPhotoMode::PausesWorld()) {
++			CWeather::Update();
++#ifdef EX_DISTANT_LIGHTS // IsPhotoModeEnabled
++			CWorld::ProcessDistantLights();
++#endif
++			CTimeCycle::Update();
++			CCullZones::Update();
++			CCoronas::DoSunAndMoon();
++			CCoronas::Update();
++			CShadows::UpdateStaticShadows();
++			CShadows::UpdatePermanentShadows();
++		}
++	}
++#endif
+ #ifdef ORTHROS_EXTRAS
+ 	OrthrosMmo::EndProcess(); // (paused or not: the frame's records sent)
+ #endif
+diff --git a/src/core/MenuScreensCustom.cpp b/src/core/MenuScreensCustom.cpp
+index 9d0d5b84..34c32ff2 100644
+--- a/src/core/MenuScreensCustom.cpp
++++ b/src/core/MenuScreensCustom.cpp
+@@ -755,6 +755,9 @@ CMenuScreenCustom aScreens[] = {
+ 		MENUACTION_CHANGEMENU,	"FEH_MAP",	{nil, SAVESLOT_NONE, MENUPAGE_MAP}, 0, 0, MENUALIGN_CENTER,
+ 		MENUACTION_CHANGEMENU,	"FEP_STA",	{nil, SAVESLOT_NONE, MENUPAGE_STATS}, 0, 0, MENUALIGN_CENTER,
+ 		MENUACTION_CHANGEMENU,	"FEH_BRI",	{nil, SAVESLOT_NONE, MENUPAGE_BRIEFS}, 0, 0, MENUALIGN_CENTER,
++#ifdef EX_PHOTO_MODE // Photo mode button in pause menu
++		MENUACTION_PHOTO_MODE,	"FEM_PHT",	{nil, SAVESLOT_NONE, 0}, 0, 0, MENUALIGN_CENTER,
++#endif
+ 		MENUACTION_CHANGEMENU,	"FET_OPT",	{nil, SAVESLOT_NONE, MENUPAGE_OPTIONS}, 0, 0, MENUALIGN_CENTER,
+ 		MENUACTION_CHANGEMENU,	"FEP_QUI",	{nil, SAVESLOT_NONE, MENUPAGE_EXIT}, 0, 0, MENUALIGN_CENTER,
+    },
+diff --git a/src/core/Streaming.cpp b/src/core/Streaming.cpp
+index ee344219..b12e4bcd 100644
+--- a/src/core/Streaming.cpp
++++ b/src/core/Streaming.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #include "General.h"
+ #include "Pad.h"
+@@ -348,6 +351,11 @@ CStreaming::Update(void)
+ 	   CGame::currArea == AREA_MAIN_MAP &&
+ 	   !CReplay::IsPlayingBack()){
+ 		StreamVehiclesAndPeds();
++#ifdef EX_PHOTO_MODE // StreamZoneModels depends on the camera position
++		if (CPhotoMode::IsPhotoModeEnabled())
++			StreamZoneModels(CPhotoMode::GetCameraPosition());
++		else
++#endif
+ 		StreamZoneModels(FindPlayerCoors());
+ 	}
+ 
+diff --git a/src/core/Timer.cpp b/src/core/Timer.cpp
+index 77f26a8b..2cace37e 100644
+--- a/src/core/Timer.cpp
++++ b/src/core/Timer.cpp
+@@ -1,5 +1,8 @@
+ #define WITHWINDOWS
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #include "crossplatform.h"
+ 
+ #include "DMAudio.h"
+@@ -143,6 +146,10 @@ void CTimer::Update(void)
+ 		
+ 	if ( GetIsPaused() )
+ 		ms_fTimeStep = 0.0f;
++#ifdef EX_PHOTO_MODE // CTimer::Update
++	else if (CPhotoMode::PausesWorld())
++		ms_fTimeStep = frameTime / 1000.0f * 50.0f;
++#endif
+ 	else
+ 	{
+ 		m_snTimeInMilliseconds += uint32(frameTimeFractionScaled);
+@@ -196,6 +203,10 @@ void CTimer::Update(void)
+ 		
+ 		if ( GetIsPaused() )
+ 			ms_fTimeStep = 0.0f;
++#ifdef EX_PHOTO_MODE // CTimer::Update
++		else if (CPhotoMode::PausesWorld())
++			ms_fTimeStep = frameTime / 1000.0f * 50.0f;
++#endif
+ 		else
+ 		{
+ 			m_snTimeInMilliseconds = m_snTimeInMilliseconds + frameTime;
+@@ -218,6 +229,10 @@ void CTimer::Update(void)
+ 
+ 		if ( GetIsPaused() )
+ 			ms_fTimeStep = 0.0f;
++#ifdef EX_PHOTO_MODE // CTimer::Update
++		else if (CPhotoMode::PausesWorld())
++			ms_fTimeStep = frameTime / 1000.0f * 50.0f;
++#endif
+ 		else
+ 		{
+ 			m_snTimeInMilliseconds = m_snTimeInMilliseconds + frameTime;
+diff --git a/src/core/World.cpp b/src/core/World.cpp
+index 819f7d82..20b20074 100644
+--- a/src/core/World.cpp
++++ b/src/core/World.cpp
+@@ -1952,12 +1952,11 @@ CWorld::RemoveStaticObjects()
+ 	}
+ }
+ 
++#ifdef EX_DISTANT_LIGHTS
++// (Vice Extended's distant lights registered for this frame: CWorld::Process, and the photo mode's paused world)
+ void
+-CWorld::Process(void)
++CWorld::ProcessDistantLights(void)
+ {
+-	if(!(CTimer::GetFrameCounter() & 63)) CReferences::PruneAllReferencesInWorld();
+-
+-#ifdef EX_DISTANT_LIGHTS
+ 	if (bEnableDistantLights) {
+ #ifdef ORTHROS_EXTRAS
+ 		const double distantStart = OrthrosVext::NowMs(); // (its cost measured: the checks' state, vext.distantLights)
+@@ -1983,6 +1982,16 @@ CWorld::Process(void)
+ 		OrthrosVext::DistantLightsTime(OrthrosVext::NowMs() - distantStart);
+ #endif
+ 	}
++}
++#endif
++
++void
++CWorld::Process(void)
++{
++	if(!(CTimer::GetFrameCounter() & 63)) CReferences::PruneAllReferencesInWorld();
++
++#ifdef EX_DISTANT_LIGHTS
++	ProcessDistantLights();
+ #endif
+ 
+ 	if(bProcessCutsceneOnly) {
+diff --git a/src/core/World.h b/src/core/World.h
+index e0abb4df..a167bd2b 100644
+--- a/src/core/World.h
++++ b/src/core/World.h
+@@ -152,6 +152,9 @@ public:
+ 	static void RepositionOneObject(CEntity* pEntity);
+ 	static void RemoveStaticObjects();
+ 	static void Process();
++#ifdef EX_DISTANT_LIGHTS
++	static void ProcessDistantLights(void);
++#endif
+ 	static void TriggerExplosion(const CVector& position, float fRadius, float fPower, CEntity* pCreator, bool bProcessVehicleBombTimer);
+ 	static void TriggerExplosionSectorList(CPtrList& list, const CVector& position, float fRadius, float fPower, CEntity* pCreator, bool bProcessVehicleBombTimer);
+ 	static void UseDetonator(CEntity *pEntity);
+diff --git a/src/core/config.h b/src/core/config.h
+index 43f80e5a..c5978cf1 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -585,6 +585,14 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
+ #define EX_DISTANT_LIGHTS    // the buildings' and lamps' lights seen from afar at night (Project2DFX's, as coronas)
+ #define NEW_CHEATS           // its cheats: COWBOY69, IAMINVINCIBLE, AIRWAYS, BIGSMOKE, AEZAKMI, PHOTOGRAPHER, RCROCKET, BIGHEADS (in
+                              // HELP's list; not CRAZYTOOLS: its weapons are not in its sources)
++#ifdef BUTTON_ICONS
++#define EX_MORE_BUTTON_ICONS // its pad's d-pad, select and sticks icons (re3's button dictionaries have them) and its buttons'
++                             // tables for the controls of its two pad layouts (FIRING_AND_AIMING's)
++#define EX_PHOTO_MODE        // its photo mode: P (the key's place), the game paused - in a shared world, the player held
++                             // instead -, a photo downloaded by the page (orthros_vext.h)
++#endif
++#define EX_PED_VARIATIONS    // its pedestrians' clothes in several colours (the dictionaries' "remap" textures: its ped
++                             // dictionaries installed as one of Orthros' mods, tools/re3/mods/vext-peds.json)
+ #endif
+ 
+ #endif // __GTA_CONFIG_H__
+diff --git a/src/core/main.cpp b/src/core/main.cpp
+index 0526883b..45e7df66 100644
+--- a/src/core/main.cpp
++++ b/src/core/main.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #include "orthros_extras.h"
+ #include "mmo.h"
+ #include <time.h>
+@@ -365,6 +368,9 @@ DoRWStuffEndOfFrame(void)
+ 	CDebug::DebugDisplayTextBuffer();
+ 	FlushObrsPrintfs();
+ 	RwCameraEndUpdate(Scene.camera);
++#ifdef EX_PHOTO_MODE // (a photo asked for: this frame's, drawn without the photo mode's menu, before it is shown)
++	CPhotoMode::FrameDrawn();
++#endif
+ 	RsCameraShowRaster(Scene.camera);
+ #ifndef MASTER
+ 	char s[48];
+@@ -1484,7 +1490,11 @@ Render2dStuff(void)
+ 		firstPersonWeapon = true;
+ 
+ 	// Draw black border for sniper and rocket launcher
++#ifdef EX_PHOTO_MODE // Don't draw black border for sniper and rocket launcher during photo mode
++	if(!CPhotoMode::IsPhotoModeEnabled() && (weaponType == WEAPONTYPE_SNIPERRIFLE || weaponType == WEAPONTYPE_ROCKETLAUNCHER || weaponType == WEAPONTYPE_LASERSCOPE) && firstPersonWeapon){
++#else
+ 	if((weaponType == WEAPONTYPE_SNIPERRIFLE || weaponType == WEAPONTYPE_ROCKETLAUNCHER || weaponType == WEAPONTYPE_LASERSCOPE) && firstPersonWeapon){
++#endif
+ 		CRGBA black(0, 0, 0, 255);
+ 
+ 		// top and bottom strips
+@@ -1503,12 +1513,20 @@ Render2dStuff(void)
+ 	MusicManager.DisplayRadioStationName();
+ 	TheConsole.Display();
+ #ifdef ORTHROS_EXTRAS
++#ifdef EX_PHOTO_MODE
++	if (!CPhotoMode::IsPhotoModeEnabled())
++#endif
+ 	OrthrosMmo::Render2d(); // (the other players' names, under the HUD)
+ #endif
+ #ifdef GTA_SCENE_EDIT
+ 	if(CSceneEdit::m_bEditOn)
+ 		CSceneEdit::Draw();
+ 	else
++#endif
++#ifdef EX_PHOTO_MODE // Render2dStuff
++	if (CPhotoMode::IsPhotoModeEnabled())
++		CPhotoMode::DrawMenuAndEffects();
++	else
+ #endif
+ 		CHud::Draw();
+ 
+diff --git a/src/extras/PhotoMode.cpp b/src/extras/PhotoMode.cpp
+new file mode 100644
+index 00000000..32b08c35
+--- /dev/null
++++ b/src/extras/PhotoMode.cpp
+@@ -0,0 +1,2142 @@
++#include "PhotoMode.h"
++
++#ifdef EX_PHOTO_MODE
++
++#include "main.h"
++#include "Camera.h"
++#include "main.h"
++#include "Pad.h"
++#include "ControllerConfig.h"
++#include "Camera.h"
++#include "General.h"
++#include "Lists.h"
++#include "PlayerInfo.h"
++#include "Frontend.h"
++#include "Hud.h"
++#include "Timer.h"
++#include "Clock.h"
++#include "DMAudio.h"
++#include "Font.h"
++#include "Text.h"
++#include "Weather.h"
++#include "World.h"
++#include "AnimBlendAssociation.h"
++#include "RpAnimBlend.h"
++#include "WeaponType.h"
++#include "PointLights.h"
++#include "Sprite.h"
++#include "Radar.h"
++#include "postfx.h"
++#include "Streaming.h"
++#include "ModelInfo.h"
++#include "skeleton.h"
++#include "CutsceneMgr.h"
++#include "Replay.h"
++#include "orthros_extras.h"
++#include "orthros_vext.h"
++#include "mmo/mmo.h"
++#include "mmo/mmo_internal.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
++
++// Orthros (orthros_vext.h, "the photo mode"): P - the key's place - or the pause menu's row opens it; the world paused,
++// except in a shared world, where it cannot be: the world goes on, the player held still (his controls off), the sky
++// left to the world's (its tab hidden), the photo mode closed if he is hurt; its "clothes" are the dressing's skins,
++// worn by the photo's stand-in only; the photo is the page's download (a PNG), the frame drawn without the menu.
++
++#define KEYDOWN(k) ControlsManager.GetIsKeyboardKeyDown((RsKeyCodes)k)
++#define KEYJUSTDOWN(k) ControlsManager.GetIsKeyboardKeyJustDown((RsKeyCodes)k)
++
++#define DEFAULT_TEXT_COLOR 255, 150, 225, 255
++#define SELECTED_TEXT_COLOR 255, 170, 225, 255
++#define HINT_TEXT_COLOR 255, 255, 255, 255
++
++
++const int CPhotoMode::animList[][2] = {
++										{ ASSOCGRP_STD, ANIM_STD_IDLE },
++										{ ASSOCGRP_STD, ANIM_STD_IDLE_BIGGUN },
++										{ ASSOCGRP_STD, ANIM_STD_IDLE_CAM },
++										{ ASSOCGRP_STD, ANIM_STD_CHAT },
++										{ ASSOCGRP_STD, ANIM_STD_SEAT_UP },
++										{ ASSOCGRP_STD, ANIM_STD_EVADE_DIVE },
++										{ ASSOCGRP_STD, ANIM_STD_GET_UP },
++										{ ASSOCGRP_STD, ANIM_STD_GET_UP_FRONT },
++										{ ASSOCGRP_STD, ANIM_STD_ARREST },
++										{ ASSOCGRP_STD, ANIM_STD_CRAWLOUT_LHS },
++										{ ASSOCGRP_STD, ANIM_STD_CAR_SIT },
++										{ ASSOCGRP_STD, ANIM_STD_CAR_SIT_P },
++										{ ASSOCGRP_STD, ANIM_STD_PARTIAL_FUCKU },
++										{ ASSOCGRP_PLAYER, ANIM_STD_WALK },
++										{ ASSOCGRP_PLAYER, ANIM_STD_RUN },
++										{ ASSOCGRP_PLAYER, ANIM_STD_RUNFAST },
++#ifdef CLIMBING
++										{ ASSOCGRP_STD, ANIM_STD_CLIMBING_PULL },
++#endif
++#ifdef CROUCH
++										{ ASSOCGRP_STD, ANIM_STD_CROUCH_FORWARD },
++										{ ASSOCGRP_STD, ANIM_STD_CROUCH_ROLL_L },
++#endif
++#ifdef SWIMMING
++										{ ASSOCGRP_STD, ANIM_STD_SWIM_BREAST },
++#endif
++										{ ASSOCGRP_SCREWDRIVER, ANIM_MELEE_ATTACK },
++										{ ASSOCGRP_KNIFE, ANIM_MELEE_ATTACK },
++										{ ASSOCGRP_BASEBALLBAT, ANIM_MELEE_ATTACK },
++										{ ASSOCGRP_CHAINSAW, ANIM_MELEE_ATTACK_2ND },
++										{ ASSOCGRP_COLT, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_COLT, ANIM_MELEE_ATTACK_2ND },
++										{ ASSOCGRP_PYTHON, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_PYTHON, ANIM_MELEE_ATTACK_2ND },
++										{ ASSOCGRP_SHOTGUN, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_SHOTGUN, ANIM_MELEE_ATTACK_2ND },
++#ifdef EX_WEAPON_STEYR // Animations in photo mode
++										{ ASSOCGRP_STEYR, ANIM_WEAPON_FIRE },
++#endif
++										{ ASSOCGRP_BUDDY, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_BUDDY, ANIM_MELEE_ATTACK_2ND },
++										{ ASSOCGRP_UZI, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_UZI, ANIM_MELEE_ATTACK_2ND },
++										{ ASSOCGRP_RIFLE, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_RIFLE, ANIM_MELEE_ATTACK_2ND },
++										{ ASSOCGRP_THROW, ANIM_WEAPON_FIRE },
++										{ ASSOCGRP_FLAMETHROWER, ANIM_WEAPON_FIRE },
++#ifdef FIRING_AND_AIMING // Animations in photo mode
++										{ ASSOCGRP_ROCKET, ANIM_WEAPON_FIRE },
++#endif
++									  };
++
++bool CPhotoMode::bPhotoModeEnabled = false;
++bool CPhotoMode::bMenuOpen = false;
++bool CPhotoMode::bPhotoModeReadyToUse = false;
++bool CPhotoMode::bPlayerWantsToTakePhoto = false;
++float CPhotoMode::photoSavedTime = 0.0f;
++bool CPhotoMode::bHideUI = false;
++
++float CPhotoMode::betaAngleCamera = 0.0f;
++float CPhotoMode::alphaAngleCamera = 0.0f;
++CVector CPhotoMode::cameraPos = CVector(0.0f, 0.0f, 0.0f);
++
++int CPhotoMode::maxTabs = NUM_TABS;
++int CPhotoMode::currentTab = TAB_CAMERA;
++int CPhotoMode::maxItems = NUM_CAMERA_ITEMS;
++int CPhotoMode::currentItem = ITEM_CAMERA_FOV;
++
++float CPhotoMode::cameraFOV = 70.0f;
++float CPhotoMode::cameraTilt = 0.0f;
++float CPhotoMode::cameraNearClip = DEFAULT_NEAR;
++
++bool CPhotoMode::bCharacterVisibility = true;
++int CPhotoMode::clothesID = -1;
++int CPhotoMode::animID = -1;
++float CPhotoMode::animFrame = 0.0f;
++int CPhotoMode::weaponID = WEAPONTYPE_UNARMED;
++bool CPhotoMode::bMuzzleFlash = false;
++float CPhotoMode::rotateAngle = 0.0f;
++
++float CPhotoMode::sunAndMoonAngle = 0.0f;
++int CPhotoMode::weatherID = -1;
++bool CPhotoMode::bHasSunAngleBeenChanged = false;
++
++bool CPhotoMode::bDefaultLightEnabled = false;
++float CPhotoMode::lightColorRed = 1.0f;
++float CPhotoMode::lightColorGreen = 1.0f;
++float CPhotoMode::lightColorBlue = 1.0f;
++bool CPhotoMode::bDarkLightEnabled = false;
++
++int CPhotoMode::frameEffectID = FRAME_EFFECT_NONE;
++
++CPed* CPhotoMode::fakePlayer = nullptr;
++bool CPhotoMode::bHeldControls = false;
++int CPhotoMode::usedBlocks[8];
++int CPhotoMode::numUsedBlocks = 0;
++int32 CPhotoMode::standInSpecial = -1;
++float CPhotoMode::storedHealth = 0.0f;
++int32 CPhotoMode::photosTaken = 0;
++CParticle* CPhotoMode::muzzleFlashParticles[MAX_MUZZLE_PARTICLES] = {};
++CVector CPhotoMode::playerPos = CVector(0.0f, 0.0f, 0.0f);
++CVector CPhotoMode::lightPos = CVector(0.0f, 0.0f, 0.0f);
++
++CVector CPhotoMode::storedPlayerPos = CVector(0.0f, 0.0f, 0.0f);
++int CPhotoMode::storedColorfilter = 0;
++float CPhotoMode::storedIntensity = 1.0f;
++int CPhotoMode::storedBrighntess = 0;
++
++float CPhotoMode::storedInterpolationValue = 0.0f;
++int16 CPhotoMode::storedOldWeatherType = 0;
++int16 CPhotoMode::storedNewWeatherType = 0;
++int16 CPhotoMode::storedForcedWeatherType = WEATHER_RANDOM;
++float CPhotoMode::storedRain = 0.0f;
++
++bool CPhotoMode::PausesWorld()
++{
++	return bPhotoModeEnabled && !OrthrosMmo::IsActive();
++}
++
++bool CPhotoMode::CanStart()
++{
++	CPlayerPed *player = FindPlayerPed();
++	const char *refused = player == nil || player->DyingOrDead() ? "no player" :
++	                      CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING ? "not playing" :
++	                      CCutsceneMgr::IsRunning() ? "a cutscene" : CReplay::IsPlayingBack() ? "a replay" :
++	                      TheCamera.GetScreenFadeStatus() != FADE_0 ? "a fade" : nil;
++	if (refused)
++		debug("Orthros photo mode: not now (%s)\n", refused);
++	return refused == nil;
++}
++
++void CPhotoMode::EnablePhotoMode()
++{
++	if (IsPhotoModeEnabled() || !CanStart())
++		return;
++	debug("Orthros photo mode: on (%s)\n", OrthrosMmo::IsActive() ? "a shared world: the player held" : "the world paused");
++
++	DMAudio.SetEffectsFadeVol(0);
++	DMAudio.SetMusicFadeVol(0);
++
++	// (a shared world's sky is the world's: neither changed nor restored; its player held still instead of paused)
++	if (!OrthrosMmo::IsActive()) {
++		CClock::StoreClock();
++		StoreWeatherState();
++	}
++	bHeldControls = OrthrosMmo::IsActive();
++	if (bHeldControls)
++		CPad::GetPad(0)->SetDisablePlayerControls(OrthrosExtras::PLAYERCONTROL_ORTHROS_PHOTO);
++	storedHealth = FindPlayerPed()->m_fHealth;
++
++	FindPlayerPed()->bIsVisible = true;
++
++	cameraFOV = 70.0f;
++	cameraTilt = 0.0f;
++	cameraNearClip = DEFAULT_NEAR;
++
++	bCharacterVisibility = true;
++	clothesID = -1;
++	animID = -1;
++	animFrame = 0.0f;
++	weaponID = WEAPONTYPE_UNARMED;
++	bMuzzleFlash = false;
++	rotateAngle = FindPlayerPed()->m_fRotationCur;
++	storedPlayerPos = FindPlayerCoors();
++	storedColorfilter = CPostFX::EffectSwitch;
++	storedIntensity = CPostFX::Intensity;
++	storedBrighntess = FrontEndMenuManager.m_PrefsBrightness;
++
++	float angleOfSun = 2 * PI * (CClock::GetSeconds() / 60.0f + CClock::GetMinutes() + CClock::GetHours() * 60) / (24 * 60);
++	if (angleOfSun > PI)
++		sunAndMoonAngle = PI / angleOfSun;
++	else
++		sunAndMoonAngle = angleOfSun / PI;
++
++	weatherID = CWeather::OldWeatherType;
++	bHasSunAngleBeenChanged = false;
++
++	bDefaultLightEnabled = false;
++	lightColorRed = 1.0f;
++	lightColorGreen = 1.0f;
++	lightColorBlue = 1.0f;
++	bDarkLightEnabled = false;
++	playerPos = FindPlayerCoors();
++	lightPos = FindPlayerCoors() + FindPlayerPed()->GetForward();
++
++	frameEffectID = FRAME_EFFECT_NONE;
++
++	alphaAngleCamera = TheCamera.Cams[TheCamera.ActiveCam].Alpha;
++	betaAngleCamera = CGeneral::GetATanOfXY(FindPlayerCoors().y - TheCamera.GetMatrix().GetPosition().y, FindPlayerCoors().x - TheCamera.GetMatrix().GetPosition().x);
++	cameraPos = TheCamera.Cams[TheCamera.ActiveCam].Source;
++
++	currentTab = TAB_CAMERA;
++	maxItems = NUM_CAMERA_ITEMS;
++	currentItem = ITEM_CAMERA_FOV;
++
++	bMenuOpen = false;
++	bPhotoModeEnabled = true;
++	bPhotoModeReadyToUse = false;
++	bPlayerWantsToTakePhoto = false;
++	photoSavedTime = 0.0f;
++	bHideUI = false;
++
++#ifdef FIRST_PERSON // Restoring the player's head in first-person mode when switching to photo mode
++	if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_REAL_1ST_PERSON)
++		RpAnimBlendClumpUpdateAnimations(FindPlayerPed()->GetClump(), CTimer::GetTimeStepInSeconds());
++#endif
++}
++
++void CPhotoMode::DisablePhotoMode()
++{
++	if (!IsPhotoModeEnabled())
++		return;
++	debug("Orthros photo mode: off\n");
++
++	DMAudio.SetEffectsFadeVol(127);
++	DMAudio.SetMusicFadeVol(127);
++
++	RemoveAnims();
++
++	if (!bHeldControls) {
++		CClock::RestoreClock();
++		RestoreWeatherState();
++	} else
++		CPad::GetPad(0)->SetEnablePlayerControls(OrthrosExtras::PLAYERCONTROL_ORTHROS_PHOTO);
++	bHeldControls = false;
++	CPostFX::EffectSwitch = storedColorfilter;
++	CPostFX::Intensity = storedIntensity;
++	FrontEndMenuManager.m_PrefsBrightness = storedBrighntess;
++	CPlayerPed *player = FindPlayerPed();
++	if (player == nil) { // (a game started again meanwhile)
++		DeleteFakePlayer();
++		bMenuOpen = false;
++		bPhotoModeEnabled = false;
++		return;
++	}
++	FindPlayerPed()->bIsVisible = true;
++	FindPlayerPed()->SetHeading(FindPlayerPed()->m_fRotationCur);
++	FindPlayerPed()->SetPosition(storedPlayerPos);
++
++	bHasSunAngleBeenChanged = false;
++
++	DeleteFakePlayer();
++
++	RemovePlayerWeapon();
++
++	CWeaponInfo* weaponInfo = FindPlayerPed()->GetWeapon()->GetInfo();
++	if (weaponInfo->m_nModelId != -1) {
++		FindPlayerPed()->AddWeaponModel(weaponInfo->m_nModelId);
++	}
++
++	bMenuOpen = false;
++	bPhotoModeEnabled = false;
++}
++
++void CPhotoMode::ProcessControl()
++{
++	if (CTimer::GetIsPaused())
++		return;
++
++	// (a shared world going on: the photo mode closed if its player is hurt, dies or is busted)
++	CPlayerPed *player = FindPlayerPed();
++	if (player == nil || bHeldControls && (player->DyingOrDead() || player->m_fHealth < storedHealth - 0.5f ||
++	                                       CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING)) {
++		DisablePhotoMode();
++		return;
++	}
++
++	if (!bPhotoModeReadyToUse) {
++		// Avoid creating a photo after the player has entered photo mode on the gamepad (Orthros: the pad read once a
++		// frame already - CPad::UpdatePads -, its cross released first)
++		if (CPad::GetPad(0)->IsAffectedByController && CPad::GetPad(0)->NewState.Cross)
++			return;
++		bPhotoModeReadyToUse = true;
++	}
++
++	if (photoSavedTime > 0.0f)
++		photoSavedTime -= 1.0f * CTimer::GetTimeStep();
++
++	ProcessCamera();
++	ProcessInput();
++
++	UpdateMuzzleParticles();
++
++	ProcessPlayerPosition();
++	ProcessLights();
++}
++
++void CPhotoMode::DrawHints()
++{
++	if (photoSavedTime > 0.0f) {
++		CSprite2d::DrawRect(CRect(0.0f, SCREEN_SCALE_Y(20.0f), SCREEN_WIDTH, 0.0f), CRGBA(25, 25, 25, 100));
++
++		CFont::SetPropOn();
++		CFont::SetBackgroundOff();
++		CFont::SetScale(SCREEN_SCALE_X(0.8f * 0.6f), SCREEN_SCALE_Y(1.35f * 0.6f));
++		CFont::SetRightJustifyOff();
++		CFont::SetRightJustifyWrap(0.0f);
++		CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++		CFont::SetBackGroundOnlyTextOn();
++		CFont::SetCentreOff();
++		CFont::SetColor(CRGBA(DEFAULT_TEXT_COLOR));
++		CFont::PrintString(SCREEN_SCALE_X(5.0f), SCREEN_SCALE_Y(1.5f), TheText.Get("PM_SAVE"));
++	}
++
++	if (bHideUI && !bMenuOpen)
++		return;
++
++	CPad* pad = CPad::GetPad(0);
++
++	CSprite2d::DrawRect(CRect(0.0f, SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_SCALE_FROM_BOTTOM(20.0f)), CRGBA(25, 25, 25, 100));
++
++	const float textScaleX = 0.8f * 0.475f;
++	const float textScaleY = 1.35f * 0.475f;
++
++	CFont::RenderState.scaleX = SCREEN_SCALE_X(0.8f * 0.75f);
++	CFont::RenderState.scaleY = SCREEN_SCALE_Y(1.35f * 0.75f);
++
++	float offsetX = 3.0f;
++	const float buttonY = 20.5f;
++	const float textY = 17.0f;
++
++	CFont::SetPropOn();
++	CFont::SetBackgroundOff();
++	CFont::SetRightJustifyOff();
++	CFont::SetRightJustifyWrap(0.0f);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetBackGroundOnlyTextOn();
++	CFont::SetCentreOff();
++	CFont::SetColor(CRGBA(HINT_TEXT_COLOR));
++
++	if (pad->IsAffectedByController) {
++		// Toggle menu
++
++		CFont::PS2Symbol = BUTTON_SQUARE;
++		CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++		CFont::PS2Symbol = BUTTON_NONE;
++
++		offsetX += 20.0f;
++
++		CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++		CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_TOGL"));
++
++		offsetX += 55.0f;
++
++		// Exit photo mode
++
++		CFont::PS2Symbol = BUTTON_CIRCLE;
++		CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++		CFont::PS2Symbol = BUTTON_NONE;
++
++		offsetX += 20.0f;
++
++		CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++		CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_EXIT"));
++
++		offsetX += 50.0f;
++
++		if (bMenuOpen) {
++			// Adjust
++
++			CFont::PS2Symbol = BUTTON_UP_DOWN;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::PS2Symbol = BUTTON_LEFT_RIGHT;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_ADJS"));
++
++			offsetX += 75.0f;
++
++			if (currentTab == TAB_LIGHT && (bDefaultLightEnabled || bDarkLightEnabled)) {
++				// Move light
++
++				CFont::PS2Symbol = BUTTON_CROSS;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 20.0f;
++
++				// +
++				wchar sPrint[2];
++				char sTemp[2];
++				sprintf(sTemp, "+");
++				AsciiToUnicode(sTemp, sPrint);
++				CFont::SetScale(SCREEN_SCALE_X(0.45f), SCREEN_SCALE_Y(0.85f));
++				CFont::PrintString(SCREEN_SCALE_X(offsetX - 2.0f), SCREEN_SCALE_FROM_BOTTOM(textY + 2.0f), sPrint);
++
++				offsetX += 11.0f;
++
++				CFont::PS2Symbol = BUTTON_LSTICK;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 15.0f;
++
++				CFont::PS2Symbol = BUTTON_L2;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 15.0f;
++
++				CFont::PS2Symbol = BUTTON_R2;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 20.0f;
++
++				CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++				CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_MVLI"));
++			} else if (currentTab == TAB_CHARACTER) {
++				// Move character
++
++				CFont::PS2Symbol = BUTTON_CROSS;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 20.0f;
++
++				// +
++				wchar sPrint[2];
++				char sTemp[2];
++				sprintf(sTemp, "+");
++				AsciiToUnicode(sTemp, sPrint);
++				CFont::SetScale(SCREEN_SCALE_X(0.45f), SCREEN_SCALE_Y(0.85f));
++				CFont::PrintString(SCREEN_SCALE_X(offsetX - 2.0f), SCREEN_SCALE_FROM_BOTTOM(textY + 2.0f), sPrint);
++
++				offsetX += 11.0f;
++
++				CFont::PS2Symbol = BUTTON_LSTICK;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 15.0f;
++
++				CFont::PS2Symbol = BUTTON_L2;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 15.0f;
++
++				CFont::PS2Symbol = BUTTON_R2;
++				CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++				CFont::PS2Symbol = BUTTON_NONE;
++
++				offsetX += 20.0f;
++
++				CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++				CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_MVCH"));
++			}
++		} else {
++			// Move camera
++
++			CFont::PS2Symbol = BUTTON_LSTICK;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_MOVE"));
++
++			offsetX += 60.0f;
++
++			// Rotate camera
++
++			CFont::PS2Symbol = BUTTON_RSTICK;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_ROT"));
++
++			offsetX += 70.0f;
++
++			// Zoom
++
++			CFont::PS2Symbol = BUTTON_UP_DOWN;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_ZOOM"));
++
++			offsetX += 55.0f;
++
++			// Tilt
++
++			CFont::PS2Symbol = BUTTON_LEFT_RIGHT;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_TILT"));
++
++			offsetX += 60.0f;
++
++			// Speed
++
++			CFont::PS2Symbol = BUTTON_L1;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::PS2Symbol = BUTTON_R1;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_SPED"));
++
++			offsetX += 70.0f;
++
++			// Take photo
++
++			CFont::PS2Symbol = BUTTON_CROSS;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_PHTO"));
++
++			offsetX += 65.0f;
++
++			// Hide UI
++
++			CFont::PS2Symbol = BUTTON_TRIANGLE;
++			CFont::DrawButton(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(buttonY));
++			CFont::PS2Symbol = BUTTON_NONE;
++
++			offsetX += 20.0f;
++
++			CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++			CFont::PrintString(SCREEN_SCALE_X(offsetX), SCREEN_SCALE_FROM_BOTTOM(textY), TheText.Get("PM_UI"));
++		}
++	} else {
++		// PC keys (Orthros: the key caps of the player's own keyboard - its key icons' "~$name~" tokens -, each hint after
++		// the one before it)
++		CFont::SetScale(SCREEN_SCALE_X(textScaleX), SCREEN_SCALE_Y(textScaleY));
++		float x = SCREEN_SCALE_X(offsetX);
++		const float y = SCREEN_SCALE_FROM_BOTTOM(textY);
++		Hint(x, y, "PM_TOGL", false, rsTAB);
++		Hint(x, y, "PM_EXIT", false, 'P');
++		if (bMenuOpen) {
++			Hint(x, y, "PM_ADJS", false, 'W', 'A', 'S', 'D');
++			if (currentTab == TAB_LIGHT && (bDefaultLightEnabled || bDarkLightEnabled))
++				Hint(x, y, "PM_MVLI", true, HINT_MOUSE(1), HINT_MOUSE(0), HINT_MOUSE(3));
++			else if (currentTab == TAB_CHARACTER)
++				Hint(x, y, "PM_MVCH", true, HINT_MOUSE(1), HINT_MOUSE(0), HINT_MOUSE(3));
++		} else {
++			if (pad->GetRightMouse()) {
++				Hint(x, y, "PM_ZOOM", false, 'W', 'S');
++				Hint(x, y, "PM_TILT", false, 'A', 'D');
++			} else
++				Hint(x, y, "PM_MOVE", false, 'W', 'A', 'S', 'D', 'Q', 'E');
++			Hint(x, y, "PM_ROT", true, HINT_MOUSE(1), HINT_MOUSE(0));
++			Hint(x, y, "PM_ZOTI", false, HINT_MOUSE(3));
++			Hint(x, y, "PM_SPED", false, rsLSHIFT, rsLCTRL);
++			Hint(x, y, "PM_PHTO", false, 'T');
++			Hint(x, y, "PM_UI", false, 'H');
++		}
++	}
++}
++
++// (one hint: its keys - a key of the keyboard by its place, or HINT_MOUSE(button), 0 the mouse moved -, a "+" after the
++// first when `plus`, then its text; x moved past it)
++void CPhotoMode::Hint(float &x, float y, const char *text, bool plus, int32 k1, int32 k2, int32 k3, int32 k4, int32 k5, int32 k6)
++{
++	const int32 keys[] = { k1, k2, k3, k4, k5, k6 };
++	wchar line[160];
++	int32 n = 0;
++	for (int32 i = 0; i < ARRAY_SIZE(keys) && keys[i] != HINT_NONE; i++) {
++		if (plus && i == 1)
++			line[n++] = '+';
++		const bool mouse = keys[i] < 0;
++		wchar *token = CControllerConfigManager::KeyIconTokenOf(mouse ? -keys[i] - 1 : keys[i], mouse);
++		if (token == nil) { // (no key icons: its letter, or a word)
++			char name[16];
++			if (mouse)
++				sprintf(name, keys[i] == HINT_MOUSE(0) ? "[MOUSE]" : "[MOUSE%d]", -keys[i] - 1);
++			else if (keys[i] < 256)
++				sprintf(name, "[%c]", (char)RsKeyPlaceName(keys[i]));
++			else
++				sprintf(name, "[%s]", keys[i] == rsTAB ? "TAB" : keys[i] == rsLSHIFT ? "SHIFT" : keys[i] == rsLCTRL ? "CTRL" : "?");
++			for (const char *c = name; *c && n < ARRAY_SIZE(line) - 1; c++)
++				line[n++] = (uint8)*c;
++		} else
++			for (const wchar *c = token; *c && n < ARRAY_SIZE(line) - 1; c++)
++				line[n++] = *c;
++	}
++	if (text) {
++		line[n++] = ' ';
++		for (const wchar *c = TheText.Get(text); *c && n < ARRAY_SIZE(line) - 1; c++)
++			line[n++] = *c;
++	}
++	line[n] = 0;
++	CFont::PrintString(x, y, line);
++	x += CFont::GetStringWidth(line, true) + SCREEN_SCALE_X(12.0f);
++}
++
++void CPhotoMode::ProcessCamera()
++{
++	CPad* pad = CPad::GetPad(0);
++
++	if (!bMenuOpen && (pad->GetRightMouse() || pad->IsAffectedByController)) {
++		if (KEYDOWN('W') || pad->IsAffectedByController && pad->GetDPadUp()) {
++			if (pad->GetLeftShift() || pad->IsAffectedByController && pad->GetLeftShoulder1())
++				cameraFOV -= 2.0f * CTimer::GetTimeStepFix();
++			else if (pad->GetLeftCtrl() || pad->IsAffectedByController && pad->GetRightShoulder1())
++				cameraFOV -= 0.25f * CTimer::GetTimeStepFix();
++			else
++				cameraFOV -= 1.0f * CTimer::GetTimeStepFix();
++
++			if (cameraFOV <= 10.0f)
++				cameraFOV = 10.0f;
++		} else if (KEYDOWN('S') || pad->IsAffectedByController && pad->GetDPadDown()) {
++			if (pad->GetLeftShift() || pad->IsAffectedByController && pad->GetLeftShoulder1())
++				cameraFOV += 2.0f * CTimer::GetTimeStepFix();
++			else if (pad->GetLeftCtrl() || pad->IsAffectedByController && pad->GetRightShoulder1())
++				cameraFOV += 0.25f * CTimer::GetTimeStepFix();
++			else
++				cameraFOV += 1.0f * CTimer::GetTimeStepFix();
++
++			if (cameraFOV >= 120.0f)
++				cameraFOV = 120.0f;
++		}
++
++		if (KEYDOWN('A') || pad->IsAffectedByController && pad->GetDPadLeft()) {
++			if (pad->GetLeftShift() || pad->IsAffectedByController && pad->GetLeftShoulder1())
++				cameraTilt -= 0.04f * CTimer::GetTimeStepFix();
++			else if (pad->GetLeftCtrl() || pad->IsAffectedByController && pad->GetRightShoulder1())
++				cameraTilt -= 0.005f * CTimer::GetTimeStepFix();
++			else
++				cameraTilt -= 0.02f * CTimer::GetTimeStepFix();
++
++			if (cameraTilt <= -2.0f)
++				cameraTilt = -2.0f;
++		} else if (KEYDOWN('D') || pad->IsAffectedByController && pad->GetDPadRight()) {
++			if (pad->GetLeftShift() || pad->IsAffectedByController && pad->GetLeftShoulder1())
++				cameraTilt += 0.04f * CTimer::GetTimeStepFix();
++			else if (pad->GetLeftCtrl() || pad->IsAffectedByController && pad->GetRightShoulder1())
++				cameraTilt += 0.005f * CTimer::GetTimeStepFix();
++			else
++				cameraTilt += 0.02f * CTimer::GetTimeStepFix();
++
++			if (cameraTilt >= 2.0f)
++				cameraTilt = 2.0f;
++		}
++	}
++
++	RwCameraSetNearClipPlane(TheCamera.m_pRwCamera, cameraNearClip);
++	CDraw::SetNearClipZ(cameraNearClip);
++
++	CDraw::SetFOV(cameraFOV);
++
++	float curSenseX;
++	float curSenseY;
++
++	if (pad->IsAffectedByController) {
++		curSenseX = FrontEndMenuManager.m_PrefsPadLookSensX;
++		curSenseY = FrontEndMenuManager.m_PrefsPadLookSensY;
++	} else {
++		curSenseX = FrontEndMenuManager.m_PrefsMouseLookSensX / 2;
++		curSenseY = FrontEndMenuManager.m_PrefsMouseLookSensY / 2;
++	}
++
++	if (FrontEndMenuManager.m_PrefsInvertVertically)
++		curSenseY = -curSenseY;
++
++	TheCamera.m_fMouseAccelHorzntl = curSenseX;
++	TheCamera.m_fMouseAccelVertical = curSenseY;
++
++	float MouseX = pad->GetMouseX();
++	float MouseY = pad->GetMouseY();
++	float LookLeftRight = 0.0f;
++	float LookUpDown = 0.0f;
++
++	if (!bMenuOpen && (pad->GetLeftMouse() || pad->IsAffectedByController)) {
++		if (pad->IsAffectedByController) {
++			LookLeftRight = pad->LookAroundLeftRight();
++			LookUpDown = pad->LookAroundUpDown();
++		} else {
++			LookLeftRight = 2.5f * MouseX;
++			LookUpDown = 4.0f * MouseY;
++		}
++	}
++	float AlphaOffset, BetaOffset;
++	BetaOffset = LookLeftRight * TheCamera.m_fMouseAccelHorzntl * 70.0f / 80.0f;
++	AlphaOffset = LookUpDown * TheCamera.m_fMouseAccelVertical * 70.0f / 80.0f;
++
++	alphaAngleCamera += AlphaOffset;
++	betaAngleCamera += BetaOffset;
++
++	if (alphaAngleCamera > DEGTORAD(89.5f)) alphaAngleCamera = DEGTORAD(89.5f);
++	else if (alphaAngleCamera < DEGTORAD(-89.5f)) alphaAngleCamera = DEGTORAD(-89.5f);
++
++	CVector TargetCoors;
++
++	TargetCoors.x = cameraPos.x + Cos(alphaAngleCamera) * Sin(betaAngleCamera) * 7.0f;
++	TargetCoors.y = cameraPos.y + Cos(alphaAngleCamera) * Cos(betaAngleCamera) * 7.0f;
++	TargetCoors.z = cameraPos.z + Sin(alphaAngleCamera) * 3.0f;
++
++	static float Speed = 0.0f;
++	static float PanSpeedX = 0.0f;
++	static float PanSpeedY = 0.0f;
++
++	if (bMenuOpen) {
++		Speed = 0.0f;
++		PanSpeedX = 0.0f;
++		PanSpeedY = 0.0f;
++	} else {
++		if (pad->IsAffectedByController) {
++			float SpeedMultiplier = 0.0015f;
++			if (pad->GetLeftShoulder1())
++				SpeedMultiplier = 0.0075f;
++			else if (pad->GetRightShoulder1())
++				SpeedMultiplier = 0.00045f;
++
++			Speed = -pad->GetLeftStickY() * SpeedMultiplier * CTimer::GetTimeStepFix();
++
++			PanSpeedX = -pad->GetLeftStickX() * SpeedMultiplier * CTimer::GetTimeStepFix();
++
++			PanSpeedY = -pad->NewState.LeftShoulder2 / 255.0f * 0.25f + pad->NewState.RightShoulder2 / 255.0f * 0.25f;
++		} else {
++			float SpeedMultiplier = 0.02f;
++			if (pad->GetLeftShift())
++				SpeedMultiplier = 0.04f;
++			else if (pad->GetLeftCtrl())
++				SpeedMultiplier = 0.005f;
++
++			if (KEYDOWN('W') && !pad->GetRightMouse())
++				Speed += 1.0f * SpeedMultiplier * CTimer::GetTimeStepFix();
++			else if (KEYDOWN('S') && !pad->GetRightMouse())
++				Speed += -1.0f * SpeedMultiplier * CTimer::GetTimeStepFix();
++			else
++				Speed = 0.0f;
++
++			if (KEYDOWN('A') && !pad->GetRightMouse())
++				PanSpeedX += 1.0f * SpeedMultiplier * CTimer::GetTimeStepFix();
++			else if (KEYDOWN('D') && !pad->GetRightMouse())
++				PanSpeedX += -1.0f * SpeedMultiplier * CTimer::GetTimeStepFix();
++			else
++				PanSpeedX = 0.0f;
++
++			if (KEYDOWN('Q') && !pad->GetRightMouse())
++				PanSpeedY += -1.0f * SpeedMultiplier * CTimer::GetTimeStepFix();
++			else if (KEYDOWN('E') && !pad->GetRightMouse())
++				PanSpeedY += 1.0f * SpeedMultiplier * CTimer::GetTimeStepFix();
++			else
++				PanSpeedY = 0.0f;
++		}
++	}
++
++	CVector forward = TargetCoors - cameraPos;
++	forward.Normalise();
++	CVector right = CrossProduct(CVector(forward.y * cameraTilt, -forward.x * cameraTilt, 1.0f), forward);
++	right.Normalise();
++	CVector up = CrossProduct(forward, right);
++	up.Normalise();
++
++	CVector source = cameraPos + forward * Speed + up * PanSpeedY + right * PanSpeedX;
++
++	cameraPos = source;
++
++	TheCamera.GetForward() = forward;
++	TheCamera.GetUp() = up;
++	TheCamera.GetRight() = right;
++	TheCamera.SetPosition(source);
++
++	RwMatrix* pm = RwFrameGetMatrix(RwCameraGetFrame(TheCamera.m_pRwCamera));
++	pm->pos = TheCamera.GetPosition();
++	pm->at = TheCamera.GetForward();
++	pm->up = TheCamera.GetUp();
++	pm->right = TheCamera.GetRight();
++
++	TheCamera.CalculateDerivedValues();
++	RwMatrixUpdate(RwFrameGetMatrix(RwCameraGetFrame(TheCamera.m_pRwCamera)));
++	RwFrameUpdateObjects(RwCameraGetFrame(TheCamera.m_pRwCamera));
++}
++
++void CPhotoMode::ChangeTab(int dir)
++{
++	static const int items[NUM_TABS] = { NUM_CAMERA_ITEMS, NUM_CHAR_ITEMS, NUM_SKY_ITEMS, NUM_LIGHT_ITEMS, NUM_EFFECT_ITEMS };
++	do
++		currentTab = (currentTab + dir + NUM_TABS) % NUM_TABS;
++	while ((currentTab == TAB_CHARACTER && (FindPlayerPed()->InVehicle() || bHeldControls)) || (currentTab == TAB_SKY && bHeldControls));
++	maxItems = items[currentTab];
++	currentItem = 0;
++}
++
++void CPhotoMode::ProcessInput()
++{
++	CPad* pad = CPad::GetPad(0);
++
++	if (!bMenuOpen && !bPlayerWantsToTakePhoto && (KEYJUSTDOWN('T') || pad->IsAffectedByController && pad->GetCrossJustDown()))
++		bPlayerWantsToTakePhoto = true;
++
++	if (!bMenuOpen && (KEYJUSTDOWN('H') || pad->IsAffectedByController && pad->GetTriangleJustDown()))
++		bHideUI = !bHideUI;
++
++	if (pad->GetTabJustDown() || pad->IsAffectedByController && pad->GetSquareJustDown())
++		bMenuOpen = !bMenuOpen;
++
++	if (!bMenuOpen)
++		return;
++
++	if (KEYJUSTDOWN('Q') || pad->IsAffectedByController && pad->GetLeftShoulder1JustDown())
++		ChangeTab(-1);
++	else if (KEYJUSTDOWN('E') || pad->IsAffectedByController && pad->GetRightShoulder1JustDown())
++		ChangeTab(1);
++
++	if (KEYJUSTDOWN('W') || pad->IsAffectedByController && pad->GetDPadUpJustDown()) {
++		if (currentItem == 0)
++			currentItem = maxItems - 1;
++		else
++			currentItem--;
++	} else if (KEYJUSTDOWN('S') || pad->IsAffectedByController && pad->GetDPadDownJustDown()) {
++		if (currentItem >= (maxItems - 1))
++			currentItem = 0;
++		else
++			currentItem++;
++	}
++
++	if (KEYDOWN('A') || pad->IsAffectedByController && pad->GetDPadLeft()) {
++		if (currentTab == TAB_CAMERA) {
++			if (currentItem == ITEM_CAMERA_FOV) {
++				cameraFOV--;
++
++				if (cameraFOV <= 10)
++					cameraFOV = 10;
++			} else if (currentItem == ITEM_CAMERA_TILT) {
++				cameraTilt -= 0.02f;;
++
++				if (cameraTilt <= -2.0f)
++					cameraTilt = -2.0f;
++			}
++		} else if (currentTab == TAB_CHARACTER) {
++			if (currentItem == ITEM_CHAR_ANIMATION_FRAME) {
++				if (fakePlayer) {
++					CAnimBlendAssociation* currentAnim = RpAnimBlendClumpGetFirstAssociation(fakePlayer->GetClump());
++					if (currentAnim) {
++						animFrame -= 0.01f;
++
++						if (animFrame < 0.0f)
++							animFrame = 0.0f;
++
++						currentAnim->SetCurrentTime(animFrame);
++						RpAnimBlendClumpUpdateAnimations(fakePlayer->GetClump(), CTimer::GetTimeStepInSeconds());
++					}
++				}
++			} else if (currentItem == ITEM_CHAR_ROTATE) {
++				rotateAngle -= 0.05f;
++
++				if (rotateAngle <= -PI)
++					rotateAngle = PI;
++
++				FindPlayerPed()->SetHeading(rotateAngle);
++				ChangePlayerPosition();
++				FindPlayerPed()->GetMatrix().UpdateRW();
++				FindPlayerPed()->UpdateRwFrame();
++
++				if (fakePlayer) {
++					fakePlayer->SetHeading(rotateAngle);
++					ChangePlayerPosition();
++					fakePlayer->GetMatrix().UpdateRW();
++					fakePlayer->UpdateRwFrame();
++				}
++			}
++		} else if (currentTab == TAB_SKY) {
++			if (currentItem == ITEM_SKY_SUN_MOON) {
++				bHasSunAngleBeenChanged = true;
++
++				sunAndMoonAngle += 0.02f;
++
++				if (sunAndMoonAngle > PI * 2)
++					sunAndMoonAngle -= PI * 2;
++			}
++		}
++	} else if (KEYDOWN('D') || pad->IsAffectedByController && pad->GetDPadRight()) {
++		if (currentTab == TAB_CAMERA) {
++			if (currentItem == ITEM_CAMERA_FOV) {
++				cameraFOV++;
++
++				if (cameraFOV >= 120)
++					cameraFOV = 120;
++			} else if (currentItem == ITEM_CAMERA_TILT) {
++				cameraTilt += 0.02f;
++
++				if (cameraTilt >= 2.0f)
++					cameraTilt = 2.0f;
++			}
++		} else if (currentTab == TAB_CHARACTER) {
++			if (currentItem == ITEM_CHAR_ANIMATION_FRAME) {
++				if (fakePlayer) {
++					CAnimBlendAssociation* currentAnim = RpAnimBlendClumpGetFirstAssociation(fakePlayer->GetClump());
++					if (currentAnim) {
++						animFrame += 0.01f;
++
++						if (animFrame > currentAnim->hierarchy->totalLength - 0.05f)
++							animFrame = currentAnim->hierarchy->totalLength - 0.05f;
++
++						currentAnim->SetCurrentTime(animFrame);
++						RpAnimBlendClumpUpdateAnimations(fakePlayer->GetClump(), CTimer::GetTimeStepInSeconds());
++					}
++				}
++			} else if (currentItem == ITEM_CHAR_ROTATE) {
++				rotateAngle += 0.05f;
++
++				if (rotateAngle >= PI)
++					rotateAngle = -PI;
++
++				FindPlayerPed()->SetHeading(rotateAngle);
++				ChangePlayerPosition();
++				FindPlayerPed()->GetMatrix().UpdateRW();
++				FindPlayerPed()->UpdateRwFrame();
++
++				if (fakePlayer) {
++					fakePlayer->SetHeading(rotateAngle);
++					ChangePlayerPosition();
++					fakePlayer->GetMatrix().UpdateRW();
++					fakePlayer->UpdateRwFrame();
++				}
++			}
++		} else if (currentTab == TAB_SKY) {
++			if (currentItem == ITEM_SKY_SUN_MOON) {
++				bHasSunAngleBeenChanged = true;
++
++				sunAndMoonAngle -= 0.02f;
++
++				if (sunAndMoonAngle < 0.0f)
++					sunAndMoonAngle += PI * 2;
++			}
++		}
++	}
++
++	if (KEYJUSTDOWN('A') || pad->IsAffectedByController && pad->GetDPadLeftJustDown()) {
++		if (currentTab == TAB_CAMERA) {
++			if (currentItem == ITEM_CAMERA_NEAR_CLIP) {
++				cameraNearClip -= 0.1f;
++
++				if (cameraNearClip <= 0.1f)
++					cameraNearClip = 0.1f;
++			}
++		} else if (currentTab == TAB_CHARACTER) {
++			if (currentItem == ITEM_CHAR_VISIBILITY) {
++				bCharacterVisibility = !bCharacterVisibility;
++
++				if (fakePlayer) {
++					FindPlayerPed()->bIsVisible = false;
++					fakePlayer->bIsVisible = bCharacterVisibility;
++				} else {
++					FindPlayerPed()->bIsVisible = bCharacterVisibility;
++				}
++			} else if (currentItem == ITEM_CHAR_CLOTHES) {
++				int maxClothes = OrthrosMmo::Skins_Count() - 1; // (Orthros: the dressing's skins)
++				if (clothesID <= -1)
++					clothesID = maxClothes;
++				else
++					clothesID--;
++
++				if (clothesID == -1 && animID == -1) {
++					RemoveMuzzleParticles();
++					bMuzzleFlash = false;
++					FindPlayerPed()->bIsVisible = bCharacterVisibility;
++					animFrame = 0.0f;
++
++					DeleteFakePlayer();
++				} else {
++					FindPlayerPed()->bIsVisible = false;
++
++					InitFakePlayer();
++				}
++
++				UpdateMuzzleParticles();
++			} else if (currentItem == ITEM_CHAR_ANIMATION) {
++				int maxAnimations = sizeof(animList) / 8 - 1;
++				if (animID <= -1)
++					animID = maxAnimations;
++				else
++					animID--;
++
++				if (animID == -1 && clothesID == -1) {
++					RemoveMuzzleParticles();
++					bMuzzleFlash = false;
++					FindPlayerPed()->bIsVisible = bCharacterVisibility;
++					animFrame = 0.0f;
++
++					DeleteFakePlayer();
++				} else {
++					FindPlayerPed()->bIsVisible = false;
++
++					InitFakePlayer();
++				}
++
++				UpdateMuzzleParticles();
++			} else if (currentItem == ITEM_CHAR_WEAPON) {
++				RemovePlayerWeapon();
++
++				if (weaponID == WEAPONTYPE_TEARGAS)
++					weaponID = WEAPONTYPE_GRENADE; // skip WEAPONTYPE_DETONATOR_GRENADE
++				else if (weaponID == WEAPONTYPE_COLT45)
++					weaponID = WEAPONTYPE_MOLOTOV; // skip WEAPONTYPE_ROCKET
++				else if (weaponID == (WEAPONTYPE_TOTALWEAPONS - 1))
++					weaponID = WEAPONTYPE_TOTALWEAPONS - 2; // skip WEAPONTYPE_HELICANNON
++				else if (weaponID == WEAPONTYPE_UNARMED)
++					weaponID = WEAPONTYPE_TOTALWEAPONS - 1;
++				else
++					weaponID--;
++
++				for (int i = 0; i < MAX_MUZZLE_PARTICLES; i++) {
++					if (muzzleFlashParticles[i] && (weaponID <= WEAPONTYPE_MOLOTOV || weaponID >= WEAPONTYPE_ROCKETLAUNCHER)) {
++						muzzleFlashParticles[i]->m_nTimeWhenWillBeDestroyed = 0;
++						muzzleFlashParticles[i]->m_nAlpha = 0;
++						bMuzzleFlash = false;
++					}
++				}
++
++				AddPlayerWeapon();
++			} else if (currentItem == ITEM_CHAR_MUZZLE_FLASH) {
++				if (fakePlayer) {
++					bMuzzleFlash = !bMuzzleFlash;
++				} else {
++					bMuzzleFlash = false;
++				}
++
++				if (bMuzzleFlash) {
++					CreateMuzzleFlash();
++				} else {
++					RemoveMuzzleParticles();
++				}
++			}
++		} else if (currentTab == TAB_SKY) {
++			if (currentItem == ITEM_SKY_HOURS) {
++				if (CClock::GetHours() == 0)
++					CClock::SetGameClock(23, CClock::GetMinutes());
++				else
++					CClock::SetGameClock(CClock::GetHours() - 1, CClock::GetMinutes());
++			} else if (currentItem == ITEM_SKY_MINUTES) {
++				if (CClock::GetMinutes() == 0)
++					CClock::SetGameClock(CClock::GetHours(), 59);
++				else
++					CClock::SetGameClock(CClock::GetHours(), CClock::GetMinutes() - 1);
++			} else if (currentItem == ITEM_SKY_WEATHER) {
++				if (weatherID == 0)
++					weatherID = WEATHER_HURRICANE;
++				else
++					weatherID--;
++
++				CWeather::ForceWeatherNow(weatherID);
++				CWeather::Update();
++			}
++		} else if (currentTab == TAB_LIGHT) {
++			if (currentItem == ITEM_LIGHT_DEFAULT_LIGHT) {
++				bDefaultLightEnabled = !bDefaultLightEnabled;
++			} else if (currentItem == ITEM_LIGHT_COLOR_RED) {
++				lightColorRed -= 0.1f;
++
++				if (lightColorRed <= 0.0f)
++					lightColorRed = 0.0f;
++			} else if (currentItem == ITEM_LIGHT_COLOR_GREEN) {
++				lightColorGreen -= 0.1f;
++
++				if (lightColorGreen <= 0.0f)
++					lightColorGreen = 0.0f;
++			} else if (currentItem == ITEM_LIGHT_COLOR_BLUE) {
++				lightColorBlue -= 0.1f;
++
++				if (lightColorBlue <= 0.0f)
++					lightColorBlue = 0.0f;
++			} else if (currentItem == ITEM_LIGHT_DARK_LIGHT) {
++				bDarkLightEnabled = !bDarkLightEnabled;
++			}
++		} else if (currentTab == TAB_EFFECTS) {
++			if (currentItem == ITEM_EFFECT_COLORFILTER) {
++				if (CPostFX::EffectSwitch == CPostFX::POSTFX_OFF)
++					CPostFX::EffectSwitch = CPostFX::POSTFX_MOBILE;
++				else
++					CPostFX::EffectSwitch--;
++			} else if (currentItem == ITEM_EFFECT_INTENSITY) {
++				CPostFX::Intensity -= 0.1f;
++
++				if (CPostFX::Intensity < 0.0f)
++					CPostFX::Intensity = 6.0f;
++			} else if (currentItem == ITEM_EFFECT_BRIGHTNESS) {
++				FrontEndMenuManager.m_PrefsBrightness -= (511.0f * 0.1f);
++
++				if (FrontEndMenuManager.m_PrefsBrightness < 0)
++					FrontEndMenuManager.m_PrefsBrightness = 0;
++			} else if (currentItem == ITEM_EFFECT_FRAMES) {
++				if (frameEffectID == FRAME_EFFECT_NONE)
++					frameEffectID = FRAME_EFFECT_ON_ALL_SIDES;
++				else
++					frameEffectID--;
++			}
++		}
++	} else if (KEYJUSTDOWN('D') || pad->IsAffectedByController && pad->GetDPadRightJustDown()) {
++		if (currentTab == TAB_CAMERA) {
++			if (currentItem == ITEM_CAMERA_NEAR_CLIP) {
++				cameraNearClip += 0.1f;
++
++				if (cameraNearClip >= DEFAULT_NEAR)
++					cameraNearClip = DEFAULT_NEAR;
++			}
++		} else if (currentTab == TAB_CHARACTER) {
++			if (currentItem == ITEM_CHAR_VISIBILITY) {
++				bCharacterVisibility = !bCharacterVisibility;
++
++				if (fakePlayer) {
++					FindPlayerPed()->bIsVisible = false;
++					fakePlayer->bIsVisible = bCharacterVisibility;
++				} else {
++					FindPlayerPed()->bIsVisible = bCharacterVisibility;
++				}
++			} else if (currentItem == ITEM_CHAR_CLOTHES) {
++				int maxClothes = OrthrosMmo::Skins_Count() - 1; // (Orthros: the dressing's skins)
++				if (clothesID >= maxClothes)
++					clothesID = -1;
++				else
++					clothesID++;
++
++				if (clothesID == -1 && animID == -1) {
++					RemoveMuzzleParticles();
++					bMuzzleFlash = false;
++					FindPlayerPed()->bIsVisible = bCharacterVisibility;
++					animFrame = 0.0f;
++
++					DeleteFakePlayer();
++				} else {
++					FindPlayerPed()->bIsVisible = false;
++
++					InitFakePlayer();
++				}
++
++				UpdateMuzzleParticles();
++			} else if (currentItem == ITEM_CHAR_ANIMATION) {
++				int maxAnimations = sizeof(animList) / 8 - 1;
++				if (animID >= maxAnimations)
++					animID = -1;
++				else
++					animID++;
++
++				if (animID == -1 && clothesID == -1) {
++					RemoveMuzzleParticles();
++					bMuzzleFlash = false;
++					FindPlayerPed()->bIsVisible = bCharacterVisibility;
++					animFrame = 0.0f;
++
++					DeleteFakePlayer();
++				} else {
++					FindPlayerPed()->bIsVisible = false;
++
++					InitFakePlayer();
++				}
++
++				UpdateMuzzleParticles();
++			} else if (currentItem == ITEM_CHAR_WEAPON) {
++				RemovePlayerWeapon();
++
++				if (weaponID == WEAPONTYPE_GRENADE)
++					weaponID = WEAPONTYPE_TEARGAS; // skip WEAPONTYPE_DETONATOR_GRENADE
++				else if (weaponID == WEAPONTYPE_MOLOTOV)
++					weaponID = WEAPONTYPE_COLT45; // skip WEAPONTYPE_ROCKET
++				else if (weaponID == WEAPONTYPE_TOTALWEAPONS - 2)
++					weaponID = WEAPONTYPE_TOTALWEAPONS - 1; // skip WEAPONTYPE_HELICANNON
++				else if (weaponID >= (WEAPONTYPE_TOTALWEAPONS - 1))
++					weaponID = WEAPONTYPE_UNARMED;
++				else
++					weaponID++;
++
++				for (int i = 0; i < MAX_MUZZLE_PARTICLES; i++) {
++					if (muzzleFlashParticles[i] && (weaponID <= WEAPONTYPE_MOLOTOV || weaponID >= WEAPONTYPE_ROCKETLAUNCHER)) {
++						muzzleFlashParticles[i]->m_nTimeWhenWillBeDestroyed = 0;
++						muzzleFlashParticles[i]->m_nAlpha = 0;
++						bMuzzleFlash = false;
++					}
++				}
++
++				AddPlayerWeapon();
++			} else if (currentItem == ITEM_CHAR_MUZZLE_FLASH) {
++				if (fakePlayer) {
++					bMuzzleFlash = !bMuzzleFlash;
++				} else {
++					bMuzzleFlash = false;
++				}
++
++				if (bMuzzleFlash) {
++					CreateMuzzleFlash();
++				} else {
++					RemoveMuzzleParticles();
++				}
++			}
++		} else if (currentTab == TAB_SKY) {
++			if (currentItem == ITEM_SKY_HOURS) {
++				if (CClock::GetHours() >= 23)
++					CClock::SetGameClock(0, CClock::GetMinutes());
++				else
++					CClock::SetGameClock(CClock::GetHours() + 1, CClock::GetMinutes());
++			} else if (currentItem == ITEM_SKY_MINUTES) {
++				if (CClock::GetMinutes() >= 59)
++					CClock::SetGameClock(CClock::GetHours(), 0);
++				else
++					CClock::SetGameClock(CClock::GetHours(), CClock::GetMinutes() + 1);
++			} else if (currentItem == ITEM_SKY_WEATHER) {
++				if (weatherID >= WEATHER_HURRICANE)
++					weatherID = WEATHER_SUNNY;
++				else
++					weatherID++;
++
++				CWeather::ForceWeatherNow(weatherID);
++				CWeather::Update();
++			}
++		} else if (currentTab == TAB_LIGHT) {
++			if (currentItem == ITEM_LIGHT_DEFAULT_LIGHT) {
++				bDefaultLightEnabled = !bDefaultLightEnabled;
++			} else if (currentItem == ITEM_LIGHT_COLOR_RED) {
++				lightColorRed += 0.1f;
++
++				if (lightColorRed >= 1.0f)
++					lightColorRed = 1.0f;
++			} else if (currentItem == ITEM_LIGHT_COLOR_GREEN) {
++				lightColorGreen += 0.1f;
++
++				if (lightColorGreen >= 1.0f)
++					lightColorGreen = 1.0f;
++			} else if (currentItem == ITEM_LIGHT_COLOR_BLUE) {
++				lightColorBlue += 0.1f;
++
++				if (lightColorBlue >= 1.0f)
++					lightColorBlue = 1.0f;
++			} else if (currentItem == ITEM_LIGHT_DARK_LIGHT) {
++				bDarkLightEnabled = !bDarkLightEnabled;
++			}
++		} else if (currentTab == TAB_EFFECTS) {
++			if (currentItem == ITEM_EFFECT_COLORFILTER) {
++				if (CPostFX::EffectSwitch == CPostFX::POSTFX_MOBILE)
++					CPostFX::EffectSwitch = CPostFX::POSTFX_OFF;
++				else
++					CPostFX::EffectSwitch++;
++			} else if (currentItem == ITEM_EFFECT_INTENSITY) {
++				CPostFX::Intensity += 0.1f;
++
++				if (CPostFX::Intensity > 6.0f)
++					CPostFX::Intensity = 0.0f;
++			} else if (currentItem == ITEM_EFFECT_BRIGHTNESS) {
++				FrontEndMenuManager.m_PrefsBrightness += (511.0f * 0.1f);
++
++				if (FrontEndMenuManager.m_PrefsBrightness > 511)
++					FrontEndMenuManager.m_PrefsBrightness = 511;
++			} else if (currentItem == ITEM_EFFECT_FRAMES) {
++				if (frameEffectID == FRAME_EFFECT_ON_ALL_SIDES)
++					frameEffectID = FRAME_EFFECT_NONE;
++				else
++					frameEffectID++;
++			}
++		}
++	}
++}
++
++// (Orthros: the photo is the canvas's picture as the frame is drawn - before the browser shows it, the frame drawn
++// without the photo mode's menu and hints -, made a PNG and downloaded by the page: a browser's game has no folder of its
++// own to write it in; the page keeps the last ones' sizes for the checks, Module.orthrosPhotos)
++#ifdef __EMSCRIPTEN__
++EM_JS(int, orthros_photo_download, (void), {
++	const canvas = Module.canvas || document.querySelector('canvas');
++	if (!canvas || !canvas.toBlob)
++		return 0;
++	const d = new Date(), two = (v) => String(v).padStart(2, '0');
++	const name = 'vice-city-' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '-' + two(d.getHours()) +
++	             two(d.getMinutes()) + two(d.getSeconds()) + '.png';
++	const width = canvas.width, height = canvas.height;
++	canvas.toBlob((blob) => {
++		if (!blob)
++			return;
++		Module.orthrosPhotos = (Module.orthrosPhotos || []).concat([{ name, bytes: blob.size, width, height }]).slice(-8);
++		const url = URL.createObjectURL(blob), a = document.createElement('a');
++		a.href = url;
++		a.download = name;
++		a.style.display = 'none';
++		document.body.appendChild(a);
++		a.click();
++		a.remove();
++		setTimeout(() => URL.revokeObjectURL(url), 60000);
++	}, 'image/png');
++	return 1;
++});
++#endif
++
++void CPhotoMode::FrameDrawn()
++{
++	if (!bPhotoModeEnabled || !bPlayerWantsToTakePhoto)
++		return;
++	bPlayerWantsToTakePhoto = false;
++#ifdef __EMSCRIPTEN__
++	if (orthros_photo_download()) {
++		photosTaken++;
++		photoSavedTime = 225.0f;
++	}
++#endif
++}
++
++void CPhotoMode::UpdateMuzzleParticles()
++{
++	if (!bMuzzleFlash)
++		return;
++
++	if (weaponID == WEAPONTYPE_UNARMED || !fakePlayer)
++		return;
++
++	CWeaponInfo* weaponInfo = CWeaponInfo::GetWeaponInfo((eWeaponType)weaponID);
++	CVector firePos = weaponInfo->m_vecFireOffset;
++	fakePlayer->TransformToNode(firePos, PED_HANDR);
++
++	CPointLights::AddLight(CPointLights::LIGHT_POINT,
++						   firePos, CVector(0.0f, 0.0f, 0.0f), 5.0f,
++						   1.0f, 0.8f, 0.0f, CPointLights::FOG_NONE, false);
++
++	for (int i = 0; i < MAX_MUZZLE_PARTICLES; i++) {
++		if (!muzzleFlashParticles[i] || muzzleFlashParticles[i] && muzzleFlashParticles[i]->m_nTimeWhenWillBeDestroyed <= 0)
++			return;
++
++		muzzleFlashParticles[i]->m_vecPosition = firePos;
++	}
++}
++
++void CPhotoMode::ProcessPlayerPosition()
++{
++	if (!bMenuOpen || currentTab != TAB_CHARACTER)
++		return;
++
++	CPad* pad = CPad::GetPad(0);
++	if (pad->GetLeftMouse() || pad->IsAffectedByController && pad->GetCross()) {
++		if (pad->IsAffectedByController) {
++			float stickX = pad->NewState.LeftStickX;
++			if (Abs(stickX) <= FrontEndMenuManager.m_PrefsLeftStickDeadzone)
++				stickX = 0;
++			else
++				stickX /= 128.0f * 5.0f;
++
++			float stickY = pad->NewState.LeftStickY;
++			if (Abs(stickY) <= FrontEndMenuManager.m_PrefsLeftStickDeadzone)
++				stickY = 0;
++			else
++				stickY /= 128.0f * 5.0f;
++
++			CVector oldPlayerPos = playerPos;
++
++			playerPos.z += -pad->NewState.LeftShoulder2 / 255.0f * 0.25f + pad->NewState.RightShoulder2 / 255.0f * 0.25f;
++			playerPos.x += TheCamera.GetRight().x * -stickX + TheCamera.GetForward().x * -stickY;
++			playerPos.y += TheCamera.GetRight().y * -stickX + TheCamera.GetForward().y * -stickY;
++
++			lightPos += playerPos - oldPlayerPos;
++		} else {
++			CVector oldPlayerPos = playerPos;
++
++			float mouseX = -(float)pad->GetMouseX() / 50.0f;
++			float mouseY = (float)pad->GetMouseY() / 50.0f;
++
++			if (pad->GetRightMouse()) {
++				playerPos.z += mouseY;
++			} else {
++				playerPos.x += TheCamera.GetRight().x * mouseX + TheCamera.GetForward().x * mouseY;
++				playerPos.y += TheCamera.GetRight().y * mouseX + TheCamera.GetForward().y * mouseY;
++			}
++
++			lightPos += playerPos - oldPlayerPos;
++		}
++
++		ChangePlayerPosition();
++	}
++}
++
++void CPhotoMode::ProcessLights()
++{
++	if (!bDefaultLightEnabled && !bDarkLightEnabled)
++		return;
++
++	// Input
++	CPad* pad = CPad::GetPad(0);
++	if (bMenuOpen && currentTab == TAB_LIGHT && (pad->GetLeftMouse() || pad->IsAffectedByController && pad->GetCross())) {
++		if (pad->IsAffectedByController) {
++			float stickX = pad->NewState.LeftStickX;
++			if (Abs(stickX) <= FrontEndMenuManager.m_PrefsLeftStickDeadzone)
++				stickX = 0;
++			else
++				stickX /= 128.0f * 5.0f;
++
++			float stickY = pad->NewState.LeftStickY;
++			if (Abs(stickY) <= FrontEndMenuManager.m_PrefsLeftStickDeadzone)
++				stickY = 0;
++			else
++				stickY /= 128.0f * 5.0f;
++
++			lightPos.z += -pad->NewState.LeftShoulder2 / 255.0f * 0.25f + pad->NewState.RightShoulder2 / 255.0f * 0.25f;
++			lightPos.x += TheCamera.GetRight().x * -stickX + TheCamera.GetForward().x * -stickY;
++			lightPos.y += TheCamera.GetRight().y * -stickX + TheCamera.GetForward().y * -stickY;
++		} else {
++			float mouseX = -(float)pad->GetMouseX() / 50.0f;
++			float mouseY = (float)pad->GetMouseY() / 50.0f;
++
++			if (pad->GetRightMouse()) {
++				lightPos.z += mouseY;
++			} else {
++				lightPos.x += TheCamera.GetRight().x * mouseX + TheCamera.GetForward().x * mouseY;
++				lightPos.y += TheCamera.GetRight().y * mouseX + TheCamera.GetForward().y * mouseY;
++			}
++		}
++	}
++
++	// Render lights
++	if (bDefaultLightEnabled) {
++		CPointLights::AddLight(CPointLights::LIGHT_POINT,
++							   lightPos, CVector(0.0f, 0.0f, 0.0f), 10.0f,
++							   lightColorRed, lightColorGreen, lightColorBlue, CPointLights::FOG_NONE, false);
++	}
++	if (bDarkLightEnabled) {
++		CPointLights::AddLight(CPointLights::LIGHT_DARKEN,
++							   lightPos, CVector(0.0f, 0.0f, 0.0f), 10.0f,
++							   1.0f, 1.0f, 1.0f, CPointLights::FOG_NONE, false);
++	}
++}
++
++void CPhotoMode::DrawLightSprite()
++{
++	if (!bDefaultLightEnabled && !bDarkLightEnabled)
++		return;
++
++	RwV3d vecOut;
++
++	float fDistX, fDistY;
++	if (!CSprite::CalcScreenCoors(lightPos, &vecOut, &fDistX, &fDistY, false))
++		return;
++
++	int spriteAlpha = CWorld::GetIsLineOfSightClear(cameraPos, lightPos, true, true, true, true, true, true) ? 255 : 50;
++
++	int textureFilterState;
++	RwRenderStateGet(rwRENDERSTATETEXTUREFILTER, &textureFilterState);
++	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
++	CRadar::CentreSprite.Draw(CRect(vecOut.x + 32.0f, vecOut.y + 32.0f, vecOut.x - 32.0f, vecOut.y - 32.0f), CRGBA(255, 255, 255, spriteAlpha));
++	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)textureFilterState);
++}
++
++void CPhotoMode::DrawFrameEffects()
++{
++	if (frameEffectID == FRAME_EFFECT_NONE)
++		return;
++
++	switch (frameEffectID)
++	{
++		case FRAME_EFFECT_CUTSCENE:
++			CSprite2d::DrawRect(CRect(0.0f, (SCREEN_HEIGHT/2) * 30.0f / 100.0f - SCREEN_SCALE_Y(8.0f), SCREEN_WIDTH, 0.0f), CRGBA(0, 0, 0, 255));
++			CSprite2d::DrawRect(CRect(0.0f, SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_HEIGHT - (SCREEN_HEIGHT/2) * 30.0f / 100.0f - 8.0f), CRGBA(0, 0, 0, 255));
++			break;
++		case FRAME_EFFECT_ON_ALL_SIDES:
++			CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_SCALE_Y(20.0f)), CRGBA(0, 0, 0, 255));
++			CSprite2d::DrawRect(CRect(0.0f, SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_SCALE_FROM_BOTTOM(20.0f)), CRGBA(0, 0, 0, 255));
++			CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_SCALE_X(20.0f), SCREEN_HEIGHT), CRGBA(0, 0, 0, 255));
++			CSprite2d::DrawRect(CRect(SCREEN_WIDTH, 0.0f, SCREEN_SCALE_FROM_RIGHT(20.0f), SCREEN_HEIGHT), CRGBA(0, 0, 0, 255));
++			break;
++		default:
++			break;
++	}
++}
++
++char* CPhotoMode::GetTabName(int tab)
++{
++	static char sName[32];
++
++	switch (tab) {
++		case TAB_CAMERA:
++			sprintf(sName, "PM_CAM");
++			break;
++		case TAB_CHARACTER:
++			sprintf(sName, "PM_CHAR");
++			break;
++		case TAB_SKY:
++			sprintf(sName, "PM_SKY");
++			break;
++		case TAB_LIGHT:
++			sprintf(sName, "PM_LGHT");
++			break;
++		case TAB_EFFECTS:
++			sprintf(sName, "PM_EFFE");
++			break;
++		default:
++			sName[0] = '\0';
++			break;
++	}
++
++	return sName;
++}
++
++char* CPhotoMode::GetItemName(int item)
++{
++	static char sName[32];
++
++	if (currentTab == TAB_CAMERA) {
++		switch (item) {
++			case ITEM_CAMERA_FOV:
++				sprintf(sName, "PM_ZOOM");
++				break;
++			case ITEM_CAMERA_TILT:
++				sprintf(sName, "PM_TILT");
++				break;
++			case ITEM_CAMERA_NEAR_CLIP:
++				sprintf(sName, "PM_NCP");
++				break;
++			default:
++				sName[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_CHARACTER) {
++		switch (item) {
++			case ITEM_CHAR_VISIBILITY:
++				sprintf(sName, "PM_VSBL");
++				break;
++			case ITEM_CHAR_CLOTHES:
++				sprintf(sName, "PM_CLTH");
++				break;
++			case ITEM_CHAR_ANIMATION:
++				sprintf(sName, "PM_ANIM");
++				break;
++			case ITEM_CHAR_ANIMATION_FRAME:
++				sprintf(sName, "PM_ANFR");
++				break;
++			case ITEM_CHAR_WEAPON:
++				sprintf(sName, "PM_WEAP");
++				break;
++			case ITEM_CHAR_MUZZLE_FLASH:
++				sprintf(sName, "PM_MUZL");
++				break;
++			case ITEM_CHAR_ROTATE:
++				sprintf(sName, "PM_ROT");
++				break;
++			default:
++				sName[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_SKY) {
++		switch (item) {
++			case ITEM_SKY_SUN_MOON:
++				sprintf(sName, "PM_SUN");
++				break;
++			case ITEM_SKY_HOURS:
++				sprintf(sName, "PM_HOUR");
++				break;
++			case ITEM_SKY_MINUTES:
++				sprintf(sName, "PM_MIN");
++				break;
++			case ITEM_SKY_WEATHER:
++				sprintf(sName, "PM_WTHR");
++				break;
++			default:
++				sName[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_LIGHT) {
++		switch (item) {
++			case ITEM_LIGHT_DEFAULT_LIGHT:
++				sprintf(sName, "PM_DEFL");
++				break;
++			case ITEM_LIGHT_COLOR_RED:
++				sprintf(sName, "PM_COLR");
++				break;
++			case ITEM_LIGHT_COLOR_GREEN:
++				sprintf(sName, "PM_COLG");
++				break;
++			case ITEM_LIGHT_COLOR_BLUE:
++				sprintf(sName, "PM_COLB");
++				break;
++			case ITEM_LIGHT_DARK_LIGHT:
++				sprintf(sName, "PM_DARK");
++				break;
++			default:
++				sName[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_EFFECTS) {
++		switch (item) {
++			case ITEM_EFFECT_COLORFILTER:
++				sprintf(sName, "PM_CLFL");
++				break;
++			case ITEM_EFFECT_INTENSITY:
++				sprintf(sName, "PM_INTS");
++				break;
++			case ITEM_EFFECT_BRIGHTNESS:
++				sprintf(sName, "PM_BRTN");
++				break;
++			case ITEM_EFFECT_FRAMES:
++				sprintf(sName, "PM_FRMS");
++				break;
++			default:
++				sName[0] = '\0';
++				break;
++		}
++	}
++
++	return sName;
++}
++
++char* CPhotoMode::GetItemValue(int item)
++{
++	static char sValue[32];
++
++	if (currentTab == TAB_CAMERA) {
++		switch (item) {
++			case ITEM_CAMERA_FOV:
++				sprintf(sValue, "%i", (int)cameraFOV);
++				break;
++			case ITEM_CAMERA_TILT:
++				sprintf(sValue, "%.1f", cameraTilt);
++				break;
++			case ITEM_CAMERA_NEAR_CLIP:
++				sprintf(sValue, "%.1f", cameraNearClip);
++				break;
++			default:
++				sValue[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_CHARACTER) {
++		switch (item) {
++			case ITEM_CHAR_VISIBILITY:
++				if (bCharacterVisibility)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_ON")));
++				else
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_OFF")));
++				break;
++			case ITEM_CHAR_CLOTHES:
++				if (clothesID == -1)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_NON")));
++				else { // (the skin's name, as the dressing shows it)
++					wchar label[32];
++					OrthrosMmo::Skins_Label(OrthrosMmo::Skins_Model(clothesID), label, ARRAY_SIZE(label));
++					int32 n = 0;
++					for (; label[n] && n < (int32)sizeof(sValue) - 1; n++)
++						sValue[n] = label[n] < 256 ? (char)label[n] : '?';
++					sValue[n] = '\0';
++				}
++				break;
++			case ITEM_CHAR_ANIMATION:
++				if (animID == -1)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_NON")));
++				else
++					sprintf(sValue, "%i", animID + 1);
++				break;
++			case ITEM_CHAR_ANIMATION_FRAME:
++				sprintf(sValue, "%.2f", animFrame);
++				break;
++			case ITEM_CHAR_WEAPON:
++				if (weaponID == WEAPONTYPE_UNARMED)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_NON")));
++				else
++					sprintf(sValue, "%i", weaponID);
++				break;
++			case ITEM_CHAR_MUZZLE_FLASH:
++				if (bMuzzleFlash)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_ON")));
++				else
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_OFF")));
++				break;
++			case ITEM_CHAR_ROTATE:
++				sprintf(sValue, "%i", (int)RADTODEG(rotateAngle));
++				break;
++			default:
++				sValue[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_SKY) {
++		switch (item) {
++			case ITEM_SKY_SUN_MOON:
++				sprintf(sValue, "%i", (int)RADTODEG(sunAndMoonAngle));
++				break;
++			case ITEM_SKY_HOURS:
++				sprintf(sValue, "%i", CClock::GetHours());
++				break;
++			case ITEM_SKY_MINUTES:
++				sprintf(sValue, "%i", CClock::GetMinutes());
++				break;
++			case ITEM_SKY_WEATHER:
++				if (weatherID == WEATHER_SUNNY)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("PM_SNNY")));
++				else if (weatherID == WEATHER_CLOUDY)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("PM_CLDY")));
++				else if (weatherID == WEATHER_RAINY)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("PM_RANY")));
++				else if (weatherID == WEATHER_FOGGY)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("PM_FGGY")));
++				else if (weatherID == WEATHER_EXTRA_SUNNY)
++					sprintf(sValue, UnicodeToAscii(TheText.Get("PM_SNN2")));
++				else if (weatherID == WEATHER_HURRICANE)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("PM_HRCN")));
++				break;
++			default:
++				sValue[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_LIGHT) {
++		switch (item) {
++			case ITEM_LIGHT_DEFAULT_LIGHT:
++				if (bDefaultLightEnabled)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_ON")));
++				else
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_OFF")));
++				break;
++			case ITEM_LIGHT_COLOR_RED:
++				sprintf(sValue, "%.1f", lightColorRed);
++				break;
++			case ITEM_LIGHT_COLOR_GREEN:
++				sprintf(sValue, "%.1f", lightColorGreen);
++				break;
++			case ITEM_LIGHT_COLOR_BLUE:
++				sprintf(sValue, "%.1f", lightColorBlue);
++				break;
++			case ITEM_LIGHT_DARK_LIGHT:
++				if (bDarkLightEnabled)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_ON")));
++				else
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_OFF")));
++				break;
++			default:
++				sValue[0] = '\0';
++				break;
++		}
++	} else if (currentTab == TAB_EFFECTS) {
++		switch (item) {
++			case ITEM_EFFECT_COLORFILTER:
++				if (CPostFX::EffectSwitch == CPostFX::POSTFX_OFF)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_NON")));
++				else if (CPostFX::EffectSwitch == CPostFX::POSTFX_SIMPLE)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_SIM")));
++				else if (CPostFX::EffectSwitch == CPostFX::POSTFX_NORMAL)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_NRM")));
++				else if (CPostFX::EffectSwitch == CPostFX::POSTFX_MOBILE)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_MOB")));
++				break;
++			case ITEM_EFFECT_INTENSITY:
++				sprintf(sValue, "%.1f", CPostFX::Intensity);
++				break;
++			case ITEM_EFFECT_BRIGHTNESS:
++				sprintf(sValue, "%.1f", (float)FrontEndMenuManager.m_PrefsBrightness / 511.0f);
++				break;
++			case ITEM_EFFECT_FRAMES:
++				if (frameEffectID == 0)
++					strcpy(sValue, UnicodeToAscii(TheText.Get("FEM_NON")));
++				else
++					sprintf(sValue, "%i", frameEffectID);
++				break;
++			default:
++				sValue[0] = '\0';
++				break;
++		}
++	}
++
++	return sValue;
++}
++
++void CPhotoMode::InitFakePlayer()
++{
++	DeleteFakePlayer();
++
++	// (Orthros: the stand-in wears a skin of the dressing's; the player's own model left as it is)
++	int32 model = FindPlayerPed()->GetModelIndex();
++	if (clothesID != -1) {
++		CTimer::Suspend();
++		const int32 worn = OrthrosMmo::Players_StandInModel(OrthrosMmo::Skins_Model(clothesID), &standInSpecial);
++		CTimer::Resume();
++		if (worn >= 0)
++			model = worn;
++	}
++
++	fakePlayer = new CPed(PEDTYPE_SPECIAL);
++	fakePlayer->m_modelIndex = model;
++	fakePlayer->CreateRwObject();
++	RpAnimBlendClumpInit(fakePlayer->GetClump());
++	RpAnimBlendClumpFillFrameArray(fakePlayer->GetClump(), fakePlayer->m_pFrames);
++	fakePlayer->SetPosition(FindPlayerCoors());
++	fakePlayer->SetOrientation(0.0f, 0.0f, 0.0f);
++	fakePlayer->SetHeading(rotateAngle);
++	fakePlayer->GetMatrix().UpdateRW();
++	fakePlayer->UpdateRwFrame();
++	CWorld::Add(fakePlayer);
++
++	CWeaponInfo* weaponInfo = CWeaponInfo::GetWeaponInfo((eWeaponType)weaponID);
++
++	if (animList[animID][1] != ANIM_MELEE_ATTACK_2ND &&
++		(animList[animID][0] >= ASSOCGRP_SCREWDRIVER && animList[animID][0] <= ASSOCGRP_RIFLE ||
++		animList[animID][0] == ASSOCGRP_FLAMETHROWER
++#ifdef FIRING_AND_AIMING // Animations in photo mode
++		|| animList[animID][0] == ASSOCGRP_ROCKET
++#endif
++#ifdef EX_WEAPON_STEYR // Animations in photo mode
++		|| animList[animID][0] == ASSOCGRP_STEYR
++#endif
++		)) {
++
++		if (animList[animID][0] == ASSOCGRP_COLT)
++			CAnimManager::AddAnimation(fakePlayer->GetClump(), ASSOCGRP_STD, ANIM_STD_IDLE);
++		else
++			CAnimManager::AddAnimation(fakePlayer->GetClump(), ASSOCGRP_STD, ANIM_STD_GUN_STAND);
++	} else if (animList[animID][1] == ANIM_STD_PARTIAL_FUCKU || animID == -1) {
++		CAnimManager::AddAnimation(fakePlayer->GetClump(), ASSOCGRP_STD, ANIM_STD_IDLE);
++	}
++
++	if (animID != -1) {
++		UseAnimBlock(animList[animID][0]);
++		CAnimBlendAssociation* playerAnim = CAnimManager::AddAnimation(fakePlayer->GetClump(), (AssocGroupId)animList[animID][0], (AnimationId)animList[animID][1]);
++		if (animList[animID][1] != ANIM_STD_EVADE_DIVE) {
++			animFrame = playerAnim->hierarchy->totalLength / 3.0f;
++			playerAnim->SetCurrentTime(animFrame);
++		} else {
++			animFrame = 0.0f;
++			playerAnim->SetCurrentTime(0.0f);
++		}
++	}
++
++	RpAnimBlendClumpUpdateAnimations(fakePlayer->GetClump(), CTimer::GetTimeStepInSeconds());
++
++	fakePlayer->AddWeaponModel(weaponInfo->m_nModelId);
++
++	fakePlayer->bIsVisible = bCharacterVisibility;
++}
++
++void CPhotoMode::DeleteFakePlayer()
++{
++	if (!fakePlayer)
++		return;
++
++	CWorld::RemoveReferencesToDeletedObject(fakePlayer);
++	delete fakePlayer;
++	fakePlayer = nullptr;
++	OrthrosMmo::Players_StandInRelease(standInSpecial);
++	standInSpecial = -1;
++}
++
++void CPhotoMode::AddPlayerWeapon()
++{
++	if (weaponID == WEAPONTYPE_UNARMED) {
++		CWeaponInfo* weaponInfo = FindPlayerPed()->GetWeapon()->GetInfo();
++		if (weaponInfo->m_nModelId != -1) {
++			FindPlayerPed()->AddWeaponModel(weaponInfo->m_nModelId);
++		}
++
++		return;
++	}
++
++	CWeaponInfo* weaponInfo = CWeaponInfo::GetWeaponInfo((eWeaponType)weaponID);
++
++	CStreaming::RequestModel(weaponInfo->m_nModelId, STREAMFLAGS_DONT_REMOVE);
++	CStreaming::LoadAllRequestedModels(false);
++
++	FindPlayerPed()->AddWeaponModel(weaponInfo->m_nModelId);
++
++	if (fakePlayer)
++		fakePlayer->AddWeaponModel(weaponInfo->m_nModelId);
++
++	CStreaming::SetModelIsDeletable(weaponInfo->m_nModelId);
++}
++
++void CPhotoMode::RemovePlayerWeapon()
++{
++	CWeaponInfo* weaponInfo = CWeaponInfo::GetWeaponInfo((eWeaponType)weaponID);
++
++	FindPlayerPed()->RemoveWeaponModel(weaponInfo->m_nModelId);
++
++	if (fakePlayer)
++		fakePlayer->RemoveWeaponModel(weaponInfo->m_nModelId);
++}
++
++void CPhotoMode::CreateMuzzleFlash()
++{
++	CWeaponInfo* weaponInfo = CWeaponInfo::GetWeaponInfo((eWeaponType)weaponID);
++	CVector fireSource = weaponInfo->m_vecFireOffset;
++	fakePlayer->TransformToNode(fireSource, PED_HANDR);
++
++	float heading = RADTODEG(fakePlayer->GetForward().Heading());
++	float angle = DEGTORAD(heading);
++
++	CVector2D ahead(-Sin(angle), Cos(angle));
++	ahead.Normalise();
++
++	CVector gunflashPos = fireSource;
++	gunflashPos += CVector(0.06f * ahead.x, 0.06f * ahead.y, 0.0f);
++	muzzleFlashParticles[0] = CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.10f);
++	muzzleFlashParticles[1] = CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.10f);
++}
++
++void CPhotoMode::RemoveMuzzleParticles()
++{
++	for (int i = 0; i < MAX_MUZZLE_PARTICLES; i++) {
++		if (muzzleFlashParticles[i] && muzzleFlashParticles[i]->m_nTimeWhenWillBeDestroyed > 0) {
++			muzzleFlashParticles[i]->m_nTimeWhenWillBeDestroyed = 0;
++			muzzleFlashParticles[i]->m_nAlpha = 0;
++		}
++	}
++}
++
++void CPhotoMode::ChangePlayerPosition()
++{
++	FindPlayerPed()->SetPosition(playerPos);
++	FindPlayerPed()->GetMatrix().UpdateRW();
++	FindPlayerPed()->UpdateRwFrame();
++
++	if (fakePlayer) {
++		fakePlayer->SetPosition(playerPos);
++		fakePlayer->GetMatrix().UpdateRW();
++		fakePlayer->UpdateRwFrame();
++	}
++}
++
++void CPhotoMode::StoreWeatherState()
++{
++	storedInterpolationValue = CWeather::InterpolationValue;
++	storedNewWeatherType = CWeather::NewWeatherType;
++	storedOldWeatherType = CWeather::OldWeatherType;
++	storedForcedWeatherType = CWeather::ForcedWeatherType;
++	storedRain = CWeather::Rain;
++}
++
++void CPhotoMode::RestoreWeatherState()
++{
++	CWeather::InterpolationValue = storedInterpolationValue;
++	CWeather::NewWeatherType = storedNewWeatherType;
++	CWeather::OldWeatherType = storedOldWeatherType;
++	CWeather::ForcedWeatherType = storedForcedWeatherType;
++	CWeather::Rain = storedRain;
++}
++
++// (Orthros: an animation's block loaded when the stand-in takes one of its animations - Vice Extended loaded every
++// weapon's at the photo mode's start: a long wait while the game's data streams on a slow link -, referenced until the
++// photo mode closes)
++void CPhotoMode::UseAnimBlock(int group)
++{
++	const int block = CAnimManager::GetAnimationBlockIndex(CAnimManager::GetAnimBlockName((AssocGroupId)group));
++	if (block < 0)
++		return;
++	for (int i = 0; i < numUsedBlocks; i++)
++		if (usedBlocks[i] == block)
++			return;
++	if (numUsedBlocks >= (int)ARRAY_SIZE(usedBlocks))
++		return;
++	CStreaming::RequestAnim(block, STREAMFLAGS_DEPENDENCY);
++	CTimer::Suspend();
++	CStreaming::LoadAllRequestedModels(false);
++	CTimer::Resume();
++	if (!CAnimManager::GetAnimationBlock(block)->isLoaded)
++		return;
++	CAnimManager::AddAnimBlockRef(block);
++	usedBlocks[numUsedBlocks++] = block;
++}
++
++void CPhotoMode::RemoveAnims()
++{
++	for (int i = 0; i < numUsedBlocks; i++)
++		CAnimManager::RemoveAnimBlockRef(usedBlocks[i]);
++	numUsedBlocks = 0;
++}
++
++void CPhotoMode::DrawMenuAndEffects()
++{
++	DrawFrameEffects();
++
++	if (bPlayerWantsToTakePhoto)
++		return;
++
++	DrawHints();
++
++	if (!bMenuOpen)
++		return;
++
++	DrawLightSprite();
++
++	const float startX = 25.0f;
++	const float startY = 160.0f;
++	const float endX = 150.0f + startY;
++	const float endY = 20.0f + startY;
++
++	// Black header
++	CSprite2d::DrawRect(CRect(SCREEN_SCALE_FROM_RIGHT(startX), SCREEN_SCALE_FROM_BOTTOM(startY), SCREEN_SCALE_FROM_RIGHT(endX), SCREEN_SCALE_FROM_BOTTOM(endY)), CRGBA(0, 0, 0, 225));
++
++	const float tabScaleX = 0.8f * 0.75f;
++	const float tabScaleY = 1.35f * 0.75f;
++
++	// Header buttons
++	if (CPad::GetPad(0)->IsAffectedByController) {
++		CFont::SetScale(SCREEN_SCALE_X(tabScaleX), SCREEN_SCALE_Y(tabScaleY));
++
++		// Left button
++		CFont::PS2Symbol = BUTTON_L1;
++		CFont::DrawButton(SCREEN_SCALE_FROM_RIGHT(endX - 4.5f), SCREEN_SCALE_FROM_BOTTOM(endY + 1.0f));
++
++		// Right button
++		CFont::PS2Symbol = BUTTON_R1;
++		CFont::DrawButton(SCREEN_SCALE_FROM_RIGHT(startX + 22.0f), SCREEN_SCALE_FROM_BOTTOM(endY + 1.0f));
++
++		CFont::PS2Symbol = BUTTON_NONE;
++	} else {
++		CFont::SetScale(SCREEN_SCALE_X(0.8f * 0.75f), SCREEN_SCALE_Y(1.35f * 0.75f));
++
++		// Left and right keys (Orthros' key icons)
++		float x = SCREEN_SCALE_FROM_RIGHT(endX - 2.0f);
++		Hint(x, SCREEN_SCALE_FROM_BOTTOM(endY + 1.0f), nil, false, 'Q');
++		x = SCREEN_SCALE_FROM_RIGHT(startX + 19.0f);
++		Hint(x, SCREEN_SCALE_FROM_BOTTOM(endY + 1.0f), nil, false, 'E');
++	}
++
++	char sTemp[8];
++	char* sName;
++
++	// Current tab name
++	sName = GetTabName(currentTab);
++	strcpy(sTemp, sName);
++	CFont::SetPropOn();
++	CFont::SetBackgroundOff();
++	CFont::SetScale(SCREEN_SCALE_X(tabScaleX), SCREEN_SCALE_Y(tabScaleY));
++	CFont::SetRightJustifyOff();
++	CFont::SetRightJustifyWrap(0.0f);
++	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++	CFont::SetBackGroundOnlyTextOn();
++	CFont::SetCentreOn();
++	CFont::SetColor(CRGBA(DEFAULT_TEXT_COLOR));
++	CFont::PrintString(SCREEN_SCALE_FROM_RIGHT((endX + startX) / 2.0f), SCREEN_SCALE_FROM_BOTTOM(endY + 2.0f), TheText.Get(sTemp));
++
++	// Black field (under header)
++	CSprite2d::DrawRect(CRect(SCREEN_SCALE_FROM_RIGHT(startX), SCREEN_SCALE_FROM_BOTTOM(endY - startY), SCREEN_SCALE_FROM_RIGHT(endX), SCREEN_SCALE_FROM_BOTTOM(startY)), CRGBA(0, 0, 0, 175));
++
++	// Items
++	const float itemScaleX = 0.8f * 0.5f;
++	const float itemScaleY = 1.35f * 0.5f;
++	float offsetItemY = 2.0f;
++	for (int i = 0; i < maxItems; i++) {
++		// Highlight
++		if (currentItem == i) {
++			CSprite2d::DrawRect(CRect(SCREEN_SCALE_FROM_RIGHT(endX), SCREEN_SCALE_FROM_BOTTOM(startY - (offsetItemY - 2.0f)),
++								SCREEN_SCALE_FROM_RIGHT(startX), SCREEN_SCALE_FROM_BOTTOM(startY - 20.0f - (offsetItemY - 2.0f))),
++								CRGBA(50, 50, 50, 150));
++		}
++
++		// Name
++		sName = GetItemName(i);
++		strcpy(sTemp, sName);
++		CFont::SetPropOn();
++		CFont::SetBackgroundOff();
++		CFont::SetScale(SCREEN_SCALE_X(itemScaleX), SCREEN_SCALE_Y(itemScaleY));
++		CFont::SetRightJustifyOff();
++		CFont::SetRightJustifyWrap(0.0f);
++		CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++		CFont::SetBackGroundOnlyTextOn();
++		CFont::SetCentreOff();
++		CFont::SetColor(currentItem == i ? CRGBA(SELECTED_TEXT_COLOR) : CRGBA(DEFAULT_TEXT_COLOR));
++		CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(endX - 4.0f), SCREEN_SCALE_FROM_BOTTOM(startY - offsetItemY), TheText.Get(sTemp));
++
++		// Value
++		wchar sPrint[32];
++		AsciiToUnicode(GetItemValue(i), sPrint);
++		CFont::SetPropOn();
++		CFont::SetBackgroundOff();
++		CFont::SetScale(SCREEN_SCALE_X(itemScaleX), SCREEN_SCALE_Y(itemScaleY));
++		CFont::SetRightJustifyOff();
++		CFont::SetRightJustifyWrap(0.0f);
++		CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
++		CFont::SetBackGroundOnlyTextOn();
++		CFont::SetCentreOff();
++		CFont::SetColor(currentItem == i ? CRGBA(SELECTED_TEXT_COLOR) : CRGBA(DEFAULT_TEXT_COLOR));
++		CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(endX - 190.0f), SCREEN_SCALE_FROM_BOTTOM(startY - offsetItemY), sPrint);
++
++		offsetItemY += 20.0f;
++	}
++}
++
++#endif
+\ No newline at end of file
+diff --git a/src/extras/PhotoMode.h b/src/extras/PhotoMode.h
+new file mode 100644
+index 00000000..2d38ec47
+--- /dev/null
++++ b/src/extras/PhotoMode.h
+@@ -0,0 +1,204 @@
++#pragma once
++
++#include "common.h"
++
++#ifdef EX_PHOTO_MODE
++
++#include "PlayerPed.h"
++#include "Particle.h"
++
++#define MAX_MUZZLE_PARTICLES 2
++
++class CPhotoMode {
++public:
++	static bool IsPhotoModeEnabled() { return bPhotoModeEnabled; }
++	static CVector GetCameraPosition() { return cameraPos; }
++	static float GetSunAngle() { return sunAndMoonAngle; }
++	static bool HasSunAngleBeenChanged() { return bHasSunAngleBeenChanged; }
++
++	static void EnablePhotoMode();
++	static void DisablePhotoMode();
++
++	// Orthros: the world paused (not in a shared world: the player held still there), whether it may open now, the
++	// frame drawn (a photo asked for is taken then), the checks' readings
++	static bool PausesWorld();
++	static bool CanStart();
++	static void FrameDrawn();
++	static bool IsMenuOpen() { return bMenuOpen; }
++	static int GetTab() { return currentTab; }
++	static int GetItem() { return currentItem; }
++	static float GetFOV() { return cameraFOV; }
++	static int32 PhotosTaken() { return photosTaken; }
++	static bool HoldsPlayer() { return bHeldControls; }
++	static int32 StandInModel() { return fakePlayer ? fakePlayer->GetModelIndex() : -1; }
++	static void RequestPhoto() { if (bPhotoModeEnabled) bPlayerWantsToTakePhoto = true; }
++	static void ToggleMenu() { if (bPhotoModeEnabled) bMenuOpen = !bMenuOpen; }
++	static void TestChangeTab(int dir) { if (bPhotoModeEnabled && bMenuOpen) ChangeTab(dir); }
++
++	static void ProcessControl();
++
++	static void DrawMenuAndEffects();
++
++private:
++	enum eTabs {
++		TAB_CAMERA,
++		TAB_CHARACTER,
++		TAB_SKY,
++		TAB_LIGHT,
++		TAB_EFFECTS,
++		NUM_TABS,
++	};
++
++	enum eItems {
++		// Camera
++		ITEM_CAMERA_FOV = 0,
++		ITEM_CAMERA_TILT,
++		ITEM_CAMERA_NEAR_CLIP,
++
++		// Character
++		ITEM_CHAR_VISIBILITY = 0,
++		ITEM_CHAR_CLOTHES,
++		ITEM_CHAR_ANIMATION,
++		ITEM_CHAR_ANIMATION_FRAME,
++		ITEM_CHAR_WEAPON,
++		ITEM_CHAR_MUZZLE_FLASH,
++		ITEM_CHAR_ROTATE,
++
++		// Sky
++		ITEM_SKY_SUN_MOON = 0,
++		ITEM_SKY_HOURS,
++		ITEM_SKY_MINUTES,
++		ITEM_SKY_WEATHER,
++
++		// Light
++		ITEM_LIGHT_DEFAULT_LIGHT = 0,
++		ITEM_LIGHT_COLOR_RED,
++		ITEM_LIGHT_COLOR_GREEN,
++		ITEM_LIGHT_COLOR_BLUE,
++		ITEM_LIGHT_DARK_LIGHT,
++
++		// Effects
++		ITEM_EFFECT_COLORFILTER = 0,
++		ITEM_EFFECT_INTENSITY,
++		ITEM_EFFECT_BRIGHTNESS,
++		ITEM_EFFECT_FRAMES,
++
++		// LIMITS
++		NUM_CAMERA_ITEMS = ITEM_CAMERA_NEAR_CLIP + 1,
++		NUM_CHAR_ITEMS = ITEM_CHAR_ROTATE + 1,
++		NUM_SKY_ITEMS = ITEM_SKY_WEATHER + 1,
++		NUM_LIGHT_ITEMS = ITEM_LIGHT_DARK_LIGHT + 1,
++		NUM_EFFECT_ITEMS = ITEM_EFFECT_FRAMES + 1,
++	};
++
++	enum eFrameEffects {
++		FRAME_EFFECT_NONE,
++		FRAME_EFFECT_CUTSCENE,
++		FRAME_EFFECT_ON_ALL_SIDES,
++	};
++
++	static void DrawHints();
++
++	static void ProcessCamera();
++	static void ProcessInput();
++
++	enum { HINT_NONE = 0x7FFFFFFF };
++#define HINT_MOUSE(b) (-(b) - 1)
++	static void Hint(float &x, float y, const char *text, bool plus, int32 k1, int32 k2 = HINT_NONE, int32 k3 = HINT_NONE,
++	                 int32 k4 = HINT_NONE, int32 k5 = HINT_NONE, int32 k6 = HINT_NONE);
++	static void ChangeTab(int dir);
++
++	static void UpdateMuzzleParticles();
++
++	static void ProcessPlayerPosition();
++	static void ProcessLights();
++	static void DrawLightSprite();
++
++	static void DrawFrameEffects();
++
++	static char* GetTabName(int tab);
++	static char* GetItemName(int item);
++	static char* GetItemValue(int item);
++
++	static void InitFakePlayer();
++	static void DeleteFakePlayer();
++
++	static void AddPlayerWeapon();
++	static void RemovePlayerWeapon();
++
++	static void CreateMuzzleFlash();
++	static void RemoveMuzzleParticles();
++
++	static void ChangePlayerPosition();
++
++	static void StoreWeatherState();
++	static void RestoreWeatherState();
++
++	static void UseAnimBlock(int group);
++	static void RemoveAnims();
++
++	static bool bPhotoModeEnabled;
++	static bool bMenuOpen;
++	static bool bPhotoModeReadyToUse;
++	static bool bPlayerWantsToTakePhoto;
++	static float photoSavedTime;
++	static bool bHideUI;
++
++	static CVector cameraPos;
++	static float betaAngleCamera;
++	static float alphaAngleCamera;
++
++	static int maxTabs;
++	static int currentTab;
++	static int maxItems;
++	static int currentItem;
++
++	static float cameraFOV;
++	static float cameraTilt;
++	static float cameraNearClip;
++
++	static bool bCharacterVisibility;
++	static int clothesID;
++	static int animID;
++	static float animFrame;
++	static int weaponID;
++	static bool bMuzzleFlash;
++	static float rotateAngle;
++
++	static float sunAndMoonAngle;
++	static int weatherID;
++	static bool bHasSunAngleBeenChanged;
++
++	static bool bDefaultLightEnabled;
++	static float lightColorRed;
++	static float lightColorGreen;
++	static float lightColorBlue;
++	static bool bDarkLightEnabled;
++
++	static int frameEffectID;
++
++	static CPed* fakePlayer;
++	static int32 standInSpecial; // (Orthros: the special slot the stand-in's skin took, -1 none)
++	static bool bHeldControls;   // (Orthros: a shared world - not paused -, its player held still)
++	static int usedBlocks[8];    // (Orthros: the animations' blocks the stand-in took, UseAnimBlock)
++	static int numUsedBlocks;
++	static float storedHealth;
++	static int32 photosTaken;
++	const static int animList[][2];
++	static CParticle* muzzleFlashParticles[MAX_MUZZLE_PARTICLES];
++	static CVector playerPos;
++	static CVector lightPos;
++
++	static CVector storedPlayerPos;
++	static int storedColorfilter;
++	static float storedIntensity;
++	static int storedBrighntess;
++
++	static float storedInterpolationValue;
++	static int16 storedOldWeatherType;
++	static int16 storedNewWeatherType;
++	static int16 storedForcedWeatherType;
++	static float storedRain;
++};
++
++#endif
+\ No newline at end of file
+diff --git a/src/extras/mmo/mmo_entities.cpp b/src/extras/mmo/mmo_entities.cpp
+index 5eb22213..186d2c2b 100644
+--- a/src/extras/mmo/mmo_entities.cpp
++++ b/src/extras/mmo/mmo_entities.cpp
+@@ -816,6 +816,10 @@ RegisterOwned(CEntity *e, uint8 kind)
+ 	NetEntity *ne = Register(e, netid, LocalSlot(), false, kind);
+ 	if (ne == nil)
+ 		return nil;
++#ifdef EX_PED_VARIATIONS
++	if (kind == KIND_PED) // (its clothes' colours by its id: the same on every screen - its copies take them so too)
++		((CPed *)e)->SetClothingVariation(netid);
++#endif
+ 	InitData(d, netid);
+ 	ne->data = d;
+ 	ne->flags = 0;
+@@ -1529,6 +1533,10 @@ MakePuppet(int32 from, const State &s, bool *waiting)
+ 		DeleteEntity(e);
+ 		return nil;
+ 	}
++#ifdef EX_PED_VARIATIONS
++	if (s.kind == KIND_PED) // (its owner's colours: by its id)
++		((CPed *)e)->SetClothingVariation(s.netid);
++#endif
+ 	InitData(d, s.netid);
+ 	ne->data = d;
+ 	ne->flags = s.flags;
+diff --git a/src/extras/mmo/mmo_internal.h b/src/extras/mmo/mmo_internal.h
+index 8f1b0edd..20069827 100644
+--- a/src/extras/mmo/mmo_internal.h
++++ b/src/extras/mmo/mmo_internal.h
+@@ -282,6 +282,8 @@ void Players_Reset(void);                   // the world left or the link reset:
+ void Players_OnEvent(int32 from, int32 sub, In &in);
+ void Players_OnTargeted(int32 from, uint32 target, int32 sub, In &in);
+ bool Players_TestCommand(const char *cmd);
++int32 Players_StandInModel(const char *skin, int32 *special); // (a stand-in's model wearing a skin: the photo mode's)
++void Players_StandInRelease(int32 special);
+ void Players_Debug(void);
+ // entities (mmo_entities.cpp)
+ void Entities_OnState(int32 from, In &in);  // in at the record's body start (netid first)
+diff --git a/src/extras/mmo/mmo_players.cpp b/src/extras/mmo/mmo_players.cpp
+index ad1baae6..a94e96a3 100644
+--- a/src/extras/mmo/mmo_players.cpp
++++ b/src/extras/mmo/mmo_players.cpp
+@@ -1569,6 +1569,33 @@ Players_Render2d(void)
+ }
+ 
+ // ---------------------------------------------------------------- the test commands (?mmotest)
++// ---------------------------------------------------------------- a stand-in wearing a skin (the photo mode's)
++// (its model loaded at once, a special slot taken for Tommy's outfits and the story's characters as a puppet's -
++// Players_StandInRelease gives it back -; -1 if it cannot be worn)
++int32
++Players_StandInModel(const char *wanted, int32 *special)
++{
++	Skin skin;
++	ResolveSkin(wanted, &skin);
++	int32 model = -1;
++	*special = -1;
++	if (!SkinReady(skin, special, &model)) {
++		CStreaming::LoadAllRequestedModels(false);
++		if (!SkinReady(skin, special, &model)) {
++			Players_StandInRelease(*special);
++			*special = -1;
++			return -1;
++		}
++	}
++	return model;
++}
++
++void
++Players_StandInRelease(int32 special)
++{
++	ReleaseSpecial(special);
++}
++
+ bool
+ Players_TestCommand(const char *cmd)
+ {
+diff --git a/src/extras/mmo/mmo_social.cpp b/src/extras/mmo/mmo_social.cpp
+index 2fe8c3a7..5058b6b9 100644
+--- a/src/extras/mmo/mmo_social.cpp
++++ b/src/extras/mmo/mmo_social.cpp
+@@ -13,6 +13,9 @@
+ //     shared world: the garage's vehicles seen by all as any other, the dressing's skin the character's, the
+ //     arsenal's weapons the player's own, in its hand as the others see it.
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "mmo_internal.h"
+@@ -868,7 +871,11 @@ Social_BeginProcess(void)
+ 	if (FrontEndMenuManager.m_bMenuActive)
+ 		CloseChat();
+ 	else if (!chatOpen && pad->NewState.NetworkTalk && !pad->OldState.NetworkTalk && !OrthrosExtras::IsCheatListOpen() &&
+-	         teleportState == TP_NONE)
++	         teleportState == TP_NONE
++#ifdef EX_PHOTO_MODE
++	         && !CPhotoMode::IsPhotoModeEnabled() // (T takes the photo there)
++#endif
++	        )
+ 		OpenChat();
+ 	ProcessTeleport();
+ 	UpdateControls();
+diff --git a/src/extras/mmo/mmo_weak.cpp b/src/extras/mmo/mmo_weak.cpp
+index e6f77018..fb58c19c 100644
+--- a/src/extras/mmo/mmo_weak.cpp
++++ b/src/extras/mmo/mmo_weak.cpp
+@@ -206,6 +206,8 @@ WEAK void Players_Reset(void) {}
+ WEAK void Players_OnEvent(int32, int32, In &) {}
+ WEAK void Players_OnTargeted(int32, uint32, int32, In &) {}
+ WEAK bool Players_TestCommand(const char *) { return false; }
++WEAK int32 Players_StandInModel(const char *, int32 *special) { *special = -1; return -1; }
++WEAK void Players_StandInRelease(int32) {}
+ WEAK void Players_Debug(void) {}
+ 
+ WEAK void Entities_OnState(int32, In &) {}
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index f0447079..205be537 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -3,6 +3,9 @@
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_mods.h"
+ #include "orthros_extras.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #include "crossplatform.h"
+ #include "Font.h"
+ #include "Sprite2d.h"
+@@ -280,6 +283,7 @@ static const Cheat windowKeys[NUM_WINDOW_KEYS] = {
+ 	{ "3", "Arsenal: every weapon", "Arsenal : toutes les armes" },
+ 	{ "9", "Teleport (free mode, online)", "Téléportation (libre, en ligne)" },
+ 	{ "Tab", "Inventory and map", "Inventaire et carte" },
++	{ "P", "Photo mode", "Mode photo" },
+ };
+ 
+ static void OpenWindow(int32 key);
+@@ -603,6 +607,9 @@ WindowOpen(int32 key)
+ 	case KEY_ARSENAL: return IsArsenalOpen();
+ 	case KEY_TELEPORT: return OrthrosMmo::IsTeleportOpen();
+ 	case KEY_INVENTORY: return IsInventoryOpen();
++#ifdef EX_PHOTO_MODE
++	case KEY_PHOTO: return CPhotoMode::IsPhotoModeEnabled();
++#endif
+ 	}
+ 	return false;
+ }
+@@ -619,6 +626,9 @@ OpenWindow(int32 key)
+ 	case KEY_ARSENAL: ToggleArsenal(); break;
+ 	case KEY_TELEPORT: OrthrosMmo::ToggleTeleport(); break;
+ 	case KEY_INVENTORY: InventoryAsked(); break;
++#ifdef EX_PHOTO_MODE
++	case KEY_PHOTO: CPhotoMode::EnablePhotoMode(); break;
++#endif
+ 	}
+ }
+ 
+@@ -628,11 +638,26 @@ WindowKeyDown(int32 key, bool repeat)
+ 	// (the game's, or the text's: its menus — the lobby's pages and their fields —, the chat's line, a grid's search
+ 	// field, out of a game)
+ 	if (key < 0 || key >= NUM_WINDOW_KEYS || gGameState != GS_PLAYING_GAME || FrontEndMenuManager.m_bMenuActive ||
+-	    OrthrosMmo::ChatOpen() || ListTyping())
++	    OrthrosMmo::ChatOpen() || ListTyping()) {
++		if (key == KEY_PHOTO && !repeat)
++			debug("Orthros photo key: the game's (state %d, menu %d, chat %d, typing %d)\n", gGameState,
++			      FrontEndMenuManager.m_bMenuActive, OrthrosMmo::ChatOpen(), ListTyping());
+ 		return false;
++	}
+ 	// (Tab in a window that draws itself, the inventory aside: its own — the grids' kinds, the teleport map's places)
+ 	if (key == KEY_INVENTORY && openList && openList->key && !IsInventoryOpen())
+ 		return false;
++#ifdef EX_PHOTO_MODE
++	// (the photo mode open: P closes it, Tab is its menu's - the game's key -, the other windows wait)
++	if (CPhotoMode::IsPhotoModeEnabled()) {
++		if (key == KEY_INVENTORY)
++			return false;
++		keysTaken |= 1u << key;
++		if (key == KEY_PHOTO && !repeat)
++			CPhotoMode::DisablePhotoMode();
++		return true;
++	}
++#endif
+ 	keysTaken |= 1u << key;
+ 	if (repeat)
+ 		return true;
+@@ -656,7 +681,7 @@ WindowKeyUp(int32 key)
+ void
+ WindowsDebug()
+ {
+-	static const char *const names[NUM_WINDOW_KEYS] = { "help", "garage", "dressing", "arsenal", "teleport", "inventory" };
++	static const char *const names[NUM_WINDOW_KEYS] = { "help", "garage", "dressing", "arsenal", "teleport", "inventory", "photo" };
+ 	const char *open = openList ? "other" : "none";
+ 	for (int32 k = 0; k < NUM_WINDOW_KEYS; k++)
+ 		if (WindowOpen(k))
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index cf127d25..409a56f5 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -4,7 +4,7 @@
+ // ORTHROS_EXTRAS; the browser build without it is reVC as it is):
+ //   - Orthros' windows on keys of their own, by their place on the keyboard whatever its layout (WindowKeyDown): 0 the
+ //     help, 1 the garage, 2 the dressing, 3 the arsenal, 9 the teleport (a shared world's, a free game's:
+-//     mmo_social.cpp), Tab the inventory;
++//     mmo_social.cpp), Tab the inventory, P Vice Extended's photo mode (PhotoMode.cpp);
+ //   - the help (0): Orthros' keys, then the cheats by kind, in the game's own fonts and colours, over the paused game
+ //     (its list drawn for other lists too: the teleport's list view, beside its map — orthros_map.cpp, the pause
+ //     menu's map);
+@@ -60,7 +60,7 @@ namespace OrthrosExtras
+ 	// keys, the one chosen with the arrows); a row clicked (or Enter on it) is chosen. One list is open at a time; the
+ 	// game pauses under it, except in a shared world (OrthrosMmo::ListsPause): the player's controls are then off while
+ 	// it is open (PLAYERCONTROL_ORTHROS_LIST).
+-	enum { PLAYERCONTROL_ORTHROS_LIST = 0x4000 };
++	enum { PLAYERCONTROL_ORTHROS_LIST = 0x4000, PLAYERCONTROL_ORTHROS_PHOTO = 0x1000 /* (the photo mode in a shared world: PhotoMode.h) */ };
+ 	struct List
+ 	{
+ 		const char *title[2], *footer[2]; // UTF-8: English, French
+@@ -143,7 +143,7 @@ namespace OrthrosExtras
+ 	// (or the text's) in its menus — the shared world's lobby and its text fields among them —, while the chat's line is
+ 	// typed and out of a game; Tab is the open window's own where it has a use for it (the grids' kinds, the teleport
+ 	// map's places), the inventory's otherwise. The numeric keypad stays the game's (its default controls use it).
+-	enum { KEY_HELP, KEY_GARAGE, KEY_DRESSING, KEY_ARSENAL, KEY_TELEPORT, KEY_INVENTORY, NUM_WINDOW_KEYS };
++	enum { KEY_HELP, KEY_GARAGE, KEY_DRESSING, KEY_ARSENAL, KEY_TELEPORT, KEY_INVENTORY, KEY_PHOTO, NUM_WINDOW_KEYS };
+ 	// A key pressed (repeat: held down): true = taken, the game never sees it — nor its release (WindowKeyUp).
+ 	bool WindowKeyDown(int32 key, bool repeat);
+ 	bool WindowKeyUp(int32 key);
+diff --git a/src/extras/orthros_vext.cpp b/src/extras/orthros_vext.cpp
+index 1b3d1211..8e42b4fe 100644
+--- a/src/extras/orthros_vext.cpp
++++ b/src/extras/orthros_vext.cpp
+@@ -45,6 +45,11 @@
+ #include "PlayerPed.h"
+ #include "Vehicle.h"
+ #include "mmo_internal.h"
++#include "Population.h"
++#include "Streaming.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ // ---------------------------------------------------------------- features.ini
+ // Vice Extended reads these from ViceExtended/features.ini; Orthros plays with fixed values, its own defaults where they
+@@ -430,6 +435,53 @@ Text(const char *key)
+ 		{ "FEM_SIM", "Simple", "Simple" },
+ 		{ "FEH_MPJ", "LEFT STICK to move, TRIGGERS to zoom, RIGHT BUMPER - legend, LEFT BUTTON - marker",
+ 		             "STICK GAUCHE : déplacer, GÂCHETTES : zoom, BOUTON DROIT : légende, BOUTON GAUCHE : repère" },
++		// (the photo mode's - Vice Extended's English, Orthros' French -)
++		{ "FEM_PHT", "Photo mode", "Mode photo" },
++		{ "PM_CAM", "CAMERA", "CAMÉRA" },
++		{ "PM_ZOOM", "ZOOM", "ZOOM" },
++		{ "PM_TILT", "TILT", "INCLINAISON" },
++		{ "PM_ZOTI", "ZOOM AND TILT", "ZOOM ET INCLINAISON" },
++		{ "PM_NCP", "NEAR CLIP PLANE", "PLAN DE COUPE PROCHE" },
++		{ "PM_CHAR", "CHARACTER", "PERSONNAGE" },
++		{ "PM_VSBL", "VISIBILITY", "VISIBILITÉ" },
++		{ "PM_CLTH", "CLOTHES", "TENUE" },
++		{ "PM_ANIM", "ANIMATION", "ANIMATION" },
++		{ "PM_ANFR", "ANIMATION FRAME", "IMAGE DE L'ANIMATION" },
++		{ "PM_WEAP", "WEAPON", "ARME" },
++		{ "PM_MUZL", "MUZZLE FLASH", "FLAMME DU CANON" },
++		{ "PM_ROT", "ROTATE", "PIVOTER" },
++		{ "PM_SKY", "SKY", "CIEL" },
++		{ "PM_SUN", "SUN AND MOON ANGLE", "ANGLE DU SOLEIL ET DE LA LUNE" },
++		{ "PM_HOUR", "TIME IN HOURS", "HEURE" },
++		{ "PM_MIN", "TIME IN MINUTES", "MINUTES" },
++		{ "PM_WTHR", "WEATHER", "MÉTÉO" },
++		{ "PM_SNNY", "SUNNY", "ENSOLEILLÉ" },
++		{ "PM_CLDY", "CLOUDY", "NUAGEUX" },
++		{ "PM_RANY", "RAINY", "PLUVIEUX" },
++		{ "PM_FGGY", "FOGGY", "BRUMEUX" },
++		{ "PM_SNN2", "SUNNY 2", "ENSOLEILLÉ 2" },
++		{ "PM_HRCN", "HURRICANE", "OURAGAN" },
++		{ "PM_LGHT", "LIGHT", "LUMIÈRE" },
++		{ "PM_DEFL", "DEFAULT LIGHT", "LUMIÈRE PAR DÉFAUT" },
++		{ "PM_COLR", "COLOR RED", "ROUGE" },
++		{ "PM_COLG", "COLOR GREEN", "VERT" },
++		{ "PM_COLB", "COLOR BLUE", "BLEU" },
++		{ "PM_DARK", "DARK LIGHT", "LUMIÈRE SOMBRE" },
++		{ "PM_EFFE", "EFFECTS", "EFFETS" },
++		{ "PM_CLFL", "COLORFILTER", "FILTRE DE COULEUR" },
++		{ "PM_INTS", "INTENSITY", "INTENSITÉ" },
++		{ "PM_BRTN", "BRIGHTNESS", "LUMINOSITÉ" },
++		{ "PM_FRMS", "FRAMES", "CADRES" },
++		{ "PM_TOGL", "MENU", "MENU" },
++		{ "PM_EXIT", "EXIT", "QUITTER" },
++		{ "PM_MOVE", "MOVE", "DÉPLACER" },
++		{ "PM_PHTO", "PHOTO", "PHOTO" },
++		{ "PM_UI", "UI", "INTERFACE" },
++		{ "PM_SPED", "SPEED", "VITESSE" },
++		{ "PM_ADJS", "ADJUST", "RÉGLER" },
++		{ "PM_MVLI", "MOVE LIGHT", "DÉPLACER LA LUMIÈRE" },
++		{ "PM_MVCH", "MOVE CHARACTER", "DÉPLACER LE PERSONNAGE" },
++		{ "PM_SAVE", "PHOTO DOWNLOADED (THE BROWSER'S DOWNLOADS)", "PHOTO TÉLÉCHARGÉE (TÉLÉCHARGEMENTS DU NAVIGATEUR)" },
+ 	};
+ 	static wchar buffers[ARRAY_SIZE(texts)][2][128];
+ 	const int lang = French() ? 1 : 0;
+@@ -598,9 +650,58 @@ Debug()
+ #endif
+ 		                        helpIcons);
+ 	}
++#ifdef EX_MORE_BUTTON_ICONS
++	// (the pad's icons Vice Extended adds - the d-pad's, select, the sticks' -: their textures found in the pad's dictionary)
++	{
++		int32 padIcons = 0;
++		for (int32 i = BUTTON_LEFT_RIGHT; i <= BUTTON_DPAD_RIGHT; i++)
++			padIcons += CFont::ButtonSprite[i].m_pTexture != nil;
++		OrthrosMmo::DebugAppend(",\"padIcons\":%d", padIcons);
++	}
++#endif
++#ifdef EX_PED_VARIATIONS
++	// (the pedestrians: how many wear one of their model's colours, of how many models)
++	{
++		int32 peds = 0, varied = 0, models = 0, colours = 0;
++		int32 seen[16];
++		RwTexture *worn[16];
++		for (int32 i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--) {
++			CPed *ped = CPools::GetPedPool()->GetSlot(i);
++			if (ped == nil || ped->IsPlayer())
++				continue;
++			peds++;
++			if (ped->texClothingVariation == nil)
++				continue;
++			varied++;
++			bool known = false;
++			for (int32 k = 0; k < models && !known; k++)
++				known = seen[k] == ped->GetModelIndex();
++			if (!known && models < (int32)ARRAY_SIZE(seen))
++				seen[models++] = ped->GetModelIndex();
++			known = false;
++			for (int32 k = 0; k < colours && !known; k++)
++				known = worn[k] == ped->texClothingVariation;
++			if (!known && colours < (int32)ARRAY_SIZE(worn))
++				worn[colours++] = ped->texClothingVariation;
++		}
++		OrthrosMmo::DebugAppend(",\"peds\":{\"count\":%d,\"varied\":%d,\"models\":%d,\"colours\":%d}", peds, varied, models, colours);
++	}
++#endif
+ #ifdef EX_DISTANT_LIGHTS
+ 	OrthrosMmo::DebugAppend(",\"distantLights\":{\"on\":%s,\"ms\":%.3f,\"msMax\":%.3f}", bEnableDistantLights ? "true" : "false",
+ 	                        distantMs, distantMsMax);
++#endif
++#ifdef EX_PHOTO_MODE
++	// (the photo mode: on, the world paused or its player held - a shared world -, its menu and tab, its zoom, the photos
++	// taken - the page keeps their sizes: Module.orthrosPhotos -)
++	OrthrosMmo::DebugAppend(",\"photo\":{\"on\":%s,\"pausesWorld\":%s,\"holdsPlayer\":%s,\"menu\":%s,\"tab\":%d,\"item\":%d,\"fov\":%.1f,"
++	                        "\"photos\":%d,\"playerControls\":%s,\"cam\":[%.2f,%.2f,%.2f],\"standIn\":%d,\"gameMs\":%u}",
++	                        CPhotoMode::IsPhotoModeEnabled() ? "true" : "false", CPhotoMode::PausesWorld() ? "true" : "false",
++	                        CPhotoMode::HoldsPlayer() ? "true" : "false", CPhotoMode::IsMenuOpen() ? "true" : "false",
++	                        CPhotoMode::GetTab(), CPhotoMode::GetItem(), CPhotoMode::GetFOV(), CPhotoMode::PhotosTaken(),
++	                        CPad::GetPad(0)->ArePlayerControlsDisabled() ? "false" : "true", CPhotoMode::GetCameraPosition().x,
++	                        CPhotoMode::GetCameraPosition().y, CPhotoMode::GetCameraPosition().z, CPhotoMode::StandInModel(),
++	                        CTimer::GetTimeInMilliseconds());
+ #endif
+ 	AppendAutosave();
+ 	OrthrosMmo::DebugAppend(",\"health\":%.1f,\"regen\":%s}", player->m_fHealth, bHealthRegenerationUpToHalf ? "true" : "false");
+@@ -712,6 +813,45 @@ TestCommand(const char *cmd)
+ 	}
+ 	// (vextnomission: the script's "on a mission" flag cleared - the loaded test save's own mission let go -, as a mission's
+ 	// end clears it)
++#ifdef EX_PHOTO_MODE
++	// (the photo mode: vextphoto opens or closes it - as P -, vextphotoshot takes a photo - as T -, vextphotomenu opens or
++	// closes its menu - as Tab -, vextphototab <+1|-1> its next tab - as E / Q -)
++	if (strcmp(cmd, "vextphoto") == 0) {
++		if (CPhotoMode::IsPhotoModeEnabled())
++			CPhotoMode::DisablePhotoMode();
++		else
++			CPhotoMode::EnablePhotoMode();
++		return true;
++	}
++	if (strcmp(cmd, "vextphotoshot") == 0) {
++		CPhotoMode::RequestPhoto();
++		return true;
++	}
++	if (strcmp(cmd, "vextphotomenu") == 0) {
++		CPhotoMode::ToggleMenu();
++		return true;
++	}
++	if (strncmp(cmd, "vextphototab ", 13) == 0) {
++		CPhotoMode::TestChangeTab(atoi(cmd + 13) < 0 ? -1 : 1);
++		return true;
++	}
++#endif
++#ifdef EX_PED_VARIATIONS
++	// (vextped <model> [count]: pedestrians of that model ahead of the player, each the next of its model's colours)
++	if (strncmp(cmd, "vextped ", 8) == 0 && FindPlayerPed()) {
++		char name[24];
++		int count = 1;
++		int32 mi = -1;
++		if (sscanf(cmd + 8, "%23s %d", name, &count) >= 1 && CModelInfo::GetModelInfo(name, &mi) && mi >= 0) {
++			CStreaming::RequestModel(mi, STREAMFLAGS_DEPENDENCY);
++			CStreaming::LoadAllRequestedModels(false);
++			CPlayerPed *me = FindPlayerPed();
++			for (int i = 0; i < Clamp(count, 1, 4) && CStreaming::HasModelLoaded(mi); i++)
++				CPopulation::AddPed(PEDTYPE_CIVMALE, mi, me->GetPosition() + 4.0f * me->GetForward() + (1.5f * i) * me->GetRight());
++		}
++		return true;
++	}
++#endif
+ 	if (strcmp(cmd, "vextnomission") == 0) {
+ 		if (CTheScripts::OnAMissionFlag)
+ 			*(int32 *)&CTheScripts::ScriptSpace[CTheScripts::OnAMissionFlag] = 0;
+diff --git a/src/extras/orthros_vext.h b/src/extras/orthros_vext.h
+index 4543300c..3c4155fd 100644
+--- a/src/extras/orthros_vext.h
++++ b/src/extras/orthros_vext.h
+@@ -10,7 +10,15 @@
+ //   - its animations, from its own anim/ped.ifp and its bikes' blocks (models/ViceEx/anims.img), in Orthros' file beside
+ //     the game's (anim/orthros_vext.ifp, block "orthros_vext": tools/re3/anims/vext_anims.py), found by the game's groups
+ //     by name (LoadAnims, Animation);
+-//   - its menus' texts, English and French (Text: the keys the game's text files lack).
++//   - its menus' texts, English and French (Text: the keys the game's text files lack);
++//   - its photo mode (EX_PHOTO_MODE, PhotoMode.cpp, Vice Extended's own file with Orthros' changes marked there): P - the
++//     key's place, one of Orthros' window keys (OrthrosExtras::WindowKeyDown) - or the pause menu's row; the world paused
++//     (CGame::Process, CTimer::Update) except in a shared world, which cannot be: the world goes on there, the player held
++//     still (PLAYERCONTROL_ORTHROS_PHOTO), the sky's and the character's tabs left out, closed if he is hurt; its keys'
++//     hints with Orthros' key icons; its "clothes" the dressing's skins on its stand-in only (OrthrosMmo::
++//     Players_StandInModel); its photo the page's download, a PNG of the frame as it is drawn (FrameDrawn);
++//   - its pedestrians' colours (EX_PED_VARIATIONS): its dictionaries a mod of Orthros' (tools/re3/mods/vext-peds.json),
++//     a shared world's pedestrians' colours by their ids (CPed::SetClothingVariation), the same on every screen.
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "common.h"
+diff --git a/src/modelinfo/PedModelInfo.cpp b/src/modelinfo/PedModelInfo.cpp
+index 25b260d3..b404deb2 100644
+--- a/src/modelinfo/PedModelInfo.cpp
++++ b/src/modelinfo/PedModelInfo.cpp
+@@ -9,6 +9,9 @@
+ #include "VisibilityPlugins.h"
+ #include "ModelInfo.h"
+ #include "custompipes.h"
++#ifdef EX_PED_VARIATIONS
++#include "TxdStore.h"
++#endif
+ 
+ void
+ CPedModelInfo::DeleteRwObject(void)
+@@ -35,6 +38,43 @@ RwObjectNameIdAssocation CPedModelInfo::m_pPedIds[PED_NODE_MAX] = {
+ 	{ nil,	0, 0, },
+ };
+ 
++#ifdef EX_PED_VARIATIONS
++static RwTexture*
++storeTextureVariation(RwTexture* texture, void* data)
++{
++	CPedModelInfo* modelInfo = static_cast<CPedModelInfo*>(data);
++
++	for (int i = 0; i < CPedModelInfo::MAX_VARIATIONS_TEXTURES; i++) {
++		if (modelInfo->textureClothingVariations[i])
++			continue;
++
++		if (strstr(texture->name, "shade"))
++			continue;
++
++		if (!strstr(texture->name, "remap") && !strstr(texture->name, "CSplay"))
++			continue;
++
++		modelInfo->textureClothingVariations[i] = texture;
++
++		return texture;
++	}
++
++	for (int i = 0; i < CPedModelInfo::MAX_VARIATIONS_TEXTURES; i++) {
++		if (modelInfo->textureShadeVariations[i])
++			continue;
++
++		if (!strstr(texture->name, "shade"))
++			continue;
++
++		modelInfo->textureShadeVariations[i] = texture;
++
++		return texture;
++	}
++
++	return texture;
++}
++#endif
++
+ void
+ CPedModelInfo::SetClump(RpClump *clump)
+ {
+@@ -48,6 +88,16 @@ CPedModelInfo::SetClump(RpClump *clump)
+ 	RpClumpForAllAtomics(m_clump, SetAtomicRendererCB, (void*)CVisibilityPlugins::RenderPedCB);
+ 	if(strcmp(GetModelName(), "player") == 0)
+ 		RpClumpForAllAtomics(m_clump, SetAtomicRendererCB, (void*)CVisibilityPlugins::RenderPlayerCB);
++
++#ifdef EX_PED_VARIATIONS
++	RwTexDictionary* pedTxd = GetTxdSlot() >= 0 ? CTxdStore::GetSlot(GetTxdSlot())->texDict : nil;
++	currentClothingVariation = 0;
++	currentShadeVariation = 0;
++	for (int i = 0; i < MAX_VARIATIONS_TEXTURES; i++)
++		textureClothingVariations[i] = textureShadeVariations[i] = nil;
++	if (pedTxd)
++		RwTexDictionaryForAllTextures(pedTxd, storeTextureVariation, this);
++#endif
+ }
+ 
+ struct ColNodeInfo
+diff --git a/src/modelinfo/PedModelInfo.h b/src/modelinfo/PedModelInfo.h
+index ad7bb6ef..f2bfee04 100644
+--- a/src/modelinfo/PedModelInfo.h
++++ b/src/modelinfo/PedModelInfo.h
+@@ -39,9 +39,29 @@ public:
+ 	CColModel *m_hitColModel;
+ 	int8 radio1, radio2;
+ 
++#ifdef EX_PED_VARIATIONS
++	// (Vice Extended's: its dictionary's "remap" textures - the clothes' colours - and "shade" ones, the next one each new
++	// ped of this model wears)
++	enum { MAX_VARIATIONS_TEXTURES = 30 };
++	RwTexture* textureClothingVariations[MAX_VARIATIONS_TEXTURES];
++	RwTexture* textureShadeVariations[MAX_VARIATIONS_TEXTURES];
++	uint8 currentClothingVariation;
++	uint8 currentShadeVariation;
++#endif
++
+ 	static RwObjectNameIdAssocation m_pPedIds[PED_NODE_MAX];
+ 
++#ifdef EX_PED_VARIATIONS
++	CPedModelInfo(void) : CClumpModelInfo(MITYPE_PED) {
++		m_hitColModel = nil;
++		currentClothingVariation = 0;
++		currentShadeVariation = 0;
++		for (int i = 0; i < MAX_VARIATIONS_TEXTURES; i++)
++			textureClothingVariations[i] = textureShadeVariations[i] = nil;
++	}
++#else
+ 	CPedModelInfo(void) : CClumpModelInfo(MITYPE_PED) { m_hitColModel = nil; }
++#endif
+ 	~CPedModelInfo(void) { delete m_hitColModel; }
+ 	void DeleteRwObject(void);
+ 	void SetClump(RpClump *);
+diff --git a/src/peds/Ped.cpp b/src/peds/Ped.cpp
+index 69628126..fdacca07 100644
+--- a/src/peds/Ped.cpp
++++ b/src/peds/Ped.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ #include "mmo.h"
+ #include "orthros_extras.h"
+ 
+@@ -76,6 +79,11 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
+ {
+ #ifdef USE_CUTSCENE_SHADOW_FOR_PED
+ 	m_pRTShadow = nil;
++#endif
++#ifdef EX_PED_VARIATIONS
++	texClothingVariation = nil;
++	texShadeVariation = nil;
++	curClothingVariation = 0;
+ #endif
+ 	m_vecAnimMoveDelta.x = 0.0f;
+ 	m_vecAnimMoveDelta.y = 0.0f;
+@@ -487,8 +495,53 @@ CPed::SetModelIndex(uint32 mi)
+ 		//m_pRTShadow->Create(m_rwObject, 8, 0, 0, 0);
+ 	}
+ #endif
++
++#ifdef EX_PED_VARIATIONS
++	// (each new ped of a model with two colours or more wears the next one; the player's own model, the game's)
++	texClothingVariation = nil;
++	texShadeVariation = nil;
++	curClothingVariation = 0;
++	if (GetModelIndex() != MI_PLAYER && modelInfo->textureClothingVariations[1]) {
++		if (modelInfo->textureClothingVariations[modelInfo->currentClothingVariation]) {
++			texClothingVariation = modelInfo->textureClothingVariations[modelInfo->currentClothingVariation];
++			modelInfo->currentClothingVariation++;
++		} else {
++			texClothingVariation = modelInfo->textureClothingVariations[0];
++			modelInfo->currentClothingVariation = 1;
++		}
++
++		curClothingVariation = modelInfo->currentClothingVariation;
++
++		if (modelInfo->textureShadeVariations[modelInfo->currentShadeVariation]) {
++			texShadeVariation = modelInfo->textureShadeVariations[modelInfo->currentShadeVariation];
++			modelInfo->currentShadeVariation++;
++		} else {
++			texShadeVariation = modelInfo->textureShadeVariations[0];
++			modelInfo->currentShadeVariation = 1;
++		}
++	}
++#endif
+ }
+ 
++#ifdef EX_PED_VARIATIONS
++// (the colours by a number every screen shares - a shared world's ped's id -, not by the order the peds came in)
++void
++CPed::SetClothingVariation(uint32 seed)
++{
++	CPedModelInfo *modelInfo = (CPedModelInfo *)CModelInfo::GetModelInfo(GetModelIndex());
++	if (GetModelIndex() == MI_PLAYER || modelInfo == nil || !modelInfo->textureClothingVariations[1])
++		return;
++	int32 clothes = 0, shades = 0;
++	while (clothes < CPedModelInfo::MAX_VARIATIONS_TEXTURES && modelInfo->textureClothingVariations[clothes])
++		clothes++;
++	while (shades < CPedModelInfo::MAX_VARIATIONS_TEXTURES && modelInfo->textureShadeVariations[shades])
++		shades++;
++	curClothingVariation = seed % clothes + 1;
++	texClothingVariation = modelInfo->textureClothingVariations[seed % clothes];
++	texShadeVariation = shades > 0 ? modelInfo->textureShadeVariations[seed % shades] : nil;
++}
++#endif
++
+ void
+ CPed::SetPedStats(ePedStats pedStat)
+ {
+@@ -5124,7 +5177,11 @@ CPed::PreRender(void)
+ 	}
+ 
+ #ifdef FIRST_PERSON
++#ifdef EX_PHOTO_MODE // Don't remove the player's head during photo mode (first person)
++	if (bBodyPartJustCameOff && m_bodyPartBleeding == PED_HEAD || IsPlayer() && !CPhotoMode::IsPhotoModeEnabled() && TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_REAL_1ST_PERSON) {
++#else
+ 	if (bBodyPartJustCameOff && m_bodyPartBleeding == PED_HEAD || IsPlayer() && TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_REAL_1ST_PERSON) {
++#endif
+ #else
+ 	if (bBodyPartJustCameOff && m_bodyPartBleeding == PED_HEAD) {
+ #endif
+@@ -5308,6 +5365,22 @@ CPed::Render(void)
+ 		}
+ 	}
+ 
++#ifdef EX_PED_VARIATIONS
++	// (its colours: the model's first atomic's materials - clothes, then shade - shared by every ped of the model, set
++	// before each one is drawn)
++	if (texClothingVariation) {
++		RpAtomic* atomic = GetFirstAtomic(GetClump());
++		if (atomic && atomic->geometry->matList.numMaterials > 0 && atomic->geometry->matList.materials[0])
++			RpMaterialSetTexture(atomic->geometry->matList.materials[0], texClothingVariation);
++	}
++
++	if (texShadeVariation) {
++		RpAtomic* atomic = GetFirstAtomic(GetClump());
++		if (atomic && atomic->geometry->matList.numMaterials > 1 && atomic->geometry->matList.materials[1])
++			RpMaterialSetTexture(atomic->geometry->matList.materials[1], texShadeVariation);
++	}
++#endif
++
+ 	CEntity::Render();
+ 
+ 	if(m_pWeaponModel){
+diff --git a/src/peds/Ped.h b/src/peds/Ped.h
+index 88ef1f81..1446df00 100644
+--- a/src/peds/Ped.h
++++ b/src/peds/Ped.h
+@@ -378,6 +378,12 @@ class CPed : public CPhysical
+ public:
+ #ifdef USE_CUTSCENE_SHADOW_FOR_PED
+ 	class CCutsceneShadow *m_pRTShadow;
++#endif
++#ifdef EX_PED_VARIATIONS
++	// (Vice Extended's: the clothes' colours this ped wears - its model's dictionary's "remap" and "shade" textures)
++	RwTexture* texClothingVariation;
++	RwTexture* texShadeVariation;
++	uint8 curClothingVariation;
+ #endif
+ 	// 0x128
+ 	CStoredCollPoly m_collPoly;
+@@ -672,6 +678,9 @@ public:
+ 
+ 	void DeleteRwObject();
+ 	void SetModelIndex(uint32 mi);
++#ifdef EX_PED_VARIATIONS
++	void SetClothingVariation(uint32 seed); // (Orthros: a shared world's ped, the same colours on every screen)
++#endif
+ 	void ProcessControl(void);
+ 	void Teleport(CVector);
+ 	void PreRender(void);
+diff --git a/src/renderer/Antennas.cpp b/src/renderer/Antennas.cpp
+index ae4f1704..3044bb82 100644
+--- a/src/renderer/Antennas.cpp
++++ b/src/renderer/Antennas.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #include "main.h"
+ #include "Antennas.h"
+@@ -135,6 +138,11 @@ CAntenna::Update(CVector dir, CVector basepos)
+ {
+ 	int i;
+ 
++#ifdef EX_PHOTO_MODE // Antenna (still while the world is)
++	if (CPhotoMode::PausesWorld())
++		return;
++#endif
++
+ 	pos[0] = basepos;
+ 	pos[1] = basepos + dir*segmentLength;
+ 
+diff --git a/src/renderer/Font.cpp b/src/renderer/Font.cpp
+index f00885fc..016a0309 100644
+--- a/src/renderer/Font.cpp
++++ b/src/renderer/Font.cpp
+@@ -408,6 +408,17 @@ CFont::LoadButtons(const char *txdPath)
+ 		ButtonSprite[BUTTON_RSTICK_DOWN].SetTexture("thumbryd");
+ 		ButtonSprite[BUTTON_RSTICK_LEFT].SetTexture("thumbrxl");
+ 		ButtonSprite[BUTTON_RSTICK_RIGHT].SetTexture("thumbrxr");
++#ifdef EX_MORE_BUTTON_ICONS
++		ButtonSprite[BUTTON_LEFT_RIGHT].SetTexture("dlr");
++		ButtonSprite[BUTTON_UP_DOWN].SetTexture("dud");
++		ButtonSprite[BUTTON_SELECT].SetTexture("select");
++		ButtonSprite[BUTTON_LSTICK].SetTexture("thumbl");
++		ButtonSprite[BUTTON_RSTICK].SetTexture("thumbr");
++		ButtonSprite[BUTTON_DPAD_UP].SetTexture("up");
++		ButtonSprite[BUTTON_DPAD_DOWN].SetTexture("down");
++		ButtonSprite[BUTTON_DPAD_LEFT].SetTexture("left");
++		ButtonSprite[BUTTON_DPAD_RIGHT].SetTexture("right");
++#endif
+ 		CTxdStore::PopCurrentTxd();
+ 	}
+ 	else {
+@@ -586,10 +597,18 @@ CFont::DrawButton(float x, float y)
+ 		RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &vertexAlphaState);
+ 		RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &raster);
+ 		RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
++#ifdef EX_PHOTO_MODE // We always apply filtering to gamepad button textures
++		int textureFilterState;
++		RwRenderStateGet(rwRENDERSTATETEXTUREFILTER, &textureFilterState);
++		RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
++#endif
+ 		if (RenderState.bIsShadow)
+ 			ButtonSprite[PS2Symbol].Draw(rect, RenderState.color);
+ 		else
+ 			ButtonSprite[PS2Symbol].Draw(rect, CRGBA(255, 255, 255, RenderState.color.a));
++#ifdef EX_PHOTO_MODE // We always apply filtering to gamepad button textures
++		RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)textureFilterState);
++#endif
+ 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
+ 		RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)vertexAlphaState);
+ 	}
+@@ -727,6 +746,16 @@ CFont::RenderFontBuffer()
+ 	bool bBold = false;
+ 	bool bFlash = false;
+ 
++#ifdef ORTHROS_EXTRAS
++	// (a style past the fonts': its sprite read out of the array - logged, the buffer's first one taken)
++	if (RenderState.style < 0 || RenderState.style > MAX_FONTS) {
++		static int32 logged;
++		if (logged++ < 8)
++			debug("Orthros font: style %d at the buffer's render (its first: %d)\n", RenderState.style,
++			      ((CFontRenderState*)&FontRenderStateBuf[0])->style);
++		RenderState.style = ((CFontRenderState*)&FontRenderStateBuf[0])->style;
++	}
++#endif
+ 	Sprite[RenderState.style].SetRenderState();
+ 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+ 	RenderState = *(CFontRenderState*)&FontRenderStateBuf[0];
+@@ -744,6 +773,15 @@ CFont::RenderFontBuffer()
+ 				break;
+ 
+ 			RenderState = *(tmpPointer.pRenderState++);
++#ifdef ORTHROS_EXTRAS
++			if (RenderState.style < 0 || RenderState.style > MAX_FONTS) {
++				static int32 logged;
++				if (logged++ < 8)
++					debug("Orthros font: an entry's style %d (its text at %d of the buffer)\n", RenderState.style,
++					      (int32)((uint8*)tmpPointer.pStr - FontRenderStateBuf));
++				break;
++			}
++#endif
+ 
+ 			pRenderStateBufPointer = tmpPointer;
+ 
+@@ -778,6 +816,13 @@ CFont::RenderFontBuffer()
+ 			}
+ 			if (!RenderState.bIsShadow)
+ 				RenderState.color = color;
++#ifdef ORTHROS_EXTRAS
++			// (a string ending with a token - a key icon alone -: its end is next, not a character to skip past)
++			if (*pRenderStateBufPointer.pStr == '\0') {
++				pRenderStateBufPointer.pStr--;
++				continue;
++			}
++#endif
+ 		}
+ 		wchar c = *pRenderStateBufPointer.pStr;
+ 		c -= ' ';
+@@ -1621,6 +1666,13 @@ CFont::ParseToken(wchar* str, CRGBA &color, bool &flash, bool &bold)
+ 		case 'L': PS2Symbol = BUTTON_RSTICK_DOWN; break;
+ 		case '(': PS2Symbol = BUTTON_RSTICK_LEFT; break;
+ 		case ')': PS2Symbol = BUTTON_RSTICK_RIGHT; break;
++#ifdef EX_MORE_BUTTON_ICONS
++		case 'S': PS2Symbol = BUTTON_SELECT; break;
++		case '^': PS2Symbol = BUTTON_DPAD_UP; break;
++		case '_': PS2Symbol = BUTTON_DPAD_DOWN; break;
++		case 'W': PS2Symbol = BUTTON_DPAD_LEFT; break;
++		case 'R': PS2Symbol = BUTTON_DPAD_RIGHT; break;
++#endif
+ #endif
+ #ifdef ORTHROS_EXTRAS
+ 		case '$': KeyIconNameOf(s + 1, KeyIconName); break;
+@@ -1677,6 +1729,13 @@ CFont::ParseToken(wchar *s, bool japShit)
+ 		case 'L': PS2Symbol = BUTTON_RSTICK_DOWN; break;
+ 		case '(': PS2Symbol = BUTTON_RSTICK_LEFT; break;
+ 		case ')': PS2Symbol = BUTTON_RSTICK_RIGHT; break;
++#ifdef EX_MORE_BUTTON_ICONS
++		case 'S': PS2Symbol = BUTTON_SELECT; break;
++		case '^': PS2Symbol = BUTTON_DPAD_UP; break;
++		case '_': PS2Symbol = BUTTON_DPAD_DOWN; break;
++		case 'W': PS2Symbol = BUTTON_DPAD_LEFT; break;
++		case 'R': PS2Symbol = BUTTON_DPAD_RIGHT; break;
++#endif
+ #endif
+ 		}
+ 	} else if (IsJapanese()) {
+@@ -1803,6 +1862,13 @@ CFont::ParseToken(wchar *s)
+ 		case 'L': PS2Symbol = BUTTON_RSTICK_DOWN; break;
+ 		case '(': PS2Symbol = BUTTON_RSTICK_LEFT; break;
+ 		case ')': PS2Symbol = BUTTON_RSTICK_RIGHT; break;
++#ifdef EX_MORE_BUTTON_ICONS
++		case 'S': PS2Symbol = BUTTON_SELECT; break;
++		case '^': PS2Symbol = BUTTON_DPAD_UP; break;
++		case '_': PS2Symbol = BUTTON_DPAD_DOWN; break;
++		case 'W': PS2Symbol = BUTTON_DPAD_LEFT; break;
++		case 'R': PS2Symbol = BUTTON_DPAD_RIGHT; break;
++#endif
+ #endif
+ 		}
+ 	while(*s != '~') s++;
+diff --git a/src/renderer/Font.h b/src/renderer/Font.h
+index cb4fd277..147fc260 100644
+--- a/src/renderer/Font.h
++++ b/src/renderer/Font.h
+@@ -116,6 +116,17 @@ enum
+ 	BUTTON_RSTICK_DOWN,
+ 	BUTTON_RSTICK_LEFT,
+ 	BUTTON_RSTICK_RIGHT,
++#ifdef EX_MORE_BUTTON_ICONS
++	BUTTON_LEFT_RIGHT,
++	BUTTON_UP_DOWN,
++	BUTTON_SELECT,
++	BUTTON_LSTICK,
++	BUTTON_RSTICK,
++	BUTTON_DPAD_UP,
++	BUTTON_DPAD_DOWN,
++	BUTTON_DPAD_LEFT,
++	BUTTON_DPAD_RIGHT,
++#endif
+ 	MAX_BUTTON_ICONS
+ };
+ #endif // BUTTON_ICONS
+diff --git a/src/renderer/Hud.cpp b/src/renderer/Hud.cpp
+index bae5ff67..7fd3cd1c 100644
+--- a/src/renderer/Hud.cpp
++++ b/src/renderer/Hud.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #include "Camera.h"
+ #include "DMAudio.h"
+@@ -1581,6 +1584,11 @@ void CHud::DrawAfterFade()
+ 	RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSCLAMP);
+ 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
+ 
++#ifdef EX_PHOTO_MODE // Don't draw DrawAfterFade stuff during photo mode
++	if (CPhotoMode::IsPhotoModeEnabled())
++		return;
++#endif
++
+ 	if (CTimer::GetIsUserPaused() || CReplay::IsPlayingBack())
+ 		return;
+ 
+diff --git a/src/renderer/Particle.cpp b/src/renderer/Particle.cpp
+index 7b1114f9..a773bbbe 100644
+--- a/src/renderer/Particle.cpp
++++ b/src/renderer/Particle.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #include "main.h"
+ #include "General.h"
+@@ -882,7 +885,11 @@ CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVe
+ 
+ CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVector const &vecDir, CEntity *pEntity, float fSize, RwRGBA const &color, int32 nRotationSpeed, int32 nRotation, int32 nCurFrame, int32 nLifeSpan)
+ {
++#ifdef EX_PHOTO_MODE // Particles stop being created in photo mode except for the muzzle flash (while the world is paused)
++	if ( CTimer::GetIsPaused() || CPhotoMode::PausesWorld() && type != PARTICLE_GUNFLASH_NOANIM )
++#else
+ 	if ( CTimer::GetIsPaused() )
++#endif
+ 		return nil;
+ 
+ #ifndef IMPROVED_VEHICLES_2 // vehicle damage particles
+@@ -2145,8 +2152,12 @@ void CParticle::Render()
+ 					
+ 					if ( i == PARTICLE_WATER_HYDRANT
+ 							|| (!particleBanned || SCREEN_WIDTH * fParticleScaleLimit >= w)
+-#ifdef FIRST_PERSON // Near clip plane of sprites reduced during first person
+-							&& SCREEN_HEIGHT * fParticleScaleLimit >= h || TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_REAL_1ST_PERSON )
++#ifdef FIRST_PERSON // Near clip plane of sprites reduced during first person (and photo mode)
++							&& SCREEN_HEIGHT * fParticleScaleLimit >= h || TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_REAL_1ST_PERSON
++#ifdef EX_PHOTO_MODE
++							|| CPhotoMode::IsPhotoModeEnabled()
++#endif
++							)
+ #else
+ 							&& SCREEN_HEIGHT * fParticleScaleLimit >= h )
+ #endif
+diff --git a/src/renderer/Sprite.cpp b/src/renderer/Sprite.cpp
+index 90f5eae3..8bde1d80 100644
+--- a/src/renderer/Sprite.cpp
++++ b/src/renderer/Sprite.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #include "main.h"
+ #include "Draw.h"
+@@ -29,7 +32,11 @@ CSprite::CalcScreenCoors(const RwV3d &in, RwV3d *out, float *outw, float *outh,
+ 	CVector viewvec = TheCamera.m_viewMatrix * in;
+ 	*out = viewvec;
+ #ifdef FIRST_PERSON // Near clip plane of sprites reduced during first person
++#ifdef EX_PHOTO_MODE // Near clip plane of sprites reduced during photo mode
++	if(!CPhotoMode::IsPhotoModeEnabled() && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_REAL_1ST_PERSON && (out->z <= CDraw::GetNearClipZ() + 1.0f)) return false;
++#else
+ 	if(TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_REAL_1ST_PERSON && (out->z <= CDraw::GetNearClipZ() + 1.0f)) return false;
++#endif
+ #else
+ 	if(out->z <= CDraw::GetNearClipZ() + 1.0f) return false;
+ #endif
+diff --git a/src/renderer/Timecycle.cpp b/src/renderer/Timecycle.cpp
+index 95d9fe3c..3b88ee89 100644
+--- a/src/renderer/Timecycle.cpp
++++ b/src/renderer/Timecycle.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #include "main.h"
+ #include "Clock.h"
+@@ -402,9 +405,18 @@ CTimeCycle::Update(void)
+ 
+ 	float sunAngle = 2*PI*(CClock::GetSeconds()/60.0f + CClock::GetMinutes() + CClock::GetHours()*60)/(24*60);
+ 	CVector &sunPos = GetSunDirection();
++#ifdef EX_PHOTO_MODE // Changing sun angle
++	if (CPhotoMode::IsPhotoModeEnabled() && CPhotoMode::HasSunAngleBeenChanged()) {
++		sunPos.x = Sin(sunAngle) * Sin(CPhotoMode::GetSunAngle());
++		sunPos.y = 1.0f * Cos(CPhotoMode::GetSunAngle());
++		sunPos.z = 0.2f * Sin(CPhotoMode::GetSunAngle()) - Cos(sunAngle);
++	} else
++#endif
++	{
+ 	sunPos.x = Sin(sunAngle);
+ 	sunPos.y = 1.0f;
+ 	sunPos.z = 0.2f - Cos(sunAngle);
++	}
+ 	sunPos.Normalise();
+ 
+ 	if(m_bExtraColourOn)
+diff --git a/src/skel/glfw/glfw.cpp b/src/skel/glfw/glfw.cpp
+index 9cbfc759..2275edbb 100644
+--- a/src/skel/glfw/glfw.cpp
++++ b/src/skel/glfw/glfw.cpp
+@@ -51,6 +51,9 @@ long _dwOperatingSystemVersion;
+ #include "AnimViewer.h"
+ #include "Font.h"
+ #include "MemoryMgr.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ // This is defined on project-level, via premake5 or cmake
+ #ifdef GET_KEYBOARD_INPUT_FROM_X11
+@@ -2413,6 +2416,9 @@ main(int argc, char *argv[])
+ 			break;
+ #endif
+ 		
++		#ifdef EX_PHOTO_MODE // Disabling photo mode when starting a new game or loading a game save
++		CPhotoMode::DisablePhotoMode();
++#endif
+ 		CPad::ResetCheats();
+ 		CPad::StopPadsShaking();
+ 		
+diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
+index 085b3282..d25c2888 100644
+--- a/src/skel/sdl2/sdl2.cpp
++++ b/src/skel/sdl2/sdl2.cpp
+@@ -39,6 +39,9 @@ long _dwOperatingSystemVersion;
+ #include "AnimViewer.h"
+ #include "Font.h"
+ #include "MemoryMgr.h"
++#ifdef EX_PHOTO_MODE
++#include "PhotoMode.h"
++#endif
+ 
+ #if defined ANDROID
+ #include "JavaWrapper.h"
+@@ -1431,6 +1434,7 @@ OrthrosWindowKey(SDL_Scancode scancode, bool down, bool repeat)
+     case SDL_SCANCODE_3: key = OrthrosExtras::KEY_ARSENAL; break;
+     case SDL_SCANCODE_9: key = OrthrosExtras::KEY_TELEPORT; break;
+     case SDL_SCANCODE_TAB: key = OrthrosExtras::KEY_INVENTORY; break;
++    case SDL_SCANCODE_P: key = OrthrosExtras::KEY_PHOTO; break;
+     default: return false;
+     }
+     return down ? OrthrosExtras::WindowKeyDown(key, repeat) : OrthrosExtras::WindowKeyUp(key);
+@@ -2008,6 +2012,9 @@ main(int argc, char *argv[])
+             break;
+ #endif
+ 
++        #ifdef EX_PHOTO_MODE // Disabling photo mode when starting a new game or loading a game save
++        CPhotoMode::DisablePhotoMode();
++#endif
+         CPad::ResetCheats();
+         CPad::StopPadsShaking();
+ 
