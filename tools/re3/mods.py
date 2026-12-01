@@ -389,9 +389,10 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
 
 # ---------------------------------------------------------------- the models' numbers
 # (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it,
-# revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057 -, revc-orthros-boats.patch
-# again: the parachute at 7200 and up, the boats at 7300 and up)
-MODEL_LIMIT = 7400
+# revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057 -, then to 8000 once
+# for all by revc-orthros-parachute.patch (the parachute at 7200 and up, the boats at 7300 and up, the next sessions'
+# models after them): the engine's MODELINFOSIZE — the two must stay equal)
+MODEL_LIMIT = 8000
 
 
 def added_models(recipe):

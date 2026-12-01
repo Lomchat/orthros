@@ -1499,6 +1499,32 @@ B, its bullets hurt B; an RGD-5 thrown at B, its blast 0.9 m from B, B hurt; a b
 594 s, `freenewweapons` 15/15, `freesaves` 17/17) and without it (all but the RGD-5's blast);
 `data/proof/vice-city-more-weapons-2026-12-01/`. Not yet in a release.
 
+`revc-orthros-parachute.patch` (2026-12-01, the owner: "Parachute vas-y : quand on saute d'un avion ou de très haut,
+que ça nous mette en parachute.") applies after `-plus-r39`'s forty patches (checked on a fresh copy of the pinned
+sources; first written over `-plus-r37`'s thirty-eight, then `-plus-r38`'s — `revc-orthros-more-weapons.patch` touches
+nothing of it —, then rebased over `revc-orthros-boats.patch`, which had raised the same line): the parachute ("The
+parachute" below, `src/extras/orthros_parachute.cpp`), its animations' file `gamefiles/anim/orthros_para.ifp` (in the
+patch, binary: `tools/re3/anims/para.py`) and its notice (`notices/Parachute-SanAndreas.md`), and `MODELINFOSIZE` at
+**8000 once for all** (`config.h`; `mods.py`'s `MODEL_LIMIT` the same: the parachute at 7200, the boats at 7300 and the
+next sessions' models after them — houses and interiors at 7500, the jetpack at 7600 — without raising it again; nothing
+else depends on it but tables sized by it — the model infos' pointers, the streaming's infos (it, then the texture
+dictionaries, collisions and animation blocks: about 10,200 ids, `CStreamingInfo::m_nextID` an int16), a few of Orthros'
+per-model tables —: a model's number is an int16 in the saves — `CEntity::m_modelIndex` — and a uint16 in the shared
+world's states, both far over 8000, the page's code knows no limit). A mods' folder with numbers past an older release's
+table must never go with it: the game's IDE loader does not check a number against it. The mods' folder:
+`data/installers/vice-city-mods/build/2026-12-01-r39-parachute/` (main's recipe with the boats' and the parachute's
+fragments, built against `-plus-r39`). The objects' models are read at the start from their model file (`MODELFILE`) and
+were gone once a game started: `CStreaming::RemoveAllUnusedModels` (`CStreaming::ReInit`) removed every loaded model
+past the game's own with no reference, whatever its flags (Vice Extended's tuning parts spared by their numbers' ranges
+only), and such a model is in no CD image — the patch spares any model in no CD image (`Streaming.cpp`). Checked on a
+dev build of `-plus-r39` + the patch with that folder: `mmo-check --scenario freepara` 17/17 in 217 s (the objects'
+models there after the game's start), `freesaves` 17/17 in 213 s. Before (`-plus-r38` + the patch, the objects' models
+read again from their file on first use, `build/2026-12-01-r37-parachute/`):
+`freepara` 17/17 in 222 s (960 × 540: out of a helicopter 90 m over the sea, opened by hand at 75 m, steered, braked,
+landed in the sea and swimming; off the Hyman Condo's tower, 56 m, opened by itself at 34.9 m, landed at 6.1 m/s;
+unhurt), `--scenario parachute --admins` 9/9 in 725 s (640 × 360: B sees A fall with the pack, under the canopy, A
+lands by B), `freesaves` 17/17 in 193 s; `data/proof/vice-city-parachute-2026-12-01/`.
+
 `revc-orthros-story-save-anywhere.patch` (2026-12-01, the owner's "oui") applies after `-plus-r33`'s thirty-five
 patches (checked on a fresh copy of the pinned sources): the story saved anywhere — the free mode's pause menu row
 "Save Game" (`OrthrosExtras::SetPauseSaveEntry`, its save screen through `m_bActivateSaveMenu`, `C_PcSave::SaveSlot`
@@ -2665,6 +2691,57 @@ the page starts it as any re3 version (no `modes`).
     crawl, a dive and back up, a beach, a quay climbed, a car driven into the sea, a boat boarded from the water) and
     `--scenario swim` (two players, `--admins`: each sees the other's swim); its test commands and the `swim` state:
     docs/mmo.md, "Test hooks".
+- **The parachute** (`src/extras/orthros_parachute.cpp`, `revc-orthros-parachute.patch`, 2026-12-01, the owner:
+  "Parachute vas-y : quand on saute d'un avion ou de très haut, que ça nous mette en parachute."), as San Andreas has
+  it, in the story, the free mode and the shared world; the local player only (the game's peds keep its rules).
+  - **Given**: out of an aircraft in flight — a helicopter, a plane: the game's exit key, which refused any but a
+    hover's (`CVehicle::CanPedJumpOutCar`: out whatever its speed once it is 10 m or more over what is under it) — with
+    10 m of air under him, or falling with 18 m under him (a tower's roof, a cliff, out of a vehicle's jump): the pack on
+    his back, his weapon out of his hand. The heights are measured straight down each frame to the ground (buildings,
+    objects, vehicles) or the water's surface, the higher; nothing found under him (a teleport's first frames, the
+    ground's collision not loaded yet) is not a jump. Why these: 18 m is more than the city's low roofs (three storeys,
+    10-12 m: a fall from there stays the game's, its damage too), and far less than the Hyman Condo's tower (its roof
+    79 m over the sea, 68 m over the street on its north side); 10 m out of an aircraft: a helicopter hovering over a
+    roof; the canopy opens by itself at **35 m**: from 42 m/s it takes some 25 m to slow him to its own 5 m/s (a fall
+    that starts under 35 m opens at once).
+  - **Free fall**: belly down, arms and legs spread, 42 m/s at most (14 m/s² until then), drifting forward at 4 m/s;
+    the walk keys by their places: left and right turn him (90° a second, the body banked), forward dives him head
+    first (18 m/s forward, 60 down), back flattens him (1 m/s forward, 34 down).
+  - **Opening**: the game's Fire control — the mouse's left button by default, a pad's fire button: San Andreas' own
+    —, or by itself at 35 m if he has not: San Andreas' `PARA_open`, the canopy unfolding from the pack in 1.1 s.
+  - **Under the canopy**: 5 m/s down, 8 forward; left and right steer it (57° a second, the canopy banked up to 18°,
+    San Andreas' `PARA_steerL`, `PARA_steerR`), back brakes (2.8 down, 2.5 forward, `PARA_decel`), forward goes faster
+    and lower (7.5, 12).
+  - **Landing**: on the ground San Andreas' `PARA_Land`, the canopy collapsing behind him in 0.9 s and gone with the
+    pack, his controls back after 0.8 s (or at its end), his weapon back in hand; at 5-6 m/s the game's fall damage
+    (from 12.5 m/s down) never comes. On water the canopy is let go a metre over it and the swim's takes over
+    (`orthros_swim.cpp`). On the ground before it opened: the game's own landing, its damage.
+  - **Models and animations**: San Andreas' canopy and pack, the mods' objects `paraopen` and `parapack` at 7200 and
+    7201 (`tools/re3/mods/parachute.json`, "Mods of Orthros' Edition"; `MODELINFOSIZE` 8000), drawn with the ped
+    (`CPed::Render`, after its weapon): the pack on the chest's bone, the canopy over the shoulders along his heading,
+    unfolding, banked by his steering animations and pitched by his brake's (the same for a shared world's copy). They
+    are read at the start from their model file (`MODELFILE`), in no CD image: `CStreaming::RemoveAllUnusedModels`
+    (`CStreaming::ReInit`, each game started or loaded) removed every loaded model past the game's own with no reference,
+    whatever its flags — only Vice Extended's tuning parts' numbers were spared, by name —, the objects' atomics gone
+    for good: it spares any model in no CD image now (`Streaming.cpp`, `ORTHROS_EXTRAS`). The animations: `gamefiles/anim/orthros_para.ifp` (block `orthros_para`, group
+    `ASSOCGRP_ORTHROS_PARA`, `tools/re3/anims/para.py`): San Andreas' six (`PARA_open`, `PARA_float`, `PARA_steerL`,
+    `PARA_steerR`, `PARA_decel`, `PARA_Land`) as ZAZ made them Vice City's in his "ViceCity PARACHUTE" (ModDB, 2026:
+    `data/installers/vice-city-mods/moddb-vicecity-parachute/`, its CLEO script, ASI and model not used), and Orthros'
+    own free fall — San Andreas' `FALL_SkyDive*` are in no file at hand — made on the game's ped skeleton (`rig.py`):
+    `OPARA_skydive`, `_L`, `_R` (banked), `_accel` (head first).
+  - **The shared world**: his state's flags (`PF_PARA_PACK`, `PF_PARA_OPEN`, `mmo_players.cpp`) and his animations
+    (their group, as every animation's) give every other player's copy of him the pack, the canopy — unfolding,
+    banked — and its collapse; damage stays the game's.
+  - The game's files call it under `ORTHROS_EXTRAS`: `CPlayerPed::ProcessControl` after the swim's
+    (`ParaPlayerControl`: the parachute's controls instead of the walk's and the weapons'), `CPed::InTheAir` and
+    `SetInTheAir` (`ParaHoldsFall`: no fall animation of the game's), `CPed::SetLanding` (`ParaLanding`), `CPed::Render`
+    (`ParaRender`), `CVehicle::CanPedJumpOutCar` (`ParaCanJumpOut`), `CAnimManager::LoadAnimFiles` (`ParaLoadAnims`).
+  - Checks: `tools/re3/mmo-check.mjs --scenario freepara` (alone, the free mode: out of a helicopter 90 m over the sea
+    by the exit key, the canopy opened by hand, steered left, braked, landed in the sea, swimming; off the Hyman
+    Condo's tower — its highest roof found by `paratop` near the condo's door, its edge by `paraedge`, a step past it,
+    `paraleap`: a railing runs round it —, no key: opened by itself, landed; unhurt both times; `MMO_PARA_PARTS=tower`
+    the tower's alone) and `--scenario parachute` (two players, `--admins`: B sees A fall with the pack, under the
+    canopy, land); its test commands and the `para` state: docs/mmo.md, "Test hooks".
 - **Vice Extended** (D142; `revc-orthros-vext-other.patch`, 2026-11-30): the reVC mod of Cowboy69
   (`github.com/x87/gta-extended-2025`; AltronMaxX's port to reVC, `github.com/AltronMaxX/reVC`), its additions other than
   the movements on foot (Orthros' movements port has those: `orthros_move.cpp`), in its own code — credited in the
@@ -3201,6 +3278,12 @@ changes); the engine is not rebuilt.
   pedestrians' colours (`vext-peds.json`, its dictionaries with two colours or more) only for the pedestrians these
   packs leave as they were (41 and its cop; `fillOnly`), compressed at their own size.
 - The Vercetti mansion: Redecorated Vercetti Mansion's textures (`models/orthros/world.img`).
+- The parachute (`parachute.json`, 2026-12-01): San Andreas' canopy and pack from SilentKiller's conversion of it
+  (gtaall.com 260076, "Author: R*", a Sparrow's replacement: `gtaall-260076-parachute/`), split by
+  `tools/re3/mods/parachute_archive.py` into two objects (`orthros-parachute/orthros-parachute.zip`: `paraopen`, its
+  canopy made 1.6 times the conversion's size — San Andreas' is some three of its jumper's heights across —, and
+  `parapack`), at 7200 and 7201, loaded at the start (`MODELFILE`), their one texture (`o_paratop`) in the generic
+  dictionary ("The parachute" above).
 - Not installed: The Ultimate Asset Fix (only on Nexus, 5.1 GB, an account needed to download; its own fixes are
   edits of another pack's — Leftovers Fix — IDE and IPL files, not of the game's), Big Mission Pack (the owner's choice:
   it breaks the free mode).
@@ -3529,7 +3612,7 @@ car's textures too (wheels, badges), their small mipmaps ones the engine refuses
 
 `revc-orthros-boats.patch` (2026-12-01) applies after `-plus-r37`'s thirty-eight patches (its tests' tree): the
 models' numbers to 7400 (`config.h`'s `MODELINFOSIZE`, `mods.py`'s `MODEL_LIMIT`: the parachute at 7200, the boats at
-7300); an added boat's engine sound its `sound`'s (`cAudioManager::ProcessBoatEngine` chose by the model: an added
+7300; 8000 since `revc-orthros-parachute.patch`, after it); an added boat's engine sound its `sound`'s (`cAudioManager::ProcessBoatEngine` chose by the model: an added
 boat — Vice City Stories' two too — had none); an added boat with the Predator's role plays its part (`CBoat`: its
 chase of a wanted player, its guns, its radar — `VEHICLE_ROLE`) and patrols in its place one time in two
 (`CCarCtrl::GenerateOneRandomCar`'s police boat: `PatrolModel`, asked of the streaming otherwise); a jet-ski — a boat

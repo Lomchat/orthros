@@ -398,7 +398,19 @@ the player, the nearest deep water with an edge to climb or a shore to swim to),
 mode: off|surface|under|climb, anim, animId, animTime, animSpeed, speed, fast, stamina, level, water, depth, inWater,
 weaponShown, edge, entries, shore, climbs, boats, ejects, dives, last (entered|shore|climb|climblow|boat|deck|
 ejected|dive), enterKeys, carSought, boatTried (the enter key in the water), health, breath, camZ, group,
-firstAnim }), `swimPhys` (the controls' frames and velocity, the ped's; driving) and `swimFind`. mmo-check's `clip()`
+firstAnim }), `swimPhys` (the controls' frames and velocity, the ped's; driving) and `swimFind`. The parachute's
+(`src/extras/orthros_parachute.cpp`): `paraheli <x> <y> <z> [heading]` (a Maverick held there — a hover —, the player
+its driver; out of it by the game's exit key), `paraput <x> <y> <z> [heading]` (the player there on foot), `paraopen`
+(the open key once), `parasteer left|right|brake|fast <seconds>`, `paracam <right> <forward> <up>|off` (the game's fixed
+camera kept at that offset from the player, looking at him), `parawatch <x> <y> <z>` (fixed there, looking at the
+nearest other player's copy under a canopy), `paraprobe <x> <y>`, `paratop <x0> <y0> <x1> <y1> <step>` (the highest roof
+in a box), `paraedge` (the player on a roof put on its nearest edge over a drop that goes on, facing it), `paraleap` (a
+step past that edge at the roof's height); its state
+under `para` ({ loaded, group, firstAnim, models, mode: off|freefall|opening|open|landing, draw (0 none, 1 pack, 2
+canopy, 3 collapsing), height, overWater, vz, forward, unfold, anim, heading, health, armour, hurt (the last damage:
+amount, weapon type, mode, height), starts, fromAircraft, manual, auto, landings, waterLandings, startHeight,
+openHeight, landSpeed, seen, seenOpen (other players' copies with a pack, a canopy), probe, top, edge, render,
+atomics (the objects' models there) }). mmo-check's `clip()`
 films a page's own frames one at a time (the engine's frames held on requestAnimationFrame, each released, drawn and
 photographed; an mp4 at 16.67 frames a second: about the game's speed at the test machine's ~60 ms a frame).
 

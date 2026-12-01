@@ -1,0 +1,36 @@
+{
+ "about": "Orthros' parachute's models (docs/browser-ports.md, \"The parachute\"; D142): San Andreas' parachute — its red and white canopy with its lines, its red pack — from SilentKiller's conversion of it to Vice City (gtaall.com 260076, a Sparrow's replacement), split by tools/re3/mods/parachute_archive.py into the canopy (paraopen, its origin where its lines meet the pack, 1.6 times the conversion's size) and the pack (parapack) — their part of the recipe, merged into tools/re3/mods/vice-city-orthros.json. Two objects at Orthros' numbers 7200 and 7201 (revc-orthros-parachute.patch's MODELINFOSIZE), loaded at the start (MODELFILE) and drawn with the player by the engine (src/extras/orthros_parachute.cpp), their one texture (o_paratop) in the generic dictionary. Its animations are the engine's own file, anim/orthros_para.ifp (tools/re3/anims/para.py: San Andreas' from ZAZ's ViceCity PARACHUTE, data/installers/vice-city-mods/moddb-vicecity-parachute/; Orthros' own free fall).",
+ "sources": {
+  "parachute": {
+   "archive": "orthros-parachute/orthros-parachute.zip",
+   "sha256": "23951c825fc1cc8f1859eb61c38a6e239096625cead5d50fb8a3d1f9e38249b3",
+   "page": "https://www.gtaall.com/gta-vice-city/helicopters/260076-parachute.html",
+   "author": "Rockstar North (San Andreas); SilentKiller (its conversion to Vice City)"
+  }
+ },
+ "files": [
+  {
+   "from": "parachute:parachute.dff",
+   "to": "models/orthros/para/parachute.dff"
+  },
+  {
+   "from": "parachute:parachute.txd",
+   "to": "models/orthros/para/parachute.txd"
+  }
+ ],
+ "texdictions": [
+  "MODELS\\ORTHROS\\PARA\\PARACHUTE.TXD"
+ ],
+ "objects": [
+  {
+   "ide": "data/orthros/parachute.ide",
+   "lines": [
+    "7200, paraopen, generic, 1, 300, 0",
+    "7201, parapack, generic, 1, 100, 0"
+   ],
+   "modelFiles": [
+    "models/orthros/para/parachute.dff"
+   ]
+  }
+ ]
+}

@@ -239,9 +239,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -4109,6 +4109,34 @@ async function main() {
         const up = await until(A, 180000, (s) => swimOf(s)?.mode === 'surface' && swimOf(s).breath > 29);
         await check('swim', 'A back up (the jump key), its breath whole again', up.ok, { A: swimOf(up.state) });
       },
+      async parachute() {
+        // (two players in the shared world: A dropped 80 m over Ocean Beach's sand by B — free fall, the canopy opened by
+        // itself —; B sees A's copy with its pack, then under its canopy, playing A's parachute's animations; A lands by B)
+        const para = (s) => s?.para ?? {};
+        if (!o.admins) return skip('parachute', 'B sees A under a parachute', 'needs --admins (tp)');
+        const sand = [600, -1270, 10], drop = offset(sand, 0, 30);
+        await B.cmd(tpCommand(sand)); await A.cmd(tpCommand(drop));
+        await untilBoth(60000, (a, b) => distance(vec(a?.pos), drop) < 8 && distance(vec(b?.pos), sand) < 8);
+        await sleep(5000);
+        await A.cmd(`paraput ${drop[0]} ${drop[1]} ${drop[2] + 80} 180`);
+        const fall = await until(A, 90000, (s) => para(s).mode === 'freefall');
+        if (!await check('parachute', 'A dropped 80 m over the beach: free fall, the parachute given', fall.ok, { para: para(fall.state) })) return;
+        const { group } = para(fall.state);
+        const plays = (b) => (playerIn(b, A.name)?.puppetAnims ?? []).some((x) => x[0] === group && x[3] > 0.5);
+        const view = async (label) => { await B.cmd(`aim ${A.slot}`); await sleep(1500); await photo(label); };
+        const pack = await untilBoth(90000, (a, b) => para(b).seen >= 1 && plays(b));
+        await check('parachute', 'B sees A\'s copy fall with the pack, playing the parachute\'s animations', pack.ok,
+          { A: para(pack.a), B: { seen: para(pack.b).seen, anims: playerIn(pack.b, A.name)?.puppetAnims } });
+        await view('parachute-seen-fall');
+        const open = await untilBoth(300000, (a, b) => ['opening', 'open'].includes(para(a).mode) && para(b).seenOpen >= 1 && plays(b));
+        await check('parachute', 'A\'s canopy opened by itself: B sees it over A\'s copy', open.ok,
+          { A: para(open.a), B: { seen: para(open.b).seen, seenOpen: para(open.b).seenOpen, anims: playerIn(open.b, A.name)?.puppetAnims } });
+        await sleep(2000); await view('parachute-seen-open');
+        const landed = await untilBoth(500000, (a, b) => para(a).landings + para(a).waterLandings >= 1 && para(a).mode === 'off' && para(b).seenOpen === 0);
+        await check('parachute', 'A landed by B: its copy\'s canopy gone on B too', landed.ok,
+          { A: para(landed.a), B: { seen: para(landed.b).seen, seenOpen: para(landed.b).seenOpen } });
+        await view('parachute-landed');
+      },
       async freeswim() {
         // (one page, the free mode: the swim's every way in and out, as the owner plays)
         const [P] = clients;
@@ -4626,6 +4654,105 @@ async function main() {
           shots += there.ok ? 1 : 0;
         }
         await check('freewater', 'the water photographed from each place (at noon)', shots === spots.length, { shots, spots: spots.length });
+      },
+      async freepara() {
+        // (one page, the free mode: the parachute as the owner plays it (orthros_parachute.cpp) — out of a helicopter in
+        // flight 90 m over the sea by the game's exit key, free fall, the canopy opened by hand (the game's Fire: the mouse's
+        // left button), steered left and braked by the walk's keys (by their places: A, S), landed in the water: swimming;
+        // then off the roof of Downtown's highest tower by the Hyman Condo's door (PLACES.far), walked over its edge (W), no
+        // key: the canopy opened by itself at 35 m, landed on the ground with San Andreas' landing, unhurt)
+        const [P] = clients;
+        const para = (s) => s?.para ?? {};
+        const angle = (a, b) => { const d = ((a - b) % 360 + 540) % 360 - 180; return Math.abs(d); };
+        const holdKey = async (code, ms, predicate) => { await P.page.keyboard.down(code); const r = await until(P, ms, predicate); await P.page.keyboard.up(code); return r; };
+        const holdFire = async (ms, predicate) => { await P.page.mouse.move(640, 360); await P.page.mouse.down(); const r = await until(P, ms, predicate); await P.page.mouse.up(); return r; };
+        if (!await freeGame('freepara')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        // (their atomics still there once a game started: CStreaming::ReInit removes no model read from a model file)
+        const p0 = para(await P.read());
+        if (!await check('freepara', 'its animations and models in (the objects 7200, 7201 and their atomics)', p0.loaded === true && p0.models?.[0] === 7200 &&
+          p0.models?.[1] === 7201 && p0.atomics?.[0] === 1 && p0.atomics?.[1] === 1, { para: p0 })) return;
+        const h0 = p0.health, a0 = p0.armour;
+        const unhurt = (s) => para(s).health >= h0 && para(s).armour >= a0;
+        const parts = (process.env.MMO_PARA_PARTS ?? 'heli,tower').split(','); // (MMO_PARA_PARTS=tower: the tower's jump alone)
+        if (parts.includes('heli')) {
+        // -- a helicopter 90 m over the sea off Ocean Beach, the player its driver; out of it by the exit key (F's place)
+        await P.cmd(`paraheli ${SWIM.sea[0]} ${SWIM.sea[1]} 90 90`);
+        const heli = await until(P, 60000, (s) => para(s).inVehicle === true);
+        if (!await check('freepara', 'a helicopter 90 m over the sea, the player its driver', heli.ok, { para: para(heli.state) })) return;
+        await P.cmd('paracam 0 -10 3'); await sleep(3000); await photo('freepara-heli');
+        const fall = await holdKey('KeyF', 120000, (s) => para(s).mode === 'freefall');
+        await check('freepara', 'out of the helicopter in flight (the exit key): free fall, the pack on his back', fall.ok &&
+          para(fall.state).fromAircraft === 1 && para(fall.state).draw === 1 && para(fall.state).weaponShown === false, { para: para(fall.state) });
+        await sleep(1500); await photo('freepara-freefall');
+        // -- the canopy opened by hand: the game's Fire, the mouse's left button
+        const opened = await holdFire(60000, (s) => ['opening', 'open'].includes(para(s).mode));
+        await check('freepara', 'the canopy opened by hand (Fire: the mouse\'s left button), over the auto-opening\'s height', opened.ok &&
+          para(opened.state).manual === 1 && para(opened.state).auto === 0 && para(opened.state).openHeight > 36, { para: para(opened.state) });
+        await sleep(2500); await photo('freepara-opening');
+        const open = await until(P, 120000, (s) => para(s).mode === 'open');
+        await P.cmd('paracam 0 -14 1'); await sleep(2500); await photo('freepara-open');
+        // -- steered left (the walk's left key: A's place, an AZERTY's Q), then braked (S)
+        const h1 = para(open.state).heading;
+        const left = await holdKey('KeyA', 60000, (s) => /steerL/i.test(para(s).anim) && angle(para(s).heading, h1) > 25);
+        await check('freepara', 'steered left (the walk\'s left key): he turns, the canopy banks (San Andreas\' PARA_steerL)', left.ok,
+          { para: para(left.state), from: h1 });
+        await photo('freepara-steer-left');
+        const brake = await holdKey('KeyS', 60000, (s) => /decel/i.test(para(s).anim) && para(s).forward < 5);
+        await check('freepara', 'braked (the walk\'s back key): slower (San Andreas\' PARA_decel)', brake.ok, { para: para(brake.state) });
+        await photo('freepara-brake');
+        // -- down into the sea: the canopy let go a metre over it, the swim's
+        const sea = await until(P, 400000, (s) => para(s).waterLandings >= 1 && s?.swim?.mode === 'surface');
+        await check('freepara', 'landed in the sea: the canopy let go, swimming, unhurt', sea.ok && unhurt(sea.state),
+          { para: para(sea.state), swim: sea.state?.swim?.mode, h0, a0 });
+        await P.cmd('paracam 0 -6 2'); await sleep(3000); await photo('freepara-swimming');
+        }
+        if (!parts.includes('tower')) return;
+        // -- Downtown's highest tower by the Hyman Condo's door (PLACES.far: its save point — stood on, the save screen
+        // opens —, 25 m from it): its roof found, stood on, its nearest edge faced
+        const near = offset(PLACES.far, 25, 0, 0);
+        await P.cmd(`paraput ${near.join(' ')} 0`);
+        await until(P, 60000, (s) => distance(s?.freeMode?.pos, near) < 5);
+        await sleep(8000); // (its collisions streamed in)
+        const before = para(await P.read());
+        await check('freepara', 'put in Downtown\'s street: no parachute (a teleport\'s fall is not a jump)', before.mode === 'off' &&
+          before.starts === p0.starts + (parts.includes('heli') ? 1 : 0), { para: before });
+        const [fx, fy] = PLACES.far;
+        await P.cmd(`paratop ${fx - 150} ${fy - 150} ${fx + 150} ${fy + 150} 4`);
+        const top = await until(P, 30000, (s) => (para(s).top?.[2] ?? -1000) > 40);
+        if (!await check('freepara', 'Downtown\'s highest roof by the Hyman Condo found', top.ok, { top: para(top.state).top })) return;
+        const [tx, ty, tz] = para(top.state).top;
+        await P.cmd(`paraput ${tx} ${ty} ${tz + 1.5} 0`);
+        await until(P, 60000, (s) => distance(s?.freeMode?.pos, [tx, ty, tz + 1]) < 3);
+        await sleep(3000);
+        await P.cmd('paraedge');
+        const edge = await until(P, 30000, (s) => para(s).edge?.[0] === 1);
+        if (!await check('freepara', 'on that roof, facing its nearest edge', edge.ok, { edge: para(edge.state).edge, top: [tx, ty, tz] })) return;
+        await P.cmd('paracam 1.5 -6 2.5'); await sleep(4000); await photo('freepara-roof');
+        // (off the edge: a step past it at the roof's height — its railing in the way of a walk —, then he falls)
+        const ready = para(await P.read()); // (his life before the leap: the tower's landing compared with it)
+        await P.cmd('paraleap');
+        const jump = await until(P, 120000, (s) => para(s).mode === 'freefall');
+        await check('freepara', 'off the tower\'s roof: free fall, the parachute given', jump.ok &&
+          para(jump.state).startHeight >= 18, { para: para(jump.state), roof: tz });
+        await P.cmd('paracam 0 -8 4'); await sleep(1500); await photo('freepara-tower-fall');
+        const autos = para(jump.state).auto;
+        const auto = await until(P, 200000, (s) => para(s).auto > autos);
+        await check('freepara', 'no key: the canopy opened by itself near the ground (35 m)', auto.ok && para(auto.state).openHeight <= 36 &&
+          para(auto.state).openHeight > 20, { para: para(auto.state) });
+        await sleep(2000); await photo('freepara-auto-open');
+        const landing = await until(P, 400000, (s) => para(s).landings >= 1);
+        await check('freepara', 'landed on the ground: San Andreas\' landing (PARA_Land), the canopy collapsing', landing.ok &&
+          /para_land/i.test(para(landing.state).anim), { para: para(landing.state) });
+        await P.cmd('paracam 3 -6 1.5'); await sleep(1000); await photo('freepara-landing');
+        const done = await until(P, 120000, (s) => para(s).mode === 'off');
+        await check('freepara', 'back on his feet, unhurt, the canopy and the pack gone', done.ok && para(done.state).health >= ready.health &&
+          para(done.state).armour >= ready.armour && para(done.state).draw === 0 && para(done.state).landSpeed < 8,
+          { para: para(done.state), before: [ready.health, ready.armour] });
+        await P.cmd('paracam off');
       },
       async loadmodes() {
         // (one page: the main menu's "Load Game" - its selector on the saves of either mode - loads a free game, then that

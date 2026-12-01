@@ -1,0 +1,2070 @@
+diff --git a/gamefiles/anim/orthros_para.ifp b/gamefiles/anim/orthros_para.ifp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1294fcbacc1ccf3194e191c828bce481de67815
+GIT binary patch
+literal 175528
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/notices/Parachute-SanAndreas.md b/notices/Parachute-SanAndreas.md
+new file mode 100644
+index 00000000..5716c092
+--- /dev/null
++++ b/notices/Parachute-SanAndreas.md
+@@ -0,0 +1,19 @@
++# The parachute — San Andreas' animations in Orthros' edition of Vice City
++
++Orthros' Vice City (the "Orthros Edition", built with `-DREVC_ORTHROS_EXTRAS=ON`) has a parachute as **Grand Theft
++Auto: San Andreas** (Rockstar North) has one (`src/extras/orthros_parachute.cpp`, Orthros' own code). Its release's
++game file `anim/orthros_para.ifp` holds:
++
++- six animations of San Andreas' parachute — `PARA_open`, `PARA_float`, `PARA_steerL`, `PARA_steerR`, `PARA_decel`,
++  `PARA_Land` — as **ZAZ** made them Vice City's in his "Vice City Parachute Mod" (2026, its `ped.ifp`: San Andreas'
++  parachute animations converted with **MAJEST1C_R3**'s IFP editor), taken from it as they are:
++  https://www.moddb.com/downloads/vicecity-parachute (its CLEO script, ASI plugin and model are not used);
++- Orthros' own free fall (`OPARA_skydive`, `_L`, `_R`, `_accel`), made on the game's ped skeleton
++  (tools/re3/anims/para.py).
++
++The canopy and the pack drawn with the player are San Andreas' models, from **SilentKiller**'s conversion of them to
++Vice City (gtaall.com 260076, "Author: R*"): they are the mods' files of the version (tools/re3/mods/parachute.json),
++not the release's.
++
++Orthros uses them by its owner's decision (D142: the other Grand Theft Auto games' resources), credited here and in
++Orthros' documentation (docs/browser-ports.md, "The parachute").
+diff --git a/src/animation/AnimManager.cpp b/src/animation/AnimManager.cpp
+index 3f77387b..655c8677 100644
+--- a/src/animation/AnimManager.cpp
++++ b/src/animation/AnimManager.cpp
+@@ -1053,6 +1053,32 @@ char const *aOrthrosMoveAnimations[] = {
+ 	"sprint_rocket",
+ 	"sprint_csaw",
+ };
++// Orthros' parachute (src/extras/orthros_parachute.cpp): its own file, anim/orthros_para.ifp — the free fall Orthros'
++// own, the canopy's opening, steering, brake and the landing San Andreas' (tools/re3/anims/para.py)
++AnimAssocDesc aOrthrosParaAnimDescs[] = {
++	{ ANIM_ORTHROS_PARA_SKYDIVE, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_SKYDIVE_L, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_SKYDIVE_R, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_SKYDIVE_ACCEL, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_OPEN, 0 },
++	{ ANIM_ORTHROS_PARA_FLOAT, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_STEER_L, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_STEER_R, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_DECEL, ASSOC_REPEAT },
++	{ ANIM_ORTHROS_PARA_LAND, 0 },
++};
++char const *aOrthrosParaAnimations[] = {
++	"OPARA_skydive",
++	"OPARA_skydive_L",
++	"OPARA_skydive_R",
++	"OPARA_skydive_accel",
++	"PARA_open",
++	"PARA_float",
++	"PARA_steerL",
++	"PARA_steerR",
++	"PARA_decel",
++	"PARA_Land",
++};
+ #endif
+ 
+ #define awc(a) ARRAY_SIZE(a), a
+@@ -1125,6 +1151,7 @@ const AnimAssocDefinition CAnimManager::ms_aAnimAssocDefinitions[NUM_ANIM_ASSOC_
+ #endif
+ #ifdef ORTHROS_EXTRAS
+ 	{ "orthros_move", "orthros_move", MI_COP, awc(aOrthrosMoveAnimations), aOrthrosMoveAnimDescs },
++	{ "orthros_para", "orthros_para", MI_COP, awc(aOrthrosParaAnimations), aOrthrosParaAnimDescs },
+ #endif
+ };
+ #undef awc
+@@ -1399,6 +1426,7 @@ CAnimManager::LoadAnimFiles(void)
+ #ifdef ORTHROS_EXTRAS
+ 	OrthrosExtras::MoveLoadAnims(); // (Orthros' movements on foot: their own file, when the game folder has it)
+ 	OrthrosVext::LoadAnims(); // (Vice Extended's aiming and drive-by animations: their own file, anim/orthros_vext.ifp)
++	OrthrosExtras::ParaLoadAnims(); // (Orthros' parachute: its own file, anim/orthros_para.ifp)
+ #endif
+ 	ms_aAnimAssocGroups = new CAnimBlendAssocGroup[NUM_ANIM_ASSOC_GROUPS];
+ 	CreateAnimAssocGroups();
+diff --git a/src/animation/AnimManager.h b/src/animation/AnimManager.h
+index 783f4f2d..1325bdf7 100644
+--- a/src/animation/AnimManager.h
++++ b/src/animation/AnimManager.h
+@@ -75,6 +75,7 @@ enum AssocGroupId
+ 
+ #ifdef ORTHROS_EXTRAS
+ 	ASSOCGRP_ORTHROS_MOVE, // (Orthros' movements on foot: src/extras/orthros_move.cpp, orthros_swim.cpp)
++	ASSOCGRP_ORTHROS_PARA, // (Orthros' parachute: src/extras/orthros_parachute.cpp)
+ #endif
+ 	NUM_ANIM_ASSOC_GROUPS
+ };
+diff --git a/src/animation/AnimationId.h b/src/animation/AnimationId.h
+index 9e8f1281..4040ca8a 100644
+--- a/src/animation/AnimationId.h
++++ b/src/animation/AnimationId.h
+@@ -350,6 +350,20 @@ enum AnimationId
+ 	ANIM_ORTHROS_SPRINT_ROCKET,
+ 	ANIM_ORTHROS_SPRINT_CSAW,
+ 	ANIM_ORTHROS_MOVE_LAST = ANIM_ORTHROS_SPRINT_CSAW,
++
++	// Orthros' parachute (src/extras/orthros_parachute.cpp): its own animations, anim/orthros_para.ifp
++	// (tools/re3/anims/para.py: Orthros' free fall, San Andreas' canopy and landing), one group, ASSOCGRP_ORTHROS_PARA
++	ANIM_ORTHROS_PARA_SKYDIVE,
++	ANIM_ORTHROS_PARA_SKYDIVE_L,
++	ANIM_ORTHROS_PARA_SKYDIVE_R,
++	ANIM_ORTHROS_PARA_SKYDIVE_ACCEL,
++	ANIM_ORTHROS_PARA_OPEN,
++	ANIM_ORTHROS_PARA_FLOAT,
++	ANIM_ORTHROS_PARA_STEER_L,
++	ANIM_ORTHROS_PARA_STEER_R,
++	ANIM_ORTHROS_PARA_DECEL,
++	ANIM_ORTHROS_PARA_LAND,
++	ANIM_ORTHROS_PARA_LAST = ANIM_ORTHROS_PARA_LAND,
+ #endif
+ };
+ 
+diff --git a/src/core/Streaming.cpp b/src/core/Streaming.cpp
+index b12e4bcd..23cf237d 100644
+--- a/src/core/Streaming.cpp
++++ b/src/core/Streaming.cpp
+@@ -1422,6 +1422,12 @@ CStreaming::RemoveAllUnusedModels(void)
+ 
+ 		if (i >= MI_FIRST_VEH_MOD && i < NUM_VEH_MODS)
+ 			continue;
++#endif
++#ifdef ORTHROS_EXTRAS
++		// (a model read at the start from a model file — the mods' objects, MODELFILE — is in no CD image: removed, it
++		// could never be read again, whatever its streaming flags say)
++		if (!IsObjectInCdImage(i))
++			continue;
+ #endif
+ 		if(ms_aInfoForModel[i].m_loadState == STREAMSTATE_LOADED &&
+ 		    CModelInfo::GetModelInfo(i)->GetNumRefs() == 0) {
+diff --git a/src/core/config.h b/src/core/config.h
+index bf9a94d5..6ccd7edc 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -16,8 +16,12 @@ enum Config {
+ #ifdef ORTHROS_EXTRAS
+ 	// (+ Orthros' weapons' models, 6500-6699 past the game's: data/orthros/weapons.dat; Vice Extended's tuning parts and new
+ 	// wheels at 7000 - 7057, ModelIndices.h)
+-	MODELINFOSIZE = 7400, // (Vice Extended's vehicles at 7100 - 7103: tools/re3/mods/vext-vehicles.json; the mods' parachute at
+-	                      // 7200 and up, their boats at 7300 and up: tools/re3/mods/boats.json)
++	// (Vice Extended's vehicles at 7100 - 7103: tools/re3/mods/vext-vehicles.json; the mods' parachute at 7200 and up -
++	// parachute.json -, their boats at 7300 and up - boats.json -, the next ones' after them: room up to 8000 once for all,
++	// tools/re3/mods.py's MODEL_LIMIT the same. A model's number is an int16 in the saves - CEntity::m_modelIndex - and a
++	// uint16 in the shared world's states, the streaming's ids - this, then TXDSTORESIZE, COLSTORESIZE, the animation
++	// blocks: about 10,200 - an int16 too, CStreamingInfo::m_nextID: all far under 32,767)
++	MODELINFOSIZE = 8000,
+ #else
+ 	MODELINFOSIZE = 6500,	// 4900 on PS2
+ #endif
+diff --git a/src/extras/mmo/mmo_players.cpp b/src/extras/mmo/mmo_players.cpp
+index a94e96a3..e7505b5a 100644
+--- a/src/extras/mmo/mmo_players.cpp
++++ b/src/extras/mmo/mmo_players.cpp
+@@ -27,6 +27,7 @@
+ 
+ #ifdef ORTHROS_EXTRAS
+ #include "mmo_internal.h"
++#include "orthros_extras.h"
+ #include "skeleton.h"
+ #include "General.h"
+ #include "Pad.h"
+@@ -61,6 +62,7 @@ enum { STATE_VERSION = 1, MAX_ANIMS = 4, NUM_SAMPLES = 12, NUM_SPECIAL = MI_SPEC
+ enum {
+ 	PF_DUCKING = 1, PF_IN_AIR = 2, PF_AIMING = 4, PF_DEAD = 8, PF_SEATED = 0x10, PF_DRIVER = 0x20, PF_SHOOTING = 0x40,
+ 	PF_WEAPON_SHOWN = 0x80, PF_LANDING = 0x100, PF_ENTERING = 0x200, PF_LEAVING = 0x400, PF_STANDING = 0x800,
++	PF_PARA_PACK = 0x1000, PF_PARA_OPEN = 0x2000, // (Orthros' parachute: its pack on his back, its canopy open)
+ };
+ // an animation's flags
+ enum { AF_RUNNING = 1, AF_REPEAT = 2, AF_PARTIAL = 4 };
+@@ -442,6 +444,8 @@ Capture(CPlayerPed *ped, PlayerState &s, double now)
+ 	if (ped->m_pWeaponModel) f |= PF_WEAPON_SHOWN;
+ 	if (ped->EnteringCar()) f |= PF_ENTERING;
+ 	if (ped->m_nPedState == PED_EXIT_CAR) f |= PF_LEAVING;
++	if (OrthrosExtras::ParaDrawState(ped) == 1) f |= PF_PARA_PACK;
++	if (OrthrosExtras::ParaDrawState(ped) == 2) f |= PF_PARA_OPEN;
+ 	s.seat = NO_SEAT;
+ 	if (veh) {
+ 		f |= PF_SEATED;
+@@ -1166,6 +1170,7 @@ ApplyState(int32 slot, Remote &r, CPed *ped, double now)
+ 	ped->bIsInTheAir = (s->flags & PF_IN_AIR) != 0;
+ 	ped->bIsLanding = (s->flags & PF_LANDING) != 0;
+ 	ped->bIsStanding = !ped->bInVehicle && !ped->bIsInTheAir;
++	OrthrosExtras::ParaMirror(ped, (s->flags & PF_PARA_PACK) != 0, (s->flags & PF_PARA_OPEN) != 0); // (Orthros' parachute)
+ 	ped->m_fArmour = s->armour;
+ 	ped->bIsVisible = sameArea;
+ 	ped->bUsesCollision = sameArea && !ped->bInVehicle && !r.dead;
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 5367b8b4..da365c5d 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1261,7 +1261,7 @@ TestStep(double now)
+ 	    OrthrosExtras::ArsenalTestCommand(cmd) || OrthrosExtras::Cards::TestCommand(cmd) ||
+ 	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) || OrthrosExtras::SwimTestCommand(cmd) ||
+ 	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd) || OrthrosExtras::AircraftTestCommand(cmd) ||
+-	    OrthrosExtras::TuningTestCommand(cmd))
++	    OrthrosExtras::TuningTestCommand(cmd) || OrthrosExtras::ParaTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1416,6 +1416,7 @@ PublishDebug(double now)
+ 	OrthrosExtras::GodModeDebug();
+ 	OrthrosExtras::RenderDebug();
+ 	OrthrosExtras::SwimDebug();
++	OrthrosExtras::ParaDebug();
+ 	OrthrosExtras::MoveDebug();
+ 	OrthrosVext::Debug();
+ 	OrthrosExtras::TuningDebug();
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index b6f6bb8f..e2e5ec5a 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -32,6 +32,7 @@ class CEntity;
+ class CPed;
+ class CPlayerPed;
+ class CPad;
++class CVehicle;
+ class CCam;
+ class CAnimBlendAssociation;
+ 
+@@ -267,6 +268,28 @@ namespace OrthrosExtras
+ 	bool SwimTestCommand(const char *cmd);
+ 	void SwimDebug();
+ 
++	// The parachute (orthros_parachute.cpp): out of an aircraft in flight or falling from high, the player is given a
++	// parachute — free fall, the canopy opened by the game's Fire control or by itself near the ground, steered, the
++	// landing; San Andreas' (its models, the mods' objects "paraopen" and "parapack"; its animations with Orthros' free
++	// fall, anim/orthros_para.ifp: ParaLoadAnims, from CAnimManager::LoadAnimFiles). The game's calls:
++	// CPlayerPed::ProcessControl after the swim's (ParaPlayerControl: true = the parachute's controls instead of the
++	// walk's and the weapons'), CPed::InTheAir and SetInTheAir (ParaHoldsFall: no fall animation of the game's),
++	// CPed::SetLanding (ParaLanding: true = San Andreas' landing under the canopy), CPed::Render (ParaRender: the pack and
++	// the canopy, every ped showing one — a shared world's copy of another player: ParaMirror from its state's flags,
++	// ParaDrawState for the local player's), CVehicle::CanPedJumpOutCar (ParaCanJumpOut: out of an aircraft in flight,
++	// whatever its speed). The shared world's test commands ("paraheli", "paraput", "paraopen", "parasteer", "paracam",
++	// "parawatch", "paraprobe", "paratop") and its key in the debug state ("para").
++	void ParaLoadAnims();
++	bool ParaPlayerControl(CPlayerPed *ped, CPad *pad);
++	bool ParaHoldsFall(CPed *ped);
++	bool ParaLanding(CPed *ped);
++	bool ParaCanJumpOut(CVehicle *veh);
++	void ParaRender(CPed *ped);
++	uint8 ParaDrawState(const CPed *ped);
++	void ParaMirror(CPed *ped, bool pack, bool open);
++	bool ParaTestCommand(const char *cmd);
++	void ParaDebug();
++
+ 
+ 	// The help's list opened or closed.
+ 	void ToggleCheatList();
+diff --git a/src/extras/orthros_move.h b/src/extras/orthros_move.h
+index 3009a86a..578db386 100644
+--- a/src/extras/orthros_move.h
++++ b/src/extras/orthros_move.h
+@@ -16,5 +16,9 @@ struct COrthrosPedMove
+ 	bool vault = false;         // a fence: over it (Vice Extended's "jump B")
+ 	CVector climbTo, standAt, hangAt, vaultTo;
+ 	uint32 jumpAllowedAt = 0;   // (a ped of the game's jumps at most once in 2 s)
++	// the parachute (orthros_parachute.cpp): what is drawn on this ped — the local player's, a shared world's copy of
++	// another player's —: nothing, the pack, the canopy open, the canopy collapsing; since when (game ms)
++	uint8 para = 0;
++	uint32 paraSince = 0;
+ };
+ #endif
+diff --git a/src/extras/orthros_parachute.cpp b/src/extras/orthros_parachute.cpp
+new file mode 100644
+index 00000000..d5bb835f
+--- /dev/null
++++ b/src/extras/orthros_parachute.cpp
+@@ -0,0 +1,927 @@
++// The parachute (Orthros' edition), as San Andreas has it: the player who jumps out of an aircraft in flight (a
++// helicopter, a plane) or falls from high (a tower's roof, a cliff, out of a vehicle's jump) is given a parachute.
++//   - free fall: the pack on his back, belly to the ground, steered by the walk keys — left and right turn him, forward
++//     dives him head first (faster, further), back flattens him (slower);
++//   - the canopy opened by the game's Fire control (by its place on the keyboard as every control of the game's, the
++//     mouse's left button, a pad's fire button: San Andreas' own), or by itself at AUTO_OPEN over the ground or water
++//     if he has not; it unfolds, he swings under it (San Andreas' PARA_open);
++//   - under the canopy: left and right steer it (it banks), back brakes (slower, flatter: the flare before landing),
++//     forward goes faster and lower;
++//   - landing: on the ground San Andreas' landing (PARA_Land), the canopy collapsing behind him and gone, the controls
++//     back; on water the canopy let go a metre over it, the swim's (orthros_swim.cpp) from there.
++// The heights (metres over the ground or water under him, measured straight down each frame): FALL_MIN (18) a fall's —
++// more than any roof's of the city's low buildings, the Hyman Condo's tower's roof far more; out of an aircraft AIRCRAFT_MIN
++// (10) — a helicopter's hover over a roof; AUTO_OPEN (35): the canopy's opening takes some 25 m to slow him down from
++// 42 m/s to its own 5 m/s. Docs: docs/browser-ports.md "The parachute".
++// The animations are in Orthros' file anim/orthros_para.ifp (group ASSOCGRP_ORTHROS_PARA, tools/re3/anims/para.py):
++// San Andreas' canopy, steering, brake and landing, Orthros' own free fall. The models (the canopy, the pack: San
++// Andreas', tools/re3/mods/parachute.json) are the mods' objects "paraopen" and "parapack" (7200, 7201), drawn with the
++// ped (CPed::Render: ParaRender) — the local player's, and a shared world's copy of another player's (its state's flags,
++// mmo_players.cpp: ParaMirror). Only the local player gets a parachute; the game's peds keep its rules.
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_extras.h"
++#include "orthros_move.h"
++#include "mmo_internal.h"
++#include "mmo.h"
++#include "General.h"
++#include "Timer.h"
++#include "Pad.h"
++#include "Camera.h"
++#include "World.h"
++#include "WaterLevel.h"
++#include "PlayerPed.h"
++#include "Vehicle.h"
++#include "Automobile.h"
++#include "Pools.h"
++#include "ModelInfo.h"
++#include "ModelIndices.h"
++#include "Streaming.h"
++#include "FileMgr.h"
++#include "AnimManager.h"
++#include "AnimBlendAssociation.h"
++#include "AnimBlendHierarchy.h"
++#include "RpAnimBlend.h"
++#include "Bones.h"
++#include "Weapon.h"
++#include "WeaponInfo.h"
++#include "CarCtrl.h"
++#include "Zones.h"
++#include "DMAudio.h"
++
++namespace OrthrosExtras
++{
++
++enum { PARA_OFF, PARA_FREEFALL, PARA_OPENING, PARA_OPEN, PARA_LANDING };
++// (what a ped's parachute shows: COrthrosPedMove::para)
++enum { DRAW_NONE, DRAW_PACK, DRAW_OPEN, DRAW_COLLAPSE };
++
++// (metres over the ground or water under him)
++static const float FALL_MIN = 18.0f;      // falling with this much air under him: the parachute given
++static const float AIRCRAFT_MIN = 10.0f;  // just out of an aircraft in flight
++static const float AUTO_OPEN = 35.0f;     // the canopy opened by itself here, if not before
++static const float WATER_END = 1.0f;      // the feet this near the water: the canopy let go, the swim's from there
++// (m/s, m/s², radians a second)
++static const float FALL_GRAVITY = 14.0f;
++static const float TERMINAL = 42.0f, TERMINAL_DIVE = 60.0f, TERMINAL_FLAT = 34.0f;
++static const float FALL_FORWARD = 4.0f, FALL_DIVE_FORWARD = 18.0f, FALL_FLAT_FORWARD = 1.0f;
++static const float FALL_TURN = 1.6f, CANOPY_TURN = 1.0f;
++static const float SINK = 5.0f, SINK_BRAKE = 2.8f, SINK_FAST = 7.5f;
++static const float GLIDE = 8.0f, GLIDE_BRAKE = 2.5f, GLIDE_FAST = 12.0f;
++// (seconds)
++static const float UNFOLD_SECONDS = 1.1f, COLLAPSE_SECONDS = 0.9f, LAND_CONTROLS = 0.8f;
++// (the models on the ped: the pack's middle this far behind the chest's bone and up it; the canopy's lines meeting at
++// the shoulders, behind the neck's bone)
++static const float PACK_BACK = -0.20f, PACK_UP = 0.02f, SHOULDERS_BACK = -0.16f, SHOULDERS_UP = 0.02f;
++
++static struct {
++	bool loaded;              // the animations are in (their file among the game's)
++	int mode;
++	const CPed *jumper;       // the player this state is his
++	uint32 since;             // the mode's start (game ms)
++	float vz, forward;        // m/s (his own: the game's gravity left out)
++	float height;             // over the ground or water under him, last measured
++	bool overWater;
++	int32 weaponModel;        // the weapon's model taken from his hand (-1: none)
++	uint32 controlFrame;      // the last frame his on-foot controls ran (a gap: he was in a vehicle)
++	uint32 leftVehicleAt;     // (game ms) when he was last seen out of a vehicle after being in one
++	int32 leftVehicleKind;    // its appearance (VEHICLE_APPEARANCE_*)
++	// for the checks
++	int starts, fromAircraft, manualOpens, autoOpens, landings, waterLandings, ended;
++	char last[24];
++	float startHeight, openHeight, landSpeed;
++	// the tests' inputs (the shared world's test commands)
++	uint32 testOpen;
++	uint32 testSteerUntil, testBrakeUntil, testDiveUntil, testFastUntil;
++	int testSteer;
++	// the tests' cameras: an offset from the player in his frame (paracam), or a place looking at another player's
++	// copy under a canopy (parawatch)
++	int camMode;
++	CVector camOffset, camAt;
++	float probe[4], top[3], edge[4];
++	CVector edgeAt, edgeWay; // (paraedge's edge: its point, the way out)
++	// (the checks: the last damage he took — how much, the game's weapon type, the parachute's mode then, his height)
++	float life, hurt, hurtHeight;
++	int hurtType, hurtMode;
++} para = { false, PARA_OFF };
++
++// ---------------------------------------------------------------- the animations
++void
++ParaLoadAnims()
++{
++	// (Orthros' own file, beside the game's: anim/orthros_para.ifp — a game folder without it has no parachute)
++	int fd = CFileMgr::OpenFile("ANIM\\ORTHROS_PARA.IFP", "rb");
++	if (fd == 0) {
++		debug("Orthros parachute: no anim/orthros_para.ifp, no parachute\n");
++		return;
++	}
++	CFileMgr::CloseFile(fd);
++	CAnimManager::LoadAnimFile("ANIM\\ORTHROS_PARA.IFP");
++	CAnimBlock *block = CAnimManager::GetAnimationBlock("orthros_para");
++	para.loaded = block && block->isLoaded && block->numAnims >= ANIM_ORTHROS_PARA_LAST - ANIM_ORTHROS_PARA_SKYDIVE + 1;
++	if (!para.loaded)
++		debug("Orthros parachute: anim/orthros_para.ifp incomplete, no parachute\n");
++}
++
++static CAnimBlendAssociation *
++Play(CPed *ped, AnimationId id, float delta)
++{
++	CAnimBlendAssociation *a = RpAnimBlendClumpGetAssociation(ped->GetClump(), id);
++	if (a && a->blendDelta >= 0.0f && a->blendAmount >= 0.99f)
++		return a;
++	if (a && a->blendDelta >= 0.0f)
++		return a;
++	return CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_ORTHROS_PARA, id, delta);
++}
++
++static CAnimBlendAssociation *
++Assoc(CPed *ped, AnimationId id)
++{
++	return ped->GetClump() ? RpAnimBlendClumpGetAssociation(ped->GetClump(), id) : nil;
++}
++
++static const char *
++CurrentAnim(CPed *ped)
++{
++	CAnimBlendAssociation *best = nil;
++	if (ped && ped->GetClump())
++		for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(ped->GetClump()); a; a = RpAnimBlendGetNextAssociation(a))
++			if (a->blendDelta >= 0.0f && (best == nil || a->blendAmount > best->blendAmount))
++				best = a;
++	return best && best->hierarchy ? best->hierarchy->name : "";
++}
++
++// ---------------------------------------------------------------- small helpers
++static const char *const modeNames[] = { "off", "freefall", "opening", "open", "landing" };
++
++static void
++Event(int *counter, const char *what)
++{
++	if (counter)
++		(*counter)++;
++	strncpy(para.last, what, sizeof(para.last) - 1);
++	para.last[sizeof(para.last) - 1] = 0;
++	debug("Orthros parachute: %s\n", what);
++}
++
++static float
++Seconds(uint32 since)
++{
++	return (CTimer::GetTimeInMilliseconds() - since) / 1000.0f;
++}
++
++// (the air under a point: down to the ground — buildings, objects, vehicles unless `vehicles` is false — or the
++// water's surface, the higher)
++static float
++HeightOver(const CVector &pos, bool *water, float *surface = nil, bool vehicles = true)
++{
++	CColPoint point;
++	CEntity *entity = nil;
++	float ground = pos.z - 1000.0f;
++	if (CWorld::ProcessVerticalLine(pos, pos.z - 1000.0f, point, entity, true, vehicles, false, true, false, true, nil))
++		ground = point.point.z;
++	float level;
++	*water = CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &level, true) && level > ground;
++	const float under = *water ? level : ground;
++	if (surface)
++		*surface = under;
++	return pos.z - under;
++}
++
++static void
++SetDraw(CPed *ped, uint8 state)
++{
++	COrthrosPedMove &m = ped->m_orthrosMove;
++	if (m.para != state) {
++		m.para = state;
++		m.paraSince = CTimer::GetTimeInMilliseconds();
++	}
++}
++
++// (the weapon in his hand put away while he falls, given back on the ground)
++static void
++HideWeapon(CPlayerPed *ped)
++{
++	para.weaponModel = -1;
++	if (ped->m_pWeaponModel) {
++		para.weaponModel = CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nModelId;
++		ped->RemoveWeaponModel(-1);
++	}
++}
++
++static void
++GiveWeaponBack(CPlayerPed *ped)
++{
++	const int32 model = para.weaponModel;
++	para.weaponModel = -1;
++	if (model <= 0 || ped->m_pWeaponModel || ped->bInVehicle || ped->DyingOrDead())
++		return;
++	if (CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nModelId == model && CStreaming::HasModelLoaded(model))
++		ped->AddWeaponModel(model);
++}
++
++static void
++Stop(CPlayerPed *ped, uint8 draw, const char *why)
++{
++	if (para.mode == PARA_OFF)
++		return;
++	para.mode = PARA_OFF;
++	SetDraw(ped, draw);
++	// (his own animations faded out: the game's take over)
++	for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(ped->GetClump()); a; a = RpAnimBlendGetNextAssociation(a))
++		if (a->groupId == ASSOCGRP_ORTHROS_PARA) {
++			a->flags |= ASSOC_DELETEFADEDOUT;
++			if (a->blendDelta >= 0.0f)
++				a->blendDelta = -4.0f;
++		}
++	GiveWeaponBack(ped);
++	Event(&para.ended, why);
++}
++
++// ---------------------------------------------------------------- the jump
++static bool
++Start(CPlayerPed *ped, float height, bool aircraft)
++{
++	para.mode = PARA_FREEFALL;
++	para.jumper = ped;
++	para.since = CTimer::GetTimeInMilliseconds();
++	para.vz = Min(ped->m_vecMoveSpeed.z * 50.0f, 0.0f);
++	para.forward = Clamp(DotProduct2D(CVector2D(ped->m_vecMoveSpeed), CVector2D(ped->GetForward())) * 50.0f, 0.0f, 20.0f);
++	para.startHeight = height;
++	para.openHeight = -1.0f;
++	para.testOpen = 0;
++	if (ped->m_nPedState == PED_JUMP || ped->m_nPedState == PED_FALL)
++		ped->SetPedState(PED_IDLE);
++	if (ped->bIsLooking)
++		ped->ClearLookFlag();
++	ped->ClearWeaponTarget();
++	HideWeapon(ped);
++	ped->bIsInTheAir = true;
++	ped->bIsLanding = false;
++	RpAnimBlendClumpSetBlendDeltas(ped->GetClump(), ASSOC_PARTIAL, -8.0f);
++	Play(ped, ANIM_ORTHROS_PARA_SKYDIVE, 4.0f);
++	SetDraw(ped, DRAW_PACK);
++	Event(aircraft ? &para.fromAircraft : nil, aircraft ? "from an aircraft" : "free fall");
++	para.starts++;
++	return true;
++}
++
++// (falling: with enough air under him — a roof's height, less just out of an aircraft in flight — the parachute is his)
++static bool
++TryStart(CPlayerPed *ped)
++{
++	if (!para.loaded || ped->bInVehicle || ped->DyingOrDead() || ped->m_attachedTo || ped->bIsStanding)
++		return false;
++	if (Swimming(ped) || Climbing(ped))
++		return false;
++	switch (ped->m_nPedState) {
++	case PED_ENTER_CAR: case PED_CARJACK: case PED_EXIT_CAR: case PED_DRAG_FROM_CAR: case PED_ARRESTED: case PED_DRIVING:
++	case PED_DIE: case PED_DEAD: case PED_ABSEIL:
++		return false;
++	default:
++		break;
++	}
++	const float vz = ped->m_vecMoveSpeed.z * 50.0f;
++	if (vz > -1.0f)
++		return false;
++	bool water;
++	const float height = HeightOver(ped->GetPosition(), &water);
++	para.height = height;
++	para.overWater = water;
++	// (nothing under him at all — the ground's collision not loaded yet, a teleport's first frames —: not a jump)
++	if (height > 900.0f)
++		return false;
++	const bool aircraft = CTimer::GetTimeInMilliseconds() - para.leftVehicleAt < 6000 &&
++	                      (para.leftVehicleKind == VEHICLE_APPEARANCE_HELI || para.leftVehicleKind == VEHICLE_APPEARANCE_PLANE);
++	if (height < (aircraft ? AIRCRAFT_MIN : FALL_MIN))
++		return false;
++	return Start(ped, height, aircraft);
++}
++
++// ---------------------------------------------------------------- the controls
++struct Input { float lr, ud; bool open; };
++
++static Input
++ReadInput(CPad *pad)
++{
++	Input in = { 0.0f, 0.0f, false };
++	const uint32 now = CTimer::GetTimeInMilliseconds();
++	if (pad && !pad->ArePlayerControlsDisabled()) {
++		in.lr = pad->GetPedWalkLeftRight() / 128.0f;
++		in.ud = pad->GetPedWalkUpDown() / 128.0f;
++		in.open = pad->WeaponJustDown();
++	}
++	if (now < para.testSteerUntil)
++		in.lr = (float)para.testSteer;
++	if (now < para.testBrakeUntil)
++		in.ud = 1.0f;
++	if (now < para.testDiveUntil || now < para.testFastUntil)
++		in.ud = -1.0f;
++	if (para.testOpen) {
++		in.open = true;
++		para.testOpen = 0;
++	}
++	if (Abs(in.lr) < 0.25f)
++		in.lr = 0.0f;
++	if (Abs(in.ud) < 0.25f)
++		in.ud = 0.0f;
++	return in;
++}
++
++static void
++Turn(CPlayerPed *ped, float rate, float dt)
++{
++	const float heading = CGeneral::LimitRadianAngle(ped->m_fRotationCur + rate * dt);
++	ped->m_fRotationCur = ped->m_fRotationDest = heading;
++	ped->SetHeading(heading);
++}
++
++static void
++Move(CPlayerPed *ped)
++{
++	CVector fwd = ped->GetForward();
++	fwd.z = 0.0f;
++	fwd.Normalise();
++	ped->m_vecMoveSpeed = CVector(fwd.x * para.forward, fwd.y * para.forward, para.vz) / 50.0f;
++	ped->m_nMoveState = PEDMOVE_STILL;
++	ped->m_nStoredMoveState = PEDMOVE_STILL;
++	ped->bIsInTheAir = true;
++	ped->bIsStanding = false;
++}
++
++static void
++Open(CPlayerPed *ped, bool manual)
++{
++	para.mode = PARA_OPENING;
++	para.since = CTimer::GetTimeInMilliseconds();
++	para.openHeight = para.height;
++	CAnimBlendAssociation *a = CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_ORTHROS_PARA, ANIM_ORTHROS_PARA_OPEN, 6.0f);
++	if (a)
++		a->SetCurrentTime(0.0f);
++	SetDraw(ped, DRAW_OPEN);
++	Event(manual ? &para.manualOpens : &para.autoOpens, manual ? "opened" : "opened by itself");
++}
++
++static void
++FreeFall(CPlayerPed *ped, const Input &in, float dt)
++{
++	Turn(ped, -in.lr * FALL_TURN, dt);
++	const bool dive = in.ud < 0.0f, flat = in.ud > 0.0f;
++	const float wantForward = dive ? FALL_DIVE_FORWARD : flat ? FALL_FLAT_FORWARD : FALL_FORWARD;
++	para.forward += (wantForward - para.forward) * Min(1.0f, 1.2f * dt);
++	const float terminal = dive ? TERMINAL_DIVE : flat ? TERMINAL_FLAT : TERMINAL;
++	para.vz -= FALL_GRAVITY * dt;
++	if (para.vz < -terminal)
++		para.vz += (-terminal - para.vz) * Min(1.0f, 2.0f * dt);
++	Play(ped, dive ? ANIM_ORTHROS_PARA_SKYDIVE_ACCEL : in.lr < 0.0f ? ANIM_ORTHROS_PARA_SKYDIVE_L : in.lr > 0.0f ? ANIM_ORTHROS_PARA_SKYDIVE_R : ANIM_ORTHROS_PARA_SKYDIVE, 3.0f);
++	Move(ped);
++	if (in.open)
++		Open(ped, true);
++	else if (para.height <= AUTO_OPEN)
++		Open(ped, false);
++}
++
++static void
++Canopy(CPlayerPed *ped, const Input &in, float dt)
++{
++	const float t = Seconds(para.since);
++	const bool steering = para.mode == PARA_OPEN || t > 1.4f;
++	const float lr = steering ? in.lr : 0.0f;
++	const bool brake = steering && in.ud > 0.0f, fast = steering && in.ud < 0.0f;
++	Turn(ped, -lr * CANOPY_TURN, dt);
++	const float sink = brake ? SINK_BRAKE : fast ? SINK_FAST : SINK;
++	const float glide = brake ? GLIDE_BRAKE : fast ? GLIDE_FAST : GLIDE;
++	// (opening: the canopy's drag grows as it unfolds)
++	const float drag = para.mode == PARA_OPENING ? 0.6f + 2.2f * Min(1.0f, t / UNFOLD_SECONDS) : 2.0f;
++	para.vz += (-sink - para.vz) * Min(1.0f, drag * dt);
++	para.forward += (glide - para.forward) * Min(1.0f, 1.0f * dt);
++	if (para.mode == PARA_OPENING) {
++		CAnimBlendAssociation *open = Assoc(ped, ANIM_ORTHROS_PARA_OPEN);
++		if (open == nil || open->currentTime >= open->hierarchy->totalLength - 0.05f || t > 3.5f) {
++			para.mode = PARA_OPEN;
++			para.since = CTimer::GetTimeInMilliseconds();
++		}
++	}
++	if (para.mode == PARA_OPEN)
++		Play(ped, lr < 0.0f ? ANIM_ORTHROS_PARA_STEER_L : lr > 0.0f ? ANIM_ORTHROS_PARA_STEER_R : brake ? ANIM_ORTHROS_PARA_DECEL : ANIM_ORTHROS_PARA_FLOAT, 3.0f);
++	Move(ped);
++	// (water under him: the canopy let go a metre over it, the swim's)
++	if (para.overWater && para.height < WATER_END) {
++		para.vz = Max(para.vz, -3.0f);
++		Move(ped);
++		para.waterLandings++;
++		Stop(ped, DRAW_COLLAPSE, "landed in the water");
++	}
++}
++
++static bool
++Landing(CPlayerPed *ped, const Input &in, float dt)
++{
++	const float t = Seconds(para.since);
++	para.forward = Max(0.0f, para.forward - 6.0f * dt);
++	CVector fwd = ped->GetForward();
++	fwd.z = 0.0f;
++	fwd.Normalise();
++	ped->m_vecMoveSpeed.x = fwd.x * para.forward / 50.0f;
++	ped->m_vecMoveSpeed.y = fwd.y * para.forward / 50.0f;
++	CAnimBlendAssociation *land = Assoc(ped, ANIM_ORTHROS_PARA_LAND);
++	const bool over = land == nil || land->currentTime >= land->hierarchy->totalLength - 0.05f;
++	const bool moving = in.lr != 0.0f || in.ud != 0.0f;
++	if (over || (t > LAND_CONTROLS && moving)) {
++		CAnimManager::BlendAnimation(ped->GetClump(), ped->m_animGroup, ANIM_STD_IDLE, moving ? 8.0f : 4.0f);
++		Stop(ped, DRAW_NONE, "landed");
++		return false;
++	}
++	ped->m_nMoveState = PEDMOVE_STILL;
++	return true;
++}
++
++// ---------------------------------------------------------------- the tests' cameras
++static void
++TestCamera(CPlayerPed *ped)
++{
++	if (para.camMode == 1) {
++		CVector f = ped->GetForward(), r = ped->GetRight();
++		f.z = r.z = 0.0f;
++		f.Normalise();
++		r.Normalise();
++		const CVector at = ped->GetPosition() + r * para.camOffset.x + f * para.camOffset.y + CVector(0.0f, 0.0f, para.camOffset.z);
++		TheCamera.SetCamPositionForFixedMode(at, CVector(0.0f, 0.0f, 0.0f));
++		TheCamera.Cams[TheCamera.ActiveCam].m_cvecCamFixedModeSource = at; // (the active camera's own copy: made at a mode's change only)
++	} else if (para.camMode == 2) {
++		// (the nearest other ped under a canopy: a shared world's copy of another player)
++		CPed *best = nil;
++		float bestD = 1.0e9f;
++		for (int i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--) {
++			CPed *p = CPools::GetPedPool()->GetSlot(i);
++			if (p == nil || p == ped || p->m_orthrosMove.para == DRAW_NONE)
++				continue;
++			const float d = (p->GetPosition() - para.camAt).MagnitudeSqr();
++			if (d < bestD)
++				bestD = d, best = p;
++		}
++		TheCamera.SetCamPositionForFixedMode(para.camAt, CVector(0.0f, 0.0f, 0.0f));
++		TheCamera.Cams[TheCamera.ActiveCam].m_cvecCamFixedModeSource = para.camAt;
++		if (best && TheCamera.Cams[TheCamera.ActiveCam].CamTargetEntity != best)
++			TheCamera.TakeControl(best, CCam::MODE_FIXED, JUMP_CUT, CAMCONTROL_SCRIPT);
++	}
++}
++
++// ---------------------------------------------------------------- the game's calls
++bool
++ParaPlayerControl(CPlayerPed *ped, CPad *pad)
++{
++	if (ped != FindPlayerPed())
++		return false;
++	const uint32 frame = CTimer::GetFrameCounter(), now = CTimer::GetTimeInMilliseconds();
++	// (a gap in his on-foot frames: he was in a vehicle — its kind kept, an aircraft's exit in flight told so)
++	if (frame - para.controlFrame > 2 && ped->m_pMyVehicle) {
++		para.leftVehicleAt = now;
++		para.leftVehicleKind = ped->m_pMyVehicle->GetVehicleAppearance();
++	}
++	para.controlFrame = frame;
++	TestCamera(ped);
++	const float life = ped->m_fHealth + ped->m_fArmour;
++	if (life < para.life - 0.5f) {
++		para.hurt = para.life - life, para.hurtType = ped->m_lastWepDam, para.hurtMode = para.mode, para.hurtHeight = para.height;
++		debug("Orthros parachute: hurt %.0f (weapon type %d) %s, %.1f m up\n", para.hurt, para.hurtType, modeNames[para.mode], para.height);
++	}
++	para.life = life;
++	if (para.jumper != ped) {
++		para.jumper = ped;
++		para.mode = PARA_OFF;
++		SetDraw(ped, DRAW_NONE);
++	}
++	if (para.mode == PARA_OFF) {
++		if (!TryStart(ped))
++			return false;
++	}
++	if (ped->bInVehicle || ped->DyingOrDead() || ped->m_attachedTo || Swimming(ped)) {
++		Stop(ped, ped->DyingOrDead() ? DRAW_COLLAPSE : DRAW_NONE, ped->DyingOrDead() ? "died" : "ended");
++		return false;
++	}
++	const float dt = Min(CTimer::GetTimeStepInSeconds(), 0.1f);
++	bool water;
++	para.height = HeightOver(ped->GetPosition(), &water);
++	para.overWater = water;
++	const Input in = ReadInput(pad);
++	if (ped->m_pWeaponModel) // (a weapon taken meanwhile — the inventory —: not while he falls)
++		ped->RemoveWeaponModel(-1);
++	// (on the ground without the game's landing — its collision stood him there —: landed all the same)
++	if (ped->bIsStanding && para.mode != PARA_LANDING && !ParaLanding(ped))
++		return false;
++	switch (para.mode) {
++	case PARA_FREEFALL:
++		FreeFall(ped, in, dt);
++		break;
++	case PARA_OPENING:
++	case PARA_OPEN:
++		Canopy(ped, in, dt);
++		break;
++	case PARA_LANDING:
++		return Landing(ped, in, dt);
++	}
++	if (!ped->bIsVisible)
++		ped->UpdateRpHAnim();
++	return para.mode != PARA_OFF;
++}
++
++// (the exit key in an aircraft in flight — a helicopter, a plane —: out of it whatever its speed, the game's jump out of
++// a moving vehicle; it would refuse any but a hover's)
++bool
++ParaCanJumpOut(CVehicle *veh)
++{
++	if (!para.loaded)
++		return false;
++	const int kind = veh->GetVehicleAppearance();
++	if (kind != VEHICLE_APPEARANCE_HELI && kind != VEHICLE_APPEARANCE_PLANE)
++		return false;
++	CPlayerPed *ped = FindPlayerPed();
++	if (ped == nil || !ped->bInVehicle || ped->m_pMyVehicle != veh)
++		return false;
++	bool water;
++	return HeightOver(veh->GetPosition(), &water, nil, false) >= AIRCRAFT_MIN;
++}
++
++bool
++ParaHoldsFall(CPed *ped)
++{
++	return para.mode != PARA_OFF && para.mode != PARA_LANDING && ped == para.jumper;
++}
++
++bool
++ParaLanding(CPed *p)
++{
++	if (p != para.jumper || para.mode == PARA_OFF || para.mode == PARA_LANDING)
++		return false;
++	CPlayerPed *ped = (CPlayerPed *)p;
++	if (para.mode == PARA_FREEFALL) {
++		// (on the ground before the canopy opened: the game's own landing, its fall's damage)
++		Stop(ped, DRAW_NONE, "fell");
++		return false;
++	}
++	para.landSpeed = -ped->m_vecMoveSpeed.z * 50.0f;
++	para.mode = PARA_LANDING;
++	para.since = CTimer::GetTimeInMilliseconds();
++	RpAnimBlendClumpSetBlendDeltas(ped->GetClump(), ASSOC_PARTIAL, -8.0f);
++	CAnimBlendAssociation *a = CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_ORTHROS_PARA, ANIM_ORTHROS_PARA_LAND, 8.0f);
++	if (a)
++		a->SetCurrentTime(0.0f);
++	ped->bIsInTheAir = false;
++	ped->bIsLanding = false;
++	SetDraw(ped, DRAW_COLLAPSE);
++	Event(&para.landings, "landing");
++	return true;
++}
++
++uint8
++ParaDrawState(const CPed *ped)
++{
++	return ped ? ped->m_orthrosMove.para : DRAW_NONE;
++}
++
++void
++ParaMirror(CPed *ped, bool pack, bool open)
++{
++	const uint8 was = ped->m_orthrosMove.para;
++	const uint8 want = open ? DRAW_OPEN : pack ? DRAW_PACK : (was == DRAW_OPEN || was == DRAW_COLLAPSE) ? DRAW_COLLAPSE : DRAW_NONE;
++	if (want == DRAW_COLLAPSE && was == DRAW_COLLAPSE && Seconds(ped->m_orthrosMove.paraSince) > COLLAPSE_SECONDS)
++		return SetDraw(ped, DRAW_NONE);
++	SetDraw(ped, want);
++}
++
++// ---------------------------------------------------------------- the models
++static int32 canopyModel = -1, packModel = -1;
++static RpAtomic *canopyAtomic, *packAtomic;
++static struct { uint32 calls, packs, canopies, noHier, noModel; CVector at; } rendered; // (the checks)
++
++// (looked up by name until found: the mods' definitions are read with the game's level, after the menu)
++static void
++LookUp(const char *name, int32 *model)
++{
++	if (*model < 0) {
++		int id = -1;
++		*model = CModelInfo::GetModelInfo(name, &id) ? id : -1;
++	}
++}
++
++static RpAtomic *
++Model(const char *name, int32 *model, RpAtomic **atomic)
++{
++	LookUp(name, model);
++	if (*model < 0)
++		return nil;
++	if (*atomic == nil) {
++		CBaseModelInfo *mi = CModelInfo::GetModelInfo(*model);
++		if (mi == nil || mi->GetRwObject() == nil)
++			return nil;
++		*atomic = (RpAtomic *)mi->CreateInstance();
++	}
++	return *atomic;
++}
++
++static void
++Draw(RpAtomic *atomic, const CVector &right, const CVector &fwd, const CVector &up, const CVector &pos, float scale)
++{
++	RwFrame *frame = RpAtomicGetFrame(atomic);
++	RwMatrix *m = RwFrameGetMatrix(frame);
++	m->right.x = right.x * scale, m->right.y = right.y * scale, m->right.z = right.z * scale;
++	m->up.x = fwd.x * scale, m->up.y = fwd.y * scale, m->up.z = fwd.z * scale;
++	m->at.x = up.x * scale, m->at.y = up.y * scale, m->at.z = up.z * scale;
++	m->pos.x = pos.x, m->pos.y = pos.y, m->pos.z = pos.z;
++	RwMatrixUpdate(m);
++	RwFrameUpdateObjects(frame);
++	RpAtomicRender(atomic);
++}
++
++static CVector
++V(const RwV3d &v)
++{
++	return CVector(v.x, v.y, v.z);
++}
++
++static CVector
++Rotate(const CVector &v, const CVector &axis, float degrees)
++{
++	const float a = DEGTORAD(degrees), c = Cos(a), s = Sin(a);
++	return v * c + CrossProduct(axis, v) * s + axis * DotProduct(axis, v) * (1.0f - c);
++}
++
++static float
++Ease(float x)
++{
++	x = Clamp(x, 0.0f, 1.0f);
++	return x * x * (3.0f - 2.0f * x);
++}
++
++void
++ParaRender(CPed *ped)
++{
++	COrthrosPedMove &m = ped->m_orthrosMove;
++	if (m.para == DRAW_NONE || ped->GetClump() == nil)
++		return;
++	rendered.calls++;
++	const float t = Seconds(m.paraSince);
++	if (m.para == DRAW_COLLAPSE && t > COLLAPSE_SECONDS) {
++		if (ped != FindPlayerPed() || para.mode == PARA_OFF)
++			m.para = DRAW_NONE;
++		return;
++	}
++	RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(ped->GetClump());
++	if (hier == nil) {
++		rendered.noHier++;
++		return;
++	}
++	const int spine = RpHAnimIDGetIndex(hier, BONE_spine1), neck = RpHAnimIDGetIndex(hier, BONE_neck);
++	if (spine < 0 || neck < 0)
++		return;
++	RwMatrix *bones = RpHAnimHierarchyGetMatrixArray(hier);
++	// (the chest's bone: its x along the spine, up; its y the chest's front; its z the left)
++	const CVector up = V(bones[spine].right), fwd = V(bones[spine].up), right = -V(bones[spine].at);
++	RpAtomic *pack = Model("parapack", &packModel, &packAtomic);
++	if (pack) {
++		rendered.at = V(bones[spine].pos) + fwd * PACK_BACK + up * PACK_UP;
++		Draw(pack, right, fwd, up, rendered.at, 1.0f);
++		rendered.packs++;
++	} else
++		rendered.noModel++;
++	if (m.para == DRAW_PACK)
++		return;
++	RpAtomic *canopy = Model("paraopen", &canopyModel, &canopyAtomic);
++	if (canopy == nil)
++		return;
++	// (the canopy over him, along his heading, upright: banked by his steering, pitched by his brake — read from his
++	// animations, the same for a shared world's copy —; unfolding from the pack, collapsing behind him on the ground)
++	CVector heading = ped->GetForward();
++	heading.z = 0.0f;
++	heading.Normalise();
++	CVector side = CrossProduct(heading, CVector(0.0f, 0.0f, 1.0f));
++	CAnimBlendAssociation *l = Assoc(ped, ANIM_ORTHROS_PARA_STEER_L), *r = Assoc(ped, ANIM_ORTHROS_PARA_STEER_R), *d = Assoc(ped, ANIM_ORTHROS_PARA_DECEL);
++	float roll = 18.0f * ((r ? r->blendAmount : 0.0f) - (l ? l->blendAmount : 0.0f));
++	float pitch = -10.0f * (d ? d->blendAmount : 0.0f);
++	float scale = 1.0f;
++	CVector at = V(bones[neck].pos) + fwd * SHOULDERS_BACK + up * SHOULDERS_UP;
++	if (m.para == DRAW_OPEN)
++		scale = 0.12f + 0.88f * Ease(t / UNFOLD_SECONDS);
++	else {
++		const float k = Ease(t / COLLAPSE_SECONDS);
++		pitch -= 75.0f * k;
++		scale = 1.0f - 0.55f * k;
++		at.z -= 1.5f * k;
++	}
++	CVector cr = Rotate(side, heading, roll), cf = heading, cu = Rotate(CVector(0.0f, 0.0f, 1.0f), heading, roll);
++	cf = Rotate(cf, cr, pitch);
++	cu = Rotate(cu, cr, pitch);
++	Draw(canopy, cr, cf, cu, at, scale);
++	rendered.canopies++;
++}
++
++// ---------------------------------------------------------------- the tests
++bool
++ParaTestCommand(const char *cmd)
++{
++	CPlayerPed *ped = FindPlayerPed();
++	float x, y, z, h = 0.0f, seconds;
++	char what[12];
++	if (strcmp(cmd, "paraopen") == 0) {
++		// paraopen: the open key (the game's Fire), once
++		para.testOpen = 1;
++		return true;
++	}
++	if (sscanf(cmd, "parasteer %11s %f", what, &seconds) == 2) {
++		// parasteer left|right|brake|fast <seconds>: the walk keys held
++		const uint32 until = CTimer::GetTimeInMilliseconds() + (uint32)(Clamp(seconds, 0.0f, 60.0f) * 1000.0f);
++		if (strcmp(what, "left") == 0 || strcmp(what, "right") == 0) {
++			para.testSteer = what[0] == 'l' ? -1 : 1;
++			para.testSteerUntil = until;
++		} else if (strcmp(what, "brake") == 0)
++			para.testBrakeUntil = until;
++		else if (strcmp(what, "fast") == 0)
++			para.testFastUntil = until;
++		return true;
++	}
++	if (sscanf(cmd, "paraheli %f %f %f %f", &x, &y, &z, &h) >= 3) {
++		// paraheli <x> <y> <z> [heading]: a Maverick there, the player its driver (out of it: the game's exit key)
++		if (ped == nil)
++			return true;
++		CStreaming::RequestModel(MI_MAVERICK, STREAMFLAGS_DEPENDENCY);
++		CStreaming::LoadAllRequestedModels(false);
++		if (!CStreaming::HasModelLoaded(MI_MAVERICK))
++			return true;
++		if (ped->bInVehicle && ped->m_pMyVehicle)
++			ped->m_pMyVehicle->SetStatus(STATUS_ABANDONED);
++		CAutomobile *heli = new CAutomobile(MI_MAVERICK, RANDOM_VEHICLE);
++		const CVector pos(x, y, z);
++		heli->SetHeading(DEGTORAD(h));
++		heli->SetPosition(pos);
++		heli->SetStatus(STATUS_ABANDONED);
++		heli->m_nDoorLock = CARLOCK_UNLOCKED;
++		heli->bHasBeenOwnedByPlayer = true;
++		heli->bEngineOn = true;
++		heli->bIsFrozen = true; // (held where it is: a hover — the game's own exit, the door's —, whatever the frame rate)
++		heli->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
++		heli->AutoPilot.m_nCarMission = MISSION_NONE;
++		CWorld::Add(heli);
++		ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, heli);
++		ped->WarpPedIntoCar(heli);
++		return true;
++	}
++	if (sscanf(cmd, "paraput %f %f %f %f", &x, &y, &z, &h) >= 3) {
++		// paraput <x> <y> <z> [heading]: the player there on foot (out of any vehicle), facing that way
++		if (ped == nil)
++			return true;
++		if (ped->bInVehicle && ped->m_pMyVehicle)
++			ped->SetExitCar(ped->m_pMyVehicle, 0);
++		ped->Teleport(CVector(x, y, z));
++		ped->m_fRotationCur = ped->m_fRotationDest = DEGTORAD(h);
++		ped->SetHeading(DEGTORAD(h));
++		return true;
++	}
++	if (sscanf(cmd, "paraprobe %f %f", &x, &y) == 2) {
++		// paraprobe <x> <y>: the ground's and the water's heights there (debug state: para.probe)
++		bool water;
++		float surface;
++		HeightOver(CVector(x, y, 1000.0f), &water, &surface);
++		para.probe[0] = x, para.probe[1] = y, para.probe[2] = surface, para.probe[3] = water ? 1.0f : 0.0f;
++		return true;
++	}
++	float x1, y1, step;
++	if (sscanf(cmd, "paratop %f %f %f %f %f", &x, &y, &x1, &y1, &step) == 5) {
++		// paratop <x0> <y0> <x1> <y1> <step>: the highest roof in that box (debug state: para.top)
++		para.top[2] = -1000.0f;
++		step = Max(step, 1.0f);
++		for (float px = x; px <= x1; px += step)
++			for (float py = y; py <= y1; py += step) {
++				bool water;
++				float surface;
++				HeightOver(CVector(px, py, 1000.0f), &water, &surface);
++				if (!water && surface > para.top[2])
++					para.top[0] = px, para.top[1] = py, para.top[2] = surface;
++			}
++		return true;
++	}
++	if (strcmp(cmd, "paraedge") == 0) {
++		// paraedge: the player on a roof put on its edge — 16 ways, half a metre at a time up to 60 m —, facing the drop
++		// (debug state: para.edge: found, metres to it, heading, the drop's depth)
++		para.edge[0] = 0.0f;
++		if (ped == nil)
++			return true;
++		const CVector pos = ped->GetPosition();
++		bool water;
++		float roof;
++		HeightOver(pos, &water, &roof, false);
++		// (from over a parapet: the roof's edge where it gives way to a drop that goes on — still there 1.5 and 3 m out —;
++		// the nearest of those at least 30 m deep, else the deepest; he stands on its last metre: its top, a parapet's)
++		auto under = [&](const CVector &d, float r) {
++			float u;
++			bool w;
++			HeightOver(CVector(pos.x + d.x * r, pos.y + d.y * r, roof + 3.0f), &w, &u, false);
++			return u;
++		};
++		float best = 1.0e9f, bestDrop = 0.0f, standZ = roof;
++		CVector way;
++		for (int k = 0; k < 16; k++) {
++			const CVector d(Cos(k * PI / 8.0f), Sin(k * PI / 8.0f), 0.0f);
++			for (float r = 0.5f; r <= 60.0f; r += 0.5f) {
++				const float u = under(d, r);
++				if (roof - u < FALL_MIN)
++					continue;
++				const float drop = roof - Max(u, Max(under(d, r + 1.5f), under(d, r + 3.0f)));
++				if (drop < FALL_MIN)
++					continue;
++				const bool deep = drop >= 30.0f, wasDeep = bestDrop >= 30.0f;
++				if (best > 60.0f || (deep && !wasDeep) || (deep == wasDeep && (deep ? r < best : drop > bestDrop)))
++					best = r, bestDrop = drop, way = d, standZ = under(d, Max(r - 0.6f, 0.0f));
++				break;
++			}
++		}
++		if (best > 60.0f)
++			return true;
++		const float heading = Atan2(-way.x, way.y);
++		ped->Teleport(CVector(pos.x + way.x * Max(best - 0.6f, 0.0f), pos.y + way.y * Max(best - 0.6f, 0.0f), standZ + 1.05f));
++		ped->m_fRotationCur = ped->m_fRotationDest = heading;
++		ped->SetHeading(heading);
++		para.edge[0] = 1.0f, para.edge[1] = best, para.edge[2] = RADTODEG(heading), para.edge[3] = bestDrop;
++		para.edgeAt = CVector(pos.x + way.x * best, pos.y + way.y * best, standZ);
++		para.edgeWay = way;
++		return true;
++	}
++	if (strcmp(cmd, "paraleap") == 0) {
++		// paraleap: off paraedge's edge — the player 1.5 m past it at the roof's height, facing out (a roof's railing in
++		// the way of a walk: the leap's start, whatever the railing)
++		if (ped == nil || para.edge[0] != 1.0f)
++			return true;
++		ped->Teleport(para.edgeAt + para.edgeWay * 1.5f + CVector(0.0f, 0.0f, 1.05f));
++		const float heading = Atan2(-para.edgeWay.x, para.edgeWay.y);
++		ped->m_fRotationCur = ped->m_fRotationDest = heading;
++		ped->SetHeading(heading);
++		return true;
++	}
++	if (strcmp(cmd, "paracam off") == 0) {
++		para.camMode = 0;
++		TheCamera.Restore();
++		return true;
++	}
++	if (sscanf(cmd, "paracam %f %f %f", &x, &y, &z) == 3) {
++		// paracam <right> <forward> <up> | off: the game's fixed camera kept at that offset from the player, in his frame,
++		// looking at him
++		if (ped == nil)
++			return true;
++		para.camMode = 1;
++		para.camOffset = CVector(x, y, z);
++		TestCamera(ped);
++		TheCamera.TakeControl(ped, CCam::MODE_FIXED, JUMP_CUT, CAMCONTROL_SCRIPT);
++		return true;
++	}
++	if (sscanf(cmd, "parawatch %f %f %f", &x, &y, &z) == 3) {
++		// parawatch <x> <y> <z>: the game's fixed camera there, looking at the nearest other player's copy under a canopy
++		para.camMode = 2;
++		para.camAt = CVector(x, y, z);
++		if (ped)
++			TestCamera(ped);
++		return true;
++	}
++	return false;
++}
++
++void
++ParaDebug()
++{
++	CPlayerPed *ped = FindPlayerPed();
++	int seen = 0, seenOpen = 0;
++	for (int i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--) {
++		CPed *p = CPools::GetPedPool()->GetSlot(i);
++		if (p == nil || p == ped || p->m_orthrosMove.para == DRAW_NONE)
++			continue;
++		seen++;
++		if (p->m_orthrosMove.para == DRAW_OPEN)
++			seenOpen++;
++	}
++	CAnimBlendAssociation *open = ped ? Assoc(ped, ANIM_ORTHROS_PARA_OPEN) : nil;
++	const float unfold = ped && ped->m_orthrosMove.para == DRAW_OPEN ? Min(1.0f, Seconds(ped->m_orthrosMove.paraSince) / UNFOLD_SECONDS) : 0.0f;
++	OrthrosMmo::DebugAppend(",\"para\":{\"loaded\":%s,\"group\":%d,\"firstAnim\":%d,\"models\":[%d,%d],\"mode\":\"%s\",\"draw\":%d,\"height\":%.1f,\"overWater\":%s,"
++	                        "\"vz\":%.1f,\"forward\":%.1f,\"unfold\":%.2f,\"openTime\":%.2f,\"anim\":\"%s\",\"heading\":%.1f,\"health\":%.0f,\"armour\":%.0f,\"hurt\":[%.0f,%d,\"%s\",%.1f],"
++	                        "\"starts\":%d,\"fromAircraft\":%d,\"manual\":%d,\"auto\":%d,\"landings\":%d,\"waterLandings\":%d,\"ended\":%d,"
++	                        "\"last\":\"%s\",\"startHeight\":%.1f,\"openHeight\":%.1f,\"landSpeed\":%.1f,\"seen\":%d,\"seenOpen\":%d,"
++	                        "\"weaponShown\":%s,\"inVehicle\":%s,\"vehicle\":%d,\"probe\":[%.1f,%.1f,%.1f,%.0f],\"top\":[%.1f,%.1f,%.1f],\"edge\":[%.0f,%.1f,%.1f,%.1f],\"render\":[%u,%u,%u,%u,%u],\"atomics\":[%d,%d],\"drawAt\":[%.1f,%.1f,%.1f],\"pos\":[%.1f,%.1f,%.1f]}",
++	                        para.loaded ? "true" : "false", (int)ASSOCGRP_ORTHROS_PARA, (int)ANIM_ORTHROS_PARA_SKYDIVE, canopyModel, packModel, modeNames[para.mode], ped ? ped->m_orthrosMove.para : 0,
++	                        para.height, para.overWater ? "true" : "false", para.vz, para.forward, unfold, open ? open->currentTime : -1.0f,
++	                        CurrentAnim(ped), ped ? RADTODEG(ped->m_fRotationCur) : 0.0f, ped ? ped->m_fHealth : 0.0f, ped ? ped->m_fArmour : 0.0f, para.hurt, para.hurtType, modeNames[para.hurtMode], para.hurtHeight, para.starts,
++	                        para.fromAircraft, para.manualOpens, para.autoOpens, para.landings, para.waterLandings, para.ended, para.last,
++	                        para.startHeight, para.openHeight, para.landSpeed, seen, seenOpen,
++	                        ped && ped->m_pWeaponModel ? "true" : "false", ped && ped->bInVehicle ? "true" : "false",
++	                        ped && ped->bInVehicle && ped->m_pMyVehicle ? ped->m_pMyVehicle->GetModelIndex() : -1,
++	                        para.probe[0], para.probe[1], para.probe[2], para.probe[3], para.top[0], para.top[1], para.top[2],
++	                        para.edge[0], para.edge[1], para.edge[2], para.edge[3], rendered.calls, rendered.packs, rendered.canopies,
++	                        rendered.noHier, rendered.noModel,
++	                        canopyModel >= 0 && CModelInfo::GetModelInfo(canopyModel) && CModelInfo::GetModelInfo(canopyModel)->GetRwObject() ? 1 : 0,
++	                        packModel >= 0 && CModelInfo::GetModelInfo(packModel) && CModelInfo::GetModelInfo(packModel)->GetRwObject() ? 1 : 0,
++	                        rendered.at.x, rendered.at.y, rendered.at.z, ped ? ped->GetPosition().x : 0.0f, ped ? ped->GetPosition().y : 0.0f,
++	                        ped ? ped->GetPosition().z : 0.0f);
++	LookUp("paraopen", &canopyModel); // (the models' numbers, for the checks)
++	LookUp("parapack", &packModel);
++}
++
++} // namespace OrthrosExtras
++#endif
+diff --git a/src/peds/Ped.cpp b/src/peds/Ped.cpp
+index fdacca07..21260746 100644
+--- a/src/peds/Ped.cpp
++++ b/src/peds/Ped.cpp
+@@ -5414,6 +5414,9 @@ CPed::Render(void)
+ 			}
+ 		}
+ 	}
++#ifdef ORTHROS_EXTRAS
++	OrthrosExtras::ParaRender(this); // (Orthros' parachute: the pack on his back, the canopy over him)
++#endif
+ }
+ 
+ void
+@@ -5664,6 +5667,12 @@ CPed::SetInTheAir(void)
+ {
+ 	if (bIsInTheAir)
+ 		return;
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::ParaHoldsFall(this)) { // (Orthros' parachute: his own animations)
++		bIsInTheAir = true;
++		return;
++	}
++#endif
+ 
+ 	bIsInTheAir = true;
+ 	CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_FALL_GLIDE, 4.0f);
+@@ -5696,6 +5705,8 @@ CPed::InTheAir(void)
+ #ifdef ORTHROS_EXTRAS
+ 				if (OrthrosExtras::ClimbHoldsFall(this)) // (Orthros' climbs: still rising in a jump, ready to climb)
+ 					return;
++				if (OrthrosExtras::ParaHoldsFall(this)) // (Orthros' parachute: his own animations)
++					return;
+ #endif
+ 				if (m_vecMoveSpeed.z < -0.1f)
+ 					CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_FALL, 4.0f);
+@@ -5709,6 +5720,10 @@ CPed::SetLanding(void)
+ {
+ 	if (DyingOrDead())
+ 		return;
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::ParaLanding(this)) // (Orthros' parachute: San Andreas' landing under the canopy)
++		return;
++#endif
+ 
+ 	CAnimBlendAssociation *fallAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FALL);
+ 	CAnimBlendAssociation *landAssoc;
+diff --git a/src/peds/PlayerPed.cpp b/src/peds/PlayerPed.cpp
+index 6a0eaa97..57f9c67a 100644
+--- a/src/peds/PlayerPed.cpp
++++ b/src/peds/PlayerPed.cpp
+@@ -2414,6 +2414,8 @@ CPlayerPed::ProcessControl(void)
+ #ifdef ORTHROS_EXTRAS
+ 	if (OrthrosExtras::SwimPlayerControl(this, padUsed)) // (Orthros' swimming: the swim's controls, no weapon)
+ 		return;
++	if (OrthrosExtras::ParaPlayerControl(this, padUsed)) // (Orthros' parachute: free fall, the canopy, the landing)
++		return;
+ #endif
+ 	if (m_objective == OBJECTIVE_NONE)
+ 		m_nMoveState = PEDMOVE_STILL;
+diff --git a/src/vehicles/Vehicle.cpp b/src/vehicles/Vehicle.cpp
+index 6f44112c..7edb79d8 100644
+--- a/src/vehicles/Vehicle.cpp
++++ b/src/vehicles/Vehicle.cpp
+@@ -1815,6 +1815,10 @@ CVehicle::CanPedExitCar(bool jumpExit)
+ bool
+ CVehicle::CanPedJumpOutCar(void)
+ {
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::ParaCanJumpOut(this)) // (Orthros' parachute: out of an aircraft in flight, a parachute given)
++		return true;
++#endif
+ 	if(GetUp().z < 0.3f)
+ 		return false;
+ 	float speed = m_vecMoveSpeed.MagnitudeSqr();
