@@ -281,7 +281,9 @@ def _geometry_layout(raw, version):
 def _compact_geometry(geo):
     st = next(c for c in geo[2] if c[0] == 1)
     ext = next((c for c in geo[2] if c[0] == 3), None)
-    if ext and any(c[0] != 0x50E for c in ext[2]):
+    # (San Andreas' mesh extension, empty — its flag 0 —, holds nothing per vertex: the spiked bat's two stray vertices,
+    # 1e25 m away, dropped despite it — the arsenal frames its picture by every vertex)
+    if ext and any(c[0] != 0x50E and not (c[0] == 0x253F2FD and c[3] == bytes(4)) for c in ext[2]):
         return 0  # (another plugin with per-vertex data — skin, night colours —: left as it is)
     bm = next((c for c in ext[2] if c[0] == 0x50E), None) if ext else None
     raw, version = st[3], _version(st[1])

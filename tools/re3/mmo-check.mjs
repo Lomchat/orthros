@@ -231,9 +231,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -3638,6 +3638,120 @@ async function main() {
         await check(S, 'the page reloaded: the garage\'s, the dressing\'s and the arsenal\'s favourites back (then taken off)',
           back.ok && ['comet', 'vcsambul', 'rdelorea'].every((m) => gBack.includes(m)) && dFavs.includes('plylcs') && aFavs.includes('m4') && cleared,
           { garage: gBack, dressing: dFavs, arsenal: aFavs, opened: [back.ok, dBack.ok, aBack.ok], cleared });
+      },
+      async freepictures() {
+        // (one page, the free mode, out of the mansion: every card's picture of the three grids — the ARSENAL, the
+        // dressing, the garage — and of a Sabre's tuning made and read back by orthros_cards.cpp's survey ("cardssurvey
+        // on"): none given up on — its model absent, refused or too slow —, none empty or a speck — framed wrong —; the
+        // spiked bat's card photographed: 2026-12-01, its two stray vertices made its picture a speck; the offline half
+        // is mods.py's item_problems)
+        const [P] = clients;
+        if (!await freeGame('freepictures')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        await P.cmd('cardssurvey on');
+        const tuneOf = (s) => garageOf(s)?.tune ?? null;
+        const done = (of) => (s) => {
+          const v = of(s)?.survey;
+          return !!v && v.items > 0 && v.counts.pending === 0 && v.read + v.counts.failed >= v.items;
+        };
+        // (its first tab, "All", clicked if another is shown — the survey's cards are those the grid lists —, every
+        // picture then left to be made; a card drawn wrong — given up on, a speck, not made — chosen by its pick command
+        // and photographed, the first two)
+        const survey = async (name, of, open, pick) => {
+          for (let i = 0; i < 4 && open.ok && of(await P.read())?.tab !== 0; i++) {
+            const g = of(await P.read());
+            await mouseOn(P, g, g.tabs[0]);
+            await P.page.mouse.down(); await sleep(300); await P.page.mouse.up();
+            await until(P, 15000, (s) => of(s)?.tab === 0);
+          }
+          const r = open.ok ? await until(P, 900000, (s) => of(s)?.tab === 0 && done(of)(s)) : open;
+          const v = of(r.state)?.survey ?? null;
+          await check('freepictures', `${name}: every card's picture made and read back — none given up on, none empty or a speck`,
+            r.ok && v?.counts.failed === 0 && v?.counts.small === 0, { survey: v, tab: of(r.state)?.tab, filter: of(r.state)?.filter?.value, seconds: Math.round((Date.now() - started) / 1000) });
+          const wrong = [...(v?.failed ?? []), ...(v?.small ?? []), ...(v?.pending ?? [])].map((w) => w[0]).filter(Boolean);
+          for (const id of pick ? wrong.slice(0, 2) : []) {
+            await P.cmd(`${pick} ${id}`); await sleep(4000);
+            await P.page.mouse.move(4, 4); await sleep(800); await photo(`pictures-${pick}-${id}`);
+          }
+          return r;
+        };
+        // (the ARSENAL, then its spiked bat's card shown — the melee weapons' tab — and photographed)
+        await P.page.mouse.move(4, 4);
+        await P.press('Digit3');
+        const arsenal = await survey('the ARSENAL', arsenalOf, await until(P, 60000, (s) => arsenalOf(s)?.open === true && !!arsenalOf(s)?.survey), 'arsenalpick');
+        if (arsenal.ok) {
+          await P.cmd('arsenalpick spikedbat');
+          const bat = await until(P, 30000, (s) => !!arsenalCard(s, 'spikedbat') && arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown);
+          await P.page.mouse.move(4, 4); await sleep(800); await photo('pictures-arsenal-spikedbat');
+          await check('freepictures', 'the spiked bat\'s card shown, its picture made', bat.ok, { card: arsenalCard(bat.state, 'spikedbat') });
+        }
+        await P.cmd('key ESC'); await until(P, 20000, (s) => arsenalOf(s)?.open === false);
+        // (the dressing)
+        await P.press('Digit2');
+        await survey('the dressing', dressOf, await until(P, 60000, (s) => dressOf(s)?.open === true && !!dressOf(s)?.survey), 'dressingpick');
+        await P.press('Digit2'); await until(P, 20000, (s) => dressOf(s)?.open === false);
+        // (the garage's grid)
+        await P.cmd('garageview grid'); await sleep(500);
+        await P.press('Digit1');
+        await survey('the garage', garageOf, await until(P, 60000, (s) => garageOf(s)?.open === true && garageOf(s)?.view === 'grid' && !!garageOf(s)?.survey), 'garagepick');
+        // (closed after every picture made, the game going on — 2026-12-01: a vehicle with Vice Extended's lights wrote
+        // past the GARAGE's frames, and the game stopped at its closing)
+        const u0 = (await P.read())?._page?.updates ?? 0;
+        await P.press('Digit1');
+        const closed = await until(P, 60000, (s) => garageOf(s)?.open === false && (s?._page?.updates ?? 0) >= u0 + 10);
+        await check('freepictures', 'the garage closed after its every picture made: the game going on', closed.ok,
+          { open: garageOf(closed.state)?.open, updates: closed.state?._page?.updates, u0 });
+        // (a Sabre's tuning: Vice Extended's parts, the car as each would make it)
+        let inCar = { ok: false };
+        for (let i = 0; i < 3 && !inCar.ok; i++) {
+          await P.cmd('garagespawn sabre'); await sleep(3000); await P.cmd('key F');
+          inCar = await until(P, 60000, (s) => s?.tuning?.modifiable === true && s?.tuning?.vehicle === 205);
+        }
+        await check('freepictures', 'in a Sabre (its tuning\'s parts the cards)', inCar.ok, { tuning: inCar.state?.tuning });
+        await P.cmd('garageview tuning'); await sleep(500); await P.press('Digit1');
+        await survey('a Sabre\'s tuning', tuneOf, inCar.ok ? await until(P, 120000, (s) => garageOf(s)?.view === 'tuning' && !!tuneOf(s)?.survey) : inCar);
+        await P.press('Digit1');
+        await P.cmd('cardssurvey off');
+      },
+      async freemap() {
+        // (one page, the free mode, out of the mansion: the game's own map everywhere — the radar's tiles, its disc, its
+        // blips and the player's arrow; the teleport's map (9), the inventory's (Tab), the pause menu's with Vice
+        // Extended's overlays of collectibles (Tab there: the hidden packages, the rampages) — photographed: since
+        // 2026-12-01 the mods replace neither the radar's tiles, nor the menu's map, nor the radar's icons)
+        const [P] = clients;
+        const V = (s) => s?.vext ?? {};
+        if (!await freeGame('freemap')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        await sleep(4000); await photo('freemap-radar');
+        let tp = { ok: false };
+        for (let i = 0; i < 6 && !tp.ok; i++) {
+          if ((await P.read())?.teleportList !== true) await P.press('Digit9');
+          tp = await until(P, 15000, (s) => s?.teleportList === true && s?.teleportView === 'map' && s?.teleportMap?.tiles === true);
+        }
+        await check('freemap', '9: the teleport\'s map, its tiles read', tp.ok, { view: tp.state?.teleportView, map: tp.state?.teleportMap?.tiles });
+        await sleep(2000); await photo('freemap-teleport');
+        await P.cmd('key ESC'); await until(P, 20000, (s) => s?.teleportList !== true);
+        const map = (s) => invOf(s)?.map ?? null;
+        const inv = await openInventory(P, (s) => map(s)?.tiles === true && map(s)?.player?.[0] >= 0);
+        await check('freemap', 'Tab: the inventory\'s map, the player\'s arrow on it', inv.ok, { map: map(inv.state) });
+        await sleep(1500); await photo('freemap-inventory');
+        await P.press('Tab'); await until(P, 20000, (s) => invOf(s)?.open === false);
+        await P.cmd('vextpickups'); await sleep(1000);
+        await P.cmd('menu');
+        const pause = await until(P, 90000, (s) => s?.menuActive === true);
+        if (!await check('freemap', 'the pause menu', pause.ok, {})) return;
+        await P.cmd('vextmap'); await sleep(2500); await photo('freemap-pause');
+        let packages = { ok: false };
+        for (let i = 0; i < 3 && !packages.ok; i++) { await P.press('Tab'); packages = await until(P, 10000, (s) => V(s).collect?.shown === 1); }
+        await sleep(1500); await photo('freemap-pause-packages');
+        await P.cmd('key TAB');
+        const rampages = await until(P, 20000, (s) => V(s).collect?.shown === 2);
+        await sleep(1500); await photo('freemap-pause-rampages');
+        await check('freemap', 'the pause menu\'s map, Tab: the hidden packages\' overlay, then the rampages\'', packages.ok && rampages.ok,
+          { collect: V(rampages.state).collect });
+        await P.cmd('vextcollect 0'); await P.cmd('key ESC');
       },
       async freeequipped() {
         // (alone, the free mode, out of the mansion — the owner's wishes of 2026-11-30, orthros_cards.h API 7 —: a plane
