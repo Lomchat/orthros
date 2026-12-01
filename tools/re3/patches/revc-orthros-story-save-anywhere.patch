@@ -1,0 +1,230 @@
+diff --git a/src/extras/orthros_extras.cpp b/src/extras/orthros_extras.cpp
+index 205be537..5d6001aa 100644
+--- a/src/extras/orthros_extras.cpp
++++ b/src/extras/orthros_extras.cpp
+@@ -25,6 +25,14 @@
+ #include "Lights.h"
+ #include "RwHelper.h"
+ #include "mmo_internal.h"
++#include "World.h"
++#include "Clock.h"
++#include "Game.h"
++#include "Camera.h"
++#include "CutsceneMgr.h"
++#include "PlayerPed.h"
++#include "Wanted.h"
++#include "Darkel.h"
+ 
+ const char *_psGetUserFilesFolder();
+ 
+@@ -682,6 +690,7 @@ void
+ WindowsDebug()
+ {
+ 	static const char *const names[NUM_WINDOW_KEYS] = { "help", "garage", "dressing", "arsenal", "teleport", "inventory", "photo" };
++	SaveDebug();
+ 	const char *open = openList ? "other" : "none";
+ 	for (int32 k = 0; k < NUM_WINDOW_KEYS; k++)
+ 		if (WindowOpen(k))
+@@ -716,9 +725,12 @@ ControlsLoaded()
+ 			ControlsManager.m_aSettings[PED_ANSWER_PHONE][type].m_Key = 'E';
+ }
+ 
++static void ProcessSaveAnywhere(void);
++
+ void
+ ProcessCheatList()
+ {
++	ProcessSaveAnywhere();
+ 	GodModeProcess();
+ 	RenderProcess();
+ 	GarageProcess();
+@@ -1134,24 +1146,109 @@ FreeModeStartReady()
+ 	return true;
+ }
+ 
+-// (the pause menu's "Save Game", in a free game only: the save screen of a safe house, anywhere — not during a
+-// mission, whose script would be saved half way)
++// (the pause menu's "Save Game": the save screen of a safe house, anywhere. A free game's: not during a mission, whose
++// script would be saved half way. The story's too - the owner's wish, 2026-12-01 -, where the game comes back to the
++// place it was saved at, as it is: only with its player on foot and his own, outside - the main map: an interior's
++// doors, music and people are its script's -, not wanted, on no mission and no rampage, no fade or cutscene; its time
++// as it was (a safe house's save passes six hours: DoGameSpecificStuffBeforeSave). Never in a shared world: no row)
++static bool savingAnywhere; // (the story's save screen opened by the row: until it closes)
++
++// (why the story cannot be saved here now - the row's reason -, nil if it can)
++static const char *
++StorySaveRefusal(void)
++{
++	CPlayerPed *player = FindPlayerPed();
++	if (player == nil || player->DyingOrDead())
++		return "player";
++	if (CTheScripts::IsPlayerOnAMission())
++		return "mission";
++	if (CDarkel::FrenzyOnGoing())
++		return "rampage";
++	if (player->m_pWanted->GetWantedLevel() > 0)
++		return "wanted";
++	if (player->bInVehicle)
++		return "vehicle";
++	if (CGame::IsInInterior())
++		return "inside";
++	if (CCutsceneMgr::IsRunning() || TheCamera.GetScreenFadeStatus() != FADE_0)
++		return "fade";
++	if (!player->bIsStanding || !player->IsPedInControl())
++		return "control";
++	return nil;
++}
++
++static const char *
++StorySaveReason(const char *refusal)
++{
++	static const struct { const char *refusal, *en, *fr; } reasons[] = {
++		{ "mission", "On a mission", "En mission" },
++		{ "rampage", "During a rampage", "Pendant un déchaînement" },
++		{ "wanted", "Wanted by the police", "Recherché par la police" },
++		{ "vehicle", "Get out of the vehicle", "Sortez du véhicule" },
++		{ "inside", "Outside only", "Dehors seulement" },
++	};
++	for (int i = 0; i < (int)ARRAY_SIZE(reasons); i++)
++		if (strcmp(refusal, reasons[i].refusal) == 0)
++			return French() ? reasons[i].fr : reasons[i].en;
++	return French() ? "Pas maintenant" : "Not now";
++}
++
+ static wchar *
+-FreeModeSaveDraw(bool *disabled, bool)
++PauseSaveDraw(bool *disabled, bool)
+ {
+-	*disabled = CTheScripts::IsPlayerOnAMission();
+-	return nil;
++	if (bFreeMode) {
++		*disabled = CTheScripts::IsPlayerOnAMission();
++		return nil;
++	}
++	const char *refusal = StorySaveRefusal();
++	*disabled = refusal != nil;
++	if (refusal == nil)
++		return nil;
++	static wchar reason[64];
++	GameText(StorySaveReason(refusal), reason, ARRAY_SIZE(reason));
++	return reason;
+ }
+ 
+ static void
+-FreeModeSavePress(int8 action)
++PauseSavePress(int8 action)
+ {
+-	if (action != FEOPTION_ACTION_SELECT || CTheScripts::IsPlayerOnAMission())
++	if (action != FEOPTION_ACTION_SELECT || (bFreeMode ? CTheScripts::IsPlayerOnAMission() : StorySaveRefusal() != nil))
+ 		return;
++	savingAnywhere = !bFreeMode;
+ 	FrontEndMenuManager.RequestFrontEndShutDown();
+ 	FrontEndMenuManager.m_bActivateSaveMenu = true;
+ }
+ 
++bool
++SavingAnywhere()
++{
++	return savingAnywhere;
++}
++
++// (once a frame: the story's save screen the row opened, closed - a safe house's later is a safe house's)
++static void
++ProcessSaveAnywhere(void)
++{
++	if (savingAnywhere && !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu)
++		savingAnywhere = false;
++}
++
++void
++SaveDebug()
++{
++	CPlayerPed *player = FindPlayerPed();
++	const CMenuScreenCustom::CMenuEntry *entries = aScreens[MENUPAGE_PAUSE_MENU].m_aEntries;
++	bool row = false;
++	for (int i = 0; i < NUM_MENUROWS && entries[i].m_Action != MENUACTION_NOTHING; i++)
++		row = row || (entries[i].m_Action == MENUACTION_CFO_DYNAMIC && strcmp(entries[i].m_EntryName, "GMSAVE") == 0);
++	const char *refusal = player ? StorySaveRefusal() : "player";
++	const CVector pos = player ? player->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
++	OrthrosMmo::DebugAppend(",\"pauseSave\":{\"row\":%s,\"free\":%s,\"refusal\":\"%s\",\"anywhere\":%s,\"pos\":[%.2f,%.2f,%.2f],"
++	                        "\"clock\":[%d,%d],\"interior\":%d}",
++	                        row ? "true" : "false", bFreeMode ? "true" : "false", refusal ? refusal : "", savingAnywhere ? "true" : "false",
++	                        pos.x, pos.y, pos.z, CClock::GetHours(), CClock::GetMinutes(), CGame::currArea);
++}
++
+ static void
+ SetPauseSaveEntry(bool on)
+ {
+@@ -1169,7 +1266,7 @@ SetPauseSaveEntry(bool on)
+ 		if (entry.m_Action == MENUACTION_NOTHING) {
+ 			entry.m_Action = MENUACTION_CFO_DYNAMIC;
+ 			strncpy(entry.m_EntryName, "GMSAVE", sizeof(entry.m_EntryName));
+-			entry.m_CFODynamic = new CCFODynamic(nil, nil, nil, FreeModeSaveDraw, FreeModeSavePress);
++			entry.m_CFODynamic = new CCFODynamic(nil, nil, nil, PauseSaveDraw, PauseSavePress);
+ 			entry.m_Align = MENUALIGN_CENTER;
+ 		}
+ 		// (after "Resume")
+@@ -1209,7 +1306,7 @@ StartingGame(bool free, bool shared = false)
+ 	bFreeMode = free;
+ 	sharedGame = shared;
+ 	GodModeReset(); // (a cheat of the session's game, not saved)
+-	SetPauseSaveEntry(free);
++	SetPauseSaveEntry(!shared); // (the free mode's and the story's: never a shared world's)
+ 	OrthrosMmo::GameStarting(shared);
+ }
+ 
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 409a56f5..fab81a09 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -291,6 +291,10 @@ namespace OrthrosExtras
+ 	bool CheckLoad(int32 slot);
+ 	void StartingNewGame();
+ 	void SaveMenuOpening();
++	// The pause menu's "Save Game" in the story (the free mode's row, revc-orthros-story-save-anywhere.patch): its save
++	// screen open - no six hours passed as at a safe house (DoGameSpecificStuffBeforeSave) -; the checks' state ("pauseSave").
++	bool SavingAnywhere();
++	void SaveDebug();
+ 	// A saved game loaded (GenericLoad): a free one's state put right.
+ 	void GameLoaded();
+ 	// The free mode's page.
+diff --git a/src/extras/orthros_swim.cpp b/src/extras/orthros_swim.cpp
+index d1d5133d..00bb6df2 100644
+--- a/src/extras/orthros_swim.cpp
++++ b/src/extras/orthros_swim.cpp
+@@ -19,6 +19,7 @@
+ #include "orthros_extras.h"
+ #include "mmo_internal.h"
+ #include "General.h"
++#include "Game.h"
+ #include "Timer.h"
+ #include "Pad.h"
+ #include "Camera.h"
+@@ -1024,10 +1025,12 @@ SwimTestCommand(const char *cmd)
+ 	}
+ 	if (sscanf(cmd, "swimtp %f %f %f", &to.x, &to.y, &to.z) == 3) {
+ 		// swimtp <x> <y> <z>: the player (or his vehicle) put there, as the shared world's tp - the free mode's too; z under
+-		// the map's floor: on the ground there
++		// the map's floor: on the ground there; from an interior, out of it first, as the free mode's teleport does
+ 		CEntity *entity = FindPlayerEntity();
+ 		if (entity == nil)
+ 			return true;
++		if (CGame::IsInInterior())
++			OrthrosMmo::Social_LeaveInterior();
+ 		CStreaming::LoadSceneCollision(to);
+ 		if (to.z <= MAP_Z_LOW_LIMIT)
+ 			to.z = CWorld::FindGroundZForCoord(to.x, to.y) + entity->GetDistanceFromCentreOfMassToBaseOfModel();
+diff --git a/src/save/GenericGameStorage.cpp b/src/save/GenericGameStorage.cpp
+index a8000984..86aad6ea 100644
+--- a/src/save/GenericGameStorage.cpp
++++ b/src/save/GenericGameStorage.cpp
+@@ -517,7 +517,8 @@ void
+ DoGameSpecificStuffBeforeSave()
+ {
+ #ifdef ORTHROS_EXTRAS
+-	if (!OrthrosExtras::bFreeMode) // (the free mode saves anywhere: the time stays the game's)
++	// (the free mode saves anywhere, the story from its pause menu too: the time stays the game's)
++	if (!OrthrosExtras::bFreeMode && !OrthrosExtras::SavingAnywhere())
+ #endif
+ 	CGameLogic::PassTime(360);
+ 	CPlayerPed *ped = FindPlayerPed();

@@ -185,6 +185,10 @@
 //   freetune    alone, in the free mode: Vice Extended's tuning (orthros_tuning.h) in the garage's tuning view — a Sabre,
 //               whose frames take every part: a spoiler and wheels fitted by a click on their cards, the spoiler taken
 //               off ("none"), the car stored as a garage of the game stores it and made again with its parts (photographed)
+//   storysaveanywhere (alone) the story saved anywhere from its pause menu (orthros_extras.h, SavingAnywhere): the game
+//               completed at 100 % loaded as the story's first save; "Save Game" refused on a mission; out in a street
+//               (swimtp, the mission's flag let go), saved over that first slot; the page reloaded, "Load Game": the player
+//               at that place, the time as it was. storyautosave (alone): the story's autosave after a mission
 //   photo       Vice Extended's photo mode in the shared world (orthros_vext.h; --admins for its last step, vexthealth): A
 //               presses P - the world goes on, A held still -, its menu skips the sky's and the character's tabs, A hurt:
 //               closed. freephoto (alone): the free mode's photo mode, the pedestrians' colours, the pad icons
@@ -222,9 +226,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -4285,6 +4289,96 @@ async function main() {
         await check('freephoto', 'the pause menu\'s "Photo mode" row: the photo mode', row && byMenu.ok, { photo: F(byMenu.state) });
         if (byMenu.ok) { await P.press('KeyP'); await until(P, 20000, (s) => F(s).on === false); }
       },
+      async storysaveanywhere() {
+        // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; the pause
+        // menu's "Save Game" - the free mode's row - refused on a mission, its reason shown; the game saved on a street
+        // away from any safe house over that first save, the page reloaded, "Load Game": the player back at that place,
+        // the time as it was - no six hours passed, as a safe house's save does)
+        const [P] = clients;
+        const S = (s) => s?.pauseSave ?? {}, menuOf = (s) => s?.speedometer?.menu ?? null;
+        const flat = (a, b) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : Infinity);
+        const minutes = (c) => (c ? c[0] * 60 + c[1] : NaN), apart = (a, b) => { const d = Math.abs(minutes(a) - minutes(b)) % 1440; return Math.min(d, 1440 - d); };
+        const start = await until(P, 300000, (s) => s?.menuActive === true && !!s?.vext);
+        if (!await check('storysaveanywhere', 'the main menu', start.ok, {})) return;
+        await P.cmd('vextstoryseed');
+        const seeded = await until(P, 20000, (s) => s?.vext?.autosave?.firstSlotOk === true);
+        if (!await check('storysaveanywhere', 'the story\'s first save made from the free mode\'s start (a test hook)', seeded.ok, {})) return;
+        async function select(page, entry, key) {
+          for (let i = 0; i < 12; i++) {
+            const m = menuOf((await until(P, 15000, (s) => menuOf(s)?.[0] === page)).state);
+            if (m?.[1] === entry) return true;
+            await P.cmd(`key ${key}`);
+            await until(P, 20000, (s) => menuOf(s)?.[1] !== m?.[1]);
+          }
+          return false;
+        }
+        async function enter(from) {
+          for (let i = 0; i < 4; i++) { await P.cmd('key ENTER'); if ((await until(P, 15000, (s) => !!menuOf(s)?.[0] && menuOf(s)[0] !== from)).ok) return true; }
+          return false;
+        }
+        // (the main menu's "Load Game", its first slot, Yes: the story game)
+        const load = async () => {
+          const reached = await select('FEM_MM', 'FEP_STG', 'UP') && await enter('FEM_MM') && await select('FEP_STG', 'FES_LOA', 'DOWN') &&
+            await enter('FEP_STG') && await select('FET_LG', 'FEM_SL1', 'UP');
+          if (!reached) return { ok: false, state: await P.read() };
+          await P.cmd('key ENTER');
+          await select('FET_LG', 'FEM_YES', 'DOWN'); await P.cmd('key ENTER');
+          return until(P, 400000, (s) => s?.menuActive === false && S(s).row === true && S(s).free === false && !!s?.vext?.walk);
+        };
+        const inGame = await load();
+        if (!await check('storysaveanywhere', 'the story game loaded: the pause menu has "Save Game"', inGame.ok, { pauseSave: S(inGame.state) })) return;
+        // (on a mission - the loaded game's script starts its own -: the row refused, its reason beside it)
+        const refused = await until(P, 120000, (s) => S(s).refusal === 'mission');
+        await P.cmd('menu');
+        await until(P, 120000, (s) => s?.menuActive === true);
+        await sleep(2000); await photo('storysaveanywhere-refused');
+        await check('storysaveanywhere', 'on a mission: "Save Game" refused, its reason shown', refused.ok, { pauseSave: S(refused.state) });
+        await menuRow(P, 0); // (Resume)
+        await until(P, 60000, (s) => s?.menuActive === false);
+        // (the mission let go - a test hook, as its end would -; a street of Ocean Beach, 80 m from the hotel's safe house)
+        // (swimtp: out of the mansion's interior as the free mode's teleport takes a player out; the mission's flag let go
+        // each time the script sets it again; the load's fade-in waited for - refused meanwhile -, minutes at a frame a
+        // second. Ocean Drive, 40 m north of the hotel's door)
+        const street = [250.0, -1240.0];
+        await P.cmd(`swimtp ${street[0]} ${street[1]} -200`);
+        let free = { ok: false };
+        for (const end = Date.now() + 900000; !free.ok && Date.now() < end;) {
+          const s = await P.read();
+          if (S(s).refusal === 'mission') await P.cmd('vextnomission');
+          if (flat(S(s).pos, street) > 20) await P.cmd(`swimtp ${street[0]} ${street[1]} -200`);
+          free = await until(P, 15000, (t) => S(t).refusal === '' && flat(S(t).pos, street) < 5);
+        }
+        if (!await check('storysaveanywhere', 'on foot in the street, no mission: "Save Game" allowed', free.ok, { pauseSave: S(free.state) })) return;
+        const savedAt = S(free.state).pos, savedClock = S(free.state).clock;
+        // (the pause menu's "Save Game": the save screen, its first slot - the seed, a confirmation -, Yes)
+        await P.cmd('menu');
+        const pause = await until(P, 120000, (s) => s?.menuActive === true);
+        await sleep(1000);
+        await menuRow(P, 1);
+        const saveScreen = await until(P, 60000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+        if (!await check('storysaveanywhere', 'the pause menu\'s "Save Game": the save screen', pause.ok && saveScreen.ok, { cursor: saveScreen.state?.lobbyMenu?.cursor, pauseSave: S(saveScreen.state) })) return;
+        const file = /^userfiles\/GTAVCsf1\.b$/;
+        const earlier = await savedFiles(P, file);
+        await sleep(800);
+        await menuRow(P, 0); await sleep(1200);
+        await menuRow(P, 2); // (Yes)
+        let written = earlier, savedFile = null;
+        for (const end = Date.now() + 60000; !savedFile && Date.now() < end;) {
+          await sleep(200); written = await savedFiles(P, file);
+          savedFile = Object.keys(written.engine).find((f) => written.engine[f] !== earlier.engine[f]) ?? null;
+        }
+        if (!await check('storysaveanywhere', 'the story saved there: its first slot written', !!savedFile, { file: savedFile, pauseSave: S(await P.read()) })) return;
+        await sleep(3000);
+        // (the page reloaded: "Load Game", its first slot - the player in that street, the time as it was)
+        const back = await reload(P);
+        if (!await check('storysaveanywhere', 'the page reloaded: the game\'s main menu', back.ok, {})) return;
+        const loaded = await load();
+        await sleep(3000); await photo('storysaveanywhere-loaded');
+        const there = S(loaded.state);
+        await check('storysaveanywhere', '"Load Game": the player back where the game was saved, not at a safe house; no six hours passed',
+          loaded.ok && flat(there.pos, savedAt) < 5 && apart(there.clock, savedClock) < 120,
+          { savedAt, pos: there.pos, savedClock, clock: there.clock, metres: flat(there.pos, savedAt) });
+      },
       async storyautosave() {
         // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; a mission
         // passed, the game saved in its autosave row once the player is free, the row listed in "Load Game")
@@ -4322,7 +4416,8 @@ async function main() {
         // mission's end would - vextnomission, each time the script sets it again -, the player free: saved)
         const waiting = await until(P, 20000, (s) => A(s).pending === true);
         let held = null, saved = { ok: false, state: waiting.state };
-        for (const end = Date.now() + 150000; waiting.ok && Date.now() < end;) {
+        // (minutes: the passed text's 4 s and the load's fade are the game's time, slow at a frame a second)
+        for (const end = Date.now() + 600000; waiting.ok && Date.now() < end;) {
           const s = await P.read();
           saved.state = s;
           if (A(s).saves === 1) { saved.ok = true; break; }

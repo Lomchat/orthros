@@ -1442,6 +1442,31 @@ downloaded by the page, a PNG; P again closed; the pause menu's row), `--scenari
 world: the world going on, A held still, the sky's and character's tabs left out, A hurt: closed), `freesaves` 16/16;
 `data/proof/vice-city-vext-rest3-2026-12-01/`.
 
+`revc-orthros-story-save-anywhere.patch` (2026-12-01, the owner's "oui") applies after `-plus-r33`'s thirty-five
+patches (checked on a fresh copy of the pinned sources): the story saved anywhere — the free mode's pause menu row
+"Save Game" (`OrthrosExtras::SetPauseSaveEntry`, its save screen through `m_bActivateSaveMenu`, `C_PcSave::SaveSlot`
+with `SaveMenuOpening`: the story's own files, `GTAVCsf<n>.b`) in a story game too, never in a shared world (no row).
+A save made away from a safe house is the game as it is: the game comes back to that place — its player standing
+where he was saved, as the free mode's and a mission's retry do (the saved player's position; the script's threads
+where they were) —, the time as it was (`DoGameSpecificStuffBeforeSave` lets a safe house's six hours pass: not
+there), nothing else changed in the save — the same format: every earlier save, the game completed at 100 % included,
+loads as before, and these load in an older release. So it is refused, the row greyed with its reason beside it, where
+the place would not come back right: on a mission or a side mission (its script would be saved half way: refused,
+not abandoned — a mission's end clears its entities, a save half way would load them gone), during a rampage, with
+stars (the police's hunt is not saved), in a vehicle (the game saves its player only on foot — `CPools::SavePedPool`
+leaves a ped in a vehicle out: no player in the save —, and not that vehicle), inside a building (an interior's doors, music and people are its script's), during a fade or
+a cutscene, the player not on his feet and his own. Vice Extended's (its `AUTOSAVE_AND_SAVE_ANYWHERE`, from its pause
+menu): refused on a mission, with stars, moving, in the air, during a fade; in a vehicle allowed — the vehicle and the
+player's seat saved, its save format changed (a flag of its own: its saves and the game's apart). The story's
+autosave after a mission (`revc-orthros-vext-rest2.patch`), the free mode's saves and the shared world are as they
+were. The checks' state: `pauseSave` ({ row, free, refusal, anywhere, pos, clock, interior }); the test command
+`swimtp` takes a player out of an interior first, as the free mode's teleport does (`Social_LeaveInterior`). Checked on
+a dev build (scratch server, SwiftShader at a frame a second or less, 640 × 360): `mmo-check --scenario
+storysaveanywhere` 9/9 in 241 s (the game completed at 100 % loaded as a story game: "Save Game" refused on a mission,
+its reason shown; in Ocean Drive, saved over its first slot; the page reloaded, "Load Game": the player 0 m from where
+he was saved, the clock as it was), `storyautosave` 6/6, `freesaves` 16/16;
+`data/proof/vice-city-story-save-anywhere-2026-12-01/`.
+
 `revc-orthros-cards-collections.patch` (2026-11-30) applies after `-plus-r29`'s thirty-one patches (`-plus-r30`; written after `-plus-r28`'s, checked on a fresh copy
 of the pinned sources, built; first written over `-plus-r26`'s, rebased on the new weapons' and the tuning's): the
 owner's wishes of 2026-11-30 for every grid — favourites, extensions, kinds by
@@ -2757,7 +2782,8 @@ the page starts it as any re3 version (no `modes`).
   the whole city open, every property bought with its income, everything unlocked (200 health and armour, the rewards
   at the mansion). Its saves are files of their own, `userfiles/GTAVCfree<n>.b` (the story's stay `GTAVCsf<n>.b`, in
   the same profile); back on the story's start page, the lists are the story's again. A game started from them is a
-  free one: its pause menu has "Save Game" (the game's own text, `GMSAVE`; not in a story game): a safe house's save
+  free one: its pause menu has "Save Game" (the game's own text, `GMSAVE`; a story game's too since
+  `revc-orthros-story-save-anywhere.patch`, its own rules below): a safe house's save
   screen anywhere, except during a mission (greyed out: its script would be saved half way), without the six hours a
   safe house's save lets pass; a safe house's save and a mission's quick save (retry) go to its files too. The texts
   the game's files lack ("Free Mode", "Continue", "New Free Game", in English and French) come from the engine
