@@ -1610,7 +1610,40 @@ their rank (`CMenuManager::PrintMenu`: the selector above them). The mods' folde
 (`build/2026-11-30-r32-vext-rest3/`). Checked on dev builds (scratch server, SwiftShader at 0-3 frames a second):
 `mmo-check --scenario freewater` with `MMO_WATER_AB=1` (1280 × 720: off Ocean Beach and in the bay, before — pink and
 white or black sheets far off — and after: water), `--scenario loadmodes` 5/5 in 44 s, `freesaves` 17/17 and
-`storysaveanywhere` 9/9 on the new menu; `data/proof/vice-city-water-loadmenu-2026-12-01/`.
+`storysaveanywhere` 9/9 on the new menu; `data/proof/vice-city-water-loadmenu-2026-12-01/`. (Its explanation of the
+far water was wrong — the sheets came back on the owner's GPU with that release: `librw-im3d-vao.patch` below. The
+wrap is kept: the PS2's water wants its texture repeated.)
+
+`librw-im3d-vao.patch` (vendor/librw, 2026-12-01; the owner's second photograph, with `-plus-r37`: the whole bay pink
+and violet from a roof, boats on it) applies after `-plus-r41`'s forty-two patches (checked on a fresh copy of the
+pinned sources). **The far water's cause**: since the fork's vertex array objects (vendor/librw `9585e79`, 2026-10-19:
+Emscripten builds define `RW_GL_USE_VAOS`), librw's 3D immediate draws bound the 2D ones' VAO (`im3DTransform`:
+`im2DVao` — upstream's slip, dormant there with VAOs off). Every `RwIm3D` draw read the last 2D draw's vertices
+(`im2DVbo`, laid out as 2D vertices: a screen position taken for a world one, the colour and UVs of a HUD's or the
+sky's sprite), its indices running past that buffer's end. WebGL 2 in Chrome does not refuse such a draw: the GPU
+answers the fetches past a buffer's end as it likes (robust buffer access: zero, or any value in the buffer), and no
+WebGL error tells it. So the far water — the flat polygons of `CWaterLevel::RenderWater` and `RenderTransparentWater`,
+the whole bay seen from a height — was never drawn where it is: a few triangles near the world's origin instead, the
+water's raster stretched over them, the colour of whatever sprite was drawn last; SwiftShader here shows black or olive
+bands, the owner's Intel Iris Xe (ANGLE, Direct3D 11) pink and violet sheets. The water near the camera, a mesh with
+its own VAO (`ms_pWavyAtomic`), was right — the quay's water fine, the sheet beyond. The other 3D immediate draws were
+as wrong: shadows (`CShadows`' render buffer), wakes, skid marks, glass, rubbish, bullet traces, coronas' reflections,
+the rain's. Fixed: the 3D draws bind their own VAO (`im3DTransform`, and again in the two render calls, whatever was
+drawn between). And a slip of librw's texture state cache in the same family: `setAddressU`/`setAddressV` changed a
+bound raster's addressing only when it already had it (`==` for `!=`), so a material's texture made to clamp kept its
+raster's repeat while the cache said clamp, and the next raster bound through the render state (the immediate draws')
+took the clamp instead — what `revc-orthros-water-loadmenu.patch`'s wrap made up for. The mods' files are not the
+cause: the far water's textures are the engine's own (`waterclear256`, 8888, one level; the HD Effects `waterwake`,
+DXT5 with its nine levels, is the boats' wakes'). The check: `tools/check/webgl-ranges.mjs` counts the draws that fetch
+vertices past their buffers (each program and VAO named: "im3d with the VAO of im2d"), in `mmo-check --scenario
+freewater` (its last check), which also photographs the bay from above (`MMO_WATER_VIEWS`: the camera fixed over it).
+Checked on a dev build (scratch server, the live version's files, 1280 × 720) against the live `-plus-r41`, the same
+places and cameras, on two software GPUs — SwiftShader and Mesa's lavapipe (`MMO_GL=vulkan`, tools/bench/port-perf.mjs's
+`vulkan` mode: a draw past its buffers is drawn with zeros by the first, dropped by the second): before, 1,024 draws of
+450,430 (SwiftShader) and 2,302 of 777,604 (lavapipe) fetched past their buffers, every one "im3d with the VAO of
+im2d", no WebGL error; the bay from above black, or a flat pink and violet sheet hiding the city (SwiftShader, another
+run), a flat green one (lavapipe). After: none of 637,711 and 732,267, the water textured to the horizon on both;
+`freewater` 6/6, `freesaves` 17/17; `data/proof/vice-city-water-gpu-2026-12-01/`.
 
 `revc-orthros-native-map-pictures.patch` (2026-12-01, the owner: "il manque une miniature dans le menu arsenal pour
 batte cloutée, peut-être pour d'autres aussi, à vérifier") applies after `revc-orthros-water-loadmenu.patch` (checked

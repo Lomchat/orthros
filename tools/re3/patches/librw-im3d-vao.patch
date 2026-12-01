@@ -1,0 +1,62 @@
+diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
+index bfe076c..282f306 100644
+--- a/src/gl/gl3device.cpp
++++ b/src/gl/gl3device.cpp
+@@ -563,7 +563,10 @@ setAddressU(uint32 stage, int32 addressing)
+ 		Raster *raster = rwStateCache.texstage[stage].raster;
+ 		if(raster){
+ 			Gl3Raster *natras = PLUGINOFFSET(Gl3Raster, raster, nativeRasterOffset);
+-			if(natras->addressU == addressing){
++			// (the raster's own addressing changed when it differs - the test was the wrong way round: a texture made to
++			// clamp, drawn as a model's material, kept its raster's repeat, and the clamp went to the next raster bound
++			// through the render state instead, the Im2D/Im3D draws' -)
++			if(natras->addressU != addressing){
+ 				setActiveTexture(stage);
+ 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, addressConvMap[addressing]);
+ 				natras->addressU = addressing;
+@@ -580,7 +583,7 @@ setAddressV(uint32 stage, int32 addressing)
+ 		Raster *raster = rwStateCache.texstage[stage].raster;
+ 		if(raster){
+ 			Gl3Raster *natras = PLUGINOFFSET(Gl3Raster, rwStateCache.texstage[stage].raster, nativeRasterOffset);
+-			if(natras->addressV == addressing){
++			if(natras->addressV != addressing){ // (as setAddressU)
+ 				setActiveTexture(stage);
+ 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, addressConvMap[addressing]);
+ 				natras->addressV = addressing;
+diff --git a/src/gl/gl3immed.cpp b/src/gl/gl3immed.cpp
+index ab1bf75..9128087 100644
+--- a/src/gl/gl3immed.cpp
++++ b/src/gl/gl3immed.cpp
+@@ -281,7 +281,11 @@ im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
+ 		SetRenderStatePtr(TEXTURERASTER, nil);
+ 
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(im2DVao);
++	// (the 3D vertices' own VAO - their layout, pointing at im3DVbo -: the 2D one's pointed the 3D draws at the last 2D
++	// draw's vertices, laid out as 2D ones - a screen position taken for a world one - and their indices past that buffer's
++	// end, whose fetches the GPU answers as it likes - zero, or anything in the buffer -: Vice City's far water, a pink
++	// sheet on one GPU and a black or olive band on another, its shadows, wakes and skid marks)
++	glBindVertexArray(im3DVao);
+ #endif
+ 
+ 	glBindBuffer(GL_ARRAY_BUFFER, im3DVbo);
+@@ -295,6 +299,9 @@ im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
+ void
+ im3DRenderPrimitive(PrimitiveType primType)
+ {
++#ifdef RW_GL_USE_VAOS
++	glBindVertexArray(im3DVao); // (whatever was drawn since im3DTransform)
++#endif
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, im3DIbo);
+ 
+ 	flushCache();
+@@ -304,6 +311,9 @@ im3DRenderPrimitive(PrimitiveType primType)
+ void
+ im3DRenderIndexedPrimitive(PrimitiveType primType, void *indices, int32 numIndices)
+ {
++#ifdef RW_GL_USE_VAOS
++	glBindVertexArray(im3DVao); // (whatever was drawn since im3DTransform)
++#endif
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, im3DIbo);
+ 	uploadStream(GL_ELEMENT_ARRAY_BUFFER, STARTINDICES*2, numIndices*2, indices);
+ 

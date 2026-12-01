@@ -12,19 +12,35 @@
 //   this machine gets to the engine's own CPU cost a frame (an upper bound: SwiftShader's vertex threads still compete).
 //   Nothing is visible on the screenshots; readPixels reads nothing meaningful.
 // - `gpu`: no rendering flag — the machine's own GPU when it has one (the renderer printed tells).
+// - `vulkan`: ANGLE on Vulkan with Mesa's software driver, lavapipe (its ICD chosen by `glEnv`; tools/headless.mjs's
+//   `--gl vulkan`) — a second software GPU, unlike SwiftShader where WebGL leaves the result to the GPU: a draw fetching
+//   vertices past its buffers is drawn with zeros by SwiftShader and dropped by lavapipe (2026-12-01,
+//   tools/check/webgl-ranges.mjs). (ANGLE's GL backend, --use-angle=gl, falls back to SwiftShader in this headless
+//   Chromium.)
 // The synchronous calls (`sync`): those that wait for the GPU process' answer (getError, checkFramebufferStatus,
 // readPixels, shader/program queries, …) — on a real GPU each one stops the CPU and the GPU working in parallel.
 
 import { mkdirSync } from 'node:fs';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 
-export const GL_MODES = ['swiftshader', 'discard', 'gpu'];
+export const GL_MODES = ['swiftshader', 'discard', 'gpu', 'vulkan'];
+
+/** The WebGL renderer's flags of a rendering mode (GL_MODES), alone. */
+export function glFlags(gl = 'swiftshader') {
+  if (gl === 'null') throw new Error("--gl null: ANGLE's null backend is ignored by this Chromium (it still renders with SwiftShader); use --gl discard for the CPU cost without drawing");
+  if (!GL_MODES.includes(gl)) throw new Error(`--gl ${gl}: one of ${GL_MODES.join(', ')}`);
+  if (gl === 'gpu') return [];
+  if (gl === 'vulkan') return ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--ignore-gpu-blocklist'];
+  return ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+}
+
+/** The environment a rendering mode's browser needs besides the caller's (vulkan: Mesa's lavapipe, its threads as
+ * many as the browser slot's cores — tools/with-browser-slot.sh: 4 —, not one per core of the machine). */
+export const glEnv = (gl = 'swiftshader') => (gl === 'vulkan' ? { VK_ICD_FILENAMES: '/usr/share/vulkan/icd.d/lvp_icd.json', LP_NUM_THREADS: '4' } : {});
 
 /** Chromium's launch flags for a rendering mode (GL_MODES). */
 export function chromeArgs(gl = 'swiftshader') {
-  if (gl === 'null') throw new Error("--gl null: ANGLE's null backend is ignored by this Chromium (it still renders with SwiftShader); use --gl discard for the CPU cost without drawing");
-  if (!GL_MODES.includes(gl)) throw new Error(`--gl ${gl}: one of ${GL_MODES.join(', ')}`);
-  return ['--no-sandbox', ...(gl === 'gpu' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--autoplay-policy=no-user-gesture-required'];
+  return ['--no-sandbox', ...glFlags(gl), '--autoplay-policy=no-user-gesture-required'];
 }
 
 // Browsers (--channel): `chromium` (the default) is Chromium itself in its new headless mode, as the bench suite
@@ -48,7 +64,7 @@ export function launchOptions({ gl = 'swiftshader', channel = 'chromium', args =
   // (ORTHROS_CHROME_ARGS: more flags, space-separated — a diagnosis', e.g. '--enable-logging=stderr --v=0' for a renderer
   // crash's reason in the browser's log, DEBUG=pw:browser printing it)
   const extra = (process.env.ORTHROS_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean);
-  return { headless: true, ...(channel === 'shell' ? {} : { channel }), args: v8LogArgs([...chromeArgs(gl), ...args, ...extra]) };
+  return { headless: true, ...(channel === 'shell' ? {} : { channel }), args: v8LogArgs([...chromeArgs(gl), ...args, ...extra]), ...(gl === 'vulkan' ? { env: { ...process.env, ...glEnv(gl) } } : {}) };
 }
 
 /** The WebGL methods that wait for the GPU process' answer. */

@@ -5,12 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromeArgs, launchOptions, addProbe, quietReports, startMeasure, readMeasure, SYNC_CALLS } from '../tools/bench/port-perf.mjs';
 
-test('launch flags: SwiftShader for swiftshader and discard, none for gpu; null refused', () => {
+test('launch flags: SwiftShader for swiftshader and discard, none for gpu, lavapipe for vulkan; null refused', () => {
   assert.ok(chromeArgs('swiftshader').includes('--use-angle=swiftshader'));
   assert.deepEqual(chromeArgs('discard'), chromeArgs('swiftshader'));
   assert.ok(!chromeArgs('gpu').some((a) => a.startsWith('--use-angle')));
+  assert.ok(chromeArgs('vulkan').includes('--use-angle=vulkan') && /lvp_icd/.test(launchOptions({ gl: 'vulkan' }).env.VK_ICD_FILENAMES));
   assert.throws(() => chromeArgs('null'), /ignored/);
-  assert.throws(() => chromeArgs('vulkan'), /one of/);
+  assert.throws(() => chromeArgs('metal'), /one of/);
 });
 
 test('launch options: Chromium itself by default (as the bench suite), the headless shell on request, a short TMPDIR', () => {
