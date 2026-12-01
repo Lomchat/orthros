@@ -1397,6 +1397,14 @@ three times faster, its animations sped up with it) on top of `-plus-r44`'s (202
 files. Checked as built: `freejetpack` 23/23 (a step aside, the M4 aimed and fired in flight, a rocket from the
 shoulder, a grenade), `freesaves` 17/17; the session's `swim` with two players 11/11 at the crawl's 7.8 m/s.
 
+`revc-web-e312f97-plus-r46` adds `revc-orthros-islands.patch` (Extended Features' islands alive — Oleta, Brooks Town,
+the Everglades, Gun Cay, the Leaf Links estate —: their car, pedestrian and boat paths made from their geometry by
+`tools/re3/islands.py` and `islands_paths.py`, 28 joins to the city read as data, radar tiles painted in the game's
+style, the menu map widened; the limits raised: models 8,300, buildings 13,000, path nodes 14,000) on top of
+`-plus-r45`'s (2026-12-02), with `build/2026-12-01-r45-islands/` (+30 MB compressed, streamed). Checked as built:
+`freeislands` 20/23 (no car near the player on Brooks Town, the Everglades and the estate: their traffic, sparse, given
+back), `freesaves` 17/17, `freevehicles` 12/12.
+
 `revc-orthros-islands.patch` (2026-12-01, not yet a release: after `-plus-r45`'s patches, checked on a fresh copy) adds
 the islands ("The islands": Extended Features' new lands — their zones, names and population from data, their paths'
 joins to the city, the game's boats' nodes their land covers switched off, the saves holding the game's nodes only, the
@@ -2099,7 +2107,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r45` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r46` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
