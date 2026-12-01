@@ -69,6 +69,10 @@ A recipe (JSON):
             texdictions above) — or, without them, their DFF and dictionary in an image, streamed as the game's objects
             are (the jetpack's: a dictionary of its own, never twice).
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
+  ides, colfiles, scenes  [path]: map definitions, collisions (COLFILE 0) and scenes (mods.dat SCENE: IPL files loaded
+            once the game's level is) of the version folder — the houses and interiors' (tools/re3/places.py, its
+            fragment tools/re3/mods/places.json), with `placeModels` [[number, name]]: their models' numbers, checked
+            with the others'.
   skins     [{model, image, dff, txd, category, gender, name: {en, fr}, extension}]: skins added (special models —
             no IDE entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat
             (the dressing's list: orthros_mods.h). An image's file entry with an `extension` (the HD pedestrians'):
@@ -213,7 +217,7 @@ def lightened(data, r):
                         else t for t in txd.textures]
         return txd.bytes()
     # (the compression's rule in the key: its sides' rule came after its first copies)
-    rule = b'compress-sides4' if r.get('compress') else b''
+    rule = (b'compress-sides4' if r.get('compress') else b'') + b'dxt-pow2'  # (DXT sides powers of two: rwfiles.pow2_sides)
     return cached(b'resize' + rule + json.dumps(r, sort_keys=True).encode() + hashlib.sha256(data).digest(), make)
 
 
@@ -410,6 +414,9 @@ def added_models(recipe):
         for line in group['lines']:
             f = [x.strip() for x in line.split(',')]
             out.append((int(f[0]), f[1], None if f[2].lower() == 'generic' else f[2], 'objects'))
+    # (the houses and interiors' buildings — tools/re3/places.py —: their dictionaries may be shared, the game's too)
+    for number, name in recipe.get('placeModels', []):
+        out.append((number, name, None, 'places'))
     return out
 
 
@@ -624,6 +631,19 @@ def item_problems(folder, game, engine=None):
         if f[0] == 'skin' and len(f) > 1:
             pairs.append((f[1], None, True))
     named = {m.lower() for m, _, _ in pairs}
+    # (the map's buildings — the game's, a mod's that replaces one, the houses and interiors' (places.ide) —: no card)
+    buildings = set()
+    for ide in [case_path(folder, 'data/orthros/places.ide')] + sorted(pathlib.Path(game, 'data/maps').rglob('*')):
+        if ide is None or ide.suffix.lower() != '.ide':
+            continue
+        section = None
+        for line in ide.read_bytes().decode('latin-1').splitlines():
+            w = line.split('#')[0].replace(',', ' ').split()
+            if len(w) == 1 and w[0].lower() in ('objs', 'tobj', 'end', 'cars', 'peds', 'hier', '2dfx', 'weap', 'path'):
+                section = w[0].lower()
+            elif section in ('objs', 'tobj') and len(w) > 2 and w[0].isdigit():
+                buildings.add(w[1].lower())
+    named |= buildings
     for img in find.images:
         for name, _, _ in img.entries:
             stem, ext = os.path.splitext(name.lower())
@@ -1119,6 +1139,14 @@ def build(args):
             if path.lower() not in made:
                 raise SystemExit(f'objects: model file {path} not written by the recipe\'s files')
             mods_dat.append('MODELFILE ' + path.upper().replace('/', chr(92)))
+    # (the houses and interiors — tools/re3/places.py —: their buildings' definitions and collisions, then their scenes,
+    # mods.dat's SCENE lines, Orthros' own: loaded once the game's level is — orthros_mods.h)
+    for path in recipe.get('ides', []):
+        mods_dat.append('IDE ' + path.upper().replace('/', chr(92)))
+    for path in recipe.get('colfiles', []):
+        mods_dat.append('COLFILE 0 ' + path.upper().replace('/', chr(92)))
+    for path in recipe.get('scenes', []):
+        mods_dat.append('SCENE ' + path.upper().replace('/', chr(92)))
     write(out, 'data/orthros/mods.dat', ('\r\n'.join(mods_dat) + '\r\n').encode('latin-1'), made)
 
     # the build's own record: what each file is, where it comes from

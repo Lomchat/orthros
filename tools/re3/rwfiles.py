@@ -271,6 +271,17 @@ def txd_for_game(data, trim=False):
     return chunk(CHUNK_TEXDICT, body + chunk(CHUNK_EXTENSION, b'', lib), lib)
 
 
+def pow2_sides(w, h, px):
+    """RGBA pixels whose sides are made the nearest powers of two (at least 4) when they are not (nearest-neighbour):
+    a DXT picture's — every level of its chain then in blocks of 4, which WebGL takes only, and which librw's conversion
+    for it (d3d_to_gl3) assumes: a level past them is written past what it allocated. (w, h, RGBA)."""
+    if not (w & (w - 1) or h & (h - 1)):
+        return w, h, px
+    nw, nh = (1 << max(2, round(math.log2(w)))), (1 << max(2, round(math.log2(h))))
+    px = b''.join(px[(y * h // nh * w + x * w // nw) * 4:(y * h // nh * w + x * w // nw) * 4 + 4] for y in range(nh) for x in range(nw))
+    return nw, nh, px
+
+
 def texture_fixed(t):
     """A texture the engine cannot show as it is (`Texture.problems`) made again so that it can, or None: its pixels
     decoded and written as 8888 (or DXT1/DXT5 when it was DXT, by its alpha), with its whole mipmap chain when it had
@@ -288,11 +299,8 @@ def texture_fixed(t):
     while max(w, h) > 2048:
         w, h, px = half(w, h, px)
     dxt = bool(t.flags)
-    if dxt and (w & (w - 1) or h & (h - 1)):
-        # (its sides made powers of two, the nearest: every level of its chain then in blocks of 4)
-        nw, nh = (1 << max(2, round(math.log2(w)))), (1 << max(2, round(math.log2(h))))
-        px = b''.join(px[(y * h // nh * w + x * w // nw) * 4:(y * h // nh * w + x * w // nw) * 4 + 4] for y in range(nh) for x in range(nw))
-        w, h = nw, nh
+    if dxt:
+        w, h, px = pow2_sides(w, h, px)
     opaque = all(a == 255 for a in px[3::4])
     return make_texture(t.name, w, h, px, t.lib, mips=t.levels > 1 or bool(t.raster_format & 0x8000), mask=t.mask,
                         dxt1=dxt and opaque, dxt5=dxt and not opaque)
@@ -1437,6 +1445,8 @@ def texture_resized(t, max_size, mips=True, dxt1=False, dxt=False):
         raise ValueError(f'{t.name}: its pixels cannot be read here')
     while max(w, h) > max_size:
         w, h, px = half(w, h, px)
+    if dxt or dxt1:  # (compressed: its sides powers of two — a halved 868 x 564 was a 434 x 282 DXT, refused by WebGL)
+        w, h, px = pow2_sides(w, h, px)
     if dxt:  # (compressed: DXT1 when every pixel is opaque, DXT5 otherwise)
         opaque = all(a == 255 for a in px[3::4])
         return make_texture(t.name, w, h, px, t.lib, mips=mips, mask=t.mask, dxt1=opaque, dxt5=not opaque)

@@ -3737,6 +3737,153 @@ and left; the jet-ski's rider astride, a motorbike's pose: one page a boat, a pa
 `PatrolModel` as the patrol cars', a model number read differently), the boats in the traffic (their IDE class, as
 the game's), the sounds (headless: none heard), the other ten driven.
 
+#### Houses and interiors
+
+The owner (2026-12-01): every house and interior of the listed mods, already bought in the free mode. Those mods are
+CLEO scripts with buildings: what their scripts did on Windows — a door that takes the player into a room, a property
+bought, a game saved in it — is done by the engine from data (`revc-orthros-places.patch`, `src/extras/orthros_places.h/.cpp`,
+under `ORTHROS_EXTRAS`), never a place named in the code; their buildings are files of the version laid by the mods'
+mechanism above. `main.scm` is never replaced: the free mode and the shared world start from it.
+
+**The data**: `data/orthros/places.dat` (UTF-8, `|`-separated, written by `tools/re3/places.py` from the recipe's fragment
+`tools/re3/mods/places.json`) — a `place` (its id, kind — `safehouse`, `interior`, `shop` —, English and French names, its
+sprite on the maps, where the teleport puts the player outside and his heading, its story price — 0: open —, the mod it
+comes from), then its `door`s (a position, a radius, the area it is in — the main map 0 or an interior's —, where it takes
+the player, his heading, the area there, whether that side is indoors), `save` points (the pickup's place and area, where
+the player is put beside it, his heading), `sale` signs, `blip`s (a radar sprite, the game's own: `RADAR_SPRITE_SAVE` for
+a safe house) and `food` counters (a price; 0: the missing health in dollars, as Washington Pizza's script charged).
+The positions are the mods' scripts': Extended Features ships its CLEO sources (`CLEO/*.txt`); the others' compiled
+scripts are read with `tools/re3/scm.py` (Vice City's commands from reVC's own table — `src/control/ScriptCommands.h`,
+`ScriptDebug.cpp` —, CLEO 2's added; nothing run).
+
+**In the game** (`OrthrosPlaces::Process`, once a frame):
+
+- a door is the game's pink sphere marker (the scripts' `ADD_SPHERE`), drawn within 80 m in the area it is in; the
+  player on foot, in control, who stops in it goes through: a fade, the area of the other side made the one drawn (as
+  the game's `SET_AREA_VISIBLE`: `CGame::currArea`, `CStreaming::RemoveBuildingsNotInArea`), its scene loaded, the player
+  put down facing the script's heading, the camera behind, the rubbish hidden indoors; he must step 1.5 m away before a
+  door, a save point or a counter takes him again. In the story a mission's player is kept out of the places (their way
+  out always open). Most of Extended Features' rooms are on the main map (area 0), under the ground or in a building's
+  shell, as the mod placed them; Scrat's doors open the game's own cutscene interiors (their areas: Rosenberg's office 6,
+  the V-Rock studio 9, the concert hall 8, the bank 3, the print works 18, the Greasy Chopper 11, a police station 12),
+  the Aloha bar Extended Features' area 17, its golf club 3;
+- a save point is the game's save pickup (`pickupsave`, turning and glowing as a pickup — `CPickups::DoPickUpEffects`,
+  which now takes an object without a pickup behind it); walked into, the player is put beside it and the game's save
+  screen opened, as a safe house's script does (`ACTIVATE_SAVE_MENU`): a free game's saves in the free mode, the story's
+  in the story (six hours pass, as at the game's safe houses). Never in a shared world (no saves there);
+- in the story an unbought safe house has the game's "for sale" sign (`property_fsale`): the Action key (E) buys it for
+  the mod's price, the game's property rules (not on a mission, the money there); its door, save point and icon appear;
+- the icons: each place's `blip` drawn by the radar (a short-range blip: within the radar) and the pause menu's map
+  (`CRadar::DrawBlips` → `OrthrosPlaces::DrawBlips`), the game's own sprites — not blips of the game's: none of this goes
+  into a save;
+- the teleport's map (9, `mmo_social.cpp`): the mods' safe houses after the game's in "Safehouses", the other places in
+  "Places" (the game's square blip, pink as the doors' markers: `orthros_map`'s sprite -1), each with its name and the
+  game's zone it is in; `teleport <n>` keeps the game's 17 numbers, the mods' after them (17 + their order in places.dat).
+
+The pickups' models are temporary objects made within 90 m (never saved; taken back by the game, they are made again).
+The buildings: `data/orthros/places.ide` (their definitions, numbered from 7500 by the tool), `models/orthros/places.col`
+(their collisions, by name from the mod's COL files), both in `mods.dat` (`IDE`, `COLFILE 0`), and `data/orthros/places.ipl`
+loaded once the game's level is (`SCENE`, Orthros' own line of `mods.dat`: an `IPL` line there would start the streaming
+before the game's definitions — `CFileLoader::LoadLevel`'s first IPL does —; `OrthrosMods::LoadScenes`); their models and
+dictionaries in the `world` image, a dictionary over 1 MB lightened (512 pixels, DXT with mipmaps, its uncompressed
+textures compressed). Their numbers, 7500 - 7799, are under the 8,000 models the parachute's patch made room for. Limits
+raised (config.h): `SIMPLEMODELSIZE` +500, `TXDSTORESIZE` +300, `NUMBUILDINGS` 7,000 → 8,000, `NUMCOLMODELS` 5,000 → 5,600, `NUMDUMMIES` 2,340 → 2,600 (the game's map uses them
+to the last: the rooms' furniture of the game's — chairs, tables — are its dynamic objects, placed as dummies; a full pool
+now leaves an instance out instead of crashing the load, `CFileLoader::LoadObjectInstance`), `NUMVISIBLEENTITIES`
+2,000 → 4,000; `orthros_map`'s markers 32 → 128. The visible entities' list had no bound (`CRenderer::InsertEntityIntoList`):
+at Orthros' draw distance (3) Downtown nearly filled it, and the rooms made it overflow into the offscreen list, whose
+`PreRender` then called a null pointer — the game stopped as soon as the player walked by the police station; the list
+is bounded now (an entity past it not drawn that frame). And `CFileLoader::LoadCollisionFile` (a `COLFILE` line) read
+each entry into `work_buff`, 55,000 bytes, unchecked: the game's own all fit, but the rooms' collisions take up to
+63,468 bytes (the airport hotel's lobby, the butcher's, the restaurant, the police station, the theatre) — read past
+it, over the statics after it (`main.cpp`'s, then `re3.cpp`'s INI settings): the game stopped when the pause menu
+closed and wrote them (`SaveINISettings`, "memory access out of bounds"). An entry larger than the buffer is now read
+into one of its size.
+
+**The story, the free mode, the shared world**: in a free game and a shared world every place is bought. The story buys
+the safe houses with a price (Extended Features' 16, Marina Sands'), the others open from the start (Extended Features'
+four without a sign — Lance's apartment, the rooftop, the construction tower's top, the airport hotel's room —, the
+Easter egg's room, every interior). What a story bought is written beside its save (`<save file>.places`, one place id a
+line, written by `C_PcSave::SaveSlot` — the quick saves and the autosave too —, deleted with its slot, read when it is
+loaded): the save's format is untouched, the game completed at 100 % and every older save load as before (nothing bought
+in them). In the shared world a door changes the player's area as the game's interiors do: his state carries it
+(`mmo_players.cpp`: the others hide his copy in another area, and the discontinuity — an area changed, a move of more than
+20 m — makes them snap him across instead of sliding); an area-0 room under the ground is simply a place far below the
+street. Nothing else is replicated: each player's doors are his own.
+
+**What is installed** (`tools/re3/mods/places.json`; archives in `data/installers/vice-city-mods/`, a folder each with its
+`receipt.json`):
+
+- **Vice City Extended Features** v0.9.9.1 (bibidibabidibu; its interiors partly BlackStallionDX's; ModDB, the RAR 5
+  self-extracting archive read with bsdtar — three of its 4,897 files are unreadable to libarchive, none of them used):
+  its 11 new interiors — the Downtown police station, the Ocean Bar, the airport hotel's lobby, the Aloha bar, Mercedes'
+  house, the record shop, the cigar shop, the theatre, the golf club, the butcher's, and Scarface's house (a safe house) —;
+  its 16 safe houses for sale (Avery's house under the street, the docks apartment, the Washington hotel room, the Little
+  Havana house and apartment, the North Point hotel room — its rooms linked by their own doors —, the Ocean Beach and
+  Oceanic hotel rooms, the Vice Point flat, apartment 3C, the Standing Vice Point suite, Scarface's house, the Starfish
+  Island house, the Washington Beach penthouse; Oleta's and the Everglades' are on its new islands: left out with them)
+  and four it hides (Lance's apartment, a rooftop apartment, the construction tower's top, the airport hotel's room).
+  Left out: its gang wars and its empire (the owner), its people in the rooms (its scripts' actors), its diamond markers
+  (the game's pink markers instead), its new islands — "Brooks town" (`modloader/newIsland`: 70 MB, 2,158 buildings
+  and 3,092 patches of grass, its paths file disabled by the mod itself: an island without traffic or pedestrians, one
+  of its walls unreadable in the archive) and Gun Cay (`modloader/guncayisland`: 9.8 MB, 97 buildings) —: possible with
+  the same `SCENE` mechanism (their IDE, COL and IPL; `NUMBUILDINGS` to about 13,000), not done;
+- **Enterable Places** (Kurtis, GTAinside): Washington Mall's staircase, the Ocean Beach stilt houses, the North Point
+  Mall bookstore, Howlin' Pete's, the Downtown car showroom — buildings of the game opened: their models over the game's
+  and their collisions merged entry by entry into the game's archives (`tools/re3/places.py`: a mod's changed entries —
+  their geometry compared, not their bytes: each mod's archive is another tool's export — over the game's; Enterable
+  Places' and Washington Pizza's `washintn.col` merged); in "Places" of the teleport's map;
+- **the cutscenes' interiors** (Scrat's "Interiors", GameModding): seven doors into the game's own interiors;
+- **Buy New Safe House** (NotThatRedGuy, gtaall): the Marina Sands Hotel, $65,000 in the story (its sign moved 4 m from
+  the mod's spot, which Extended Features' Washington hotel door takes); **Easter Egg Safehouse** (Faizan Gaming,
+  LibertyCity, password `libertycity`): the room of the game's easter egg on a Downtown roof, a save point in it;
+- **Washington Pizza** (Orto Dogge, LibertyCity): the beta pizzeria restored (its model, dictionary, collision, and two
+  cull zones of its `cull.ipl` — the game's with its lines —), its counter a `food` place (health back, the missing health
+  in dollars); its seller, voices and Pizza Boy left out.
+
+**Weight** (the build `data/installers/vice-city-mods/build/2026-12-01-r41-places3`, against the r41 recipe's): +68.7 MB,
+about 32 MB compressed — the rooms' models and dictionaries in `models/orthros/world.img` (read as the game needs them;
+Extended Features' dictionaries lightened to 512 pixels and cut to the textures the rooms' models name: its shared
+`int_pack.txd` keeps 23 of its 192), `models/orthros/places.col` (1.26 MB, 0.5 MB compressed: read at the start, every
+room's collision), the data files a few tens of KB. This folder needs the engine with `revc-orthros-places.patch`: an
+older engine has no room for its buildings' definitions and dictionaries (`SIMPLEMODELSIZE`, `TXDSTORESIZE`: r39's stops
+in `CStreaming::Init2`) and reads neither its scene nor `places.dat`: install both together.
+
+**Checks** (`tools/re3/mmo-check.mjs`, a test server's copy of the version, 2026-12-01, a machine shared with heavy jobs
+of other projects — load 7 to 27, a frame every 1 to 5 s, and Chrome tabs killed by earlyoom when they took the
+server's memory):
+`--scenario freeplaces` — alone, the free mode: `places.dat` read, every place bought; for each of `PLACES` its first
+door gone through (the player put where the mod's script puts one who comes out, facing it, W held — at that frame
+rate the doors were taken with `placedoor`, the player put in them —), the room photographed at eye height
+(`view`, from the door's landing the way it turns the player), out by the door nearest (`placenear`); the places without
+doors photographed; Washington Pizza's counter (`placehealth`, then walked into); a new safe house's save point walked
+into — the game's save screen —, the game saved there, the page reloaded, "Continue": the player in that room; its icon
+on the radar and the pause menu's map (`radarBlips`, `menuBlips`); the teleport's map with the places. `--scenario
+places` — two players in the shared world (`--admins`): A goes through the door of Rosenberg's office (area 6) — B,
+5 m away, sees A's area 6 and A's copy hidden —, and out — B sees A by the door. Test commands (orthros_places.h):
+`placeat`, `placedoor`, `placenear`, `placein`, `placeowned`, `placehealth`; the debug state's `places` (doors gone
+through, saves opened, signs bought, meals; the area; why the player may not go through a door now).
+Passed on `-plus-r41` + this patch and the folder `2026-12-01-r41-places3`: `freeplaces` 19/19 in 811 s (Rosenberg's
+office and the Marina Sands Hotel in and out, the places without doors, the counter — health 120 back to 200, paid —,
+the docks apartment's save point: saved, reloaded, "Continue" in the room, its icon on the radar, 20 on the pause menu's
+map, the teleport's map with 60 markers: the game's 17 and the 43 places), `freesaves` 18/18 in 229 s (a save from the
+pause menu, kept, reloaded); `places` 9/9 in 207 s (the same engine, the folder before its textures' fix). Earlier runs
+(the same scenario, `PLACES` changed): Extended Features' Downtown police station, docks apartment and Avery's house
+under the street, the Easter egg's room, each in and out. Photographs: `data/proof/vice-city-places-2026-12-01/`. Found
+and fixed on the way: the
+game's dummies' pool full (its map uses them to the last: the rooms' chairs and tables are dynamic objects of the game's,
+`NUMDUMMIES`), the visible entities' list without a bound (above), the save points' objects as temporary objects (the
+game's managers took them back between the render lists: mission objects now, let go before each save), the ground
+test under the rooms' floors (above: the doors no longer ask the player not to be "in the air"), `work_buff` (above),
+and DXT pictures whose sides are not multiples of 4: the lightening halved Mercedes' house's 868 x 564 walls to
+434 x 282 and compressed them — WebGL refuses them, and librw's conversion for WebGL (`d3d_to_gl3`: a level allocated
+as width / 2 x height for DXT1, `flipDXT` writing whole 4 x 4 blocks) wrote past each one over the heap: `malloc`
+failed at the next scene loaded. `rwfiles.texture_resized` now makes a compressed texture's sides powers of two
+(`pow2_sides`, `texture_fixed`'s rule), and `places.py` remakes the textures `Texture.problems` finds in the rooms'
+dictionaries (Scarface's house's 4, Mercedes' 8), as the mods' vehicles' are. librw itself still overruns on such a
+picture (any game's or mod's): its fix (`gl3::getLevelSize` in 4 x 4 blocks for a compressed raster) belongs in a
+patch of `vendor/librw`, not made here.
+
 ### The profile
 
 The engine writes among the mounted game files, so the profile is every regular file under `/game` that is not a

@@ -286,6 +286,11 @@ and scales). Puppet transforms are applied every frame from the buffered states.
   is within that entity's removal radius (peds 51 m, vehicles 120 m ×1.5) → OWN give to the nearest such player; the
   local copy becomes a puppet (deleted later when out of our view). Never for law entities or mission entities.
 * Puppets beyond 300 m (or in another area) are deleted locally; they come back with the next state.
+* The mods' houses and interiors (docs/browser-ports.md, "Houses and interiors"; orthros_places.h): a door changes the
+  player's area as the game's interiors do — his state carries it, his copy is hidden on the clients in another area, and
+  the area changed (or a jump of more than 20 m: a room under the street) bumps his `life`, so the others snap him across.
+  Each player goes through his own doors; save points are not shown in a shared world (no saves there), every place is
+  bought.
 * OWNER received: owner = us → convert the puppet to a real entity (peds wander, cars `JoinCarWithRoadSystem` +
   cruise); owner = other → our real copy becomes a puppet; 255 → delete.
 * Entering a remote-owned empty car (or one with an ambient driver): claim it (and its occupants) optimistically

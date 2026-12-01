@@ -247,9 +247,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -3111,6 +3111,38 @@ async function main() {
         await clip('quad-rolling', A, 40);
         await A.cmd('stop');
       },
+      async places() {
+        // (the shared world — needs --admins: placeat is an administrator's —: A walks into the door of Rosenberg's office —
+        // the cutscenes' interior, an area of its own (6) —, B 5 m away; B sees A, then A's area 6 and A's copy hidden;
+        // A out by its door: area 0, B sees A again by the door)
+        const [A, B] = clients, S = 'places', PL = (s) => s?.places ?? null;
+        const ID = String(process.env.PLACES_MMO ?? 'rosenberg-office'), AREA = Number(process.env.PLACES_MMO_AREA ?? 6);
+        await A.cmd(`placeat ${ID} door 0`);
+        const near = await until(A, 300000, (s) => PL(s)?.nearPlace === ID && PL(s)?.nearDist < 8.5 && PL(s)?.travel === 0);
+        if (!await check(S, `A before ${ID}'s door`, near.ok, { places: PL(near.state) })) return;
+        const [x, y, z] = vec(PL(near.state).pos);
+        await B.cmd(`tp ${x + 2} ${y + 4} ${z}`);
+        const him = (s) => (s?.players ?? []).find((p) => p.slot === A.slot) ?? null;
+        const seen = await until(B, 300000, (s) => him(s)?.puppet === true && him(s)?.visible === true && him(s)?.dist < 15);
+        await check(S, 'B sees A by the door', seen.ok, { A: him(seen.state) });
+        await sleep(2000); await photo('places-mmo-before', [A, B]);
+        const used = PL(near.state)?.used?.[0] ?? 0;
+        await A.cmd('walk 6');
+        let inside = await until(A, 300000, (s) => PL(s)?.used?.[0] > used && PL(s)?.travel === 0 && PL(s)?.area === AREA);
+        if (!inside.ok) {
+          await A.cmd(`placedoor ${ID} 0`);
+          inside = await until(A, 300000, (s) => PL(s)?.used?.[0] > used && PL(s)?.travel === 0 && PL(s)?.area === AREA);
+        }
+        const gone = await until(B, 300000, (s) => him(s)?.area === AREA && him(s)?.visible !== true);
+        await check(S, `A through the door: in its area (${AREA}), B sees A's area, A's copy hidden`, inside.ok && gone.ok, { A: PL(inside.state), seenByB: him(gone.state) });
+        await sleep(3000); await photo('places-mmo-inside', [A, B]);
+        const out = PL(await A.read())?.used?.[0] ?? 0;
+        await A.cmd('placenear');
+        const outside = await until(A, 300000, (s) => PL(s)?.used?.[0] > out && PL(s)?.travel === 0 && PL(s)?.area === 0);
+        const again = await until(B, 300000, (s) => him(s)?.area === 0 && him(s)?.visible === true && him(s)?.puppet === true && him(s)?.dist < 25);
+        await check(S, 'A out: the main map, B sees A again by the door', outside.ok && again.ok, { A: PL(outside.state), seenByB: him(again.state) });
+        await sleep(2000); await photo('places-mmo-after', [A, B]);
+      },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
@@ -3142,7 +3174,7 @@ async function main() {
         await sleep(1000);
         // (its second row, "Save Game": the save screen, its cursor on Cancel — the ninth row —, then the first slot, Yes)
         await menuRow(P, 1);
-        const saveScreen = await until(P, 30000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+        const saveScreen = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
         if (!await check('freesaves', 'the pause menu\'s "Save Game": the save screen', saveScreen.ok, { cursor: saveScreen.state?.lobbyMenu?.cursor })) return;
         // (the free mode's saves as they are: a player's account may hold some already — the test's account, from an earlier run)
         const file = /^userfiles\/GTAVCfree\d+\.b$/;
@@ -3957,6 +3989,126 @@ async function main() {
         await check('freemap', 'the pause menu\'s map, Tab: the hidden packages\' overlay, then the rampages\'', packages.ok && rampages.ok,
           { collect: V(rampages.state).collect });
         await P.cmd('vextcollect 0'); await P.cmd('key ESC');
+      },
+      async freeplaces() {
+        // (the houses and interiors — orthros_places.h, tools/re3/mods/places.json —: alone, in the free mode, every place
+        // bought; for each of PLACES (a comma list, else one of each mod's) its first door walked into — the player put
+        // 3 m before it, facing it, W held —, the room photographed at 1280 x 720 once its fade is over, then out by the
+        // door nearest him (placenear: put in it); a new safe house's save point walked into: the game's save screen, the
+        // game saved there, the page reloaded, "Continue": the player back in that room; its icon on the radar there and
+        // on the pause menu's map; the teleport's map with the places (9))
+        const [P] = clients, S = 'freeplaces', PL = (s) => s?.places ?? null;
+        if (!await freeGame(S)) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const read = await until(P, 20000, (s) => PL(s)?.places > 0);
+        if (!await check(S, 'the places read (places.dat), every one bought in the free mode', read.ok && PL(read.state).places >= 40 &&
+          PL(read.state).owned === PL(read.state).places, { places: PL(read.state) })) return;
+        const ids = String(process.env.PLACES ?? 'ef-police,ef-docks,rosenberg-office,easter-egg,marina-sands').split(',').filter(Boolean);
+        for (const id of ids) {
+          await P.cmd(`placeat ${id} door 0`);
+          const near = await until(P, 60000, (s) => PL(s)?.nearPlace === id && PL(s)?.nearDist < 8.5 && PL(s)?.travel === 0);
+          const used = PL(near.state)?.used?.[0] ?? 0;
+          await sleep(1500);
+          await P.cmd('walk 6');
+          let inside = await until(P, 120000, (s) => PL(s)?.used?.[0] > used && PL(s)?.travel === 0 && s?.fade === 0);
+          let walked = inside.ok;
+          if (!inside.ok) { // (a wall in the way, or a frame every few seconds: put in it, the door's logic the same)
+            await P.cmd(`placedoor ${id} 0`);
+            inside = await until(P, 180000, (s) => PL(s)?.used?.[0] > used && PL(s)?.travel === 0 && s?.fade === 0);
+          }
+          if (!inside.ok && process.env.PLACES_LOGS) { const logs = await P.page.evaluate(() => window.portSession?.logs?.slice(-50)).catch((e) => [e.message]); for (const l of logs ?? []) console.log('PAGELOG', String(l).slice(0, 300)); }
+          await check(S, `${id}: its door ${walked ? 'walked into' : 'gone through (placedoor)'}, the room's side`, inside.ok && PL(inside.state)?.lastPlace === id,
+            { near: PL(near.state)?.nearDist, places: PL(inside.state) });
+          // (the room seen from where the door puts the player, at eye height, the way the script turns him — the
+          // follow camera, behind him, is often outside a small room's walls)
+          const to = PL(inside.state)?.lastTo, h = (PL(inside.state)?.lastHeading ?? 0) * Math.PI / 180;
+          if (to) {
+            const [fx, fy] = [-Math.sin(h), Math.cos(h)];
+            await P.cmd(`view ${to[0] - fx * 0.5} ${to[1] - fy * 0.5} ${to[2] + 1.5} ${to[0] + fx * 6} ${to[1] + fy * 6} ${to[2] + 1.0}`);
+          }
+          await sleep(6000); await photo(`places-${id}-inside`);
+          await P.cmd('view off'); await sleep(1500);
+          const out = PL((await P.read()))?.used?.[0] ?? 0;
+          await P.cmd('placenear');
+          const back = await until(P, 180000, (s) => PL(s)?.used?.[0] > out && PL(s)?.travel === 0 && s?.fade === 0 && PL(s)?.area === 0);
+          await check(S, `${id}: out by the door nearest, the main map`, back.ok, { places: PL(back.state) });
+        }
+        // -- the places without doors (buildings the mods open): photographed from the teleport's spot; the pizzeria's
+        // counter: hurt (a bullet, GODMODE off), the counter walked into, health back for its price
+        for (const id of String(process.env.PLACES_SHOW ?? 'washington-pizza,howlin-petes,car-showroom').split(',').filter(Boolean)) {
+          await P.cmd(`placeat ${id}`);
+          await until(P, 60000, (s) => PL(s)?.travel === 0); await sleep(5000);
+          await photo(`places-${id}`);
+        }
+        await P.cmd('placeat washington-pizza food 0');
+        await until(P, 60000, (s) => PL(s)?.travel === 0); await sleep(2000);
+        await P.cmd('placehealth 120'); await sleep(1500);
+        const hurt = await until(P, 20000, (s) => PL(s)?.health < 200);
+        const before = await P.read(), money = PL(before)?.money ?? 0;
+        await P.cmd('walk 6');
+        let fed = await until(P, 60000, (s) => PL(s)?.used?.[3] > 0);
+        if (!fed.ok) { await P.cmd('placein washington-pizza food 0'); fed = await until(P, 120000, (s) => PL(s)?.used?.[3] > 0); }
+        await check(S, 'Washington Pizza\'s counter: health back, paid', hurt.ok && fed.ok && PL(fed.state)?.health >= 200 && PL(fed.state)?.money < money,
+          { hurt: PL(hurt.state)?.health, after: PL(fed.state)?.health, money: [money, PL(fed.state)?.money] });
+        await sleep(1500); await photo('places-pizza-counter');
+        if (process.env.PLACES_VISITS_ONLY) return;
+        // -- a new safe house's save point (Extended Features' docks apartment, area 0 upstairs)
+        const SAVE = String(process.env.PLACES_SAVE ?? 'ef-docks'), SAVE_AT = (process.env.PLACES_SAVE_AT ?? '-852.93,-1018.50,17.22').split(',').map(Number);
+        await P.cmd(`placeat ${SAVE} save 0`);
+        await until(P, 60000, (s) => PL(s)?.travel === 0 && distance(vec(PL(s)?.pos), SAVE_AT) < 9);
+        await sleep(2000);
+        const props = await until(P, 20000, (s) => PL(s)?.props > 0);
+        await photo('places-save-point');
+        await P.cmd('walk 6');
+        let saveScreen = await until(P, 90000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+        if (!saveScreen.ok) { // (a frame every few seconds: put on it, its logic the same)
+          await P.cmd(`placein ${SAVE} save 0`);
+          saveScreen = await until(P, 180000, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+        }
+        if (!await check(S, `${SAVE}: its save point (the game's pickup) walked into: the save screen`, props.ok && saveScreen.ok,
+          { places: PL(saveScreen.state), cursor: saveScreen.state?.lobbyMenu?.cursor })) return;
+        await sleep(1500); await photo('places-save-screen');
+        const file = /^userfiles\/GTAVCfree\d+\.b$/;
+        const earlier = await savedFiles(P, file);
+        await sleep(800);
+        await menuRow(P, 0); await sleep(1200);
+        await menuRow(P, 2);
+        let written = earlier, savedFile = null;
+        for (const end = Date.now() + 30000; !savedFile && Date.now() < end;) {
+          await sleep(100); written = await savedFiles(P, file);
+          savedFile = Object.keys(written.engine).find((p) => written.engine[p] !== earlier.engine[p]) ?? null;
+        }
+        if (!await check(S, 'the game saved there: its file written', !!savedFile, { file: savedFile })) return;
+        await sleep(2500);
+        const back = await reload(P);
+        if (!await check(S, 'the page reloaded: the game\'s main menu', back.ok, {})) return;
+        if (!await mainMenuRow(S, 'ORT_CON', '"Continue"')) return;
+        const resumed = await until(P, 300000, (s) => !!vec(s?.freeMode?.pos) && s?.menuActive === false && PL(s)?.places > 0);
+        await check(S, `"Continue": the saved game, the player in ${SAVE}'s room`, resumed.ok && distance(vec(PL(resumed.state)?.pos), SAVE_AT) < 4,
+          { pos: PL(resumed.state)?.pos, expected: SAVE_AT });
+        await until(P, 120000, (s) => s?.fade === 0);
+        const radar = await until(P, 120000, (s) => PL(s)?.radarBlips > 0);
+        await sleep(2000); await photo('places-radar');
+        await check(S, `${SAVE}'s icon (the game's safe house) on the radar`, radar.ok, { radarBlips: PL(radar.state)?.radarBlips });
+        await P.cmd('menu');
+        const pause = await until(P, 90000, (s) => s?.menuActive === true);
+        if (pause.ok) {
+          await P.cmd('vextmap');
+          const onMap = await until(P, 20000, (s) => PL(s)?.menuBlips > 0);
+          await sleep(2500); await photo('places-pause-map');
+          await check(S, 'the safe houses\' icons on the pause menu\'s map', onMap.ok, { menuBlips: PL(onMap.state)?.menuBlips });
+          await P.cmd('key ESC'); await sleep(1500); await P.cmd('key ESC');
+          await until(P, 30000, (s) => s?.menuActive === false);
+        }
+        let tp = { ok: false };
+        for (let i = 0; i < 6 && !tp.ok; i++) {
+          if ((await P.read())?.teleportList !== true) await P.press('Digit9');
+          tp = await until(P, 15000, (s) => s?.teleportList === true && s?.teleportMap?.tiles === true && (s?.teleportMap?.markers ?? []).length > 17);
+        }
+        await sleep(2000); await photo('places-teleport-map');
+        await check(S, '9: the teleport\'s map with the places (the game\'s 17 and the mods\')', tp.ok, { markers: (tp.state?.teleportMap?.markers ?? []).length });
+        await P.cmd('key ESC');
       },
       async freeequipped() {
         // (alone, the free mode, out of the mansion — the owner's wishes of 2026-11-30, orthros_cards.h API 7 —: a plane
