@@ -205,7 +205,10 @@
 //               --mods-car made beside the player swimming off Ocean Beach, boarded with the enter key, driven - W held,
 //               its speed read -, photographed, left (a jet-ski's rider astride: its photographs)
 //   freewater   (alone) the water far off photographed at noon from places of the bay and the sea (MMO_WATER_SPOTS;
-//               MMO_WATER_AB=1: each place with the water's wrap left to the state - waterwrap 0, as before - then set)
+//               MMO_WATER_AB=1: each place with the water's wrap left to the state - waterwrap 0, as before - then set),
+//               then from above (MMO_WATER_VIEWS: fixed cameras over the bay, as the owner saw it from a roof); no WebGL
+//               draw fetching vertices past its buffers meanwhile (tools/check/webgl-ranges.mjs: the 3D immediate draws -
+//               the far water - read the 2D ones' vertices before librw-im3d-vao.patch, each GPU showing it its own way)
 //   storysaveanywhere (alone) the story saved anywhere from its pause menu (orthros_extras.h, SavingAnywhere): the game
 //               completed at 100 % loaded as the story's first save; "Save Game" refused on a mission; out in a street
 //               (swimtp, the mission's flag let go), saved over that first slot; the page reloaded, "Load Game": the player
@@ -228,7 +231,8 @@
 //     [--admins <test server's admins.json>]
 //     [--lang en|en,fr (one per player, the last for the rest)] [--skin <model>] [--weapon 26] [--car 130] [--exit-key f] [--width 480 --height 300] [--discard]
 // --discard: the pages' rasterizer discarded but for the photographs (the swim's scenes: the sea under SwiftShader drew a
-// frame every few seconds, slower than the checks' waits).
+// frame every few seconds, slower than the checks' waits). MMO_GL=vulkan: drawn by Mesa's software Vulkan (lavapipe)
+// instead of SwiftShader (tools/bench/port-perf.mjs): a second GPU, for what WebGL leaves to the GPU.
 // --admins: every player made an admin of the test server (its <mmo dir>/admins.json, re-read by the server) before
 // it joins; never the live server's. Without it, the admin checks are skipped. A QA account the test server does not
 // know (its accounts made anew) is replaced by a new one.
@@ -239,7 +243,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { v8LogArgs } from '../dev/v8-logs.mjs';
 import { decodePng } from '../../src/gfx/codecs/png.js';
-import { addProbe, noMultisampling } from '../bench/port-perf.mjs';
+import { addProbe, noMultisampling, glFlags, glEnv } from '../bench/port-perf.mjs';
+import { addWebglRanges, readWebglRanges } from '../check/webgl-ranges.mjs';
 
 export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'combatp', 'combatv', 'away', 'aim', 'stars', 'population', 'world', 'garage', 'vehicles', 'dressing', 'scroll', 'inventory', 'arsenal', 'godmode']);
 /** Scenarios run only when named (not in `all`): crowd (3 players or more), perks (a new character), speedometer, freemode,
@@ -589,7 +594,9 @@ async function main() {
   }
 
   const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ headless: true, channel: 'chromium', args: v8LogArgs(['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+  // (MMO_GL=vulkan: Mesa's software Vulkan, lavapipe, instead of SwiftShader - a second GPU's answers, tools/bench/port-perf.mjs)
+  const glMode = process.env.MMO_GL ?? 'swiftshader';
+  const browser = await chromium.launch({ headless: true, channel: 'chromium', ...(glMode === 'swiftshader' ? {} : { env: { ...process.env, ...glEnv(glMode) } }), args: v8LogArgs(['--no-sandbox', ...glFlags(glMode),
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...(process.env.MMO_CDP_PORT ? [`--remote-debugging-port=${process.env.MMO_CDP_PORT}`] : []), ...(process.env.MMO_JS_FLAGS ? [`--js-flags=${process.env.MMO_JS_FLAGS}`] : [])]) });
   const heartbeat = setInterval(async () => {
     const line = [];
@@ -695,6 +702,9 @@ async function main() {
       // (render: its WebGL draws and the engine's work a frame measured; MMO_RENDER_DISCARD=1 draws nothing — the CPU's
       // cost alone, many frames a second —, no photographs then)
       if (o.scenarios.includes('render')) await addProbe(c.page, { discard: RENDER_DISCARD });
+      // (freewater: the draws that fetch vertices past their buffers counted - answered differently by each GPU,
+      // tools/check/webgl-ranges.mjs -)
+      if (o.scenarios.includes('freewater')) await addWebglRanges(c.page);
       // (--discard: the pages' WebGL rasterizer discarded - the scenes' logic at the frame rate of the engine's own work,
       // not of this server's software GPU -, drawn again for each photograph; tools/bench/port-perf.mjs's way)
       if (o.discard) await c.page.addInitScript(() => {
@@ -5023,10 +5033,27 @@ async function main() {
             await P.cmd('waterwrap 0'); await sleep(5000); await photo(`freewater-${x}_${y}_${h}-before`);
             await P.cmd('waterwrap 1'); await sleep(5000);
           }
-          await photo(`freewater-${x}_${y}_${h}`);
+          await photo(`freewater-${x}_${y}_${h}`, clients, 90000);
           shots += there.ok ? 1 : 0;
+          console.log('WEBGL RANGES', `${x},${y}`, JSON.stringify(await readWebglRanges(P.page)));
         }
         await check('freewater', 'the water photographed from each place (at noon)', shots === spots.length, { shots, spots: spots.length });
+        // (from above: the camera fixed over the bay - "view", orthros_render.cpp -, the whole bay far water)
+        const views = (process.env.MMO_WATER_VIEWS ?? '-378,-560,55,-800,-500,5;-160,-620,45,150,-560,5').split(';').filter(Boolean).map((t) => t.split(',').map(Number));
+        for (const [vx, vy, vz, tx, ty, tz] of views) {
+          await P.cmd(`view ${vx} ${vy} ${vz} ${tx} ${ty} ${tz}`);
+          // (fixed, then the scene streamed in - nothing requested over three looks -, a few frames drawn: 0-3 a second here)
+          await until(P, 60000, (s) => s?.render?.view === true);
+          let calm = 0;
+          await until(P, 90000, (s) => { calm = s?.render?.streaming?.requested === 0 ? calm + 1 : 0; return calm >= 3; });
+          await sleep(6000);
+          await photo(`freewater-view-${vx}_${vy}_${vz}`, clients, 90000);
+          console.log('WEBGL RANGES', `view ${vx},${vy},${vz}`, JSON.stringify(await readWebglRanges(P.page)));
+        }
+        if (views.length) await P.cmd('view off');
+        const ranges = await readWebglRanges(P.page);
+        await check('freewater', 'no WebGL draw fetches vertices past its buffers (each GPU answers those its own way)', ranges && ranges.draws > 0 && ranges.outOfRange === 0,
+          ranges ? { draws: ranges.draws, outOfRange: ranges.outOfRange, errors: ranges.errors, faults: ranges.faults, first: ranges.first.slice(0, 3) } : { audit: 'missing' });
       },
       async freepara() {
         // (one page, the free mode: the parachute as the owner plays it (orthros_parachute.cpp) — out of a helicopter in
