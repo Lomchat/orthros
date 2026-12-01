@@ -1371,6 +1371,13 @@ on top of `-plus-r40`'s (2026-12-01), with `build/2026-12-01-r40-jetpack/` (`jet
 built: `freejetpack` 19/20 (its last wait, the sea, missed at 0 fps — the photograph shows him in the water, the
 flames out), `freesaves` 17/17; the session's `jetpack` with two players 10/10.
 
+`revc-web-e312f97-plus-r42` adds `revc-orthros-places.patch` (houses and interiors from data — `data/orthros/places.dat`
+written by `tools/re3/places.py`: doors with the game's pink marker, interiors, safehouses with their save point and
+icons, the teleport map's "Places"; all bought in the free mode, for sale in the story, open in the shared world; a
+collision past 55,000 bytes read into a buffer of its size) on top of `-plus-r41`'s (2026-12-01), with
+`build/2026-12-01-r41-places3/` (`places.json`, models 7500-7566; DXT sides kept multiples of 4 by
+`rwfiles.texture_resized`). Checked as built: `freeplaces` 24/24, `freesaves` 17/17, `freevehicles` 12/12.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -2010,7 +2017,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r41` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r42` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
