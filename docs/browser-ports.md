@@ -1344,6 +1344,12 @@ made from them and the radar icons of the Remastered HUD out of the recipe; the 
 (the garage scrolled to its end and closed), `freemap` 7/7, `freesaves` 17/17; `loadmodes` stopped at the load's
 confirmation, "Yes" chosen, its last Enter lost (45 fps then: the test's key timing).
 
+`revc-web-e312f97-plus-r38` adds `revc-orthros-more-weapons.patch` (Orthros' thrown weapons colliding as their base
+weapon's projectile — the RGD-5, the remote charges went through the ground —) on top of `-plus-r37`'s (2026-12-01),
+with 19 more weapons from the data (types 100-118, models 6552-6570; icons drawn in the game's style by `weapons.py`):
+`build/2026-12-01-r35-more-weapons/`. Checked as built: `moreweapons` 10/10 (two players), `freenewweapons` 14/14,
+`freesaves` 17/17.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -1930,7 +1936,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r37` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r38` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
