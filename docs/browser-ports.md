@@ -3479,6 +3479,72 @@ every one of the 146 driven.
 to 512 pixels as its dictionary is past 1.5 MB), the seven far models (+0.9 MB), the textures taken for the others, San
 Andreas' environment maps in the generic dictionary (+131 KB).
 
+#### Boats
+
+The owner (2026-12-01): the boats of LibertyCity's Vice City category "Boats and motorboats" — and more good ones —,
+added beside the game's twelve (its ten and Vice City Stories' Violator and Yola), none twice. `tools/re3/mods/boats.json`
+(the recipe's `include`), made by the more cars' tool (`tools/re3/more_cars.py`: a fragment's `name` — its source and
+files, `orthros-boats.col` —, its numbers' range `ids` — 7300 to 7399 —, its `extensions`; a boat's own handling line,
+"% NAME" and its 14 figures, the mod's `boatLine` or its base's; `sound`; `dropUnused`; `frameAt`), from the archives in
+`data/installers/vice-city-mods/libertycity-*` (their receipts; README "The folders of the session boats"). Thirteen,
+the GARAGE's "Boats" tab (25 boats with the game's):
+
+| Number | Model | Name (en / fr) | From (badge) | Made to replace | Handling, colours | Traffic, role |
+|---|---|---|---|---|---|---|
+| 7300 | speedgv | Pegassi Speeder | GTA V | speeder | its README's lines | leisure boats |
+| 7301 | jetmaxgv | Shitzu Jetmax | GTA V | jetmax | its README's | leisure boats |
+| 7302 | predgv | Police Predator / Predator de police | GTA V | predator | its README's | the Predator's role, patrols |
+| 7303 | squalo4 | Grotti Squalo | GTA IV | squalo | its README's | leisure boats |
+| 7304 | floater | Floater | GTA IV | dinghy | its README's | leisure boats |
+| 7305 | dinghy4 | Nagasaki Dinghy | GTA IV | coastg | its README's | work boats |
+| 7306 | reefer4 | Reefer | GTA IV | reefer | its README's ("Fishing boat") | work boats |
+| 7307 | reefpol | Police Reefer / Reefer de police | Mod (Reefer Police Boat Pack, its "release style") | predator | the Reefer's, its pack's line | the Predator's role, patrols |
+| 7308 | jetski | Jet-ski | Mod (Kawasaki Scooter, 2003) | dinghy | the Dinghy's, lighter and quicker; ridden astride | leisure boats |
+| 7309 | yacht | Yacht | Mod | tropic | the Tropic's, 9 t | leisure boats |
+| 7310 | cartagen | Cartagena Delight | Mod | tropic | the Tropic's, 8 t | leisure boats |
+| 7311 | salaunch | Launch | SA (MVL) | — | its XML's | none (San Andreas' military launch) |
+| 7312 | lcsferry | Ferry | LCS (MVL) | — | its XML's, 25.5 t | none |
+
+PotatodeSal78's GTA V and GTA IV conversions (the first seven) give their handling, boat line and colours in their
+README: taken as they are. Their textures share four 1024-pixel ones (`generic_detail2`…): each dictionary halved to 512
+(DXT, mipmaps: the tool's rule past 1.5 MB). Each boat's collision is its mod's (the Launch's in its model), the Police
+Reefer's the Predator's fitted to its body. Left out: the PS2 Predator and Reefer (the game's two, coloured as on the
+PS2), Squalo 2.0 Beta (the game's Squalo with its beta textures) and the "GTA 4" Speeder (beside GTA V's: the same
+boat), the 2004 ferry "Fähre" (beside LCS's), the Kraken submarine (its archive's inner zip is encrypted), the Bugatti Sang
+Bleu speedboat (a solid RAR libarchive does not read; the mods' tools read every archive with it), the pack's two other
+Police Reefers (its beta livery, and a coast guard one: the same boat). The pack's coast guard Reefer and the Fähre are
+kept in the installers with the others compared.
+
+`mods.py`'s check: a boat's collision is its hull's, its masts, arches and radars above it — the game's own: the
+Marquis' 0.18 of its height, the Rio's 0.26, the Predator's 0.49 —: its height checked from 0.15, every other axis from
+0.6 as before. The Police Reefer's `copnu` is nowhere (its far model untextured); the LCS ferry's dictionary carried a
+car's textures too (wheels, badges), their small mipmaps ones the engine refuses: left out (`dropUnused`).
+
+`revc-orthros-boats.patch` (2026-12-01) applies after `-plus-r37`'s thirty-eight patches (its tests' tree): the
+models' numbers to 7400 (`config.h`'s `MODELINFOSIZE`, `mods.py`'s `MODEL_LIMIT`: the parachute at 7200, the boats at
+7300); an added boat's engine sound its `sound`'s (`cAudioManager::ProcessBoatEngine` chose by the model: an added
+boat — Vice City Stories' two too — had none); an added boat with the Predator's role plays its part (`CBoat`: its
+chase of a wanted player, its guns, its radar — `VEHICLE_ROLE`) and patrols in its place one time in two
+(`CCarCtrl::GenerateOneRandomCar`'s police boat: `PatrolModel`, asked of the streaming otherwise); a jet-ski — a boat
+whose IDE's anims name a motorbike's riding group, `bikes` here — ridden astride as Orthros' quads are
+(`OrthrosExtras::IsJetSki`, `QuadRiderAnims`/`QuadRiderDrive`: the riding pose, leaning into the turns; `CPed`'s boat
+getting on and `AddInCarAnims`); its seat, made for a rider standing (0.7 m over the saddle), put on the saddle by the
+tool (`frameAt`: `ped_frontseat` at 0, -0.6, 0.95).
+
+The mods' folder: `build/2026-12-01-r38-boats/` (main's recipe at `-plus-r38`). Its weight: 324.6 MB → 348.0 MB
+(+23.4 MB; compressed about +10.7 MB), all in `models/orthros/vehicles.img`, read as the game needs a boat — the two
+yachts 7.3 and 5.0 MB of it raw (their models 4.1 and 3.9 MB), the seven GTA IV and V boats 1.1 to 1.7 MB each;
+read at the start: their collisions (+63 KB) and data lines (a few KB). Checked on dev builds (scratch server,
+SwiftShader, 1280 × 720) with that folder: `mmo-check --scenario freeboats` (the GARAGE's boats' tab, its 25 cards and
+their pictures; the Pegassi Speeder, the Grotti Squalo and the jet-ski each made beside the player swimming off Ocean
+Beach, boarded with the enter key, driven — 15, 19 and 10 km/h within the check's window at a frame or two a second —
+and left; the jet-ski's rider astride, a motorbike's pose: one page a boat, a page's next boat met its last one's deck),
+`--scenario modsvehicles --mods-car predgv` 7/7 (B makes the Police Predator, A sees it: model 7302), `freesaves`
+17/17, `freepictures` 11/11 (the GARAGE's 263 pictures, the boats' among them, read back);
+`data/proof/vice-city-boats-2026-12-01/`. Not checked in the browser: the police boats met in a chase (wanted at sea:
+`PatrolModel` as the patrol cars', a model number read differently), the boats in the traffic (their IDE class, as
+the game's), the sounds (headless: none heard), the other ten driven.
+
 ### The profile
 
 The engine writes among the mounted game files, so the profile is every regular file under `/game` that is not a

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Orthros' Vice City: the vehicles added to the game from mods (docs/browser-ports.md, "More cars") — the tool of
-the mods' recipe fragment tools/re3/mods/more-cars.json ("tool": "more_cars"), called by tools/re3/mods.py build when
-the recipe includes it.
+"""Orthros' Vice City: the vehicles added to the game from mods (docs/browser-ports.md, "More cars", "Boats") — the
+tool of the mods' recipe fragments tools/re3/mods/more-cars.json and boats.json ("tool": "more_cars"), called by
+tools/re3/mods.py build when the recipe includes them. A fragment's `name` names its source and its files ("more-cars"
+by default), its `ids` [first, past the last] bounds its numbers ([1, 6500] by default), its `extensions` go to the
+mods' list.
 
 The fragment says, for each added vehicle, the mod archive it comes from (an installer folder of
 data/installers/vice-city-mods/ and its receipt's sha256), the files in it, the Vice City vehicle the mod was made to
@@ -13,13 +15,15 @@ default.ide and carcols.dat), writes into a new scratch folder
   models/<model>.dff, .txd            the vehicles' models (San Andreas' parts renamed as Vice City names them, its light
                                       materials made plain, its embedded collision taken out) and texture dictionaries
                                       (as the game reads them: rwfiles.txd_for_game)
-  models/coll/orthros-more-cars.col   their collisions (COL1): the mod's own, San Andreas' embedded COL3 converted, else
+  models/coll/orthros-<name>.col      their collisions (COL1): the mod's own, San Andreas' embedded COL3 converted, else
                                       the replaced vehicle's fitted to the new body's box
-  models/orthros-more-cars-generic.txd  the textures other games keep in a shared dictionary (San Andreas' vehicle.txd):
+  models/orthros-<name>-generic.txd   the textures other games keep in a shared dictionary (San Andreas' vehicle.txd):
                                       laid over the game's generic one (TEXDICTION), found by any model lacking them
 
 and returns the part of the recipe mods.py merges: sources, files, texdictions, images, vehicles (added — IDE fields,
-handling lines, colours as the game palette's nearest, names, kind, extension, sound, notes, role and patrol).
+handling lines — a boat's own "%" line too, its base's with `boat`'s figures over it —, colours as the game palette's
+nearest, names, kind, extension, sound — `sound`, else its role's, else the replaced vehicle's —, notes, role and
+patrol), extensions.
 
 The archives are untrusted data: read with the system's libarchive into memory, nothing in them executed; the models
 rewritten only through a RenderWare chunk parser. The same inputs give the same files (no time, no randomness).
@@ -239,10 +243,11 @@ class Game:
             off, size = struct.unpack_from('<II', d, 32 * i)
             self.dir[d[32 * i + 8:32 * i + 32].split(b'\0')[0].decode('latin-1').lower()] = (off, size)
         self.cols = {e['name'].lower(): e for e in read_cols(open(self.path('models/coll/vehicles.col'), 'rb').read())}
-        self.handling = {}
+        self.handling, self.boat_handling = {}, {}
         for line in open(self.path('data/handling.cfg'), encoding='latin-1'):
             w = line.split()
             if w and line[0] not in ';!$%' and len(w) >= 33: self.handling[w[0]] = w
+            if w and w[0] == '%' and len(w) >= 16: self.boat_handling[w[1]] = w  # (a boat's own: "% NAME …")
         self.ide = {}
         sec = None
         for line in open(self.path('data/default.ide'), encoding='latin-1'):
@@ -314,6 +319,18 @@ def handling_line(v, game):
     if 'com' in h: setf(5, h['com'][0]); setf(6, h['com'][1]); setf(7, h['com'][2])
     return ' '.join(w[:33])
 
+def boat_line(v, game):
+    """A boat's own handling line ("% NAME" and its 14 figures: thrust, aquaplaning, resistance…): the mod's own
+    (`boatLine`, its figures), else its base's (the boat its main line comes from, or `boatBase`), each of `boat`
+    {index from 0: value} put over it."""
+    h = v.get('handling', {})
+    figures = h['boatLine'].split() if 'boatLine' in h else game.boat_handling[h.get('boatBase', h.get('base'))][2:16]
+    assert len(figures) == 14, (v['model'], figures)
+    w = ['%', v['handlingName']] + figures
+    for i, x in h.get('boat', {}).items():
+        w[2 + int(i)] = str(x)
+    return '\t'.join(w)
+
 def nearest(game, rgb):
     """The game palette's colour nearest an RGB one (its index)."""
     return min(range(len(game.colours)), key=lambda i: sum((game.colours[i][k] - rgb[k]) ** 2 for k in range(3)))
@@ -332,6 +349,9 @@ def fragment(spec, installers, game_base, out, only=()):
     """Writes the vehicles' files into `out` (new) and returns the recipe's part (mods.py merges it)."""
     game = Game(game_base)
     out = str(out)
+    # (the fragment's name — its source's, its files' —, its numbers' range: the more cars' by default)
+    name = spec.get('name', 'more-cars')
+    lo, hi = spec.get('ids', [1, 6500])
     if os.path.exists(out) and os.listdir(out): sys.exit(f'{out} is not empty')
     os.makedirs(os.path.join(out, 'models/coll'), exist_ok=True)
     sources = {}
@@ -343,7 +363,7 @@ def fragment(spec, installers, game_base, out, only=()):
         if only and v['model'] not in only: continue
         m = v['model']
         assert len(m) <= 19 and m == m.lower() and m not in models, m
-        assert v['id'] not in ids and 0 < v['id'] < 6500, v['id']
+        assert v['id'] not in ids and lo <= v['id'] < hi, v['id']
         assert len(v['key']) <= 7 and v['key'] not in keys, v['key']
         assert len(v['handlingName']) <= 13 and v['handlingName'] not in hnames, v['handlingName']
         ids.add(v['id']); models.add(m); keys.add(v['key']); hnames.add(v['handlingName'])
@@ -359,6 +379,13 @@ def fragment(spec, installers, game_base, out, only=()):
         for ren in v.get('renameFrames', []):
             for i in range(len(dff.frames)):
                 if dff.name(i) == ren[0]: dff.rename(i, ren[1])
+        # (a frame put elsewhere in its parent's space — `frameAt` {name: [x, y, z]}: the jet-ski's seat, made for a
+        # rider standing, lowered onto its saddle for one astride)
+        for fname, pos in v.get('frameAt', {}).items():
+            i = next(i for i in range(len(dff.frames)) if dff.name(i) == fname)
+            st = dff.clump.find(0xE)[0].kids[0]
+            data = bytearray(st.data); struct.pack_into('<3f', data, 4 + 56 * i + 36, *pos); st.data = bytes(data)
+            dff.frames[i]['pos'] = tuple(pos)
         dff_bytes = dff.bytes()
         txd_bytes = rw.txd_for_game(s.get(v['txd']), trim=True)
         wanted = dff.wanted_textures()  # (its materials' and their environment maps')
@@ -376,6 +403,13 @@ def fragment(spec, installers, game_base, out, only=()):
         candidates += [(k, data) for k, data in sorted(s.members.items()) if k.lower().endswith('.txd') and k.lower() != own_txd]
         candidates += [(f"the game's {n}.txd", (lambda n=n: game.model(n + '.txd'))) for n in game.vehicle_txds if n not in stems]
         txd_bytes, taken, missing = rw.txd_completed(txd_bytes, wanted, game.generic | set(generic), candidates)
+        if v.get('dropUnused'):
+            # (the textures its model never names left out — the LCS ferry's dictionary carries a car's too, its wheels'
+            # and badges', their small mipmaps ones the engine refuses)
+            t = rw.Txd(txd_bytes)
+            for tex in [x for x in t.textures if x.name.lower() not in wanted]:
+                t.remove(tex.name)
+            txd_bytes = t.bytes()
         if taken:
             print(f"{m}: " + '; '.join(f'{n} from {w}' for n, w in taken))
         open(os.path.join(out, 'models', m + '.dff'), 'wb').write(dff_bytes)
@@ -411,12 +445,13 @@ def fragment(spec, installers, game_base, out, only=()):
         cc = cc[:8]
         # (the mods' recipe: its kind — what it is — and its extension — where it comes from — the fragment's, the
         # colours the game palette's nearest — the mods' carcols.dat is the game's with the added lines)
-        added.append({'model': m, 'id': v['id'], 'image': 'vehicles', 'dff': f'more-cars:models/{m}.dff', 'txd': f'more-cars:models/{m}.txd',
-                      'col': {'from': 'more-cars:models/coll/orthros-more-cars.col', 'name': m}, 'ide': ', '.join(line[3:]),
-                      'handling': [handling_line(v, game)] + ([v['bikeLine']] if v.get('bikeLine') else []),
+        added.append({'model': m, 'id': v['id'], 'image': 'vehicles', 'dff': f'{name}:models/{m}.dff', 'txd': f'{name}:models/{m}.txd',
+                      'col': {'from': f'{name}:models/coll/orthros-{name}.col', 'name': m}, 'ide': ', '.join(line[3:]),
+                      'handling': [handling_line(v, game)] + ([v['bikeLine']] if v.get('bikeLine') else []) +
+                                  ([boat_line(v, game)] if kind == 'boat' else []),
                       'carcols': ' '.join(f'{nearest(game, p[:3])},{nearest(game, p[3:])}' for p in cc),
                       'name': {'en': v['name'][0], 'fr': v['name'][1]}, 'kind': v['kind'], 'extension': v['extension'],
-                      'sound': v.get('role') or v['ide'], 'notes': ','.join(v.get('notes', [])),
+                      'sound': v.get('sound') or v.get('role') or v['ide'], 'notes': ','.join(v.get('notes', [])),
                       **({'role': v['role'], 'patrol': bool(v.get('patrol'))} if v.get('role') else {}),
                       'texturesFrom': [],  # (its dictionary completed here already)
                       **({'texturesNowhere': v['texturesNowhere']} if v.get('texturesNowhere') else {}),
@@ -424,18 +459,20 @@ def fragment(spec, installers, game_base, out, only=()):
                       # halved to it, DXT with mipmaps — a car seldom covers 400 pixels of the screen)
                       **({'txdResize': {'size': 512, 'dxt': True, 'mips': True}} if len(txd_bytes) > 1500000 else {})})
         print(f"{v['id']} {m:10s} {len(dff_bytes) // 1024:6d} KB dff {len(txd_bytes) // 1024:6d} KB txd  {v['name'][0]}")
-    open(os.path.join(out, 'models/coll/orthros-more-cars.col'), 'wb').write(b''.join(cols))
+    open(os.path.join(out, f'models/coll/orthros-{name}.col'), 'wb').write(b''.join(cols))
     used = sorted({v['source'] for v in spec['vehicles'] if not only or v['model'] in only})
-    part = {'sources': {'more-cars': {'folder': os.path.abspath(out), 'tool': 'more_cars',
+    part = {'sources': {name: {'folder': os.path.abspath(out), 'tool': 'more_cars',
                                       'archives': {k: {'archive': os.path.relpath(sources[k].path, installers),
                                                        'sha256': spec['sources'][k]['sha256'],
                                                        'page': spec['sources'][k].get('page')} for k in used}}},
             'images': [{'name': 'vehicles', 'files': []}],
             'vehicles': {'added': added}}
+    if spec.get('extensions'):  # (the packs and games its vehicles come from: mods.py's extensions)
+        part['extensions'] = spec['extensions']
     if generic:
         chunks = [generic[n][0] for n in sorted(generic)]
-        open(os.path.join(out, 'models/orthros-more-cars-generic.txd'), 'wb').write(txd_of(chunks, list(generic.values())[0][1]))
-        part['files'] = [{'from': 'more-cars:models/orthros-more-cars-generic.txd', 'to': 'models/orthros/more-cars-generic.txd'}]
-        part['texdictions'] = ['MODELS\\ORTHROS\\MORE-CARS-GENERIC.TXD']
+        open(os.path.join(out, f'models/orthros-{name}-generic.txd'), 'wb').write(txd_of(chunks, list(generic.values())[0][1]))
+        part['files'] = [{'from': f'{name}:models/orthros-{name}-generic.txd', 'to': f'models/orthros/{name}-generic.txd'}]
+        part['texdictions'] = [f'MODELS\\ORTHROS\\{name.upper()}-GENERIC.TXD']
     print(f'{len(added)} vehicles in {out}')
     return part

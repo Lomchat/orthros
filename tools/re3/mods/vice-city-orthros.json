@@ -7,7 +7,8 @@
   "new-weapons.json",
   "vext-tuning.json",
   "vext-vehicles.json",
-  "vext-peds.json"
+  "vext-peds.json",
+  "boats.json"
  ],
  "sources": {
   "hd-effects": {

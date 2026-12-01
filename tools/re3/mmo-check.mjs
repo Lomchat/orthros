@@ -193,6 +193,9 @@
 //   loadmodes   (alone) the load menus for both modes (orthros_extras.h, LoadPress): the main menu's "Load Game" - its
 //               selector switched to Free Mode - loads a free game, its pause menu's "Start New Game", "Load Game" - the
 //               selector opened on Free Mode, switched to Story Mode - a story game (the saves made by vextstoryseed [free])
+//   freeboats   (alone) the mods' boats (tools/re3/mods/boats.json): the GARAGE's boats' tab photographed, then each of
+//               --mods-car made beside the player swimming off Ocean Beach, boarded with the enter key, driven - W held,
+//               its speed read -, photographed, left (a jet-ski's rider astride: its photographs)
 //   freewater   (alone) the water far off photographed at noon from places of the bay and the sea (MMO_WATER_SPOTS;
 //               MMO_WATER_AB=1: each place with the water's wrap left to the state - waterwrap 0, as before - then set)
 //   storysaveanywhere (alone) the story saved anywhere from its pause menu (orthros_extras.h, SavingAnywhere): the game
@@ -236,9 +239,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -266,7 +269,7 @@ const RIFLES = 5, HEAVY = 7, M4 = 26, MINIGUN = 33;
 // (the weapons added on 2026-12-01 — tools/re3/mods/new-weapons.json, types 100 to 118 —: the owner's list, then GTA V's)
 const MORE_WEAPONS = Object.freeze(['mosin', 'ak74', 'akms', 'aks74u', 'aps', 'makarov', 'rpd', 'tt33', 'pkp', 'rgd5', 'bayonet', 'appistol',
   'assaultshotgun', 'combatpistol', 'heavyshotgun', 'heavysniper', 'marksmanpistol', 'specialcarbine', 'vintagepistol']);
-const EMERGENCY = 12, HELICOPTERS = 16, PLANES = 17, MELEE = 1; // (the garage's ambulances and fire trucks', helicopters', planes' tabs; the arsenal's melee weapons')
+const EMERGENCY = 12, BOATS = 15, HELICOPTERS = 16, PLANES = 17, MELEE = 1; // (the garage's ambulances and fire trucks', helicopters', planes' tabs; the arsenal's melee weapons')
 /** Places of Vice City the scenarios use (a test tool's knowledge of the game it checks — never the runtime's). */
 export const PLACES = Object.freeze({
   hotel: [233.5, -1278.45, 11.0],     // the Ocean View hotel's door, Ocean Drive (new characters start here)
@@ -3842,6 +3845,71 @@ async function main() {
         await survey('a Sabre\'s tuning', tuneOf, inCar.ok ? await until(P, 120000, (s) => garageOf(s)?.view === 'tuning' && !!tuneOf(s)?.survey) : inCar);
         await P.press('Digit1');
         await P.cmd('cardssurvey off');
+      },
+      async freeboats() {
+        // (one page, the free mode: the mods' boats — tools/re3/mods/boats.json —: the GARAGE's boats' tab photographed,
+        // page by page; then each of --mods-car made beside the player swimming off Ocean Beach, boarded with the enter
+        // key, driven — W held: its speed read —, photographed, left; a jet-ski's rider astride, a motorbike's pose)
+        const [P] = clients, meter = (s) => s?.speedometer ?? null, swim = (s) => s?.swim ?? null;
+        if (!await freeGame('freeboats')) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        await P.cmd('garageview grid'); await sleep(500);
+        await P.page.mouse.move(4, 4);
+        await P.press('Digit1');
+        const open = await until(P, 60000, (s) => garageOf(s)?.open === true && garageOf(s)?.view === 'grid' && garageOf(s)?.pictures?.shown > 0);
+        let tab = open;
+        for (let i = 0; i < 4 && open.ok && garageOf(tab.state)?.tab !== BOATS; i++) {
+          const g = garageOf(await P.read());
+          await mouseOn(P, g, g.tabs[BOATS]); await P.page.mouse.down(); await sleep(300); await P.page.mouse.up();
+          tab = await until(P, 20000, (s) => garageOf(s)?.tab === BOATS);
+        }
+        const shown = await until(P, 120000, (s) => garageOf(s)?.tab === BOATS && garageOf(s).pictures.shown > 0 && garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        await P.page.mouse.move(4, 4); await sleep(800); await photo('boats-garage-tab');
+        const first = (garageOf(shown.state)?.cards ?? []).map((c) => c[0]);
+        // (the tab's next page: the wheel)
+        await P.page.mouse.move(640, 420); await P.page.mouse.wheel(0, 500); await sleep(1500);
+        const second = await until(P, 120000, (s) => garageOf(s).pictures.shownReady === garageOf(s).pictures.shown);
+        await P.page.mouse.move(4, 4); await sleep(800); await photo('boats-garage-tab-2');
+        const cards = [...new Set([...first, ...(garageOf(second.state)?.cards ?? []).map((c) => c[0])])];
+        await check('freeboats', 'the GARAGE\'s boats\' tab: the game\'s, VCS\'s and the added boats, their pictures made',
+          shown.ok && (o.modsCar ? String(o.modsCar).split(',').every((m) => cards.includes(m)) : true), { cards });
+        await P.press('Digit1'); await until(P, 20000, (s) => garageOf(s)?.open === false);
+        let k = 0;
+        for (const model of String(o.modsCar ?? '').split(',').filter(Boolean)) {
+          // (in the water — again while the last boat's deck holds him —, 80 m from the last one; the model read first:
+          // minutes here for a boat of a few MB)
+          let swimming = { ok: false };
+          for (let i = 0; i < 3 && !swimming.ok; i++) {
+            await P.cmd(`swimtp ${offset(SWIM.sea, 80 * k, 0, 2).join(' ')}`);
+            swimming = await until(P, 60000, (s) => swim(s)?.mode === 'surface');
+          }
+          k++;
+          await P.cmd(`garagespawn ${model}`);
+          const made = await until(P, 300000, (s) => garageOf(s)?.last?.model === model && garageOf(s)?.last?.ok === true && garageOf(s).last.here > 0);
+          if (!await check('freeboats', `${model} made beside the player, in the water`, made.ok, { last: garageOf(made.state)?.last })) continue;
+          const index = garageOf(made.state).last.index;
+          let inside = { ok: false };
+          for (let i = 0; i < 4 && !inside.ok; i++) { await P.cmd('key F'); inside = await until(P, 40000, (s) => meter(s)?.model === index); }
+          await sleep(2500); await photo(`boats-${model}-aboard`, [P], 90000);
+          // (driven in a small window — a frame every few seconds at 1280 x 720 here —, photographed at 1280 x 720)
+          await P.page.setViewportSize({ width: 480, height: 300 });
+          await P.page.keyboard.down('w');
+          const moving = await until(P, 240000, (s) => meter(s)?.model === index && meter(s).actual > 8);
+          await P.page.setViewportSize({ width: o.width, height: o.height });
+          const u0 = (await P.read())?._page?.updates ?? 0;
+          await until(P, 60000, (s) => (s?._page?.updates ?? 0) >= u0 + 3);
+          await photo(`boats-${model}-driven`, [P], 90000);
+          await P.page.keyboard.up('w');
+          await check('freeboats', `${model}: boarded with the enter key, W held drives it on the water`, inside.ok && moving.ok,
+            { meter: meter(moving.state ?? inside.state) });
+          await P.page.keyboard.down('s');
+          await until(P, 90000, (s) => (meter(s)?.actual ?? 99) < 3);
+          await P.page.keyboard.up('s');
+          let out = { ok: false };
+          for (let i = 0; i < 5 && !out.ok; i++) { await P.cmd('key F'); out = await until(P, 60000, (s) => meter(s)?.model === -1); }
+          await check('freeboats', `out of ${model}`, out.ok, { meter: meter(out.state) });
+        }
       },
       async freemap() {
         // (one page, the free mode, out of the mansion: the game's own map everywhere — the radar's tiles, its disc, its

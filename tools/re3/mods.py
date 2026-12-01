@@ -335,9 +335,15 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
         module = importlib.import_module(recipe['tool'])
         if not tools:
             module.check(recipe, installers)
-            # (its added models' numbers and names, without making them: check_models sees every fragment's)
-            return {'vehicles': {'added': module.models(recipe)}} if hasattr(module, 'models') else {}
-        out = SCRATCH / 'tools' / recipe['tool']
+            # (its added models' numbers and names, without making them: check_models sees every fragment's; its
+            # extensions)
+            part = {'vehicles': {'added': module.models(recipe)}} if hasattr(module, 'models') else {}
+            if recipe.get('extensions'):
+                part['extensions'] = recipe['extensions']
+            return part
+        # (its scratch folder: the fragment's name — two fragments of one tool, the more cars and the boats —, else
+        # the tool's)
+        out = SCRATCH / 'tools' / (recipe.get('name') or recipe['tool'])
         if out.exists():
             shutil.rmtree(out)
         out.mkdir(parents=True)
@@ -383,8 +389,9 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
 
 # ---------------------------------------------------------------- the models' numbers
 # (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it,
-# revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057)
-MODEL_LIMIT = 7200
+# revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057 -, revc-orthros-boats.patch
+# again: the parachute at 7200 and up, the boats at 7300 and up)
+MODEL_LIMIT = 7400
 
 
 def added_models(recipe):
@@ -736,10 +743,13 @@ def vehicle_problems(folder, game, engine=None):
             if not all(math.isfinite(c) for c in box):
                 add('collision', 'bounds not finite')
             elif bmin[0] < bmax[0]:
-                # (against its body, or its chassis alone: a helicopter's rotors are parts of its body)
+                # (against its body, or its chassis alone: a helicopter's rotors are parts of its body; a boat's
+                # collision is its hull's, its masts, arches and radars above it — the game's own: the Marquis' 0.18 of
+                # its height, the Rio's 0.26, the Predator's 0.49)
                 for k, axis in enumerate('xyz'):
                     cs = cmax[k] - cmin[k]
-                    if not any(0.6 <= cs / max(hi[k] - lo[k], 1e-3) <= 1.6 for lo, hi in boxes):
+                    low = 0.15 if kind == 'boat' and axis == 'z' else 0.6
+                    if not any(low <= cs / max(hi[k] - lo[k], 1e-3) <= 1.6 for lo, hi in boxes):
                         add('collision', f'{axis}: {cs:.2f} m against the body\'s {bmax[k] - bmin[k]:.2f}')
         out += problems
     return out

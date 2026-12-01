@@ -1,0 +1,786 @@
+{
+ "about": "Vice City — Orthros Edition's boats (docs/browser-ports.md, \"Boats\"): a fragment of the mods' recipe (tools/re3/mods/vice-city-orthros.json's include), made by the more cars' tool, tools/re3/more_cars.py, from the archives below — added beside the game's twelve, none twice. Numbers kept for good: saves and shared worlds hold them.",
+ "tool": "more_cars",
+ "name": "boats",
+ "ids": [
+  7300,
+  7400
+ ],
+ "extensions": [
+  [
+   "gtav",
+   "GTA V",
+   "GTA V",
+   "GTA V",
+   "GTA V"
+  ],
+  [
+   "gtaiv",
+   "GTA IV",
+   "GTA IV",
+   "GTA IV",
+   "GTA IV"
+  ]
+ ],
+ "sources": {
+  "speeder-gtav": {
+   "folder": "libertycity-240813-pegassi-speeder-from-gta-5",
+   "file": "pegassi-speeder-iz-gta-5_1786357904_216095.zip",
+   "sha256": "48e814bc3aac2c7bbbf181f57bd7dd74644653571c4226dfb804d75fd0f1d20b",
+   "page": "https://libertycity.net/files/gta-vice-city/240813-pegassi-speeder-from-gta-5.html"
+  },
+  "jetmax-gtav": {
+   "folder": "libertycity-246636-shitzu-jetmax-from-gta-5",
+   "file": "shitzu-jetmax-iz-gta-5_1793707650_604054.zip",
+   "sha256": "43ec5ae1ea0f060a5b319cb042790b605749bf259135f66e90ebd9c31eaabd74",
+   "page": "https://libertycity.net/files/gta-vice-city/246636-shitzu-jetmax-from-gta-5.html"
+  },
+  "predator-gtav": {
+   "folder": "libertycity-241625-police-predator-from-gta-5",
+   "file": "police-predator-iz-gta-5_1787856291_904711.zip",
+   "sha256": "b793317af375ff3aa6fa2f2ec2725b40388d1594f268021ec090a15b6b5a3395",
+   "page": "https://libertycity.net/files/gta-vice-city/241625-police-predator-from-gta-5.html"
+  },
+  "squalo-gtaiv": {
+   "folder": "libertycity-245482-grotti-squalo-from-gta-iv",
+   "file": "grotti-squalo-iz-gta-4_1792659825_854711.zip",
+   "sha256": "a6f151e14b43d42f31a173292d28de90e8c5d6b81cf03feb3e188e17263e93e3",
+   "page": "https://libertycity.net/files/gta-vice-city/245482-grotti-squalo-from-gta-iv.html"
+  },
+  "floater-gtaiv": {
+   "folder": "libertycity-244845-the-floater-from-gta-iv",
+   "file": "floater-iz-gta-4_1792141929_778084.zip",
+   "sha256": "285de48bcf507afb96680d7d13ea4d97ddd553f602d7977934dc520635567581",
+   "page": "https://libertycity.net/files/gta-vice-city/244845-the-floater-from-gta-iv.html"
+  },
+  "dinghy-gtaiv": {
+   "folder": "libertycity-244528-nagasaki-dinghy-from-gta-iv",
+   "file": "nagasaki-dinghy-iz-gta-4_1791804545_210465.zip",
+   "sha256": "c49b041c5f15e653b532d3179d86d8009c5136ab1df7e62cd55a3913d096880b",
+   "page": "https://libertycity.net/files/gta-vice-city/244528-nagasaki-dinghy-from-gta-iv.html"
+  },
+  "reefer-gtaiv": {
+   "folder": "libertycity-242647-reefer-from-gta-4",
+   "file": "reefer-iz-gta-4_1789014765_226366.zip",
+   "sha256": "96daadce0ed0a6a7d0826a527ab876a0fb06ee2fb7aa0933137a0bf24dd82790",
+   "page": "https://libertycity.net/files/gta-vice-city/242647-reefer-from-gta-4.html"
+  },
+  "reefer-police": {
+   "folder": "libertycity-227895-reefer-police-boat-pack",
+   "file": "reefer-police-boat-pack_1756122809_286262.7z",
+   "sha256": "4404f5f5b94411fffd692a82fa9d92c4c2194267c713d298f0d546bf62e48dea",
+   "page": "https://libertycity.net/files/gta-vice-city/227895-reefer-police-boat-pack.html"
+  },
+  "jetski": {
+   "folder": "libertycity-40992-kawasaki-scooter",
+   "file": "1336790511_scooterdinghy.rar",
+   "sha256": "718483a87760228aad0eb194b45aad94db686fc68c604bb66f4ad078a9c495d5",
+   "page": "https://libertycity.net/files/gta-vice-city/40992-kawasaki-scooter.html"
+  },
+  "yacht": {
+   "folder": "libertycity-63688-yacht",
+   "file": "1377691127_yacht.zip",
+   "sha256": "66a346c20ebeea5ff6abba8a947840fb85c3fdc0e1c58fcbba468e1d44041711",
+   "page": "https://libertycity.net/files/gta-vice-city/63688-yacht.html"
+  },
+  "cartagena": {
+   "folder": "libertycity-145152-cartagena-delight-luxury-yacht",
+   "file": "1600172619_1599225998_cdly.rar",
+   "sha256": "a6c703740a1cacdf9dca346766177617dc4aa9849c1150eb0a978ce9a12c4b61",
+   "page": "https://libertycity.net/files/gta-vice-city/145152-cartagena-delight-luxury-yacht.html"
+  },
+  "launch-sa": {
+   "folder": "libertycity-117379-launch-mvl",
+   "file": "1527039753_launch.rar",
+   "sha256": "df684684833fe24eb1b9b8a0c23d982bbea6174a7d8788c762260563fb9f3910",
+   "page": "https://libertycity.net/files/gta-vice-city/117379-launch-mvl.html"
+  },
+  "ferry-lcs": {
+   "folder": "libertycity-110739-ferry-lcs-mvl",
+   "file": "1508187542_ferry-lcs.zip",
+   "sha256": "2f057738dead041dfd3fde86f78a005d429eb6d77dcd734c5e16b668a801474b",
+   "page": "https://libertycity.net/files/gta-vice-city/110739-ferry-lcs-mvl.html"
+  }
+ },
+ "vehicles": [
+  {
+   "id": 7300,
+   "model": "speedgv",
+   "extension": "gtav",
+   "key": "SPEEDGV",
+   "handlingName": "SPEEDERGV",
+   "source": "speeder-gtav",
+   "dff": "speeder.dff",
+   "txd": "speeder.txd",
+   "col": "speeder.col",
+   "ide": "speeder",
+   "name": [
+    "Pegassi Speeder",
+    "Pegassi Speeder"
+   ],
+   "class": "leisureboat",
+   "freq": 4,
+   "dims": [
+    3.2,
+    10.0,
+    2.2
+   ],
+   "sound": "speeder",
+   "handling": {
+    "line": "SPEEDER 2200.0 3.2 10.0 2.2 0.0 0.4 0.0 22 1.7 14.0 0.65 5 190.0 2.5 R P 0.04 0.01 0 20.0 1.3 3.0 0.7 0.39 30000 0.10 0.5 2.0 0.0 880004 0 1",
+    "boatLine": "0.93 0.5 0.5 12.0 0.70 -0.5 3.0 0.7 0.995 0.999 0.85 0.98 0.96 4.6"
+   },
+   "colourIndices": [
+    [
+     0,
+     16
+    ],
+    [
+     4,
+     20
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     35
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     50,
+     35
+    ],
+    [
+     73,
+     3
+    ],
+    [
+     4,
+     3
+    ]
+   ],
+   "origin": "GTA V",
+   "kind": "boat"
+  },
+  {
+   "id": 7301,
+   "model": "jetmaxgv",
+   "extension": "gtav",
+   "key": "JETMXGV",
+   "handlingName": "JETMAXGV",
+   "source": "jetmax-gtav",
+   "dff": "jetmax.dff",
+   "txd": "jetmax.txd",
+   "col": "jetmax.col",
+   "ide": "jetmax",
+   "name": [
+    "Shitzu Jetmax",
+    "Shitzu Jetmax"
+   ],
+   "class": "leisureboat",
+   "freq": 4,
+   "dims": [
+    2.7,
+    12.3,
+    1.9
+   ],
+   "sound": "jetmax",
+   "handling": {
+    "line": "CUPBOAT 2700.0 2.7 12.3 1.9 0.0 0.0 0.0 11 3.20 16.0 0.60 5 190.0 3.0 R P 0.02 0.03 0 24.0 0.50 5.5 0.2 0.35 48000 0.10 0.05 0.05 0.0 880004 0 1",
+    "boatLine": "0.50 0.6 0.9 9.0 0.80 -1.0 4.0 0.92 0.998 0.998 0.87 0.96 0.97 4.1"
+   },
+   "colourIndices": [
+    [
+     36,
+     13
+    ]
+   ],
+   "origin": "GTA V",
+   "kind": "boat"
+  },
+  {
+   "id": 7302,
+   "model": "predgv",
+   "extension": "gtav",
+   "key": "PREDGV",
+   "handlingName": "PREDATORGV",
+   "source": "predator-gtav",
+   "dff": "VC/predator.dff",
+   "txd": "VC/predator.txd",
+   "col": "predator.col",
+   "ide": "predator",
+   "name": [
+    "Police Predator",
+    "Predator de police"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "dims": [
+    4.1,
+    12.9,
+    3.8
+   ],
+   "role": "predator",
+   "patrol": true,
+   "notes": [
+    "siren"
+   ],
+   "handling": {
+    "line": "PREDATOR 2200.0 4.1 12.9 3.8 0.0 0.0 0.0 14 2.00 13.0 0.52 5 190.0 1.7 R P 0.02 0.00 0 24.0 1.40 1.0 0.2 0.33 40000 0.10 0.40 0.50 0.0 80004 0 1",
+    "boatLine": "0.79 0.35 0.6 8.0 0.60 -1.9 4.0 0.8 0.999 0.998 0.85 0.98 0.97 4.0"
+   },
+   "colourIndices": [
+    [
+     46,
+     1
+    ]
+   ],
+   "origin": "GTA V",
+   "kind": "boat"
+  },
+  {
+   "id": 7303,
+   "model": "squalo4",
+   "extension": "gtaiv",
+   "key": "SQUAL4",
+   "handlingName": "SQUALO4",
+   "source": "squalo-gtaiv",
+   "dff": "squalo.dff",
+   "txd": "squalo.txd",
+   "col": "squalo.col",
+   "ide": "squalo",
+   "name": [
+    "Grotti Squalo",
+    "Grotti Squalo"
+   ],
+   "class": "leisureboat",
+   "freq": 4,
+   "dims": [
+    4.0,
+    12.3,
+    3.1
+   ],
+   "sound": "squalo",
+   "handling": {
+    "line": "SQUALO 2200.0 4.0 12.3 3.1 0.0 0.0 0.0 14 3.30 14.0 0.53 5 190.0 3.0 R P 0.03 0.05 0 24.0 0.50 6.0 0.2 0.33 60000 0.10 0.05 0.05 0.0 880004 0 1",
+    "boatLine": "0.50 1.1 0.2 9.0 0.80 1.2 4.0 0.90 0.998 0.999 0.89 0.975 0.97 4.1"
+   },
+   "colourIndices": [
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     1
+    ],
+    [
+     16,
+     34
+    ],
+    [
+     46,
+     53
+    ],
+    [
+     35,
+     0
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     73,
+     53
+    ],
+    [
+     4,
+     46
+    ]
+   ],
+   "origin": "GTA IV",
+   "kind": "boat"
+  },
+  {
+   "id": 7304,
+   "model": "floater",
+   "extension": "gtaiv",
+   "key": "FLOATER",
+   "handlingName": "FLOATER",
+   "source": "floater-gtaiv",
+   "dff": "dinghy.dff",
+   "txd": "dinghy.txd",
+   "col": "dinghy.col",
+   "ide": "dinghy",
+   "name": [
+    "Floater",
+    "Floater"
+   ],
+   "class": "leisureboat",
+   "freq": 4,
+   "dims": [
+    2.0,
+    6.8,
+    1.7
+   ],
+   "sound": "dinghy",
+   "handling": {
+    "line": "DINGHY 1100.0 2.0 6.8 1.7 0.0 0.0 0.0 15 1.10 1.20 0.65 5 190.0 1.2 R P 0.16 0.14 0 30.0 1.05 3.2 0.2 0.12 5000 3.50 0.45 0.65 0.0 880004 0 1",
+    "boatLine": "0.75 0.80 0.35 5.0 0.28 -0.6 3.0 0.94 0.993 0.997 0.90 0.96 0.96 3.0"
+   },
+   "colourIndices": [
+    [
+     0,
+     1
+    ],
+    [
+     35,
+     0
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     20,
+     0
+    ],
+    [
+     50,
+     35
+    ],
+    [
+     46,
+     1
+    ],
+    [
+     14,
+     0
+    ],
+    [
+     72,
+     0
+    ]
+   ],
+   "origin": "GTA IV",
+   "kind": "boat"
+  },
+  {
+   "id": 7305,
+   "model": "dinghy4",
+   "extension": "gtaiv",
+   "key": "DINGHY4",
+   "handlingName": "DINGHY4",
+   "source": "dinghy-gtaiv",
+   "dff": "coastg.dff",
+   "txd": "coastg.txd",
+   "col": "coastg.col",
+   "ide": "coastg",
+   "name": [
+    "Nagasaki Dinghy",
+    "Nagasaki Dinghy"
+   ],
+   "class": "workerboat",
+   "freq": 4,
+   "dims": [
+    3.0,
+    7.5,
+    2.0
+   ],
+   "sound": "coastg",
+   "handling": {
+    "line": "COASTGRD 1200.0 3.0 7.5 2.0 0.0 0.0 0.0 15 1.70 4.50 0.75 5 190.0 1.6 R P 0.05 0.015 0 24.0 1.0 3.2 0.2 0.18 10000 3.20 0.10 2.20 0.0 880004 0 1",
+    "boatLine": "0.50 0.65 0.5 8.0 0.60 -0.3 3.0 0.7 0.996 0.998 0.85 0.97 0.96 3.0"
+   },
+   "colourIndices": [
+    [
+     2,
+     35
+    ],
+    [
+     14,
+     53
+    ],
+    [
+     73,
+     43
+    ],
+    [
+     43,
+     15
+    ],
+    [
+     35,
+     0
+    ],
+    [
+     46,
+     35
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "origin": "GTA IV",
+   "kind": "boat"
+  },
+  {
+   "id": 7306,
+   "model": "reefer4",
+   "extension": "gtaiv",
+   "key": "REEFER4",
+   "handlingName": "REEFER4",
+   "source": "reefer-gtaiv",
+   "dff": "reefer.dff",
+   "txd": "reefer.txd",
+   "col": "reefer.col",
+   "ide": "reefer",
+   "name": [
+    "Reefer",
+    "Reefer"
+   ],
+   "class": "workerboat",
+   "freq": 4,
+   "dims": [
+    4.7,
+    13.2,
+    7.0
+   ],
+   "sound": "reefer",
+   "notes": [
+    "fishing"
+   ],
+   "handling": {
+    "line": "REEFER 5000.0 4.7 13.2 7.0 0.0 0.0 0.0 24 -1.20 18.0 0.35 5 190.0 0.7 R P 0.02 0.02 0 25.0 1.0 3.5 0.2 0.38 25000 0.10 0.3 0.2 0.0 80004 0 1",
+    "boatLine": "0.35 0.6 0.0 2.0 0.20 -0.9 3.5 0.5 0.998 0.995 0.85 0.98 0.96 4.0"
+   },
+   "colourIndices": [
+    [
+     51,
+     1
+    ],
+    [
+     1,
+     51
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     43,
+     34
+    ],
+    [
+     3,
+     34
+    ],
+    [
+     34,
+     16
+    ],
+    [
+     73,
+     16
+    ]
+   ],
+   "origin": "GTA IV",
+   "kind": "boat"
+  },
+  {
+   "id": 7307,
+   "model": "reefpol",
+   "extension": "mods",
+   "key": "REEFPOL",
+   "handlingName": "REEFERPOL",
+   "source": "reefer-police",
+   "dff": "Reeler Police Boat GTA VC/Grand Theft Auto Vice City/Release Style/predator.dff",
+   "txd": "Reeler Police Boat GTA VC/Grand Theft Auto Vice City/Release Style/predator.txd",
+   "ide": "predator",
+   "name": [
+    "Police Reefer",
+    "Reefer de police"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "role": "predator",
+   "patrol": true,
+   "notes": [
+    "siren"
+   ],
+   "handling": {
+    "line": "PREDATOR 5000.0 3.5 7.0 4.0 0.0 0.0 0.0 15 -1.50 15.0 0.45 5 190.0 0.7 R P 0.02 0.02 0 25.0 1.0 3.0 0.2 0.38 25000 0.10 0.1 0.0 0.0 80004 0 1",
+    "boatBase": "REEFER"
+   },
+   "dims": [
+    3.5,
+    7.0,
+    4.0
+   ],
+   "colourIndices": [
+    [
+     46,
+     1
+    ]
+   ],
+   "origin": "Vice City",
+   "kind": "boat",
+   "texturesNowhere": [
+    "copnu"
+   ]
+  },
+  {
+   "id": 7308,
+   "model": "jetski",
+   "extension": "mods",
+   "key": "JETSKI",
+   "handlingName": "JETSKI",
+   "source": "jetski",
+   "dff": "dinghy.dff",
+   "txd": "dinghy.txd",
+   "col": "vehicles2.col",
+   "ide": "dinghy",
+   "anims": "bikes",
+   "name": [
+    "Jet-ski",
+    "Jet-ski"
+   ],
+   "class": "leisureboat",
+   "freq": 3,
+   "dims": [
+    1.3,
+    3.6,
+    1.2
+   ],
+   "sound": "dinghy",
+   "handling": {
+    "line": "JETSKI 350.0 1.3 3.6 1.2 0.0 0.0 -0.1 16 3.50 4.0 1.00 5 160.0 1.8 R P 0.07 0.01 0 35.0 1.0 4.5 0.2 0.12 8000 3.50 0.1 0.7 0.0 880004 0 1",
+    "boatBase": "DINGHY",
+    "boat": {
+     "0": 0.85,
+     "3": 6.0
+    }
+   },
+   "colourIndices": [
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     5,
+     1
+    ]
+   ],
+   "origin": "2003",
+   "kind": "boat",
+   "frameAt": {
+    "ped_frontseat": [
+     0.0,
+     -0.6,
+     0.95
+    ]
+   }
+  },
+  {
+   "id": 7309,
+   "model": "yacht",
+   "extension": "mods",
+   "key": "YACHT",
+   "handlingName": "YACHT",
+   "source": "yacht",
+   "dff": "Yacht/tropic.dff",
+   "txd": "Yacht/tropic.txd",
+   "col": "Yacht/tropic.col",
+   "ide": "tropic",
+   "name": [
+    "Yacht",
+    "Yacht"
+   ],
+   "class": "leisureboat",
+   "freq": 2,
+   "sound": "tropic",
+   "handling": {
+    "base": "TROPIC",
+    "mass": 9000,
+    "value": 250000
+   },
+   "baseColours": "tropic",
+   "origin": "2013",
+   "kind": "boat"
+  },
+  {
+   "id": 7310,
+   "model": "cartagen",
+   "extension": "mods",
+   "key": "CARTAGE",
+   "handlingName": "CARTAGENA",
+   "source": "cartagena",
+   "dff": "FILES/tropic.dff",
+   "txd": "FILES/tropic.txd",
+   "col": "FILES/tropic.col",
+   "ide": "tropic",
+   "name": [
+    "Cartagena Delight",
+    "Cartagena Delight"
+   ],
+   "class": "leisureboat",
+   "freq": 2,
+   "sound": "tropic",
+   "handling": {
+    "base": "TROPIC",
+    "mass": 8000,
+    "value": 220000
+   },
+   "baseColours": "tropic",
+   "origin": "2020",
+   "kind": "boat"
+  },
+  {
+   "id": 7311,
+   "model": "salaunch",
+   "extension": "sa",
+   "key": "SALAUNC",
+   "handlingName": "LAUNCH",
+   "source": "launch-sa",
+   "dff": "MVL/Launch.7z/launch.dff",
+   "txd": "MVL/Launch.7z/launch.txd",
+   "ide": "predator",
+   "name": [
+    "Launch",
+    "Launch"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "dims": [
+    4.0,
+    12.0,
+    3.0
+   ],
+   "sound": "predator",
+   "handling": {
+    "line": "LAUNCH 2200.0 4.0 12.0 3.0 0.0 0.0 0.0 14 2.30 15.0 0.58 5 190.0 1.7 R P 0.05 0.01 0 24.0 1.0 3.0 0.2 0.33 40000 0.10 0.1 0.0 0.0 880004 0 1",
+    "boatLine": "0.50 0.65 0.5 8.0 0.60 -0.3 3.0 0.7 0.996 0.998 0.85 0.96 0.96 3.0"
+   },
+   "colourIndices": [
+    [
+     46,
+     1
+    ],
+    [
+     7,
+     1
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     89,
+     1
+    ],
+    [
+     79,
+     1
+    ]
+   ],
+   "origin": "GTA San Andreas",
+   "kind": "boat"
+  },
+  {
+   "id": 7312,
+   "model": "lcsferry",
+   "extension": "lcs",
+   "key": "LCSFERR",
+   "handlingName": "FERRY",
+   "source": "ferry-lcs",
+   "dff": "Ferry.7z/ferry.dff",
+   "txd": "Ferry.7z/ferry.TXD",
+   "col": "Ferry.7z/ferry.col",
+   "ide": "tropic",
+   "name": [
+    "Ferry",
+    "Ferry"
+   ],
+   "class": "ignore",
+   "freq": 0,
+   "dims": [
+    6.4,
+    12.0,
+    5.0
+   ],
+   "sound": "tropic",
+   "handling": {
+    "line": "FERRY 25500.0 6.4 12.0 5.0 0.0 0.0 0.0 20 2.20 12.0 0.45 5 190.0 1.4 F P 0.05 0.01 0 24.0 1.8 3.0 0.2 0.33 73000 0.10 0.1 0.0 0.0 80004 0 1",
+    "boatLine": "0.35 1.6 0.0 3.0 0.2 -1.9 3.5 0.8 0.998 0.995 0.85 0.985 0.96 4.0"
+   },
+   "colourIndices": [
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     16
+    ],
+    [
+     1,
+     22
+    ],
+    [
+     1,
+     35
+    ],
+    [
+     1,
+     44
+    ],
+    [
+     1,
+     53
+    ],
+    [
+     1,
+     57
+    ]
+   ],
+   "origin": "GTA Liberty City Stories",
+   "kind": "boat",
+   "dropUnused": true
+  }
+ ]
+}

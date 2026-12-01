@@ -1,0 +1,218 @@
+diff --git a/src/audio/AudioLogic.cpp b/src/audio/AudioLogic.cpp
+index 98b957ed..a4d5d3a0 100644
+--- a/src/audio/AudioLogic.cpp
++++ b/src/audio/AudioLogic.cpp
+@@ -3814,7 +3814,11 @@ cAudioManager::ProcessBoatEngine(cVehicleParams& params)
+ 		uint8 BaseVol;
+ 		uint32 BaseFreq;
+ 
++#ifdef ORTHROS_EXTRAS
++		switch(OrthrosMods::SoundModel(boat->GetModelIndex())) { // (an added boat's engine: the boat its sound names)
++#else
+ 		switch(boat->GetModelIndex()) {
++#endif
+ 		case MI_RIO:
+ 			freqModificator = 490;
+ 			volModificator = 60;
+diff --git a/src/control/CarCtrl.cpp b/src/control/CarCtrl.cpp
+index 8fb09fa2..f5d24989 100644
+--- a/src/control/CarCtrl.cpp
++++ b/src/control/CarCtrl.cpp
+@@ -308,9 +308,20 @@ CCarCtrl::GenerateOneRandomCar()
+ 		bBoatGenerated = true;
+ 		if (carClass == COPS) {
+ 			carModel = MI_PREDATOR;
++#ifdef ORTHROS_EXTRAS
++			// (an added police boat — the Predator's role, patrolling: orthros_vehicles.h — one time in two when one is
++			// loaded, asked for otherwise)
++			if (CGeneral::GetRandomNumber() & 1) {
++				const int32 patrol = OrthrosExtras::PatrolModel(MI_PREDATOR);
++				if (patrol >= 0)
++					carModel = patrol;
++				else
++					OrthrosExtras::RequestPatrolModel(MI_PREDATOR, STREAMFLAGS_DEPENDENCY);
++			}
++#endif
+ 			carClass = COPS_BOAT;
+-			if (!CStreaming::HasModelLoaded(MI_PREDATOR)) {
+-				CStreaming::RequestModel(MI_PREDATOR, STREAMFLAGS_DEPENDENCY);
++			if (!CStreaming::HasModelLoaded(carModel)) {
++				CStreaming::RequestModel(carModel, STREAMFLAGS_DEPENDENCY);
+ 				return;
+ 			}
+ 		}
+diff --git a/src/core/config.h b/src/core/config.h
+index c5978cf1..bf9a94d5 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -16,7 +16,8 @@ enum Config {
+ #ifdef ORTHROS_EXTRAS
+ 	// (+ Orthros' weapons' models, 6500-6699 past the game's: data/orthros/weapons.dat; Vice Extended's tuning parts and new
+ 	// wheels at 7000 - 7057, ModelIndices.h)
+-	MODELINFOSIZE = 7200, // (Vice Extended's vehicles at 7100 - 7103: tools/re3/mods/vext-vehicles.json)
++	MODELINFOSIZE = 7400, // (Vice Extended's vehicles at 7100 - 7103: tools/re3/mods/vext-vehicles.json; the mods' parachute at
++	                      // 7200 and up, their boats at 7300 and up: tools/re3/mods/boats.json)
+ #else
+ 	MODELINFOSIZE = 6500,	// 4900 on PS2
+ #endif
+diff --git a/src/extras/orthros_aircraft.cpp b/src/extras/orthros_aircraft.cpp
+index 0a33e1dd..73a90e3c 100644
+--- a/src/extras/orthros_aircraft.cpp
++++ b/src/extras/orthros_aircraft.cpp
+@@ -589,12 +589,40 @@ SetPlaneState(CVehicle *veh, float engine, float nozzles)
+ 	s->nozzles = s->nozzlesTarget = Clamp(nozzles, 0.0f, 1.0f);
+ }
+ 
+-// ---------------------------------------------------------------- the quads' riders
++// ---------------------------------------------------------------- the quads' riders (and the jet-skis')
+ static AssocGroupId QuadGroup(CVehicle *veh);
++
++// (a motorbike's riding group its IDE's anims name, or -1)
++static int32
++BikeGroupNamed(const CVehicle *veh)
++{
++	CVehicleModelInfo *mi = (CVehicleModelInfo *)CModelInfo::GetModelInfo(((CVehicle *)veh)->GetModelIndex());
++	if (mi->m_animFileIndex < 0)
++		return -1;
++	const char *name = CAnimManager::GetAnimationBlock(mi->m_animFileIndex)->name;
++	for (int32 g = ASSOCGRP_BIKE_STANDARD; g <= ASSOCGRP_BIKE_DIRT; g++)
++		if (strcasecmp(CAnimManager::GetAnimGroupName((AssocGroupId)g), name) == 0)
++			return g;
++	return -1;
++}
++
++bool
++IsJetSki(const CVehicle *veh)
++{
++	return veh && ((CVehicle *)veh)->IsBoat() && BikeGroupNamed(veh) >= 0;
++}
++
++// (ridden astride: a quad, a jet-ski)
++static bool
++Astride(const CVehicle *veh)
++{
++	return IsQuad(veh) || IsJetSki(veh);
++}
++
+ bool
+ QuadRiderAnims(CPed *ped, CVehicle *veh, bool driver)
+ {
+-	if (!IsQuad(veh))
++	if (!Astride(veh))
+ 		return false;
+ 	// (the model's anims — its IDE's: a motorbike's riding group; the dirt bike's when it names none)
+ 	const AssocGroupId group = QuadGroup(veh);
+@@ -627,7 +655,7 @@ QuadGroup(CVehicle *veh)
+ bool
+ QuadRiderDrive(CPed *ped, CVehicle *veh)
+ {
+-	if (!IsQuad(veh))
++	if (!Astride(veh))
+ 		return false;
+ 	// (leaning into the turns as a motorbike's rider: its left and right anims held at the steering's share — the
+ 	// car's steering: > 0 to the left)
+diff --git a/src/extras/orthros_aircraft.h b/src/extras/orthros_aircraft.h
+index 736cb6b7..988ce1e8 100644
+--- a/src/extras/orthros_aircraft.h
++++ b/src/extras/orthros_aircraft.h
+@@ -41,6 +41,8 @@ namespace OrthrosExtras
+ 	// A plane of Orthros' kind (a car with HANDLING_IS_PLANE, the RC Baron aside); a quad (a car with HANDLING_IS_BIKE).
+ 	bool IsPlane(const CVehicle *veh);
+ 	bool IsQuad(const CVehicle *veh);
++	// A jet-ski: a boat whose IDE's anims name a motorbike's riding group — ridden astride as a quad (below).
++	bool IsJetSki(const CVehicle *veh);
+ 	// Its flight, each step of its physics while it moves (CAutomobile::ProcessControl, instead of the cheat's plane).
+ 	void PlaneControl(CAutomobile *plane);
+ 	// An armed plane (its rockets aimed along it, its guns too: CProjectileInfo::AddProjectile, CWeapon's aiming).
+@@ -59,7 +61,8 @@ namespace OrthrosExtras
+ 	float PlaneEngine(const CVehicle *veh);
+ 	float PlaneNozzles(const CVehicle *veh);
+ 	void SetPlaneState(CVehicle *veh, float engine, float nozzles);
+-	// A quad's rider: the riding pose's group and anims (CPed::AddInCarAnims); false: not a quad's.
++	// A quad's rider, a jet-ski's: the riding pose's group and anims (CPed::AddInCarAnims, a boat's getting on);
++	// false: not a quad's nor a jet-ski's.
+ 	bool QuadRiderAnims(CPed *ped, CVehicle *veh, bool driver);
+ 	// Its rider leaning into the turns (CPed::DriveVehicle, each frame); false: not a quad's.
+ 	bool QuadRiderDrive(CPed *ped, CVehicle *veh);
+diff --git a/src/peds/PedAI.cpp b/src/peds/PedAI.cpp
+index f3d92e03..5d489850 100644
+--- a/src/peds/PedAI.cpp
++++ b/src/peds/PedAI.cpp
+@@ -4034,6 +4034,11 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
+ 	m_nPedStateTimer = CTimer::GetTimeInMilliseconds() + 600;
+ 
+ 	if (car->IsBoat()) {
++#ifdef ORTHROS_EXTRAS
++		if (OrthrosExtras::QuadRiderAnims(this, car, true))
++			; // (a jet-ski: ridden astride, as a motorbike — orthros_aircraft.cpp)
++		else
++#endif
+ 		if (car->pHandling->Flags & HANDLING_SIT_IN_BOAT)
+ 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_SIT, 100.0f);
+ 		else
+@@ -6186,16 +6191,17 @@ CPed::IsRoomToBeCarJacked(void)
+ void
+ CPed::AddInCarAnims(CVehicle* car, bool isDriver)
+ {
++#ifdef ORTHROS_EXTRAS
++	if (OrthrosExtras::QuadRiderAnims(this, car, isDriver)) {
++		// (a quad, a jet-ski: ridden astride, as a motorbike — orthros_aircraft.cpp)
++	} else
++#endif
+ 	if (car->IsBoat()) {
+ 		if (car->pHandling->Flags & HANDLING_SIT_IN_BOAT) {
+ 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_SIT, 100.0f);
+ 		} else {
+ 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_BOAT_DRIVE, 100.0f);
+ 		}
+-#ifdef ORTHROS_EXTRAS
+-	} else if (OrthrosExtras::QuadRiderAnims(this, car, isDriver)) {
+-		// (a quad: ridden astride, as a motorbike — orthros_aircraft.cpp)
+-#endif
+ 	} else if (car->IsBike()) {
+ 		if (isDriver) {
+ 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ((CBike*)car)->m_bikeAnimType, ANIM_BIKE_RIDE, 100.0f);
+diff --git a/src/vehicles/Boat.cpp b/src/vehicles/Boat.cpp
+index 9cf27256..f39bbbc0 100644
+--- a/src/vehicles/Boat.cpp
++++ b/src/vehicles/Boat.cpp
+@@ -1,6 +1,7 @@
+ #include "common.h"
+ #include "mmo.h"
+ #include "orthros_extras.h"
++#include "orthros_vehicles.h"
+ 
+ #include "main.h"
+ #include "General.h"
+@@ -145,11 +146,11 @@ CBoat::ProcessControl(void)
+ 		m_fBuoyancy *= 0.99f;
+ 
+ #ifdef IMPROVED_TECH_PART // wanted system
+-	if (FindPlayerPed() && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && GetModelIndex() == MI_PREDATOR && pDriver && IsPolicePedModel(pDriver->GetModelIndex()) &&
++	if (FindPlayerPed() && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && VEHICLE_ROLE(GetModelIndex()) == MI_PREDATOR && pDriver && IsPolicePedModel(pDriver->GetModelIndex()) &&
+ 		!FindPlayerPed()->m_pWanted->IsPlayerHides()) {
+ #else
+ #ifdef FIX_BUGS
+-	if(FindPlayerPed() && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && GetModelIndex() == MI_PREDATOR && pDriver && IsPolicePedModel(pDriver->GetModelIndex())) {
++	if(FindPlayerPed() && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && VEHICLE_ROLE(GetModelIndex()) == MI_PREDATOR && pDriver && IsPolicePedModel(pDriver->GetModelIndex())) {
+ #else
+ 	if(FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && GetModelIndex() == MI_PREDATOR){
+ #endif
+@@ -202,7 +203,7 @@ CBoat::ProcessControl(void)
+ 		m_bIsAnchored = false;
+ 		m_fOrientation = INVALID_ORIENTATION;
+ 		ProcessControlInputs(0);
+-		if(GetModelIndex() == MI_PREDATOR)
++		if(VEHICLE_ROLE(GetModelIndex()) == MI_PREDATOR)
+ 			DoFixedMachineGuns();
+ 
+ 		if (!CRecordDataForChase::IsRecording())
+@@ -1118,7 +1119,7 @@ CBoat::PreRender(void)
+ 			CVector wind  = CVector(0.707f, 0.707f, 0.0f) * (CWeather::Wind + 0.15f)*0.4f;
+ 			m_fMovingRotation += (m_vecMoveSpeed + wind).Magnitude()*CTimer::GetTimeStep();
+ 		}
+-	}else if(GetModelIndex() == MI_PREDATOR || GetModelIndex() == MI_REEFER){
++	}else if(VEHICLE_ROLE(GetModelIndex()) == MI_PREDATOR || GetModelIndex() == MI_REEFER){
+ 		if (m_aBoatNodes[BOAT_MOVING] != nil) {
+ 			matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_MOVING]));
+ 
