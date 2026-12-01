@@ -1531,6 +1531,30 @@ are its 22nd card, under the fold: the test's, not the jetpack's (it touches not
 lost to the server's earlyoom killing Chromium (15:17, other projects' memory), two stopped by hand under 16 GB free.
 `data/proof/vice-city-jetpack-2026-12-01/`. Not yet in a release.
 
+`revc-orthros-jetpack-aim-swim.patch` (2026-12-01, the owner's three wishes) applies after `-plus-r41`'s forty-two
+patches (checked on a fresh copy of the pinned sources): the jetpack's left and right a step aside, not a turn, his
+heading the mouse's camera's while he moves or aims; every weapon aimed and fired in flight as on foot, Vice Extended's
+free aim (`CPlayerPed::ProcessPlayerWeapon` called in flight, Ctrl kept for the descent, a rocket's recoil); the swim
+three times as fast — the breaststroke, the crawl, under water —, its strokes played as fast ("The jetpack", "Swimming"
+below). No change to the mods' folder. Checked with a dev build of `-plus-r41` + the patch on a scratch server
+(headless Chromium, SwiftShader, the machine loaded: 0 to 2 frames a second), with the visible list's bound
+`-plus-r42` brings (`revc-orthros-places.patch`: `-plus-r41` itself crashes at Ocean Beach, below): `freejetpack`
+(its flight and weapons parts, `MMO_JET_PARTS=fly,weapons`) **17/17** — left a step aside at 6.2 m/s, his heading
+unchanged; an M4 aimed (the reticle, `RIFLE_fire`) and fired, three shots (its clip 30 → 27: at 100 % the
+ammunition's total never goes down, the checks count the clip); aiming, Ctrl held: down, no shot; the rocket launcher
+on his shoulder, aimed, a rocket fired and its recoil; a grenade thrown as the left button is let go —; `swim` (two
+players) **11/11** — the crawl at 7.8 m/s, its copy 1.1 m from its owner's last state, its stroke played at its
+owner's speed —; `freeswim`: the breaststroke measured at 3.6 to 4.0 m/s (still speeding up to 4.05), its stroke at
+1.6 times its pace, the crawl at 7.08 m/s (2.5 times), under water 4.05 m/s, the dive, the rise, a quay climbed; its
+beach, sunk car and boats not validated: at Ocean Beach the game ran at nearly no frame a second on the loaded test
+machine (its clock still for minutes), as on the first build's runs; `freesaves` passed 17/17 on the first build's run, then stopped at the pause menu's "Save Game" on every later
+run — a memory access out of bounds in `SaveINISettings`' INI map —, on `-plus-r41` itself as well (the same test
+account): not this patch's, not found. Found on the way: `-plus-r41`
+crashes ("null function", `CRenderer::PreRender`) at Ocean Beach — a view there asks more than 4,000 entities of the
+game's 2,000-long visible list, written past it over the off-screen list and its count —; `-plus-r42`'s bound (4,000)
+stops it, and the cap is reached there (the entities past it not drawn that frame).
+`data/proof/vice-city-jetpack-aim-swim-2026-12-01/`.
+
 `revc-orthros-more-weapons.patch` (2026-12-01, the owner's "oui, go" for the weapons D149 left out) applies after
 `-plus-r37`'s thirty-eight patches (checked on fresh copies of the pinned sources, after `-plus-r35`'s too; first written
 over `-plus-r34`'s): an Orthros weapon thrown as one of the
@@ -2742,16 +2766,19 @@ the page starts it as any re3 version (no `modes`).
     the water (a drowning player put on dry land) no longer happens on foot: a swimmer is not drowning.
   - **At the surface**: his centre held 0.41 m under the water's level (Vice Extended's: the head out), its waves
     included, by a damped spring of the swim's own (the game's gravity left out); the walk keys or the stick move him
-    as on foot, relative to the camera (turning to the way, 150° a second): the breaststroke (`Swim_Breast`) at 1.35
-    m/s, the crawl (`Swim_Crawl`) with the sprint key at 2.6 m/s, with the sprint's stamina (`UseSprintEnergy`: the
-    100 % game's infinite sprint and the shared world's too), each stroke played at the speed it swims (their own
-    translation, 2.3 and 2.8 m/s, taken out: `ASSOC_HAS_TRANSLATION`); still, he treads water (`Swim_Tread`). No weapon:
+    as on foot, relative to the camera (turning to the way, 150° a second): the breaststroke (`Swim_Breast`) at 4.05
+    m/s, the crawl (`Swim_Crawl`) with the sprint key at 7.8 m/s — three times the first ones, 1.35 and 2.6 (the owner,
+    2026-12-01: "Accélère drastiquement la nage, beaucoup trop lent, fais x3", `revc-orthros-jetpack-aim-swim.patch`) —,
+    with the sprint's stamina (`UseSprintEnergy`: the 100 % game's infinite sprint and the shared world's too), each
+    stroke played at the speed it swims (their own translation, 2.3 and 2.8 m/s, taken out: `ASSOC_HAS_TRANSLATION`; up
+    to 1.76 and 2.8 times their own pace); still, he treads water (`Swim_Tread`). No weapon:
     out of his hand while he swims (one taken meanwhile, the inventory's, too), no attack, no aim; back in his hand out
     of the water.
   - **Under water** (Orthros' own: Vice Extended has none): the crouch key (C) dives where the bottom is at least 2.2 m
-    down — a duck dive, head first, the legs out of the water —; there the walk keys swim on (1.5 m/s, 2.3 with the
-    sprint key), the crouch key held goes down (1.4 m/s), the jump key held up (1.7 m/s), let go he rises slowly (0.5
-    m/s), the body pitched head down or up as he goes (three strokes blended). 30 s of air: a bar under the wanted
+    down — a duck dive, head first, the legs out of the water —; there the walk keys swim on (4.5 m/s, 6.9 with the
+    sprint key), the crouch key held goes down (4.2 m/s), the jump key held up (5.1 m/s) — three times the first ones too
+    —, let go he rises slowly (0.5 m/s), the body pitched head down or up as he goes (three strokes blended, played as
+    fast as he swims). 30 s of air: a bar under the wanted
     stars while it is not full (red under a quarter); out of air he rises by himself and loses 6 health a second
     (`WEAPONTYPE_DROWNING`); at the surface it fills again in 3 s. The camera stays over the surface: he is seen through
     the water (the game draws neither the surface's underside nor any fog).
@@ -2841,15 +2868,29 @@ the page starts it as any re3 version (no `modes`).
   - **Flying**, the game's controls by their places (ZQSD on an AZERTY): up with the jump key (Space) or the sprint key
     (Shift), down with Ctrl (either: Ctrl, the fire's keyboard key on foot, is the descent here; the fire button stays the
     mouse's left one) or the crouch key; forward and back with the walk keys (13 m/s ahead, 5 back, 6 up, 6.5 down; the
-    speeds reached in about a second); left and right turn him (110° a second) and the mouse's camera with him; the camera
-    free at the mouse, and flying forward or back he turns to where it looks, as on foot. Nothing pressed: he hovers
+    speeds reached in about a second); left and right a step aside, 8 m/s along his right or left, leaning that way (the
+    owner, 2026-12-01: "Il faudrait que A et D tournent pas, plutôt décalent horizontalement"; they turned him at first,
+    110° a second); the camera free at the mouse, and moving, aiming or firing he turns to where it looks (185° a second,
+    515° aiming), as on foot with Vice Extended's camera. Nothing pressed: he hovers
     where he is. On the ground he stands on it, its flames out (the up key lifts him); the world's walls and roofs stop
     him as the game's collisions do; no climbing past 300 m.
-  - **A one-handed weapon** in flight, San Andreas' way: the game's weapons that aim with the arm (`WEAPONFLAG_CANAIM_WITHARM`:
-    the pistols, the Uzi, the Tec9, the Ingram... — Orthros' own on those bases too) in his right hand, held out at the
-    camera's pitch (three partial animations, level, up, down, blended), fired with the fire button where the camera
-    aims (`CWeapon::Fire`: the player's free aim); switched as on foot; any other weapon put away while he flies (both
-    hands on the handles), back in hand when it comes off.
+  - **Every weapon** in flight, aimed and fired as on foot (the owner, 2026-12-01: "Activer toutes les armes en jetpack,
+    sur le même fonctionnement que le mod qu'on a, donc clic droit maintenu pour viser et clic gauche tirer"): the
+    game's own `CPlayerPed::ProcessPlayerWeapon` — Vice Extended's free aim (`FIRING_AND_AIMING`): the right button held
+    aims, its reticle, a rifle's closer view, a sniper's sight; the left one fires; a throw throws — called in flight
+    after the flight's own controls, its aiming and firing poses (the game's partial animations: the upper body) over
+    the flight's pose, which no longer fades them out; the rocket launcher on his shoulder — the game's own stance with
+    it on foot (`IDLE_ROCKET`), its arms only: an association of the jetpack's group made of it at run time, its other
+    bones left to the flight's pose, the game's fists' partial animations its group gives silenced meanwhile; a copy in
+    the shared world makes the same. The shot itself is fired by the jetpack (`CPed::Attack` fires at its fire
+    animation's frame, which never comes in flight): from the weapon's muzzle where the camera aims, at the weapon's
+    rate (its timer, as the game's player's shots), `CWeapon::Fire`'s ammunition, reload, projectiles and effects; a
+    thrown weapon (grenades, tear gas, Molotovs, remote grenades) when the left button is let go, as far as it was held
+    (the game's own count, as on foot). Ctrl stays the descent, aiming too (one of the fire action's keys — Vice
+    Extended's fire button —: hidden from it while Ctrl is held without the mouse's left button), the crouch key never
+    crouches. A rocket fired pushes him back 3 m/s along the aim (its recoil). Switched as on foot; every weapon shown in
+    hand (the first jetpack showed the one-handed ones only, held out by three poses of its own — `OJET_gun`, `_up`,
+    `_down`, unused since).
   - **Taken off** with the exit key (F, Enter by default): on the ground it is laid 1.7 m behind him — out of a pickup's
     reach — as a pickup of the game's (`PICKUP_ONCE`, the shared world's too: `OrthrosMmo::PickupCreated`), walked over:
     put on again (`CPickups::GivePlayerGoodiesWithPickUpMI`); in the air it is let go and he falls — the game's fall, its
