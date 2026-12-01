@@ -410,7 +410,16 @@ under `para` ({ loaded, group, firstAnim, models, mode: off|freefall|opening|ope
 canopy, 3 collapsing), height, overWater, vz, forward, unfold, anim, heading, health, armour, hurt (the last damage:
 amount, weapon type, mode, height), starts, fromAircraft, manual, auto, landings, waterLandings, startHeight,
 openHeight, landSpeed, seen, seenOpen (other players' copies with a pack, a canopy), probe, top, edge, render,
-atomics (the objects' models there) }). mmo-check's `clip()`
+atomics (the objects' models there) }). The jetpack's
+(`src/extras/orthros_jetpack.cpp`): `jetpack on|off` (put on — the arsenal's give —, taken off as the exit key takes it),
+`jetexit` (the exit key once, its own path), `jetfly up|down|fwd|back|left|right|fire|stop <seconds>` (its keys held that
+long in the game's time), `jetput <x> <y> <z> [heading]` (the player put there, at rest); its state under `jetpack` ({ loaded,
+model, modelLoaded, worn, pending, flying, draw (0 none, 1 worn, 2 its flames lit), level (its engine's), vel, height
+(over what is under him), pos, heading, standing, air, state, health, armour, weapon, gun (a one-handed weapon out), weaponShown,
+anim, weights (its poses': hover, stand, forward, back, left, right; the gun's arm: level, up, down), gives, cheats,
+takeoffs, landings, laid, dropped, pickedUp, fires, waterStops, controls, maxZ, laidAt, last, seen, seenLit (other
+players' copies wearing one, their flames lit), render, drawAt, swimming, inVehicle, camHeading, group, firstAnim }).
+mmo-check's `clip()`
 films a page's own frames one at a time (the engine's frames held on requestAnimationFrame, each released, drawn and
 photographed; an mp4 at 16.67 frames a second: about the game's speed at the test machine's ~60 ms a frame).
 

@@ -1,0 +1,32 @@
+{
+ "about": "Orthros' jetpack's model (docs/browser-ports.md, \"The jetpack\"; D142): San Andreas' jetpack — its two tanks, the arch over them ending in its two nozzles, its control stick — from Junior_Djjr's, Firefly's and Runner's conversion of it to Vice City (libertycity.net 126834 \"Jetpack Mod\", a VCN Maverick's replacement), made an object of its own by tools/re3/mods/jetpack_archive.py — its part of the recipe, merged into tools/re3/mods/vice-city-orthros.json. One object at Orthros' number 7600 (revc-orthros-jetpack.patch's MODELINFOSIZE), with its own dictionary, both in the weapons' image (the arsenal's card \"Jetpack\" is among the weapons): streamed when worn, drawn on the wearer's back by the engine (src/extras/orthros_jetpack.cpp), laid on the ground as a pickup. Its animations are the engine's own file, anim/orthros_jetpack.ifp (tools/re3/anims/jetpack.py: Orthros' own poses of San Andreas' rider).",
+ "sources": {
+  "jetpack": {
+   "archive": "orthros-jetpack/orthros-jetpack.zip",
+   "sha256": "b831c1b033dff42ab4934a32299b6775fde18f457f0c8534f8bfdaa73ee50c26",
+   "page": "https://libertycity.net/files/gta-vice-city/126834-jetpack-mod.html",
+   "author": "Rockstar North (San Andreas); Junior_Djjr, Firefly, Runner (its conversion to Vice City)"
+  }
+ },
+ "images": [
+  {
+   "name": "weapons",
+   "files": [
+    {
+     "from": "jetpack:jetpack.dff"
+    },
+    {
+     "from": "jetpack:jetpack.txd"
+    }
+   ]
+  }
+ ],
+ "objects": [
+  {
+   "ide": "data/orthros/jetpack.ide",
+   "lines": [
+    "7600, jetpack, jetpack, 1, 100, 0"
+   ]
+  }
+ ]
+}

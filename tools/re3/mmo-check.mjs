@@ -173,6 +173,14 @@
 //               once: the save back in the engine's files, "Continue" takes it up (its weather and place), and reloaded
 //               again: "Load Game" lists it (its first row loads it; photographed). About a minute; minutes the first
 //               time on an account (the game completed at 100 % starts in the mansion, slow to draw here)
+//   jetpack     the jetpack (orthros_jetpack.cpp; needs --admins: its test commands): A puts it on by the arsenal's give
+//               on Ocean Beach's sand, B sees it on A's back; A takes off, B sees its flames, A's copy where A is, its
+//               animations; A flies inland, B sees the copy go along without a jump (filmed from B); A takes it off 40 m
+//               up: the parachute takes him (B sees it), he lands unhurt
+//   freejetpack alone, in the free mode: its card in the arsenal's "Other" tab (SA badge, picture), clicked: worn, green;
+//               up (Space), hovering, forward (W), turned (A), down (Ctrl) to a landing; taken off on the ground (F): laid,
+//               walked over: worn again; taken off 10 m up (F): the game's fall; 40 m up: the parachute; ROCKETMAN typed; a pistol fired in flight;
+//               down into the sea: the swim's, its flames out (photographs and clips)
 //   swim        the shared world's swimming (orthros_swim.cpp; needs --admins: tp and the swim test commands): A and B
 //               dropped over the sea swim at its surface, unhurt; B sees A's copy where A is with A's own animations —
 //               treading water, the breaststroke (walk), the crawl (sprint), the dive under water (photographed from B)
@@ -239,9 +247,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -265,7 +273,7 @@ const RESPAWN_MS = 900000;
 const BIKES = 9; // (the garage's motorbikes' tab: every vehicle's first, then the 17 kinds — orthros_garage.cpp)
 // (the arsenal's assault rifles' and heavy weapons' tabs: every weapon's first, then the 9 kinds — orthros_arsenal.cpp —;
 // the game's weapon types of the M4 and the minigun)
-const RIFLES = 5, HEAVY = 7, M4 = 26, MINIGUN = 33;
+const RIFLES = 5, HEAVY = 7, OTHER = 9, M4 = 26, MINIGUN = 33;
 // (the weapons added on 2026-12-01 — tools/re3/mods/new-weapons.json, types 100 to 118 —: the owner's list, then GTA V's)
 const MORE_WEAPONS = Object.freeze(['mosin', 'ak74', 'akms', 'aks74u', 'aps', 'makarov', 'rpd', 'tt33', 'pkp', 'rgd5', 'bayonet', 'appistol',
   'assaultshotgun', 'combatpistol', 'heavyshotgun', 'heavysniper', 'marksmanpistol', 'specialcarbine', 'vintagepistol']);
@@ -4136,6 +4144,219 @@ async function main() {
         await check('parachute', 'A landed by B: its copy\'s canopy gone on B too', landed.ok,
           { A: para(landed.a), B: { seen: para(landed.b).seen, seenOpen: para(landed.b).seenOpen } });
         await view('parachute-landed');
+      },
+      async jetpack() {
+        // (two players in the shared world: A puts the jetpack on by the arsenal's give and takes off over the beach; B sees
+        // it on A's copy, its flames lit, A's copy in the air where A is, playing the jetpack's animations, flying forward
+        // without a jump between two states (filmed from B); A takes it off 40 m up: the parachute takes him, B sees it,
+        // the jetpack gone from A's copy, A lands unhurt)
+        if (!o.admins) return skip('jetpack', 'B sees A fly the jetpack', 'needs --admins (tp and the jetpack\'s test commands)');
+        const jet = (s) => s?.jetpack ?? {};
+        const near2 = (s, p) => Math.hypot((vec(s?.pos)?.[0] ?? 0) - p[0], (vec(s?.pos)?.[1] ?? 0) - p[1]) < 6;
+        await A.cmd(`swimtp ${SWIM.sand.join(' ')}`); await B.cmd(`swimtp ${offset(SWIM.sand, -14, -6).join(' ')}`);
+        await untilBoth(60000, (a, b) => near2(a, SWIM.sand) && near2(b, offset(SWIM.sand, -14, -6)));
+        await sleep(5000);
+        await A.cmd('arsenalgive jetpack');
+        const worn = await untilBoth(90000, (a, b) => jet(a).worn === true && jet(b).seen >= 1);
+        if (!await check('jetpack', 'A puts it on (the arsenal\'s give): B sees it on A\'s back', worn.ok, { A: jet(worn.a), B: { seen: jet(worn.b).seen } })) return;
+        const { group } = jet(worn.a);
+        const plays = (b) => (playerIn(b, A.name)?.puppetAnims ?? []).some((x) => x[0] === group && x[3] > 0.3);
+        const view = async (label) => { await B.cmd(`aim ${A.slot}`); await sleep(1500); await photo(label); };
+        await view('jetpack-seen-worn');
+        await A.cmd('jetfly up 3');
+        const lit = await untilBoth(120000, (a, b) => jet(a).flying && jet(a).height > 4 && jet(b).seenLit >= 1 && plays(b) && seesAt(b, a, A.name, 3).ok);
+        await check('jetpack', 'A takes off: B sees its flames lit, A\'s copy in the air where A is, playing the jetpack\'s animations', lit.ok,
+          { A: jet(lit.a), B: { seen: jet(lit.b).seen, seenLit: jet(lit.b).seenLit, anims: playerIn(lit.b, A.name)?.puppetAnims, at: seesAt(lit.b, lit.a, A.name, 3) } });
+        await view('jetpack-seen-flying');
+        // (flying forward, inland — west, the walk's forward —: A's copy on B where A is, state after state, and going along
+        // without a jump; filmed from B)
+        await A.cmd('swimface 90'); await sleep(1500);
+        await B.cmd(`aim ${A.slot}`); await sleep(1000);
+        await A.cmd('jetfly fwd 12');
+        await until(A, 60000, (s) => Math.hypot(jet(s).vel?.[0] ?? 0, jet(s).vel?.[1] ?? 0) > 5);
+        const seen = [];
+        for (let i = 0; i < 12; i++) {
+          const [a, b] = [await A.read(), await B.read()];
+          const p = playerIn(b, A.name)?.pos;
+          if (p) seen.push({ p: vec(p), a: vec(jet(a).pos), gap: distance(vec(p), vec(jet(a).pos)) });
+          await sleep(700);
+        }
+        const steps = seen.slice(1).map((x, i) => distance(x.p, seen[i].p));
+        const moved = seen.length > 1 ? distance(seen[seen.length - 1].p, seen[0].p) : 0;
+        const ownMoved = seen.length > 1 ? distance(seen[seen.length - 1].a, seen[0].a) : 0;
+        const gap = Math.max(0, ...seen.map((x) => x.gap));
+        await check('jetpack', 'A flies forward: B sees A\'s copy go along where A is (within 6 m, its interpolation behind), no step farther than A went',
+          seen.length >= 8 && moved > 1.5 && gap < 6 && Math.max(0, ...steps) <= ownMoved + 2, { samples: seen.length, moved, ownMoved, gap, steps });
+        await clip('jetpack-seen-forward', B, 40);
+        await A.cmd('jetfly stop 0');
+        // (taken off 40 m up over the sand — the exit key's own path —: he falls, the parachute takes him; B sees the
+        // jetpack gone from his copy, the parachute's pack or canopy on it; he lands unhurt)
+        const para = (s) => s?.para ?? {};
+        await A.cmd(`swimtp ${SWIM.sand.join(' ')}`);
+        await until(A, 60000, (s) => near2(s, SWIM.sand) && jet(s).standing);
+        await A.cmd('jetfly up 10');
+        const high = await until(A, 300000, (s) => jet(s).height > 40);
+        await A.cmd('jetfly stop 0');
+        const life = (s) => (jet(s).health ?? 0) + (jet(s).armour ?? 0); // (its armour takes it first)
+        const h0 = life(high.state);
+        await A.cmd('jetexit');
+        const chute = await untilBoth(300000, (a, b) => jet(a).worn === false && ['freefall', 'opening', 'open'].includes(para(a).mode) &&
+          jet(b).seen === 0 && (para(b).seen ?? 0) + (para(b).seenOpen ?? 0) >= 1);
+        await check('jetpack', 'A takes it off 40 m up: falls, the parachute takes him; B sees the jetpack gone from A\'s copy, the parachute on it', chute.ok,
+          { A: { jetpack: jet(chute.a), para: para(chute.a) }, B: { jetpack: jet(chute.b).seen, para: [para(chute.b).seen, para(chute.b).seenOpen] } });
+        await view('jetpack-seen-parachute');
+        const fell = await until(A, 900000, (s) => para(s).mode === 'off' && (para(s).landings ?? 0) >= 1 && jet(s).standing);
+        await check('jetpack', 'A lands under the canopy, unhurt', fell.ok && life(fell.state) >= h0, { h0, after: life(fell.state), para: para(fell.state) });
+        await view('jetpack-seen-fallen');
+      },
+      async freejetpack() {
+        // (one page, the free mode: the jetpack as the owner plays it (orthros_jetpack.cpp) — its card in the arsenal's
+        // "Other" tab (San Andreas' badge), clicked: worn, its card green; on the beach up (Space), hovering when let go,
+        // forward (W), turned (A, the walk's left by its place), down (Ctrl) to a landing; taken off on the ground (F): laid
+        // there, walked over: worn again; up again, taken off in the air (F): he falls, hurt; ROCKETMAN typed: worn; a
+        // pistol fired in flight (the mouse's left button); down into the sea: the swim's, its flames out)
+        const [P] = clients;
+        const jet = (s) => s?.jetpack ?? {};
+        const speed = (s) => Math.hypot(jet(s).vel?.[0] ?? 0, jet(s).vel?.[1] ?? 0);
+        const turned = (a, b) => { const d = ((a - b) % 360 + 540) % 360 - 180; return Math.abs(d); };
+        const hold = async (code, ms, predicate) => { await P.page.keyboard.down(code); const r = await until(P, ms, predicate); await P.page.keyboard.up(code); return r; };
+        const photo720 = async (label) => {
+          await P.page.setViewportSize({ width: 1280, height: 720 });
+          const u0 = (await P.read())?._page?.updates ?? 0;
+          await until(P, 60000, (s) => (s?._page?.updates ?? 0) >= u0 + 3);
+          await photo(label, [P]);
+          await P.page.setViewportSize({ width: o.width, height: o.height });
+        };
+        if (!await freeGame('freejetpack')) return;
+        for (let i = 0, out = { ok: false }; i < 6 && !out.ok; i++) {
+          await P.cmd('teleport 0');
+          out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        }
+        // (on Ocean Beach's sand, by the sea: open sky)
+        await P.cmd(`swimtp ${SWIM.sand.join(' ')}`);
+        await until(P, 60000, (s) => Math.hypot((s?.freeMode?.pos?.[0] ?? 0) - SWIM.sand[0], (s?.freeMode?.pos?.[1] ?? 0) - SWIM.sand[1]) < 4);
+        await sleep(6000); // (its collisions streamed in)
+        const j0 = jet(await P.read());
+        if (!await check('freejetpack', 'its animations and its model in (the object 7600)', j0.loaded === true && j0.model === 7600 && j0.worn === false, { jetpack: j0 })) return;
+        // -- the arsenal: the "Other" tab, the jetpack's card (San Andreas' badge), clicked
+        await P.press('Digit3');
+        const open = await until(P, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.tabs?.length > OTHER);
+        if (!await check('freejetpack', '3 opens the arsenal', open.ok, { arsenal: arsenalOf(open.state)?.open })) return;
+        for (let i = 0; i < 4; i++) {
+          await mouseOn(P, arsenalOf(open.state), arsenalOf(open.state).tabs[OTHER]);
+          await P.page.mouse.down(); await sleep(400); await P.page.mouse.up();
+          if ((await until(P, 20000, (s) => arsenalOf(s)?.tab === OTHER)).ok) break;
+        }
+        const madeAll = (s) => arsenalOf(s).pictures.shownReady === arsenalOf(s).pictures.shown || (arsenalOf(s).models?.failed ?? 0) > 0;
+        const card = await until(P, 180000, (s) => arsenalOf(s)?.tab === OTHER && arsenalCard(s, 'jetpack') && madeAll(s));
+        const c0 = arsenalCard(card.state, 'jetpack');
+        await check('freejetpack', 'the "Other" tab: the jetpack\'s card, San Andreas\' badge, its picture made', card.ok && c0?.[6] === 'sa' && c0?.[8] === 0 &&
+          (arsenalOf(card.state).models?.failed ?? 0) === 0, { card: c0, pictures: arsenalOf(card.state)?.pictures, models: arsenalOf(card.state)?.models });
+        await P.page.mouse.move(4, 4);
+        await photo720('freejetpack-arsenal');
+        let worn = { ok: false };
+        for (let i = 0; i < 3 && !worn.ok; i++) {
+          const g = arsenalOf(await P.read()), place = arsenalCard(g ? { arsenal: g } : null, 'jetpack');
+          await mouseOn(P, g, place?.slice(1, 5));
+          await P.page.mouse.down(); await sleep(400); await P.page.mouse.up();
+          worn = await until(P, 60000, (s) => jet(s).worn === true && arsenalCard(s, 'jetpack')?.[8] === 1);
+        }
+        await check('freejetpack', 'its card clicked: the jetpack worn, its card green', worn.ok, { jetpack: jet(worn.state), card: arsenalCard(worn.state, 'jetpack') });
+        await P.page.mouse.move(4, 4);
+        await photo720('freejetpack-arsenal-worn');
+        await P.cmd('key ESC');
+        await until(P, 20000, (s) => arsenalOf(s)?.open === false);
+        if (!worn.ok) return;
+        await P.cmd('swimcam 2.5 -4.5 1.2'); await sleep(1500);
+        await photo('freejetpack-worn');
+        // -- up (Space), then hovering once let go
+        const h0 = jet(await P.read()).health;
+        const up = await hold('Space', 180000, (s) => jet(s).flying && jet(s).height > 6);
+        await check('freejetpack', 'up (Space): off the ground, its flames lit', up.ok && jet(up.state).draw === 2 && jet(up.state).takeoffs >= 1, { jetpack: jet(up.state) });
+        await photo('freejetpack-takeoff');
+        await until(P, 60000, (s) => Math.abs(jet(s).vel?.[2] ?? 9) < 0.3);
+        const z1 = jet(await P.read()).pos?.[2]; await sleep(4000); const s2 = jet(await P.read());
+        await check('freejetpack', 'let go: hovering (still in the air, its flames lit)', s2.flying && Math.abs(s2.pos[2] - z1) < 0.8 && Math.abs(s2.vel[2]) < 0.4 && s2.draw === 2,
+          { z: [z1, s2.pos?.[2]], jetpack: s2 });
+        await clip('freejetpack-hover', P, 25);
+        // -- forward (W), filmed
+        await P.cmd('swimcam off'); await sleep(500);
+        await P.cmd('swimface 90'); await sleep(1500); // (inland: west; the follow camera behind him)
+        await P.page.keyboard.down('KeyW');
+        const fwd = await until(P, 120000, (s) => speed(s) > 6 && jet(s).weights?.[2] > 0.3);
+        await clip('freejetpack-forward', P, 40);
+        await P.page.keyboard.up('KeyW');
+        await check('freejetpack', 'forward (W): flying forward, leaning in (its animation)', fwd.ok, { jetpack: jet(fwd.state) });
+        // -- turned left (A's place)
+        const hd0 = jet(await P.read()).heading;
+        const left = await hold('KeyA', 90000, (s) => turned(jet(s).heading, hd0) > 40);
+        await check('freejetpack', 'left (A by its place): he turns', left.ok, { from: hd0, jetpack: jet(left.state) });
+        // -- down (Ctrl) to a landing, unhurt
+        await P.cmd('swimcam 3 -4 0.6'); await sleep(1000);
+        const land = await hold('ControlLeft', 240000, (s) => jet(s).landings >= 1 && !jet(s).flying && jet(s).standing);
+        await check('freejetpack', 'down (Ctrl): landed, standing on it, its flames out, unhurt', land.ok && jet(land.state).draw === 1 && jet(land.state).health >= h0,
+          { jetpack: jet(land.state), h0 });
+        await photo('freejetpack-landed');
+        // -- taken off on the ground (F): laid behind him; walked over: worn again
+        const off = await hold('KeyF', 60000, (s) => jet(s).worn === false);
+        await check('freejetpack', 'F on the ground: taken off, laid behind him (a pickup)', off.ok && jet(off.state).laid >= 1 && jet(off.state).draw === 0, { jetpack: jet(off.state) });
+        await sleep(2000); await photo('freejetpack-laid');
+        const at = jet(off.state).laidAt;
+        await P.cmd(`jetput ${at[0]} ${at[1]} ${at[2] + 0.5} 0`);
+        const again = await until(P, 60000, (s) => jet(s).worn === true && jet(s).pickedUp >= 1);
+        await check('freejetpack', 'walked over it: worn again', again.ok, { jetpack: jet(again.state), laidAt: at });
+        // -- taken off 10 m up (F), over the sand: the game's own fall (no parachute under 18 m: its rules, its damage)
+        const para = (s) => s?.para ?? {};
+        const life = (s) => (jet(s).health ?? 0) + (jet(s).armour ?? 0); // (the free mode's game at 100 %: its armour takes it first)
+        await P.cmd(`swimtp ${SWIM.sand.join(' ')}`);
+        await until(P, 60000, (s) => Math.hypot((jet(s).pos?.[0] ?? 0) - SWIM.sand[0], (jet(s).pos?.[1] ?? 0) - SWIM.sand[1]) < 4 && jet(s).standing);
+        const low = await hold('Space', 300000, (s) => jet(s).height > 10);
+        await until(P, 30000, (s) => Math.abs(jet(s).vel?.[2] ?? 9) < 1);
+        const starts0 = para(await P.read()).starts ?? 0;
+        const drop1 = await hold('KeyF', 60000, (s) => jet(s).worn === false);
+        const fall1 = await until(P, 600000, (s) => jet(s).standing && jet(s).height < 2 && !jet(s).air); // (SwiftShader: a frame every few seconds there)
+        await check('freejetpack', 'F 10 m up: taken off, he falls to the ground — the game\'s own fall, no parachute under 18 m', low.ok && drop1.ok && fall1.ok &&
+          jet(drop1.state).dropped >= 1 && (para(fall1.state).starts ?? 0) === starts0, { jetpack: jet(fall1.state), para: para(fall1.state) });
+        // -- taken off 40 m up (F): he falls, the parachute takes him (orthros_parachute.cpp), he lands unhurt
+        await P.page.keyboard.type('ROCKETMAN', { delay: 150 });
+        await until(P, 60000, (s) => jet(s).worn === true);
+        const high = await hold('Space', 300000, (s) => jet(s).height > 40);
+        await until(P, 30000, (s) => Math.abs(jet(s).vel?.[2] ?? 9) < 1);
+        const hh = life(await P.read());
+        await P.cmd('swimcam 5 -6 -6'); await sleep(800);
+        const drop = await hold('KeyF', 60000, (s) => jet(s).worn === false);
+        const chute = await until(P, 300000, (s) => ['freefall', 'opening', 'open'].includes(para(s).mode));
+        await check('freejetpack', 'F 40 m up: taken off, he falls — the parachute takes him (its pack, its canopy)', high.ok && drop.ok && chute.ok &&
+          (para(chute.state).starts ?? 0) > starts0, { jetpack: jet(chute.state), para: para(chute.state) });
+        await photo('freejetpack-parachute');
+        const fall = await until(P, 900000, (s) => para(s).mode === 'off' && (para(s).landings ?? 0) >= 1 && jet(s).standing);
+        await check('freejetpack', '… and lands under its canopy, unhurt', fall.ok && life(fall.state) >= hh, { before: hh, after: life(fall.state), para: para(fall.state) });
+        await P.cmd('swimcam off');
+        // -- ROCKETMAN typed: worn (a code)
+        await P.page.keyboard.type('ROCKETMAN', { delay: 150 });
+        const code = await until(P, 60000, (s) => jet(s).worn === true && jet(s).cheats >= 2);
+        await check('freejetpack', 'ROCKETMAN typed: worn', code.ok, { jetpack: jet(code.state) });
+        // -- a pistol in hand while flying, fired (the mouse's left button)
+        await P.cmd('arsenalgive colt45');
+        await until(P, 60000, (s) => arsenalOf(s)?.held === 17);
+        await hold('Space', 120000, (s) => jet(s).flying && jet(s).height > 4);
+        await P.cmd('swimcam 2 3 0.6'); await sleep(1000);
+        const gun = await until(P, 30000, (s) => jet(s).gun === true && jet(s).weaponShown === true);
+        await P.page.mouse.move(640, 300); await P.page.mouse.down();
+        const shot = await until(P, 60000, (s) => jet(s).fires >= 2);
+        await photo('freejetpack-pistol');
+        await P.page.mouse.up();
+        await check('freejetpack', 'a pistol in his right hand while flying, fired (the mouse\'s left button)', gun.ok && shot.ok, { jetpack: jet(shot.state) });
+        await P.cmd('swimcam off');
+        // -- down into the sea: the swim's, its flames out (still on his back)
+        await P.cmd(`jetput ${SWIM.drop.join(' ')} 0`);
+        await until(P, 60000, (s) => distance(jet(s).pos, SWIM.drop) < 6);
+        const sea = await hold('ControlLeft', 180000, (s) => s?.swim?.mode === 'surface' && jet(s).waterStops >= 1);
+        await check('freejetpack', 'down into the sea: swimming, its flames out, still on his back', sea.ok && jet(sea.state).draw === 1 && jet(sea.state).worn,
+          { jetpack: jet(sea.state), swim: sea.state?.swim?.mode });
+        await P.cmd('swimcam 2 -4 1.5'); await sleep(1500);
+        await photo('freejetpack-sea');
+        await P.cmd('swimcam off');
       },
       async freeswim() {
         // (one page, the free mode: the swim's every way in and out, as the owner plays)

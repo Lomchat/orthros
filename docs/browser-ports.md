@@ -1484,6 +1484,33 @@ downloaded by the page, a PNG; P again closed; the pause menu's row), `--scenari
 world: the world going on, A held still, the sky's and character's tabs left out, A hurt: closed), `freesaves` 16/16;
 `data/proof/vice-city-vext-rest3-2026-12-01/`.
 
+`revc-orthros-jetpack.patch` (2026-12-01, the owner: "OK pour le jetpack") applies after `-plus-r40`'s forty-one patches
+(checked on a fresh copy of the pinned sources; first written and tested over `-plus-r38`'s thirty-nine, then `-plus-r39`'s:
+its hooks beside the parachute's, after them): the jetpack ("The jetpack" below, `src/extras/orthros_jetpack.cpp` and
+`orthros_jetpack.h`), its card in the arsenal (`orthros_arsenal.cpp`: an item past the weapons' types), `ROCKETMAN`
+(`Pad.cpp`, HELP's list), its animations' file `gamefiles/anim/orthros_jetpack.ifp` (in the patch, binary:
+`tools/re3/anims/jetpack.py`), its sound (`cAudioManager::ProcessOrthrosJetpack`), its flags in the shared world's
+player state, and two checks in the parachute (`orthros_parachute.cpp`: no parachute given while the jetpack is worn, one
+ended when it is put on). Its object at 7600 fits the parachute's `MODELINFOSIZE` of 8000 (the mods' folder that has it
+must never go with a release before `-plus-r40`, whose table is smaller: the game's IDE loader does not check a number
+against it). No game file and no save format changed. The mods' folder:
+`data/installers/vice-city-mods/build/2026-12-01-r40-jetpack/` (main's recipe at `-plus-r40` — the boats, the parachute —
+and `jetpack.json`; 333 MB, the jetpack 26 KB of it; `2026-12-01-r38-jetpack/` and `-r39-jetpack/`, the same over the
+earlier recipes, are superseded). Checked on dev builds (scratch server, SwiftShader at a few frames a second, 960 × 540; the
+mods' folder of the same recipe), on `-plus-r40`'s patches and this one: `mmo-check --scenario freejetpack` 21/21 in 789 s
+(the card in the arsenal's "Other" tab, SA badge, its picture; clicked: worn, green; Space: off the ground, flames;
+let go: hovering; W: forward 9-13 m/s; A: turning; Ctrl: landed, unhurt; F on the ground: laid, walked over: worn again;
+F 10 m up: the game's own fall, no parachute; F 40 m up: the parachute takes him, landed unhurt; ROCKETMAN; a pistol
+fired in flight; down into the sea: swimming, flames out), `--scenario jetpack --admins` 10/10 in 631 s (B sees it on A's
+back, its flames, A's copy where A is with its animations, going along without a jump; A takes it off 40 m up: B sees
+the jetpack gone, the parachute on A's copy; A lands unhurt), `freesaves` 18/18 in 188 s; on `-plus-r39`'s, before the
+parachute: `freejetpack` 19/19 (taken off 35 m up: the game's fall, 13 points of armour lost — the free mode's game at
+100 % has 200 of it, which takes a fall first), `jetpack` 9/9 (35 m: 11 lost), `freesaves` 18/18; `freearsenal` 12/13 —
+its melee tab's check reads the cards on the screen, and since D157's 19 weapons the brass knuckles ("Poing américain")
+are its 22nd card, under the fold: the test's, not the jetpack's (it touches nothing of the melee tab). Two runs were
+lost to the server's earlyoom killing Chromium (15:17, other projects' memory), two stopped by hand under 16 GB free.
+`data/proof/vice-city-jetpack-2026-12-01/`. Not yet in a release.
+
 `revc-orthros-more-weapons.patch` (2026-12-01, the owner's "oui, go" for the weapons D149 left out) applies after
 `-plus-r37`'s thirty-eight patches (checked on fresh copies of the pinned sources, after `-plus-r35`'s too; first written
 over `-plus-r34`'s): an Orthros weapon thrown as one of the
@@ -2749,6 +2776,60 @@ the page starts it as any re3 version (no `modes`).
     `paraleap`: a railing runs round it —, no key: opened by itself, landed; unhurt both times; `MMO_PARA_PARTS=tower`
     the tower's alone) and `--scenario parachute` (two players, `--admins`: B sees A fall with the pack, under the
     canopy, land); its test commands and the `para` state: docs/mmo.md, "Test hooks".
+- **The jetpack** (`src/extras/orthros_jetpack.cpp`, `revc-orthros-jetpack.patch`, 2026-12-01, the owner: "OK pour le
+  jetpack"), as San Andreas has it, in the story, the free mode and the shared world; the local player wears it, a shared
+  world's copies of the others show it.
+  - **Given**: the arsenal's card "Jetpack" (3; its "Other" tab, San Andreas' badge, its picture its model seen from
+    behind; green while worn; given as a weapon is there, not a cheat), or the code `ROCKETMAN` (HELP's "Other" group;
+    a cheat as the game counts them; in a shared world an administrator's only, as every code — mmo_social's gate). Put
+    on at once (or once its model is in), on the ground or in the air (a fall caught: braked from there). Neither the
+    garage (it lists vehicles one drives, and the jetpack is worn) nor the inventory (its cards are the weapons in hand,
+    each taken in hand or dropped; the jetpack is never in hand, and its own key takes it off) shows it.
+  - **Flying**, the game's controls by their places (ZQSD on an AZERTY): up with the jump key (Space) or the sprint key
+    (Shift), down with Ctrl (either: Ctrl, the fire's keyboard key on foot, is the descent here; the fire button stays the
+    mouse's left one) or the crouch key; forward and back with the walk keys (13 m/s ahead, 5 back, 6 up, 6.5 down; the
+    speeds reached in about a second); left and right turn him (110° a second) and the mouse's camera with him; the camera
+    free at the mouse, and flying forward or back he turns to where it looks, as on foot. Nothing pressed: he hovers
+    where he is. On the ground he stands on it, its flames out (the up key lifts him); the world's walls and roofs stop
+    him as the game's collisions do; no climbing past 300 m.
+  - **A one-handed weapon** in flight, San Andreas' way: the game's weapons that aim with the arm (`WEAPONFLAG_CANAIM_WITHARM`:
+    the pistols, the Uzi, the Tec9, the Ingram... — Orthros' own on those bases too) in his right hand, held out at the
+    camera's pitch (three partial animations, level, up, down, blended), fired with the fire button where the camera
+    aims (`CWeapon::Fire`: the player's free aim); switched as on foot; any other weapon put away while he flies (both
+    hands on the handles), back in hand when it comes off.
+  - **Taken off** with the exit key (F, Enter by default): on the ground it is laid 1.7 m behind him — out of a pickup's
+    reach — as a pickup of the game's (`PICKUP_ONCE`, the shared world's too: `OrthrosMmo::PickupCreated`), walked over:
+    put on again (`CPickups::GivePlayerGoodiesWithPickUpMI`); in the air it is let go and he falls — the game's fall, its
+    damage (GODMODE's rules unchanged; from some 20 m, 19 m/s, on sand half) —, and from 18 m over the ground the
+    parachute takes him ("The parachute" above: it is never given while the jetpack is worn, and ends if it is put on);
+    no vehicle is entered with it on (the game's vehicle search undone that frame).
+  - **Water**: it does not light there — the swim's (`orthros_swim.cpp`) takes over, the jetpack on his back, its flames
+    out; out of the water (a beach, a quay climbed) it works again. In a vehicle it stays on, not drawn, flying again
+    once out (a script's warp); dying or arrested, gone.
+  - **Not saved** (as GODMODE): a game loaded or started has none, the save files' format unchanged — the existing saves
+    load as they did. A jetpack laid on the ground is a pickup of the game's, which its save keeps (its model the mods'
+    7600).
+  - **Model, animations, effects**: San Andreas' jetpack (the mods' object `jetpack`, 7600, "Mods of Orthros' Edition"
+    below), drawn with the ped (`CPed::Render`) on the chest's bone, its face against his back; Orthros' own poses of San
+    Andreas' rider (`gamefiles/anim/orthros_jetpack.ifp`, block `orthros_jetpack`, group `ASSOCGRP_ORTHROS_JETPACK`,
+    `tools/re3/anims/jetpack.py` on the game's ped skeleton — San Andreas' are in no file at hand, its jetpack swinging
+    the legs in code): `OJET_hover`, `OJET_stand`, `OJET_fwd`, `OJET_back`, `OJET_left`, `OJET_right` blended by his
+    speed along his heading and his turn, `OJET_gun`, `_up`, `_down` (the right arm alone) — his left hand on its stick;
+    its flames the game's fireballs from its two nozzles with their smoke (longer at full thrust), the ground's dust under
+    him; its sound the airport's airliners' engine roar and turbine whine, higher and softer
+    (`cAudioManager::ProcessOrthrosJetpack`, the game's sound files as they are), its pitch and loudness its thrust.
+  - **The shared world**: his state's flags (`PF_JETPACK`, `PF_JETPACK_LIT`, `mmo_players.cpp`, sent at once when they
+    change) give every other player's copy of him the jetpack, its flames and its sound; his animations their pose (their
+    group, as every animation's); its flight the copies' own interpolation (100 ms behind, as every player's). A fall
+    after it came off hurts as any fall.
+  - The game's files call it under `ORTHROS_EXTRAS`: `CPlayerPed::ProcessControl` after the swim's and the parachute's
+    (`JetpackPlayerControl`),
+    `CPed::CheckIfInTheAir` (`Jetpacking`: its flight is no fall), `CPed::Render` (`JetpackRender`), `CPickups::
+    GivePlayerGoodiesWithPickUpMI` (`JetpackPickedUp`), the cheats' reader (`JetpackCheat`), `cAudioManager::ProcessPed`,
+    `CAnimManager::LoadAnimFiles` (`JetpackLoadAnims`), the arsenal's grid (`orthros_arsenal.cpp`: an item past the weapons'
+    types), the shared world's players (`JetpackDrawState`, `JetpackMirror`), the parachute (`Jetpacking`).
+  - Checks: `tools/re3/mmo-check.mjs --scenario freejetpack` (alone, the free mode) and `--scenario jetpack` (two players,
+    `--admins`); its test commands and the `jetpack` state: docs/mmo.md, "Test hooks".
 - **Vice Extended** (D142; `revc-orthros-vext-other.patch`, 2026-11-30): the reVC mod of Cowboy69
   (`github.com/x87/gta-extended-2025`; AltronMaxX's port to reVC, `github.com/AltronMaxX/reVC`), its additions other than
   the movements on foot (Orthros' movements port has those: `orthros_move.cpp`), in its own code — credited in the
@@ -3291,6 +3372,13 @@ changes); the engine is not rebuilt.
   canopy made 1.6 times the conversion's size — San Andreas' is some three of its jumper's heights across —, and
   `parapack`), at 7200 and 7201, loaded at the start (`MODELFILE`), their one texture (`o_paratop`) in the generic
   dictionary ("The parachute" above).
+- The jetpack (`jetpack.json`, 2026-12-01): San Andreas' from Junior_Djjr's, Firefly's and Runner's conversion of it
+  (libertycity.net 126834 "Jetpack Mod", a VCN Maverick's replacement flown by a CLEO script, not used:
+  `libertycity-126834-jetpack-mod/`), made an object of its own by `tools/re3/mods/jetpack_archive.py`
+  (`orthros-jetpack/orthros-jetpack.zip`: its chassis without the conversion's invisible marker, its origin on its face
+  against the wearer's back, its one texture in a dictionary of its own; the receipt measures its nozzles), at 7600 in
+  the weapons' image with its dictionary `jetpack` (streamed when worn; `mods.py` refuses a dictionary of an object's
+  own twice, as a model's), 26 KB ("The jetpack" above).
 - Not installed: The Ultimate Asset Fix (only on Nexus, 5.1 GB, an account needed to download; its own fixes are
   edits of another pack's — Leftovers Fix — IDE and IPL files, not of the game's), Big Mission Pack (the owner's choice:
   it breaks the free mode).

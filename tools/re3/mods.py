@@ -62,10 +62,12 @@ A recipe (JSON):
   data      {handling: <file>, carcols: <file>}: the bases of those two (the game's by default).
   texdictions [path]: texture dictionaries the game loads into its generic one (mods.dat TEXDICTION: their textures
             found by any model whose own dictionary lacks them — the other games' shared vehicle textures).
-  objects   [{ide, lines, modelFiles}]: simple objects added (Vice Extended's tuning parts and wheels: vext-tuning.json),
-            their IDE (`ide`, its "objs" section's `lines`: "id, model, txd, meshes, distances..., flags"), then their
-            model files loaded at the start (`modelFiles`: paths of the version folder written by `files`; mods.dat
-            MODELFILE: a file's atomics given to the objects of their names; their textures: texdictions above).
+  objects   [{ide, lines, modelFiles}]: simple objects added (Vice Extended's tuning parts and wheels: vext-tuning.json;
+            the jetpack: jetpack.json), their IDE (`ide`, its "objs" section's `lines`: "id, model, txd, meshes,
+            distances..., flags"), then their model files loaded at the start (`modelFiles`: paths of the version folder
+            written by `files`; mods.dat MODELFILE: a file's atomics given to the objects of their names; their textures:
+            texdictions above) — or, without them, their DFF and dictionary in an image, streamed as the game's objects
+            are (the jetpack's: a dictionary of its own, never twice).
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
   skins     [{model, image, dff, txd, category, gender, name: {en, fr}, extension}]: skins added (special models —
             no IDE entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat
@@ -402,11 +404,12 @@ def added_models(recipe):
     w = recipe.get('weapons')
     for i, e in enumerate(w['list'] if w else []):
         out.append((w['firstModel'] + i, 'o_' + e['id'], 'o_' + e['id'], 'weapons'))
-    # (added objects - Vice Extended's tuning parts and wheels -: their dictionary the game's generic one, shared)
+    # (added objects - Vice Extended's tuning parts and wheels -: their dictionary the game's generic one, shared; one of
+    # their own - the jetpack's - never twice)
     for group in recipe.get('objects', []):
         for line in group['lines']:
             f = [x.strip() for x in line.split(',')]
-            out.append((int(f[0]), f[1], None, 'objects'))
+            out.append((int(f[0]), f[1], None if f[2].lower() == 'generic' else f[2], 'objects'))
     return out
 
 

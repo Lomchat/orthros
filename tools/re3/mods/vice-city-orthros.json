@@ -9,7 +9,8 @@
   "vext-vehicles.json",
   "vext-peds.json",
   "boats.json",
-  "parachute.json"
+  "parachute.json",
+  "jetpack.json"
  ],
  "sources": {
   "hd-effects": {
