@@ -669,7 +669,7 @@ def vehicle_problems(folder, game, engine=None):
     Texture.problems: what librw does not convert for WebGL), missing texture (a material's — or its MatFX pass' —
     texture in neither its dictionary nor the generic ones: drawn white), vertices (not finite or tens of metres away:
     the garage frames a card by every vertex), mesh (an index past the vertices, textured without UVs), frames (its
-    kind's wheels' dummies), wheels (own wheels not a unit across — the game scales them by the definition's wheel
+    kind's wheels' dummies; a car's driver's door, or HANDLING_NO_DOORS), wheels (own wheels not a unit across — the game scales them by the definition's wheel
     scale, which the physics takes as the wheel's size —, left and right not facing), lod (no "_vlo" part: nothing
     drawn past the detail distance, 70 m; a heavy part drawn at every distance), paint (more materials of a paint
     colour than the game's tables hold), glass (an opaque windscreen), collision (none, or its box far from the body's),
@@ -685,9 +685,13 @@ def vehicle_problems(folder, game, engine=None):
             p = case_path(folder, line.split(None, 2)[2])
             for name, _, raw in rw.col_entries(p.read_bytes()) if p else []:
                 cols.setdefault(name.lower(), raw)
+    # (the planes — their handling's flag, the folder's handling.cfg —: their wheels measured against their main gear's)
+    hp = case_path(folder, 'data/handling.cfg')
+    flags = handling_flags(hp.read_bytes().decode('latin-1')) if hp else {}
     for d in vehicle_defs(folder):
         model, txd_name, kind = d[1], d[2], d[3].lower()
         wheel_scale = float(d[12]) if len(d) > 12 else 1.0
+        plane = kind == 'car' and len(d) > 4 and bool(flags.get(d[4].upper(), 0) & HANDLING_IS_PLANE)
         problems = []
         add = lambda family, what: problems.append((model, family, what))
         dff_data, txd_data = find(model + '.dff'), find(txd_name + '.txd')
@@ -703,6 +707,11 @@ def vehicle_problems(folder, game, engine=None):
         for f in NEEDED_FRAMES.get(kind, ()):
             if f not in names:
                 add('frames', f'no {f}')
+        # (a car's driver's door: getting in and out opens it — CAutomobile::OpenDoor reads its frame unchecked, the
+        # engine's memory then out of bounds (a plane made from a scenery object, a jet with a canopy) — unless its
+        # handling says it has none, HANDLING_NO_DOORS: the doors missing, never opened)
+        if kind == 'car' and 'door_lf_dummy' not in names and len(d) > 4 and not flags.get(d[4].upper(), 0) & HANDLING_NO_DOORS:
+            add('frames', 'no door_lf_dummy, and its handling without HANDLING_NO_DOORS: getting in or out would open a door it has not')
         atomics = [(names[a['frame']], a) for a in dff.atomics if 0 <= a['frame'] < len(names)]
         detailed = any(rw.by_detail(n) == 'hi' for n, _ in atomics)
         wheels = rw.own_wheels(dff) if kind == 'car' else {}
@@ -713,12 +722,14 @@ def vehicle_problems(folder, game, engine=None):
             sizes = {i: rw.wheel_size(dff, i, mine) for i, mine in wheels.items()}
             sizes = {i: x for i, x in sizes.items() if x}
             if sizes:
-                median = sorted(sizes.values())[len(sizes) // 2]  # (a car's wheels may differ a little: the NSX's)
+                # (a car's wheels may differ a little: the NSX's; a plane's tail or nose wheel is smaller than its main
+                # gear's: measured against its own axle's — rwfiles.wheel_reference)
+                median, against = rw.wheel_reference(sizes, names, plane)
                 if abs(median - 1.0) > 0.05:
                     add('wheels', f'its own wheels {median:.2f} across (drawn {median * wheel_scale:.2f} m, rolling as {wheel_scale:.2f} m)')
                 for i, x in sizes.items():
-                    if abs(x / median - 1) > 0.25:
-                        add('wheels', f'{names[i]}: its own wheel {x:.2f} across, the others {median:.2f}')
+                    if abs(x / against[i] - 1) > 0.25:
+                        add('wheels', f'{names[i]}: its own wheel {x:.2f} across, the others {against[i]:.2f}')
             pos = {names[i]: dff.world_pos(i) for i, n in enumerate(names) if n in rw.CAR_WHEELS}
             for side in ('f', 'b'):
                 l, r = pos.get(f'wheel_l{side}_dummy'), pos.get(f'wheel_r{side}_dummy')
@@ -834,7 +845,7 @@ NOTES = {'siren': lambda v, t: v.get('role') in SIREN_ROLES, 'jingle': lambda v,
          'sail': lambda v, t: t == 'boat', 'fishing': lambda v, t: t == 'boat', 'news': lambda v, t: t == 'heli',
          'golf': lambda v, t: t == 'car', 'tug': lambda v, t: t == 'car', 'race': lambda v, t: v.get('kind') == 'race',
          'derby': lambda v, t: v.get('kind') == 'race'}
-HANDLING_IS_BIKE, HANDLING_IS_HELI, HANDLING_IS_PLANE = 0x10000, 0x20000, 0x40000
+HANDLING_IS_BIKE, HANDLING_IS_HELI, HANDLING_IS_PLANE, HANDLING_NO_DOORS = 0x10000, 0x20000, 0x40000, 0x10
 
 
 def handling_flags(text):
@@ -1003,7 +1014,9 @@ def build(args):
         fields = [f.strip() for f in v['ide'].split(',')]
         kind = fields[0].lower()
         scale = float(fields[9]) if kind == 'car' and len(fields) > 9 else None
-        dff, new_scale, notes = rw.dff_for_game(src.file(v['dff']), kind, scale)
+        # (a plane's — its handling's flag —: its own wheels measured against its main gear's, its tail or nose wheel
+        # smaller)
+        dff, new_scale, notes = rw.dff_for_game(src.file(v['dff']), kind, scale, plane=vehicle_type(v) == 'plane')
         if scale is not None and new_scale != scale:
             v['ide'] = ', '.join(fields[:9] + [f'{new_scale:g}'] + fields[10:])
         # its dictionary with what its model asks for (rwfiles.txd_completed): from the game's dictionary of the

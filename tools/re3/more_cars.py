@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Orthros' Vice City: the vehicles added to the game from mods (docs/browser-ports.md, "More cars", "Boats") — the
-tool of the mods' recipe fragments tools/re3/mods/more-cars.json and boats.json ("tool": "more_cars"), called by
+"""Orthros' Vice City: the vehicles added to the game from mods (docs/browser-ports.md, "More cars", "Boats", "Planes")
+— the tool of the mods' recipe fragments tools/re3/mods/more-cars.json, boats.json and planes.json ("tool": "more_cars"), called by
 tools/re3/mods.py build when the recipe includes them. A fragment's `name` names its source and its files ("more-cars"
 by default), its `ids` [first, past the last] bounds its numbers ([1, 6500] by default), its `extensions` go to the
 mods' list.
@@ -21,9 +21,16 @@ default.ide and carcols.dat), writes into a new scratch folder
                                       laid over the game's generic one (TEXDICTION), found by any model lacking them
 
 and returns the part of the recipe mods.py merges: sources, files, texdictions, images, vehicles (added — IDE fields,
-handling lines — a boat's own "%" line too, its base's with `boat`'s figures over it —, colours as the game palette's
-nearest, names, kind, extension, sound — `sound`, else its role's, else the replaced vehicle's —, notes, role and
-patrol), extensions.
+handling lines — a boat's own "%" line too, its base's with `boat`'s figures over it; a plane's flying line, "$" and
+its 18 figures, `handling.fly` —, colours as the game palette's nearest, names, kind, extension, sound — `sound`, else
+its role's, else the replaced vehicle's —, notes, role and patrol), extensions.
+
+What a model needs made right, by its entry: `renameFrames` [[from, to]], `dropParts` [frame] (their atomics and the
+geometries no other draws: a San Andreas plane's blurred propeller disc, a broken far model), `addFrames` {name: [x, y,
+z]} (under the root: the wheel dummies of a model made with others), `frameAt` {name: [x, y, z]} (a frame moved in its
+parent's space), `smallWheels` {dummy: {size, from}} (a plane's tail or nose wheel smaller than its main gear's —
+`mainWheel` metres across, else `wheelScale`: small_wheels), `colFrom` {source, col, dff} (another model's collision
+fitted to the body: a jet's for a jet), `colFloor` (the collision's spheres kept above that height: the wheels carry it).
 
 The archives are untrusted data: read with the system's libarchive into memory, nothing in them executed; the models
 rewritten only through a RenderWare chunk parser. The same inputs give the same files (no time, no randomness).
@@ -154,6 +161,64 @@ def neutral_sa_lights(dff):
     for st in dff.materials():
         if tuple(st.data[4:7]) in SA_LIGHT_COLOURS:
             st.data = st.data[:4] + bytes([255, 255, 255]) + st.data[7:]
+
+def drop_geometry(dff, gi):
+    """A geometry no atomic draws any more taken out of the clump (the atomics' indices past it one less)."""
+    if any(a['geometry'] == gi for a in dff.atomics):
+        return
+    gl = dff.clump.find(0x1A)[0]
+    gl.kids = [k for k in gl.kids if k is not dff.geometries[gi]]
+    gl.kids[0].data = struct.pack('<i', struct.unpack_from('<i', gl.kids[0].data, 0)[0] - 1) + gl.kids[0].data[4:]
+    del dff.geometries[gi]
+    for a in dff.atomics:
+        if a['geometry'] > gi:
+            a['geometry'] -= 1
+            st = bytearray(a['chunk'].kids[0].data); struct.pack_into('<i', st, 4, a['geometry']); a['chunk'].kids[0].data = bytes(st)
+
+def _frame_pos(dff, i, pos):
+    st = dff.clump.find(0xE)[0].kids[0]
+    data = bytearray(st.data); struct.pack_into('<3f', data, 4 + 56 * i + 36, *pos); st.data = bytes(data)
+    dff.frames[i]['pos'] = tuple(pos)
+
+def small_wheels(dff, v):
+    """A plane's tail or nose wheel smaller than its main gear's — `smallWheels` {dummy: {size, from}} —: the game
+    rolls every wheel on the definition's one size (its wheel scale: the main gear's, `wheelScale`, metres across) and
+    draws a dummy's own wheel scaled by it (rwfiles.normalise_wheels keeps a plane's smaller pair so, `axles`). The
+    small wheel: `from`'s wheel copied — its own geometry, made `size` across, centred — onto the dummy, else the
+    dummy's own; its dummy raised by the two radii's difference and the wheel lowered by as much under it — the game
+    puts a wheel's centre a radius of the main gear above the ground: the tail rests where the model has it, its small
+    wheel drawn on the ground, where its strut is."""
+    main = float(v.get('mainWheel', v.get('wheelScale', 0)) or 0)  # (metres across: `mainWheel`, else the wheel scale)
+    for dname, sw in v.get('smallWheels', {}).items():
+        names = [dff.name(i) for i in range(len(dff.frames))]
+        di = names.index(dname)
+        delta = (main - sw['size']) / 2
+        assert delta > 0, (v['model'], dname, 'a small wheel is smaller than the main gear\'s')
+        p = dff.frames[di]['pos']
+        _frame_pos(dff, di, (p[0], p[1], p[2] + delta))
+        if sw.get('from'):
+            src = next(a for a in dff.atomics if names[a['frame']] == sw['from'])
+            g = rw.parse_chunks(rw.write_chunks([dff.geometries[src['geometry']]]))[0]
+            lay = dff.layout(src['geometry'])
+            st = bytearray(g.kids[0].data)
+            vs = [struct.unpack_from('<3f', st, lay['targets'][0][1] + 12 * k) for k in range(lay['vertices'])]
+            lo = [min(x[k] for x in vs) for k in range(3)]; hi = [max(x[k] for x in vs) for k in range(3)]
+            c = [(lo[k] + hi[k]) / 2 for k in range(3)]
+            k_ = sw['size'] / max(hi[1] - lo[1], hi[2] - lo[2])
+            for sphere, vo, _ in lay['targets']:
+                if vo is not None:
+                    for k in range(lay['vertices']):
+                        x = struct.unpack_from('<3f', st, vo + 12 * k)
+                        struct.pack_into('<3f', st, vo + 12 * k, *((x[j] - c[j]) * k_ for j in range(3)))
+                struct.pack_into('<4f', st, sphere, 0.0, 0.0, 0.0, struct.unpack_from('<f', st, sphere + 12)[0] * k_)
+            g.kids[0].data = bytes(st)
+            gi = rw._add_geometry(dff, g)
+            fi = rw._add_frame(dff, dname[:-6] + '_small', di, (1, 0, 0, 0, 1, 0, 0, 0, 1), (0.0, 0.0, -delta))
+            rw._add_atomic(dff, fi, src, gi)
+        else:
+            for i, f in enumerate(dff.frames):
+                if f['parent'] == di and any(a['frame'] == i for a in dff.atomics):
+                    _frame_pos(dff, i, (f['pos'][0], f['pos'][1], f['pos'][2] - delta))
 
 # ---------------------------------------------------------------- collisions
 def read_cols(buf):
@@ -367,6 +432,7 @@ def fragment(spec, installers, game_base, out, only=()):
         assert len(v['key']) <= 7 and v['key'] not in keys, v['key']
         assert len(v['handlingName']) <= 13 and v['handlingName'] not in hnames, v['handlingName']
         ids.add(v['id']); models.add(m); keys.add(v['key']); hnames.add(v['handlingName'])
+        assert not v.get('handling', {}).get('fly') or len(v['handling']['fly'].split()) == 18, (m, 'a flying line has 18 figures')
         src = spec['sources'][v['source']]
         if v['source'] not in sources:
             sources[v['source']] = Source(os.path.join(installers, src['folder']), src)
@@ -379,6 +445,21 @@ def fragment(spec, installers, game_base, out, only=()):
         for ren in v.get('renameFrames', []):
             for i in range(len(dff.frames)):
                 if dff.name(i) == ren[0]: dff.rename(i, ren[1])
+        # (parts left out — `dropParts` [frame name]: their atomics; a San Andreas plane's blurred propeller disc,
+        # `moving_prop`, which its engine shows instead of the blades once they turn fast: Orthros' planes turn every
+        # propeller part, the blades alone then)
+        for fname in v.get('dropParts', []):
+            mine = [a for a in dff.atomics if dff.name(a['frame']).lower() == fname.lower()]
+            assert mine, (m, 'no part', fname)
+            for a in mine:
+                dff.remove_atomic(a)
+                drop_geometry(dff, a['geometry'])
+        # (frames added — `addFrames` {name: [x, y, z]}: under the root, at that place —: a car's wheel dummies for a
+        # model made with other ones, the airport's airliner — its gear's two frames — given four)
+        for fname, pos in v.get('addFrames', {}).items():
+            assert fname not in [dff.name(i) for i in range(len(dff.frames))], (m, fname)
+            root = next(i for i, f in enumerate(dff.frames) if f['parent'] < 0)
+            rw._add_frame(dff, fname, root, (1, 0, 0, 0, 1, 0, 0, 0, 1), tuple(pos))
         # (a frame put elsewhere in its parent's space — `frameAt` {name: [x, y, z]}: the jet-ski's seat, made for a
         # rider standing, lowered onto its saddle for one astride)
         for fname, pos in v.get('frameAt', {}).items():
@@ -386,6 +467,7 @@ def fragment(spec, installers, game_base, out, only=()):
             st = dff.clump.find(0xE)[0].kids[0]
             data = bytearray(st.data); struct.pack_into('<3f', data, 4 + 56 * i + 36, *pos); st.data = bytes(data)
             dff.frames[i]['pos'] = tuple(pos)
+        small_wheels(dff, v)
         dff_bytes = dff.bytes()
         txd_bytes = rw.txd_for_game(s.get(v['txd']), trim=True)
         wanted = dff.wanted_textures()  # (its materials' and their environment maps')
@@ -418,12 +500,28 @@ def fragment(spec, installers, game_base, out, only=()):
         box = dff.body_bounds()
         if v.get('col'):
             e = read_cols(s.get(v['col']))[0]; e['name'] = m
+        elif v.get('colFrom'):
+            # (another model's collision fitted to its body — `colFrom` {source, col, dff}: a mod without one, of a
+            # kind the vehicle it replaced is not — the Skimmer's floats under a jet with wheels —, given a model's
+            # of its kind, the special vehicles' Hydra's for a jet)
+            cf = v['colFrom']
+            if cf['source'] not in sources:
+                sources[cf['source']] = Source(os.path.join(installers, spec['sources'][cf['source']]['folder']), spec['sources'][cf['source']])
+            o = sources[cf['source']]
+            e = fit_col(read_cols(o.get(cf['col']))[0], Dff(o.get(cf['dff'])).body_bounds(), box, m)
         elif embedded:
             e = read_cols(embedded)[0]; e['name'] = m
         else:
             base = v['ide']
             tdff = Dff(game.model(base + '.dff'))
             e = fit_col(game.cols[base], tdff.body_bounds(), box, m)
+        if 'colFloor' in v:
+            # (its spheres kept above `colFloor` — their lowest point —: a plane's gear spheres raised off the ground,
+            # its wheels carrying it — a sphere on the ground scrapes, the plane held back on the runway)
+            floor = v['colFloor']
+            e['spheres'] = [[[c[0], c[1], max(c[2], floor + r)], r, surf] for c, r, surf in e['spheres']]
+            (mn, mx, _, _), was = bounded(dict(e))['bounds'], e['bounds']
+            assert all(was[0][k] <= mn[k] + 1e-4 and mx[k] <= was[1][k] + 1e-4 for k in range(3)), (m, 'colFloor', was, mn, mx)
         cols.append(write_col1(e))
         v['dims'] = v.get('dims') or [round(box[1][k] - box[0][k], 1) for k in range(3)]
         # its definition: the replaced vehicle's (wheels, animations, extras rules), with its own class and frequency
@@ -448,7 +546,9 @@ def fragment(spec, installers, game_base, out, only=()):
         added.append({'model': m, 'id': v['id'], 'image': 'vehicles', 'dff': f'{name}:models/{m}.dff', 'txd': f'{name}:models/{m}.txd',
                       'col': {'from': f'{name}:models/coll/orthros-{name}.col', 'name': m}, 'ide': ', '.join(line[3:]),
                       'handling': [handling_line(v, game)] + ([v['bikeLine']] if v.get('bikeLine') else []) +
-                                  ([boat_line(v, game)] if kind == 'boat' else []),
+                                  ([boat_line(v, game)] if kind == 'boat' else []) +
+                                  # (a plane's flying line, "$ NAME" and its 18 figures: Orthros' planes fly by it)
+                                  ([f"$ {v['handlingName']} {v['handling']['fly']}"] if v.get('handling', {}).get('fly') else []),
                       'carcols': ' '.join(f'{nearest(game, p[:3])},{nearest(game, p[3:])}' for p in cc),
                       'name': {'en': v['name'][0], 'fr': v['name'][1]}, 'kind': v['kind'], 'extension': v['extension'],
                       'sound': v.get('sound') or v.get('role') or v['ide'], 'notes': ','.join(v.get('notes', [])),

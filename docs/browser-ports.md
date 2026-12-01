@@ -3682,7 +3682,7 @@ into — read as the game reads it (mods.dat's images, last first; its TEXDICTIO
 its collisions; vehicles.ide), its findings by family: files (a model, dictionary or collision not there), dictionary
 (not read whole: its count, its device id), texture format (`Texture.problems`), missing texture (a material's or its
 MatFX pass' texture in neither its dictionary nor the generic ones), vertices (not finite or past 50 m), mesh (an index
-past the vertices, textured without UVs, a chunk past its parent), frames (its kind's wheels' dummies), wheels (own
+past the vertices, textured without UVs, a chunk past its parent), frames (its kind's wheels' dummies; a car's driver's door, or its handling's `HANDLING_NO_DOORS` — since 2026-12-01, "Planes" below), wheels (own
 wheels not a unit across, one far from the others, left and right not facing), lod (no "_vlo", a part of more than 300
 triangles drawn at every distance), paint (the game keeps a model's materials of its two paint colours in tables of
 24 and 20 — the last a zero —, filled without a bound: `FindEditableMaterialList`; four vehicles are at 23), glass (an
@@ -3929,6 +3929,121 @@ failed at the next scene loaded. `rwfiles.texture_resized` now makes a compresse
 dictionaries (Scarface's house's 4, Mercedes' 8), as the mods' vehicles' are. librw itself still overruns on such a
 picture (any game's or mod's): its fix (`gl3::getLevelSize` in 4 x 4 blocks for a compressed raster) belongs in a
 patch of `vendor/librw`, not made here.
+
+#### Planes
+
+The owner (2026-12-01): "J'aimerais un peu plus d'avions aussi si possible, si y a des mods sympas." Six planes added
+beside the game's Skimmer and the special vehicles' biplane, Shamal, Hydra and Dodo (above), none twice:
+`tools/re3/mods/planes.json` (the recipe's `include`), made by the more cars' tool (`tools/re3/more_cars.py`, numbers
+7700 to 7799), from the archives in `data/installers/vice-city-mods/` (their receipts). They fly as the special
+vehicles do — nothing of a plane is told by its model (`revc-orthros-special-vehicles.patch`): a handling line with
+`HANDLING_IS_PLANE` (and `HANDLING_ORTHROS_JET`, `HANDLING_ORTHROS_ARMED`), a flying line (`$`, its 18 figures — the
+fragment's `handling.fly`) —, so no engine change: the GARAGE's planes' tab, the keyboard's and the mouse's flight, the
+propellers, ailerons, elevators and rudders turned by their frames' names, the rockets and guns of an armed one, the
+engine's sound (a propeller's the Skimmer's, a jet's the airliners'), the place found ahead of the player, the
+parachute when jumping out, the copy another player sees fly (`mmo_entities.cpp`, shared twice as far) are theirs.
+
+| Number | Model | Name (en / fr) | From (badge) | Archive | What it is |
+|---|---|---|---|---|---|
+| 7700 | rustler | Rustler | SA | gtagarage 22154 (MW_29's MVL conversion) | San Andreas' fighter (a P-51 Mustang): propeller, armed (rockets on fire, guns on the handbrake key in the air), its small tail wheel steering |
+| 7701 | cropdust | Cropduster | SA | gtagarage 22629 (ken rosenberg1234) | San Andreas' crop-dusting biplane: propeller, tail wheel |
+| 7702 | beagle | Beagle | SA | gtagarage 28562 (CJV, its "taxi" 1.1) | San Andreas' twin-propeller commuter (an Islander): two propellers, nose wheel |
+| 7703 | nevada | Nevada | SA | gtagarage 28610 (CJV) | San Andreas' twin-engined airliner (a DC-3): two propellers, tail wheel |
+| 7704 | airliner | Airliner / Avion de ligne | Mod | gtagarage 28747 (pinospin's MVL vehicle of it) | Vice City's own airliner (`airtrain`, the trijet over Escobar International), made a vehicle: a jet, 50 m long |
+| 7705 | lazer | P-996 Lazer | GTA V | gtaall 211237 (Ahmed Bebo EGYPT) | GTA V's fighter jet: a jet, armed |
+
+What the tool does to them (its entries' options, `more_cars.py`'s docstring): San Andreas' rips (the Cropduster,
+Beagle and Nevada) get Vice City's part names (`sa`: their parts drawn by detail, their own low details past 70 m);
+their blurred propeller discs (`moving_prop`, which San Andreas shows instead of the blades once they turn fast) left
+out — the engine turns every propeller part, the blades alone then (`dropParts`, and the geometries no part draws any
+more); a plane's tail or nose wheel smaller than its main gear's (`smallWheels`): the game rolls every wheel on one size,
+the definition's wheel scale (the main gear's), and draws a dummy's own wheel scaled by it — the small wheel modelled at
+its size (a copy of the main gear's made that size, centred, for the rips that had one wheel for all), its dummy raised
+by the two radii's difference and the wheel lowered under it by as much: the tail rests where the model has it, its
+small wheel on the ground, under its strut (the Rustler's tail wheel 0.33 m under 0.66 m mains, the Cropduster's 0.26
+under 0.53, the Nevada's 0.45 under 1.02); `rwfiles.normalise_wheels`
+and the build's check measure a plane's wheels against its own axle's (`wheel_reference`, `axles`: the handling's plane
+flag), a car's as before. The airliner's two gear frames given a car's four wheel dummies and a seat (`addFrames`), its
+gear drawn as modelled — named "wheel…", the engine hides the generic wheels of a plane with its own (`HideGenericWheels`);
+the Lazer's dummies put where its gear's wheels are (`frameAt`: a GTA V rip's were scattered), its gear mesh named "wheels…"
+for the same reason, its broken far model (textured without UVs) left out for the build's. Collisions: the Rustler's
+and the airliner's their mods', the rips' their embedded San Andreas ones, the Lazer's the special vehicles' Hydra's
+fitted to it (`colFrom`: the Skimmer's floats it was made to replace have nothing of a jet); the airliner's gear spheres
+raised off the ground (`colFloor`: a sphere on the ground scrapes, the wheels carry it). The San Andreas textures every vehicle shares there (`vehiclegeneric256`,
+`vehicletyres128`) are the more cars' generic dictionary's.
+
+Doors: getting out of the first Lazer built ended the engine (memory out of bounds in `CAutomobile::OpenDoor`): a ped
+getting in or out opens the door of its seat, whose frame the engine reads without a check — the game's cars all have
+them. A car without door frames must say so in its handling, `HANDLING_NO_DOORS` (0x10: its doors missing, never
+opened, as the special vehicles' biplane and quad): the Lazer's and the airliner's have it. `mods.py`'s
+check (`vehicle_problems`, family `frames`) now refuses a car without a driver's door (`door_lf_dummy`) whose handling
+lacks it — it found one more among the 163 added before: the more cars' Chevrolet Step Van (an ice cream van without
+door frames: getting in would have ended the engine), its handling `HANDLING_NO_DOORS` since (`more-cars.json`).
+
+The flying lines: the special vehicles' (the Dodo's for a propeller, the Shamal's and the Hydra's for a jet) with each
+plane's top speed (`fThrustFallOff`), climb and roll, and the pitch and yaw scaled by its length — the engine applies
+them, and the stabilities, at the tail (its collision's back), so a long plane turns faster for the same figure and is
+damped as the cube of its length: the airliner's pitch figure a fifth of the Dodo's, its yaw half, its stabilities a
+fifth, a slow roll (35-45° a second at full stick): a heavy jet's feel, and no oscillation of the
+engine's steps. Their handling lines are the special vehicles' with their mass and centre of mass (behind the
+nose wheel and ahead of the main gear: a tricycle stands, a tail-dragger rests on its tail).
+
+The big ones and the GARAGE: a plane is put ahead of the player where its whole shape is clear (`ClearPlaceAhead`, its
+collision's box sampled every 2.5 m, up to 50 m ahead, straight then turned 45° and 90°) — the airliner's 32 × 49 m
+finds room on a runway, an airfield, a beach or a large car park; in town, none: "No room ahead for
+that plane: try in an open place" / "Pas assez de place devant vous pour cet avion…" (the engine's, unchanged), nothing
+made. The chase camera's distance grows with the collision's length behind a vehicle's middle (twice it, as San
+Andreas': `Process_FollowCar_SA`): the big ones are followed from farther.
+
+**Checked** (2026-12-01; a test server's copy of the version, headless Chromium with SwiftShader, `--discard` but for the
+photographs, a machine loaded by other projects — load 20 to 60, 0 to 46 frames a second): `mmo-check --scenario
+freeplanes` (each plane out of the GARAGE on the long runway — `garagespawn` —, the keys and the mouse, full throttle,
+take-off past 130 km/h and climb; the first of a run landed again by the flown approach, the others banked and filmed;
+the last, the Hydra, rising and firing): on `-plus-r41` with the seven planes' first folder, the Rustler, Nevada, Lazer
+and Hydra 15/16 (the Rustler landed — touchdown at 124 km/h, stopped whole, 969/1000, upright —; getting out of the
+Lazer in flight ended the engine: the doors above, the Hydra's check after it failed), then with the doors right the
+Cropduster, Beagle, airliner, Il-76, Lazer and Hydra 21/22 (the Cropduster landed at 112 km/h, 1000/1000; the Beagle,
+the airliner — 137 km/h on the runway, 167 at 30 m — and the Lazer banked and filmed; out of the Lazer in flight, the
+parachute's; the Il-76's take-off failed: left out, above); on `-plus-r42` with this recipe's folder, the Cropduster
+again (landed at 58 km/h, 942/1000) and the Il-76's placing (no room four times); `--scenario planes --planes nevada`
+7/7 (two players: B beside the runway sees A's Nevada fly — 41 frames of its copy at 128 km/h, no step 2 m off its
+speed, none backwards, 1.5 m at most); with the airliner 6/7 (B's copy drawn — filmed high above him — but its 40
+frames not counted before it climbed out of B's range at a few frames a second); `--scenario freemods --mods-steps
+garage --mods-vehicles 169 --mods-tabs 17` 6/6 at 1280 × 720 (the GARAGE's 269 vehicles, the planes' tab: eleven cards,
+the six new ones among the Skimmer and the special vehicles, every picture made, photographed); and on `-plus-r43`, `freesaves` 17/17. Photographs,
+clips and each run's checks: `data/proof/vice-city-more-planes-2026-12-01/` (with the candidates and the built models
+drawn offline by a scratch renderer). Not checked in the browser: the Beagle's, Nevada's, airliner's and Lazer's
+landings (a run's first plane lands), the Rustler's and the Lazer's rockets and guns (the Hydra's mechanism, its own
+checks), the sounds (headless), the far models past 70 m.
+
+**Weight** (what a player downloads more, in `models/orthros/vehicles.img`, read as the game needs a plane): 6.5 MB raw,
+about 2.1 MB compressed — the Lazer 4.1 (1.45; its rip's 43,000 triangles), the Nevada 1.2 (its 1,496 × 648 decals; 0.1
+compressed), the others 0.2 to 0.45 each —; read at the start: their collisions (+8 KB) and data lines. The folder:
+`data/installers/vice-city-mods/build/2026-12-01-r43-planes/` (main's recipe at `-plus-r43`, these planes in it).
+
+Left out (the archives compared kept in the installers too, their receipts saying so; README "more-planes"):
+- San Andreas' Stuntplane, AT-400 and Andromada: no Vice City conversion found (LibertyCity's, gtaall's, GTAInside's
+  and gtagarage's Vice City plane categories, the [MVL] Vehicle Pack (SA) — its only planes the Dodo and Hydra
+  already there); San Andreas' own replacements for them are San Andreas mods, not taken. The airliner is the big
+  plane.
+- The Ilyushin Il-76TD-90VD (LibertyCity 110673, made to replace the airliner; its archive kept in the installers):
+  built and tried — its wheel dummies put on its wheels (3.7 m above them in the mod, an object's; left and right
+  swapped), a seat, `HANDLING_NO_DOORS`, the airliner's collision fitted —, but a 57 × 53 m box: on the long runway's
+  north end the GARAGE found it room in one check of five (a game already long at the airport), never in the others
+  (three fresh games, the GARAGE asked again; why, its state does not tell: only the places tried); and its one
+  take-off left the runway below 130 km/h, the player out of it at 101 m. A 76,000-triangle model too (3.7 MB, its wheels 7,900 each). Not kept; a
+  big plane that is placed by its own collision rather than its box would be an engine change.
+- Duplicates: the [MVL] Vehicle Pack's Dodo and Hydra, GTA V's Hydra (gtaall 211236), the "drivable" and MVL Learjets
+  (the Shamal's kind; the MVL one 303 MB), the Dead Dodo and the GTA III Dodos, the Boeing 737 (LibertyCity 90298: a
+  second airliner, beside Vice City's own), the beta Shamal and Vice City's static Shamal.
+- No landing gear — models made to replace the Skimmer, a seaplane, or the airliner as a scenery object: Ahmed Bebo
+  EGYPT's jets (C-130, A-10, F-14, F-15, Mirage 2000, MiG-29s, Su-24/25/30/35, F-35, Eurofighter…: a boat's hierarchy,
+  floats, one mesh), howdo's (Chipmunk T10 — 32,000 triangles and 9.4 MB of uncompressed textures —, Zero, Su-27, F-22,
+  Sea Vixen, Gladiator, An-28: one mesh, no wheels), the PZL-104 Wilga and the Spitfire Mk IX (Skimmer replacements of
+  2004-2008), the Mosquito.
+- Not planes: blimps, the flying saucer, the sleigh, the X-wing and other film craft; helicopters (asked out of scope):
+  none missing that would be worth it but perhaps San Andreas' Cargobob (LibertyCity 56939) or GTA IV's Annihilator
+  (115170), not taken.
 
 ### The profile
 

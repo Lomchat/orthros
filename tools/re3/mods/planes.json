@@ -1,0 +1,518 @@
+{
+ "about": "Vice City — Orthros Edition's added planes (docs/browser-ports.md, \"Planes\"): a fragment of the mods' recipe (tools/re3/mods/vice-city-orthros.json's include), made by the more cars' tool, tools/re3/more_cars.py, from the archives below — beside the game's Skimmer and the special vehicles' biplane, Shamal, Hydra and Dodo (special-vehicles.json), none twice. They fly by their handling's flags (revc-orthros-special-vehicles.patch: a plane, a jet, armed) and their flying line ('fly', the 18 figures after \"$ NAME\"). Their San Andreas textures shared by every vehicle (vehiclegeneric256, vehicletyres128…) are the more cars' generic dictionary's (more-cars.json). Numbers kept for good: saves and shared worlds hold them.",
+ "tool": "more_cars",
+ "name": "planes",
+ "ids": [
+  7700,
+  7800
+ ],
+ "sources": {
+  "rustler-sa": {
+   "folder": "gtagarage-22154-mvl-rustler-mod-by-mw-v-1.2",
+   "file": "MVL_Rustler_Mod_by_MW_v_1.2.zip",
+   "sha256": "da79a607590010b1e9323009a1b8054e5fb6e461758ce12004852778b7b37fef",
+   "page": "https://www.gtagarage.com/mods/show.php?id=22154",
+   "author": "MW_29 (San Andreas' Rustler converted for Vice City)"
+  },
+  "cropduster-sa": {
+   "folder": "gtagarage-22629-crop-duster-mvl",
+   "file": "Crop_Duster.zip",
+   "sha256": "0199b269e38d815a4547d9f3c0ba8de6f24ae9ccc32b6421b8f13d4d145e1a35",
+   "page": "https://www.gtagarage.com/mods/show.php?id=22629",
+   "author": "ken rosenberg1234 (San Andreas' Cropduster for Vice City)"
+  },
+  "beagle-sa": {
+   "folder": "gtagarage-28562-mvl-beagle",
+   "file": "BEAGLETX.rar",
+   "sha256": "f734c3255ed851e47e1e6deff088cbd8577faab89bffbd86290d5ff01c72825f",
+   "page": "https://www.gtagarage.com/mods/show.php?id=28562",
+   "author": "CJV (San Andreas' Beagle for Vice City)"
+  },
+  "nevada-sa": {
+   "folder": "gtagarage-28610-mvl-nevada",
+   "file": "Nevada.rar",
+   "sha256": "a69ddb840d6a68fc628a046a3acaf88e00262ec4241a7149efe6c44815ac3827",
+   "page": "https://www.gtagarage.com/mods/show.php?id=28610",
+   "author": "CJV (San Andreas' Nevada for Vice City)"
+  },
+  "airliner-vc": {
+   "folder": "gtagarage-28747-mvl-aeroplane",
+   "file": "Aeroplane.rar",
+   "sha256": "97a8ed6f4070b1289012d59cc622656dbe9749671add45ffe4d447ef2da1fa2a",
+   "page": "https://www.gtagarage.com/mods/show.php?id=28747",
+   "author": "pinospin (Vice City's airliner made a vehicle)"
+  },
+  "lazer-gtav": {
+   "folder": "gtaall-211237-p-996-lazer-gta-v",
+   "file": "211237-p-996-lazer-gta-v.zip",
+   "sha256": "0bc0f4230f66f4d18a5f4a339ff7a0983bf2549a7f06268f389e72005bb7553b",
+   "page": "https://www.gtaall.com/gta-vice-city/planes/211237-p-996-lazer-gta-v.html",
+   "author": "Ahmed Bebo EGYPT (GTA V's P-996 Lazer for Vice City, made to replace the Skimmer)"
+  },
+  "hydra-col": {
+   "folder": "orthros-special-vehicles",
+   "file": "orthros-special-vehicles.zip",
+   "sha256": "f94173c0ab40993624a94b3910022c99e31cdc929ed99bed1ccf4c1c9363bdd7",
+   "page": "made here: the special vehicles' archive (special-vehicles.json): the Hydra's collision, for a jet's",
+   "author": "MW_29"
+  }
+ },
+ "vehicles": [
+  {
+   "id": 7700,
+   "model": "rustler",
+   "extension": "sa",
+   "key": "ORPL000",
+   "handlingName": "RUSTLER",
+   "source": "rustler-sa",
+   "dff": "x6104_mustang.7z/mustang.dff",
+   "txd": "x6104_mustang.7z/mustang.txd",
+   "col": "x6104_mustang.7z/mustang.col",
+   "ide": "deaddodo",
+   "type": "car",
+   "anims": "null",
+   "freq": 0,
+   "wheel": 237,
+   "wheelScale": 0.66,
+   "smallWheels": {
+    "wheel_lf_dummy": {
+     "size": 0.33
+    },
+    "wheel_rf_dummy": {
+     "size": 0.33
+    }
+   },
+   "name": [
+    "Rustler",
+    "Rustler"
+   ],
+   "dims": [
+    1.0,
+    10.0,
+    1.2
+   ],
+   "sound": "skimmer",
+   "handling": {
+    "line": "RUSTLER 3000.0 1.0 10.0 1.2 0.0 0.1 0.0 75 0.65 0.90 0.50 1 200.0 6.0 4 P 2.5 0.45 0 26.0 5.0 0.10 0.30 0.35 40000 1.25 -0.17 0.5 0.0 40040000 1 0",
+    "fly": "0.0075 0.75 -0.0002 0.006 0.1 0.0022 -0.007 0.0003 0.008 0.011 0.19 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+   },
+   "colours": [
+    [
+     76,
+     117,
+     183,
+     215,
+     142,
+     16
+    ],
+    [
+     167,
+     162,
+     143,
+     170,
+     157,
+     132
+    ],
+    [
+     54,
+     65,
+     85,
+     111,
+     130,
+     151
+    ],
+    [
+     57,
+     90,
+     131,
+     215,
+     142,
+     16
+    ],
+    [
+     105,
+     88,
+     83,
+     100,
+     13,
+     27
+    ]
+   ],
+   "origin": "San Andreas (MW_29's conversion: its MVL file x6104_mustang)",
+   "kind": "plane"
+  },
+  {
+   "id": 7701,
+   "model": "cropdust",
+   "extension": "sa",
+   "key": "ORPL001",
+   "handlingName": "CROPDUST",
+   "source": "cropduster-sa",
+   "dff": "KenR-Duster.7z/cropdust.dff",
+   "txd": "KenR-Duster.7z/cropdust.txd",
+   "ide": "deaddodo",
+   "type": "car",
+   "sa": true,
+   "anims": "null",
+   "freq": 0,
+   "wheel": 237,
+   "wheelScale": 0.53,
+   "dropParts": [
+    "moving_prop"
+   ],
+   "smallWheels": {
+    "wheel_lb_dummy": {
+     "size": 0.26,
+     "from": "wheel"
+    },
+    "wheel_rb_dummy": {
+     "size": 0.26,
+     "from": "wheel"
+    }
+   },
+   "name": [
+    "Cropduster",
+    "Cropduster"
+   ],
+   "dims": [
+    1.0,
+    9.0,
+    1.0
+   ],
+   "sound": "skimmer",
+   "handling": {
+    "line": "CROPDUST 2000.0 1.0 9.0 1.0 0.0 0.1 0.0 75 0.65 0.90 0.50 1 160.0 5.0 4 P 2.5 0.45 0 26.0 5.0 0.10 0.30 0.35 20000 1.25 -0.17 0.5 0.0 40000 1 0",
+    "fly": "0.005 1.1 -0.0004 0.013 0.1 0.0016 -0.007 0.00048 0.017 0.013 0.19 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+   },
+   "colours": [
+    [
+     215,
+     160,
+     20,
+     140,
+     30,
+     25
+    ],
+    [
+     50,
+     95,
+     50,
+     225,
+     225,
+     225
+    ],
+    [
+     175,
+     40,
+     30,
+     230,
+     230,
+     230
+    ],
+    [
+     225,
+     225,
+     225,
+     30,
+     60,
+     120
+    ]
+   ],
+   "origin": "San Andreas (ken rosenberg1234's MVL conversion)",
+   "kind": "plane"
+  },
+  {
+   "id": 7702,
+   "model": "beagle",
+   "extension": "sa",
+   "key": "ORPL002",
+   "handlingName": "BEAGLE",
+   "source": "beagle-sa",
+   "dff": "BEAGLETX.7z/beagle.dff",
+   "txd": "BEAGLETX.7z/beagle.txd",
+   "ide": "deaddodo",
+   "type": "car",
+   "sa": true,
+   "anims": "null",
+   "freq": 0,
+   "wheel": 237,
+   "wheelScale": 0.55,
+   "dropParts": [
+    "moving_prop",
+    "moving_prop2"
+   ],
+   "name": [
+    "Beagle",
+    "Beagle"
+   ],
+   "dims": [
+    1.0,
+    10.0,
+    1.2
+   ],
+   "sound": "skimmer",
+   "handling": {
+    "line": "BEAGLE 3500.0 1.0 10.0 1.2 0.0 0.1 0.0 75 0.65 0.90 0.50 1 180.0 6.0 4 P 2.5 0.45 0 26.0 5.0 0.10 0.30 0.35 30000 1.25 -0.17 0.5 0.0 40000 1 0",
+    "fly": "0.0055 0.9 -0.00016 0.0053 0.1 0.0012 -0.007 0.00018 0.007 0.012 0.19 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+   },
+   "colours": [
+    [
+     235,
+     235,
+     235,
+     30,
+     60,
+     120
+    ],
+    [
+     235,
+     235,
+     235,
+     160,
+     30,
+     30
+    ],
+    [
+     220,
+     200,
+     60,
+     235,
+     235,
+     235
+    ],
+    [
+     40,
+     40,
+     45,
+     210,
+     170,
+     40
+    ]
+   ],
+   "origin": "San Andreas (CJV's MVL conversion)",
+   "kind": "plane"
+  },
+  {
+   "id": 7703,
+   "model": "nevada",
+   "extension": "sa",
+   "key": "ORPL003",
+   "handlingName": "NEVADA",
+   "source": "nevada-sa",
+   "dff": "Nevada.7z/nevada.dff",
+   "txd": "Nevada.7z/nevada.txd",
+   "ide": "deaddodo",
+   "type": "car",
+   "sa": true,
+   "anims": "null",
+   "freq": 0,
+   "wheel": 237,
+   "wheelScale": 1.0,
+   "dropParts": [
+    "moving_prop",
+    "moving_prop2"
+   ],
+   "smallWheels": {
+    "wheel_lb_dummy": {
+     "size": 0.45,
+     "from": "wheel"
+    },
+    "wheel_rb_dummy": {
+     "size": 0.45,
+     "from": "wheel"
+    }
+   },
+   "name": [
+    "Nevada",
+    "Nevada"
+   ],
+   "dims": [
+    1.0,
+    10.0,
+    1.2
+   ],
+   "sound": "skimmer",
+   "handling": {
+    "line": "NEVADA 12000.0 1.0 10.0 1.2 0.0 0.0 0.0 75 0.65 0.90 0.50 1 180.0 6.0 4 P 2.0 0.45 0 26.0 5.0 0.10 0.30 0.35 80000 1.25 -0.17 0.5 0.0 40000 1 0",
+    "fly": "0.005 0.85 -0.00014 0.0053 0.1 0.0009 -0.007 0.00015 0.007 0.011 0.17 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+   },
+   "colours": [
+    [
+     215,
+     215,
+     220,
+     40,
+     60,
+     120
+    ],
+    [
+     230,
+     230,
+     230,
+     150,
+     30,
+     30
+    ],
+    [
+     210,
+     210,
+     210,
+     90,
+     90,
+     95
+    ]
+   ],
+   "origin": "San Andreas (CJV's MVL conversion)",
+   "kind": "plane"
+  },
+  {
+   "id": 7704,
+   "model": "airliner",
+   "extension": "mods",
+   "key": "ORPL004",
+   "handlingName": "AIRLINER",
+   "source": "airliner-vc",
+   "dff": "Airtrain.7z/airtrain.dff",
+   "txd": "Airtrain.7z/airtrain.txd",
+   "col": "Airtrain.7z/airtrain.col",
+   "ide": "airtrain",
+   "type": "car",
+   "anims": "null",
+   "freq": 0,
+   "wheel": 237,
+   "wheelScale": 1.8,
+   "addFrames": {
+    "wheel_lf_dummy": [
+     0.0,
+     22.58,
+     -3.0
+    ],
+    "wheel_rf_dummy": [
+     0.0,
+     22.58,
+     -3.0
+    ],
+    "wheel_lb_dummy": [
+     -3.88,
+     0.0,
+     -3.12
+    ],
+    "wheel_rb_dummy": [
+     3.88,
+     0.0,
+     -3.12
+    ],
+    "ped_frontseat": [
+     0.5,
+     23.5,
+     0.6
+    ]
+   },
+   "name": [
+    "Airliner",
+    "Avion de ligne"
+   ],
+   "dims": [
+    1.0,
+    10.0,
+    1.2
+   ],
+   "sound": "skimmer",
+   "handling": {
+    "line": "AIRLINER 60000.0 1.0 10.0 1.2 0.0 3.0 0.0 75 0.65 0.90 0.50 1 250.0 8.0 4 P 1.5 0.15 0 26.0 8.0 0.10 0.30 0.35 500000 1.25 -0.17 0.5 0.0 10040010 1 0",
+    "fly": "0.006 0.7 -0.00008 0.0011 0.1 0.0004 -0.005 0.00004 0.0015 0.007 0.12 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+   },
+   "colours": [
+    [
+     235,
+     235,
+     235,
+     235,
+     235,
+     235
+    ]
+   ],
+   "origin": "Vice City (the airport's airliner, airtrain.dff; pinospin's MVL vehicle of it, its model and collision)",
+   "kind": "plane",
+   "colFloor": -3.7
+  },
+  {
+   "id": 7705,
+   "model": "lazer",
+   "extension": "gtav",
+   "key": "ORPL005",
+   "handlingName": "LAZER",
+   "source": "lazer-gtav",
+   "dff": "01 - Import to gta3.img/skimmer.dff",
+   "txd": "01 - Import to gta3.img/skimmer.txd",
+   "ide": "skimmer",
+   "type": "car",
+   "anims": "null",
+   "freq": 0,
+   "wheel": 237,
+   "wheelScale": 0.6,
+   "colFrom": {
+    "source": "hydra-col",
+    "col": "hydra.col",
+    "dff": "hydra.dff"
+   },
+   "renameFrames": [
+    [
+     "gears_bebo_egypt",
+     "wheels_gear"
+    ]
+   ],
+   "frameAt": {
+    "wheel_lf_dummy": [
+     0.0,
+     1.25,
+     -1.51
+    ],
+    "wheel_rf_dummy": [
+     0.0,
+     1.25,
+     -1.51
+    ],
+    "wheel_lb_dummy": [
+     -1.25,
+     -2.45,
+     -1.38
+    ],
+    "wheel_rb_dummy": [
+     1.25,
+     -2.45,
+     -1.38
+    ]
+   },
+   "name": [
+    "P-996 Lazer",
+    "P-996 Lazer"
+   ],
+   "dims": [
+    1.0,
+    10.0,
+    1.2
+   ],
+   "sound": "skimmer",
+   "handling": {
+    "line": "LAZER 9000.0 1.0 10.0 1.2 0.0 -1.3 -0.3 75 0.65 0.90 0.50 1 270.0 8.0 4 P 1.5 0.45 0 35.0 5.0 0.10 0.0 0.5 150000 1.25 -0.17 0.5 0.0 50040010 0 1",
+    "fly": "0.011 0.6 -0.00015 0.0043 0.1 0.0025 -0.007 0.00026 0.0058 0.0055 0.11 1.0 0.998 0.997 0.990 0.0 200.0 0.0"
+   },
+   "colours": [
+    [
+     200,
+     200,
+     200,
+     200,
+     200,
+     200
+    ]
+   ],
+   "origin": "GTA V (Ahmed Bebo EGYPT's conversion; its collision the special vehicles' Hydra's fitted)",
+   "kind": "plane",
+   "dropParts": [
+    "chassis_vlo"
+   ]
+  }
+ ]
+}

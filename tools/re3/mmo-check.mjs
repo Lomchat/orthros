@@ -2957,8 +2957,13 @@ async function main() {
           if (air(await P.read())?.model >= 0) { await P.cmd(`key ${o.exitKey.toUpperCase()}`); await until(P, 60000, (s) => air(s)?.model === -1); }
           await P.cmd('aircraftat -1640 -1040 14 180');
           await sleep(3000);
-          await P.cmd(`garagespawn ${plane}`);
-          await until(P, 120000, (s) => garageOf(s)?.last?.model === plane && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+          // (asked again when there was no room, as a player would: a big plane's whole box — the airliner's 32 x 49 m —
+          // must be clear, a vehicle passing by takes it)
+          for (let k = 0, made = { ok: false }; k < 3 && !made.ok; k++) {
+            if (k) await sleep(10000);
+            await P.cmd(`garagespawn ${plane}`);
+            made = await until(P, k ? 60000 : 120000, (s) => garageOf(s)?.last?.model === plane && garageOf(s)?.last?.ok === true && garageOf(s)?.last?.here > 0);
+          }
           await P.cmd('garageboard');
           const r = await until(P, 120000, (s) => air(s)?.plane === true && air(s)?.model !== last);
           last = air(r.state)?.model ?? last;

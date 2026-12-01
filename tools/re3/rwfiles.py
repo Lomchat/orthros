@@ -899,24 +899,44 @@ def wheel_size(dff, dummy, atomics):
     return max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in (1, 2))
 
 
-def normalise_wheels(dff, wheel_scale):
+def wheel_axle(name):
+    """A wheel dummy's axle: 'f', 'm' or 'b' ("wheel_lf_dummy": 'f')."""
+    return name.lower()[7:8]
+
+
+def wheel_reference(sizes, names, axles=False):
+    """The size own wheels are measured against: their median — one odd wheel does not set the others' —; a plane's
+    (`axles`) its larger axle's median — its main gear's: its tail or nose wheels may be smaller, the game rolling every
+    wheel on one size (rwfiles' wheel_axle groups them). (reference, {dummy: the median it is compared with})."""
+    if not axles:
+        size = sorted(sizes.values())[len(sizes) // 2]
+        return size, {i: size for i in sizes}
+    groups = {}
+    for i, d in sizes.items():
+        groups.setdefault(wheel_axle(names[i]), []).append(d)
+    medians = {k: sorted(x)[len(x) // 2] for k, x in groups.items()}
+    return max(medians.values()), {i: medians[wheel_axle(names[i])] for i in sizes}
+
+
+def normalise_wheels(dff, wheel_scale, axles=False):
     """Own wheels a unit across, as the game's shared wheel is (the game scales a wheel dummy by the definition's wheel
     scale, which its physics takes for the wheel's size): each wheel's geometry scaled about its dummy, and the wheel
     scale that draws it as before — the size it is drawn at now (its size times the scale) for a wheel made to be
     scaled (0.8 to 1.3 across: the game's convention), its own size for a wheel modelled at its real size (under 0.8
-    across: San Andreas' and most real cars') —, so that it rolls on the ground it is drawn on. (scale, [notes])."""
+    across: San Andreas' and most real cars') —, so that it rolls on the ground it is drawn on. A plane's (`axles`):
+    measured against its main gear's, its smaller tail or nose wheels kept smaller (wheel_reference). (scale, [notes])."""
     wheels = own_wheels(dff)
     sizes = {i: wheel_size(dff, i, a) for i, a in wheels.items()}
     sizes = {i: d for i, d in sizes.items() if d}
     if not sizes:
         return wheel_scale, []
-    size = sorted(sizes.values())[len(sizes) // 2]  # (their median: one odd wheel does not set the others')
+    names = [dff.name(i) for i in range(len(dff.frames))]
+    size, against = wheel_reference(sizes, names, axles)
     drawn = size if size < 0.8 else size * wheel_scale
     notes = []
     # (a wheel far from the others' size — the Dodge Ram's right rear, its rim modelled 1.3 m before it — taken out: the
     # game gives its dummy a copy of the model's first wheel, as to a dummy without one)
-    odd = [i for i, d in sizes.items() if abs(d / size - 1) > 0.25]
-    names = [dff.name(i) for i in range(len(dff.frames))]
+    odd = [i for i, d in sizes.items() if abs(d / against[i] - 1) > 0.25]
     if odd and len(odd) < len(sizes):
         for i in odd:
             for a in wheels[i]:
@@ -1153,18 +1173,19 @@ def vehicle_lods(dff, kind, wheel_scale=None):
     return notes
 
 
-def dff_for_game(data, kind='car', wheel_scale=None):
+def dff_for_game(data, kind='car', wheel_scale=None, plane=False):
     """A vehicle's model as the game draws it well, the bytes themselves when they already are: its stray vertices
     put back (`Dff.fix_stray_vertices`: a vertex the garage's card frames along with the others — the 930's, 5.8e25 m
     away, shrank the car to nothing on its card), its parts drawn by detail (`vehicle_lods`), its own wheels a unit
-    across (`normalise_wheels`, given its definition's wheel scale). (bytes, wheel scale, [notes])."""
+    across (`normalise_wheels`, given its definition's wheel scale; a plane's measured against its main gear's).
+    (bytes, wheel scale, [notes])."""
     dff = Dff(data)
     notes = []
     moved = dff.fix_stray_vertices()
     if moved:
         notes.append(f'{moved} stray vertices put back')
     if wheel_scale is not None and kind == 'car':
-        wheel_scale, more = normalise_wheels(dff, wheel_scale)
+        wheel_scale, more = normalise_wheels(dff, wheel_scale, axles=plane)
         notes += more
     notes += vehicle_lods(dff, kind, wheel_scale)
     return (dff.bytes() if notes else data), wheel_scale, notes

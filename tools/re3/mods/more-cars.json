@@ -1199,7 +1199,8 @@
     "vcAccel": 11,
     "drive": "R",
     "gears": 4,
-    "value": 29000
+    "value": 29000,
+    "flags": "4412"
    },
    "baseColours": "mrwhoop",
    "role": "mrwhoop",
