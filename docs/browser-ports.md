@@ -1316,6 +1316,12 @@ engine holding this patch: 49 paint materials a colour). Checked as built: `free
 page a frame every half minute and three of its waits short), `freesaves` 16/16, `freeequipped` 8/9 (the green Sabre
 photographed, the other cards' pictures not made in time).
 
+`revc-web-e312f97-plus-r33` adds `revc-orthros-vext-rest3.patch` (Vice Extended, the rest's third lot: its photo mode on
+P — the picture downloaded by the page —, its pedestrians' colours over the game's own — `vext-peds.json` —, its pad
+icons; the text renderer's token at a string's end read right) on top of `-plus-r32`'s (2026-12-01); the version's
+files from `build/2026-11-30-r32-vext-rest3/`. Checked as built (640 x 360): `freephoto` 11/11 on a second run (the first's W moved the
+camera 3 cm in the frames it got), `freesaves` 16/16.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -1816,7 +1822,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r32` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r33` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
