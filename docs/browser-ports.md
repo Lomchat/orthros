@@ -1332,7 +1332,17 @@ bound — it took the last texture's clamp: a pink, black or olive sheet "under 
 path — Continue, New Game: story or free, Load and Delete with a story/free selector, Multiplayer —, the free mode's
 own page gone) on top of `-plus-r34`'s (2026-12-01); no change to the version's files. Not installed: as built, `loadmodes` 5/5,
 `freewater` 4/4, but `freesaves` 16/17 after `loadmodes` on the same account ("Continue" took another save than the
-last played), given back to the session.
+last played), the test's own fault: its main menu row chosen one row low — `mmo-check`'s `mainMenuRow` reads the cursor
+first now; the engine's Continue compares the saves' own time stamps.
+
+`revc-web-e312f97-plus-r36` adds `revc-orthros-native-map-pictures.patch` (a vehicle's parts past the 32 the garage's
+table held — Vice Extended's lights, up to 56 — no longer written past it: the GARAGE scrolled to its end crashed at
+its closing; every card's picture surveyed, `cardssurvey`) on top of `-plus-r34`'s (2026-12-01; not `-plus-r35`'s,
+pinned not installed). `revc-web-e312f97-plus-r37` is `-plus-r35`'s thirty-seven and that patch; installed with
+`build/2026-12-01-r34-native-map/` (the game's own radar, map and their icons back: Hud and Map's tiles, the menu map
+made from them and the radar icons of the Remastered HUD out of the recipe; the spiked bat's stray vertices dropped). Checked as built (1280 x 720): `freepictures` 10/10
+(the garage scrolled to its end and closed), `freemap` 7/7, `freesaves` 17/17; `loadmodes` stopped at the load's
+confirmation, "Yes" chosen, its last Enter lost (45 fps then: the test's key timing).
 
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
@@ -1898,7 +1908,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r34` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r37` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
