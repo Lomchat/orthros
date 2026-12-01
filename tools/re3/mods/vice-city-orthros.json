@@ -12,7 +12,8 @@
   "parachute.json",
   "jetpack.json",
   "places.json",
-  "planes.json"
+  "planes.json",
+  "islands.json"
  ],
  "sources": {
   "hd-effects": {

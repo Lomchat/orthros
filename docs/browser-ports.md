@@ -1397,6 +1397,12 @@ three times faster, its animations sped up with it) on top of `-plus-r44`'s (202
 files. Checked as built: `freejetpack` 23/23 (a step aside, the M4 aimed and fired in flight, a rocket from the
 shoulder, a grenade), `freesaves` 17/17; the session's `swim` with two players 11/11 at the crawl's 7.8 m/s.
 
+`revc-orthros-islands.patch` (2026-12-01, not yet a release: after `-plus-r45`'s patches, checked on a fresh copy) adds
+the islands ("The islands": Extended Features' new lands — their zones, names and population from data, their paths'
+joins to the city, the game's boats' nodes their land covers switched off, the saves holding the game's nodes only, the
+pause menu map's extent from data, a streamed collision past 55,000 bytes read in place, the limits they need), with
+`build/2026-12-01-r45-islands/` (`islands.json`, models 8000-8179).
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -3964,10 +3970,7 @@ street. Nothing else is replicated: each player's doors are his own.
   Island house, the Washington Beach penthouse; Oleta's and the Everglades' are on its new islands: left out with them)
   and four it hides (Lance's apartment, a rooftop apartment, the construction tower's top, the airport hotel's room).
   Left out: its gang wars and its empire (the owner), its people in the rooms (its scripts' actors), its diamond markers
-  (the game's pink markers instead), its new islands — "Brooks town" (`modloader/newIsland`: 70 MB, 2,158 buildings
-  and 3,092 patches of grass, its paths file disabled by the mod itself: an island without traffic or pedestrians, one
-  of its walls unreadable in the archive) and Gun Cay (`modloader/guncayisland`: 9.8 MB, 97 buildings) —: possible with
-  the same `SCENE` mechanism (their IDE, COL and IPL; `NUMBUILDINGS` to about 13,000), not done;
+  (the game's pink markers instead); its new islands and their two safe houses came after ("The islands" below);
 - **Enterable Places** (Kurtis, GTAinside): Washington Mall's staircase, the Ocean Beach stilt houses, the North Point
   Mall bookstore, Howlin' Pete's, the Downtown car showroom — buildings of the game opened: their models over the game's
   and their collisions merged entry by entry into the game's archives (`tools/re3/places.py`: a mod's changed entries —
@@ -4138,6 +4141,166 @@ Left out (the archives compared kept in the installers too, their receipts sayin
 - Not planes: blimps, the flying saucer, the sleigh, the X-wing and other film craft; helicopters (asked out of scope):
   none missing that would be worth it but perhaps San Andreas' Cargobob (LibertyCity 56939) or GTA IV's Annihilator
   (115170), not taken.
+
+#### The islands
+
+The owner (2026-12-01: "oui, je veux tout ça"): the new lands of **Extended Features** v0.9.9.1 (bibidibabidibu; its
+modloader's `newIsland` and `guncayisland`) made part of the city and alive — their buildings, their traffic and
+pedestrians, their names, their two safe houses, the map. `tools/re3/islands.py` (its fragment
+`tools/re3/mods/islands.json`) makes them from the archive as downloaded, nothing in it run; the engine reads them as data
+(`revc-orthros-islands.patch`, `src/extras/orthros_zones.h/.cpp` under `ORTHROS_EXTRAS`): no island, zone or road is
+named in the code.
+
+**The lands** (their instances' boxes in the recipe): **Oleta**, the long island north of Downtown and Vice Point (2.3 km,
+its roads paved with `dockpave_256cc`, dirt tracks, parks, a sports ground, a railway, a scrapyard — 4,736 instances),
+joined to Downtown's north by a road bridge and to Vice Point's north by a long curved one; **Brooks Town**, a rural island
+west of Little Haiti (dirt roads, cabins, trailers), its bridge landing at the airport's north; **the Everglades**, a small
+town south-west of the docks (a grid of streets, houses, a hut on an islet — the safe house), its bridge landing on the
+docks' service road; **Gun Cay**, an island of sand and grass north-east of Vice Point (bunkers, wrecks, a lighthouse),
+reached by boat or air; **the Leaf Links estate**, a private island west of the golf club (a mansion, its loop road), its
+bridge landing on the golf course (the four Leaf Links models and the road the mod changed for it, and their collisions'
+changed entries, laid over the game's). And 61 stunt ramps the mod hangs 2,700 to 4,400 m up, kept as they are.
+
+**What the tool makes** (5,324 instances, 180 models numbered 8000 to 8179):
+
+- `data/orthros/islands.ide` — the models' definitions renumbered in the order of the mod's numbers (one file: a LOD and
+  the model it stands for are matched by name within it, `CSimpleModelInfo::FindRelatedModel`), their 56 lights
+  (`2dfx`); the LODs' distances within 2,000 m (`lodDistance`: past it a LOD is loaded at the start and kept,
+  `CEntity::SetupBigBuilding`; within it the game streams it as its own);
+- `data/orthros/islands.ipl` — the instances (a `SCENE` of mods.dat, as the places') and the islands' paths (its `path`
+  section, below);
+- the image's files (`world.img`): the models, their dictionaries (cut to the textures the models name, lightened past
+  1 MB as the places'; `everglades_grnd`'s texture whose sides were not multiples of 4 made again), one collision file an
+  island (`orth_oleta.col`… — streamed by the game as its own, `CColStore`: read when the player is on that island, never at
+  the start), Leaf Links' changed models and `golf.col`, and the radar tiles the islands are on (below);
+- `data/orthros/islands.dat` — the zones, the joins and the switched-off nodes (below), the pause menu map's extent;
+  `data/orthros/places-islands.dat` — the two safe houses; texts in `data/orthros/text.dat` (`texts`: the zones' names).
+
+The mod's archive, read with care: its "unreadable" wall (`golf_newland_walls.dff`, the estate's) is whole — libarchive
+reports a block checksum error and stops there, but the bytes it wrote have the CRC32 the archive's own headers record
+(`islands.Archive`: every file extracted is checked against them; the wall taken alone, `recover`). The island needs two
+other parts of Extended Features: Miami Vibe's dictionary of Brooks Town's bridge (`apN_stuff`) and its grass's model
+(`grspt`: the 2,002 patches of grass Oleta's IPL places by the number Miami Vibe's big grass patch gives it, 5177).
+`islandtropbd` (the hut, ported from San Andreas) has its game's surface 79: made the game's wood (`surfaces`).
+
+**The water**: the sea is one level, 6 m (`waterpro.dat`); every island's dry ground is above it — only its shores go
+under, and one basin in Oleta's west (1,476 m², down to -9 m), which the sea's level fills as a pond. Nothing changed.
+
+**The paths** (`tools/re3/islands_paths.py`, from the geometry — no path drawn by hand):
+
+1. the islands' ground seen from above, on a 1 m grid: every triangle of their models facing up (their BinMesh, what the
+   engine draws — Extended Features' triangle lists give every triangle the first material), placed as the IPL places it,
+   the topmost of each cell kept with its texture's class (`textures`: road, track, walk, grass, sand, other ground — a
+   texture of none is not ground: roofs, trees), and their collisions' faces facing up with their surface (tarmac: a road
+   whatever its texture); the game's own land near them too (for the boats);
+2. the roads: the road and track cells, closed and opened (their markings, specks), parts under 400 m² left out; their
+   centre lines (a thinning, Zhang-Suen), a graph of them — its junctions and ends; the thinned diagonals' staircase
+   cells, false junctions every few metres, merged into their line; spurs under 14 m cut —, each line resampled every
+   20 m; a node's lanes from the road's width there (one each way, two from 15 m), a dirt track's speed the slow one;
+3. the walks: the walkable cells (ground classes, a collision under them, above the sea, no roof 2 m above) within 5 m of a
+   road — the sidewalks, both sides — and every walk-class cell (plazas, paths); their centre lines every 14 m; a road
+   crossing every 90 m between the two sides; on Gun Cay (no road, `trails`) a trail 12 m inside its dry land;
+4. the boats: a ring 35 to 41 m offshore around each island (from any land: the island's and the game's), nodes every
+   40 m at the sea's level. The game's boats' routes crossed waters that are land now (its northern loop runs where Oleta
+   is): its 60 nodes within 25 m of an island's land are switched off (`disable`, again after a save is loaded) and each
+   node left that was linked to one of them joined to the nearest ring — a way round the island;
+5. the city: a road's or a walk's end within 70 m (car) or 45 m (pedestrian) of a node of the game's — a bridge's end —
+   joined to it (the Everglades' cars 130 m: their bridge lands on a service road of the docks the game gives
+   pedestrians only, their cars join the airport's road across the open apron);
+6. written as the game's paths.ipl is: groups of 12 — internal nodes chained, external nodes after them; a group's chain
+   ten nodes at most, a junction (or a node with joins) a group of its own, two groups linked by a pair of external
+   nodes at the middle of the link, each attached to its own node. The engine pairs two external nodes within a metre
+   (`CPathFind::PreparePathDataForType`): the tool simulates its pairing on what it made — every external node with the one
+   it was made for, none a metre from one of the game's — and refuses to build otherwise. A join to the city is an
+   external node in the island's group and a record (`join` in islands.dat): the engine adds the game's node's external
+   there where it pairs them, so the game's paths.ipl is untouched and its nodes keep their order.
+
+Made: 744 car nodes (14.7 km of roads, 204 groups), 1,906 pedestrians' (29.1 km of walks, 652 groups, 59 road
+crossings), 299 boats' (11.2 km, 73 groups); 28 joins to the city — Oleta's two bridges by car (6 with Brooks Town's, the
+Everglades' and the estate's) and on foot (5), 17 boats' routes; 60 of the game's boats' nodes switched off. Pictures of
+each island's paths: `ORTHROS_ISLANDS_PICTURES=<dir>` (`data/proof/vice-city-islands-2026-12-01/islands-paths-*.png`).
+
+**The population**: a zone of the islands' (`zone` lines: boxes over each island's land, from its ground cells, 32 m
+apart) names a game's information zone (`like`) whose people and cars it has, as the story sets them day and night —
+Oleta Vice Point's north (`Tour1`), Brooks Town the airport its bridge lands at (`Airport`: not Little Haiti across the
+water, a gang's zone — its Haitians, hostile in the game completed at 100 %, killed the player there in a check), the
+Everglades the docks (`Docks`), Gun Cay
+the beach (`beach1`), the estate Vice Point's villas (`Rich1`: the golf club across its bridge empties at night): `CTheZones::GetZoneInfo` takes that zone's there (the
+scripts' `IS_PLAYER_IN_INFO_ZONE` still sees the game's zones). The game's zones are saved whole (`CTheZones::SaveAllZones`): the islands' are not added to them — data only, the
+saves' format untouched. The traffic and the pedestrians are then the game's own, on the islands' paths (their nodes
+spawn and lead them as the city's); in a shared world they are replicated as the city's (owned by one player, copies on
+the others).
+
+**The names**: entering an island shows its name as the game shows a district's (`CPlaceName`: the islands' zones are
+navigation zones of their own, `CTheZones::FindSmallestNavigationZoneForPosition`), and the teleport's and the
+inventory's places tell it — Oleta, Brooks Town, Everglades, Gun Cay, Leaf Links Estate / Domaine de Leaf Links.
+
+**The safe houses** (Extended Features' `oletaHouse.txt`, `saveEverglades.txt`): Oleta's house ($5,000 in the story) and
+the Everglades' hut on its islet ($5,500): their save points, "for sale" signs and icons as the places' (mods.dat's
+`PLACES` file after places.dat: bought in the free mode, for sale in the story, open in a shared world); the teleport's
+map lists them after the 43 places.
+
+**The map, the game's own** (`tools/re3/islands_map.py`): the islands painted on the game's pictures from above, from
+their geometry, in the game's own colours (its tiles' most common: the roads black, the buildings white — a collision's
+face 2.5 m over the ground —, the paved ground grey, the grass green, the sand pale yellow; the sea left as it is) — the
+radar's 20 tiles they are on (`radarNN.txd` in the image, only the 4 x 4 blocks with a painted pixel encoded again: every
+other block the game's bytes) and the pause menu's map (`models/fronten2.txd`), which the teleport's (9) and the
+inventory's (Tab) maps are. That map covered x -2220 to 1377 and y 1667 to -1908: Oleta, Gun Cay and the Everglades'
+south are past it. Its pictures are grown to x -2220 to 1714 and y 1974 to -1936 — the game's pixels kept at their own
+scale and place, the sea beyond transparent as the game's, cut again in 3 x 3 pictures of 280 (DXT5) — and the engine's
+transform follows the extent `menumap` gives (`MENU_MAP_*` made variables: the game's constants without it). The safe
+houses' icons are the game's.
+
+**Limits raised** (config.h, under `ORTHROS_EXTRAS`): `MODELINFOSIZE` 8,000 → 8,300 (`MODEL_LIMIT` the same; a model's
+number an int16 in the saves, the streaming's ids about 10,800 under 32,767), `SIMPLEMODELSIZE` +200, `TXDSTORESIZE`
++60, `COLSTORESIZE` 31 → 39 (the game's 30 files and generic took every slot), `NUMBUILDINGS` 8,000 → 13,000,
+`NUMDUMMIES` +600, `NUMENTRYINFOS` 3,200 → 5,200 (each dummy object — the map's lamp posts, barrels — takes one a sector
+it overlaps, as a physical does: the game's dummies and the places' nearly filled the 3,200; the islands' 422 went past
+them while the level loaded, and the null node written to corrupted the heap — the game then stopped in `malloc` or
+loading the save, the pool of entry nodes found full), `NUMCOLMODELS` +250, `NUMPTRNODES` 50,000 → 62,000, `TWODFXSIZE` +100 (the game's IDE files hold
+1,069 of 1,210), `NUMVISIBLEENTITIES` 4,000 → 5,000; the paths — the game's paths.ipl takes 9,642 nodes of 9,650 —
+`NUM_PATHNODES` 14,000 (a link holds a node in 14 bits: 16,383 at most), `NUM_CARPATHLINKS` +1,500,
+`NUM_PATHCONNECTIONS` +7,600 (their count an int16), the detached groups (cars and boats 1,024 → 1,536, pedestrians'
+1,214 → 2,314), the external nodes 4,600 → 8,000, the temporary nodes 6,000. The navigation and information zones are not
+raised (saved whole).
+
+**The saves**: the paths' nodes' flags are saved by index (`CPathFind::Save`): the islands' car nodes come after the
+game's car nodes and their pedestrians' after the game's — which shifts the game's pedestrians' nodes. A save now holds the
+game's nodes only, in the game's own layout (the islands' never saved), so every save — older ones, the game completed at
+100 % — loads as before, and a save made now loads in an engine without the islands. Nothing else saved changes.
+
+**A collision past 55,000 bytes in a streamed file** (`CFileLoader::LoadCollisionFile(buffer)`,
+`LoadCollisionFileFirstTime`: each entry copied into `work_buff`, 55,000 bytes, unchecked — the islands' grounds take up
+to 64 KB): read in place, never copied past it (the places' fix was the `COLFILE` reader's).
+
+**Weight** (the build `data/installers/vice-city-mods/build/2026-12-01-r45-islands`, against `r43-planes`): +63.5 MB,
+about 30 MB compressed — the islands' models, dictionaries, collisions and radar tiles in `models/orthros/world.img`
+(+61.6 MB; Extended Features' nine dictionaries past 1 MB lightened to 512 pixels), read as the game needs them. At the
+start: `islands.ipl` (938 KB, 132 KB compressed: the instances — the game makes every building at the start — and the
+paths), the IDE and islands.dat (a few KB), `fronten2.txd` (+149 KB), and the islands' collisions once (3.8 MB, 1.5 MB
+compressed): the game reads every streamed collision file at its start to learn where each one's buildings are
+(`CColStore::LoadAllCollision`: its own 6.7 MB) and lets them go — then they are read again only when the player is on
+an island. The LODs are streamed (within 2,000 m), the grass drawn within 20 m (2,376 patches: none is drawn farther).
+This folder needs the engine with `revc-orthros-islands.patch` (an older one has no room for its models and reads
+neither its zones nor its paths' joins), and the engine with it reads an older folder as before (no `ZONES`: the game's
+menu map, no island).
+
+**Checks** (2026-12-01, the engine `-plus-r45` + `revc-orthros-islands.patch`, the folder `2026-12-01-r45-islands` over
+the live version; photos in `data/proof/vice-city-islands-2026-12-01/`): `freeislands` — each island reached
+(`landtp`), its zone and name shown, its population's zone (Oleta TOUR1, Brooks Town AIRPORT, the Everglades DOCKS, Gun
+Cay BEACH1, the estate RICH1), pedestrians and cars near and moving (Gun Cay: pedestrians, no road; Brooks Town's traffic sparse — its dirt loops
+few among the 4,394 car nodes the game draws 500 at random from to place a car, `GenerateCarCreationCoors`, as its
+own quiet corners —: a car moving within 120 m in 3 runs of 4, in 5 minutes), a car driven on
+Oleta at 49 km/h, both safe houses' save points walked into and the game saved in each (the garage's car makes the
+game's cheat warning come first, as for any cheat), the Oleta house's icon on the radar, every safe house's icon on the
+pause menu's map (22), the teleport's map with the islands' houses (62 markers); `islands` (two players, the shared
+world) 3/3 — A on Oleta, B there sees A, the island's pedestrians and cars shared (owned by one, a copy on the other);
+the free mode's start in each run is the game completed at 100 % (the original save, made without the islands): it loads;
+`freesaves` 17/17 — a save made with the islands, kept, the page reloaded, "Continue" and "Load Game". Not checked in a
+browser: a save made with the islands loaded by an engine without them (by construction: the game's nodes only, in its
+order), a boat along the islands' rings (their nodes made and paired by the tool's simulation), the bridges driven
+end to end (their 28 joins read at load, their pairing the tool's simulation's), the story's sale signs (the places' mechanism,
+unchanged, checked by `freeplaces`).
 
 ### The profile
 

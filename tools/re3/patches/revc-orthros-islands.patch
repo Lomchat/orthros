@@ -1,0 +1,1032 @@
+diff --git a/src/control/PathFind.cpp b/src/control/PathFind.cpp
+index 9958d6f7..9566ed6a 100644
+--- a/src/control/PathFind.cpp
++++ b/src/control/PathFind.cpp
+@@ -7,6 +7,9 @@
+ #include "World.h"
+ #include "Lines.h"	// for debug
+ #include "PathFind.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_zones.h"
++#endif
+ 
+ bool gbShowPedPaths;
+ bool gbShowCarPaths;
+@@ -18,10 +21,18 @@ CPathFind ThePaths;
+ #define MIN_PED_ROUTE_DISTANCE 23.8f
+ 
+ 
++#ifdef ORTHROS_EXTRAS
++// (the game's paths.ipl: 817 groups of car and boat nodes, 1,140 of pedestrians' — + the islands', orthros_zones.h)
++#define NUMTEMPNODES 6000
++#define NUMDETACHED_CARS (1024 + 512)
++#define NUMDETACHED_PEDS (1214 + 1100)
++#define NUMTEMPEXTERNALNODES (4600 + 3400)
++#else
+ #define NUMTEMPNODES 5000
+ #define NUMDETACHED_CARS 1024
+ #define NUMDETACHED_PEDS 1214
+ #define NUMTEMPEXTERNALNODES 4600
++#endif
+ 
+ CPathInfoForObject *InfoForTileCars;
+ CPathInfoForObject *InfoForTilePeds;
+@@ -32,6 +43,24 @@ CTempNodeExternal *TempExternalNodes;
+ int32 NumTempExternalNodes;
+ int32 NumDetachedPedNodeGroups;
+ int32 NumDetachedCarNodeGroups;
++#ifdef ORTHROS_EXTRAS
++// (the groups of the game's own paths: those read before the mods' scenes — OrthrosMods::LoadScenes —, and the nodes they
++// made, cars' then pedestrians': the saves keep the game's nodes' flags in the game's own layout, whatever the scenes
++// added after them — CPathFind::Save, Load)
++static int32 GameGroups[2] = { -1, -1 };
++static int32 GameNodes[2] = { -1, -1 };
++// (the game's nodes the mods' data switch off — orthros_zones.h —: found once the paths are prepared, switched off then and
++// after each save loaded)
++static int32 SwitchedOff[OrthrosZones::MAX_DISABLED];
++static int32 NumSwitchedOff = 0;
++
++static void
++SwitchOffDataNodes(void)
++{
++	for(int32 i = 0; i < NumSwitchedOff; i++)
++		ThePaths.m_pathNodes[SwitchedOff[i]].bDisabled = true;
++}
++#endif
+ 
+ bool 
+ CPedPath::CalcPedRoute(int8 pathType, CVector position, CVector destination, CVector *pointPoses, int16 *pointsFound, int16 maxPoints)
+@@ -536,10 +565,39 @@ CPathFind::PreparePathData(void)
+ 				}
+ 
+ 		m_numPathNodes = 0;
++#ifdef ORTHROS_EXTRAS
++		GameNodes[PATH_CAR] = GameNodes[PATH_PED] = -1;
++#endif
+ 		PreparePathDataForType(PATH_CAR, tempNodes, InfoForTileCars, 1.0f, DetachedInfoForTileCars, NumDetachedCarNodeGroups);
+ 		m_numCarPathNodes = m_numPathNodes;
+ 		PreparePathDataForType(PATH_PED, tempNodes, InfoForTilePeds, 1.0f, DetachedInfoForTilePeds, NumDetachedPedNodeGroups);
+ 		m_numPedPathNodes = m_numPathNodes - m_numCarPathNodes;
++#ifdef ORTHROS_EXTRAS
++		if(GameNodes[PATH_CAR] < 0) GameNodes[PATH_CAR] = m_numCarPathNodes;
++		if(GameNodes[PATH_PED] < 0) GameNodes[PATH_PED] = m_numPedPathNodes;
++		NumSwitchedOff = 0;
++		for(i = 0; i < OrthrosZones::NumDisabled(); i++){
++			const OrthrosZones::Disabled *d = OrthrosZones::GetDisabled(i);
++			const int32 from = d->type == PATH_CAR ? 0 : m_numCarPathNodes;
++			const int32 to = d->type == PATH_CAR ? m_numCarPathNodes : m_numPathNodes;
++			int32 best = -1;
++			float bestDist = 2.0f;
++			for(j = from; j < to; j++){
++				if(m_pathNodes[j].bWaterPath != d->water)
++					continue;
++				const float dist = (m_pathNodes[j].GetPosition() - d->pos).Magnitude();
++				if(dist < bestDist){
++					bestDist = dist;
++					best = j;
++				}
++			}
++			if(best >= 0)
++				SwitchedOff[NumSwitchedOff++] = best;
++		}
++		SwitchOffDataNodes();
++		printf("Orthros paths: the game's %d car and %d pedestrian nodes, the scenes' %d and %d\n", GameNodes[PATH_CAR], GameNodes[PATH_PED],
++		       m_numCarPathNodes - GameNodes[PATH_CAR], m_numPedPathNodes - GameNodes[PATH_PED]);
++#endif
+ 
+ 		delete[] tempNodes;
+ 
+@@ -702,6 +760,10 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
+ 
+ 	// Same thing for detached nodes
+ 	for(i = 0; i < numDetached; i++){
++#ifdef ORTHROS_EXTRAS
++		if(i == GameGroups[type])
++			GameNodes[type] = m_numPathNodes - oldNumPathNodes;
++#endif
+ 		tileStart = m_numPathNodes;
+ 		start = 12*i;
+ 		for(j = 0; j < 12; j++){
+@@ -736,6 +798,40 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
+ 		}
+ 	}
+ 
++#ifdef ORTHROS_EXTRAS
++	// (the joins of the mods' paths to the game's — data/orthros/islands.dat, orthros_zones.h —: an external node for the
++	// game's node, where the mod's group has one, the two paired below as any two)
++	for(i = 0; i < OrthrosZones::NumJoins(); i++){
++		const OrthrosZones::Join *join = OrthrosZones::GetJoin(i);
++		if(join->type != type || NumTempExternalNodes >= NUMTEMPEXTERNALNODES)
++			continue;
++		int32 best = -1;
++		float bestDist = 3.0f;
++		// (among the game's own nodes: the scenes' come after them)
++		const int32 gameEnd = GameNodes[type] >= 0 ? oldNumPathNodes + GameNodes[type] : m_numPathNodes;
++		for(j = oldNumPathNodes; j < gameEnd; j++){
++			if(m_pathNodes[j].bWaterPath != join->water)
++				continue;
++			float d = (m_pathNodes[j].GetPosition() - join->city).Magnitude();
++			if(d < bestDist){
++				bestDist = d;
++				best = j;
++			}
++		}
++		if(best < 0){
++			debug("Orthros paths: no node of the game's at %f %f %f to join\n", join->city.x, join->city.y, join->city.z);
++			continue;
++		}
++		TempExternalNodes[NumTempExternalNodes].pos = join->mid;
++		TempExternalNodes[NumTempExternalNodes].next = best;
++		TempExternalNodes[NumTempExternalNodes].numLeftLanes = join->left;
++		TempExternalNodes[NumTempExternalNodes].numRightLanes = join->right;
++		TempExternalNodes[NumTempExternalNodes].width = 0;
++		TempExternalNodes[NumTempExternalNodes].isCross = false;
++		NumTempExternalNodes++;
++	}
++#endif
++
+ 	// Insert external nodes into TempList
+ 	TempListLength = 0;
+ 	for(i = 0; i < NumTempExternalNodes; i++){
+@@ -1036,6 +1132,11 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
+ 			// Remove node
+ 			for(j = i; j < m_numPathNodes-1; j++)
+ 				m_pathNodes[j] = m_pathNodes[j+1];
++#ifdef ORTHROS_EXTRAS
++			// (one of the game's own: its count as the game's, the saves' layout — CPathFind::Save)
++			if(GameNodes[type] >= 0 && i - oldNumPathNodes < GameNodes[type])
++				GameNodes[type]--;
++#endif
+ 
+ 			// Fix links
+ 			for(j = oldNumLinks; j < m_numConnections; j++){
+@@ -1814,10 +1915,63 @@ CPathFind::TestCoorsCloseness(CVector target, uint8 type, CVector start)
+ #endif
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++void
++CPathFind::MarkGameGroups(void)
++{
++	GameGroups[PATH_CAR] = NumDetachedCarNodeGroups;
++	GameGroups[PATH_PED] = NumDetachedPedNodeGroups;
++}
++
++int32
++CPathFind::GameNodeCount(uint8 type)
++{
++	const int32 all = type == PATH_CAR ? m_numCarPathNodes : m_numPedPathNodes;
++	return GameNodes[type] < 0 ? all : GameNodes[type];
++}
++
++// (the saves' index of a node: the game's car nodes, then its pedestrians' — the mods' scenes' nodes, after each, are
++// not saved: a save is the game's, read by a game with or without them)
++static int32
++SavedNodes(void)
++{
++	return GameNodes[PATH_CAR] < 0 ? ThePaths.m_numPathNodes : GameNodes[PATH_CAR] + GameNodes[PATH_PED];
++}
++
++static int32
++SavedNode(int32 k)
++{
++	if(GameNodes[PATH_CAR] < 0 || k < GameNodes[PATH_CAR])
++		return k;
++	return ThePaths.m_numCarPathNodes + (k - GameNodes[PATH_CAR]);
++}
++#endif
++
+ void
+ CPathFind::Save(uint8 *buf, uint32 *size)
+ {
+ 	int i;
++#ifdef ORTHROS_EXTRAS
++	{
++	const int saved = SavedNodes();
++	const int n = saved/8 + 1;
++
++	*size = 2*n;
++
++	for(i = 0; i < saved; i++)
++		if(m_pathNodes[SavedNode(i)].bDisabled)
++			buf[i/8] |= 1 << i%8;
++		else
++			buf[i/8] &= ~(1 << i%8);
++
++	for(i = 0; i < saved; i++)
++		if(m_pathNodes[SavedNode(i)].bBetweenLevels)
++			buf[i/8 + n] |= 1 << i%8;
++		else
++			buf[i/8 + n] &= ~(1 << i%8);
++	return;
++	}
++#endif
+ 	int n = m_numPathNodes/8 + 1;
+ 
+ 	*size = 2*n;
+@@ -1839,6 +1993,25 @@ void
+ CPathFind::Load(uint8 *buf, uint32 size)
+ {
+ 	int i;
++#ifdef ORTHROS_EXTRAS
++	{
++		// (the game's nodes, in the game's layout; a save of another count — none known — read as far as it goes)
++		const int saved = SavedNodes();
++		int n = saved/8 + 1;
++		int count = saved;
++		if(2*n != (int)size){
++			debug("Orthros paths: a save of %d bytes for %d nodes\n", size, saved);
++			n = size/2;
++			count = Min(saved, n*8);
++		}
++		for(i = 0; i < count; i++){
++			m_pathNodes[SavedNode(i)].bDisabled = !!(buf[i/8] & (1 << i%8));
++			m_pathNodes[SavedNode(i)].bBetweenLevels = !!(buf[i/8 + n] & (1 << i%8));
++		}
++		SwitchOffDataNodes();
++		return;
++	}
++#endif
+ 	int n = m_numPathNodes/8 + 1;
+ 
+ 	for(i = 0; i < m_numPathNodes; i++)
+diff --git a/src/control/PathFind.h b/src/control/PathFind.h
+index 1197b067..6bb2bb50 100644
+--- a/src/control/PathFind.h
++++ b/src/control/PathFind.h
+@@ -289,6 +289,12 @@ public:
+ 	bool TestCoorsCloseness(CVector target, uint8 type, CVector start);
+ 	void Save(uint8 *buf, uint32 *size);
+ 	void Load(uint8 *buf, uint32 size);
++#ifdef ORTHROS_EXTRAS
++	// (the groups read so far the game's own: before the mods' scenes — OrthrosMods::LoadScenes)
++	void MarkGameGroups(void);
++	// (the game's own nodes of a type, PATH_CAR or PATH_PED: the scenes' after them)
++	int32 GameNodeCount(uint8 type);
++#endif
+ 
+ 	static CVector TakeWidthIntoAccountForWandering(CPathNode*, uint16);
+ 	static void TakeWidthIntoAccountForCoors(CPathNode*, CPathNode*, uint16, float*, float*);
+diff --git a/src/core/FileLoader.cpp b/src/core/FileLoader.cpp
+index 4c45a401..1eb7e307 100644
+--- a/src/core/FileLoader.cpp
++++ b/src/core/FileLoader.cpp
+@@ -256,7 +256,16 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
+ 		if(header->ident != 'LLOC')
+ 			return size-8 < CDSTREAM_SECTOR_SIZE;
+ 		memcpy(modelname, buffer+8, 24);
++#ifdef ORTHROS_EXTRAS
++		// (an entry larger than work_buff — 55,000 bytes: the game's own all fit, the islands' grounds take up to
++		// 64 KB, orthros_zones.h —: read in place, never copied past work_buff over the statics after it)
++		uint8 *entry = modelsize-24 <= sizeof(work_buff) ? work_buff : buffer+32;
++		if(entry == work_buff)
++			memcpy(work_buff, buffer+32, modelsize-24);
++#else
++		uint8 *entry = work_buff;
+ 		memcpy(work_buff, buffer+32, modelsize-24);
++#endif
+ 		size -= 32 + (modelsize-24);
+ 		buffer += 32 + (modelsize-24);
+ 		if(modelsize > 15*1024)
+@@ -267,7 +276,7 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
+ 			CColStore::IncludeModelIndex(colSlot, modelIndex);
+ 			CColModel *model = new CColModel;
+ 			model->level = colSlot;
+-			LoadCollisionModel(work_buff, *model, modelname);
++			LoadCollisionModel(entry, *model, modelname);
+ 			mi->SetColModel(model, true);
+ 		}else{
+ 			debug("colmodel %s can't find a modelinfo\n", modelname);
+@@ -290,7 +299,14 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
+ 		if(header->ident != 'LLOC')
+ 			return size-8 < CDSTREAM_SECTOR_SIZE;
+ 		memcpy(modelname, buffer+8, 24);
++#ifdef ORTHROS_EXTRAS
++		uint8 *entry = modelsize-24 <= sizeof(work_buff) ? work_buff : buffer+32; // (as in LoadCollisionFileFirstTime)
++		if(entry == work_buff)
++			memcpy(work_buff, buffer+32, modelsize-24);
++#else
++		uint8 *entry = work_buff;
+ 		memcpy(work_buff, buffer+32, modelsize-24);
++#endif
+ 		size -= 32 + (modelsize-24);
+ 		buffer += 32 + (modelsize-24);
+ 		if(modelsize > 15*1024)
+@@ -299,11 +315,11 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
+ 		mi = CModelInfo::GetModelInfo(modelname, CColStore::GetSlot(colSlot)->minIndex, CColStore::GetSlot(colSlot)->maxIndex);
+ 		if(mi){
+ 			if(mi->GetColModel()){
+-				LoadCollisionModel(work_buff, *mi->GetColModel(), modelname);
++				LoadCollisionModel(entry, *mi->GetColModel(), modelname);
+ 			}else{
+ 				CColModel *model = new CColModel;
+ 				model->level = colSlot;
+-				LoadCollisionModel(work_buff, *model, modelname);
++				LoadCollisionModel(entry, *model, modelname);
+ 				mi->SetColModel(model, true);
+ 			}
+ 		}else{
+diff --git a/src/core/Game.cpp b/src/core/Game.cpp
+index 85d43159..27613f08 100644
+--- a/src/core/Game.cpp
++++ b/src/core/Game.cpp
+@@ -4,6 +4,7 @@
+ #endif
+ #ifdef ORTHROS_EXTRAS
+ #include "orthros_mods.h"
++#include "orthros_zones.h"
+ #include "orthros_places.h"
+ #endif
+ #include "orthros_extras.h"
+@@ -473,6 +474,7 @@ bool CGame::Initialise(const char* datFile)
+ 	CFileLoader::LoadLevel(datFile);
+ #ifdef ORTHROS_EXTRAS
+ 	OrthrosPlaces::Load(); // (the mods' houses and interiors: orthros_places.h)
++	OrthrosZones::Load(); // (the mods' lands' zones and joins — read before the paths are prepared: orthros_zones.h)
+ #endif
+ #ifdef ORTHROS_EXTRAS
+ 	OrthrosVext::LoadWantedPaths(); // (Vice Extended's police paths off the roads: orthros_vext.h)
+diff --git a/src/core/Radar.h b/src/core/Radar.h
+index 22ff81dd..af3eb024 100644
+--- a/src/core/Radar.h
++++ b/src/core/Radar.h
+@@ -26,10 +26,19 @@
+ #define NUM_MAP_LEGENDS 75
+ 
+ #define MENU_MAP_LENGTH_UNIT 1190.0f // in game unit
++#ifdef ORTHROS_EXTRAS
++// (the game's values, or the extent the mods' menu map pictures cover — data/orthros/islands.dat, orthros_zones.h)
++extern float gfMenuMapWidthScale, gfMenuMapHeightScale, gfMenuMapTopOffset, gfMenuMapLeftOffset;
++#define MENU_MAP_WIDTH_SCALE gfMenuMapWidthScale
++#define MENU_MAP_HEIGHT_SCALE gfMenuMapHeightScale
++#define MENU_MAP_TOP_OFFSET gfMenuMapTopOffset
++#define MENU_MAP_LEFT_OFFSET gfMenuMapLeftOffset
++#else
+ #define MENU_MAP_WIDTH_SCALE 1.112f // in game unit (originally 1.112494151260504f)
+ #define MENU_MAP_HEIGHT_SCALE 1.119f // in game unit (originally 1.118714268907563f)
+ #define MENU_MAP_TOP_OFFSET 0.28f // in length unit defined above - ~333 game unit
+ #define MENU_MAP_LEFT_OFFSET 0.185f // in length unit defined above - ~220 game unit
++#endif
+ #define MENU_MAP_LENGTH (4000.f / MENU_MAP_LENGTH_UNIT)
+ 
+ enum eBlipType
+diff --git a/src/core/Zones.cpp b/src/core/Zones.cpp
+index 956a41ae..ff1252db 100644
+--- a/src/core/Zones.cpp
++++ b/src/core/Zones.cpp
+@@ -3,6 +3,9 @@
+ #include <ctype.h>
+ 
+ #include "Zones.h"
++#ifdef ORTHROS_EXTRAS
++#include "orthros_zones.h"
++#endif
+ 
+ #include "Clock.h"
+ #include "Text.h"
+@@ -332,6 +335,7 @@ CTheZones::FindInformationZoneForPosition(const CVector *v)
+ //	char tmp[116];
+ //	if(!PointLiesWithinZone(v, &InfoZoneArray[0]))
+ //		sprintf(tmp, "x = %.3f y= %.3f z = %.3f\n", v.x, v.y, v.z);
++
+ 	for(i = 1; i < TotalNumberOfInfoZones; i++)
+ 		if(PointLiesWithinZone(v, &InfoZoneArray[i]))
+ 			return &InfoZoneArray[i];
+@@ -341,6 +345,12 @@ CTheZones::FindInformationZoneForPosition(const CVector *v)
+ CZone*
+ CTheZones::FindSmallestNavigationZoneForPosition(const CVector *v, bool findDefault, bool findNavig)
+ {
++#ifdef ORTHROS_EXTRAS
++	// (the mods' lands: a navigation zone of their own where they are — orthros_zones.h)
++	if(findNavig)
++		if(CZone *land = OrthrosZones::NavigationZone(v))
++			return land;
++#endif
+ 	CZone *best = nil;
+ 	if(findDefault && NavigationZoneArray[0].type == ZONE_DEFAULT ||
+ 	   findNavig && NavigationZoneArray[0].type == ZONE_NAVIG)
+@@ -423,6 +433,12 @@ CZoneInfo*
+ CTheZones::GetZoneInfo(const CVector *v, uint8 day)
+ {
+ 	CZone *zone;
++#ifdef ORTHROS_EXTRAS
++	// (the mods' lands: the population of the game's information zone each names — orthros_zones.h —; the scripts'
++	// IS_PLAYER_IN_INFO_ZONE still the game's zones)
++	if((zone = OrthrosZones::InformationZone(v)))
++		return &ZoneInfoArray[day ? zone->zoneinfoDay : zone->zoneinfoNight];
++#endif
+ 	zone = FindInformationZoneForPosition(v);
+ 	if(zone == nil)
+ 		return &ZoneInfoArray[0];
+diff --git a/src/core/Zones.h b/src/core/Zones.h
+index 01aff768..f36f6e2c 100644
+--- a/src/core/Zones.h
++++ b/src/core/Zones.h
+@@ -104,6 +104,9 @@ public:
+ 	static void SetPedDensity(uint16 zoneid, uint8 day, uint16 peddensity);
+ 	static void SetPedGroup(uint16 zoneid, uint8 day, uint16 pedgroup);
+ 	static int16 FindAudioZone(CVector *pos);
++#ifdef ORTHROS_EXTRAS
++	static uint16 NumInfoZones(void) { return TotalNumberOfInfoZones; } // (the mods' lands' population: orthros_zones.h)
++#endif
+ 	static CZone *GetPointerForNavigationZoneIndex(ssize_t i) { return i == -1 ? nil : &NavigationZoneArray[i]; }
+ 	static ssize_t GetIndexForNavigationZonePointer(CZone *zone) { return zone == nil ? -1 : zone - NavigationZoneArray; }
+ 	static void AddZoneToAudioZoneArray(CZone *zone);
+diff --git a/src/core/config.h b/src/core/config.h
+index 0f6bda6a..e9c3a4f6 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -21,22 +21,28 @@ enum Config {
+ 	// 7500 - places.json, orthros_places.h -, the next ones' after them: room up to 8000 once for all,
+ 	// tools/re3/mods.py's MODEL_LIMIT the same. A model's number is an int16 in the saves - CEntity::m_modelIndex - and a
+ 	// uint16 in the shared world's states, the streaming's ids - this, then TXDSTORESIZE, COLSTORESIZE, the animation
+-	// blocks: about 10,200 - an int16 too, CStreamingInfo::m_nextID: all far under 32,767)
+-	MODELINFOSIZE = 8000,
++	// blocks: about 10,200 - an int16 too, CStreamingInfo::m_nextID: all far under 32,767). The islands' models from 8000 -
++	// tools/re3/mods/islands.json, orthros_zones.h -: 8,300, tools/re3/mods.py's MODEL_LIMIT the same (the streaming's
++	// ids then about 10,600)
++	MODELINFOSIZE = 8300,
+ #else
+ 	MODELINFOSIZE = 6500,	// 4900 on PS2
+ #endif
+ #ifdef ORTHROS_EXTRAS
+-	TXDSTORESIZE = 1900 + 200 + 300,	// (Orthros' mods: their added vehicles' texture dictionaries — orthros_mods.h —; + Orthros' weapons': data/orthros/weapons.dat; + the houses and interiors')
++	TXDSTORESIZE = 1900 + 200 + 300 + 60,	// (Orthros' mods: their added vehicles' texture dictionaries — orthros_mods.h —; + Orthros' weapons': data/orthros/weapons.dat; + the houses and interiors'; + the islands' 45)
+ #else
+ 	TXDSTORESIZE = 1385,
+ #endif
++#ifdef ORTHROS_EXTRAS
++	COLSTORESIZE = 31 + 8,	// (the game's 30 files and generic: every slot taken; + the islands', one an island — orthros_zones.h)
++#else
+ 	COLSTORESIZE = 31,
++#endif
+ 	EXTRADIRSIZE = 256,
+ 	CUTSCENEDIRSIZE = 512,
+ 
+ #ifdef ORTHROS_EXTRAS
+-	SIMPLEMODELSIZE = 3885 + 64 + 500, // (Vice Extended's tuning parts and new wheels: 31 more; the houses and interiors' buildings)
++	SIMPLEMODELSIZE = 3885 + 64 + 500 + 200, // (Vice Extended's tuning parts and new wheels: 31 more; the houses and interiors' buildings; the islands' 180)
+ #else
+ 	SIMPLEMODELSIZE = 3885,
+ #endif
+@@ -53,7 +59,11 @@ enum Config {
+ #else
+ 	VEHICLEMODELSIZE = 110,
+ #endif
++#ifdef ORTHROS_EXTRAS
++	TWODFXSIZE = 1210 + 100, // (the game's IDE files hold 1,069 effects; + the islands' 56 lights — orthros_zones.h)
++#else
+ 	TWODFXSIZE = 1210,
++#endif
+ #if defined ANDROID
+ 	MAXVEHICLESLOADED = 70,
+ #else
+@@ -62,25 +72,36 @@ enum Config {
+ 	NUMOBJECTINFO = 210,
+ 
+ 	// Pool sizes
++#ifdef ORTHROS_EXTRAS
++	NUMPTRNODES = 50000 + 12000, // (the sectors' lists: + the islands' 5,300 instances, each in one sector or more)
++#else
+ 	NUMPTRNODES = 50000,
++#endif
++#ifdef ORTHROS_EXTRAS
++	// (each dummy object — the map's lamp posts, barrels… — and each physical takes one a sector it overlaps: the game's
++	// 3,200 nearly all taken by its own dummies and the houses and interiors'; + the islands' 422 dummies — orthros_zones.h —:
++	// past it, a null node was written to at the level's load, the heap corrupted)
++	NUMENTRYINFOS = 3200 + 2000,
++#else
+ 	NUMENTRYINFOS = 3200,
++#endif
+ 	NUMPEDS = 140,
+ 	NUMVEHICLES = 110,
+ #ifdef ORTHROS_EXTRAS
+-	NUMBUILDINGS = 8000, // (+ the houses and interiors' buildings: orthros_places.h)
++	NUMBUILDINGS = 8000 + 5000, // (+ the houses and interiors' buildings: orthros_places.h; + the islands' 4,902 — orthros_zones.h)
+ #else
+ 	NUMBUILDINGS = 7000,
+ #endif
+ 	NUMTREADABLES = 1,
+ 	NUMOBJECTS = 460,
+ #ifdef ORTHROS_EXTRAS
+-	NUMDUMMIES = 2340 + 260, // (the game's map uses them to the last: + the houses and interiors' furniture of the game's, orthros_places.h)
++	NUMDUMMIES = 2340 + 260 + 600, // (the game's map uses them to the last: + the houses and interiors' furniture of the game's, orthros_places.h; + the islands' 422 dynamic objects of the game's)
+ #else
+ 	NUMDUMMIES = 2340,
+ #endif
+ 	NUMAUDIOSCRIPTOBJECTS = 192,
+ #ifdef ORTHROS_EXTRAS
+-	NUMCOLMODELS = 5600,	// Orthros: the added vehicles' collisions (the game's levels hold about 4,250 — orthros_vehicles.h); the houses and interiors' buildings'
++	NUMCOLMODELS = 5600 + 250,	// Orthros: the added vehicles' collisions (the game's levels hold about 4,250 — orthros_vehicles.h); the houses and interiors' buildings'; the islands' 180
+ #else
+ 	NUMCOLMODELS = 4400,
+ #endif
+@@ -96,10 +117,19 @@ enum Config {
+ 	NUMTEMPOBJECTS = 40,
+ 
+ 	// Path data
++#ifdef ORTHROS_EXTRAS
++	// (the game's paths.ipl takes 9,642 nodes of 9,650; + the islands' — orthros_zones.h —, about 2,750. A link holds a
++	// node's index in 14 bits, CPathFind::ConnectedNode: 16,383 at most; the connections' count is an int16)
++	NUM_PATHNODES = 14000,
++	NUM_CARPATHLINKS = 3500 + 1500,
++	NUM_MAPOBJECTS = 1250,
++	NUM_PATHCONNECTIONS = 20400 + 7600,
++#else
+ 	NUM_PATHNODES = 9650,
+ 	NUM_CARPATHLINKS = 3500,
+ 	NUM_MAPOBJECTS = 1250,
+ 	NUM_PATHCONNECTIONS = 20400,
++#endif
+ 	NUM_WANTEDPATHNODES = 20, // (Vice Extended's police paths off the roads: WANTED_PATHS)
+ 	NUM_WANTEDPATHS = 100,
+ 
+@@ -179,7 +209,7 @@ enum Config {
+ 	NUM_SCRIPT_ROADBLOCKS = 16,
+ 
+ #ifdef ORTHROS_EXTRAS
+-	NUMVISIBLEENTITIES = 4000, // (Orthros' draw distance — up to 3, orthros_render.cpp — and the houses and interiors: 2,000 overflowed into the next list at Downtown, CRenderer::InsertEntityIntoList)
++	NUMVISIBLEENTITIES = 5000, // (Orthros' draw distance — up to 3, orthros_render.cpp — and the houses and interiors: 2,000 overflowed into the next list at Downtown, CRenderer::InsertEntityIntoList; the islands' trees and lamps)
+ #else
+ 	NUMVISIBLEENTITIES = 2000,
+ #endif
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index e39ce643..872646a7 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -10,6 +10,7 @@
+ #include <stdarg.h>
+ #include "mmo_internal.h"
+ #include "orthros_places.h"
++#include "orthros_zones.h"
+ #include "orthros_extras.h"
+ #include "orthros_cards.h"
+ #include "orthros_speedometer.h"
+@@ -1264,7 +1265,7 @@ TestStep(double now)
+ 	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) || OrthrosExtras::SwimTestCommand(cmd) ||
+ 	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd) || OrthrosExtras::AircraftTestCommand(cmd) ||
+ 	    OrthrosExtras::TuningTestCommand(cmd) || OrthrosExtras::ParaTestCommand(cmd) || OrthrosExtras::JetpackTestCommand(cmd) ||
+-	    OrthrosPlaces::TestCommand(cmd))
++	    OrthrosPlaces::TestCommand(cmd) || OrthrosZones::TestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1425,6 +1426,7 @@ PublishDebug(double now)
+ 	OrthrosVext::Debug();
+ 	OrthrosExtras::TuningDebug();
+ 	OrthrosPlaces::Debug();
++	OrthrosZones::Debug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_mods.cpp b/src/extras/orthros_mods.cpp
+index 86cb1f75..5f2f93b6 100644
+--- a/src/extras/orthros_mods.cpp
++++ b/src/extras/orthros_mods.cpp
+@@ -10,6 +10,7 @@
+ #include "ModelInfo.h"
+ #include "ModelIndices.h"
+ #include "VehicleModelInfo.h"
++#include "PathFind.h"
+ 
+ namespace OrthrosMods
+ {
+@@ -70,6 +71,8 @@ static struct {
+ 	int32 numImages;
+ 	char scenes[MAX_SCENES][64];
+ 	int32 numScenes;
++	char listed[NUM_LISTS][MAX_LISTED][64];
++	int32 numListed[NUM_LISTS];
+ } mods;
+ 
+ static void
+@@ -87,6 +90,11 @@ ModsLine(char *text)
+ 		Copy(mods.images[mods.numImages++], sizeof(mods.images[0]), w[1]);
+ 	else if (n >= 2 && strcmp(w[0], "SCENE") == 0 && mods.numScenes < MAX_SCENES)
+ 		Copy(mods.scenes[mods.numScenes++], sizeof(mods.scenes[0]), w[1]);
++	else if (n >= 2 && (strcmp(w[0], "ZONES") == 0 || strcmp(w[0], "PLACES") == 0)) {
++		const int32 list = w[0][0] == 'Z' ? LIST_ZONES : LIST_PLACES;
++		if (mods.numListed[list] < MAX_LISTED)
++			Copy(mods.listed[list][mods.numListed[list]++], sizeof(mods.listed[0][0]), w[1]);
++	}
+ }
+ 
+ static void
+@@ -111,10 +119,27 @@ LoadLevel(void)
+ 	CFileLoader::LoadLevel(MODS_DAT);
+ }
+ 
++int32
++NumListed(int32 list)
++{
++	ReadMods();
++	return list >= 0 && list < NUM_LISTS ? mods.numListed[list] : 0;
++}
++
++const char *
++Listed(int32 list, int32 i)
++{
++	ReadMods();
++	return list >= 0 && list < NUM_LISTS && i >= 0 && i < mods.numListed[list] ? mods.listed[list][i] : nil;
++}
++
+ void
+ LoadScenes(void)
+ {
+ 	ReadMods();
++	// (the paths' groups read so far the game's own: a scene's added after them — their nodes not in the saves,
++	// CPathFind::Save)
++	ThePaths.MarkGameGroups();
+ 	for (int32 i = 0; i < mods.numScenes; i++) {
+ 		debug("Orthros mods: scene %s\n", mods.scenes[i]);
+ 		CFileLoader::LoadScene(mods.scenes[i]);
+diff --git a/src/extras/orthros_mods.h b/src/extras/orthros_mods.h
+index 9cd9ad29..8a7b4b12 100644
+--- a/src/extras/orthros_mods.h
++++ b/src/extras/orthros_mods.h
+@@ -32,7 +32,10 @@
+ 
+ namespace OrthrosMods
+ {
+-	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6, MAX_EXTENSIONS = 24, MAX_SCENES = 8, MAX_MASK_RUNS = 8192 };
++	enum { MAX_KINDS = 16, MAX_VEHICLES = 256, MAX_IMAGES = 6, MAX_EXTENSIONS = 24, MAX_SCENES = 8, MAX_MASK_RUNS = 8192, MAX_LISTED = 8 };
++	// mods.dat's lists of Orthros' own data files: ZONES (the mods' lands' zones and joins: orthros_zones.h), PLACES
++	// (places besides data/orthros/places.dat: orthros_places.h) — "ZONES <path>", "PLACES <path>" a line.
++	enum { LIST_ZONES, LIST_PLACES, NUM_LISTS };
+ 
+ 	struct Kind { char id[16]; char tab[2][32]; char heading[2][64]; };
+ 	// (role, patrol: the more cars' — orthros_vehicles.h —, after the notes: the vanilla vehicle it plays where the game
+@@ -53,6 +56,9 @@ namespace OrthrosMods
+ 	// `|`-separated fields cut in place (their number).
+ 	bool EachLine(const char *path, void (*line)(char *text));
+ 	int32 Fields(char *text, char **out, int32 max);
++	// mods.dat's files of a list (LIST_*), in its order.
++	int32 NumListed(int32 list);
++	const char *Listed(int32 list, int32 i);
+ 	// A game file's path, or the mod's file replacing it (REPLACE).
+ 	const char *FilePath(const char *path);
+ 	// The mods' CD images (CDIMAGE), in mods.dat's order — the last one's files win over the others' (the game reads
+diff --git a/src/extras/orthros_places.cpp b/src/extras/orthros_places.cpp
+index ebf10292..226027ea 100644
+--- a/src/extras/orthros_places.cpp
++++ b/src/extras/orthros_places.cpp
+@@ -190,7 +190,14 @@ Load(void)
+ 	if (data.read)
+ 		return;
+ 	data.read = true;
+-	if (OrthrosMods::EachLine(PLACES_DAT, PlacesLine))
++	bool any = OrthrosMods::EachLine(PLACES_DAT, PlacesLine);
++	// (the places of mods.dat's PLACES files after places.dat's: the islands' safe houses — orthros_zones.h)
++	for (int32 i = 0; i < OrthrosMods::NumListed(OrthrosMods::LIST_PLACES); i++) {
++		const bool read = OrthrosMods::EachLine(OrthrosMods::Listed(OrthrosMods::LIST_PLACES, i), PlacesLine);
++		debug("Orthros places: %s %s\n", OrthrosMods::Listed(OrthrosMods::LIST_PLACES, i), read ? "read" : "missing");
++		any |= read;
++	}
++	if (any)
+ 		debug("Orthros places: %d places, %d doors, %d save points, %d signs, %d blips, %d counters\n", data.numPlaces,
+ 		      data.numDoors, data.numSaves, data.numSales, data.numBlips, data.numFoods);
+ }
+diff --git a/src/extras/orthros_zones.cpp b/src/extras/orthros_zones.cpp
+new file mode 100644
+index 00000000..f8f2424b
+--- /dev/null
++++ b/src/extras/orthros_zones.cpp
+@@ -0,0 +1,268 @@
++// The mods' lands' zones and joins: mods.dat's ZONES files (orthros_zones.h).
++#include "common.h"
++
++#ifdef ORTHROS_EXTRAS
++#include "orthros_zones.h"
++#include "orthros_mods.h"
++#include "Zones.h"
++#include "PathFind.h"
++#include "World.h"
++#include "PlayerPed.h"
++#include "Pools.h"
++#include "Vehicle.h"
++#include "mmo_internal.h"
++#include "Streaming.h"
++
++// (the game's: CRadar's MENU_MAP_* — Radar.h)
++float gfMenuMapWidthScale = 1.112f;
++float gfMenuMapHeightScale = 1.119f;
++float gfMenuMapTopOffset = 0.28f;
++float gfMenuMapLeftOffset = 0.185f;
++
++namespace OrthrosZones
++{
++struct Box { int32 zone; float x0, y0, z0, x1, y1, z1; };
++
++static struct {
++	bool read;
++	CZone zones[MAX_ZONES];   // (a land's navigation zone: its name the key, its box all of its boxes')
++	char like[MAX_ZONES][8];  // (the game's information zone it takes its population from: its label)
++	int16 likeIndex[MAX_ZONES]; // (its index in the game's, found at the first use: -1 not yet, -2 none)
++	int32 numZones;
++	Box boxes[MAX_BOXES];
++	int32 numBoxes;
++	Join joins[MAX_JOINS];
++	int32 numJoins;
++	Disabled disabled[MAX_DISABLED];
++	int32 numDisabled;
++} data;
++
++static bool
++Vec(const char *text, CVector *v)
++{
++	return sscanf(text, "%f %f %f", &v->x, &v->y, &v->z) == 3;
++}
++
++static void
++Line(char *text)
++{
++	char *f[8];
++	const int32 n = OrthrosMods::Fields(text, f, ARRAY_SIZE(f));
++	if (strcmp(f[0], "zone") == 0 && n >= 5 && data.numBoxes < MAX_BOXES) {
++		CVector a, b;
++		if (!Vec(f[2], &a) || !Vec(f[3], &b))
++			return;
++		int32 z = 0;
++		while (z < data.numZones && strncmp(data.zones[z].name, f[1], sizeof(data.zones[z].name) - 1) != 0)
++			z++;
++		if (z == data.numZones) {
++			if (data.numZones == MAX_ZONES)
++				return;
++			CZone &zone = data.zones[data.numZones++];
++			memset(&zone, 0, sizeof(zone));
++			strncpy(zone.name, f[1], sizeof(zone.name) - 1);
++			zone.type = ZONE_NAVIG;
++			zone.level = LEVEL_GENERIC;
++			zone.minx = zone.miny = zone.minz = 1e9f;
++			zone.maxx = zone.maxy = zone.maxz = -1e9f;
++			strncpy(data.like[z], f[4], sizeof(data.like[z]) - 1);
++			for (char *p = data.like[z]; *p; p++)
++				*p = toupper(*p);
++			data.likeIndex[z] = -1;
++		}
++		CZone &zone = data.zones[z];
++		zone.minx = Min(zone.minx, Min(a.x, b.x)); zone.maxx = Max(zone.maxx, Max(a.x, b.x));
++		zone.miny = Min(zone.miny, Min(a.y, b.y)); zone.maxy = Max(zone.maxy, Max(a.y, b.y));
++		zone.minz = Min(zone.minz, Min(a.z, b.z)); zone.maxz = Max(zone.maxz, Max(a.z, b.z));
++		Box &box = data.boxes[data.numBoxes++];
++		box.zone = z;
++		box.x0 = Min(a.x, b.x); box.x1 = Max(a.x, b.x);
++		box.y0 = Min(a.y, b.y); box.y1 = Max(a.y, b.y);
++		box.z0 = Min(a.z, b.z); box.z1 = Max(a.z, b.z);
++	} else if (strcmp(f[0], "join") == 0 && n >= 5 && data.numJoins < MAX_JOINS) {
++		Join &j = data.joins[data.numJoins];
++		int left = 1, right = 1;
++		if (!Vec(f[2], &j.mid) || !Vec(f[3], &j.city))
++			return;
++		sscanf(f[4], "%d %d", &left, &right);
++		j.type = strcmp(f[1], "ped") == 0 ? PATH_PED : PATH_CAR;
++		j.water = strcmp(f[1], "boat") == 0;
++		j.left = left;
++		j.right = right;
++		j.speed = n >= 6 ? atoi(f[5]) : 1;
++		data.numJoins++;
++	} else if (strcmp(f[0], "disable") == 0 && n >= 3 && data.numDisabled < MAX_DISABLED) {
++		Disabled &d = data.disabled[data.numDisabled];
++		if (!Vec(f[2], &d.pos))
++			return;
++		d.type = strcmp(f[1], "ped") == 0 ? PATH_PED : PATH_CAR;
++		d.water = strcmp(f[1], "boat") == 0;
++		data.numDisabled++;
++	} else if (strcmp(f[0], "menumap") == 0 && n >= 3) {
++		float left, top, right, bottom;
++		if (sscanf(f[1], "%f %f", &left, &top) != 2 || sscanf(f[2], "%f %f", &right, &bottom) != 2 || right <= left || top <= bottom)
++			return;
++		// (the game's transform: the map's left edge at world x -2000 - LEFT * 1190, its right one 4000 / WIDTH
++		// further; its top at 2000 - TOP * 1190, its bottom 4000 / HEIGHT below — Radar.cpp)
++		gfMenuMapLeftOffset = (-2000.0f - left) / 1190.0f;
++		gfMenuMapWidthScale = 4000.0f / (right - left);
++		gfMenuMapTopOffset = (2000.0f - top) / 1190.0f;
++		gfMenuMapHeightScale = 4000.0f / (top - bottom);
++	}
++}
++
++void
++Load(void)
++{
++	if (data.read)
++		return;
++	data.read = true;
++	for (int32 i = 0; i < OrthrosMods::NumListed(OrthrosMods::LIST_ZONES); i++)
++		OrthrosMods::EachLine(OrthrosMods::Listed(OrthrosMods::LIST_ZONES, i), Line);
++	if (data.numZones || data.numJoins)
++		debug("Orthros zones: %d zones (%d boxes), %d joins, %d nodes switched off\n", data.numZones, data.numBoxes, data.numJoins,
++		      data.numDisabled);
++}
++
++static int32
++ZoneAt(const CVector *v)
++{
++	Load();
++	for (int32 i = 0; i < data.numBoxes; i++) {
++		const Box &b = data.boxes[i];
++		if (v->x >= b.x0 && v->x <= b.x1 && v->y >= b.y0 && v->y <= b.y1 && v->z >= b.z0 && v->z <= b.z1)
++			return b.zone;
++	}
++	return -1;
++}
++
++CZone *
++NavigationZone(const CVector *v)
++{
++	const int32 z = ZoneAt(v);
++	return z < 0 ? nil : &data.zones[z];
++}
++
++CZone *
++InformationZone(const CVector *v)
++{
++	const int32 z = ZoneAt(v);
++	if (z < 0)
++		return nil;
++	if (data.likeIndex[z] == -1) {
++		data.likeIndex[z] = -2;
++		for (int32 i = 1; i < CTheZones::NumInfoZones(); i++)
++			if (strcmp(CTheZones::GetInfoZone(i)->name, data.like[z]) == 0) {
++				data.likeIndex[z] = i;
++				break;
++			}
++		if (data.likeIndex[z] == -2)
++			debug("Orthros zones: %s takes its population from %s, not a zone of the game's\n", data.zones[z].name, data.like[z]);
++	}
++	return data.likeIndex[z] < 0 ? nil : CTheZones::GetInfoZone(data.likeIndex[z]);
++}
++
++int32
++NumJoins(void)
++{
++	Load();
++	return data.numJoins;
++}
++
++const Join *
++GetJoin(int32 i)
++{
++	return i >= 0 && i < data.numJoins ? &data.joins[i] : nil;
++}
++
++void
++Debug(void)
++{
++	Load();
++	CPlayerPed *player = FindPlayerPed();
++	const CVector here = player ? FindPlayerCoors() : CVector(0.0f, 0.0f, 0.0f);
++	CZone *navig = CTheZones::FindSmallestNavigationZoneForPosition(&here, false, true);
++	CZone *info = InformationZone(&here);
++	if (info == nil)
++		info = CTheZones::FindInformationZoneForPosition(&here);
++	int32 carNodes = 0, pedNodes = 0;
++	for (int32 i = 0; i < ThePaths.m_numPathNodes; i++)
++		if ((ThePaths.m_pathNodes[i].GetPosition() - here).MagnitudeSqr2D() < 60.0f * 60.0f)
++			(i < ThePaths.m_numCarPathNodes ? carNodes : pedNodes)++;
++	int32 peds = 0, pedsMoving = 0, cars = 0, carsMoving = 0;
++	for (int32 i = 0; i < CPools::GetPedPool()->GetSize(); i++) {
++		CPed *p = CPools::GetPedPool()->GetSlot(i);
++		if (p == nil || p == player || p->IsPlayer() || p->InVehicle() || (p->GetPosition() - here).Magnitude() > 80.0f)
++			continue;
++		peds++;
++		pedsMoving += p->m_vecMoveSpeed.Magnitude2D() > 0.01f;
++	}
++	for (int32 i = 0; i < CPools::GetVehiclePool()->GetSize(); i++) {
++		CVehicle *v = CPools::GetVehiclePool()->GetSlot(i);
++		if (v == nil || (player && v == player->m_pMyVehicle && player->InVehicle()) || (v->GetPosition() - here).Magnitude() > 120.0f)
++			continue;
++		cars++;
++		carsMoving += v->m_vecMoveSpeed.Magnitude2D() > 0.05f && v->pDriver != nil;
++	}
++	float speed = player && player->InVehicle() && player->m_pMyVehicle ? player->m_pMyVehicle->m_vecMoveSpeed.Magnitude() * 50.0f * 3.6f : 0.0f;
++	bool found = false;
++	const float ground = CWorld::FindGroundZFor3DCoord(here.x, here.y, here.z + 2.0f, &found);
++	OrthrosMmo::DebugAppend(",\"islands\":{\"zones\":%d,\"boxes\":%d,\"joins\":%d,\"zone\":\"%s\",\"info\":\"%s\",\"land\":%s,"
++	                        "\"nodes\":[%d,%d,%d,%d],\"near\":[%d,%d],\"peds\":[%d,%d],\"cars\":[%d,%d],\"speed\":%.1f,"
++	                        "\"pos\":[%.1f,%.1f,%.1f],\"ground\":%.2f,\"menuMap\":[%.4f,%.4f,%.4f,%.4f],\"files\":[%d,%d]}",
++	                        data.numZones, data.numBoxes, data.numJoins, navig ? navig->name : "", info ? info->name : "",
++	                        NavigationZone(&here) ? "true" : "false",
++	                        ThePaths.GameNodeCount(PATH_CAR), ThePaths.GameNodeCount(PATH_PED),
++	                        ThePaths.m_numCarPathNodes - ThePaths.GameNodeCount(PATH_CAR), ThePaths.m_numPedPathNodes - ThePaths.GameNodeCount(PATH_PED),
++	                        carNodes, pedNodes, peds, pedsMoving, cars, carsMoving, speed, here.x, here.y, here.z, found ? ground : -1000.0f,
++	                        gfMenuMapLeftOffset, gfMenuMapTopOffset, gfMenuMapWidthScale, gfMenuMapHeightScale,
++	                        OrthrosMods::NumListed(OrthrosMods::LIST_ZONES), OrthrosMods::NumListed(OrthrosMods::LIST_PLACES));
++}
++
++int32
++NumDisabled(void)
++{
++	Load();
++	return data.numDisabled;
++}
++
++const Disabled *
++GetDisabled(int32 i)
++{
++	return i >= 0 && i < data.numDisabled ? &data.disabled[i] : nil;
++}
++
++bool
++TestCommand(const char *cmd)
++{
++	float x, y, z;
++	if (sscanf(cmd, "landtp %f %f %f", &x, &y, &z) == 3) {
++		CEntity *entity = FindPlayerEntity();
++		if (entity == nil)
++			return true;
++		CVector pos(x, y, z);
++		CStreaming::LoadSceneCollision(pos);
++		bool found = false;
++		const float ground = CWorld::FindGroundZFor3DCoord(x, y, z + 5.0f, &found);
++		if (found)
++			pos.z = ground + entity->GetDistanceFromCentreOfMassToBaseOfModel();
++		entity->Teleport(pos);
++		return true;
++	}
++	return false;
++}
++
++int32
++NumZones(void)
++{
++	Load();
++	return data.numZones;
++}
++
++const char *
++ZoneKey(int32 i)
++{
++	return i >= 0 && i < data.numZones ? data.zones[i].name : "";
++}
++}
++#endif
+diff --git a/src/extras/orthros_zones.h b/src/extras/orthros_zones.h
+new file mode 100644
+index 00000000..dbf0e68a
+--- /dev/null
++++ b/src/extras/orthros_zones.h
+@@ -0,0 +1,64 @@
++#pragma once
++
++// The mods' lands' zones and joins (docs/browser-ports.md, "The islands"): data/orthros/islands.dat — and any file of
++// mods.dat's ZONES lines — written by tools/re3/islands.py, read once, at its first use:
++//   zone|<key>|<x0 y0 z0>|<x1 y1 z1>|<game information zone>
++//       a box of a land's zone (several boxes, one zone): its name the text of <key> (data/orthros/text.dat: the name
++//       shown as the player comes in — CPlaceName —, the teleport's and the inventory's places), its population a game's
++//       information zone's (its pedestrians' group, its cars' classes, its densities, day and night, as the story sets
++//       them). Never in the saves: the game's zones are saved whole (CTheZones::SaveAllZones), these stay data;
++//   join|<car, boat or ped>|<x y z>|<city's node: x y z>|<lanes left right>|<speed>
++//       a join of a mod's paths to the game's: the mod's group has an external node at <x y z>; the engine adds one for
++//       the game's node nearest <city's node> (CPathFind::PreparePathDataForType), the two paired as any two — the
++//       game's paths.ipl and its nodes' order untouched, so are the saves' (CPathFind::Save);
++//   disable|<car, boat or ped>|<x y z>
++//       the game's node there switched off (bDisabled: no traffic spawned on it nor driven through) — a boats' route
++//       the lands now cross —, again after a save is loaded (CPathFind::Load);
++//   menumap|<left top>|<right bottom>
++//       the world the pause menu's map pictures cover (fronten2.txd's mapTop01 - mapBot03, grown to the lands: the
++//       game's covers x -2220 to 1377, y 1667 to -1908) — the menu's transform follows it (CRadar's MENU_MAP_*).
++// None of it there: the game as it is.
++
++#ifdef ORTHROS_EXTRAS
++#include "common.h"
++
++class CZone;
++
++namespace OrthrosZones
++{
++	enum { MAX_ZONES = 16, MAX_BOXES = 256, MAX_JOINS = 64, MAX_DISABLED = 128 };
++
++	struct Join { uint8 type; bool water; CVector mid, city; int8 left, right; uint8 speed; };
++	struct Disabled { uint8 type; bool water; CVector pos; };
++
++	// Read the files (data/orthros/islands.dat and mods.dat's ZONES): from CGame::Initialise, once the game's level and
++	// the mods' scenes are (the joins are needed when the paths are prepared), and at any use before.
++	void Load(void);
++	// The land's zone a point is in (nil: none): CTheZones::FindSmallestNavigationZoneForPosition's, a navigation zone
++	// of its own (its name a key of text.dat).
++	CZone *NavigationZone(const CVector *v);
++	// The game's information zone a land's point takes its population from (nil: none of the lands') —
++	// CTheZones::GetZoneInfo's.
++	CZone *InformationZone(const CVector *v);
++	// The joins (CPathFind::PreparePathDataForType: type PATH_CAR — the boats' with water — or PATH_PED).
++	int32 NumJoins(void);
++	const Join *GetJoin(int32 i);
++	// The game's nodes switched off (CPathFind::PreparePathData, Load).
++	int32 NumDisabled(void);
++	const Disabled *GetDisabled(int32 i);
++	// The test commands' and the debug state's: the lands' zones (their keys and boxes' count).
++	int32 NumZones(void);
++	const char *ZoneKey(int32 i);
++	// The debug state (?mmotest): "islands" — the zones and joins read, the zone the player is in (its key, the game's
++	// zone its population is), the paths' nodes (the game's and the scenes', cars' and pedestrians'), the nodes, the
++	// pedestrians and the cars near the player (moving ones too), the ground under him.
++	void Debug(void);
++	// The test commands (?mmotest, any mode — the free mode's too): "landtp <x> <y> <z>", the player put on the ground
++	// there (its collision loaded first).
++	bool TestCommand(const char *cmd);
++}
++
++// The pause menu map's transform (CRadar::TransformRadarPointToScreenSpace, the frontend's crosshair): the game's
++// constants, or the extent menumap gives.
++extern float gfMenuMapWidthScale, gfMenuMapHeightScale, gfMenuMapTopOffset, gfMenuMapLeftOffset;
++#endif

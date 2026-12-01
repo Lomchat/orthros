@@ -320,10 +320,26 @@ def fragment(spec, installers, game_base, out):
             else:
                 image.append((r['name'], data))
 
-    # places.dat
-    dat = ['# Orthros\' houses and interiors (tools/re3/places.py, orthros_places.h). Written by the tool.']
+    files['data/orthros/places.dat'] = ('\n'.join(places_dat(spec['places'], 'tools/re3/places.py')) + '\n').encode('utf-8')
+    ide = []
+    for section in ('objs', 'tobj'):
+        if lines[section]:
+            ide += [section] + lines[section] + ['end']
+    files['data/orthros/places.ide'] = ('\r\n'.join(['# Orthros\' houses and interiors (tools/re3/places.py): the mods\' rooms\' models, numbers Orthros\' own'] + ide) + '\r\n').encode('latin-1')
+
+    for rel, data in files.items():
+        path = out / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bytes(data))
+    return finish(spec, out, scratch, files, image, taken, mod_models, numbers, n)
+
+
+def places_dat(places, tool):
+    """A places file's lines (orthros_places.h: place, door, save, sale, blip, food) — places.dat's, and the islands'
+    (tools/re3/islands.py)."""
+    dat = [f'# Orthros\' houses and interiors ({tool}, orthros_places.h). Written by the tool.']
     v = lambda p: f'{p[0]:g} {p[1]:g} {p[2]:g}'
-    for place in spec['places']:
+    for place in places:
         p = place
         dat.append(f'place|{p["id"]}|{p["kind"]}|{p["name"]["en"]}|{p["name"]["fr"]}|{p.get("sprite", 19 if p["kind"] == "safehouse" else -1)}|'
                    f'{v(p["at"])}|{p.get("heading", 0):g}|{p.get("price", 0)}|{p.get("extension", "")}')
@@ -345,17 +361,10 @@ def fragment(spec, installers, game_base, out):
             dat.append(f'blip|{p["id"]}|{v(b)}|{b[3] if len(b) > 3 else 19}')
         for fd in p.get('foods', []):
             dat.append(f'food|{p["id"]}|{v(fd)}|{fd[3] if len(fd) > 3 else 0}')
-    files['data/orthros/places.dat'] = ('\n'.join(dat) + '\n').encode('utf-8')
-    ide = []
-    for section in ('objs', 'tobj'):
-        if lines[section]:
-            ide += [section] + lines[section] + ['end']
-    files['data/orthros/places.ide'] = ('\r\n'.join(['# Orthros\' houses and interiors (tools/re3/places.py): the mods\' rooms\' models, numbers Orthros\' own'] + ide) + '\r\n').encode('latin-1')
+    return dat
 
-    for rel, data in files.items():
-        path = out / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(bytes(data))
+
+def finish(spec, out, scratch, files, image, taken, mod_models, numbers, n):
     shutil.rmtree(scratch, ignore_errors=True)
     print(f'places: {len(spec["places"])} places, {len(taken)} instances, {len(mod_models)} models of the mods '
           f'({spec["firstModel"]}-{n - 1}), {len(image)} image files')

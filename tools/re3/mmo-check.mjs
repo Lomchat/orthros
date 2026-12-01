@@ -255,9 +255,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places', 'freewaterline']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places', 'freewaterline', 'freeislands', 'islands']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces', 'freewaterline']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces', 'freewaterline', 'freeislands']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -293,6 +293,16 @@ export const PLACES = Object.freeze({
   garageOut: [446.0, 638.4, 11.6],    // in front of the Vice Point hideout's door (hideout 0)
   garageIn: [454.06, 638.38, 11.6],   // inside it
 });
+
+/** The islands' test points (tools/re3/mods/islands.json — a test tool's knowledge of the data it checks): each island's
+ * id, its zone's key, a point of its roads (a trail on Gun Cay) and whether it has roads. */
+export const ISLANDS = Object.freeze([
+  ['oleta', 'OLETA', [-297.9, 1717.5, 20.5], true],
+  ['brooks', 'BROOKS', [-1678.3, 291.1, 16.9], true],
+  ['everglades', 'EVERGL', [-1013.5, -1751.8, 13.9], true],
+  ['guncay', 'GUNCAY', [1391.5, 1654.0, 14.4], false],
+  ['estate', 'LLESTAT', [-328.5, 241.5, 19.7], true],
+]);
 
 const RENDER_DISCARD = process.env.MMO_RENDER_DISCARD === '1';
 /** The draw distance's views (the render scenario): a camera's place and the point it looks at. */
@@ -558,7 +568,8 @@ async function main() {
       if (!c.page) continue;
       shots++;
       await c.page.screenshot({ path: path.join(out, `${String(shots).padStart(2, '0')}-${slug}-${c.tag}.png`), timeout: 20000 }).catch(() => {});
-      const ev = await c.page.evaluate(() => ({ mmo: window.orthrosMmo ? { state: window.orthrosMmo.state, link: window.orthrosMmo.link.stats() } : null, session: window.portSession?.state, logs: window.portSession?.logs?.slice(-120) })).catch((e) => ({ error: e.message }));
+      // (the page's last log lines with a failed check's state: MMO_PAGE_LOGS of them, 120 by default — the page keeps 500)
+      const ev = await c.page.evaluate((n) => ({ mmo: window.orthrosMmo ? { state: window.orthrosMmo.state, link: window.orthrosMmo.link.stats() } : null, session: window.portSession?.state, logs: window.portSession?.logs?.slice(-n) }), Number(process.env.MMO_PAGE_LOGS) || 120).catch((e) => ({ error: e.message }));
       fs.writeFileSync(path.join(out, `${String(shots).padStart(2, '0')}-${slug}-${c.tag}.json`), JSON.stringify(ev, null, 1));
     }
   }
@@ -3161,6 +3172,28 @@ async function main() {
         await check(S, 'A out: the main map, B sees A again by the door', outside.ok && again.ok, { A: PL(outside.state), seenByB: him(again.state) });
         await sleep(2000); await photo('places-mmo-after', [A, B]);
       },
+      async islands() {
+        // (the shared world on an island — needs --admins: tp —: A on Oleta's road, B 12 m away; B sees A there; the
+        // island's pedestrians and cars live around them, each owned by one of the two, a copy on the other)
+        const [A, B] = clients, S = 'islands', I = (s) => s?.islands ?? null;
+        const at = ISLANDS[0][2];
+        await A.cmd(`tp ${at[0]} ${at[1]} ${at[2] + 1}`);
+        const there = await until(A, 300000, (s) => I(s)?.zone === 'OLETA' && I(s)?.ground > 0);
+        if (!await check(S, 'A on Oleta (its zone)', there.ok, { islands: I(there.state) })) return;
+        const [x, y, z] = vec(I(there.state).pos);
+        await B.cmd(`tp ${x + 8} ${y + 9} ${z + 1}`);
+        const him = (s) => (s?.players ?? []).find((p) => p.slot === A.slot) ?? null;
+        const seen = await until(B, 300000, (s) => I(s)?.zone === 'OLETA' && him(s)?.puppet === true && him(s)?.visible === true && him(s)?.dist < 20);
+        await check(S, 'B on Oleta sees A there', seen.ok, { A: him(seen.state), B: I(seen.state) });
+        await sleep(2000); await photo('islands-mmo-seen', [A, B]);
+        const shared = (s) => (s?.near ?? []).filter((e) => distance(e.p, [x, y, z]) < 120);
+        const life = await until(B, 400000, (s) => shared(s).some((e) => e.copy === true) || ((s?.owned?.peds ?? 0) + (s?.owned?.vehicles ?? 0) > 0 && shared(s).length > 0));
+        const lifeA = await until(A, 120000, (s) => shared(s).length > 0);
+        await check(S, 'the island\'s pedestrians and cars around them, shared: owned by one, a copy on the other',
+          life.ok && lifeA.ok && [...shared(life.state), ...shared(lifeA.state)].some((e) => e.copy === true),
+          { B: shared(life.state).slice(0, 8), A: shared(lifeA.state).slice(0, 8) });
+        await sleep(2000); await photo('islands-mmo-life', [A, B]);
+      },
       async freesaves() {
         // (the owner's sequence, 2026-11-29: a free game saved from the pause menu, the page reloaded at once — then
         // neither the free mode's "Load Game" nor its "Continue" had it. The save kept in this browser as soon as the
@@ -4168,6 +4201,110 @@ async function main() {
         }
         await sleep(2000); await photo('places-teleport-map');
         await check(S, '9: the teleport\'s map with the places (the game\'s 17 and the mods\')', tp.ok, { markers: (tp.state?.teleportMap?.markers ?? []).length });
+        await P.cmd('key ESC');
+      },
+      async freeislands() {
+        // (the islands — orthros_zones.h, tools/re3/mods/islands.json —: alone, in the free mode; their data read (zones,
+        // joins, the scenes' path nodes after the game's), the pause menu's map grown to them; each of ISLANDS taken in
+        // turn (tp to a road of it, a trail on Gun Cay): its zone's name and the game's zone its population is, the ground
+        // under the player, then pedestrians and cars near, moving (cars only where there are roads), photographed with
+        // the radar; a car driven on Oleta's road (W held: its speed); its two safe houses' save points walked into — the
+        // game's save screen —, the game saved in each; their icons on the radar and on the pause menu's map; the
+        // teleport's map with them (9))
+        const [P] = clients, S = 'freeislands', I = (s) => s?.islands ?? null, PL = (s) => s?.places ?? null;
+        if (!await freeGame(S)) return;
+        await P.cmd('teleport 0');
+        await until(P, 60000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
+        const read = await until(P, 30000, (s) => I(s)?.zones > 0);
+        const d = I(read.state);
+        await check(S, 'the islands\' data read: 5 zones, their joins to the city, the scenes\' path nodes after the game\'s (9,642 of its own)',
+          read.ok && d.zones === 5 && d.joins >= 10 && d.nodes[0] + d.nodes[1] === 9642 && d.nodes[2] > 700 && d.nodes[3] > 1800,
+          { islands: d });
+        await check(S, 'the pause menu\'s map grown to the islands (its transform from islands.dat)', read.ok && Math.abs(d.menuMap[1] - 0.0218) < 0.002,
+          { menuMap: d?.menuMap });
+        for (const [id, key, at, roads] of ISLANDS.filter((x) => (process.env.ISLANDS ?? 'oleta,brooks,everglades,guncay,estate').split(',').includes(x[0]))) {
+          await P.cmd(`landtp ${at[0]} ${at[1]} ${at[2] + 1}`);
+          const there = await until(P, 180000, (s) => I(s)?.zone === key && I(s)?.ground > 0 && distance(vec(I(s)?.pos), at) < 12);
+          await check(S, `${id}: the player there, in its zone (${key}, the population of ${I(there.state)?.info}), on its ground`, there.ok,
+            { islands: I(there.state) });
+          await sleep(4000); await photo(`islands-${id}-arrival`);
+          // (still there: a player killed meanwhile wakes at a hospital in town, its people counted instead)
+          const life = await until(P, Number(process.env.ISLANDS_WAIT ?? 300000), (s) => I(s)?.zone === key && I(s)?.peds?.[1] > 0 && (!roads || I(s)?.cars?.[1] > 0));
+          await check(S, `${id}: pedestrians${roads ? ' and cars' : ''} near, moving, the player still there`, life.ok,
+            { peds: I(life.state)?.peds, cars: I(life.state)?.cars, near: I(life.state)?.near, zone: I(life.state)?.zone, pos: I(life.state)?.pos });
+          await sleep(2000); await photo(`islands-${id}-life`);
+          if (id === 'oleta' && !process.env.ISLANDS_NO_DRIVE) {
+            let inCar = { ok: false };
+            for (let i = 0; i < 3 && !inCar.ok; i++) {
+              await P.cmd('garagespawn sabre'); await sleep(3000); await P.cmd('key F');
+              inCar = await until(P, 60000, (s) => (s?.speedometer?.model ?? -1) >= 0);
+            }
+            const start = vec(I(await P.read())?.pos);
+            await P.page.setViewportSize({ width: 480, height: 300 });
+            await P.page.keyboard.down('w');
+            const moving = await until(P, 240000, (s) => (s?.speedometer?.actual ?? 0) > 15 && distance(vec(I(s)?.pos), start) > 15);
+            await P.page.setViewportSize({ width: o.width, height: o.height });
+            await photo('islands-oleta-driving', [P], 90000);
+            await P.page.keyboard.up('w');
+            await check(S, 'oleta: a car driven on its road (W held)', inCar.ok && moving.ok,
+              { speedometer: moving.state?.speedometer, from: start, to: I(moving.state)?.pos });
+            await P.page.keyboard.down('s'); await until(P, 60000, (s) => (s?.speedometer?.actual ?? 99) < 3); await P.page.keyboard.up('s');
+            for (let i = 0; i < 4 && ((await P.read())?.speedometer?.model ?? -1) >= 0; i++) { await P.cmd('key F'); await sleep(4000); }
+          }
+        }
+        // -- the two safe houses on the islands: their save points walked into, the game saved in each
+        const file = /^userfiles\/GTAVCfree\d+\.b$/;
+        for (const id of (process.env.ISLANDS_SAVES ?? 'ef-oleta,ef-everglades').split(',').filter(Boolean)) {
+          await P.cmd(`placeat ${id} save 0`);
+          await until(P, 120000, (s) => PL(s)?.travel === 0 && PL(s)?.props > 0);
+          await sleep(2000); await photo(`islands-${id}-save-point`);
+          await P.cmd('walk 6');
+          // (the drive's car came from the garage — a cheat to the game, CPad::bHasPlayerCheated —: the save screen opens
+          // on the game's warning first, its OK — the second row — to the save slots)
+          const slots = async (ms) => {
+            const open = await until(P, ms, (s) => s?.menuActive === true && [1, 8].includes(s?.lobbyMenu?.cursor));
+            if (open.ok && open.state.lobbyMenu.cursor === 1) { await sleep(1500); if ((await P.read())?.lobbyMenu?.cursor === 1) await P.cmd('key ENTER'); }
+            return until(P, open.ok ? 30000 : 1, (s) => s?.menuActive === true && s?.lobbyMenu?.cursor === 8);
+          };
+          let screen = await slots(90000);
+          if (!screen.ok) { await P.cmd(`placein ${id} save 0`); screen = await slots(180000); }
+          if (!await check(S, `${id}: its save point walked into, the save screen`, screen.ok,
+            { menuActive: screen.state?.menuActive, lobbyMenu: screen.state?.lobbyMenu, places: PL(screen.state) })) continue;
+          const earlier = await savedFiles(P, file);
+          await sleep(800); await menuRow(P, 0); await sleep(1200); await menuRow(P, 2);
+          let saved = null;
+          for (const end = Date.now() + 30000; !saved && Date.now() < end;) {
+            await sleep(100); const now = await savedFiles(P, file);
+            saved = Object.keys(now.engine).find((f) => now.engine[f] !== earlier.engine[f]) ?? null;
+          }
+          await check(S, `${id}: the game saved there (its file written)`, !!saved, { file: saved });
+          await sleep(2500);
+          for (let i = 0; i < 3 && (await P.read())?.menuActive; i++) { await P.cmd('key ESC'); await sleep(1500); }
+          await until(P, 60000, (s) => s?.menuActive === false);
+        }
+        // -- the map: the radar on Oleta (its tiles painted), the safe houses' icons, the pause menu's map, the teleport's
+        // (by the Oleta house's sign: its icon a short-range one, as the game's safe houses', within the radar's circle only)
+        await P.cmd('landtp -847.7 1677.1 15.7');
+        await until(P, 120000, (s) => I(s)?.zone === 'OLETA');
+        const radar = await until(P, 60000, (s) => PL(s)?.radarBlips > 0);
+        await sleep(3000); await photo('islands-radar');
+        await check(S, 'the radar over Oleta, the Oleta house\'s icon on it', radar.ok, { radarBlips: PL(radar.state)?.radarBlips });
+        await P.cmd('menu');
+        if ((await until(P, 90000, (s) => s?.menuActive === true)).ok) {
+          await P.cmd('vextmap');
+          const map = await until(P, 20000, (s) => PL(s)?.menuBlips >= 22);
+          await sleep(2500); await photo('islands-pause-map');
+          await check(S, 'the pause menu\'s map: the islands, every safe house\'s icon (the islands\' two among them)', map.ok, { menuBlips: PL(map.state)?.menuBlips });
+          await P.cmd('key ESC'); await sleep(1500); await P.cmd('key ESC');
+          await until(P, 30000, (s) => s?.menuActive === false);
+        }
+        let tp = { ok: false };
+        for (let i = 0; i < 6 && !tp.ok; i++) {
+          if ((await P.read())?.teleportList !== true) await P.press('Digit9');
+          tp = await until(P, 15000, (s) => s?.teleportList === true && s?.teleportMap?.tiles === true && (s?.teleportMap?.markers ?? []).length >= 62);
+        }
+        await sleep(2000); await photo('islands-teleport-map');
+        await check(S, '9: the teleport\'s map with the islands\' safe houses (the game\'s 17, the places\' 45)', tp.ok, { markers: (tp.state?.teleportMap?.markers ?? []).length });
         await P.cmd('key ESC');
       },
       async freeequipped() {

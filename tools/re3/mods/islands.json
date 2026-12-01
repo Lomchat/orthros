@@ -1,0 +1,472 @@
+{
+ "about": "The islands of Vice City — Orthros Edition (docs/browser-ports.md, 'The islands'; the owner, 2026-12-01: 'oui, je veux tout ça' — the islands Extended Features adds, alive). Made by tools/re3/islands.py from Extended Features' archive as downloaded (nothing in it run): its new lands' models (numbered from firstModel), their scene, their collisions (a file an island, streamed), their traffic and pedestrians' paths made from their roads and walks (tools/re3/islands_paths.py), joined to the city's by their bridges, their zones' names and population, their two safe houses, and the game's own map with them (tools/re3/islands_map.py).",
+ "tool": "islands",
+ "image": "world",
+ "txdResize": {
+  "size": 512,
+  "dxt": true,
+  "mips": true,
+  "compress": true
+ },
+ "txdResizeOver": 1000000,
+ "firstModel": 8000,
+ "lastModel": 8299,
+ "lodDistance": 2000,
+ "colPrefix": "orth_",
+ "sources": {
+  "ef": {
+   "archive": "moddb-234637-vc-extended-features-0991/ExtendedFeatures_0991.exe",
+   "sha256": "37373146aaefb8622828ed8971d873c1d42ed23ba6dcd7181619f50237fe92de",
+   "page": "https://www.moddb.com/mods/grand-theft-auto-vice-city-extended-features/downloads/grand-theft-auto-vice-city-extended-features-v0991",
+   "author": "bibidibabidibu (the new island: its modloader's 'newIsland'; Gun Cay: 'guncayisland')",
+   "extract": [
+    "modloader/newIsland/*",
+    "modloader/guncayisland/*",
+    "modloader/miamivibe/gta3.img/apN_stuff.txd",
+    "modloader/grass/models/gta3.img/grspt.dff",
+    "modloader/grass/models/gta3.img/grspt.txd",
+    "modloader/miamivibe/data/maps/biggrpatch/grspt.IDE",
+    "modloader/miamivibe/data/maps/biggrpatch/grspt.col"
+   ],
+   "skip": [
+    "modloader/newIsland/gta3img/radar*.txd"
+   ],
+   "recover": [
+    "modloader/newIsland/gta3img/golf_newland_walls.dff"
+   ]
+  }
+ },
+ "ides": [
+  "ef:modloader/newIsland/data/maps/prigorod/prigorod.IDE",
+  "ef:modloader/newIsland/data/maps/grass/grspt2.IDE",
+  "ef:modloader/guncayisland/data/maps/guncay/guncay.ide",
+  "ef:modloader/miamivibe/data/maps/biggrpatch/grspt.IDE"
+ ],
+ "ipls": [
+  "ef:modloader/newIsland/data/maps/prigorod/prigorod.IPL",
+  "ef:modloader/newIsland/data/maps/grass/grspt2.IPL",
+  "ef:modloader/guncayisland/data/maps/guncay/guncay.ipl"
+ ],
+ "cols": [
+  "ef:modloader/newIsland/data/maps/prigorod/prigorod.col",
+  "ef:modloader/newIsland/data/maps/grass/grspt2.col",
+  "ef:modloader/newIsland/gta3img/golf.col",
+  "ef:modloader/guncayisland/data/maps/guncay/guncay.col",
+  "ef:modloader/miamivibe/data/maps/biggrpatch/grspt.col"
+ ],
+ "modelFolders": [
+  "ef:modloader/newIsland/gta3img",
+  "ef:modloader/guncayisland/gta3.img",
+  "ef:modloader/miamivibe/gta3.img",
+  "ef:modloader/grass/models/gta3.img"
+ ],
+ "surfacesAbout": "Surfaces past the game's table (SURFACE_CONCRETE_BEACH, 34) made the game's: islandtropbd — the Everglades' safe house, a hut ported from San Andreas — has its numbering's 79, its wood: SURFACE_WOOD_SOLID (22).",
+ "surfaces": {
+  "79": 22
+ },
+ "replacedAbout": "The game's files of models/gta3.img the mod changed: Leaf Links' land where the estate's bridge lands (four of its models, its road, their dictionary's added textures) and their collisions — the mod's golf.col, its changed entries over the game's.",
+ "replaced": [
+  {
+   "name": "golf.col",
+   "merge": [
+    "ef:modloader/newIsland/gta3img/golf.col"
+   ]
+  },
+  {
+   "name": "gf_hedge2_01.dff",
+   "from": "ef:modloader/newIsland/gta3img/gf_hedge2_01.dff"
+  },
+  {
+   "name": "gf_mainisl2b_01.dff",
+   "from": "ef:modloader/newIsland/gta3img/gf_mainisl2b_01.dff"
+  },
+  {
+   "name": "gf_mainisland2a_01.dff",
+   "from": "ef:modloader/newIsland/gta3img/gf_mainisland2a_01.dff"
+  },
+  {
+   "name": "gf_mainisland3a_01.dff",
+   "from": "ef:modloader/newIsland/gta3img/gf_mainisland3a_01.dff"
+  },
+  {
+   "name": "gf_treesfw1_01.dff",
+   "from": "ef:modloader/newIsland/gta3img/gf_treesfw1_01.dff"
+  },
+  {
+   "name": "golfroad2.dff",
+   "from": "ef:modloader/newIsland/gta3img/golfroad2.dff"
+  },
+  {
+   "name": "golf3.txd",
+   "txd": "ef:modloader/newIsland/gta3img/golf3.txd"
+  }
+ ],
+ "skyAbove": 500,
+ "skyIsland": "sky",
+ "islandsAbout": "Each island: the boxes its instances are in (their origins), its zone — its name on the screen as the player comes in, a key of data/orthros/text.dat — and the game's information zone whose population it has (`like`: its pedestrians' group, its cars' classes, its densities, day and night, as the story sets them: CTheZones' own, nothing added to the saves). `trails`: no road — a walk along the middle of its dry land, this far from its shore. The stunt ramps Extended Features hung 2,700 to 4,400 m up are their own ('sky': no zone, no path).",
+ "islands": [
+  {
+   "id": "oleta",
+   "name": {
+    "en": "Oleta",
+    "fr": "Oleta"
+   },
+   "zone": "OLETA",
+   "like": "Tour1",
+   "likeAbout": "Vice Point's north, the land across the water",
+   "boxes": [
+    [
+     -1460,
+     1380,
+     880,
+     2000
+    ],
+    [
+     450,
+     1040,
+     760,
+     1380
+    ],
+    [
+     -1100,
+     1380,
+     -980,
+     1450
+    ]
+   ]
+  },
+  {
+   "id": "brooks",
+   "name": {
+    "en": "Brooks Town",
+    "fr": "Brooks Town"
+   },
+   "zone": "BROOKS",
+   "like": "Airport",
+   "likeAbout": "the airport its bridge lands at (not Little Haiti across the water: a gang's zone — its Haitians, hostile in the game completed at 100 %, killed the player there)",
+   "boxes": [
+    [
+     -1900,
+     -320,
+     -1450,
+     650
+    ]
+   ]
+  },
+  {
+   "id": "everglades",
+   "name": {
+    "en": "Everglades",
+    "fr": "Everglades"
+   },
+   "zone": "EVERGL",
+   "like": "Docks",
+   "likeAbout": "Viceport's docks, at its bridge's end",
+   "boxes": [
+    [
+     -1450,
+     -1995,
+     -560,
+     -1250
+    ]
+   ],
+   "joinCar": 130,
+   "joinAbout": "its bridge lands on a service road of Viceport's docks the game gives pedestrians only: its cars join the airport's road across the open apron, 120 m away"
+  },
+  {
+   "id": "guncay",
+   "name": {
+    "en": "Gun Cay",
+    "fr": "Gun Cay"
+   },
+   "zone": "GUNCAY",
+   "like": "beach1",
+   "likeAbout": "Ocean Beach's beach",
+   "trails": 12,
+   "boxes": [
+    [
+     1250,
+     1400,
+     1580,
+     1900
+    ]
+   ]
+  },
+  {
+   "id": "estate",
+   "name": {
+    "en": "Leaf Links Estate",
+    "fr": "Domaine de Leaf Links"
+   },
+   "zone": "LLESTAT",
+   "like": "Rich1",
+   "likeAbout": "Vice Point's villas (not the golf club across its bridge: its people go home at night — none there at 3 a.m. in a check)",
+   "boxes": [
+    [
+     -480,
+     120,
+     60,
+     400
+    ]
+   ]
+  },
+  {
+   "id": "sky",
+   "sky": true,
+   "boxes": [
+    [
+     -2000,
+     -2000,
+     2000,
+     2000
+    ]
+   ]
+  }
+ ],
+ "texturesAbout": "What the islands' ground textures are (the models' materials, as their BinMesh draws them: road — paved, its lanes —, track — dirt, slower —, walk — pavements, plazas —, grass, sand, ground — other ground pedestrians walk on); a texture of none is not ground (roofs, walls, trees). Extended Features paves Oleta's roads with dockpave_256cc.",
+ "textures": {
+  "road": [
+   "road",
+   "road2",
+   "lodroad",
+   "grazzz_asfalt",
+   "tile3",
+   "dockpave_256cc",
+   "tex320",
+   "tex1453",
+   "concbridge2",
+   "newa2",
+   "1line",
+   "2line",
+   "cway",
+   "tile",
+   "tile2",
+   "cn3",
+   "tar_1line256hv",
+   "road1",
+   "parkin",
+   "park"
+  ],
+  "track": [
+   "bezdor",
+   "dr01",
+   "dr02",
+   "gravelkb_128",
+   "dirt01b"
+  ],
+  "walk": [
+   "kbpavementgrass256",
+   "pavegrey128",
+   "kirp2",
+   "concretebigb2_256128",
+   "concretemanky",
+   "conc1",
+   "conc2",
+   "man_stony_grnd_256",
+   "newpavement",
+   "alleygrounda256",
+   "concretenew256",
+   "njdocks_concrete2",
+   "parking",
+   "dustyconcrete128",
+   "concretegroundl1_256",
+   "dc_pavement_plainsmall01",
+   "conc",
+   "et_ap_conedge",
+   "boardwalk_la",
+   "addwood",
+   "mallfloor6",
+   "dt_slab_nograss",
+   "concretenew256128",
+   "woodplank01s",
+   "pered",
+   "beton_obgar"
+  ],
+  "grass": [
+   "grass_128hv",
+   "grazzz",
+   "grass01",
+   "grass",
+   "g_gras",
+   "grass-conc",
+   "grsss",
+   "grassgrn256",
+   "grass1",
+   "mud_to_grass",
+   "grassrd",
+   "grassra",
+   "grassrb",
+   "grassre",
+   "g2c",
+   "sw_copgrass01",
+   "sjmgrund2b",
+   "grassstoneedge_256"
+  ],
+  "sand": [
+   "sand",
+   "whitesand_256",
+   "vc17sandgrass",
+   "beach2",
+   "golf_sand1"
+  ],
+  "ground": [
+   "rock_country128",
+   "hskala1",
+   "kamen",
+   "rock1_128",
+   "soilmud0045_3_s",
+   "dirt",
+   "dirta",
+   "rocktq128",
+   "rock03",
+   "port",
+   "board",
+   "pirflo",
+   "stoyanka",
+   "planks01",
+   "woodplank01",
+   "dfa",
+   "dfc",
+   "dfe",
+   "rockbig",
+   "rockssmall",
+   "rockmossy",
+   "1skala1"
+  ]
+ },
+ "pathsAbout": "tools/re3/islands_paths.py's settings: the grid's cell (m), the least road part (m²), the nodes' spacing on roads and walks (m), the shortest spur kept (m), nodes merged within (m), the road width from which a node has two lanes each way (m), the sidewalk's reach from a road (m), the least walk part (m²), the pedestrians' nodes' width (the game's 2: a sidewalk's), a road crossing every (m), the joins' reach to the city's car and pedestrian nodes (m). Boats: the rasters' margin around the islands' boxes (m), their ring's distance to any land (from, to: m), its nodes' spacing (m), the game's boats' nodes disabled within this of an island's land (m), the routes they cut joined to the ring within (m).",
+ "paths": {
+  "res": 1.0,
+  "minRoad": 400,
+  "carStep": 20,
+  "pedStep": 14,
+  "spur": 14,
+  "merge": 4,
+  "twoLanes": 15,
+  "sidewalk": 5,
+  "minWalk": 200,
+  "pedWidth": 2,
+  "crossEvery": 90,
+  "joinCar": 70,
+  "joinPed": 45,
+  "minLine": 0,
+  "margin": 80,
+  "boatNear": 35,
+  "boatFar": 41,
+  "boatStep": 40,
+  "boatClear": 25,
+  "joinBoat": 220
+ },
+ "menuMapAbout": "The pause menu's map grown to show the islands (left, top, right, bottom: the game's covers x -2220 to 1377, y 1667 to -1908 — Oleta reaches 1951, Gun Cay 1540, the Everglades -1923).",
+ "menuMap": {
+  "extent": [
+   -2220.15,
+   1970,
+   1580,
+   -1935
+  ]
+ },
+ "placesAbout": "The safe houses on the islands (Extended Features' oletaHouse.txt, saveEverglades.txt: their save pickup, where the player is put, their 'for sale' sign and price), as the places' (tools/re3/mods/places.json, orthros_places.h).",
+ "places": [
+  {
+   "id": "ef-oleta",
+   "kind": "safehouse",
+   "name": {
+    "en": "Oleta house",
+    "fr": "Maison d'Oleta"
+   },
+   "price": 5000,
+   "extension": "vcef",
+   "at": [
+    -861.1998,
+    1686.9429,
+    15.2
+   ],
+   "heading": 0,
+   "saves": [
+    {
+     "at": [
+      -859.7395,
+      1690.357,
+      15.5
+     ],
+     "player": [
+      -861.1998,
+      1686.9429,
+      15.2
+     ],
+     "heading": 0
+    }
+   ],
+   "sales": [
+    [
+     -847.673,
+     1677.07,
+     14.7
+    ]
+   ],
+   "blips": [
+    [
+     -859.7395,
+     1690.357,
+     15.5
+    ]
+   ]
+  },
+  {
+   "id": "ef-everglades",
+   "kind": "safehouse",
+   "name": {
+    "en": "Everglades hut",
+    "fr": "Cabane des Everglades"
+   },
+   "price": 5500,
+   "extension": "vcef",
+   "at": [
+    -676.908,
+    -1914.1368,
+    12.8
+   ],
+   "heading": 0,
+   "saves": [
+    {
+     "at": [
+      -672.3965,
+      -1912.2062,
+      13.3
+     ],
+     "player": [
+      -676.908,
+      -1914.1368,
+      12.8
+     ],
+     "heading": 0
+    }
+   ],
+   "sales": [
+    [
+     -667.631,
+     -1902.18,
+     11.8
+    ]
+   ],
+   "blips": [
+    [
+     -672.3965,
+     -1912.2062,
+     13.3
+    ]
+   ]
+  }
+ ],
+ "extensions": [
+  [
+   "vcef",
+   "VCEF",
+   "VCEF",
+   "Vice City Extended Features",
+   "Vice City Extended Features"
+  ]
+ ],
+ "modelFoldersAbout": "The islands' models and dictionaries, first found first: the new island's, Gun Cay's, then two other parts of Extended Features the island needs — Miami Vibe's (Brooks Town's bridge, apN_bridge2, takes its dictionary apN_stuff there) and its grass's (grspt, the 2,002 patches of grass the island's IPL places by the number Miami Vibe's big grass patch gives it, 5177, in its grspt.IDE; and their dictionary, which the island's own grass, grspt2, names too)."
+}

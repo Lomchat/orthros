@@ -72,8 +72,12 @@ A recipe (JSON):
   weapons   tools/re3/weapons.py's section (Orthros' added weapons: weapons.add_to_mods), when there.
   ides, colfiles, scenes  [path]: map definitions, collisions (COLFILE 0) and scenes (mods.dat SCENE: IPL files loaded
             once the game's level is) of the version folder — the houses and interiors' (tools/re3/places.py, its
-            fragment tools/re3/mods/places.json), with `placeModels` [[number, name]]: their models' numbers, checked
-            with the others'.
+            fragment tools/re3/mods/places.json), the islands' (tools/re3/islands.py, islands.json) —, with
+            `placeModels` [[number, name]]: their models' numbers, checked with the others'.
+  zoneFiles, placeFiles  [path]: data files of the version folder the engine reads (mods.dat ZONES: the mods' lands'
+            zones and joins, orthros_zones.h; PLACES: places besides places.dat, orthros_places.h) — the islands'.
+  texts     [[key, English, French]]: texts the game's lack, in data/orthros/text.dat with the added vehicles' names (the
+            islands' zones' names).
   skins     [{model, image, dff, txd, category, gender, name: {en, fr}, extension}]: skins added (special models —
             no IDE entry —, worn by name: Tommy's outfits, characters), into their image and data/orthros/skins.dat
             (the dressing's list: orthros_mods.h). An image's file entry with an `extension` (the HD pedestrians'):
@@ -398,8 +402,9 @@ def load_recipe(path, extra=(), installers=None, game=None, included=None, tools
 # (the engine's model numbers, config.h's MODELINFOSIZE with ORTHROS_EXTRAS: revc-orthros-new-weapons.patch raised it,
 # revc-orthros-vext-tuning.patch again - Vice Extended's tuning parts and wheels at 7000 - 7057 -, then to 8000 once
 # for all by revc-orthros-parachute.patch (the parachute at 7200 and up, the boats at 7300 and up, the next sessions'
-# models after them): the engine's MODELINFOSIZE — the two must stay equal)
-MODEL_LIMIT = 8000
+# models after them), then to 8300 by revc-orthros-islands.patch (the islands' models from 8000: islands.json): the
+# engine's MODELINFOSIZE — the two must stay equal)
+MODEL_LIMIT = 8300
 
 
 def added_models(recipe):
@@ -632,9 +637,10 @@ def item_problems(folder, game, engine=None):
         if f[0] == 'skin' and len(f) > 1:
             pairs.append((f[1], None, True))
     named = {m.lower() for m, _, _ in pairs}
-    # (the map's buildings — the game's, a mod's that replaces one, the houses and interiors' (places.ide) —: no card)
+    # (the map's buildings — the game's, a mod's that replaces one, the houses and interiors' (places.ide), the islands'
+    # (islands.ide) —: no card)
     buildings = set()
-    for ide in [case_path(folder, 'data/orthros/places.ide')] + sorted(pathlib.Path(game, 'data/maps').rglob('*')):
+    for ide in [case_path(folder, 'data/orthros/places.ide'), case_path(folder, 'data/orthros/islands.ide')] + sorted(pathlib.Path(game, 'data/maps').rglob('*')):
         if ide is None or ide.suffix.lower() != '.ide':
             continue
         section = None
@@ -1329,6 +1335,21 @@ def build(args):
         parts = parts[:ends[1]] + car_lines + parts[ends[1]:]
         write(out, 'data/carcols.dat', '\r\n'.join(parts).encode('latin-1'), made)
 
+    # (texts: the added vehicles' names, the recipe's own — the islands' zones' names)
+    text = ['# Orthros\' mods\' texts (tools/re3/mods.py): KEY|English|French']
+    keys = set()
+    for v in added:
+        key = v['ide'].replace(',', ' ').split()[2]
+        text.append(f'{key}|{v["name"]["en"]}|{v["name"]["fr"]}')
+        keys.add(key.lower())
+    for key, en, fr in recipe.get('texts', []):
+        if key.lower() in keys:
+            raise SystemExit(f'text {key} twice')
+        keys.add(key.lower())
+        text.append(f'{key}|{en}|{fr}')
+    if len(text) > 1:
+        write(out, 'data/orthros/text.dat', ('\n'.join(text) + '\n').encode('utf-8'), made)
+
     if added:
         # the definitions
         ide = ['# Orthros\' added vehicles (tools/re3/mods.py): their model numbers are Orthros\' own.', 'cars']
@@ -1352,12 +1373,7 @@ def build(args):
             cols += bytes(raw)
         write(out, 'models/orthros/vehicles.col', cols, made)
         mods_dat.append('COLFILE 0 MODELS\\ORTHROS\\VEHICLES.COL')
-        # names and the garage
-        text = ['# Orthros\' mods\' texts (tools/re3/mods.py): KEY|English|French']
-        for v in added:
-            key = v['ide'].replace(',', ' ').split()[2]
-            text.append(f'{key}|{v["name"]["en"]}|{v["name"]["fr"]}')
-        write(out, 'data/orthros/text.dat', ('\n'.join(text) + '\n').encode('utf-8'), made)
+        # the garage
         dat = ['# Orthros\' added vehicles for the garage (tools/re3/mods.py, orthros_mods.h):',
                '# vehicle|model|kind|sound|notes|role|patrol|extension',
                '# a boat\'s water mask: watermask|model|height|cell|y:x left,x right;… (boat_water_mask)']
@@ -1406,6 +1422,12 @@ def build(args):
         mods_dat.append('COLFILE 0 ' + path.upper().replace('/', chr(92)))
     for path in recipe.get('scenes', []):
         mods_dat.append('SCENE ' + path.upper().replace('/', chr(92)))
+    # (Orthros' own data files the engine reads: the mods' lands' zones and joins, their places)
+    for key, word in (('zoneFiles', 'ZONES'), ('placeFiles', 'PLACES')):
+        for path in recipe.get(key, []):
+            if path.lower() not in made:
+                raise SystemExit(f'{key}: {path} not written by the recipe\'s files')
+            mods_dat.append(f'{word} ' + path.upper().replace('/', chr(92)))
     write(out, 'data/orthros/mods.dat', ('\r\n'.join(mods_dat) + '\r\n').encode('latin-1'), made)
 
     # the build's own record: what each file is, where it comes from
