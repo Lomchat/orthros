@@ -2836,7 +2836,9 @@ the page starts it as any re3 version (no `modes`).
   Photographs and clips: `data/proof/vice-city-special-vehicles-2026-11-30/`.
 - **The free mode**, a game of its own. Since `revc-orthros-water-loadmenu.patch` (the owner's wish, 2026-12-01: from a
   free game, "Load Game" listed only the story's saves) the main menu has one way for both modes: "Continue" (the latest
-  game of either mode — the story's autosave too —, greyed without any), "New Game" (its page, `MENUPAGE_FREE_MODE`:
+  game of either mode — the story's autosave too —, greyed without any; latest by the time the game wrote in each save's
+  header when it saved it, `FindLatestGame`, read again at each press: the same after a reload or an account's backup
+  restored, whatever the files' dates), "New Game" (its page, `MENUPAGE_FREE_MODE`:
   "Story Mode" — the game's new game — or "Free Mode" — the game completed at 100 %, `orthros/freemode.b` from the
   version folder, loaded as it is, checksum and level read as a slot's —), "Load Game" and "Delete Game" (the game's own
   pages, a selector above their slots, "Saves: Story Mode / Free Mode" — Left, Right, Enter or a click —, opened on the
@@ -2858,7 +2860,12 @@ the page starts it as any re3 version (no `modes`).
   engine's files, the main menu's "Continue" on it (its weather and place, not the game completed at 100 %), and after
   another reload "Load Game" listing it, its selector on Free Mode (its first slot loads it); `--scenario loadmodes`: a
   free game loaded from the main menu's "Load Game", then a story game from that free game's pause menu (its selector
-  opened on Free Mode, switched to Story Mode). Its first run on an account takes minutes — the game completed at 100 % starts in the
+  opened on Free Mode, switched to Story Mode); `--scenario storysaveanywhere` ends on "Continue" (the story game it
+  saved, later than the free games of an account freesaves ran on before: the inverse case). The scenarios' main menu
+  rows (`mainMenuRow`) read the cursor before each key: until 2026-12-01 a first Down was sent whatever the row and
+  "Continue", the first row, was reached only when the engine missed that key — when it read it, Enter chose "New Game"
+  (`freesaves` 16/17 on plus-r35: the "New Game" page, the engine right; since, on the same plus-r35 and one account,
+  loadmodes 6/6, freesaves 17/17, storysaveanywhere 11/11: `data/proof/vice-city-continue-latest-2026-12-01/`). Its first run on an account takes minutes — the game completed at 100 % starts in the
   mansion, a frame every few seconds here, and neither the teleport nor the pause menu is let in before its fade-in
   ends. 2026-11-29: 16/16 in 60 s; the same check on the previous page code failed as the owner saw (the save missing
   from IndexedDB 2 s after it was written, gone after the reload, "Continue" on the game completed at 100 %, nothing

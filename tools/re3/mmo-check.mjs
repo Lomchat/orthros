@@ -4483,8 +4483,8 @@ async function main() {
       async storysaveanywhere() {
         // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; the pause
         // menu's "Save Game" - the free mode's row - refused on a mission, its reason shown; the game saved on a street
-        // away from any safe house over that first save, the page reloaded, "Load Game": the player back at that place,
-        // the time as it was - no six hours passed, as a safe house's save does)
+        // away from any safe house over that first save, the page reloaded, "Continue" - the latest game, of either mode -:
+        // the player back at that place, the time as it was - no six hours passed, as a safe house's save does)
         const [P] = clients;
         const S = (s) => s?.pauseSave ?? {}, menuOf = (s) => s?.speedometer?.menu ?? null;
         const flat = (a, b) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : Infinity);
@@ -4560,15 +4560,19 @@ async function main() {
         }
         if (!await check('storysaveanywhere', 'the story saved there: its first slot written', !!savedFile, { file: savedFile, pauseSave: S(await P.read()) })) return;
         await sleep(3000);
-        // (the page reloaded: "Load Game", its first slot - the player in that street, the time as it was)
+        // (the page reloaded: "Continue" - the latest game of either mode, by the time written in each save: this story
+        // game, later than the free games the account saved before (freesaves run first on the same account) -: the
+        // player in that street, the time as it was. "Load Game" with its selector: loadmodes)
         const back = await reload(P);
         if (!await check('storysaveanywhere', 'the page reloaded: the game\'s main menu', back.ok, {})) return;
-        const loaded = await load();
+        const freeSaves = Object.keys((await savedFiles(P, /^userfiles\/GTAVCfree\d+\.b$/)).engine);
+        if (!await mainMenuRow('storysaveanywhere', 'ORT_CON', '"Continue"')) return;
+        const loaded = await until(P, 400000, (s) => s?.menuActive === false && S(s).row === true && !!s?.vext?.walk);
         await sleep(3000); await photo('storysaveanywhere-loaded');
         const there = S(loaded.state);
-        await check('storysaveanywhere', '"Load Game": the player back where the game was saved, not at a safe house; no six hours passed',
-          loaded.ok && flat(there.pos, savedAt) < 5 && apart(there.clock, savedClock) < 120,
-          { savedAt, pos: there.pos, savedClock, clock: there.clock, metres: flat(there.pos, savedAt) });
+        await check('storysaveanywhere', '"Continue": the story game, the latest (the account\'s free saves older): the player back where it was saved, not at a safe house; no six hours passed',
+          loaded.ok && there.free === false && flat(there.pos, savedAt) < 5 && apart(there.clock, savedClock) < 120,
+          { free: there.free, freeSaves, savedAt, pos: there.pos, savedClock, clock: there.clock, metres: flat(there.pos, savedAt) });
       },
       async storyautosave() {
         // (one page, the story: the free mode's start - the game completed - loaded as the story's first save; a mission
@@ -4713,17 +4717,25 @@ async function main() {
     };
     /** the main menu's free mode page (true: shown, its cursor on its first row, Continue) */
     /** the main menu's row `key` (its rows by their texts' keys: ORT_CON Continue, FES_NGA New Game, FES_LOA Load Game,
-     * FES_DEL Delete Game, ORT_MP Multiplayer…) chosen: the keys check.mjs --keys gives — ArrowDown, Enter —, each sent
-     * again until the menu shows it was read (the menu's page and row, lobbyMenu in the engine's state) */
+     * FES_DEL Delete Game, ORT_MP Multiplayer…) chosen: the keys check.mjs --keys gives — ArrowDown / ArrowUp, Enter —,
+     * each sent again until the menu shows it was read (the menu's page and row, lobbyMenu in the engine's state). The
+     * cursor is read before each key and moved only off its row: a key sent first whatever the row moved the cursor off
+     * the first one, Continue, whenever the engine read it — Enter then chose "New Game" (a frame a second: a key's press
+     * is missed or not) */
     async function mainMenuRow(scenario, key, label) {
       const [P] = clients;
       const menu = await until(P, 120000, (s) => s?.menuActive === true && s?.lobbyMenu?.page === 'start' && (s.lobbyMenu.rows ?? []).includes(key));
       if (!await check(scenario, 'the main menu', menu.ok, { menuActive: menu.state?.menuActive, menu: menu.state?.lobbyMenu ?? null })) return false;
       const row = menu.state.lobbyMenu.rows.indexOf(key);
+      let at = menu.state.lobbyMenu.cursor;
+      for (let i = 0; i < 20 && at !== row; i++) {
+        await P.cmd(`key ${(at ?? 0) < row ? 'DOWN' : 'UP'}`);
+        const moved = await until(P, 10000, (s) => s?.lobbyMenu?.cursor !== at);
+        at = (moved.ok ? moved.state : await P.read())?.lobbyMenu?.cursor;
+      }
       let r = { ok: false };
-      for (let i = 0; i < 20 && !r.ok; i++) { await P.cmd('key DOWN'); r = await until(P, 3000, (s) => s?.lobbyMenu?.cursor === row); }
-      for (let i = 0; i < 6 && r.ok; i++) { await P.cmd('key ENTER'); r = await until(P, 6000, (s) => s?.lobbyMenu?.page !== 'start' || s?.menuActive === false); if (r.ok) break; }
-      if (!await check(scenario, `the main menu's ${label} (ArrowDown, Enter)`, r.ok, { menu: r.state?.lobbyMenu ?? null })) return false;
+      for (let i = 0; i < 6 && at === row; i++) { await P.cmd('key ENTER'); r = await until(P, 15000, (s) => s?.lobbyMenu?.page !== 'start' || s?.menuActive === false); if (r.ok) break; }
+      if (!await check(scenario, `the main menu's ${label} (ArrowDown, Enter)`, r.ok, { row, cursor: at, page: r.state?.speedometer?.menu ?? null, menu: r.state?.lobbyMenu ?? null })) return false;
       await sleep(1500); // (the page's own fade: keys read once it is shown)
       return true;
     }
