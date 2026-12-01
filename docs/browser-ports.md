@@ -1350,6 +1350,13 @@ with 19 more weapons from the data (types 100-118, models 6552-6570; icons drawn
 `build/2026-12-01-r35-more-weapons/`. Checked as built: `moreweapons` 10/10 (two players), `freenewweapons` 14/14,
 `freesaves` 17/17.
 
+`revc-web-e312f97-plus-r39` adds `revc-orthros-boats.patch` (the added boats' engine sounds, a boat in the Predator's
+role a police boat, a boat whose animations are a bike's ridden astride; model numbers to 7400) on top of
+`-plus-r38`'s (2026-12-01), with thirteen boats (`boats.json`, 7300-7312: GTA V's Speeder, Jetmax and police Predator,
+GTA IV's Squalo, Floater, Dinghy and Reefer, a police Reefer, a jet-ski, a yacht, the Cartagena Delight, SA's Launch,
+LCS' ferry): `build/2026-12-01-r38-boats/`. Checked as built: `freeboats` with the jet-ski 7/7 and with GTA V's Jetmax 7/7, `freesaves`
+17/17 (one of the jet-ski's driving photographs black: the camera close behind the rider, to look at).
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -1936,7 +1943,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r38` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r39` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
