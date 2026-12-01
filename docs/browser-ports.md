@@ -1574,6 +1574,47 @@ game's 2,000-long visible list, written past it over the off-screen list and its
 stops it, and the cap is reached there (the entities past it not drawn that frame).
 `data/proof/vice-city-jetpack-aim-swim-2026-12-01/`.
 
+`revc-orthros-ini-visible.patch` (2026-12-01) applies after `-plus-r46`'s forty-seven patches (`-plus-r45`'s and
+`revc-orthros-islands.patch`; checked on a fresh copy of the pinned sources; first written after `-plus-r45`'s):
+- **The settings' file, read and written whatever it holds** (`src/core/re3.cpp`, `src/extras/ini.h`): the crash at the
+  pause menu's "Save Game" (a memory access out of bounds in `SaveINISettings`) was the bindings' names: since Vice
+  Extended's actions a comma was missing in `iniControllerActions` — "UNKNOWN_ACTION" and "PED_WALK" made one name, the
+  list one short of the actions —, and every save and every start read the last action's name past the list's end: a
+  pointer to whatever the build laid there, another table's text (a stray key in the file) or an address out of memory
+  (the crash) — one build crashed, the next did not. The comma is back, checked at compile time (a name for each
+  action); a file an earlier build wrote (its merged "UNKNOWN_ACTIONPED_WALK", each later action under the next one's
+  name) is read with those names — the player's bindings kept — and written back with the right ones, the stray keys
+  out. A binding that names no key (an earlier build's empty "kbd:", a damaged file's) no longer leaves an
+  uninitialised key the next save turned into an index past the key names; a value that names none leaves the action
+  its defaults, an empty one stays the player's "no key"; a key that would break the list (",", "#", control
+  characters, any code without a name) is written "#<code>", the list bounded to its 128 characters. Values no menu
+  offers — a language, a radio station, a choice past an option's list, a slider out of its range — give the defaults;
+  the reader takes a size it cannot tell as an empty file and reads at most 4 MiB. The page's editor of the same file
+  (`src/shared/ini.js`) already took any content: a unit test holds it now (tests/re3.test.js). `initest <case>`
+  (?mmotest, docs/mmo.md) writes a made file, reads and writes it as the game does twice, checks it and puts the
+  player's own back; `freeini` runs every case: an earlier build's names (Q, Z, Y kept on walk, radar, reload), every
+  keyboard code bound and read back (311), bindings of no key, 64 KB of random bytes, 3,000 unknown sections with 8 KB
+  values (1.3 MB), a file cut in a line, out-of-range values — **12/12, twice**, the game saving on.
+- **A view's lists grow** (`src/renderer/Renderer.cpp`, `src/core/templates.h`, `src/rw/VisibilityPlugins.cpp`): the
+  visible list (`-plus-r42` had capped it at 4,000: the rest not drawn) and the off-screen one (the game's 150: the
+  entities past it within 30 m not prepared) are `CViewEntityList`s, doubled when full (from 4,000) and kept; the sorted
+  lists of transparent things (600, 30 under water, 20 atomics, 20 of the boats) and of the vehicles (40) — full, the
+  game left the rest undrawn — grow by blocks as long as their first (`CLinkList`'s `growBy`; the caches stay fixed:
+  they evict). No cost but a rare reallocation; their sizes under the debug state's `renderLists`. `NUMVISIBLEENTITIES`
+  is the game's 2,000 again for every build — Orthros' lists' first size only —: the cap the islands had raised to
+  5,000 is gone; their other limits (13,000 buildings, 5,200 entry infos, 14,000 path nodes, 8,300 models) are the
+  map's pools, not a view's lists: none of them bounds these. Measured with
+  `freelists` (Ocean Beach toward the city from the sea and the sand, Ocean Drive from 20 m, Downtown from 60 m looking
+  south): at most 607 to 688 visible entities, 22 off-screen, the transparent ones within 600 — with the whole map
+  loaded (`render island 0`) 452 —; `-plus-r41`'s more than 4,000 (a diagnostic build's count, on the loaded machine of
+  that day) are not seen again. The growth itself: `render lists 32` makes every list 32 long, and at the beach they
+  grow back — 688 entities in 1,024 (five doublings), 160 transparent things (four blocks) —, the game drawing on.
+- `freeswim` whole again: **15/15 in 226 s** — the swim three times as fast, the beach walked out of, the quay, the car
+  sunk, a boat boarded from the water and one climbed —; `freejetpack` (its flight) 13/13.
+- After `-plus-r46` (the islands' version files, `build/2026-12-01-r45-islands`): `freelists` 10/10 — Oleta from 40 m
+  looking south over the island and Vice Point, 513 visible —, `freeini` 12/12, `freesaves` 18/18.
+`data/proof/vice-city-ini-visible-2026-12-01/`.
+
 `revc-orthros-more-weapons.patch` (2026-12-01, the owner's "oui, go" for the weapons D149 left out) applies after
 `-plus-r37`'s thirty-eight patches (checked on fresh copies of the pinned sources, after `-plus-r35`'s too; first written
 over `-plus-r34`'s): an Orthros weapon thrown as one of the

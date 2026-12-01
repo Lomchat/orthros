@@ -1,0 +1,1022 @@
+diff --git a/src/core/config.h b/src/core/config.h
+index e9c3a4f6..4d85984e 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -208,11 +208,7 @@ enum Config {
+ 	NUMROADBLOCKS = 300,
+ 	NUM_SCRIPT_ROADBLOCKS = 16,
+ 
+-#ifdef ORTHROS_EXTRAS
+-	NUMVISIBLEENTITIES = 5000, // (Orthros' draw distance — up to 3, orthros_render.cpp — and the houses and interiors: 2,000 overflowed into the next list at Downtown, CRenderer::InsertEntityIntoList; the islands' trees and lamps)
+-#else
+-	NUMVISIBLEENTITIES = 2000,
+-#endif
++	NUMVISIBLEENTITIES = 2000, // (Orthros' edition: the visible lists' first size — they grow, CViewEntityList, Renderer.h)
+ 	NUMINVISIBLEENTITIES = 150,
+ 
+ 	NUM_AUDIOENTITY_EVENTS = 4,
+diff --git a/src/core/re3.cpp b/src/core/re3.cpp
+index b0542447..86944c52 100644
+--- a/src/core/re3.cpp
++++ b/src/core/re3.cpp
+@@ -46,6 +46,13 @@
+ #include "ControllerConfig.h"
+ #include "CarCtrl.h"
+ #include "Population.h"
++#ifdef ORTHROS_EXTRAS
++#include "Timer.h"
++#include "skeleton.h"
++#include "audio_enums.h"
++#include "orthros_extras.h"
++#include "mmo_internal.h"
++#endif
+ #include "IniFile.h"
+ #include "Zones.h"
+ 
+@@ -363,7 +370,10 @@ const char *iniControllerActions[] = { "PED_FIREWEAPON", "PED_CYCLE_WEAPON_RIGHT
+ 	"VEHICLE_ACCELERATE", "VEHICLE_BRAKE", "VEHICLE_CHANGE_RADIO_STATION", "VEHICLE_HORN", "TOGGLE_SUBMISSIONS", "VEHICLE_HANDBRAKE", "PED_1RST_PERSON_LOOK_LEFT",
+ 	"PED_1RST_PERSON_LOOK_RIGHT", "VEHICLE_LOOKLEFT", "VEHICLE_LOOKRIGHT", "VEHICLE_LOOKBEHIND", "VEHICLE_TURRETLEFT", "VEHICLE_TURRETRIGHT", "VEHICLE_TURRETUP", "VEHICLE_TURRETDOWN",
+ 	"PED_CYCLE_TARGET_LEFT", "PED_CYCLE_TARGET_RIGHT", "PED_CENTER_CAMERA_BEHIND_PLAYER", "PED_LOCK_TARGET", "NETWORK_TALK", "PED_1RST_PERSON_LOOK_UP", "PED_1RST_PERSON_LOOK_DOWN",
+-	"_CONTROLLERACTION_36", "TOGGLE_DPAD", "SWITCH_DEBUG_CAM_ON", "TAKE_SCREEN_SHOT", "SHOW_MOUSE_POINTER_TOGGLE", "UNKNOWN_ACTION"
++	"_CONTROLLERACTION_36", "TOGGLE_DPAD", "SWITCH_DEBUG_CAM_ON", "TAKE_SCREEN_SHOT", "SHOW_MOUSE_POINTER_TOGGLE", "UNKNOWN_ACTION",
++	// (the comma above missing until 2026-12-01: "UNKNOWN_ACTION" and "PED_WALK" made one name, the list one short of
++	// the actions — the last one's name read past its end: a key of whatever lay there, or a crash, as the build laid it
++	// out. Orthros' edition reads the earlier files' names: OldBindingName)
+ #ifdef IMPROVED_MENU_AND_INPUT // iniControllerActions
+ 	"PED_WALK",
+ 	"RADAR_ZOOM_OUT",
+@@ -386,6 +396,80 @@ const char *iniKeyboardButtons[] = {"ESC","F1","F2","F3","F4","F5","F6","F7","F8
+ 	"PADENTER", "SCROLL","PAUSE","BACKSP","TAB","CAPSLK","ENTER","LSHIFT","RSHIFT","SHIFT","LCTRL","RCTRL","LALT",
+ 	"RALT", "LWIN", "RWIN", "APPS", "NULL"};
+ 
++#ifdef ORTHROS_EXTRAS
++static_assert(ARRAY_SIZE(iniControllerActions) == MAX_CONTROLLERACTIONS, "a name for each controller action");
++
++// The bindings' names the earlier builds wrote (the list one short: "UNKNOWN_ACTIONPED_WALK", each later action under
++// the next one's name, the last under none): a file that has the merged name read with them — the player's bindings
++// kept —, written back with the right ones. nil: no name (the last action's binding lost: its default).
++static const char *
++OldBindingName(int32 i)
++{
++#ifdef IMPROVED_MENU_AND_INPUT
++	if (i < UNKNOWN_ACTION)
++		return iniControllerActions[i];
++	if (i == UNKNOWN_ACTION)
++		return "UNKNOWN_ACTIONPED_WALK";
++	return i + 1 < MAX_CONTROLLERACTIONS ? iniControllerActions[i + 1] : nil;
++#else
++	return iniControllerActions[i];
++#endif
++}
++
++// A binding's key as the file holds it — a keyboard key's character (a printable one but ',' and '#', the list's
++// separators and the number's mark), "SPC", a key's name, "#<code>" for any other code; a mouse button's name; a pad
++// button's number —, nothing for a key no file can name (false: left out)
++static bool
++BindingText(int32 type, int32 key, char *out, int32 size)
++{
++	if (type == JOYSTICK)
++		return key > 0 && key < 256 && snprintf(out, size, "%s%d", iniControllerTypes[type], key) < size;
++	if (type == MOUSE)
++		return key >= 1 && key <= (int32)ARRAY_SIZE(iniMouseButtons) && snprintf(out, size, "%s%s", iniControllerTypes[type], iniMouseButtons[key - 1]) < size;
++	if (type != KEYBOARD && type != OPTIONAL_EXTRA)
++		return false;
++	if (key == ' ')
++		return snprintf(out, size, "%sSPC", iniControllerTypes[type]) < size;
++	if (key > ' ' && key < 127 && key != ',' && key != '#')
++		return snprintf(out, size, "%s%c", iniControllerTypes[type], key) < size;
++	if (key > 0 && key < 256)
++		return snprintf(out, size, "%s#%d", iniControllerTypes[type], key) < size;
++	if (key >= rsESC && key < rsESC + (int32)ARRAY_SIZE(iniKeyboardButtons) && key != rsNULL)
++		return snprintf(out, size, "%s%s", iniControllerTypes[type], iniKeyboardButtons[key - rsESC]) < size;
++	return false;
++}
++
++// A binding read back: its key, or -1 for a name no key has (an earlier build's empty "kbd:", a damaged file)
++static int32
++BindingKey(int32 type, const char *binding)
++{
++	if (type == JOYSTICK) {
++		char *end;
++		const long key = strtol(binding, &end, 0);
++		return end != binding && *end == '\0' && key > 0 && key < 256 ? (int32)key : -1;
++	}
++	if (type == MOUSE) {
++		for (int32 k = 0; k < (int32)ARRAY_SIZE(iniMouseButtons); k++)
++			if (strcmp(binding, iniMouseButtons[k]) == 0)
++				return 1 + k;
++		return -1;
++	}
++	if (binding[0] == '#' && binding[1]) {
++		char *end;
++		const long key = strtol(binding + 1, &end, 10);
++		return *end == '\0' && key > 0 && key < 256 ? (int32)key : -1;
++	}
++	if (strlen(binding) == 1)
++		return (uint8)binding[0];
++	if (strcmp(binding, "SPC") == 0)
++		return ' ';
++	for (int32 k = 0; k < (int32)ARRAY_SIZE(iniKeyboardButtons); k++)
++		if (strcmp(binding, iniKeyboardButtons[k]) == 0)
++			return rsESC + k == rsNULL ? -1 : rsESC + k;
++	return -1;
++}
++#endif
++
+ void LoadINIControllerSettings()
+ {
+ #ifdef DETECT_JOYSTICK_MENU
+@@ -428,14 +512,32 @@ void LoadINIControllerSettings()
+ 		ControlsManager.ms_padButtonsInited = cfg.get("Bindings").size() != 0 ? 16 : 0;
+ 	}
+ 
++#ifdef ORTHROS_EXTRAS
++	const bool oldNames = cfg.get("Bindings").has("UNKNOWN_ACTIONPED_WALK");
++#endif
+ 	for (int32 i = 0; i < MAX_CONTROLLERACTIONS; i++) {
+ 		char value[128];
++#ifdef ORTHROS_EXTRAS
++		const char *name = oldNames ? OldBindingName(i) : iniControllerActions[i];
++		if (name && ReadIniIfExists("Bindings", name, value, 128)) {
++#else
+ 		if (ReadIniIfExists("Bindings", iniControllerActions[i], value, 128)) {
++#endif
++#ifdef ORTHROS_EXTRAS
++			// (the value's keys found first: none of a value that names some — a damaged one —, the defaults kept; an
++			// empty value is the player's own, no key)
++			int32 found[16][2], numFound = 0;
++			bool named = false;
++#else
+ 			for (int32 j = 0; j < MAX_CONTROLLERTYPES; j++){
+ 				ControlsManager.ClearSettingsAssociatedWithAction((e_ControllerAction)i, (eControllerType)j);
+ 			}
++#endif
+ 
+ 			for (char *binding = strtok(value,", "); binding != nil; binding = strtok(nil, ", ")) {
++#ifdef ORTHROS_EXTRAS
++				named = true;
++#endif
+ 				int contType = -1;
+ 				for (int32 k = 0; k < ARRAY_SIZE(iniControllerTypes); k++) {
+ 					int len = strlen(iniControllerTypes[k]);
+@@ -448,6 +550,15 @@ void LoadINIControllerSettings()
+ 				if (contType == -1)
+ 					continue;
+ 
++#ifdef ORTHROS_EXTRAS
++				const int32 contKey = BindingKey(contType, binding);
++				if (contKey >= 0 && numFound < (int32)ARRAY_SIZE(found)) {
++					found[numFound][0] = contType;
++					found[numFound][1] = contKey;
++					numFound++;
++				}
++				continue;
++#else
+ 				int contKey;
+ 				if (contType == JOYSTICK) {
+ 					char *temp;
+@@ -474,9 +585,18 @@ void LoadINIControllerSettings()
+ 						}
+ 					}
+ 				}
++#endif
+ 
+ 				ControlsManager.SetControllerKeyAssociatedWithAction((e_ControllerAction)i, contKey, (eControllerType)contType);
+ 			}
++#ifdef ORTHROS_EXTRAS
++			if (numFound > 0 || !named) {
++				for (int32 j = 0; j < MAX_CONTROLLERTYPES; j++)
++					ControlsManager.ClearSettingsAssociatedWithAction((e_ControllerAction)i, (eControllerType)j);
++				for (int32 f = 0; f < numFound; f++)
++					ControlsManager.SetControllerKeyAssociatedWithAction((e_ControllerAction)i, found[f][1], (eControllerType)found[f][0]);
++			}
++#endif
+ 		}
+ 	}
+ #ifdef __EMSCRIPTEN__
+@@ -503,6 +623,17 @@ void SaveINIControllerSettings()
+ 			for (int32 k = 0; k < MAX_CONTROLLERTYPES; k++){
+ 				if (ControlsManager.m_aSettings[i][k].m_ContSetOrder == j) {
+ 					char next[32];
++#ifdef ORTHROS_EXTRAS
++					// (written only when it names a key and fits: the list bounded, a character that would break it written
++					// as its code)
++					const int32 len = strlen(value);
++					if (BindingText(k, ControlsManager.m_aSettings[i][k].m_Key, next, sizeof(next) - 1) &&
++					    len + (int32)strlen(next) + 1 < (int32)sizeof(value)) {
++						strcat(value, next);
++						strcat(value, ",");
++					}
++					break;
++#endif
+ 					if (k == JOYSTICK) {
+ 						snprintf(next, 32, "%s%d,", iniControllerTypes[k], ControlsManager.m_aSettings[i][k].m_Key);
+ 
+@@ -528,6 +659,22 @@ void SaveINIControllerSettings()
+ 
+ 		StoreIni("Bindings", iniControllerActions[i], value, 128);
+ 	}
++#ifdef ORTHROS_EXTRAS
++	// (the earlier builds' names and any other key of no action — "UNKNOWN_ACTIONPED_WALK", the key past their list's
++	// end, a damaged file's —: out of the file)
++	{
++		std::vector<std::string> stale;
++		for (auto const &it : cfg["Bindings"]) {
++			bool known = false;
++			for (int32 i = 0; i < MAX_CONTROLLERACTIONS && !known; i++)
++				known = it.first == iniControllerActions[i];
++			if (!known)
++				stale.push_back(it.first);
++		}
++		for (auto const &key : stale)
++			cfg["Bindings"].remove(key);
++	}
++#endif
+ 
+ #ifdef DETECT_JOYSTICK_MENU
+ #ifdef XINPUT
+@@ -664,6 +811,13 @@ bool LoadINISettings()
+ 				
+ 			// CFO check
+ 			if (option.m_Action < MENUACTION_NOTHING && option.m_CFO->save) {
++#ifdef ORTHROS_EXTRAS
++				// (the value before: kept when the file's is none the option offers — a select's choice past its list
++				// indexes its texts —; an earlier file's int8 read into a slider's float, too)
++				const bool slider = option.m_Action == MENUACTION_CFO_SLIDER;
++				const int8 before8 = slider ? 0 : *(int8*)option.m_CFO->value;
++				const float beforeF = slider ? *(float*)option.m_CFO->value : 0.0f;
++#endif
+ 				// Migrate from old .ini to new .ini
+ 				// Old values can only be int8, new ones can contain float if it is slider
+ 				if (migrate && ReadIniIfExists("FrontendOptions", option.m_CFO->save, (int8*)option.m_CFO->value))
+@@ -672,6 +826,17 @@ bool LoadINISettings()
+ 					ReadIniIfExists(option.m_CFO->saveCat, option.m_CFO->save, (float*)option.m_CFO->value);
+ 				else
+ 					ReadIniIfExists(option.m_CFO->saveCat, option.m_CFO->save, (int8*)option.m_CFO->value);
++#ifdef ORTHROS_EXTRAS
++				if (slider) {
++					float &v = *(float*)option.m_CFO->value;
++					if (!(v >= option.m_CFOSlider->min && v <= option.m_CFOSlider->max))
++						v = beforeF;
++				} else if (option.m_Action == MENUACTION_CFO_SELECT) {
++					int8 &v = *(int8*)option.m_CFO->value;
++					if (v < 0 || v >= option.m_CFOSelect->numRightTexts)
++						v = before8;
++				}
++#endif
+ 
+ 				if (option.m_Action == MENUACTION_CFO_SELECT) {
+ 					option.m_CFOSelect->lastSavedValue = option.m_CFOSelect->displayedValue = *(int8*)option.m_CFO->value;
+@@ -681,6 +846,20 @@ bool LoadINISettings()
+ 	}
+ #endif
+ 
++#ifdef ORTHROS_EXTRAS
++	// (a language or a radio station no menu offers — a damaged file's —: the first one; they name files and index
++	// the menu's sprites)
++#ifdef MORE_LANGUAGES
++	const int32 lastLanguage = CMenuManager::LANGUAGE_PORTUGUESE;
++#else
++	const int32 lastLanguage = CMenuManager::LANGUAGE_SPANISH;
++#endif
++	if (FrontEndMenuManager.m_PrefsLanguage < 0 || FrontEndMenuManager.m_PrefsLanguage > lastLanguage)
++		FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_AMERICAN;
++	if (FrontEndMenuManager.m_PrefsRadioStation < 0 || FrontEndMenuManager.m_PrefsRadioStation >= NUM_RADIOS)
++		FrontEndMenuManager.m_PrefsRadioStation = 0;
++#endif
++
+ 	// Fetched in above block, but needs evaluation
+ #ifdef PED_CAR_DENSITY_SLIDERS
+ 	CPopulation::MaxNumberOfPedsInUse = DEFAULT_MAX_NUMBER_OF_PEDS * CIniFile::PedNumberMultiplier;
+@@ -821,6 +1000,201 @@ void SaveINISettings()
+ 	ini.write(cfg);
+ }
+ 
++#ifdef ORTHROS_EXTRAS
++// ---------------------------------------------------------------- the ini file's checks (?mmotest)
++// initest <case>: reVC.ini replaced by a made one, read as at the game's start (LoadINISettings, the bindings), written
++// as the menus write it (SaveINISettings, SaveINIControllerSettings), read and written once more, its result checked;
++// the player's own file put back and read again at the end. Cases: old (an earlier build's bindings' names), keys (every
++// keyboard code bound and read back), badbindings (names of no key, empty, too long), garbage (random bytes), big (many
++// sections and keys, long values), truncated (a file cut in a line), range (values no menu offers). The result:
++// the debug state's "iniTest".
++namespace OrthrosExtras
++{
++static struct { char name[16]; bool ok; int runs; int ms; char detail[160]; } iniTest;
++
++static std::string
++ReadWhole(const char *path)
++{
++	std::string out;
++	FILE *f = fopen(path, "rb");
++	if (f == nil)
++		return out;
++	char buf[4096];
++	size_t n;
++	while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
++		out.append(buf, n);
++	fclose(f);
++	return out;
++}
++
++static void
++WriteWhole(const char *path, const std::string &bytes)
++{
++	FILE *f = fopen(path, "wb");
++	if (f == nil)
++		return;
++	fwrite(bytes.data(), 1, bytes.size(), f);
++	fclose(f);
++}
++
++// (the game's reading of its file, then its writing of it, twice: what the menus do)
++static void
++IniCycle()
++{
++	for (int32 k = 0; k < 2; k++) {
++		LoadINISettings();
++		LoadINIControllerSettings();
++		SaveINISettings();
++		SaveINIControllerSettings();
++	}
++}
++
++static uint32 seed;
++static uint32 Next() { seed = seed * 1664525u + 1013904223u; return seed >> 8; }
++
++static bool
++IniCase(const char *name, char *detail, int32 size)
++{
++	const char *path = "reVC.ini";
++	std::string text;
++	if (strcmp(name, "old") == 0) {
++		// (an earlier build's names: PED_WALK's binding under "RADAR_ZOOM_OUT", RADAR_ZOOM_OUT's under "PED_RELOAD"...)
++		text = "[Bindings]\nUNKNOWN_ACTIONPED_WALK=\nRADAR_ZOOM_OUT=kbd:Q\nPED_RELOAD=kbd:Z\nVEHICLE_LEFT_TURNSIGNALS=kbd:Y\n"
++		       "kbd:=kbd:B\n[Controller]\nKeysByPlace=1\n";
++		WriteWhole(path, text);
++		IniCycle();
++		const int32 walk = ControlsManager.m_aSettings[PED_WALK][KEYBOARD].m_Key, radar = ControlsManager.m_aSettings[RADAR_ZOOM_OUT][KEYBOARD].m_Key,
++		            reload = ControlsManager.m_aSettings[PED_RELOAD][KEYBOARD].m_Key;
++		mINI::INIStructure back;
++		ini.read(back);
++		const bool cleaned = !back.get("Bindings").has("UNKNOWN_ACTIONPED_WALK") && !back.get("Bindings").has("kbd:") &&
++		                     back.get("Bindings").get("PED_WALK") == "kbd:Q";
++		snprintf(detail, size, "walk %d radar %d reload %d cleaned %d", walk, radar, reload, cleaned);
++		return walk == 'Q' && radar == 'Z' && reload == 'Y' && cleaned;
++	}
++	if (strcmp(name, "keys") == 0) {
++		// (every keyboard code on one action: written, read back the same)
++		int32 bad = 0, first = -1;
++		for (int32 key = 1; key < 256 + (int32)ARRAY_SIZE(iniKeyboardButtons) - 1; key++) {
++			const int32 code = key < 256 ? key : rsESC + (key - 256);
++			ControlsManager.ClearSettingsAssociatedWithAction(PED_LOOKBEHIND, KEYBOARD);
++			ControlsManager.SetControllerKeyAssociatedWithAction(PED_LOOKBEHIND, code, KEYBOARD);
++			SaveINIControllerSettings();
++			ControlsManager.ClearSettingsAssociatedWithAction(PED_LOOKBEHIND, KEYBOARD);
++			LoadINISettings();
++			LoadINIControllerSettings();
++			if (ControlsManager.m_aSettings[PED_LOOKBEHIND][KEYBOARD].m_Key != code) {
++				bad++;
++				if (first < 0)
++					first = code;
++			}
++		}
++		snprintf(detail, size, "codes wrong %d (first %d)", bad, first);
++		return bad == 0;
++	}
++	if (strcmp(name, "badbindings") == 0) {
++		const int32 jumpBefore = ControlsManager.m_aSettings[PED_JUMPING][KEYBOARD].m_Key;
++		std::string longValue(20000, 'x');
++		text = "[Bindings]\nPED_FIREWEAPON=kbd:,,kbd:,mouse:BAR,joy:abc,kbd:#999,kbd:#,2ndKbd:FOO\nPED_JUMPING=" + longValue +
++		       "\nGO_FORWARD=kbd:,\nPED_SPRINT=,,,,\nPED_DUCK=joy:99999999999,mouse:,kbd:NULL\n";
++		WriteWhole(path, text);
++		IniCycle();
++		mINI::INIStructure back;
++		ini.read(back);
++		const int32 jump = ControlsManager.m_aSettings[PED_JUMPING][KEYBOARD].m_Key;
++		snprintf(detail, size, "fire '%.40s' jump %d '%.30s'", back.get("Bindings").get("PED_FIREWEAPON").c_str(), jump,
++		         back.get("Bindings").get("PED_JUMPING").c_str());
++		// (PED_JUMPING's 20,000 characters name no key: its default kept, written back as itself)
++		return jump == jumpBefore && jump != 0 && back.get("Bindings").get("PED_JUMPING").size() < 128;
++	}
++	if (strcmp(name, "garbage") == 0) {
++		// (random bytes, some made to look like the file's: brackets, equals, the bindings' section)
++		const char *bits[] = { "[", "]", "=", "\n", "\r\n", "[Bindings]", "[General]", "Language=", "kbd:", ",", "\\=", ";", "\0" };
++		for (int32 i = 0; i < 65536; i++) {
++			if (Next() % 4 == 0) {
++				const char *b = bits[Next() % ARRAY_SIZE(bits)];
++				text.append(b, *b ? strlen(b) : 1);
++			} else
++				text.push_back((char)(Next() & 0xff));
++		}
++		WriteWhole(path, text);
++		IniCycle();
++		snprintf(detail, size, "%zu bytes in, %zu out", text.size(), ReadWhole(path).size());
++		return true;
++	}
++	if (strcmp(name, "big") == 0) {
++		std::string value(8192, 'v');
++		for (int32 s = 0; s < 3000; s++) {
++			text += "[Unknown" + std::to_string(s) + "]\n";
++			for (int32 k = 0; k < 30; k++)
++				text += "Key" + std::to_string(k) + "=" + (k == 0 && s % 100 == 0 ? value : std::to_string(s * k)) + "\n";
++		}
++		text += "[General]\nLanguage=1\n";
++		WriteWhole(path, text);
++		IniCycle();
++		mINI::INIStructure back;
++		ini.read(back);
++		snprintf(detail, size, "%zu bytes in, %zu sections out, language %d", text.size(), back.size(), FrontEndMenuManager.m_PrefsLanguage);
++		return back.size() >= 3000 && back.get("Unknown2999").get("Key29") == std::to_string(2999 * 29);
++	}
++	if (strcmp(name, "truncated") == 0) {
++		SaveINISettings();
++		SaveINIControllerSettings();
++		std::string whole = ReadWhole(path);
++		text = whole.substr(0, whole.size() * 2 / 3);
++		WriteWhole(path, text);
++		IniCycle();
++		snprintf(detail, size, "%zu of %zu bytes, out %zu", text.size(), whole.size(), ReadWhole(path).size());
++		return true;
++	}
++	if (strcmp(name, "range") == 0) {
++		text = "[General]\nLanguage=97\n[Audio]\nRadio=-7\n[FrontendOptions]\n";
++		WriteWhole(path, text);
++		IniCycle();
++		snprintf(detail, size, "language %d radio %d", FrontEndMenuManager.m_PrefsLanguage, FrontEndMenuManager.m_PrefsRadioStation);
++		return FrontEndMenuManager.m_PrefsLanguage >= 0 && FrontEndMenuManager.m_PrefsLanguage < 16 &&
++		       FrontEndMenuManager.m_PrefsRadioStation >= 0 && FrontEndMenuManager.m_PrefsRadioStation < NUM_RADIOS;
++	}
++	snprintf(detail, size, "no case %s", name);
++	return false;
++}
++
++bool
++IniTestCommand(const char *cmd)
++{
++	char name[16];
++	if (sscanf(cmd, "initest %15s", name) != 1)
++		return false;
++	const char *path = "reVC.ini";
++	const std::string own = ReadWhole(path); // (the player's file: put back after)
++	const uint32 start = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
++	seed = 20261201u;
++	char detail[160] = "";
++	const bool ok = IniCase(name, detail, sizeof(detail));
++	WriteWhole(path, own);
++	LoadINISettings();
++	LoadINIControllerSettings();
++	strncpy(iniTest.name, name, sizeof(iniTest.name) - 1);
++	iniTest.ok = ok;
++	iniTest.runs++;
++	iniTest.ms = (int)(CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - start);
++	strncpy(iniTest.detail, detail, sizeof(iniTest.detail) - 1);
++	for (char *c = iniTest.detail; *c; c++)
++		if (*c == '"' || *c == '\\' || (uint8)*c < ' ')
++			*c = '?';
++	debug("Orthros ini test %s: %s (%s)\n", name, ok ? "ok" : "FAILED", iniTest.detail);
++	return true;
++}
++
++void
++IniDebug()
++{
++	OrthrosMmo::DebugAppend(",\"iniTest\":{\"case\":\"%s\",\"ok\":%s,\"runs\":%d,\"ms\":%d,\"detail\":\"%s\"}", iniTest.name,
++	                        iniTest.ok ? "true" : "false", iniTest.runs, iniTest.ms, iniTest.detail);
++}
++} // namespace OrthrosExtras
++#endif
++
+ #endif
+ 
+ #ifdef DEBUGMENU
+diff --git a/src/core/templates.h b/src/core/templates.h
+index 4460ce2b..55fca2b2 100644
+--- a/src/core/templates.h
++++ b/src/core/templates.h
+@@ -217,8 +217,33 @@ public:
+ 	CLink<T> head, tail;
+ 	CLink<T> freeHead, freeTail;
+ 	CLink<T> *links;
++#ifdef ORTHROS_EXTRAS
++	// (a list that grows when full: that many links more, in a block of their own — the links in use never move —,
++	// kept; 0: a fixed list, nothing more goes in once full — the caches, which evict instead)
++	int growBy;
++	CLink<T> *blocks;   // (the added blocks, each one's first link chaining them: freed at Shutdown)
++	int capacity, grown;
+ 
++	bool Grow(void){
++		if(growBy <= 0)
++			return false;
++		CLink<T> *block = new CLink<T>[growBy + 1];
++		block[0].next = blocks;
++		blocks = block;
++		for(int i = growBy; i >= 1; i--)
++			freeHead.Insert(&block[i]);
++		capacity += growBy;
++		grown++;
++		return true;
++	}
++	void Init(int n, int grow = 0){
++		growBy = grow;
++		blocks = nil;
++		capacity = n;
++		grown = 0;
++#else
+ 	void Init(int n){
++#endif
+ 		links = new CLink<T>[n];
+ 		head.next = &tail;
+ 		tail.prev = &head;
+@@ -230,6 +255,13 @@ public:
+ 	void Shutdown(void){
+ 		delete[] links;
+ 		links = nil;
++#ifdef ORTHROS_EXTRAS
++		while(blocks){
++			CLink<T> *next = blocks[0].next;
++			delete[] blocks;
++			blocks = next;
++		}
++#endif
+ 	}
+ 	void Clear(void){
+ 		while(head.next != &tail)
+@@ -237,6 +269,10 @@ public:
+ 	}
+ 	CLink<T> *Insert(T const &item){
+ 		CLink<T> *node = freeHead.next;
++#ifdef ORTHROS_EXTRAS
++		if(node == &freeTail && Grow())
++			node = freeHead.next;
++#endif
+ 		if(node == &freeTail)
+ 			return nil;
+ 		node->item = item;
+@@ -250,6 +286,10 @@ public:
+ 			if(sort->item.sort >= item.sort)
+ 				break;
+ 		CLink<T> *node = freeHead.next;
++#ifdef ORTHROS_EXTRAS
++		if(node == &freeTail && Grow())
++			node = freeHead.next;
++#endif
+ 		if(node == &freeTail)
+ 			return nil;
+ 		node->item = item;
+diff --git a/src/extras/ini.h b/src/extras/ini.h
+index 44dd3d57..b1fe117c 100644
+--- a/src/extras/ini.h
++++ b/src/extras/ini.h
+@@ -340,10 +340,31 @@ namespace mINI
+ 		{
+ 			std::string fileContents;
+ 			fileReadStream.seekg(0, std::ios::end);
++#ifdef ORTHROS_EXTRAS
++			// (a size it cannot tell — a folder of that name, a read error —: an empty file, not a huge allocation; a
++			// damaged file bigger than any the game writes read up to 4 MiB)
++			std::streamoff told = fileReadStream.tellg();
++			if (told < 0)
++				told = 0;
++			if (told > 4 * 1024 * 1024)
++				told = 4 * 1024 * 1024;
++			fileContents.resize((std::size_t)told);
++#else
+ 			fileContents.resize(fileReadStream.tellg());
++#endif
+ 			fileReadStream.seekg(0, std::ios::beg);
+ 			std::size_t fileSize = fileContents.size();
++#ifdef ORTHROS_EXTRAS
++			if (fileSize == 0)
++			{
++				fileReadStream.close();
++				return T_LineData();
++			}
++			fileReadStream.read(&fileContents[0], fileSize);
++			fileSize = (std::size_t)fileReadStream.gcount(); // (fewer bytes than told: the ones read)
++#else
+ 			fileReadStream.read(&fileContents[0], fileSize);
++#endif
+ 			fileReadStream.close();
+ 			T_LineData output;
+ 			if (fileSize == 0)
+diff --git a/src/extras/mmo/mmo_wire.cpp b/src/extras/mmo/mmo_wire.cpp
+index 872646a7..58f45f20 100644
+--- a/src/extras/mmo/mmo_wire.cpp
++++ b/src/extras/mmo/mmo_wire.cpp
+@@ -1265,7 +1265,7 @@ TestStep(double now)
+ 	    OrthrosExtras::GodModeTestCommand(cmd) || OrthrosExtras::RenderTestCommand(cmd) || OrthrosExtras::SwimTestCommand(cmd) ||
+ 	    OrthrosExtras::MoveTestCommand(cmd) || OrthrosVext::TestCommand(cmd) || OrthrosExtras::AircraftTestCommand(cmd) ||
+ 	    OrthrosExtras::TuningTestCommand(cmd) || OrthrosExtras::ParaTestCommand(cmd) || OrthrosExtras::JetpackTestCommand(cmd) ||
+-	    OrthrosPlaces::TestCommand(cmd) || OrthrosZones::TestCommand(cmd))
++	    OrthrosPlaces::TestCommand(cmd) || OrthrosZones::TestCommand(cmd) || OrthrosExtras::IniTestCommand(cmd))
+ 		return;
+ 	debug("Orthros MMO: no module took \"%s\"\n", cmd);
+ }
+@@ -1427,6 +1427,7 @@ PublishDebug(double now)
+ 	OrthrosExtras::TuningDebug();
+ 	OrthrosPlaces::Debug();
+ 	OrthrosZones::Debug();
++	OrthrosExtras::IniDebug();
+ 	if (debugOverflow) {
+ 		debugLen = coreLen;
+ 		debugBuf[debugLen] = '\0';
+diff --git a/src/extras/orthros_extras.h b/src/extras/orthros_extras.h
+index 969c13d5..d4009a32 100644
+--- a/src/extras/orthros_extras.h
++++ b/src/extras/orthros_extras.h
+@@ -38,6 +38,10 @@ class CAnimBlendAssociation;
+ 
+ namespace OrthrosExtras
+ {
++	// The ini file's checks (re3.cpp): "initest <case>" (?mmotest), its result in the debug state ("iniTest").
++	bool IniTestCommand(const char *cmd);
++	void IniDebug();
++
+ 	// The game being played is a free one.
+ 	extern bool bFreeMode;
+ 
+diff --git a/src/extras/orthros_render.cpp b/src/extras/orthros_render.cpp
+index 09e5296a..1725925c 100644
+--- a/src/extras/orthros_render.cpp
++++ b/src/extras/orthros_render.cpp
+@@ -11,7 +11,8 @@
+ // (orthros_extras.h; Frontend.cpp: the slider's range and steps, an ini file's value clamped to it): at 3, every LOD
+ // model reaches the clear day's fog (700 m x 3 = 2,100 m), the detailed ones 3 times their own distance.
+ // Test commands (?mmotest; in the shared world an administrator's): "render lod <scale>" (the menu's draw distance),
+-// "render island <0-2>" (the map memory option, as the menu sets it), "render neo 0|1" (the Xbox-like pipelines),
++// "render island <0-2>" (the map memory option, as the menu sets it), "render lists <n>" (a view's lists made n long:
++// they grow back), "render neo 0|1" (the Xbox-like pipelines),
+ // "render alpha 0|1" (the PS2 alpha test), "render budget <MB>" (the streaming's memory); "view <x> <y> <z> <tx> <ty>
+ // <tz>" (the camera fixed there, looking at that point; the player put below it) and "view off". Debug state: "render".
+ #include "common.h"
+@@ -21,6 +22,7 @@
+ #include "mmo_internal.h"
+ #include "Frontend.h"
+ #include "Renderer.h"
++#include "VisibilityPlugins.h"
+ #include "Camera.h"
+ #include "Timecycle.h"
+ #include "Streaming.h"
+@@ -118,6 +120,11 @@ RenderTestCommand(const char *cmd)
+ 		gPS2alphaTest = value != 0.0f;
+ 	else if (strcmp(key, "budget") == 0 && value >= 65.0f && value <= 2048.0f)
+ 		CStreaming::ms_memoryAvailable = (size_t)(value * 1024.0f * 1024.0f);
++	else if (strcmp(key, "lists") == 0 && value >= 1.0f && value <= 100000.0f) {
++		// (a view's lists made that small again: they must grow back as the view asks — the checks of their growth)
++		CRenderer::OrthrosListsResize((int32)value);
++		CVisibilityPlugins::OrthrosListsResize((int32)value);
++	}
+ 	return true;
+ }
+ 
+@@ -142,6 +149,16 @@ RenderDebug()
+ 	                        CStreaming::ms_numModelsRequested, view.fixed ? "true" : "false",
+ 	                        FrontEndMenuManager.m_nPrefsMSAALevel, gPS2alphaTest, CPostFX::EffectSwitch, CPostFX::MotionBlurOn,
+ 	                        CustomPipes::VehiclePipeSwitch, CustomPipes::RimlightEnable, CustomPipes::LightmapEnable, CustomPipes::GlossEnable);
++	// (a view's lists — CRenderer's, the sorted transparent things' —: their sizes now, most, capacity, times grown)
++	int32 l[10];
++	CRenderer::OrthrosListStats(l);
++	OrthrosMmo::DebugAppend(",\"renderLists\":{\"visible\":[%d,%d,%d,%d],\"offscreen\":[%d,%d,%d,%d],\"sorted\":[%d,%d],"
++	                        "\"alphaEntities\":[%d,%d],\"alphaUnderwater\":[%d,%d],\"alphaAtomics\":[%d,%d],\"alphaBoat\":[%d,%d]}",
++	                        l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8], l[9],
++	                        CVisibilityPlugins::m_alphaEntityList.capacity, CVisibilityPlugins::m_alphaEntityList.grown,
++	                        CVisibilityPlugins::m_alphaUnderwaterEntityList.capacity, CVisibilityPlugins::m_alphaUnderwaterEntityList.grown,
++	                        CVisibilityPlugins::m_alphaList.capacity, CVisibilityPlugins::m_alphaList.grown,
++	                        CVisibilityPlugins::m_alphaBoatAtomicList.capacity, CVisibilityPlugins::m_alphaBoatAtomicList.grown);
+ }
+ }
+ #endif
+diff --git a/src/renderer/Renderer.cpp b/src/renderer/Renderer.cpp
+index 68b5f9f4..1efdc536 100644
+--- a/src/renderer/Renderer.cpp
++++ b/src/renderer/Renderer.cpp
+@@ -53,15 +53,82 @@ struct EntityInfo
+ CLinkList<EntityInfo> gSortedVehiclesAndPeds;
+ 
+ int32 CRenderer::ms_nNoOfVisibleEntities;
++#ifdef ORTHROS_EXTRAS
++CViewEntityList CRenderer::ms_aVisibleEntityPtrs;
++CViewEntityList CRenderer::ms_aInVisibleEntityPtrs;
++#else
+ CEntity *CRenderer::ms_aVisibleEntityPtrs[NUMVISIBLEENTITIES];
+ CEntity *CRenderer::ms_aInVisibleEntityPtrs[NUMINVISIBLEENTITIES];
++#endif
+ int32 CRenderer::ms_nNoOfInVisibleEntities;
+ #ifdef NEW_RENDERER
+ int32 CRenderer::ms_nNoOfVisibleVehicles;
+-CEntity *CRenderer::ms_aVisibleVehiclePtrs[NUMVISIBLEENTITIES];
+ int32 CRenderer::ms_nNoOfVisibleBuildings;
++#ifdef ORTHROS_EXTRAS
++CViewEntityList CRenderer::ms_aVisibleVehiclePtrs;
++CViewEntityList CRenderer::ms_aVisibleBuildingPtrs;
++#else
++CEntity *CRenderer::ms_aVisibleVehiclePtrs[NUMVISIBLEENTITIES];
+ CEntity *CRenderer::ms_aVisibleBuildingPtrs[NUMVISIBLEENTITIES];
+ #endif
++#endif
++
++#ifdef ORTHROS_EXTRAS
++bool
++CViewEntityList::Add(int32 &count, CEntity *ent)
++{
++	if(count >= capacity){
++		const int32 more = capacity > 0 ? capacity * 2 : NUMVISIBLEENTITIES;
++		CEntity **bigger = (CEntity**)realloc(e, more * sizeof(CEntity*));
++		if(bigger == nil)
++			return false;
++		e = bigger;
++		capacity = more;
++		grown++;
++	}
++	e[count++] = ent;
++	if(count > peak)
++		peak = count;
++	return true;
++}
++
++void
++CRenderer::OrthrosListStats(int32 *out)
++{
++	out[0] = ms_nNoOfVisibleEntities; out[1] = ms_aVisibleEntityPtrs.peak; out[2] = ms_aVisibleEntityPtrs.capacity;
++	out[3] = ms_aVisibleEntityPtrs.grown;
++	out[4] = ms_nNoOfInVisibleEntities; out[5] = ms_aInVisibleEntityPtrs.peak; out[6] = ms_aInVisibleEntityPtrs.capacity;
++	out[7] = ms_aInVisibleEntityPtrs.grown;
++	out[8] = gSortedVehiclesAndPeds.capacity; out[9] = gSortedVehiclesAndPeds.grown;
++}
++
++static void
++ResizeList(CViewEntityList &list, int32 n)
++{
++	CEntity **smaller = (CEntity**)realloc(list.e, n * sizeof(CEntity*));
++	if(smaller == nil)
++		return;
++	list.e = smaller;
++	list.capacity = n;
++	list.peak = 0;
++	list.grown = 0;
++}
++
++void
++CRenderer::OrthrosListsResize(int32 n)
++{
++	ms_nNoOfVisibleEntities = ms_nNoOfInVisibleEntities = 0;
++	ResizeList(ms_aVisibleEntityPtrs, n);
++	ResizeList(ms_aInVisibleEntityPtrs, n);
++#ifdef NEW_RENDERER
++	ms_nNoOfVisibleVehicles = ms_nNoOfVisibleBuildings = 0;
++	ResizeList(ms_aVisibleVehiclePtrs, n);
++	ResizeList(ms_aVisibleBuildingPtrs, n);
++#endif
++	gSortedVehiclesAndPeds.Shutdown();
++	gSortedVehiclesAndPeds.Init(n, n);
++}
++#endif
+ 
+ CVUVECTOR CRenderer::ms_vecCameraPosition;
+ CVehicle *CRenderer::m_pFirstPersonVehicle;
+@@ -76,7 +143,11 @@ BlockedRange* CRenderer::pEmptyBlockedRanges;
+ void
+ CRenderer::Init(void)
+ {
++#ifdef ORTHROS_EXTRAS
++	gSortedVehiclesAndPeds.Init(40, 40); // (grows when full: the vehicles past 40 were left undrawn)
++#else
+ 	gSortedVehiclesAndPeds.Init(40);
++#endif
+ 	SortBIGBuildings();
+ }
+ 
+@@ -1441,11 +1512,17 @@ CRenderer::InsertEntityIntoList(CEntity *ent)
+ 	if (!ent->m_rwObject) return;
+ #endif
+ #ifdef ORTHROS_EXTRAS
+-	// (the list full: the entity not drawn this frame, rather than written past the list — over the offscreen one,
+-	// whose PreRender then called a null pointer: Downtown at Orthros' draw distance with the houses and interiors)
+-	if(ms_nNoOfVisibleEntities >= NUMVISIBLEENTITIES)
+-		return;
++	// (the lists grow as a view asks more: CViewEntityList — before, the list full was written past at Downtown, then
++	// capped — 4,000, 5,000 with the islands — and the rest left undrawn)
++#ifdef NEW_RENDERER
++	if(gbNewRenderer && (ent->IsVehicle() || ent->IsPed()))
++		ms_aVisibleVehiclePtrs.Add(ms_nNoOfVisibleVehicles, ent);
++	else if(gbNewRenderer && ent->IsBuilding())
++		ms_aVisibleBuildingPtrs.Add(ms_nNoOfVisibleBuildings, ent);
++	else
+ #endif
++		ms_aVisibleEntityPtrs.Add(ms_nNoOfVisibleEntities, ent);
++#else
+ 
+ #ifdef NEW_RENDERER
+ 	// TODO: there are more flags being checked here
+@@ -1456,6 +1533,7 @@ CRenderer::InsertEntityIntoList(CEntity *ent)
+ 	else
+ #endif
+ 		ms_aVisibleEntityPtrs[ms_nNoOfVisibleEntities++] = ent;
++#endif
+ }
+ 
+ void
+@@ -1516,10 +1594,16 @@ CRenderer::ScanSectorList(CPtrList *lists)
+ 				ent->bOffscreen = true;
+ 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
+ 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
++#ifdef ORTHROS_EXTRAS
++				if(dx > -30.0f && dx < 30.0f &&
++				   dy > -30.0f && dy < 30.0f)
++					ms_aInVisibleEntityPtrs.Add(ms_nNoOfInVisibleEntities, ent); // (all of them: the list grows)
++#else
+ 				if(dx > -30.0f && dx < 30.0f &&
+ 				   dy > -30.0f && dy < 30.0f &&
+ 				   ms_nNoOfInVisibleEntities < NUMINVISIBLEENTITIES - 1)
+ 					ms_aInVisibleEntityPtrs[ms_nNoOfInVisibleEntities++] = ent;
++#endif
+ 				break;
+ 			case VIS_STREAMME:
+ 				if(!CStreaming::ms_disableStreaming)
+@@ -1561,10 +1645,16 @@ CRenderer::ScanSectorList_Priority(CPtrList *lists)
+ 				ent->bOffscreen = true;
+ 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
+ 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
++#ifdef ORTHROS_EXTRAS
++				if(dx > -30.0f && dx < 30.0f &&
++				   dy > -30.0f && dy < 30.0f)
++					ms_aInVisibleEntityPtrs.Add(ms_nNoOfInVisibleEntities, ent); // (all of them: the list grows)
++#else
+ 				if(dx > -30.0f && dx < 30.0f &&
+ 				   dy > -30.0f && dy < 30.0f &&
+ 				   ms_nNoOfInVisibleEntities < NUMINVISIBLEENTITIES - 1)
+ 					ms_aInVisibleEntityPtrs[ms_nNoOfInVisibleEntities++] = ent;
++#endif
+ 				break;
+ 			case VIS_STREAMME:
+ 				if(!CStreaming::ms_disableStreaming){
+@@ -1604,10 +1694,16 @@ CRenderer::ScanSectorList_Subway(CPtrList *lists)
+ 				ent->bOffscreen = true;
+ 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
+ 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
++#ifdef ORTHROS_EXTRAS
++				if(dx > -30.0f && dx < 30.0f &&
++				   dy > -30.0f && dy < 30.0f)
++					ms_aInVisibleEntityPtrs.Add(ms_nNoOfInVisibleEntities, ent); // (all of them: the list grows)
++#else
+ 				if(dx > -30.0f && dx < 30.0f &&
+ 				   dy > -30.0f && dy < 30.0f &&
+ 				   ms_nNoOfInVisibleEntities < NUMINVISIBLEENTITIES - 1)
+ 					ms_aInVisibleEntityPtrs[ms_nNoOfInVisibleEntities++] = ent;
++#endif
+ 				break;
+ 			}
+ 		}
+diff --git a/src/renderer/Renderer.h b/src/renderer/Renderer.h
+index e633073d..72601b95 100644
+--- a/src/renderer/Renderer.h
++++ b/src/renderer/Renderer.h
+@@ -33,18 +33,51 @@ struct BlockedRange
+ 	BlockedRange *prev, *next;
+ };
+ 
++#ifdef ORTHROS_EXTRAS
++// A view's list of entities (CRenderer's): grown as a view asks more — doubled when full from the game's 2,000
++// (NUMVISIBLEENTITIES), kept —, never written past (Orthros' world wrote past the game's list, then capped it — 4,000,
++// 5,000 with the islands —, the rest not drawn). Indexed as the game's arrays were.
++struct CViewEntityList
++{
++	CEntity **e;
++	int32 capacity;
++	int32 peak;   // (the most it held: the checks)
++	int32 grown;  // (times it grew)
++
++	CEntity *&operator[](int32 i) { return e[i]; }
++	// (false: no memory for more — the entity left out, as the game's full list did)
++	bool Add(int32 &count, CEntity *ent);
++};
++#endif
++
+ class CRenderer
+ {
+ 	static int32 ms_nNoOfVisibleEntities;
++#ifdef ORTHROS_EXTRAS
++	static CViewEntityList ms_aVisibleEntityPtrs;
++#else
+ 	static CEntity *ms_aVisibleEntityPtrs[NUMVISIBLEENTITIES];
++#endif
+ 	static int32 ms_nNoOfInVisibleEntities;
++#ifdef ORTHROS_EXTRAS
++	static CViewEntityList ms_aInVisibleEntityPtrs;
++#else
+ 	static CEntity *ms_aInVisibleEntityPtrs[NUMINVISIBLEENTITIES];
++#endif
+ #ifdef NEW_RENDERER
+ 	static int32 ms_nNoOfVisibleVehicles;
++#ifdef ORTHROS_EXTRAS
++	static CViewEntityList ms_aVisibleVehiclePtrs;
++#else
+ 	static CEntity *ms_aVisibleVehiclePtrs[NUMVISIBLEENTITIES];
++#endif
+ 	// for cWorldStream emulation
+ 	static int32 ms_nNoOfVisibleBuildings;
++#ifdef ORTHROS_EXTRAS
++	static CViewEntityList ms_aVisibleBuildingPtrs;
++#else
+ 	static CEntity *ms_aVisibleBuildingPtrs[NUMVISIBLEENTITIES];
++#endif
+ #endif
+ 
+ 	static CVUVECTOR ms_vecCameraPosition;
+@@ -57,6 +90,12 @@ class CRenderer
+ public:
+ 	static float ms_lodDistScale;
+ 	static bool m_loadingPriority;
++#ifdef ORTHROS_EXTRAS
++	// (the lists' sizes for the checks: now, most, capacity, times grown — visible, off-screen —; the sorted vehicles'
++	// capacity, times grown)
++	static void OrthrosListStats(int32 *out);
++	static void OrthrosListsResize(int32 n); // (between frames: made n long, to grow again — the checks)
++#endif
+ 
+ 	static void Init(void);
+ 	static void Shutdown(void);
+diff --git a/src/rw/VisibilityPlugins.cpp b/src/rw/VisibilityPlugins.cpp
+index 01f2c8e7..f14da1e4 100644
+--- a/src/rw/VisibilityPlugins.cpp
++++ b/src/rw/VisibilityPlugins.cpp
+@@ -39,32 +39,58 @@ float CVisibilityPlugins::ms_pedFadeDist;
+ 
+ #define RENDERCALLBACK AtomicDefaultRenderCallBack
+ 
++#ifdef ORTHROS_EXTRAS
++// (the sorted lists of a view's transparent things grow when full — templates.h's CLinkList —: full, the game's left the
++// rest undrawn — Orthros' denser world at Ocean Beach)
++#define ORTHROS_GROW(n) , (n)
++#else
++#define ORTHROS_GROW(n)
++#endif
++
++#ifdef ORTHROS_EXTRAS
++void
++CVisibilityPlugins::OrthrosListsResize(int n)
++{
++	CLinkList<AlphaObjectInfo> *lists[] = { &m_alphaList, &m_alphaBoatAtomicList, &m_alphaEntityList, &m_alphaUnderwaterEntityList,
++#ifdef NEW_RENDERER
++	                                        &m_alphaBuildingList,
++#endif
++	};
++	for (CLinkList<AlphaObjectInfo> *l : lists) {
++		l->Shutdown();
++		l->Init(n, n);
++		l->head.item.sort = 0.0f;
++		l->tail.item.sort = 100000000.0f;
++	}
++}
++#endif
++
+ void
+ CVisibilityPlugins::Initialise(void)
+ {
+-	m_alphaList.Init(NUMALPHALIST);
++	m_alphaList.Init(NUMALPHALIST ORTHROS_GROW(NUMALPHALIST));
+ 	m_alphaList.head.item.sort = 0.0f;
+ 	m_alphaList.tail.item.sort = 100000000.0f;
+ 
+-	m_alphaBoatAtomicList.Init(NUMBOATALPHALIST);
++	m_alphaBoatAtomicList.Init(NUMBOATALPHALIST ORTHROS_GROW(NUMBOATALPHALIST));
+ 	m_alphaBoatAtomicList.head.item.sort = 0.0f;
+ 	m_alphaBoatAtomicList.tail.item.sort = 100000000.0f;
+ 
+ #ifdef ASPECT_RATIO_SCALE
+ 	// default 150 is not enough for bigger FOVs
+-	m_alphaEntityList.Init(NUMALPHAENTITYLIST * 3);
++	m_alphaEntityList.Init(NUMALPHAENTITYLIST * 3 ORTHROS_GROW(NUMALPHAENTITYLIST));
+ #else
+-	m_alphaEntityList.Init(NUMALPHAENTITYLIST);
++	m_alphaEntityList.Init(NUMALPHAENTITYLIST ORTHROS_GROW(NUMALPHAENTITYLIST));
+ #endif // ASPECT_RATIO_SCALE
+ 	m_alphaEntityList.head.item.sort = 0.0f;
+ 	m_alphaEntityList.tail.item.sort = 100000000.0f;
+ 
+-	m_alphaUnderwaterEntityList.Init(NUMALPHAUNTERWATERENTITYLIST);
++	m_alphaUnderwaterEntityList.Init(NUMALPHAUNTERWATERENTITYLIST ORTHROS_GROW(NUMALPHAUNTERWATERENTITYLIST));
+ 	m_alphaUnderwaterEntityList.head.item.sort = 0.0f;
+ 	m_alphaUnderwaterEntityList.tail.item.sort = 100000000.0f;
+ 
+ #ifdef NEW_RENDERER
+-	m_alphaBuildingList.Init(NUMALPHAENTITYLIST);
++	m_alphaBuildingList.Init(NUMALPHAENTITYLIST ORTHROS_GROW(NUMALPHAENTITYLIST));
+ 	m_alphaBuildingList.head.item.sort = 0.0f;
+ 	m_alphaBuildingList.tail.item.sort = 100000000.0f;
+ #endif
+diff --git a/src/rw/VisibilityPlugins.h b/src/rw/VisibilityPlugins.h
+index 4768ac2b..0301bd64 100644
+--- a/src/rw/VisibilityPlugins.h
++++ b/src/rw/VisibilityPlugins.h
+@@ -41,6 +41,9 @@ public:
+ 
+ 	static void Initialise(void);
+ 	static void Shutdown(void);
++#ifdef ORTHROS_EXTRAS
++	static void OrthrosListsResize(int n); // (between frames: the sorted lists made n long, to grow again — the checks)
++#endif
+ 	static void InitAlphaEntityList(void);
+ 	static bool InsertEntityIntoSortedList(CEntity *e, float dist);
+ 	static void InitAlphaAtomicList(void);
