@@ -1327,6 +1327,13 @@ free mode's own entry —, refused in a mission, with stars, in a vehicle, indoo
 place, the save files' format unchanged) on top of `-plus-r33`'s (2026-12-01); no change to the version's files. Checked
 as built (640 x 360): `storysaveanywhere` 9/9, `freesaves` 16/16.
 
+`revc-web-e312f97-plus-r35` adds `revc-orthros-water-loadmenu.patch` (the far water's texture set to repeat before it is
+bound — it took the last texture's clamp: a pink, black or olive sheet "under some conditions" —; the start menu's one
+path — Continue, New Game: story or free, Load and Delete with a story/free selector, Multiplayer —, the free mode's
+own page gone) on top of `-plus-r34`'s (2026-12-01); no change to the version's files. Not installed: as built, `loadmodes` 5/5,
+`freewater` 4/4, but `freesaves` 16/17 after `loadmodes` on the same account ("Continue" took another save than the
+last played), given back to the session.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
