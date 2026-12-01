@@ -2336,8 +2336,8 @@ the page starts it as any re3 version (no `modes`).
   hand's forward, where `weapon.dat` puts the muzzles — and its top up, anything else along its longest spread with
   its grip, its model's origin, at the left and below; a small one is drawn larger a little farther (in front of the
   cameras' near planes, its light's strength kept: the game's shader scales its normals with it).
-- **Orthros' weapons** (`revc-orthros-new-weapons.patch`, 2026-11-30, the owner: "oui toutes les armes, go"): 52
-  weapons beyond the game's 37, from mods' models (the `weapons` section of the mods' recipe, its fragment `tools/re3/mods/new-weapons.json`, built by
+- **Orthros' weapons** (`revc-orthros-new-weapons.patch`, 2026-11-30, the owner: "oui toutes les armes, go"): 71
+  weapons beyond the game's 37 (52, then 19 more on 2026-12-01 — data only, no engine change —), from mods' models (the `weapons` section of the mods' recipe, its fragment `tools/re3/mods/new-weapons.json`, built by
   `tools/re3/weapons.py` through the mods' tool:
   "Orthros' weapons' data" below), each one a weapon type of its own (48 and up, after the game's special types —
   health, armour… any weapon —; a byte in saves and the shared world) with its own `CWeaponInfo` — its figures, model,
@@ -2351,12 +2351,23 @@ the page starts it as any re3 version (no `modes`).
   own dictionary —), given, carried, dropped and picked up, saved (the type's number in the save: a free game with them
   saves and loads; the game's own saves are unchanged), and in the shared world kept on the character and seen in its
   hand, their shots and projectiles seen and their damage dealt as any weapon's. Their kinds: pistols (Colt .45 M1911,
-  Glock 17, Beretta 92, silenced pistol, Desert Eagle, Colt Anaconda, Equalizer, flare gun, nail gun), submachine guns
-  (MAC-10, MP5K, Skorpion, PPSh-41), shotguns (Atchisson AA-12, double-barrelled), assault rifles (M16 Little Friend, AK-47,
-  Steyr AUG, AS Val, OTs-14 Groza, SKS, country rifle, musket), sniper rifles (SVD, VSS Vintorez, M21), heavy weapons
-  (M249, PKM, RPG-7, M72 LAW, heat-seeking launcher, grenade launcher), satchel charges, a fire extinguisher, and 17 melee
-  weapons (fire axe, chisel, hockey stick, crowbar, shovel, cane, pool cue, flowers, two dildos, two vibrators,
-  butterfly knife, switchblade, dagger, throwing knife, stun gun, spiked bat). What some do of their own (their data's
+  Glock 17, Beretta 92, silenced pistol, Desert Eagle, Colt Anaconda, Equalizer, flare gun, nail gun; Makarov PM, TT-33
+  Tokarev, combat pistol, vintage pistol, marksman pistol), submachine guns (MAC-10, MP5K, Skorpion, PPSh-41; silenced
+  AKS-74U, APS Stechkin, AP pistol — machine pistols are the game's submachine guns, as its Tec-9 and Ingram —),
+  shotguns (Atchisson AA-12, double-barrelled; assault shotgun, heavy shotgun), assault rifles (M16 Little Friend, AK-47,
+  Steyr AUG, AS Val, OTs-14 Groza, SKS, country rifle, musket; AK-74, AKMS, special carbine), sniper rifles (SVD, VSS
+  Vintorez, M21; Mosin-Nagant, heavy sniper), heavy weapons (M249, PKM, RPG-7, M72 LAW, heat-seeking launcher, grenade
+  launcher; RPD, PKP Pecheneg), satchel charges and RGD-5 grenades (thrown as the game's grenade, their own model in
+  flight), a fire extinguisher, and 18 melee weapons (fire axe, chisel, hockey stick, crowbar, shovel, cane, pool cue,
+  flowers, two dildos, two vibrators — hidden —, butterfly knife, switchblade, dagger, throwing knife, stun gun, spiked
+  bat, bayonet). The 19 of 2026-12-01 (the owner: the ones D149 left out — "oui, go") come from the Soviet weapons' pack
+  (art29: Mosin-Nagant, AK-74, AKMS, AKS-74U, APS, Makarov, RPD, TT-33), Paranoia 2's (PKP, RGD-5, bayonet) and GTA V's
+  (only what Vice City and Orthros lacked: AP, combat, vintage and marksman pistols, assault and heavy shotguns, heavy
+  sniper, special carbine); a real weapon once, the finest model of two kept: left out, the M4A1 (the game's M4 — the
+  same carbine, the same figures —), Paranoia 2's AKS-74, AKM, APS and TT-33 (the Soviet pack's AK-74, APS and TT-33
+  finer; its AKM the AK-47), GTA V's assault rifle (AK-47), carbine rifle (its M4, an HK416), micro SMG (Uzi), SMG
+  (MP5), .50 pistol (Desert Eagle), sawn-off (the Stubby) and marksman rifle (an M39 EMR: an M14 as the M21 is);
+  `data/proof/vice-city-more-weapons-2026-12-01/`. What some do of their own (their data's
   `special`, `orthros_weapons.cpp`):
   - the **M16 Little Friend**'s 40 mm grenade launcher under its barrel: the game's look-behind input on foot (the
     middle mouse button, Caps Lock, a pad's right stick; the camera no longer looks behind while it is in hand) fires a
@@ -2379,14 +2390,22 @@ the page starts it as any re3 version (no `modes`).
   6500 — `MODELINFOSIZE` raised to 6700 —; `mods.py build` and `check` refuse an added model's number, name or
   dictionary twice, or one of the game's — every fragment's, a tool's too (`check` asks the tool's `models(spec)`:
 `more_cars.py`'s 5800-5901) —: the special vehicles' 6300-6304 and the weapons' first numbers met there once; the engine makes it as the IDE's `weap` lines do, before the streaming reads the CD images' directories, so no IDE of
-  its own), `txd=`, `ifp=` (the animations' file its model needs), `draw=`, `base=` and `sound=` (an id of the game's
+  its own), `txd=`, `ifp=` (the animations' file its model needs: the block of the group its line plays — a pack's line
+  may play another group than the replaced weapon's, the PPSh-41's the rifle's; until 2026-12-01 the replaced model's,
+  whose block the streaming loaded instead —), `draw=`, `base=` and `sound=` (an id of the game's
   weapons: `m4`, `colt45`, `rocketlauncher`…), `ammo=` (what the arsenal gives), `rounds=` (a launcher's), `special=`
   (`launcher`, `grenades`, `flare`, `homing`, `nails`, `powder`, `extinguisher`), `en=` and `fr=` (`_` for a space) —,
   their models and dictionaries in the CD image `models/orthros/weapons.img` (the mods' `mods.dat` line). Built from the
   archives in `data/installers/vice-city-mods/weapons-*` by `tools/re3/weapons.py` (`build`, or the mods' tool's
   `weapons` section): each model renamed `o_<id>`, its icon renamed after it, its textures brought to 256 pixels at most
   (mip levels dropped, else DXT1 encoded again), the vertices no triangle uses dropped (thousands in some conversions):
-  9.5 MB for the 52 (the same archives give the same bytes). A weapon's type and model number are its line's place in
+  9.5 MB for the 52, 18.3 MB for the 71 (the same archives give the same bytes). A pack whose icon is not in the game's
+  style — GTA V's kept the icon of the weapon each model replaced (an Ingram for the AP pistol), the Soviet pack's are
+  black and white sketches — has it drawn from the model (`drawIcon`, `weapons.draw_icon`): seen from its side (the
+  barrel, the hand's forward X, to the right), its faces shaded flat, cyan at the top to pink at the bottom, a dark
+  shadow, aslant (a long gun more), over its kind's ground (the game's icons' colours: blue melee, navy thrown, olive
+  pistols, green shotguns, yellow submachine guns, orange rifles, purple heavy weapons, pink sniper rifles) in a pink
+  rounded frame, 256 pixels, DXT5 — the GTA V and Soviet weapons, the flare gun and the musket among them. A weapon's type and model number are its line's place in
   the recipe: a line is never moved nor removed (saves and the shared world know a weapon by its type); a type the data
   no longer declares is no weapon (`IsWeaponType`): a save's or a character's is dropped.
 

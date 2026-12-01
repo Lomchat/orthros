@@ -120,6 +120,11 @@
 //               (arsenalgive), seen in A's hand by B; an AK-47's bullets and a double-barrelled shotgun's pellets hurt B,
 //               the M16's grenade launcher (launcher) and an RPG-7 kill or hurt a ped made 12 m from A (each its own
 //               place), the flare gun's flare seen by B; A's inventory shows them; A leaves and joins again: kept on its character
+//   moreweapons the weapons added on 2026-12-01 (types 100-118: the owner's list and GTA V's; needs --admins): A's arsenal
+//               offers them, each picked has its model read (none failed), the cards of their extensions (mods, Paranoia 2,
+//               GTA V) photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5
+//               thrown (fire) kills or hurts a ped made 12 m from A, B told of it; a bayonet at arm's length, a real click,
+//               hurts B; the HUD's drawn icon (a GTA V weapon's) photographed
 //   speedometer the speedometer (orthros_speedometer.cpp; needs --admins: the cars launched by `ram`): each player in a
 //               car of its own on Ocean Drive — with --lang en,fr A's page in English, B's in French —, the figure shown
 //               at 0 at a stop, in its page's unit (mph, km/h), none on foot; its entry in B's Display page
@@ -230,8 +235,8 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freekeys, freelayout, freeteleport, freevehicles, freesaves, freedressing, freeinventory, freearsenal, freesearch, freeswim, freemove,
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
- * (two players: the special vehicles), newweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
+ * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
 export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap']);
 export const MAX_PLAYERS = 4;
@@ -258,6 +263,9 @@ const BIKES = 9; // (the garage's motorbikes' tab: every vehicle's first, then t
 // (the arsenal's assault rifles' and heavy weapons' tabs: every weapon's first, then the 9 kinds — orthros_arsenal.cpp —;
 // the game's weapon types of the M4 and the minigun)
 const RIFLES = 5, HEAVY = 7, M4 = 26, MINIGUN = 33;
+// (the weapons added on 2026-12-01 — tools/re3/mods/new-weapons.json, types 100 to 118 —: the owner's list, then GTA V's)
+const MORE_WEAPONS = Object.freeze(['mosin', 'ak74', 'akms', 'aks74u', 'aps', 'makarov', 'rpd', 'tt33', 'pkp', 'rgd5', 'bayonet', 'appistol',
+  'assaultshotgun', 'combatpistol', 'heavyshotgun', 'heavysniper', 'marksmanpistol', 'specialcarbine', 'vintagepistol']);
 const EMERGENCY = 12, HELICOPTERS = 16, PLANES = 17, MELEE = 1; // (the garage's ambulances and fire trucks', helicopters', planes' tabs; the arsenal's melee weapons')
 /** Places of Vice City the scenarios use (a test tool's knowledge of the game it checks — never the runtime's). */
 export const PLACES = Object.freeze({
@@ -2679,6 +2687,100 @@ async function main() {
         const kept = again.ok ? await until(A, 30000, (s) => carried(s, typeOf.rpg7) > 0 && carried(s, typeOf.flaregun) > 0) : { ok: false };
         await check('newweapons', 'A leaves and joins again: its Orthros weapons kept', kept.ok, { weapons: kept.state?.weapons, types: typeOf });
         A.slot = kept.state?.slot ?? A.slot;
+      },
+      async moreweapons() {
+        // (the weapons added on 2026-12-01 — the owner's list and GTA V's, types 100 and up —: the arsenal offers them,
+        // each one picked there has its model read — none failed —, the cards of the three extensions they come from
+        // photographed at 1280 x 720; a silenced AKS-74U seen in A's hand by B, its bullets hurt B; an RGD-5 thrown at a ped
+        // made 12 m from A: the ped killed or hurt by its blast, B told of the projectile or the blast; a bayonet at arm's
+        // length, a real click: B hurt; the HUD's drawn icon photographed)
+        if (!o.admins) return skip('moreweapons', 'the weapons added on 2026-12-01', 'needs --admins (the test commands: tp, spawn, fire, look)');
+        const C = (s) => s?.combat ?? {};
+        const typeOf = {};
+        async function give(c, id) {
+          await c.cmd(`arsenalgive ${id}`);
+          const r = await until(c, 240000, (s) => arsenalOf(s)?.last?.weapon === id && arsenalOf(s)?.last?.ok === true && arsenalOf(s)?.held >= 100);
+          if (r.ok) typeOf[id] = arsenalOf(r.state).held;
+          return r;
+        }
+        // (a page at the owner's size, its grid's pictures made again for it, photographed, then back to the test's size)
+        async function photo720(c, label, ready = () => true) {
+          await c.page.setViewportSize({ width: 1280, height: 720 });
+          const u0 = (await c.read())?._page?.updates ?? 0;
+          await until(c, 120000, (s) => (s?._page?.updates ?? 0) >= u0 + 3 && ready(s));
+          await photo(label, [c]);
+          await c.page.setViewportSize({ width: o.width, height: o.height });
+        }
+        if (!(await together('moreweapons', PLACES.hotel, 6))) return;
+        // -- the arsenal: every added weapon offered, picked, its model read; the extensions' cards photographed
+        await A.press('Digit3');
+        const open = await until(A, 60000, (s) => arsenalOf(s)?.open === true && arsenalOf(s)?.pictures?.shown > 0);
+        if (!await check('moreweapons', '3 opens the arsenal: 100 weapons (the game\'s 33, Orthros\' 48 shown and the 19 added)',
+          open.ok && arsenalOf(open.state).weapons >= 100, { weapons: arsenalOf(open.state)?.weapons })) return;
+        const models = {};
+        for (const id of MORE_WEAPONS) {
+          await A.cmd(`arsenalpick ${id}`);
+          const r = await until(A, 120000, (s) => arsenalOf(s)?.selected === id && ['ready', 'failed'].includes(arsenalOf(s)?.preview));
+          models[id] = r.ok ? arsenalOf(r.state).preview : (arsenalOf(r.state)?.selected === id ? 'loading' : 'not picked');
+        }
+        await check('moreweapons', `the ${MORE_WEAPONS.length} added weapons picked in the arsenal: each one's card shown, its model read (none failed)`,
+          Object.values(models).every((m) => m === 'ready'), { models });
+        for (const ext of ['mods', 'paranoia2', 'gtav']) {
+          const f = await pickFilter(A, arsenalOf, ext);
+          await A.page.mouse.move(4, 4);
+          await photo720(A, `moreweapons-arsenal-${ext}`, gridReady(arsenalOf));
+          if (!f.ok) console.log('MOREWEAPONS filter', ext, 'not picked');
+        }
+        await pickFilter(A, arsenalOf, 'all');
+        await A.cmd('key ESC');
+        await until(A, 20000, (s) => arsenalOf(s)?.open === false);
+        // -- bullets: a silenced AKS-74U, seen in A's hand by B, its shots hurt B
+        const gun = await give(A, 'aks74u');
+        const seenGun = gun.ok ? await until(B, 60000, (s) => playerIn(s, A.name)?.weapon === typeOf.aks74u && playerIn(s, A.name)?.weaponShown === true) : { ok: false };
+        if (!await check('moreweapons', 'a silenced AKS-74U given from the arsenal (an added type), seen in A\'s hand by B', gun.ok && seenGun.ok,
+          { type: typeOf.aks74u, last: arsenalOf(gun.state)?.last, Bsees: playerIn(seenGun.state, A.name) })) return;
+        const hp0 = (await B.read())?.health;
+        const shot = await shootUntil(A, B, (s) => s?.health < hp0 || dead(s), 20);
+        await check('moreweapons', 'its bullets hurt B', shot.ok, { shots: shot.shots, health: [hp0, shot.state?.health] });
+        await healed();
+        // -- the RGD-5: thrown at a ped made 12 m from A (B out of the way, 25 m north)
+        await B.cmd(tpCommand(offset(PLACES.hotel, 0, 25)));
+        await until(B, 60000, (s) => distance(s?.pos, offset(PLACES.hotel, 0, 25)) < 4);
+        const nade = await give(A, 'rgd5');
+        await A.cmd('spawn civ 12 0');
+        const sp = nade.ok ? await until(A, 90000, (s) => C(s).spawned && !C(s).spawned.dead) : { ok: false };
+        const aimed = sp.ok ? await lookAt(A, 'spawned', 4) : { ok: false };
+        if (await check('moreweapons', 'RGD-5 grenades given, a ped made 12 m from A', nade.ok && sp.ok && aimed.ok,
+          { type: typeOf.rgd5, spawned: C(sp.state).spawned ?? null, look: C(aimed.state).look ?? null })) {
+          const t = C(sp.state).spawned, b0 = C(await B.read()).seen ?? {}, n0 = carried(await A.read(), typeOf.rgd5);
+          await A.cmd('fire');
+          const boom = await until(A, 90000, (s) => C(s).spawned?.dead === true || (C(s).spawned?.health ?? t.health) < t.health || !C(s).spawned);
+          const told = await until(B, 30000, (s) => (C(s).seen?.projectiles ?? 0) > (b0.projectiles ?? 0) || (C(s).seen?.explosions ?? 0) > (b0.explosions ?? 0));
+          await check('moreweapons', 'an RGD-5 thrown (`fire`): the ped killed or hurt by its blast, one grenade less, B told of it',
+            boom.ok && told.ok && carried(boom.state, typeOf.rgd5) < n0,
+            { lastFire: C(boom.state).lastFire ?? null, spawned: C(boom.state).spawned ?? null, grenades: [n0, carried(boom.state, typeOf.rgd5)], Bseen: C(told.state).seen ?? null });
+        }
+        await A.cmd('look off');
+        await healed();
+        // -- the bayonet: A at arm's length from B (back near A), a real click
+        await B.cmd(tpCommand(offset(PLACES.hotel, 4)));
+        const b = (await until(B, 300000, (s) => s?.combat?.me?.inControl === true && distance(s?.pos, offset(PLACES.hotel, 4)) < 3)).state;
+        const spot = offset(b?.pos, -1.2);
+        await A.cmd(tpCommand(spot));
+        const near = await until(A, 60000, (s) => distance(s?.pos, spot) < 1 && distance(playerIn(s, B.name)?.pos, s?.pos) < 1.6);
+        const blade = await give(A, 'bayonet');
+        await mouseHome(A);
+        const aimedB = near.ok && blade.ok ? await lookAt(A, B.slot, 25) : { ok: false };
+        if (await check('moreweapons', 'a bayonet given, A at arm\'s length from B, the crosshair on B\'s copy', near.ok && blade.ok && aimedB.ok,
+          { type: typeOf.bayonet, A: vec(near.state?.pos), B: vec(playerIn(near.state, B.name)?.pos), look: aimedB.state?.combat?.look })) {
+          const s0 = await B.read(), hb = s0?.health, applied0 = s0?.combat?.hitsApplied ?? 0;
+          const r = await clickUntil(A, B, (s) => Number.isFinite(s?.health) && s.health < hb && (s?.combat?.hitsApplied ?? 0) > applied0, 6);
+          await check('moreweapons', 'the bayonet: a real click hurts B', r.ok, { clicks: r.clicks, health: [hb, r.state?.health] });
+        }
+        await A.cmd('look off');
+        // -- the HUD's icon drawn from its model (a GTA V weapon's: its pack kept the game's icon)
+        const carbine = await give(A, 'specialcarbine');
+        if (carbine.ok) await photo720(A, 'moreweapons-hud-icon');
       },
       async speedometer() {
         // (each player in a car of its own on Ocean Drive, 140 m apart: at a stop the figure is 0, in the page's unit; each

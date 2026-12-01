@@ -116,7 +116,8 @@
    "(template: the replaced model's weapon by default, game:<name> or <source>:<file>:<name>), its own figures, sounds, specials, names.",
    "Types from 48 and models from 6500 (to 6699) in this order: never reorder or remove a line (saves and the shared world know a weapon by its type).",
    "Each one's extension (the game or pack it comes from: the arsenal's badge and filter, orthros_cards.h) is an id of the recipe's `extensions`.",
-   "A weapon \"hidden\": never offered by the arsenal (its grid, its search), still a weapon by its type (saves, the shared world): the owner's choice of 2026-11-30, the dildos and vibrators. Never remove a line: hide it."
+   "A weapon \"hidden\": never offered by the arsenal (its grid, its search), still a weapon by its type (saves, the shared world): the owner's choice of 2026-11-30, the dildos and vibrators. Never remove a line: hide it.",
+   "A weapon with \"drawIcon\": its pack's icon is not in the game's style (GTA V's pack kept the replaced weapon's icon, the Soviet pack drew sketches): its icon drawn from its model in the game's style, its kind's ground (weapons.draw_icon)."
   ],
   "image": "weapons",
   "firstType": 48,
@@ -257,6 +258,7 @@
     "base": "python",
     "special": "flare",
     "ammo": 20,
+    "drawIcon": true,
     "figures": {
      "clip": 1,
      "reload": 1500,
@@ -351,6 +353,7 @@
     "base": "tec9",
     "template": "weapons-soviet:weapon.dat:Tec9",
     "sound": "uzi",
+    "drawIcon": true,
     "figures": {
      "clip": 71,
      "damage": 22,
@@ -461,6 +464,7 @@
     "template": "weapons-soviet:weapon.dat:Mp5",
     "slot": 6,
     "sound": "ingram",
+    "drawIcon": true,
     "figures": {
      "clip": 20,
      "damage": 38,
@@ -502,6 +506,7 @@
     "base": "ruger",
     "slot": 6,
     "sound": "ruger",
+    "drawIcon": true,
     "figures": {
      "clip": 10,
      "damage": 55,
@@ -543,6 +548,7 @@
     "slot": 6,
     "special": "powder",
     "ammo": 30,
+    "drawIcon": true,
     "figures": {
      "clip": 1,
      "damage": 165,
@@ -562,6 +568,7 @@
     "txd": "weapons-soviet:СВД/laser.txd",
     "icon": "laser",
     "base": "sniper",
+    "drawIcon": true,
     "figures": {
      "clip": 10,
      "damage": 125
@@ -1005,6 +1012,355 @@
      "damage": 32
     },
     "credit": "Rockstar (Manhunt), TheCrazyGamer"
+   },
+   {
+    "id": "mosin",
+    "extension": "mods",
+    "name": {
+     "en": "Mosin-Nagant",
+     "fr": "Mosin-Nagant"
+    },
+    "dff": "weapons-soviet:M1891/sniper.dff",
+    "txd": "weapons-soviet:M1891/sniper.txd",
+    "icon": "sniper",
+    "base": "sniper",
+    "drawIcon": true,
+    "figures": {
+     "clip": 1,
+     "damage": 125,
+     "reload": 1300
+    },
+    "credit": "LilMango, Tankcommander, Dodss Kugan, Splinter, DoD Team, Art29"
+   },
+   {
+    "id": "ak74",
+    "extension": "mods",
+    "name": {
+     "en": "AK-74",
+     "fr": "AK-74"
+    },
+    "dff": "weapons-soviet:АК-74/m4.dff",
+    "txd": "weapons-soviet:АК-74/m4.txd",
+    "icon": "m4",
+    "base": "m4",
+    "drawIcon": true,
+    "figures": {
+     "clip": 30,
+     "damage": 38
+    },
+    "credit": "Millenia, Art29"
+   },
+   {
+    "id": "akms",
+    "extension": "mods",
+    "name": {
+     "en": "AKMS",
+     "fr": "AKMS"
+    },
+    "dff": "weapons-soviet:АКМС/ruger.dff",
+    "txd": "weapons-soviet:АКМС/ruger.txd",
+    "icon": "ruger",
+    "base": "ruger",
+    "template": "weapons-soviet:weapon.dat:Ruger",
+    "drawIcon": true,
+    "figures": {
+     "clip": 30,
+     "damage": 42
+    },
+    "credit": "Art29"
+   },
+   {
+    "id": "aks74u",
+    "extension": "mods",
+    "name": {
+     "en": "Silenced AKS-74U",
+     "fr": "AKS-74U silencieux"
+    },
+    "dff": "weapons-soviet:АКС-74у/uzi.dff",
+    "txd": "weapons-soviet:АКС-74у/uzi.txd",
+    "icon": "uzi",
+    "base": "uzi",
+    "sound": "ingram",
+    "drawIcon": true,
+    "figures": {
+     "clip": 30,
+     "damage": 28,
+     "range": 50.0
+    },
+    "credit": "Twinke_Masta, H4WK, Art29"
+   },
+   {
+    "id": "aps",
+    "extension": "mods",
+    "name": {
+     "en": "APS Stechkin",
+     "fr": "APS Stetchkine"
+    },
+    "dff": "weapons-soviet:АПС/ingramsl.dff",
+    "txd": "weapons-soviet:АПС/ingramsl.txd",
+    "icon": "ingramsl",
+    "base": "ingram",
+    "sound": "tec9",
+    "template": "weapons-soviet:weapon.dat:SilencedIngram",
+    "drawIcon": true,
+    "figures": {
+     "clip": 20,
+     "damage": 22
+    },
+    "credit": "Art29"
+   },
+   {
+    "id": "makarov",
+    "extension": "mods",
+    "name": {
+     "en": "Makarov PM",
+     "fr": "Makarov PM"
+    },
+    "dff": "weapons-soviet:ПМ/colt45.dff",
+    "txd": "weapons-soviet:ПМ/colt45.txd",
+    "icon": "colt45",
+    "base": "colt45",
+    "template": "weapons-soviet:weapon.dat:Colt45",
+    "drawIcon": true,
+    "figures": {
+     "clip": 8,
+     "damage": 22
+    },
+    "credit": "Heretic_07, Art29"
+   },
+   {
+    "id": "rpd",
+    "extension": "mods",
+    "name": {
+     "en": "RPD",
+     "fr": "RPD"
+    },
+    "dff": "weapons-soviet:РПД/m60.dff",
+    "txd": "weapons-soviet:РПД/m60.txd",
+    "icon": "m60",
+    "base": "m60",
+    "drawIcon": true,
+    "figures": {
+     "clip": 100,
+     "damage": 110
+    },
+    "credit": "EA Games, Art29"
+   },
+   {
+    "id": "tt33",
+    "extension": "mods",
+    "name": {
+     "en": "TT-33 Tokarev",
+     "fr": "TT-33 Tokarev"
+    },
+    "dff": "weapons-soviet:ТТ-33/python.dff",
+    "txd": "weapons-soviet:ТТ-33/python.txd",
+    "icon": "python",
+    "base": "colt45",
+    "sound": "colt45",
+    "template": "weapons-soviet:weapon.dat:Python",
+    "drawIcon": true,
+    "figures": {
+     "clip": 8,
+     "damage": 32
+    },
+    "credit": "Twinke_Masta, Hav0c, Art29"
+   },
+   {
+    "id": "pkp",
+    "extension": "paranoia2",
+    "name": {
+     "en": "PKP Pecheneg",
+     "fr": "PKP Petcheneg"
+    },
+    "dff": "weapons-paranoia2:ПКП/m60.dff",
+    "txd": "weapons-paranoia2:ПКП/m60.txd",
+    "icon": "m60",
+    "base": "m60",
+    "figures": {
+     "clip": 100,
+     "damage": 125
+    },
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "rgd5",
+    "extension": "paranoia2",
+    "name": {
+     "en": "RGD-5 grenades",
+     "fr": "Grenades RGD-5"
+    },
+    "dff": "weapons-paranoia2:РГД-5/grenade.dff",
+    "txd": "weapons-paranoia2:РГД-5/grenade.txd",
+    "icon": "grenade",
+    "base": "grenade",
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "bayonet",
+    "extension": "paranoia2",
+    "name": {
+     "en": "Bayonet",
+     "fr": "Baïonnette"
+    },
+    "dff": "weapons-paranoia2:Штык-Нож НС/knifecur.dff",
+    "txd": "weapons-paranoia2:Штык-Нож НС/knifecur.txd",
+    "icon": "knifecur",
+    "base": "knife",
+    "figures": {
+     "damage": 24
+    },
+    "credit": "Kunst Produkt Laboratory (Paranoia 2), Art29"
+   },
+   {
+    "id": "appistol",
+    "extension": "gtav",
+    "name": {
+     "en": "AP pistol",
+     "fr": "Pistolet AP"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/AP Pistol/ingramsl.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/AP Pistol/ingramsl.txd",
+    "icon": "ingramsl",
+    "base": "ingram",
+    "sound": "tec9",
+    "drawIcon": true,
+    "figures": {
+     "clip": 18,
+     "damage": 22
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "assaultshotgun",
+    "extension": "gtav",
+    "name": {
+     "en": "Assault shotgun",
+     "fr": "Fusil à pompe d'assaut"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Assault Shotgun/shotgspa.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Assault Shotgun/shotgspa.txd",
+    "icon": "shotgspa",
+    "base": "spas12",
+    "drawIcon": true,
+    "figures": {
+     "clip": 8,
+     "damage": 90
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "combatpistol",
+    "extension": "gtav",
+    "name": {
+     "en": "Combat pistol",
+     "fr": "Pistolet de combat"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Combat Pistol/colt45.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Combat Pistol/colt45.txd",
+    "icon": "colt45",
+    "base": "colt45",
+    "drawIcon": true,
+    "figures": {
+     "clip": 12,
+     "damage": 27
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "heavyshotgun",
+    "extension": "gtav",
+    "name": {
+     "en": "Heavy shotgun",
+     "fr": "Fusil à pompe lourd"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Heavy Shotgun/shotgspa.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Heavy Shotgun/shotgspa.txd",
+    "icon": "shotgspa",
+    "base": "spas12",
+    "drawIcon": true,
+    "figures": {
+     "clip": 6,
+     "damage": 120
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "heavysniper",
+    "extension": "gtav",
+    "name": {
+     "en": "Heavy sniper",
+     "fr": "Fusil de sniper lourd"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Heavy Sniper/laser.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Heavy Sniper/laser.txd",
+    "icon": "laser",
+    "base": "sniper",
+    "drawIcon": true,
+    "figures": {
+     "clip": 6,
+     "damage": 200,
+     "range": 150.0,
+     "reload": 2000
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "marksmanpistol",
+    "extension": "gtav",
+    "name": {
+     "en": "Marksman pistol",
+     "fr": "Pistolet de précision"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Marksman Pistol/python.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Marksman Pistol/python.txd",
+    "icon": "python",
+    "base": "python",
+    "drawIcon": true,
+    "figures": {
+     "clip": 1,
+     "damage": 160,
+     "reload": 1200,
+     "range": 45.0
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "specialcarbine",
+    "extension": "gtav",
+    "name": {
+     "en": "Special carbine",
+     "fr": "Carabine spéciale"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Special Carbine/m4.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Special Carbine/m4.txd",
+    "icon": "m4",
+    "base": "m4",
+    "drawIcon": true,
+    "figures": {
+     "clip": 30,
+     "damage": 38
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
+   },
+   {
+    "id": "vintagepistol",
+    "extension": "gtav",
+    "name": {
+     "en": "Vintage pistol",
+     "fr": "Pistolet vintage"
+    },
+    "dff": "weapons-gtav-pack:GTA V Weapon Pack/Vintage Pistol/python.dff",
+    "txd": "weapons-gtav-pack:GTA V Weapon Pack/Vintage Pistol/python.txd",
+    "icon": "python",
+    "base": "python",
+    "sound": "colt45",
+    "drawIcon": true,
+    "figures": {
+     "clip": 7,
+     "damage": 28
+    },
+    "credit": "Rockstar (GTA V), TH3-WALL-KING"
    }
   ]
  }

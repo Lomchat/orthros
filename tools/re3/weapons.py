@@ -3,7 +3,8 @@
 from the archives as downloaded: the mods' recipe's `weapons` section (its fragment tools/re3/mods/new-weapons.json) says which model, dictionary
 and icon of which archive each weapon takes, the game's weapon it acts as and its own figures. Written:
   models/orthros/<image>.img (+ .dir) — each weapon's model and dictionary under its own name (o_<id>): the icon (the
-      texture named after the model it replaced) renamed after it, every texture larger than the limit brought to it
+      texture named after the model it replaced) renamed after it — or drawn from the model in the game's style
+      ("drawIcon": a pack's icon in another style, draw_icon) —, every texture larger than the limit brought to it
       (mip levels dropped, else DXT1 decoded, reduced and encoded again), the vertices no triangle uses dropped from
       its geometry (some converters leave thousands);
   data/orthros/weapons.dat — a line a weapon for the engine (src/extras/orthros_weapons.cpp): its type, the game's
@@ -20,6 +21,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import struct
@@ -45,6 +47,17 @@ GAME_IDS = {'brassknuckle', 'screwdriver', 'golfclub', 'nightstick', 'knife', 'b
             'stubby', 'tec9', 'uzi', 'ingram', 'mp5', 'm4', 'ruger', 'sniper', 'laserscope', 'rocketlauncher', 'flamethrower',
             'm60', 'minigun', 'camera'}
 SPECIALS = {'launcher', 'flare', 'nails', 'powder', 'grenades', 'homing', 'extinguisher'}
+# the ground of the game's icons by the weapon's kind (its weapon.dat slot), as its own icons have it: melee, thrown,
+# pistols, shotguns, submachine guns, rifles, heavy weapons, sniper rifles; the others dark
+GROUNDS = {0: (99, 196, 255), 1: (99, 196, 255), 2: (25, 89, 132), 3: (151, 196, 24), 4: (42, 157, 91), 5: (255, 230, 83),
+           6: (255, 138, 0), 7: (168, 40, 183), 8: (255, 133, 220), 9: (70, 70, 82)}
+# each animation group's block (CAnimManager's ms_aAnimAssocDefinitions): the IFP a weapon's model needs for the group
+# its line plays, loaded with it; null for ped.ifp's groups, always there. The game's own models name the same in
+# default.ide.
+ANIM_BLOCKS = {'unarmed': 'null', 'screwdrv': 'null', 'man': 'null', 'knife': 'knife', 'baseball': 'baseball',
+               'golfclub': 'baseball', 'chainsaw': 'chainsaw', 'python': 'python', 'colt45': 'colt45', 'shotgun': 'shotgun',
+               'buddy': 'buddy', 'tec': 'tec', 'uzi': 'uzi', 'rifle': 'rifle', 'm60': 'm60', 'sniper': 'sniper',
+               'grenade': 'grenade', 'flame': 'flame'}
 
 
 # ---------------------------------------------------------------- RenderWare chunks
@@ -340,6 +353,108 @@ def compact_clump(data):
     return _serialize(tree), dropped
 
 
+# ---------------------------------------------------------------- an icon drawn from the model, in the game's style
+def _rwfiles():
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import rwfiles
+    return rwfiles
+
+
+def _mesh_triangles(geometry):
+    """A geometry's triangles as the game draws them (its bin mesh: lists or strips), else its struct's."""
+    for e in geometry.find(3):
+        for k in e.kids or []:
+            if k.type == 0x50E and len(k.data) >= 12:
+                strips, nmesh, _ = struct.unpack_from('<III', k.data, 0)
+                at, out = 12, []
+                for _ in range(nmesh):
+                    n, _ = struct.unpack_from('<II', k.data, at)
+                    idx = struct.unpack_from(f'<{n}I', k.data, at + 8)
+                    at += 8 + 4 * n
+                    out += [idx[i:i + 3] for i in (range(n - 2) if strips else range(0, n - 2, 3)) if len(set(idx[i:i + 3])) == 3]
+                return out
+    return None
+
+
+def draw_icon(clump, slot, name, lib, size=256):
+    """The HUD's icon of a weapon whose pack kept the icon of the weapon its model replaced (the GTA V pack's) or drew
+    one in another style (the Soviet pack's sketches), drawn in the game's style (its icons' as HD Weapon Icons redraws
+    them for the mods): the model seen from its side — its barrel, the hand's forward X, to the right, its top Z up —, its
+    faces shaded flat and coloured from cyan at the top to pink at the bottom, a dark shadow to its lower right, laid
+    aslant (a long gun more) over its kind's ground colour (GROUNDS) in a pink rounded frame: a DXT5 texture `name` of
+    `size` pixels with its mip levels. The same model gives the same bytes."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    rw = _rwfiles()
+    ground = GROUNDS.get(slot, GROUNDS[9])
+    # (the model's faces in the clump's space, its muzzle flash aside)
+    d = rw.Dff(clump)
+    faces = []
+    for a in d.atomics:
+        if 'flash' in d.name(a['frame']).lower():
+            continue
+        vertices = np.array([d.to_clump(a['frame'], v) for v in d.geometry_vertices(a['geometry'])], np.float64)
+        tris = _mesh_triangles(d.geometries[a['geometry']])
+        if tris is None or not len(vertices):
+            continue
+        tris = np.array([t for t in tris if max(t) < len(vertices)], np.int64)
+        if len(tris):
+            faces.append(vertices[tris])
+    if not faces:
+        raise SystemExit(f'{name}: no face to draw its icon from')
+    f = np.concatenate(faces)  # (faces, 3 corners, xyz)
+    lo, hi = f.reshape(-1, 3).min(0), f.reshape(-1, 3).max(0)
+    # (drawn large, far faces first — the eye on -Y —, each its flat shade, then turned and brought down)
+    big = 1200
+    scale = big / max(hi[0] - lo[0], hi[2] - lo[2], 1e-6)
+    w, h = int((hi[0] - lo[0]) * scale) + 9, int((hi[2] - lo[2]) * scale) + 9
+    shade, mask = Image.new('L', (w, h), 0), Image.new('L', (w, h), 0)
+    ds, dm = ImageDraw.Draw(shade), ImageDraw.Draw(mask)
+    normal = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])
+    length = np.linalg.norm(normal, axis=1)
+    light = np.array([-0.35, -0.8, 0.5]) / np.linalg.norm([-0.35, -0.8, 0.5])
+    lit = 0.62 + 0.38 * np.abs(normal @ light) / np.maximum(length, 1e-12)
+    for k in np.argsort(-f[:, :, 1].mean(1), kind='stable'):
+        corners = [(4 + (p[0] - lo[0]) * scale, 4 + (hi[2] - p[2]) * scale) for p in f[k]]
+        ds.polygon(corners, fill=int(255 * lit[k]))
+        dm.polygon(corners, fill=255)
+    angle = 36.0 if w > 2.3 * h else 14.0
+    shade = shade.rotate(angle, Image.BICUBIC, expand=True)
+    mask = mask.rotate(angle, Image.BICUBIC, expand=True)
+    box = mask.getbbox()
+    shade, mask = shade.crop(box), mask.crop(box)
+    room = size * 0.86
+    fit = min(room / shade.width, room / shade.height)
+    sw, sh = max(1, round(shade.width * fit)), max(1, round(shade.height * fit))
+    shade, mask = shade.resize((sw, sh), Image.LANCZOS), mask.resize((sw, sh), Image.LANCZOS)
+    # (the ground and the frame)
+    icon = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    di = ImageDraw.Draw(icon)
+    inset, radius, band = round(size * 0.035), round(size * 0.2), max(2, round(size * 0.05))
+    rect = [inset, inset, size - 1 - inset, size - 1 - inset]
+    di.rounded_rectangle(rect, radius, fill=ground + (255,))
+    di.rounded_rectangle(rect, radius, outline=(232, 150, 236, 255), width=band)
+    core = band // 3
+    di.rounded_rectangle([r + (core if i < 2 else -core) for i, r in enumerate(rect)], radius - core, outline=(255, 238, 255, 255),
+                         width=max(1, band // 3))
+    # (the weapon: its shadow, then its colours — cyan, lavender, pink down its height — times its shade)
+    left, top = (size - sw) // 2, (size - sh) // 2
+    m = np.asarray(mask, np.float64) / 255.0
+    t = np.linspace(0.0, 1.0, sh)[:, None, None]
+    stops = np.array([[40, 240, 232], [150, 176, 246], [250, 92, 240]], np.float64)
+    colour = np.where(t < 0.5, stops[0] + (stops[1] - stops[0]) * (t / 0.5), stops[1] + (stops[2] - stops[1]) * ((t - 0.5) / 0.5))
+    rgb = colour * (np.asarray(shade, np.float64)[:, :, None] / 255.0 / np.maximum(m[:, :, None], 1e-6)).clip(0, 1)
+    weapon = Image.fromarray(np.dstack([rgb.clip(0, 255), m * 255]).round().astype(np.uint8), 'RGBA')
+    shadow = Image.fromarray(np.dstack([np.full((sh, sw, 3), 12.0), m * 200]).round().astype(np.uint8), 'RGBA')
+    off = max(1, round(size * 0.028))
+    icon.alpha_composite(shadow, (left + off, top + off))
+    icon.alpha_composite(weapon, (left, top))
+    t = rw.make_texture(name, size, size, icon.tobytes(), lib, mips=True, dxt5=True, mask=name + 'a')
+    return Texture(t.raw[12:], lib)
+
+
 # ---------------------------------------------------------------- the game's data
 def weapon_lines(text):
     """weapon.dat's lines by weapon name: their 26 columns."""
@@ -391,15 +506,6 @@ def build(spec, src, game):
         if w['base'] not in GAME_IDS or w.get('sound', w['base']) not in GAME_IDS or w.get('special', 'launcher') not in SPECIALS:
             raise SystemExit(f'{wid}: its base, sound or special is unknown')
         replaced = w['icon'].lower()
-        clump, dropped = compact_clump(src.file(w['dff']))
-        txd = read_txd(src.file(w['txd']))
-        icon = [t for t in txd['textures'] if t.name.lower() == replaced]
-        if len(icon) != 1:
-            raise SystemExit(f'{wid}: its icon {w["icon"]} not found in {w["txd"]}')
-        icon[0].name, icon[0].mask = model, (model + 'a' if icon[0].mask else '')
-        reduced = sum(reduce_texture(t, limit) for t in txd['textures'])
-        dictionary = write_txd(txd)
-        files += [(model + '.dff', clump), (model + '.txd', dictionary)]
         # its weapon.dat line: its template's (the replaced model's weapon, or a line of a pack's own weapon.dat)
         template = w.get('template') or 'game:' + MODEL_WEAPON[replaced]
         if template.startswith('game:'):
@@ -415,7 +521,23 @@ def build(spec, src, game):
             cols[COLUMNS.index('model2')] = '-1'
         if 'slot' in w:
             cols[COLUMNS.index('slot')] = str(w['slot'])
-        fields = [f'model={first_model + i}', f'txd={model}', f'ifp={anims.get(replaced, "null")}', 'draw=50', f'base={w["base"]}']
+        # its model and dictionary: its icon the texture named after the model it replaced, renamed after its own
+        clump, dropped = compact_clump(src.file(w['dff']))
+        txd = read_txd(src.file(w['txd']))
+        icon = [t for t in txd['textures'] if t.name.lower() == replaced]
+        if len(icon) != 1:
+            raise SystemExit(f'{wid}: its icon {w["icon"]} not found in {w["txd"]}')
+        icon[0].name, icon[0].mask = model, (model + 'a' if icon[0].mask else '')
+        if w.get('drawIcon'):  # (a pack's icon not in the game's style: one drawn from the model instead, its kind's ground)
+            slot = int(cols[COLUMNS.index('slot')])
+            txd['textures'][txd['textures'].index(icon[0])] = draw_icon(clump, slot, model, txd['lib'])
+        reduced = sum(reduce_texture(t, limit) for t in txd['textures'])
+        dictionary = write_txd(txd)
+        files += [(model + '.dff', clump), (model + '.txd', dictionary)]
+        # (its animations' file: the block of the group its line plays — a pack's line may play another group than the
+        # replaced weapon's, the PPSh-41's the rifle's —, which the streaming loads with the model)
+        ifp = ANIM_BLOCKS.get(cols[COLUMNS.index('anim')].lower(), anims.get(replaced, 'null'))
+        fields = [f'model={first_model + i}', f'txd={model}', f'ifp={ifp}', 'draw=50', f'base={w["base"]}']
         fields += [f'{k}={w[k]}' for k in ('sound', 'ammo', 'rounds', 'special') if k in w]
         if w.get('extension'):  # (the game or pack it comes from: the arsenal's badge and filter, orthros_cards.h)
             fields.append(f'ext={w["extension"]}')
