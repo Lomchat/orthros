@@ -1378,6 +1378,12 @@ collision past 55,000 bytes read into a buffer of its size) on top of `-plus-r41
 `build/2026-12-01-r41-places3/` (`places.json`, models 7500-7566; DXT sides kept multiples of 4 by
 `rwfiles.texture_resized`). Checked as built: `freeplaces` 24/24, `freesaves` 17/17, `freevehicles` 12/12.
 
+`revc-web-e312f97-plus-r43` adds `vendor/librw`'s `librw-im3d-vao.patch` (the 3D immediate draws bound their own VAO —
+they read the last 2D sprite's vertices past their buffer since the VAOs were enabled: the pink, black or green far
+water, shadows, wakes, tyre marks —; `setAddressU/V`'s cache test the right way) on top of `-plus-r42`'s (2026-12-01); no
+change to the version's files. Checked as built: `freewater` 5/5 (no draw reading past its buffers), `freevehicles`
+12/12, `freesaves` 17/17.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -2050,7 +2056,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r42` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r43` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
