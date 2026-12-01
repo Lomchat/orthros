@@ -360,6 +360,18 @@ const text = (s) => new TextEncoder().encode(s);
 /** The game data of `files` with no network: a read is recorded and fails (src/vfs/data-client.js's interface). */
 const gameData = (files, fetched) => ({ file: (name, p) => ({ ...files.find((f) => f.path === p) }), read: (h) => { fetched.push(h.path); throw new Error('no network'); } });
 
+test('a damaged ini file (random bytes, an unclosed section, carriage returns alone, a huge line) is edited without a throw, its bytes kept', () => {
+  // (the profile's reVC.ini may hold what an earlier engine wrote over itself: the page's edits must not stop the start)
+  const bytes = new Uint8Array(70000);
+  for (let i = 0, x = 7; i < bytes.length; i++) { x = (x * 1103515245 + 12345) >>> 0; bytes[i] = (x >>> 16) & 0xff; }
+  for (const text of [bytesToText(bytes), '[General\nLanguage=2\n[\n=\n==x', '[General]\rLanguage=0\r', `[General]\nX=${'a'.repeat(1e6)}`]) {
+    const out = setIniDefaults(text, { General: { Language: '1' }, Display: { Subtitles: '1' } });
+    assert.ok(out.startsWith(text.slice(0, text.lastIndexOf('\n') + 1)), 'what it does not set kept');
+    assert.equal(readIni(out).get('display')?.get('subtitles'), '1');
+    assert.deepEqual(textToBytes(bytesToText(bytes)), bytes, 'bytes round-trip');
+  }
+});
+
 test('the profile is every file the engine wrote among the game\'s, put back over the game files it replaced', () => {
   const FS = memFS(), game = new Set(), mount = (p, s) => { FS.mkdirTree(p.slice(0, p.lastIndexOf('/'))); FS.writeFile(p, text(s)); game.add(FS.lookupPath(p).node); };
   mount('/game/data/x.dat', 'game x'); mount('/game/TEXT/american.gxt', 'text'); mount('/game/settings.ini', '[General]\nLanguage=0\n');

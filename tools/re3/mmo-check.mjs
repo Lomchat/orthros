@@ -255,9 +255,9 @@ export const SCENARIOS = Object.freeze(['basic', 'chat', 'combat', 'combatx', 'c
  * freelook, freevext, freemods (alone: Orthros' mods), freeplanes (alone: the special vehicles) and freenewweapons (alone: Orthros' weapons); render (the draw distance's photographs and measures); search (the grids' search field
  * in the shared world); swim, move, vext, modsvehicles, morecars (two players: an added vehicle seen by the other), planes and quad
  * (two players: the special vehicles), newweapons and moreweapons (two players: Orthros' weapons). */
-export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places', 'freewaterline', 'freeislands', 'islands']);
+export const NAMED_SCENARIOS = Object.freeze(['crowd', 'perks', 'speedometer', 'morecars', 'render', 'search', 'vext', 'tune', 'freetune', 'modsvehicles', 'freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'swim', 'freeswim', 'move', 'freemove', 'freelook', 'freevext', 'planes', 'quad', 'freeplanes', 'newweapons', 'moreweapons', 'freenewweapons', 'freerest', 'freecollections', 'freeequipped', 'collections', 'freelights', 'storyautosave', 'freephoto', 'photo', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'parachute', 'freejetpack', 'jetpack', 'freeplaces', 'places', 'freewaterline', 'freeislands', 'islands', 'freeini', 'freelists']);
 /** The scenarios of one page in the free mode, without a shared world: run alone (one or more of them). */
-export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces', 'freewaterline', 'freeislands']);
+export const ALONE_SCENARIOS = Object.freeze(['freemods', 'freemode', 'freekeys', 'freelayout', 'freeteleport', 'freevehicles', 'freesaves', 'freedressing', 'freeinventory', 'freearsenal', 'freesearch', 'freeswim', 'freemove', 'freelook', 'freevext', 'freeplanes', 'freenewweapons', 'freetune', 'freerest', 'freecollections', 'freeequipped', 'freelights', 'storyautosave', 'freephoto', 'storysaveanywhere', 'freewater', 'loadmodes', 'freepictures', 'freemap', 'freeboats', 'freepara', 'freejetpack', 'freeplaces', 'freewaterline', 'freeislands', 'freeini', 'freelists']);
 export const MAX_PLAYERS = 4;
 /** A French AZERTY keyboard as Chrome tells it (navigator.keyboard.getLayoutMap(): KeyboardEvent.code → the key's character) */
 const AZERTY = Object.freeze({
@@ -4641,7 +4641,7 @@ async function main() {
         await until(P, 60000, (s) => Math.abs(jet(s).vel?.[2] ?? 9) < 0.3);
         const z1 = jet(await P.read()).pos?.[2]; await sleep(4000); const s2 = jet(await P.read());
         await check('freejetpack', 'let go: hovering (still in the air, its flames lit)', s2.flying && Math.abs(s2.pos[2] - z1) < 0.8 && Math.abs(s2.vel[2]) < 0.4 && s2.draw === 2,
-          { z: [z1, s2.pos?.[2]], jetpack: s2 });
+          { z: [z1, s2.pos?.[2]], jetpack: s2, renderLists: (await P.read())?.renderLists });
         await clip('freejetpack-hover', P, 25);
         // -- forward (W), filmed
         await P.cmd('swimcam off'); await sleep(500);
@@ -4779,6 +4779,70 @@ async function main() {
         await photo('freejetpack-sea');
         await P.cmd('swimcam off');
       },
+      async freeini() {
+        // (2026-12-01: the save menu's crash, SaveINISettings — the bindings' name list one short, read past its end —,
+        // and a damaged reVC.ini's: the engine's own check of each case, "initest", re3.cpp — a made file read and written
+        // as the game does, twice, its result checked, the player's file put back —, then the pause menu's save written)
+        const [P] = clients;
+        if (!await freeGame('freeini')) return;
+        const ini = (s) => s?.iniTest ?? {};
+        for (const [name, what] of [['old', 'an earlier build\'s bindings\' names: read with them, the player\'s keys kept, written with the right ones'],
+          ['keys', 'every keyboard key bound, written and read back the same (",", "#", control characters among them)'],
+          ['badbindings', 'bindings of no key (empty, unknown, past the range, 20,000 characters): left at their defaults, no crash'],
+          ['garbage', '64 KB of random bytes: read and written, no crash'],
+          ['big', '3,000 unknown sections of 30 keys, 8 KB values: kept, no crash'],
+          ['truncated', 'a file cut in a line: read and written, no crash'],
+          ['range', 'a language and a radio station no menu offers: the defaults']]) {
+          const runs0 = ini(await P.read()).runs ?? 0;
+          await P.cmd(`initest ${name}`);
+          const r = await until(P, 120000, (s) => (ini(s).runs ?? 0) > runs0);
+          await check('freeini', `${name}: ${what}`, r.ok && ini(r.state).ok === true && ini(r.state).case === name, { iniTest: ini(r.state) });
+        }
+        // (and the game's own save of its settings, the player's file back: the pause menu's Save Game, its screen)
+        await P.cmd('menu');
+        const pause = await until(P, 60000, (s) => s?.menuActive === true);
+        await check('freeini', 'still running: the pause menu opens', pause.ok, { menuActive: pause.state?.menuActive });
+        await P.cmd('key ESC');
+      },
+      async freelists() {
+        // (2026-12-01: a view's lists of entities grow as it asks — CViewEntityList, CLinkList's growth —: Ocean Beach
+        // asked more than 4,000 of the game's 2,000-long list, written past it then capped; measured here where it did:
+        // the sea off the beach, the beach, Downtown from the air)
+        const [P] = clients;
+        if (!await freeGame('freelists')) return;
+        const lists = (s) => s?.renderLists ?? {};
+        // (MMO_LISTS_ISLAND=0: the whole map loaded — the menu's "Island loading" at its first value —, the most a view
+        // can ask)
+        if (process.env.MMO_LISTS_ISLAND) { await P.cmd(`render island ${process.env.MMO_LISTS_ISLAND}`); await P.cmd('render lod 3'); await sleep(2000); }
+        // (each view toward the city: Orthros' draw distance shows it all from there)
+        for (const [label, cmd, face, cam] of [['the sea off Ocean Beach, toward the city', `swimtp ${SWIM.drop.join(' ')}`, 'swimface 75', 'swimcam 0 -6 2.5'],
+          ['Ocean Beach\'s sand, toward the city', `swimtp ${SWIM.beach.join(' ')}`, `swimface ${SWIM.beachHeading}`, 'swimcam 0 -6 2.5'],
+          ['over Ocean Drive, 20 m up, north along the beach', 'jetput 600 -1264 21 0', '', 'swimcam 0 -6 2'],
+          ['Downtown from 60 m up, south over the city', 'jetput -378.5 -589.1 85 180', '', 'swimcam 0 -8 3'],
+          ['Oleta from 40 m up, south over the island and Vice Point', `jetput ${ISLANDS[0][2][0]} ${ISLANDS[0][2][1]} ${ISLANDS[0][2][2] + 40} 180`, '', 'swimcam 0 -8 3']]) {
+          if (cmd.startsWith('jetput')) { await P.cmd('jetpack on'); await until(P, 60000, (s) => s?.jetpack?.worn === true); }
+          await P.cmd(cmd); await sleep(3000); if (face) await P.cmd(face); await P.cmd(cam);
+          // (the view settled: its streaming done — a few seconds of frames —, then its lists read)
+          const settled = await until(P, 120000, (s) => (s?.render?.streaming?.requested ?? 99) < 5 && (lists(s).visible?.[0] ?? 0) > 0);
+          await sleep(4000);
+          const s = await P.read(), l = lists(s);
+          await photo(`freelists-${label.replace(/[^A-Za-z]+/g, '-').toLowerCase()}`);
+          await check('freelists', `${label}: every visible entity in its list (now ${l.visible?.[0]}, most ${l.visible?.[1]}, capacity ${l.visible?.[2]}), the off-screen ones too`,
+            settled.ok && l.visible?.[2] >= l.visible?.[1] && l.offscreen?.[2] >= l.offscreen?.[1] && s?.menuActive === false,
+            { renderLists: l, render: s?.render });
+        }
+        // (the growth itself: the lists made 32 long, the beach toward the city again — they must grow back past it, the
+        // game drawing on)
+        await P.cmd('render lists 32');
+        await P.cmd(`swimtp ${SWIM.beach.join(' ')}`); await sleep(3000); await P.cmd(`swimface ${SWIM.beachHeading}`); await P.cmd('swimcam 0 -6 2.5');
+        const grew = await until(P, 120000, (s) => (lists(s).visible?.[3] ?? 0) >= 1 && (lists(s).alphaEntities?.[1] ?? 0) >= 1 && (lists(s).visible?.[1] ?? 0) > 32);
+        await sleep(3000);
+        const g = await P.read(), gl = lists(g);
+        await photo('freelists-grown');
+        await check('freelists', `made 32 long, the lists grow back: visible most ${gl.visible?.[1]} in ${gl.visible?.[2]} (grown ${gl.visible?.[3]} times), transparent things ${gl.alphaEntities?.[0]} (grown ${gl.alphaEntities?.[1]})`,
+          grew.ok && gl.visible?.[2] >= gl.visible?.[1] && g?.menuActive === false, { renderLists: gl });
+        await P.cmd('swimcam off');
+      },
       async freeswim() {
         // (one page, the free mode: the swim's every way in and out, as the owner plays)
         const [P] = clients;
@@ -4822,7 +4886,7 @@ async function main() {
         await P.cmd('swimcam 0 -6 2.5'); await sleep(1500); await photo('freeswim-beach-start'); await P.cmd('swimcam off');
         await P.cmd('swimmove 60');
         const shore = await until(P, 180000, (s) => swimOf(s)?.shore >= 1 && swimOf(s).mode === 'off');
-        await check('freeswim', 'swum to the beach: he stands up and walks out', shore.ok, { swim: swimOf(shore.state) });
+        await check('freeswim', 'swum to the beach: he stands up and walks out', shore.ok, { swim: swimOf(shore.state), renderLists: shore.state?.renderLists });
         await sleep(1500); await photo('freeswim-beach'); await P.cmd('swimmove 0');
         // (a quay: pushing forward against it - the walk keys toward it -, he climbs it; seen from his right)
         await P.cmd(`swimtp ${SWIM.quay.join(' ')}`); await sleep(2000); await P.cmd(`swimface ${SWIM.quayHeading}`);

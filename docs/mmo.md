@@ -349,7 +349,12 @@ put on the runway as the GARAGE does), `aircraftinput <throttle> <pitch> <roll> 
 `aircraftfire`, `aircraftseen` (the smoothness count of the copies seen), its state under `aircraft`; the draw distance's (`src/extras/orthros_render.cpp`): `render lod|island|neo|alpha|budget
 <value>`, `view <x y z> <tx ty tz>|off` (the camera fixed there), its state under `render` ({ drawDistance, lodScale,
 lodMultiplier, island, farClip, fogStart, weather, streaming: { used, available, requested }, view, msaa, ps2Alpha,
-colourFilter, motionBlur, neo });
+colourFilter, motionBlur, neo }) and its lists under `renderLists` ({ visible, offscreen: [now, most, capacity, times
+grown] — CRenderer's view lists —; sorted, alphaEntities, alphaUnderwater, alphaAtomics, alphaBoat: [capacity, times grown]
+— the sorted lists of transparent things —: `revc-orthros-ini-visible.patch`, they grow as a view asks more); the ini
+file's (`src/core/re3.cpp`): `initest old|keys|badbindings|garbage|big|truncated|range` (a made reVC.ini read and written
+as the game does, twice, its result checked, the player's own file put back), its result under `iniTest` ({ case, ok,
+runs, ms, detail });
 the garage's (any player's, `src/extras/orthros_garage.cpp`): `garagemenu`, `garagepick <model>`, `garagecolour`,
 `garagespawn [model]` (its views, tabs and orders through `key V`, `key TAB`, `key S`
 and the mouse), its state under `garage` ({ open, listOpen, rows, vehicles, selected, keyed (the selection framed: the
