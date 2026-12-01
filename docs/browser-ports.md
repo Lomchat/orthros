@@ -1322,6 +1322,11 @@ icons; the text renderer's token at a string's end read right) on top of `-plus-
 files from `build/2026-11-30-r32-vext-rest3/`. Checked as built (640 x 360): `freephoto` 11/11 on a second run (the first's W moved the
 camera 3 cm in the frames it got), `freesaves` 16/16.
 
+`revc-web-e312f97-plus-r34` adds `revc-orthros-story-save-anywhere.patch` (the story's pause menu's "Save Game" — the
+free mode's own entry —, refused in a mission, with stars, in a vehicle, indoors, in a fade; the player back at his
+place, the save files' format unchanged) on top of `-plus-r33`'s (2026-12-01); no change to the version's files. Checked
+as built (640 x 360): `storysaveanywhere` 9/9, `freesaves` 16/16.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -1847,7 +1852,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r33` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r34` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
