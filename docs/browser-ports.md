@@ -1416,6 +1416,13 @@ joins to the city, the game's boats' nodes their land covers switched off, the s
 pause menu map's extent from data, a streamed collision past 55,000 bytes read in place, the limits they need), with
 `build/2026-12-01-r45-islands/` (`islands.json`, models 8000-8179).
 
+`revc-orthros-islands-traffic.patch` (2026-12-02, not yet a release: after `-plus-r47`'s forty-eight patches, checked on
+a fresh copy of the pinned sources; first written after `-plus-r46`'s) gives the islands their traffic ("The islands",
+**Traffic**): the random cars made out of sight near the player within the range they are removed past (36 m), not on
+its edge — on it, none was ever made —, and their place drawn among the car nodes within reach of the player, not among
+the whole map's; the debug state's `traffic` (the random vehicles, the number wanted, how far). No change to the
+version's files.
+
 `revc-orthros-vext-tuning.patch` (2026-11-30) applies after `-plus-r27`'s twenty-nine patches (checked on a fresh copy
 of the pinned sources; first written over `-plus-r25`'s, rebased on the more cars' and the new weapons' — their
 `MODELINFOSIZE` and its own, 7100): Vice Extended's tuning ("Vice Extended's tuning" below), under its own macro
@@ -4339,12 +4346,35 @@ This folder needs the engine with `revc-orthros-islands.patch` (an older one has
 neither its zones nor its paths' joins), and the engine with it reads an older folder as before (no `ZONES`: the game's
 menu map, no island).
 
+**Traffic** (`revc-orthros-islands-traffic.patch`, 2026-12-02). `-plus-r46` as built gave no car near the player on
+Brooks Town, the Everglades and the estate (`freeislands` 20/23): each counter of `CCarCtrl::GenerateOneRandomCar`'s ends
+(a test build's) showed none made there after the drive on Oleta, the budget not in cause (one random vehicle of the
+3.6 wanted). The game makes a random car in two ways, a frame each: ahead, on screen, 100 to 120 m off, on a road whose
+way to the player is under 150 m (`TestCoorsCloseness`); or out of sight to his side or behind, at the edge of the 40 m
+range such a car is removed past — and none was ever made there: the one driving towards him is put 2 m along its road
+from the crossing, past 40 m, and removed at once, the one driving away removed for that. A player who sees no road
+ahead — the camera left looking down after a drive, a sparse network whose few roads at 110 m wind (on Brooks Town 6 of
+8 more than 150 m away by road), a wall — got no traffic at all, in the city as well. And the place was drawn among the
+whole map's 4,394 car nodes, 500 tries: where the network round the player is sparse, its few links crossing the
+circle were seldom found. Now, under `ORTHROS_EXTRAS`: the car out of sight made at 36 m, within the range (the one
+driving towards the player comes, as meant), and the tries among the car nodes within reach only (the same draw — each
+node within reach as likely —, found every time). The number of random cars wanted is the game's (the road density round
+the player times his zone's cars, by the settings'): only where they are made changes. The debug state's `traffic`
+gives the random vehicles, the number wanted and how far they are (within 40 m, 120 m, beyond).
+
+Measured by `freeislands` (vehicles moving within 120 m, read every 2 s for 30 s; the drive on Oleta first, the camera
+left looking down as at `-plus-r46`'s failures), `-plus-r47` + the patch, 4 runs of 4 at 25/25 — at least two moving
+within 120 m on each island with roads at each run; on average Oleta 2.5, Brooks Town 2.4, the Everglades 2.5, the
+estate 4.4 (Gun Cay, no road: boats around in one run of four, pedestrians in each). Ocean Drive (by the Ocean View
+hotel, before the drive): 3.3 on average (2.5 to 4.2), against 2.6 without the patch (2.5 to 2.9, five runs of
+`-plus-r46` and `-plus-r47`) — the number of random cars wanted the same, the ones out of sight now made too: they
+come by nearer. `freesaves` 17/17. Photos in `data/proof/vice-city-islands-traffic-2026-12-02/`.
+
 **Checks** (2026-12-01, the engine `-plus-r45` + `revc-orthros-islands.patch`, the folder `2026-12-01-r45-islands` over
 the live version; photos in `data/proof/vice-city-islands-2026-12-01/`): `freeislands` — each island reached
 (`landtp`), its zone and name shown, its population's zone (Oleta TOUR1, Brooks Town AIRPORT, the Everglades DOCKS, Gun
-Cay BEACH1, the estate RICH1), pedestrians and cars near and moving (Gun Cay: pedestrians, no road; Brooks Town's traffic sparse — its dirt loops
-few among the 4,394 car nodes the game draws 500 at random from to place a car, `GenerateCarCreationCoors`, as its
-own quiet corners —: a car moving within 120 m in 3 runs of 4, in 5 minutes), a car driven on
+Cay BEACH1, the estate RICH1), pedestrians and cars near and moving (Gun Cay: pedestrians, no road; then, after
+`-plus-r46`, no car near on three islands: **Traffic** below), a car driven on
 Oleta at 49 km/h, both safe houses' save points walked into and the game saved in each (the garage's car makes the
 game's cheat warning come first, as for any cheat), the Oleta house's icon on the radar, every safe house's icon on the
 pause menu's map (22), the teleport's map with the islands' houses (62 markers); `islands` (two players, the shared

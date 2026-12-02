@@ -4207,7 +4207,8 @@ async function main() {
         // (the islands — orthros_zones.h, tools/re3/mods/islands.json —: alone, in the free mode; their data read (zones,
         // joins, the scenes' path nodes after the game's), the pause menu's map grown to them; each of ISLANDS taken in
         // turn (tp to a road of it, a trail on Gun Cay): its zone's name and the game's zone its population is, the ground
-        // under the player, then pedestrians and cars near, moving (cars only where there are roads), photographed with
+        // under the player, then pedestrians and cars near, moving (cars only where there are roads: two or more, then the
+        // vehicles moving within 120 m read for 30 s — the city's on Ocean Drive first, to compare), photographed with
         // the radar; a car driven on Oleta's road (W held: its speed); its two safe houses' save points walked into — the
         // game's save screen —, the game saved in each; their icons on the radar and on the pause menu's map; the
         // teleport's map with them (9))
@@ -4222,6 +4223,25 @@ async function main() {
           { islands: d });
         await check(S, 'the pause menu\'s map grown to the islands (its transform from islands.dat)', read.ok && Math.abs(d.menuMap[1] - 0.0218) < 0.002,
           { menuMap: d?.menuMap });
+        // (the traffic: the vehicles moving within 120 m — the debug state's cars, boats among them —, read every 2 s; the
+        // city's on Ocean Drive first, to compare — ISLANDS_CITY=0: not —; at each island at least ISLANDS_CARS of them)
+        const TR = (s) => s?.traffic ?? null;
+        const sample = async (ms) => {
+          const n = [];
+          for (const end = Date.now() + ms; Date.now() < end;) { n.push(I(await P.read())?.cars?.[1] ?? 0); await sleep(2000); }
+          return { mean: +(n.reduce((a, b) => a + b, 0) / Math.max(1, n.length)).toFixed(2), max: Math.max(0, ...n), reads: n.length };
+        };
+        const CARS = Number(process.env.ISLANDS_CARS ?? 2);
+        if (process.env.ISLANDS_CITY !== '0') {
+          const ocean = [233.5, -1278.4, 12.1];
+          await P.cmd(`landtp ${ocean[0]} ${ocean[1]} ${ocean[2]}`);
+          await until(P, 120000, (s) => distance(vec(I(s)?.pos), ocean) < 15);
+          await sleep(20000);
+          const city = await sample(30000), st = await P.read();
+          await photo('islands-city-ocean-drive');
+          await check(S, `the city on Ocean Drive, measured: ${city.mean} vehicles moving within 120 m on average (at most ${city.max})`, true,
+            { sample: city, traffic: TR(st), zone: I(st)?.zone });
+        }
         for (const [id, key, at, roads] of ISLANDS.filter((x) => (process.env.ISLANDS ?? 'oleta,brooks,everglades,guncay,estate').split(',').includes(x[0]))) {
           await P.cmd(`landtp ${at[0]} ${at[1]} ${at[2] + 1}`);
           const there = await until(P, 180000, (s) => I(s)?.zone === key && I(s)?.ground > 0 && distance(vec(I(s)?.pos), at) < 12);
@@ -4229,9 +4249,11 @@ async function main() {
             { islands: I(there.state) });
           await sleep(4000); await photo(`islands-${id}-arrival`);
           // (still there: a player killed meanwhile wakes at a hospital in town, its people counted instead)
-          const life = await until(P, Number(process.env.ISLANDS_WAIT ?? 300000), (s) => I(s)?.zone === key && I(s)?.peds?.[1] > 0 && (!roads || I(s)?.cars?.[1] > 0));
-          await check(S, `${id}: pedestrians${roads ? ' and cars' : ''} near, moving, the player still there`, life.ok,
-            { peds: I(life.state)?.peds, cars: I(life.state)?.cars, near: I(life.state)?.near, zone: I(life.state)?.zone, pos: I(life.state)?.pos });
+          const life = await until(P, Number(process.env.ISLANDS_WAIT ?? 300000), (s) => I(s)?.zone === key && I(s)?.peds?.[1] > 0 && (!roads || I(s)?.cars?.[1] >= CARS));
+          const traffic = await sample(30000); // (where there is no road: the boats around)
+          await check(S, `${id}: pedestrians${roads ? ` and ${CARS}+ vehicles` : ''} near, moving, the player still there (then ${traffic.mean} vehicles moving on average, at most ${traffic.max})`, life.ok,
+            { peds: I(life.state)?.peds, cars: I(life.state)?.cars, near: I(life.state)?.near, zone: I(life.state)?.zone, pos: I(life.state)?.pos,
+              sample: traffic, traffic: TR(life.state) });
           await sleep(2000); await photo(`islands-${id}-life`);
           if (id === 'oleta' && !process.env.ISLANDS_NO_DRIVE) {
             let inCar = { ok: false };

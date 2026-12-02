@@ -1,0 +1,142 @@
+diff --git a/src/control/CarCtrl.cpp b/src/control/CarCtrl.cpp
+index f5d24989..f2f270a9 100644
+--- a/src/control/CarCtrl.cpp
++++ b/src/control/CarCtrl.cpp
+@@ -86,6 +86,15 @@
+ #define MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN (100.0f)
+ #define REQUEST_ONSCREEN_DISTANCE ((ONSCREEN_DESPAWN_RANGE + MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN) / 2)
+ #define OFFSCREEN_DESPAWN_RANGE (40.0f)
++#ifdef ORTHROS_EXTRAS
++// (a car made out of sight near the player, to his side or behind: within the range it is removed past, not on its edge —
++// made on it, the one driving towards him was put 2 m further, past it, and removed at once, the one driving away removed
++// for that: none was ever made there, and a player whose view shows no road far ahead — a sparse network, the camera
++// looking down — got no traffic at all)
++#define OFFSCREEN_SPAWN_DISTANCE (OFFSCREEN_DESPAWN_RANGE - 4.0f)
++#else
++#define OFFSCREEN_SPAWN_DISTANCE OFFSCREEN_DESPAWN_RANGE
++#endif
+ #define EXTENDED_RANGE_DESPAWN_MULTIPLIER (1.5f)
+ 
+ bool CCarCtrl::bMadDriversCheat;
+@@ -211,7 +220,7 @@ CCarCtrl::GenerateOneRandomCar()
+ 			/* Kinda not within camera angle. */
+ 			angleLimit = 0.707f; /* 45 degrees */
+ 			invertAngleLimitTest = false;
+-			preferredDistance = OFFSCREEN_DESPAWN_RANGE;
++			preferredDistance = OFFSCREEN_SPAWN_DISTANCE;
+ 			break;
+ 		}
+ 	}else if (fPlayerVehicleSpeed > 0.4f){ /* 72 km/h */
+@@ -240,7 +249,7 @@ CCarCtrl::GenerateOneRandomCar()
+ 			/* Kinda not within camera angle. */
+ 			angleLimit = 0.707f; /* 45 degrees */
+ 			invertAngleLimitTest = false;
+-			preferredDistance = OFFSCREEN_DESPAWN_RANGE;
++			preferredDistance = OFFSCREEN_SPAWN_DISTANCE;
+ 			break;
+ 		}
+ 	}else if (fPlayerVehicleSpeed > 0.1f){ /* 18 km/h */
+@@ -269,7 +278,7 @@ CCarCtrl::GenerateOneRandomCar()
+ 			/* Kinda not within camera angle. */
+ 			angleLimit = 0.707f; /* 45 degrees */
+ 			invertAngleLimitTest = false;
+-			preferredDistance = OFFSCREEN_DESPAWN_RANGE;
++			preferredDistance = OFFSCREEN_SPAWN_DISTANCE;
+ 			break;
+ 		}
+ 	}else{
+@@ -291,7 +300,7 @@ CCarCtrl::GenerateOneRandomCar()
+ 			/* Kinda not within camera angle. */
+ 			angleLimit = 0.707f; /* 45 degrees */
+ 			invertAngleLimitTest = false;
+-			preferredDistance = OFFSCREEN_DESPAWN_RANGE;
++			preferredDistance = OFFSCREEN_SPAWN_DISTANCE;
+ 			break;
+ 		}
+ 	}
+diff --git a/src/control/PathFind.cpp b/src/control/PathFind.cpp
+index 9566ed6a..52d196e4 100644
+--- a/src/control/PathFind.cpp
++++ b/src/control/PathFind.cpp
+@@ -1614,8 +1614,26 @@ CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dirY, fl
+ 	if(m_numCarPathNodes == 0)
+ 		return false;
+ 
++#ifdef ORTHROS_EXTRAS
++	// (the tries among the nodes within reach of the spawn distance only, not among all the map's: the same draw — a
++	// node within reach, each as likely —, but where they are few — a sparse network, far from the city's grid — the
++	// 500 tries among the whole map's 4,000 found none most times)
++	static int16 nearNodes[NUM_PATHNODES];
++	int32 numNear = 0;
++	const float reach = Max(spawnDist + 70.0f, spawnDist * 1.7f);
++	for(i = 0; i < m_numCarPathNodes; i++)
++		if((!m_pathNodes[i].bDisabled || ignoreDisabled) && Abs(m_pathNodes[i].GetX() - x) < reach && Abs(m_pathNodes[i].GetY() - y) < reach &&
++		   Distance2D(m_pathNodes[i].GetPosition(), x, y) < reach)
++			nearNodes[numNear++] = i;
++	if(numNear == 0)
++		return false;
++#endif
+ 	for(i = 0; i < 500; i++){
++#ifdef ORTHROS_EXTRAS
++		node1 = nearNodes[(CGeneral::GetRandomNumber()>>3) % numNear];
++#else
+ 		node1 = (CGeneral::GetRandomNumber()>>3) % m_numCarPathNodes;
++#endif
+ 		if(m_pathNodes[node1].bDisabled && !ignoreDisabled)
+ 			continue;
+ 		dist1 = Distance2D(m_pathNodes[node1].GetPosition(), x, y);
+diff --git a/src/extras/orthros_zones.cpp b/src/extras/orthros_zones.cpp
+index f8f2424b..2da8aba8 100644
+--- a/src/extras/orthros_zones.cpp
++++ b/src/extras/orthros_zones.cpp
+@@ -12,6 +12,9 @@
+ #include "Vehicle.h"
+ #include "mmo_internal.h"
+ #include "Streaming.h"
++#include "CarCtrl.h"
++#include "Camera.h"
++#include "IniFile.h"
+ 
+ // (the game's: CRadar's MENU_MAP_* — Radar.h)
+ float gfMenuMapWidthScale = 1.112f;
+@@ -217,6 +220,26 @@ Debug(void)
+ 	                        carNodes, pedNodes, peds, pedsMoving, cars, carsMoving, speed, here.x, here.y, here.z, found ? ground : -1000.0f,
+ 	                        gfMenuMapLeftOffset, gfMenuMapTopOffset, gfMenuMapWidthScale, gfMenuMapHeightScale,
+ 	                        OrthrosMods::NumListed(OrthrosMods::LIST_ZONES), OrthrosMods::NumListed(OrthrosMods::LIST_PLACES));
++	// (the random traffic, CCarCtrl::GenerateOneRandomCar's: the random vehicles there are and the number it wants — the
++	// road density round the player times his zone's cars, by the settings' —, the random vehicles within 40 m, 120 m and
++	// beyond, boats among them)
++	CZoneInfo zi;
++	CTheZones::GetZoneInfoForTimeOfDay(&here, &zi);
++	const CPlayerInfo &pi = CWorld::Players[CWorld::PlayerInFocus];
++	int32 near40 = 0, near120 = 0, far = 0, boats = 0;
++	for (int32 i = 0; i < CPools::GetVehiclePool()->GetSize(); i++) {
++		CVehicle *v = CPools::GetVehiclePool()->GetSlot(i);
++		if (v == nil || v->GetStatus() == STATUS_PLAYER || v->VehicleCreatedBy != RANDOM_VEHICLE)
++			continue;
++		const float d = (v->GetPosition() - here).Magnitude2D();
++		boats += v->IsBoat();
++		(d < 40.0f ? near40 : d < 120.0f ? near120 : far)++;
++	}
++	OrthrosMmo::DebugAppend(",\"traffic\":{\"random\":%d,\"wanted\":%.1f,\"road\":%.2f,\"zoneCars\":%d,\"max\":%d,\"parked\":%d,\"bands\":[%d,%d,%d],"
++	                        "\"boats\":%d,\"gen\":%.2f}",
++	                        CCarCtrl::NumRandomCars, pi.m_nTrafficMultiplier * CCarCtrl::CarDensityMultiplier * CIniFile::CarNumberMultiplier,
++	                        pi.m_fRoadDensity, zi.carDensity, CCarCtrl::MaxNumberOfCarsInUse, CCarCtrl::NumParkedCars, near40, near120, far, boats,
++	                        TheCamera.GenerationDistMultiplier);
+ }
+ 
+ int32
+diff --git a/src/extras/orthros_zones.h b/src/extras/orthros_zones.h
+index dbf0e68a..84769945 100644
+--- a/src/extras/orthros_zones.h
++++ b/src/extras/orthros_zones.h
+@@ -51,7 +51,8 @@ namespace OrthrosZones
+ 	const char *ZoneKey(int32 i);
+ 	// The debug state (?mmotest): "islands" — the zones and joins read, the zone the player is in (its key, the game's
+ 	// zone its population is), the paths' nodes (the game's and the scenes', cars' and pedestrians'), the nodes, the
+-	// pedestrians and the cars near the player (moving ones too), the ground under him.
++	// pedestrians and the cars near the player (moving ones too), the ground under him; "traffic" — the random vehicles
++	// there are and the number the game wants there (CCarCtrl::GenerateOneRandomCar's), how far from the player.
+ 	void Debug(void);
+ 	// The test commands (?mmotest, any mode — the free mode's too): "landtp <x> <y> <z>", the player put on the ground
+ 	// there (its collision loaded first).
