@@ -1410,6 +1410,12 @@ actions — a comma missing in `iniControllerActions`: the last read past the li
 the settings' file read and written whatever it holds; a view's lists growing when full instead of the islands' 5,000)
 on top of `-plus-r46`'s (2026-12-02); no change to the version's files. Checked as built: `freeini` 11/11, `freelists` 9/9, `freesaves` 17/17.
 
+`revc-web-e312f97-plus-r48` adds `revc-orthros-islands-traffic.patch` (the off-screen car made at 36 m, inside the
+40 m it is removed at — it never lived —, the random draws among the nodes in the player's reach: the islands' sparse
+roads served, the city a little busier near the player) on top of `-plus-r47`'s (2026-12-02); no change to the
+version's files. Checked as built: `freeislands` 22/25 at 0-1 fps (Brooks Town: 2 cars there, none moving in the
+sampled window; the Everglades and the estate none near — the session's four passes 25/25 each), `freesaves` 17/17.
+
 `revc-orthros-islands.patch` (2026-12-01, not yet a release: after `-plus-r45`'s patches, checked on a fresh copy) adds
 the islands ("The islands": Extended Features' new lands — their zones, names and population from data, their paths'
 joins to the city, the game's boats' nodes their land covers switched off, the saves holding the game's nodes only, the
@@ -2160,7 +2166,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r47` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r48` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
