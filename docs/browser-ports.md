@@ -1405,6 +1405,11 @@ style, the menu map widened; the limits raised: models 8,300, buildings 13,000, 
 `freeislands` 20/23 (no car near the player on Brooks Town, the Everglades and the estate: their traffic, sparse, given
 back), `freesaves` 17/17, `freevehicles` 12/12.
 
+`revc-web-e312f97-plus-r47` adds `revc-orthros-ini-visible.patch` (the bindings' names one short since Vice Extended's
+actions — a comma missing in `iniControllerActions`: the last read past the list at every save and start — put right,
+the settings' file read and written whatever it holds; a view's lists growing when full instead of the islands' 5,000)
+on top of `-plus-r46`'s (2026-12-02); no change to the version's files. Checked as built: `freeini` 11/11, `freelists` 9/9, `freesaves` 17/17.
+
 `revc-orthros-islands.patch` (2026-12-01, not yet a release: after `-plus-r45`'s patches, checked on a fresh copy) adds
 the islands ("The islands": Extended Features' new lands — their zones, names and population from data, their paths'
 joins to the city, the game's boats' nodes their land covers switched off, the saves holding the game's nodes only, the
@@ -2148,7 +2153,7 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r46` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r47` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
