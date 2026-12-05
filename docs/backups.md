@@ -65,6 +65,7 @@ Restoring:
 
 Integrity: `tools/backup.sh check` (the repository's structure and a 1 % sample of the data, a minute or two);
 `check --full` reads all of it. A run killed in the middle leaves a stale lock: `tools/backup.sh restic unlock`.
+The nightly run does it itself before the retention (a lock left on 2026-12-01 blocked the prune until 2026-12-05).
 
 ## Limits — what this does not protect against
 

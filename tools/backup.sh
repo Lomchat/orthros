@@ -152,7 +152,9 @@ case $cmd in
     need_root; need_repo; note=''
     while [ $# -gt 0 ]; do case $1 in -m) note=$2; shift 2 ;; *) die "snapshot: unknown option $1" ;; esac; done
     snapshot manual "$note" ;;
-  daily) need_root; need_repo; snapshot daily; forget ;;
+  # (unlock first: a restic command killed mid-run leaves its lock, and forget's prune needs the repository to itself;
+  # unlock only removes locks whose process is gone, never a live command's)
+  daily) need_root; need_repo; snapshot daily; restic unlock; forget ;;
   list) need_repo; restic snapshots --host "$HOST" ;;
   diff) need_repo; [ $# -eq 2 ] || die "usage: diff <a> <b>"; restic diff "$(snap_id "$1")" "$(snap_id "$2")" ;;
   find) need_repo; [ $# -ge 1 ] || die "usage: find <pattern>"; restic find --host "$HOST" "$@" ;;
