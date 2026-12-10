@@ -12,11 +12,13 @@
 // The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
 // beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz. Both archives (given, or downloaded) are
 // put in place before the release: a release in place always has them (a second run stops at "installed already").
+// The game's texts in other languages than its English (lock.json `languages`: Mojang's lang files, with ViaBackwards'
+// English texts of newer keys mapped back — lang.mjs) go in as app/lang/<locale>.json, listed in its config.json.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
-//     [--renderer-sources <tar.gz>]
+//     [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>]
 //   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
-//     [--sources <tar.gz>] [--renderer-sources <tar.gz>]       (build.sh gives the archives it has)
+//     [--sources <tar.gz>] [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>]   (build.sh gives the archives it has)
 //
 // An installed release is left as it is (its id is new for a new release).
 import { execFileSync } from 'node:child_process';
@@ -26,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { installLanguages } from './lang.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -81,6 +84,9 @@ try {
       applied.push({ why: p.why, matches: count });
     }
   }
+  // (the game's texts in other languages: app/lang/, before the brotli copies)
+  const languages = lock.languages ? installLanguages(app, { langLock: lock.languages, viaBackwardsJar: arg('--viabackwards-jar') }) : null;
+  for (const f of languages?.files ?? []) if (!files.includes(f)) files.push(f);
   let raw = 0, br = 0;
   for (const f of files) {
     if (!/\.(js|json|html|css|wasm|svg|txt)$/.test(f) || f.endsWith('.map')) continue;
@@ -90,7 +96,7 @@ try {
   }
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
-  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, installed: new Date().toISOString() };
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(languages ? { languages: languages.release } : {}), installed: new Date().toISOString() };
   // (the pinned sources, for reference and the licence, and the renderer's: data/engines/src/ — in place first)
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },

@@ -34,7 +34,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway; their page (`play.html`, `play.js`, `style.css`) | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256), `install-engine.mjs`, `check.mjs` (browser check) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; the game's language files), `install-engine.mjs`, `lang.mjs` (the game's texts in other languages, put in a release), `check.mjs` (browser check) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network) | no |
@@ -4624,6 +4624,36 @@ servers in its multiplayer list.
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
   Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
   (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
+- **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
+  installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
+  `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the client's
+  version (26.1, its data) with the servers' (26.3) over it — each followed from its version's JSON (piston-meta, by
+  its SHA-1) to the version's asset index to the object (resources.download.minecraft.net; SHA-1 and SHA-256 pinned) —,
+  plus what ViaBackwards (on the servers) turns into English for a 26.1 client: a key of 26.2 or 26.3 becomes its
+  English text in what the client receives, so that text is mapped back to the locale's text of the key, and its names
+  of the new items (`vb.item.<id>`, a translate with an English fallback) to the locale's name of the item
+  (`translation-mappings.json` of its plugin jar, version and SHA-256 pinned: the servers' own jar with
+  `--viabackwards-jar`, else that release downloaded; a new ViaBackwards or server version, a new pin). French: 9,565
+  texts, 634 KB (106 KB in brotli), fetched once by a player from this site, never from another. The release's
+  `config.json` lists its languages (`supportedLanguages`), which `clientConfig` passes to the client: Options >
+  Language ("Français (France)", "English (United States)"); the default is the Orthros page's language
+  (`src/web/lang.js`: the visitor's flags, else the browser's) as a locale the release has (client-patch.js: fr →
+  `fr_fr`), else English. The client (its src-patch `french-game-data`, `src/gameLanguage.ts`) lays the player's table
+  over its English (minecraft-data's en_us) in every version's data, in place — as the client restores a version's
+  data (`shims/minecraftData.ts`) and again once the table is loaded (`connect.ts` `loadMinecraftData`) —, so that what
+  reads it follows: chat, join and death messages, titles, container names, boss bars (chatUtils, prismarine-chat, the
+  inventory's titles), and the names of items, blocks, entities, effects, enchantments and biomes, rewritten from their
+  keys (an item's own key, else its block's; a wall banner's its banner's; Bad Luck is `effect.minecraft.unluck`): the
+  hotbar's name, tooltips, the recipe guide and its search, the enchanting table, the effect boxes (which showed the
+  effect's id, `MiningFatigue`). The death screen's title and buttons are the game's (`deathScreen.title`,
+  `deathScreen.respawn`, `deathScreen.titleScreen`: "Vous êtes mort(e) !", "Ressusciter", "Menu principal"). The
+  locale goes to the server in the game's form (`fr_fr`, where the client sent `fr-FR`), from the configuration
+  state's Client Information on (the protocol library sent `en_us` there; `webFeatures.ts`); a change in Options applies
+  at once and is sent. The interface's font is the game's, Mojangles, for its `minecraft` family too (both inlined in
+  the CSS: no text drawn before the font): Minecraftia, its former face, has no é, è, É, À, Ê, Œ or ’, which then
+  came from a system font in the middle of a word; Mojangles has every character of the French file but four arrows.
+  Left: the client's own interface (menus, options, pause screen) is English; 12 French texts put their arguments in
+  another order (`%2$s … %1$s`), which the chat's positional arguments must follow (text components).
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on
