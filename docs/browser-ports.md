@@ -4517,6 +4517,29 @@ servers in its multiplayer list.
   the name in the inventory's tooltip, purple and italic as in the game (src-patch 0002: `getItemLoreLines` fills the
   tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is
   hidden (the game shows it only with its advanced tooltips).
+  Combat plays as vanilla's client does (the combat-feel source patch, 2026-12-10): the attack strength
+  (`src/mineflayer/attackStrength.ts`, `combat.ts`: 20 / the `attack_speed` attribute the server syncs with the held
+  item's modifiers — a sword 12.5 ticks —, restarted by an attack, a swing at air and another item in the hand) is drawn
+  under the crosshair or right of the hotbar (Options > Interface: Attack Indicator, `options.attackIndicator`;
+  `icons.png`'s sprites, the art of the later ones), its full sprite over a living entity; the crosshair shows in first
+  person only (in spectator mode only over a container) and inverts the world under it — put beside `#ui-root`, whose
+  scale transform makes a stacking context, with `mix-blend-mode: exclusion`, which is the game's ONE_MINUS_DST_COLOR,
+  ONE_MINUS_SRC_COLOR blend —, and the client's item-use bar under it is gone. The server's sprint stop after a sprint
+  hit reaches the player's sprint state; the sprint comes back while the sprint key is held (a W-tap with Ctrl held
+  sprint-hits again), a double-tapped one ends; a hit on a player or a vehicle slows the attacker (×0.6) and stops the
+  sprint on the client too (vanilla's hurtClient). mineflayer-mouse's patch: one swing per press at air or in
+  adventure/spectator mode, 10 ticks of miss delay after a swing at air outside creative, a block that does not break
+  swung at every tick. The arm swing lasts the game's 6 ticks (shorter with Haste or Conduit Power, longer with Mining
+  Fatigue, or the item's `swing_animation`), and a held one (mining) makes the game's short half swings (renderer patch,
+  `src/three/handSwing.ts`). Getting hurt tilts the camera as vanilla's bobHurt does (from the hit's side given by
+  `hurt_animation`, -sin(f⁴π)·14° over 10 ticks, one state that `hurt_animation`, `damage_event` and a health drop each
+  set again; Options > Interface: Damage Tilt), with its death roll; a creative player gets the explosion knockback the
+  server sends (mineflayer's physics left it out). Checked on FC2M2 (headless, 3 fps): a swing at air sets the miss delay
+  (10) and draws the indicator's bar; the crosshair inverts the canvas under it (a (204,204,255) particle under its white
+  line comes out (51,51,0)) and is gone in third person; the Hotbar indicator sits 6 GUI pixels right of the hotbar, 2
+  above the bottom; a player hurt with `hurt_animation` yaw -26.6° tilts about the axis (0.45, 0, 0.89) of the camera
+  (measured ratio 0.52 for tan 26.6° = 0.50), yaw -0.1° a pure roll, over about 300 ms. The sprint stop, the W-tap and
+  the hit's slowdown are covered by the client's unit tests (`combat.test.ts`) only: the test players spawned apart.
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
