@@ -49,7 +49,7 @@ try {
   };
   /** From the client's main menu, its multiplayer list, then Join on the version's first server (the list's last Join). */
   const join = async (page) => {
-    const frame = await (async () => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => x.url().includes('/app/index.html')); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); })();
+    const frame = await (async () => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); })();
     await frame.getByText('Multiplayer', { exact: true }).first().click({ timeout: 90000 });
     await frame.getByText('Join', { exact: true }).last().click({ timeout: 30000 });
   };
