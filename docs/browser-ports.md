@@ -4604,8 +4604,8 @@ servers in its multiplayer list.
   creative no breaking with a sword, the trident, the mace or the debug stick (`Item.canDestroyBlock`; a stack's own
   `tool` component decides); in adventure breaking what the held item's `can_break` allows and a placement predicted on
   what its `can_place_on` allows (`src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags`
-  packet, state properties; a predicate on block entity data matches nothing here). The middle click picks the block
-  targeted. Not done: the spear's own attack range (`attack_range`), the ender dragon's parts (its whole box is
+  packet, state properties; a predicate on block entity data matches nothing here), the block's outline shown in
+  adventure only where one of them allows (`shouldRenderBlockOutline`). The middle click picks the block targeted. Not done: the spear's own attack range (`attack_range`), the ender dragon's parts (its whole box is
   targeted), the tooltip's `item.canBreak` / `item.canPlace` lines. `src/mineflayer/targeting.test.ts` (vitest).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
