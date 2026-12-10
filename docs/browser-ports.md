@@ -5047,6 +5047,33 @@ no account of the game's publisher — single player (a signed-in player's priva
   hand, the off hand, a map without data; then, on a local 26.1.2 vanilla server, the player's off-map marker whole on
   the held map's right edge, the held map's colours still over its paper's inner area, a framed map in front of its
   frame (a banner's name past an edge was not seen in the browser: the banner could not be marked in that run).
+- **Liquids and block tints** (renderer patch, `patches/minecraft-renderer.patch` of the client's tree, both meshers —
+  the JS one and the WebAssembly one's JS half — from one module each, `src/mesher-shared/liquidGeometry.ts` and
+  `blockColors.ts`, as vanilla 26.1 builds them, read from its own classes): water and lava have vanilla's corner
+  heights (weighted average of the neighbours, a falling or source block 8/9), the still texture on a level surface and
+  the flowing one turned along the flow elsewhere (FlowingFluid.getFlow), the flowing texture's upper half on the sides
+  (water's overlay against glass, ice, slime, honey, copper grates, leaves), faces hidden by the neighbour's shape or a
+  waterlogged block's own, back faces where vanilla has them, flat light (the cell and the one above) and vanilla's
+  shading — the mesher was faster for it (a section, JS mesher: ocean 96 → 34 ms, river 14 → 11 ms, forest 31 → 31 ms;
+  the WebAssembly path's JS half: ocean 22 → 11 ms, forest 21 → 21 ms, measured 2026-12-10 in Node on synthetic
+  worlds). Tints follow vanilla's BlockColors: grass, foliage, dry foliage (leaf litter) and water (water cauldrons too)
+  by biome, spruce/birch leaves, lily pad, stems by age, attached stems and redstone constant, anything else white (lava
+  and powder snow cauldrons, cherry, azalea and pale oak leaves were green), blended over the 5x5 columns around the
+  block with vanilla's integer arithmetic, swamp grass by vanilla's noise (checked against the game's own class), dark
+  forest grass by its modifier. Each biome's colours come from the server's registry (its `registry_data`, which the
+  world view hands the meshers at the start: `biomeRegistry`; their ids are the server's — FC2M2's 26.3 has two biomes
+  more than the client's 26.1, dappled_forest and sulfur_caves, and every biome after them had the wrong id in the
+  meshers, so the wrong colours), else from `biomeColorTable.ts`, generated from 26.1's colormaps and biomes and 26.3's
+  biomes by `tools/minecraft/biome-colors.mjs` (Mojang's jars, `lock.json` `biomeColors`; nothing fetched by a player).
+  The releases before 1.18 (minecraft-data's lists, no registry before 1.16.2) name 37 biomes 26.1 does not have: each
+  takes the colours, overrides and grass modifier of the biome that replaced it (swamp_hills a swamp's noise,
+  badlands_plateau the badlands' grass, deep_warm_ocean warm water…) with its own climate. The single player
+  (flying-squid, also at a p2p host) generates with minecraft-data's ids whatever registry it sends (its 1.21.4 one
+  misses pale_garden: every later id would move), so there the meshers keep minecraft-data's list
+  (`WorldView.biomesByServerRegistry`, set by the client's `src/index.ts`).
+  Not done: vanilla's seeded jitter of a block's biome between 4x4x4 cells (BiomeManager; the seed is not sent to the
+  meshers: blended borders follow the cells' grid), and the flowing textures stay at 16x16 in the atlas (vanilla keeps
+  them 32x32: the flowing faces show 8 texels per block where the game shows 16).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
