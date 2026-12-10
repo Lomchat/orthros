@@ -4594,19 +4594,24 @@ servers in its multiplayer list.
   entity — one missing from the plugin's list by its minecraft-data kind: the 26.x mobs (parched, copper golem, happy
   ghast, nautilus, zombie nautilus, camel husk, mannequin) could not be targeted —, vehicles, item frames, paintings, end
   crystals, falling blocks, primed TNT, interaction entities, shulker bullets and the redirectable projectiles (fireball,
-  wind charges: pick radius 1); not a spectator, an item, an arrow or another projectile, a display. Boxes are the
-  game's (`src/mineflayer/entityDimensions.ts`): each baby's own size, slimes' and magma cubes' size, phantoms' size,
-  pufferfish puffed or not, salmon variants, players' and mannequins' poses, sitting camels, a goat's long jump, digging
-  sniffers and wardens, a shulker's opening, small armor stands, an interaction entity's width and height, times the
-  scale attribute. mineflayer's own block ray and `canDigBlock` (the server's test: the block's cube within the range
-  + 1) use the same eye; the camera's eye height eases toward it, halfway each tick (`Camera.tick`). By game mode: in
-  spectator no digging, no placement prediction, no item use (the click on a block still reaches the server); in
-  creative no breaking with a sword, the trident, the mace or the debug stick (`Item.canDestroyBlock`; a stack's own
-  `tool` component decides); in adventure breaking what the held item's `can_break` allows and a placement predicted on
-  what its `can_place_on` allows (`src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags`
-  packet, state properties; a predicate on block entity data matches nothing here), the block's outline shown in
-  adventure only where one of them allows (`shouldRenderBlockOutline`). The middle click picks the block targeted. Not done: the spear's own attack range (`attack_range`), the ender dragon's parts (its whole box is
-  targeted), the tooltip's `item.canBreak` / `item.canPlace` lines. `src/mineflayer/targeting.test.ts` (vitest).
+  wind charges: pick radius 1); not a spectator, an item, an arrow or another projectile, a display. (The plugin's
+  `isEntityAttackable` list also tells minecraft-renderer which entities without a model of their own to draw as a box:
+  interaction entities and breeze wind charges stay off it, `reach.js` picks them anyway; the 26.x mobs are now drawn as
+  such boxes until they have models.) Boxes are the game's (`src/mineflayer/entityDimensions.ts`): each baby's own size,
+  slimes' and magma cubes' size, phantoms' size, pufferfish puffed or not, salmon variants, players' and mannequins'
+  poses, sitting camels, a goat's long jump, digging sniffers and wardens, a shulker's opening on a floor (its physical
+  peek; on a ceiling or a wall it grows down or sideways, and keeps the cube's size here), small armor stands, an
+  interaction entity's width and height, times the scale attribute. mineflayer's own block ray and `canDigBlock` (the
+  server's test: the block's cube within the range + 1) use the same eye; the camera's eye height eases toward it,
+  halfway each tick (`Camera.tick`). By game mode: in spectator no digging, no placement prediction, no item use (the
+  click on a block still reaches the server); in creative no breaking with a sword, the trident, the mace or the debug
+  stick (`Item.canDestroyBlock`; a stack's own `tool` component decides); in adventure breaking what the held item's
+  `can_break` allows and a placement predicted on what its `can_place_on` allows (the plugin's `adventurePlaceAllowed`
+  setting; `src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags` packet, state properties;
+  a predicate on block entity data matches nothing here), the block's outline shown in adventure only where one of them
+  allows (`shouldRenderBlockOutline`). The middle click picks the block targeted. Not done: the spear's own attack range
+  (`attack_range`), the ender dragon's parts (its whole box is targeted), the tooltip's `item.canBreak` /
+  `item.canPlace` lines. `src/mineflayer/targeting.test.ts` (vitest).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
