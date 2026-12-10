@@ -2,7 +2,7 @@
 // The game's own texts in the player's language, for the Minecraft ports' web client (docs/browser-ports.md, "Minecraft
 // ports"): Mojang's lang/<locale>.json, put in a release as app/lang/<locale>.json when it is installed
 // (install-engine.mjs; dev.sh serve for a dev build) — players' browsers get it from Orthros, never from another site.
-// The client (its src-patch french-game-data: src/gameLanguage.ts) lays the player's language over its English
+// The client (src-patches/0009-french-game-data.patch: src/gameLanguage.ts) lays the player's language over its English
 // (minecraft-data's en_us): every translatable text the server sends, and the names of items, blocks, entities, effects,
 // enchantments and biomes.
 // For each locale of lock.json `languages`:

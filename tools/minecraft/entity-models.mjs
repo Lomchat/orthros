@@ -3,7 +3,7 @@
 // from the game's own client jar: its model layers and keyframe animations (DumpModelLayers.java, by reflection — the
 // jar and its libraries fetched from Mojang's servers, each checked by its SHA-1, lock.json client.entityModels) and its
 // paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
-// of minecraft-renderer's patch, src-patches/0003-entity-models.patch): each model's texture size and part tree, its
+// of minecraft-renderer's patch, src-patches/0020-entity-models.patch): each model's texture size and part tree, its
 // cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
 // bakeJavaCube), which this script checks against the game's own baked polygons for every cube.
 // Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
