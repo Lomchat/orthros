@@ -5368,7 +5368,14 @@ no account of the game's publisher — single player (a signed-in player's priva
     line) — no world anywhere: the creation opens by itself; create a creative superflat world, play it (the loading
     screen's text read), dig a block, place one, save and quit, play it again (with `--restart`: once its server has
     stopped), both kept; then, the world deleted and the browser said to keep worlds, the list with its two tabs rather
-    than the creation, the browser's tab a list too.
+    than the creation, the browser's tab a list too. Before a client release goes live, on its build, from scratch
+    folders: `install-server.mjs --engines-dir <e>` with the dev release (`dev.sh serve`'s `engines/minecraft-web-client-dev`)
+    and the sound pack linked in `<e>`, a games folder whose manifest has `"engine": "minecraft-web-client-dev"` and a
+    `worlds` entry on free ports (`"control": 25590, "ports": [25591, 25592], "maxRunning": 1`), `systemd-run --scope -p
+    MemoryMax=6G node tools/minecraft/worlds.mjs <manifest> --games-dir <g> --engines-dir <e> --state <s> --java <Java 25>`,
+    `node src/server/server.js --port 8341 --games-dir <g> --engines-dir <e> --accounts <a> --open` and an account
+    registered there; stopped afterwards (SIGTERM: the worlds saved). 2026-12-11, the r4 candidate: passed (created and
+    joined in 18 s, played again after its server stopped in 14 s, the player 1.8 high).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and, for a
   server with `public`, the address a player types in the game itself (Java Edition), the player's name and the client's
