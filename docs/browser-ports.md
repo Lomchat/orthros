@@ -4517,6 +4517,28 @@ servers in its multiplayer list.
   the name in the inventory's tooltip, purple and italic as in the game (src-patch 0002: `getItemLoreLines` fills the
   tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is
   hidden (the game shows it only with its advanced tooltips).
+  A right click on an entity sends what the game sends (src-patch entity-interact-26-1, `src/mineflayer/entityInteract.ts`
+  replacing mineflayer-mouse's `activateEntity`): the point where the eye's ray enters the entity's box, relative to its
+  feet (the eye itself from inside the box, the box's middle when the ray no longer meets it: the entity moved since it
+  was picked) — an armour stand gives the piece of equipment at that height —; on 26.1 in
+  one `use_entity` carrying it, before 26.1 in `interact_at`, then `interact` unless the client sees the first one
+  consumed (an armour stand, with anything but a name tag in the hand, outside spectator). mineflayer-mouse sent a fixed
+  point (0.58, 0.58, 0.58) whatever was clicked, and on 26.1 a packet of the old shape that cannot be encoded: nothing
+  happened, and the client then wrote nothing more until the server timed the player out — readable-stream destroys a
+  transform whose `_transform` fails, so the first packet the serializer could not encode silenced it for good. The
+  client's patch of minecraft-protocol (`patches/minecraft-protocol@1.68.0.patch`, `src/client.js`) now drops, in the
+  play state, a packet it cannot write or read and goes on (a `warning`, not an `error`), caught in the transform itself:
+  no stream rebuilt or piped again, nothing queued around it lost, compression untouched. Its path for an unreadable
+  incoming packet had the same silence: it rebuilt the deserializer through `setSerializer`, which also replaced the
+  serializer with one piped nowhere. Test: `src/mineflayer/entityInteract.test.ts` (vitest, in a dev tree:
+  `node_modules/.bin/vitest run mineflayer/entityInteract.test.ts`; the real serializers of 26.1 and 1.21.4; it fails
+  with the former minecraft-protocol patch, and on a ray parallel to a face of a box it misses, which gave a non-finite
+  point; the client's `tsc --noEmit -p .` checks it too). Checked 2026-12-10 on FC2M2 (26.1, Paper 26.3 with ViaVersion): a guest's
+  two right clicks on a sheep (out of reach, through `activateEntity`) wrote `use_entity` with its location — (0.45, 0.14,
+  −0.01) at the feet, (0.45, 0.89, −0.18) higher —, no warning, no error, and the guest stayed connected, keep-alives
+  answered, until the browser closed 1.5 min later. Not checked in a browser: the effects in reach (an armour stand's
+  slots, a villager's trades, a boat), no such entity being in reach of the spawn, and the live world's armour stands
+  not touched.
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
