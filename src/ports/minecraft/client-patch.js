@@ -21,8 +21,48 @@
 //   code now leaves the name alone and gives the tooltip its lore lines from globalThis.__orthrosLoreLines
 //   (tools/minecraft/patches.json);
 // - its interface's scale at most the largest that fits the window, as the game's own automatic scale (320 × 240
-//   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window.
+//   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window;
+// - Orthros' parameters of its address (?username=&mcVersion=&b=, play.js) kept across the client's own reloads of its
+//   page: its pause screen's Disconnect, single player's Save and Quit and the death screen strip its address's query
+//   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
+//   (location.search = …): the reloaded client had no name — joining asked for one in a browser prompt, and the gateway
+//   refused any other spelling — and its servers lost the chosen version.
 (() => {
+  // ---------------------------------------------------------------- Orthros' parameters, kept across the client's reloads
+  // (first: the client's bundle reads its address's query as it loads. Kept in this tab's sessionStorage — the Orthros
+  // page's next frame, with a name, replaces them —, never in the client's own localStorage 'username': its name field
+  // would then be editable, and the gateway refuses another spelling)
+  /** The Minecraft version of Orthros' (its manifest) whose client this page is: /ports/minecraft/<version>/app/… */
+  const version = decodeURIComponent(location.pathname.split('/')[3] ?? '');
+  const KEEP = ['username', 'mcVersion', 'b'], storeKey = `orthros.minecraft.client.${version}`;
+  /** Orthros' parameters `search` has, as an object. */
+  const ours = (search) => { const q = new URLSearchParams(search); return Object.fromEntries(KEEP.filter((k) => q.has(k)).map((k) => [k, q.get(k)])); };
+  let kept = ours(location.search);
+  if ('username' in kept) {
+    // (the frame the Orthros page opened: its parameters, b absent included, are this tab's from now on)
+    try { sessionStorage.setItem(storeKey, JSON.stringify(kept)); } catch { /* no storage: this page's only */ }
+  } else {
+    // (a page the client opened itself — Reset App, an update, a world to load —: Orthros' parameters back in its
+    // address before anything reads it, its own parameters left as they are)
+    let stored = {}; try { stored = ours(Object.entries(JSON.parse(sessionStorage.getItem(storeKey)) ?? {})); } catch { /* none */ }
+    kept = { ...stored, ...kept };
+  }
+  /** `url`, an address the client gives its own page, with the parameters of Orthros' it dropped added back (another page's as it is). */
+  const withKept = (url) => {
+    if (url == null) return url;
+    let u; try { u = new URL(String(url), location.href); } catch { return url; }
+    if (u.origin !== location.origin || u.pathname !== location.pathname) return url;
+    const missing = new URLSearchParams(Object.entries(kept).filter(([k]) => !u.searchParams.has(k))).toString();
+    if (!missing) return url;
+    u.search = u.search.length > 1 ? `${u.search}&${missing}` : missing;
+    return u.href;
+  };
+  for (const method of ['replaceState', 'pushState']) {
+    const own = History.prototype[method];
+    History.prototype[method] = function (state, unused, url) { return arguments.length < 3 ? own.apply(this, arguments) : own.call(this, state, unused, withKept(url)); };
+  }
+  if (withKept(location.href) !== location.href) history.replaceState(history.state, '', location.href);
+
   // ---------------------------------------------------------------- an item's lore
   /** A typed NBT value (prismarine-nbt's { type, value } all the way down) as plain data; anything else as it is. */
   const simplify = (x) => {
@@ -106,8 +146,7 @@
   }).observe(document.documentElement, { childList: true, subtree: true });
 
   // ---------------------------------------------------------------- what the client fetches
-  const version = decodeURIComponent(location.pathname.split('/')[3] ?? '');
-  const chosen = new URLSearchParams(location.search).get('mcVersion');
+  const chosen = kept.mcVersion;
   const native = window.fetch.bind(window);
   const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   let statuses = null;
