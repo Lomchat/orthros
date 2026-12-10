@@ -4522,12 +4522,67 @@ servers in its multiplayer list.
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
   `pnpm build`) in a Docker container capped in memory under the project's one-compile-at-a-time lock (~1.5 min, a warm
-  store), then installed by `install-engine.mjs --dist` (release.json lists the source patches and their digests). The
-  build tree and its node_modules stay in `/tmp/orthros-scratch/mcbuild/`. A change is developed with
-  `sh tools/minecraft/dev.sh new|build|serve|stop|patch|rm <name>`: a tree of its own (a clone of the patched build
-  tree, node_modules hard-linked), built the same way (~40 s), served by a scratch Orthros server of this checkout with a
-  scratch games folder (the Minecraft version, the live servers) and the build as the release `minecraft-web-client-dev`;
-  `patch` prints the tree's changes as the next `src-patches/` file.
+  store), then installed by `install-engine.mjs --dist` (release.json lists the source patches and their digests; the
+  client's and the renderer's source archives, given by build.sh, are put in `data/engines/src/` before the release, so a
+  release in place always has them). The build tree and its node_modules stay in `/tmp/orthros-scratch/mcbuild/` (or
+  `--work <dir>`, erased at each build: only a folder under `/tmp/orthros-scratch/`, not a dev.sh one, absent, empty or
+  an earlier build tree), with the pnpm store and
+  the tools' caches (pnpm, the game's jar its worldgen data is read from). What a source build lacks besides its sources
+  is pinned (`tools/minecraft/lib.sh`): the sound map, `dist/sounds.js` of the self-host release (`lock.json`
+  `soundsMap`, its SHA-256; upstream's CI downloads it from a branch that moves), put in `generated/sounds.js` from an
+  installed release — without it the client plays no sound; the build stops without it and `install-engine.mjs` refuses
+  a client without `sounds.js`. A change is developed with
+  `sh tools/minecraft/dev.sh new|build|serve|stop|patch|dep-patch|rm <name>`: a tree of its own (a clone of the patched
+  build tree, node_modules hard-linked, pnpm's metadata files its own, the build's generated data copied), built the same
+  way (~30 s), served by a scratch Orthros server of this checkout with a scratch games folder (the Minecraft version,
+  the live servers) and the build as the release `minecraft-web-client-dev`; `patch` prints the tree's changes as the
+  next `src-patches/` file.
+  **Dependencies** (mineflayer, minecraft-renderer, minecraft-inventory, prismarine-*, `@zardoy/flying-squid`…) are
+  changed with pnpm's own patches, never by editing node_modules (every file there is a hard link into the pnpm store
+  all trees and builds share): `dev.sh dep-patch <name> <package>[@<version>]` gives an editable copy — the published
+  package (pnpm patch `--ignore-existing`) with the tree's patch of it applied by `dep-patches.mjs open`, since pnpm's
+  own lookup misses it for a package installed from git (mineflayer, minecraft-protocol, prismarine-*: its patch-commit
+  then wrote only the new change, and upstream's minecraft-protocol fixes were lost) —, `… commit` writes the whole
+  difference (old patch and new change) in the package's patch file — the one it had, whatever name pnpm gives it, else
+  `patches/<name>[@<version>].patch` — and installs it, and `dev.sh patch` carries that file — not package.json nor
+  pnpm-lock.yaml: the build derives their patch entries and the lockfile's patch hashes from the files of `patches/`
+  (`tools/minecraft/dep-patches.mjs sync`, run in the container: pnpm writes the lockfile again, and nothing but patch
+  hashes may move in it — compared value by value with the lockfile found, or with a dev tree's baseline lockfile in
+  `dev.sh build` and `dep-patch … commit` (whose own relock by pnpm is undone and made by `sync` instead), else the build
+  stops; the install stays `--frozen-lockfile`), so two src-patches that each patch a dependency never conflict. Two
+  files that could patch one package (`minecraft-renderer.patch` beside `minecraft-renderer@0.1.157.patch`) stop the
+  build: pnpm would apply one only. Checked 2026-12-10: a one-line change of minecraft-protocol keeps upstream's four file
+  diffs (the file's diffs come in git's order, so its first change moves the whole file); mineflayer (from git, key
+  `mineflayer@8.0.0`) patched twice keeps both changes; a renderer patch made by name then reopened as
+  `minecraft-renderer@0.1.157` stays one file `minecraft-renderer.patch`; a lockfile resolving another prismarine-nbt
+  than the baseline stops the build. The
+  client bundles minecraft-renderer's `src/` itself, but copies its worker bundles (`mesher.js`, `mesherWasm.js`,
+  `lightOwnerWorker.js`, `threeWorker.js`) prebuilt from the package: with a renderer patch (or
+  `ORTHROS_MC_RENDERER_WORKERS=rebuild`) they are built again from the patched sources by the renderer's own build
+  scripts of its pinned release, with its `tsconfig.json` at the build's root as in its repository (`lock.json`
+  `renderer` `workerBuildFiles`, the archive in `data/engines/src/`, each file checked by its SHA-256;
+  `tools/minecraft/renderer-workers.mjs`; the npm package has no tsconfig.json, and without it the bundles lost the
+  strict mode and ES2022 class-field semantics of the prebuilt ones), so that the patch reaches the world's meshing; its
+  Rust mesher (WebAssembly) is not rebuilt. They are built with the client's installed dependencies, the versions its
+  main-thread code runs with, where the renderer's own lockfile has others — which makes them smaller, measured
+  2026-12-10 without a patch: `lightOwnerWorker.js` the same size (53,392 bytes); `mesher.js` 872 KB against 877 KB
+  (source maps compared: prismarine-block once where the prebuilt bundle has about two copies, prismarine-chat 1.13
+  against 1.12, prismarine-nbt 2.8 against 2.7, prismarine-registry 1.12, prismarine-biome 1.4, protodef 1.18 against
+  1.19, lodash.get added); `threeWorker.js` 3.7 MB against 4.2 MB: the prebuilt bundle holds three.js twice — r184 and
+  r156, which the renderer's lockfile gives skinview3d@3.4.1 (it overrides only `@types/three`) — where the client's
+  override (`three: 0.184.0`) leaves one (esbuild metafile of the rebuild, string literals of both bundles). Browser
+  check of such a build on FC2M2 (26.1): the default renderer (mesher.js, mesherWasm.js, lightOwnerWorker.js) loaded
+  25/25 chunks, 71 of 154 entities in view, no page or worker error; the multi-thread one (Options: three.js Multi-thread
+  EXPERIMENTAL, threeWorker.js) loaded 25/25 chunks and rendered the world, and its "World renderer not initialized"
+  errors (chunk packets fed before the worker's world starts, `feedChunkPacket`) are upstream's: alternating the rebuilt
+  and the prebuilt threeWorker.js in one browser, R 0 / P 20 / P 22 / R 20 — none on a browser's first join, with either.
+  The versions offered (Options > Default Version, worlds, servers' list) end at the newest the client has both data
+  and protocol for, 26.1 with 26.1.1 and 26.1.2 (`src-patches/0001-supported-versions.patch`): minecraft-data lists the
+  protocols of 26.2 and 26.3 without their data, and choosing them failed with a TypeError; a version without data now
+  stops with "Version … is not supported". The list is in ascending order, as its callers expect (the newest last:
+  `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
+  was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
+  and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the

@@ -1,0 +1,55 @@
+diff --git a/src/connect.ts b/src/connect.ts
+index 8a8fd95..23646c5 100644
+--- a/src/connect.ts
++++ b/src/connect.ts
+@@ -8,6 +8,7 @@ import supportedVersions from './supportedVersions.mjs'
+ import { options } from './optionsStorage'
+ import { downloadSoundsIfNeeded } from './sounds/botSoundSystem'
+ import { AuthenticatedAccount } from './react/serversStorage'
++import { UserError } from './mineflayer/userError'
+ 
+ export type ConnectOptions = {
+   server?: string
+@@ -63,6 +64,8 @@ export const loadMinecraftData = async (version: string) => {
+   // // }
+ 
+   const mcData = MinecraftData(version)
++  // (a version without data — newer than the client's — would fail below with a TypeError)
++  if (!mcData?.version?.minecraftVersion) throw new UserError(`Version ${version} is not supported`)
+   window.PrismarineBlock = PrismarineBlock(mcData.version.minecraftVersion!)
+   window.PrismarineItem = PrismarineItem(mcData.version.minecraftVersion!)
+   window.loadedData = mcData
+diff --git a/src/supportedVersions.mjs b/src/supportedVersions.mjs
+index 523bf26..3086100 100644
+--- a/src/supportedVersions.mjs
++++ b/src/supportedVersions.mjs
+@@ -1,4 +1,5 @@
+-import { supportedVersions, postNettyVersionsByProtocolVersion } from 'minecraft-data'
++import { supportedVersions as dataSupportedVersions, postNettyVersionsByProtocolVersion } from 'minecraft-data'
++import protocolSupport from 'minecraft-protocol/src/version.js'
+ 
+ // only plain releases: 1.x.y and the year-based 26.x.y scheme (drops snapshots, -pre, -rc, 0.30c, etc.)
+ export const ignoredVersionsRegex = /^(?!(1\.\d+(\.\d+)?|\d{2}\.\d+(\.\d+)?)$).*$/
+@@ -21,11 +22,21 @@ const forbiddenVersionThresholdNum = versionToNumber(FORBIDDEN_VERSION_THRESHOLD
+ const minVersion = process.env.MIN_MC_VERSION
+ const maxVersion = process.env.MAX_MC_VERSION
+ 
++// only versions the client can play: minecraft-data lists the protocol of newer ones (26.2, 26.3) before it has their
++// data, and the protocol library speaks none past its last. The newest major.minor both have, with its patch releases
++// (26.1.1 and 26.1.2 use the data of 26.1).
++const toMajor = (ver) => ver.split('.').slice(0, 2).join('.')
++const lastPlayableMajor = [protocolSupport.supportedVersions.at(-1), dataSupportedVersions.pc.at(-1)]
++  .map(toMajor).sort((a, b) => versionToNumber(a) - versionToNumber(b))[0]
++
++// oldest to newest: callers take [0] as the oldest and .at(-1) as the newest (loadSave's getPlayableVersion, 'latest'),
++// and the protocol table lists the versions sharing a protocol newest first (26.1.2, 26.1.1, 26.1)
+ export default versionsFromProtocol.filter(x => {
+   if (x === '1.7' || x.startsWith('1.7.')) return false
++  if (versionToNumber(toMajor(x)) > versionToNumber(lastPlayableMajor)) return false
+   if (minVersion && versionToNumber(x) < versionToNumber(minVersion)) return false
+   if (maxVersion && versionToNumber(x) > versionToNumber(maxVersion)) return false
+   // Filter out versions >= 1.21.7
+   const versionNum = versionToNumber(x)
+   return versionNum < forbiddenVersionThresholdNum
+-})
++}).sort((a, b) => versionToNumber(a) - versionToNumber(b))
