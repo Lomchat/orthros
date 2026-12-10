@@ -1,9 +1,9 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
 new file mode 100644
-index 0000000..96f6a1d
+index 0000000..0d03873
 --- /dev/null
 +++ b/patches/minecraft-renderer.patch
-@@ -0,0 +1,1606 @@
+@@ -0,0 +1,1642 @@
 +diff --git a/src/lighting/entity/entityLightController.ts b/src/lighting/entity/entityLightController.ts
 +index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..e7cec442e370b5e61ae72028f32cb085f24d0b3e 100644
 +--- a/src/lighting/entity/entityLightController.ts
@@ -19,7 +19,7 @@ index 0000000..96f6a1d
 +         let current = material
 +         if (sharedMaterials?.has(current)) {
 +diff --git a/src/three/entities.ts b/src/three/entities.ts
-+index b821d1897a4c4709676891643f85684014e4ff02..8a89501b5947080aa232873eae0e6ef161cb781d 100644
++index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f8d84620a 100644
 +--- a/src/three/entities.ts
 ++++ b/src/three/entities.ts
 +@@ -60,6 +60,22 @@ import {
@@ -197,7 +197,7 @@ index 0000000..96f6a1d
 +     if (entity.username !== undefined) {
 +       e.username = entity.username
 +     }
-+@@ -1560,6 +1619,125 @@ export class Entities {
++@@ -1560,6 +1619,126 @@ export class Entities {
 +     }
 +   }
 + 
@@ -242,7 +242,7 @@ index 0000000..96f6a1d
 ++      // (the client gives the server's registry entry for its index: appViewer.ts)
 ++      const variant = resolvePaintingVariant(meta.painting_variant, entity['paintingVariant'])
 ++      const direction = meta.direction ?? entity['objectData'] ?? 3
-++      if (variant && changed('_paintingKey', [variant, direction])) {
+++      if (changed('_paintingKey', [variant, direction])) {
 ++        const painting = createPaintingMesh(variant)
 ++        const placement = paintingPlacement(direction, variant.width, variant.height, entity.yaw ?? 0)
 ++        painting.position.copy(placement.position)
@@ -262,8 +262,9 @@ index 0000000..96f6a1d
 ++        const made = present ? this.getItemMesh(isBlock ? { blockState: source } : source, { 'minecraft:display_context': asked }) : undefined
 ++        let object: THREE.Object3D | undefined
 ++        if (made) {
-++          // (getItemMesh draws one a block wide, at half that in the ground context: the context's own size instead)
-++          const base = asked === 'ground' ? 2 : 1
+++          // (getItemMesh draws one a block wide, a block at half that in the ground context — on its inner mesh, the
+++          // returned group at 1 —, an item at half that — on the mesh returned —: the context's own size instead)
+++          const base = asked === 'ground' && made.isBlock ? 2 : 1
 ++          made.mesh.scale.setScalar(base * displayContextScale(isBlock ? 'none' : context, made.isBlock))
 ++          object = new THREE.Group()
 ++          if (isBlock) {
@@ -323,7 +324,7 @@ index 0000000..96f6a1d
 +   applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
 +     if (entity.renderHints) {
 +       const hints = entity.renderHints as EntityRenderHints
-+@@ -1611,6 +1789,15 @@ export class Entities {
++@@ -1611,6 +1790,15 @@ export class Entities {
 +       e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
 +       e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
 +     }
@@ -458,10 +459,10 @@ index 0000000..96f6a1d
 +   }
 +diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..7b1db4ed1f5ef398e9ec1872bdc1ee588f74f412
++index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
 +--- /dev/null
 ++++ b/src/three/entity/specialEntities.ts
-+@@ -0,0 +1,424 @@
++@@ -0,0 +1,464 @@
 ++//@ts-nocheck
 ++// Entities the game draws without a model of parts: paintings, display entities, the block a minecart carries, the end
 ++// crystal's beam and lightning — each as the game's renderer draws it (PaintingRenderer, DisplayRenderer,
@@ -472,26 +473,44 @@ index 0000000..96f6a1d
 ++
 ++// ---------------------------------------------------------------- paintings
 ++
-++export type PaintingVariant = { width: number; height: number; assetId: string }
+++/** A painting's size in blocks and its image (textures/painting/<assetId>.png; none: a bare board, the back's texture
+++ * on both faces). */
+++export type PaintingVariant = { width: number; height: number; assetId?: string }
 ++
 ++const vanillaPainting = (entry?: [number, number, string]): PaintingVariant | undefined =>
 ++  entry ? { width: entry[0], height: entry[1], assetId: entry[2] } : undefined
 ++
+++/** The painting_variant registry of 1.19 to 1.20.6, built into the game (not sent by the server): a painting's
+++ * metadata is a plain index into it, in the order the game registered them (PaintingVariants, ViaVersion's
+++ * Paintings1_20_5). */
+++const BUILT_IN_PAINTINGS = [
+++  'kebab', 'aztec', 'alban', 'aztec2', 'bomb', 'plant', 'wasteland', 'pool', 'courbet', 'sea', 'sunset', 'creebet',
+++  'wanderer', 'graham', 'match', 'bust', 'stage', 'void', 'skull_and_roses', 'wither', 'fighters', 'pointer', 'pigscene',
+++  'burning_skull', 'skeleton', 'earth', 'wind', 'water', 'fire', 'donkey_kong'
+++]
+++
+++/** What is drawn for a painting whose variant is unknown (no metadata before 1.19, an entry the game does not have):
+++ * a board of one block, so that it is still there. */
+++export const UNKNOWN_PAINTING: PaintingVariant = { width: 1, height: 1 }
+++
 ++/**
-++ * A painting's variant from its metadata: inline ({ variantData }), else the server's entry of its painting_variant
-++ * registry the client found for its index ({ variantId }: `entry`, its key and its data when the server sent them),
-++ * else the game's painting of that key, else of that index (the game's paintings in key order, its registry's order).
+++ * A painting's variant from its metadata: from 1.21 a holder — inline ({ variantData }), else the server's entry of its
+++ * painting_variant registry the client found for its index ({ variantId }: `entry`, its key and its data when the server
+++ * sent them), else the game's painting of that key, else of that index (the game's paintings in key order, its
+++ * registry's order) —; from 1.19 to 1.20.6 an index into the game's built-in registry. Else UNKNOWN_PAINTING.
 ++ */
-++export function resolvePaintingVariant(value: any, entry?: { key?: string; width?: number; height?: number; assetId?: string }): PaintingVariant | undefined {
-++  if (!value || typeof value !== 'object') return undefined
+++export function resolvePaintingVariant(value: any, entry?: { key?: string; width?: number; height?: number; assetId?: string }): PaintingVariant {
+++  if (typeof value === 'number') return vanillaPainting(VANILLA_PAINTINGS[BUILT_IN_PAINTINGS[value]]) ?? UNKNOWN_PAINTING
+++  if (!value || typeof value !== 'object') return UNKNOWN_PAINTING
 ++  const data = value.variantData ?? value.data
 ++  if (data && typeof data === 'object') {
 ++    return { width: data.width, height: data.height, assetId: String(data.assetId ?? data.asset_id ?? '').replace(/^minecraft:/, '') }
 ++  }
 ++  if (entry?.width && entry.height && entry.assetId) return { width: entry.width, height: entry.height, assetId: entry.assetId }
-++  if (entry?.key && VANILLA_PAINTINGS[entry.key]) return vanillaPainting(VANILLA_PAINTINGS[entry.key])
+++  // (an entry of the server's own the game does not have, sent without its data: not guessed from its index)
+++  if (entry?.key) return vanillaPainting(VANILLA_PAINTINGS[entry.key]) ?? UNKNOWN_PAINTING
 ++  const id = value.variantId
-++  return typeof id === 'number' ? vanillaPainting(Object.values(VANILLA_PAINTINGS)[id]) : undefined
+++  return (typeof id === 'number' ? vanillaPainting(Object.values(VANILLA_PAINTINGS)[id]) : undefined) ?? UNKNOWN_PAINTING
 ++}
 ++
 ++const DIRECTIONS_3D = ['down', 'up', 'north', 'south', 'west', 'east'] as const
@@ -573,10 +592,15 @@ index 0000000..96f6a1d
 ++  geometry.setIndex([...frontIndices, ...backIndices])
 ++  geometry.addGroup(0, frontIndices.length, 0)
 ++  geometry.addGroup(frontIndices.length, backIndices.length, 1)
-++  const front = new THREE.MeshLambertMaterial({ map: paintingTexture(`textures/painting/${variant.assetId}.png`, false) })
 ++  const back = new THREE.MeshLambertMaterial({ map: paintingTexture('textures/painting/back.png', true) })
+++  const front = variant.assetId ? new THREE.MeshLambertMaterial({ map: paintingTexture(`textures/painting/${variant.assetId}.png`, false) }) : back
 ++  const mesh = new THREE.Mesh(geometry, [front, back])
 ++  mesh.name = 'painting'
+++  // (disposeObject frees one material, not an array of them; the textures are shared: loadTexture's cache)
+++  mesh['additionalCleanup'] = () => {
+++    if (front !== back) front.dispose()
+++    back.dispose()
+++  }
 ++  return mesh
 ++}
 ++
@@ -621,10 +645,16 @@ index 0000000..96f6a1d
 ++  return block.minStateId + id
 ++}
 ++
-++/** The block a minecart shows (its custom_display_block, else its kind's) and its height in pixels. */
+++/** The block a minecart shows and its height in pixels: its custom block (from 1.21.5 custom_display_block, before it
+++ * display_block while custom_display is set: AbstractMinecart.getDisplayBlockState / getDisplayOffset; air shows
+++ * nothing), else its kind's. */
 ++export function minecartDisplayBlock(mcData: any, name: string, meta: Record<string, any>): { stateId: number; offset: number } | undefined {
 ++  const custom = meta.custom_display_block
 ++  if (typeof custom === 'number' && custom > 0) return { stateId: custom, offset: Number(meta.display_offset ?? 6) }
+++  if (meta.custom_display === true) {
+++    const stateId = Number(meta.display_block ?? 0)
+++    return stateId > 0 ? { stateId, offset: Number(meta.display_offset ?? 6) } : undefined
+++  }
 ++  const kind = MINECART_BLOCKS[name]
 ++  if (!kind) return undefined
 ++  const props = { ...kind.props }
@@ -633,11 +663,15 @@ index 0000000..96f6a1d
 ++  return stateId === undefined ? undefined : { stateId, offset: kind.offset ?? 6 }
 ++}
 ++
-++/** Where AbstractMinecartRenderer draws it: 0.375 up, scaled 0.75, `offset` pixels higher, turned 90°, centred. */
+++/**
+++ * Where AbstractMinecartRenderer draws it: 0.375 up, scaled 0.75, its bottom (offset - 8) pixels from there, centred,
+++ * turned 90° — a block 0.75 wide from 0.375 + 0.75·(offset - 8)/16 up, its centre at 0.375 + 0.75·offset/16 (offset 6:
+++ * from 0.281 to 1.031, sunk into the cart; the hopper's offset 1 puts its bottom at 0.047).
+++ */
 ++export function placeMinecartBlock(object: THREE.Object3D, offset: number) {
 ++  // (getItemMesh's ground context draws a block centred, at half its size)
 ++  object.scale.setScalar(0.75 * 2)
-++  object.position.set(0, 0.375 + 0.75 * (offset / 16) + 0.375, 0)
+++  object.position.set(0, 0.375 + (0.75 * offset) / 16, 0)
 ++  object.rotation.set(0, Math.PI / 2, 0)
 ++}
 ++
@@ -694,6 +728,7 @@ index 0000000..96f6a1d
 ++  // (the renderer turns the entity by 180 - yaw: the game's -yaw is that and half a turn more)
 ++  const billboard = Number(meta.billboard_render_constraints ?? 0)
 ++  orientation.userData.billboard = billboard
+++  orientation.userData.pitch = pitch
 ++  if (billboard === 0) {
 ++    orientation.rotation.set(-pitch, -Math.PI, 0, 'YXZ')
 ++  } else {
@@ -701,17 +736,23 @@ index 0000000..96f6a1d
 ++  }
 ++}
 ++
-++/** Display entities whose billboard faces the camera: the orientation turned to it (vertical: about Y only;
-++ * horizontal: about X only; center: both). */
+++/**
+++ * Display entities whose billboard faces the camera, turned each frame as DisplayRenderer.calculateOrientation turns
+++ * them: vertical (1) the camera's yaw and the entity's own pitch, horizontal (2) the entity's own yaw and the camera's
+++ * pitch, center (3) the camera's yaw and pitch. (The camera's yaw and pitch in the world are those the game turns a
+++ * display by — its yRot - 180 and -xRot —; the entity's yaw is its parent's turn, as for a fixed billboard.)
+++ */
 ++export function faceCamera(orientation: THREE.Object3D, camera: THREE.Camera) {
 ++  const billboard = orientation.userData.billboard
 ++  if (!billboard || !orientation.parent) return
+++  const view = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ')
+++  if (billboard === 2) {
+++    orientation.rotation.set(view.x, -Math.PI, 0, 'YXZ')
+++    return
+++  }
+++  const pitch = billboard === 1 ? -(orientation.userData.pitch ?? 0) : view.x
+++  const want = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, view.y, 0, 'YXZ'))
 ++  const parentQuat = orientation.parent.getWorldQuaternion(new THREE.Quaternion())
-++  const euler = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ')
-++  if (billboard === 1) euler.x = 0
-++  else if (billboard === 2) euler.y = 0
-++  euler.z = 0
-++  const want = new THREE.Quaternion().setFromEuler(euler)
 ++  orientation.quaternion.copy(parentQuat.invert().multiply(want))
 ++}
 ++
@@ -1161,13 +1202,15 @@ index 0000000..96f6a1d
 ++}
 +diff --git a/src/three/entity/vanillaModel.ts b/src/three/entity/vanillaModel.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..b0385b593e682f72992d72853605f66a4be9593b
++index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f0519c2fa
 +--- /dev/null
 ++++ b/src/three/entity/vanillaModel.ts
-+@@ -0,0 +1,438 @@
++@@ -0,0 +1,440 @@
 ++//@ts-nocheck
 ++// Entity models as the game defines them (its model layers: parts with a pose, boxes with box UVs), read from the
-++// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json, and drawn the way the game draws
+++// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json — made at each build from the
+++// client jar Orthros' lock.json names, not part of this patch: the client's bundler and Orthros' worker build
+++// (renderer-workers.mjs) put the build's generated/vanillaModels.json in its place —, and drawn the way the game draws
 ++// them: each part a bone posed like the game's ModelPart (translate, rotate Z·Y·X, scale), its boxes baked into
 ++// polygons with the game's texture coordinates (bakeJavaCube: the same code as the game's ModelPart.Cube, checked
 ++// against the game's own polygons by the tool), in the frame the game's renderer puts the model in. Animations set the
@@ -1603,13 +1646,6 @@ index 0000000..96f6a1d
 ++    return this.parts.get(name)?.[0]?.userData.pose
 ++  }
 ++}
-+diff --git a/src/three/entity/vanillaModels.json b/src/three/entity/vanillaModels.json
-+new file mode 100644
-+index 0000000000000000000000000000000000000000..8004495e5455a16b3796e56bb17125d6a77834c5
-+--- /dev/null
-++++ b/src/three/entity/vanillaModels.json
-+@@ -0,0 +1 @@
-++{"about":"entity models and paintings of Minecraft 26.3's client (client.jar SHA-1 e877b6a07acd633fb3bb475002175cec036e7b87): tools/minecraft/entity-models.mjs","version":"26.3","models":{"armadillo":{"layer":"armadillo#main","texture":"textures/entity/armadillo/armadillo.png","textureSize":[64,64],"root":{"children":{"body":{"pose":[0,21,4,0,0,0],"cubes":[{"origin":[-4,-7,-10],"size":[8,8,12],"uv":[0,20],"grow":[0.3,0.3,0.3]},{"origin":[-4,-7,-10],"size":[8,8,12],"uv":[0,40]}],"children":{"head":{"pose":[0,-2,-11,0,0,0],"children":{"head_cube":{"pose":[0,0,0,-0.3927,0,0],"cubes":[{"origin":[-1.5,-1,-1],"size":[3,5,2],"uv":[43,15]}]},"left_ear":{"pose":[1,-2,0,0,0,0],"children":{"left_ear_cube":{"pose":[0.5,1,-0.6,0.1886,0.3864,0.0718],"cubes":[{"origin":[0,-3,0],"size":[2,5,0],"uv":[47,10]}]}}},"right_ear":{"pose":[-1,-1,0,0,0,0],"children":{"right_ear_cube":{"pose":[-0.5,0,-0.6,0.1886,-0.3864,-0.0718],"cubes":[{"origin":[-2,-3,0],"size":[2,5,0],"uv":[43,10]}]}}}}},"tail":{"pose":[0,-3,1,0.5061,0,0],"cubes":[{"origin":[-0.5,-0.0865,0.0933],"size":[1,6,1],"uv":[44,53]}]}}},"cube":{"pose":[0,24,0,0,0,0],"cubes":[{"origin":[-5,-10,-6],"size":[10,10,10],"uv":[0,0]}]},"left_front_leg":{"pose":[2,21,-4,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,3,2],"uv":[42,43]}]},"left_hind_leg":{"pose":[2,21,4,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,3,2],"uv":[42,31]}]},"right_front_leg":{"pose":[-2,21,-4,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,3,2],"uv":[51,43]}]},"right_hind_leg":{"pose":[-2,21,4,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,3,2],"uv":[51,31]}]}}}},"breeze":{"layer":"breeze#main","texture":"textures/entity/breeze/breeze.png","textureSize":[32,32],"root":{"children":{"body":{"children":{"head":{"pose":[0,4,0,0,0,0],"cubes":[{"origin":[-5,-5,-4.2],"size":[10,3,4],"uv":[4,24]},{"origin":[-4,-8,-4],"size":[8,8,8],"uv":[0,0]}],"children":{"eyes":{"cubes":[{"origin":[-5,-5,-4.2],"size":[10,3,4],"uv":[4,24]},{"origin":[-4,-8,-4],"size":[8,8,8],"uv":[0,0]}]}}},"rods":{"pose":[0,8,0,0,0,0],"children":{"rod_1":{"pose":[2.5981,-3,1.5,-2.7489,-1.0472,3.1416],"cubes":[{"origin":[-1,0,-3],"size":[2,8,2],"uv":[0,17]}]},"rod_2":{"pose":[-2.5981,-3,1.5,-2.7489,1.0472,3.1416],"cubes":[{"origin":[-1,0,-3],"size":[2,8,2],"uv":[0,17]}]},"rod_3":{"pose":[0,-3,-3,0.3927,0,0],"cubes":[{"origin":[-1,0,-3],"size":[2,8,2],"uv":[0,17]}]}}}}},"wind_body":{"children":{"wind_bottom":{"pose":[0,24,0,0,0,0],"children":{"wind_mid":{"pose":[0,-7,0,0,0,0],"children":{"wind_top":{"pose":[0,-6,0,0,0,0]}}}}}}}}}},"camel":{"layer":"camel#main","texture":"textures/entity/camel/camel.png","textureSize":[128,128],"root":{"children":{"body":{"pose":[0,4,9.5,0,0,0],"cubes":[{"origin":[-7.5,-12,-23.5],"size":[15,12,27],"uv":[0,25]}],"children":{"head":{"pose":[0,-3,-19.5,0,0,0],"cubes":[{"origin":[-3.5,-7,-15],"size":[7,8,19],"uv":[60,24]},{"origin":[-3.5,-21,-15],"size":[7,14,7],"uv":[21,0]},{"origin":[-2.5,-21,-21],"size":[5,5,6],"uv":[50,0]}],"children":{"left_ear":{"pose":[2.5,-21,-9.5,0,0,0],"cubes":[{"origin":[-0.5,0.5,-1],"size":[3,1,2],"uv":[45,0]}]},"right_ear":{"pose":[-2.5,-21,-9.5,0,0,0],"cubes":[{"origin":[-2.5,0.5,-1],"size":[3,1,2],"uv":[67,0]}]}}},"hump":{"pose":[0,-12,-10,0,0,0],"cubes":[{"origin":[-4.5,-5,-5.5],"size":[9,5,11],"uv":[74,0]}]},"tail":{"pose":[0,-9,3.5,0,0,0],"cubes":[{"origin":[-1.5,0,0],"size":[3,14,0],"uv":[122,0]}]}}},"left_front_leg":{"pose":[4.9,1,-10.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[0,0]}]},"left_hind_leg":{"pose":[4.9,1,9.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[58,16]}]},"right_front_leg":{"pose":[-4.9,1,-10.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[0,26]}]},"right_hind_leg":{"pose":[-4.9,1,9.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[94,16]}]}}}},"camel_saddle":{"layer":"camel#saddle","texture":"textures/entity/equipment/camel_saddle/saddle.png","textureSize":[128,128],"root":{"children":{"body":{"pose":[0,4,9.5,0,0,0],"cubes":[{"origin":[-7.5,-12,-23.5],"size":[15,12,27],"uv":[0,25]}],"children":{"head":{"pose":[0,-3,-19.5,0,0,0],"cubes":[{"origin":[-3.5,-7,-15],"size":[7,8,19],"uv":[60,24]},{"origin":[-3.5,-21,-15],"size":[7,14,7],"uv":[21,0]},{"origin":[-2.5,-21,-21],"size":[5,5,6],"uv":[50,0]}],"children":{"bridle":{"cubes":[{"origin":[-3.5,-7,-15],"size":[7,8,19],"uv":[60,87],"grow":[0.05,0.05,0.05]},{"origin":[-3.5,-21,-15],"size":[7,14,7],"uv":[21,64],"grow":[0.05,0.05,0.05]},{"origin":[-2.5,-21,-21],"size":[5,5,6],"uv":[50,64],"grow":[0.05,0.05,0.05]},{"origin":[2.5,-19,-18],"size":[1,2,2],"uv":[74,70]},{"origin":[-3.5,-19,-18],"size":[1,2,2],"uv":[74,70],"mirror":true}]},"left_ear":{"pose":[2.5,-21,-9.5,0,0,0],"cubes":[{"origin":[-0.5,0.5,-1],"size":[3,1,2],"uv":[45,0]}]},"reins":{"cubes":[{"origin":[3.51,-18,-17],"size":[0,7,15],"uv":[98,42]},{"origin":[-3.5,-18,-2],"size":[7,7,0],"uv":[84,57]},{"origin":[-3.51,-18,-17],"size":[0,7,15],"uv":[98,42]}]},"right_ear":{"pose":[-2.5,-21,-9.5,0,0,0],"cubes":[{"origin":[-2.5,0.5,-1],"size":[3,1,2],"uv":[67,0]}]}}},"hump":{"pose":[0,-12,-10,0,0,0],"cubes":[{"origin":[-4.5,-5,-5.5],"size":[9,5,11],"uv":[74,0]}]},"saddle":{"cubes":[{"origin":[-4.5,-17,-15.5],"size":[9,5,11],"uv":[74,64],"grow":[0.05,0.05,0.05]},{"origin":[-3.5,-20,-15.5],"size":[7,3,11],"uv":[92,114],"grow":[0.05,0.05,0.05]},{"origin":[-7.5,-12,-23.5],"size":[15,12,27],"uv":[0,89],"grow":[0.05,0.05,0.05]}]},"tail":{"pose":[0,-9,3.5,0,0,0],"cubes":[{"origin":[-1.5,0,0],"size":[3,14,0],"uv":[122,0]}]}}},"left_front_leg":{"pose":[4.9,1,-10.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[0,0]}]},"left_hind_leg":{"pose":[4.9,1,9.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[58,16]}]},"right_front_leg":{"pose":[-4.9,1,-10.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[0,26]}]},"right_hind_leg":{"pose":[-4.9,1,9.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[94,16]}]}}}},"camel_husk_saddle":{"layer":"camel_husk#saddle","texture":"textures/entity/equipment/camel_husk_saddle/saddle.png","textureSize":[128,128],"root":{"children":{"body":{"pose":[0,4,9.5,0,0,0],"cubes":[{"origin":[-7.5,-12,-23.5],"size":[15,12,27],"uv":[0,25]}],"children":{"head":{"pose":[0,-3,-19.5,0,0,0],"cubes":[{"origin":[-3.5,-7,-15],"size":[7,8,19],"uv":[60,24]},{"origin":[-3.5,-21,-15],"size":[7,14,7],"uv":[21,0]},{"origin":[-2.5,-21,-21],"size":[5,5,6],"uv":[50,0]}],"children":{"bridle":{"cubes":[{"origin":[-3.5,-7,-15],"size":[7,8,19],"uv":[60,87],"grow":[0.05,0.05,0.05]},{"origin":[-3.5,-21,-15],"size":[7,14,7],"uv":[21,64],"grow":[0.05,0.05,0.05]},{"origin":[-2.5,-21,-21],"size":[5,5,6],"uv":[50,64],"grow":[0.05,0.05,0.05]},{"origin":[2.5,-19,-18],"size":[1,2,2],"uv":[74,70]},{"origin":[-3.5,-19,-18],"size":[1,2,2],"uv":[74,70],"mirror":true}]},"left_ear":{"pose":[2.5,-21,-9.5,0,0,0],"cubes":[{"origin":[-0.5,0.5,-1],"size":[3,1,2],"uv":[45,0]}]},"reins":{"cubes":[{"origin":[3.51,-18,-17],"size":[0,7,15],"uv":[98,42]},{"origin":[-3.5,-18,-2],"size":[7,7,0],"uv":[84,57]},{"origin":[-3.51,-18,-17],"size":[0,7,15],"uv":[98,42]}]},"right_ear":{"pose":[-2.5,-21,-9.5,0,0,0],"cubes":[{"origin":[-2.5,0.5,-1],"size":[3,1,2],"uv":[67,0]}]}}},"hump":{"pose":[0,-12,-10,0,0,0],"cubes":[{"origin":[-4.5,-5,-5.5],"size":[9,5,11],"uv":[74,0]}]},"saddle":{"cubes":[{"origin":[-4.5,-17,-15.5],"size":[9,5,11],"uv":[74,64],"grow":[0.05,0.05,0.05]},{"origin":[-3.5,-20,-15.5],"size":[7,3,11],"uv":[92,114],"grow":[0.05,0.05,0.05]},{"origin":[-7.5,-12,-23.5],"size":[15,12,27],"uv":[0,89],"grow":[0.05,0.05,0.05]}]},"tail":{"pose":[0,-9,3.5,0,0,0],"cubes":[{"origin":[-1.5,0,0],"size":[3,14,0],"uv":[122,0]}]}}},"left_front_leg":{"pose":[4.9,1,-10.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[0,0]}]},"left_hind_leg":{"pose":[4.9,1,9.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[58,16]}]},"right_front_leg":{"pose":[-4.9,1,-10.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[0,26]}]},"right_hind_leg":{"pose":[-4.9,1,9.5,0,0,0],"cubes":[{"origin":[-2.5,2,-2.5],"size":[5,21,5],"uv":[94,16]}]}}}},"breeze_eyes":{"layer":"breeze#eyes","texture":"textures/entity/breeze/breeze_eyes.png","textureSize":[32,32],"root":{"children":{"body":{"children":{"head":{"pose":[0,4,0,0,0,0],"children":{"eyes":{"cubes":[{"origin":[-5,-5,-4.2],"size":[10,3,4],"uv":[4,24]},{"origin":[-4,-8,-4],"size":[8,8,8],"uv":[0,0]}]}}},"rods":{"pose":[0,8,0,0,0,0],"children":{"rod_1":{"pose":[2.5981,-3,1.5,-2.7489,-1.0472,3.1416]},"rod_2":{"pose":[-2.5981,-3,1.5,-2.7489,1.0472,3.1416]},"rod_3":{"pose":[0,-3,-3,0.3927,0,0]}}}}},"wind_body":{"children":{"wind_bottom":{"pose":[0,24,0,0,0,0],"children":{"wind_mid":{"pose":[0,-7,0,0,0,0],"children":{"wind_top":{"pose":[0,-6,0,0,0,0]}}}}}}}}}},"breeze_wind":{"layer":"breeze#wind","texture":"textures/entity/breeze/breeze_wind.png","textureSize":[128,128],"root":{"children":{"body":{"children":{"head":{"pose":[0,4,0,0,0,0],"children":{"eyes":{}}},"rods":{"pose":[0,8,0,0,0,0],"children":{"rod_1":{"pose":[2.5981,-3,1.5,-2.7489,-1.0472,3.1416]},"rod_2":{"pose":[-2.5981,-3,1.5,-2.7489,1.0472,3.1416]},"rod_3":{"pose":[0,-3,-3,0.3927,0,0]}}}}},"wind_body":{"children":{"wind_bottom":{"pose":[0,24,0,0,0,0],"cubes":[{"origin":[-2.5,-7,-2.5],"size":[5,7,5],"uv":[1,83]}],"children":{"wind_mid":{"pose":[0,-7,0,0,0,0],"cubes":[{"origin":[-6,-6,-6],"size":[12,6,12],"uv":[74,28]},{"origin":[-4,-6,-4],"size":[8,6,8],"uv":[78,32]},{"origin":[-2.5,-6,-2.5],"size":[5,6,5],"uv":[49,71]}],"children":{"wind_top":{"pose":[0,-6,0,0,0,0],"cubes":[{"origin":[-9,-8,-9],"size":[18,8,18],"uv":[0,0]},{"origin":[-6,-8,-6],"size":[12,8,12],"uv":[6,6]},{"origin":[-2.5,-8,-2.5],"size":[5,8,5],"uv":[105,57]}]}}}}}}}}}},"creaking":{"layer":"creaking#main","texture":"textures/entity/creaking/creaking.png","textureSize":[64,64],"root":{"children":{"root":{"pose":[0,24,0,0,0,0],"children":{"left_leg":{"pose":[1.5,-16,0.5,0,0,0],"cubes":[{"origin":[-1.5,0,-1.5],"size":[3,16,3],"uv":[42,40]},{"origin":[-1.5,15.7,-4.5],"size":[5,0,9],"uv":[45,55]}]},"right_leg":{"pose":[-1,-17.5,0.5,0,0,0],"cubes":[{"origin":[-3,-1.5,-1.5],"size":[3,19,3],"uv":[0,34]},{"origin":[-5,17.2,-4.5],"size":[5,0,9],"uv":[45,46]},{"origin":[-3,-4.5,-1.5],"size":[3,3,3],"uv":[12,34]}]},"upper_body":{"pose":[-1,-19,0,0,0,0],"children":{"body":{"pose":[0,-7,1,0,0,0],"cubes":[{"origin":[0,-3,-3],"size":[6,13,5],"uv":[0,16]},{"origin":[-6,-4,-3],"size":[6,7,5],"uv":[24,0]}]},"head":{"pose":[-3,-11,0,0,0,0],"cubes":[{"origin":[-3,-10,-3],"size":[6,10,6],"uv":[0,0]},{"origin":[-3,-13,-3],"size":[6,3,6],"uv":[28,31]},{"origin":[3,-13,0],"size":[9,14,0],"uv":[12,40]},{"origin":[-12,-14,0],"size":[9,14,0],"uv":[34,12]}]},"left_arm":{"pose":[6,-9,0.5,0,0,0],"cubes":[{"origin":[0,-1,-1.5],"size":[3,16,3],"uv":[30,40]},{"origin":[0,-5,-1.5],"size":[3,4,3],"uv":[52,12]},{"origin":[0,15,-1.5],"size":[3,4,3],"uv":[52,19]}]},"right_arm":{"pose":[-7,-9.5,1.5,0,0,0],"cubes":[{"origin":[-2,-1.5,-1.5],"size":[3,21,3],"uv":[22,13]},{"origin":[-2,19.5,-1.5],"size":[3,4,3],"uv":[46,0]}]}}}}}}}},"creaking_eyes":{"layer":"creaking#eyes","texture":"textures/entity/creaking/creaking_eyes.png","textureSize":[64,64],"root":{"children":{"root":{"pose":[0,24,0,0,0,0],"children":{"left_leg":{"pose":[1.5,-16,0.5,0,0,0]},"right_leg":{"pose":[-1,-17.5,0.5,0,0,0]},"upper_body":{"pose":[-1,-19,0,0,0,0],"children":{"body":{"pose":[0,-7,1,0,0,0]},"head":{"pose":[-3,-11,0,0,0,0],"cubes":[{"origin":[-3,-10,-3],"size":[6,10,6],"uv":[0,0]},{"origin":[-3,-13,-3],"size":[6,3,6],"uv":[28,31]},{"origin":[3,-13,0],"size":[9,14,0],"uv":[12,40]},{"origin":[-12,-14,0],"size":[9,14,0],"uv":[34,12]}]},"left_arm":{"pose":[6,-9,0.5,0,0,0]},"right_arm":{"pose":[-7,-9.5,1.5,0,0,0]}}}}}}}},"copper_golem":{"layer":"copper_golem#main","texture":"textures/entity/copper_golem/copper_golem.png","textureSize":[64,64],"root":{"pose":[0,24,0,0,0,0],"children":{"body":{"pose":[0,-5,0,0,0,0],"cubes":[{"origin":[-4,-6,-3],"size":[8,6,6],"uv":[0,15]}],"children":{"head":{"pose":[0,-6,0,0,0,0],"cubes":[{"origin":[-4,-5,-5],"size":[8,5,10],"uv":[0,0],"grow":[0.015,0.015,0.015]},{"origin":[-1,-2,-6],"size":[2,3,2],"uv":[56,0]},{"origin":[-1,-9,-1],"size":[2,4,2],"uv":[37,8],"grow":[-0.015,-0.015,-0.015]},{"origin":[-2,-13,-2],"size":[4,4,4],"uv":[37,0],"grow":[-0.015,-0.015,-0.015]}]},"left_arm":{"pose":[4,-6,0,0,0,0],"cubes":[{"origin":[0,-1,-2],"size":[3,10,4],"uv":[50,16]}]},"right_arm":{"pose":[-4,-6,0,0,0,0],"cubes":[{"origin":[-3,-1,-2],"size":[3,10,4],"uv":[36,16]}]}}},"left_leg":{"pose":[0,-5,0,0,0,0],"cubes":[{"origin":[0,0,-2],"size":[4,5,4],"uv":[16,27]}]},"right_leg":{"pose":[0,-5,0,0,0,0],"cubes":[{"origin":[-4,0,-2],"size":[4,5,4],"uv":[0,27]}]}}}},"copper_golem_eyes":{"layer":"copper_golem#eyes","texture":"textures/entity/copper_golem/copper_golem_eyes.png","textureSize":[64,64],"root":{"pose":[0,24,0,0,0,0],"children":{"body":{"pose":[0,-5,0,0,0,0],"children":{"head":{"pose":[0,-6,0,0,0,0]},"left_arm":{"pose":[4,-6,0,0,0,0]},"right_arm":{"pose":[-4,-6,0,0,0,0]}}},"left_leg":{"pose":[0,-5,0,0,0,0]},"right_leg":{"pose":[0,-5,0,0,0,0]}}}},"happy_ghast":{"layer":"happy_ghast#main","texture":"textures/entity/ghast/happy_ghast.png","textureSize":[64,64],"root":{"pose":[0,-72.048,0,0,0,0],"scale":[4,4,4],"children":{"body":{"pose":[0,16,0,0,0,0],"cubes":[{"origin":[-8,-8,-8],"size":[16,16,16],"uv":[0,0]}],"children":{"tentacle0":{"pose":[-3.75,7,-5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0]}]},"tentacle1":{"pose":[1.25,7,-5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,7,2],"uv":[0,0]}]},"tentacle2":{"pose":[6.25,7,-5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,4,2],"uv":[0,0]}]},"tentacle3":{"pose":[-6.25,7,0,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0]}]},"tentacle4":{"pose":[-1.25,7,0,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0]}]},"tentacle5":{"pose":[3.75,7,0,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,7,2],"uv":[0,0]}]},"tentacle6":{"pose":[-3.75,7,5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,8,2],"uv":[0,0]}]},"tentacle7":{"pose":[1.25,7,5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,8,2],"uv":[0,0]}]},"tentacle8":{"pose":[6.25,7,5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0]}]}}}}}},"happy_ghast_ropes":{"layer":"happy_ghast_ropes#main","texture":"textures/entity/ghast/happy_ghast_ropes.png","textureSize":[64,64],"root":{"pose":[0,-72.048,0,0,0,0],"scale":[4,4,4],"children":{"body":{"pose":[0,16,0,0,0,0],"cubes":[{"origin":[-8,-8,-8],"size":[16,16,16],"uv":[0,0],"grow":[0.2,0.2,0.2]}],"children":{"tentacle0":{"pose":[-3.75,7,-5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle1":{"pose":[1.25,7,-5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,7,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle2":{"pose":[6.25,7,-5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,4,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle3":{"pose":[-6.25,7,0,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle4":{"pose":[-1.25,7,0,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle5":{"pose":[3.75,7,0,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,7,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle6":{"pose":[-3.75,7,5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,8,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle7":{"pose":[1.25,7,5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,8,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]},"tentacle8":{"pose":[6.25,7,5,0,0,0],"cubes":[{"origin":[-1,0,-1],"size":[2,5,2],"uv":[0,0],"grow":[0.2,0.2,0.2]}]}}}}}},"happy_ghast_harness":{"layer":"happy_ghast_harness#main","texture":"textures/entity/equipment/happy_ghast_body/white_harness.png","textureSize":[64,64],"root":{"pose":[0,-72.048,0,0,0,0],"scale":[4,4,4],"children":{"goggles":{"pose":[0,14,-5.5,0,0,0],"cubes":[{"origin":[-8,-2.5,-2.5],"size":[16,5,5],"uv":[0,32],"grow":[0.15,0.15,0.15]}]},"harness":{"pose":[0,24,0,0,0,0],"cubes":[{"origin":[-8,-16,-8],"size":[16,16,16],"uv":[0,0]}]}}}},"nautilus":{"layer":"nautilus#main","texture":"textures/entity/nautilus/nautilus.png","textureSize":[128,128],"root":{"children":{"root":{"pose":[0,29,-6,0,0,0],"children":{"body":{"pose":[0,-8.5,12.3,0,0,0],"cubes":[{"origin":[-5,-4.51,-3],"size":[10,8,14],"uv":[0,54]},{"origin":[-5,-4.51,7],"size":[10,8,0],"uv":[0,76]}],"children":{"inner_mouth":{"pose":[0,-0.51,7.5,0,0,0],"cubes":[{"origin":[-3,-2,-0.5],"size":[6,4,4],"uv":[54,70]}]},"lower_mouth":{"pose":[0,1.49,7,0,0,0],"cubes":[{"origin":[-5,-1.98,0],"size":[10,4,4],"uv":[54,62],"grow":[-0.001,-0.001,-0.001]}]},"upper_mouth":{"pose":[0,-2.51,7,0,0,0],"cubes":[{"origin":[-5,-2,0],"size":[10,4,4],"uv":[54,54],"grow":[-0.001,-0.001,-0.001]}]}}},"shell":{"pose":[0,-13,5,0,0,0],"cubes":[{"origin":[-7,-10,-7],"size":[14,10,16],"uv":[0,0]},{"origin":[-7,0,-7],"size":[14,8,20],"uv":[0,26]},{"origin":[-7,0,6],"size":[14,8,0],"uv":[48,26]}]}}}}}},"zombie_nautilus":{"layer":"zombie_nautilus#main","texture":"textures/entity/nautilus/zombie_nautilus.png","textureSize":[128,128],"root":{"children":{"root":{"pose":[0,29,-6,0,0,0],"children":{"body":{"pose":[0,-8.5,12.3,0,0,0],"cubes":[{"origin":[-5,-4.51,-3],"size":[10,8,14],"uv":[0,54]},{"origin":[-5,-4.51,7],"size":[10,8,0],"uv":[0,76]}],"children":{"inner_mouth":{"pose":[0,-0.51,7.5,0,0,0],"cubes":[{"origin":[-3,-2,-0.5],"size":[6,4,4],"uv":[54,70]}]},"lower_mouth":{"pose":[0,1.49,7,0,0,0],"cubes":[{"origin":[-5,-1.98,0],"size":[10,4,4],"uv":[54,62],"grow":[-0.001,-0.001,-0.001]}]},"upper_mouth":{"pose":[0,-2.51,7,0,0,0],"cubes":[{"origin":[-5,-2,0],"size":[10,4,4],"uv":[54,54],"grow":[-0.001,-0.001,-0.001]}]}}},"shell":{"pose":[0,-13,5,0,0,0],"cubes":[{"origin":[-7,-10,-7],"size":[14,10,16],"uv":[0,0]},{"origin":[-7,0,-7],"size":[14,8,20],"uv":[0,26]},{"origin":[-7,0,6],"size":[14,8,0],"uv":[48,26]}]}}}}}},"zombie_nautilus_coral":{"layer":"zombie_nautilus_coral#main","texture":"textures/entity/nautilus/zombie_nautilus_coral.png","textureSize":[128,128],"root":{"children":{"root":{"pose":[0,29,-6,0,0,0],"children":{"body":{"pose":[0,-8.5,12.3,0,0,0],"cubes":[{"origin":[-5,-4.51,-3],"size":[10,8,14],"uv":[0,54]},{"origin":[-5,-4.51,7],"size":[10,8,0],"uv":[0,76]}],"children":{"inner_mouth":{"pose":[0,-0.51,7.5,0,0,0],"cubes":[{"origin":[-3,-2,-0.5],"size":[6,4,4],"uv":[54,70]}]},"lower_mouth":{"pose":[0,1.49,7,0,0,0],"cubes":[{"origin":[-5,-1.98,0],"size":[10,4,4],"uv":[54,62],"grow":[-0.001,-0.001,-0.001]}]},"upper_mouth":{"pose":[0,-2.51,7,0,0,0],"cubes":[{"origin":[-5,-2,0],"size":[10,4,4],"uv":[54,54],"grow":[-0.001,-0.001,-0.001]}]}}},"shell":{"pose":[0,-13,5,0,0,0],"cubes":[{"origin":[-7,-10,-7],"size":[14,10,16],"uv":[0,0]},{"origin":[-7,0,-7],"size":[14,8,20],"uv":[0,26]},{"origin":[-7,0,6],"size":[14,8,0],"uv":[48,26]}],"children":{"corals":{"pose":[8,4.5,-8,0,0,0],"children":{"blue_coral":{"pose":[-14,0,5.5,0,0,0],"children":{"blue_first":{"pose":[0,0,0,0,-0.7854,0],"cubes":[{"origin":[-3.5,-5.5,0],"size":[5,10,0],"uv":[0,102]}]},"blue_second":{"pose":[0,0,-2,0,0.7854,0],"cubes":[{"origin":[-3.5,-5.5,0],"size":[5,10,0],"uv":[0,102]}]}}},"pink_coral":{"pose":[-12.5,-18,11,0,0,0],"cubes":[{"origin":[-4.5,4.5,0],"size":[6,0,8],"uv":[-8,94]}],"children":{"pink_coral_second":{"pose":[-1.5,4.5,4,0,0,1.5708],"cubes":[{"origin":[-3,0,-4],"size":[6,0,8],"uv":[-8,94]}]}}},"red_coral":{"children":{"red_coral_first":{"pose":[0,0,0,0,0.7854,0],"cubes":[{"origin":[-4.5,-5.5,0],"size":[6,10,0],"uv":[0,112]}]},"red_coral_second":{"pose":[-0.5,-1,1.5,0,-0.829,0],"cubes":[{"origin":[-2.5,-5.5,0],"size":[4,10,0],"uv":[0,112]}]}}},"yellow_coral":{"pose":[0,-11,11,0,0,0],"children":{"yellow_coral_first":{"pose":[0,0,0,0,0.7854,0],"cubes":[{"origin":[-4.5,-3.5,0],"size":[6,8,0],"uv":[0,85]}]},"yellow_coral_second":{"pose":[0,0,2,0,-0.7854,0],"cubes":[{"origin":[-4.5,-3.5,0],"size":[6,8,0],"uv":[0,85]}]}}}}}}}}}}}},"wind_charge":{"layer":"wind_charge#main","texture":"textures/entity/projectiles/wind_charge.png","textureSize":[64,32],"root":{"children":{"bone":{"children":{"wind":{"pose":[0,0,0,0,-0.7854,0],"cubes":[{"origin":[-4,-1,-4],"size":[8,2,8],"uv":[15,20]},{"origin":[-3,-2,-3],"size":[6,4,6],"uv":[0,9]}]},"wind_charge":{"cubes":[{"origin":[-2,-2,-2],"size":[4,4,4],"uv":[0,0]}]}}}}}},"end_crystal":{"layer":"end_crystal#main","texture":"textures/entity/end_crystal/end_crystal.png","textureSize":[64,32],"root":{"children":{"base":{"cubes":[{"origin":[-6,0,-6],"size":[12,4,12],"uv":[0,16]}]},"outer_glass":{"pose":[0,24,0,0,0,0],"cubes":[{"origin":[-4,-4,-4],"size":[8,8,8],"uv":[0,0]}],"children":{"inner_glass":{"scale":[0.875,0.875,0.875],"cubes":[{"origin":[-4,-4,-4],"size":[8,8,8],"uv":[0,0]}],"children":{"cube":{"scale":[0.7656,0.7656,0.7656],"cubes":[{"origin":[-4,-4,-4],"size":[8,8,8],"uv":[32,0]}]}}}}}}}},"boat_chest":{"layer":"chest_boat/oak#main","texture":"textures/entity/chest_boat/oak.png","textureSize":[128,128],"root":{"children":{"chest_bottom":{"pose":[-2,-5,-6,0,-1.570796,0],"cubes":[{"origin":[0,0,0],"size":[12,8,12],"uv":[0,76]}]},"chest_lid":{"pose":[-2,-9,-6,0,-1.570796,0],"cubes":[{"origin":[0,0,0],"size":[12,4,12],"uv":[0,59]}]},"chest_lock":{"pose":[-1,-6,-1,0,-1.570796,0],"cubes":[{"origin":[0,0,0],"size":[2,4,1],"uv":[0,59]}]}}}},"raft":{"layer":"boat/bamboo#main","texture":"textures/entity/boat/bamboo.png","textureSize":[128,64],"root":{"children":{"bottom":{"pose":[0,-2.1,1,1.5708,0,0],"cubes":[{"origin":[-14,-11,-4],"size":[28,20,4],"uv":[0,0]},{"origin":[-14,-9,-8],"size":[28,16,4],"uv":[0,0]}]},"left_paddle":{"pose":[3,-4,9,0,0,0.19635],"cubes":[{"origin":[-1,0,-5],"size":[2,2,18],"uv":[0,24]},{"origin":[-1.001,-3,8],"size":[1,6,7],"uv":[0,24]}]},"right_paddle":{"pose":[3,-4,-9,0,3.141593,0.19635],"cubes":[{"origin":[-1,0,-5],"size":[2,2,18],"uv":[40,24]},{"origin":[0.001,-3,8],"size":[1,6,7],"uv":[40,24]}]}}}},"chest_raft":{"layer":"chest_boat/bamboo#main","texture":"textures/entity/chest_boat/bamboo.png","textureSize":[128,128],"root":{"children":{"bottom":{"pose":[0,-2.1,1,1.5708,0,0],"cubes":[{"origin":[-14,-11,-4],"size":[28,20,4],"uv":[0,0]},{"origin":[-14,-9,-8],"size":[28,16,4],"uv":[0,0]}]},"chest_bottom":{"pose":[-2,-10.1,-6,0,-1.570796,0],"cubes":[{"origin":[0,0,0],"size":[12,8,12],"uv":[0,76]}]},"chest_lid":{"pose":[-2,-14.1,-6,0,-1.570796,0],"cubes":[{"origin":[0,0,0],"size":[12,4,12],"uv":[0,59]}]},"chest_lock":{"pose":[-1,-11.1,-1,0,-1.570796,0],"cubes":[{"origin":[0,0,0],"size":[2,4,1],"uv":[0,59]}]},"left_paddle":{"pose":[3,-4,9,0,0,0.19635],"cubes":[{"origin":[-1,0,-5],"size":[2,2,18],"uv":[0,24]},{"origin":[-1.001,-3,8],"size":[1,6,7],"uv":[0,24]}]},"right_paddle":{"pose":[3,-4,-9,0,3.141593,0.19635],"cubes":[{"origin":[-1,0,-5],"size":[2,2,18],"uv":[40,24]},{"origin":[0.001,-3,8],"size":[1,6,7],"uv":[40,24]}]}}}}},"animations":{"ArmadilloAnimation.ARMADILLO_WALK":{"length":1.4583,"looping":true,"bones":{"body":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.25,[0,0,0.0803],[0,0,0.0803],"catmullrom"],[0.2917,[0,0,0.1189],[0,0,0.1189],"catmullrom"],[0.5,[0,0,0],[0,0,0],"catmullrom"],[0.7083,[0,0,0],[0,0,0],"catmullrom"],[0.9583,[0,0,-0.0803],[0,0,-0.0803],"catmullrom"],[1,[0,0,-0.1203],[0,0,-0.1203],"catmullrom"],[1.25,[0,0,0],[0,0,0],"catmullrom"],[1.4583,[0,0,0],[0,0,0],"catmullrom"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.25,[0,0.2,0],[0,0.2,0],"catmullrom"],[0.5,[0,0,0],[0,0,0],"catmullrom"],[0.7083,[0,0,0],[0,0,0],"catmullrom"],[0.9583,[0,0.2,0],[0,0.2,0],"catmullrom"],[1.25,[0,0,0],[0,0,0],"catmullrom"],[1.4583,[0,0,0],[0,0,0],"catmullrom"]]}],"head":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.25,[0,0,-0.0436],[0,0,-0.0436],"linear"],[0.5,[0,0,0],[0,0,0],"linear"],[0.7083,[0,0,0],[0,0,0],"linear"],[1,[0,0,0.0436],[0,0,0.0436],"linear"],[1.25,[0,0,0],[0,0,0],"linear"],[1.4583,[0,0,0],[0,0,0],"linear"]]}],"left_front_leg":[{"target":"rotation","keyframes":[[0,[-0.8727,0,0],[-0.8727,0,0],"linear"],[0.25,[0,0,0],[0,0,0],"linear"],[0.5,[0,0,0],[0,0,0],"linear"],[0.75,[0.8727,0,0],[0.8727,0,0],"linear"],[1,[0.8727,0,0],[0.8727,0,0],"linear"],[1.2917,[-0.3491,0,0],[-0.3491,0,0],"linear"],[1.4583,[-0.8727,0,0],[-0.8727,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.25,[0,0,-0.5],[0,0,-0.5],"linear"],[0.5,[0,0,0],[0,0,0],"linear"],[1,[0,0,-0.5],[0,0,-0.5],"linear"],[1.2917,[0,-1,-0.18],[0,-1,-0.18],"linear"],[1.4583,[0,0,0],[0,0,0],"linear"]]}],"left_hind_leg":[{"target":"rotation","keyframes":[[0,[0.8727,0,0],[0.8727,0,0],"linear"],[0.25,[0.8727,0,0],[0.8727,0,0],"linear"],[0.5417,[-0.3491,0,0],[-0.3491,0,0],"linear"],[0.7083,[-0.8727,0,0],[-0.8727,0,0],"linear"],[0.9583,[0,0,0],[0,0,0],"linear"],[1.2083,[0,0,0],[0,0,0],"linear"],[1.4583,[0.8727,0,0],[0.8727,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0,-0.25],[0,0,-0.25],"linear"],[0.25,[0,0,-0.5],[0,0,-0.5],"linear"],[0.5417,[0,-1,-0.18],[0,-1,-0.18],"linear"],[0.7083,[0,0,0],[0,0,0],"linear"],[0.9583,[0,0,-0.5],[0,0,-0.5],"linear"],[1.2083,[0,0,0],[0,0,0],"linear"],[1.4583,[0,0,-0.25],[0,0,-0.25],"linear"]]}],"right_front_leg":[{"target":"rotation","keyframes":[[0,[0.8727,0,0],[0.8727,0,0],"linear"],[0.2917,[0.8727,0,0],[0.8727,0,0],"linear"],[0.5417,[-0.3491,0,0],[-0.3491,0,0],"linear"],[0.7083,[-0.8727,0,0],[-0.8727,0,0],"linear"],[0.9583,[0,0,0],[0,0,0],"linear"],[1.2083,[0,0,0],[0,0,0],"linear"],[1.4583,[0.8727,0,0],[0.8727,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0,-0.25],[0,0,-0.25],"linear"],[0.25,[0,0,-0.5],[0,0,-0.5],"linear"],[0.5417,[0,-1,-0.18],[0,-1,-0.18],"linear"],[0.7083,[0,0,0],[0,0,0],"linear"],[0.9583,[0,0,-0.5],[0,0,-0.5],"linear"],[1.2083,[0,0,0],[0,0,0],"linear"],[1.4583,[0,0,-0.25],[0,0,-0.25],"linear"]]}],"right_hind_leg":[{"target":"rotation","keyframes":[[0,[-0.8727,0,0],[-0.8727,0,0],"linear"],[0.25,[0,0,0],[0,0,0],"linear"],[0.5,[0,0,0],[0,0,0],"linear"],[0.75,[0.8727,0,0],[0.8727,0,0],"linear"],[1,[0.8727,0,0],[0.8727,0,0],"linear"],[1.2917,[-0.3491,0,0],[-0.3491,0,0],"linear"],[1.4583,[-0.8727,0,0],[-0.8727,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.25,[0,0,-0.5],[0,0,-0.5],"linear"],[0.5,[0,0,0],[0,0,0],"linear"],[1,[0,0,-0.5],[0,0,-0.5],"linear"],[1.2917,[0,-1,-0.18],[0,-1,-0.18],"linear"],[1.4583,[0,0,0],[0,0,0],"linear"]]}],"tail":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[-0.16,0,0],[-0.16,0,0],"linear"],[0.75,[0.0873,0,0],[0.0873,0,0],"linear"],[1.2083,[-0.1438,0,0],[-0.1438,0,0],"linear"],[1.4583,[0,0,0],[0,0,0],"linear"]]}]}},"BreezeAnimation.IDLE":{"length":2,"looping":true,"bones":{"head":[{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[1,[0,-1,0],[0,-1,0],"catmullrom"],[2,[0,0,0],[0,0,0],"catmullrom"]]}],"rods":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[2,[0,18.8496,0],[0,18.8496,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[1,[0,1,0],[0,1,0],"linear"],[2,[0,0,0],[0,0,0],"linear"]]}],"wind_mid":[{"target":"position","keyframes":[[0,[0.5,0,-0.5],[0.5,0,-0.5],"linear"],[0.5,[-0.5,0,-0.5],[-0.5,0,-0.5],"linear"],[1,[-0.5,0,0.5],[-0.5,0,0.5],"linear"],[1.5,[0.5,0,0.5],[0.5,0,0.5],"linear"],[2,[0.5,0,-0.5],[0.5,0,-0.5],"linear"]]}],"wind_top":[{"target":"position","keyframes":[[0,[0.5,0,0],[0.5,0,0],"linear"],[0.25,[0.5,0,-0.5],[0.5,0,-0.5],"linear"],[0.75,[-0.5,0,-0.5],[-0.5,0,-0.5],"linear"],[1.25,[-0.5,0,0.5],[-0.5,0,0.5],"linear"],[1.75,[0.5,0,0.5],[0.5,0,0.5],"linear"],[2,[0.5,0,0],[0.5,0,0],"linear"]]}]}},"CamelAnimation.CAMEL_WALK":{"length":1.5,"looping":true,"bones":{"head":[{"target":"rotation","keyframes":[[0,[0.0436,0,0],[0.0436,0,0],"catmullrom"],[0.375,[-0.0436,0,0],[-0.0436,0,0],"catmullrom"],[0.75,[0.0436,0,0],[0.0436,0,0],"catmullrom"],[1.125,[-0.0436,0,0],[-0.0436,0,0],"catmullrom"],[1.5,[0.0436,0,0],[0.0436,0,0],"catmullrom"]]}],"left_ear":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.375,[0,0,-0.3927],[0,0,-0.3927],"catmullrom"],[0.75,[0,0,0],[0,0,0],"catmullrom"],[1.125,[0,0,-0.3927],[0,0,-0.3927],"catmullrom"],[1.5,[0,0,0],[0,0,0],"catmullrom"]]}],"left_front_leg":[{"target":"rotation","keyframes":[[0,[-0.3927,0,0],[-0.3927,0,0],"catmullrom"],[0.75,[0.3927,0,0],[0.3927,0,0],"catmullrom"],[1.5,[-0.3927,0,0],[-0.3927,0,0],"catmullrom"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.75,[0,0,0],[0,0,0],"catmullrom"],[1.2083,[0,-4,0],[0,-4,0],"catmullrom"],[1.5,[0,0,0],[0,0,0],"catmullrom"]]}],"left_hind_leg":[{"target":"rotation","keyframes":[[0,[-0.356,0,0],[-0.356,0,0],"catmullrom"],[0.75,[0.3927,0,0],[0.3927,0,0],"catmullrom"],[1.375,[-0.3927,0,0],[-0.3927,0,0],"linear"],[1.5,[-0.356,0,0],[-0.356,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0.21,0],[0,0.21,0],"catmullrom"],[0.75,[0,0,0],[0,0,0],"catmullrom"],[1.0833,[0,-4,0],[0,-4,0],"catmullrom"],[1.375,[0,0,0],[0,0,0],"linear"],[1.5,[0,0.21,0],[0,0.21,0],"linear"]]}],"right_ear":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.375,[0,0,0.3927],[0,0,0.3927],"catmullrom"],[0.75,[0,0,0],[0,0,0],"catmullrom"],[1.125,[0,0,0.3927],[0,0,0.3927],"catmullrom"],[1.5,[0,0,0],[0,0,0],"catmullrom"]]}],"right_front_leg":[{"target":"rotation","keyframes":[[0,[0.3927,0,0],[0.3927,0,0],"catmullrom"],[0.75,[-0.3927,0,0],[-0.3927,0,0],"catmullrom"],[1.5,[0.3927,0,0],[0.3927,0,0],"catmullrom"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.4583,[0,-4,0],[0,-4,0],"catmullrom"],[0.75,[0,0,0],[0,0,0],"catmullrom"],[1.5,[0,0,0],[0,0,0],"catmullrom"]]}],"right_hind_leg":[{"target":"rotation","keyframes":[[0,[0.3927,0,0],[0.3927,0,0],"catmullrom"],[0.625,[-0.3927,0,0],[-0.3927,0,0],"catmullrom"],[1.5,[0.3927,0,0],[0.3927,0,0],"catmullrom"]]},{"target":"position","keyframes":[[0,[0,0,0],[0,0,0],"catmullrom"],[0.375,[0,-4,0],[0,-4,0],"catmullrom"],[0.625,[0,0,0],[0,0,0],"catmullrom"],[1.5,[0,0,0],[0,0,0],"catmullrom"]]}],"root":[{"target":"rotation","keyframes":[[0,[0,0,0.0436],[0,0,0.0436],"catmullrom"],[1,[0,0,-0.0436],[0,0,-0.0436],"catmullrom"],[1.5,[0,0,0.0436],[0,0,0.0436],"catmullrom"]]}],"tail":[{"target":"rotation","keyframes":[[0,[0.2782,-0.147,0.3655],[0.2782,-0.147,0.3655],"catmullrom"],[0.75,[0.2782,0.147,-0.3655],[0.2782,0.147,-0.3655],"catmullrom"],[1.5,[0.2782,-0.147,0.3655],[0.2782,-0.147,0.3655],"catmullrom"]]}]}},"CamelAnimation.CAMEL_SIT_POSE":{"length":1,"looping":false,"bones":{"body":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,19.9,0],[0,19.9,0],"linear"],[1,[0,19.9,0],[0,19.9,0],"linear"]]}],"head":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]}],"left_front_leg":[{"target":"rotation","keyframes":[[0,[-1.5708,-0.1745,0],[-1.5708,-0.1745,0],"linear"],[1,[-1.5708,-0.1745,0],[-1.5708,-0.1745,0],"linear"]]},{"target":"position","keyframes":[[0,[0,20.6,12],[0,20.6,12],"linear"],[1,[0,20.6,12],[0,20.6,12],"linear"]]}],"left_hind_leg":[{"target":"rotation","keyframes":[[0,[-1.5708,-0.2618,0],[-1.5708,-0.2618,0],"linear"],[1,[-1.5708,-0.2618,0],[-1.5708,-0.2618,0],"linear"]]},{"target":"position","keyframes":[[0,[1,20.5,5],[1,20.5,5],"linear"],[1,[1,20.5,5],[1,20.5,5],"linear"]]}],"right_front_leg":[{"target":"rotation","keyframes":[[0,[-1.5708,0.1745,0],[-1.5708,0.1745,0],"linear"],[1,[-1.5708,0.1745,0],[-1.5708,0.1745,0],"linear"]]},{"target":"position","keyframes":[[0,[0,20.6,12],[0,20.6,12],"linear"],[1,[0,20.6,12],[0,20.6,12],"linear"]]}],"right_hind_leg":[{"target":"rotation","keyframes":[[0,[-1.5708,0.2618,0],[-1.5708,0.2618,0],"linear"],[1,[-1.5708,0.2618,0],[-1.5708,0.2618,0],"linear"]]},{"target":"position","keyframes":[[0,[-1,20.5,5],[-1,20.5,5],"linear"],[1,[-1,20.5,5],[-1,20.5,5],"linear"]]}],"tail":[{"target":"rotation","keyframes":[[0,[0.8727,0,0],[0.8727,0,0],"linear"],[1,[0.8727,0,0],[0.8727,0,0],"linear"]]}]}},"CopperGolemAnimation.COPPER_GOLEM_WALK":{"length":0.8333,"looping":true,"bones":{"body":[{"target":"rotation","keyframes":[[0,[0.1745,0.2618,0],[0.1745,0.2618,0],"catmullrom"],[0.2083,[0.1745,-0.0326,-0.1745],[0.1745,-0.0326,-0.1745],"catmullrom"],[0.4167,[0.1745,-0.2618,0],[0.1745,-0.2618,0],"catmullrom"],[0.625,[0.1745,-0.0143,0.1745],[0.1745,-0.0143,0.1745],"catmullrom"],[0.8333,[0.1745,0.2618,0],[0.1745,0.2618,0],"catmullrom"]]}],"head":[{"target":"rotation","keyframes":[[0,[-0.1745,0,0],[-0.1745,0,0],"catmullrom"],[0.2083,[-0.1745,0.0326,0.1745],[-0.1745,0.0326,0.1745],"catmullrom"],[0.4167,[-0.1745,0,0],[-0.1745,0,0],"catmullrom"],[0.625,[-0.1745,0.0143,-0.1745],[-0.1745,0.0143,-0.1745],"catmullrom"],[0.8333,[-0.1745,0,0],[-0.1745,0,0],"catmullrom"]]}],"left_arm":[{"target":"rotation","keyframes":[[0,[-1.3963,0,0],[-1.3963,0,0],"catmullrom"],[0.4167,[1.2217,0,0],[1.2217,0,0],"catmullrom"],[0.8333,[-1.3963,0,0],[-1.3963,0,0],"catmullrom"]]}],"left_leg":[{"target":"rotation","keyframes":[[0,[1.0472,0,0],[1.0472,0,0],"catmullrom"],[0.4167,[-1.0472,0,0],[-1.0472,0,0],"catmullrom"],[0.8333,[1.0472,0,0],[1.0472,0,0],"catmullrom"]]}],"right_arm":[{"target":"rotation","keyframes":[[0,[1.2217,0,0],[1.2217,0,0],"catmullrom"],[0.4167,[-1.3963,0,0],[-1.3963,0,0],"catmullrom"],[0.8333,[1.2217,0,0],[1.2217,0,0],"catmullrom"]]}],"right_leg":[{"target":"rotation","keyframes":[[0,[-1.0472,0,0],[-1.0472,0,0],"catmullrom"],[0.4167,[1.0472,0,0],[1.0472,0,0],"catmullrom"],[0.8333,[-1.0472,0,0],[-1.0472,0,0],"catmullrom"]]}]}},"CreakingAnimation.CREAKING_WALK":{"length":1.125,"looping":true,"bones":{"head":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.0417,[-0.3054,-1.0908,0],[-0.3054,-1.0908,0],"linear"],[0.0833,[0,0,0],[0,0,0],"linear"],[0.4167,[0,0,0],[0,0,0],"linear"],[0.4583,[0,0.2618,0],[0,0.2618,0],"linear"],[0.5,[0,0,0],[0,0,0],"linear"],[1.0417,[0,0,0],[0,0,0],"linear"],[1.0833,[-0.6484,1.4157,-0.495],[-0.6484,1.4157,-0.495],"linear"],[1.125,[0,0,0],[0,0,0],"linear"]]}],"left_arm":[{"target":"rotation","keyframes":[[0,[-0.2618,0,0],[-0.2618,0,0],"linear"],[0.125,[0.1745,0,0],[0.1745,0,0],"linear"],[0.5417,[-0.4363,0,0],[-0.4363,0,0],"linear"],[0.75,[-0.1587,0,0],[-0.1587,0,0],"linear"],[0.7917,[-0.2642,-1.1655,0.2437],[-0.2642,-1.1655,0.2437],"linear"],[0.8333,[-0.1587,0,0],[-0.1587,0,0],"linear"],[1,[0.1745,0,0],[0.1745,0,0],"linear"],[1.125,[-0.2618,0,0],[-0.2618,0,0],"linear"]]}],"left_leg":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.25,[0.5236,0,0],[0.5236,0,0],"linear"],[0.375,[0.8708,-0.0668,0.0562],[0.8708,-0.0668,0.0562],"linear"],[0.5,[0.3054,0,0],[0.3054,0,0],"linear"],[0.625,[-0.9872,-0.2136,-0.1525],[-0.9872,-0.2136,-0.1525],"linear"],[0.9167,[0,0,0],[0,0,0],"linear"],[1.125,[0,0,0],[0,0,0],"linear"]]},{"target":"position","keyframes":[[0,[0,0,2],[0,0,2],"linear"],[0.25,[0,-0.1846,0.5979],[0,-0.1846,0.5979],"linear"],[0.375,[0,0.0665,-2.2177],[0,0.0665,-2.2177],"linear"],[0.5,[0,-1.3563,-4.3474],[0,-1.3563,-4.3474],"linear"],[0.625,[0,-0.1047,-1.6556],[0,-0.1047,-1.6556],"linear"],[0.9167,[0,0,-1],[0,0,-1],"linear"],[1.125,[0,0,2],[0,0,2],"linear"]]}],"right_arm":[{"target":"rotation","keyframes":[[0,[0.2182,0,0],[0.2182,0,0],"linear"],[0.25,[-0.5585,0,0],[-0.5585,0,0],"linear"],[0.875,[0.2094,0,0],[0.2094,0,0],"linear"],[1.125,[-0.2618,0,0],[-0.2618,0,0],"linear"]]}],"right_leg":[{"target":"rotation","keyframes":[[0,[0.4456,0.1974,0.0934],[0.4456,0.1974,0.0934],"linear"],[0.125,[-0.865,0.1284,0.1186],[-0.865,0.1284,0.1186],"linear"],[0.25,[0,0,0],[0,0,0],"linear"],[0.4583,[0,0,0],[0,0,0],"linear"],[0.9167,[0.5236,0,0],[0.5236,0,0],"linear"],[1.0417,[0.9599,0,0],[0.9599,0,0],"linear"],[1.125,[0.4456,0.1974,0.0934],[0.4456,0.1974,0.0934],"linear"]]},{"target":"position","keyframes":[[0,[0,-0.9674,-3.6578],[0,-0.9674,-3.6578],"linear"],[0.125,[0,0.2979,-0.9411],[0,0.2979,-0.9411],"linear"],[0.25,[0,0.3,-0.94],[0,0.3,-0.94],"linear"],[0.4583,[0,0.3,1.06],[0,0.3,1.06],"linear"],[1.125,[0,-0.9674,-3.6578],[0,-0.9674,-3.6578],"linear"]]}],"upper_body":[{"target":"rotation","keyframes":[[0,[0.4691,-0.4084,-0.1582],[0.4691,-0.4084,-0.1582],"linear"],[0.125,[-0.0386,0.1032,0.0012],[-0.0386,0.1032,0.0012],"linear"],[0.5417,[0.4028,0.2494,0.0804],[0.4028,0.2494,0.0804],"linear"],[0.7083,[-0.1745,0,0],[-0.1745,0,0],"linear"],[0.875,[0.1309,0,0],[0.1309,0,0],"linear"],[1.125,[0.4691,-0.4084,-0.1582],[0.4691,-0.4084,-0.1582],"linear"]]}]}},"NautilusAnimation.SWIMMING":{"length":1,"looping":true,"bones":{"body":[{"target":"scale","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[0,0,0.2],[0,0,0.2],"linear"],[0.75,[0,0,-0.1],[0,0,-0.1],"linear"],[0.875,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]}],"inner_mouth":[{"target":"scale","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[-0.2,-0.2,0],[-0.2,-0.2,0],"linear"],[0.75,[0,0,-0.1],[0,0,-0.1],"linear"],[0.875,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]}],"lower_mouth":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[-0.5236,0,0],[-0.5236,0,0],"linear"],[0.75,[0,0,0],[0,0,0],"linear"],[0.875,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]},{"target":"scale","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[0,0,0.4],[0,0,0.4],"linear"],[0.75,[0,0,-0.1],[0,0,-0.1],"linear"],[0.875,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]}],"upper_mouth":[{"target":"rotation","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[0.5236,0,0],[0.5236,0,0],"linear"],[0.75,[0,0,0],[0,0,0],"linear"],[0.875,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]},{"target":"scale","keyframes":[[0,[0,0,0],[0,0,0],"linear"],[0.5,[0,0,0.4],[0,0,0.4],"linear"],[0.75,[0,0,-0.1],[0,0,-0.1],"linear"],[0.875,[0,0,0],[0,0,0],"linear"],[1,[0,0,0],[0,0,0],"linear"]]}]}}},"paintings":{"alban":[1,1,"alban"],"aztec":[1,1,"aztec"],"aztec2":[1,1,"aztec2"],"backyard":[3,4,"backyard"],"baroque":[2,2,"baroque"],"bomb":[1,1,"bomb"],"bouquet":[3,3,"bouquet"],"burning_skull":[4,4,"burning_skull"],"bust":[2,2,"bust"],"cavebird":[3,3,"cavebird"],"changing":[4,2,"changing"],"cotan":[3,3,"cotan"],"courbet":[2,1,"courbet"],"creebet":[2,1,"creebet"],"dennis":[3,3,"dennis"],"donkey_kong":[4,3,"donkey_kong"],"earth":[2,2,"earth"],"endboss":[3,3,"endboss"],"fern":[3,3,"fern"],"fighters":[4,2,"fighters"],"finding":[4,2,"finding"],"fire":[2,2,"fire"],"graham":[1,2,"graham"],"humble":[2,2,"humble"],"kebab":[1,1,"kebab"],"lowmist":[4,2,"lowmist"],"match":[2,2,"match"],"meditative":[1,1,"meditative"],"orb":[4,4,"orb"],"owlemons":[3,3,"owlemons"],"passage":[4,2,"passage"],"pigscene":[4,4,"pigscene"],"plant":[1,1,"plant"],"pointer":[4,4,"pointer"],"pond":[3,4,"pond"],"pool":[2,1,"pool"],"prairie_ride":[1,2,"prairie_ride"],"sea":[2,1,"sea"],"skeleton":[4,3,"skeleton"],"skull_and_roses":[2,2,"skull_and_roses"],"stage":[2,2,"stage"],"sunflowers":[3,3,"sunflowers"],"sunset":[2,1,"sunset"],"tides":[3,3,"tides"],"unpacked":[4,4,"unpacked"],"void":[2,2,"void"],"wanderer":[1,2,"wanderer"],"wasteland":[1,1,"wasteland"],"water":[2,2,"water"],"wind":[2,2,"wind"],"wither":[2,2,"wither"]}}
 diff --git a/rsbuild.config.ts b/rsbuild.config.ts
 index 1370a58..ffcadb2 100644
 --- a/rsbuild.config.ts
@@ -1623,6 +1659,20 @@ index 1370a58..ffcadb2 100644
                      fsExtra.copySync('./assets/background', './dist/background')
                      fs.copyFileSync('./assets/favicon.png', './dist/favicon.png')
                      fs.copyFileSync('./assets/playground.html', './dist/playground.html')
+diff --git a/rsbuildSharedConfig.ts b/rsbuildSharedConfig.ts
+index 79c11b3..f58b699 100644
+--- a/rsbuildSharedConfig.ts
++++ b/rsbuildSharedConfig.ts
+@@ -115,6 +115,9 @@ export const rspackViewerConfig = (config: any, { appendPlugins, addRules, rspac
+             }
+         } as any)
+     }
++    // the game's entity models minecraft-renderer's patch draws (its src/three/entity/vanillaModel.ts imports
++    // ./vanillaModels.json): made at each build from the game's client jar (Orthros' tools/minecraft/entity-models.mjs)
++    appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaModels\.json$/, path.join(__dirname, 'generated/vanillaModels.json')))
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/data|prismarine-physics/, (resource) => {
+         let absolute: string
+         const request = resource.request.replaceAll('\\', '/')
 diff --git a/src/appViewer.ts b/src/appViewer.ts
 index 3bbe5a8..6a16b00 100644
 --- a/src/appViewer.ts
@@ -1646,7 +1696,7 @@ index 3bbe5a8..6a16b00 100644
    let passengerVehicleFlushScheduled = false
    const queuePassengerVehicleRefresh = (vehicle: any) => {
 diff --git a/src/entities.ts b/src/entities.ts
-index 9f0a468..eeb6e55 100644
+index 9f0a468..af09a77 100644
 --- a/src/entities.ts
 +++ b/src/entities.ts
 @@ -1,4 +1,5 @@
@@ -1681,3 +1731,20 @@ index 9f0a468..eeb6e55 100644
  customEvents.on('gameLoaded', () => {
    bot.loadPlugin(tracker)
    bot.loadPlugin(autoJumpPlugin)
+@@ -203,6 +223,16 @@ customEvents.on('gameLoaded', () => {
+   }
+   // registered after the plugin's own listeners, which (re)create the prediction context
+   for (const event of ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate'] as const) bot.on(event, dropPrediction)
++  // Nor what the game's own client never moves (their tick moves nothing: displays, paintings and item frames, markers,
++  // interactions, the ominous item spawner…), nor the wind charges (flown like the fireballs above, without gravity), nor
++  // anything with NoGravity: a display, a painting or an item summoned above the ground was drawn on the ground.
++  const notFalling = /^(block_display|item_display|text_display|interaction|marker|painting|item_frame|glow_item_frame|leash_knot|ominous_item_spawner|area_effect_cloud|lightning_bolt|evoker_fangs|wind_charge|breeze_wind_charge)$/
++  const dropFallPrediction = (e: Entity) => {
++    if (!e.name) return
++    const noGravity = bot.registry.entitiesByName[e.name]?.metadataKeys?.indexOf('no_gravity') ?? -1
++    if (notFalling.test(e.name) || (noGravity >= 0 && e.metadata?.[noGravity] === true)) bot.entityPhysics?.contexts.delete(e.id)
++  }
++  for (const event of ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate'] as const) bot.on(event, dropFallPrediction)
+ 
+   bot.on('entityMoved', (e) => {
+     checkEntityData(e)

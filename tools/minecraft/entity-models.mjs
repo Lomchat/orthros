@@ -2,13 +2,14 @@
 // The entity models the web client's renderer lacks (docs/browser-ports.md, "Minecraft ports", "Entity models"), read
 // from the game's own client jar: its model layers and keyframe animations (DumpModelLayers.java, by reflection — the
 // jar and its libraries fetched from Mojang's servers, each checked by its SHA-1, lock.json client.entityModels) and its
-// paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (minecraft-renderer's
-// src/three/entity/vanillaModels.json in src-patches/0003-entity-models.patch, read by its vanillaModel.ts): each
-// model's texture size and part tree, its cubes as the game defines them; the renderer bakes them the way the game does
-// (bakeCube below, the same code as its bakeJavaCube), which this script checks against the game's own baked polygons
-// for every cube.
-// Nothing of it runs at a build: its output is part of the source patch, made again with this script for another
-// version of the game.
+// paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
+// of minecraft-renderer's patch, src-patches/0003-entity-models.patch): each model's texture size and part tree, its
+// cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
+// bakeJavaCube), which this script checks against the game's own baked polygons for every cube.
+// Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
+// jar is in Git): its output for the locked version, the same bytes at each run, is checked against lock.json
+// client.entityModels.output.sha256 — the renderer's patch is written against it. For another version of the game:
+// --version, then the lock's jar, version JSON and digest, and the patch, together.
 //   node tools/minecraft/entity-models.mjs [--version 26.3] [--out <file>]
 //     --out   the file written (default: stdout)
 //     --list  every layer of the version's client (model#layer), nothing written
@@ -79,12 +80,16 @@ const hash = (buf, algo) => crypto.createHash(algo).update(buf).digest('hex')
 
 /** The client jar and its libraries (natives aside), fetched from Mojang's servers: the classpath. */
 async function classpath() {
-  const manifest = JSON.parse(fs.readFileSync(await fetchChecked('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', undefined, `${cache}/version_manifest_v2.json`)))
-  const entry = manifest.versions.find(v => v.id === version)
-  if (!entry) throw new Error(`no version ${version} in Mojang's manifest`)
-  const meta = JSON.parse(fs.readFileSync(await fetchChecked(entry.url, entry.sha1, `${cache}/${version}/${version}.json`)))
-  // (the version the lock names: its client jar, whatever Mojang's list says)
+  // (the version the lock names: its version JSON, whatever Mojang's list of versions says — a build fetches nothing
+  // without a digest; another version: from that list)
   const locked = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8')).client.entityModels
+  let entry = locked?.version === version && locked.versionJson ? { url: locked.versionJson, sha1: locked.versionJsonSha1 } : undefined
+  if (!entry) {
+    const manifest = JSON.parse(fs.readFileSync(await fetchChecked('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', undefined, `${cache}/version_manifest_v2.json`)))
+    entry = manifest.versions.find(v => v.id === version)
+    if (!entry) throw new Error(`no version ${version} in Mojang's manifest`)
+  }
+  const meta = JSON.parse(fs.readFileSync(await fetchChecked(entry.url, entry.sha1, `${cache}/${version}/${version}.json`)))
   if (locked?.version === version && locked.clientJarSha1 !== meta.downloads.client.sha1) {
     throw new Error(`${version}'s client jar is ${meta.downloads.client.sha1}, lock.json client.entityModels says ${locked.clientJarSha1}`)
   }

@@ -34,7 +34,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway; their page (`play.html`, `play.js`, `style.css`) | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256), `install-engine.mjs`, `check.mjs` (browser check), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256), `install-engine.mjs`, `check.mjs` (browser check), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network) | no |
@@ -4530,7 +4530,8 @@ servers in its multiplayer list.
   is pinned (`tools/minecraft/lib.sh`): the sound map, `dist/sounds.js` of the self-host release (`lock.json`
   `soundsMap`, its SHA-256; upstream's CI downloads it from a branch that moves), put in `generated/sounds.js` from an
   installed release — without it the client plays no sound; the build stops without it and `install-engine.mjs` refuses
-  a client without `sounds.js`. A change is developed with
+  a client without `sounds.js`; and the game's entity models, read from its client jar at each build (Java 25 on the
+  build's machine; "Entity models" below). A change is developed with
   `sh tools/minecraft/dev.sh new|build|serve|stop|patch|dep-patch|rm <name>`: a tree of its own (a clone of the patched
   build tree, node_modules hard-linked, pnpm's metadata files its own, the build's generated data copied), built the same
   way (~30 s), served by a scratch Orthros server of this checkout with a scratch games folder (the Minecraft version,
@@ -4587,9 +4588,15 @@ servers in its multiplayer list.
   every boat looked like an oak boat, chest boats had no chest, minecarts carried no block, paintings were magenta
   boxes. Now, in the renderer (its patch, `vanillaModel.ts`, `vanillaEntities.ts`, `specialEntities.ts`):
   - **The game's own models**, read from its client jar by `tools/minecraft/entity-models.mjs` (with
-    `DumpModelLayers.java`: the game's model layers and keyframe animations by reflection, the jar and its libraries
-    from Mojang's servers, their SHA-1 checked; the jar's in `lock.json` `client.entityModels`) into the renderer's
-    `vanillaModels.json` (39 KB): each layer's parts (their pose) and boxes (box texture coordinates) as the game defines
+    `DumpModelLayers.java`: the game's model layers and keyframe animations by reflection, the jar, its version JSON and
+    its libraries from Mojang's servers, their SHA-1 checked; the jar's and the version JSON's in `lock.json`
+    `client.entityModels`) at each build of the client (`lib.sh` `mc_entity_models`, from `build.sh` and `dev.sh build`:
+    Java 25 on the build's machine, ~5 s, the downloads and the output kept in the builds' cache) into the tree's
+    `generated/vanillaModels.json` (39 KB, the same bytes at each run, checked against `client.entityModels.output`'s
+    SHA-256: the renderer's patch is written against it), which the client's bundler (`rsbuildSharedConfig.ts`, a
+    module replacement) and `renderer-workers.mjs` (a copy in its sources' stage) put in place of the renderer's
+    `src/three/entity/vanillaModels.json`: nothing read from Mojang's jar is in Git, as for the game's other files.
+    Each layer's parts (their pose) and boxes (box texture coordinates) as the game defines
     them, baked into polygons the way the game bakes them — the tool checks that baking against the game's own polygons
     for every box —, drawn in the frame the game's renderer puts them in, with the game's textures (the client's
     `textures/entity/`, the same files as the jar's: 795 of 795 compared). They move as the game's `setupAnim` moves
@@ -4605,19 +4612,36 @@ servers in its multiplayer list.
     as a player (the default skin); each boat in its wood's texture.
   - **Without a model of parts**, as the game's renderers draw them: paintings (their size and image from the server's
     `painting_variant` registry, kept from its `registry_data` by the client's `src/entities.ts` and given with each
-    painting by `appViewer.ts`, else the game's list; the images and their back in the release's
-    `textures/painting/`; centred and turned on their wall as the game places them), the block a minecart carries (its
-    custom display block at its offset, else its kind's: chest, furnace lit while it has fuel, hopper, TNT, spawner,
-    command block), display entities (block and item displays: their item or block, display context, transformation,
-    billboard), the ominous item spawner's item, lightning bolts (the game's jagged bolt, its four layers).
+    painting by `appViewer.ts`, else the game's list; from 1.19 to 1.20.6 an index into the game's built-in registry,
+    in its order; unknown — no metadata, an entry the game lacks —: a bare board of one block; the images and their
+    back in the release's `textures/painting/`; centred and turned on their wall as the game places them), the block a
+    minecart carries (its custom display block at its offset — `custom_display_block` from 1.21.5, `display_block`
+    while `custom_display` is set before —, else its kind's: chest, furnace lit while it has fuel, hopper, TNT, spawner,
+    command block; sunk into the cart as `AbstractMinecartRenderer` draws it, its centre 0.375 + 0.75·offset/16 above
+    the entity — the renderer's own cart model is 1/16 lower than the game's, so the block shows 1/16 more above its
+    rim), display entities (block and item displays: their item or block, display context — an item in the ground
+    context at half its size, as a dropped item —, transformation, billboard turned as `DisplayRenderer` turns it:
+    vertical the camera's yaw and the entity's pitch, horizontal the entity's yaw and the camera's pitch, center the
+    camera's), the ominous item spawner's item, lightning bolts (the game's jagged bolt, its four layers). Where
+    those are: mineflayer predicted every entity but players to fall between the server's packets, so a display, a
+    painting or an item summoned above the ground was drawn on the ground; the client (`src/entities.ts`) no longer
+    predicts what the game's own client never moves (displays, paintings and item frames, markers, interactions, the
+    ominous item spawner, area effect clouds, evoker fangs, lightning), the wind charges (flown like the fireballs) and
+    anything with NoGravity.
   - An entity still without a model (none of 26.1's living ones): a dim box of its size, without a label.
   Checked 2026-12-10 against a scratch vanilla 26.1 server (offline, flat, entities summoned by RCON) in headless
   Chromium (SwiftShader), a screenshot of each group: each entity above drawn and facing its yaw (boats and the armadillo
   also seen from above), among them the armadillo in its shell, the warm zombie nautilus, the happy ghast in a red
   harness, the saddled camel, the crystal's beam, paintings of four sizes on a wall, chest boats of two woods and both
   rafts, four block minecarts and one with a custom block, block and item displays (a transformation, a billboard, three
-  display contexts), a lightning bolt; no page error. Not seen: the creaking's eyes once active, the ghast's ropes, the
-  multi-threaded renderer (its worker bundle is built from the same sources). Not done: hit tests
+  display contexts), a lightning bolt; no page error. After the review (same server, built with the models generated
+  at the build): the chest, hopper and TNT minecarts' blocks sunk into the cart, the custom diamond block at offset 8;
+  the ominous item spawner's diamond and an item display's apple in the ground context the size of dropped ones;
+  vertical, horizontal and center billboards as the game turns them (each also checked against the game's formula for
+  200 random yaws and pitches, in Node); paintings, a block display and a NoGravity item at their summoned height
+  (they were on the ground); the bundles hold the generated models (page and `threeWorker.js`). Not seen in a browser:
+  paintings and custom minecart blocks of 1.19–1.21.4 (checked in Node), the creaking's eyes once active, the ghast's
+  ropes, the multi-threaded renderer (its worker bundle is built from the same sources). Not done: hit tests
   (mineflayer-mouse's list of entities that can be hit lacks the happy ghast, copper golem, nautiluses, parched, camel
   husk, mannequin), items held by the game's models (the copper golem's), the bogged's mushrooms and the parched's
   outer layer (their older models), babies' own models (the adults at half size), the animations the server starts by

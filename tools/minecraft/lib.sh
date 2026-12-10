@@ -73,6 +73,26 @@ for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerBuildF
   echo "$_mc_why: its worker bundles will be rebuilt (build files of minecraft-renderer $_mc_v)"
 }
 
+# The game's entity models the renderer's patch draws (lock.json entityModels) in <tree>/generated/vanillaModels.json,
+# which the client's bundler and renderer-workers.mjs put in place of the renderer's src/three/entity/vanillaModels.json:
+# read from the locked client jar by entity-models.mjs on this machine (Java 25; the jar, its version JSON and its
+# libraries fetched from Mojang's servers once, each checked by its SHA-1, and the output kept, in the builds' cache),
+# checked by its SHA-256 — nothing read from Mojang's jar is in Git.
+mc_entity_models() { # <tree>
+  _mc_out=$1/$(mc_lock entityModels.output.file); _mc_want=$(mc_lock entityModels.output.sha256)
+  _mc_c=$base/cache/mc-models/vanillaModels-$_mc_want.json
+  if [ ! -f "$_mc_c" ] || [ "$(mc_sha "$_mc_c")" != "$_mc_want" ]; then
+    mkdir -p "$(dirname "$_mc_c")"
+    node "$root/tools/minecraft/entity-models.mjs" --version "$(mc_lock entityModels.version)" --out "$_mc_c.part" ||
+      { echo "the entity models could not be read from the game's client jar (tools/minecraft/entity-models.mjs)" >&2; return 1; }
+    [ "$(mc_sha "$_mc_c.part")" = "$_mc_want" ] ||
+      { echo "entity-models.mjs wrote $(mc_sha "$_mc_c.part"), lock.json entityModels.output says $_mc_want" >&2; return 1; }
+    command mv -f "$_mc_c.part" "$_mc_c"
+  fi
+  mkdir -p "$(dirname "$_mc_out")"; command cp -f --remove-destination "$_mc_c" "$_mc_out"
+  echo "entity models: $(mc_lock entityModels.output.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
+}
+
 # The metadata pnpm rewrites in place (node_modules/.modules.yaml, .pnpm/lock.yaml, the .bin shims…) made the tree's
 # own: a dev tree's node_modules is hard-linked from the build tree's, and pnpm would write through to it.
 mc_unshare_pnpm_meta() { # <tree>
