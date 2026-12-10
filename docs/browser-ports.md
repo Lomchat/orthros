@@ -4586,7 +4586,8 @@ servers in its multiplayer list.
   data components, which prismarine-item gave back raw (`enchants` was the component itself), so mining stopped at once
   with an enchanted tool in hand or an enchanted helmet worn (mineflayer's dig time spread it: "is not iterable"), and the
   inventory showed neither a durability bar nor an enchantment. Its dependency patches: prismarine-item reads
-  `enchantments` (`stored_enchantments` for a book) as `{ name, lvl }` and a `max_damage` over its type's durability;
+  `enchantments` (`stored_enchantments` for a book) as `{ name, lvl }` (and writes them back shown, `showTooltip` /
+  `showInTooltip` before 1.21.5) and a `max_damage` over its type's durability;
   prismarine-registry 1.11.0 (mineflayer's) keeps the server's enchantment registry from registry_data (1.21+: items
   name an enchantment by its index there, which a datapack's enchantments shift); mineflayer's and prismarine-block's
   dig times take any other shape as no enchantment, prismarine-block applies the player's `block_break_speed` attribute
@@ -4594,9 +4595,12 @@ servers in its multiplayer list.
   match the server's ids above 19), the submerged mining speed in place of the Aqua Affinity test; minecraft-inventory
   draws the durability bar as the game (width round(13 − damage × 13 / max), colour hsv(remaining / 3, 1, 1)) and the
   tooltip as the game's: the name in its rarity's colour (an enchanted item's raised: common and uncommon to aqua, rare
-  to light purple), in italics when renamed, the enchantments grey (curses red) in the game's tooltip order, translated
-  with their level (`enchantment.level.N`, left out when it and the maximum are 1), "Unbreakable" in blue, nothing when
-  `tooltip_display` hides the tooltip (except in creative) or a component; a damaged item's durability and its id only
+  to light purple), in italics when renamed, the enchantments grey (curses red) in the game's order (from 1.21 the
+  `tooltip_order` tag's, before it the item's own), translated with their level (`enchantment.level.N`, left out when it
+  and the maximum are 1; before 1.13, whose language has other keys, the version's English name), "Unbreakable" in blue,
+  nothing when `tooltip_display` hides the tooltip (except in creative) or a component (1.20.5 to 1.21.4: the
+  component's own flag, `showTooltip`, `showInTooltip` for a book's, Unbreakable's bare false; before 1.20.5 the NBT's
+  `HideFlags`); a damaged item's durability and its id only
   with the advanced tooltips — F3+H (option `advancedItemTooltips`, said in the chat as the game does; the chunks debug
   it opened stays in the F3 menu). The mapper (`src/react/inventory/itemComponents.ts`) reads the components the server
   sent over the item type's defaults: the non-common default rarities and the enchantment tags `tooltip_order` and
@@ -4604,7 +4608,9 @@ servers in its multiplayer list.
   3872a7f07a1a595e651aef8b058dfc2bb3772f46), as a table in the code: no file of the game shipped, nothing fetched.
   Checked 2026-12-10 in single player (1.21.4, the dev build in a browser slot): an Efficiency V pickaxe digs stone in
   100 ms (300 without, 7.5 s by hand with an Aqua Affinity helmet), a real dig in survival with both completes, the
-  damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above; unit test `itemComponents.test.ts` (vitest).
+  damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above (a book's curse given last listed first, a book's
+  enchantments with `showInTooltip` false and an Unbreakable false left out); unit test `itemComponents.test.ts`
+  (vitest).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the

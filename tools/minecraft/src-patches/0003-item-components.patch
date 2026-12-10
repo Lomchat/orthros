@@ -352,12 +352,12 @@ index 0000000..b194054
 + 
 diff --git a/patches/prismarine-item.patch b/patches/prismarine-item.patch
 new file mode 100644
-index 0000000..56ef988
+index 0000000..cbdadf3
 --- /dev/null
 +++ b/patches/prismarine-item.patch
 @@ -0,0 +1,55 @@
 +diff --git a/index.js b/index.js
-+index 47a27b092b1358ebfdc0198f89bb0d392d8cdf1e..d1b70393037ff3e70084d68242d2682c303a85ab 100644
++index 47a27b092b1358ebfdc0198f89bb0d392d8cdf1e..e2f201a35f64fcd8310cd924ea72c2c03b86e87f 100644
 +--- a/index.js
 ++++ b/index.js
 +@@ -160,6 +160,9 @@ function loader (registryOrVersion) {
@@ -390,15 +390,15 @@ index 0000000..56ef988
 + 
 +       const useStoredEnchants = this.name === 'enchanted_book' && registry.supportFeature('booksUseStoredEnchantments')
 + 
-++      // 1.20.5+: the component, in the list toNotch sends and in the map (its other fields, such as showTooltip before
-++      // 1.21.5, kept)
+++      // 1.20.5+: the component, in the list toNotch sends and in the map (its other fields kept; before 1.21.5 its
+++      // tooltip flag, shown by default: showTooltip, showInTooltip for stored_enchantments)
 ++      if (this.componentMap) {
 ++        const type = useStoredEnchants ? 'stored_enchantments' : 'enchantments'
 ++        const old = this.componentMap.get(type)?.data
 ++        const component = {
 ++          type,
 ++          data: {
-++            showTooltip: true,
+++            [useStoredEnchants ? 'showInTooltip' : 'showTooltip']: true,
 ++            ...old,
 ++            enchantments: normalizedEnchArray.map(({ name, lvl }) => ({ id: registry.enchantmentsByName[name].id, level: lvl }))
 ++          }
@@ -513,10 +513,10 @@ index 1f43105..f02fe8d 100644
    modsUpdatePeriodCheck: 24, // hours
 diff --git a/src/react/inventory/itemComponents.test.ts b/src/react/inventory/itemComponents.test.ts
 new file mode 100644
-index 0000000..b6a85e3
+index 0000000..ee6b42b
 --- /dev/null
 +++ b/src/react/inventory/itemComponents.test.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,74 @@
 +// 1.20.5+ items keep their enchantments and durability in data components: mining with an enchanted tool or helmet must
 +// work (the raw component once stopped every dig), and the slot and tooltip must show them as the game does.
 +import { test, expect } from 'vitest'
@@ -576,15 +576,27 @@ index 0000000..b6a85e3
 +  const unbreakable = getItemTooltipDetails({ components: [{ type: 'unbreakable' }, { type: 'damage', data: 5 }] }, { name: 'elytra', maxDurability: 432 }, context)
 +  expect(unbreakable).toMatchObject({ durability: undefined, rarity: 'epic', extraLines: [{ text: 'Unbreakable', color: '#5555ff' }] })
 +
++  // 1.20.5 to 1.21.4: a component's own flag hides it (showInTooltip for a book's enchantments, a bare false for Unbreakable)
++  const hiddenBook = getItemTooltipDetails({ components: [
++    { type: 'stored_enchantments', data: { enchantments: [{ id: 0, level: 1 }], showInTooltip: false } }, { type: 'unbreakable', data: false }
++  ] }, { name: 'enchanted_book' }, { registry: PrismarineRegistry('1.20.6') })
++  expect(hiddenBook).toMatchObject({ enchantments: [], extraLines: [] })
++
 +  // before 1.20.5 (no components): the damage prismarine-item reads (NBT Damage, the metadata before 1.13)
 +  expect(getItemTooltipDetails({}, { name: 'diamond_pickaxe', maxDurability: 1561, durabilityUsed: 100 }, context)).toMatchObject({ durability: 1461, maxDurability: 1561 })
++  // before 1.13 (NBT ench, numeric ids): the version's names (its language has other keys), in the item's order (no tag)
++  const old: any = PrismarineRegistry('1.12.2')
++  const ench = [[70, 1], [32, 5]].map(([id, lvl]) => ({ id: { type: 'short', value: id }, lvl: { type: 'short', value: lvl } }))
++  const oldPickaxe = getItemTooltipDetails({ nbt: { type: 'compound', value: { ench: { type: 'list', value: { type: 'compound', value: ench } } } } },
++    { name: 'diamond_pickaxe', maxDurability: 1561 }, { registry: old, language: old.language })
++  expect(oldPickaxe.enchantments.map(e => e.text)).toEqual(['Mending', 'Efficiency V'])
 +})
 diff --git a/src/react/inventory/itemComponents.ts b/src/react/inventory/itemComponents.ts
 new file mode 100644
-index 0000000..08d4681
+index 0000000..b3eab4c
 --- /dev/null
 +++ b/src/react/inventory/itemComponents.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,191 @@
 +// What an item's tooltip and slot show of its data, as the game shows them: durability (the bar, the advanced tooltips'
 +// line), enchantments (translated name and level, in the game's order, curses in red), rarity (the name's colour),
 +// custom name, Unbreakable, a hidden tooltip. Read from the item's data components (1.20.5 and later: the components the
@@ -677,9 +689,13 @@ index 0000000..08d4681
 +  const hiddenIds: any[] = Array.isArray(display?.hiddenComponents) ? display.hiddenComponents : []
 +  const typeNames = registry?.protocol?.types?.SlotComponentType?.[1]?.mappings as Record<string, string> | undefined
 +  const hidden = new Set(hiddenIds.map(id => String(typeof id === 'string' ? id : typeNames?.[id]).replace(/^minecraft:/, '')))
-+  const shows = (type: string, nbtFlag: number) => (withComponents
-+    ? !hidden.has(type) && components.get(type)?.showTooltip !== false && components.get(type)?.show_in_tooltip !== false
-+    : (hideFlags & nbtFlag) === 0)
++  // (1.20.5 to 1.21.4: showTooltip, showInTooltip for stored_enchantments, unbreakable's bare bool)
++  const shows = (type: string, nbtFlag: number) => {
++    if (!withComponents) return (hideFlags & nbtFlag) === 0
++    const value = components.get(type)
++    return !hidden.has(type) && value !== false
++      && value?.showTooltip !== false && value?.showInTooltip !== false && value?.show_in_tooltip !== false
++  }
 +  const hideTooltip = (display?.hideTooltip === true || components.has('hide_tooltip')) && !context.creative
 +
 +  // ---- durability: an item with max_damage and damage, not unbreakable (ItemStack.isDamageableItem)
@@ -701,7 +717,7 @@ index 0000000..08d4681
 +  }
 +  const unbreakable = withComponents ? components.has('unbreakable') : !!nbtData?.Unbreakable?.value
 +
-+  // ---- enchantments: stored ones (an enchanted book's), then the item's own, each list in the game's tooltip order
++  // ---- enchantments: stored ones (an enchanted book's), then the item's own, each list in the game's order
 +  const enchantmentOf = (idOrName: number | string) => (typeof idOrName === 'number'
 +    ? registry?.enchantments?.[idOrName]
 +    : registry?.enchantmentsByName?.[idOrName.replace(/^minecraft:/, '')])
@@ -709,17 +725,20 @@ index 0000000..08d4681
 +    const enchantment = enchantmentOf(idOrName)
 +    const enchantmentName: string = enchantment?.name ?? String(idOrName).replace(/^minecraft:/, '')
 +    const [namespace, path] = enchantmentName.includes(':') ? enchantmentName.split(':', 2) : ['minecraft', enchantmentName]
-+    // (Enchantment.getFullname: its description, and the level unless both it and the maximum are 1)
++    // (Enchantment.getFullname: its description, and the level unless both it and the maximum are 1; before 1.13 the
++    // language's keys were others: the version's English name)
 +    let text = enchantment?.description === undefined
-+      ? translateKey(language, `enchantment.${namespace}.${path}`)
++      ? translateKey(language, `enchantment.${namespace}.${path}`, [], enchantment?.displayName ?? path)
 +      : componentText(language, enchantment.description)
 +    if (level !== 1 || (enchantment?.maxLevel ?? 1) !== 1) text += ` ${translateKey(language, `enchantment.level.${level}`)}`
 +    return { name: enchantmentName, level, text, curse: !!enchantment?.curse || CURSES.has(enchantmentName) }
 +  }
-+  const inOrder = (lines: EnchantmentLine[]) => lines
++  // (the tooltip_order tag came with the data-driven enchantments, 1.21: before, the item's own order)
++  const tagOrder = !!registry?.version?.['>=']?.('1.21')
++  const inOrder = (lines: EnchantmentLine[]) => (tagOrder ? lines
 +    .map((l, i) => ({ l, i, order: TOOLTIP_ORDER.indexOf(l.name) }))
 +    .sort((a, b) => (a.order < 0 ? Infinity : a.order) - (b.order < 0 ? Infinity : b.order) || a.i - b.i)
-+    .map(({ l }) => l)
++    .map(({ l }) => l) : lines)
 +  let stored: EnchantmentLine[] = []
 +  let own: EnchantmentLine[] = []
 +  if (withComponents) {
