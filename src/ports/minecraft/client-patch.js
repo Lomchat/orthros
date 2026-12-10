@@ -1,22 +1,67 @@
 // Orthros' patch of the Minecraft ports' web client (src/server/ports/minecraft.js clientPage): the first script of the
 // client's page (/ports/minecraft/<manifest>/app/index.html), a classic one, before the client's own. It changes what the
-// client fetches, nothing of its code:
+// client fetches and sees, nothing of its code:
 // - its settings (config.json): this site as its proxy — Orthros' gateway, the only way to the version's servers — and,
 //   for the version's servers in its multiplayer list, the client version the player chose on the Orthros page
 //   (?mcVersion=);
 // - a listed server's state, which the client asks of an outside service (api.mcstatus.io): answered from Orthros' own
 //   status of the version's servers (/api/minecraft/<manifest>/status); another server is told offline, nothing is
 //   asked outside;
+// - a computer's touch screen: not shown when the computer has a mouse or a touchpad. The client's inventory library
+//   takes any touch capability (navigator.maxTouchPoints, ontouchstart, a coarse primary pointer) for a phone and then
+//   ignores the mouse: nothing could be clicked in the inventory on a laptop with a touch screen (the owner's, 2026-12-10;
+//   reproduced with a touch-capable context). A phone or a tablet — no fine pointer — keeps its touch;
 // - what leads outside, hidden: the main menu's links to its authors' sites, the join links (a link to their site, or
-//   a world shared through their relay); and the pause screen's buttons on its left (the owner's wish, 2026-12-10: the
-//   world's folder in single player — its packet recording ones are off in its config).
+//   a world shared through their relay); and the pause screen's buttons on its left;
+// - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
+//   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
+//   at once).
 (() => {
+  // ---------------------------------------------------------------- a touch screen on a computer
+  const nativeMatch = window.matchMedia.bind(window);
+  if (nativeMatch('(any-pointer: fine)').matches) {
+    try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 0, configurable: true }); } catch { /* kept */ }
+    for (const o of [window, Window.prototype]) { try { delete o.ontouchstart; } catch { /* kept */ } }
+    window.matchMedia = (query) => nativeMatch(String(query).replace(/\s+/g, '') === '(pointer:coarse)' ? 'not all' : query);
+  }
+
+  // ---------------------------------------------------------------- what the player sees
   const style = document.createElement('style');
   style.textContent = `[class*="product-link"],
     [title^="Copy a link that opens this server"],
     [class*="row"]:has(> [title="Display QR for the Join Link"]),
-    div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button) { display: none !important; }`;
+    div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button) { display: none !important; }
+    div[class^="menu-"]:not([class^="menu-row"]) > :has([data-test-id="singleplayer-button"]) { order: -1; }
+    :has(> [data-test-id="singleplayer-button"]) > button:disabled:not([data-test-id]) { display: none !important; }`;
   document.head.append(style);
+  // (its first-visit hints around the main menu's buttons — placed for its own order, over the buttons in this one —
+  // not shown; nor its maps button, without a maps provider)
+  try { localStorage.setItem('firstTimeTooltip', 'false'); } catch { /* no storage */ }
+  /** A button's own text changed (React leaves a text node it did not change alone). */
+  const relabel = (button, from, to) => {
+    for (const node of button.childNodes) if (node.nodeType === 3 && node.data.trim() === from) node.data = to;
+    for (const child of button.children) relabel(child, from, to);
+  };
+  const button = (root, text) => [...root.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
+  /** A screen of the client's just added: the main menu's buttons, the world creation's options. */
+  const screen = (el) => {
+    const servers = el.matches('[data-test-id="servers-screen-button"]') ? el : el.querySelector('[data-test-id="servers-screen-button"]');
+    if (servers) relabel(servers, 'Connect to server', 'Multiplayer');
+    const name = el.matches('input[placeholder="World name"]') ? el : el.querySelector('input[placeholder="World name"]');
+    if (name) {
+      // (the create world screen: its options opened — game mode, version —, the toggle and the fixed save type gone)
+      const form = name.closest('form')?.parentElement ?? document.body, more = button(form, 'More options...');
+      if (more) {
+        more.click();
+        setTimeout(() => { more.style.display = 'none'; const fixed = button(form, 'Save Type: Java'); if (fixed) fixed.style.display = 'none'; }, 0);
+      }
+    }
+  };
+  new MutationObserver((records) => {
+    for (const r of records) for (const node of r.addedNodes) if (node.nodeType === 1) screen(node);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  // ---------------------------------------------------------------- what the client fetches
   const version = decodeURIComponent(location.pathname.split('/')[3] ?? '');
   const chosen = new URLSearchParams(location.search).get('mcVersion');
   const native = window.fetch.bind(window);

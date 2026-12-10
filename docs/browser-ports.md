@@ -4528,8 +4528,16 @@ servers in its multiplayer list.
   `service-worker.js` (the client never keeps its own copy of the page's code). The patch changes what the client
   fetches, not its code: `config.json` gets this site as its proxy and the player's version for the servers; the state
   of a listed server, which the client asks of api.mcstatus.io, is answered from Orthros' status (another server:
-  offline); and CSS hides what leads outside (the main menu's links to its authors' sites, the join links — their site
-  or their relay) and the pause screen's buttons on its left (the owner's wish). The `:443` in a server's address: a
+  offline); CSS hides what leads outside (the main menu's links to its authors' sites, the join links — their site
+  or their relay) and the pause screen's buttons on its left (the owner's wish). The owner's layout: Singleplayer above
+  Multiplayer (its "Connect to server", renamed) on the main menu, the game mode and the version on the world creation
+  screen itself (its "More options…" opened at once; its fixed "Save Type" gone) — a MutationObserver relabels and
+  opens them as the client draws those screens. And a computer's touch screen is not shown to the client when the
+  computer has a mouse or a touchpad (`any-pointer: fine`): the client's inventory library (minecraft-inventory
+  `useMobile`) takes any touch capability — `navigator.maxTouchPoints > 0`, `ontouchstart`, a coarse primary pointer —
+  for a phone and then ignores mouse clicks on its slots: on the owner's laptop nothing could be clicked in the
+  inventory (2026-12-10; reproduced with a touch-capable browser context, fixed with the same context plus a fine
+  pointer). A phone or a tablet keeps its touch. The `:443` in a server's address: a
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
   Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
   (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
@@ -4563,4 +4571,5 @@ servers in its multiplayer list.
   client's main menu to its multiplayer list and joins the first server; outside requests listed. 2026-12-10,
   SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s and 100 ms
   a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed again.
-  The inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative.
+  The inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative; with
+  a touch screen, nothing before the patch, picked up after it.

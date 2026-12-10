@@ -1,6 +1,6 @@
 // Browser check of a Minecraft port (docs/browser-ports.md, "Minecraft ports"): the home lists the version as available;
 // on its page, each of --players guests (one browser context each: another device) chooses a name and plays — the web
-// client loads in the page's frame on its main menu, its multiplayer list shows the version's first server, Join, and
+// client loads in the page's frame on its main menu, Multiplayer shows the version's first server, Join, and
 // the server then counts them online; a name reserved by the manifest (minecraft.reserved) is refused on the page. The
 // requests the client made outside the site are listed (EXTERNAL): it should need none. Evidence (screenshots) under
 // /tmp/orthros-scratch/minecraft-check-<manifest>/.
@@ -50,7 +50,7 @@ try {
   /** From the client's main menu, its multiplayer list, then Join on the version's first server (the list's last Join). */
   const join = async (page) => {
     const frame = await (async () => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => x.url().includes('/app/index.html')); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); })();
-    await frame.getByText('Connect to server', { exact: true }).first().click({ timeout: 90000 });
+    await frame.getByText('Multiplayer', { exact: true }).first().click({ timeout: 90000 });
     await frame.getByText('Join', { exact: true }).last().click({ timeout: 30000 });
   };
   // (a reserved name: refused on the page, nothing loaded)
