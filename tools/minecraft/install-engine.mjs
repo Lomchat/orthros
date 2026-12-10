@@ -10,10 +10,13 @@
 // digests; the textual patches of patches.json are for the upstream archive only. A build without its sound map
 // (dist/sounds.js: build.sh puts the pinned one in, lock.json soundsMap) is refused: the client would play no sound.
 // The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
-// beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz.
+// beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz. Both archives (given, or downloaded) are
+// put in place before the release: a release in place always has them (a second run stops at "installed already").
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
+//     [--renderer-sources <tar.gz>]
 //   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
+//     [--sources <tar.gz>] [--renderer-sources <tar.gz>]       (build.sh gives the archives it has)
 //
 // An installed release is left as it is (its id is new for a new release).
 import { execFileSync } from 'node:child_process';
@@ -88,26 +91,29 @@ try {
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
   const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, installed: new Date().toISOString() };
+  // (the pinned sources, for reference and the licence, and the renderer's: data/engines/src/ — in place first)
+  const archives = [
+    { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },
+    { file: `minecraft-renderer-${lock.renderer.version}.tar.gz`, given: arg('--renderer-sources'), pin: lock.renderer.sources, what: `the renderer's sources at ${lock.renderer.commit}` },
+  ].filter((a) => !fs.existsSync(path.join(engines, 'src', a.file)));
+  for (const a of archives) {
+    a.tgz = fetched(a.given, a.pin.source, a.file);
+    const got = sha256(a.tgz);
+    if (got !== a.pin.sha256) console.warn(`${a.file}: SHA-256 ${got}, the lock says ${a.pin.sha256} (${a.pin.note})`);
+  }
+  for (const a of archives) {
+    const to = path.join(engines, 'src', a.file);
+    fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(a.tgz, `${to}.part`); fs.renameSync(`${to}.part`, to);
+    console.log(`${to}: ${a.what}`);
+  }
   // (the release: release.json and app/ — the built client —, staged, then copied into place)
   const staged = path.join(scratch, id); fs.mkdirSync(staged);
   fs.writeFileSync(path.join(staged, 'release.json'), JSON.stringify(release, null, 2) + '\n');
   fs.renameSync(app, path.join(staged, 'app'));
   fs.mkdirSync(engines, { recursive: true });
-  execFileSync('cp', ['-a', staged, dest]);
+  // (under another name until whole: a copy cut short is never taken for an installed release)
+  fs.rmSync(`${dest}.part`, { recursive: true, force: true });
+  execFileSync('cp', ['-a', staged, `${dest}.part`]);
+  fs.renameSync(`${dest}.part`, dest);
   console.log(`${dest}: ${files.length} files; brotli copies ${(raw / 1e6).toFixed(1)} MB → ${(br / 1e6).toFixed(1)} MB`);
-  // (the pinned sources, for reference and the licence: data/engines/src/)
-  const srcFile = path.join(engines, 'src', `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`);
-  if (!fs.existsSync(srcFile)) {
-    const tgz = fetched(arg('--sources'), lock.sources.source, 'sources.tar.gz'), got = sha256(tgz);
-    if (got !== lock.sources.sha256) console.warn(`sources: SHA-256 ${got}, the lock says ${lock.sources.sha256} (${lock.sources.note})`);
-    fs.mkdirSync(path.dirname(srcFile), { recursive: true }); fs.copyFileSync(tgz, srcFile);
-    console.log(`${srcFile}: the sources at ${lock.commit}`);
-  }
-  const rendererFile = path.join(engines, 'src', `minecraft-renderer-${lock.renderer.version}.tar.gz`);
-  if (!fs.existsSync(rendererFile)) {
-    const tgz = fetched(undefined, lock.renderer.sources.source, 'renderer.tar.gz'), got = sha256(tgz);
-    if (got !== lock.renderer.sources.sha256) console.warn(`renderer sources: SHA-256 ${got}, the lock says ${lock.renderer.sources.sha256} (${lock.renderer.sources.note})`);
-    fs.copyFileSync(tgz, rendererFile);
-    console.log(`${rendererFile}: the renderer's sources at ${lock.renderer.commit}`);
-  }
 } finally { fs.rmSync(scratch, { recursive: true, force: true }); }

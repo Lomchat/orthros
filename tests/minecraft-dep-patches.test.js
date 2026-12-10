@@ -3,7 +3,7 @@
 // moved, a range that took a newer release) would make the build no longer the pinned client.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lockfileDrift, lockedPatches, patchKeyOf } from '../tools/minecraft/dep-patches.mjs';
+import { coveringPatch, lockfileDrift, lockedPatches, overlappingPatches, patchKeyOf, wantedPatches } from '../tools/minecraft/dep-patches.mjs';
 
 const lockfile = (renderer, chatDeps) => `lockfileVersion: '9.0'
 
@@ -46,4 +46,18 @@ test('dependency patches: new patch hashes are no drift; a dependency resolved a
   assert.equal(lockfileDrift(before, lockfile(null, '      prismarine-nbt: 2.7.0\n')).length, 2);
   assert.equal(patchKeyOf('@zardoy__flying-squid@0.0.141.patch'), '@zardoy/flying-squid@0.0.141');
   assert.equal(patchKeyOf('minecraft-renderer.patch'), 'minecraft-renderer');
+});
+
+// (dev.sh dep-patch's editable copy starts from the tree's patch of the package: pnpm finds none for a package installed
+// from git, and its patch-commit then wrote only the new change over upstream's minecraft-protocol fixes)
+test('dependency patches: the patch covering a package is found; two that could patch one package are refused', () => {
+  const { wanted } = wantedPatches({ 'minecraft-protocol': 'patches/minecraft-protocol@1.68.0.patch' },
+    ['minecraft-protocol@1.68.0.patch', 'mineflayer@4.33.0.patch', '@zardoy__flying-squid@0.0.141.patch'], () => true);
+  assert.deepEqual(Object.keys(wanted).sort(), ['@zardoy/flying-squid@0.0.141', 'minecraft-protocol', 'mineflayer@4.33.0']);
+  assert.equal(coveringPatch(wanted, 'minecraft-protocol', '1.68.0').file, 'patches/minecraft-protocol@1.68.0.patch');
+  assert.equal(coveringPatch(wanted, 'mineflayer', '4.33.0').file, 'patches/mineflayer@4.33.0.patch');
+  assert.equal(coveringPatch(wanted, '@zardoy/flying-squid', '0.0.49'), undefined);
+  assert.deepEqual(overlappingPatches(wanted), []);
+  assert.deepEqual(overlappingPatches({ 'flying-squid@0.0.141': 'a', 'flying-squid@0.0.49': 'b' }), []);
+  assert.equal(overlappingPatches(wantedPatches({}, ['minecraft-renderer.patch', 'minecraft-renderer@0.1.157.patch'], () => true).wanted).length, 1);
 });

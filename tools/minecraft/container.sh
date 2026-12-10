@@ -1,12 +1,14 @@
 #!/bin/sh
 # The steps of a web client build inside its container (tools/minecraft/lib.sh mc_container: node:22-alpine, the
 # client's tree at /app, this folder at /orthros read only, the shared pnpm store at /pnpm-store), in the order given.
-#   deps        the dependency patches (patches/*.patch) declared in package.json and the lockfile (dep-patches.mjs)
+#   deps        the dependency patches (patches/*.patch) declared in package.json and the lockfile (dep-patches.mjs sync;
+#               $ORTHROS_DEP_LOCK_BASE: the lockfile nothing but patch hashes may differ from, a dev tree's baseline)
 #   install     pnpm install --frozen-lockfile
 #   build       pnpm build
 #   workers     the renderer's worker bundles rebuilt from its patched sources, when it is patched (renderer-workers.mjs)
-#   dep-open    pnpm patch $ORTHROS_DEP: an editable copy of that dependency in /app/.orthros-deps/$ORTHROS_DEP_DIR
-#   dep-commit  pnpm patch-commit of that copy: patches/<name>[@<version>].patch (then deps and install)
+#   dep-open    an editable copy of $ORTHROS_DEP in /app/.orthros-deps/$ORTHROS_DEP_DIR, the tree's patch of it applied
+#               (dep-patches.mjs open)
+#   dep-commit  that copy's whole change as the package's patch file, declared and relocked (dep-patches.mjs commit)
 set -eu
 corepack enable
 corepack prepare "$(node -p 'require("./package.json").packageManager')" --activate >/dev/null
@@ -19,8 +21,8 @@ for step; do
     install) need_git; pnpm install --frozen-lockfile ;;
     build) pnpm build ;;
     workers) node /orthros/renderer-workers.mjs ;;
-    dep-open) pnpm patch "$ORTHROS_DEP" --edit-dir "/app/.orthros-deps/$ORTHROS_DEP_DIR" ;;
-    dep-commit) need_git; pnpm patch-commit "/app/.orthros-deps/$ORTHROS_DEP_DIR" ;;
+    dep-open) need_git; node /orthros/dep-patches.mjs open "$ORTHROS_DEP" "$ORTHROS_DEP_DIR" ;;
+    dep-commit) need_git; node /orthros/dep-patches.mjs commit "$ORTHROS_DEP_DIR" ;;
     *) echo "container.sh: unknown step $step" >&2; exit 2 ;;
   esac
 done

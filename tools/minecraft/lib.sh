@@ -28,10 +28,27 @@ mc_sounds_map() { # <tree> <engines dir>...
   return 1
 }
 
+# The renderer's pinned sources (lock.json renderer), on stdout: data/engines/src/ (install-engine.mjs keeps them there)
+# or another engines folder's, else fetched once into the builds' folder.
+mc_renderer_archive() { # <engines dir>...
+  _mc_v=$(mc_lock renderer.version)
+  for _mc_d; do
+    if [ -f "$_mc_d/src/minecraft-renderer-$_mc_v.tar.gz" ]; then echo "$_mc_d/src/minecraft-renderer-$_mc_v.tar.gz"; return 0; fi
+  done
+  _mc_tgz=$base/minecraft-renderer-$_mc_v.tar.gz
+  if [ ! -f "$_mc_tgz" ]; then
+    mkdir -p "$base"
+    curl -sfL --max-time 300 -o "$_mc_tgz.part" "$(mc_lock renderer.sources.source)" || { echo "the renderer's sources could not be fetched" >&2; return 1; }
+    command mv -f "$_mc_tgz.part" "$_mc_tgz"
+  fi
+  echo "$_mc_tgz"
+}
+
 # When <tree> patches the renderer (patches/minecraft-renderer[@<version>].patch), or
-# ORTHROS_MC_RENDERER_WORKERS=rebuild, the build scripts of its pinned release in <tree>/generated/renderer-scripts/
-# (each checked by its SHA-256), from which renderer-workers.mjs rebuilds its worker bundles; else none. Their archive:
-# data/engines/src/ (install-engine.mjs keeps it there), else fetched once into the builds' folder.
+# ORTHROS_MC_RENDERER_WORKERS=rebuild, the files of its pinned release its worker build takes (lock.json renderer
+# workerBuildFiles: its build scripts and tsconfig.json, each checked by its SHA-256) in
+# <tree>/generated/renderer-scripts/, at their paths in the release, from which renderer-workers.mjs rebuilds its worker
+# bundles; else none.
 mc_renderer_scripts() { # <tree> <engines dir>...
   _mc_t=$1; shift; _mc_out=$_mc_t/generated/renderer-scripts; _mc_patched=
   command rm -rf "$_mc_out"
@@ -39,28 +56,21 @@ mc_renderer_scripts() { # <tree> <engines dir>...
     if [ -f "$_mc_f" ]; then _mc_patched=1; fi
   done
   [ -n "$_mc_patched" ] || [ "${ORTHROS_MC_RENDERER_WORKERS:-}" = rebuild ] || return 0
-  _mc_v=$(mc_lock renderer.version); _mc_tgz=
-  for _mc_d; do
-    if [ -f "$_mc_d/src/minecraft-renderer-$_mc_v.tar.gz" ]; then _mc_tgz=$_mc_d/src/minecraft-renderer-$_mc_v.tar.gz; break; fi
-  done
-  if [ -z "$_mc_tgz" ]; then
-    _mc_tgz=$base/minecraft-renderer-$_mc_v.tar.gz
-    if [ ! -f "$_mc_tgz" ]; then
-      curl -sfL --max-time 300 -o "$_mc_tgz.part" "$(mc_lock renderer.sources.source)" || { echo "the renderer's sources could not be fetched" >&2; return 1; }
-      command mv -f "$_mc_tgz.part" "$_mc_tgz"
-    fi
-  fi
-  [ "$(mc_sha "$_mc_tgz")" = "$(mc_lock renderer.sources.sha256)" ] || echo "warning: $_mc_tgz differs from the lock's SHA-256 (GitHub's generated archive): its build scripts are checked one by one" >&2
+  _mc_v=$(mc_lock renderer.version)
+  _mc_tgz=$(mc_renderer_archive "$@") || return 1
+  [ "$(mc_sha "$_mc_tgz")" = "$(mc_lock renderer.sources.sha256)" ] || echo "warning: $_mc_tgz differs from the lock's SHA-256 (GitHub's generated archive): its build files are checked one by one" >&2
   _mc_x=$(mktemp -d "$base/renderer-src.XXXXXX")
-  tar -xzf "$_mc_tgz" -C "$_mc_x" --strip-components=1 --wildcards '*/scripts/*.mjs'
+  tar -xzf "$_mc_tgz" -C "$_mc_x" --strip-components=1 --wildcards '*/scripts/*.mjs' '*/tsconfig.json'
   mkdir -p "$_mc_out"
-  python3 -c 'import hashlib, json, shutil, sys
-for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerScripts"].items():
+  python3 -c 'import hashlib, json, os, shutil, sys
+for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerBuildFiles"].items():
     got = hashlib.sha256(open(f"{sys.argv[2]}/{rel}", "rb").read()).hexdigest()
-    if got != sha: sys.exit(f"renderer build script {rel}: SHA-256 {got}, the lock says {sha}")
-    shutil.copy(f"{sys.argv[2]}/{rel}", sys.argv[3])' "$lock" "$_mc_x" "$_mc_out" || { command rm -rf "$_mc_x" "$_mc_out"; return 1; }
+    if got != sha: sys.exit(f"renderer build file {rel}: SHA-256 {got}, the lock says {sha}")
+    os.makedirs(os.path.dirname(f"{sys.argv[3]}/{rel}"), exist_ok=True)
+    shutil.copy(f"{sys.argv[2]}/{rel}", f"{sys.argv[3]}/{rel}")' "$lock" "$_mc_x" "$_mc_out" || { command rm -rf "$_mc_x" "$_mc_out"; return 1; }
   command rm -rf "$_mc_x"
-  echo "renderer patched: its worker bundles will be rebuilt (build scripts of minecraft-renderer $_mc_v)"
+  if [ -n "$_mc_patched" ]; then _mc_why="renderer patched"; else _mc_why="ORTHROS_MC_RENDERER_WORKERS=rebuild"; fi
+  echo "$_mc_why: its worker bundles will be rebuilt (build files of minecraft-renderer $_mc_v)"
 }
 
 # The metadata pnpm rewrites in place (node_modules/.modules.yaml, .pnpm/lock.yaml, the .bin shims…) made the tree's
@@ -80,7 +90,8 @@ mc_container() { # <tree> <step>...
     -v "$_mc_t:/app" -v "$base/pnpm-store:/pnpm-store" -v "$base/cache:/root/.cache" -v "$root/tools/minecraft:/orthros:ro" \
     -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json -e DISABLE_SERVICE_WORKER=true \
     -e ORTHROS_MC_RENDERER_WORKERS="${ORTHROS_MC_RENDERER_WORKERS:-}" -e ORTHROS_DEP="${ORTHROS_DEP:-}" \
-    -e ORTHROS_DEP_DIR="${ORTHROS_DEP_DIR:-}" node:22-alpine sh /orthros/container.sh "$@"
+    -e ORTHROS_DEP_DIR="${ORTHROS_DEP_DIR:-}" -e ORTHROS_DEP_LOCK_BASE="${ORTHROS_DEP_LOCK_BASE:-}" \
+    node:22-alpine sh /orthros/container.sh "$@"
 }
 
 # What a build must have made: the page, the pinned sound map, the renderer's worker bundles.

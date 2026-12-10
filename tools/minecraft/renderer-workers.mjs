@@ -4,15 +4,18 @@
 // workers prebuilt from the package's dist/ (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js): a patch of
 // the renderer would never reach the world's meshing. So, after `pnpm build`, when the renderer is patched
 // (package.json's pnpm.patchedDependencies) or ORTHROS_MC_RENDERER_WORKERS=rebuild, they are built again from the
-// installed package's src/ by the renderer's own build scripts of its pinned release (lock.json `renderer`, put in
-// generated/renderer-scripts/ by tools/minecraft/lib.sh, each checked by its SHA-256) and copied over the prebuilt ones
-// in dist/. Nothing is written in node_modules (hard links into the shared pnpm store): the scripts run from
+// installed package's src/ by the renderer's own build scripts of its pinned release, with its tsconfig.json at the
+// build's root as in its repository (lock.json `renderer` workerBuildFiles, put in generated/renderer-scripts/ by
+// tools/minecraft/lib.sh, each checked by its SHA-256; the npm package has no tsconfig.json, and without it esbuild
+// leaves out strict mode and the ES2022 class-field semantics the prebuilt bundles have), and copied over the prebuilt
+// ones in dist/. Nothing is written in node_modules (hard links into the shared pnpm store): the scripts run from
 // generated/renderer-build/, with a copy of the package's src/ (outside node_modules: there esbuild prefers a `.json`
 // to a `.ts` of the same name, and src/three/entity/armorModels has both), a node_modules/ that is the package's own
 // (its dependencies as pnpm linked them, so each import resolves as in the client's bundle, then the client's), and a
 // dist/ for the output. The bundles then hold the client's versions of a few libraries where the renderer's own
-// lockfile had others (prismarine-chat, -nbt, -block, protodef: mesher.js 872 KB against 877 KB prebuilt), the same
-// ones the client's main-thread code runs with.
+// lockfile had others, the same ones the client's main-thread code runs with (docs/browser-ports.md: one three.js —
+// the client's override — where the prebuilt threeWorker.js has a second one, r156 for skinview3d, so 3.7 MB against
+// 4.2 MB; prismarine-block once, prismarine-chat 1.13, -nbt 2.8, protodef 1.18 in mesher.js, 872 KB against 877 KB).
 //   node renderer-workers.mjs        (in the build container, the client's tree as the current directory)
 // The WebAssembly mesher's binary (src/wasm-mesher/runtime-build, from Rust) is not rebuilt: a change there needs the
 // renderer's wasm-pack build, which this does not do.
@@ -36,13 +39,16 @@ const fail = (why) => { console.error(`renderer workers: ${why}`); process.exit(
 const installed = fs.realpathSync(path.join('node_modules', lock.package));
 const version = JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8')).version;
 if (version !== lock.version) fail(`${lock.package} ${version} installed, lock.json's build scripts are those of ${lock.version}`);
-const scripts = path.resolve('generated/renderer-scripts');
-if (!fs.existsSync(scripts)) fail(`no ${scripts}: tools/minecraft/build.sh and dev.sh put the pinned build scripts there`);
+const pinned = path.resolve('generated/renderer-scripts');
+for (const f of ['tsconfig.json', 'scripts/buildMesherWorker.mjs', 'scripts/buildThreeWorker.mjs']) {
+  if (!fs.existsSync(path.join(pinned, f))) fail(`no ${pinned}/${f}: tools/minecraft/build.sh and dev.sh put the pinned build files there`);
+}
 
 const stage = path.resolve('generated/renderer-build');
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(path.join(stage, 'dist'), { recursive: true });
-fs.cpSync(scripts, path.join(stage, 'scripts'), { recursive: true });
+// (the build scripts in scripts/, tsconfig.json at the root: the release's layout)
+fs.cpSync(pinned, stage, { recursive: true });
 fs.cpSync(path.join(installed, 'src'), path.join(stage, 'src'), { recursive: true });
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)

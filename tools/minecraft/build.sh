@@ -12,9 +12,12 @@
 #             (renderer-workers.mjs, lock.json renderer)
 #   work:     /tmp/orthros-scratch/mcbuild/work (or --work <dir>) — the patched tree and its node_modules, kept between
 #             builds (a fresh tree each build, node_modules, the pnpm store and the tools' caches reused); the network is
-#             used by pnpm install and the client's own build steps (the game's jar for its worldgen data)
-# The built dist/ is installed by install-engine.mjs (brotli copies, release.json with the patches' digests). An installed
-# release is never overwritten: a new id for every change (players' browsers keep a release's files for good).
+#             used by pnpm install and the client's own build steps (the game's jar for its worldgen data). It is erased
+#             at each build: --work takes only a folder under /tmp/orthros-scratch/ (not a dev.sh one) that is absent,
+#             empty or an earlier build tree.
+# The built dist/ is installed by install-engine.mjs (brotli copies, release.json with the patches' digests; the client's
+# and the renderer's source archives given from here, no download). An installed release is never overwritten: a new id
+# for every change (players' browsers keep a release's files for good).
 # Usage: sh tools/minecraft/build.sh <release id> [--engines-dir <dir>] [--no-install] [--work <dir>]
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -33,6 +36,19 @@ while [ $# -gt 0 ]; do
 done
 case $id in minecraft-web-client-*) ;; *) echo "a release id starts with minecraft-web-client-" >&2; exit 2 ;; esac
 [ -z "$install" ] || [ ! -e "$engines/$id" ] || { echo "$engines/$id: installed already (a new id for a new build)" >&2; exit 1; }
+# (the work folder is erased below: only a scratch folder that is new, empty or an earlier build tree — never a slip
+# such as --work . or a data/ folder)
+work=$(realpath -m "$work")
+case $work/ in
+  /tmp/orthros-scratch/mcdev/*) echo "--work $work: a dev.sh folder (dev.sh build builds those)" >&2; exit 2 ;;
+  /tmp/orthros-scratch/?*/) ;;
+  *) echo "--work $work: not under /tmp/orthros-scratch/ (the folder is erased at each build)" >&2; exit 2 ;;
+esac
+if [ -d "$work" ] && [ -n "$(ls -A "$work")" ]; then
+  [ "$(git -C "$work" rev-parse --show-toplevel 2>/dev/null)" = "$work" ] &&
+    git -C "$work" log --format=%s --max-parents=0 HEAD 2>/dev/null | grep -q '^minecraft-web-client ' ||
+    { echo "--work $work: a folder with other files than an earlier build tree (it would be erased)" >&2; exit 2; }
+elif [ -e "$work" ] && [ ! -d "$work" ]; then echo "--work $work: not a folder" >&2; exit 2; fi
 . "$root/tools/minecraft/lib.sh"
 # (one compile at a time for the whole project, and only with memory to spare: CLAUDE.md "Memory budget")
 exec 8>/tmp/orthros-heavy-build.lock; flock 8
@@ -69,4 +85,6 @@ git_ add -A
 git_ diff --cached --quiet || git_ commit -q -m "Dependency patches declared (tools/minecraft/dep-patches.mjs)"
 echo "built: $work/dist"
 [ -n "$install" ] || exit 0
-node "$root/tools/minecraft/install-engine.mjs" --dist "$work/dist" --id "$id" --engines-dir "$engines" --patches-dir "$root/tools/minecraft/src-patches"
+renderer_tgz=$(mc_renderer_archive "$data/engines" "$engines")
+node "$root/tools/minecraft/install-engine.mjs" --dist "$work/dist" --id "$id" --engines-dir "$engines" --patches-dir "$root/tools/minecraft/src-patches" \
+  --sources "$tarball" --renderer-sources "$renderer_tgz"

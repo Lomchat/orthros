@@ -20,7 +20,7 @@ index 8a8fd95..23646c5 100644
    window.PrismarineItem = PrismarineItem(mcData.version.minecraftVersion!)
    window.loadedData = mcData
 diff --git a/src/supportedVersions.mjs b/src/supportedVersions.mjs
-index 523bf26..cd52f2a 100644
+index 523bf26..3086100 100644
 --- a/src/supportedVersions.mjs
 +++ b/src/supportedVersions.mjs
 @@ -1,4 +1,5 @@
@@ -30,7 +30,7 @@ index 523bf26..cd52f2a 100644
  
  // only plain releases: 1.x.y and the year-based 26.x.y scheme (drops snapshots, -pre, -rc, 0.30c, etc.)
  export const ignoredVersionsRegex = /^(?!(1\.\d+(\.\d+)?|\d{2}\.\d+(\.\d+)?)$).*$/
-@@ -21,8 +22,16 @@ const forbiddenVersionThresholdNum = versionToNumber(FORBIDDEN_VERSION_THRESHOLD
+@@ -21,11 +22,21 @@ const forbiddenVersionThresholdNum = versionToNumber(FORBIDDEN_VERSION_THRESHOLD
  const minVersion = process.env.MIN_MC_VERSION
  const maxVersion = process.env.MAX_MC_VERSION
  
@@ -41,9 +41,15 @@ index 523bf26..cd52f2a 100644
 +const lastPlayableMajor = [protocolSupport.supportedVersions.at(-1), dataSupportedVersions.pc.at(-1)]
 +  .map(toMajor).sort((a, b) => versionToNumber(a) - versionToNumber(b))[0]
 +
++// oldest to newest: callers take [0] as the oldest and .at(-1) as the newest (loadSave's getPlayableVersion, 'latest'),
++// and the protocol table lists the versions sharing a protocol newest first (26.1.2, 26.1.1, 26.1)
  export default versionsFromProtocol.filter(x => {
    if (x === '1.7' || x.startsWith('1.7.')) return false
 +  if (versionToNumber(toMajor(x)) > versionToNumber(lastPlayableMajor)) return false
    if (minVersion && versionToNumber(x) < versionToNumber(minVersion)) return false
    if (maxVersion && versionToNumber(x) > versionToNumber(maxVersion)) return false
    // Filter out versions >= 1.21.7
+   const versionNum = versionToNumber(x)
+   return versionNum < forbiddenVersionThresholdNum
+-})
++}).sort((a, b) => versionToNumber(a) - versionToNumber(b))
