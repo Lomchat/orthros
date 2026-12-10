@@ -4624,6 +4624,23 @@ no account of the game's publisher — single player (a signed-in player's priva
   covered by the client's unit tests (`combat.test.ts`) only: the test players spawned apart; the mouse patch's swings
   (bedrock held then a mob under the cursor, a block out of reach, adventure) by a Node check of the patched package
   with a stand-in bot.
+  The controls are the game's (src-patch `controls-options`, `src/vanillaInput.ts` with its tests): the mouse turns by
+  Sensitivity's curve, (0.6·s + 0.2)³ · 8 · 0.15° a count (0-200 %, 100 % = 0.15°, the default — the client's linear
+  scale turned 1.9 times faster at its default; a value a player had chosen is migrated at the same speed, a finger's on
+  a touch screen; a finger, a gamepad's stick and the camera keys keep their speed at 100 %), every move counted (the
+  client dropped one under 4 ms after the last: `clientConfig` forces its hidden `preciseMouseInput` for releases built
+  without the patch), Invert Mouse X/Y; the hotbar's wheel adds up a touchpad's small moves as the game's
+  ScrollWheelHandler does (Scroll Sensitivity 0.01-10, Discrete Scrolling; Chrome's `wheelDelta` counts the notches
+  whatever the zoom; a touchpad's pinch, Ctrl without the Control key, is no scroll; the wheel turned with Shift held,
+  which Chrome sends sideways outside macOS, is the wheel's still, as the game gets it on Windows and Linux); Sneak,
+  Sprint, Attack/Destroy and Use Item/Place Block held or toggled (a toggled sneak or sprint kept through screens, a
+  toggled sneak through a respawn and once off the vehicle its press dismounted: the control follows it each tick; a
+  touch screen's taps stay held, Toggle is for the mouse and the keys or gamepad triggers bound), Sprint Window (forward
+  pressed twice, 0-10 ticks; jump twice to fly: 7 ticks); the sprint key read each tick as the game reads it — held, it
+  sprints again at each press of forward, after a wall or a meal; a sprint goes on once it is let go; a tap that cannot
+  start one is dropped —; the field of view from the real sprint and the movement speed attribute with its modifiers
+  (Speed, Slowness), ×1.1 flying, scaled by FOV Effects, within 0.1-1.5. Options > Controls (FOV Effects: Interface)
+  shows them under the game's names, in the player's language once the game's texts are loaded.
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
