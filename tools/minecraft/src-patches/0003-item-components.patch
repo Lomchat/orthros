@@ -1,0 +1,823 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+new file mode 100644
+index 0000000..9b2c739
+--- /dev/null
++++ b/patches/minecraft-inventory.patch
+@@ -0,0 +1,207 @@
++diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
++index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4eb3f6058a 100644
++--- a/src/components/ItemCanvas/ItemCanvas.tsx
+++++ b/src/components/ItemCanvas/ItemCanvas.tsx
++@@ -16,11 +16,15 @@ interface ItemCanvasProps {
++   style?: React.CSSProperties
++ }
++ 
+++/** The game's durability bar colour: Mth.hsvToRgb(max(0, remaining fraction) / 3, 1, 1), red when worn out to green. */
++ function getDurabilityColor(current: number, max: number): string {
++-  const ratio = current / max
++-  if (ratio > 0.6) return '#55ff55'
++-  if (ratio > 0.3) return '#ffff55'
++-  return '#ff5555'
+++  const hue = Math.max(0, current / max) / 3
+++  const sector = Math.floor(hue * 6)
+++  const f = hue * 6 - sector
+++  // (saturation and value 1: hue ≤ 1/3 falls in the first three sectors)
+++  const [r, g, b] = sector === 0 ? [1, f, 0] : sector === 1 ? [1 - f, 1, 0] : [0, 1, f]
+++  const hex = (c: number) => Math.floor(c * 255).toString(16).padStart(2, '0')
+++  return `#${hex(r)}${hex(g)}${hex(b)}`
++ }
++ 
++ /** Resolve item texture source: direct override, block render, or URL lookup. */
++@@ -202,8 +206,8 @@ export const ItemCanvas = memo(function ItemCanvas({
++         const bgBottom = mcPx
++         const bgWidth = 13 * mcPx
++         const bgHeight = 2 * mcPx
++-        const ratio = item.durability! / item.maxDurability!
++-        const fillWidth = Math.round(13 * ratio) * mcPx
+++        // (the game's Item.getBarWidth: round(13 - damage * 13 / max))
+++        const fillWidth = Math.round(13 - (item.maxDurability! - item.durability!) * 13 / item.maxDurability!) * mcPx
++         const fillHeight = mcPx
++         const fillBottom = 2 * mcPx
++         return (
++diff --git a/src/components/Tooltip/ItemTooltipBody.tsx b/src/components/Tooltip/ItemTooltipBody.tsx
++index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc747fa1df 100644
++--- a/src/components/Tooltip/ItemTooltipBody.tsx
+++++ b/src/components/Tooltip/ItemTooltipBody.tsx
++@@ -3,8 +3,18 @@ import type { ItemStack } from '../../types'
++ import { MessageFormattedString } from '../Text/MessageFormattedString'
++ import styles from './Tooltip.module.css'
++ 
+++// (the game's rarity colours: white, yellow, aqua, light purple)
+++const RARITY_COLORS: Record<NonNullable<ItemStack['rarity']>, string> = {
+++  common: '#ffffff',
+++  uncommon: '#ffff55',
+++  rare: '#55ffff',
+++  epic: '#ff55ff',
+++}
+++
++ function getRarityColor(item: ItemStack): string {
++-  if (item.enchantments && item.enchantments.length > 0) return '#8080ff'
+++  if (item.rarity) return RARITY_COLORS[item.rarity] ?? '#ffffff'
+++  // (no rarity given: an enchanted item is raised to rare, as the game does for a common one)
+++  if (item.enchantments && item.enchantments.length > 0) return RARITY_COLORS.rare
++   return '#ffffff'
++ }
++ 
++@@ -19,6 +29,7 @@ export function getItemTooltipDisplayName(item: ItemStack): string {
++ 
++ /** Item name, enchantments, lore, durability, and type id — shared by desktop tooltip and mobile menu. */
++ export function ItemTooltipBody({ item }: { item: ItemStack }) {
+++  if (item.hideTooltip) return null
++   const nameColor = getRarityColor(item)
++   const hasDurability =
++     item.durability !== undefined &&
++@@ -27,7 +38,7 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++ 
++   return (
++     <>
++-      <div className={styles.name} style={{ color: nameColor }}>
+++      <div className={styles.name} style={{ color: nameColor, fontStyle: item.customName ? 'italic' : undefined }}>
++         <MessageFormattedString
++           text={getItemTooltipDisplayName(item)}
++           fallbackColor={nameColor}
++@@ -37,8 +48,8 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++       {item.enchantments && item.enchantments.length > 0 && (
++         <div className={styles.section}>
++           {item.enchantments.map((e, i) => (
++-            <div key={i} className={styles.enchantment}>
++-              {formatEnchantment(e)}
+++            <div key={i} className={styles.enchantment} style={e.curse ? { color: '#ff5555' } : undefined}>
+++              {e.text ?? formatEnchantment(e)}
++             </div>
++           ))}
++         </div>
++@@ -54,16 +65,24 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++         </div>
++       )}
++ 
++-      {hasDurability && (
+++      {item.extraLines?.map((line, i) => (
+++        <div key={`extra-${i}`} className={styles.extraLine} style={line.color ? { color: line.color } : undefined}>
+++          {line.text}
+++        </div>
+++      ))}
+++
+++      {!item.extraLines && hasDurability && (
++         <div className={styles.durability}>
++           Durability: {item.durability} / {item.maxDurability}
++         </div>
++       )}
++ 
++-      <div className={styles.typeId}>
++-        {item.name ?? `#${item.type}`}
++-        {item.metadata !== undefined && item.metadata > 0 ? `:${item.metadata}` : ''}
++-      </div>
+++      {!item.extraLines && (
+++        <div className={styles.typeId}>
+++          {item.name ?? `#${item.type}`}
+++          {item.metadata !== undefined && item.metadata > 0 ? `:${item.metadata}` : ''}
+++        </div>
+++      )}
++     </>
++   )
++ }
++diff --git a/src/components/Tooltip/Tooltip.module.css b/src/components/Tooltip/Tooltip.module.css
++index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..d15c0272e42a8a22ded532c622c5c7d3775e110d 100644
++--- a/src/components/Tooltip/Tooltip.module.css
+++++ b/src/components/Tooltip/Tooltip.module.css
++@@ -17,7 +17,6 @@
++ }
++ 
++ .name {
++-  font-weight: bold;
++   white-space: nowrap;
++   margin-bottom: 1px;
++ }
++@@ -28,25 +27,24 @@
++ }
++ 
++ .enchantment {
++-  color: #8080ff;
+++  color: #aaaaaa;
+++  white-space: nowrap;
+++}
+++
+++.extraLine {
+++  color: #ffffff;
++   white-space: nowrap;
++ }
++ 
++ .lore {
++   display: flex;
++   flex-direction: column;
++-  color: #6b29a4;
+++  color: #aa00aa;
++   font-style: italic;
++-  border-top: 1px solid #333333;
++-  margin-top: 2px;
++-  padding-top: 2px;
++ }
++ 
++ .durability {
++-  color: #dddddd;
++-  border-top: 1px solid #333333;
++-  margin-top: 2px;
++-  padding-top: 2px;
+++  color: #ffffff;
++ }
++ 
++ .typeId {
++diff --git a/src/components/Tooltip/Tooltip.tsx b/src/components/Tooltip/Tooltip.tsx
++index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f102ed9a66 100644
++--- a/src/components/Tooltip/Tooltip.tsx
+++++ b/src/components/Tooltip/Tooltip.tsx
++@@ -51,7 +51,7 @@ export function Tooltip({ item, visible }: TooltipProps) {
++     // eslint-disable-next-line react-hooks/exhaustive-deps
++   }, [visible, item, scale])
++ 
++-  if (!visible) return null
+++  if (!visible || item.hideTooltip) return null
++ 
++   const fs = Math.round(8 * scale)
++   const pad = Math.round(3 * scale)
++diff --git a/src/types.ts b/src/types.ts
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac749a4be7a 100644
++--- a/src/types.ts
+++++ b/src/types.ts
++@@ -27,10 +27,25 @@ export interface ItemStack {
++   metadata?: number
++   nbt?: Record<string, unknown>
++   displayName?: string
++-  enchantments?: Array<{ name: string; level: number }>
+++  /**
+++   * `text`: the line as the game shows it (translated name and level), else made from name and level; `curse`: shown in
+++   * red, as the game shows curses.
+++   */
+++  enchantments?: Array<{ name: string; level: number; text?: string; curse?: boolean }>
++   lore?: string[]
++   durability?: number
++   maxDurability?: number
+++  /** The game's rarity, which colours the name (an enchanted item's raised already, as the game does). */
+++  rarity?: 'common' | 'uncommon' | 'rare' | 'epic'
+++  /** A name given to the item (its custom_name): shown in italics. */
+++  customName?: boolean
+++  /**
+++   * Lines after the lore, in order, as the game shows them (Unbreakable, the advanced tooltips' durability and item id…).
+++   * When set, they replace the built-in durability and type id lines.
+++   */
+++  extraLines?: Array<{ text: string; color?: string }>
+++  /** No tooltip at all (the game's tooltip_display hide_tooltip). */
+++  hideTooltip?: boolean
++   /**
++    * Override texture lookup key. When set, this path is used instead of the item `name`
++    * to resolve the item texture. Useful for custom resource packs or items that share a
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+new file mode 100644
+index 0000000..0fd4608
+--- /dev/null
++++ b/patches/mineflayer@8.0.0.patch
+@@ -0,0 +1,47 @@
++diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
++index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c61314db11724 100644
++--- a/lib/plugins/digging.js
+++++ b/lib/plugins/digging.js
++@@ -236,15 +236,14 @@ function inject (bot) {
++     const currentlyHeldItem = bot.heldItem
++     if (currentlyHeldItem) {
++       type = currentlyHeldItem.type
++-      enchantments = currentlyHeldItem.enchants
+++      enchantments = enchantsOf(currentlyHeldItem)
++     }
++ 
++     // Append helmet enchantments (because Aqua Affinity actually affects dig speed)
++     const headEquipmentSlot = bot.getEquipmentDestSlot('head')
++     const headEquippedItem = bot.inventory.slots[headEquipmentSlot]
++     if (headEquippedItem) {
++-      const helmetEnchantments = headEquippedItem.enchants
++-      enchantments = [...(enchantments ?? []), ...(helmetEnchantments ?? [])]
+++      enchantments = [...enchantments, ...enchantsOf(headEquippedItem)]
++     }
++ 
++     const creative = bot.game.gameMode === 'creative'
++@@ -254,7 +253,8 @@ function inject (bot) {
++       ['water', 'flowing_water'].includes(bot._getBlockAtEyeLevel()?.name),
++       !bot.entity.onGround,
++       enchantments,
++-      bot.entity.effects
+++      bot.entity.effects,
+++      bot.entity.attributes
++     )
++   }
++ 
++@@ -268,3 +268,14 @@ function inject (bot) {
++ function noop (err) {
++   if (err) throw err
++ }
+++
+++// An item's enchantments as a list, whatever the item: a shape this code does not expect must never stop digging (nor
+++// the physics tick that asks for the dig time)
+++function enchantsOf (item) {
+++  try {
+++    const enchants = item.enchants
+++    return Array.isArray(enchants) ? enchants : []
+++  } catch {
+++    return []
+++  }
+++}
+diff --git a/patches/prismarine-block@1.23.0.patch b/patches/prismarine-block@1.23.0.patch
+new file mode 100644
+index 0000000..b194054
+--- /dev/null
++++ b/patches/prismarine-block@1.23.0.patch
+@@ -0,0 +1,80 @@
++diff --git a/index.js b/index.js
++index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..467da4f7b360be0df5eff743a974bfce2dc9abd0 100644
++--- a/index.js
+++++ b/index.js
++@@ -115,24 +115,34 @@ function provider (registry, { Biome, version }) {
++     return effectInfo.amplifier + 1
++   }
++ 
+++  // (a list of { name, lvl }, the name bare or namespaced: anything else — not a list, an entry without a name —
+++  // counts as none, so that an item shape this code does not expect never stops digging)
++   function getEnchantmentLevel (enchantmentName, enchantments) {
++-    const enchantmentDescriptor = registry.enchantmentsByName[enchantmentName]
++-    if (!enchantmentDescriptor) {
++-      return 0
++-    }
++-
+++    if (!Array.isArray(enchantments)) return 0
++     for (const enchInfo of enchantments) {
++-      if (typeof enchInfo.name === 'string') {
++-        if (enchInfo.name.includes(enchantmentName)) {
++-          return enchInfo.lvl
++-        }
++-      } else if (enchInfo.name === enchantmentDescriptor.name) {
++-        return enchInfo.lvl
+++      const name = enchInfo?.name
+++      if (name === enchantmentName || name === `minecraft:${enchantmentName}`) {
+++        return typeof enchInfo.lvl === 'number' ? enchInfo.lvl : 0
++       }
++     }
++     return 0
++   }
++ 
+++  // A player attribute's value as the server computes it (its base value and modifiers, as mineflayer keeps them from
+++  // entity_update_attributes), under the first of its names found; undefined when the server sent none
+++  function getAttributeValue (attributes, names, min, max) {
+++    const attribute = names.map(name => attributes?.[name]).find(a => typeof a?.value === 'number')
+++    if (!attribute) return undefined
+++    const modifiers = Array.isArray(attribute.modifiers) ? attribute.modifiers : []
+++    const operation = (m) => ({ add_value: 0, add_multiplied_base: 1, add_multiplied_total: 2 })[m.operation] ?? m.operation
+++    let base = attribute.value
+++    for (const m of modifiers) if (operation(m) === 0) base += m.amount
+++    let value = base
+++    for (const m of modifiers) if (operation(m) === 1) value += base * m.amount
+++    for (const m of modifiers) if (operation(m) === 2) value *= 1 + m.amount
+++    return Math.min(max, Math.max(min, value))
+++  }
+++
++   function getMiningFatigueMultiplier (effectLevel) {
++     switch (effectLevel) {
++       case 0: return 1.0
++@@ -424,7 +434,7 @@ function provider (registry, { Biome, version }) {
++     // http://minecraft.gamepedia.com/Breaking#Calculation
++     // for more concrete information, look up following Minecraft methods (assuming yarn mappings):
++     // AbstractBlock#calcBlockBreakingDelta, PlayerEntity#getBlockBreakingSpeed, PlayerEntity#canHarvest
++-    digTime (heldItemType, creative, inWater, notOnGround, enchantments = [], effects = {}) {
+++    digTime (heldItemType, creative, inWater, notOnGround, enchantments = [], effects = {}, attributes = {}) {
++       if (creative) return 0
++ 
++       const materialToolMultipliers = registry.materials[this.material]
++@@ -460,10 +470,18 @@ function provider (registry, { Biome, version }) {
++         blockBreakingSpeed *= getMiningFatigueMultiplier(miningFatigueLevel)
++       }
++ 
++-      // Apply 5x breaking speed de-buff if we are submerged in water and do not have aqua affinity
+++      // 1.20.5+: the player's block_break_speed attribute (1 unless a command or an item changes it)
+++      blockBreakingSpeed *= getAttributeValue(attributes, ['minecraft:block_break_speed', 'player.block_break_speed', 'minecraft:player.block_break_speed'], 0, 1024) ?? 1
+++
+++      // Apply 5x breaking speed de-buff if we are submerged in water and do not have aqua affinity: 1.21+, the player's
+++      // submerged_mining_speed attribute (0.2, Aqua Affinity one of its modifiers) when the server sent it (only under its
+++      // registry name: the older names of a version's table may not match the server's ids)
++       const aquaAffinityLevel = getEnchantmentLevel('aqua_affinity', enchantments)
+++      const submergedMiningSpeed = getAttributeValue(attributes, ['minecraft:submerged_mining_speed'], 0, 20)
++ 
++-      if (inWater && aquaAffinityLevel === 0) {
+++      if (inWater && submergedMiningSpeed !== undefined) {
+++        blockBreakingSpeed *= submergedMiningSpeed
+++      } else if (inWater && aquaAffinityLevel === 0) {
++         blockBreakingSpeed /= 5.0
++       }
++ 
+diff --git a/patches/prismarine-item.patch b/patches/prismarine-item.patch
+new file mode 100644
+index 0000000..cbdadf3
+--- /dev/null
++++ b/patches/prismarine-item.patch
+@@ -0,0 +1,55 @@
++diff --git a/index.js b/index.js
++index 47a27b092b1358ebfdc0198f89bb0d392d8cdf1e..e2f201a35f64fcd8310cd924ea72c2c03b86e87f 100644
++--- a/index.js
+++++ b/index.js
++@@ -160,6 +160,9 @@ function loader (registryOrVersion) {
++               item.componentMap.set(component.type, component)
++             }
++           }
+++          // (a max_damage component overrides the item type's durability)
+++          const maxDamage = item.componentMap.get('max_damage')?.data
+++          if (typeof maxDamage === 'number') item.maxDurability = maxDamage
++           return item
++         } else if (registry.supportFeature('itemSerializationWillOnlyUsePresent')) {
++           return new Item(networkItem.itemId, networkItem.itemCount, networkItem.nbtData, null, true)
++@@ -258,8 +261,13 @@ function loader (registryOrVersion) {
++       const typeOfEnchantLevelValue = registry.supportFeature('typeOfValueForEnchantLevel')
++       const useStoredEnchantments = registry.supportFeature('booksUseStoredEnchantments') && this.name === 'enchanted_book'
++ 
++-      if (this.componentMap?.has('enchantments')) {
++-        return this.componentMap.get('enchantments').data
+++      // 1.20.5+: the enchantments component (stored_enchantments for an enchanted book), { enchantments: [{ id, level }] },
+++      // each id an index in the enchantment registry: the server's (registry_data) once the registry has it, else the
+++      // version's. Normalized like the NBT forms below; an item without the component has none.
+++      if (this.componentMap) {
+++        const list = this.componentMap.get(useStoredEnchantments ? 'stored_enchantments' : 'enchantments')?.data?.enchantments
+++        if (!Array.isArray(list)) return []
+++        return list.map(({ id, level }) => ({ lvl: level, name: registry.enchantments?.[id]?.name ?? null }))
++       }
++ 
++       if (typeOfEnchantLevelValue === 'short' && enchantNbtKey === 'ench') {
++@@ -300,6 +308,24 @@ function loader (registryOrVersion) {
++ 
++       const useStoredEnchants = this.name === 'enchanted_book' && registry.supportFeature('booksUseStoredEnchantments')
++ 
+++      // 1.20.5+: the component, in the list toNotch sends and in the map (its other fields kept; before 1.21.5 its
+++      // tooltip flag, shown by default: showTooltip, showInTooltip for stored_enchantments)
+++      if (this.componentMap) {
+++        const type = useStoredEnchants ? 'stored_enchantments' : 'enchantments'
+++        const old = this.componentMap.get(type)?.data
+++        const component = {
+++          type,
+++          data: {
+++            [useStoredEnchants ? 'showInTooltip' : 'showTooltip']: true,
+++            ...old,
+++            enchantments: normalizedEnchArray.map(({ name, lvl }) => ({ id: registry.enchantmentsByName[name].id, level: lvl }))
+++          }
+++        }
+++        this.components = (this.components ?? []).filter(c => c.type !== type).concat(component)
+++        this.componentMap.set(type, component)
+++        return
+++      }
+++
++       const enchs = normalizedEnchArray.map(({ name, lvl }) => {
++         const value =
++           type === 'short'
+diff --git a/patches/prismarine-registry@1.11.0.patch b/patches/prismarine-registry@1.11.0.patch
+new file mode 100644
+index 0000000..577c55d
+--- /dev/null
++++ b/patches/prismarine-registry@1.11.0.patch
+@@ -0,0 +1,46 @@
++diff --git a/lib/pc/index.js b/lib/pc/index.js
++index e57e55c487ba0ab5f56158e7c223aae6c09e0c01..349b4ad6e4f11445633446fdb474fa4803b89469 100644
++--- a/lib/pc/index.js
+++++ b/lib/pc/index.js
++@@ -62,13 +62,40 @@ module.exports = (data, staticData) => {
++           data.biomesArray = allBiomes
++ 
++           hasDynamicDimensionData = true
+++        },
+++        // 1.21+: enchantments are data driven, and items name them by their index in the server's registry (a datapack
+++        // adds some, shifting the ids): the version's data for each one it knows, the server's id, max level and
+++        // description (a text component) for all
+++        enchantment (enchantments) {
+++          data.enchantments = []
+++          data.enchantmentsByName = {}
+++          data.enchantmentsArray = []
+++          for (const { name, id, element } of enchantments) {
+++            const n = name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name
+++            const known = staticData.enchantmentsByName[n]
+++            const e = {
+++              displayName: n,
+++              curse: false,
+++              exclude: [],
+++              ...known,
+++              id,
+++              name: n,
+++              maxLevel: element?.max_level ?? known?.maxLevel ?? 1,
+++              weight: element?.weight ?? known?.weight,
+++              description: element?.description
+++            }
+++            data.enchantments[id] = e
+++            data.enchantmentsByName[n] = e
+++            data.enchantmentsArray.push(e)
+++          }
++         }
++       }
++ 
++       if (staticData.supportFeature('segmentedRegistryCodecData')) {
++         // 1.20.5+ - dimension data is now seperated outside the NBT and is sent through
++         // multiple registry_data { id: registryName, entries: [key, registryData] } packets...
++-        const entries = codec.entries.map((e, ix) => ({ id: ix, name: e.key, element: nbt.simplify(e.value) }))
+++        // (an entry of a pack the client said it knows comes without its data)
+++        const entries = codec.entries.map((e, ix) => ({ id: ix, name: e.key, element: e.value ? nbt.simplify(e.value) : undefined }))
++         handlers[codec.id.replace('minecraft:', '')]?.(entries)
++       } else {
++         const dimensionCodec = nbt.simplify(codec)
+diff --git a/src/controls.ts b/src/controls.ts
+index 897dd61..19c4440 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -38,6 +38,7 @@ import { voiceChatStatus } from './react/VoiceMicrophone'
+ import { emulateMouseClick } from './app/gamepadCursor'
+ import { isNextConsoleKeyboardTarget } from './loadDevConsole'
+ import { openRecipeEditor } from './core/recipeChannels'
++import { displayClientChat } from './botUtils'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
+ subscribe(customKeymaps, () => {
+@@ -853,7 +854,22 @@ export const f3Keybinds: Array<{
+     mobileTitle: 'Toggle chunk borders',
+   },
+   {
++    // (the game's F3+H: advanced tooltips, said in the chat as the game says it)
+     key: 'KeyH',
++    action () {
++      options.advancedItemTooltips = !options.advancedItemTooltips
++      displayClientChat({
++        text: '',
++        extra: [
++          { translate: 'debug.prefix', color: 'yellow', bold: true },
++          { text: ' ' },
++          { translate: options.advancedItemTooltips ? 'debug.advanced_tooltips.on' : 'debug.advanced_tooltips.off' },
++        ],
++      })
++    },
++    mobileTitle: 'Advanced Tooltips',
++  },
++  {
+     action () {
+       showModal({ reactType: 'chunks-debug' })
+     },
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 1f43105..f02fe8d 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -70,6 +70,8 @@ export const defaultOptions = {
+   inventoryNotes: true as boolean,
+   inventoryPlaceholders: false,
+   inventoryPlayerModel: true,
++  /** the game's advanced tooltips (F3+H, its options.txt name): a damaged item's durability and the item id */
++  advancedItemTooltips: false,
+   modsSupport: false,
+   modsAutoUpdate: 'check' as 'check' | 'never' | 'always',
+   modsUpdatePeriodCheck: 24, // hours
+diff --git a/src/react/inventory/itemComponents.test.ts b/src/react/inventory/itemComponents.test.ts
+new file mode 100644
+index 0000000..ee6b42b
+--- /dev/null
++++ b/src/react/inventory/itemComponents.test.ts
+@@ -0,0 +1,74 @@
++// 1.20.5+ items keep their enchantments and durability in data components: mining with an enchanted tool or helmet must
++// work (the raw component once stopped every dig), and the slot and tooltip must show them as the game does.
++import { test, expect } from 'vitest'
++import PrismarineRegistry from 'prismarine-registry'
++import PItem from 'prismarine-item'
++import PBlock from 'prismarine-block'
++import { getItemTooltipDetails } from './itemComponents'
++
++// (the registry's and the block's typings predate 1.20.5: the 26.1 data used loosely)
++const registry: any = PrismarineRegistry('26.1')
++const Item = PItem(registry)
++const Block: any = PBlock(registry)
++const language = registry.language as Record<string, string>
++const item = (name: string, components: Array<{ type: string, data?: any }>) => Item.fromNotch({
++  itemCount: 1, itemId: registry.itemsByName[name].id, components, removeComponents: []
++} as any)!
++
++test('enchantments of a component item: normalized, the server registry order, and digging with them', () => {
++  const pickaxe = item('diamond_pickaxe', [{ type: 'enchantments', data: { enchantments: [{ id: 8, level: 5 }] } }])
++  expect(pickaxe.enchants).toEqual([{ name: 'efficiency', lvl: 5 }])
++  const stone = Block.fromStateId(registry.blocksByName.stone.defaultState, 0)
++  expect(stone.digTime(pickaxe.type, false, false, false, pickaxe.enchants, {})).toBe(100)
++  // (a shape the code does not expect counts as no enchantment, never an error)
++  expect(stone.digTime(pickaxe.type, false, false, false, { enchantments: [] } as any, {})).toBe(300)
++
++  // a datapack's enchantment before the vanilla ones shifts every id: registry_data says which is which
++  const codec = structuredClone(registry.loginPacket.dimensionCodec['minecraft:enchantment'])
++  codec.entries.unshift({ key: 'pack:lifesteal', value: { type: 'compound', value: { max_level: { type: 'int', value: 3 } } } })
++  const server: any = PrismarineRegistry('26.1')
++  server.loadDimensionCodec(codec)
++  const shifted = PItem(server).fromNotch({ itemCount: 1, itemId: registry.itemsByName.diamond_pickaxe.id, components: [
++    { type: 'enchantments', data: { enchantments: [{ id: 9, level: 5 }, { id: 0, level: 2 }] } }
++  ], removeComponents: [] } as any)!
++  expect(shifted.enchants).toEqual([{ name: 'efficiency', lvl: 5 }, { name: 'pack:lifesteal', lvl: 2 }])
++})
++
++test('tooltip details: durability, rarity, enchantment lines in the game order, Unbreakable, advanced lines', () => {
++  const context = { registry, language }
++  const pickaxe = getItemTooltipDetails({
++    components: [
++      { type: 'damage', data: 61 },
++      { type: 'enchantments', data: { enchantments: [{ id: 23, level: 1 }, { id: 2, level: 1 }, { id: 8, level: 5 }] } },
++    ]
++  }, { name: 'diamond_pickaxe', maxDurability: 1561 }, { ...context, advanced: true })
++  expect(pickaxe).toMatchObject({ durability: 1500, maxDurability: 1561, rarity: 'rare' })
++  expect(pickaxe.enchantments).toEqual([
++    { name: 'binding_curse', level: 1, text: 'Curse of Binding', curse: true },
++    { name: 'efficiency', level: 5, text: 'Efficiency V', curse: false },
++    { name: 'mending', level: 1, text: 'Mending', curse: false },
++  ])
++  expect(pickaxe.extraLines).toEqual([{ text: 'Durability: 1500 / 1561' }, { text: 'minecraft:diamond_pickaxe', color: '#555555' }])
++
++  // an enchanted book: its stored enchantments, its own rarity (not raised: it is not enchanted itself)
++  const book = getItemTooltipDetails({ components: [{ type: 'stored_enchantments', data: { enchantments: [{ id: 33, level: 3 }] } }] }, { name: 'enchanted_book' }, context)
++  expect(book).toMatchObject({ rarity: 'rare', durability: undefined, enchantments: [{ name: 'sharpness', text: 'Sharpness III' }] })
++
++  const unbreakable = getItemTooltipDetails({ components: [{ type: 'unbreakable' }, { type: 'damage', data: 5 }] }, { name: 'elytra', maxDurability: 432 }, context)
++  expect(unbreakable).toMatchObject({ durability: undefined, rarity: 'epic', extraLines: [{ text: 'Unbreakable', color: '#5555ff' }] })
++
++  // 1.20.5 to 1.21.4: a component's own flag hides it (showInTooltip for a book's enchantments, a bare false for Unbreakable)
++  const hiddenBook = getItemTooltipDetails({ components: [
++    { type: 'stored_enchantments', data: { enchantments: [{ id: 0, level: 1 }], showInTooltip: false } }, { type: 'unbreakable', data: false }
++  ] }, { name: 'enchanted_book' }, { registry: PrismarineRegistry('1.20.6') })
++  expect(hiddenBook).toMatchObject({ enchantments: [], extraLines: [] })
++
++  // before 1.20.5 (no components): the damage prismarine-item reads (NBT Damage, the metadata before 1.13)
++  expect(getItemTooltipDetails({}, { name: 'diamond_pickaxe', maxDurability: 1561, durabilityUsed: 100 }, context)).toMatchObject({ durability: 1461, maxDurability: 1561 })
++  // before 1.13 (NBT ench, numeric ids): the version's names (its language has other keys), in the item's order (no tag)
++  const old: any = PrismarineRegistry('1.12.2')
++  const ench = [[70, 1], [32, 5]].map(([id, lvl]) => ({ id: { type: 'short', value: id }, lvl: { type: 'short', value: lvl } }))
++  const oldPickaxe = getItemTooltipDetails({ nbt: { type: 'compound', value: { ench: { type: 'list', value: { type: 'compound', value: ench } } } } },
++    { name: 'diamond_pickaxe', maxDurability: 1561 }, { registry: old, language: old.language })
++  expect(oldPickaxe.enchantments.map(e => e.text)).toEqual(['Mending', 'Efficiency V'])
++})
+diff --git a/src/react/inventory/itemComponents.ts b/src/react/inventory/itemComponents.ts
+new file mode 100644
+index 0000000..b3eab4c
+--- /dev/null
++++ b/src/react/inventory/itemComponents.ts
+@@ -0,0 +1,191 @@
++// What an item's tooltip and slot show of its data, as the game shows them: durability (the bar, the advanced tooltips'
++// line), enchantments (translated name and level, in the game's order, curses in red), rarity (the name's colour),
++// custom name, Unbreakable, a hidden tooltip. Read from the item's data components (1.20.5 and later: the components the
++// server sent, over the item type's defaults), else from its NBT.
++import type { ItemStack } from 'minecraft-inventory/src/types'
++
++type Rarity = NonNullable<ItemStack['rarity']>
++
++// The items whose default rarity is not common (the game's own default components: the reports of the 26.1 server,
++// `java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports`, server.jar SHA-1
++// 3872a7f07a1a595e651aef8b058dfc2bb3772f46, reports/minecraft/components/item/*.json "minecraft:rarity"). The server
++// sends an item's rarity only when it differs from its default.
++const DEFAULT_RARITY = new Map<string, Rarity>(Object.entries({
++  uncommon: 'angler_pottery_sherd archer_pottery_sherd arms_up_pottery_sherd blade_pottery_sherd bolt_armor_trim_smithing_template brewer_pottery_sherd burn_pottery_sherd chainmail_boots chainmail_chestplate chainmail_helmet chainmail_leggings coast_armor_trim_smithing_template conduit creeper_banner_pattern creeper_head danger_pottery_sherd disc_fragment_5 dragon_breath dune_armor_trim_smithing_template echo_shard experience_bottle explorer_pottery_sherd flow_armor_trim_smithing_template flow_pottery_sherd friend_pottery_sherd goat_horn guster_pottery_sherd heart_of_the_sea heart_pottery_sherd heartbreak_pottery_sherd host_armor_trim_smithing_template howl_pottery_sherd miner_pottery_sherd mourner_pottery_sherd music_disc_11 music_disc_13 music_disc_5 music_disc_blocks music_disc_cat music_disc_chirp music_disc_creator_music_box music_disc_far music_disc_mall music_disc_mellohi music_disc_precipice music_disc_relic music_disc_stal music_disc_strad music_disc_tears music_disc_wait music_disc_ward nautilus_shell netherite_upgrade_smithing_template ominous_bottle piglin_banner_pattern piglin_head player_head plenty_pottery_sherd prize_pottery_sherd raiser_armor_trim_smithing_template recovery_compass rib_armor_trim_smithing_template scrape_pottery_sherd sentry_armor_trim_smithing_template shaper_armor_trim_smithing_template sheaf_pottery_sherd shelter_pottery_sherd skeleton_skull skull_pottery_sherd sniffer_egg snort_pottery_sherd snout_armor_trim_smithing_template tide_armor_trim_smithing_template totem_of_undying wayfinder_armor_trim_smithing_template wild_armor_trim_smithing_template zombie_head',
++  rare: 'beacon enchanted_book enchanted_golden_apple eye_armor_trim_smithing_template flow_banner_pattern guster_banner_pattern mojang_banner_pattern music_disc_creator music_disc_lava_chicken music_disc_otherside music_disc_pigstep nether_star skull_banner_pattern spire_armor_trim_smithing_template trident vex_armor_trim_smithing_template ward_armor_trim_smithing_template wither_skeleton_skull',
++  epic: 'barrier chain_command_block command_block command_block_minecart debug_stick dragon_egg dragon_head elytra heavy_core jigsaw knowledge_book light mace repeating_command_block silence_armor_trim_smithing_template structure_block structure_void test_block test_instance_block',
++}).flatMap(([rarity, names]) => names.split(' ').map(name => [name, rarity as Rarity])))
++
++// The game's enchantment tags (26.1 data pack: tags/enchantment/tooltip_order.json, curse.json): the tooltip lists the
++// enchantments of tooltip_order first, in its order, then the others
++const TOOLTIP_ORDER = 'binding_curse vanishing_curse riptide channeling wind_burst frost_walker lunge sharpness smite bane_of_arthropods impaling power density breach piercing sweeping_edge multishot fire_aspect flame knockback punch protection blast_protection fire_protection projectile_protection feather_falling fortune looting silk_touch luck_of_the_sea efficiency quick_charge lure respiration aqua_affinity soul_speed swift_sneak depth_strider thorns loyalty unbreaking infinity mending'.split(' ')
++const CURSES = new Set(['binding_curse', 'vanishing_curse'])
++
++// (chat colours: blue, dark gray, red)
++const BLUE = '#5555ff'
++const DARK_GRAY = '#555555'
++
++/** The default rarity of an item type (the game's 26.1 defaults). */
++export const defaultItemRarity = (name: string | undefined): Rarity => (name && DEFAULT_RARITY.get(name)) || 'common'
++
++/** A translation of the game's language (%s and %n$s filled; a missing key shows itself, as in the game). */
++export const translateKey = (language: Record<string, string> | undefined, key: string, args: unknown[] = [], fallback?: string): string => {
++  const template = language?.[key] ?? fallback ?? key
++  let next = 0
++  return template.replace(/%(?:(\d+)\$)?s|%%/g, (match, n) => (match === '%%' ? '%' : String(args[n ? Number(n) - 1 : next++] ?? '')))
++}
++
++/** A text component (JSON text, its NBT simplified form, or a string) as plain text, translated. */
++const componentText = (language: Record<string, string> | undefined, c: any): string => {
++  if (c === null || c === undefined) return ''
++  if (typeof c !== 'object') return String(c)
++  if (Array.isArray(c)) return c.map(part => componentText(language, part)).join('')
++  const own = c.translate === undefined
++    ? String(c.text ?? c[''] ?? '')
++    : translateKey(language, c.translate, (c.with ?? []).map((arg: any) => componentText(language, arg)), c.fallback)
++  return own + (Array.isArray(c.extra) ? c.extra.map((part: any) => componentText(language, part)).join('') : '')
++}
++
++/** What the item mapper needs besides the item: the bot's registry (the server's enchantments), language and state. */
++export interface ItemTooltipContext {
++  /** The bot's registry: its enchantments are the server's once registry_data came (1.21+), else the version's. */
++  registry: any
++  language?: Record<string, string>
++  /** The advanced tooltips (F3+H): durability and item id lines. */
++  advanced?: boolean
++  /** In creative mode a hidden tooltip shows all the same, as in the game. */
++  creative?: boolean
++}
++
++type RawItem = {
++  name?: string
++  nbt?: any
++  components?: Array<{ type: string, data?: any }>
++  removedComponents?: Array<{ type: string } | string>
++}
++
++type EnchantmentLine = NonNullable<ItemStack['enchantments']>[number]
++
++/**
++ * The tooltip and slot fields of an item stack (minecraft-inventory's ItemStack) for an item as the bot holds it, given
++ * its type (prismarine-item's view of it): `maxDurability` its type's durability (the version's data), the default of
++ * its max_damage component; `durabilityUsed` its damage before 1.20.5 (the NBT's Damage, its metadata before 1.13).
++ */
++export function getItemTooltipDetails (raw: RawItem, type: { name: string, maxDurability?: number | null, durabilityUsed?: number | null }, context: ItemTooltipContext) {
++  const { name } = type
++  const defaultMaxDurability = type.maxDurability ?? undefined
++  const { registry, language } = context
++  const withComponents = Array.isArray(raw.components)
++  const components = new Map<string, any>()
++  for (const c of raw.components ?? []) {
++    if (c && typeof c.type === 'string') components.set(c.type.replace(/^minecraft:/, ''), c.data)
++  }
++  const removed = new Set((raw.removedComponents ?? []).map(c => String(typeof c === 'string' ? c : c?.type).replace(/^minecraft:/, '')))
++  const nbtData = raw.nbt?.value
++  const hideFlags = Number(nbtData?.HideFlags?.value ?? 0)
++
++  // ---- what the tooltip leaves out: tooltip_display (1.21.5+: hide_tooltip, hidden component type ids), before that a
++  // component's show_in_tooltip and the hide_tooltip component, before 1.20.5 the NBT's HideFlags
++  const display = components.get('tooltip_display')
++  const hiddenIds: any[] = Array.isArray(display?.hiddenComponents) ? display.hiddenComponents : []
++  const typeNames = registry?.protocol?.types?.SlotComponentType?.[1]?.mappings as Record<string, string> | undefined
++  const hidden = new Set(hiddenIds.map(id => String(typeof id === 'string' ? id : typeNames?.[id]).replace(/^minecraft:/, '')))
++  // (1.20.5 to 1.21.4: showTooltip, showInTooltip for stored_enchantments, unbreakable's bare bool)
++  const shows = (type: string, nbtFlag: number) => {
++    if (!withComponents) return (hideFlags & nbtFlag) === 0
++    const value = components.get(type)
++    return !hidden.has(type) && value !== false
++      && value?.showTooltip !== false && value?.showInTooltip !== false && value?.show_in_tooltip !== false
++  }
++  const hideTooltip = (display?.hideTooltip === true || components.has('hide_tooltip')) && !context.creative
++
++  // ---- durability: an item with max_damage and damage, not unbreakable (ItemStack.isDamageableItem)
++  let durability: number | undefined
++  let maxDurability: number | undefined
++  let damage = 0
++  if (withComponents) {
++    const max = components.has('max_damage') ? components.get('max_damage') : removed.has('max_damage') ? undefined : defaultMaxDurability
++    const hasDamage = components.has('damage') || (!!defaultMaxDurability && !removed.has('damage'))
++    if (typeof max === 'number' && max > 0 && hasDamage && !components.has('unbreakable')) {
++      damage = typeof components.get('damage') === 'number' ? components.get('damage') : 0
++      maxDurability = max
++      durability = max - damage
++    }
++  } else if (defaultMaxDurability && !nbtData?.Unbreakable?.value) {
++    damage = Number(type.durabilityUsed ?? nbtData?.Damage?.value ?? 0)
++    maxDurability = defaultMaxDurability
++    durability = defaultMaxDurability - damage
++  }
++  const unbreakable = withComponents ? components.has('unbreakable') : !!nbtData?.Unbreakable?.value
++
++  // ---- enchantments: stored ones (an enchanted book's), then the item's own, each list in the game's order
++  const enchantmentOf = (idOrName: number | string) => (typeof idOrName === 'number'
++    ? registry?.enchantments?.[idOrName]
++    : registry?.enchantmentsByName?.[idOrName.replace(/^minecraft:/, '')])
++  const line = (idOrName: number | string, level: number): EnchantmentLine => {
++    const enchantment = enchantmentOf(idOrName)
++    const enchantmentName: string = enchantment?.name ?? String(idOrName).replace(/^minecraft:/, '')
++    const [namespace, path] = enchantmentName.includes(':') ? enchantmentName.split(':', 2) : ['minecraft', enchantmentName]
++    // (Enchantment.getFullname: its description, and the level unless both it and the maximum are 1; before 1.13 the
++    // language's keys were others: the version's English name)
++    let text = enchantment?.description === undefined
++      ? translateKey(language, `enchantment.${namespace}.${path}`, [], enchantment?.displayName ?? path)
++      : componentText(language, enchantment.description)
++    if (level !== 1 || (enchantment?.maxLevel ?? 1) !== 1) text += ` ${translateKey(language, `enchantment.level.${level}`)}`
++    return { name: enchantmentName, level, text, curse: !!enchantment?.curse || CURSES.has(enchantmentName) }
++  }
++  // (the tooltip_order tag came with the data-driven enchantments, 1.21: before, the item's own order)
++  const tagOrder = !!registry?.version?.['>=']?.('1.21')
++  const inOrder = (lines: EnchantmentLine[]) => (tagOrder ? lines
++    .map((l, i) => ({ l, i, order: TOOLTIP_ORDER.indexOf(l.name) }))
++    .sort((a, b) => (a.order < 0 ? Infinity : a.order) - (b.order < 0 ? Infinity : b.order) || a.i - b.i)
++    .map(({ l }) => l) : lines)
++  let stored: EnchantmentLine[] = []
++  let own: EnchantmentLine[] = []
++  if (withComponents) {
++    const listOf = (type: string) => (Array.isArray(components.get(type)?.enchantments) ? components.get(type).enchantments : [])
++      .filter((e: any) => typeof e?.level === 'number')
++      .map((e: any) => line(e.id, e.level))
++    stored = listOf('stored_enchantments')
++    own = listOf('enchantments')
++  } else {
++    // (NBT: Enchantments, or ench before 1.13, ids as names or numbers; StoredEnchantments for a book)
++    const listOf = (tag: any) => (Array.isArray(tag?.value?.value) ? tag.value.value : [])
++      .map((e: any) => line(e?.id?.value, Number(e?.lvl?.value)))
++      .filter((l: EnchantmentLine) => Number.isFinite(l.level))
++    stored = listOf(nbtData?.StoredEnchantments)
++    own = listOf(nbtData?.Enchantments ?? nbtData?.ench)
++  }
++  const isEnchanted = own.length > 0
++  const enchantments = [
++    ...shows('stored_enchantments', 32) ? inOrder(stored) : [],
++    ...shows('enchantments', 1) ? inOrder(own) : [],
++  ]
++
++  // ---- rarity (ItemStack.getRarity: an enchanted item's raised, common and uncommon to rare, rare to epic)
++  const rarityValue = components.get('rarity')
++  let rarity: Rarity = typeof rarityValue === 'string' ? rarityValue as Rarity
++    : typeof rarityValue === 'number' ? (['common', 'uncommon', 'rare', 'epic'] as const)[rarityValue] ?? 'common'
++      : defaultItemRarity(name)
++  if (isEnchanted) rarity = rarity === 'rare' ? 'epic' : rarity === 'epic' ? 'epic' : 'rare'
++
++  // ---- the lines after the lore: Unbreakable; with advanced tooltips the durability of a damaged item and the item id
++  const extraLines: NonNullable<ItemStack['extraLines']> = []
++  if (unbreakable && shows('unbreakable', 4)) extraLines.push({ text: translateKey(language, 'item.unbreakable'), color: BLUE })
++  if (context.advanced) {
++    if (durability !== undefined && damage > 0 && shows('damage', 0)) {
++      extraLines.push({ text: translateKey(language, 'item.durability', [durability, maxDurability]) })
++    }
++    extraLines.push({ text: name.includes(':') ? name : `minecraft:${name}`, color: DARK_GRAY })
++  }
++
++  return {
++    durability,
++    maxDurability,
++    enchantments,
++    rarity,
++    customName: withComponents ? components.has('custom_name') : !!nbtData?.display?.value?.Name,
++    extraLines,
++    hideTooltip,
++  }
++}
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index ff23783..0b73a88 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -5,6 +5,8 @@ import type { Item } from 'prismarine-item'
+ import { renderSlot } from 'minecraft-renderer/src/three/renderSlot'
+ import { getItemLoreLines, getItemModelName, getItemNameRaw, RenderItem } from '../../mineflayer/items'
+ import { inventoryBundledConfig } from './inventoryTexturesConfig'
++import { options } from '../../optionsStorage'
++import { getItemTooltipDetails } from './itemComponents'
+ 
+ // ----- Atlas sprite extraction (for item textures with resource pack support) -----
+ 
+@@ -172,11 +174,14 @@ export function buildItemMapper (version: string) {
+         lore: getItemLoreLines(slot),
+         texture,
+         blockTexture,
+-        durability: (typeof slot.maxDurability === 'number' && typeof slot.durabilityUsed === 'number')
+-          ? slot.maxDurability - slot.durabilityUsed
+-          : undefined,
+-        maxDurability: (slot.maxDurability ?? undefined) as number | undefined,
+-        enchantments: slot.enchants?.map((e: any) => ({ name: e.name, level: e.lvl })),
++        // (durability, enchantments, rarity… from the item's components as the bot has them — the server's enchantment
++        // registry —, its type's durability the default)
++        ...getItemTooltipDetails(raw as any, slot, {
++          registry: bot.registry,
++          language: (globalThis as any).loadedData?.language,
++          advanced: options.advancedItemTooltips,
++          creative: bot.game?.gameMode === 'creative',
++        }),
+       }
+     } catch {
+       return mapped
