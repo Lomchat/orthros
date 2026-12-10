@@ -152,15 +152,16 @@ async function halt(w, why, { save = true } = {}) {
 }
 
 /**
- * Every 5 s: each running world's players (its status answer); a starting one running once its console answers (the
- * server opens it once its world is loaded — its game port answers before); idle ones stopped.
+ * Every second, a starting world: running once its console answers (the server opens it once its world is loaded — its
+ * game port answers before; its player waits on it). Every 5 s, each running world's players (its status answer);
+ * idle ones stopped.
  */
-let polling = false;
+let polling = false, ticks = 0;
 const poll = setInterval(async () => {
   if (polling) return;
-  polling = true;
-  try { for (const w of running()) await probe(w); } finally { polling = false; }
-}, 5000);
+  polling = true; ticks++;
+  try { for (const w of running()) if (w.state === 'starting' || ticks % 5 === 0) await probe(w); } finally { polling = false; }
+}, 1000);
 async function probe(w) {
   if (w.stopping) return;
   if (w.state === 'starting') {

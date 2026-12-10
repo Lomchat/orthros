@@ -4678,8 +4678,11 @@ no account of the game's publisher — single player (a signed-in player's priva
     `$STATE_DIRECTORY/worlds/<account>/<world id>/` — `orthros-world.json` (name, settings, owner, last played), the
     server's files written at each start (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`) and the game's
     own world folder `world/` —, `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups
-    (`tools/backup.sh`). An account keeps `maxWorlds` worlds in `quotaMB`. Measured 2026-12-10 (this machine, Java 25):
-    a new world's server ready in 16 s, again in 12 s; the first player in 5.7 s later; 1.0 GB resident just started.
+    (`tools/backup.sh`). An account keeps `maxWorlds` worlds in `quotaMB`. Measured 2026-12-10 (this machine under a
+    load of 20-30, Java 25; a starting world probed every second): a new world's server ready in 11.9 s, its first player
+    in it 3.8 s later; an existing one ready in 9.1 s; 1.0 GB resident just started, 1.2-1.4 GB with a player (4 worlds
+    at once, ~135 threads each; a fifth refused, `full`). A Java AOT cache (JDK 25, `-XX:AOTCache`) was measured and
+    left out: 7.4-8.6 s to the server's "Done" against 8.6-8.8 s, for a 68 MB cache and a training run per release.
   - **As close to the game's single player as a dedicated server goes** (`serverProperties`): the world's settings from
     the game's own world creation (name, game mode — survival, hardcore, creative —, difficulty, commands, world type —
     default, superflat, large biomes, amplified —, seed, structures, bonus chest — placed by the console's
