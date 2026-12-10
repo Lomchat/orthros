@@ -53,7 +53,7 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   assert.equal(loadGameCatalog(games, null, { enginesDir: engines }).get('mc-survie').runtime, 'minecraft');
   const spec = JSON.parse(fs.readFileSync(path.join(mc, 'manifest.json'), 'utf8'));
   for (const [edit, error] of [
-    [(m) => { m.servers[0].port = 80; }, /servers/], [(m) => { m.servers.push({ ...m.servers[0] }); }, /servers/], [(m) => { m.clientVersions = []; }, /clientVersions/],
+    [(m) => { m.servers[0].port = 80; }, /servers/], [(m) => { m.servers.push({ ...m.servers[0] }); }, /servers/], [(m) => { m.servers[0].public = 'not a host'; }, /servers/], [(m) => { m.clientVersions = []; }, /clientVersions/],
     [(m) => { m.clientVersions = ['latest']; }, /clientVersions/], [(m) => { m.reserved = ['no spaces'] }, /reserved/],
   ]) {
     const copy = structuredClone(spec); edit(copy.versions[0].minecraft);

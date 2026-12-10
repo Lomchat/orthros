@@ -23,7 +23,7 @@ const STRINGS = {
       'Full screen (button above) gives the game the whole screen; hold Esc to leave it.',
     ],
     online: (n, v, p, max) => [bold(n), ` · online · ${v} · ${p} / ${max} players`], offline: (n) => [bold(n), ' · not running right now'], checking: 'Checking the servers…',
-    playing: (names) => ` (${names.join(', ')})`,
+    playing: (names) => ` (${names.join(', ')})`, public: 'With the game itself (Java Edition): ',
     name: 'Your name', namePlaceholder: '3 to 16 letters, digits or _', version: 'Client version (servers)', latest: ' (latest)',
     play: 'Play', loadingClient: 'Loading the client…',
     errors: { name: 'A name is 3 to 16 letters (no accents), digits or _.', taken: 'This name is already another player\'s: choose another one.',
@@ -43,7 +43,7 @@ const STRINGS = {
       'Le plein écran (bouton en haut) donne tout l’écran au jeu ; maintiens Échap pour en sortir.',
     ],
     online: (n, v, p, max) => [bold(n), ` · en ligne · ${v} · ${p} / ${max} joueurs`], offline: (n) => [bold(n), ' · ne tourne pas en ce moment'], checking: 'Vérification des serveurs…',
-    playing: (names) => ` (${names.join(', ')})`,
+    playing: (names) => ` (${names.join(', ')})`, public: 'Avec le vrai jeu (Java Edition) : ',
     name: 'Ton pseudo', namePlaceholder: '3 à 16 lettres, chiffres ou _', version: 'Version du client (serveurs)', latest: ' (la plus récente)',
     play: 'Jouer', loadingClient: 'Chargement du client…',
     errors: { name: 'Un pseudo fait 3 à 16 lettres (sans accent), chiffres ou _.', taken: 'Ce pseudo est déjà celui d’un autre joueur : choisis-en un autre.',
@@ -74,8 +74,10 @@ async function showStatus(box) {
   box.replaceChildren(h('div', { className: 'server' }, h('span', { className: 'dot' }), S.checking));
   let servers = [];
   try { servers = (await (await fetch(`${api}/status`, { cache: 'no-store' })).json()).servers ?? []; } catch { /* offline */ }
-  box.replaceChildren(...servers.map((s) => h('div', { className: `server ${s.online ? 'on' : 'off'}` }, h('span', { className: 'dot' }),
-    ...(s.online ? [...S.online(s.name, s.version || '?', s.players.online, s.players.max), s.players.names.length ? S.playing(s.players.names) : ''] : S.offline(s.name)))));
+  // (each server, and its address for the game itself when it has one: what a player with the real game types)
+  box.replaceChildren(...servers.flatMap((s) => [h('div', { className: `server ${s.online ? 'on' : 'off'}` }, h('span', { className: 'dot' }),
+    ...(s.online ? [...S.online(s.name, s.version || '?', s.players.online, s.players.max), s.players.names.length ? S.playing(s.players.names) : ''] : S.offline(s.name))),
+  s.public ? h('div', { className: 'public' }, S.public, h('code', { textContent: s.public })) : null]));
 }
 
 /** The loading screen's choices: the name, the client's version for the servers, Play; the client's credit. */

@@ -21,6 +21,8 @@ import { sameOrigin } from '../request-origin.js';
 
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
 const SERVER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** A server's address for the game's own clients: a host name, a port or not. */
+const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::\d{1,5})?$/;
 const VERSION = /^\d{1,2}\.\d{1,2}(\.\d{1,2})?$/;
 /** A player's name as the game takes it in offline mode: 3 to 16 letters, digits and underscores. */
 export const NAME = /^[A-Za-z0-9_]{3,16}$/;
@@ -34,8 +36,9 @@ export function minecraftProblem(m) {
   // port on 127.0.0.1)
   if (!Array.isArray(m.servers) || !m.servers.length || m.servers.length > 16 || new Set(m.servers.map((v) => v?.id)).size !== m.servers.length
     || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
-      && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))))
-    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description } ';
+      && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))
+      && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public)))))
+    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
     return 'minecraft.clientVersions : 1 à 12 versions du client (« 26.1 », « 1.21.4 »…), distinctes, la première par défaut';
   if (m.reserved !== undefined && (!Array.isArray(m.reserved) || m.reserved.length > 64 || !m.reserved.every((n) => typeof n === 'string' && NAME.test(n))))
@@ -236,8 +239,8 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
 
 // ---------------------------------------------------------------- the page's routes
 /**
- * /api/minecraft/<manifest>/…: `status` (GET: { servers: [{ id, name, address, online, version, players, motd,
- * favicon }] }, a few seconds old at most), `name` (GET: { name — this player's, or null —, account, guests }; POST
+ * /api/minecraft/<manifest>/…: `status` (GET: { servers: [{ id, name, address, public, online, version, players,
+ * motd, favicon }] }, a few seconds old at most), `name` (GET: { name — this player's, or null —, account, guests }; POST
  * { name }: taken, the player's previous one freed — the page's origin only; a guest gets this browser's key as a
  * cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
  */
@@ -252,7 +255,7 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
     if (m[2] === 'status') {
       const c = cache.get(version), t = now();
       if (c && t - c.at < 5000) { c.answer.then((s) => send(200, s)); return true; }
-      const answer = Promise.all(mc.servers.map(async (v) => ({ id: v.id, name: v.name, address: serverAddress(version, v), ...await status(v.port) }))).then((servers) => ({ servers }));
+      const answer = Promise.all(mc.servers.map(async (v) => ({ id: v.id, name: v.name, address: serverAddress(version, v), public: v.public ?? null, ...await status(v.port) }))).then((servers) => ({ servers }));
       cache.set(version, { at: t, answer });
       answer.then((s) => send(200, s));
       return true;

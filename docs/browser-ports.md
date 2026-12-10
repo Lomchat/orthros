@@ -4501,7 +4501,7 @@ servers in its multiplayer list.
 ```json
 "minecraft": {
   "engine": "minecraft-web-client-3.3.0",
-  "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3" }],
+  "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3", "public": "fc2m2.minecraft.chalco.website" }],
   "clientVersions": ["26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"]
 }
@@ -4513,7 +4513,8 @@ servers in its multiplayer list.
   with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
   protocols from 1.8 to 26.1; its single player runs 1.21.4.
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
-  state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon), the
+  state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
+  for a server with `public`, the address a player types in the game itself (Java Edition), the
   player's name and the client's version for the servers (`clientVersions`, the first by default; remembered by the
   browser). Play takes the name, then opens the client's own page in a frame
   (`app/index.html?username=<name>&mcVersion=<version>&b=<build>`) on its main menu: Singleplayer (create, load,
@@ -4549,7 +4550,10 @@ servers in its multiplayer list.
   login refusal ("This name is not yours…", in the page's language) and the server sees nothing. A guest's name moves
   to their account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a
   server directly with a regular game client (its port opened to the internet) are not covered: the owner chose to
-  keep it open as before (D169).
+  keep it open as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare
+  relays the web, not the game's protocol) to the machine, port 25565 open in fleet.toml and in chalco's iptables
+  `INPUT` chain (`/etc/iptables/rules.v4`). More servers on other ports: the address with its port, or later a proxy on
+  25565 that routes by the name typed (Velocity's forced hosts).
 - **The servers** are not Orthros': FC2M2 is `/srv/minecraft_servers/server_pc` (Paper 26.3, unit
   `minecraft-pc.service`, ViaVersion + ViaBackwards so that every offered client version joins, console by RCON
   `./rcon.py`). A newer server than the client (26.3 against 26.1) shows the blocks and items added since with their
