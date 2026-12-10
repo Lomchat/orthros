@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { googleClient, suggestUsername, resultPage, choosePage, pageText } from './google-signin.js';
 import { forwardedOrigin, sameOrigin } from './request-origin.js';
 import { mergeProfiles, sameData } from '../vfs/profile-merge.js';
+import { createLibrary } from './library.js';
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = 'orthros_session';
@@ -90,9 +91,10 @@ const validBackup = (bytes, game) => readBackup(bytes)?.game === game;
 /**
  * `allowedGame(key)`: a key the account keeps saves under — a version's name, or a profile key of the catalog;
  * `profileKeyOf(name)`: the profile key of version `name` (null: none), for the copies kept per version before
- * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star.
+ * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star; `catalog()`:
+ * the catalog's games for the players' libraries (library.js), `admins`: the usernames of the administration.
  */
-export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null } = {}) {
+export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [] } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
@@ -136,6 +138,8 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       created_at INTEGER NOT NULL, PRIMARY KEY(user_id, game_id)
     );
   `);
+  // (the games each player may play, hidden, the codes and groups: library.js)
+  const library = createLibrary(db, { catalog, admins });
   const favoritesOf = (userId) => db.prepare('SELECT game_id FROM favorites WHERE user_id=? ORDER BY created_at, game_id').all(userId).map((r) => r.game_id);
   const markerOf = (userId, key) => db.prepare('SELECT sources FROM profile_migrations WHERE user_id=? AND profile_key=?').get(userId, key);
   /**
@@ -163,8 +167,10 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     const token = requestToken(req);
     return token ? sessionStmt.get(sha256(token), Date.now()) : null;
   }
-  function limited(req, action, max, windowMs) {
-    const now = Date.now(), key = `${clientIp(req)}:${action}`;
+  function limited(req, action, max, windowMs) { return limitedKey(clientIp(req), action, max, windowMs); }
+  /** `limited` by another key than the address (a player: library.js). */
+  function limitedKey(who, action, max, windowMs) {
+    const now = Date.now(), key = `${who}:${action}`;
     const rec = limits.get(key);
     if (!rec || now >= rec.until) { limits.set(key, { count: 1, until: now + windowMs }); return false; }
     rec.count++;
@@ -181,15 +187,15 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     const hash = await passwordHash(password, salt);
     return timingSafeEqual(Buffer.from(hash.split(':')[1], 'hex'), Buffer.from(expected, 'hex'));
   }
-  async function jsonBody(req) {
-    const bytes = await readBody(req, 4096);
+  async function jsonBody(req, max = 4096) {
+    const bytes = await readBody(req, max);
     try { return JSON.parse(bytes.toString('utf8')); } catch { return null; }
   }
-  /** What a page knows of its player: the name, the Google address linked (or null), whether a password is set. */
+  /** What a page knows of its player: the name, the Google address linked (or null), whether a password is set, whether it administers. */
   function publicUser(user) {
     const g = db.prepare("SELECT email FROM identities WHERE user_id=? AND provider='google'").get(user.id);
     const record = db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
-    return { username: user.username, google: g ? g.email || true : null, password: !!record?.password_hash };
+    return { username: user.username, google: g ? g.email || true : null, password: !!record?.password_hash, ...(library.isAdmin(user) ? { admin: true } : {}) };
   }
   /** A new session's cookies (and the older /api-scoped one cleared). */
   function sessionCookies(user, secure) {
@@ -323,7 +329,10 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const user = session(req);
       // Migrate older cookies scoped to /api before entering a browser port.
       const token = requestToken(req);
-      return reply(res, 200, { user: user ? publicUser(user) : null, ...(user ? { favorites: favoritesOf(user.id) } : {}) }, user ? { 'Set-Cookie': [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] } : {});
+      if (user) library.touch(user);
+      // (the player's lists come with the answer — the library is ordered at once —, and whether the page shows the
+      // administration's button)
+      return reply(res, 200, { user: user ? publicUser(user) : null, ...(user ? { favorites: favoritesOf(user.id), hidden: library.hiddenOf(user.id) } : {}) }, user ? { 'Set-Cookie': [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] } : {});
     }
     if (p.startsWith('/api/account/google/')) return googleRoute(req, res, url, secure);
     // the player's favourite games: listed, starred (PUT) and unstarred (DELETE) one by one; each answer is the list
@@ -341,6 +350,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
         if (!knownGame(game)) return reply(res, 404, { error: 'Jeu introuvable.' });
         if (db.prepare('SELECT COUNT(*) n FROM favorites WHERE user_id=?').get(user.id).n >= MAX_FAVORITES) return reply(res, 409, { error: 'Trop de favoris.' });
         db.prepare('INSERT OR IGNORE INTO favorites(user_id,game_id,created_at) VALUES(?,?,?)').run(user.id, game, Date.now());
+        library.starred(user.id, game);
       }
       return reply(res, 200, { favorites: favoritesOf(user.id) });
     }
@@ -388,8 +398,11 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       if (!record.password_hash ? body?.username !== user.username : typeof body?.password !== 'string' || !await verifyPassword(body.password, record.password_hash))
         return reply(res, 403, { error: record.password_hash ? 'Mot de passe incorrect.' : 'Saisis ton identifiant pour confirmer.' });
       db.prepare('DELETE FROM users WHERE id=?').run(user.id);
+      library.changed();
       return reply(res, 200, { ok: true }, { 'Set-Cookie': [cookie('', secure, 0), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] });
     }
+    // (hidden games, a code entered, the administration: library.js)
+    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes })) return;
     if (!p.startsWith('/api/cloud')) return reply(res, 404, { error: 'Introuvable.' });
     const user = session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' });
     const scope = req.headers['x-orthros-player-scope'];
@@ -534,6 +547,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } return e.message; }
   }
   api.session = session;
+  api.library = library;
   api.googleEnabled = () => google.enabled();
   api.registerPortToken = (user, installation, token) => {
     db.prepare('DELETE FROM port_tokens WHERE expires_at<=?').run(Date.now());

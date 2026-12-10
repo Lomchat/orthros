@@ -210,7 +210,8 @@ async function startBench(name, manifest) {
 let home = null;
 async function showMenu() {
   let last = null; try { last = localStorage.getItem('orthros.last'); } catch { /* no storage */ }
-  home = mountHome({ onPlay: start });
+  // (reload: the player's games asked again — another player signed in, an access code entered: D170)
+  home = mountHome({ onPlay: start, reload: () => load() });
   const load = async () => {
     home.setLoading();
     try {

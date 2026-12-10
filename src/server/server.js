@@ -1942,6 +1942,8 @@ export function createServer(opts = {}) {
     profileKeyOf: (game) => manifests.get(game)?.profileKey ?? null,
     // (a game a player can star: one of the catalog's — /api/manifests' gameId)
     knownGame: (id) => { for (const [name, m] of manifests) if ((m.gameId ?? name) === id) return true; return false; },
+    // (the players' libraries, library.js: the games — /api/manifests' gameId — and their versions; the administration)
+    catalog: () => libraryCatalog(), admins: opts.admins ?? [],
     ...(opts.accountMaxUserBytes ? { maxUserBytes: opts.accountMaxUserBytes } : {}), ...(opts.accountGoogle ? { google: opts.accountGoogle } : {}) }) : null;
   // (the players' copies kept per version, merged once into their game's profile: before any request)
   if (accountApi) {
@@ -1953,6 +1955,59 @@ export function createServer(opts = {}) {
   }
   // (the Orthros account is a player's only identity: undefined on a server without accounts, null when nobody is signed in)
   const identify = (req) => (accountApi ? accountApi.session(req) ?? null : undefined);
+  // ---- the players' libraries (DECISIONS.md D170, library.js): on a server with accounts, a version's data, pages,
+  // learned data and multiplayer only for a player whose library has its game (opts.access false, `--open`: for all).
+  // The server's own jobs — a request from this machine that did not come through the front proxy, which always says
+  // X-Forwarded-For (the snapshot sessions, the test tools) — read every game.
+  const access = !!accountApi && opts.access !== false;
+  const internal = (req) => !req.headers['x-forwarded-for'] && /^(127\.|::1$|::ffff:127\.)/.test(req.socket?.remoteAddress ?? '');
+  /** The catalog's games for the libraries: { id, title, versions: [{ name, version, runtime, hidden }] }. */
+  function libraryCatalog() {
+    const out = new Map();
+    for (const [name, m] of manifests) {
+      const id = m.gameId ?? name;
+      if (!out.has(id)) out.set(id, { id, title: m.name ?? name, versions: [] });
+      out.get(id).versions.push({ name, version: m.version ?? null, runtime: runtimeOf(m), hidden: !!m.hidden });
+    }
+    return [...out.values()];
+  }
+  // (the versions a set of games reads: theirs, their shared bases, the versions they mount or sit on — versionOwners —
+  // and the versions their languages run; by set and catalog)
+  const reachable = new Map();
+  function versionsOf(games) {
+    const key = [...games].sort().join('\n'), hit = reachable.get(key);
+    if (hit?.manifests === manifests) return hit.names;
+    const names = new Set();
+    const add = (n) => {
+      if (names.has(n)) return; names.add(n);
+      const m = anyManifest(n); if (!m) return;
+      for (const o of versionOwners(manifests, n).owners) add(o);
+      for (const d of m.extraMounts ?? []) if (d?.manifest) add(d.manifest);
+      for (const v of Object.values(m.openmw?.languageVersions ?? {})) add(v);
+    };
+    for (const [n, m] of manifests) if (games.has(m.gameId ?? n)) add(n);
+    for (const [n, b] of bases) if (games.has(b.gameId)) add(n);
+    if (reachable.size > 200) reachable.clear();
+    reachable.set(key, { manifests, names });
+    return names;
+  }
+  // (who a request is, kept a few seconds by its cookies: a game's loading asks hundreds of ranges)
+  const players = new Map();
+  function playerOf(req) {
+    const c = String(req.headers.cookie ?? ''), t = Date.now(), hit = players.get(c);
+    if (hit && hit.until > t) return hit.user;
+    const user = accountApi.session(req) ?? null;
+    if (players.size > 2000) players.clear();
+    players.set(c, { user, until: t + 10_000 });
+    return user;
+  }
+  /** The games request `req` may list: a Set of game ids, or null — all of them. */
+  const gamesFor = (req) => (!access || internal(req) ? null : accountApi.library.gamesOf(playerOf(req)));
+  /** Request `req` may read version `name`'s data and pages. */
+  const mayPlay = (req, name) => { const games = gamesFor(req); return games === null || versionsOf(games).has(name); };
+  // (the paths that are a version's: its data, its manifest, tree and learned data, its multiplayer, its port's page)
+  const VERSION_PATH = /^\/(?:gamez|game)\/([^/]+)\/|^\/gamezb\/([^/]+)$|^\/api\/(?:manifest|tree|twins|regions|heat|programs|snapshot|warm-learned|profile-seed|prefetch|places|rooms|udp|map-image|mmo)\/([^/]+)|^\/ports\/[a-z0-9]+\/([^/]+)\//;
+  const versionOfPath = (p) => { const m = p === null ? null : VERSION_PATH.exec(p); return m ? m[1] ?? m[2] ?? m[3] ?? m[4] : null; };
   // the shared worlds of the versions whose manifest has an `mmo` entry (src/server/mmo.js): none without accounts
   const mmoDir = accountApi ? path.resolve(opts.mmoDir ?? path.join(opts.accountsDir, 'mmo')) : null;
   const mmo = mmoApi({ getManifest, identify, dir: mmoDir, log: opts.mmoLog ?? ((m) => console.log(m)), ...(opts.mmoNow ? { now: opts.mmoNow } : {}) });
@@ -1991,6 +2046,14 @@ export function createServer(opts = {}) {
     const p = requestPath(url.pathname);
     if (p === null) return send(res, 400, 'bad path');
     try {
+      // (a game not in the player's library: its port's page leads home, the rest is refused)
+      if (access) {
+        const name = versionOfPath(p);
+        if (name !== null && !mayPlay(req, name)) {
+          if (/^\/ports\/[a-z0-9]+\/[^/]+\/$/.test(p)) { res.writeHead(302, headers({ Location: '/', 'Cache-Control': 'no-store' })); return res.end(); }
+          return send(res, 403, 'not in your library', { 'Cache-Control': 'no-store' });
+        }
+      }
       if (openmwAccounts.handle(req, res, url) || openmw.handle(req, res, url) || mmo.handle(req, res, url)) return;
       // (the multiplayer rooms of a browser port, from its server manager)
       if (p.startsWith('/api/rooms/') && rooms.handle(req, res, url)) return;
@@ -2009,13 +2072,13 @@ export function createServer(opts = {}) {
           res.writeHead(200, headers({ 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=86400', 'Vary': 'Accept-Encoding', 'Content-Length': body.length, ...(enc ? { 'Content-Encoding': enc } : {}) }));
           return res.end(req.method === 'HEAD' ? undefined : body);
         } }
-      if (p === '/api/account' || p.startsWith('/api/account/') || p === '/api/cloud' || p.startsWith('/api/cloud/')) {
+      if (p === '/api/account' || p.startsWith('/api/account/') || p === '/api/cloud' || p.startsWith('/api/cloud/') || p.startsWith('/api/admin/')) {
         if (!accountApi) return send(res, 503, 'accounts unavailable');
         accountApi(req, res).catch((e) => { console.error('account API:', e); if (!res.headersSent) send(res, e.status ?? 500, 'account API error'); else res.destroy(); });
         return;
       }
       // (the version: of the build the page names — withBuild —, else of the one a page loaded now gets; `build` its id)
-      if (p === '/api/config') { const b = namedBuild(url) ?? pageBuild(req, url); return send(res, 200, JSON.stringify({ version: b ? `${b.version ?? '?'}/${b.id}` : buildVersion(), build: b?.id ?? null, defaultManifest: opts.defaultManifest ?? null, telemetry: !!opts.telemetryDir, accounts: !!accountApi, google: !!accountApi?.googleEnabled(), mmo: !!mmoDir, encodedRanges: true, prefetch: true, programCache: true, regionCache: true, profileSeed: true }), { 'Content-Type': 'application/json' }); }
+      if (p === '/api/config') { const b = namedBuild(url) ?? pageBuild(req, url); return send(res, 200, JSON.stringify({ version: b ? `${b.version ?? '?'}/${b.id}` : buildVersion(), build: b?.id ?? null, defaultManifest: opts.defaultManifest ?? null, telemetry: !!opts.telemetryDir, accounts: !!accountApi, library: access, google: !!accountApi?.googleEnabled(), mmo: !!mmoDir, encodedRanges: true, prefetch: true, programCache: true, regionCache: true, profileSeed: true }), { 'Content-Type': 'application/json' }); }
       // (the sources snapshots depend on, docs/snapshot.md: a page keeps its snapshot of a game only while they are the same
       // — the sources of the build it runs, `build=`: a page of a build no longer kept gets none, no snapshot of another
       // version's machine restored)
@@ -2122,7 +2185,8 @@ export function createServer(opts = {}) {
       if (p === '/api/manifests') {
         refreshCatalog();
         const memo = listings, ok = new Map(); // (the folders' listings, the OpenMW versions' checks: shared by the versions)
-        const out = [...manifests].map(([name, m]) => {
+        const games = gamesFor(req); // (the player's library: its games' versions only — nobody signed in: none)
+        const out = [...manifests].filter(([name, m]) => games === null || games.has(m.gameId ?? name)).map(([name, m]) => {
           let bytes = null;
           try { if (fs.existsSync(m.folder) && (!m.baseFolder || fs.existsSync(m.baseFolder))) bytes = treeBytes(gameTree(name, m)); } catch { /* folder missing */ }
           const runtime = runtimeOf(m), port = runtime !== 'win32';
@@ -2134,7 +2198,12 @@ export function createServer(opts = {}) {
             profileKey: m.profileKey ?? name, // (the player's profile: shared by the versions of the game — docs/profiles.md)
             available: bytes !== null && (runtime !== 'goldsrc' || goldsrcInstalled(m, enginesDir)) && (runtime !== 'openmw' || openmwOk(name, m, memo, ok)) && (runtime !== 're3' || re3Installed(m, enginesDir)) && (runtime !== 'minecraft' || minecraftInstalled(m, enginesDir)) };
         });
-        return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json' });
+        return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json', ...(access ? { 'Cache-Control': 'private, no-store' } : {}) });
+      }
+      // the administration's page (library.js): its administrators only, the others sent home
+      if (p === '/admin') {
+        if (!accountApi?.library.isAdmin(accountApi.session(req))) { res.writeHead(302, headers({ Location: '/', 'Cache-Control': 'no-store' })); return res.end(); }
+        return sendPage(req, res, 'src/web/admin.html', pageBuild(req, url), { 'Cache-Control': 'private, no-store' });
       }
       let m = /^\/api\/manifest\/([^/]+)$/.exec(p);
       if (m) {
@@ -2571,6 +2640,7 @@ export function createServer(opts = {}) {
     { handle: (req, socket, url) => mmo.upgrade(req, socket, url) }];
   server.on('upgrade', (req, socket, head) => {
     let url; try { url = new URL(req.url, 'http://x'); } catch { socket.destroy(); return; }
+    if (access) { const name = versionOfPath(requestPath(url.pathname)); if (name !== null && !mayPlay(req, name)) { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy()); return; } }
     if (openmw.upgrade(req, socket, url, head)) return;
     if (!upgrades.some((u) => u.handle(req, socket, url))) socket.destroy();
   });
@@ -2641,7 +2711,9 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   const buildsArg = arg('--builds'), buildsDir = buildsArg === 'off' ? null : buildsArg ?? (learnDir ? path.join(learnDir, '..', 'builds') : null);
   const server = createServer({ prewarmSrc: true, buildsDir, coverDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
     // (--no-content-twins: files identical by content not looked for, /api/twins empty)
-    contentTwins: !args.includes('--no-content-twins') });
+    contentTwins: !args.includes('--no-content-twins'),
+    // (--admins <name,...>: the accounts of the administration, D170; --open: every game for everyone, no library)
+    admins: (arg('--admins') ?? '').split(',').map((a) => a.trim()).filter(Boolean), access: !args.includes('--open') });
   server.listen(port, '127.0.0.1', () => console.log(`orthros: http://127.0.0.1:${port}/`));
   // (a restart — every deployment — saves the shared worlds' last changes and the units' miss queue first: they are
   // written a few seconds after)

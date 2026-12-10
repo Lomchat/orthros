@@ -4,7 +4,7 @@ import { startEmbers } from './embers.js';
 import { UI_LANGS, browserLangs, explicitLang, pickLang, endonym } from './lang.js';
 import { h } from './dom.js';
 import { Downloads, downloadStatus, launchFor, launchStatus } from './download.js';
-import { accountState, onAccountChange, favoriteGames, setFavorite } from './account.js';
+import { accountState, onAccountChange, favoriteGames, setFavorite, hiddenGames, setHidden, redeemCode } from './account.js';
 
 /** the "download the whole game first" downloads (one at a time, see download.js) */
 const downloads = new Downloads();
@@ -35,6 +35,15 @@ const STRINGS = {
     dlTitle: 'Downloads the whole game into this browser now (it resumes where it stopped on your next visit): on a slow connection the game then starts and plays without waiting for the network.',
     lnStart: 'Prepare', lnTitle: 'What earlier players needed before the game was playable, measured at your connection. Prepare downloads only that into this browser now (it resumes where it stopped): the game then starts without waiting.',
     favAdd: 'Add to favorites: shown first in the library', favRemove: 'Remove from favorites',
+    warnLibrary: 'You are not signed in: sign in to see your library of games, and add games to it with an access code.',
+    secFavs: 'Favorites', secOthers: 'Others', hiddenTab: 'Hidden',
+    hide: 'Hide this game: it then shows only under “Hidden”', unhide: 'Show this game in the library again',
+    addGame: 'Add a game', addGameSub: 'With an access code', addGameSignIn: 'Sign in first',
+    codeText: 'Enter the access code you were given: its games join your library.', codeLabel: 'Access code', codeSubmit: 'Add', cancel: 'Cancel', close: 'Close',
+    codeAdded: (titles) => `Added to your library: ${titles}.`, codeNothing: 'This code gives no game you do not have already.', codeWorking: 'Checking…',
+    libEmptyTitle: 'Your library is empty', libEmptyText: 'Enter an access code to add games to it.',
+    signedOutTitle: 'Sign in to play', signedOutText: 'Orthros’ games are in each player’s library: sign in, then enter an access code to add some.',
+    admin: 'Administration',
   },
   fr: {
     over: 'Jeux Windows et moteurs recompilés · dans ton navigateur', tagline: 'Tes jeux, directement dans ton navigateur.',
@@ -56,6 +65,15 @@ const STRINGS = {
     dlTitle: 'Télécharge tout le jeu dans ce navigateur maintenant (reprend où il s’est arrêté à la visite suivante) : sur une connexion lente, le jeu démarre et se joue ensuite sans attendre le réseau.',
     lnStart: 'Préparer', lnTitle: 'Ce dont les joueurs précédents ont eu besoin avant que le jeu soit jouable, mesuré à ta connexion. Préparer télécharge seulement cela dans ce navigateur maintenant (reprend où il s’est arrêté) : le jeu démarre ensuite sans attendre.',
     favAdd: 'Ajouter aux favoris : en tête de la bibliothèque', favRemove: 'Retirer des favoris',
+    warnLibrary: 'Tu n’es pas connecté : connecte-toi pour voir ta bibliothèque de jeux, et y en ajouter avec un code d’accès.',
+    secFavs: 'Favoris', secOthers: 'Autres', hiddenTab: 'Masqués',
+    hide: 'Masquer ce jeu : il n’apparaît plus que dans « Masqués »', unhide: 'Réafficher ce jeu dans la bibliothèque',
+    addGame: 'Ajouter un jeu', addGameSub: 'Avec un code d’accès', addGameSignIn: 'Connecte-toi d’abord',
+    codeText: 'Entre le code d’accès qu’on t’a donné : ses jeux rejoignent ta bibliothèque.', codeLabel: 'Code d’accès', codeSubmit: 'Ajouter', cancel: 'Annuler', close: 'Fermer',
+    codeAdded: (titles) => `Ajouté à ta bibliothèque : ${titles}.`, codeNothing: 'Ce code ne t’apporte aucun jeu que tu n’as pas déjà.', codeWorking: 'Vérification…',
+    libEmptyTitle: 'Ta bibliothèque est vide', libEmptyText: 'Entre un code d’accès pour y ajouter des jeux.',
+    signedOutTitle: 'Connecte-toi pour jouer', signedOutText: 'Les jeux d’Orthros sont dans la bibliothèque de chaque joueur : connecte-toi, puis entre un code d’accès pour en ajouter.',
+    admin: 'Administration',
   },
 };
 
@@ -165,13 +183,17 @@ const unbroken = (text) => text.replace(/(\d) (?=\S)/g, '$1\u00a0').replace(/ (?
 const ICON = {
   play: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.6v10.8a.6.6 0 0 0 .92.5l8.5-5.4a.6.6 0 0 0 0-1L4.92 2.1A.6.6 0 0 0 4 2.6z" fill="currentColor"/></svg>',
   star: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 2.9l2.79 5.66 6.24.9-4.51 4.4 1.06 6.22L12 17.14l-5.58 2.94 1.06-6.22-4.51-4.4 6.24-.9z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.8 17.8 0 0 1-2.6 3.6M6.4 6.4C3.6 8.2 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.6-1.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
 };
 
 /**
  * Mounts the home screen (the #menu element of index.html) and shows it, with placeholders until the games arrive.
- * @param {{ onPlay: (name: string, gameLanguage?: string) => void }} opts
+ * `reload`: asks the server for the player's games again (main.js) — another player signed in, a code entered.
+ * @param {{ onPlay: (name: string, gameLanguage?: string) => void, reload?: () => Promise<void> }} opts
  */
-export function mountHome({ onPlay }) {
+export function mountHome({ onPlay, reload = async () => {} }) {
   const menu = $('menu'), grid = $('hmGrid'), nav = $('hmNav');
   const cleanup = [];
   let lang = pickLang(), explicit = explicitLang(), games = [], last = null, cards = [], resume = null, embers = null, drawn = false, byName = new Map();
@@ -191,7 +213,7 @@ export function mountHome({ onPlay }) {
     document.documentElement.lang = lang;
     for (const el of menu.querySelectorAll('[data-i18n]')) el.textContent = S()[el.dataset.i18n];
     for (const b of menu.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
-    for (const [id, label] of [['hmSettingsBtn', S().settings], ['hmAccountBtn', S().account]]) {
+    for (const [id, label] of [['hmSettingsBtn', S().settings], ['hmAccountBtn', S().account], ['hmAdminBtn', S().admin]]) {
       const user = $(id).dataset.user; // (the signed-in name, set by data-manager.js)
       $(id).setAttribute('aria-label', label); $(id).title = user ? `${label} · ${user}` : label;
     }
@@ -201,30 +223,43 @@ export function mountHome({ onPlay }) {
     drop?.render();
   }
   // who plays: a warning while no Orthros account is signed in (nothing is then saved on an account), else the name
-  let who = { accounts: null, user: null };
+  let who = { accounts: null, library: false, user: null };
   const whoEl = h('div', { class: 'hm-who', role: 'status' });
   $('hmLibTitle').closest('.hm-lib-head').after(whoEl);
   function renderWho() {
     whoEl.className = 'hm-who' + (who.accounts && !who.user ? ' warn' : '');
-    whoEl.hidden = !who.accounts;
+    // (a server of libraries, nobody signed in: the library's own place says it — signedOutTitle —, not twice)
+    whoEl.hidden = !who.accounts || (who.library && !who.user);
     if (!who.accounts) { whoEl.replaceChildren(); return; }
     // (replaceChildren writes a null as the text "null": the button only when there is one)
     whoEl.replaceChildren(...(who.user ? [h('span', {}, S().signedAs(who.user.username))]
-      : [h('span', {}, S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: () => window.orthrosData?.open?.('account') }, S().warnAction)]));
+      : [h('span', {}, who.library ? S().warnLibrary : S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: signInFirst }, S().warnAction)]));
   }
+  const signInFirst = () => window.orthrosData?.open?.('account');
   // "Lancer mon jeu": a game folder of the player's own (drop-game.js), behind ?dropgame=1 until validated
   let drop = null;
   if (new URLSearchParams(location.search).get('dropgame') === '1') {
     import('./drop-game.js').then((d) => { drop = d.mountDropGame(whoEl, { lang: () => lang, onPlay }); cleanup.push(() => drop.destroy()); }).catch((e) => console.warn('drop-game:', e));
   }
-  // the signed-in player's favourite games: a star on each card, and first in the library (filtered like the others)
-  let favs = new Set(), favAsk = 0;
+  // the signed-in player's favourite games: a star on each card, and first in the library under their own heading
+  // (filtered like the others); the games they hid: an eye on the others' cards, shown only under the "Hidden" tab
+  let favs = new Set(), hid = new Set(), favAsk = 0, showHidden = false;
   const isFav = (id) => !!who.user && favs.has(id);
+  const isHid = (id) => !!who.user && hid.has(id) && !favs.has(id);
   function loadFavs() {
     const ask = ++favAsk; // (the latest player's only: a sign-in or out meanwhile asks again)
-    favoriteGames().then((list) => { if (ask === favAsk) { favs = new Set(list); applyFavs(); } }).catch((e) => console.warn('favorites:', e.message));
+    Promise.all([favoriteGames(), hiddenGames()]).then(([f, hd]) => { if (ask === favAsk) { favs = new Set(f); hid = new Set(hd); applyFavs(); applyFilter(); } })
+      .catch((e) => console.warn('favorites:', e.message));
   }
-  const signedIn = (st) => { who = st; renderWho(); applyFavs(); loadFavs(); };
+  // (a server of libraries, D170: another player signed in — or out — sees their own games: the list asked again)
+  let whoName;
+  const signedIn = (st) => {
+    const name = st.user?.username ?? null, again = whoName !== undefined && name !== whoName && st.library;
+    whoName = name; who = st; showHidden = false;
+    renderWho(); $('hmAdminBtn').hidden = !st.user?.admin; applyFavs(); loadFavs();
+    if (again) reload();
+    else if (view.kind === 'games' && !games.length) renderView(); // (the empty library's words depend on who is there)
+  };
   accountState().then(signedIn);
   cleanup.push(onAccountChange(signedIn));
   // the flags of the languages the page speaks: the browser's language is the default, a click chooses (and is remembered)
@@ -323,19 +358,31 @@ export function mountHome({ onPlay }) {
   // the same stores; the probe's timer cancelled at once, before anything awaited)
   const play = async (g) => { const v = chosen(g); if (!v?.available) return; cancelProbe(); await downloads.forGame(); onPlay(v.name, gameLang(g, v)); };
   function playPill(g) { const el = h('button', { type: 'button', class: 'hm-play', onclick: () => play(g) }); el.innerHTML = `${ICON.play}<span>${S().play}</span>`; return el; }
-  /** A card's star: shown to a signed-in player, pressed for a favourite. */
+  /** A card's star and eye: shown to a signed-in player, the star pressed for a favourite; the eye on the others only. */
   function syncStar(el) {
     const b = el.querySelector('.hm-fav'), on_ = isFav(el.dataset.name);
     b.hidden = !who.user; b.setAttribute('aria-pressed', String(on_));
     b.title = on_ ? S().favRemove : S().favAdd; b.setAttribute('aria-label', `${b.title} — ${el.getAttribute('aria-label')}`);
+    const e = el.querySelector('.hm-hide'), off = isHid(el.dataset.name);
+    e.hidden = !who.user || on_; e.setAttribute('aria-pressed', String(off));
+    e.innerHTML = off ? ICON.eye : ICON.eyeOff; e.title = off ? S().unhide : S().hide; e.setAttribute('aria-label', `${e.title} — ${el.getAttribute('aria-label')}`);
   }
-  // (the change shown at once, the account's answer then; a refusal puts the star back)
+  // (the change shown at once, the account's answer then; a refusal puts the star back — a star also shows a hidden game again)
   async function toggleFav(g) {
     const on_ = !favs.has(g.id);
     if (on_) favs.add(g.id); else favs.delete(g.id);
-    applyFavs(true);
+    if (on_) hid.delete(g.id);
+    applyFavs(true); applyFilter();
     try { favs = new Set(await setFavorite(g.id, on_, lang)); } catch (e) { console.warn('favorites:', e.message); if (on_) favs.delete(g.id); else favs.add(g.id); }
-    applyFavs(true);
+    applyFavs(true); applyFilter();
+  }
+  async function toggleHidden(g) {
+    const on_ = !hid.has(g.id);
+    if (on_) hid.add(g.id); else hid.delete(g.id);
+    for (const el of cards) el.classList.add('still'); // (a card shown again: no second entrance)
+    applyFavs(); applyFilter();
+    try { hid = new Set(await setHidden(g.id, on_, lang)); } catch (e) { console.warn('hidden:', e.message); if (on_) hid.delete(g.id); else hid.add(g.id); }
+    applyFavs(); applyFilter();
   }
   /** The games in the library's order: the favourites first, each part in the catalog's order. */
   const favFirst = (list) => [...list].sort((a, b) => isFav(b.id) - isFav(a.id));
@@ -347,17 +394,79 @@ export function mountHome({ onPlay }) {
     if (view.kind !== 'games' || !cards.length) return;
     for (const el of cards) syncStar(el);
     const byId = new Map(cards.map((c) => [c.dataset.name, c])), next = favFirst(games).map((g) => byId.get(g.id));
-    if (next.every((c, i) => c === cards[i])) return;
+    if (next.every((c, i) => c === cards[i])) { arrange(); return; }
     const before = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? new Map(cards.map((c) => [c, c.getBoundingClientRect()])) : null;
     const active = document.activeElement;
     cards = next;
-    for (const c of cards) (grid.moveBefore ?? grid.insertBefore).call(grid, c, noneEl);
+    arrange();
     if (active && document.activeElement !== active) active.focus({ preventScroll: true });
     if (before) for (const c of cards) {
       if (c.hidden) continue;
       const a = before.get(c), b = c.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
       if (dx || dy) c.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: 380, easing: 'cubic-bezier(.2, .7, .2, 1)' });
     }
+  }
+
+  // the library's parts: the favourites under their heading, then the others under theirs (headings only when there are
+  // favourites to set apart), the "add a game" tile last
+  const secFav = h('h3', { class: 'hm-sec fav' }), secOther = h('h3', { class: 'hm-sec' });
+  /** The grid's children in their order (moved only where they are not: focus and state kept), the headings' state. */
+  function arrange() {
+    const favCards = cards.filter((c) => isFav(c.dataset.name)), others = cards.filter((c) => !isFav(c.dataset.name));
+    const shownFav = !showHidden && favCards.some((c) => !c.hidden), shownOther = others.some((c) => !c.hidden);
+    secFav.hidden = !shownFav; secOther.hidden = !(shownFav && shownOther);
+    secFav.textContent = S().secFavs; secOther.textContent = S().secOthers;
+    const seq = [secFav, ...favCards, secOther, ...others, addEl, noneEl].filter(Boolean);
+    let ref = null;
+    for (let i = seq.length - 1; i >= 0; i--) {
+      const el = seq[i];
+      // (moveBefore keeps a moved card's state — focus, animations —; an element not in the page yet is inserted)
+      if (el.parentNode !== grid || el.nextSibling !== ref) (el.isConnected && grid.moveBefore ? grid.moveBefore : grid.insertBefore).call(grid, el, ref);
+      ref = el;
+    }
+  }
+  // the "add a game" tile: an access code's games join the library (D170) — shown on a server of libraries
+  let addEl = null;
+  function addTile() {
+    const el = h('button', { type: 'button', class: 'hm-add', onclick: () => openCode() });
+    el.innerHTML = `<span class="hm-add-plus">${ICON.plus}</span>`;
+    el.append(h('b', {}, S().addGame), h('small', {}, who.user ? S().addGameSub : S().addGameSignIn));
+    return el;
+  }
+  // the code's window: the code typed, its answer (the games added, or why not), the library asked again
+  let codeDlg = null;
+  function openCode() {
+    if (!who.user) { signInFirst(); return; }
+    if (!codeDlg) {
+      const input = h('input', { class: 'hm-code-input', name: 'code', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', maxlength: '48', required: true });
+      const note = h('p', { class: 'hm-code-note', role: 'status', 'aria-live': 'polite' });
+      const title = h('h3', { id: 'hmCodeTitle' }), text = h('p', { class: 'hm-code-text' }), label = h('span', { class: 'hm-code-label' });
+      const submit = h('button', { type: 'submit', class: 'hm-btn hm-btn-primary' }), cancel = h('button', { type: 'button', class: 'hm-btn' });
+      const form = h('form', { class: 'hm-code-form' }, title, text, h('label', {}, label, input), note, h('div', { class: 'hm-code-actions' }, cancel, submit));
+      const dlg = h('dialog', { class: 'hm-modal', 'aria-labelledby': 'hmCodeTitle' }, form);
+      cancel.onclick = () => dlg.close();
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (!input.value.trim() || submit.disabled) return;
+        submit.disabled = true; note.className = 'hm-code-note'; note.textContent = S().codeWorking;
+        try {
+          const r = await redeemCode(input.value, lang);
+          await reload();
+          const titles = r.added.map((id) => games.find((g) => g.id === id)?.title ?? id);
+          note.className = 'hm-code-note ok'; note.textContent = titles.length ? S().codeAdded(titles.join(', ')) : S().codeNothing;
+          input.value = ''; cancel.textContent = S().close;
+        } catch (err) { note.className = 'hm-code-note error'; note.textContent = err.message; input.select(); }
+        finally { submit.disabled = false; }
+      };
+      menu.append(dlg);
+      codeDlg = { dlg, open() {
+        title.textContent = S().addGame; text.textContent = S().codeText; label.textContent = S().codeLabel;
+        submit.textContent = S().codeSubmit; cancel.textContent = S().cancel; note.textContent = ''; input.value = '';
+        dlg.showModal(); input.focus();
+      } };
+      cleanup.push(() => dlg.remove());
+    }
+    codeDlg.open();
   }
 
   // the cover of the game's chosen version behind the page (added, updated or removed as the choice changes)
@@ -465,8 +574,11 @@ export function mountHome({ onPlay }) {
       }).catch(() => {});
     }
     liveSyncs.push(syncLive);
-    const star = h('button', { type: 'button', class: 'hm-fav', onclick: () => toggleFav(g) }); star.innerHTML = ICON.star;
-    el.append(cover, star, h('div', { class: 'hm-body' }, h('h3', {}, g.title), desc,
+    // (the card's own click plays: not these buttons' — the eye's icon is replaced under the click, its target no longer
+    // inside the button by the time the card sees it)
+    const star = h('button', { type: 'button', class: 'hm-fav', onclick: (e) => { e.stopPropagation(); toggleFav(g); } }); star.innerHTML = ICON.star;
+    const eye = h('button', { type: 'button', class: 'hm-hide', onclick: (e) => { e.stopPropagation(); toggleHidden(g); } });
+    el.append(cover, eye, star, h('div', { class: 'hm-body' }, h('h3', {}, g.title), desc,
       h('div', { class: 'hm-choices' }, versions?.el, langSlot),
       h('div', { class: 'hm-foot-row' }, h('div', { class: 'hm-metas' }, meta, live), playBtn), lnRow, dlRow));
     sync(); syncStar(el);
@@ -489,14 +601,18 @@ export function mountHome({ onPlay }) {
       message('error', S().errorTitle, view.text, h('button', { class: 'hm-btn', onclick: view.retry }, S().retry));
     } else if (!games.length) {
       cta.classList.add('hidden'); $('hmCount').textContent = '';
-      message('empty', S().emptyTitle, [S().emptyText + ' ', h('code', {}, 'orthros run <folder>')]);
+      // (a server of libraries: nobody signed in, or a library still empty — the way to fill it)
+      if (who.library && !who.user) message('signin', S().signedOutTitle, S().signedOutText, h('button', { class: 'hm-btn hm-btn-primary', onclick: signInFirst }, S().warnAction));
+      else if (who.library) message('empty', S().libEmptyTitle, S().libEmptyText, h('button', { class: 'hm-btn hm-btn-primary', onclick: () => openCode() }, S().addGame));
+      else message('empty', S().emptyTitle, [S().emptyText + ' ', h('code', {}, 'orthros run <folder>')]);
     } else renderGames();
   }
   /** The filters: all, then the tags the library has, by group (their counts and states: applyFilter). */
   function renderTabs() {
     const order = [...new Set(games.flatMap((g) => [...gameTags(g)]))].sort(byRank);
     $('hmTabs').replaceChildren(
-      h('button', { type: 'button', class: 'hm-tab', onclick: () => setFilter(() => picked.clear()) }, S().all, h('span', { class: 'n' }, String(games.length))),
+      h('button', { type: 'button', class: 'hm-tab', 'data-view': 'all', onclick: () => setFilter(() => { picked.clear(); showHidden = false; }) }, S().all, h('span', { class: 'n' })),
+      h('button', { type: 'button', class: 'hm-tab', 'data-view': 'hidden', onclick: () => setFilter(() => { showHidden = !showHidden; }) }, S().hiddenTab, h('span', { class: 'n' })),
       ...order.flatMap((t, i) => [i === 0 || groupOf(t) !== groupOf(order[i - 1]) ? h('span', { class: 'sep', 'aria-hidden': 'true' }) : null,
         h('button', { type: 'button', class: 'hm-tab', 'data-tag': t, title: S().kindTitles[t] ?? null, onclick: () => toggle(t) }, tagLabel(t), h('span', { class: 'n' }))]).filter(Boolean));
   }
@@ -514,7 +630,8 @@ export function mountHome({ onPlay }) {
     cardCleanup = []; liveSyncs = [];
     cards = favFirst(games).map(card); // (the favourites first: applyFavs keeps that order)
     drawn = true; // (later drawings — a language change — do not replay the entrance)
-    noneEl = emptyEl('empty', S().filterEmpty, '', h('button', { class: 'hm-btn', onclick: () => setFilter(() => picked.clear()) }, S().showAll));
+    noneEl = emptyEl('empty', S().filterEmpty, '', h('button', { class: 'hm-btn', onclick: () => setFilter(() => { picked.clear(); showHidden = false; }) }, S().showAll));
+    addEl = who.library ? addTile() : null;
     grid.replaceChildren(...cards, noneEl);
     grid.setAttribute('aria-busy', 'false');
     applyFilter();
@@ -526,22 +643,29 @@ export function mountHome({ onPlay }) {
     const present = new Set(games.flatMap((g) => [...gameTags(g)]));
     const gone = [...picked].filter((t) => !present.has(t)); // (a tag no game has: a link from another server)
     if (gone.length) { gone.forEach((t) => picked.delete(t)); writeUrl(); }
+    // (the hidden games: shown under their tab only — none left there, back to the library)
+    const hiddenCount = games.filter((g) => isHid(g.id)).length;
+    if (showHidden && !hiddenCount) showHidden = false;
+    const inView = (g) => (showHidden ? isHid(g.id) : !isHid(g.id));
     for (const b of $('hmTabs').querySelectorAll('button')) {
       const t = b.dataset.tag;
-      if (!t) { b.setAttribute('aria-pressed', String(!picked.size)); continue; }
-      const n = games.filter((g) => gameTags(g).has(t) && passes(g, groupOf(t))).length;
+      if (b.dataset.view === 'all') { b.setAttribute('aria-pressed', String(!picked.size && !showHidden)); b.querySelector('.n').textContent = String(games.length - hiddenCount); continue; }
+      if (b.dataset.view === 'hidden') { b.hidden = !hiddenCount; b.setAttribute('aria-pressed', String(showHidden)); b.querySelector('.n').textContent = String(hiddenCount); continue; }
+      const n = games.filter((g) => gameTags(g).has(t) && passes(g, groupOf(t)) && inView(g)).length;
       b.setAttribute('aria-pressed', String(picked.has(t))); b.classList.toggle('none', !n && !picked.has(t)); b.querySelector('.n').textContent = String(n);
     }
     const byId = new Map(games.map((g) => [g.id, g]));
     let shown = 0, left = false;
     for (const el of cards) {
-      const on = passes(byId.get(el.dataset.name));
+      const on = passes(byId.get(el.dataset.name)) && inView(byId.get(el.dataset.name));
       if (!on && el.matches(':hover, :focus-within')) left = true;
       el.hidden = !on; shown += on;
     }
     for (const b of grid.querySelectorAll('.hm-tag')) b.setAttribute('aria-pressed', String(picked.has(b.dataset.tag)));
     if (left) { setBackdrop(resume?.id ?? null); heat(false); } // (the card under the pointer hidden: no mouseleave)
     noneEl.hidden = shown > 0;
+    if (addEl) addEl.hidden = showHidden;
+    arrange();
     $('hmCount').textContent = S().games(shown);
   }
 

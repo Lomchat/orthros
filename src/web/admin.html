@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#080c17">
+<meta name="robots" content="noindex">
+<title>Orthros · Administration</title>
+<link rel="icon" type="image/png" href="/src/web/orthros_logo.png">
+<link rel="stylesheet" href="/src/web/home.css">
+<link rel="stylesheet" href="/src/web/admin.css">
+</head>
+<body>
+<div class="ad-bg" aria-hidden="true"></div>
+<header class="ad-top">
+  <a class="ad-brand" href="/"><img src="/src/web/orthros_logo.png" alt=""><span>Orthros</span></a>
+  <span class="ad-crumb">Administration</span>
+  <span class="ad-me" id="adMe"></span>
+  <a class="ad-btn" href="/">← Accueil</a>
+</header>
+<main class="ad-main">
+  <section class="ad-stats" id="adStats" aria-label="En bref"></section>
+  <nav class="ad-tabs" id="adTabs" role="tablist"></nav>
+  <section class="ad-panel" id="adPanel" aria-live="polite"><p class="ad-loading">Chargement…</p></section>
+</main>
+<aside class="ad-drawer" id="adDrawer" aria-hidden="true"></aside>
+<div class="ad-toasts" id="adToasts" role="status" aria-live="polite"></div>
+<dialog class="ad-modal" id="adModal"></dialog>
+<script type="module" src="/src/web/admin.js"></script>
+</body>
+</html>

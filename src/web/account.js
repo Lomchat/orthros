@@ -15,6 +15,9 @@ const ERR_EN = {
   'Crée un compte Orthros ou connecte-toi pour jouer en multijoueur.': 'Create an Orthros account or sign in to play multiplayer.',
   'Saisis ton identifiant pour confirmer.': 'Type your username to confirm.', 'Trop de favoris.': 'Too many favourites.', 'Connexion avec Google indisponible.': 'Google sign-in is unavailable.',
   'Définis d’abord un mot de passe : sans Google, ce sera ta seule façon de te connecter.': 'Set a password first: without Google, it will be your only way to sign in.',
+  'Code inconnu.': 'Unknown code.', 'Ce code n’est plus valable.': 'This code is no longer valid.', 'Ce code a expiré.': 'This code has expired.',
+  'Ce code a déjà servi autant de fois que prévu.': 'This code has already been used as many times as allowed.', 'Retire d’abord ce jeu de tes favoris.': 'Remove this game from your favourites first.',
+  'Réservé à l’administration.': 'For the administration only.',
 };
 /** A message of the accounts API in language `lang` (the API's own text is French). */
 export const errorText = (message, lang) => (lang === 'fr' ? message : ERR_EN[message] ?? message);
@@ -32,26 +35,28 @@ export async function accountFetch(path, { method = 'GET', body, lang = 'en', he
   return response.json();
 }
 
-let current = null, google = false;
-/** The signed-in player's favourite games as the server last said (null: to ask it) — favoriteGames. */
-let favorites = null;
+let current = null, google = false, library = false;
+/** The signed-in player's favourite and hidden games as the server last said (null: to ask it) — favoriteGames, hiddenGames. */
+let favorites = null, hidden = null;
 const listeners = new Set();
 /**
  * The server's accounts and who is signed in: { accounts: whether this server has accounts, google: whether it signs in
- * with Google, user: { username, google: address | true | null, password: whether one is set } | null }.
+ * with Google, library: whether each player has a library of the games given to them (codes, D170), user: { username,
+ * google: address | true | null, password: whether one is set, admin?: true } | null }.
  * Asked once per page (`fresh`: asked again).
  */
 export function accountState({ fresh = false } = {}) {
   if (!current || fresh) {
     current = (async () => {
       const config = await fetch('/api/config', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-      if (!config.accounts) return { accounts: false, google: false, user: null };
-      google = !!config.google;
+      if (!config.accounts) return { accounts: false, google: false, library: false, user: null };
+      google = !!config.google; library = !!config.library;
       try {
         const r = await accountFetch('/api/account');
         favorites = r.user ? r.favorites ?? null : null; // (they come with the answer: the library is ordered at once)
-        return { accounts: true, google, user: r.user ?? null };
-      } catch { return { accounts: true, google, user: null }; }
+        hidden = r.user ? r.hidden ?? null : null;
+        return { accounts: true, google, library, user: r.user ?? null };
+      } catch { return { accounts: true, google, library, user: null }; }
     })();
   }
   return current;
@@ -67,12 +72,25 @@ export async function setFavorite(id, on, lang = 'en') {
   favorites = (await accountFetch(`/api/account/favorites/${encodeURIComponent(id)}`, { method: on ? 'PUT' : 'DELETE', lang })).favorites;
   return [...favorites];
 }
+/** The games the signed-in player hid from the home screen (game ids); [] when nobody is signed in. */
+export async function hiddenGames() {
+  if (!(await accountState()).user) return [];
+  hidden ??= (await accountFetch('/api/account/hidden')).hidden;
+  return [...hidden];
+}
+/** Hide (`on`) or show again game `id`: resolves to the hidden games as they now are, rejects with a readable Error. */
+export async function setHidden(id, on, lang = 'en') {
+  hidden = (await accountFetch(`/api/account/hidden/${encodeURIComponent(id)}`, { method: on ? 'PUT' : 'DELETE', lang })).hidden;
+  return [...hidden];
+}
+/** Enter an access code: resolves to { added: [game ids new to the library], groups: [names] }, rejects with a readable Error. */
+export const redeemCode = (code, lang = 'en') => accountFetch('/api/account/redeem', { method: 'POST', body: { code }, lang });
 /** Told of every sign-in and sign-out made on this page: fn({ accounts, user }). Returns the unsubscribe. */
 export function onAccountChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 function changed(user) {
-  current = Promise.resolve({ accounts: true, google, user });
-  favorites = null; // (another player, or none: theirs asked again)
-  for (const fn of listeners) { try { fn({ accounts: true, google, user }); } catch (e) { console.error(e); } }
+  current = Promise.resolve({ accounts: true, google, library, user });
+  favorites = null; hidden = null; // (another player, or none: theirs asked again)
+  for (const fn of listeners) { try { fn({ accounts: true, google, library, user }); } catch (e) { console.error(e); } }
   return user;
 }
 /** Sign in (`mode` 'login') or create the account ('register'); resolves to the user, rejects with a readable Error. */
