@@ -141,7 +141,9 @@
     "releases": {
       "minecraft-web-client-3.3.0": "the upstream build as released",
       "minecraft-web-client-3.3.0-orthros-r1": "with the first patch (an item's lore as text after its name)",
-      "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip"
+      "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip",
+      "minecraft-web-client-3.3.0-orthros-r3": "built from its sources (tools/minecraft/build.sh) with src-patches 0001 and 0002 (the versions offered end at 26.1; the lore fix as a source patch)",
+      "minecraft-web-client-3.3.0-orthros-r4": "built from its sources with src-patches 0001 to 0024: the client as close to the game's own as the owner asked (docs/browser-ports.md, \"Minecraft ports\"), with the game's sound pack, languages and text fonts"
     }
   },
   "server": {
