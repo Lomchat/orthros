@@ -215,7 +215,8 @@ async function showMenu() {
   const invite = params.get('code');
   let invited = null;
   if (invite) {
-    try { invited = await redeemCode(invite, pickLang()); if (invited.user) await accountState({ fresh: true }); } catch (e) { invited = { error: e.message }; }
+    // (a refusal kept in the server's own words — French —: the home writes it in the page's language, at each change of it)
+    try { invited = await redeemCode(invite, 'fr'); if (invited.user) await accountState({ fresh: true }); } catch (e) { invited = { error: e.message }; }
     const rest = new URLSearchParams(location.search); rest.delete('code');
     history.replaceState(history.state, '', location.pathname + (rest.size ? `?${rest}` : '') + location.hash);
   }

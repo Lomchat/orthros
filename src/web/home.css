@@ -127,8 +127,6 @@
 #menu .hm-who.warn::before { content: "⚠"; color: #ffcf7a; font-size: 16px; }
 #menu .hm-who span { flex: 1; min-width: 240px; }
 #menu .hm-who .hm-btn { height: 32px; }
-#menu .hm-lib-head .hm-legal { order: 4; color: var(--faint); font: 12px var(--sans); white-space: nowrap; }
-#menu .hm-legal a { color: var(--faint); text-decoration: none; } #menu .hm-legal a:hover, #menu .hm-legal a:focus-visible { color: var(--muted); text-decoration: underline; }
 #menu .hm-lib-head::after { content: ""; flex: 1; align-self: center; height: 1px; order: 3; background: linear-gradient(90deg, var(--line), transparent); }
 /* the filters: all, then the library's tags by group (the kind of game, the ways to play it), with their counts */
 #menu .hm-metas { display: grid; gap: 4px; min-width: 0; }
@@ -326,3 +324,12 @@
 #menu .hm-drop-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 #menu .hm-drop-list li { display: flex; gap: 8px; align-items: center; font: 13px var(--sans); }
 #menu .hm-drop-list li span { flex: 1; }
+/* ---- the page's foot: the privacy policy, the terms of use, the source code */
+#menu .hm-footer { margin-top: auto; border-top: 1px solid var(--line-soft); background: linear-gradient(180deg, transparent, rgba(5, 7, 15, .55)); }
+#menu .hm-footer .hm-wrap { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 24px; padding: 16px 0 20px; }
+#menu .hm-footer-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--faint); font: 700 11px var(--serif); letter-spacing: .3em; text-transform: uppercase; user-select: none; }
+#menu .hm-footer-brand img { width: 20px; height: 20px; object-fit: contain; opacity: .8; }
+#menu .hm-footer-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 22px; font: 13px var(--sans); }
+#menu .hm-footer-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); text-decoration: none; transition: color .2s; }
+#menu .hm-footer-links a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+#menu .hm-footer-links a:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; border-radius: 3px; }

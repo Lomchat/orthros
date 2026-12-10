@@ -3,7 +3,7 @@
 import { startEmbers } from './embers.js';
 import { UI_LANGS, browserLangs, explicitLang, pickLang, endonym } from './lang.js';
 import { h } from './dom.js';
-import { accountState, onAccountChange, favoriteGames, setFavorite, hiddenGames, setHidden, redeemCode, accountChanged } from './account.js';
+import { accountState, onAccountChange, favoriteGames, setFavorite, hiddenGames, setHidden, redeemCode, accountChanged, errorText } from './account.js';
 
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +15,7 @@ const STRINGS = {
     p1: 'Nothing to install', p2: 'The original game files', p3: 'Saves on your Orthros account',
     warn: 'You are not signed in: your progress will not be saved on an account — it stays only in this browser and can be lost.', warnAction: 'Sign in',
     signedAs: (u) => `Signed in as ${u}: your progress is saved on your account.`,
-    library: 'Library', games: (n) => `${n} game${n > 1 ? 's' : ''}`, privacy: 'Privacy', terms: 'Terms of use',
+    library: 'Library', games: (n) => `${n} game${n > 1 ? 's' : ''}`, privacy: 'Privacy', terms: 'Terms of use', github: 'Orthros’ source code on GitHub',
     resume: 'Continue', first: 'Play', play: 'Play', lastPlayed: 'Last played',
     playAria: (t) => `Play ${t}`, missing: 'Game files not found on the server',
     emptyTitle: 'No game available', emptyText: 'This server offers no game yet. Add one with',
@@ -46,7 +46,7 @@ const STRINGS = {
     p1: 'Rien à installer', p2: 'Les fichiers d’origine du jeu', p3: 'Sauvegardes sur ton compte Orthros',
     warn: 'Tu n’es pas connecté : ta progression ne sera pas sauvegardée sur un compte — elle reste seulement dans ce navigateur et peut être perdue.', warnAction: 'Se connecter',
     signedAs: (u) => `Connecté en tant que ${u} : ta progression est sauvegardée sur ton compte.`,
-    library: 'Bibliothèque', games: (n) => `${n} jeu${n > 1 ? 'x' : ''}`, privacy: 'Confidentialité', terms: 'Conditions d’utilisation',
+    library: 'Bibliothèque', games: (n) => `${n} jeu${n > 1 ? 'x' : ''}`, privacy: 'Confidentialité', terms: 'Conditions d’utilisation', github: 'Le code source d’Orthros sur GitHub',
     resume: 'Reprendre', first: 'Jouer à', play: 'Jouer', lastPlayed: 'Dernière partie',
     playAria: (t) => `Jouer à ${t}`, missing: 'Fichiers du jeu introuvables sur le serveur',
     emptyTitle: 'Aucun jeu disponible', emptyText: 'Ce serveur ne propose aucun jeu pour l’instant. Ajoutes-en un avec',
@@ -213,7 +213,9 @@ export function mountHome({ onPlay, reload = async () => {} }) {
       $(id).setAttribute('aria-label', label); $(id).title = user ? `${label} · ${user}` : label;
     }
     $('hmLang').setAttribute('aria-label', S().language);
+    $('hmGithub').title = S().github;
     renderWho();
+    renderInvite();
     renderView();
     drop?.render();
   }
@@ -234,6 +236,14 @@ export function mountHome({ onPlay, reload = async () => {} }) {
         : [h('span', {}, who.library ? S().warnLibrary : S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: signInFirst }, S().warnAction)]));
   }
   const signInFirst = () => window.orthrosData?.open?.('account');
+  // an invitation link's outcome (main.js → invited()): written in the page's language, again at each change of it
+  let invite = null;
+  function renderInvite() {
+    if (!invite?.note.isConnected) return;
+    const r = invite.result, titles = (r.added ?? []).map((id) => games.find((g) => g.id === id)?.title ?? id);
+    invite.text.textContent = r.error ? S().invitedError(errorText(r.error, lang)) : titles.length ? S().invited(titles.join(', ')) + (r.user?.guest ? ' ' + S().keepThem : '') : S().invitedNothing;
+    invite.close.textContent = S().dismiss;
+  }
   // "Lancer mon jeu": a game folder of the player's own (drop-game.js), behind ?dropgame=1 until validated
   let drop = null;
   if (new URLSearchParams(location.search).get('dropgame') === '1') {
@@ -667,13 +677,15 @@ export function mountHome({ onPlay, reload = async () => {} }) {
       applyLang();
       (cards.find((c) => !c.hidden && c.dataset.name === resume?.id) ?? cards.find((c) => !c.hidden && !c.classList.contains('unavailable')))?.focus({ preventScroll: true });
     },
-    /** An invitation link's outcome (main.js): { added: [game ids], guest? } — what it gave —, or { error }. */
+    /** An invitation link's outcome (main.js): { added: [game ids], user? } — what it gave —, or { error } (the server's French words). */
     invited(result) {
-      const titles = (result.added ?? []).map((id) => games.find((g) => g.id === id)?.title ?? id);
-      const text = result.error ? S().invitedError(result.error) : titles.length ? S().invited(titles.join(', ')) + (result.user?.guest ? ' ' + S().keepThem : '') : S().invitedNothing;
-      const note = h('div', { class: 'hm-who' + (result.error ? ' warn' : ' hm-note'), role: 'status' }, h('span', {}, text));
-      note.append(h('button', { type: 'button', class: 'hm-btn', onclick: () => note.remove() }, S().dismiss));
+      invite?.note.remove();
+      const text = h('span'), close = h('button', { type: 'button', class: 'hm-btn' });
+      const note = h('div', { class: 'hm-who' + (result.error ? ' warn' : ' hm-note'), role: 'status' }, text, close);
+      close.onclick = () => { note.remove(); invite = null; };
+      invite = { result, note, text, close };
       whoEl.before(note);
+      renderInvite();
     },
     setError(text, retry) { view = { kind: 'error', text, retry }; renderView(); },
     setLoading() { view = { kind: 'loading' }; renderView(); },
