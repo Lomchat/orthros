@@ -178,7 +178,7 @@ index a540e99..2e18e68 100644
        commandToTrigger?.()
        lastCommandTrigger = null
 diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
-index 8499514..22cc1b9 100644
+index 8499514..47dd1ba 100644
 --- a/src/defaultOptions.ts
 +++ b/src/defaultOptions.ts
 @@ -33,8 +33,21 @@ export const defaultOptions = {
@@ -209,7 +209,7 @@ index 8499514..22cc1b9 100644
    autoJump: {
      possibleValues: ['always', 'auto', 'never']
    },
-+  // (Orthros: the game's names, optionsGuiScheme.tsx shows them in the player's language)
++  // (Orthros: the game's names, optionsGuiScheme.tsx's rows give them with their language file's keys)
 +  mouseSensitivity: { text: 'Sensitivity', min: 0, max: 200 },
 +  invertMouseX: { text: 'Invert Mouse X' },
 +  invertMouseY: { text: 'Invert Mouse Y' },
@@ -350,20 +350,20 @@ index 3be0646..269720f 100644
    }, { signal: abortController.signal })
  
 diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
-index 3cbf571..336bb99 100644
+index 1aac5cb..530e27c 100644
 --- a/src/optionsGuiScheme.tsx
 +++ b/src/optionsGuiScheme.tsx
 @@ -394,6 +394,47 @@ const TouchLayoutRow = () => {
    />
  }
  
-+// (Orthros) the game's Controls and Mouse Settings, under the game's names, their language file's keys beside them: in
-+// English, as the whole of this screen — the client's own, not the game's —, whose texts translate() hands to the
-+// language layer (a later translation then takes the screen as a whole, not a few rows of it in the player's language
-+// among English ones); a row's texts are getters, read at each render
++// (Orthros) the game's options on this screen (its Controls and Mouse Settings…), under the game's names, their language
++// file's keys beside them: in English, as the whole of this screen — the client's own, not the game's —, whose labels its
++// rows hand to translate(), the language layer (a later translation then takes the screen as a whole, not a few rows of
++// it in the player's language among English ones); a row's texts are getters, read at each render
 +
 +/** a text of the game: its language file's key (for that layer), its English */
-+const gameOptionText = (_key: string, english: string): string => translate(english)
++const gameOptionText = (_key: string, english: string): string => english
 +
 +/** an option's row whose label (and tooltip, choices) are the game's texts */
 +const gameOptionItem = (item: OptionItem, text: [key: string, english: string], tooltip?: [key: string, english: string], choices?: () => Array<[string, string]>): OptionItem => {
@@ -410,7 +410,7 @@ index 3cbf571..336bb99 100644
        { option: 'guiScale', max: 4, min: 1, unit: '', delayApply: true, text: 'GUI Scale', tooltip: 'Size of the whole interface. Applies when you release the slider.' },
        { option: 'volume', text: 'Master Volume' },
        musicVolumeRow,
-@@ -512,6 +553,7 @@ export const settingsTabs: SettingsTab[] = [
+@@ -513,6 +554,7 @@ export const settingsTabs: SettingsTab[] = [
        { option: 'viewBobbing', text: 'View Bobbing', tooltip: 'The camera sways while walking.' },
        // (vanilla's texts, which translate() hands to the language layer: options.damageTiltStrength, its .tooltip, options.off)
        { option: 'damageTiltStrength', text: 'Damage Tilt', tooltip: 'The amount of camera shake caused by being hurt.', min: 0, max: 100, valueText: (value) => (value === 0 ? 'OFF' : `${value}%`) },
@@ -418,7 +418,7 @@ index 3cbf571..336bb99 100644
        { option: 'showHand', text: 'Show Hand' },
        { section: 'Chat' },
        { option: 'chatWidth', max: 320, unit: 'px' },
-@@ -561,9 +603,22 @@ export const settingsTabs: SettingsTab[] = [
+@@ -562,9 +604,22 @@ export const settingsTabs: SettingsTab[] = [
          disabledReason: Boolean(document.documentElement.requestPointerLock) ? undefined : 'Your browser does not support pointer lock.',
        },
        keybindingsRow,

@@ -4985,8 +4985,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   on the wire against 52.6 KB with Minecraftia, and the page parses 87 KB more): Minecraftia, its former face, has no é,
   è, É, À, Ê, Œ or ’, which then came from a system font in the middle of a word; Mojangles has every character of the
   French file but four arrows. Left in English: the client's own screens the game's table does not name (its main menu,
-  most of its options, the main menu's settings, the keybindings' names — those labels are vanilla's en_us texts with
-  their keys, for a later language layer); the Brightness row is « Luminosité » in every language ("Light").
+  its settings screen as a whole — its rows named after the game's options are vanilla's en_us texts with their keys,
+  for a later language layer that takes the screen at once, not a few rows of it —, the keybindings' names).
 - **The interface**: what the client adds to the game's is gone (`src-patches/0015-strip-non-vanilla-ui.patch`,
   2026-12-10), its options kept for whoever wants them back: its status icons at the top left (chunks loading, files,
   errors, a weak connection: `disabledUiParts` `['indicators']` by default, Options > Game Indicators), the clock and
@@ -5060,8 +5060,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   first-person hand and held item (at the camera's block, as vanilla's eye light) take its colour at their light levels;
   the vanilla table is checked in `lightmap.test.ts` of the patch (a port of the shader). Its inputs come from the
   client (`src/mineflayer/lightmapInputs.ts`: the dimension, `game_state_change` 1/2/7/8, `lightning_bolt` entities, the
-  night vision, conduit power and Darkness effects, boss bars) through the renderer's player state; the option is «
-  Luminosité » in Options > Graphics > World (vanilla's fr_fr strings: Sombre, Par défaut, Vive), and the renderer's
+  night vision, conduit power and Darkness effects, boss bars) through the renderer's player state; the option is
+  Brightness in Options > Graphics > World (vanilla's texts: Moody, Default, Bright), and the renderer's
   config has `darknessEffectScale` and `hideLightningFlashes` for the Accessibility options (no row yet). The meshers
   (the Rust one and the JS one) give light levels lifted by 2 (`min(15, level + 2) / 15`, a floor of the old lighting
   baked into the Rust mesher, which is not rebuilt): the shaders undo it — levels 0 to 12 exact, 13 and 14 read as 15
@@ -5207,8 +5207,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   cape or head texture is loaded only from the page's own site, an image the client holds (`data:`, `blob:`) or that
   proxy (`isLoadableTextureUrl`, checked again by the texture loader) — the URL a server or a plugin puts in a profile
   is never fetched from elsewhere, and the profile shows its default skin instead. The game's Skin Customization screen
-  is a section of the settings' Content tab ("Personnalisation du skin", the game's French: Cape, Veste, Manches,
-  Jambes, Chapeau, Main principale): sent to the server in the client information at login and at each change, applied
+  is a section of the settings' Content tab (Skin Customization, the game's English as the rest of the settings: Cape,
+  Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information at login and at each change, applied
   to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the other
   players' come from their entity data (`player_mode_customisation`, `player_main_hand`: hidden layers, the held item
   and the swing on the main hand's side).

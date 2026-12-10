@@ -2485,15 +2485,16 @@ index 765f186..aec6535 100644
      bot.on('respawn', () => this.resetUseSession())
      bot.on('kicked', () => this.resetUseSession())
 diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
-index a13806a..754be9f 100644
+index a13806a..0a583e5 100644
 --- a/src/optionsGuiScheme.tsx
 +++ b/src/optionsGuiScheme.tsx
-@@ -466,6 +466,8 @@ export const settingsTabs: SettingsTab[] = [
+@@ -466,6 +466,9 @@ export const settingsTabs: SettingsTab[] = [
        ...RENDERER_EFFECT_OPTION_KEYS.map((option): OptionItem => ({ option })),
        custom('Live Tuning', () => <LiveEffectsRow />, 'visual effects panel f7'),
        { section: 'World' },
-+      // vanilla's Brightness (options.gamma, fr_fr strings): Sombre at 0 %, Par défaut at 50 %, Vive at 100 %
-+      { option: 'brightness', text: 'Luminosité', min: 0, max: 100, unit: '', valueText: (value) => (value === 0 ? 'Sombre' : value === 50 ? 'Par défaut' : value === 100 ? 'Vive' : `${value}`) },
++      // vanilla's Brightness (options.gamma; options.gamma.min, .default, .max: Moody at 0 %, Default at 50 %, Bright at
++      // 100 %), in English as the rest of this screen (its texts handed to translate())
++      { option: 'brightness', text: 'Brightness', min: 0, max: 100, unit: '', valueText: (value) => (value === 0 ? 'Moody' : value === 50 ? 'Default' : value === 100 ? 'Bright' : `${value}`) },
        { option: 'animatedTextures' },
        { option: 'chunkFadeMs' },
        { option: 'cloudsRendering' },

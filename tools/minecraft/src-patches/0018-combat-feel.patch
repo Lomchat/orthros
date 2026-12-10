@@ -1258,10 +1258,10 @@ index c94686e..3be0646 100644
  
    bot.on('botArmSwingEnd', (hand) => {
 diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
-index 754be9f..3cbf571 100644
+index 0a583e5..1aac5cb 100644
 --- a/src/optionsGuiScheme.tsx
 +++ b/src/optionsGuiScheme.tsx
-@@ -510,6 +510,8 @@ export const settingsTabs: SettingsTab[] = [
+@@ -511,6 +511,8 @@ export const settingsTabs: SettingsTab[] = [
        { option: 'showMinimap', text: 'Minimap', requiresRestart: true },
        { section: 'First Person' },
        { option: 'viewBobbing', text: 'View Bobbing', tooltip: 'The camera sways while walking.' },
@@ -1270,7 +1270,7 @@ index 754be9f..3cbf571 100644
        { option: 'showHand', text: 'Show Hand' },
        { section: 'Chat' },
        { option: 'chatWidth', max: 320, unit: 'px' },
-@@ -521,6 +523,8 @@ export const settingsTabs: SettingsTab[] = [
+@@ -522,6 +524,8 @@ export const settingsTabs: SettingsTab[] = [
        custom('Item List (JEI)', () => <JeiRow />, 'jei recipes'),
        { option: 'inventoryPlaceholders', text: 'Slot Hints', tooltip: 'Show placeholder hints in empty inventory slots when supported.' },
        { section: 'HUD' },

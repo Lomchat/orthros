@@ -1554,7 +1554,7 @@ index 5c086b9..93836d1 100644
   
   class HandSwingAnimator {
 diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
-index 22cc1b9..48b8cfb 100644
+index 47dd1ba..1002c14 100644
 --- a/src/defaultOptions.ts
 +++ b/src/defaultOptions.ts
 @@ -75,6 +75,15 @@ export const defaultOptions = {
@@ -1577,9 +1577,9 @@ index 22cc1b9..48b8cfb 100644
    touchInteractionType: {
      possibleValues: [['classic', 'Classic'], ['buttons', 'Buttons']]
    },
-+  // (the game's French: options.mainHand.left / .right)
++  // (the game's options.mainHand.left / .right)
 +  mainHand: {
-+    possibleValues: [['left', 'Gauche'], ['right', 'Droite']]
++    possibleValues: [['left', 'Left'], ['right', 'Right']]
 +  },
    autoJump: {
      possibleValues: ['always', 'auto', 'never']
@@ -1675,23 +1675,24 @@ index ae28892..4ab4304 100644
        // noPongTimeout: 240 * 1000,
        closeTimeout: 240 * 1000,
 diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
-index 336bb99..42bd299 100644
+index 530e27c..a17b9ca 100644
 --- a/src/optionsGuiScheme.tsx
 +++ b/src/optionsGuiScheme.tsx
-@@ -488,6 +488,16 @@ export const settingsTabs: SettingsTab[] = [
+@@ -488,6 +488,17 @@ export const settingsTabs: SettingsTab[] = [
        custom('Resource Pack', () => <ResourcePackRow />, 'texture pack textures'),
        custom('Client Mods', () => <ClientModsRow />, 'mods plugins', () => miscUiState.appConfig?.showModsButton !== false),
        custom('Language', () => <LanguageRow />, 'translation', () => !!miscUiState.appConfig?.displayLanguageSelector),
-+      // the game's Skin Customization screen (options.skinCustomisation), its French texts: src/skinCustomization.ts
-+      { section: 'Personnalisation du skin' },
-+      { option: 'modelPartCape', text: 'Cape' },
-+      { option: 'modelPartJacket', text: 'Veste' },
-+      { option: 'modelPartLeftSleeve', text: 'Manche gauche' },
-+      { option: 'modelPartRightSleeve', text: 'Manche droite' },
-+      { option: 'modelPartLeftPantsLeg', text: 'Jambe gauche' },
-+      { option: 'modelPartRightPantsLeg', text: 'Jambe droite' },
-+      { option: 'modelPartHat', text: 'Chapeau' },
-+      { option: 'mainHand', text: 'Main principale' },
++      // the game's Skin Customization screen (options.skinCustomisation.title: src/skinCustomization.ts), its texts in
++      // English as the rest of this screen
++      { section: 'Skin Customization' },
++      gameOptionItem({ option: 'modelPartCape' }, ['options.modelPart.cape', 'Cape']),
++      gameOptionItem({ option: 'modelPartJacket' }, ['options.modelPart.jacket', 'Jacket']),
++      gameOptionItem({ option: 'modelPartLeftSleeve' }, ['options.modelPart.left_sleeve', 'Left Sleeve']),
++      gameOptionItem({ option: 'modelPartRightSleeve' }, ['options.modelPart.right_sleeve', 'Right Sleeve']),
++      gameOptionItem({ option: 'modelPartLeftPantsLeg' }, ['options.modelPart.left_pants_leg', 'Left Pant Leg']),
++      gameOptionItem({ option: 'modelPartRightPantsLeg' }, ['options.modelPart.right_pants_leg', 'Right Pant Leg']),
++      gameOptionItem({ option: 'modelPartHat' }, ['options.modelPart.hat', 'Hat']),
++      gameOptionItem({ option: 'mainHand' }, ['options.mainHand', 'Main Hand']),
      ],
    },
    {
