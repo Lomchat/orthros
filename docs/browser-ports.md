@@ -4582,6 +4582,30 @@ servers in its multiplayer list.
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
   and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
+  Sneak, sprint and Shift out of a vehicle reach the server as the game sends them (dependency patches of mineflayer and
+  Space Squid, 2026-12-10). mineflayer wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers,
+  which 1.21.6 renumbered: on 26.1 releasing Shift told the server "start sprinting" (the sprint flag then stayed on:
+  no critical hits, walking drained food as sprinting does), real sprinting arrived as start/stop riding jump, and the
+  sneak press as stop sleeping. The actions now go by the protocol's names (start/stop_sprinting, start_riding_jump),
+  which every version's mapper has; the sneak action only where it exists, up to 1.21.5 (minecraft-data
+  `sneakUsesEntityAction`), the shift of `player_input` alone after. Shift in a vehicle (1.21.3+) is that shift held, as
+  the game does — the client sent `player_input` with only `jump`, which never dismounts —, also on a mount the client's
+  physics does not move (a horse, a pig: no movement packets there, but `player_input` each tick it changes, as the
+  game's LocalPlayer); `bot.dismount()` holds it until the server lets the player off (or 3 s), then releases it.
+  Before 1.21.3 Shift still dismounts through `steer_vehicle`'s flag. Space Squid (single player: the in-page client
+  hands it packets as objects, unserialized) compared the numbers only: it reads the names the client now writes (and
+  the numbers still), else its player would never crouch — a Shift-click against a chest would open it instead of
+  placing a block; a guest of a shared world, whose packets it decodes to names, crouches now too. Checked on a scratch
+  Paper 26.3 with ViaBackwards, with a 26.1 client (mineflayer as built, in Node) and the unpatched one beside it:
+  another player sees the crouch flag while Shift is held and no sprint flag after it (unpatched: sprint flag on),
+  the sprint flag while sprinting; 6.5 m walked after a sneak cycle cost no food (unpatched: +0.66 exhaustion, the
+  sprint's 0.1 per metre); a falling hit after it is a critical hit (unpatched: none); Shift leaves a minecart, a boat
+  and a saddled horse within 100 ms (unpatched: never); with a 1.21.4 client (sneak action and `player_input`) the
+  flags and the three dismounts likewise. In the page
+  (Chromium, real keys): Shift, W + Ctrl and Shift on a minecart write `player_input` shift, start/stop_sprinting by
+  name, and the server's player leaves the minecart. Not changed: the horse's own controls on 26.1 — the client's local
+  horse physics (and its jump, `start_riding_jump`) runs only for 1.17.1, so a ridden horse is neither steered nor made
+  to jump by this client on 26.1.
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
