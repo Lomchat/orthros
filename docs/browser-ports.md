@@ -4593,13 +4593,17 @@ servers in its multiplayer list.
   language). Drawn (`src/react/MessageFormatted.tsx`, `textGlyphs.tsx`, `TextHoverTooltip.tsx`): the named colours as
   their sRGB values with vanilla's quarter-colour shadow, bold as a second copy one pixel right, obfuscated text cycling
   random glyphs of the same width, hover tooltips in vanilla's box at the pointer (show_text; show_item's name in its
-  rarity's colour, enchantments, lore; show_entity only with advanced tooltips, as in the game: none), `run_command`
-  sent as vanilla 1.21.6+ does (a signed command — msg, me, say… — offered for the chat instead; vanilla's commands that
-  need a permission level asked first), `open_url` (http/https only) after vanilla's link confirmation, shift-click
-  inserting an `insertion`. The bitmap fonts a component can name (`minecraft:alt`, the enchanting table's galactic
+  rarity's colour, enchantments, lore; show_entity only with advanced tooltips, as in the game: none; gone when the
+  chat closes), `run_command` sent as the player's version does it (1.21.6+: a signed command — msg, me, say… — offered
+  for the chat instead, vanilla's commands that need a permission level asked first; 1.19.1–1.21.5: only a value with
+  its `/`, a signed command refused; before: the value as if typed in the chat), `open_url` (http/https only) after
+  vanilla's link confirmation, shift-click inserting an `insertion`; those screens' texts in the player's language,
+  vanilla's en_us for a key its version lacks. The reader stops at 32 Ki characters or 65 536 components (an argument
+  repeated at every level would double the work at each). The bitmap fonts a component can name (`minecraft:alt`, the enchanting table's galactic
   alphabet; `minecraft:illageralt`) are drawn from the game's own font files, which `install-engine.mjs` takes from the
   official client jar of 26.1 (`lock.json` `vanillaAssets`: the jar's SHA-1, each file's SHA-256; `--client-jar` for
-  another jar with the same files) into `app/vanilla-assets/`, served by Orthros only; without them (a `dev.sh serve`
+  another jar with the same files: `build.sh` gives the one its worldgen step cached) into `app/vanilla-assets/`, served
+  by Orthros only; without them (a `dev.sh serve`
   build) that text is drawn in the default font. Container titles keep their colours (minecraft-inventory patch:
   `§#rrggbb`, the title's #404040 for its uncoloured runs, no shadow), and getting on a mount shows vanilla's hint in
   the action bar (`mount.onboard` with the sneak key).

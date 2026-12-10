@@ -16,8 +16,10 @@
 #             at each build: --work takes only a folder under /tmp/orthros-scratch/ (not a dev.sh one) that is absent,
 #             empty or an earlier build tree.
 # The built dist/ is installed by install-engine.mjs (brotli copies, release.json with the patches' digests; the client's
-# and the renderer's source archives given from here, no download). An installed release is never overwritten: a new id
-# for every change (players' browsers keep a release's files for good).
+# and the renderer's source archives given from here, and the game's client jar the build cached for its worldgen data —
+# Mojang's text fonts are taken from it, each checked by its SHA-256 —: no download; without that jar, install-engine.mjs
+# downloads the lock's). An installed release is never overwritten: a new id for every change (players' browsers keep a
+# release's files for good).
 # Usage: sh tools/minecraft/build.sh <release id> [--engines-dir <dir>] [--no-install] [--work <dir>]
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -86,5 +88,7 @@ git_ diff --cached --quiet || git_ commit -q -m "Dependency patches declared (to
 echo "built: $work/dist"
 [ -n "$install" ] || exit 0
 renderer_tgz=$(mc_renderer_archive "$data/engines" "$engines")
-node "$root/tools/minecraft/install-engine.mjs" --dist "$work/dist" --id "$id" --engines-dir "$engines" --patches-dir "$root/tools/minecraft/src-patches" \
-  --sources "$tarball" --renderer-sources "$renderer_tgz"
+set -- --sources "$tarball" --renderer-sources "$renderer_tgz"
+# (the client jar the build's worldgen step cached: mc_container's /root/.cache)
+if [ -f "$base/cache/mc-worldgen/client.jar" ]; then set -- "$@" --client-jar "$base/cache/mc-worldgen/client.jar"; fi
+node "$root/tools/minecraft/install-engine.mjs" --dist "$work/dist" --id "$id" --engines-dir "$engines" --patches-dir "$root/tools/minecraft/src-patches" "$@"
