@@ -23,7 +23,9 @@
 //   page: its pause screen's Disconnect, single player's Save and Quit and the death screen strip its address's query
 //   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
 //   (location.search = …): the reloaded client had no name — joining asked for one in a browser prompt, and the gateway
-//   refused any other spelling — and its servers lost the chosen version.
+//   refused any other spelling — and its servers lost the chosen version;
+// - its full screen (F11, its Auto Fullscreen) the Orthros page's (play.js window.orthrosFullscreen): a frame's own full
+//   screen gets no keyboard lock from Chrome, so Ctrl+W, Ctrl+T and Esc stayed the browser's.
 (() => {
   // ---------------------------------------------------------------- Orthros' parameters, kept across the client's reloads
   // (first: the client's bundle reads its address's query as it loads. Kept in this tab's sessionStorage — the Orthros
@@ -72,6 +74,32 @@
     try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 0, configurable: true }); } catch { /* kept */ }
     for (const o of [window, Window.prototype]) { try { delete o.ontouchstart; } catch { /* kept */ } }
     window.matchMedia = (query) => nativeMatch(String(query).replace(/\s+/g, '') === '(pointer:coarse)' ? 'not all' : query);
+  }
+
+  // ---------------------------------------------------------------- full screen: the Orthros page's
+  // (asked at each call: the Orthros page's bridge, play.js; none when this page is opened alone — its own full screen)
+  const host = () => { try { return window.parent !== window ? window.parent.orthrosFullscreen : undefined; } catch { return undefined; } };
+  const ownRequest = Element.prototype.requestFullscreen, ownExit = Document.prototype.exitFullscreen;
+  const ownElement = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+  Element.prototype.requestFullscreen = function (options) {
+    const h = host();
+    return h && this.ownerDocument === document ? h.enter() : ownRequest.call(this, options);
+  };
+  Document.prototype.exitFullscreen = function () {
+    const h = host();
+    return h && this === document && !ownElement.get.call(this) ? h.exit() : ownExit.call(this);
+  };
+  Object.defineProperty(Document.prototype, 'fullscreenElement', {
+    configurable: true, enumerable: ownElement.enumerable,
+    get() {
+      const own = ownElement.get.call(this), h = this === document ? host() : undefined;
+      return own ?? (h?.active() ? document.documentElement : null);
+    },
+  });
+  if (navigator.keyboard) {
+    const keyboard = navigator.keyboard, lock = keyboard.lock?.bind(keyboard), unlock = keyboard.unlock?.bind(keyboard);
+    keyboard.lock = (codes) => { const h = host(); return h ? h.lock() : lock(codes); };
+    keyboard.unlock = () => { const h = host(); return h ? h.unlock() : unlock(); };
   }
 
   // ---------------------------------------------------------------- what the player sees

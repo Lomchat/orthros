@@ -4624,6 +4624,32 @@ servers in its multiplayer list.
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
   Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
   (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
+- **The game's keys** (src-patch game-keys and its minecraft-renderer patch; client-patch.js, play.js), as the game's:
+  F1 (`general.toggleGui`, "Toggle GUI", rebindable) hides the interface and, through the renderer's `hideGui`
+  (`inWorldRenderingConfig`), the hand, the block outline (the breaking cracks stay) and living entities' name tags (a
+  text display's text and a minecart's or a boat's name stay, as the game's `renderNames()`); a burning player's flames
+  stay. The hotbar's keys are commands (`general.hotbar1`-`9`, "Hotbar Slot n", Digit1-9 by default) and the wheel is
+  read in controls.ts: both work with the interface hidden (the hotbar's component, which read them, is not there then);
+  an open inventory's own number keys and Q (minecraft-inventory reads Digit1-9 and KeyQ) follow the player's bindings.
+  Drop: Q one item (player action DROP_ITEM), Ctrl+Q (⌘ on a Mac) the whole stack (DROP_ALL_ITEMS, which Paper and
+  Space Squid handle; it dropped one item), the slot emptied at once and the arm swung; held, one more at each key repeat
+  (it dropped one per press); `dropStack` (no default key) as Ctrl+Q. F2 takes a screenshot in any screen, and while
+  typing in chat: the screen as shown — the world copied in the animation frame after the renderer drew it, the
+  interface drawn over it by the browser from a copy of the page in an SVG `<foreignObject>` (each element's computed
+  style, its pictures, canvases and fonts inlined as data URLs: this site's files only) —, named as the game names them
+  (`yyyy-MM-dd_HH.mm.ss.png`, `_2`… within a second), downloaded, and the game's `screenshot.success` in chat ("Saved
+  screenshot as …", in the client's language table). It saved the world alone, not in a screen, under a name of the
+  browser's locale, silently. F1, F2 and F11 never reach the browser (its help, its own full screen). F11 and the
+  client's Auto Fullscreen give the Orthros page's full screen and its keyboard lock, as the header's ⛶: client-patch.js
+  routes the frame's `requestFullscreen`, `exitFullscreen`, `fullscreenElement` and `navigator.keyboard.lock` to
+  play.js's `window.orthrosFullscreen`, and play.js passes its `fullscreenchange` to the frame — Chrome locks the keyboard
+  for the top page only, so in the frame's own full screen Ctrl+W, Ctrl+T and Esc stayed the browser's. Escape closing a
+  screen (the inventory, a chest, chat, a sign) captures the mouse again at once: the client always asks, and the
+  browser refuses only when its own Escape freed the mouse out of full screen ("Click to capture mouse" then); escape.js
+  sends this page no Escape when the browser frees the mouse (`freedOpensMenu`: the client opens its pause screen
+  itself, and that Escape closed it again). Out of full screen, the first time Ctrl is held in the game on a keyboard
+  whose W key types "w" (QWERTY, QWERTZ; an AZERTY's forward key is Z), the page says once that Ctrl+W closes the tab:
+  full screen, or a double tap of Walk Forwards to sprint.
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on

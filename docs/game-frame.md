@@ -32,8 +32,9 @@ leaves full screen as before). Out of full screen Chrome frees the mouse at the 
 page — no page can change that (checked with real key presses, Chrome 153: no keydown reaches the page, and capturing
 again needs a click): the game is sent that Escape all the same (a synthesized press and release), a click captures the
 mouse again. Nothing is sent when the page or the game freed the mouse itself, the window lost the focus, the tab was
-left or full screen was left. `tools/check/escape-check.mjs` replays these cases with real key presses (xdotool, a headed
-Chrome under Xvfb).
+left or full screen was left — nor to a game that opens its menu itself when the browser frees the mouse
+(`escapeToGame(win, { freedOpensMenu: true })`: the Minecraft client's pause screen, which that Escape closed again).
+`tools/check/escape-check.mjs` replays these cases with real key presses (xdotool, a headed Chrome under Xvfb).
 
 ## The loading screen
 
