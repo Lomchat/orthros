@@ -196,7 +196,7 @@ const ICON = {
 export function mountHome({ onPlay, reload = async () => {} }) {
   const menu = $('menu'), grid = $('hmGrid'), nav = $('hmNav');
   const cleanup = [];
-  let lang = pickLang(), explicit = explicitLang(), games = [], last = null, cards = [], resume = null, embers = null, drawn = false, byName = new Map();
+  let lang = pickLang(), explicit = explicitLang(), games = [], last = null, cards = [], resume = null, embers = null, byName = new Map();
   let view = { kind: 'loading' }; // (loading, games, error)
   const S = () => STRINGS[lang];
   const on = (target, type, fn, o) => { target.addEventListener(type, fn, o); cleanup.push(() => target.removeEventListener(type, fn, o)); };
@@ -320,8 +320,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     const tags = gameTags(g);
     return ['kind', 'mode'].every((grp) => { const want = [...picked].filter((t) => groupOf(t) === grp); return grp === but || !want.length || want.some((t) => tags.has(t)); });
   };
-  // (a card shown again by a filter: no second entrance)
-  const setFilter = (change) => { change(); writeUrl(); for (const el of cards) el.classList.add('still'); applyFilter(); };
+  const setFilter = (change) => { change(); writeUrl(); applyFilter(); };
   const toggle = (t) => setFilter(() => { if (!picked.delete(t)) picked.add(t); });
   const chosen = (g) => g.variants.find((v) => v.name === pref('orthros.version.' + g.id) && v.available)
     ?? g.variants.find((v) => v.name === last && v.available)
@@ -379,7 +378,6 @@ export function mountHome({ onPlay, reload = async () => {} }) {
   async function toggleHidden(g) {
     const on_ = !hid.has(g.id);
     if (on_) hid.add(g.id); else hid.delete(g.id);
-    for (const el of cards) el.classList.add('still'); // (a card shown again: no second entrance)
     applyFavs(); applyFilter();
     try { hid = new Set(await setHidden(g.id, on_, lang)); } catch (e) { console.warn('hidden:', e.message); if (on_) hid.delete(g.id); else hid.add(g.id); }
     applyFavs(); applyFilter();
@@ -488,8 +486,8 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     cta.onclick = () => play(resume);
   }
 
-  function card(g, i) {
-    const el = h('article', { class: 'hm-card' + (drawn ? ' still' : ''), 'data-name': g.id, style: `--i:${i}`, role: 'group', 'aria-label': g.title });
+  function card(g) {
+    const el = h('article', { class: 'hm-card', 'data-name': g.id, role: 'group', 'aria-label': g.title });
     const cover = h('div', { class: 'hm-cover' }), desc = h('p'), meta = h('div', { class: 'hm-meta' }), live = h('span', { class: 'hm-live' }), playBtn = playPill(g), langSlot = h('div', { class: 'hm-slot' });
     // "download the whole game first": status line and its button (download, pause, resume)
     const dlText = h('span', { class: 'hm-dl-text' }), dlBar = h('i'), dlBtn = h('button', { type: 'button', class: 'hm-dl-btn' });
@@ -594,7 +592,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     $('hmTabs').hidden = view.kind !== 'games' || !games.length;
     if (view.kind === 'loading') {
       cta.classList.add('hidden'); $('hmCount').textContent = '';
-      grid.replaceChildren(...[0, 1].map((i) => h('div', { class: 'hm-card skeleton', style: `--i:${i}`, 'aria-hidden': 'true' }, h('div', { class: 'hm-cover' }), h('div', { class: 'hm-body' }, h('h3', {}, ' '), h('p', {}, ' ')))));
+      grid.replaceChildren(...[0, 1].map(() => h('div', { class: 'hm-card skeleton', 'aria-hidden': 'true' }, h('div', { class: 'hm-cover' }), h('div', { class: 'hm-body' }, h('h3', {}, ' '), h('p', {}, ' ')))));
       grid.setAttribute('aria-busy', 'true');
     } else if (view.kind === 'error') {
       cta.classList.add('hidden'); $('hmCount').textContent = '';
@@ -629,7 +627,6 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     for (const fn of cardCleanup) fn();
     cardCleanup = []; liveSyncs = [];
     cards = favFirst(games).map(card); // (the favourites first: applyFavs keeps that order)
-    drawn = true; // (later drawings — a language change — do not replay the entrance)
     noneEl = emptyEl('empty', S().filterEmpty, '', h('button', { class: 'hm-btn', onclick: () => setFilter(() => { picked.clear(); showHidden = false; }) }, S().showAll));
     addEl = who.library ? addTile() : null;
     grid.replaceChildren(...cards, noneEl);
