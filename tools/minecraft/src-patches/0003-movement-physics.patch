@@ -1,0 +1,1903 @@
+diff --git a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+new file mode 100644
+index 0000000..a75eedd
+--- /dev/null
++++ b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+@@ -0,0 +1,1525 @@
++diff --git a/src/physics/engines/botcraft.ts b/src/physics/engines/botcraft.ts
++index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..8a9037a7e15a1030a9034f68a5a2aa7bba3e87c1 100644
++--- a/src/physics/engines/botcraft.ts
+++++ b/src/physics/engines/botcraft.ts
++@@ -29,6 +29,43 @@ type World = { getBlock: world.WorldSync["getBlock"]; getBlockStateId?: (pos: Ve
++ 
++ const COLLISION_EPSILON = 1e-7;
++ 
+++/** A collision box of a block, relative to it: minX, minY, minZ, maxX, maxY, maxZ (prismarine-block's shapes). */
+++type ShapePoints = [number, number, number, number, number, number];
+++
+++/**
+++ * What the collision shapes of some blocks depend on (vanilla's EntityCollisionContext): the bottom of the moving
+++ * entity (its y before the move), its descending (shift held), its fall and its powder-snow walking (leather boots).
+++ * Scaffolding and powder snow change shape with it; without one, they keep the data's static shapes.
+++ */
+++export type CollisionContext = { bottom: number; descending: boolean; fallDistance: number; walkOnPowderSnow: boolean };
+++
+++/** The attributes the player's physics reads, by their minecraft-data names. */
+++const PHYSICS_ATTRIBUTES = [
+++  "movementSpeed",
+++  "sneakingSpeed",
+++  "movementEfficiency",
+++  "waterMovementEfficiency",
+++  "stepHeight",
+++  "jumpStrength",
+++  "gravity",
+++] as const;
+++type PhysicsAttribute = (typeof PHYSICS_ATTRIBUTES)[number];
+++
+++/** Ranges of the attributes when the version's data has none (Attributes.java). */
+++const ATTRIBUTE_RANGES: Record<PhysicsAttribute, { min: number; max: number }> = {
+++  movementSpeed: { min: 0, max: 1024 },
+++  sneakingSpeed: { min: 0, max: 1 },
+++  movementEfficiency: { min: 0, max: 1 },
+++  waterMovementEfficiency: { min: 0, max: 1 },
+++  stepHeight: { min: 0, max: 10 },
+++  jumpStrength: { min: 0, max: 32 },
+++  gravity: { min: -1, max: 1 },
+++};
+++
+++/** The sprint modifier of the movement speed attribute: its id from 1.21 on, its UUID before. */
+++const SPRINT_MODIFIER_IDS = new Set(["minecraft:sprinting", "sprinting", "662a6b8d-da3e-4c1c-8813-96ea6097278d"]);
+++const isSprintModifier = (modifier: { uuid?: string; id?: string }) =>
+++  SPRINT_MODIFIER_IDS.has(String(modifier.uuid ?? modifier.id ?? "").toLowerCase());
++ 
++ function extractAttribute(ctx: IPhysics, genericName: string) {
++   const data = ctx.data.attributesByName[genericName] as any;
++@@ -55,10 +92,26 @@ export class BotcraftPhysics implements IPhysics {
++   public stepHeightAttribute: string;
++   public supportFeature: ReturnType<typeof makeSupportFeature>;
++   public blockSlipperiness: { [name: string]: number };
+++  /** The keys each attribute the physics reads may have in an entity's attributes (info/attributes attributeKeys). */
+++  protected readonly attributeKeyLists: Record<PhysicsAttribute, string[]>;
++ 
++   protected bedId: number;
+++  /** Every bed (BlockTags.BEDS), each bounces. */
+++  protected bedIds: Set<number>;
+++  /** BlockTags.CLIMBABLE: ladders, vines, scaffolding, weeping/twisting/cave vines. */
+++  protected climbableIds: Set<number>;
+++  protected trapdoorIds: Set<number>;
+++  /** The fences, walls and fence gates, which getOnPos keeps as the supporting block (Entity.getOnPos). */
+++  protected fenceIds: Set<number>;
+++  protected wallLikeIds: Set<number>;
+++  /** The state ids of scaffolding and powder snow, whose collision shape depends on the entity (CollisionContext). */
+++  protected scaffoldStates: { min: number; max: number } | null;
+++  protected powderSnowStates: { min: number; max: number } | null;
+++  /** Scaffolding states with an unstable bottom (bottom and distance != 0), by state id. */
+++  private readonly scaffoldUnstableBottom = new Map<number, boolean>();
++   protected slimeBlockId: number;
++   protected soulsandId: number;
+++  protected soulsoilId: number;
++   protected berryBushId: number;
++   protected powderSnowId: number;
++   protected honeyblockId: number;
++@@ -84,6 +137,9 @@ export class BotcraftPhysics implements IPhysics {
++     this.jumpStrengthAttribute = extractAttribute(this, "jumpStrength");
++     this.waterMovementEfficiencyAttribute = extractAttribute(this, "waterMovementEfficiency");
++     this.stepHeightAttribute = extractAttribute(this, "stepHeight");
+++    // (the keys the server's attributes come under: extractAttribute's one never matched mineflayer's from 1.20.5 on)
+++    this.attributeKeyLists = {} as Record<PhysicsAttribute, string[]>;
+++    for (const name of PHYSICS_ATTRIBUTES) this.attributeKeyLists[name] = attributes.attributeKeys(mcData.attributesByName as any, name);
++ 
++     this.blockSlipperiness = {};
++     this.slimeBlockId = blocksByName.slime_block ? blocksByName.slime_block.id : blocksByName.slime.id;
++@@ -99,6 +155,7 @@ export class BotcraftPhysics implements IPhysics {
++ 
++     this.bedId = blocksByName.bed?.id ?? blocksByName.white_bed?.id ?? -1;
++     this.soulsandId = blocksByName.soul_sand.id;
+++    this.soulsoilId = blocksByName.soul_soil?.id ?? -1; // 1.16+
++     this.scaffoldId = blocksByName.scaffolding?.id ?? -1; // 1.14+
++     this.berryBushId = blocksByName.sweet_berry_bush?.id ?? -1; // 1.14+
++     this.powderSnowId = blocksByName.powder_snow?.id ?? -1;
++@@ -117,6 +174,19 @@ export class BotcraftPhysics implements IPhysics {
++     this.bubblecolumnId = blocksByName.bubble_column ? blocksByName.bubble_column.id : -1; // 1.13+
++     if (blocksByName.bubble_column) this.waterLike.add(this.bubblecolumnId);
++ 
+++    const blocks = Object.values(blocksByName) as { id: number; name: string; minStateId?: number; maxStateId?: number }[];
+++    const idsOf = (test: (name: string) => boolean) => new Set(blocks.filter((b) => test(b.name)).map((b) => b.id));
+++    this.bedIds = idsOf((name) => name === "bed" || /^(white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_bed$/.test(name));
+++    const climbables = ["ladder", "vine", "scaffolding", "weeping_vines", "weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant"];
+++    this.climbableIds = idsOf((name) => climbables.includes(name));
+++    this.trapdoorIds = idsOf((name) => name.endsWith("_trapdoor") || name === "trapdoor");
+++    this.fenceIds = idsOf((name) => name.endsWith("_fence") || name === "fence");
+++    this.wallLikeIds = idsOf((name) => name.endsWith("_wall") || name.endsWith("_fence_gate") || name === "fence_gate" || name === "cobblestone_wall");
+++    const stateRange = (b?: { minStateId?: number; maxStateId?: number }) =>
+++      b?.minStateId != null && b.maxStateId != null ? { min: b.minStateId, max: b.maxStateId } : null;
+++    this.scaffoldStates = stateRange(blocksByName.scaffolding as any);
+++    this.powderSnowStates = stateRange(blocksByName.powder_snow as any);
+++
++     this.statusEffectNames = {} as any; // mmm, speed.
++     this.enchantmentNames = {} as any; //mmm, double speed.
++ 
++@@ -131,6 +201,7 @@ export class BotcraftPhysics implements IPhysics {
++     const tmp1 = getEnchantmentNamesForVersion(this.supportFeature);
++     for (const key in tmp1) {
++       this.enchantmentNames[ind as CheapEnchantments] = tmp1[key as CheapEnchantmentNames];
+++      ind++; // (missing: every enchantment was read as Soul Speed's level, Depth Strider's included)
++     }
++     Object.freeze(this.enchantmentNames);
++   }
++@@ -151,9 +222,52 @@ export class BotcraftPhysics implements IPhysics {
++    * Collision shapes per block state id. Shapes only depend on the state, while `world.getBlock` builds a whole block (properties,
++    * light, biome, block entity) for every cell of every simulated tick: that was most of the physics time on phones.
++    */
++-  private readonly shapesByStateId = new Map<number, number[][]>();
+++  private readonly shapesByStateId = new Map<number, ShapePoints[]>();
++ 
++-  getSurroundingBBs(queryBB: AABB, world: World, underlying = true): AABB[] {
+++  /**
+++   * The collision boxes of a block whose shape depends on the entity (vanilla's getCollisionShape with an
+++   * EntityCollisionContext), or null for every other block. `isAbove(shapeTop)` is the context's isAbove: the entity's
+++   * bottom above the shape's top (less 1e-5).
+++   */
+++  private contextualShapes(stateId: number | null, block: Block | null, cursor: Vec3, collision: CollisionContext, world: World): ShapePoints[] | null {
+++    const isAbove = (shapeTop: number) => collision.bottom > cursor.y + shapeTop - 9.999999747378752e-6;
+++    const isScaffold = stateId != null && this.scaffoldStates ? stateId >= this.scaffoldStates.min && stateId <= this.scaffoldStates.max : block?.type === this.scaffoldId;
+++    if (isScaffold) {
+++      // ScaffoldingBlock.getCollisionShape: its stable shape (legs and top) under an entity above it that does not
+++      // descend; else, for a bottom piece away from its support, a slab of 2/16 under an entity above that slab; else none
+++      if (isAbove(1) && !collision.descending) {
+++        if (stateId != null) {
+++          let shapes = this.shapesByStateId.get(stateId);
+++          if (shapes === undefined) {
+++            const b = block ?? (world.getBlock(cursor) as Block | null);
+++            if (b == null) return [];
+++            shapes = b.shapes;
+++            this.shapesByStateId.set(stateId, shapes);
+++          }
+++          return shapes;
+++        }
+++        return block?.shapes ?? [];
+++      }
+++      let unstable = stateId != null ? this.scaffoldUnstableBottom.get(stateId) : undefined;
+++      if (unstable === undefined) {
+++        const b = block ?? (world.getBlock(cursor) as Block | null);
+++        const props = (b?.getProperties() ?? {}) as { bottom?: boolean | string; distance?: number | string };
+++        unstable = (props.bottom === true || props.bottom === "true") && Number(props.distance ?? 0) !== 0;
+++        if (stateId != null) this.scaffoldUnstableBottom.set(stateId, unstable);
+++      }
+++      return unstable && isAbove(0) ? [[0, 0, 0, 1, 0.125, 1]] : [];
+++    }
+++    const isPowderSnow = stateId != null && this.powderSnowStates ? stateId >= this.powderSnowStates.min && stateId <= this.powderSnowStates.max : block?.type === this.powderSnowId;
+++    if (isPowderSnow) {
+++      // PowderSnowBlock.getCollisionShape: a lower box under a falling entity; a full block under one that walks on
+++      // powder snow (leather boots), above it and not descending; else none
+++      if (collision.fallDistance > 2.5) return [[0, 0, 0, 1, 0.8999999761581421, 1]];
+++      return collision.walkOnPowderSnow && isAbove(1) && !collision.descending ? [[0, 0, 0, 1, 1, 1]] : [];
+++    }
+++    return null;
+++  }
+++
+++  getSurroundingBBs(queryBB: AABB, world: World, underlying = true, collision?: CollisionContext): AABB[] {
++     const surroundingBBs = [];
++     const cursor = new Vec3(0, 0, 0);
++     const getStateId = world.getBlockStateId;
++@@ -163,6 +277,13 @@ export class BotcraftPhysics implements IPhysics {
++           if (getStateId) {
++             const stateId = getStateId.call(world, cursor);
++             if (stateId == null) continue;
+++            const contextual = collision ? this.contextualShapes(stateId, null, cursor, collision, world) : null;
+++            if (contextual) {
+++              for (const shape of contextual) {
+++                surroundingBBs.push(new AABB(shape[0] + cursor.x, shape[1] + cursor.y, shape[2] + cursor.z, shape[3] + cursor.x, shape[4] + cursor.y, shape[5] + cursor.z));
+++              }
+++              continue;
+++            }
++             let shapes = this.shapesByStateId.get(stateId);
++             if (shapes === undefined) {
++               const block = world.getBlock(cursor) as Block | null;
++@@ -178,7 +299,8 @@ export class BotcraftPhysics implements IPhysics {
++           const block = world.getBlock(cursor) as Block | null;
++           if (block != null) {
++             const blockPos = block.position;
++-            for (const shape of block.shapes) {
+++            const contextual = collision ? this.contextualShapes(null, block, cursor, collision, world) : null;
+++            for (const shape of contextual ?? block.shapes) {
++               const blockBB = new AABB(shape[0], shape[1], shape[2], shape[3], shape[4], shape[5]);
++               blockBB.translate(blockPos.x, blockPos.y, blockPos.z);
++               surroundingBBs.push(blockBB);
++@@ -248,14 +370,40 @@ export class BotcraftPhysics implements IPhysics {
++     return this.data.version["<"](ver);
++   }
++ 
++-  private worldIsFree(world: World, bb: AABB, ignoreLiquid: boolean) {
++-    const bbs = ignoreLiquid ? this.getSurroundingBBs(bb, world, false) : [...this.getSurroundingBBs(bb, world, false), ...this.getWaterInBBs(bb, world)];
+++  /** The server's attribute (mineflayer's `attributes`, under whichever of its names), or undefined. */
+++  private findAttribute(state: IEntityState, name: PhysicsAttribute) {
+++    return attributes.findAttribute(state.attributes as any, this.attributeKeyLists[name]);
+++  }
+++
+++  /**
+++   * An attribute's value with its modifiers, clamped to its range as vanilla's getAttributeValue; `fallback` when the
+++   * server has not sent it (single player's server sends none).
+++   */
+++  attributeValue(state: IEntityState, name: PhysicsAttribute, fallback: number): number {
+++    const attribute = this.findAttribute(state, name);
+++    if (!attribute) return fallback;
+++    const range = (this.data.attributesByName as any)?.[name] ?? ATTRIBUTE_RANGES[name];
+++    return attributes.sanitizeAttributeValue(attributes.getAttributeValue(attribute), range);
+++  }
+++
+++  /** The collision context of a player's move this tick (vanilla's EntityCollisionContext of the entity). */
+++  collisionContextOf(player: PlayerState): CollisionContext {
+++    return {
+++      bottom: player.pos.y,
+++      descending: !!player.control.sneak,
+++      fallDistance: player.fallDistance ?? 0,
+++      walkOnPowderSnow: !!player.leatherBoots,
+++    };
+++  }
+++
+++  private worldIsFree(world: World, bb: AABB, ignoreLiquid: boolean, collision?: CollisionContext) {
+++    const bbs = ignoreLiquid
+++      ? this.getSurroundingBBs(bb, world, false, collision)
+++      : [...this.getSurroundingBBs(bb, world, false, collision), ...this.getWaterInBBs(bb, world)];
++ 
++     // now we have to actually check for collisions.
++     for (const blockBB of bbs) {
++       if (blockBB.intersects(bb)) {
++-        const blockAt = world.getBlock(blockBB.minPoint())!;
++-        // console.log('world not free due to block: ', blockAt.name, blockAt.position)
++         return false;
++       }
++     }
++@@ -286,9 +434,21 @@ export class BotcraftPhysics implements IPhysics {
++ 
++     const playerFlag = ctx.entityType.type === "player";
++ 
+++    if (playerFlag) {
+++      // (Entity.baseTick: last tick's powder snow, then this tick's from the blocks inside)
+++      const player = ctx.state as PlayerState;
+++      player.wasInPowderSnow = player.isInPowderSnow;
+++      player.isInPowderSnow = false;
+++    }
+++
++     this.fluidPhysics(ctx, world, true);
++     this.fluidPhysics(ctx, world, false);
++ 
+++    // (Entity.baseTick: lava halves a fall)
+++    if (playerFlag && ctx.state.isInLava) (ctx.state as PlayerState).fallDistance *= 0.5;
+++    // (LivingEntity.baseTick -> onChangedBlock: the boots' location effects, as a vanilla server applies them)
+++    if (playerFlag) this.updateSoulSpeed(ctx.state as PlayerState, world);
+++
++     // updateSwimming moved into AiStep.
++ 
++     // separation into a new function
++@@ -305,8 +465,9 @@ export class BotcraftPhysics implements IPhysics {
++    */
++   private updatePoses(ctx: EPhysicsCtx, world: World) {
++     const player = ctx.state as PlayerState;
++-    const swimPose = getCollider(PlayerPoses.SWIMMING, player.pos).expand(-1e-7, -1e-7, -1e-7);
++-    if (this.worldIsFree(world, swimPose, true)) {
+++    const collision = this.collisionContextOf(player);
+++    const swimPose = getCollider(PlayerPoses.SWIMMING, player.pos, player.scale).expand(-1e-7, -1e-7, -1e-7);
+++    if (this.worldIsFree(world, swimPose, true, collision)) {
++       // update poses
++       let currentPose: PlayerPoses;
++       // player->GetDataSharedFlagsIdImpl(EntitySharedFlagsId::FallFlying)
++@@ -330,12 +491,12 @@ export class BotcraftPhysics implements IPhysics {
++         currentPose = PlayerPoses.STANDING;
++       }
++ 
++-      const poseBB = getCollider(currentPose, player.pos).expand(-1e-7, -1e-7, -1e-7);
++-      if (player.gameMode === "spectator" || this.worldIsFree(world, poseBB, true)) {
+++      const poseBB = getCollider(currentPose, player.pos, player.scale).expand(-1e-7, -1e-7, -1e-7);
+++      if (player.gameMode === "spectator" || this.worldIsFree(world, poseBB, true, collision)) {
++         player.pose = currentPose;
++       } else {
++-        const crouchBB = getCollider(PlayerPoses.SNEAKING, player.pos).expand(-1e-7, -1e-7, -1e-7);
++-        if (this.worldIsFree(world, crouchBB, true)) {
+++        const crouchBB = getCollider(PlayerPoses.SNEAKING, player.pos, player.scale).expand(-1e-7, -1e-7, -1e-7);
+++        if (this.worldIsFree(world, crouchBB, true, collision)) {
++           player.pose = PlayerPoses.SNEAKING;
++         } else {
++           player.pose = PlayerPoses.SWIMMING;
++@@ -346,21 +507,23 @@ export class BotcraftPhysics implements IPhysics {
++ 
++   private fluidPhysics(ctx: EPhysicsCtx, world: World, water: boolean) {
++     const player = ctx.state as PlayerState;
++-    const aabb = getCollider(player.pose, player.pos).expand(-1e-3, -1e-3, -1e-3); // -0.001
+++    const aabb = getCollider(player.pose, player.pos, player.scale ?? 1).expand(-1e-3, -1e-3, -1e-3); // -0.001
++     if (water) {
++       player.isInWater = false;
++       player.isUnderWater = false;
+++      player.waterHeight = 0;
++     } else {
++       player.isInLava = false;
++       player.isUnderLava = false;
+++      player.lavaHeight = 0;
++     }
++ 
++     const minAABB = aabb.minPoint();
++     const maxAABB = aabb.maxPoint();
++     const eyeHeight = player.eyeHeight + player.pos.y;
++ 
++-    const waterCond = (block: Block) => block.type === this.waterId || this.waterLike.has(block.type) || block.getProperties().waterlogged;
++-    const lavaCond = (block: Block) => block.type === this.lavaId;
+++    const waterCond = (block: Block | null) => block != null && (block.type === this.waterId || this.waterLike.has(block.type) || !!block.getProperties().waterlogged);
+++    const lavaCond = (block: Block | null) => block != null && block.type === this.lavaId;
++ 
++     const push = new Vec3(0, 0, 0);
++     const blockPos = new Vec3(0, 0, 0);
++@@ -380,10 +543,11 @@ export class BotcraftPhysics implements IPhysics {
++ 
++           let fluidHeight = 0.0;
++           const blockAbv = world.getBlock(blockPos.offset(0, 1, 0));
++-          if ((blockAbv != null && waterCond(blockAbv) && waterRes) || (lavaCond(blockAbv) && lavaRes)) {
+++          if ((waterCond(blockAbv) && waterRes) || (lavaCond(blockAbv) && lavaRes)) {
++             fluidHeight = 1.0;
++           } else {
++-            fluidHeight = this.getLiquidHeightPcent(block);
+++            // (lava's height by its level too: it was taken as a full block)
+++            fluidHeight = this.getLiquidHeightPcent(block, lavaRes ? "lava" : "water");
++           }
++ 
++           if (fluidHeight + blockPos.y < minAABB.y) {
++@@ -416,6 +580,15 @@ export class BotcraftPhysics implements IPhysics {
++       }
++     }
++ 
+++    // (Entity.getFluidHeight, which jumping and swimming in shallow fluids read)
+++    if (water) {
+++      player.waterHeight = fluidRelativeHeight;
+++      // (Entity.updateInWaterStateAndDoFluidPushing: in water, a fall is over)
+++      if (player.isInWater) player.fallDistance = 0;
+++    } else {
+++      player.lavaHeight = fluidRelativeHeight;
+++    }
+++
++     if (push.norm() > 0.0) {
++       if (numPush > 0) {
++         push.scale(1.0 / numPush);
++@@ -423,8 +596,8 @@ export class BotcraftPhysics implements IPhysics {
++       if (water) {
++         push.scale(0.014);
++       } else {
++-        const worldInUltraWarm = false; // TODO: implement this (bot world relevance)
++-        push.scale(worldInUltraWarm ? 0.007 : 0.0023333333333333335);
+++        // (lava flows faster in the nether: its dimension's fast_lava, ultrawarm before)
+++        push.scale(player.ultraWarm ? 0.007 : 0.0023333333333333335);
++       }
++     }
++     const pushNorm = push.norm();
++@@ -440,7 +613,9 @@ export class BotcraftPhysics implements IPhysics {
++   }
++ 
++   getFlow(block: Block, world: World) {
++-    const curlevel = this.getRenderedDepth(block);
+++    // (a fluid flows by its own kind's levels only: lava's were never read)
+++    const fluid = block.type === this.lavaId ? "lava" : "water";
+++    const curlevel = this.getRenderedDepth(block, fluid);
++     const flow = new Vec3(0, 0, 0);
++     for (const [dx, dz] of [
++       [0, 1],
++@@ -449,10 +624,10 @@ export class BotcraftPhysics implements IPhysics {
++       [1, 0],
++     ]) {
++       const adjBlock = world.getBlock(block.position.offset(dx, 0, dz));
++-      const adjLevel = this.getRenderedDepth(adjBlock);
+++      const adjLevel = this.getRenderedDepth(adjBlock, fluid);
++       if (adjLevel < 0) {
++         if (adjBlock && adjBlock.boundingBox === "empty") {
++-          const adjLevel = this.getRenderedDepth(world.getBlock(block.position.offset(dx, -1, dz)));
+++          const adjLevel = this.getRenderedDepth(world.getBlock(block.position.offset(dx, -1, dz)), fluid);
++           if (adjLevel >= 0) {
++             const f = adjLevel - (curlevel - 8);
++             flow.x += dx * f;
++@@ -488,12 +663,18 @@ export class BotcraftPhysics implements IPhysics {
++     return flow.normalize();
++   }
++ 
++-  getLiquidHeightPcent(block: Block) {
++-    return 1 - (this.getRenderedDepth(block) + 1) / 9;
+++  /** The fluid's height in its block: 8/9 for a source or a falling fluid, (8 - level) / 9 for a flowing one. */
+++  getLiquidHeightPcent(block: Block, fluid: "water" | "lava" = "water") {
+++    return 1 - (this.getRenderedDepth(block, fluid) + 1) / 9;
++   }
++ 
++-  getRenderedDepth(block: Block) {
+++  getRenderedDepth(block: Block | null, fluid: "water" | "lava" = "water") {
++     if (!block) return -1;
+++    if (fluid === "lava") {
+++      if (block.type !== this.lavaId) return -1;
+++      const meta = block.metadata;
+++      return meta >= 8 ? 0 : meta;
+++    }
++     if (this.waterLike.has(block.type)) return 0;
++     if (block.getProperties().waterlogged) return 0;
++     if (block.type !== this.waterId) return -1;
++@@ -554,6 +735,8 @@ export class BotcraftPhysics implements IPhysics {
++     // player::AiStep
++     {
++       player.flyJumpTriggerTime = Math.max(0, player.flyJumpTriggerTime - 1);
+++      // (Player.aiStep: no fall while flying — not a passenger here: on a vehicle this tick does not run)
+++      if (player.flying) player.fallDistance = 0;
++     }
++ 
++     // livingEntity::AiStep
++@@ -604,6 +787,9 @@ export class BotcraftPhysics implements IPhysics {
++         /* player->SetDataSharedFlagsIdImpl(EntitySharedFlagsId::FallFlying, false); */ player.fallFlying = false;
++       }
++ 
+++      // LivingEntity.aiStep -> applyEffectsFromBlocks (1.21.2+, after travel): the block stepped on
+++      if (!this.verLessThan("1.21.2")) this.stepOnBlock(player, world);
+++
++       player.onClimbable = this.isInClimbable(player, world);
++     } // !livingplayer::AiStep
++ 
++@@ -633,15 +819,16 @@ export class BotcraftPhysics implements IPhysics {
++   private inputsToCrouch(ctx: EPhysicsCtx, heading: Heading, world: World) {
++     const player = ctx.state as PlayerState;
++     if (this.verGreaterThan("1.13.2")) {
++-      const sneakBb = getCollider(PlayerPoses.SNEAKING, player.pos);
++-      const standBb = getCollider(PlayerPoses.STANDING, player.pos);
+++      const sneakBb = getCollider(PlayerPoses.SNEAKING, player.pos, player.scale);
+++      const standBb = getCollider(PlayerPoses.STANDING, player.pos, player.scale);
++       sneakBb.expand(-1e-7, -1e-7, -1e-7);
++       standBb.expand(-1e-7, -1e-7, -1e-7);
+++      const collision = this.collisionContextOf(player);
++ 
++       player.crouching =
++         !this.isSwimmingAndNotFlying(ctx, world) &&
++-        this.worldIsFree(world, sneakBb, true) &&
++-        (player.prevControl.sneak || !this.worldIsFree(world, standBb, true));
+++        this.worldIsFree(world, sneakBb, true, collision) &&
+++        (player.prevControl.sneak || !this.worldIsFree(world, standBb, true, collision));
++     } else {
++       player.crouching = !this.isSwimmingAndNotFlying(ctx, world) && player.prevControl.sneak;
++     }
++@@ -653,11 +840,8 @@ export class BotcraftPhysics implements IPhysics {
++ 
++     // Handle post-1.21.3 sprinting conditions
++     if (this.verGreaterThan("1.21.3")) {
++-      // TODO: just use stored blindness effect.
++-      const hasBlindness = this.getEffectLevel(CheapEffects.BLINDNESS, player.effects) > 0;
++-
++       // Stop sprinting when crouching fix in 1.21.4+
++-      if (hasBlindness || isMovingSlowly) {
+++      if (player.blindness > 0 || isMovingSlowly) {
++         this.setSprinting(ctx, false);
++       }
++     }
++@@ -672,7 +856,9 @@ export class BotcraftPhysics implements IPhysics {
++         sneakCoefficient = 0.3 + player.swiftSneak * 0.15;
++         sneakCoefficient = Math.min(Math.max(0.0, sneakCoefficient), 1.0);
++       } else {
++-        sneakCoefficient = player.attributes?.sneakingSpeed?.value ?? 0.3; // TODO: this shouldn't be happening!
+++        // (the minecraft:sneaking_speed attribute, Swift Sneak's modifiers included; without the server's, its base
+++        // 0.3 and Swift Sneak's +0.15 a level)
+++        sneakCoefficient = this.attributeValue(player, "sneakingSpeed", Math.min(Math.max(0.0, 0.3 + player.swiftSneak * 0.15), 1.0));
++       }
++       heading.forward *= sneakCoefficient;
++       heading.strafe *= sneakCoefficient;
++@@ -819,23 +1005,14 @@ export class BotcraftPhysics implements IPhysics {
++    */
++   setSprinting(ctx: EPhysicsCtx, value: boolean) {
++     const player = ctx.state as PlayerState;
++-    let attr = player.attributes[this.movementSpeedAttribute];
++-    if (attr != null) attributes.deleteAttributeModifier(attr, ctx.worldSettings.sprintingUUID);
++-    attr = attributes.createAttributeValue(ctx.worldSettings.playerSpeed);
++-    if (value) {
++-      attributes.addAttributeModifier(attr, {
++-        uuid: ctx.worldSettings.sprintingUUID,
++-        amount: ctx.worldSettings.sprintSpeed,
++-        operation: 2,
++-      });
++-    }
+++    // (the sprint's speed is getMovementSpeedAttribute's local modifier: the server's attribute — mineflayer's own object
+++    // — is left as the server sent it. It was replaced by a bare 0.1 one here, which lost every server modifier.)
++ 
++     // potential deviation from vanilla.
++     // if (value != player.sprinting) {
++     //   player.sprintTriggerTime = ctx.worldSettings.sprintTimeTriggerCooldown;
++     // }
++ 
++-    player.attributes[this.movementSpeedAttribute] = attr;
++     player.sprinting = value;
++   }
++ 
++@@ -891,18 +1068,36 @@ export class BotcraftPhysics implements IPhysics {
++     if (entity instanceof PlayerState) {
++       const player = entity as PlayerState;
++ 
++-      if (!player.control.jump) {
+++      if (!player.control.jump || player.flying) {
+++        // (LivingEntity.aiStep: not jumping, or not affected by fluids — flying —, resets the jump delay)
++         player.jumpTicks = 0;
++         return;
++       }
++ 
++-      if (player.flying) {
++-        return;
+++      let groundJump: boolean;
+++      if (this.verGreaterThan("1.15.2")) {
+++        // LivingEntity.aiStep (1.16+): swim up in a fluid deeper than the jump threshold or when off the ground; in
+++        // thin water or shallow lava on the ground, a normal jump
+++        const fluidHeight = player.isInLava ? player.lavaHeight : player.waterHeight;
+++        const inWater = player.isInWater && fluidHeight > 0;
+++        const threshold = player.eyeHeight < 0.4 ? 0.0 : 0.4; // Entity.getFluidJumpThreshold
+++        if (inWater && (!player.onGround || fluidHeight > threshold)) {
+++          player.vel.y += 0.03999999910593033; // jumpInLiquid
+++          groundJump = false;
+++        } else if (player.isInLava && (!player.onGround || player.lavaHeight > threshold)) {
+++          player.vel.y += 0.03999999910593033;
+++          groundJump = false;
+++        } else {
+++          groundJump = (player.onGround || (inWater && fluidHeight <= threshold)) && player.jumpTicks === 0;
+++        }
+++      } else if (player.isInWater || player.isInLava) {
+++        player.vel.y += 0.03999999910593033; // magic number
+++        groundJump = false;
+++      } else {
+++        groundJump = player.onGround && player.jumpTicks === 0;
++       }
++ 
++-      if (player.isInWater || player.isInLava) {
++-        player.vel.y += 0.03999999910593033; // magic number
++-      } else if (player.onGround && player.jumpTicks === 0) {
+++      if (groundJump) {
++         const blockJumpFactor = this.getBlockJumpFactor(player, world, worldSettings);
++         const jumpBoost = Math.fround(0.1 * player.jumpBoost); // in mineflayer, level 1 is 1, not 0.
++ 
++@@ -918,7 +1113,7 @@ export class BotcraftPhysics implements IPhysics {
++             player.vel.z += offsetZ
++           }
++         } else {
++-          const value = Math.fround(entity.attributes[this.jumpStrengthAttribute]?.value ?? Math.fround(0.42));
+++          const value = Math.fround(this.attributeValue(player, "jumpStrength", Math.fround(0.42)));
++           const jumpPower = Math.fround(value * Math.fround(blockJumpFactor) + jumpBoost);
++           if (jumpPower > 1e-5) {
++             player.vel.y = Math.max(jumpPower, player.vel.y);
++@@ -959,10 +1154,83 @@ export class BotcraftPhysics implements IPhysics {
++   }
++ 
++   private getBlockBelowAffectingMovement(entity: IEntityState, world: World) {
++-    if (entity.supportingBlockPos != null) {
++-      return entity.supportingBlockPos //.offset(0, -0.500001, 0);
++-    } else {
++-      return entity.pos.offset(0, -0.500001, 0);
+++    return this.getOnPos(entity, world, 0.500001);
+++  }
+++
+++  /**
+++   * Entity.getOnPos: the supporting block's column at `offset` under the feet — the supporting block itself for a
+++   * fence (offset up to 0.5), a wall or a fence gate —, or the block at `offset` under the feet without one. (The
+++   * supporting block was taken whatever the offset: friction and speed factors under a slab were the slab's.)
+++   */
+++  private getOnPos(entity: IEntityState, world: World, offset: number): Vec3 {
+++    const support = entity.supportingBlockPos;
+++    if (support == null) return new Vec3(Math.floor(entity.pos.x), Math.floor(entity.pos.y - offset), Math.floor(entity.pos.z));
+++    if (!(offset > 1e-5)) return support;
+++    const type = world.getBlock(support)?.type;
+++    if (type != null && ((offset <= 0.5 && this.fenceIds.has(type)) || this.wallLikeIds.has(type))) return support;
+++    return new Vec3(support.x, Math.floor(entity.pos.y - offset), support.z);
+++  }
+++
+++  /**
+++   * Soul Speed's location effect (1.21+, enchantment/soul_speed.json, location_changed): it starts on a soul speed block
+++   * (the block below that affects the movement), out of a vehicle (this tick does not run on one) and of an elytra
+++   * flight, and stays on while in the air. A vanilla server applies it as attribute modifiers, which it sends: the state
+++   * is only read when the server sends none (single player's server).
+++   */
+++  private updateSoulSpeed(player: PlayerState, world: World) {
+++    if (player.soulSpeed <= 0 || player.fallFlying || this.verLessThan("1.21")) {
+++      player.soulSpeedActive = false;
+++      return;
+++    }
+++    const type = world.getBlock(this.getBlockBelowAffectingMovement(player, world))?.type;
+++    const onSoulSpeedBlock = type != null && (type === this.soulsandId || type === this.soulsoilId);
+++    player.soulSpeedActive = onSoulSpeedBlock || (player.soulSpeedActive && !player.onGround);
+++  }
+++
+++  /** Block.getSpeedFactor: soul sand (unless Soul Speed, before 1.21) and honey slow a walker down. */
+++  private getSpeedFactorOf(type: number | undefined, soulSpeed: number): number {
+++    if (type == null) return 1.0;
+++    if (type === this.honeyblockId) return 0.4;
+++    if (type === this.soulsandId && (soulSpeed === 0 || !this.verLessThan("1.21"))) return 0.4;
+++    return 1.0;
+++  }
+++
+++  /**
+++   * Entity.getBlockSpeedFactor (1.16+), with LivingEntity's movement efficiency (1.21+): the block at the feet, but in
+++   * water or a bubble column; else, at 1, the block below that affects the movement. Then lerped to 1 by the
+++   * minecraft:movement_efficiency attribute (Soul Speed's, from 1.21: 0 by default).
+++   */
+++  private getBlockSpeedFactor(player: PlayerState, world: World): number {
+++    let factor = 1.0;
+++    if (this.verGreaterThan("1.15.2")) {
+++      const feet = world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z));
+++      const feetType = feet?.type;
+++      factor = this.getSpeedFactorOf(feetType, player.soulSpeed);
+++      if (feetType !== this.waterId && feetType !== this.bubblecolumnId && factor === 1.0) {
+++        factor = this.getSpeedFactorOf(world.getBlock(this.getBlockBelowAffectingMovement(player, world))?.type, player.soulSpeed);
+++      }
+++    }
+++    if (this.verGreaterThan("1.20.6")) {
+++      // (without the server's: Soul Speed's +1 while its location effect is active)
+++      const efficiency = this.attributeValue(player, "movementEfficiency", player.soulSpeedActive ? 1 : 0);
+++      factor = Math.fround(factor + efficiency * (1 - factor));
+++    }
+++    return factor;
+++  }
+++
+++  /**
+++   * Block.stepOn for the block the player stands on: a slime block slows a walker that is not bouncing (|vel.y| < 0.1)
+++   * nor sneaking (SlimeBlock.stepOn).
+++   */
+++  private stepOnBlock(player: PlayerState, world: World) {
+++    if (!player.onGround || player.control.sneak) return;
+++    const block = world.getBlock(this.getOnPos(player, world, 0.2));
+++    if (block?.type !== this.slimeBlockId) return;
+++    const dy = Math.abs(player.vel.y);
+++    if (dy < 0.1) {
+++      const factor = 0.4 + dy * 0.2;
+++      player.vel.x *= factor;
+++      player.vel.z *= factor;
++     }
++   }
++ 
++@@ -973,57 +1241,41 @@ export class BotcraftPhysics implements IPhysics {
++    */
++  getMovementSpeedAttribute(entity: EPhysicsCtx) {
++     const isSprinting = entity.state instanceof PlayerState && entity.state.sprinting;
++-    let attribute;
++-    
++-    // In 1.21+, this should map to 'minecraft:movement_speed'
++-    if (entity.state.attributes && entity.state.attributes[this.movementSpeedAttribute]) {
++-      attribute = entity.state.attributes[this.movementSpeedAttribute];
+++    const server = this.findAttribute(entity.state, "movementSpeed");
+++    let modifiers: { uuid: string; amount: number; operation: number }[];
+++    let base: number;
+++    if (server) {
+++      // The server's attribute as it sent it — its base, Speed, Slowness, Soul Speed, items… —, but for its sprint
+++      // modifier, which follows the server's idea of the sprint: the local sprint's replaces it, as on a vanilla client
+++      // (LivingEntity.setSprinting).
+++      base = server.value;
+++      modifiers = (server.modifiers ?? []).filter((modifier) => !isSprintModifier(modifier));
++     } else {
++-      // Create fallback if server hasn't sent it
++-      attribute = attributes.createAttributeValue(Math.fround(entity.worldSettings.playerSpeed));
++-    }
++-
++-    // --- SPRINTING ---
++-    attribute = attributes.deleteAttributeModifier(attribute, entity.worldSettings.sprintingUUID);
++-    if (isSprinting) {
++-      attribute = attributes.addAttributeModifier(attribute, {
++-        uuid: entity.worldSettings.sprintingUUID,
++-        // Math.fround(0.3) perfectly resolves to 0.30000001192092896
++-        amount: Math.fround(0.3), 
++-        operation: 2,
++-      });
++-    }
++-
++-    // --- SPEED EFFECT ---
++-    const SPEED_UUID = "91AEAA56-376B-4498-935B-2F7F68070635";
++-    attribute = attributes.deleteAttributeModifier(attribute, SPEED_UUID);
++-    
++-    const speedLevel = this.getEffectLevel(CheapEffects.SPEED, entity.state.effects);
++-    if (speedLevel > 0) {
++-      attribute = attributes.addAttributeModifier(attribute, {
++-        uuid: SPEED_UUID,
+++      // None from the server (single player's sends none): the base, and the effects' modifiers as vanilla's.
+++      base = Math.fround(entity.worldSettings.playerSpeed);
+++      modifiers = [];
+++      const speedLevel = this.getEffectLevel(CheapEffects.SPEED, entity.state.effects);
+++      if (speedLevel > 0) {
++         // Truncate the 0.2 first, then multiply, then truncate again (how Java float math works)
++-        amount: Math.fround(Math.fround(0.2) * speedLevel),
++-        operation: 2,
++-      });
+++        modifiers.push({ uuid: "minecraft:effect.speed", amount: Math.fround(Math.fround(0.2) * speedLevel), operation: 2 });
+++      }
+++      const slownessLevel = this.getEffectLevel(CheapEffects.SLOWNESS, entity.state.effects);
+++      if (slownessLevel > 0) {
+++        modifiers.push({ uuid: "minecraft:effect.slowness", amount: Math.fround(Math.fround(-0.15) * slownessLevel), operation: 2 });
+++      }
+++      const player = entity.state as PlayerState;
+++      if (player.soulSpeedActive) {
+++        // (Soul Speed's location effect: +0.0405, +0.0105 a level above the first)
+++        modifiers.push({ uuid: "minecraft:enchantment.soul_speed", amount: Math.fround(0.0405 + 0.0105 * (player.soulSpeed - 1)), operation: 0 });
+++      }
++     }
++-
++-    // --- SLOWNESS EFFECT ---
++-    const SLOWNESS_UUID = "7107DE5E-7CE8-4030-940E-514C1F160890";
++-    attribute = attributes.deleteAttributeModifier(attribute, SLOWNESS_UUID);
++-    
++-    const slownessLevel = this.getEffectLevel(CheapEffects.SLOWNESS, entity.state.effects);
++-    if (slownessLevel > 0) {
++-      attribute = attributes.addAttributeModifier(attribute, {
++-        uuid: SLOWNESS_UUID,
++-        amount: Math.fround(Math.fround(-0.15) * slownessLevel),
++-        operation: 2,
++-      });
+++    if (isSprinting) {
+++      // Math.fround(0.3) perfectly resolves to 0.30000001192092896
+++      modifiers.push({ uuid: "minecraft:sprinting", amount: Math.fround(0.3), operation: 2 });
++     }
++-
+++    const range = (this.data.attributesByName as any)?.movementSpeed ?? ATTRIBUTE_RANGES.movementSpeed;
++     // Calculate the final speed and cast the entire result to a 32-bit float
++-    const attributeSpeed = Math.fround(attributes.getAttributeValue(attribute));
++-    return attributeSpeed;
+++    return Math.fround(attributes.sanitizeAttributeValue(attributes.getAttributeValue({ value: base, modifiers }), range));
++   }
++ 
++   /**
++@@ -1038,12 +1290,17 @@ export class BotcraftPhysics implements IPhysics {
++       const goingDown = player.vel.y <= 0.0;
++       const hasSlowFalling = player.slowFalling > 0;
++ 
+++      // (the movement speed attribute's value this tick, which the camera's field of view reads too)
+++      player.movementSpeed = this.getMovementSpeedAttribute(ctx);
+++
++       // named drag in botcraft. That seems incorrect. Not sure yet.
++       let gravity: number;
++       if (this.verLessThan("1.20.5")) {
++         gravity = goingDown && hasSlowFalling ? 0.01 : ctx.gravity;
++       } else {
++-        gravity = goingDown && hasSlowFalling ? Math.min(0.01, ctx.gravity) : ctx.gravity;
+++        // (LivingEntity.getEffectiveGravity: the minecraft:gravity attribute the server sends)
+++        const baseGravity = this.attributeValue(player, "gravity", ctx.gravity);
+++        gravity = goingDown && hasSlowFalling ? Math.min(0.01, baseGravity) : baseGravity;
++       }
++ 
++       if (player.isInWater && !player.flying) {
++@@ -1055,7 +1312,9 @@ export class BotcraftPhysics implements IPhysics {
++           const depthStrider = player.depthStrider;
++           depthStriderMult = Math.min(depthStrider, 3) / 3;
++         } else {
++-          depthStriderMult = player.attributes[this.waterMovementEfficiencyAttribute]?.value ?? 0; // random value as default
+++          // (minecraft:water_movement_efficiency, Depth Strider's modifiers included: 0 by default; without the server's,
+++          // Depth Strider's +0.33333334 a level)
+++          depthStriderMult = this.attributeValue(player, "waterMovementEfficiency", Math.min(1, Math.fround(0.33333334 * player.depthStrider)));
++         }
++ 
++         if (!player.onGround) {
++@@ -1106,20 +1365,41 @@ export class BotcraftPhysics implements IPhysics {
++         const bb = player.getBB().expand(-1e-7, -1e-7, -1e-7);
++         bb.translate(0, 0.6000000238418579 - player.pos.y + initY, 0);
++         bb.translateVec(player.vel);
++-        if (player.isCollidedHorizontally && this.worldIsFree(world, bb, false)) {
+++        if (player.isCollidedHorizontally && this.worldIsFree(world, bb, false, this.collisionContextOf(player))) {
++           player.vel.y = ctx.worldSettings.outOfLiquidImpulse;
++         }
++       } else if (player.isInLava && !player.flying) {
++         const initY = player.pos.y;
++         this.applyInputs(0.02, player);
++         this.applyMovement(ctx, world);
++-        player.vel.scale(0.5);
++-        player.vel.y -= ctx.lavaGravity;
+++        if (this.verGreaterThan("1.15.2")) {
+++          // LivingEntity.travelInLava (1.16+): in shallow lava (no deeper than the jump threshold) the water-like drag
+++          // and fall, else half the speed; then a quarter of gravity
+++          const threshold = player.eyeHeight < 0.4 ? 0.0 : 0.4;
+++          if (player.lavaHeight <= threshold) {
+++            player.vel.x *= 0.5;
+++            player.vel.y *= 0.800000011920929;
+++            player.vel.z *= 0.5;
+++            // (LivingEntity.getFluidFallingAdjustedMovement)
+++            if (gravity !== 0.0 && !player.sprinting) {
+++              player.vel.y =
+++                goingDown && Math.abs(player.vel.y - 0.005) >= 0.003 && Math.abs(player.vel.y - gravity / 16.0) < 0.003
+++                  ? -0.003
+++                  : player.vel.y - gravity / 16.0;
+++            }
+++          } else {
+++            player.vel.scale(0.5);
+++          }
+++          if (gravity !== 0.0) player.vel.y -= gravity / 4.0;
+++        } else {
+++          player.vel.scale(0.5);
+++          player.vel.y -= ctx.lavaGravity;
+++        }
++ 
++         const bb = player.getBB().expand(-1e-7, -1e-7, -1e-7);
++         bb.translate(0, 0.6000000238418579 - player.pos.y + initY, 0); // Math.fround(0.60)
++         bb.translateVec(player.vel);
++-        if (player.isCollidedHorizontally && this.worldIsFree(world, bb, false)) {
+++        if (player.isCollidedHorizontally && this.worldIsFree(world, bb, false, this.collisionContextOf(player))) {
++           player.vel.y = ctx.worldSettings.outOfLiquidImpulse;
++         }
++       }
++@@ -1191,20 +1471,23 @@ export class BotcraftPhysics implements IPhysics {
++ 
++         if (player.onClimbable) {
++           // LivingEntity::handleOnClimbable
+++          player.fallDistance = 0;
++           player.vel.x = math.clamp(-0.15000000596046448, player.vel.x, 0.15000000596046448); // Math.fround(0.15)
++           player.vel.z = math.clamp(-0.15000000596046448, player.vel.z, 0.15000000596046448); // Math.fround(0.15)
++           player.vel.y = Math.max(-0.15000000596046448, player.vel.y); // Math.fround(0.15)
++-          const feetBlock = world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z));
++-          if (feetBlock && (this.scaffoldId === feetBlock.type) !== player.control.sneak) {
++-            player.vel.y = 0.0;
+++          // (sneaking holds the player on a ladder, not in scaffolding, through which sneaking goes down; in scaffolding
+++          // the player stands on the top of the one below, its collision shape)
+++          if (player.vel.y < 0.0 && player.control.sneak) {
+++            const feetBlock = world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z));
+++            if (feetBlock?.type !== this.scaffoldId) player.vel.y = 0.0;
++           }
++         }
++ 
++         this.applyMovement(ctx, world);
++ 
++-        // if colliding and in climbable, go up.
++-        if ((player.isCollidedHorizontally || player.control.jump) && player.onClimbable) {
++-          // TODO: or in powder with leather boots.
+++        // if colliding and in climbable, go up — or in powder snow with leather boots (the feet's block before 1.21.2,
+++        // last tick's powder snow since)
+++        if ((player.isCollidedHorizontally || player.control.jump) && (player.onClimbable || (player.leatherBoots && this.inPowderSnowForClimbing(player, world)))) {
++           player.vel.y = 0.2;
++         }
++ 
++@@ -1249,34 +1532,40 @@ export class BotcraftPhysics implements IPhysics {
++ 
++     let maxUpStep = ctx.stepHeight;
++     if (!this.verLessThan("1.20.5")) {
++-      maxUpStep = player.attributes[this.stepHeightAttribute]?.value ?? ctx.stepHeight;
+++      maxUpStep = this.attributeValue(player, "stepHeight", ctx.stepHeight);
++     }
++ 
+++    // (the collision context of this move: scaffolding and powder snow take their shapes from it)
+++    const collision = this.collisionContextOf(player);
+++
++     // const playerAABB = player.getBB();
++-    if (!player.flying && movement.y <= 0.0 && player.control.sneak && player.onGround) {
++-      // Player::maybeBackOffFromEdge
+++    if (!player.flying && movement.y <= 0.0 && player.control.sneak && this.isAboveGround(player, world, maxUpStep, collision)) {
+++      // Player::maybeBackOffFromEdge: shorten each axis, then both together (a diagonal into a corner or a notch),
+++      // by 0.05 while the player could fall there
++       const step = 0.05;
+++      const stepX = Math.sign(movement.x) * step;
+++      const stepZ = Math.sign(movement.z) * step;
+++      const canFall = (x: number, z: number) => this.canFallAtLeast(player, world, x, z, maxUpStep, collision);
++ 
++-      // for readability.
++-      const prepare = (x: number, y: number, z: number) => {
++-        const bb = player.getBB().translate(x, y, z);
++-        bb.expand(-1e-7, -1e-7, -1e-7);
++-        return bb;
++-      };
++-
++-      while (movement.x != 0.0 && this.worldIsFree(world, prepare(movement.x, -maxUpStep, 0), true)) {
++-        // console.log('x', movement.x, step, this.worldIsFree(world, prepare(movement.x, -maxUpStep, 0), true))
++-        movement.x = movement.x < step && movement.x >= -step ? 0.0 : movement.x > 0.0 ? movement.x - step : movement.x + step;
+++      while (movement.x != 0.0 && canFall(movement.x, 0)) {
+++        if (Math.abs(movement.x) <= step) {
+++          movement.x = 0.0;
+++          break;
+++        }
+++        movement.x -= stepX;
++       }
++ 
++-      while (movement.z != 0.0 && this.worldIsFree(world, prepare(0, -maxUpStep, movement.z), true)) {
++-        movement.z = movement.z < step && movement.z >= -step ? 0.0 : movement.z > 0.0 ? movement.z - step : movement.z + step;
+++      while (movement.z != 0.0 && canFall(0, movement.z)) {
+++        if (Math.abs(movement.z) <= step) {
+++          movement.z = 0.0;
+++          break;
+++        }
+++        movement.z -= stepZ;
++       }
++ 
++-      // this code is almost certainly bugged, but it works right now so hey we take it.
++-      while ((movement.x != 0.0 && movement.z != 0.0 && prepare(movement.x, -maxUpStep, movement.z), false)) {
++-        movement.x = movement.x < step && movement.x >= -step ? 0.0 : movement.x > 0.0 ? movement.x - step : movement.x + step;
++-        movement.z = movement.z < step && movement.z >= -step ? 0.0 : movement.z > 0.0 ? movement.z - step : movement.z + step;
+++      while (movement.x != 0.0 && movement.z != 0.0 && canFall(movement.x, movement.z)) {
+++        movement.x = Math.abs(movement.x) <= step ? 0.0 : movement.x - stepX;
+++        movement.z = Math.abs(movement.z) <= step ? 0.0 : movement.z - stepZ;
++       }
++     }
++ 
++@@ -1289,7 +1578,7 @@ export class BotcraftPhysics implements IPhysics {
++       const hDist = (vec: Vec3) => Math.sqrt(vec.x * vec.x + vec.z * vec.z);
++       // const entityCollisions = world.getEntityCollisions(player, playerAABB.expand(movement));
++ 
++-      let newMovement = movement.norm() ** 2 === 0 ? movement : this.collideBoundingBox(world, playerAABB, movement);
+++      let newMovement = movement.norm() ** 2 === 0 ? movement : this.collideBoundingBox(world, playerAABB, movement, [], collision);
++ 
++ 
++       const collisionX = Math.abs(movement.x - newMovement.x) > 1e-7;
++@@ -1304,6 +1593,8 @@ export class BotcraftPhysics implements IPhysics {
++           world,
++           playerAABB,
++           new Vec3(movement.x, maxUpStep, movement.z),
+++          [],
+++          collision,
++         );
++ 
++         const expand = playerAABB.expandTowardsCoords(movement.x, 0, movement.z)
++@@ -1311,6 +1602,8 @@ export class BotcraftPhysics implements IPhysics {
++           world,
++           expand,
++           new Vec3(0, maxUpStep, 0),
+++          [],
+++          collision,
++         );
++ 
++         if (stepOnlyMovement.y < maxUpStep) {
++@@ -1319,6 +1612,8 @@ export class BotcraftPhysics implements IPhysics {
++ 
++             playerAABB.move(stepOnlyMovement),
++             new Vec3(movement.x, 0, movement.z),
+++            [],
+++            collision,
++           ).add(stepOnlyMovement);
++ 
++           if (hDist(adjustedStepUp) > hDist(stepUpMovement)) {
++@@ -1332,6 +1627,8 @@ export class BotcraftPhysics implements IPhysics {
++               world,
++               playerAABB.move(stepUpMovement),
++               new Vec3(0, -stepUpMovement.y + movement.y, 0),
+++              [],
+++              collision,
++             )
++           );
++         }
++@@ -1378,13 +1675,15 @@ export class BotcraftPhysics implements IPhysics {
++           player.pos.y + 1,
++           player.pos.z + halfWidth
++         );
++-        const supportingBlockPos = this.getSupportingBlockPos(world, feetSliceAABB);
+++        // (the context at the new position, as Level.findSupportingBlock's)
+++        const supportCollision = this.collisionContextOf(player);
+++        const supportingBlockPos = this.getSupportingBlockPos(world, feetSliceAABB, supportCollision);
++         // console.log("sBlockPos", feetSliceAABB, supportingBlockPos);
++         if (supportingBlockPos != null || player.onGroundWithoutSupportingBlock) {
++           player.supportingBlockPos = supportingBlockPos;
++         } else {
++ 
++-          player.supportingBlockPos = this.getSupportingBlockPos(world, feetSliceAABB.translate(-movement.x, 0.0, -movement.z));
+++          player.supportingBlockPos = this.getSupportingBlockPos(world, feetSliceAABB.translate(-movement.x, 0.0, -movement.z), supportCollision);
++         }
++ 
++         if (!player.onGround && player.supportingBlockPos != null) {
++@@ -1399,6 +1698,10 @@ export class BotcraftPhysics implements IPhysics {
++       }
++     }
++ 
+++    // Entity.checkFallDamage: the fall grows while moving down out of water, and ends on the ground
+++    if (!player.isInWater && movement.y < 0.0) player.fallDistance = (player.fallDistance ?? 0) - movement.y;
+++    if (player.onGround) player.fallDistance = 0;
+++
++     // update speeds
++     if (collisionX) {
++       player.vel.x = 0.0;
++@@ -1407,22 +1710,22 @@ export class BotcraftPhysics implements IPhysics {
++       player.vel.z = 0.0;
++     }
++     if (collisionY) {
++-      if (player.control.sneak) {
+++      // Block.updateEntityMovementAfterFallOn of the block under the feet (getOnPosLegacy): a slime block or a bed
+++      // (any colour) bounces a falling player back up, unless sneaking; any other block stops the vertical speed
+++      const blockBelow = world.getBlock(this.getOnPos(player, world, 0.2));
+++      const type = blockBelow?.type;
+++      const bouncy = !player.control.sneak && type != null && (type === this.slimeBlockId || this.bedIds.has(type));
+++      if (!bouncy) {
++         player.vel.y = 0.0;
++-      } else {
++-        const blockBelow = world.getBlock(player.pos.offset(0, -0.2, 0));
++-        let newSpeed = 0.0;
++-        if (blockBelow != null) {
++-          if (this.slimeBlockId === blockBelow.type) {
++-            newSpeed = -player.vel.y;
++-          } else if (this.bedId === blockBelow.type) {
++-            newSpeed = player.vel.y * -0.66;
++-          }
++-        }
++-        player.vel.y = newSpeed;
+++      } else if (player.vel.y < 0.0) {
+++        // (bounceUp: only when falling, the vertical speed left as it is otherwise)
+++        player.vel.y = type === this.slimeBlockId ? -player.vel.y : -player.vel.y * ctx.worldSettings.bedBounce;
++       }
++     }
++ 
+++    // (Block.stepOn before 1.21.2, in Entity.move; since, after travel: localPlayerAIStep)
+++    if (this.verLessThan("1.21.2")) this.stepOnBlock(player, world);
+++
++     // Vanilla refreshes water contact here, before travel applies friction, except in 1.21.4.
++     // https://github.com/GrimAnticheat/Grim/blob/2fe3b3e5ab9bd4ea692d712712645cf38209378b/common/src/main/java/ac/grim/grimac/predictionengine/movementtick/MovementTicker.java#L172-L184
++     if (!player.isInWater && this.data.version.minecraftVersion !== "1.21.4") this.fluidPhysics(ctx, world, true);
++@@ -1432,28 +1735,41 @@ export class BotcraftPhysics implements IPhysics {
++       this.checkInsideBlocks(player, world, ctx.worldSettings);
++     }
++ 
++-    let blockSpeedFactor = 1.0;
++-    if (this.verGreaterThan("1.15.2") && this.verLessThan("1.21")) {
++-      const soulSpeed = player.soulSpeed;
++-      const feetBlock = world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z));
++-      if (feetBlock && (this.honeyblockId === feetBlock.type || (this.soulsandId === feetBlock.type && soulSpeed === 0))) {
++-        blockSpeedFactor = 0.4;
++-      }
++-      if (blockSpeedFactor === 1.0) {
++-        const blockBelow = world.getBlock(this.getBlockBelowAffectingMovement(player, world));
++-        if (blockBelow && (this.honeyblockId === blockBelow.type || (this.soulsandId === blockBelow.type && soulSpeed === 0))) {
++-          blockSpeedFactor = 0.4;
++-        }
++-      }
+++    // (soul sand and honey slow down in 1.21+ too: the factor was computed up to 1.20.6 only, and its movement
+++    // efficiency defaulted to 1 — no slowdown at all — where vanilla's is 0)
+++    const blockSpeedFactor = this.getBlockSpeedFactor(player, world);
+++    player.vel.x *= blockSpeedFactor;
+++    player.vel.z *= blockSpeedFactor;
+++  }
+++
+++  /** Player.isAboveGround: on the ground, or less than a step above it (fall distance included). */
+++  private isAboveGround(player: PlayerState, world: World, maxUpStep: number, collision: CollisionContext): boolean {
+++    if (player.onGround) return true;
+++    const fallDistance = player.fallDistance ?? 0;
+++    if (!(fallDistance < maxUpStep)) return false;
+++    if (this.verLessThan("1.21.2")) {
+++      return !this.worldIsFree(world, player.getBB().translate(0, fallDistance - maxUpStep, 0), true, collision);
++     }
+++    return !this.canFallAtLeast(player, world, 0, 0, maxUpStep - fallDistance, collision);
+++  }
++ 
++-    if (this.verGreaterThan("1.20.6")) {
++-      const factor = player.attributes[this.movementEfficiencyAttribute]?.value ?? 1
++-      blockSpeedFactor = blockSpeedFactor + factor * (1 - blockSpeedFactor);
+++  /**
+++   * Player.canFallAtLeast (1.21.2+): nothing under the feet, moved by (x, z), down to `depth` — a slab of the box's
+++   * footprint under its bottom. Before 1.21.2, the whole box moved by (x, -depth, z) is free.
+++   */
+++  private canFallAtLeast(player: PlayerState, world: World, x: number, z: number, depth: number, collision: CollisionContext): boolean {
+++    const bb = player.getBB();
+++    if (this.verLessThan("1.21.2")) {
+++      return this.worldIsFree(world, bb.translate(x, -depth, z).expand(-1e-7, -1e-7, -1e-7), true, collision);
++     }
+++    const below = new AABB(bb.minX + 1e-7 + x, bb.minY - depth - 1e-7, bb.minZ + 1e-7 + z, bb.maxX - 1e-7 + x, bb.minY, bb.maxZ - 1e-7 + z);
+++    return this.worldIsFree(world, below, true, collision);
+++  }
++ 
++-    player.vel.x *= blockSpeedFactor;
++-    player.vel.z *= blockSpeedFactor;
+++  /** Climbing powder snow (with leather boots): the feet in it before 1.21.2, last tick in it since (wasInPowderSnow). */
+++  private inPowderSnowForClimbing(player: PlayerState, world: World): boolean {
+++    if (!this.verLessThan("1.21.2")) return player.wasInPowderSnow;
+++    return world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z))?.type === this.powderSnowId;
++   }
++ 
++   // localPlayer.java
++@@ -1553,22 +1869,25 @@ export class BotcraftPhysics implements IPhysics {
++             player.stuckSpeedMultiplier = new Vec3(0.800000011920929, 0.75, 0.800000011920929); // magic number
++           } else if (this.powderSnowId === block.type) {
++             // PowderSnowBlock::entityInside
+++            player.isInPowderSnow = true;
++             const feetBlock = world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z));
++             if (feetBlock && this.powderSnowId === feetBlock.type) {
++               player.stuckSpeedMultiplier = new Vec3(0.8999999761581421, 1.5, 0.8999999761581421);
++             }
++           }
+++          // (Entity.makeStuckInBlock: a cobweb, a berry bush or powder snow ends a fall)
+++          if (player.stuckSpeedMultiplier.x !== 0) player.fallDistance = 0;
++         }
++       }
++     }
++   }
++ 
++-  collideBoundingBox(world: World, bb: AABB, movement: Vec3, colliders: AABB[] = []): Vec3 {
+++  collideBoundingBox(world: World, bb: AABB, movement: Vec3, colliders: AABB[] = [], collision?: CollisionContext): Vec3 {
++     const queryBB = bb.expandTowards(movement);
++ 
++     const combinedColliders = [...colliders];
++ 
++-    const blockCollisions = this.getSurroundingBBs(queryBB, world);
+++    const blockCollisions = this.getSurroundingBBs(queryBB, world, true, collision);
++     for (const block of blockCollisions) {
++       combinedColliders.push(block);
++     }
++@@ -1743,10 +2062,8 @@ export class BotcraftPhysics implements IPhysics {
++       inputStrength *= Math.fround(0.2);
++     }
++ 
++-    // Use flySpeed for horizontal movement when flying
++-    if (player.flying) {
++-      inputStrength *= player.flySpeed * 40;
++-    }
+++    // (flying: getOffGroundSpeed's flySpeed — the abilities' flying speed, doubled when sprinting — is the input's
+++    // strength already, as Player.getFlyingSpeed. It was multiplied again by flySpeed * 40: twice vanilla's speed.)
++ 
++     const inputVector = new Vec3(player.heading.strafe, 0, player.heading.forward);
++     const sqrNorm = inputVector.norm() ** 2;
++@@ -1773,15 +2090,22 @@ export class BotcraftPhysics implements IPhysics {
++       return false;
++     }
++ 
++-    const feetBlock = world.getBlock(new Vec3(player.pos.x, player.pos.y, player.pos.z));
++-    // TODO: if trapdoor AND below block is a ladder with the same facing property
++-    // as the trapdoor then the trapdoor is a climbable block too
++-
++-    // TODO: make climbables a set.
++-    return feetBlock != null && (this.vineId === feetBlock.type || this.ladderId === feetBlock.type || this.scaffoldId === feetBlock.type);
+++    // LivingEntity.onClimbable: the block at the feet is climbable (BlockTags.CLIMBABLE), or an open trapdoor over a
+++    // ladder facing its way (trapdoorUsableAsLadder)
+++    const feetPos = new Vec3(player.pos.x, player.pos.y, player.pos.z);
+++    const feetBlock = world.getBlock(feetPos);
+++    if (feetBlock == null) return false;
+++    if (this.climbableIds.has(feetBlock.type)) return true;
+++    if (this.trapdoorIds.has(feetBlock.type)) {
+++      const trapdoor = feetBlock.getProperties() as { open?: boolean | string; facing?: string };
+++      if (trapdoor.open !== true && trapdoor.open !== "true") return false;
+++      const below = world.getBlock(feetPos.offset(0, -1, 0));
+++      return below?.type === this.ladderId && (below.getProperties() as { facing?: string }).facing === trapdoor.facing;
+++    }
+++    return false;
++   }
++ 
++-  getSupportingBlockPos(world: World, feetSliceAABB: AABB): Vec3 | null {
+++  getSupportingBlockPos(world: World, feetSliceAABB: AABB, collision?: CollisionContext): Vec3 | null {
++     const aabb = feetSliceAABB;
++     const [minAABB, maxAABB] = aabb.minAndMaxArrays();
++     const blockPos = new Vec3(0, 0, 0);
++@@ -1791,9 +2115,12 @@ export class BotcraftPhysics implements IPhysics {
++       for (blockPos.x = Math.floor(minAABB[0]); blockPos.x <= Math.floor(maxAABB[0]); ++blockPos.x) {
++         for (blockPos.z = Math.floor(minAABB[2]); blockPos.z <= Math.floor(maxAABB[2]); ++blockPos.z) {
++           const block = world.getBlock(blockPos);
++-          if (block == null || block.boundingBox === "empty") continue;
+++          if (block == null) continue;
+++          // (scaffolding and powder snow support as their shape for this entity does: Level.findSupportingBlock)
+++          const contextual = collision ? this.contextualShapes(null, block, blockPos, collision, world) : null;
+++          if (contextual == null && block.boundingBox === "empty") continue;
++           // console.log('checking block', block.name, block.position)
++-          for (const shape of block.shapes) {
+++          for (const shape of contextual ?? block.shapes) {
++             const bb1 = AABB.fromShape(shape).translateVec(blockPos);
++             if (aabb.collides(bb1)) {
++               const distance = aabb.getCenter().distanceTo(bb1.getCenter());
++diff --git a/src/physics/info/attributes.ts b/src/physics/info/attributes.ts
++index 286c2d1ae5a5015dc1fac396c4b8116dfdedcfd9..e152a908b98fd6192026924b401ee3ba263ac56b 100644
++--- a/src/physics/info/attributes.ts
+++++ b/src/physics/info/attributes.ts
++@@ -4,17 +4,18 @@ type Attribute = {value: number, modifiers: Modifier[]}
++ 
++ 
++ export function getAttributeValue(prop: Attribute): number {
+++    const modifiers = prop.modifiers ?? [];
++     let x = prop.value;
++-    for (const mod of prop.modifiers) {
+++    for (const mod of modifiers) {
++         if (mod.operation !== 0) continue;
++         x += mod.amount;
++     }
++     let y = x;
++-    for (const mod of prop.modifiers) {
+++    for (const mod of modifiers) {
++         if (mod.operation !== 1) continue;
++         y += x * mod.amount;
++     }
++-    for (const mod of prop.modifiers) {
+++    for (const mod of modifiers) {
++         if (mod.operation !== 2) continue;
++         y += y * mod.amount;
++     }
++@@ -43,9 +44,49 @@ export function checkAttributeModifier(attributes: Attribute, uuid: string) {
++     return false;
++ }
++ 
++-export function deleteAttributeModifier(attributes: Attribute, uuid: string) {
++-    for (const modifier of attributes.modifiers) {
++-        if (modifier.uuid === uuid) attributes.modifiers.splice(attributes.modifiers.indexOf(modifier));
+++/**
+++ * The attribute without the modifiers whose id is `uuid`, as a copy: the attribute given (often the server's, which
+++ * mineflayer keeps) is never changed. (It spliced every modifier from the first match on, in the server's attribute.)
+++ */
+++export function deleteAttributeModifier(attributes: Attribute, uuid: string): Attribute {
+++    return { value: attributes.value, modifiers: attributes.modifiers.filter((modifier) => modifier.uuid !== uuid) };
+++}
+++
+++/**
+++ * The keys an attribute may be stored under in an entity's `attributes`. mineflayer stores the server's attributes under
+++ * the protocol's names, which changed across versions: `generic.movementSpeed` (1.12), `minecraft:generic.movement_speed`
+++ * (1.16), `generic.movement_speed` or `sneaking_speed` (the id mappers of 1.20.5+), `minecraft:movement_speed` (the
+++ * registry's names). The version's own name (its attributes data) first, then the other spellings.
+++ * @param name the attribute's camelCase name in minecraft-data (movementSpeed, sneakingSpeed…)
+++ */
+++export function attributeKeys(attributesByName: Record<string, { resource?: string }> | undefined, name: string): string[] {
+++    const keys = new Set<string>();
+++    const resource = attributesByName?.[name]?.resource;
+++    if (resource) {
+++        const bare = resource.replace(/^minecraft:/, "");
+++        keys.add(resource);
+++        keys.add(bare);
+++        keys.add(`minecraft:${bare}`);
++     }
++-    return attributes;
+++    const snake = name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+++    for (const prefix of ["minecraft:", "", "generic.", "player.", "minecraft:generic.", "minecraft:player."]) keys.add(prefix + snake);
+++    return [...keys];
+++}
+++
+++/** The first of `keys` an entity's attributes have. */
+++export function findAttribute(attributes: Record<string, any> | undefined | null, keys: readonly string[]): Attribute | undefined {
+++    if (!attributes) return undefined;
+++    for (const key of keys) {
+++        const attribute = attributes[key];
+++        if (attribute != null && typeof attribute.value === "number") return attribute;
+++    }
+++    return undefined;
+++}
+++
+++/** A value clamped to an attribute's range, as RangedAttribute.sanitizeValue does (NaN gives the minimum). */
+++export function sanitizeAttributeValue(value: number, range?: { min?: number; max?: number } | null): number {
+++    const min = range?.min ?? -Infinity;
+++    const max = range?.max ?? Infinity;
+++    if (Number.isNaN(value)) return Number.isFinite(min) ? min : 0;
+++    return Math.min(Math.max(value, min), max);
++ }
++diff --git a/src/physics/settings/physicsSettings.ts b/src/physics/settings/physicsSettings.ts
++index 4609c8989cfedf1a8003808be6d06b12d864ce6f..b5036ef83dd6a4425724066f0ce9510abdc432aa 100644
++--- a/src/physics/settings/physicsSettings.ts
+++++ b/src/physics/settings/physicsSettings.ts
++@@ -23,6 +23,11 @@ export class PhysicsWorldSettings {
++     public soulsandSpeed: number = 0.4;
++     public honeyblockSpeed: number = 0.4;
++     public honeyblockJumpSpeed: number = 0.5;
+++    /**
+++     * How much of a fall a bed gives back (BedBlock.bounceUp): 0.66 up to 26.1; 0.75 from 26.2 — a client of an older
+++     * protocol on a newer server (through ViaVersion) sets it to the server's.
+++     */
+++    public bedBounce: number = Math.fround(0.66);
++     public ladderMaxSpeed: number = 0.15;
++     public ladderClimbSpeed: number = 0.2;
++ 
++diff --git a/src/physics/states/playerState.ts b/src/physics/states/playerState.ts
++index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de1855acb6f8 100644
++--- a/src/physics/states/playerState.ts
+++++ b/src/physics/states/playerState.ts
++@@ -20,6 +20,7 @@ import type { IPhysics } from "../engines/IPhysics";
++ import type { Entity } from "prismarine-entity";
++ import { PlayerPoses, getCollider, getPose, playerPoseCtx } from "./poses";
++ import type { Heading } from ".";
+++import { attributeKeys, findAttribute, getAttributeValue, sanitizeAttributeValue } from "../info/attributes";
++ 
++ 
++ export function convInpToAxes(player: PlayerState): Heading {
++@@ -29,6 +30,24 @@ export function convInpToAxes(player: PlayerState): Heading {
++     };
++   }
++ 
+++/**
+++ * An item's enchantments as getEnchantmentLevel reads them ({ id, lvl }): its minecraft:enchantments component (1.20.5+,
+++ * ids of the enchantment registry), else its NBT's Enchantments / ench.
+++ */
+++export function itemEnchantments(item: any): { id: number | string; lvl: number }[] {
+++    if (!item) return [];
+++    const component = item.componentMap?.get?.("enchantments")?.data;
+++    if (component) {
+++        const list = Array.isArray(component) ? component : component.enchantments ?? [];
+++        return list.map((e: any) => ({ id: e.id, lvl: e.level ?? e.lvl ?? 0 }));
+++    }
+++    if (item.nbt) {
+++        const simplifiedNbt = nbt.simplify(item.nbt);
+++        return simplifiedNbt.Enchantments ?? simplifiedNbt.ench ?? [];
+++    }
+++    return [];
+++}
+++
++ const defaultMoves: ControlStateHandler = ControlStateHandler.DEFAULT();
++ 
++ //Utility class that wraps PlayerPoses.
++@@ -137,6 +156,28 @@ export class PlayerState implements IEntityState {
++     public depthStrider: number = 0;
++     public swiftSneak: number = 0;
++     public soulSpeed: number = 0;
+++    /** Leather boots worn: powder snow holds the player up (PowderSnowBlock.canEntityWalkOnPowderSnow). */
+++    public leatherBoots: boolean = false;
+++    /**
+++     * Soul Speed's location effect active (its movement speed and efficiency): a vanilla server's state, kept here for
+++     * when the server sends no attributes (BotcraftPhysics.updateSoulSpeed).
+++     */
+++    public soulSpeedActive: boolean = false;
+++
+++    /** Blocks fallen since last on the ground (Entity.fallDistance): powder snow's collision, sneaking at an edge. */
+++    public fallDistance: number = 0;
+++    /** In powder snow this tick, and the tick before (Entity.isInPowderSnow, wasInPowderSnow). */
+++    public isInPowderSnow: boolean = false;
+++    public wasInPowderSnow: boolean = false;
+++    /** How deep the box is in water, in lava, this tick (Entity.getFluidHeight): jumping and swimming in shallow fluids. */
+++    public waterHeight: number = 0;
+++    public lavaHeight: number = 0;
+++    /** The minecraft:scale attribute: the box and the eyes. */
+++    public scale: number = 1;
+++    /** Lava flows fast in this dimension (the nether's fast_lava). */
+++    public ultraWarm: boolean = false;
+++    /** The movement speed attribute's value this tick, the local sprint included (the camera's field of view reads it). */
+++    public movementSpeed: number = 0.1;
++ 
++     public effects: Effect[] = [];
++     public statusEffectNames: ReturnType<typeof  getStatusEffectNamesForVersion>;
++@@ -208,29 +249,39 @@ export class PlayerState implements IEntityState {
++         return this.onGround && !this.supportingBlockPos;
++     }
++ 
+++    /** The pose's dimensions are scaled by minecraft:scale, but for the fixed ones (sleeping, dying), as in vanilla. */
+++    private get poseScale(): number {
+++        return this.pose === PlayerPoses.SLEEPING || this.pose === PlayerPoses.DYING ? 1 : this.scale;
+++    }
+++
++     public get height(): number {
++-        return playerPoseCtx[this.pose].height;
+++        return playerPoseCtx[this.pose].height * this.poseScale;
++     }
++ 
++     public get eyeHeight(): number {
+++        let eyeHeight: number;
++         switch (this.pose) {
++             case PlayerPoses.STANDING:
++-                return 1.62;
+++                eyeHeight = 1.62;
+++                break;
++             case PlayerPoses.SNEAKING:
++-                return 1.27;
+++                eyeHeight = 1.27;
+++                break;
++             case PlayerPoses.DYING:
++             case PlayerPoses.SLEEPING:
++             case PlayerPoses.SWIMMING:
++             case PlayerPoses.FALL_FLYING:
++             case PlayerPoses.SPIN_ATTACK:
++-                return 0.4;
+++                eyeHeight = 0.4;
+++                break;
++             default:
++-                return 1.62;
+++                eyeHeight = 1.62;
++         }
+++        return eyeHeight * this.poseScale;
++     }
++ 
++     public get halfWidth(): number {
++-        return playerPoseCtx[this.pose].width / 2;
+++        return (playerPoseCtx[this.pose].width * this.poseScale) / 2;
++     }
++ 
++     public readonly ctx: IPhysics;
++@@ -293,52 +344,51 @@ export class PlayerState implements IEntityState {
++         this.dolphinsGrace = this.ctx.getEffectLevel(CheapEffects.DOLPHINS_GRACE, this.effects);
++         this.slowFalling = this.ctx.getEffectLevel(CheapEffects.SLOW_FALLING, this.effects);
++         this.levitation = this.ctx.getEffectLevel(CheapEffects.LEVITATION, this.effects);
+++        this.blindness = this.ctx.getEffectLevel(CheapEffects.BLINDNESS, this.effects);
++ 
++ 
++-        // armour enchantments
++-        //const boots = bot.inventory.slots[8];
++-        const boots = bot.entity.equipment[5];
++-        if (boots && boots.nbt) {
++-            const simplifiedNbt = nbt.simplify(boots.nbt);
++-            const enchantments = simplifiedNbt.Enchantments ?? simplifiedNbt.ench ?? [];
++-            this.depthStrider = this.ctx.getEnchantmentLevel(CheapEnchantments.DEPTH_STRIDER, enchantments);
++-            this.soulSpeed = this.ctx.getEnchantmentLevel(CheapEnchantments.SOUL_SPEED, enchantments);
++-        } else {
++-            this.depthStrider = 0;
++-            this.soulSpeed = 0;
++-        }
+++        // armour enchantments. The player window's armour slots (feet 8, legs 7: the same in every version): mineflayer's
+++        // `entity.equipment` of the local player is a getter in head-first order (its [5] is the helmet).
+++        const boots = bot.inventory?.slots?.[8] ?? bot.entity.equipment?.[2];
+++        const bootsEnchantments = itemEnchantments(boots);
+++        this.depthStrider = this.ctx.getEnchantmentLevel(CheapEnchantments.DEPTH_STRIDER, bootsEnchantments);
+++        this.soulSpeed = this.ctx.getEnchantmentLevel(CheapEnchantments.SOUL_SPEED, bootsEnchantments);
+++        this.leatherBoots = boots?.name === "leather_boots";
++ 
++-        const leggings = bot.entity.equipment[3];
++-        if (leggings && leggings.nbt) {
++-            const simplifiedNbt = nbt.simplify(leggings.nbt);
++-            const enchantments = simplifiedNbt.Enchantments ?? simplifiedNbt.ench ?? [];
++-            this.swiftSneak = this.ctx.getEnchantmentLevel(CheapEnchantments.SWIFT_SNEAK, enchantments);
++-        } else {
++-            this.swiftSneak = 0;
++-        }
+++        const leggings = bot.inventory?.slots?.[7] ?? bot.entity.equipment?.[3];
+++        this.swiftSneak = this.ctx.getEnchantmentLevel(CheapEnchantments.SWIFT_SNEAK, itemEnchantments(leggings));
++ 
++         this.pose = getPose(bot.entity);
++         this.gameMode = bot.game.gameMode;
++         this.food = bot.food;
++ 
+++        this.fallDistance = (bot.entity as any).fallDistance ?? 0;
+++        this.isInPowderSnow = (bot.entity as any).isInPowderSnow ?? false;
+++        this.wasInPowderSnow = (bot.entity as any).wasInPowderSnow ?? false;
+++        this.soulSpeedActive = (bot.entity as any).soulSpeedActive ?? false;
+++        const dimension = String((bot.game as any).dimension ?? "").replace(/^minecraft:/, "");
+++        this.ultraWarm = dimension === "the_nether" || dimension === "nether";
+++        // (minecraft:scale, 1.20.5+, which the server sends; clamped to its range as vanilla does)
+++        const attributesByName = this.ctx.data.attributesByName as any;
+++        const scale = findAttribute(this.attributes as any, attributeKeys(attributesByName, "scale"));
+++        this.scale = scale ? sanitizeAttributeValue(getAttributeValue(scale), attributesByName?.scale ?? { min: 0.0625, max: 16 }) : 1;
+++
++         // TODO:
++         this.swimming = (bot.entity as any).swimming ?? false;
++         this.sprinting = (bot.entity as any).sprinting ?? false; 
++         this.crouching = (bot.entity as any).crouching ?? false;
++         this.fallFlying = (bot.entity as any).fallFlying ?? (bot.entity as any).elytraFlying ?? false;
++ 
+++        // (the flying speed of the server's abilities, in every game mode: 0.05 unless the server says otherwise, spectator
+++        // included; in spectator the mouse wheel changes it, as vanilla's does)
+++        this.flySpeed = (bot as any).abilities?.flyingSpeed ?? (bot.entity as any).abilities?.flyingSpeed ?? 0.05;
++         switch (bot.game.gameMode) {
++             case "creative":
++-                this.flySpeed = 0.05;
++-                this.mayFly = true;
++-                break;
++             case "spectator":
++-                this.flySpeed = 0.1;
++                 this.mayFly = true;
++                 break;
++             case "survival":
++             case "adventure":
++-                this.flySpeed = 0.05; // same as creative
++                 this.mayFly = (bot.entity as any).canFly;
++                 break;
++             default:
++@@ -369,6 +419,11 @@ export class PlayerState implements IEntityState {
++         (bot.entity as any).isCollidedHorizontallyMinor = this.isCollidedHorizontallyMinor;
++         (bot.entity as any).isCollidedVertically = this.isCollidedVertically;
++         (bot.entity as any).supportingBlockPos = this.supportingBlockPos;
+++        (bot.entity as any).fallDistance = this.fallDistance;
+++        (bot.entity as any).isInPowderSnow = this.isInPowderSnow;
+++        (bot.entity as any).wasInPowderSnow = this.wasInPowderSnow;
+++        (bot.entity as any).soulSpeedActive = this.soulSpeedActive;
+++        (bot.entity as any).attributeMovementSpeed = this.movementSpeed;
++ 
++         // dunno what to do about these, ngl.
++         (bot as any).jumpTicks = this.jumpTicks;
++@@ -451,6 +506,18 @@ export class PlayerState implements IEntityState {
++         tmp.soulSpeed = this.soulSpeed;
++         tmp.swiftSneak = this.swiftSneak;
++         tmp.depthStrider = this.depthStrider;
+++        tmp.leatherBoots = this.leatherBoots;
+++        tmp.fallDistance = this.fallDistance;
+++        tmp.isInPowderSnow = this.isInPowderSnow;
+++        tmp.wasInPowderSnow = this.wasInPowderSnow;
+++        tmp.soulSpeedActive = this.soulSpeedActive;
+++        tmp.waterHeight = this.waterHeight;
+++        tmp.lavaHeight = this.lavaHeight;
+++        tmp.scale = this.scale;
+++        tmp.ultraWarm = this.ultraWarm;
+++        tmp.movementSpeed = this.movementSpeed;
+++        tmp.flySpeed = this.flySpeed;
+++        tmp.mayFly = this.mayFly;
++ 
++         tmp.pose = this.pose;
++         tmp.gameMode = this.gameMode;
++@@ -518,7 +585,20 @@ export class PlayerState implements IEntityState {
++         this.swiftSneak = other.swiftSneak;
++         this.soulSpeed = other.soulSpeed;
++         this.levitation = other.levitation;
+++        this.blindness = other.blindness;
++         this.depthStrider = other.depthStrider;
+++        this.leatherBoots = other.leatherBoots;
+++        this.fallDistance = other.fallDistance;
+++        this.isInPowderSnow = other.isInPowderSnow;
+++        this.wasInPowderSnow = other.wasInPowderSnow;
+++        this.soulSpeedActive = other.soulSpeedActive;
+++        this.waterHeight = other.waterHeight;
+++        this.lavaHeight = other.lavaHeight;
+++        this.scale = other.scale;
+++        this.ultraWarm = other.ultraWarm;
+++        this.movementSpeed = other.movementSpeed;
+++        this.flySpeed = other.flySpeed;
+++        this.mayFly = other.mayFly;
++ 
++         this.pose = other.pose;
++         this.gameMode = other.gameMode;
++diff --git a/src/physics/states/poses.ts b/src/physics/states/poses.ts
++index afa2882e441b7d516970f4f9986f43c3ccade427..f239e434c919cb7d2a601969e4c6c791f1ecf14b 100644
++--- a/src/physics/states/poses.ts
+++++ b/src/physics/states/poses.ts
++@@ -38,8 +38,10 @@ export const playerPoseCtx: PlayerPoseContext = {
++   7: { width: f32(0.2), height: f32(0.2) },
++ };
++ 
++-export function getCollider(entityPose: PlayerPoses, middleBottomPos: Vec3): AABB {
++-  const { width, height } = playerPoseCtx[entityPose];
+++/** A pose's box at `middleBottomPos`, its dimensions multiplied by the entity's scale (the minecraft:scale attribute). */
+++export function getCollider(entityPose: PlayerPoses, middleBottomPos: Vec3, scale = 1): AABB {
+++  const width = playerPoseCtx[entityPose].width * scale;
+++  const height = playerPoseCtx[entityPose].height * scale;
++   return new AABB(-width / 2, 0, -width / 2, width / 2, height, width / 2).translate(
++     middleBottomPos.x,
++     middleBottomPos.y,
++diff --git a/src/util/physicsUtils.ts b/src/util/physicsUtils.ts
++index 31946b39934221e18eed3453dc162f714860cd78..040503e939afe358da16cc5a2ea61e5698c9e8bc 100644
++--- a/src/util/physicsUtils.ts
+++++ b/src/util/physicsUtils.ts
++@@ -90,7 +90,7 @@ export function getStatusEffectNamesForVersion(supportFeature: SupportFeature) {
++             dolphinsGraceEffectName: "DolphinsGrace",
++             slowFallingEffectName: "SlowFalling",
++             levitationEffectName: "Levitation",
++-            blindnessEffectName: "Blindnesss"
+++            blindnessEffectName: "Blindness"
++ 
++         };
++     } else {
++@@ -101,7 +101,7 @@ export function getStatusEffectNamesForVersion(supportFeature: SupportFeature) {
++             dolphinsGraceEffectName: "DolphinsGrace",
++             slowFallingEffectName: "SlowFalling",
++             levitationEffectName: "Levitation",
++-            blindnessEffectName: "Blindnesss"
+++            blindnessEffectName: "Blindness"
++         };
++     }
++ }
+diff --git a/scripts/makeOptimizedMcData.mjs b/scripts/makeOptimizedMcData.mjs
+index a572d06..4dbc41f 100644
+--- a/scripts/makeOptimizedMcData.mjs
++++ b/scripts/makeOptimizedMcData.mjs
+@@ -42,6 +42,49 @@ const versionToNumber = (ver) => {
+   return +`${x.padStart(2, '0')}${y.padStart(2, '0')}${z.padStart(2, '0')}`
+ }
+ 
++/**
++ * Orthros: the entity_update_attributes packet names an attribute by its id in the attribute registry (1.20.5+), through
++ * a mapper of the protocol data. minecraft-data's mappers of 1.21 to 26.1 miss the attributes added since 1.20.5
++ * (mining_efficiency, movement_efficiency, oxygen_bonus, sneaking_speed…): 31 entries for 35 in 26.1, every id from 20
++ * on named wrong — the movement speed came as `generic.safe_fall_distance`'s neighbour, the sneaking speed not at all.
++ * Rebuilt here in the registry's order (the version's own attributes.json, 1.21 on), each attribute keeping the name
++ * the mapper had for it (`generic.movement_speed`…: its readers keep working), a new one its registry name. Encoder
++ * and decoder share the table, so the single player's server stays consistent.
++ */
++const fixAttributeKeyMapper = (version, protocol, dataSet, getRealData) => {
++  const attributesPath = dataSet.attributes
++  if (!attributesPath || versionToNumber(attributesPath.replace(/^pc\//, '')) < versionToNumber('1.21')) return
++  const packet = protocol?.play?.toClient?.types?.packet_entity_update_attributes
++  if (!packet) return
++  /** @type {Record<string, string> | undefined} */
++  let mappings
++  const find = (node) => {
++    if (mappings || !node || typeof node !== 'object') return
++    if (!Array.isArray(node) && node.name === 'key' && Array.isArray(node.type) && node.type[0] === 'mapper') {
++      mappings = node.type[1].mappings
++      return
++    }
++    for (const child of Array.isArray(node) ? node : Object.values(node)) find(child)
++  }
++  find(packet)
++  if (!mappings) return
++  const registry = getRealData('attributes')
++  if (!Array.isArray(registry) || registry.length < Object.keys(mappings).length) {
++    throw new Error(`${version}: attributes.json has ${registry?.length} attributes, its protocol's mapper ${Object.keys(mappings).length}`)
++  }
++  const bare = (name) => name.replace(/^minecraft:/, '').split('.').pop()
++  const known = new Map(Object.values(mappings).map((name) => [bare(name), name]))
++  const rebuilt = Object.fromEntries(registry.map((attribute, id) => {
++    const name = attribute.resource.replace(/^minecraft:/, '')
++    return [String(id), known.get(bare(name)) ?? name]
++  }))
++  if (Object.keys(rebuilt).length !== registry.length || new Set(Object.values(rebuilt)).size !== registry.length) {
++    throw new Error(`${version}: the rebuilt attribute mapper does not name each of the ${registry.length} attributes once`)
++  }
++  for (const key of Object.keys(mappings)) delete mappings[key]
++  Object.assign(mappings, rebuilt)
++}
++
+ // Version clipping support
+ const minVersion = process.env.MIN_MC_VERSION
+ const maxVersion = process.env.MAX_MC_VERSION
+@@ -285,6 +328,7 @@ for (const [i, [version, dataSet]] of versionsArr.reverse().entries()) {
+       return dataRaw
+     }
+     const dataRaw = getRealData(dataType)
++    if (dataType === 'protocol') fixAttributeKeyMapper(version, dataRaw, dataSet, getRealData)
+     let rawData = dataRaw
+     if (config.raw) {
+       rawDataVersions[dataType] ??= {}
+diff --git a/src/index.ts b/src/index.ts
+index 4332d98..04af33d 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -21,6 +21,7 @@ import './mineflayer/plugins'
+ import './app/progressControllers'
+ import './app/gamepadCursor'
+ import { getServerInfo } from './mineflayer/mc-protocol'
++import { followServerGamePhysics } from './mineflayer/newerServerPhysics'
+ import { onGameLoad } from './inventoryWindows'
+ import initCollisionShapes from './getCollisionInteractionShapes'
+ import protocolMicrosoftAuth from 'minecraft-protocol/src/client/microsoftAuth'
+@@ -686,7 +687,9 @@ export async function connect (connectOptions: ConnectOptions) {
+       // noPongTimeout: 240 * 1000,
+       closeTimeout: 240 * 1000,
+       respawn: options.autoRespawn,
+-      maxCatchupTicks: 0,
++      // the physics' ticks a stalled page catches up with, as vanilla's (at most 10 a frame): with 0 the player went
++      // slower than the server's time while the page stalled, and was pulled back
++      maxCatchupTicks: 10,
+       'mapDownloader-saveToFile': false,
+       // "mapDownloader-saveInternal": false, // do not save into memory, todo must be implemeneted as we do really care of ram
+     }) as unknown as typeof __type_bot
+@@ -694,6 +697,9 @@ export async function connect (connectOptions: ConnectOptions) {
+     if (connectOptions.viewerWsConnect) {
+       void onBotCreatedViewerHandler()
+     }
++    if (connectOptions.server && !singleplayer && !p2pMultiplayer) {
++      followServerGamePhysics(bot, connectOptions.server)
++    }
+     // Keep synchronous — no await before emit
+     customEvents.emit('mineflayerBotCreated')
+ 
+diff --git a/src/mineflayer/movementPhysics.test.ts b/src/mineflayer/movementPhysics.test.ts
+new file mode 100644
+index 0000000..dd6899e
+--- /dev/null
++++ b/src/mineflayer/movementPhysics.test.ts
+@@ -0,0 +1,157 @@
++// Orthros: the local player's movement physics (the patched @nxg-org/mineflayer-physics-util) against vanilla 26.1 on a
++// small world: the slowdowns, the scaffolding's shapes, a jump out of thin water, the server's attributes.
++import { describe, expect, it } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import prismarineBlock from 'prismarine-block'
++import { BotcraftPhysics } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines/botcraft'
++import { EPhysicsCtx } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/settings'
++import type { PlayerState } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
++import { ControlStateHandler } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/player'
++import { applyMdToNewEntity } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/util/physicsUtils'
++
++const VERSION = '26.1'
++const GROUND = 64
++const mcData = minecraftData(VERSION)
++const Block = (prismarineBlock as any)(VERSION)
++EPhysicsCtx.loadData(mcData)
++
++/** Stone under GROUND, air above, but for the blocks set. */
++class TestWorld {
++  private readonly states = new Map<string, number>()
++
++  set (x: number, y: number, z: number, name: string, properties: Record<string, unknown> = {}) {
++    this.states.set(`${x},${y},${z}`, Block.fromProperties(name, properties, 0).stateId)
++    return this
++  }
++
++  getBlockStateId (pos: Vec3) {
++    const p = pos.floored()
++    return this.states.get(`${p.x},${p.y},${p.z}`) ?? (p.y < GROUND ? mcData.blocksByName.stone.defaultState : mcData.blocksByName.air.defaultState)
++  }
++
++  getBlock (pos: Vec3) {
++    const block = Block.fromStateId(this.getBlockStateId(pos), 0)
++    block.position = pos.floored()
++    return block
++  }
++}
++
++/**
++ * A player standing at `position`, its physics as mineflayer's: the server's attributes as given, the player window's
++ * slots (armour: 5 head … 8 feet) as given.
++ */
++const player = (position: Vec3, attributes: Record<string, unknown> = {}, slots: any[] = []) => {
++  const bot: any = {
++    entity: {
++      position: position.clone(), velocity: new Vec3(0, 0, 0), onGround: true, yaw: 0, pitch: 0,
++      effects: [], attributes, equipment: [], metadata: [],
++    },
++    inventory: { slots }, food: 20, game: { gameMode: 'survival', dimension: 'overworld' }, registry: mcData,
++    abilities: { flyingSpeed: 0.05, walkingSpeed: 0.1 },
++    getControlState: () => false, getEquipmentDestSlot: () => 6,
++  }
++  bot.entity = applyMdToNewEntity(EPhysicsCtx, mcData.entitiesByName.player, bot.entity)
++  const physics = new BotcraftPhysics(mcData)
++  const ctx = EPhysicsCtx.FROM_BOT(physics, bot)
++  const state = ctx.state as PlayerState
++  state.control = ControlStateHandler.DEFAULT()
++  const tick = (world: TestWorld, n = 1) => {
++    for (let i = 0; i < n; i++) physics.simulate(ctx, world as any)
++  }
++  return { physics, ctx, state, tick }
++}
++
++/** Blocks walked in 40 ticks along -z (yaw 0 faces north) from GROUND on a floor of `floor`. */
++const walked = (floor: string, slots: any[] = []) => {
++  const world = new TestWorld()
++  for (let z = -20; z <= 1; z++) world.set(0, GROUND - 1, z, floor)
++  const p = player(new Vec3(0.5, floor === 'soul_sand' ? GROUND - 0.125 : GROUND, 0.5), {}, slots)
++  p.state.control.forward = true
++  p.tick(world, 40)
++  return 0.5 - p.state.pos.z
++}
++
++/** Boots in the feet slot (8), their enchantments as a 1.20.5+ item's minecraft:enchantments component. */
++const feet = (name: string, enchantments: Record<string, number> = {}) => {
++  const slots: any[] = []
++  const list = Object.entries(enchantments).map(([n, level]) => ({ id: mcData.enchantmentsByName[n].id, level }))
++  slots[8] = { name, componentMap: new Map([['enchantments', { type: 'enchantments', data: { enchantments: list } }]]) }
++  return slots
++}
++
++describe('movement physics (26.1)', () => {
++  it('soul sand slows walking down (its 0.4 speed factor: 2.5 of 4.3 blocks/s), as vanilla 1.21+; not with Soul Speed boots', () => {
++    const stone = walked('stone')
++    const soulSand = walked('soul_sand')
++    expect(stone).toBeGreaterThan(8) // ~4.3 blocks/s
++    expect(soulSand / stone).toBeGreaterThan(0.5)
++    expect(soulSand / stone).toBeLessThan(0.65)
++    // (no server attributes, as in single player: Soul Speed III's location effect, +0.0615 speed and no slowdown)
++    expect(walked('soul_sand', feet('diamond_boots', { soul_speed: 3 })) / stone).toBeGreaterThan(1.4)
++  })
++
++  it('powder snow holds up a player in leather boots (the feet slot), who climbs it with jump', () => {
++    const world = new TestWorld()
++    for (let y = GROUND; y < GROUND + 3; y++) world.set(0, y, 0, 'powder_snow')
++    const p = player(new Vec3(0.5, GROUND, 0.5), {}, feet('leather_boots'))
++    p.tick(world, 2)
++    p.state.control.jump = true
++    p.tick(world, 30)
++    expect(p.state.pos.y).toBeGreaterThanOrEqual(GROUND + 3 - 1e-6) // climbed to the top
++    p.state.control.jump = false
++    p.tick(world, 10)
++    expect(p.state.pos.y).toBeCloseTo(GROUND + 3, 5) // standing on it
++    const barefoot = player(new Vec3(0.5, GROUND + 3, 0.5))
++    barefoot.tick(world, 10)
++    expect(barefoot.state.pos.y).toBeLessThan(GROUND + 2.5) // sinks in
++  })
++
++  it('scaffolding: walked into from the side, climbed with jump, gone down through while sneaking', () => {
++    const world = new TestWorld()
++    for (let y = GROUND; y < GROUND + 3; y++) {
++      for (const z of [-2, -3]) world.set(0, y, z, 'scaffolding', { bottom: false, distance: 0, waterlogged: false })
++    }
++    const p = player(new Vec3(0.5, GROUND, 0.5))
++    p.state.control.forward = true
++    p.tick(world, 12)
++    expect(p.state.pos.z).toBeLessThan(-1.2) // inside the column, not stopped at its side
++    p.state.control.forward = false
++    p.state.control.jump = true
++    p.tick(world, 25)
++    expect(p.state.pos.y).toBeGreaterThanOrEqual(GROUND + 3 - 1e-6) // on the top
++    p.state.control.jump = false
++    p.tick(world, 10)
++    expect(p.state.pos.y).toBeCloseTo(GROUND + 3, 5) // standing on it
++    p.state.control.sneak = true
++    p.tick(world, 30)
++    expect(p.state.pos.y).toBeLessThan(GROUND + 1) // down through it
++  })
++
++  it('jumps a block up out of thin water (it only swam up there)', () => {
++    const world = new TestWorld()
++    world.set(0, GROUND, 0, 'water', { level: 7 }) // the thinnest flowing water
++    world.set(0, GROUND, -1, 'stone')
++    const p = player(new Vec3(0.5, GROUND, 0.5))
++    p.tick(world, 2)
++    expect(p.state.isInWater).toBe(true)
++    p.state.control.forward = true
++    p.state.control.jump = true
++    p.tick(world, 20)
++    expect(p.state.pos.y).toBeGreaterThanOrEqual(GROUND + 1 - 1e-6) // up on the stone
++    expect(p.state.pos.z).toBeLessThan(0.3)
++  })
++
++  it("reads the server's attributes under the protocol's names, its sprint modifier left to the local sprint", () => {
++    const sprinting = { uuid: 'minecraft:sprinting', amount: 0.30000001192092896, operation: 2 }
++    const p = player(new Vec3(0.5, GROUND, 0.5), {
++      'generic.movement_speed': { value: 0.1, modifiers: [sprinting, { uuid: 'minecraft:effect.speed', amount: 0.4, operation: 2 }] },
++      sneaking_speed: { value: 0.3, modifiers: [{ uuid: 'minecraft:enchantment.swift_sneak/legs', amount: 0.45, operation: 0 }] },
++    })
++    // (Speed II from the server, not sprinting here: the server's sprint modifier is not counted)
++    expect(p.physics.getMovementSpeedAttribute(p.ctx)).toBeCloseTo(0.14, 6)
++    p.state.sprinting = true
++    expect(p.physics.getMovementSpeedAttribute(p.ctx)).toBeCloseTo(0.182, 6)
++    expect(p.physics.attributeValue(p.state, 'sneakingSpeed', 0.3)).toBeCloseTo(0.75, 6)
++  })
++})
+diff --git a/src/mineflayer/newerServerPhysics.ts b/src/mineflayer/newerServerPhysics.ts
+new file mode 100644
+index 0000000..7c3e5ad
+--- /dev/null
++++ b/src/mineflayer/newerServerPhysics.ts
+@@ -0,0 +1,21 @@
++import { fetchServerStatus } from '../api/mcStatusApi'
++import { versionToNumber } from '../supportedVersions.mjs'
++
++/**
++ * Orthros: what of a server's game version the local physics follows when the server is newer than the protocol the
++ * client speaks (a 26.1 client on a 26.3 server, through ViaVersion): the bounce of a bed, 0.66 of the fall up to 26.1,
++ * 0.75 from 26.2 (its blocks' bounce restitution). The server's version comes from its status — in Orthros the page
++ * answers it from Orthros' own status of the version's servers, nothing is asked outside.
++ */
++export const followServerGamePhysics = (bot: { physicsSettings?: { bedBounce?: number }, version?: string, once (event: string, listener: () => void): unknown }, server: string) => {
++  void fetchServerStatus(server).then(status => {
++    const version = /\d+\.\d+(?:\.\d+)?/.exec(status?.raw.version?.name_raw ?? '')?.[0]
++    if (!version || versionToNumber(version) < versionToNumber('26.2')) return
++    if (bot.version && versionToNumber(bot.version) >= versionToNumber('26.2')) return
++    const apply = () => {
++      if (bot.physicsSettings) bot.physicsSettings.bedBounce = 0.75
++    }
++    apply()
++    bot.once('spawn', apply)
++  }).catch(() => { /* no status: the protocol's own physics */ })
++}
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index f699353..718bfe2 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -82,24 +82,21 @@ const updateFovMultiplier = () => {
+ 
+   let fovModifier = 1
+ 
++  // AbstractClientPlayer.getFieldOfViewModifier: flying 1.1, then the movement speed attribute's value — the local
++  // sprint, Speed, Slowness and every server modifier in it, as the physics computes it each tick — over the abilities'
++  // walking speed. On a vehicle the physics does not tick (its last value would stay) and vanilla stops the sprint: the
++  // walking speed.
+   if (playerState.reactive.flying) {
+-    fovModifier *= 1.05
++    fovModifier *= 1.1
+   }
+ 
+-  const movementSpeedAttr = (
+-    bot.entity?.attributes?.['generic.movement_speed']
+-    ?? bot.entity?.attributes?.['minecraft:movement_speed']
+-    ?? bot.entity?.attributes?.['movement_speed']
+-    ?? bot.entity?.attributes?.['minecraft:movementSpeed']
+-  )?.value ?? BASE_MOVEMENT_SPEED
+-
+-  let currentSpeed = BASE_MOVEMENT_SPEED
+-  if (bot.controlState?.sprint && !bot.controlState?.sneak) {
+-    currentSpeed *= 1.3
++  const walkingSpeed = (bot as { abilities?: { walkingSpeed?: number } }).abilities?.walkingSpeed ?? BASE_MOVEMENT_SPEED
++  const movementSpeed = bot.vehicle ? walkingSpeed : (bot.entity as { attributeMovementSpeed?: number } | undefined)?.attributeMovementSpeed ?? walkingSpeed
++  if (walkingSpeed !== 0) {
++    fovModifier *= (movementSpeed / walkingSpeed + 1) / 2
+   }
+-  fovModifier *= (currentSpeed / movementSpeedAttr + 1) / 2
+ 
+-  if (Math.abs(BASE_MOVEMENT_SPEED) < Number.EPSILON || !Number.isFinite(fovModifier)) {
++  if (!Number.isFinite(fovModifier)) {
+     fovModifier = 1
+   }
+ 
+diff --git a/src/mineflayer/spectatorFlySpeed.ts b/src/mineflayer/spectatorFlySpeed.ts
+new file mode 100644
+index 0000000..e3c6fb8
+--- /dev/null
++++ b/src/mineflayer/spectatorFlySpeed.ts
+@@ -0,0 +1,21 @@
++import { isInRealGameSession } from '../utils'
++
++/**
++ * Spectator mode's flying speed on the mouse wheel, as vanilla's MouseHandler.onScroll (no spectator menu here): each
++ * notch up adds 0.005, down takes it off, within 0 and 0.2. Client side only, as in vanilla: the server's next
++ * abilities (a game mode change…) set it back. Returns the listener's removal.
++ */
++export const listenSpectatorFlySpeedWheel = () => {
++  const controller = new AbortController()
++  document.addEventListener('wheel', (e) => {
++    if (!isInRealGameSession() || bot.game?.gameMode !== 'spectator' || e.deltaY === 0) return
++    e.preventDefault()
++    const abilities = (bot as { abilities?: { flyingSpeed?: number } }).abilities
++    const current = abilities?.flyingSpeed ?? 0.05
++    const speed = Math.fround(Math.min(Math.max(current - Math.sign(e.deltaY) * 0.005, 0), 0.2))
++    if (abilities) abilities.flyingSpeed = speed
++    const entityAbilities = (bot.entity as { abilities?: { flyingSpeed?: number } } | undefined)?.abilities
++    if (entityAbilities) entityAbilities.flyingSpeed = speed
++  }, { passive: false, signal: controller.signal })
++  return () => controller.abort()
++}
+diff --git a/src/react/HotbarRenderApp.tsx b/src/react/HotbarRenderApp.tsx
+index 4ac9a87..b0cbd51 100644
+--- a/src/react/HotbarRenderApp.tsx
++++ b/src/react/HotbarRenderApp.tsx
+@@ -14,6 +14,7 @@ import { activeModalStack, miscUiState } from '../globalState'
+ import { useAppScale } from '../scaleInterface'
+ import { getItemNameRaw } from '../mineflayer/items'
+ import { isInRealGameSession } from '../utils'
++import { listenSpectatorFlySpeedWheel } from '../mineflayer/spectatorFlySpeed'
+ import { openPlayerInventory } from '../inventoryWindows'
+ import MessageFormattedString from './MessageFormattedString'
+ import SharedHudVars from './SharedHudVars'
+@@ -205,6 +206,8 @@ export default () => {
+     bot.on('game', onGame)
+     return () => { bot.off('game', onGame) }
+   }, [])
++  // (in spectator, without a hotbar, the wheel sets the flying speed)
++  useEffect(() => (gameMode === 'spectator' ? listenSpectatorFlySpeedWheel() : undefined), [gameMode])
+   return gameMode === 'spectator' ? null : <HotbarInner />
+ }
+ 
