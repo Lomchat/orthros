@@ -4690,9 +4690,26 @@ no account of the game's publisher — single player (a signed-in player's priva
   `can_break` allows and a placement predicted on what its `can_place_on` allows (the plugin's `adventurePlaceAllowed`
   setting; `src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags` packet, state properties;
   a predicate on block entity data matches nothing here), the block's outline shown in adventure only where one of them
-  allows (`shouldRenderBlockOutline`). The middle click picks the block targeted. Not done: the spear's own attack range
-  (`attack_range`), the ender dragon's parts (its whole box is targeted), the tooltip's `item.canBreak` /
-  `item.canPlace` lines.
+  allows (`shouldRenderBlockOutline`). The middle click picks what is targeted ("Pick Block", below). Not done: the
+  spear's own attack range (`attack_range`), the ender dragon's parts (its whole box is targeted), the tooltip's
+  `item.canBreak` / `item.canPlace` lines.
+- **Pick Block** (the middle button; with Ctrl, ⌘ on macOS, the block's data) as the game does it
+  (`src-patches/*-pick-block.patch`, 2026-12-11, `src/mineflayer/pickBlock.ts`; read in the 26.1.2 server's classes).
+  It replaced a pick that wrote the targeted block into the held slot with `set_creative_slot` in every game mode: a
+  ghost item in survival (the server never had it), the held stack lost in creative, no entity, no Ctrl, fluids given
+  as buckets. From 1.21.4 on the client only names the target, `pick_item_from_block` (position, Ctrl) or
+  `pick_item_from_entity`, and changes nothing itself; the server's `tryPickItem` chooses, and its `held_item_slot` and
+  slot packets reach the hotbar through mineflayer: the first stack of the same item and components selected in the
+  hotbar or swapped into it from the rest of the inventory (`Inventory.pickSlot`: the first empty hotbar slot from the
+  selected one, else one not enchanted); nothing in survival or adventure without it; in creative the item added there,
+  the slot's stack moved to a free slot (`addAndPickItem`), a mob giving its spawn egg, a vehicle or a decoration its
+  item, Ctrl a block entity's contents. FC2M2 (through ViaVersion) and the private worlds (the game's own server) do it.
+  Space Squid answers the same packets and the older `pick_item` from the client's side (`installLocalServerPick`, hooked
+  in `flyingSquidEvents.ts`), with the clone items of the 26.1.2 server (crops their seeds, wall variants their standing
+  item, potted plants the plant, candle cakes a cake, a tripwire string, none for air, fluids, fire or portals) and
+  without a block's data. Before 1.21.4 the client does what the game's client of those versions did: an entity only in
+  creative, creative slots written by the client, in survival the hotbar slot selected or `pick_item` asking the server
+  to swap (1.13 to 1.21.3). In spectator the middle button picks nothing.
 - **A right click on an entity** sends what the game sends (`src-patches/0003-entity-interact-26-1.patch`,
   `src/mineflayer/entityInteract.ts` replacing mineflayer-mouse's `activateEntity`): the point where the eye's ray
   enters the entity's box, relative to its feet (the eye itself from inside the box, the box's middle when the ray no
