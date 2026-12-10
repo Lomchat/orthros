@@ -81,6 +81,23 @@
       }
     },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
+    "vanillaAssets": {
+      "about": "Mojang's files a build of ours draws text with and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets. install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too)",
+      "version": "26.1",
+      "jar": {
+        "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
+        "sha1": "191771837687b766537a8c4607cb6fad79c533a1",
+        "size": 38113398,
+        "from": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json (downloads.client)"
+      },
+      "files": {
+        "minecraft/font/alt.json": "af281c33ebf2783cdfcbde6a97046cb7639fde39507609ac4be3d7f1cd903af8",
+        "minecraft/font/illageralt.json": "0777e6c671145f5d78f001d479716f02feec1630eae6cdae657712ecd48e9616",
+        "minecraft/font/include/space.json": "f87f46eca8c1731f0452ca539035ebdfbc52be3024fc74a910721832496d1ee1",
+        "minecraft/textures/font/ascii_sga.png": "2234312cd30c9c19e0a6cfeed885b060e7f8589402ee4353304b3b7967d79e0d",
+        "minecraft/textures/font/asciillager.png": "4ed05e542361e862cae4c09f58061cbb4e5e536241efef2861376057a4fa1df5"
+      }
+    },
     "patches": "tools/minecraft/patches.json",
     "releases": {
       "minecraft-web-client-3.3.0": "the upstream build as released",

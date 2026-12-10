@@ -18,8 +18,10 @@
 #             empty or an earlier build tree.
 # The built dist/ is installed by install-engine.mjs (brotli copies, release.json with the patches' digests; the client's
 # and the renderer's source archives given from here, no download; the game's languages with the servers' ViaBackwards
-# jar and lang.mjs's cache, ORTHROS_MC_VIABACKWARDS_JAR for another jar). An installed release is never overwritten:
-# a new id for every change (players' browsers keep a release's files for good).
+# jar and lang.mjs's cache, ORTHROS_MC_VIABACKWARDS_JAR for another jar; the game's client jar the build cached for its
+# worldgen data — Mojang's text fonts are taken from it, each checked by its SHA-256 —, without which install-engine.mjs
+# downloads the lock's). An installed release is never overwritten: a new id for every change (players' browsers keep a
+# release's files for good).
 # Usage: sh tools/minecraft/build.sh <release id> [--engines-dir <dir>] [--no-install] [--work <dir>]
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -88,10 +90,11 @@ git_ diff --cached --quiet || git_ commit -q -m "Dependency patches declared (to
 echo "built: $work/dist"
 [ -n "$install" ] || exit 0
 renderer_tgz=$(mc_renderer_archive "$data/engines" "$engines")
+set -- --sources "$tarball" --renderer-sources "$renderer_tgz" --lang-cache "$base/cache/lang"
 # (the game's languages: the servers' own ViaBackwards jar when it is the lock's — no download —, else lang.mjs takes
 # the lock's release from its cache or GitHub; Mojang's files from the same cache, by their digests)
 vbjar=${ORTHROS_MC_VIABACKWARDS_JAR:-/srv/minecraft_servers/server_pc/plugins/ViaBackwards-$(mc_lock languages.viaBackwards.version).jar}
-set --
-if [ -f "$vbjar" ] && [ "$(mc_sha "$vbjar")" = "$(mc_lock languages.viaBackwards.sha256)" ]; then set -- --viabackwards-jar "$vbjar"; fi
-node "$root/tools/minecraft/install-engine.mjs" --dist "$work/dist" --id "$id" --engines-dir "$engines" --patches-dir "$root/tools/minecraft/src-patches" \
-  --sources "$tarball" --renderer-sources "$renderer_tgz" --lang-cache "$base/cache/lang" "$@"
+if [ -f "$vbjar" ] && [ "$(mc_sha "$vbjar")" = "$(mc_lock languages.viaBackwards.sha256)" ]; then set -- "$@" --viabackwards-jar "$vbjar"; fi
+# (the client jar the build's worldgen step cached: mc_container's /root/.cache)
+if [ -f "$base/cache/mc-worldgen/client.jar" ]; then set -- "$@" --client-jar "$base/cache/mc-worldgen/client.jar"; fi
+node "$root/tools/minecraft/install-engine.mjs" --dist "$work/dist" --id "$id" --engines-dir "$engines" --patches-dir "$root/tools/minecraft/src-patches" "$@"

@@ -4838,6 +4838,31 @@ no account of the game's publisher — single player (a signed-in player's priva
   recording now. The client's config (`config.json`, `clientConfig`) cannot change these defaults: a remote config's
   `defaultSettings` reach the options only for the keys it also forces (`forceSettings`, which locks them; appConfig.ts
   `loadAppConfig`, "todo apply defaultSettings … in case of remote config") — so new defaults are made in the sources.
+  Text components are read and drawn as the game does (src-patch text-components, 2026-12-10), by the one reader the
+  chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles share
+  (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join message's
+  name stays yellow), translations in the player's language with vanilla's template rules (`%n$s`, `%%`, the raw
+  template when one is unsupported) and `fallback`, `keybind` named after the player's own key (`src/keybindNames.ts`),
+  1.21.5+'s `click_event` / `hover_event` (and the older forms), `insertion`, `shadow_color`, legacy § codes over the
+  run's style (§r back to it, as 26.1's StringDecomposer), and the chat type's decoration (a whisper grey and italic:
+  prismarine-registry and prismarine-chat patches, which also keep the type's translation key for the player's
+  language). Drawn (`src/react/MessageFormatted.tsx`, `textGlyphs.tsx`, `TextHoverTooltip.tsx`): the named colours as
+  their sRGB values with vanilla's quarter-colour shadow, bold as a second copy one pixel right, obfuscated text cycling
+  random glyphs of the same width, hover tooltips in vanilla's box at the pointer (show_text; show_item's name in its
+  rarity's colour, enchantments, lore; show_entity only with advanced tooltips, as in the game: none; gone when the
+  chat closes), `run_command` sent as the player's version does it (1.21.6+: a signed command — msg, me, say… — offered
+  for the chat instead, vanilla's commands that need a permission level asked first; 1.19.1–1.21.5: only a value with
+  its `/`, a signed command refused; before: the value as if typed in the chat), `open_url` (http/https only) after
+  vanilla's link confirmation, shift-click inserting an `insertion`; those screens' texts in the player's language,
+  vanilla's en_us for a key its version lacks. The reader stops at 32 Ki characters or 65 536 components (an argument
+  repeated at every level would double the work at each). The bitmap fonts a component can name (`minecraft:alt`, the enchanting table's galactic
+  alphabet; `minecraft:illageralt`) are drawn from the game's own font files, which `install-engine.mjs` takes from the
+  official client jar of 26.1 (`lock.json` `vanillaAssets`: the jar's SHA-1, each file's SHA-256; `--client-jar` for
+  another jar with the same files: `build.sh` gives the one its worldgen step cached) into `app/vanilla-assets/`, served
+  by Orthros only; without them (a `dev.sh serve`
+  build) that text is drawn in the default font. Container titles keep their colours (minecraft-inventory patch:
+  `§#rrggbb`, the title's #404040 for its uncoloured runs, no shadow), and getting on a mount shows vanilla's hint in
+  the action bar (`mount.onboard` with the sneak key).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
