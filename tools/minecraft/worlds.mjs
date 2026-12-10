@@ -1,0 +1,295 @@
+// The private worlds of a Minecraft version (docs/browser-ports.md, "Minecraft ports", "Private worlds"), run by
+// systemd (tools/minecraft/orthros-minecraft@.service, instance = the manifest id): each signed-in player's single-player
+// worlds on Mojang's own dedicated server of the game (minecraft.worlds.server: tools/minecraft/install-server.mjs), one
+// JVM per world, on 127.0.0.1 only — players reach a world through the Orthros server's gateway, its owner only
+// (src/server/ports/minecraft-worlds.js). A world starts when its owner plays it (one of an account's at a time, at most
+// `maxRunning` in all, none while the machine's free memory is under its floor), pauses by itself once nobody is in it
+// (the server's pause-when-empty-seconds) and stops `idleSeconds` later, saved. Its files — the game's own world folder
+// and the server's — are in $STATE_DIRECTORY/worlds/<account>/<world id>/ (or --state <dir>), in the backups
+// (tools/backup.sh).
+// The Orthros server lists, creates and plays them over HTTP on 127.0.0.1:<minecraft.worlds.control>, for an account:
+//   GET  /worlds?owner=           { worlds: [world], usage: { bytes, quota }, maxWorlds, running, maxRunning }
+//   POST /worlds { owner, world } 201 { world } (worldRequest's settings)
+//   GET  /worlds/<id>?owner=      { world } — state: stopped, starting, running, stopping, failed (+ error)
+//   POST /worlds/<id>/play { owner, player }   202 { world } (started, or running already), 503 { error: full | memory }
+//   POST /worlds/<id>/pause { owner, paused }  its ticks frozen or not (the game's pause menu), 409 when not running
+//   POST /worlds/<id>/save { owner, quit }     saved; quit: stopped a minute later unless joined again
+//   POST /worlds/<id>/rename { owner, name }, POST /worlds/<id>/delete { owner }
+//   GET  /worlds/<id>/export?owner=            the world folder as a zip
+// A world's console is its RCON on 127.0.0.1:<its port + 100> (a new password at each start).
+// Usage: node tools/minecraft/worlds.mjs <manifest> [--games-dir <dir>] [--engines-dir <dir>] [--state <dir>] [--java <path>]
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalog.js';
+import { DEFAULT_ENGINES_DIR, engineFile } from '../../src/server/ports/goldsrc.js';
+import { serverStatus } from '../../src/server/ports/minecraft.js';
+import { admission, offlineUuid, rconClient, serverProperties, worldRequest, worldsSettings, WORLD_ID } from '../../src/server/ports/minecraft-worlds.js';
+import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
+
+const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const id = args[0], stateArg = arg('--state') ?? process.env.STATE_DIRECTORY;
+if (!id || !stateArg) { console.error('usage: worlds.mjs <manifest> [--games-dir d] [--engines-dir d] [--state d] [--java path]'); process.exit(2); }
+const state = path.resolve(stateArg), root = path.join(state, 'worlds');
+const engines = path.resolve(arg('--engines-dir') ?? DEFAULT_ENGINES_DIR);
+const man = loadGameCatalog(path.resolve(arg('--games-dir') ?? DEFAULT_GAMES_DIR), null, { enginesDir: engines }).get(id);
+const W = man?.runtime === 'minecraft' && man.minecraft.worlds ? worldsSettings(man.minecraft.worlds) : null;
+if (!W) { console.error(`${id}: no Minecraft version with private worlds (minecraft.worlds)`); process.exit(2); }
+const releaseFile = engineFile(engines, W.server, 'release.json');
+if (!releaseFile) { console.error(`${W.server}: the game's server is not installed (tools/minecraft/install-server.mjs)`); process.exit(1); }
+const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8')), releaseDir = path.dirname(releaseFile);
+const classpath = release.classpath.map((c) => path.join(releaseDir, c));
+for (const c of classpath) if (!fs.existsSync(c)) { console.error(`${c}: missing from the release`); process.exit(1); }
+// (the Java the version needs: its major version checked at the start — `java -version` writes on stderr)
+const java = arg('--java') ?? process.env.ORTHROS_MINECRAFT_JAVA ?? [`/usr/lib/jvm/java-${release.javaMajor}-openjdk-amd64/bin/java`].find((j) => fs.existsSync(j)) ?? 'java';
+{
+  const r = spawnSync(java, ['-version'], { encoding: 'utf8' }), major = Number(/version "(\d+)/.exec(`${r.stderr ?? ''}${r.stdout ?? ''}`)?.[1]);
+  if (major !== release.javaMajor) { console.error(`${java}: Java ${major || '?'}, the server needs Java ${release.javaMajor} (--java <path>)`); process.exit(1); }
+}
+
+const IDLE = W.idleSeconds, QUIT_GRACE = 60; // (seconds: a world without players stopped after IDLE — after QUIT_GRACE once its player saved and quit)
+const FLOOR_MB = Number(process.env.ORTHROS_MINECRAFT_FLOOR_MB ?? 16384); // (the machine's free memory left to the other services)
+const META = 'orthros-world.json';
+/** @type {Map<string, any>} the worlds by id: { id, owner, dir, meta, state, child, port, rcon, error, idleSince, players, paused, size } */
+const worlds = new Map();
+let shuttingDown = false;
+
+const ownerDir = (owner) => owner.replace(/[^a-zA-Z0-9]/g, '-');
+const readMeta = (dir) => JSON.parse(fs.readFileSync(path.join(dir, META), 'utf8'));
+const writeMeta = (w) => {
+  const f = path.join(w.dir, META), tmp = `${f}.tmp`;
+  try { fs.writeFileSync(tmp, JSON.stringify(w.meta, null, 2)); fs.renameSync(tmp, f); } catch (e) { console.error(`${f}: ${e.message}`); }
+};
+for (const o of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+  for (const wid of fs.readdirSync(path.join(root, o))) {
+    const dir = path.join(root, o, wid);
+    if (!WORLD_ID.test(wid)) { if (/\.deleted-\d+$/.test(wid)) fs.rmSync(dir, { recursive: true, force: true }); continue; }
+    try { const meta = readMeta(dir); worlds.set(wid, { id: wid, owner: meta.owner, dir, meta, state: 'stopped', child: null, size: null }); } catch (e) { console.error(`${dir}: ${e.message}`); }
+  }
+}
+console.log(`${id}: ${worlds.size} worlds, Minecraft ${release.version} (${W.server}), ports ${W.ports[0]}-${W.ports[1]}, at most ${W.maxRunning} running`);
+
+/** The bytes of a folder's files. */
+const sizeOf = (dir) => { let n = 0; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) n += sizeOf(p); else if (e.isFile()) n += fs.statSync(p).size; } return n; };
+const worldSize = (w) => { if (w.size === null || w.child) { try { w.size = sizeOf(w.dir); } catch { w.size = 0; } } return w.size; };
+const usage = (owner) => [...worlds.values()].filter((w) => w.owner === owner).reduce((n, w) => n + worldSize(w), 0);
+const running = () => [...worlds.values()].filter((w) => w.child);
+const availableMB = () => Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? 0) / 1024;
+
+const view = (w) => ({
+  id: w.id, name: w.meta.name, created: w.meta.created, lastPlayed: w.meta.lastPlayed ?? null, version: w.meta.version, size: worldSize(w),
+  gameMode: w.meta.settings.gameMode, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, cheats: w.meta.settings.cheats, type: w.meta.settings.type,
+  state: w.pending ? 'starting' : w.state, ...(w.error ? { error: w.error } : {}), ...(w.child && w.state === 'running' ? { port: w.port } : {}), ...(w.progress !== undefined ? { progress: w.progress } : {}),
+});
+/** The owner's world, or a 404 thrown. */
+const own = (wid, owner) => { const w = worlds.get(wid); if (!w || typeof owner !== 'string' || w.owner !== owner) throw Object.assign(new Error('none'), { status: 404, error: 'none' }); return w; };
+
+/** The player's files in a world moved to another name's UUID (an account that changed its name keeps its inventory). */
+function movePlayer(w, from, to) {
+  const a = offlineUuid(from), b = offlineUuid(to), walk = (dir, depth) => {
+    let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 4) walk(p, depth + 1);
+      else if (e.isFile() && e.name.startsWith(`${a}.`)) fs.renameSync(p, path.join(dir, b + e.name.slice(a.length)));
+    }
+  };
+  for (const sub of ['players', 'playerdata', 'advancements', 'stats']) walk(path.join(w.dir, 'world', sub), 0);
+}
+
+/** A world's server started for `player` (its port, files and JVM); its state followed by the probe. */
+function launch(w, player) {
+  const port = freeSlot((p) => running().some((o) => o.port === p), W.ports[0], W.ports[1]);
+  if (port === null) throw Object.assign(new Error('no port'), { status: 503, error: 'full' });
+  if (w.meta.player && w.meta.player !== player) movePlayer(w, w.meta.player, player);
+  w.meta.player = player; w.meta.lastPlayed = Date.now(); writeMeta(w);
+  const uuid = offlineUuid(player), password = randomBytes(18).toString('hex');
+  fs.writeFileSync(path.join(w.dir, 'eula.txt'), 'eula=true\n');
+  fs.writeFileSync(path.join(w.dir, 'server.properties'), serverProperties({ ...w.meta.settings, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, name: w.meta.name }, { port, rconPort: port + 100, rconPassword: password, viewDistance: W.viewDistance }), { mode: 0o600 });
+  fs.writeFileSync(path.join(w.dir, 'whitelist.json'), JSON.stringify([{ uuid, name: player }], null, 2));
+  fs.writeFileSync(path.join(w.dir, 'ops.json'), JSON.stringify(w.meta.settings.cheats ? [{ uuid, name: player, level: 4, bypassesPlayerLimit: false }] : [], null, 2));
+  const heap = W.heapMB;
+  const child = spawn(java, [`-Xms${Math.round(heap / 2)}M`, `-Xmx${heap}M`, '-XX:+UseCompactObjectHeaders', '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50',
+    '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem', '-Djava.awt.headless=true', '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow',
+    '-cp', classpath.join(':'), release.mainClass, '--nogui'], { cwd: w.dir, stdio: ['ignore', 'ignore', 'pipe'] });
+  Object.assign(w, { child, port, password, state: 'starting', error: null, rcon: null, players: 0, paused: false, quitAt: 0, idleSince: Date.now(), since: Date.now(), progress: 0 });
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
+  child.on('error', (e) => { console.error(`world ${w.id}: ${e.message}`); if (child.pid === undefined) finish(e.message); });
+  child.on('exit', (code, signal) => finish(code ?? signal));
+  function finish(why) {
+    if (w.child !== child) return;
+    const failed = w.state === 'starting';
+    w.rcon?.close(); Object.assign(w, { child: null, rcon: null, port: null, players: 0, paused: false, size: null, progress: undefined });
+    w.state = failed && !w.stopping ? 'failed' : 'stopped'; w.stopping = false;
+    if (w.state === 'failed') { w.error = 'start'; console.error(`world ${w.id}: stopped while starting (${why}) ${stderr.trim().split('\n').slice(-3).join(' | ')}`); } else console.log(`world ${w.id} "${w.meta.name}" stopped (${why})`);
+    writeMeta(w);
+  }
+  console.log(`world ${w.id} "${w.meta.name}" (${w.owner}) starting on ${port} for ${player}`);
+}
+
+/** The start's progress from the server's log (its "Preparing spawn area: N%"), until it answers. */
+function progressOf(w) {
+  try {
+    const log = fs.readFileSync(path.join(w.dir, 'logs', 'latest.log'), 'utf8');
+    const all = [...log.matchAll(/Preparing spawn area: (\d+)%/g)];
+    return all.length ? Number(all.at(-1)[1]) : 0;
+  } catch { return 0; }
+}
+
+/** A world's server stopped, saved: its difficulty kept (the game's /difficulty), `stop` by its console, else SIGTERM (the server saves on it too). */
+async function halt(w, why, { save = true } = {}) {
+  const child = w.child; if (!child || w.stopping) return;
+  w.stopping = true; w.state = 'stopping';
+  console.log(`world ${w.id} "${w.meta.name}": ${why}, stopping`);
+  if (save && w.rcon) {
+    try { const d = /difficulty is (\w+)/i.exec(await w.rcon.command('difficulty'))?.[1]?.toLowerCase(); if (d && ['peaceful', 'easy', 'normal', 'hard'].includes(d)) w.meta.difficulty = d; } catch { /* kept */ }
+    try { await w.rcon.command('stop'); } catch { /* the signal below */ }
+    if (child.exitCode === null && child.signalCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 60000))]);
+  }
+  await stopChild(child, { signal: save ? 'SIGTERM' : 'SIGKILL', graceMs: save ? 60000 : 1000 });
+}
+
+/**
+ * Every 5 s: each running world's players (its status answer); a starting one running once its console answers (the
+ * server opens it once its world is loaded — its game port answers before); idle ones stopped.
+ */
+let polling = false;
+const poll = setInterval(async () => {
+  if (polling) return;
+  polling = true;
+  try { for (const w of running()) await probe(w); } finally { polling = false; }
+}, 5000);
+async function probe(w) {
+  if (w.stopping) return;
+  if (w.state === 'starting') {
+    w.progress = progressOf(w);
+    try { w.rcon = await rconClient({ port: w.port + 100, password: w.password, timeout: 5000 }); } catch {
+      if (w.child && !w.stopping && Date.now() - w.since > 300000) { w.error = 'start'; halt(w, 'not ready 5 min after its start', { save: false }); }
+      return;
+    }
+    if (!w.child || w.stopping) { w.rcon.close(); return; }
+    w.state = 'running'; w.progress = undefined;
+    console.log(`world ${w.id} "${w.meta.name}" running on ${w.port} (${((Date.now() - w.since) / 1000).toFixed(1)} s)`);
+    if (!w.meta.started) { w.meta.started = Date.now(); writeMeta(w); }
+    return;
+  }
+  const s = await serverStatus(w.port, { timeout: 3000 });
+  if (!s.online || !w.child || w.stopping) return;
+  w.players = s.players.online;
+  // (the game's bonus chest, beside the world's spawn — where the console's commands run —, once its player is there:
+  // the server keeps no chunk loaded before)
+  if (w.players > 0 && w.meta.settings.bonusChest && !w.meta.bonusChest && w.rcon) {
+    const out = await w.rcon.command('place feature minecraft:bonus_chest').catch((e) => e.message);
+    if (/^Placed/i.test(out)) { w.meta.bonusChest = Date.now(); writeMeta(w); }
+    console.log(`world ${w.id}: bonus chest: ${out}`);
+  }
+  // (back in after a quit: not stopped)
+  if (w.players > 0) { w.meta.lastPlayed = Date.now(); if (w.quitAt && Date.now() - w.quitAt > 15000) w.quitAt = 0; }
+  // (nobody in it: not paused by a menu any more — the server pauses an empty world by itself)
+  else if (w.paused) { w.paused = false; w.rcon?.command('tick unfreeze').catch(() => {}); }
+  // (stopped IDLE s after its last player left; QUIT_GRACE s after its player saved and quit)
+  const quit = !!w.quitAt && !w.players;
+  if (quit ? Date.now() - w.quitAt > QUIT_GRACE * 1000 : idleFor(w, w.players, IDLE)) halt(w, quit ? 'its player saved and quit' : `${IDLE} s without players`);
+}
+
+/** A world started (202) for its owner's `player`, once another of theirs is stopped and there is room. */
+async function play(w, player) {
+  if (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player)) return [400, { error: 'player' }];
+  if (w.pending || (w.child && !w.stopping && w.meta.player === player)) return [w.state === 'running' && !w.pending ? 200 : 202, { world: view(w) }];
+  // (one of an account's worlds at a time: the game runs one; another of its own stopped first, saved)
+  const others = running().filter((o) => o.owner === w.owner && o !== w);
+  const why = admission({ running: running().length - others.length - (w.child ? 1 : 0), maxRunning: W.maxRunning, availableMB: availableMB(), heapMB: W.heapMB, floorMB: FLOOR_MB });
+  if (why) { console.log(`world ${w.id}: not started (${why})`); return [503, { error: why }]; }
+  w.pending = true; w.error = null; w.progress = 0;
+  (async () => {
+    await Promise.all([...others, ...(w.child ? [w] : [])].map((o) => halt(o, o === w ? 'its player changed names' : 'its owner plays another world')));
+    for (const o of [...others, w]) if (o.child) await new Promise((r) => o.child.once('exit', r));
+    if (!shuttingDown) launch(w, player);
+  })().catch((e) => { w.state = 'failed'; w.error = e.error ?? 'start'; console.error(`world ${w.id}: ${e.message}`); }).finally(() => { w.pending = false; });
+  return [202, { world: view(w) }];
+}
+
+/** The world's folder as a zip (`zip` of the game's world folder), saved first — its saving off while read. */
+async function exportZip(w, res) {
+  const live = w.child && w.rcon && w.state === 'running';
+  if (live) { await w.rcon.command('save-off').catch(() => {}); await w.rcon.command('save-all flush').catch(() => {}); }
+  const file = `${w.meta.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 48) || 'world'}.zip`;
+  res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="world.zip"; filename*=UTF-8''${encodeURIComponent(file)}` });
+  const zip = spawn('zip', ['-q', '-r', '-', 'world', '-x', 'world/session.lock'], { cwd: w.dir, stdio: ['ignore', 'pipe', 'ignore'] });
+  zip.stdout.pipe(res);
+  await new Promise((r) => zip.on('close', r));
+  if (live && w.rcon) await w.rcon.command('save-on').catch(() => {});
+}
+
+const control = controlServer(W.control, async (req, url, res) => {
+  const owner = url.searchParams.get('owner');
+  if (url.pathname === '/worlds' && req.method === 'GET') {
+    if (!owner) return [400, { error: 'owner' }];
+    const mine = [...worlds.values()].filter((w) => w.owner === owner).map(view).sort((a, b) => (b.lastPlayed ?? b.created) - (a.lastPlayed ?? a.created));
+    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: W.quotaMB * 1048576 }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: W.maxRunning }];
+  }
+  if (url.pathname === '/worlds' && req.method === 'POST') {
+    const body = await readJson(req, 4096), checked = worldRequest(body?.world);
+    if (typeof body?.owner !== 'string' || !body.owner) return [400, { error: 'owner' }];
+    if (checked.error) return [400, checked];
+    const mine = [...worlds.values()].filter((w) => w.owner === body.owner);
+    if (mine.length >= W.maxWorlds) return [409, { error: 'many' }];
+    if (usage(body.owner) >= W.quotaMB * 1048576) return [409, { error: 'quota' }];
+    let wid; do wid = randomBytes(6).toString('hex'); while (worlds.has(wid));
+    const dir = path.join(root, ownerDir(body.owner), wid);
+    fs.mkdirSync(dir, { recursive: true });
+    const w = { id: wid, owner: body.owner, dir, meta: { id: wid, owner: body.owner, name: checked.world.name, created: Date.now(), version: release.version, settings: checked.world }, state: 'stopped', child: null, size: null };
+    writeMeta(w); worlds.set(wid, w);
+    console.log(`world ${wid} "${w.meta.name}" created for ${body.owner}`);
+    return [201, { world: view(w) }];
+  }
+  const m = /^\/worlds\/([0-9a-f]{12})(?:\/(play|pause|save|rename|delete|export))?$/.exec(url.pathname);
+  if (!m) return [404, { error: 'none' }];
+  const [, wid, action] = m;
+  if (req.method === 'GET' && !action) return [200, { world: view(own(wid, owner)) }];
+  if (req.method === 'GET' && action === 'export') {
+    const w = own(wid, owner);
+    // (a world never played has no folder yet)
+    if (!fs.existsSync(path.join(w.dir, 'world', 'level.dat'))) return [404, { error: 'empty' }];
+    await exportZip(w, res); return undefined;
+  }
+  if (req.method !== 'POST' || !action || action === 'export') return [405, { error: 'method' }];
+  const body = await readJson(req, 1024), w = own(wid, body?.owner);
+  if (action === 'play') return play(w, body.player);
+  if (action === 'rename') {
+    const name = typeof body.name === 'string' && !/\p{C}/u.test(body.name) ? body.name.trim().slice(0, 64) : '';
+    if (!name) return [400, { error: 'name' }];
+    w.meta.name = name; writeMeta(w); return [200, { world: view(w) }];
+  }
+  if (action === 'delete') {
+    if (w.child) await halt(w, 'deleted', { save: false });
+    worlds.delete(wid);
+    // (out of the way at once, removed next)
+    const gone = `${w.dir}.deleted-${Date.now()}`; fs.renameSync(w.dir, gone);
+    fs.promises.rm(gone, { recursive: true, force: true }).catch((e) => console.error(`${gone}: ${e.message}`));
+    console.log(`world ${wid} "${w.meta.name}" deleted`);
+    return [200, { deleted: wid }];
+  }
+  if (!w.child || w.state !== 'running' || !w.rcon) return [409, { error: 'stopped' }];
+  if (action === 'pause') {
+    // (the game's pause menu in single player: the world's ticks frozen while it is open)
+    const paused = body.paused === true;
+    await w.rcon.command(paused ? 'tick freeze' : 'tick unfreeze');
+    w.paused = paused; return [200, { paused }];
+  }
+  // (save: its chunks written now; quit — the game's "Save and Quit to Title" —: stopped soon after, unless joined again)
+  await w.rcon.command('save-all');
+  if (body.quit === true) { w.quitAt = Date.now(); if (w.paused) { w.paused = false; await w.rcon.command('tick unfreeze').catch(() => {}); } }
+  return [200, { saved: true }];
+});
+control.on('error', (e) => { console.error(`control: ${e.message}`); process.exit(1); });
+
+onShutdown({
+  before: () => { shuttingDown = true; clearInterval(poll); control.close(); },
+  stopAll: () => { for (const w of running()) halt(w, 'the manager stops'); },
+  alive: () => running().length > 0,
+  killAll: () => { for (const w of running()) w.child?.kill('SIGKILL'); },
+  graceMs: 90000,
+});

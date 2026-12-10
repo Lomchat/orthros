@@ -33,8 +33,9 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/re3/` | `lock.json` (the engine's pinned sources — Orthros' fork —, image, Emscripten ports and digests), `build.sh` (the engine from source), `patches/` (a build's own patches), `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
-| `src/server/ports/minecraft.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway; their page (`play.html`, `play.js`, `style.css`) | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256), `install-engine.mjs`, `check.mjs` (browser check) | yes |
+| `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, private worlds (their routes, settings, console); their page (`play.html`, `play.js`, `style.css`) | yes |
+| `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, the game's server jar, SHA-256), `install-engine.mjs`, `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs` and `check-worlds.mjs` (browser checks) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network) | no |
@@ -4495,15 +4496,17 @@ never stopped there, and `tools/re3/check.mjs` uses it — a fault of the headle
 ## Minecraft ports
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
-no account of the game's publisher — the client's own single player, worlds kept in the browser, and the version's
-servers in its multiplayer list.
+no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
+"Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
 
 ```json
 "minecraft": {
   "engine": "minecraft-web-client-3.3.0",
   "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3", "public": "fc2m2.minecraft.chalco.website" }],
   "clientVersions": ["26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
-  "reserved": ["AnOperator", "AnotherOne"]
+  "reserved": ["AnOperator", "AnotherOne"],
+  "worlds": { "server": "minecraft-server-26.1.2", "clientVersion": "26.1", "control": 25580, "ports": [25581, 25588],
+    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
 }
 ```
 
@@ -4649,6 +4652,68 @@ servers in its multiplayer list.
   `minecraft-pc.service`, ViaVersion + ViaBackwards so that every offered client version joins, console by RCON
   `./rcon.py`). A newer server than the client (26.3 against 26.1) shows the blocks and items added since with their
   nearest older look.
+- **Private worlds** (`minecraft.worlds`, optional): a signed-in player's single player runs on Mojang's own dedicated
+  server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
+  the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
+  being played, on this machine; the worlds are kept with the Orthros account. A guest (no named account: D173), a game
+  outside the player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds
+  in the browser (its second tab).
+  - **The server** (`tools/minecraft/install-server.mjs`, `lock.json` `server`): Mojang's `server.jar` of the newest
+    release whose protocol the client speaks (26.1.2: 26.1, 26.1.1 and 26.1.2 are protocol 775, joined without a protocol
+    translator — the client joins it as 26.1, `clientVersion`: its renderer's workers have no data named 26.1.2, and the
+    world stayed undrawn, "Do not have data for 26.1.2", when it joined as 26.1.2), downloaded at the install from its
+    pinned address and checked (SHA-1 as Mojang's version manifest gives
+    it, SHA-256, size); the bundle's libraries and server extracted into `data/engines/minecraft-server-26.1.2/`, each
+    checked by the SHA-256 the bundle lists, run directly (`release.json`: class path, main class, Java 25) — nothing is
+    ever written in the release. Closed source under the Minecraft EULA (accepted by the owner for these worlds, each
+    world's `eula.txt`): never served to browsers (the Orthros server serves `/engines/` only for the GoldSrc, OpenMW and
+    re3 releases, and a Minecraft version's `app/` only from its client release).
+  - **The manager** (`tools/minecraft/worlds.mjs`, unit `tools/minecraft/orthros-minecraft@.service`, instance = the
+    manifest; its lifecycle shared with GoldSrc's rooms: `src/server/ports/supervisor.js`): a world's server starts
+    when its owner plays it — at most `maxRunning` at once, none while the machine's free memory would fall under 16 GB
+    (`heapMB` × 1.5 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first) —
+    on the first free port of `ports`, its console (RCON) on that port + 100 with a new password at each start, both on
+    127.0.0.1 only. It pauses by itself once nobody is in it (`pause-when-empty-seconds=60`) and stops, saved (the
+    console's `stop`), `idleSeconds` without a player, or a minute after its player's "Save and Quit to Title". Its files:
+    `$STATE_DIRECTORY/worlds/<account>/<world id>/` — `orthros-world.json` (name, settings, owner, last played), the
+    server's files written at each start (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`) and the game's
+    own world folder `world/` —, `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups
+    (`tools/backup.sh`). An account keeps `maxWorlds` worlds in `quotaMB`. Measured 2026-12-10 (this machine, Java 25):
+    a new world's server ready in 16 s, again in 12 s; the first player in 5.7 s later; 1.0 GB resident just started.
+  - **As close to the game's single player as a dedicated server goes** (`serverProperties`): the world's settings from
+    the game's own world creation (name, game mode — survival, hardcore, creative —, difficulty, commands, world type —
+    default, superflat, large biomes, amplified —, seed, structures, bonus chest — placed by the console's
+    `place feature minecraft:bonus_chest` at the spawn once its player is there: the server keeps no chunk loaded
+    before); no spawn protection, no kick for flying, command blocks working; commands ("Allow Commands") = the player
+    an operator of level 4 (`ops.json`), else not; the world's difficulty changed in game kept (asked of the console before
+    a stop); the pause menu freezes the world's ticks (`tick freeze`, unfrozen when it closes or when nobody is in it), as
+    single player pauses. The player is the account's Minecraft name of the page, the only one on the world's
+    `whitelist.json` (its offline UUID); an account that changes its name keeps its inventory and progress: its files
+    in `world/players/` are moved to the new name's UUID before the start.
+  - **The Orthros server** (`minecraftWorlds`, `src/server/ports/minecraft-worlds.js`): `/api/minecraft/<manifest>/worlds`
+    for a signed-in named account with the game in its library (401 / 403 otherwise): list, create, rename (`PATCH`),
+    delete, play (202 then its state until `running`; 503 `full` or `memory`), pause, save (and quit), export (the
+    world folder as a zip, its saving off while read) — asked of the manager on `127.0.0.1:<control>` for that account
+    (`u:<id>`); changes from the page's origin only, one at a time per account. The gateway opens a world's address,
+    `w-<world id>.<manifest>:443`, to its owner only, the world running (asked of the manager), and its token to the same
+    account; the name the client logs in with is checked as on any server.
+  - **The client** (src-patch `NNNN-private-worlds`: `src/orthrosWorlds.ts`, `src/react/CreateServerWorld.tsx`, hooks
+    in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`, `PauseScreen`): Single player opens on the
+    account's worlds (tab "Tes mondes (Orthros)", the browser's beside: "Dans ce navigateur"); Create New World is the
+    game's own screen and options; Load World starts the world's server (the loading screen shows the game's "Preparing
+    spawn area"), then joins it as a server through the gateway; Edit renames, Export downloads the zip, Delete asks the
+    game's question; the pause menu's last button is "Save and Quit to Title". Texts from the game's own en_us / fr_fr
+    (26.1.2) where it has them, in the client's language setting.
+  - **Install** (the integrator, as root): `node tools/minecraft/install-server.mjs` (into `data/engines/`), the
+    `worlds` entry in the version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service
+    /etc/systemd/system/`, `systemctl daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then
+    the Orthros server restarted (it reads the new manifest field).
+  - **Not there**: content of 26.2 and 26.3 (the client speaks 26.1 at most); Open to LAN (friends in a private world);
+    importing a browser world (its zip upload); the world's icon (the integrated server's screenshot); the network is
+    needed (no offline play in these worlds) and every action has the link's latency.
+  - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>:<password>
+    --url <server> [--restart]` — create a creative superflat world, play it, dig a block, save and quit, play it again
+    (with `--restart`: once its server has stopped), the block still dug; the world deleted at the end.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
   [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) goes from the
   client's main menu to its multiplayer list and joins the first server; outside requests listed. 2026-12-10,
