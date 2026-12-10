@@ -81,15 +81,19 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * site as the proxy — client-patch.js), none of its authors' public proxies, servers, relays or map provider; no
  * players' skins looked up on another site, no packet recording buttons on the pause screen, no frame rate counter of
  * its own (the Orthros header has one: the owner's wish), no notes panel beside the inventory, no performance numbers
- * sent to its authors' proxies (settings the client applies from its config only when forced).
+ * sent to its authors' proxies (settings the client applies from its config only when forced). The game's languages
+ * its release has (`supportedLanguages` of its own config.json, written at its install: tools/minecraft/lang.mjs) in its
+ * Options > Language; the page language's one by default (client-patch.js).
  */
 export function clientConfig(version, manifest, shipped = {}) {
   const mc = manifest.minecraft;
+  const languages = Array.isArray(shipped.supportedLanguages) ? shipped.supportedLanguages.filter((l) => typeof l === 'string' && /^[a-z]{2,3}_[a-z0-9]{2,4} - /.test(l)) : [];
   return {
     version: 1, defaultProxy: '', defaultProxies: [], mapsProvider: '', skinTexturesProxy: '', p2pRelayServer: '',
     promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
     allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
+    ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false },
     forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true },
   };

@@ -25,8 +25,13 @@
 //   (location.search = …): the reloaded client had no name — joining asked for one in a browser prompt, and the gateway
 //   refused any other spelling — and its servers lost the chosen version;
 // - single player played with that name too (the client's localUsername setting, from the address: its default name
-//   'wanderer' was every single player's).
+//   'wanderer' was every single player's);
+// - the game's language by default (its config's defaultLanguage, while the player chose none in its Options): the
+//   Orthros page's (src/web/lang.js: the visitor's flags, else the browser's), as a locale the release has ('fr' →
+//   fr_fr, its supportedLanguages), else its English.
 (() => {
+  /** This script's address: lang.js beside it, from the same build. */
+  const ownScript = document.currentScript?.src;
   // ---------------------------------------------------------------- Orthros' parameters, kept across the client's reloads
   // (first: the client's bundle reads its address's query as it loads. Kept in this tab's sessionStorage — the Orthros
   // page's next frame, with a name, replaces them —, never in the client's own localStorage 'username': its name field
@@ -148,6 +153,14 @@
       const config = await res.json();
       config.defaultProxy = location.origin; config.defaultProxies = [location.origin];
       if (chosen) for (const s of config.promoteServers ?? []) s.version = chosen;
+      const locales = (config.supportedLanguages ?? []).map((l) => String(l).split(' - ')[0]);
+      if (locales.length && ownScript) {
+        try {
+          const { pickLang } = await import(new URL('../../web/lang.js', ownScript).href);
+          const lang = pickLang();
+          config.defaultLanguage = locales.find((l) => l.split('_')[0] === lang) ?? 'en_us';
+        } catch { /* the browser's language, as the client takes it */ }
+      }
       return json(config);
     }
     return res;
