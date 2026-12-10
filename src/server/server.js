@@ -2489,10 +2489,18 @@ export function createServer(opts = {}) {
         const man = getManifest(m[1]); if (man?.runtime !== 'minecraft') return send(res, 404, 'no such port');
         if (m[2] === 'config.json') {
           let shipped = {}; try { shipped = JSON.parse(fs.readFileSync(engineFile(enginesDir, man.minecraft.engine, 'app/config.json'), 'utf8')); } catch { /* none */ }
-          return send(res, 200, JSON.stringify(clientConfig(man, shipped)), { 'Content-Type': 'application/json' });
+          return send(res, 200, JSON.stringify(clientConfig(m[1], man, shipped)), { 'Content-Type': 'application/json' });
         }
         if (m[2] === 'service-worker.js') return send(res, 404, 'not served');
-        if (m[2] === 'index.html') { const f = engineFile(enginesDir, man.minecraft.engine, 'app/index.html'); return f ? send(res, 200, clientPage(fs.readFileSync(f, 'utf8')), { 'Content-Type': MIME['.html'] }) : send(res, 404, 'engine not installed'); }
+        if (m[2] === 'index.html') {
+          const f = engineFile(enginesDir, man.minecraft.engine, 'app/index.html'); if (!f) return send(res, 404, 'engine not installed');
+          // (Orthros' patch in it from the build of the Orthros page around it — ?b= —, else from the one a page loaded now
+          // gets: as the OpenMW engine page's)
+          let page = clientPage(fs.readFileSync(f, 'utf8'));
+          const asked = builds?.get(url.searchParams.get('b')), b = builds ? (currentBuild(asked) ? asked : pageBuild(req, url)) : null;
+          if (b) { builds.touch(b); page = pageInBuild(page, b.id); }
+          return send(res, 200, page, { 'Content-Type': MIME['.html'], 'Cache-Control': 'private, no-store' });
+        }
         const f = engineFile(enginesDir, man.minecraft.engine, `app/${m[2]}`); if (!f) return send(res, 404, 'not found');
         // (its build's files named by their content: kept for good; the others a day, its page revalidated)
         return sendEngineFile(req, res, f, m[2].endsWith('.html') ? 'no-cache' : /\.[0-9a-f]{8}\.(js|css|wasm)$/.test(m[2]) ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');

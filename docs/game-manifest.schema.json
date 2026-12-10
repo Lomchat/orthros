@@ -154,11 +154,12 @@
           },
           "minecraft": {
             "type": "object",
-            "description": "Runtime minecraft (docs/browser-ports.md, « Minecraft ports ») : le client web dans data/engines/<engine>/ (release.json, app/index.html : tools/minecraft/install-engine.mjs) et le serveur du jeu sur 127.0.0.1:<server.port>, en mode hors ligne, que la passerelle d'Orthros (/api/vm/net) est seule à joindre. Les pseudos sont gardés par Orthros (premier qui le choisit), un pseudo réservé seulement par le compte Orthros du même nom.",
-            "required": ["engine", "server", "clientVersions"],
+            "description": "Runtime minecraft (docs/browser-ports.md, « Minecraft ports ») : le client web dans data/engines/<engine>/ (release.json, app/index.html : tools/minecraft/install-engine.mjs) et ses serveurs sur 127.0.0.1, en mode hors ligne, joints par la passerelle d'Orthros (/api/vm/net). La page ouvre le menu principal du client (solo dans le navigateur, serveurs dans la liste multijoueur). Un pseudo par joueur (compte Orthros, sinon navigateur), gardé tant qu'il ne le change pas ; un pseudo réservé seulement par le compte Orthros du même nom.",
+            "required": ["engine", "servers", "clientVersions"],
             "properties": {
               "engine": { "$ref": "#/$defs/id", "description": "Release du client web dans data/engines/." },
-              "server": { "type": "object", "required": ["port"], "properties": { "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "Port TCP du serveur du jeu sur 127.0.0.1." } } },
+              "servers": { "type": "array", "minItems": 1, "maxItems": 16, "description": "Les serveurs de la version, dans la liste multijoueur du client (son adresse : <id>.<version>:443, que seule la passerelle d'Orthros connaît).", "items": { "type": "object", "required": ["id", "name", "port"], "properties": {
+                "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }, "name": { "type": "string", "maxLength": 32 }, "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "Port TCP du serveur sur 127.0.0.1." }, "description": { "type": "string", "maxLength": 120 } } } },
               "clientVersions": { "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "pattern": "^\\d{1,2}\\.\\d{1,2}(\\.\\d{1,2})?$" }, "description": "Versions du client proposées au joueur, la première par défaut (un serveur plus récent les accepte par ViaVersion + ViaBackwards)." },
               "reserved": { "type": "array", "maxItems": 64, "items": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,16}$" }, "description": "Pseudos que seul le compte Orthros du même nom peut prendre (les opérateurs du serveur)." },
               "guests": { "type": "boolean", "default": true, "description": "false : réservé aux comptes Orthros connectés." }

@@ -1,15 +1,16 @@
 // Minecraft browser ports (docs/browser-ports.md, "Minecraft ports"): a game version whose manifest says
-// "runtime": "minecraft" is a Minecraft: Java Edition server that players join from their browser. Its page
-// (src/ports/minecraft/) shows, under the frame every Orthros game has, a pinned third-party web client of the game's
-// network protocol (minecraft-web-client, written in TypeScript — no game code), installed outside Git in
-// data/engines/<release>/app/, in a frame. The player chooses a name there; the client joins the version's server
-// through this server, its proxy (`minecraftGateway`, the client's proxy protocol on /api/vm/net): one WebSocket per
-// player carrying the protocol's bytes, relayed to the server on 127.0.0.1:<minecraft.server.port> — never another
-// destination — from a loopback address of its own. (The client's own direct WebSocket transport is not used: in its
-// v3.3.0 it starts the login twice on that path, which a real server refuses.)
-// The server runs in offline mode (no account of the game's publisher): a name is anyone's to type, so this server
+// "runtime": "minecraft" is a pinned third-party web client of Minecraft: Java Edition's protocol (minecraft-web-client,
+// written in TypeScript — no game code), installed outside Git in data/engines/<release>/app/, with the version's
+// Minecraft servers in its multiplayer list. Its page (src/ports/minecraft/) shows, under the frame every Orthros game
+// has, the servers' state and the player's name, then the client's own page in a frame: its main menu — its own single
+// player, worlds kept in the browser, and multiplayer. The client joins a server through this server, its proxy
+// (`minecraftGateway`, the client's proxy protocol on /api/vm/net): one WebSocket per connection carrying the
+// protocol's bytes, relayed to that server on 127.0.0.1:<its port> — never another destination — from a loopback
+// address of its own. (The client's own direct WebSocket transport is not used: in its v3.3.0 it starts the login twice
+// on that path, which a real server refuses.)
+// The servers run in offline mode (no account of the game's publisher): a name is anyone's to type, so this server
 // keeps who chose which (`nameRegistry`) and reads the name the client logs in with before anything reaches the game's
-// server: a name chosen by someone else is refused there. Nothing here names a server: engine release, port, the
+// server: a name chosen by someone else is refused there. Nothing here names a server: engine release, servers, the
 // client's versions and the reserved names come from the manifest.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -19,6 +20,7 @@ import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
+const SERVER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const VERSION = /^\d{1,2}\.\d{1,2}(\.\d{1,2})?$/;
 /** A player's name as the game takes it in offline mode: 3 to 16 letters, digits and underscores. */
 export const NAME = /^[A-Za-z0-9_]{3,16}$/;
@@ -28,8 +30,12 @@ const isObject = (value) => !!value && typeof value === 'object' && !Array.isArr
 export function minecraftProblem(m) {
   if (!isObject(m)) return 'minecraft obligatoire pour le runtime minecraft';
   if (!ID.test(m.engine ?? '')) return 'minecraft.engine doit nommer une release de data/engines/';
-  const port = m.server?.port;
-  if (!isObject(m.server) || !Number.isInteger(port) || port < 1024 || port > 65535) return 'minecraft.server.port : le port du serveur sur 127.0.0.1 (1024-65535)';
+  // (the version's servers, as the client's multiplayer list shows them: an id — its address on the gateway —, a name, a
+  // port on 127.0.0.1)
+  if (!Array.isArray(m.servers) || !m.servers.length || m.servers.length > 16 || new Set(m.servers.map((v) => v?.id)).size !== m.servers.length
+    || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
+      && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))))
+    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description } ';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
     return 'minecraft.clientVersions : 1 à 12 versions du client (« 26.1 », « 1.21.4 »…), distinctes, la première par défaut';
   if (m.reserved !== undefined && (!Array.isArray(m.reserved) || m.reserved.length > 64 || !m.reserved.every((n) => typeof n === 'string' && NAME.test(n))))
@@ -38,31 +44,50 @@ export function minecraftProblem(m) {
   return null;
 }
 
-/** The modes a version offers: one, its server. */
-export const minecraftModes = () => ['multiplayer'];
+/** The modes a version offers: the client's own single player, and its servers. */
+export const minecraftModes = () => ['solo', 'multiplayer'];
+
+/**
+ * A server's address as the client knows it: `<server id>.<version>:443` — the gateway's own name for it (the port
+ * named, not the game's usual one: the client then asks no outside DNS service for the name's service record).
+ */
+export const serverAddress = (version, server) => `${server.id}.${version}:443`;
+/** The version and server an address names (`<server id>.<version>`, a port or not), or null. */
+export function serverAt(getManifest, host) {
+  const m = /^([a-z0-9][a-z0-9-]{0,31})\.([a-z0-9][a-z0-9._-]*?)(?::\d{1,5})?$/.exec(typeof host === 'string' ? host : '');
+  if (!m) return null;
+  const man = getManifest(m[2]), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
+  const server = mc?.servers.find((v) => v.id === m[1]);
+  return server ? { version: m[2], mc, server } : null;
+}
 
 /** The engine release the version names is installed: its release.json and the client's page. */
 export const minecraftInstalled = (manifest, enginesDir) => ['release.json', 'app/index.html'].every((f) => engineFile(enginesDir, manifest.minecraft?.engine, f));
 
 /**
- * The client's own settings (its config.json), from the manifest: no public proxies, servers or relays of its authors'
- * — the version's server only, joined by the page's address —, automatic connection allowed (the page's parameters),
- * no players' skins looked up on another site (a setting the client applies from its config only when forced).
+ * The client's own settings (its config.json) for a version: its servers in the multiplayer list (the client's
+ * recommended ones, at the version's first client version: the page's patch puts the player's choice there, and this
+ * site as the proxy — client-patch.js), none of its authors' public proxies, servers, relays or map provider; no
+ * players' skins looked up on another site, no packet recording buttons on the pause screen (settings the client applies
+ * from its config only when forced).
  */
-export function clientConfig(manifest, shipped = {}) {
+export function clientConfig(version, manifest, shipped = {}) {
+  const mc = manifest.minecraft;
   return {
-    version: 1, defaultProxy: '', defaultProxies: [], promoteServers: [], mapsProvider: '', skinTexturesProxy: '',
-    allowAutoConnect: true, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
+    version: 1, defaultProxy: '', defaultProxies: [], mapsProvider: '', skinTexturesProxy: '', p2pRelayServer: '',
+    promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
+    allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
-    defaultSettings: { loadPlayerSkins: false }, forceSettings: { loadPlayerSkins: true },
+    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false }, forceSettings: { loadPlayerSkins: true, displayRecordButton: true },
   };
 }
 
 /**
  * The client's page as players get it: without the scripts it loads from other sites (its authors' audience
- * statistics): the client needs nothing but this server.
+ * statistics) — the client needs nothing but this server —, Orthros' patch first (src/ports/minecraft/client-patch.js).
  */
-export const clientPage = (html) => html.replace(/<script\b[^>]*\bsrc=["']https?:\/\/[^"']*["'][^>]*>\s*<\/script>/gi, '');
+export const clientPage = (html) => html.replace(/<script\b[^>]*\bsrc=["']https?:\/\/[^"']*["'][^>]*>\s*<\/script>/gi, '')
+  .replace(/<head>/i, '<head><script src="/src/ports/minecraft/client-patch.js"></script>');
 
 // ---------------------------------------------------------------- the players' names
 /** Two names that are the game's same player (the server tells them apart without case). */
@@ -86,9 +111,9 @@ export function ownersOf(req, user) {
 
 /**
  * The names players chose, per version: { <manifest>: { <name without case>: { name, owner, at } } }, kept in `file`
- * (none: in memory only). A name is its first chooser's; a reserved one (minecraft.reserved: the server's operators,
- * say) only the Orthros account of the same name's. A player keeps every name they chose (their worlds' progress is
- * the name's), 3 at most per version.
+ * (none: in memory only). A player — an Orthros account, else a browser — has one name, the last they chose: theirs
+ * while they keep it, nobody else may take it; choosing another frees it. A reserved one (minecraft.reserved: the
+ * servers' operators, say) only the Orthros account of the same name may take (the owner's rule, 2026-12-10).
  */
 export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
   let names = {};
@@ -99,15 +124,16 @@ export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, names })); fs.renameSync(tmp, file);
   };
   const of = (version) => (names[version] ??= {});
-  /** The names `who` owns in a version, as chosen. */
-  const mine = (version, who) => Object.values(names[version] ?? {}).filter((r) => r.owner === who.account || r.owner === who.guest).map((r) => r.name);
+  /** The names `who` owns in a version, as chosen, the last chosen first. */
+  const mine = (version, who) => Object.values(names[version] ?? {}).filter((r) => r.owner === who.account || r.owner === who.guest).sort((a, b) => b.at - a.at).map((r) => r.name);
   /** The record of a name, or null. */
   const get = (version, name) => names[version]?.[nameKey(name)] ?? null;
   /** `who` may log in as `name`: theirs, exactly as chosen. */
   const owns = (version, name, who) => { const r = get(version, name); return !!r && r.name === name && [who.account, who.guest].includes(r.owner) && r.owner !== null; };
   /**
-   * `who` takes `name` in a version: { name } (theirs now — a guest's name moves to their account once signed in), or
-   * { error }: 'name' (not a name the game takes), 'taken', 'reserved', 'many' (3 already), 'guest' (no key to keep it by).
+   * `who` takes `name` in a version: { name } — theirs now, the one they had before freed (a guest's moves to their
+   * account once signed in) —, or { error }: 'name' (not a name the game takes), 'taken', 'reserved', 'guest' (no key
+   * to keep it by), 'many' (the registry full).
    */
   const claim = (version, name, who, { reserved = [] } = {}) => {
     if (typeof name !== 'string' || !NAME.test(name)) return { error: 'name' };
@@ -116,9 +142,9 @@ export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
     const table = of(version), key = nameKey(name), r = table[key];
     if (r && r.owner !== who.account && r.owner !== who.guest) return { error: 'taken' };
     if (!r && reserved.some((n) => nameKey(n) === key) && nameKey(who.username ?? '') !== key) return { error: 'reserved' };
-    if (!r && mine(version, who).length >= 3) return { error: 'many' };
-    if (Object.keys(table).length >= 20000) return { error: 'many' };
-    table[key] = { name, owner, at: r?.at ?? now() };
+    if (!r && Object.keys(table).length >= 20000) return { error: 'many' };
+    for (const [k, other] of Object.entries(table)) if (k !== key && (other.owner === who.account || other.owner === who.guest)) delete table[k];
+    table[key] = { name, owner, at: now() };
     save();
     return { name };
   };
@@ -181,9 +207,12 @@ export function openingOf(buf) {
 /** The login's refusal the client shows: the game's disconnect packet of the login state, its reason in JSON text. */
 export const loginRefusal = (text) => packet(0x00, string(JSON.stringify({ text })));
 
+/** A text of the game's chat format (a string, or a component with its `extra`) as plain text with its § codes. */
+const chatText = (c) => (typeof c === 'string' ? c : !c || typeof c !== 'object' ? '' : `${c.text ?? ''}${(c.extra ?? []).map(chatText).join('')}`);
+
 /**
- * The server's state as its status answer says: { online, version, players: { online, max, names } }, asked on
- * 127.0.0.1:<port> (2 s at most).
+ * The server's state as its status answer says: { online, version, players: { online, max, names }, motd, favicon },
+ * asked on 127.0.0.1:<port> (2 s at most).
  */
 export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) {
   return new Promise((resolve) => {
@@ -198,7 +227,8 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
       try {
         const body = buf.subarray(len[1], len[1] + len[0]), id = readVarInt(body), slen = readVarInt(body, id[1]);
         const s = JSON.parse(body.subarray(id[1] + slen[1], id[1] + slen[1] + slen[0]).toString('utf8'));
-        end({ online: true, version: String(s.version?.name ?? ''), players: { online: Number(s.players?.online) || 0, max: Number(s.players?.max) || 0, names: (s.players?.sample ?? []).map((p) => String(p.name ?? '')).filter(Boolean).slice(0, 20) } });
+        end({ online: true, version: String(s.version?.name ?? ''), players: { online: Number(s.players?.online) || 0, max: Number(s.players?.max) || 0, names: (s.players?.sample ?? []).map((p) => String(p.name ?? '')).filter(Boolean).slice(0, 20) },
+          motd: chatText(s.description).slice(0, 300), favicon: typeof s.favicon === 'string' && s.favicon.startsWith('data:image/png;base64,') && s.favicon.length < 40000 ? s.favicon : null });
       } catch { end({ online: false }); }
     });
   });
@@ -206,9 +236,10 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
 
 // ---------------------------------------------------------------- the page's routes
 /**
- * /api/minecraft/<manifest>/…: `status` (GET: the server's state, a few seconds old at most), `name` (GET: the names
- * this player chose; POST { name }: one taken — the page's origin only; a guest gets this browser's key as a cookie).
- * A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
+ * /api/minecraft/<manifest>/…: `status` (GET: { servers: [{ id, name, address, online, version, players, motd,
+ * favicon }] }, a few seconds old at most), `name` (GET: { name — this player's, or null —, account, guests }; POST
+ * { name }: taken, the player's previous one freed — the page's origin only; a guest gets this browser's key as a
+ * cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
  */
 export function minecraftApi({ getManifest, registry, identify = () => undefined, status = serverStatus, now = () => Date.now() }) {
   const cache = new Map(), recent = new Map();
@@ -221,12 +252,13 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
     if (m[2] === 'status') {
       const c = cache.get(version), t = now();
       if (c && t - c.at < 5000) { c.answer.then((s) => send(200, s)); return true; }
-      const answer = status(mc.server.port); cache.set(version, { at: t, answer });
+      const answer = Promise.all(mc.servers.map(async (v) => ({ id: v.id, name: v.name, address: serverAddress(version, v), ...await status(v.port) }))).then((servers) => ({ servers }));
+      cache.set(version, { at: t, answer });
       answer.then((s) => send(200, s));
       return true;
     }
     const user = identify(req), who = ownersOf(req, user);
-    if (req.method === 'GET') { send(200, { names: registry.mine(version, who), account: user ? user.username : null, guests: mc.guests !== false }); return true; }
+    if (req.method === 'GET') { send(200, { name: registry.mine(version, who)[0] ?? null, account: user ? user.username : null, guests: mc.guests !== false }); return true; }
     if (req.method !== 'POST') { send(405, { error: 'method' }); return true; }
     if (!sameOrigin(req)) { send(403, { error: 'forbidden' }); return true; }
     if (mc.guests === false && !user) { send(401, { error: 'signin' }); return true; }
@@ -259,9 +291,9 @@ export const PROXY_PATH = '/api/vm/net';
 
 /**
  * The game's connections, as the web client makes them through a proxy of its own protocol: POST
- * /api/vm/net/connect { host: <manifest>, port } gives a token (the version's server only: a host that names no Minecraft
- * version is refused — this server is nobody's proxy), then a WebSocket on /api/vm/net/socket?token=<token> becomes a
- * TCP connection to the version's server on 127.0.0.1:<minecraft.server.port> — never another destination —, from a
+ * /api/vm/net/connect { host: <server id>.<manifest>, port } gives a token (a version's servers only: a host that names
+ * none is refused — this server is nobody's proxy), then a WebSocket on /api/vm/net/socket?token=<token> becomes a
+ * TCP connection to that server on 127.0.0.1:<its port> — never another destination —, from a
  * loopback address of its own (127.65.0.0/16: the server limits connections per address). The client's opening is read
  * first: a status request passes; a login passes only with a name this player chose (nameRegistry), else the client is
  * told why and nothing reaches the server. Same-origin pages only, at most `maxClients` at once, a token used within
@@ -277,7 +309,6 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.' },
     fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.' },
   };
-  const versionOf = (name) => { const man = typeof name === 'string' ? getManifest(name) : null; return man?.runtime === 'minecraft' ? man.minecraft : null; };
   const forbidden = (socket) => { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy()); return true; };
 
   const http = (req, res, url) => {
@@ -289,14 +320,14 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     req.on('data', (d) => { body += d; if (body.length > 2048) req.destroy(); });
     req.on('end', () => {
       let host; try { host = JSON.parse(body)?.host; } catch { send(400, { code: 400, error: 'No host and port specified' }); return; }
-      const mc = versionOf(host);
-      if (!mc) { send(403, { code: 403, error: 'Destination not allowed' }); return; }
-      if (mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
+      const at = serverAt(getManifest, host);
+      if (!at) { send(403, { code: 403, error: 'Destination not allowed' }); return; }
+      if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
       const token = crypto.randomBytes(16).toString('hex');
-      tokens.set(token, { version: host, at: t });
-      send(200, { token, remote: { address: '127.0.0.1', family: 'IPv4', port: mc.server.port } });
+      tokens.set(token, { host, at: t });
+      send(200, { token, remote: { address: '127.0.0.1', family: 'IPv4', port: at.server.port } });
     });
     return true;
   };
@@ -310,14 +341,15 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     }
     if (url.pathname !== `${PROXY_PATH}/socket`) return false;
     const key = url.searchParams.get('token') ?? '', granted = tokens.get(key); tokens.delete(key);
-    const version = granted && now() - granted.at <= 30000 ? granted.version : null, mc = versionOf(version), user = identify(req);
-    if (!mc || !sameOrigin(req) || clients.size >= maxClients || (mc.guests === false && !user)) return forbidden(socket);
+    const at = granted && now() - granted.at <= 30000 ? serverAt(getManifest, granted.host) : null, user = identify(req);
+    if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
+    const { version, server } = at;
     const who = ownersOf(req, user), say = { ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages };
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
     let opening = Buffer.alloc(0), tcp = null, peer = null, closed = false, refused = false;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };
     const open = (first) => {
-      tcp = net.connect({ host: '127.0.0.1', port: mc.server.port, localAddress: address });
+      tcp = net.connect({ host: '127.0.0.1', port: server.port, localAddress: address });
       tcp.setNoDelay(true);
       tcp.write(first); // (queued until connected, before anything the client sends next)
       tcp.on('connect', () => { if (closed) tcp.destroy(); });

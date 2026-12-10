@@ -4494,55 +4494,69 @@ never stopped there, and `tools/re3/check.mjs` uses it — a fault of the headle
 
 ## Minecraft ports
 
-`"runtime": "minecraft"` (D168, 2026-12-10): a Minecraft: Java Edition server that players join from their browser,
-with nothing to install and no account of the game's publisher. The version is the server; Orthros hosts the client and
-the way in.
+`"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
+no account of the game's publisher — the client's own single player, worlds kept in the browser, and the version's
+servers in its multiplayer list.
 
 ```json
 "minecraft": {
   "engine": "minecraft-web-client-3.3.0",
-  "server": { "port": 25565 },
+  "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3" }],
   "clientVersions": ["26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"]
 }
 ```
 
 - **The client** is [minecraft-web-client](https://github.com/zardoy/minecraft-web-client) (MIT; TypeScript, Three.js,
-  mineflayer: no game code), its release's self-host build installed by `tools/minecraft/install-engine.mjs` from
-  `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`, with brotli copies (34 MB of text → 7 MB);
-  its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the protocols from 1.8 to 26.1.
-- **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the server's state
-  (`/api/minecraft/<manifest>/status`: online, version, players), the player's name and the client's version
-  (`clientVersions`, the first by default; both remembered by the browser). Play takes the name, then opens the client's
-  own page in a frame (`app/index.html?ip=<manifest>:443&proxy=<this site>&version&username&autoConnect&lockConnect`):
-  it connects at once, its own screens show its progress and why it was kicked. The header follows its mouse capture and
-  animation frames; the save indicator says the world keeps the progress.
-- **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release, `config.json` made from the
-  manifest (`clientConfig`: none of its authors' public proxies, servers, relays or map provider; automatic connection
-  allowed; players' skins not looked up on playerdb.co), `index.html` without its scripts from other sites (its authors'
-  audience statistics), no `service-worker.js` (the client never keeps its own copy of the page's code). Outside requests
-  left: the sound files of versions other than the bundled one, from a GitHub repository (dimaka-love/temp-mc-sounds,
-  ~450 MB), not mirrored here yet. `:443` in the address: a port other than the game's usual one, or the client asks an
-  outside DNS service for the name's service record.
-- **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <manifest> }`
-  gives a token — a host that names no Minecraft version is refused: this server is nobody's proxy —, then the WebSocket
-  `/api/vm/net/socket?token=` becomes a TCP connection to `127.0.0.1:<server.port>`, from a loopback address of its own
-  (`127.65.0.0/16`: the server throttles connections per address). Same-origin pages only, 64 connections at once, a
-  token used within 30 s. The client's direct WebSocket transport (`ip=wss://…`) is not used: v3.3.0 starts the login
-  twice on that path (`emit('connect')` beside the library's own), which a real server kicks ("Unexpected hello packet").
-- **Names** (`nameRegistry`, `<accounts dir>/minecraft-names.json`): the server runs in offline mode, where a name is
-  anyone's to type, so Orthros keeps who chose which. The gateway reads the client's handshake and login start before
-  anything reaches the server: a status request passes, a login only with a name this player owns (exact spelling),
-  else the client gets the game's own login refusal ("This name is not yours…", in the page's language) and the server
-  sees nothing. A name is its first chooser's, whatever the case; `reserved` names (the server's operators) only the
-  Orthros account of the same name's; 3 names a player and version. A player is their Orthros account, else this
-  browser (a guest key, cookie `orthros_mc`, HttpOnly, path `/api`, a year): a guest's name moves to their account when
-  they take it again signed in. `guests: false` keeps a version for accounts.
-- **The server** is not Orthros': the one checked here is `/srv/minecraft_servers/server_pc` (Paper 26.3, unit
-  `minecraft-pc.service`, `server-ip=127.0.0.1`, ViaVersion + ViaBackwards so that every offered client version joins,
-  console by RCON on 127.0.0.1 `./rcon.py`). A newer server than the client (26.3 against 26.1) shows the blocks and
-  items added since with their nearest older look.
+  mineflayer, flying-squid for its single player: no game code), its release's self-host build installed by
+  `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
+  with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
+  protocols from 1.8 to 26.1; its single player runs 1.21.4.
+- **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
+  state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon), the
+  player's name and the client's version for the servers (`clientVersions`, the first by default; remembered by the
+  browser). Play takes the name, then opens the client's own page in a frame
+  (`app/index.html?username=<name>&mcVersion=<version>&b=<build>`) on its main menu: Singleplayer (create, load,
+  export worlds — IndexedDB of this origin) and "Connect to server", whose list shows the version's servers ("featured",
+  with their state) ready to join. The header follows its mouse capture and animation frames.
+- **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release; `config.json` made from
+  the manifest (`clientConfig`: the version's servers as its recommended ones — address `<server id>.<manifest>:443` —;
+  none of its authors' public proxies, servers, relays or map provider; players' skins not looked up on playerdb.co; no
+  packet recording buttons on the pause screen); `index.html` without its scripts from other sites (its authors'
+  audience statistics) and with Orthros' patch first (`src/ports/minecraft/client-patch.js`, from the page's build); no
+  `service-worker.js` (the client never keeps its own copy of the page's code). The patch changes what the client
+  fetches, not its code: `config.json` gets this site as its proxy and the player's version for the servers; the state
+  of a listed server, which the client asks of api.mcstatus.io, is answered from Orthros' status (another server:
+  offline); and CSS hides what leads outside (the main menu's links to its authors' sites, the join links — their site
+  or their relay) and the pause screen's buttons on its left (the owner's wish). The `:443` in a server's address: a
+  port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
+  Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
+  (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
+- **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
+  id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
+  nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on
+  `127.0.0.1:<port>`, from a loopback address of its own (`127.65.0.0/16`: the server throttles connections per
+  address). Same-origin pages only, 64 connections at once, a token used within 30 s. The client's direct WebSocket
+  transport (`ip=wss://…`) is not used: v3.3.0 starts the login twice on that path (`emit('connect')` beside the
+  library's own), which a real server kicks ("Unexpected hello packet").
+- **Names** (`nameRegistry`, `<accounts dir>/minecraft-names.json`): the servers run in offline mode, where a name is
+  anyone's to type, so Orthros keeps who chose which. A player — their Orthros account, else this browser (a guest key,
+  cookie `orthros_mc`, HttpOnly, path `/api`, a year) — has one name, the last they chose: theirs while they keep it,
+  nobody else may take it (whatever the case); choosing another frees it (the owner's rule, 2026-12-10). The page fills
+  in the account's name on any device. `reserved` names (the servers' operators) only the Orthros account of the same
+  name may take. The gateway reads the client's handshake and login start before anything reaches a server: a status
+  request passes, a login only with a name this player holds (exact spelling), else the client gets the game's own
+  login refusal ("This name is not yours…", in the page's language) and the server sees nothing. A guest's name moves
+  to their account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a
+  server directly with a regular game client (its port opened to the internet) are not covered: the owner chose to
+  keep it open as before (D169).
+- **The servers** are not Orthros': FC2M2 is `/srv/minecraft_servers/server_pc` (Paper 26.3, unit
+  `minecraft-pc.service`, ViaVersion + ViaBackwards so that every offered client version joins, console by RCON
+  `./rcon.py`). A newer server than the client (26.3 against 26.1) shows the blocks and items added since with their
+  nearest older look.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
-  [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) joins and spawns;
-  outside requests listed. 2026-12-10, SwiftShader: two players joined in 10.6 s and saw each other (26.1); 1.21.4 and
-  1.12.2 joined; at 300 KB/s and 100 ms a first visit joined in 30.5 s, no outside request.
+  [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) goes from the
+  client's main menu to its multiplayer list and joins the first server; outside requests listed. 2026-12-10,
+  SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s and 100 ms
+  a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed again.
+  The inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative.

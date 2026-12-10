@@ -1,50 +1,54 @@
 // The page of a Minecraft browser port (src/server/ports/minecraft.js, docs/browser-ports.md "Minecraft ports"),
-// /ports/minecraft/<manifest>/: a Minecraft: Java Edition server players join from their browser. Under the frame every
-// Orthros game has (/src/web/shell.js: the header — the mouse, the frame rate, full screen, back to the games — and the
-// loading screen), the player sees the server's state, chooses a name (kept for them by Orthros: nobody else can log
-// in with it) and the client's version, then plays in a pinned third-party web client of the game's protocol, its own
-// page in a frame (app/), which joins the server through Orthros' gateway (its proxy: /api/vm/net). The world and the players'
-// progress are the server's: nothing is saved by the page. Nothing here names a server.
+// /ports/minecraft/<manifest>/: Minecraft: Java Edition in the browser, nothing to install, no game account. Under the
+// frame every Orthros game has (/src/web/shell.js: the header — the mouse, the frame rate, full screen, back to the
+// games — and the loading screen), the player sees the version's servers and their state, chooses a name — kept for
+// them by Orthros while they keep it: nobody else can take it — and the client's version for the servers, then plays in
+// a pinned third-party web client of the game's protocol, its own page in a frame (app/, with Orthros' patch:
+// client-patch.js): its main menu, its own single player (worlds kept in this browser) and the version's servers in
+// its multiplayer list, joined through Orthros' gateway. Nothing here names a server.
 import { pickLang } from '../../web/lang.js';
 import { createShell } from '../../web/shell.js';
 import { escapeToGame } from '../../web/escape.js';
+import { OWN_BUILD } from '../../shared/build-path.js';
 
 const STRINGS = {
   en: {
-    subtitle: 'a shared world, in your browser — no game account needed',
-    steps: { client: 'Loading the client', server: 'Joining the server' },
+    subtitle: 'single player and the shared servers, in your browser — no game account needed',
+    steps: { client: 'Loading the client', menu: 'Main menu' },
     tips: [
-      'Your name is yours on this server: nobody else can log in with it, and your progress stays with it.',
+      'Your name stays yours while you keep it: nobody else can take it here, and your progress on the servers stays with it.',
+      'Single player: your worlds are kept in this browser.',
+      'Multiplayer: the shared servers are in the list, ready to join.',
       'Click in the game to give it the mouse; Esc releases it.',
       'Full screen (button above) gives the game the whole screen; hold Esc to leave it.',
-      'The newest client version shows the most of the server\'s blocks and items as they are.',
     ],
-    online: (v, n, max) => [`Server online · `, bold(v), ` · ${n} / ${max} players`], offline: 'The server is not running right now.', checking: 'Checking the server…',
+    online: (n, v, p, max) => [bold(n), ` · online · ${v} · ${p} / ${max} players`], offline: (n) => [bold(n), ' · not running right now'], checking: 'Checking the servers…',
     playing: (names) => ` (${names.join(', ')})`,
-    name: 'Your name', namePlaceholder: '3 to 16 letters, digits or _', yours: 'Your names', version: 'Client version', latest: ' (latest)',
-    play: 'Play', joining: 'Joining the server…', loadingClient: 'Loading the client…',
-    errors: { name: 'A name is 3 to 16 letters (no accents), digits or _.', taken: 'This name is already someone else\'s: choose another one.',
-      reserved: 'This name is reserved for an Orthros account of the same name.', many: 'You have 3 names on this server already: play with one of them.',
-      guest: 'Your browser refused the cookie that keeps your name.', signin: 'This server is for Orthros accounts: sign in first.', wait: 'Too many tries: wait a minute.' },
+    name: 'Your name', namePlaceholder: '3 to 16 letters, digits or _', version: 'Client version (servers)', latest: ' (latest)',
+    play: 'Play', loadingClient: 'Loading the client…',
+    errors: { name: 'A name is 3 to 16 letters (no accents), digits or _.', taken: 'This name is already another player\'s: choose another one.',
+      reserved: 'This name is reserved for the Orthros account of the same name.', many: 'No more names can be taken right now.',
+      guest: 'Your browser refused the cookie that keeps your name.', signin: 'This game is for Orthros accounts: sign in first.', wait: 'Too many tries: wait a minute.' },
     capture: 'Click in the game to give it the mouse · Esc goes to the game (in full screen, twice releases the mouse)',
     client: 'Client', clientNote: 'a web client of the game\'s protocol, MIT licence', notInstalled: 'The client is not installed on this server yet.', failed: 'The game could not start: ',
   },
   fr: {
-    subtitle: 'un monde partagé, dans ton navigateur — sans compte de jeu',
-    steps: { client: 'Chargement du client', server: 'Connexion au serveur' },
+    subtitle: 'le solo et les serveurs partagés, dans ton navigateur — sans compte de jeu',
+    steps: { client: 'Chargement du client', menu: 'Menu principal' },
     tips: [
-      'Ton pseudo est à toi sur ce serveur : personne d’autre ne peut se connecter avec, et ta progression lui reste attachée.',
+      'Ton pseudo reste à toi tant que tu le gardes : personne d’autre ne peut le prendre ici, et ta progression sur les serveurs lui reste attachée.',
+      'Solo : tes mondes sont gardés dans ce navigateur.',
+      'Multijoueur : les serveurs partagés sont dans la liste, prêts à rejoindre.',
       'Clique dans le jeu pour lui donner la souris ; Échap la libère.',
       'Le plein écran (bouton en haut) donne tout l’écran au jeu ; maintiens Échap pour en sortir.',
-      'La version du client la plus récente affiche le plus fidèlement les blocs et objets du serveur.',
     ],
-    online: (v, n, max) => ['Serveur en ligne · ', bold(v), ` · ${n} / ${max} joueurs`], offline: 'Le serveur ne tourne pas en ce moment.', checking: 'Vérification du serveur…',
+    online: (n, v, p, max) => [bold(n), ` · en ligne · ${v} · ${p} / ${max} joueurs`], offline: (n) => [bold(n), ' · ne tourne pas en ce moment'], checking: 'Vérification des serveurs…',
     playing: (names) => ` (${names.join(', ')})`,
-    name: 'Ton pseudo', namePlaceholder: '3 à 16 lettres, chiffres ou _', yours: 'Tes pseudos', version: 'Version du client', latest: ' (la plus récente)',
-    play: 'Jouer', joining: 'Connexion au serveur…', loadingClient: 'Chargement du client…',
-    errors: { name: 'Un pseudo fait 3 à 16 lettres (sans accent), chiffres ou _.', taken: 'Ce pseudo est déjà pris par quelqu’un d’autre : choisis-en un autre.',
-      reserved: 'Ce pseudo est réservé au compte Orthros du même nom.', many: 'Tu as déjà 3 pseudos sur ce serveur : joue avec l’un d’eux.',
-      guest: 'Ton navigateur a refusé le cookie qui garde ton pseudo.', signin: 'Ce serveur est réservé aux comptes Orthros : connecte-toi d’abord.', wait: 'Trop d’essais : attends une minute.' },
+    name: 'Ton pseudo', namePlaceholder: '3 à 16 lettres, chiffres ou _', version: 'Version du client (serveurs)', latest: ' (la plus récente)',
+    play: 'Jouer', loadingClient: 'Chargement du client…',
+    errors: { name: 'Un pseudo fait 3 à 16 lettres (sans accent), chiffres ou _.', taken: 'Ce pseudo est déjà celui d’un autre joueur : choisis-en un autre.',
+      reserved: 'Ce pseudo est réservé au compte Orthros du même nom.', many: 'Plus aucun pseudo ne peut être pris pour l’instant.',
+      guest: 'Ton navigateur a refusé le cookie qui garde ton pseudo.', signin: 'Ce jeu est réservé aux comptes Orthros : connecte-toi d’abord.', wait: 'Trop d’essais : attends une minute.' },
     capture: 'Clique dans le jeu pour lui donner la souris · Échap va au jeu (en plein écran, deux fois libère la souris)',
     client: 'Client', clientNote: 'un client web du protocole du jeu, licence MIT', notInstalled: 'Le client n’est pas encore installé sur ce serveur.', failed: 'Le jeu n’a pas pu démarrer : ',
   },
@@ -63,31 +67,31 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 function bold(text) { return h('b', { textContent: text }); }
-let shell = null, man = null, mine = [];
+let shell = null, man = null, mine = null;
 
-/** The server's state on the loading screen: online with its version and players, or not running. */
-async function showStatus(el) {
-  el.className = 'server'; el.replaceChildren(h('span', { className: 'dot' }), S.checking);
-  let s = { online: false };
-  try { s = await (await fetch(`${api}/status`, { cache: 'no-store' })).json(); } catch { /* offline */ }
-  el.className = `server ${s.online ? 'on' : 'off'}`;
-  el.replaceChildren(h('span', { className: 'dot' }), ...(s.online ? [...S.online(s.version || '?', s.players.online, s.players.max), s.players.names.length ? S.playing(s.players.names) : ''] : [S.offline]));
+/** The servers' state on the loading screen: each online with its version and players, or not running. */
+async function showStatus(box) {
+  box.replaceChildren(h('div', { className: 'server' }, h('span', { className: 'dot' }), S.checking));
+  let servers = [];
+  try { servers = (await (await fetch(`${api}/status`, { cache: 'no-store' })).json()).servers ?? []; } catch { /* offline */ }
+  box.replaceChildren(...servers.map((s) => h('div', { className: `server ${s.online ? 'on' : 'off'}` }, h('span', { className: 'dot' }),
+    ...(s.online ? [...S.online(s.name, s.version || '?', s.players.online, s.players.max), s.players.names.length ? S.playing(s.players.names) : ''] : S.offline(s.name)))));
 }
 
-/** The loading screen's choices: the name, the client's version, Play; the client's credit. */
+/** The loading screen's choices: the name, the client's version for the servers, Play; the client's credit. */
 function render(available) {
   const box = shell.choices; box.replaceChildren();
-  const server = h('div', { className: 'server' }); box.append(server); showStatus(server);
+  const servers = h('div', { className: 'servers' }); box.append(servers); showStatus(servers);
   const versions = man.minecraft.clientVersions;
   const account = shell.account?.username;
+  // (the player's name: the one Orthros keeps for them, else this browser's last, else their account's)
   const input = h('input', { id: 'mcName', type: 'text', maxLength: 16, autocomplete: 'nickname', spellcheck: false, placeholder: S.namePlaceholder,
-    value: stored('name') ?? mine[0] ?? (NAME.test(account ?? '') ? account : '') });
+    value: mine ?? stored('name') ?? (NAME.test(account ?? '') ? account : '') });
   const select = h('select', { id: 'mcVersion' }, versions.map((v, i) => h('option', { value: v, textContent: v + (i === 0 ? S.latest : '') })));
   select.value = versions.includes(stored('version')) ? stored('version') : versions[0];
   const error = h('div', { className: 'error', role: 'alert' });
-  const field = h('div', { className: 'field' }, h('label', { htmlFor: 'mcName', textContent: S.name }), input);
-  if (mine.length > 1) field.append(h('span'), h('div', { className: 'mine', title: S.yours }, mine.map((n) => h('button', { type: 'button', textContent: n, onclick: () => { input.value = n; input.focus(); } }))));
-  field.append(h('label', { htmlFor: 'mcVersion', textContent: S.version }), select);
+  const field = h('div', { className: 'field' }, h('label', { htmlFor: 'mcName', textContent: S.name }), input,
+    h('label', { htmlFor: 'mcVersion', textContent: S.version }), select);
   const play = h('button', { type: 'button', id: 'play', className: 'primary', textContent: S.play, disabled: !available });
   const go = () => enter(input.value.trim(), select.value, error, [input, select, play]);
   play.onclick = go;
@@ -97,7 +101,7 @@ function render(available) {
   (input.value ? play : input).focus();
 }
 
-/** The name taken (or kept), then the client in the frame, joining the server with it. */
+/** The name taken (or kept), then the client in the frame, on its main menu, with that name. */
 async function enter(name, version, error, controls) {
   if (session.state !== 'ready') return;
   error.textContent = '';
@@ -113,9 +117,9 @@ async function enter(name, version, error, controls) {
   store('name', name); store('version', version);
   session.name = name; session.version = version;
   shell.showProgress(true); shell.step('client', 'active'); shell.progress(10, S.loadingClient);
-  // (the server: this version, through this site — the client's proxy is Orthros' gateway, which knows the version's
-  // server; a port named — not the game's usual one —: the client asks no outside DNS service for the name's record)
-  frame.src = `app/index.html?${new URLSearchParams({ ip: `${id}:443`, proxy: location.origin, version, username: name, autoConnect: 'true', lockConnect: 'true' })}`;
+  // (the client's page: the name it plays with, the version for the servers of its list — client-patch.js —, Orthros'
+  // patch from this page's build)
+  frame.src = `app/index.html?${new URLSearchParams({ username: name, mcVersion: version, ...(OWN_BUILD ? { b: OWN_BUILD } : {}) })}`;
   frame.hidden = false;
   shell.setSave({ state: 'server' });
   session.state = 'running';
@@ -127,9 +131,9 @@ frame.addEventListener('load', () => {
   const win = frame.contentWindow, doc = frame.contentDocument;
   try { shell.watchKeys(doc); escapeToGame(win); } catch { /* not the client's page */ }
   doc?.addEventListener('pointerlockchange', () => shell.setMouse(!!doc.pointerLockElement));
-  shell.step('client', 'done'); shell.step('server', 'active'); shell.progress(60, S.joining);
-  // (the client shows its own connection's progress — and why it failed, if it did —: the loading screen goes)
-  setTimeout(() => { shell.step('server', 'done'); shell.hideLoader(); shell.running = true; shell.setMouse(false); shell.toast(S.capture, 6000); frame.focus(); }, 800);
+  shell.step('client', 'done'); shell.step('menu', 'active'); shell.progress(70);
+  // (the client shows its own loading, then its main menu)
+  setTimeout(() => { shell.step('menu', 'done'); shell.hideLoader(); shell.running = true; shell.setMouse(false); frame.focus(); }, 800);
   // (the frame rate: the client's animation frames, a sample every half second)
   const samples = []; let count = 0, max = 0, last = 0, since = performance.now();
   const tick = (t) => {
@@ -141,16 +145,18 @@ frame.addEventListener('load', () => {
 });
 
 try {
-  const [mr, lr, nr] = await Promise.all([fetch(`/api/manifest/${encodeURIComponent(id)}`), fetch('/api/manifests'), fetch(`${api}/name`, { cache: 'no-store' })]);
+  const [mr, lr] = await Promise.all([fetch(`/api/manifest/${encodeURIComponent(id)}`), fetch('/api/manifests')]);
   if (!mr.ok || !lr.ok) throw new Error('version');
   man = await mr.json();
   const entry = (await lr.json()).find((m) => m.name === id);
-  mine = nr.ok ? (await nr.json()).names ?? [] : [];
+  const loadName = async () => { try { const r = await fetch(`${api}/name`, { cache: 'no-store' }); mine = r.ok ? (await r.json()).name ?? null : null; } catch { mine = null; } };
+  await loadName();
   shell = createShell({
     title: man.name, version: man.version, cover: `/api/cover/${encodeURIComponent(id)}${man.coverV ? `?v=${man.coverV}` : ''}`, subtitle: S.subtitle,
     steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: S.tips,
     onMouse: () => { frame.focus(); shell.toast(S.capture, 4000); },
-    onSignedIn: () => { if (session.state === 'ready') render(!!entry?.available); },
+    // (signed in now: the name the account keeps)
+    onSignedIn: async () => { if (session.state === 'ready') { await loadName(); render(!!entry?.available); } },
     saves: () => null,
     // (a server's game goes on in a hidden tab: the tab kept in the foreground)
     working: () => session.state === 'running',

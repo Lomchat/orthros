@@ -27,7 +27,7 @@ function fixture(t, port, over = {}) {
   fs.mkdirSync(path.join(mc, 'base'), { recursive: true }); fs.mkdirSync(path.join(mc, 'versions', 'survie'), { recursive: true });
   fs.writeFileSync(path.join(mc, 'manifest.json'), JSON.stringify({ schemaVersion: 1, id: 'mc', name: 'MC', defaultVersion: 'mc-survie',
     defaults: { runtime: 'minecraft' }, versions: [{ id: 'mc-survie', dir: 'survie', version: 'Survie',
-      minecraft: { engine: ENGINE, server: { port }, clientVersions: ['26.1', '1.21.4'], reserved: ['Admin'], ...over } }] }));
+      minecraft: { engine: ENGINE, servers: [{ id: 'srv', name: 'Server', port }], clientVersions: ['26.1', '1.21.4'], reserved: ['Admin'], ...over } }] }));
   for (const f of ['release.json', 'app/index.html', 'app/config.json', 'app/service-worker.js']) {
     fs.mkdirSync(path.dirname(path.join(engines, ENGINE, f)), { recursive: true }); fs.writeFileSync(path.join(engines, ENGINE, f), f.endsWith('.json') ? '{"mobileButtons":[{"label":"S"}],"defaultProxy":"https://proxy.example"}' : f);
   }
@@ -53,7 +53,7 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   assert.equal(loadGameCatalog(games, null, { enginesDir: engines }).get('mc-survie').runtime, 'minecraft');
   const spec = JSON.parse(fs.readFileSync(path.join(mc, 'manifest.json'), 'utf8'));
   for (const [edit, error] of [
-    [(m) => { m.server.port = 80; }, /server.port/], [(m) => { m.clientVersions = []; }, /clientVersions/],
+    [(m) => { m.servers[0].port = 80; }, /servers/], [(m) => { m.servers.push({ ...m.servers[0] }); }, /servers/], [(m) => { m.clientVersions = []; }, /clientVersions/],
     [(m) => { m.clientVersions = ['latest']; }, /clientVersions/], [(m) => { m.reserved = ['no spaces'] }, /reserved/],
   ]) {
     const copy = structuredClone(spec); edit(copy.versions[0].minecraft);
@@ -63,32 +63,35 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   fs.writeFileSync(path.join(mc, 'manifest.json'), JSON.stringify(spec));
   const base = await serve(t, { gamesDir: games, enginesDir: engines });
   const entry = (await (await fetch(`${base}/api/manifests`)).json()).find((m) => m.name === 'mc-survie');
-  assert.deepEqual([entry.runtime, entry.launchUrl, entry.modes, entry.available], ['minecraft', '/ports/minecraft/mc-survie/', ['multiplayer'], true]);
+  assert.deepEqual([entry.runtime, entry.launchUrl, entry.modes, entry.available], ['minecraft', '/ports/minecraft/mc-survie/', ['solo', 'multiplayer'], true]);
   assert.match(await (await fetch(`${base}/ports/minecraft/mc-survie/`)).text(), /src\/ports\/minecraft\/play\.js/);
-  // (the client's settings: none of its authors' public proxies; its own service worker never installed)
+  // (the client's settings: the version's servers in its list, none of its authors' public proxies; its own service
+  // worker never installed)
   const config = await (await fetch(`${base}/ports/minecraft/mc-survie/app/config.json`)).json();
-  assert.deepEqual([config.defaultProxy, config.defaultProxies, config.allowAutoConnect, config.mobileButtons], ['', [], true, [{ label: 'S' }]]);
+  assert.deepEqual([config.defaultProxy, config.defaultProxies, config.promoteServers, config.mobileButtons], ['', [], [{ ip: 'srv.mc-survie:443', name: 'Server', version: '26.1' }], [{ label: 'S' }]]);
   assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/service-worker.js`)).status, 404);
   assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/../release.json`)).status, 404);
-  assert.equal(clientPage('<head><script defer src="https://stats.example/s.js" data-id="1"></script><script src="./main.js"></script></head>'), '<head><script src="./main.js"></script></head>');
+  assert.equal(clientPage('<head><script defer src="https://stats.example/s.js" data-id="1"></script><script src="./main.js"></script></head>'), '<head><script src="/src/ports/minecraft/client-patch.js"></script><script src="./main.js"></script></head>');
 });
 
-test('names: each its first chooser\'s whatever the case, a reserved one only its own account\'s, 3 a player', () => {
+test('names: one a player, theirs while they keep it — whatever the case —, freed when they change; a reserved one only its own account\'s', () => {
   const names = nameRegistry();
   const alice = { account: 'u:1', guest: null, username: 'alice' }, bob = { account: null, guest: 'g:b', username: null }, admin = { account: 'u:2', guest: 'g:a', username: 'ADMIN' };
   assert.deepEqual(names.claim('v', 'Steve', alice), { name: 'Steve' });
   assert.deepEqual(names.claim('v', 'steve', bob), { error: 'taken' });
   assert.equal(names.owns('v', 'Steve', alice), true); assert.equal(names.owns('v', 'Steve', bob), false);
   assert.equal(names.owns('v', 'STEVE', alice), false); // (the spelling chosen: another is another player of the game's)
+  // (Alice changes: Steve is free again, hers is Alex)
+  assert.deepEqual(names.claim('v', 'Alex', alice), { name: 'Alex' });
+  assert.deepEqual(names.mine('v', alice), ['Alex']);
+  assert.deepEqual(names.claim('v', 'Steve', bob), { name: 'Steve' });
   assert.deepEqual(names.claim('v', 'Admin', bob, { reserved: ['admin'] }), { error: 'reserved' });
   assert.deepEqual(names.claim('v', 'Admin', admin, { reserved: ['admin'] }), { name: 'Admin' });
   assert.deepEqual(names.claim('v', 'a b', bob), { error: 'name' });
   assert.deepEqual(names.claim('v', 'Steve2', { account: null, guest: null }), { error: 'guest' });
-  for (const n of ['Bob1', 'Bob2', 'Bob3']) assert.deepEqual(names.claim('v', n, bob), { name: n });
-  assert.deepEqual(names.claim('v', 'Bob4', bob), { error: 'many' });
-  // (a guest's name moves to their account once they sign in)
-  assert.deepEqual(names.claim('v', 'Bob1', { ...bob, account: 'u:3', username: 'bob' }), { name: 'Bob1' });
-  assert.equal(names.owns('v', 'Bob1', { account: 'u:3', guest: null }), true);
+  // (a guest's name moves to their account once they take it signed in)
+  assert.deepEqual(names.claim('v', 'Steve', { ...bob, account: 'u:3', username: 'bob' }), { name: 'Steve' });
+  assert.equal(names.owns('v', 'Steve', { account: 'u:3', guest: null }), true);
   assert.deepEqual(openingOf(loginBytes('Steve').subarray(0, 10)), null); // (more to come)
   assert.deepEqual(openingOf(loginBytes('Steve')), { state: 2, name: 'Steve', bytes: loginBytes('Steve').length });
   assert.ok(openingOf(Buffer.from([0xfe, 0x01, 0xfa])).error);
@@ -104,10 +107,10 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
   const cookie = claim.headers.get('set-cookie').split(';')[0];
   assert.equal((await fetch(`${base}/api/minecraft/mc-survie/name`, { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Admin' }) })).status, 409);
   // (a connection asked as the client asks its proxy: the version's server only)
-  const connect = async (host, origin = base) => fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ host, port: 25565 }) });
-  assert.equal((await connect('example.com')).status, 403);
-  assert.equal((await connect('mc-survie', 'http://elsewhere.example')).status, 403);
-  const ws = async () => `${base}/api/vm/net/socket?token=${(await (await connect('mc-survie')).json()).token}`;
+  const connect = async (host, origin = base) => fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ host, port: 443 }) });
+  for (const host of ['example.com', 'mc-survie', 'other.mc-survie']) assert.equal((await connect(host)).status, 403, host);
+  assert.equal((await connect('srv.mc-survie', 'http://elsewhere.example')).status, 403);
+  const ws = async () => `${base}/api/vm/net/socket?token=${(await (await connect('srv.mc-survie')).json()).token}`;
   await assert.rejects(wsConnect(`${base}/api/vm/net/socket?token=0123`, base), /403/);
   // (its owner: the opening reaches the server, the server's bytes come back)
   const own = await wsConnect(await ws(), base, { Cookie: cookie });
