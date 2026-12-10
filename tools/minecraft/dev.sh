@@ -5,23 +5,53 @@
 # server (this checkout's code) with a scratch games folder — the Minecraft version only, its servers the live ones — and
 # a scratch engines folder holding that build. Everything under /tmp/orthros-scratch/mcdev/<name>/.
 #   sh tools/minecraft/dev.sh new <name>          the tree at mcdev/<name>/tree (a git repository: commit there, diff there)
-#   sh tools/minecraft/dev.sh build <name>        pnpm build in it (~2 min; waits for the build lock)
+#   sh tools/minecraft/dev.sh build <name>        its dependency patches declared and installed, pnpm build, the renderer's
+#                                                 workers rebuilt if it is patched, the output checked (~1 min; waits for
+#                                                 the build lock)
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
+#   sh tools/minecraft/dev.sh dep-patch <name> <package>[@<version>] [commit|drop]
+#                                                 a change to a dependency (below)
 #   sh tools/minecraft/dev.sh rm <name>           all of it removed
+#
+# Dependencies (mineflayer, mineflayer-mouse, minecraft-renderer, minecraft-inventory, prismarine-item,
+# prismarine-windows, @nxg-org/mineflayer-physics-util, flying-squid (@zardoy/flying-squid), browserfs…):
+#   NEVER edit a file under node_modules: every file there is a hard link into the pnpm store shared by all trees and
+#   builds — an edit changes it for all of them, silently. A dependency is changed with pnpm's own patches:
+#   1. dev.sh dep-patch <name> <package>             an editable copy of the package as the tree has it (its current
+#                                                    patch included) in mcdev/<name>/tree/.orthros-deps/<package>/
+#                                                    (a scope without its @, its slash a +: zardoy+flying-squid@0.0.141)
+#                                                    — plain files, edit them there. The package's own name, not an alias
+#                                                    (@zardoy/flying-squid, not flying-squid); <name>@<version> when
+#                                                    several versions are installed (it says which:
+#                                                    @zardoy/flying-squid@0.0.141 is the client's single player).
+#   2. dev.sh dep-patch <name> <package> commit      pnpm patch-commit: the tree's patches/<name>[@<version>].patch
+#                                                    (the whole difference from the published package), declared and
+#                                                    installed in the tree's node_modules (pnpm relinks it: the store is
+#                                                    not touched); the editable copy removed. dev.sh build next.
+#      dev.sh dep-patch <name> <package> drop        the editable copy abandoned.
+#   3. dev.sh patch <name> carries that file (a new file of patches/, or a change of one the client's authors have:
+#      minecraft-protocol, pixelarticons, mineflayer-item-map-downloader). It leaves out package.json and
+#      pnpm-lock.yaml: the build derives their patch entries and hashes from the files of patches/ (dep-patches.mjs), so
+#      two patches of different dependencies never conflict. Two changes of the same dependency are one file: the second
+#      is made on a tree that has the first. A dependency patch is removed by deleting its file (then dev.sh build).
+#   A patch of minecraft-renderer also rebuilds its worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js,
+#   threeWorker.js) from the patched sources in the build (renderer-workers.mjs): its main-thread code is bundled from
+#   its src/ anyway. Its WebAssembly mesher (Rust) is not rebuilt.
 # Browser checks go through tools/with-browser-slot.sh; the client page is reached locally (no X-Forwarded-For: the
 # libraries' access rules let a local request in).
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-cmd=${1:?usage: dev.sh new|build|serve|stop|patch|rm <name> [port]}; name=${2:?a name}
+cmd=${1:?usage: dev.sh new|build|serve|stop|patch|dep-patch|rm <name> [port | package [commit|drop]]}; name=${2:?a name}
 case $name in *[!a-z0-9-]*|'') echo "a name is [a-z0-9-]" >&2; exit 2 ;; esac
 base=/tmp/orthros-scratch/mcbuild dir=/tmp/orthros-scratch/mcdev/$name
 # (a git worktree has no data/: the live one's, read only)
 data=$root/data; [ -d "$data/games/minecraft" ] || data=/srv/orthros/data
 tree=$dir/tree
+. "$root/tools/minecraft/lib.sh"
 case $cmd in
   new)
     [ -d "$base/work/node_modules" ] || { echo "no build tree: sh tools/minecraft/build.sh <id> --no-install first" >&2; exit 1; }
@@ -29,19 +59,28 @@ case $cmd in
     mkdir -p "$dir"
     git clone -q "$base/work" "$tree"
     git -C "$tree" rev-parse HEAD > "$dir/baseline"
+    printf '/.orthros-deps/\n' >> "$tree/.git/info/exclude"
     cp -al "$base/work/node_modules" "$tree/node_modules"
+    mc_unshare_pnpm_meta "$tree"
+    # (the build tree's generated data, copied: the client's build then only remakes what its sources change)
+    if [ -d "$base/work/generated" ]; then
+      cp -a "$base/work/generated" "$tree/generated"
+      command rm -rf "$tree/generated/renderer-build" "$tree/generated/renderer-scripts"
+    fi
     echo "$tree (baseline $(git -C "$tree" rev-parse --short HEAD): the pinned sources with Orthros' patches)" ;;
   build)
     [ -d "$tree" ] || { echo "no tree $tree" >&2; exit 1; }
     exec 8>/tmp/orthros-heavy-build.lock; flock 8
     "$root/tools/mem-check.sh" -w "${ORTHROS_BUILD_MEM_MIN_GB:-20}"
-    docker run --rm --memory "${ORTHROS_BUILD_MEM:-12g}" --cpus "${ORTHROS_BUILD_CPUS:-8}" \
-      -v "$tree:/app" -v "$base/pnpm-store:/pnpm-store" -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json \
-      -e DISABLE_SERVICE_WORKER=true node:22-alpine sh -c '
-        set -e
-        corepack enable && corepack prepare "$(node -p "require(\"./package.json\").packageManager")" --activate >/dev/null
-        pnpm build 2>&1 | tail -40'
-    [ -f "$tree/dist/index.html" ] && echo "built: $tree/dist" ;;
+    mc_unshare_pnpm_meta "$tree"
+    mc_sounds_map "$tree" "$data/engines"
+    mc_renderer_scripts "$tree" "$data/engines"
+    if ! mc_container "$tree" deps install build workers > "$dir/build.log" 2>&1; then
+      tail -60 "$dir/build.log" >&2; echo "the build failed: $dir/build.log" >&2; exit 1
+    fi
+    grep -E '^(dependency patch|renderer workers)' "$dir/build.log" || true
+    mc_check_dist "$tree/dist"
+    echo "built: $tree/dist ($dir/build.log)" ;;
   serve)
     port=${3:?a port}
     [ -f "$tree/dist/index.html" ] || { echo "not built: dev.sh build $name" >&2; exit 1; }
@@ -70,7 +109,51 @@ PY
     command rm -f "$dir/server.pid" ;;
   patch)
     git -C "$tree" add -A >/dev/null 2>&1
-    git -C "$tree" diff --cached "$(cat "$dir/baseline")" -- . ':!node_modules' ':!dist' ;;
+    # (package.json and pnpm-lock.yaml: their dependency patch entries are derived by the build — any other change of
+    # them is not carried, said here)
+    python3 - "$tree" "$(cat "$dir/baseline")" <<'PY' >&2
+import json, subprocess, sys
+tree, baseline = sys.argv[1], sys.argv[2]
+def manifest(text):
+    m = json.loads(text); m.get('pnpm', {}).pop('patchedDependencies', None); return m
+old = subprocess.run(['git', '-C', tree, 'show', f'{baseline}:package.json'], capture_output=True, text=True, check=True).stdout
+if manifest(old) != manifest(open(f'{tree}/package.json').read()):
+    print('dev.sh patch: package.json differs from the baseline beyond its dependency patches: not carried by the patch')
+PY
+    git -C "$tree" diff --cached "$(cat "$dir/baseline")" -- . ':!node_modules' ':!dist' ':!package.json' ':!pnpm-lock.yaml' ;;
+  dep-patch)
+    pkg=${3:?usage: dev.sh dep-patch <name> <package>[@<version>] [commit|drop]}; action=${4:-open}
+    [ -d "$tree" ] || { echo "no tree $tree" >&2; exit 1; }
+    # (the copy's folder: the package's name without its scope's @ and slash)
+    edit=$(printf '%s' "$pkg" | sed 's|^@||; s|/|+|g')
+    case $edit in *[!A-Za-z0-9.@+_-]*) echo "not a package name: $pkg" >&2; exit 2 ;; esac
+    grep -qx '/.orthros-deps/' "$tree/.git/info/exclude" 2>/dev/null || printf '/.orthros-deps/\n' >> "$tree/.git/info/exclude"
+    mc_unshare_pnpm_meta "$tree"
+    case $action in
+      open)
+        [ ! -e "$tree/.orthros-deps/$edit" ] || { echo "$tree/.orthros-deps/$edit is open already (commit or drop it)" >&2; exit 1; }
+        if ! ORTHROS_DEP=$pkg ORTHROS_DEP_DIR=$edit mc_container "$tree" dep-open > "$dir/dep-patch.log" 2>&1 || [ ! -d "$tree/.orthros-deps/$edit" ]; then
+          # (pnpm asks which version when several are installed: no terminal here)
+          if grep -q 'Choose which version' "$dir/dep-patch.log"; then
+            echo "several versions of $pkg are installed: dev.sh dep-patch $name $pkg@<version>, one of" \
+              $(sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$dir/dep-patch.log" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[-+.0-9A-Za-z]*' | sort -u) >&2
+          else tail -20 "$dir/dep-patch.log" >&2; fi
+          echo "pnpm patch $pkg made no copy" >&2; exit 1
+        fi
+        echo "edit $tree/.orthros-deps/$edit, then: sh tools/minecraft/dev.sh dep-patch $name $pkg commit" ;;
+      commit)
+        [ -d "$tree/.orthros-deps/$edit" ] || { echo "no editable copy of $pkg: dev.sh dep-patch $name $pkg first" >&2; exit 1; }
+        # (an install: under the build lock)
+        exec 8>/tmp/orthros-heavy-build.lock; flock 8
+        if ! ORTHROS_DEP_DIR=$edit mc_container "$tree" dep-commit deps install > "$dir/dep-patch.log" 2>&1; then
+          tail -40 "$dir/dep-patch.log" >&2; echo "dep-patch failed: $dir/dep-patch.log (the copy is kept)" >&2; exit 1
+        fi
+        command rm -rf "$tree/.orthros-deps/$edit"
+        grep -E '^dependency patch' "$dir/dep-patch.log" || true
+        git -C "$tree" status --short -- patches ;;
+      drop) command rm -rf "$tree/.orthros-deps/$edit" ;;
+      *) echo "dep-patch: open, commit or drop" >&2; exit 2 ;;
+    esac ;;
   rm)
     "$0" stop "$name" || true
     command rm -rf "$dir" ;;

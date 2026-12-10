@@ -4523,11 +4523,35 @@ servers in its multiplayer list.
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
   `pnpm build`) in a Docker container capped in memory under the project's one-compile-at-a-time lock (~1.5 min, a warm
   store), then installed by `install-engine.mjs --dist` (release.json lists the source patches and their digests). The
-  build tree and its node_modules stay in `/tmp/orthros-scratch/mcbuild/`. A change is developed with
-  `sh tools/minecraft/dev.sh new|build|serve|stop|patch|rm <name>`: a tree of its own (a clone of the patched build
-  tree, node_modules hard-linked), built the same way (~40 s), served by a scratch Orthros server of this checkout with a
-  scratch games folder (the Minecraft version, the live servers) and the build as the release `minecraft-web-client-dev`;
-  `patch` prints the tree's changes as the next `src-patches/` file.
+  build tree and its node_modules stay in `/tmp/orthros-scratch/mcbuild/` (or `--work <dir>`), with the pnpm store and
+  the tools' caches (pnpm, the game's jar its worldgen data is read from). What a source build lacks besides its sources
+  is pinned (`tools/minecraft/lib.sh`): the sound map, `dist/sounds.js` of the self-host release (`lock.json`
+  `soundsMap`, its SHA-256; upstream's CI downloads it from a branch that moves), put in `generated/sounds.js` from an
+  installed release — without it the client plays no sound; the build stops without it and `install-engine.mjs` refuses
+  a client without `sounds.js`. A change is developed with
+  `sh tools/minecraft/dev.sh new|build|serve|stop|patch|dep-patch|rm <name>`: a tree of its own (a clone of the patched
+  build tree, node_modules hard-linked, pnpm's metadata files its own, the build's generated data copied), built the same
+  way (~30 s), served by a scratch Orthros server of this checkout with a scratch games folder (the Minecraft version,
+  the live servers) and the build as the release `minecraft-web-client-dev`; `patch` prints the tree's changes as the
+  next `src-patches/` file.
+  **Dependencies** (mineflayer, minecraft-renderer, minecraft-inventory, prismarine-*, `@zardoy/flying-squid`…) are
+  changed with pnpm's own patches, never by editing node_modules (every file there is a hard link into the pnpm store
+  all trees and builds share): `dev.sh dep-patch <name> <package>[@<version>]` gives an editable copy (pnpm patch),
+  `… commit` makes it `patches/<name>[@<version>].patch` of the client's tree (pnpm patch-commit) and installs it, and
+  `dev.sh patch` carries that file — not package.json nor pnpm-lock.yaml: the build derives their patch entries and the
+  lockfile's patch hashes from the files of `patches/` (`tools/minecraft/dep-patches.mjs`, run in the container: pnpm
+  writes the lockfile again, and nothing but patch hashes may move in it — compared value by value, else the build
+  stops; the install stays `--frozen-lockfile`), so two src-patches that each patch a dependency never conflict. The
+  client bundles minecraft-renderer's `src/` itself, but copies its worker bundles (`mesher.js`, `mesherWasm.js`,
+  `lightOwnerWorker.js`, `threeWorker.js`) prebuilt from the package: with a renderer patch they are built again from the
+  patched sources by the renderer's own build scripts of its pinned release (`lock.json` `renderer`, the archive in
+  `data/engines/src/`, each script checked by its SHA-256; `tools/minecraft/renderer-workers.mjs`), with the client's
+  installed dependencies (a few versions differ from the renderer's own lockfile: prismarine-chat, -nbt, -block), so
+  that the patch reaches the world's meshing; its Rust mesher (WebAssembly) is not rebuilt.
+  The versions offered (Options > Default Version, worlds, servers' list) end at the newest the client has both data
+  and protocol for, 26.1 with 26.1.1 and 26.1.2 (`src-patches/0001-supported-versions.patch`): minecraft-data lists the
+  protocols of 26.2 and 26.3 without their data, and choosing them failed with a TypeError; a version without data now
+  stops with "Version … is not supported".
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the

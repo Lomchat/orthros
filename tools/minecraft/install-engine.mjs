@@ -7,7 +7,10 @@
 // archives: they are read with bsdtar into a new, empty folder.
 // Or a client built here from its sources (tools/minecraft/build.sh: --dist <its dist/> --id <release id>
 // --patches-dir <its source patches>): installed the same way, release.json naming the source patches and their
-// digests; the textual patches of patches.json are for the upstream archive only.
+// digests; the textual patches of patches.json are for the upstream archive only. A build without its sound map
+// (dist/sounds.js: build.sh puts the pinned one in, lock.json soundsMap) is refused: the client would play no sound.
+// The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
+// beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
 //   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
@@ -56,6 +59,9 @@ try {
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
   walk(app);
   if (!files.includes(path.join(app, 'index.html'))) throw new Error('the archive has no dist/index.html');
+  if (!files.includes(path.join(app, 'sounds.js'))) throw new Error('no sounds.js (the sound map) in the client: it would play no sound');
+  const soundsMap = sha256(path.join(app, 'sounds.js'));
+  if (built && soundsMap !== lock.soundsMap.sha256) console.warn(`sounds.js: SHA-256 ${soundsMap}, not the lock's sound map`);
   // (Orthros' patches of the built files: every one matching exactly as many times as it expects, or nothing installed)
   const applied = [];
   if (lock.patches && !built) {
@@ -81,7 +87,7 @@ try {
   }
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
-  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), installed: new Date().toISOString() };
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, installed: new Date().toISOString() };
   // (the release: release.json and app/ — the built client —, staged, then copied into place)
   const staged = path.join(scratch, id); fs.mkdirSync(staged);
   fs.writeFileSync(path.join(staged, 'release.json'), JSON.stringify(release, null, 2) + '\n');
@@ -96,5 +102,12 @@ try {
     if (got !== lock.sources.sha256) console.warn(`sources: SHA-256 ${got}, the lock says ${lock.sources.sha256} (${lock.sources.note})`);
     fs.mkdirSync(path.dirname(srcFile), { recursive: true }); fs.copyFileSync(tgz, srcFile);
     console.log(`${srcFile}: the sources at ${lock.commit}`);
+  }
+  const rendererFile = path.join(engines, 'src', `minecraft-renderer-${lock.renderer.version}.tar.gz`);
+  if (!fs.existsSync(rendererFile)) {
+    const tgz = fetched(undefined, lock.renderer.sources.source, 'renderer.tar.gz'), got = sha256(tgz);
+    if (got !== lock.renderer.sources.sha256) console.warn(`renderer sources: SHA-256 ${got}, the lock says ${lock.renderer.sources.sha256} (${lock.renderer.sources.note})`);
+    fs.copyFileSync(tgz, rendererFile);
+    console.log(`${rendererFile}: the renderer's sources at ${lock.renderer.commit}`);
   }
 } finally { fs.rmSync(scratch, { recursive: true, force: true }); }

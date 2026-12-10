@@ -1,0 +1,92 @@
+# Shared by tools/minecraft/build.sh and dev.sh (sourced; $root is the checkout, $base the builds' folder): what a build
+# of the web client takes besides its sources, its container, the checks of its output. (sh has no local variables:
+# every one set here starts with _mc_, so that none overwrites the caller's.)
+lock=$root/tools/minecraft/lock.json
+
+# A value of lock.json's `client`, by its path: mc_lock soundsMap.sha256
+mc_lock() {
+  python3 -c 'import json, sys
+v = json.load(open(sys.argv[1]))["client"]
+for k in sys.argv[2].split("."): v = v[k]
+print(v)' "$lock" "$1"
+}
+mc_sha() { sha256sum "$1" | cut -d' ' -f1; }
+
+# The pinned sound map in <tree>/generated/sounds.js, which the build copies to dist/ (rsbuild.config.ts): the
+# self-host release's dist/sounds.js (lock.json soundsMap), from an installed release. Upstream's build has none of its
+# own (its CI downloads one from a branch that moves): without it the client plays no sound at all.
+mc_sounds_map() { # <tree> <engines dir>...
+  _mc_t=$1; shift; _mc_want=$(mc_lock soundsMap.sha256)
+  for _mc_d; do
+    for _mc_f in "$_mc_d"/minecraft-web-client-*/app/sounds.js; do
+      [ -f "$_mc_f" ] && [ "$(mc_sha "$_mc_f")" = "$_mc_want" ] || continue
+      mkdir -p "$_mc_t/generated"; command cp -f --remove-destination "$_mc_f" "$_mc_t/generated/sounds.js"
+      return 0
+    done
+  done
+  echo "the pinned sound map (lock.json soundsMap) is in no installed release: node tools/minecraft/install-engine.mjs installs the upstream one" >&2
+  return 1
+}
+
+# When <tree> patches the renderer (patches/minecraft-renderer[@<version>].patch), or
+# ORTHROS_MC_RENDERER_WORKERS=rebuild, the build scripts of its pinned release in <tree>/generated/renderer-scripts/
+# (each checked by its SHA-256), from which renderer-workers.mjs rebuilds its worker bundles; else none. Their archive:
+# data/engines/src/ (install-engine.mjs keeps it there), else fetched once into the builds' folder.
+mc_renderer_scripts() { # <tree> <engines dir>...
+  _mc_t=$1; shift; _mc_out=$_mc_t/generated/renderer-scripts; _mc_patched=
+  command rm -rf "$_mc_out"
+  for _mc_f in "$_mc_t"/patches/minecraft-renderer.patch "$_mc_t"/patches/minecraft-renderer@*.patch; do
+    if [ -f "$_mc_f" ]; then _mc_patched=1; fi
+  done
+  [ -n "$_mc_patched" ] || [ "${ORTHROS_MC_RENDERER_WORKERS:-}" = rebuild ] || return 0
+  _mc_v=$(mc_lock renderer.version); _mc_tgz=
+  for _mc_d; do
+    if [ -f "$_mc_d/src/minecraft-renderer-$_mc_v.tar.gz" ]; then _mc_tgz=$_mc_d/src/minecraft-renderer-$_mc_v.tar.gz; break; fi
+  done
+  if [ -z "$_mc_tgz" ]; then
+    _mc_tgz=$base/minecraft-renderer-$_mc_v.tar.gz
+    if [ ! -f "$_mc_tgz" ]; then
+      curl -sfL --max-time 300 -o "$_mc_tgz.part" "$(mc_lock renderer.sources.source)" || { echo "the renderer's sources could not be fetched" >&2; return 1; }
+      command mv -f "$_mc_tgz.part" "$_mc_tgz"
+    fi
+  fi
+  [ "$(mc_sha "$_mc_tgz")" = "$(mc_lock renderer.sources.sha256)" ] || echo "warning: $_mc_tgz differs from the lock's SHA-256 (GitHub's generated archive): its build scripts are checked one by one" >&2
+  _mc_x=$(mktemp -d "$base/renderer-src.XXXXXX")
+  tar -xzf "$_mc_tgz" -C "$_mc_x" --strip-components=1 --wildcards '*/scripts/*.mjs'
+  mkdir -p "$_mc_out"
+  python3 -c 'import hashlib, json, shutil, sys
+for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerScripts"].items():
+    got = hashlib.sha256(open(f"{sys.argv[2]}/{rel}", "rb").read()).hexdigest()
+    if got != sha: sys.exit(f"renderer build script {rel}: SHA-256 {got}, the lock says {sha}")
+    shutil.copy(f"{sys.argv[2]}/{rel}", sys.argv[3])' "$lock" "$_mc_x" "$_mc_out" || { command rm -rf "$_mc_x" "$_mc_out"; return 1; }
+  command rm -rf "$_mc_x"
+  echo "renderer patched: its worker bundles will be rebuilt (build scripts of minecraft-renderer $_mc_v)"
+}
+
+# The metadata pnpm rewrites in place (node_modules/.modules.yaml, .pnpm/lock.yaml, the .bin shims…) made the tree's
+# own: a dev tree's node_modules is hard-linked from the build tree's, and pnpm would write through to it.
+mc_unshare_pnpm_meta() { # <tree>
+  find "$1/node_modules" "$1/node_modules/.pnpm" "$1/node_modules/.bin" -maxdepth 1 -type f -links +1 2>/dev/null |
+    while read -r _mc_f; do command cp -p "$_mc_f" "$_mc_f.unshared" && command mv -f "$_mc_f.unshared" "$_mc_f"; done
+}
+
+# container.sh's steps on <tree>, in the build container: Node 22 as the client's authors build it, capped in memory and
+# processors; the pnpm store and the tools' caches (pnpm itself, the game's jar the worldgen data is read from) kept in
+# the builds' folder.
+mc_container() { # <tree> <step>...
+  _mc_t=$1; shift
+  mkdir -p "$base/pnpm-store" "$base/cache"
+  docker run --rm --memory "${ORTHROS_BUILD_MEM:-12g}" --cpus "${ORTHROS_BUILD_CPUS:-8}" \
+    -v "$_mc_t:/app" -v "$base/pnpm-store:/pnpm-store" -v "$base/cache:/root/.cache" -v "$root/tools/minecraft:/orthros:ro" \
+    -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json -e DISABLE_SERVICE_WORKER=true \
+    -e ORTHROS_MC_RENDERER_WORKERS="${ORTHROS_MC_RENDERER_WORKERS:-}" -e ORTHROS_DEP="${ORTHROS_DEP:-}" \
+    -e ORTHROS_DEP_DIR="${ORTHROS_DEP_DIR:-}" node:22-alpine sh /orthros/container.sh "$@"
+}
+
+# What a build must have made: the page, the pinned sound map, the renderer's worker bundles.
+mc_check_dist() { # <dist>
+  for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
+    [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
+  done
+  [ "$(mc_sha "$1/sounds.js")" = "$(mc_lock soundsMap.sha256)" ] || { echo "$1/sounds.js is not the pinned sound map" >&2; return 1; }
+}

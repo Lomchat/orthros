@@ -16,6 +16,31 @@
       "sha256": "91a6181137ba205300f05aee9904779e685ef562f7c227fff5db19152549d24a",
       "note": "GitHub's generated archive: its bytes may change some day, its content not (a different hash is reported, not refused)"
     },
+    "soundsMap": {
+      "from": "dist/sounds.js of the release's self-host.zip (the artifact above, whose SHA-256 covers it): an installed release's app/sounds.js",
+      "sha256": "eab63d82bc5fb6c55249b50a475da397947c5012a0c8f7e5c55cc6426c45a3cf",
+      "note": "a source build has no sound map of its own (upstream's CI downloads it from a moving branch): build.sh and dev.sh put this one in generated/sounds.js, which the build copies to dist/"
+    },
+    "renderer": {
+      "package": "minecraft-renderer",
+      "version": "0.1.157",
+      "upstream": "https://github.com/zardoy/minecraft-renderer",
+      "tag": "v0.1.157",
+      "commit": "49e3e028fb251ab6b815479743cb5bf6b3e20ffb",
+      "license": "MIT",
+      "sources": {
+        "source": "https://codeload.github.com/zardoy/minecraft-renderer/tar.gz/49e3e028fb251ab6b815479743cb5bf6b3e20ffb",
+        "sha256": "ac54b54b0c39406ac8f9cf84cc4752844a9b8c133e0f230fe25475fda30fbf8e",
+        "note": "GitHub's generated archive (its bytes may change, its content not): the build scripts below are checked one by one"
+      },
+      "workerScripts": {
+        "scripts/buildWorkerShared.mjs": "2b50bf2d3959d8d1e0864ebd22c96095d0c9121dff5d18924cc42eb613fb4041",
+        "scripts/buildMesherWorker.mjs": "71b0b92d88e02ca0de7c07101e074638cb1b3834d87461357cf7e26b2065961f",
+        "scripts/buildThreeWorker.mjs": "7fd45127560e732cc33e1128f61efadd566efe086debb9a829f556e1d08617ea",
+        "scripts/esbuildDataPlugin.mjs": "c229a1ecfa041d6d71d804c97758a5514a8468a12aeb2b4dfb06c4d97c2ce558"
+      },
+      "about": "the client copies the renderer's worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js) prebuilt from its npm package's dist/; with a patch of the renderer they are rebuilt from the patched src/ by these scripts of its release (tools/minecraft/renderer-workers.mjs)"
+    },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
     "patches": "tools/minecraft/patches.json",
     "releases": {
