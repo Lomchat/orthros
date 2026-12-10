@@ -4582,6 +4582,36 @@ servers in its multiplayer list.
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
   and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
+  **Vanilla defaults** (src-patch `vanilla-defaults`, 2026-12-10; a player's own settings are kept — the client stores
+  only values that differ from its defaults, so everyone else gets the new ones at once): the renderer's Vanilla visual
+  preset (no swaying plants, colour grading or sun shadows, vanilla face shading, and vanilla's vignette — dark edges in
+  dark places — but on weak mobile GPUs, which skip its full-screen pass), FOV 70, the black block outline as vanilla
+  draws it (0x66000000: 40 % opacity, `Window.getAppropriateLineWidth` 2.5 px, more above 1920 px), Master Volume and
+  Music 100 %, full frame rate when the client's frame loses the keyboard focus (`backgroundRendering: 'full'`: a click
+  on Orthros' header no longer throttled the world to 20 fps; a hidden tab still stops). Render distance 10 on
+  computers (3 on other touch devices, 2 on weak mobile GPUs, as before), with the renderer's adaptive pacing on (it
+  lowers the distance a step while play stutters, then raises it back); the slider goes from 2 to 32 (16 in the
+  in-browser single player, which generates what it sends: it is never asked for more). The distance drawn is
+  vanilla's `getEffectiveRenderDistance`: the player's, at most the server's view distance (the login packet's, then
+  `update_view_distance`'s), and the area is vanilla's rounded one (`ChunkTrackingView.isInViewDistance`, renderer
+  `spiral.ts`: 385 columns at 10, not the square's 441) — servers send that area and a ring more, so the chunk
+  loading indicator clears; it stayed on for ever at 10 or more (the square's corners never came) and above the
+  server's 10. Measured on FC2M2 (a protocol client, 2026-12-10): Paper answers a client distance d with
+  `update_view_distance` min(d + 1, 10) and sends vanilla's server area for that radius (473 columns, 2.0 MiB, for
+  10; 401, 1.75 MiB, for 8; 117, 0.5 MiB, for 3), nearest first at 75 columns/s; over an 85 KB/s link (100 ms) the
+  near columns arrive at the same time whatever the distance (radius 2 by 3.5 s, 4 by 8.3 s), all of them by 30 s at
+  10 (25.6 s at 8, 9 s at 3), and the other packets wait behind the chunks meanwhile (a ping's round trip up to 21 s at
+  10, 18 s at 8, 5 s at 3; normal after 38, 32, 11 s). The loading screen (single player) waits for the columns within
+  2 chunks of the player, no longer all of them, as vanilla's shows the world once the player's surroundings are
+  drawn: at 10, single player had to generate and draw 385 columns first. Server state packets the client ignored
+  (`src/mineflayer/plugins/serverState.ts`): `face_player` (`/tp … facing`) turns the player, `chunk_biomes`
+  (`/fillbiome`) replaces the columns' biomes and draws them again, `set_ticking_state`/`step_tick` set the player's
+  tick to the server's rate when it is under 20 per second (vanilla's `getTickTargetMillis`; non-player entities'
+  animations are not frozen by `/tick freeze`). Browser checks on FC2M2 (SwiftShader, which the client counts as a weak
+  GPU: 2 chunks, no vignette): at 6, 157 of 157 columns drawn and the indicator cleared in 30 s (265 received); at 12,
+  drawn 10, total 385 (received 473); `/tp … facing` turned the player within 0.7 s (yaw and pitch within 0.001 rad);
+  the player's tick 50 ms. Single player at 10: the world shown after 33 s with 45 of 385 columns drawn (the rest
+  loading in view); the previous wait for all of them had not ended after 200 s (49 columns at 3: 40 s).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
