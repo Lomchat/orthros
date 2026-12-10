@@ -4993,7 +4993,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   battery of its own full screen (`topRightTimeDisplay` `never`), `@name` mentions — highlighted, and a list of names at
   `@` (`chatPingExtension` off) —, the own name in cyan in the tab list, the red X over the open chat (Esc closes it; a
   phone keeps its button), the network diagram of the pause screen (names, proxy, latencies — and its ping every second
-  while the screen was open). The pause screen says what the game says, from the game's language table
+  while the screen was open), the join timer in the bottom left corner of the pause and loading screens ("1.53/0.06":
+  `LoadingTimer`, its times still kept in `loadingTimerState`). The pause screen says what the game says, from the game's language table
   (`loadedData.language`: the player's language when the client has it, English otherwise): Game Menu, Back to Game,
   Options..., Disconnect on a server and Save and Quit to Title in single player (the client's "Disconnect & Reset" and
   "Save & Quit"); its background, and every menu's (`.backdrop`), is the game's since 1.20.5 — what is behind blurred (5

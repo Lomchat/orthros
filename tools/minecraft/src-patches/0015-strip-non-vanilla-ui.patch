@@ -257,6 +257,27 @@ index e9bac4e..a61291f 100644
      oldWriteChannel(channel, params)
    }
  
+diff --git a/src/react/AppStatus.tsx b/src/react/AppStatus.tsx
+index a725c7b..6eeebdf 100644
+--- a/src/react/AppStatus.tsx
++++ b/src/react/AppStatus.tsx
+@@ -5,7 +5,6 @@ import styles from './appStatus.module.css'
+ import Button from './Button'
+ import Screen from './Screen'
+ import LoadingChunks from './LoadingChunks'
+-import LoadingTimer from './LoadingTimer'
+ import { withInjectableUi } from './extendableSystem'
+ 
+ const AppStatusBase = ({
+@@ -138,7 +137,7 @@ const AppStatusBase = ({
+           </>
+         )}
+         {children}
+-        <LoadingTimer />
++        {/* (Orthros: not the client's join timer in a corner — not the game's; loadingTimerState keeps the times) */}
+       </Screen>
+     </div>
+   )
 diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
 index 160fa14..a0bd102 100644
 --- a/src/react/Chat.tsx
@@ -301,7 +322,7 @@ index 0771314..c8e696f 100644
        // Record ping command time
          if (message === '/ping') {
 diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
-index ff89ab5..dcdecf6 100644
+index ff89ab5..79f725a 100644
 --- a/src/react/PauseScreen.tsx
 +++ b/src/react/PauseScreen.tsx
 @@ -7,7 +7,6 @@ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
@@ -312,14 +333,14 @@ index ff89ab5..dcdecf6 100644
  import {
    activeModalStack,
    showModal,
-@@ -36,12 +35,14 @@ import styles from './PauseScreen.module.css'
+@@ -36,12 +35,13 @@ import styles from './PauseScreen.module.css'
  import { DiscordButton } from './DiscordButton'
  import { showNotification } from './NotificationProvider'
  import { appStatusState, reconnectReload } from './AppStatusProvider'
 -import NetworkStatus from './NetworkStatus'
  import PauseLinkButtons from './PauseLinkButtons'
  import { pixelartIcons } from './PixelartIcon'
- import LoadingTimer from './LoadingTimer'
+-import LoadingTimer from './LoadingTimer'
  import { voiceChatStatus } from './VoiceMicrophone'
  
 +/** A text of the game's own (its language table: the player's language when the client has it), else `fallback`: vanilla's English. */
@@ -328,7 +349,7 @@ index ff89ab5..dcdecf6 100644
  const waitForPotentialRender = async () => {
    return new Promise<void>(resolve => {
      requestAnimationFrame(() => requestAnimationFrame(resolve as any))
-@@ -244,7 +245,7 @@ export default () => {
+@@ -244,7 +244,7 @@ export default () => {
  
    if (!isModalActive) return null
  
@@ -337,7 +358,7 @@ index ff89ab5..dcdecf6 100644
      <div style={{ position: 'fixed', top: '5px', left: 'calc(env(safe-area-inset-left) + 5px)', display: 'flex', flexDirection: 'column', gap: '5px' }}>
        {/* the only action is saving a local world to browser memory: nothing to show on a server or an in-memory save */}
        {!fsStateSnap.inMemorySave && singleplayer && (
-@@ -274,11 +275,6 @@ export default () => {
+@@ -274,11 +274,6 @@ export default () => {
          </>
        )}
      </div>
@@ -349,7 +370,7 @@ index ff89ab5..dcdecf6 100644
      {serverSupportsVoice && (
        <div style={{ position: 'fixed', top: '5px', right: 'calc(env(safe-area-inset-right) + 5px)', display: 'flex', flexDirection: 'column', gap: '5px' }}>
          <Button
-@@ -289,9 +285,9 @@ export default () => {
+@@ -289,9 +284,9 @@ export default () => {
        </div>
      )}
      <div className={styles.pause_container}>
@@ -361,7 +382,7 @@ index ff89ab5..dcdecf6 100644
        {serverSupportsVoice && (
          <Button
            className="button"
-@@ -372,7 +368,7 @@ export default () => {
+@@ -372,10 +367,10 @@ export default () => {
        )}
        {!lockConnect && <>
          <Button className="button" style={{ width: '204px' }} onClick={disconnect}>
@@ -370,6 +391,10 @@ index ff89ab5..dcdecf6 100644
          </Button>
        </>}
      </div>
+-    <LoadingTimer />
++    {/* (Orthros: not the client's join timer in a corner, "1.53/0.06" — not the game's; loadingTimerState keeps the times) */}
+   </Screen>
+ }
 diff --git a/src/react/PlayerListOverlay.css b/src/react/PlayerListOverlay.css
 index 5314f86..8f8867a 100644
 --- a/src/react/PlayerListOverlay.css
