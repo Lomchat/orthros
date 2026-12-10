@@ -4582,6 +4582,27 @@ servers in its multiplayer list.
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
   and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
+- **Liquids and block tints** (renderer patch, `patches/minecraft-renderer.patch` of the client's tree, both meshers —
+  the JS one and the WebAssembly one's JS half — from one module each, `src/mesher-shared/liquidGeometry.ts` and
+  `blockColors.ts`, as vanilla 26.1 builds them, read from its own classes): water and lava have vanilla's corner
+  heights (weighted average of the neighbours, a falling or source block 8/9), the still texture on a level surface and
+  the flowing one turned along the flow elsewhere (FlowingFluid.getFlow), the flowing texture's upper half on the sides
+  (water's overlay against glass, ice, slime, honey, copper grates, leaves), faces hidden by the neighbour's shape or a
+  waterlogged block's own, back faces where vanilla has them, flat light (the cell and the one above) and vanilla's
+  shading — the mesher was faster for it (a section, JS mesher: ocean 96 → 34 ms, river 14 → 11 ms, forest 31 → 31 ms;
+  the WebAssembly path's JS half: ocean 22 → 11 ms, forest 21 → 21 ms, measured 2026-12-10 in Node on synthetic
+  worlds). Tints follow vanilla's BlockColors: grass, foliage, dry foliage (leaf litter) and water (water cauldrons too)
+  by biome, spruce/birch leaves, lily pad, stems by age, attached stems and redstone constant, anything else white (lava
+  and powder snow cauldrons, cherry, azalea and pale oak leaves were green), blended over the 5x5 columns around the
+  block with vanilla's integer arithmetic, swamp grass by vanilla's noise (checked against the game's own class), dark
+  forest grass by its modifier. Each biome's colours come from the server's registry (its `registry_data`, which the
+  world view hands the meshers at the start: `biomeRegistry`; their ids are the server's — FC2M2's 26.3 has two biomes
+  more than the client's 26.1, dappled_forest and sulfur_caves, and every biome after them had the wrong id in the
+  meshers, so the wrong colours), else from `biomeColorTable.ts`, generated from 26.1's colormaps and biomes and 26.3's
+  biomes by `tools/minecraft/biome-colors.mjs` (Mojang's jars, `lock.json` `biomeColors`; nothing fetched by a player).
+  Not done: vanilla's seeded jitter of a block's biome between 4x4x4 cells (BiomeManager; the seed is not sent to the
+  meshers: blended borders follow the cells' grid), and the flowing textures stay at 16x16 in the atlas (vanilla keeps
+  them 32x32: the flowing faces show 8 texels per block where the game shows 16).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the

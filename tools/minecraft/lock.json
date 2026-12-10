@@ -42,6 +42,31 @@
       },
       "about": "the client copies the renderer's worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js) prebuilt from its npm package's dist/; with a patch of the renderer they are rebuilt from the patched src/ by these build scripts of its release, with its tsconfig.json (not in the npm package: strict mode, ES2022 class fields, decorators, react-jsx) at the build's root (tools/minecraft/renderer-workers.mjs)"
     },
+    "biomeColors": {
+      "version": "26.1",
+      "generator": "tools/minecraft/biome-colors.mjs",
+      "output": "src/mesher-shared/biomeColorTable.ts of the renderer's dependency patch (patches/minecraft-renderer.patch, carried by a src-patch)",
+      "outputSha256": "a757192d2e2deca92d3942fccdce8b428a114e31838f2ebf7ede5ea0a66a0259",
+      "from": [
+        {
+          "role": "colormaps and biomes",
+          "version": "26.1",
+          "manifest": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json",
+          "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
+          "sha1": "191771837687b766537a8c4607cb6fad79c533a1"
+        },
+        {
+          "role": "biomes",
+          "version": "26.3",
+          "manifest": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+          "source": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+          "bundlerSha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+          "take": "META-INF/versions/26.3/server-26.3.jar (the bundler's server jar, given to --biomes-jar)",
+          "sha1": "cc3964451a3b32a0488110d5e3e6ad8d75fe6a66"
+        }
+      ],
+      "about": "the renderer's biome colours: every vanilla biome's water, grass, foliage and dry foliage colours (its effects, else the colormaps' by its climate) and grass modifier, generated once from these Mojang files and kept in the patch — no player's browser fetches anything; the shared server's newer biomes (26.3) come with the client's 26.1 ones, the colours the server's registry gives taking precedence"
+    },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
     "patches": "tools/minecraft/patches.json",
     "releases": {
