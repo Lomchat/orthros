@@ -4722,6 +4722,36 @@ servers in its multiplayer list.
   drawn (the rest loading in view); the previous wait for all of them had not ended after 200 s (49 columns at 3: 40 s).
   With the client's frame unfocused, a Max Framerate of 30 stays 30 with 'full' (20 with '20fps', none without a Max
   Framerate).
+- **Targeting** as the game does it (2026-12-10; read in the classes of the 26.3 server, Mojang's jar, unobfuscated): what
+  the crosshair targets is `GameRenderer.pick`, in the client's `patches/mineflayer-mouse.patch` (`dist/reach.js`) — one
+  ray from the eye (the pose's eye height: standing 1.62, crouching 1.27, swimming, crawling or gliding 0.4, sleeping 0.2,
+  times the scale attribute; the pose is the physics engine's), the block under it within `block_interaction_range`
+  (4.5, 5 in creative), the nearest pickable entity before that block within `entity_interaction_range` (3, 5 in
+  creative) — an entity hit past that range is a miss, neither it nor the block behind it. The ranges are the attributes
+  the server syncs, with their modifiers; none synced, the default, with the creative modifier a vanilla server would
+  send (1.20.4 and older: 4.5 or 5, 3 or 6). It replaced an entity reach measured from the feet (about 2.5 blocks at eye
+  level, an adjacent mob missed when looking down) and a block reach of 5. Pickable as `Entity.isPickable`: every living
+  entity — one missing from the plugin's list by its minecraft-data kind: the 26.x mobs (parched, copper golem, happy
+  ghast, nautilus, zombie nautilus, camel husk, mannequin) could not be targeted —, vehicles, item frames, paintings, end
+  crystals, falling blocks, primed TNT, interaction entities, shulker bullets and the redirectable projectiles (fireball,
+  wind charges: pick radius 1); not a spectator, an item, an arrow or another projectile, a display. (The plugin's
+  `isEntityAttackable` list also tells minecraft-renderer which entities without a model of their own to draw as a box:
+  interaction entities and breeze wind charges stay off it, `reach.js` picks them anyway; the 26.x mobs are now drawn as
+  such boxes until they have models.) Boxes are the game's (`src/mineflayer/entityDimensions.ts`): each baby's own size,
+  slimes' and magma cubes' size, phantoms' size, pufferfish puffed or not, salmon variants, players' and mannequins'
+  poses, sitting camels, a goat's long jump, digging sniffers and wardens, a shulker's opening on a floor (its physical
+  peek; on a ceiling or a wall it grows down or sideways, and keeps the cube's size here), small armor stands, an
+  interaction entity's width and height, times the scale attribute. mineflayer's own block ray and `canDigBlock` (the
+  server's test: the block's cube within the range + 1) use the same eye; the camera's eye height eases toward it,
+  halfway each tick (`Camera.tick`). By game mode: in spectator no digging, no placement prediction, no item use (the
+  click on a block still reaches the server); in creative no breaking with a sword, the trident, the mace or the debug
+  stick (`Item.canDestroyBlock`; a stack's own `tool` component decides); in adventure breaking what the held item's
+  `can_break` allows and a placement predicted on what its `can_place_on` allows (the plugin's `adventurePlaceAllowed`
+  setting; `src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags` packet, state properties;
+  a predicate on block entity data matches nothing here), the block's outline shown in adventure only where one of them
+  allows (`shouldRenderBlockOutline`). The middle click picks the block targeted. Not done: the spear's own attack range
+  (`attack_range`), the ender dragon's parts (its whole box is targeted), the tooltip's `item.canBreak` /
+  `item.canPlace` lines. `src/mineflayer/targeting.test.ts` (vitest).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
