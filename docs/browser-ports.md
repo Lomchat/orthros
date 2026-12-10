@@ -5017,6 +5017,36 @@ no account of the game's publisher — single player (a signed-in player's priva
   husk, mannequin), items held by the game's models (the copper golem's), the bogged's mushrooms and the parched's
   outer layer (their older models), babies' own models (the adults at half size), the animations the server starts by
   an event (the breeze's shot, the armadillo rolling up, the creaking's attack), the mannequin's skin from its profile.
+- **Maps** (its maps patch: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`, `entities.ts`,
+  `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`, `ItemInHandRenderer`,
+  read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image (its authors'
+  mineflayer-item-map-downloader), so a new map stayed blank and none changed, without markers. Now every map packet's
+  colour patch goes into the map's 128 × 128 colours and its decoration list replaces the map's; the map is drawn with
+  the game's colour table (MapColor, 62 colours × 4 shades, checked against 26.1) and its decoration sprites
+  (`textures/map/decorations`, mc-assets: 26.3's, the server's version), in the game's decoration type order (26.1's
+  MapDecorationTypes: player … trial_chambers, the same order since 1.13 and in 1.8-1.12's packed type), each at half a
+  pixel, turned by steps of 22.5°, a banner's name under it at most 25 pixels wide on a half-black background — a map
+  with decorations at 4 canvas pixels per map pixel, else one; each image covers the map and 16 map pixels around it
+  (`MAP_IMAGE_MARGIN`), as the game does not clip decorations or names to the map: a player off the map is marked on
+  its edge, half over the paper's border, and a banner's name near an edge passes it, in the hand and in a frame alike;
+  at most one image per map every 100 ms, as an ImageBitmap (handed to the renderer without waiting for it: an
+  off-thread renderer replaced mid-call never answers), one texture per map shared by every mesh showing it, updated in
+  place. An item frame shows the map without the decorations the game keeps off frames (player markers): its own image
+  when they differ, 1/128 of a block in front of the frame (`ItemFrameRenderer`). Which items are maps: a map id
+  component since 1.20.5, the NBT's `map` from 1.13 (a filled map without it is held on its blank paper, framed as a
+  plain item), the damage before 1.13 only. Held in first
+  person, the map is on its paper (`map_background`, `map_background_checkerboard` once its data is known) in both
+  hands when the main hand holds it and the off hand is empty, rising as the player looks down, else in one hand beside
+  its arm (the off hand's not mirrored), with the game's swing and switch; the 92-pixel image in a corner of the screen
+  is gone. Map id 0 (a server's first map) was never shown in a frame, and the frame's model was drawn half a block off
+  the wall, in front of its map: both fixed (the model and a framed item at the game's depth). The held map and its
+  paper are drawn as the game draws them at full light, not darkened at night or in caves yet (the light of what the
+  hand holds is the renderer's lighting work); a framed map keeps the frame's lighting. Checked
+  2026-12-10 on a local 26.1 vanilla server (a flat world): a new map filled and its partial updates applied, the player
+  arrow, a named banner marker ("Base"), the frame's marker, a framed copy without the player arrow, both hands, one
+  hand, the off hand, a map without data; then, on a local 26.1.2 vanilla server, the player's off-map marker whole on
+  the held map's right edge, the held map's colours still over its paper's inner area, a framed map in front of its
+  frame (a banner's name past an edge was not seen in the browser: the banner could not be marked in that run).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
