@@ -4582,6 +4582,34 @@ servers in its multiplayer list.
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
   and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
+- **Light** (the `lightmap` source patch, 2026-12-10): the renderer's own lighting (one grey level, max(block, sky capped
+  by the time of day) through a curve) is replaced by vanilla's lightmap, `lib/lightmap.ts` of its patch: the 16 × 16
+  colour table (block light level by sky light level) that `core/lightmap.fsh` of the 26.1 client computes, with the
+  inputs its `LightmapRenderStateExtractor` gives it, read in the decompiled client (D099; 26.1 client.jar, SHA-1
+  `191771837687b766537a8c4607cb6fad79c533a1`; its data files `dimension_type/*.json`, `timeline/day.json`, and
+  `WeatherAttributes`, `EnvironmentAttributes`, `EndFlashState`, `GameRenderer`, identical in 26.3 but for syntax):
+  block light × (1.4 + a flicker) tinted `#FFD88C` in the middle levels; sky light × the day timeline's factor and colour
+  (1 and white by day, 0.24 and `#7A7AFF` at night, linear between ticks 11270-13140 and 22860-730), darkened toward 0.24
+  and `#7A7AFF` by rain (α 0.3125) and thunder (α 0.527, times the rain level); the dimension's ambient colour
+  (`#0A0A0A`; Nether `#302821`, no sky light; End `#3F473F`, sky light `#AC60CD` only in its flashes: every 600 ticks,
+  100-380 ticks of a half sine from a seeded Java random); night vision (`#999999`, flickering in its last 10 s) or conduit
+  power's water vision; the Darkness effect's pulse (and its blend over 22 ticks); a boss bar's darkening; a lightning
+  bolt's sky flash (sky factor 1); the Brightness option (`notGamma`, 0-100 %, 50 % by default). It is computed once per
+  game tick on the CPU (256 entries, uploaded only when one changed) and shared as one 16 × 16 texture that the block
+  shaders sample per vertex, linear filtering, as `terrain.vsh` does; entities, banners and the first-person hand and
+  held item (at the camera's block, as vanilla's eye light) take its colour at their light levels; the vanilla table is
+  checked in `lightmap.test.ts` of the patch (a port of the shader). Its inputs come from the client
+  (`src/mineflayer/lightmapInputs.ts`: the dimension, `game_state_change` 1/2/7/8, `lightning_bolt` entities, the night
+  vision, conduit power and Darkness effects, boss bars) through the renderer's player state; the option is « Luminosité »
+  in Options > Graphics > World (vanilla's fr_fr strings: Sombre, Par défaut, Vive), and the renderer's config has
+  `darknessEffectScale` and `hideLightningFlashes` for the Accessibility options (no row yet). The meshers (the Rust one
+  and the JS one) give light levels lifted by 2 (`min(15, level + 2) / 15`, a floor of the old lighting baked into the
+  Rust mesher, which is not rebuilt): the shaders undo it — levels 0 to 12 exact, 13 and 14 read as 15 (one block from a
+  torch shows white instead of vanilla's slightly warm light) —; entities read the exact levels (the renderer's light
+  cache, no longer lifted). A section without light data is now filled with sky 15 (the time of day is the lightmap's,
+  no longer the meshers'). Not yet lit by it: signs' text and heads; the vignette
+  keeps its own estimate of the eye's light. The default colour grading ('warm') would tint over it: vanilla-defaults
+  turns it off.
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
