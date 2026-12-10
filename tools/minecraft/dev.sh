@@ -110,8 +110,10 @@ case $cmd in
     command rm -rf "$dir/engines" "$dir/games"; mkdir -p "$rel" "$dir/games/minecraft/base" "$dir/games/minecraft/versions/survie-26.3"
     cp -al "$tree/dist" "$rel/app"
     # (the game's texts in other languages, as an install puts them in a release — lang.mjs writes new files, never
-    # through the dist's hard links —; downloads kept in the builds' cache by their digests)
-    node "$root/tools/minecraft/lang.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null
+    # through the dist's hard links —; downloads kept in the builds' cache by their digests. Optional: without them —
+    # no network and an empty cache — the client stays in English, the server starts all the same)
+    node "$root/tools/minecraft/lang.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
+      echo "dev.sh: no game languages in this dev release (lang.mjs failed): the client stays in English" >&2
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     command cp -f "$data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
     python3 - "$data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'

@@ -4633,13 +4633,19 @@ servers in its multiplayer list.
   English text in what the client receives, so that text is mapped back to the locale's text of the key, and its names
   of the new items (`vb.item.<id>`, a translate with an English fallback) to the locale's name of the item
   (`translation-mappings.json` of its plugin jar, version and SHA-256 pinned: the servers' own jar with
-  `--viabackwards-jar`, else that release downloaded; a new ViaBackwards or server version, a new pin). French: 9,565
+  `--viabackwards-jar`, which `build.sh` gives when FC2M2's plugin is the lock's, else that release downloaded; a new
+  ViaBackwards or server version, a new pin). Downloads are kept by their digests in
+  `/tmp/orthros-scratch/mcbuild/cache/lang` (`--lang-cache`; checked at each use), so an install or a dev server
+  without the network works from that cache; `dev.sh serve` goes on without languages when the step fails (the client
+  then stays in English). French: 9,565
   texts, 634 KB (106 KB in brotli), fetched once by a player from this site, never from another. The release's
   `config.json` lists its languages (`supportedLanguages`), which `clientConfig` passes to the client: Options >
   Language ("Français (France)", "English (United States)"); the default is the Orthros page's language
   (`src/web/lang.js`: the visitor's flags, else the browser's) as a locale the release has (client-patch.js: fr →
   `fr_fr`), else English. The client (its src-patch `french-game-data`, `src/gameLanguage.ts`) lays the player's table
-  over its English (minecraft-data's en_us) in every version's data, in place — as the client restores a version's
+  over its English (minecraft-data's en_us) — optional: a table that cannot be had (a request cut on a thin link, a
+  broken file) leaves the client's English, never stops a join, and is asked for again at the next one — in every
+  version's data, in place — as the client restores a version's
   data (`shims/minecraftData.ts`) and again once the table is loaded (`connect.ts` `loadMinecraftData`) —, so that what
   reads it follows: chat, join and death messages, titles, container names, boss bars (chatUtils, prismarine-chat, the
   inventory's titles), and the names of items, blocks, entities, effects, enchantments and biomes, rewritten from their
@@ -4650,7 +4656,9 @@ servers in its multiplayer list.
   locale goes to the server in the game's form (`fr_fr`, where the client sent `fr-FR`), from the configuration
   state's Client Information on (the protocol library sent `en_us` there; `webFeatures.ts`); a change in Options applies
   at once and is sent. The interface's font is the game's, Mojangles, for its `minecraft` family too (both inlined in
-  the CSS: no text drawn before the font): Minecraftia, its former face, has no é, è, É, À, Ê, Œ or ’, which then
+  the CSS: no text drawn before the font; each family is used alone somewhere and one `@font-face` has one name, so
+  the 72 KB font is in the sheet twice — brotli sends it once, the sheet is 46 KB on the wire against 52.6 KB with
+  Minecraftia, and the page parses 87 KB more): Minecraftia, its former face, has no é, è, É, À, Ê, Œ or ’, which then
   came from a system font in the middle of a word; Mojangles has every character of the French file but four arrows.
   Left: the client's own interface (menus, options, pause screen) is English; 12 French texts put their arguments in
   another order (`%2$s … %1$s`), which the chat's positional arguments must follow (text components).

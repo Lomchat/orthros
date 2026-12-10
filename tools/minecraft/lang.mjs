@@ -2,8 +2,9 @@
 // The game's own texts in the player's language, for the Minecraft ports' web client (docs/browser-ports.md, "Minecraft
 // ports"): Mojang's lang/<locale>.json, put in a release as app/lang/<locale>.json when it is installed
 // (install-engine.mjs; dev.sh serve for a dev build) — players' browsers get it from Orthros, never from another site.
-// The client (src-patch 0003) lays the player's language over its English (minecraft-data's en_us): every translatable
-// text the server sends, and the names of items, blocks, entities, effects, enchantments and biomes.
+// The client (its src-patch french-game-data: src/gameLanguage.ts) lays the player's language over its English
+// (minecraft-data's en_us): every translatable text the server sends, and the names of items, blocks, entities, effects,
+// enchantments and biomes.
 // For each locale of lock.json `languages`:
 // - the file of each pinned game version — the client's (26.1: its data) then the servers' (26.3), the later over the
 //   earlier —, followed from the version's JSON (piston-meta, pinned by its SHA-1) to its asset index (SHA-1) to the
@@ -16,8 +17,9 @@
 // The release's config.json then lists the languages it has (supportedLanguages: the client's Options > Language, and
 // the page language's locale — client-patch.js).
 //   node tools/minecraft/lang.mjs --app <a release's app/> [--viabackwards-jar <jar>] [--cache <dir>]
-// --viabackwards-jar: the plugin jar the servers run (else the lock's release is downloaded); --cache: downloads kept
-// there by their SHA-1 (dev.sh), else in a scratch folder removed after.
+// --viabackwards-jar: the plugin jar the servers run (else the lock's release, from the cache or downloaded); --cache:
+// downloads kept there by their digests, checked at each use (default LANG_CACHE, shared by build.sh's installs and
+// dev.sh serve — scratch: a reboot empties it, the next run downloads again).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -26,6 +28,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+/** Where the downloads are kept by default (the Minecraft builds' scratch). */
+export const LANG_CACHE = '/tmp/orthros-scratch/mcbuild/cache/lang';
 const hash = (algo, bytes) => crypto.createHash(algo).update(bytes).digest('hex');
 /** A file written whole or not at all, as a new file (a release's files may be hard links: dev.sh serve). */
 const writeNew = (file, bytes) => { const tmp = `${file}.tmp-${process.pid}`; fs.writeFileSync(tmp, bytes); fs.renameSync(tmp, file); };
@@ -98,6 +102,8 @@ export function installLanguages(app, { langLock, viaBackwardsJar = null, cache 
         if (kept && hash('sha256', fs.readFileSync(jar)) === vb.sha256) writeNew(kept, fs.readFileSync(jar));
       }
       const jarSha = hash('sha256', fs.readFileSync(jar));
+      // (the servers' jar kept too: a later run has it without them)
+      if (kept && jar !== kept && jarSha === vb.sha256 && !fs.existsSync(kept)) writeNew(kept, fs.readFileSync(jar));
       if (jarSha !== vb.sha256) log(`${jar}: SHA-256 ${jarSha}, not the lock's ViaBackwards ${vb.version} jar (its translations are checked)`);
       const out = path.join(scratch, 'viabackwards'); fs.mkdirSync(out);
       execFileSync('bsdtar', ['-xf', jar, '-C', out, vb.translations]);
@@ -140,5 +146,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const app = arg('--app');
   if (!app || !fs.existsSync(path.join(app, 'index.html'))) { console.error('usage: lang.mjs --app <a release\'s app/> [--viabackwards-jar <jar>] [--cache <dir>]'); process.exit(2); }
   const langLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/minecraft/lock.json'), 'utf8')).client.languages;
-  installLanguages(path.resolve(app), { langLock, viaBackwardsJar: arg('--viabackwards-jar'), cache: arg('--cache') });
+  installLanguages(path.resolve(app), { langLock, viaBackwardsJar: arg('--viabackwards-jar'), cache: arg('--cache') ?? LANG_CACHE });
 }
