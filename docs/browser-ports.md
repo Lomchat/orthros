@@ -4518,6 +4518,16 @@ servers in its multiplayer list.
   as in the game (its item mapper fills the tooltip's `lore` lines from `globalThis.__orthrosLoreLines`, Orthros' patch:
   the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is hidden (the game shows it only
   with its advanced tooltips).
+  Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
+  (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
+  applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
+  `pnpm build`) in a Docker container capped in memory under the project's one-compile-at-a-time lock (~1.5 min, a warm
+  store), then installed by `install-engine.mjs --dist` (release.json lists the source patches and their digests). The
+  build tree and its node_modules stay in `/tmp/orthros-scratch/mcbuild/`. A change is developed with
+  `sh tools/minecraft/dev.sh new|build|serve|stop|patch|rm <name>`: a tree of its own (a clone of the patched build
+  tree, node_modules hard-linked), built the same way (~40 s), served by a scratch Orthros server of this checkout with a
+  scratch games folder (the Minecraft version, the live servers) and the build as the release `minecraft-web-client-dev`;
+  `patch` prints the tree's changes as the next `src-patches/` file.
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the

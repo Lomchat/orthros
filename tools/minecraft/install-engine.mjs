@@ -5,8 +5,12 @@
 // the number of matches it must have), a brotli copy beside each text and WebAssembly file (the server sends it to browsers that take it: the client is
 // ~12 MB of scripts), release.json, and the pinned sources as data/engines/src/<id>.tar.gz. Nothing is run from the
 // archives: they are read with bsdtar into a new, empty folder.
+// Or a client built here from its sources (tools/minecraft/build.sh: --dist <its dist/> --id <release id>
+// --patches-dir <its source patches>): installed the same way, release.json naming the source patches and their
+// digests; the textual patches of patches.json are for the upstream archive only.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
+//   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
 //
 // An installed release is left as it is (its id is new for a new release).
 import { execFileSync } from 'node:child_process';
@@ -21,7 +25,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/minecraft/lock.json'), 'utf8')).client;
 const engines = path.resolve(arg('--engines-dir') ?? path.join(ROOT, 'data/engines'));
-const dest = path.join(engines, lock.id);
+const built = arg('--dist') ? path.resolve(arg('--dist')) : null, id = built ? arg('--id') : lock.id;
+if (built && !/^minecraft-web-client-[a-z0-9.-]+$/.test(id ?? '')) { console.error('--dist needs --id minecraft-web-client-…'); process.exit(2); }
+const dest = path.join(engines, id);
 if (fs.existsSync(dest)) { console.log(`${dest}: installed already`); process.exit(0); }
 
 const scratch = fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : os.tmpdir(), 'minecraft-install-'));
@@ -34,11 +40,17 @@ function fetched(given, url, name) {
   return file;
 }
 try {
-  const zip = fetched(arg('--archive'), lock.artifact.source, 'self-host.zip');
-  if (sha256(zip) !== lock.artifact.sha256) throw new Error(`${zip}: SHA-256 ${sha256(zip)}, the lock says ${lock.artifact.sha256}`);
   const out = path.join(scratch, 'x'); fs.mkdirSync(out);
-  execFileSync('bsdtar', ['-xf', zip, '-C', out, lock.artifact.take], { stdio: 'inherit' });
-  const app = path.join(out, lock.artifact.take);
+  let app;
+  if (built) {
+    // (a build of ours: its dist/ copied — the build tree stays as it is)
+    app = path.join(out, 'dist'); execFileSync('cp', ['-a', built, app]);
+  } else {
+    const zip = fetched(arg('--archive'), lock.artifact.source, 'self-host.zip');
+    if (sha256(zip) !== lock.artifact.sha256) throw new Error(`${zip}: SHA-256 ${sha256(zip)}, the lock says ${lock.artifact.sha256}`);
+    execFileSync('bsdtar', ['-xf', zip, '-C', out, lock.artifact.take], { stdio: 'inherit' });
+    app = path.join(out, lock.artifact.take);
+  }
   // (every file of the built client a plain file inside it: no link out)
   const files = [];
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
@@ -46,7 +58,7 @@ try {
   if (!files.includes(path.join(app, 'index.html'))) throw new Error('the archive has no dist/index.html');
   // (Orthros' patches of the built files: every one matching exactly as many times as it expects, or nothing installed)
   const applied = [];
-  if (lock.patches) {
+  if (lock.patches && !built) {
     const { patches } = JSON.parse(fs.readFileSync(path.join(ROOT, lock.patches), 'utf8'));
     for (const p of patches) {
       const [dir, glob] = [path.dirname(p.files), path.basename(p.files)];
@@ -67,9 +79,11 @@ try {
     const packed = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
     if (packed.length < bytes.length * 0.9) { fs.writeFileSync(f + '.br', packed); raw += bytes.length; br += packed.length; }
   }
-  const release = { id: lock.id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, artifact: lock.artifact, patches: applied, installed: new Date().toISOString() };
+  // (a build of ours: the source patches it was made with, each with its digest)
+  const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), installed: new Date().toISOString() };
   // (the release: release.json and app/ — the built client —, staged, then copied into place)
-  const staged = path.join(scratch, lock.id); fs.mkdirSync(staged);
+  const staged = path.join(scratch, id); fs.mkdirSync(staged);
   fs.writeFileSync(path.join(staged, 'release.json'), JSON.stringify(release, null, 2) + '\n');
   fs.renameSync(app, path.join(staged, 'app'));
   fs.mkdirSync(engines, { recursive: true });
