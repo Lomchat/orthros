@@ -8,6 +8,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { createServer } from '../src/server/server.js';
 
 test('libraries: games by code, refused data, players of before, administration only for its own', async () => {
@@ -95,9 +96,9 @@ test('libraries: games by code, refused data, players of before, administration 
   }
 });
 
-test('libraries: an invitation link — games for a visitor without an account, kept when they make one, counted once', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-invite-'));
-  const games = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-invite-games-'));
+test('libraries: a guest account — made by a code without an account, named later or merged into an existing one, nothing lost', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-guest-'));
+  const games = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-guest-games-'));
   for (const g of ['alpha', 'beta']) {
     fs.mkdirSync(path.join(games, g, 'base'), { recursive: true }); fs.mkdirSync(path.join(games, g, 'versions', 'v1'), { recursive: true });
     fs.writeFileSync(path.join(games, g, 'base', 'game.exe'), 'MZ..');
@@ -107,35 +108,52 @@ test('libraries: an invitation link — games for a visitor without an account, 
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
   let ip = 1; // (each visitor its own address: the code's tries are limited by address)
-  const ask = (route, { method = 'GET', body, cookie } = {}) => fetch(base + route, { method, body: body && JSON.stringify(body),
-    headers: { Origin: 'http://localhost:8080', 'X-Forwarded-For': `203.0.113.${ip}`, ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+  const ask = (route, { method = 'GET', body, cookie, raw } = {}) => fetch(base + route, { method, body: raw ?? (body && JSON.stringify(body)),
+    headers: { Origin: 'http://localhost:8080', 'X-Forwarded-For': `203.0.113.${ip}`, ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(raw ? { 'X-Orthros-Parent-Hash': 'none' } : {}) } });
   const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
   const listed = async (cookie) => (await (await ask('/api/manifests', { cookie })).json()).map((m) => m.gameId).sort();
+  const save = (data) => gzipSync(JSON.stringify({ format: 'orthros-profile', version: 1, game: 'beta', files: [{ path: 'Saves/a.sav', data }] }));
+  const latest = async (cookie) => gunzipSync(Buffer.from(await (await ask('/api/cloud/beta', { cookie })).arrayBuffer())).toString();
+  const join = async (name) => cookieOf(await ask('/api/account/register', { method: 'POST', body: { username: name, password: 'a long enough password' } }));
   try {
-    const boss = cookieOf(await ask('/api/account/register', { method: 'POST', body: { username: 'boss', password: 'a long enough password' } }));
+    const boss = await join('boss');
+    const old = await join('old_player'); // (an account made before, with a save of its own)
+    await ask('/api/cloud/beta', { method: 'PUT', cookie: old, raw: save('T0xE') });
     await ask('/api/admin/codes', { method: 'POST', cookie: boss, body: { code: 'INVITE-BETA', games: ['beta'], maxUses: 2 } });
 
+    // a visitor opens the link: a guest account, the code's games and saves on it at once
     ip = 2;
     const opened = await ask('/api/account/redeem', { method: 'POST', body: { code: 'invite-beta' } });
-    assert.deepEqual((await opened.json()).added, ['beta']);
+    const out = await opened.json();
+    assert.deepEqual([out.added, out.user.guest], [['beta'], true]);
     const guest = cookieOf(opened);
-    assert.deepEqual(await listed(guest), ['beta'], 'the link\'s games, without an account');
-    assert.equal((await ask('/gamez/beta-1/game.exe?r=0-2', { cookie: guest })).status, 200);
+    assert.deepEqual(await listed(guest), ['beta']);
     assert.equal((await ask('/gamez/alpha-1/game.exe?r=0-2', { cookie: guest })).status, 403);
-
-    // the guest makes an account: the code entered on it, as if typed — the account has it without the browser's cookie
-    const account = cookieOf(await ask('/api/account/register', { method: 'POST', cookie: guest, body: { username: 'invited', password: 'a long enough password' } }));
+    assert.equal((await ask('/api/cloud/beta', { method: 'PUT', cookie: guest, raw: save('R1VFU1Q=') })).status, 201, 'a guest\'s saves on the server');
+    // named: the same account — its games and saves kept
+    const named = await ask('/api/account/register', { method: 'POST', cookie: guest, body: { username: 'invited', password: 'a long enough password' } });
+    assert.equal((await named.json()).user.guest, undefined);
+    const account = cookieOf(named);
     assert.deepEqual(await listed(account), ['beta']);
+    assert.match(await latest(account), /R1VFU1Q=/);
 
-    // counted once: the guest who became an account, then one more visitor, then the limit
-    ip = 3; assert.equal((await ask('/api/account/redeem', { method: 'POST', body: { code: 'INVITE-BETA' } })).status, 200);
+    // counted once: the guest named since, then one more visitor, then the limit
+    ip = 3;
+    const second = await ask('/api/account/redeem', { method: 'POST', body: { code: 'INVITE-BETA' } });
+    const guest2 = cookieOf(second);
+    await ask('/api/cloud/beta', { method: 'PUT', cookie: guest2, raw: save('R1VFU1QyCg==') });
     ip = 4; assert.equal((await ask('/api/account/redeem', { method: 'POST', body: { code: 'INVITE-BETA' } })).status, 410);
-    const code = (await (await ask('/api/admin/state', { cookie: boss })).json()).state.codes[0];
-    assert.deepEqual([code.uses.length, code.guests.count, code.guests.adopted], [1, 1, 1]);
 
-    // disabled: the guests' access goes with it
-    await ask(`/api/admin/codes/${code.id}`, { method: 'PATCH', cookie: boss, body: { disabled: true } });
-    assert.deepEqual(await listed(guest), []);
+    // the second guest signs in to the account they had: its games and lists become the account's, its save goes into
+    // the account's history (the account's own staying the latest), the guest account is gone
+    ip = 3;
+    const merged = cookieOf(await ask('/api/account/login', { method: 'POST', cookie: guest2, body: { username: 'old_player', password: 'a long enough password' } }));
+    assert.deepEqual(await listed(merged), ['beta']);
+    assert.match(await latest(merged), /T0xE/);
+    assert.equal((await (await ask('/api/cloud/beta/history', { cookie: merged })).json()).versions.length, 3);
+    const state = (await (await ask('/api/admin/state', { cookie: boss })).json()).state;
+    assert.equal(state.players.filter((p) => p.guest).length, 0, 'the guest account merged and deleted');
+    assert.equal(state.codes[0].uses.length, 2);
   } finally {
     server.close();
     fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(games, { recursive: true, force: true });

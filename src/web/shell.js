@@ -11,7 +11,7 @@
 import { pickLang } from './lang.js';
 import { h } from './dom.js';
 import { gpuInfo, gpuShortName } from './gpu-class.js';
-import { accountState, signIn, onAccountChange, googleSignIn, googleText, GOOGLE_G } from './account.js';
+import { accountState, signIn, onAccountChange, googleSignIn, googleText, GOOGLE_G, displayName } from './account.js';
 import { REPORT_GAP_MS } from '../shared/display-report.js';
 import { KeepAwake } from './background-play.js';
 
@@ -32,6 +32,7 @@ const STRINGS = {
     saveTooBig: 'Too large', saveTooBigTitle: 'These saves exceed the 64 MB an account keeps per game: they stay in this browser.',
     saveServer: 'Saved by the world', saveServerTitle: (u) => `Multiplayer: the world's server keeps the character of the account ${u}`,
     whoIn: (u) => [`Signed in as `, h('b', {}, u), ` — your progress is saved on your account.`],
+    whoGuest: ['Playing as a ', h('b', {}, 'guest'), ': your progress is saved on your guest account, tied to this browser. Choose a name on the home screen to keep it everywhere.'],
     whoOff: 'You are not signed in: your progress will not be saved on an account. It stays only in this browser and can be lost.',
     whoLocal: 'This server has no accounts: your progress stays in this browser.',
     signIn: 'Sign in', register: 'Create an account', username: 'Username', password: 'Password', go: 'Continue', cancel: 'Cancel', google: 'Continue with Google',
@@ -67,6 +68,7 @@ const STRINGS = {
     saveTooBig: 'Trop volumineux', saveTooBigTitle: 'Ces sauvegardes dépassent les 64 Mo qu’un compte garde par jeu : elles restent dans ce navigateur.',
     saveServer: 'Sauvegardé par le monde', saveServerTitle: (u) => `Multijoueur : le serveur du monde garde le personnage du compte ${u}`,
     whoIn: (u) => ['Connecté en tant que ', h('b', {}, u), ' — ta progression est sauvegardée sur ton compte.'],
+    whoGuest: ['Tu joues en ', h('b', {}, 'invité'), ' : ta progression est sauvegardée sur ton compte invité, lié à ce navigateur. Choisis un nom sur l’accueil pour le garder partout.'],
     whoOff: 'Tu n’es pas connecté : ta progression ne sera pas sauvegardée sur un compte. Elle reste seulement dans ce navigateur et peut être perdue.',
     whoLocal: 'Ce serveur n’a pas de comptes : ta progression reste dans ce navigateur.',
     signIn: 'Se connecter', register: 'Créer un compte', username: 'Identifiant', password: 'Mot de passe', go: 'Continuer', cancel: 'Annuler', google: 'Continuer avec Google',
@@ -235,7 +237,7 @@ export function createShell(o) {
     who.replaceChildren();
     if (shell.accounts === null) return;
     if (!shell.accounts) { who.className = 'who local'; who.append(svg('cloud'), h('p', {}, S.whoLocal)); return; }
-    if (shell.account) { who.className = 'who in'; who.append(svg('user'), h('p', {}, ...S.whoIn(shell.account.username))); return; }
+    if (shell.account) { who.className = 'who in'; who.append(svg('user'), h('p', {}, ...(shell.account.guest ? S.whoGuest : S.whoIn(shell.account.username)))); return; }
     who.className = 'who off';
     const form = h('form', { class: 'signin', hidden: true });
     const user = h('input', { name: 'username', required: true, minlength: 3, maxlength: 32, autocomplete: 'username', 'aria-label': S.username, placeholder: S.username });
@@ -259,7 +261,7 @@ export function createShell(o) {
   }
   onAccountChange(({ user }) => {
     const was = shell.account?.username; shell.account = user; renderWho(); renderSave();
-    if (user && user.username !== was) { shell.toast(S.signedIn(user.username), 4000); o.onSignedIn?.(user); }
+    if (user && user.username !== was) { shell.toast(S.signedIn(displayName(user, lang)), 4000); o.onSignedIn?.(user); }
   });
   /** Who plays, asked of the server: { accounts, user }. */
   shell.ready = accountState().then((st) => { shell.accounts = st.accounts; shell.google = st.google; shell.account = st.user; renderWho(); renderSave(); return st; });
@@ -315,7 +317,7 @@ export function createShell(o) {
   let saveState = { state: 'off' };
   const clock = (t) => new Date(t).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
   function renderSave() {
-    const s = saveState, u = shell.account?.username ?? '';
+    const s = saveState, u = displayName(shell.account, lang);
     let cls = '', text = '', title = '', icon = 'cloud';
     if (shell.accounts === false) { text = S.saveLocal; title = S.saveLocalTitle; }
     else if (!shell.account) { cls = 'warn'; icon = 'alert'; text = S.saveOff; title = S.saveOffTitle; }

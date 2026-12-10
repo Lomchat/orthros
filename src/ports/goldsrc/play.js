@@ -238,7 +238,7 @@ function frameStats() {
 // ---------------------------------------------------------------- the player: the Orthros account
 /** The name in the game: the account's (letters, digits, '.', '_', '-'), or a guest's for a player not signed in. */
 const guestName = `Guest${100 + Math.floor(Math.random() * 900)}`;
-const playerName = () => (shell?.account?.username ?? '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 24) || guestName;
+const playerName = () => (shell?.account?.guest ? '' : shell?.account?.username ?? '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 24) || guestName;
 const signedIn = () => !!shell?.account || shell?.accounts === false;
 /** Multiplayer without an account: asked to sign in (the account window), or not now. */
 async function needAccount() {
@@ -313,7 +313,7 @@ async function lateSignIn(user) {
   if (engine && session.state === 'running') engine.Cmd_ExecuteString(`name "${playerName()}"`);
   if (relay) { relay.enabled = true; relay.open(); }
   if (config?.goldsrc.multiplayer) toast(S.online(user.username), 5000);
-  if (cloud || !profileDb) return;
+  if (cloud || !profileDb) { cloud?.follow(user); return; }
   cloud = newCloud(user.username);
   const head = await cloud.remoteHead().catch(() => null);
   cloud.remoteHash = head;

@@ -206,6 +206,11 @@ export class CloudSave {
     this.set({ state: 'saved', at: Date.now() });
   }
   /**
+   * The player became `user` while this sync runs — a guest account (D173: its name '~…') named, or signed in to
+   * another account: the page's records followed (account.js rekey) — it goes on as that player.
+   */
+  follow(user) { if (user?.username && this.user?.startsWith('~') && this.user !== user.username) this.user = user.username; }
+  /**
    * A conflict settled: 'account' puts the account's copy in place — this browser's sent into the account's history
    * first (keepAside) —, 'device' sends this profile over it (the account's stays in the history as its previous).
    */

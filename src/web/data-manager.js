@@ -5,7 +5,7 @@ import { offlineCopy } from '../vfs/data-client.js';
 import { archiveProfile, download, parseArchive, removeCache, removeOther, removeProfile, restoreProfile, scanStorage, profileFiles, replaceProfile, scanPorts, portFiles, clearPortCache, clearPortSaves, MAX_RAW } from './data-store.js';
 import { pickLang } from './lang.js';
 import { h } from './dom.js';
-import { errorText, accountChanged, onAccountChange, googleSignIn, googleText, GOOGLE_G } from './account.js';
+import { errorText, accountChanged, onAccountChange, googleSignIn, googleText, GOOGLE_G, displayName } from './account.js';
 import { CloudSave, MAX_BACKUP, encodeProfile } from './cloud-sync.js';
 import { cloudProfile, mergedMarker, portProfileDb } from '../vfs/profile-share.js';
 
@@ -62,6 +62,9 @@ const TEXT = {
     changePassword: 'Changer le mot de passe', oldPassword: 'Mot de passe actuel', newPassword: 'Nouveau mot de passe', changePasswordBtn: 'Modifier le mot de passe', passwordChanged: 'Mot de passe modifié.',
     deleteAccount: 'Supprimer le compte', deleteAccountText: 'Efface toutes les copies en ligne. Les données de cet appareil restent intactes.', deleteAccountBtn: 'Supprimer mon compte',
     login: 'Se connecter', register: 'Créer un compte', username: 'Identifiant', password: 'Mot de passe', createBtn: 'Créer mon compte',
+    guestTitle: 'Compte invité', guestText: 'Tes jeux et tes sauvegardes sont sur un compte invité, lié à ce navigateur. Choisis un nom (avec un mot de passe, ou Google) pour le garder et le retrouver partout. Tu as déjà un compte ? Connecte-toi : tout ce que tu as ici y sera ajouté.',
+    guestRegister: 'Choisir un nom', guestLogin: 'J’ai déjà un compte', keepBtn: 'Garder mon compte',
+    guestDelete: 'Supprimer mon compte invité', guestDeleteText: 'Efface tes jeux, tes favoris et tes sauvegardes en ligne de ce compte invité. Les sauvegardes de cet appareil restent.', guestDeleteAsk: 'Supprimer ton compte invité ?', guestDeleteAskText: 'Ses jeux et ses sauvegardes en ligne seront effacés pour de bon : un code d’accès te redonnera des jeux, pas ces sauvegardes.',
     accountRules: 'Identifiant de 3 à 32 caractères ; mot de passe d’au moins 10 caractères. Note-le : la récupération par e-mail n’existe pas encore.',
     privacy: 'Règles de confidentialité', terms: 'Conditions d’utilisation',
     google: 'Continuer avec Google', or: 'ou avec un identifiant', googleWindow: 'Termine la connexion dans la fenêtre Google.',
@@ -145,6 +148,9 @@ const TEXT = {
     changePassword: 'Change password', oldPassword: 'Current password', newPassword: 'New password', changePasswordBtn: 'Change password', passwordChanged: 'Password changed.',
     deleteAccount: 'Delete account', deleteAccountText: 'Erases every online copy. The data on this device is untouched.', deleteAccountBtn: 'Delete my account',
     login: 'Sign in', register: 'Create account', username: 'Username', password: 'Password', createBtn: 'Create my account',
+    guestTitle: 'Guest account', guestText: 'Your games and saves are on a guest account, tied to this browser. Choose a name (with a password, or Google) to keep it and find it everywhere. Already have an account? Sign in: everything you have here is added to it.',
+    guestRegister: 'Choose a name', guestLogin: 'I have an account', keepBtn: 'Keep my account',
+    guestDelete: 'Delete my guest account', guestDeleteText: 'Erases your games, favourites and online saves from this guest account. The saves on this device stay.', guestDeleteAsk: 'Delete your guest account?', guestDeleteAskText: 'Its games and online saves will be erased for good: an access code gives you games again, not these saves.',
     accountRules: 'Username of 3 to 32 characters; password of at least 10 characters. Write it down: there is no e-mail recovery yet.',
     privacy: 'Privacy policy', terms: 'Terms of use',
     google: 'Continue with Google', or: 'or with a username', googleWindow: 'Finish signing in in the Google window.',
@@ -366,8 +372,8 @@ const panel = (ico, title, text, ...actions) => h('div', { class: 'dm-panel' }, 
 function updateAccountButton() {
   const b = document.getElementById('hmAccountBtn'); if (!b) return;
   b.toggleAttribute('data-signed', !!app.account);
-  if (app.account) b.dataset.user = app.account.username; else delete b.dataset.user;
-  b.title = t('tabAccount') + (app.account ? ' · ' + app.account.username : '');
+  if (app.account) b.dataset.user = displayName(app.account, lang); else delete b.dataset.user;
+  b.title = t('tabAccount') + (app.account ? ' · ' + displayName(app.account, lang) : '');
 }
 
 // ---------------------------------------------------------------- the window
@@ -582,7 +588,7 @@ const legal = () => h('p', { class: 'dm-foot dm-legal' }, h('a', { href: '/priva
 function renderAccount() {
   content.append(head(t('tabAccount'), t('accountTitle'), t('accountLead')));
   if (app.accountsOn === false) { content.append(panel('user', t('accountsOff'), t('accountsOffText'))); return; }
-  if (app.account) {
+  if (app.account && !app.account.guest) {
     content.append(h('div', { class: 'dm-who' }, h('div', { class: 'dm-avatar', 'aria-hidden': 'true' }, (app.account.username[0] ?? '?').toUpperCase()),
       h('div', {}, h('strong', {}, app.account.username), h('small', {}, t('signedIn'))),
       row(btn(t('toCloud'), () => { app.tab = 'cloud'; render(); }, { variant: 'primary', ico: 'cloud', key: 'tocloud', small: true }),
@@ -602,20 +608,33 @@ function renderAccount() {
       btn(t('deleteAccountBtn'), () => deleteAccount(), { variant: 'danger', ico: 'trash', key: 'delaccount' })), legal());
     return;
   }
-  const seg = h('div', { class: 'dm-seg', role: 'tablist' }, ['login', 'register'].map((mode) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.accountMode === mode), class: app.accountMode === mode ? 'on' : '', disabled: app.busy,
-    onclick: () => { app.accountMode = mode; render(); } }, t(mode))));
-  const form = h('form', { class: 'dm-form' }, field(t('username'), 'text', 'username', 'username'), field(t('password'), 'password', 'password', app.accountMode === 'login' ? 'current-password' : 'new-password'),
-    h('button', { type: 'submit', class: 'dm-btn primary', disabled: app.busy }, app.accountMode === 'login' ? t('login') : t('createBtn')));
+  // (a guest account, D173: its name chosen — the same account, its games and saves kept —, or the account the player
+  // already has signed in to — everything joins it; no sign-out: this browser is the guest account's only way in)
+  const guest = !!app.account?.guest, key = guest ? 'guestMode' : 'accountMode';
+  if (guest) { app.guestMode ??= 'register'; content.append(panel('user', t('guestTitle'), t('guestText'))); }
+  const mode = app[key];
+  const seg = h('div', { class: 'dm-seg', role: 'tablist' }, (guest ? ['register', 'login'] : ['login', 'register']).map((m) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === m), class: mode === m ? 'on' : '', disabled: app.busy,
+    onclick: () => { app[key] = m; render(); } }, guest ? t(m === 'register' ? 'guestRegister' : 'guestLogin') : t(m))));
+  const form = h('form', { class: 'dm-form' }, field(t('username'), 'text', 'username', 'username'), field(t('password'), 'password', 'password', mode === 'login' ? 'current-password' : 'new-password'),
+    h('button', { type: 'submit', class: 'dm-btn primary', disabled: app.busy }, mode === 'login' ? t('login') : guest ? t('keepBtn') : t('createBtn')));
   form.onsubmit = (event) => {
     event.preventDefault(); const data = Object.fromEntries(new FormData(form));
-    run(app.accountMode === 'login' ? t('wLogin') : t('wRegister'), async () => {
-      const result = await jsonApi('/api/account/' + app.accountMode, 'POST', data);
+    run(mode === 'login' ? t('wLogin') : t('wRegister'), async () => {
+      const result = await jsonApi('/api/account/' + mode, 'POST', data);
       app.account = result.user; form.reset(); updateAccountButton(); accountChanged(result.user);
       await refresh(); await syncAll(); return t('connected');
     });
   };
   if (app.google) content.append(h('button', { type: 'button', class: 'dm-google-btn', disabled: app.busy, 'data-k': 'google', onclick: () => withGoogle(false) }, googleMark(), t('google')), h('div', { class: 'dm-or' }, h('span', {}, t('or'))));
-  content.append(seg, form, h('p', { class: 'dm-foot' }, t('accountRules')), legal());
+  content.append(seg, form, h('p', { class: 'dm-foot' }, t('accountRules')));
+  if (guest) content.append(h('div', { class: 'dm-zone' }, h('div', {}, h('strong', {}, t('guestDelete')), h('p', {}, t('guestDeleteText'))),
+    btn(t('guestDelete'), () => run(t('wAccount'), async () => {
+      if (!await ask({ title: t('guestDeleteAsk'), text: t('guestDeleteAskText'), ok: t('deleteAccountBtn'), danger: true })) return t('cancelled');
+      await jsonApi('/api/account', 'DELETE', { guest: true });
+      app.account = null; app.cloud.clear(); updateAccountButton(); accountChanged(null);
+      return t('rAccountDeleted');
+    }), { variant: 'danger', ico: 'trash', key: 'delguest', small: true })));
+  content.append(legal());
 }
 const googleMark = () => { const s = h('span', { class: 'dm-g', 'aria-hidden': 'true' }); s.innerHTML = GOOGLE_G; return s; };
 /** Google in its own window: the status line waits for it without blocking this one (the player may close it). */

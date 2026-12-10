@@ -16,6 +16,9 @@ const COOKIE = 'orthros_session';
 const OAUTH_COOKIE = 'orthros_oauth', SIGNUP_COOKIE = 'orthros_google'; // (a Google sign-in under way; a new player choosing a name)
 const FLOW_MS = 10 * 60 * 1000;
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+// (a guest account's session: its browser is its only way in — the longest a browser keeps a cookie, renewed at each
+// visit; D173)
+const GUEST_SESSION_MS = 400 * 24 * 60 * 60 * 1000;
 const MAX_BACKUP = 64 * 1024 * 1024;
 const MAX_HISTORY = 20;
 const MAX_USER_BYTES = 512 * 1024 * 1024;
@@ -138,6 +141,9 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       created_at INTEGER NOT NULL, PRIMARY KEY(user_id, game_id)
     );
   `);
+  // (a guest account, D173: made for a visitor who gets a game without an account — no name ('~' and hex: no
+  // username can be typed so), no password —, until it is named or signed in to another account)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='guest'").get()) db.exec('ALTER TABLE users ADD COLUMN guest INTEGER NOT NULL DEFAULT 0');
   // (the games each player may play, hidden, the codes and groups: library.js)
   const library = createLibrary(db, { catalog, admins, shareOrigin });
   const favoritesOf = (userId) => db.prepare('SELECT game_id FROM favorites WHERE user_id=? ORDER BY created_at, game_id').all(userId).map((r) => r.game_id);
@@ -161,12 +167,14 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
   };
   const take = (map, key) => { const v = key ? map.get(key) : null; if (key) map.delete(key); return v && v.expires > Date.now() ? v : null; };
   const limits = new Map();
-  const sessionStmt = db.prepare(`SELECT u.id, u.username FROM sessions s JOIN users u ON u.id=s.user_id
+  const sessionStmt = db.prepare(`SELECT u.id, u.username, u.guest FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=? AND s.expires_at>?`);
   function session(req) {
     const token = requestToken(req);
     return token ? sessionStmt.get(sha256(token), Date.now()) : null;
   }
+  /** The request's player when they have a name — not a guest account: who plays multiplayer (their name in the game). */
+  const namedSession = (req) => { const user = session(req); return user && !user.guest ? user : null; };
   function limited(req, action, max, windowMs) { return limitedKey(clientIp(req), action, max, windowMs); }
   /** `limited` by another key than the address (a player: library.js). */
   function limitedKey(who, action, max, windowMs) {
@@ -191,23 +199,67 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     const bytes = await readBody(req, max);
     try { return JSON.parse(bytes.toString('utf8')); } catch { return null; }
   }
-  /** What a page knows of its player: the name, the Google address linked (or null), whether a password is set, whether it administers. */
+  /**
+   * What a page knows of its player: the name, the Google address linked (or null), whether a password is set, whether
+   * it administers, whether it is a guest account (no name yet: the page says "Guest").
+   */
   function publicUser(user) {
     const g = db.prepare("SELECT email FROM identities WHERE user_id=? AND provider='google'").get(user.id);
-    const record = db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
-    return { username: user.username, google: g ? g.email || true : null, password: !!record?.password_hash, ...(library.isAdmin(user) ? { admin: true } : {}) };
+    const record = db.prepare('SELECT password_hash, guest FROM users WHERE id=?').get(user.id);
+    return { username: user.username, google: g ? g.email || true : null, password: !!record?.password_hash, ...(library.isAdmin(user) ? { admin: true } : {}), ...(record?.guest ? { guest: true } : {}) };
+  }
+  /** A new session for `user` (a guest's: the long one): its cookies, the older /api-scoped one cleared. */
+  function newSession(user, secure) {
+    const token = randomBytes(32).toString('hex'), ms = user.guest ? GUEST_SESSION_MS : SESSION_MS;
+    db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(Date.now());
+    db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(sha256(token), user.id, Date.now() + ms);
+    return [cookie(token, secure, Math.floor(ms / 1000)), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`];
   }
   /**
-   * A new session's cookies (and the older /api-scoped one cleared); `req`: the sign-in's request — its browser's
-   * invitation codes entered on the account (library.js adoptGuest).
+   * A sign-in's session cookies: a guest account signed in to another account (the request's session, or `guestId` —
+   * a Google sign-in's, kept with its flow: the session cookie does not come back from Google) gives it its games,
+   * saves and lists first (mergeGuest).
    */
-  function sessionCookies(user, secure, req = null) {
-    if (req) library.adoptGuest(req, user);
-    const token = randomBytes(32).toString('hex');
-    db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(Date.now());
-    db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
-      .run(sha256(token), user.id, Date.now() + SESSION_MS);
-    return [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`];
+  function sessionCookies(user, secure, req = null, guestId = null) {
+    const from = guestId ?? (req ? session(req)?.id : null);
+    if (from && from !== user.id) mergeGuest(from, user.id);
+    return newSession(user, secure);
+  }
+  /** A guest account for a visitor without one (library.js: a code entered): { user, cookies }. */
+  function createGuest(secure) {
+    let username;
+    do username = '~' + randomBytes(5).toString('hex'); while (db.prepare('SELECT 1 FROM users WHERE username=?').get(username));
+    const user = { id: randomUUID(), username, guest: 1 };
+    db.prepare('INSERT INTO users(id,username,password_hash,created_at,guest) VALUES(?,?,?,?,1)').run(user.id, username, '', Date.now());
+    return { user, cookies: newSession(user, secure) };
+  }
+  /**
+   * Guest account `guestId` signed in to account `toId`: everything it has becomes the account's, then it is deleted.
+   * Its saves: a game the account has no copy of, its versions become the account's; one it has, the guest's latest
+   * goes into the account's history — the account's copy staying its latest (a conflict's rule: nothing lost, the
+   * player restores the other from the history). Its favourites, games given, groups, codes used and hidden games
+   * (library.js mergeInto). Not made — the guest account left as it is, told in the log — when the account's space
+   * cannot take its saves.
+   */
+  function mergeGuest(guestId, toId) {
+    if (!db.prepare('SELECT 1 FROM users WHERE id=? AND guest=1').get(guestId)) return;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const latest = db.prepare('SELECT hash, data FROM backups WHERE user_id=? AND game_id=? ORDER BY version DESC LIMIT 1');
+      for (const { game_id: game } of db.prepare('SELECT DISTINCT game_id FROM backups WHERE user_id=?').all(guestId)) {
+        const mine = latest.get(toId, game);
+        if (!mine) { db.prepare('UPDATE backups SET user_id=? WHERE user_id=? AND game_id=?').run(toId, guestId, game); continue; }
+        const theirs = latest.get(guestId, game);
+        if (theirs.hash === mine.hash) continue;
+        const stored = storeVersion(toId, game, theirs.data, theirs.hash), again = stored.error ? stored : storeVersion(toId, game, mine.data, mine.hash);
+        if (again.error) { db.exec('ROLLBACK'); console.error(`accounts: guest ${guestId} not merged into ${toId}: ${again.error}`); return; }
+      }
+      db.prepare('INSERT OR IGNORE INTO favorites(user_id,game_id,created_at) SELECT ?, game_id, created_at FROM favorites WHERE user_id=?').run(toId, guestId);
+      library.mergeInto(guestId, toId);
+      db.prepare('DELETE FROM users WHERE id=?').run(guestId);
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } console.error(`accounts: guest ${guestId} not merged into ${toId}:`, e); return; }
+    library.changed();
   }
   function signIn(req, res, user, secure) {
     reply(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookies(user, secure, req) });
@@ -246,7 +298,9 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       }
       const state = randomBytes(24).toString('hex'), binding = randomBytes(32).toString('hex'), verifier = randomBytes(32).toString('base64url'), nonce = randomBytes(16).toString('hex');
       const redirectUri = `${origin}/api/account/google/callback`;
-      keep(flows, state, { binding: sha256(binding), verifier, nonce, link, lang, redirectUri, ...ctx });
+      // (a guest account signing in: kept with the flow — the session cookie, Strict, does not come back from Google)
+      const guest = session(req)?.guest ? session(req).id : null;
+      keep(flows, state, { binding: sha256(binding), verifier, nonce, link, lang, redirectUri, guest, ...ctx });
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       // (Lax: the cookie comes back with Google's redirection, a navigation from another site)
       res.writeHead(302, { Location: google.authUrl({ state, nonce, challenge, redirectUri, lang }), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
@@ -278,10 +332,10 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       }
       if (known) {
         const user = db.prepare('SELECT id, username FROM users WHERE id=?').get(known.user_id);
-        return done(200, { result: 'signed-in', ok: true, username: user.username }, sessionCookies(user, webSecure, req));
+        return done(200, { result: 'signed-in', ok: true, username: user.username }, sessionCookies(user, webSecure, req, st.guest));
       }
       const token = randomBytes(32).toString('hex');
-      keep(signups, sha256(token), { sub: claims.sub, email, lang, ...ctx });
+      keep(signups, sha256(token), { sub: claims.sub, email, lang, guest: st.guest, ...ctx });
       const suggestion = suggestUsername(claims, (name) => !!db.prepare('SELECT 1 FROM users WHERE username=?').get(name));
       return html(res, 200, choosePage(lang, { name: typeof claims.given_name === 'string' ? claims.given_name.slice(0, 64) : '', email, suggestion, ...ctx }),
         { 'Set-Cookie': [clear, flowCookie(SIGNUP_COOKIE, token, webSecure, 'Strict')] });
@@ -291,7 +345,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const S = pageText(pending?.lang ?? browserLang), say = (fr) => (pending?.lang === 'fr' ? fr : SAY_EN[fr] ?? fr);
       if (!pending || pending.expires <= Date.now()) return reply(res, 400, { error: S.expired });
       const body = await jsonBody(req), username = String(body?.username ?? '').trim().toLowerCase();
-      let user, created = false;
+      let user, created = false, renamed = false;
       if (body?.mode === 'existing') {
         if (limited(req, 'login', 10, 60_000)) return reply(res, 429, { error: say('Trop de tentatives. Réessaie plus tard.') });
         const record = USERNAME.test(username) ? db.prepare('SELECT * FROM users WHERE username=?').get(username) : null;
@@ -301,20 +355,23 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       } else {
         if (limited(req, 'register', 5, 15 * 60_000)) return reply(res, 429, { error: say('Trop de tentatives. Réessaie plus tard.') });
         if (!USERNAME.test(username)) return reply(res, 400, { error: say('Identifiant : 3 à 32 caractères, lettres, chiffres, point, tiret ou souligné.') });
-        user = { id: randomUUID(), username }; created = true;
+        // (a guest account: named — the same account, its games and saves kept —; else a new one)
+        const guest = pending.guest && db.prepare('SELECT id FROM users WHERE id=? AND guest=1').get(pending.guest);
+        user = { id: guest ? guest.id : randomUUID(), username }; created = !guest; renamed = !!guest;
       }
       db.exec('BEGIN IMMEDIATE');
       try {
         if (db.prepare("SELECT 1 FROM identities WHERE provider='google' AND subject=?").get(pending.sub)) { db.exec('ROLLBACK'); signups.delete(key); return reply(res, 409, { error: S.taken }); }
         if (!created && db.prepare("SELECT 1 FROM identities WHERE provider='google' AND user_id=?").get(user.id)) { db.exec('ROLLBACK'); return reply(res, 409, { error: S.hasOther }); }
-        if (created && db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) { db.exec('ROLLBACK'); return reply(res, 409, { error: say('Cet identifiant est déjà pris.') }); }
+        if ((created || renamed) && db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) { db.exec('ROLLBACK'); return reply(res, 409, { error: say('Cet identifiant est déjà pris.') }); }
         if (created) db.prepare('INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, username, '', Date.now());
+        if (renamed) db.prepare('UPDATE users SET username=?, guest=0 WHERE id=?').run(username, user.id);
         linkGoogle(user.id, pending);
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       signups.delete(key);
       return reply(res, 200, { user: publicUser(user), title: S.title, message: S.signedIn(user.username) },
-        { 'Set-Cookie': [...sessionCookies(user, secure, req), flowCookie(SIGNUP_COOKIE, '', secure, 'Strict', 0)] });
+        { 'Set-Cookie': [...sessionCookies(user, secure, req, renamed ? null : pending.guest), flowCookie(SIGNUP_COOKIE, '', secure, 'Strict', 0)] });
     }
     return reply(res, 404, { error: 'Introuvable.' });
   }
@@ -334,9 +391,11 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       // Migrate older cookies scoped to /api before entering a browser port.
       const token = requestToken(req);
       if (user) library.touch(user);
+      // (a guest account's session renewed at each visit: its browser is its only way in)
+      if (user?.guest) db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=? AND expires_at<?').run(Date.now() + GUEST_SESSION_MS, sha256(token), Date.now() + GUEST_SESSION_MS - 24 * 60 * 60 * 1000);
       // (the player's lists come with the answer — the library is ordered at once —, and whether the page shows the
       // administration's button)
-      return reply(res, 200, { user: user ? publicUser(user) : null, ...(user ? { favorites: favoritesOf(user.id), hidden: library.hiddenOf(user.id) } : {}) }, user ? { 'Set-Cookie': [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] } : {});
+      return reply(res, 200, { user: user ? publicUser(user) : null, ...(user ? { favorites: favoritesOf(user.id), hidden: library.hiddenOf(user.id) } : {}) }, user ? { 'Set-Cookie': [cookie(token, secure, Math.floor((user.guest ? GUEST_SESSION_MS : SESSION_MS) / 1000)), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] } : {});
     }
     if (p.startsWith('/api/account/google/')) return googleRoute(req, res, url, secure);
     // the player's favourite games: listed, starred (PUT) and unstarred (DELETE) one by one; each answer is the list
@@ -363,9 +422,13 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const body = await jsonBody(req), username = String(body?.username ?? '').trim().toLowerCase(), password = body?.password;
       if (!USERNAME.test(username)) return reply(res, 400, { error: 'Identifiant : 3 à 32 caractères, lettres, chiffres, point, tiret ou souligné.' });
       if (typeof password !== 'string' || password.length < 10 || password.length > 128) return reply(res, 400, { error: 'Le mot de passe doit contenir de 10 à 128 caractères.' });
-      const hash = await passwordHash(password), user = { id: randomUUID(), username };
-      try { db.prepare('INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, username, hash, Date.now()); }
-      catch (e) { if (e.code === 'ERR_SQLITE_ERROR' || String(e).includes('UNIQUE')) return reply(res, 409, { error: 'Cet identifiant est déjà pris.' }); throw e; }
+      // (a guest account: named — the same account, its games and saves kept —; else a new one)
+      const me = session(req), guest = !!me?.guest;
+      const hash = await passwordHash(password), user = { id: guest ? me.id : randomUUID(), username };
+      try {
+        if (guest) db.prepare('UPDATE users SET username=?, password_hash=?, guest=0 WHERE id=?').run(username, hash, me.id);
+        else db.prepare('INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, username, hash, Date.now());
+      } catch (e) { if (e.code === 'ERR_SQLITE_ERROR' || String(e).includes('UNIQUE')) return reply(res, 409, { error: 'Cet identifiant est déjà pris.' }); throw e; }
       return signIn(req, res, user, secure);
     }
     if (p === '/api/account/login' && req.method === 'POST') {
@@ -383,6 +446,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     }
     if (p === '/api/account/password' && req.method === 'POST') {
       const user = session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' });
+      if (user.guest) return reply(res, 409, { error: 'Choisis d’abord un nom pour ton compte.' });
       if (limited(req, 'password', 5, 15 * 60_000)) return reply(res, 429, { error: 'Trop de tentatives.' });
       const body = await jsonBody(req), oldPassword = body?.oldPassword, newPassword = body?.newPassword;
       if (typeof newPassword !== 'string' || newPassword.length < 10 || newPassword.length > 128) return reply(res, 400, { error: 'Le nouveau mot de passe doit contenir de 10 à 128 caractères.' });
@@ -398,15 +462,16 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const body = await jsonBody(req);
       const record = db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
       if (!record) return reply(res, 403, { error: 'Mot de passe incorrect.' });
-      // (without a password — an account made with Google — its name typed again confirms)
-      if (!record.password_hash ? body?.username !== user.username : typeof body?.password !== 'string' || !await verifyPassword(body.password, record.password_hash))
+      // (without a password — an account made with Google — its name typed again confirms; a guest account, which has no
+      // name the player knows, its own word: `guest`)
+      if (user.guest ? body?.guest !== true : !record.password_hash ? body?.username !== user.username : typeof body?.password !== 'string' || !await verifyPassword(body.password, record.password_hash))
         return reply(res, 403, { error: record.password_hash ? 'Mot de passe incorrect.' : 'Saisis ton identifiant pour confirmer.' });
       db.prepare('DELETE FROM users WHERE id=?').run(user.id);
       library.changed();
       return reply(res, 200, { ok: true }, { 'Set-Cookie': [cookie('', secure, 0), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] });
     }
     // (hidden games, a code entered, the administration: library.js)
-    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes, secure })) return;
+    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes, secure, createGuest: () => createGuest(secure), publicUser })) return;
     if (!p.startsWith('/api/cloud')) return reply(res, 404, { error: 'Introuvable.' });
     const user = session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' });
     const scope = req.headers['x-orthros-player-scope'];
@@ -588,6 +653,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } return e.message; }
   }
   api.session = session;
+  api.namedSession = namedSession;
   api.library = library;
   api.googleEnabled = () => google.enabled();
   api.registerPortToken = (user, installation, token) => {

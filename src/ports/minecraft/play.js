@@ -85,7 +85,7 @@ function render(available) {
   const box = shell.choices; box.replaceChildren();
   const servers = h('div', { className: 'servers' }); box.append(servers); showStatus(servers);
   const versions = man.minecraft.clientVersions;
-  const account = shell.account?.username;
+  const account = shell.account?.guest ? undefined : shell.account?.username; // (a guest account, D173: no name of its own)
   // (the player's name: the one Orthros keeps for them, else this browser's last, else their account's)
   const input = h('input', { id: 'mcName', type: 'text', maxLength: 16, autocomplete: 'nickname', spellcheck: false, placeholder: S.namePlaceholder,
     value: mine ?? stored('name') ?? (NAME.test(account ?? '') ? account : '') });

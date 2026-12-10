@@ -134,3 +134,15 @@ test('CloudSave: a profile now shared by a game\'s versions — no question for 
   assert.equal(await cc.pull(), 'merge'); assert.equal(c.puts.length, 1);
   assert.deepEqual(c.remote(), ['save/a.sav', 'save/b.sav', 'save/d.sav']);
 });
+
+test('CloudSave: a guest account named while its game runs — the sync goes on as the named player, no false conflict', async () => {
+  const w = world();
+  w.device.files = [file('s', 1)];
+  const c = w.save('~0a1b2c3d4e'); assert.equal(await c.pull(), 'push');
+  // (account.js rekey: this browser's records follow the new name)
+  for (const [k, v] of [...w.store]) if (k.startsWith('orthros.sync.~0a1b2c3d4e.')) { w.store.set(k.replace('~0a1b2c3d4e', 'ana'), v); w.store.delete(k); }
+  c.follow({ username: 'ana' });
+  w.device.files = [file('s', 2)];
+  assert.equal((await c.push()).state, 'saved');
+  assert.equal(c.key, 'orthros.sync.ana.g');
+});

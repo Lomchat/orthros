@@ -1953,8 +1953,9 @@ export function createServer(opts = {}) {
       if (done.merged || done.skipped) console.log(`account saves: ${done.merged} shared profile(s) made from the versions' copies, ${done.skipped} left as they were`);
     } catch (e) { console.error('account saves: the shared profiles were not made:', e); }
   }
-  // (the Orthros account is a player's only identity: undefined on a server without accounts, null when nobody is signed in)
-  const identify = (req) => (accountApi ? accountApi.session(req) ?? null : undefined);
+  // (the Orthros account is a player's only identity: undefined on a server without accounts, null when nobody is signed in —
+  // nor a guest account, which has no name to show in a game yet: D173)
+  const identify = (req) => (accountApi ? accountApi.namedSession(req) ?? null : undefined);
   // ---- the players' libraries (DECISIONS.md D170, library.js): on a server with accounts, a version's data, pages,
   // learned data and multiplayer only for a player whose library has its game (opts.access false, `--open`: for all).
   // The server's own jobs — a request from this machine that did not come through the front proxy, which always says
@@ -2001,8 +2002,8 @@ export function createServer(opts = {}) {
     players.set(c, { user, until: t + 10_000 });
     return user;
   }
-  /** The games request `req` may list — its player's and its browser's invitations' (library.js accessFor): a Set of game ids, or null: all of them. */
-  const gamesFor = (req) => (!access || internal(req) ? null : accountApi.library.accessFor(req, playerOf(req)));
+  /** The games request `req` may list — its player's, a guest account's too: a Set of game ids, or null: all of them. */
+  const gamesFor = (req) => (!access || internal(req) ? null : accountApi.library.gamesOf(playerOf(req)));
   /** Request `req` may read version `name`'s data and pages. */
   const mayPlay = (req, name) => { const games = gamesFor(req); return games === null || versionsOf(games).has(name); };
   // (the paths that are a version's: its data, its manifest, tree and learned data, its multiplayer, its port's page)
@@ -2039,7 +2040,7 @@ export function createServer(opts = {}) {
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, log: (m) => console.log(m) });
-  const openmw = openmwProxy({ getManifest, session: accountApi?.session, ownsToken: accountApi?.ownsPortToken });
+  const openmw = openmwProxy({ getManifest, session: accountApi?.namedSession, ownsToken: accountApi?.ownsPortToken });
   const openmwAccounts = accountBridge({ accountsDir: opts.accountsDir, accountApi, getManifest });
   const server = http.createServer((req, res) => {
     let url; try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, 'bad path'); }
@@ -2507,7 +2508,7 @@ export function createServer(opts = {}) {
         if (rel === 'clientlog' && req.method === 'POST' && !man.openmw.multiplayer) { req.resume(); return send(res, 204, ''); }
         // The upstream operator dashboard is local only. No arbitrary files from a server installation.
         if (!/^(index\.html|launcher\.html|join|play|admin\/static\/(play\.js|providers\.js)|e\/[a-f0-9]+\/(openmw\.(js|wasm|data)(\.br)?|streamfs\.js)|moddata\/openmw-web-assets\.bsa|LICENSE|NOTICE|AUTHORS\.md|THIRD-PARTY-LICENSES\.md|CREDITS-DEMO-DATA\.txt)$/.test(rel)) return send(res, 404, 'not found');
-        if (accountApi && (rel === 'play' || rel === 'join' && !accountApi.session(req))) { res.writeHead(302, headers({ Location: `/ports/openmw/${encodeURIComponent(m[1])}/`, 'Cache-Control': 'no-store' })); return res.end(); }
+        if (accountApi && (rel === 'play' || rel === 'join' && !accountApi.namedSession(req))) { res.writeHead(302, headers({ Location: `/ports/openmw/${encodeURIComponent(m[1])}/`, 'Cache-Control': 'no-store' })); return res.end(); }
         const asset = rel === 'join' ? 'launcher.html' : rel === 'play' ? 'portal/play.html' : rel.startsWith('admin/static/') ? 'portal/' + rel.split('/').at(-1) : rel;
         const f = engineFile(enginesDir, man.openmw.engine, asset);
         if (!f) return send(res, 404, 'engine not installed');

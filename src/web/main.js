@@ -210,6 +210,15 @@ async function startBench(name, manifest) {
 let home = null;
 async function showMenu() {
   let last = null; try { last = localStorage.getItem('orthros.last'); } catch { /* no storage */ }
+  // an invitation link (/?code=…, D170-D173): the code entered before the home is drawn — a visitor without an account
+  // gets a guest account for it (its games and saves on the server at once) —; the code then leaves the address
+  const invite = params.get('code');
+  let invited = null;
+  if (invite) {
+    try { invited = await redeemCode(invite, pickLang()); if (invited.user) await accountState({ fresh: true }); } catch (e) { invited = { error: e.message }; }
+    const rest = new URLSearchParams(location.search); rest.delete('code');
+    history.replaceState(history.state, '', location.pathname + (rest.size ? `?${rest}` : '') + location.hash);
+  }
   // (reload: the player's games asked again — another player signed in, an access code entered: D170)
   home = mountHome({ onPlay: start, reload: () => load() });
   const load = async () => {
@@ -220,15 +229,6 @@ async function showMenu() {
       home.setGames(all.filter((g) => !g.hidden || params.has('all')), last);
     } catch (e) { home.setError(String(e.message ?? e), load); }
   };
-  // an invitation link (/?code=…, D170): the code's games for this browser — kept by its cookie, and entered on the
-  // account the visitor signs in to or makes later —, before the list is asked; the code then leaves the address
-  const invite = params.get('code');
-  let invited = null;
-  if (invite) {
-    try { invited = await redeemCode(invite, pickLang()); } catch (e) { invited = { error: e.message }; }
-    const rest = new URLSearchParams(location.search); rest.delete('code');
-    history.replaceState(history.state, '', location.pathname + (rest.size ? `?${rest}` : '') + location.hash);
-  }
   await load();
   if (invited) home.invited(invited);
 }
@@ -680,7 +680,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
  * this browser's sent over it.
  */
 async function lateSignIn(name, user) {
-  if (cloud) return;
+  if (cloud) { cloud.follow(user); return; }
   cloud = newCloud(name, user.username);
   const head = await cloud.remoteHead().catch(() => null);
   cloud.remoteHash = head;

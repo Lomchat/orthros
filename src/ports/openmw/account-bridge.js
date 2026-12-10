@@ -55,7 +55,7 @@ export function accountBridge({ accountsDir, accountApi, getManifest }) {
       if (req.method !== 'POST') { reply(res, 405, { error: 'POST requis.' }); return true; }
       let origin; try { origin = new URL(req.headers.origin); } catch { /* refused below */ }
       if (!origin || !['http:', 'https:'].includes(origin.protocol) || origin.host !== req.headers.host) { reply(res, 403, { error: 'Origine refusée.' }); return true; }
-      const user = accountApi?.session(req);
+      const user = accountApi?.namedSession(req); // (a guest account, D173: no name for the game's world yet)
       if (!user) { reply(res, 401, { error: 'Crée un compte Orthros ou connecte-toi pour jouer en multijoueur.' }); return true; }
       req.resume();
       const key = `${m[1]}:${user.id}`, now = Date.now(), budget = budgets.get(key);

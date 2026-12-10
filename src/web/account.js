@@ -17,7 +17,7 @@ const ERR_EN = {
   'Définis d’abord un mot de passe : sans Google, ce sera ta seule façon de te connecter.': 'Set a password first: without Google, it will be your only way to sign in.',
   'Code inconnu.': 'Unknown code.', 'Ce code n’est plus valable.': 'This code is no longer valid.', 'Ce code a expiré.': 'This code has expired.',
   'Ce code a déjà servi autant de fois que prévu.': 'This code has already been used as many times as allowed.', 'Retire d’abord ce jeu de tes favoris.': 'Remove this game from your favourites first.',
-  'Réservé à l’administration.': 'For the administration only.',
+  'Réservé à l’administration.': 'For the administration only.', 'Choisis d’abord un nom pour ton compte.': 'Choose a name for your account first.',
 };
 /** A message of the accounts API in language `lang` (the API's own text is French). */
 export const errorText = (message, lang) => (lang === 'fr' ? message : ERR_EN[message] ?? message);
@@ -36,6 +36,8 @@ export async function accountFetch(path, { method = 'GET', body, lang = 'en', he
 }
 
 let current = null, google = false, library = false;
+/** The player the page last knew (a guest account named or signed in to another: its browser's records follow — rekey). */
+let lastUser = null;
 /** The signed-in player's favourite and hidden games as the server last said (null: to ask it) — favoriteGames, hiddenGames. */
 let favorites = null, hidden = null;
 const listeners = new Set();
@@ -55,6 +57,7 @@ export function accountState({ fresh = false } = {}) {
         const r = await accountFetch('/api/account');
         favorites = r.user ? r.favorites ?? null : null; // (they come with the answer: the library is ordered at once)
         hidden = r.user ? r.hidden ?? null : null;
+        lastUser = r.user ?? null;
         return { accounts: true, google, library, user: r.user ?? null };
       } catch { return { accounts: true, google, library, user: null }; }
     })();
@@ -83,11 +86,36 @@ export async function setHidden(id, on, lang = 'en') {
   hidden = (await accountFetch(`/api/account/hidden/${encodeURIComponent(id)}`, { method: on ? 'PUT' : 'DELETE', lang })).hidden;
   return [...hidden];
 }
-/** Enter an access code: resolves to { added: [game ids new to the library], groups: [names] }, rejects with a readable Error. */
+/**
+ * Enter an access code: resolves to { added: [game ids new to the library], groups: [names], user? } — `user`: the
+ * guest account made for a visitor without one (D173; the caller tells the page: accountChanged) —, rejects with a
+ * readable Error.
+ */
 export const redeemCode = (code, lang = 'en') => accountFetch('/api/account/redeem', { method: 'POST', body: { code }, lang });
 /** Told of every sign-in and sign-out made on this page: fn({ accounts, user }). Returns the unsubscribe. */
 export function onAccountChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+/** A player's name as the pages show it: a guest account's is "Guest" (its own is no name: '~' and hex, D173). */
+export const displayName = (user, lang = 'en') => (!user ? '' : user.guest ? (lang === 'fr' ? 'Invité' : 'Guest') : user.username);
+/**
+ * A guest account become `to` (named, or signed in to another account — its saves now that account's): this
+ * browser's sync records of the guest's name follow (cloud-sync.js `orthros.sync.<name>.<game>`, `orthros.owner.<game>`),
+ * so that its profiles stay the player's own — an account's own record of a game, when there is one, is kept.
+ */
+function rekey(from, to) {
+  try {
+    const keys = []; for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+    for (const k of keys) {
+      if (k.startsWith(`orthros.sync.${from}.`)) {
+        const dest = `orthros.sync.${to}.${k.slice(`orthros.sync.${from}.`.length)}`;
+        if (localStorage.getItem(dest) === null) localStorage.setItem(dest, localStorage.getItem(k));
+        localStorage.removeItem(k);
+      } else if (k.startsWith('orthros.owner.') && localStorage.getItem(k) === from) localStorage.setItem(k, to);
+    }
+  } catch { /* storage off */ }
+}
 function changed(user) {
+  if (lastUser?.guest && user && user.username !== lastUser.username) rekey(lastUser.username, user.username);
+  lastUser = user ?? null;
   current = Promise.resolve({ accounts: true, google, library, user });
   favorites = null; hidden = null; // (another player, or none: theirs asked again)
   for (const fn of listeners) { try { fn({ accounts: true, google, library, user }); } catch (e) { console.error(e); } }

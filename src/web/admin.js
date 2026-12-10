@@ -44,6 +44,8 @@ function bytes(n) {
 }
 const plural = (n, one, many = one + 's') => `${n} ${n > 1 ? many : one}`;
 const isTest = (p) => /^qa-check-/.test(p.username);
+/** A player's name as shown: a guest account's (D173) has none of its own — "Invité" and its id's end. */
+const nameOf = (p) => (p.guest ? `Invité ${p.username.slice(1, 5)}` : p.username);
 
 // ---------------------------------------------------------------- the state's lookups
 const game = (id) => state.games.find((g) => g.id === id);
@@ -67,8 +69,8 @@ function accessOf(p) {
   for (const m of p.groups) for (const g of group(m.group)?.games ?? []) add(g, { kind: 'group', group: m.group });
   return out;
 }
-/** The people a code served: its accounts and its guest browsers (an invitation link, no account yet) — the count `maxUses` limits. */
-const usedBy = (c) => c.uses.length + c.guests.count;
+/** The people a code served — its accounts, guest accounts included: the count `maxUses` limits. */
+const usedBy = (c) => c.uses.length;
 function codeStatus(c) {
   if (c.disabled) return ['Désactivé', 'off'];
   if (c.expiresAt && c.expiresAt <= Date.now()) return ['Expiré', 'off'];
@@ -126,13 +128,13 @@ function render() {
   if (selected) renderDrawer();
 }
 function renderStats() {
-  const real = state.players.filter((p) => !isTest(p));
+  const real = state.players.filter((p) => !isTest(p) && !p.guest), guests = state.players.filter((p) => p.guest).length;
   const active = real.filter((p) => p.lastSeenAt && p.lastSeenAt > Date.now() - 7 * DAY).length;
   const live = state.codes.filter((c) => codeStatus(c)[1] === 'ok').length;
   const saveBytes = state.players.reduce((t, p) => t + p.saves.bytes, 0);
   const stat = (n, label, sub, i) => h('div', { class: 'ox-stat', style: `animation-delay:${i * 60}ms` }, h('span', {}, label), h('b', {}, String(n)), h('small', {}, sub));
   $('oxStats').replaceChildren(
-    stat(real.length, 'Joueurs', `${plural(state.players.length - real.length, 'compte')} de test à part`, 0),
+    stat(real.length, 'Joueurs', `+ ${plural(guests, 'invité')} · ${plural(state.players.filter(isTest).length, 'compte')} de test`, 0),
     stat(active, 'Actifs', 'ces 7 derniers jours', 1),
     stat(live, 'Codes actifs', `sur ${state.codes.length}`, 2),
     stat(state.groups.length, 'Groupes', plural(state.groups.reduce((t, g) => t + g.members.length, 0), 'membre'), 3),
@@ -156,13 +158,13 @@ function playersTab() {
 }
 function playerRows() {
   const q = query.trim().toLowerCase();
-  const list = state.players.filter((p) => (showTests || !isTest(p)) && (!q || p.username.includes(q) || String(p.google ?? '').toLowerCase().includes(q)))
+  const list = state.players.filter((p) => (showTests || !isTest(p)) && (!q || nameOf(p).toLowerCase().includes(q) || p.username.includes(q) || String(p.google ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
   if (!list.length) return [h('tr', {}, h('td', { colspan: 7, class: 'ox-empty' }, 'Aucun joueur.'))];
   return list.map((p) => {
     const access = accessOf(p);
     const row = h('tr', { class: 'ox-row' + (selected === p.id ? ' on' : ''), tabindex: 0, onclick: () => openPlayer(p.id), onkeydown: (e) => { if (e.key === 'Enter') openPlayer(p.id); } },
-      h('td', {}, h('div', { class: 'ox-who' }, avatar(p.username), h('div', {}, h('b', {}, p.username, p.admin ? ' ' : '', p.admin ? chip('admin', 'admin') : null), h('small', {}, p.google && p.google !== true ? p.google : p.password ? 'mot de passe' : '—')))),
+      h('td', {}, h('div', { class: 'ox-who' }, avatar(nameOf(p)), h('div', {}, h('b', {}, nameOf(p), p.admin || p.guest ? ' ' : '', p.admin ? chip('admin', 'admin') : p.guest ? chip('invité', 'warn', { title: 'Compte invité : fait par un code sans compte, lié à un navigateur, sans nom tant que le joueur n’en choisit pas' }) : null), h('small', {}, p.guest ? 'sans nom ni mot de passe' : p.google && p.google !== true ? p.google : p.password ? 'mot de passe' : '—')))),
       h('td', {}, access === null ? chip('tous les jeux', 'admin') : h('span', { class: 'ox-num' }, plural(access.size, 'jeu', 'jeux'))),
       h('td', {}, h('div', { class: 'ox-chips' }, ...p.groups.map((m) => chip(group(m.group)?.name ?? '?', 'group')))),
       h('td', {}, h('div', { class: 'ox-chips' }, ...p.codes.map((u) => chip(code(u.code)?.code ?? 'supprimé', 'code')))),
@@ -206,7 +208,7 @@ function renderDrawer() {
   const groupPick = h('select', { class: 'ox-select', 'aria-label': 'Groupe' }, h('option', { value: '' }, others.length ? 'Ajouter à un groupe…' : 'Dans tous les groupes'), ...others.map((g) => h('option', { value: g.id }, g.name)));
   const drawer = $('oxDrawer');
   drawer.replaceChildren(
-    h('header', {}, avatar(p.username), h('h2', {}, p.username), p.admin ? chip('admin', 'admin') : null, btn('Fermer', closeDrawer, 'ghost small')),
+    h('header', {}, avatar(nameOf(p)), h('h2', {}, nameOf(p)), p.admin ? chip('admin', 'admin') : p.guest ? chip('invité', 'warn') : null, btn('Fermer', closeDrawer, 'ghost small')),
     sect('Compte', kv(
       ['Google', p.google && p.google !== true ? p.google : p.google ? 'lié' : '—'], ['Mot de passe', p.password ? 'oui' : 'non'],
       ['Créé', when(p.createdAt)], ['Vu', `${ago(p.lastSeenAt)}${p.lastSeenAt ? ` (${when(p.lastSeenAt)})` : ''}`],
@@ -244,13 +246,13 @@ function codeCard(c) {
     c.label ? h('p', { class: 'note' }, c.label) : null,
     h('div', { class: 'ox-kv' },
       h('span', {}, 'Donne'), h('div', { class: 'ox-chips' }, ...c.games.slice().sort(byTitle).map((g) => chip(gameTitle(g), 'game')), ...c.groups.map((g) => chip(`groupe ${group(g)?.name ?? '?'}`, 'group'))),
-      h('span', {}, 'Lien'), h('div', { class: 'ox-mono ox-link', title: 'Sans compte, ce lien donne les jeux du code dans le navigateur qui l’ouvre ; à la création d’un compte, ils lui sont ajoutés.' }, inviteLink(c)),
+      h('span', {}, 'Lien'), h('div', { class: 'ox-mono ox-link', title: 'Sans compte, ce lien fait un compte invité (ses jeux et ses sauvegardes en ligne aussitôt) ; le joueur lui choisit un nom plus tard, ou se connecte à son compte : tout y passe.' }, inviteLink(c)),
       h('span', {}, 'Utilisé'), h('div', {}, h('div', { class: 'ox-num' }, `${c.maxUses === null ? `${plural(used, 'personne')} · sans limite` : `${used} / ${c.maxUses} personnes`}`),
         c.maxUses !== null ? h('div', { class: 'ox-meter' }, h('i', { style: `width:${Math.min(100, (used / c.maxUses) * 100)}%` })) : null),
       h('span', {}, 'Expire'), h('div', { class: 'ox-num' }, c.expiresAt ? date(c.expiresAt) : 'jamais'),
       h('span', {}, 'Créé'), h('div', { class: 'ox-num' }, date(c.createdAt)),
-      ...(c.uses.length || c.guests.count ? [h('span', {}, 'Par'), h('ul', { class: 'ox-uses' }, ...c.uses.slice().reverse().map((u) => h('li', {}, h('b', {}, player(u.user)?.username ?? 'compte supprimé'), h('span', { class: 'ox-num' }, when(u.usedAt)))),
-        c.guests.count ? h('li', {}, h('b', {}, `${plural(c.guests.count, 'navigateur')} sans compte`), h('span', { class: 'ox-num', title: 'Dernière visite' }, ago(c.guests.lastAt))) : null)] : [])),
+      ...(c.uses.length ? [h('span', {}, 'Par'), h('ul', { class: 'ox-uses' }, ...c.uses.slice().reverse().map((u) => h('li', {}, h('b', {}, player(u.user) ? nameOf(player(u.user)) : 'compte supprimé'), h('span', { class: 'ox-num' }, when(u.usedAt)))),
+        null)] : [])),
     h('footer', {},
       btn('Copier le lien', () => copy(inviteLink(c), 'Lien'), 'small primary'),
       btn('Copier le code', () => copy(c.code, `Code ${c.code}`), 'small'),
@@ -269,12 +271,12 @@ async function codeForm(c = null) {
     const exp = h('input', { class: 'ox-input', name: 'exp', type: 'date', value: c?.expiresAt ? new Date(c.expiresAt - new Date(c.expiresAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10) : '' });
     const err = h('p', { class: 'err', role: 'alert' });
     form.append(h('h3', {}, c ? `Modifier le code ${c.code}` : 'Nouveau code d’accès'),
-      h('p', {}, 'Partage son lien, ou le code à entrer avec « Ajouter un jeu » sur l’accueil : les jeux et les groupes cochés rejoignent la bibliothèque. Sans compte, le lien les donne dans le navigateur qui l’ouvre, et ils passent sur le compte créé ensuite.'),
+      h('p', {}, 'Partage son lien, ou le code à entrer avec « Ajouter un jeu » sur l’accueil : les jeux et les groupes cochés rejoignent la bibliothèque. Sans compte, il fait un compte invité, que le joueur nomme plus tard sans rien perdre.'),
       field('Code', c ? codeIn : h('div', { class: 'ox-codegen' }, codeIn, regen), c ? 'Un code ne se renomme pas : crée-en un autre.' : 'Proposé au hasard ; tu peux taper le tien (4 à 32 lettres ou chiffres, les tirets et les espaces ne comptent pas).'),
       field('Note', label),
       field('Jeux donnés', checks('games', gameItems(), c?.games ?? [])),
       field('Groupes rejoints', checks('groups', groupItems(), c?.groups ?? []), 'Un jeu ajouté plus tard à un groupe arrive aussi chez ses membres.'),
-      h('div', { class: 'row' }, field('Personnes au plus', max, 'Chaque compte, et chaque navigateur venu par le lien sans compte (compté une fois s’il en crée un). Vide : sans limite.'), field('Valable jusqu’au', exp, 'Vide : sans fin')),
+      h('div', { class: 'row' }, field('Personnes au plus', max, 'Chaque compte, invités compris (un invité qui choisit un nom n’est pas recompté). Vide : sans limite.'), field('Valable jusqu’au', exp, 'Vide : sans fin')),
       err,
       h('div', { class: 'actions' }, btn('Annuler', () => close(), 'ghost'), h('button', { type: 'submit', class: 'ox-btn primary' }, c ? 'Enregistrer' : 'Créer le code')));
     form.onsubmit = async (e) => {
@@ -298,16 +300,16 @@ function groupsTab() {
 function groupCard(g) {
   const linked = state.codes.filter((c) => c.groups.includes(g.id));
   const outside = state.players.filter((p) => !isTest(p) && !g.members.some((m) => m.user === p.id));
-  const pick = h('select', { class: 'ox-select', 'aria-label': 'Joueur à ajouter' }, h('option', { value: '' }, outside.length ? 'Ajouter un joueur…' : 'Tous les joueurs y sont'), ...outside.map((p) => h('option', { value: p.id }, p.username)));
+  const pick = h('select', { class: 'ox-select', 'aria-label': 'Joueur à ajouter' }, h('option', { value: '' }, outside.length ? 'Ajouter un joueur…' : 'Tous les joueurs y sont'), ...outside.map((p) => h('option', { value: p.id }, nameOf(p))));
   return h('article', { class: 'ox-card' },
     h('header', {}, h('h3', {}, g.name)),
     g.note ? h('p', { class: 'note' }, g.note) : null,
     h('div', { class: 'ox-kv' },
       h('span', {}, 'Jeux'), h('div', { class: 'ox-chips' }, ...(g.games.length ? g.games.slice().sort(byTitle).map((id) => chip(gameTitle(id), 'game')) : [h('span', { class: 'ox-muted' }, 'aucun')])),
-      h('span', {}, 'Membres'), h('div', { class: 'ox-chips' }, ...(g.members.length ? g.members.map((m) => chip(player(m.user)?.username ?? '?', '', { title: `depuis le ${date(m.addedAt)} · ${sourceText(m.source)}`, removeLabel: 'Retirer du groupe',
-        remove: async () => { if (await confirmBox(`Retirer ${player(m.user)?.username} du groupe ?`, 'Il perd les jeux de ce groupe qu’il n’a pas autrement.', 'Retirer')) change(`/api/admin/players/${m.user}/groups/${g.id}`, { method: 'DELETE' }, 'Retiré du groupe.'); } })) : [h('span', { class: 'ox-muted' }, 'aucun')])),
+      h('span', {}, 'Membres'), h('div', { class: 'ox-chips' }, ...(g.members.length ? g.members.map((m) => chip(player(m.user) ? nameOf(player(m.user)) : '?', '', { title: `depuis le ${date(m.addedAt)} · ${sourceText(m.source)}`, removeLabel: 'Retirer du groupe',
+        remove: async () => { if (await confirmBox(`Retirer ${player(m.user) ? nameOf(player(m.user)) : '?'} du groupe ?`, 'Il perd les jeux de ce groupe qu’il n’a pas autrement.', 'Retirer')) change(`/api/admin/players/${m.user}/groups/${g.id}`, { method: 'DELETE' }, 'Retiré du groupe.'); } })) : [h('span', { class: 'ox-muted' }, 'aucun')])),
       h('span', {}, 'Codes'), h('div', { class: 'ox-chips' }, ...(linked.length ? linked.map((c) => chip(c.code, 'code')) : [h('span', { class: 'ox-muted' }, 'aucun')]))),
-    h('div', { class: 'ox-add' }, pick, btn('Ajouter', () => { if (pick.value) change(`/api/admin/players/${pick.value}/groups/${g.id}`, { method: 'PUT' }, `${player(pick.value)?.username} ajouté.`); }, 'small', { disabled: !outside.length })),
+    h('div', { class: 'ox-add' }, pick, btn('Ajouter', () => { if (pick.value) change(`/api/admin/players/${pick.value}/groups/${g.id}`, { method: 'PUT' }, `${nameOf(player(pick.value))} ajouté.`); }, 'small', { disabled: !outside.length })),
     h('footer', {}, btn('Modifier', () => groupForm(g), 'small'),
       btn('Supprimer', async () => { if (await confirmBox(`Supprimer le groupe ${g.name} ?`, `Ses ${plural(g.members.length, 'membre')} perdent les jeux qu’ils n’ont que par lui, et les codes qui y menaient ne le donnent plus.`, 'Supprimer')) change(`/api/admin/groups/${g.id}`, { method: 'DELETE' }, 'Groupe supprimé.'); }, 'small danger')));
 }

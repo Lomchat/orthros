@@ -330,7 +330,7 @@ function newCloud(username) {
  * player chooses: restart with the account's, or this browser's sent over it.
  */
 async function lateSignIn(user) {
-  if (cloud || !profileDb) return;
+  if (cloud || !profileDb) { cloud?.follow(user); return; }
   cloud = newCloud(user.username);
   const head = await cloud.remoteHead().catch(() => null);
   cloud.remoteHash = head;

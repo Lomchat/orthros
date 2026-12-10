@@ -23,11 +23,14 @@
   <ul>
     <li><strong>Ton compte</strong> : ton identifiant, une empreinte de ton mot de passe (scrypt — le mot de passe lui-même n’est jamais
       conservé) et la date de création du compte.</li>
+    <li><strong>Un compte invité</strong> : si tu entres un code d’accès (ou ouvres un lien d’invitation) sans compte, Orthros te crée un
+      compte invité, sans nom ni mot de passe, lié à ce navigateur par son cookie de session ; tes jeux et tes sauvegardes y sont gardés
+      comme sur un compte. Tu peux lui choisir un nom, ou te connecter à ton compte : tout y est ajouté.</li>
     <li><strong>Si tu te connectes avec Google</strong> : l’identifiant de ton compte Google et ton adresse e-mail. Ton prénom sert seulement
       à t’accueillir et à te proposer un identifiant ; il n’est pas conservé.</li>
     <li><strong>Tes sauvegardes en ligne</strong> : les fichiers de sauvegarde et de profil des jeux auxquels tu joues connecté, jusqu’à
       20 versions par jeu et 512 Mo par compte.</li>
-    <li><strong>Ta connexion</strong> : un cookie de session, valable 30 jours ; pendant une connexion avec Google, deux cookies techniques
+    <li><strong>Ta connexion</strong> : un cookie de session, valable 30 jours (400 jours pour un compte invité, renouvelé à chaque visite) ; pendant une connexion avec Google, deux cookies techniques
       de 10 minutes au plus. Aucun cookie publicitaire ni de mesure d’audience.</li>
     <li><strong>Le multijoueur</strong> : ton identifiant est ton nom dans les parties ; les mondes multijoueurs persistants gardent ton
       personnage, lié à ton compte.</li>
@@ -67,7 +70,7 @@
 
   <h2>Combien de temps</h2>
   <p>Ton compte, son lien avec Google et tes sauvegardes en ligne sont gardés jusqu’à ce que tu les supprimes. Une session expire après
-    30 jours. Les mesures techniques, sans lien avec ton compte, sont gardées tant qu’elles servent au diagnostic.</p>
+    30 jours (un compte invité : 400 jours sans visite). Les mesures techniques, sans lien avec ton compte, sont gardées tant qu’elles servent au diagnostic.</p>
 
   <h2>Tes droits</h2>
   <ul>
@@ -97,11 +100,14 @@
   <ul>
     <li><strong>Your account</strong>: your username, a hash of your password (scrypt — the password itself is never stored) and the date the
       account was created.</li>
+    <li><strong>A guest account</strong>: if you enter an access code (or open an invitation link) without an account, Orthros makes you a
+      guest account, with no name or password, tied to this browser by its session cookie; your games and saves are kept on it as on any
+      account. You can choose a name for it, or sign in to your account: everything is added to it.</li>
     <li><strong>If you sign in with Google</strong>: your Google account identifier and your email address. Your first name is only used to
       greet you and to suggest a username; it is not stored.</li>
     <li><strong>Your online saves</strong>: the save and profile files of the games you play while signed in, up to 20 versions per game and
       512 MB per account.</li>
-    <li><strong>Your sign-in</strong>: a session cookie, valid for 30 days; during a Google sign-in, two technical cookies of 10 minutes at
+    <li><strong>Your sign-in</strong>: a session cookie, valid for 30 days (400 days for a guest account, renewed at each visit); during a Google sign-in, two technical cookies of 10 minutes at
       most. No advertising or audience-measurement cookies.</li>
     <li><strong>Multiplayer</strong>: your username is your name in games; persistent multiplayer worlds keep your character, tied to your
       account.</li>
@@ -138,7 +144,7 @@
     <a href="https://www.cloudflare.com/privacypolicy/">its own policy</a>. Other players see your username in multiplayer games.</p>
 
   <h2>How long</h2>
-  <p>Your account, its Google link and your online saves are kept until you delete them. A session expires after 30 days. Technical
+  <p>Your account, its Google link and your online saves are kept until you delete them. A session expires after 30 days (a guest account's: 400 days without a visit). Technical
     measurements, not tied to your account, are kept as long as they help diagnose problems.</p>
 
   <h2>Your rights</h2>

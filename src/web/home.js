@@ -3,7 +3,7 @@
 import { startEmbers } from './embers.js';
 import { UI_LANGS, browserLangs, explicitLang, pickLang, endonym } from './lang.js';
 import { h } from './dom.js';
-import { accountState, onAccountChange, favoriteGames, setFavorite, hiddenGames, setHidden, redeemCode } from './account.js';
+import { accountState, onAccountChange, favoriteGames, setFavorite, hiddenGames, setHidden, redeemCode, accountChanged } from './account.js';
 
 
 const $ = (id) => document.getElementById(id);
@@ -36,8 +36,8 @@ const STRINGS = {
     libEmptyTitle: 'Your library is empty', libEmptyText: 'Enter an access code to add games to it.',
     signedOutTitle: 'Sign in to play', signedOutText: 'Orthros’ games are in each player’s library: sign in, or enter the access code you were given.',
     admin: 'Administration', haveCode: 'I have a code',
-    warnGuest: 'You are playing as a guest: your games and your progress stay in this browser. Sign in or make an account to keep them everywhere.',
-    keepThem: 'Make an account to keep them on all your devices, with your saves.',
+    guestNote: 'You are playing as a guest: your games and saves are kept on your guest account, tied to this browser. Choose a name to find them on all your devices.', keepAccount: 'Keep my account',
+    keepThem: 'Choose a name for your account to find them on all your devices.',
     invited: (titles) => `Invitation: ${titles} — added to your library.`, invitedNothing: 'This invitation gives no game you do not have already.',
     invitedError: (m) => `Invitation link: ${m}`, dismiss: 'Close',
   },
@@ -67,8 +67,8 @@ const STRINGS = {
     libEmptyTitle: 'Ta bibliothèque est vide', libEmptyText: 'Entre un code d’accès pour y ajouter des jeux.',
     signedOutTitle: 'Connecte-toi pour jouer', signedOutText: 'Les jeux d’Orthros sont dans la bibliothèque de chaque joueur : connecte-toi, ou entre le code d’accès qu’on t’a donné.',
     admin: 'Administration', haveCode: 'J’ai un code',
-    warnGuest: 'Tu joues en invité : tes jeux et ta progression restent dans ce navigateur. Connecte-toi ou crée un compte pour les garder partout.',
-    keepThem: 'Crée un compte pour les garder sur tous tes appareils, avec tes sauvegardes.',
+    guestNote: 'Tu joues en invité : tes jeux et tes sauvegardes sont gardés sur ton compte invité, lié à ce navigateur. Choisis un nom pour les retrouver sur tous tes appareils.', keepAccount: 'Garder mon compte',
+    keepThem: 'Choisis un nom pour ton compte pour les retrouver sur tous tes appareils.',
     invited: (titles) => `Invitation : ${titles} — ajouté à ta bibliothèque.`, invitedNothing: 'Cette invitation ne t’apporte aucun jeu que tu n’as pas déjà.',
     invitedError: (m) => `Lien d’invitation : ${m}`, dismiss: 'Fermer',
   },
@@ -224,13 +224,14 @@ export function mountHome({ onPlay, reload = async () => {} }) {
   function renderWho() {
     whoEl.className = 'hm-who' + (who.accounts && !who.user ? ' warn' : '');
     // (a server of libraries, nobody signed in: the library's own place says it — signedOutTitle —, not twice; a guest
-    // with an invitation's games: that they stay in this browser)
-    const guest = who.library && !who.user && games.length > 0;
-    whoEl.hidden = !who.accounts || (who.library && !who.user && !guest);
+    // account, D173: that it is tied to this browser until it has a name)
+    whoEl.hidden = !who.accounts || (who.library && !who.user);
     if (!who.accounts) { whoEl.replaceChildren(); return; }
+    if (who.user?.guest) whoEl.className = 'hm-who warn';
     // (replaceChildren writes a null as the text "null": the button only when there is one)
-    whoEl.replaceChildren(...(who.user ? [h('span', {}, S().signedAs(who.user.username))]
-      : [h('span', {}, guest ? S().warnGuest : who.library ? S().warnLibrary : S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: signInFirst }, S().warnAction)]));
+    whoEl.replaceChildren(...(who.user?.guest ? [h('span', {}, S().guestNote), h('button', { type: 'button', class: 'hm-btn hm-btn-primary', onclick: signInFirst }, S().keepAccount)]
+      : who.user ? [h('span', {}, S().signedAs(who.user.username))]
+        : [h('span', {}, who.library ? S().warnLibrary : S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: signInFirst }, S().warnAction)]));
   }
   const signInFirst = () => window.orthrosData?.open?.('account');
   // "Lancer mon jeu": a game folder of the player's own (drop-game.js), behind ?dropgame=1 until validated
@@ -423,9 +424,11 @@ export function mountHome({ onPlay, reload = async () => {} }) {
         submit.disabled = true; note.className = 'hm-code-note'; note.textContent = S().codeWorking;
         try {
           const r = await redeemCode(input.value, lang);
+          // (a visitor without an account: a guest account made for them — the page told, its list asked once, here)
+          if (r.user && !who.user) { whoName = r.user.username; accountChanged(r.user); }
           await reload();
           const titles = r.added.map((id) => games.find((g) => g.id === id)?.title ?? id);
-          note.className = 'hm-code-note ok'; note.textContent = titles.length ? S().codeAdded(titles.join(', ')) + (r.guest ? ' ' + S().keepThem : '') : S().codeNothing;
+          note.className = 'hm-code-note ok'; note.textContent = titles.length ? S().codeAdded(titles.join(', ')) + (r.user?.guest ? ' ' + S().keepThem : '') : S().codeNothing;
           input.value = ''; cancel.textContent = S().close;
         } catch (err) { note.className = 'hm-code-note error'; note.textContent = err.message; input.select(); }
         finally { submit.disabled = false; }
@@ -667,7 +670,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     /** An invitation link's outcome (main.js): { added: [game ids], guest? } — what it gave —, or { error }. */
     invited(result) {
       const titles = (result.added ?? []).map((id) => games.find((g) => g.id === id)?.title ?? id);
-      const text = result.error ? S().invitedError(result.error) : titles.length ? S().invited(titles.join(', ')) + (result.guest ? ' ' + S().keepThem : '') : S().invitedNothing;
+      const text = result.error ? S().invitedError(result.error) : titles.length ? S().invited(titles.join(', ')) + (result.user?.guest ? ' ' + S().keepThem : '') : S().invitedNothing;
       const note = h('div', { class: 'hm-who' + (result.error ? ' warn' : ' hm-note'), role: 'status' }, h('span', {}, text));
       note.append(h('button', { type: 'button', class: 'hm-btn', onclick: () => note.remove() }, S().dismiss));
       whoEl.before(note);
