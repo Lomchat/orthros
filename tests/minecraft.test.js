@@ -55,6 +55,8 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   for (const [edit, error] of [
     [(m) => { m.servers[0].port = 80; }, /servers/], [(m) => { m.servers.push({ ...m.servers[0] }); }, /servers/], [(m) => { m.servers[0].public = 'not a host'; }, /servers/], [(m) => { m.clientVersions = []; }, /clientVersions/],
     [(m) => { m.clientVersions = ['latest']; }, /clientVersions/], [(m) => { m.reserved = ['no spaces'] }, /reserved/],
+    // (private worlds: their ports apart from the servers', a world's address never a server's)
+    [(m) => { m.worlds = { server: 'minecraft-server-26.1.2', clientVersion: '26.1.2', control: 25880, ports: [25565, 25568] }; }, /worlds/], [(m) => { m.servers[0].id = 'w-1'; }, /servers/],
   ]) {
     const copy = structuredClone(spec); edit(copy.versions[0].minecraft);
     fs.writeFileSync(path.join(mc, 'manifest.json'), JSON.stringify(copy));

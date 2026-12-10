@@ -10,14 +10,16 @@
 // on that path, which a real server refuses.)
 // The servers run in offline mode (no account of the game's publisher): a name is anyone's to type, so this server
 // keeps who chose which (`nameRegistry`) and reads the name the client logs in with before anything reaches the game's
-// server: a name chosen by someone else is refused there. Nothing here names a server: engine release, servers, the
-// client's versions and the reserved names come from the manifest.
+// server: a name chosen by someone else is refused there. A signed-in player's private worlds (minecraft-worlds.js) are
+// joined the same way, at their own address, by their owner only. Nothing here names a server: engine release, servers,
+// the client's versions and the reserved names come from the manifest.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
+import { worldAt, worldsProblem } from './minecraft-worlds.js';
 
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
 const SERVER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -35,16 +37,17 @@ export function minecraftProblem(m) {
   // (the version's servers, as the client's multiplayer list shows them: an id — its address on the gateway —, a name, a
   // port on 127.0.0.1)
   if (!Array.isArray(m.servers) || !m.servers.length || m.servers.length > 16 || new Set(m.servers.map((v) => v?.id)).size !== m.servers.length
-    || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
+    // (`w-…`: a private world's address — minecraft-worlds.js)
+    || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && !v.id.startsWith('w-') && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
       && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))
       && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public)))))
-    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
+    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
     return 'minecraft.clientVersions : 1 à 12 versions du client (« 26.1 », « 1.21.4 »…), distinctes, la première par défaut';
   if (m.reserved !== undefined && (!Array.isArray(m.reserved) || m.reserved.length > 64 || !m.reserved.every((n) => typeof n === 'string' && NAME.test(n))))
     return 'minecraft.reserved : des noms de joueurs (3 à 16 lettres, chiffres ou _), 64 au plus';
   if (m.guests !== undefined && typeof m.guests !== 'boolean') return 'minecraft.guests doit être un booléen';
-  return null;
+  return worldsProblem(m.worlds, m.servers);
 }
 
 /** The modes a version offers: the client's own single player, and its servers. */
@@ -314,11 +317,13 @@ export const PROXY_PATH = '/api/vm/net';
  * loopback address of its own (127.65.0.0/16: the server limits connections per address). The client's opening is read
  * first: a status request passes; a login passes only with a name this player chose (nameRegistry), else the client is
  * told why and nothing reaches the server. Same-origin pages only, at most `maxClients` at once, a token used within
- * 30 seconds or never. `http(req, res, url)` answers the HTTP side, `handle(req, socket, url)` the WebSocket's (each false
+ * 30 seconds or never. A private world's address (`w-<id>.<manifest>`, minecraft-worlds.js) is opened for its owner only
+ * — a signed-in player, the world running: `worlds.lookup(version, id, owner)` gives its port —, the token kept for the
+ * same account. `http(req, res, url)` answers the HTTP side, `handle(req, socket, url)` the WebSocket's (each false
  * for other paths); `accept(req, socket, onMessage, onClose, log, options)` completes a WebSocket handshake and returns a
  * peer (lan.js).
  */
-export function minecraftGateway({ getManifest, accept, registry, identify = () => undefined, maxClients = 64, log = () => {}, messages = {}, now = () => Date.now() }) {
+export function minecraftGateway({ getManifest, accept, registry, identify = () => undefined, worlds = null, maxClients = 64, log = () => {}, messages = {}, now = () => Date.now() }) {
   const clients = new Set(), tokens = new Map();
   let serial = 0;
   // (what the client shows when it is refused, in the page's language)
@@ -335,15 +340,22 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     if (req.method !== 'POST' || !sameOrigin(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return true; }
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 2048) req.destroy(); });
-    req.on('end', () => {
+    req.on('end', async () => {
       let host; try { host = JSON.parse(body)?.host; } catch { send(400, { code: 400, error: 'No host and port specified' }); return; }
-      const at = serverAt(getManifest, host);
+      let at = serverAt(getManifest, host), owner = null;
+      if (!at) {
+        // (a private world: its owner's, running)
+        const world = worlds && worldAt(getManifest, host), user = world ? identify(req) : null;
+        owner = user ? ownersOf(req, user).account : null;
+        const port = owner ? await worlds.lookup(world.version, world.id, owner) : null;
+        if (port) at = { version: world.version, mc: world.mc, server: { id: `w-${world.id}`, port } };
+      }
       if (!at) { send(403, { code: 403, error: 'Destination not allowed' }); return; }
       if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
       const token = crypto.randomBytes(16).toString('hex');
-      tokens.set(token, { host, at: t });
+      tokens.set(token, { host, at: t, ...(owner ? { world: at, owner } : {}) });
       send(200, { token, remote: { address: '127.0.0.1', family: 'IPv4', port: at.server.port } });
     });
     return true;
@@ -358,7 +370,9 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     }
     if (url.pathname !== `${PROXY_PATH}/socket`) return false;
     const key = url.searchParams.get('token') ?? '', granted = tokens.get(key); tokens.delete(key);
-    const at = granted && now() - granted.at <= 30000 ? serverAt(getManifest, granted.host) : null, user = identify(req);
+    const user = identify(req), fresh = granted && now() - granted.at <= 30000;
+    // (a private world's token: for the account it was given to only)
+    const at = !fresh ? null : granted.world ? (user && ownersOf(req, user).account === granted.owner ? granted.world : null) : serverAt(getManifest, granted.host);
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
     const who = ownersOf(req, user), say = { ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages };

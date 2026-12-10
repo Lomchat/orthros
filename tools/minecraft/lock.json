@@ -87,5 +87,25 @@
       "minecraft-web-client-3.3.0-orthros-r1": "with the first patch (an item's lore as text after its name)",
       "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip"
     }
+  },
+  "server": {
+    "id": "minecraft-server-26.1.2",
+    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA, accepted by the owner for Orthros' private single-player worlds): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers",
+    "version": "26.1.2",
+    "protocol": 775,
+    "dataVersion": 4790,
+    "javaMajor": 25,
+    "versionJson": {
+      "url": "https://piston-meta.mojang.com/v1/packages/e8f220e0a86281990a85efb5691d99418186ebfb/26.1.2.json",
+      "sha1": "e8f220e0a86281990a85efb5691d99418186ebfb",
+      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.1.2 (release, 2026-04-09)"
+    },
+    "jar": {
+      "url": "https://piston-data.mojang.com/v1/objects/97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51/server.jar",
+      "sha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
+      "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
+      "size": 60417480
+    },
+    "why": "the newest release whose protocol the web client speaks (26.1, 26.1.1 and 26.1.2 are protocol 775): the client joins it as 26.1 (minecraft.worlds.clientVersion), without a protocol translator"
   }
 }

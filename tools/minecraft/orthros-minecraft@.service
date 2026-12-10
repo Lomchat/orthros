@@ -1,0 +1,42 @@
+# The private single-player worlds of a Minecraft version (docs/browser-ports.md, "Minecraft ports", "Private worlds"):
+# Mojang's dedicated server of the game, one JVM per world being played, on 127.0.0.1 only; the instance is the
+# manifest id (its minecraft.worlds). The server's release first (tools/minecraft/install-server.mjs), then:
+#   install -m 644 tools/minecraft/orthros-minecraft@.service /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable --now orthros-minecraft@minecraft-survie
+# The worlds' files: /var/lib/private/orthros-minecraft/<manifest>/worlds/ (in tools/backup.sh's snapshots).
+[Unit]
+Description=Orthros Minecraft private worlds (%i)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/node /srv/orthros/tools/minecraft/worlds.mjs %i
+WorkingDirectory=/srv/orthros
+Environment=ORTHROS_MINECRAFT_JAVA=/usr/lib/jvm/java-25-openjdk-amd64/bin/java
+DynamicUser=yes
+StateDirectory=orthros-minecraft/%i
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# (the worlds talk to nothing but this machine: the gateway comes over loopback, the game's server asks no outside
+# service in offline mode)
+IPAddressAllow=localhost
+IPAddressDeny=any
+Restart=on-failure
+RestartSec=5
+# (the manager stops its worlds itself, each saved by its console's `stop`: the JVMs are not signalled by systemd first)
+KillMode=mixed
+TimeoutStopSec=120
+# (at most minecraft.worlds.maxRunning JVMs and their threads, ~135 each. MemoryMax ≥ maxRunning × heapMB × 1.5 + 512 MB —
+# the manager counts each JVM so (1.0 GB resident just started with a 1280 MB heap, 1.2-1.4 GB played, more on new land) —:
+# 8G for 4 × 1280 MB. A lower limit lowers maxRunning: the manager starts no more JVMs than it holds, and says so)
+TasksMax=1024
+CPUQuota=400%
+Nice=5
+MemoryMax=8G
+# (a world the kernel kills for memory goes alone: the other worlds stay)
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target

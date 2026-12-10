@@ -1,0 +1,269 @@
+// The Minecraft ports' private worlds (docs/browser-ports.md, "Minecraft ports", "Private worlds"): a signed-in
+// player's single player runs on Mojang's own dedicated server of the game — vanilla, the version the web client speaks —
+// one JVM per world, started when its owner plays it and stopped once they have left it (tools/minecraft/worlds.mjs,
+// unit tools/minecraft/orthros-minecraft@.service), its files kept by Orthros for that account. The client lists,
+// creates and joins them through this server (`minecraftWorlds`: /api/minecraft/<manifest>/worlds…, asked of the
+// worlds' manager on 127.0.0.1), and joins one as it joins any server, through the gateway (minecraft.js), at the
+// address `w-<world id>.<manifest>:443` — which the gateway opens for the world's owner only. A guest (no named Orthros
+// account) keeps the client's own single player in the browser. Nothing here names a world, a server or a game
+// version: the manifest's `minecraft.worlds` does.
+import crypto from 'node:crypto';
+import http from 'node:http';
+import net from 'node:net';
+import { managerRequest } from './goldsrc.js';
+import { sameOrigin } from '../request-origin.js';
+
+const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const ID = /^[a-z0-9][a-z0-9._-]*$/;
+/** A world's id: 12 hexadecimal digits. */
+export const WORLD_ID = /^[0-9a-f]{12}$/;
+/** A player's name as the game takes it in offline mode (minecraft.js NAME). */
+const PLAYER = /^[A-Za-z0-9_]{3,16}$/;
+/** The world types the game's own world creation offers (its `level-type`), the debug one aside. */
+export const WORLD_TYPES = { normal: 'minecraft:normal', flat: 'minecraft:flat', large_biomes: 'minecraft:large_biomes', amplified: 'minecraft:amplified' };
+export const GAME_MODES = ['survival', 'hardcore', 'creative'];
+export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'];
+/** The most worlds running at once a manifest may ask for (one JVM each: ~1.5 GB of the shared machine). */
+export const MAX_RUNNING = 6;
+
+/**
+ * What is wrong with a version's `minecraft.worlds` (absent: no private worlds), or null: `server` (the dedicated
+ * server's release in data/engines/, tools/minecraft/install-server.mjs), `clientVersion` (the client's version that
+ * joins it: its protocol), `control` (the manager's HTTP port on 127.0.0.1), `ports` [first, last] (the running worlds'
+ * game ports; each one's console, RCON, on its port + 100), `maxRunning`, `maxWorlds` (an account's), `quotaMB` (an
+ * account's disk), `heapMB` (each JVM's heap), `idleSeconds`, `viewDistance`.
+ */
+export function worldsProblem(w, servers = []) {
+  if (w === undefined) return null;
+  const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (!isObject(w) || !ID.test(w.server ?? '')) return 'minecraft.worlds.server doit nommer la release du serveur dans data/engines/ (tools/minecraft/install-server.mjs)';
+  if (typeof w.clientVersion !== 'string' || !/^\d{1,2}\.\d{1,2}(\.\d{1,2})?$/.test(w.clientVersion)) return 'minecraft.worlds.clientVersion : la version du client qui rejoint ce serveur (« 26.1 » : son protocole)';
+  const [first, last] = Array.isArray(w.ports) ? w.ports : [];
+  if (!int(w.control, 1024, 65535) || !int(first, 1024, 65435) || !int(last, first, first + 63) || (w.control >= first && w.control <= last + 100)
+    || servers.some((s) => (s.port >= first && s.port <= last) || (s.port >= first + 100 && s.port <= last + 100) || s.port === w.control))
+    return 'minecraft.worlds : control (port du gestionnaire) et ports [premier, dernier] (64 au plus ; leurs consoles RCON sur port + 100), distincts des serveurs';
+  if (!int(w.maxRunning ?? 4, 1, MAX_RUNNING) || !int(w.maxWorlds ?? 10, 1, 100) || !int(w.quotaMB ?? 2048, 64, 65536) || !int(w.heapMB ?? 1280, 512, 4096)
+    || !int(w.idleSeconds ?? 300, 30, 3600) || !int(w.viewDistance ?? 8, 3, 32))
+    return `minecraft.worlds : maxRunning (1-${MAX_RUNNING}), maxWorlds (1-100), quotaMB (64-65536), heapMB (512-4096), idleSeconds (30-3600), viewDistance (3-32)`;
+  return null;
+}
+
+/** The worlds' settings a manifest gives, its defaults filled in. */
+export const worldsSettings = (w) => ({ maxRunning: 4, maxWorlds: 10, quotaMB: 2048, heapMB: 1280, idleSeconds: 300, viewDistance: 8, ...w });
+
+/**
+ * The version and world an address names — `w-<id>.<version>`, a port or not: a world's address as the client joins it
+ * (`w-<id>.<version>:443`, the gateway's name for it, as a server's) — on a version with private worlds, or null.
+ */
+export function worldAt(getManifest, host) {
+  const m = /^w-([0-9a-f]{12})\.([a-z0-9][a-z0-9._-]*?)(?::\d{1,5})?$/.exec(typeof host === 'string' ? host : '');
+  if (!m) return null;
+  const man = getManifest(m[2]), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
+  return mc?.worlds ? { version: m[2], mc, id: m[1] } : null;
+}
+
+/** Plain text a player gave: trimmed, without control characters, at most `max` characters, or null. */
+const text = (v, max) => (typeof v === 'string' && !/\p{C}/u.test(v) && v.trim().length <= max ? v.trim() : null);
+
+/**
+ * A new world as a player asks for it (the game's world creation): { world: { name, seed, type, gameMode, difficulty,
+ * cheats, structures, bonusChest } } — the game's defaults where a field is absent: survival, normal, commands allowed
+ * in creative only, structures, no bonus chest; hardcore is hard, without commands nor bonus chest —, or { error }.
+ */
+export function worldRequest(body) {
+  if (!isObject(body)) return { error: 'json' };
+  const name = text(body.name ?? '', 64), seed = text(body.seed ?? '', 64);
+  // ('worldName': not 'name', the account's want of a player name)
+  if (!name) return { error: 'worldName' };
+  if (seed === null) return { error: 'seed' };
+  const type = body.type ?? 'normal', gameMode = body.gameMode ?? 'survival';
+  if (!Object.hasOwn(WORLD_TYPES, type)) return { error: 'type' };
+  if (!GAME_MODES.includes(gameMode)) return { error: 'gameMode' };
+  const difficulty = gameMode === 'hardcore' ? 'hard' : body.difficulty ?? 'normal';
+  if (!DIFFICULTIES.includes(difficulty)) return { error: 'difficulty' };
+  for (const k of ['cheats', 'structures', 'bonusChest']) if (body[k] !== undefined && typeof body[k] !== 'boolean') return { error: k };
+  return { world: { name, seed, type, gameMode, difficulty, cheats: gameMode === 'hardcore' ? false : body.cheats ?? gameMode === 'creative', structures: body.structures ?? true, bonusChest: gameMode === 'hardcore' ? false : body.bonusChest ?? false } };
+}
+
+/** The game's UUID of a player in offline mode: Java's UUID.nameUUIDFromBytes("OfflinePlayer:" + name) (MD5, version 3). */
+export function offlineUuid(name) {
+  const b = crypto.createHash('md5').update(`OfflinePlayer:${name}`, 'utf8').digest();
+  b[6] = (b[6] & 0x0f) | 0x30; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** A Java .properties file: each value escaped as Properties.store does (backslashes, separators, non-ASCII as \uXXXX). */
+export const propertiesText = (entries) => Object.entries(entries).map(([k, v]) => `${k}=${String(v).replace(/[\\:=#!]/g, (c) => `\\${c}`).replace(/^ /, '\\ ')
+  .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}`).join('\n') + '\n';
+
+/**
+ * A world's server.properties: the dedicated server as close to the game's own single player as it goes — on
+ * 127.0.0.1 only (the gateway is the way in), offline mode (Orthros checks the name), no spawn protection, no flight
+ * kick, command blocks working, the world paused once nobody is in it, its console (RCON) on loopback for the manager —,
+ * with the world's own settings (seed, type, mode, difficulty, structures). `cheats` is ops.json's, not a property.
+ */
+export function serverProperties(world, { port, rconPort, rconPassword, viewDistance = 8, motd = world.name }) {
+  return propertiesText({
+    'server-ip': '127.0.0.1', 'server-port': port, 'online-mode': false, 'enforce-secure-profile': false, 'prevent-proxy-connections': false,
+    'enable-rcon': true, 'rcon.port': rconPort, 'rcon.password': rconPassword, 'broadcast-rcon-to-ops': false, 'broadcast-console-to-ops': false,
+    'enable-status': true, 'hide-online-players': false, 'log-ips': false, 'management-server-enabled': false, 'enable-query': false,
+    'level-name': 'world', 'level-seed': world.seed ?? '', 'level-type': WORLD_TYPES[world.type] ?? WORLD_TYPES.normal, 'generate-structures': world.structures !== false,
+    gamemode: world.gameMode === 'creative' ? 'creative' : 'survival', 'force-gamemode': false, hardcore: world.gameMode === 'hardcore',
+    difficulty: world.gameMode === 'hardcore' ? 'hard' : world.difficulty ?? 'normal',
+    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 4, 'player-idle-timeout': 0,
+    'max-players': 8, 'white-list': true, 'enforce-whitelist': true, 'pause-when-empty-seconds': 60,
+    'view-distance': viewDistance, 'simulation-distance': Math.min(viewDistance, 10), motd: motd.slice(0, 59),
+  });
+}
+
+/** A JVM's resident memory counted for a heap of `heapMB`: its heap and 50 % more (1.0 GB measured with 1280 MB just started, 1.2-1.4 GB played). */
+const jvmMB = (heapMB) => heapMB * 1.5;
+
+/** Whether one more world may start: null, or why not — 'full' (`maxRunning` running), 'memory' (the machine's floor). */
+export function admission({ running, maxRunning, availableMB, heapMB, floorMB = 16384 }) {
+  if (running >= maxRunning) return 'full';
+  if (availableMB - jvmMB(heapMB) < floorMB) return 'memory';
+  return null;
+}
+
+/**
+ * How many worlds may run at once under a memory limit of `limitMB` (the manager's unit's MemoryMax; Infinity: none):
+ * `maxRunning`, or fewer when their JVMs — and 512 MB for the manager and zip — would not fit (the kernel would kill one).
+ */
+export const runningFit = ({ maxRunning, heapMB, limitMB }) => Math.max(0, Math.min(maxRunning, Math.floor((limitMB - 512) / jvmMB(heapMB))));
+
+/**
+ * A console of the game's server (its RCON protocol: little-endian length, id, type, text, two zero bytes) on
+ * `host`:`port`: a promise of { command(text) → promise of its answer, close() }, logged in with `password`.
+ * Commands go one at a time; a connection lost fails them.
+ */
+export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000 }) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port });
+    let buf = Buffer.alloc(0), id = 0, waiting = null, chain = Promise.resolve(), ready = false;
+    const frame = (rid, type, body) => { const b = Buffer.from(body, 'utf8'), out = Buffer.alloc(14 + b.length); out.writeInt32LE(10 + b.length, 0); out.writeInt32LE(rid, 4); out.writeInt32LE(type, 8); b.copy(out, 12); return out; };
+    const fail = (error) => { const w = waiting; waiting = null; w?.reject(error); if (!ready) reject(error); };
+    socket.setTimeout(timeout, () => { if (waiting) socket.destroy(new Error('rcon: no answer')); });
+    socket.on('error', fail);
+    socket.on('close', () => fail(new Error('rcon: closed')));
+    socket.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 4 && buf.length >= 4 + buf.readInt32LE(0)) {
+        const len = buf.readInt32LE(0), rid = buf.readInt32LE(4), body = buf.subarray(12, 4 + len - 2).toString('utf8');
+        buf = buf.subarray(4 + len);
+        const w = waiting; waiting = null;
+        if (w) { if (rid === -1) w.reject(new Error('rcon: refused')); else w.resolve(body); }
+      }
+    });
+    const send = (type, body) => new Promise((ok, ko) => { waiting = { resolve: ok, reject: ko }; socket.write(frame(++id, type, body)); });
+    socket.on('connect', () => {
+      send(3, password).then(() => {
+        ready = true;
+        resolve({
+          command: (cmd) => (chain = chain.catch(() => {}).then(() => send(2, cmd))),
+          close: () => socket.destroy(),
+        });
+      }, reject);
+    });
+  });
+}
+
+/** A streamed answer of the worlds' manager (an export): its status and headers, its body piped to `res`. */
+export function managerStream(port, where, res) {
+  return new Promise((resolve, reject) => {
+    let ended = false;
+    const req = http.get({ host: '127.0.0.1', port, path: where, timeout: 60000 }, (up) => {
+      const headers = { 'Cache-Control': 'no-store' };
+      for (const h of ['content-type', 'content-disposition']) if (up.headers[h]) headers[h] = up.headers[h];
+      res.writeHead(up.statusCode ?? 502, headers);
+      up.pipe(res); up.on('end', () => { ended = true; resolve(); }); up.on('error', reject);
+    });
+    // (the download given up, before the manager's answer or during it: the manager's request ended too — it stops its
+    // zip and turns the world's saving back on)
+    res.on('close', () => { if (!ended) req.destroy(); });
+    req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
+  });
+}
+
+/**
+ * /api/minecraft/<manifest>/worlds…, for a signed-in player (a named Orthros account; a guest: 401 — the client's own
+ * single player is theirs), asked of the version's worlds' manager (tools/minecraft/worlds.mjs, on 127.0.0.1:<worlds.control>)
+ * for that account, the game in its library:
+ *   GET    worlds                  { worlds: [...], usage, maxWorlds, running, maxRunning, clientVersion }
+ *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest }   201 { world }
+ *   GET    worlds/<id>             { world } (its state while it starts: starting, running, stopped, failed)
+ *   PATCH  worlds/<id> { name }    renamed
+ *   DELETE worlds/<id>             gone, files and all
+ *   POST   worlds/<id>/play        its server started for the player's name (202, then GET until running), or
+ *                                  503 { error: full | memory }, 409 { error: quota } (the account's disk)
+ *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open
+ *   POST   worlds/<id>/save { quit }      saved (save-all); quit: stopped a minute later unless joined again
+ *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
+ * Changes need the page's origin. `lookup(version, id, owner)`: the port of the owner's running world (the gateway's
+ * question), or null. `handle(req, res, url)` answers or returns false.
+ */
+export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
+  const busy = new Set(), recent = new Map();
+  const handle = (req, res, url) => {
+    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/([0-9a-f]{12})(?:\/(play|pause|save|export))?)?$/.exec(url.pathname);
+    if (!m) return false;
+    const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+    const version = decodeURIComponent(m[1]), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
+    if (!mc?.worlds) { send(404, { error: 'none' }); return true; }
+    const user = identify(req);
+    if (!user) { send(401, { error: 'signin' }); return true; }
+    // (a game in the player's library only: a world costs this machine a JVM and its disk)
+    if (!allowed(req, version)) { send(403, { error: 'library' }); return true; }
+    const owner = `u:${user.id}`, w = mc.worlds, [, , id, action] = m, q = `owner=${encodeURIComponent(owner)}`;
+    const ask = (method, where, body) => request(w.control, method, body, where).then(([status, out]) => send(status, out), () => send(503, { error: 'offline' }));
+    const withBody = (max, then) => {
+      let body = '';
+      req.on('data', (d) => { body += d; if (body.length > max) req.destroy(); });
+      req.on('end', () => { let v = null; try { v = body ? JSON.parse(body) : {}; } catch { send(400, { error: 'json' }); return; } then(v); });
+    };
+    if (req.method === 'GET') {
+      if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: w.clientVersion } : out), () => send(503, { error: 'offline' }));
+      else if (action === 'export') stream(w.control, `/worlds/${id}/export?${q}`, res).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); else res.destroy(); });
+      else if (!action) ask('GET', `/worlds/${id}?${q}`);
+      else send(405, { error: 'method' });
+      return true;
+    }
+    if (!sameOrigin(req)) { send(403, { error: 'forbidden' }); return true; }
+    // (an account's changes one at a time, 30 a minute; the pause menu's pause and save beside them, 120 a minute)
+    const light = action === 'pause' || action === 'save', key = light ? `${owner} light` : owner;
+    const t = now(), list = (recent.get(key) ?? []).filter((at) => t - at < 60000);
+    if ((!light && busy.has(owner)) || list.length >= (light ? 120 : 30)) { send(429, { error: 'wait' }); return true; }
+    list.push(t); recent.set(key, list); if (recent.size > 5000) recent.delete(recent.keys().next().value);
+    if (!light) { busy.add(owner); res.on('close', () => busy.delete(owner)); }
+    if (!id && req.method === 'POST') {
+      withBody(2048, (body) => {
+        const checked = worldRequest(body);
+        if (checked.error) { send(400, checked); return; }
+        ask('POST', '/worlds', { owner, world: checked.world });
+      });
+    } else if (id && !action && req.method === 'PATCH') {
+      withBody(512, (body) => { const name = text(body?.name ?? '', 64); if (!name) send(400, { error: 'worldName' }); else ask('POST', `/worlds/${id}/rename`, { owner, name }); });
+    } else if (id && !action && req.method === 'DELETE') {
+      ask('POST', `/worlds/${id}/delete`, { owner });
+    } else if (id && action === 'play' && req.method === 'POST') {
+      // (the name the account plays with: the one it chose on the page — the gateway lets only that one in)
+      const player = registry.mine(version, { account: owner, guest: null })[0];
+      if (!player || !PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
+      ask('POST', `/worlds/${id}/play`, { owner, player });
+    } else if (id && (action === 'pause' || action === 'save') && req.method === 'POST') {
+      withBody(256, (body) => ask('POST', `/worlds/${id}/${action}`, { owner, paused: body?.paused === true, quit: body?.quit === true }));
+    } else send(405, { error: 'method' });
+    return true;
+  };
+  /** The port of `owner`'s world `id` while it runs, or null. */
+  const lookup = async (version, id, owner) => {
+    const w = getManifest(version)?.minecraft?.worlds;
+    if (!w || !owner || !WORLD_ID.test(id)) return null;
+    try {
+      const [status, out] = await request(w.control, 'GET', null, `/worlds/${id}?owner=${encodeURIComponent(owner)}`);
+      return status === 200 && out?.world?.state === 'running' && Number.isInteger(out.world.port) ? out.world.port : null;
+    } catch { return null; }
+  };
+  return { handle, lookup };
+}

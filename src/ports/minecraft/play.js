@@ -4,8 +4,9 @@
 // games — and the loading screen), the player sees the version's servers and their state, chooses a name — kept for
 // them by Orthros while they keep it: nobody else can take it — and the client's version for the servers, then plays in
 // a pinned third-party web client of the game's protocol, its own page in a frame (app/, with Orthros' patch:
-// client-patch.js): its main menu, its own single player (worlds kept in this browser) and the version's servers in
-// its multiplayer list, joined through Orthros' gateway. Nothing here names a server.
+// client-patch.js): its main menu, single player — a signed-in player's private worlds on the game's own server
+// (src/server/ports/minecraft-worlds.js), else the client's own, worlds kept in this browser — and the version's servers
+// in its multiplayer list, joined through Orthros' gateway. Nothing here names a server.
 import { pickLang } from '../../web/lang.js';
 import { createShell } from '../../web/shell.js';
 import { escapeToGame } from '../../web/escape.js';
@@ -30,6 +31,7 @@ const STRINGS = {
       reserved: 'This name is reserved for the Orthros account of the same name.', many: 'No more names can be taken right now.',
       guest: 'Your browser refused the cookie that keeps your name.', signin: 'This game is for Orthros accounts: sign in first.', wait: 'Too many tries: wait a minute.' },
     capture: 'Click in the game to give it the mouse · Esc goes to the game (in full screen, twice releases the mouse)',
+    soloWorlds: 'Single player: signed in, your worlds run on the game\'s own server and stay with your Orthros account; without an account, in this browser.',
     client: 'Client', clientNote: 'a web client of the game\'s protocol, MIT licence', notInstalled: 'The client is not installed on this server yet.', failed: 'The game could not start: ',
   },
   fr: {
@@ -50,6 +52,7 @@ const STRINGS = {
       reserved: 'Ce pseudo est réservé au compte Orthros du même nom.', many: 'Plus aucun pseudo ne peut être pris pour l’instant.',
       guest: 'Ton navigateur a refusé le cookie qui garde ton pseudo.', signin: 'Ce jeu est réservé aux comptes Orthros : connecte-toi d’abord.', wait: 'Trop d’essais : attends une minute.' },
     capture: 'Clique dans le jeu pour lui donner la souris · Échap va au jeu (en plein écran, deux fois libère la souris)',
+    soloWorlds: 'Solo : connecté, tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros ; sans compte, dans ce navigateur.',
     client: 'Client', clientNote: 'un client web du protocole du jeu, licence MIT', notInstalled: 'Le client n’est pas encore installé sur ce serveur.', failed: 'Le jeu n’a pas pu démarrer : ',
   },
 };
@@ -155,7 +158,8 @@ try {
   await loadName();
   shell = createShell({
     title: man.name, version: man.version, cover: `/api/cover/${encodeURIComponent(id)}${man.coverV ? `?v=${man.coverV}` : ''}`, subtitle: S.subtitle,
-    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: S.tips,
+    // (a version with private worlds: single player on the game's own server for a signed-in player)
+    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: man.minecraft.worlds ? S.tips.map((tip, i) => (i === 1 ? S.soloWorlds : tip)) : S.tips,
     onMouse: () => { frame.focus(); shell.toast(S.capture, 4000); },
     // (signed in now: the name the account keeps)
     onSignedIn: async () => { if (session.state === 'ready') { await loadName(); render(!!entry?.available); } },
