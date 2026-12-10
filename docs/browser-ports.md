@@ -4516,7 +4516,24 @@ servers in its multiplayer list.
   built code) applied at the install. An item's lore, which the client wrote as raw JSON after the item's name, is under
   the name in the inventory's tooltip, purple and italic as in the game (src-patch 0002: `getItemLoreLines` fills the
   tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is
-  hidden (the game shows it only with its advanced tooltips).
+  hidden (the game shows it only with its advanced tooltips). Beds are the server's, as in the game (src-patch
+  bed-sleep): a click on a bed is the ordinary use of a block — the client's own handler called mineflayer's
+  `bot.sleep()`, which by day sent nothing (no spawn point, no refusal) and opened a "Cancel" screen that stayed —, so
+  the server sets the spawn point, refuses in the action bar, puts the player to sleep or makes the bed explode; that use
+  is the whole click, as in the game, where a bed always consumes it (no item in the hand used, nothing tried with the
+  off hand; sneaking with an item in the hand, the item is used on the bed instead). While he sleeps (his entity's
+  `sleeping_pos`, as the server says; the wake-up animation, or `sleeping_pos` cleared, wakes him) the game's in-bed
+  screen is open whenever no other is (`BedTime.tsx`, as `Minecraft.tick`): the chat, where a line sent keeps the screen
+  open, and "Leave Bed" (`multiplayer.stopSleeping`: "Quitter le lit" with the game's French text), which, as Esc, asks
+  the server to wake him (`entity_action` `stop_sleeping`); it closes when he wakes, the chat staying open with a line
+  being typed. And the game's sleep fade: #101020 up to 220/255 over 100 ticks, out in 10 once awake, over the hotbar
+  and under the chat, titles and scoreboard; its ticks follow the clock (mineflayer's physics drops the ticks a busy page
+  misses: the screen was still light when the server's night ended). In the client's single player (Space Squid) a click
+  on a bed by day sets the spawn point too; its simplified sleep (the night skipped at the click) opens no screen.
+  Checked 2026-12-10 in a browser on a scratch Paper 26.3 server (ViaVersion, ViaBackwards, the client on 26.1): by day
+  "Respawn point set" and the refusal in the action bar, a bow in the hand not drawn; at night the in-bed screen, a chat
+  line sent with it staying open, the fade, the morning closing it; Leave Bed with a line typed (the chat left open with
+  it); Esc.
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
