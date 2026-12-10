@@ -81,6 +81,8 @@ const TEXT = {
     asideAsk: 'Supprimer cette copie de secours ?', asideAskText: 'Elle sera supprimée définitivement.',
     publishAsk: 'Publier les données de cet appareil ?', publishAskText: 'Elles deviennent la nouvelle version en ligne ; la précédente reste dans l’historique.', publishOk: 'Publier',
     restoreAsk: (g) => `Restaurer la copie en ligne de ${g} ?`, restoreAskText: 'Les données actuelles de cet appareil seront gardées dans une copie de secours.',
+    restoreVersionAsk: (g, v) => `Revenir à la version ${v} de ${g} ?`, restoreVersionAskText: 'Elle redevient la dernière sauvegarde de ton compte, sur tous tes appareils. Les versions plus récentes restent dans l’historique, et la copie actuelle de cet appareil y est ajoutée.',
+    rRestoredOnline: (v) => `Version ${v} rétablie sur ton compte : le jeu la chargera à son prochain lancement.`,
     deleteOnlineAsk: (g) => `Effacer les copies en ligne de ${g} ?`, deleteOnlineAskText: 'Toutes les versions en ligne disparaissent. Les sauvegardes de cet appareil ne sont pas touchées.',
     accountAsk: 'Supprimer ton compte ?', accountAskText: 'Toutes les copies en ligne seront effacées ; les données de cet appareil restent intactes. Saisis ton mot de passe pour confirmer.',
     finalAsk: 'Dernière confirmation', finalAskText: 'Le compte et toutes ses sauvegardes en ligne seront supprimés définitivement.', finalOk: 'Oui, supprimer',
@@ -161,6 +163,8 @@ const TEXT = {
     asideAsk: 'Delete this safety copy?', asideAskText: 'It will be deleted for good.',
     publishAsk: 'Publish the data of this device?', publishAskText: 'It becomes the new online version; the previous one stays in the history.', publishOk: 'Publish',
     restoreAsk: (g) => `Restore the online copy of ${g}?`, restoreAskText: 'The current data on this device will be kept in a safety copy.',
+    restoreVersionAsk: (g, v) => `Go back to version ${v} of ${g}?`, restoreVersionAskText: 'It becomes your account’s latest save again, on all your devices. The newer versions stay in the history, and this device’s current copy is added to it.',
+    rRestoredOnline: (v) => `Version ${v} restored on your account: the game loads it the next time it starts.`,
     deleteOnlineAsk: (g) => `Delete the online copies of ${g}?`, deleteOnlineAskText: 'Every online version disappears. The saves on this device are not touched.',
     accountAsk: 'Delete your account?', accountAskText: 'Every online copy will be erased; the data on this device is untouched. Enter your password to confirm.',
     finalAsk: 'Last confirmation', finalAskText: 'The account and all its online saves will be deleted for good.', finalOk: 'Yes, delete',
@@ -547,7 +551,7 @@ function cloudRow(game) {
   if (app.expanded === game) {
     card.append(h('div', { class: 'dm-history' }, (app.histories.get(game) ?? []).map((v) => h('div', { class: 'dm-line' },
       h('span', {}, h('strong', {}, t('version', v.version)), h('small', {}, `${stamp(v.createdAt)} · ${fmtBytes(v.size)}`)),
-      row(restorable ? btn(t('restore'), () => restoreCloud(game, v.version), { variant: 'ghost', ico: 'restore', small: true }) : null, btn(t('downloadBtn'), () => downloadCloud(game, v.version), { variant: 'ghost', ico: 'download', small: true }))))));
+      row(!before ? btn(t('restore'), () => restoreCloud(game, v.version), { variant: 'ghost', ico: 'restore', small: true }) : null, btn(t('downloadBtn'), () => downloadCloud(game, v.version), { variant: 'ghost', ico: 'download', small: true }))))));
   }
   if (remote) card.append(fold('online:' + game, t('more'), h('div', { class: 'dm-clean' }, h('div', {}, h('strong', {}, t('deleteOnline'))), btn(t('deleteOnline'), () => deleteCloud(game), { variant: 'danger', ico: 'trash', key: 'del:' + game, small: true }))));
   return card;
@@ -757,11 +761,20 @@ async function syncAll() {
 async function restoreCloud(game, version) {
   return run(t('wRestore'), async () => {
     if (activeProfile(game)) throw new Error(t('rQuit'));
-    if (!await ask({ title: t('restoreAsk', nameOf(game)), text: t('restoreAskText'), ok: t('importOk') })) return t('cancelled');
-    if (!version || version === app.cloud.get(game)?.version) { await cloudFor(game).resolve('account'); return t('rRestored', true); }
-    // (an older version of the history: put in place, this device's copy kept aside; the account's latest unchanged)
-    const archive = await parseArchive(new Uint8Array(await (await api('/api/cloud/' + encodeURIComponent(game) + '/' + version)).arrayBuffer()), game, versionsOf(game));
-    return t('rRestored', await restoreProfile(game, archive, state()));
+    const remote = app.cloud.get(game), latest = !version || version === remote?.version;
+    if (!await ask(latest ? { title: t('restoreAsk', nameOf(game)), text: t('restoreAskText'), ok: t('importOk') }
+      : { title: t('restoreVersionAsk', nameOf(game), version), text: t('restoreVersionAskText'), ok: t('importOk') })) return t('cancelled');
+    // (an older version of the history: made the account's latest again — every device takes it at its next start, a
+    // port's game at its next launch —, the versions since kept in the history; refused when another save came since)
+    if (!latest) {
+      const r = await (await api(`/api/cloud/${encodeURIComponent(game)}/${version}/restore`, { method: 'POST', headers: remote?.hash ? { 'X-Orthros-Parent-Hash': remote.hash } : {} })).json();
+      app.cloud.set(game, { ...remote, game, hash: r.hash, version: r.version, updatedAt: Date.now() });
+      if (app.expanded === game) app.histories.set(game, (await jsonApi('/api/cloud/' + encodeURIComponent(game) + '/history')).versions);
+      if (portProfile(game)) return t('rRestoredOnline', version);
+    }
+    // (put in place in this browser: its copy sent into the account's history first — cloud-sync.js keepAside — and kept aside here)
+    await cloudFor(game).resolve('account');
+    return t('rRestored', true);
   });
 }
 async function downloadCloud(game, version) {

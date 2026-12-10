@@ -205,12 +205,34 @@ export class CloudSave {
     this.remoteHash = remote.hash;
     this.set({ state: 'saved', at: Date.now() });
   }
-  /** A conflict settled: 'account' puts the account's copy in place, 'device' sends this profile over it. */
+  /**
+   * A conflict settled: 'account' puts the account's copy in place — this browser's sent into the account's history
+   * first (keepAside) —, 'device' sends this profile over it (the account's stays in the history as its previous).
+   */
   async resolve(choice) {
     const remote = this.conflict ?? await this.fetchRemote(); this.conflict = null;
-    if (choice === 'account' && remote) return this.applyRemote(remote);
+    if (choice === 'account' && remote) { await this.keepAside(remote); return this.applyRemote(remote); }
     this.remoteHash = remote?.hash ?? null;
     return this.push({ force: true });
+  }
+
+  /**
+   * This browser's profile, about to be replaced by the account's copy `remote` ({ bytes, hash }): sent first into the
+   * account's history, the account's copy staying its latest (accounts.js X-Orthros-Aside) — so that whichever copy the
+   * player keeps, the other is in their history. Not sent: empty, the same content, too large, or no link (then only
+   * the copy a restore keeps aside in this browser, as before).
+   */
+  async keepAside(remote) {
+    try {
+      const files = await this.read(); if (!files.length || !remote?.bytes) return;
+      const localHash = await contentHash(this.game, files), doc = await decodeProfile(this.game, remote.bytes).catch(() => null);
+      if (doc && await contentHash(this.game, doc.files) === localHash) return;
+      const gz = await pipe(encodeProfile(this.game, files), new CompressionStream('gzip'));
+      if (gz.length > MAX_BACKUP) return;
+      const r = await this.fetchImpl(this.url(), { method: 'PUT', credentials: 'same-origin', body: gz,
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Orthros-Parent-Hash': remote.hash, 'X-Orthros-Aside': '1' } });
+      if (!r.ok) console.warn(`account saves: this browser's copy of ${this.game} not kept in the history (HTTP ${r.status})`);
+    } catch (e) { console.warn(`account saves: this browser's copy of ${this.game} not kept in the history:`, e.message); }
   }
 
   /**

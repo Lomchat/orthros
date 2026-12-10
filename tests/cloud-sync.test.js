@@ -22,6 +22,7 @@ test('decide: restore, send, compare or ask, from what this device knows', () =>
 function world(remoteFiles = null) {
   const sha = (b) => createHash('sha256').update(b).digest('hex');
   let head = null, puts = 0;
+  const asides = []; // (copies sent into the history without becoming the latest: X-Orthros-Aside)
   if (remoteFiles) { const gz = gzipSync(Buffer.from(encodeProfile('g', remoteFiles))); head = { gz, hash: sha(gz) }; }
   let downloads = 0;
   const fetchImpl = async (url, o = {}) => {
@@ -29,6 +30,7 @@ function world(remoteFiles = null) {
     if (o.method === 'PUT') {
       const parent = o.headers['X-Orthros-Parent-Hash'], actual = head?.hash ?? 'none';
       if (parent !== actual) return new Response(JSON.stringify({ error: 'Une autre sauvegarde existe en ligne.', remoteHash: actual }), { status: 409 });
+      if (o.headers['X-Orthros-Aside'] === '1') { asides.push(Buffer.from(o.body)); return new Response(JSON.stringify({ hash: head.hash }), { status: 201 }); }
       const gz = Buffer.from(o.body); head = { gz, hash: sha(gz) }; puts++;
       return new Response(JSON.stringify({ hash: head.hash, version: puts }), { status: 201 });
     }
@@ -38,7 +40,7 @@ function world(remoteFiles = null) {
   const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const device = { files: [] };
   const save = (user = 'ana') => new CloudSave({ game: 'g', user, storage, fetchImpl, read: async () => device.files.map((f) => ({ ...f })), write: async (files) => { device.files = files; } });
-  return { save, device, store, get head() { return head; }, get puts() { return puts; }, get downloads() { return downloads; }, remote: () => JSON.parse(gunzipSync(head.gz)).files.map((f) => f.path) };
+  return { save, device, store, asides: () => asides.map((gz) => JSON.parse(gunzipSync(gz)).files.map((f) => [...Buffer.from(f.data, 'base64')])), get head() { return head; }, get puts() { return puts; }, get downloads() { return downloads; }, remote: () => JSON.parse(gunzipSync(head.gz)).files.map((f) => f.path) };
 }
 const file = (path, ...bytes) => ({ path, data: new Uint8Array(bytes) });
 
@@ -69,6 +71,7 @@ test('CloudSave: played on two devices — a conflict, settled by the player, ne
   assert.equal(await a.pull(), 'conflict');
   await a.resolve('account');
   assert.deepEqual([...w.device.files[0].data], [5], 'the account\'s copy put in place');
+  assert.deepEqual(w.asides(), [[[9]]], 'this browser\'s copy sent into the account\'s history first');
   w.device.files = [file('s', 7)];
   assert.equal((await a.push()).state, 'saved'); assert.equal(w.puts, 3);
 });

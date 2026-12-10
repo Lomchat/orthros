@@ -421,13 +421,32 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       for (const [key, names] of merges) for (const n of names) if (n !== key) into.set(n, key);
       return reply(res, 200, { games: rows.map((r) => ({ ...r, ...(merges.has(r.game) ? { merged: merges.get(r.game) } : {}), ...(into.has(r.game) ? { migratedTo: into.get(r.game) } : {}) })) });
     }
-    const m = /^\/api\/cloud\/([^/]+)(?:\/(history|[0-9]+))?$/.exec(p);
-    if (!m || !GAME.test(m[1]) || !allowedGame(m[1])) return reply(res, 404, { error: 'Jeu introuvable.' });
-    const game = m[1], tail = m[2];
+    const m = /^\/api\/cloud\/([^/]+)(?:\/(history|[0-9]+)(?:\/(restore))?)?$/.exec(p);
+    if (!m || !GAME.test(m[1]) || !allowedGame(m[1]) || (m[3] && m[2] === 'history')) return reply(res, 404, { error: 'Jeu introuvable.' });
+    const game = m[1], tail = m[2], action = m[3];
     // (a version's own copy, merged into its game's profile: no longer written or deleted under its old key — a page of
     // before, still open, is told where its saves went)
     const movedTo = profileKeyOf(game);
-    if (['PUT', 'DELETE'].includes(req.method) && !tail && movedTo && movedTo !== game && mergedInto(user.id, movedTo).includes(game)) return reply(res, 410, { error: 'migrated', profileKey: movedTo });
+    if (((['PUT', 'DELETE'].includes(req.method) && !tail) || action) && movedTo && movedTo !== game && mergedInto(user.id, movedTo).includes(game)) return reply(res, 410, { error: 'migrated', profileKey: movedTo });
+    // (an older version made the account's latest again: copied as its next version — the history keeps every one in
+    // between; `X-Orthros-Parent-Hash`, when given, the latest the page knew: another save since, a conflict)
+    if (action === 'restore') {
+      if (req.method !== 'POST') return reply(res, 405, { error: 'Méthode refusée.' });
+      if (limited(req, 'upload', 20, 60_000)) return reply(res, 429, { error: 'Trop d’envois. Réessaie dans une minute.' });
+      const parent = req.headers['x-orthros-parent-hash'] === undefined ? null : String(req.headers['x-orthros-parent-hash']);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const head = db.prepare('SELECT hash,version FROM backups WHERE user_id=? AND game_id=? ORDER BY version DESC LIMIT 1').get(user.id, game);
+        const row = db.prepare('SELECT hash,data FROM backups WHERE user_id=? AND game_id=? AND version=?').get(user.id, game, Number(tail));
+        if (!row || !head) { db.exec('ROLLBACK'); return reply(res, 404, { error: 'Sauvegarde introuvable.' }); }
+        if (parent !== null && parent !== head.hash) { db.exec('ROLLBACK'); return reply(res, 409, { error: 'Une autre sauvegarde existe en ligne.', remoteHash: head.hash }); }
+        if (head.hash === row.hash) { db.exec('ROLLBACK'); return reply(res, 200, { hash: row.hash, version: head.version, unchanged: true }); }
+        const stored = storeVersion(user.id, game, row.data, row.hash);
+        if (stored.error) { db.exec('ROLLBACK'); return reply(res, stored.status, { error: stored.error }); }
+        db.exec('COMMIT');
+        return reply(res, 201, { hash: row.hash, version: stored.version, from: Number(tail) });
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+    }
     if (req.method === 'GET' && tail === 'history') {
       const rows = db.prepare('SELECT version,hash,size,created_at createdAt FROM backups WHERE user_id=? AND game_id=? ORDER BY version DESC LIMIT 20').all(user.id, game);
       return reply(res, 200, { versions: rows });
@@ -452,38 +471,56 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       if (bytes.length < 20 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return reply(res, 400, { error: 'Fichier de sauvegarde invalide.' });
       if (!validBackup(bytes, game)) return reply(res, 400, { error: 'Contenu de sauvegarde invalide.' });
       const hash = sha256(bytes);
+      // (X-Orthros-Aside: this copy kept in the history, the account's latest staying its latest — a browser's copy about
+      // to be replaced by the account's, sent first so that it is never lost: cloud-sync.js keepAside)
+      const aside = req.headers['x-orthros-aside'] === '1';
       db.exec('BEGIN IMMEDIATE');
       try {
         const head = db.prepare('SELECT hash,version FROM backups WHERE user_id=? AND game_id=? ORDER BY version DESC LIMIT 1').get(user.id, game);
         const actual = head?.hash ?? 'none';
         if (actual !== parent) { db.exec('ROLLBACK'); return reply(res, 409, { error: 'Une autre sauvegarde existe en ligne.', remoteHash: actual }); }
         if (actual === hash) { db.exec('ROLLBACK'); return reply(res, 200, { hash, unchanged: true }); }
-        const version = (head?.version ?? 0) + 1;
-        let bytesUsed = db.prepare('SELECT COALESCE(SUM(size),0) total FROM backups WHERE user_id=?').get(user.id).total;
-        // (over the account's space: its oldest versions go first — never a game's latest — before the upload is refused;
-        // the saves are sent automatically while playing, the history is the part that can give way)
-        if (bytesUsed + bytes.length > maxUserBytes) {
-          // (the versions' copies merged into a shared profile: history too, their latest included)
-          const merged = new Set([...mergesOf(user.id)].flatMap(([key, names]) => names.filter((n) => n !== key)));
-          const old = db.prepare(`SELECT b.id, b.size, b.game_id, b.version < (SELECT MAX(version) FROM backups x WHERE x.user_id=b.user_id AND x.game_id=b.game_id) older FROM backups b WHERE b.user_id=? ORDER BY b.created_at`).all(user.id)
-            .filter((r) => r.older || merged.has(r.game_id));
-          for (const row of old) {
-            if (bytesUsed + bytes.length <= maxUserBytes) break;
-            db.prepare('DELETE FROM backups WHERE id=?').run(row.id); bytesUsed -= row.size;
-          }
+        const stored = storeVersion(user.id, game, bytes, hash);
+        if (stored.error) { db.exec('ROLLBACK'); return reply(res, stored.status, { error: stored.error }); }
+        let out = { hash, version: stored.version };
+        if (aside && head) {
+          const latest = db.prepare('SELECT hash,data FROM backups WHERE user_id=? AND game_id=? AND version=?').get(user.id, game, head.version);
+          const again = storeVersion(user.id, game, latest.data, latest.hash);
+          if (again.error) { db.exec('ROLLBACK'); return reply(res, again.status, { error: again.error }); }
+          out = { hash: latest.hash, version: again.version, aside: stored.version };
         }
-        if (bytesUsed + bytes.length > maxUserBytes) { db.exec('ROLLBACK'); return reply(res, 413, { error: 'Espace cloud plein (512 Mo). Supprime une ancienne copie en ligne.' }); }
-        const siteBytes = db.prepare('SELECT COALESCE(SUM(size),0) total FROM backups').get().total;
-        if (siteBytes + bytes.length > MAX_SITE_BYTES) { db.exec('ROLLBACK'); return reply(res, 507, { error: 'L’espace cloud du site est plein.' }); }
-        db.prepare('INSERT INTO backups(user_id,game_id,version,hash,size,created_at,data) VALUES(?,?,?,?,?,?,?)')
-          .run(user.id, game, version, hash, bytes.length, Date.now(), bytes);
-        db.prepare('DELETE FROM backups WHERE user_id=? AND game_id=? AND version<=?').run(user.id, game, version - MAX_HISTORY);
         db.exec('COMMIT');
-        return reply(res, 201, { hash, version });
+        return reply(res, 201, out);
       } catch (e) { db.exec('ROLLBACK'); throw e; }
     }
     return reply(res, 405, { error: 'Méthode refusée.' });
   };
+  /**
+   * `bytes` (hash `hash`) stored as player `userId`'s next version of `game`, inside the caller's transaction: the
+   * account's space made first — its oldest versions go, never a game's latest; the saves are sent automatically while
+   * playing, the history is the part that can give way —, the history kept to MAX_HISTORY. { version } or { status, error }.
+   */
+  function storeVersion(userId, game, bytes, hash) {
+    const head = db.prepare('SELECT version FROM backups WHERE user_id=? AND game_id=? ORDER BY version DESC LIMIT 1').get(userId, game);
+    const version = (head?.version ?? 0) + 1;
+    let bytesUsed = db.prepare('SELECT COALESCE(SUM(size),0) total FROM backups WHERE user_id=?').get(userId).total;
+    if (bytesUsed + bytes.length > maxUserBytes) {
+      // (the versions' copies merged into a shared profile: history too, their latest included)
+      const merged = new Set([...mergesOf(userId)].flatMap(([key, names]) => names.filter((n) => n !== key)));
+      const old = db.prepare(`SELECT b.id, b.size, b.game_id, b.version < (SELECT MAX(version) FROM backups x WHERE x.user_id=b.user_id AND x.game_id=b.game_id) older FROM backups b WHERE b.user_id=? ORDER BY b.created_at`).all(userId)
+        .filter((r) => r.older || merged.has(r.game_id));
+      for (const row of old) {
+        if (bytesUsed + bytes.length <= maxUserBytes) break;
+        db.prepare('DELETE FROM backups WHERE id=?').run(row.id); bytesUsed -= row.size;
+      }
+    }
+    if (bytesUsed + bytes.length > maxUserBytes) return { status: 413, error: 'Espace cloud plein (512 Mo). Supprime une ancienne copie en ligne.' };
+    const siteBytes = db.prepare('SELECT COALESCE(SUM(size),0) total FROM backups').get().total;
+    if (siteBytes + bytes.length > MAX_SITE_BYTES) return { status: 507, error: 'L’espace cloud du site est plein.' };
+    db.prepare('INSERT INTO backups(user_id,game_id,version,hash,size,created_at,data) VALUES(?,?,?,?,?,?,?)').run(userId, game, version, hash, bytes.length, Date.now(), bytes);
+    db.prepare('DELETE FROM backups WHERE user_id=? AND game_id=? AND version<=?').run(userId, game, version - MAX_HISTORY);
+    return { version };
+  }
   /**
    * The copies each player kept per version, merged into their game's shared profile (docs/profiles.md): once per
    * player, key and copy (profile_migrations records each name's version merged — a version joining the group later, or

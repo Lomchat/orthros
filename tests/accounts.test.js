@@ -158,3 +158,38 @@ test('a game\'s versions\' account copies merge once into its shared profile, no
     fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(games, { recursive: true, force: true });
   }
 });
+
+test('cloud saves: a copy kept aside stays in the history without becoming the latest; an older version restored on the account', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-aside-'));
+  const games = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-aside-games-'));
+  fs.mkdirSync(path.join(games, 'fixture', 'base'), { recursive: true }); fs.mkdirSync(path.join(games, 'fixture', 'versions', 'v1'), { recursive: true });
+  fs.writeFileSync(path.join(games, 'fixture', 'base', 'game.exe'), 'MZ');
+  fs.writeFileSync(path.join(games, 'fixture', 'manifest.json'), JSON.stringify({ schemaVersion: 1, id: 'fixture', name: 'Fixture', defaultVersion: 'g1', versions: [{ id: 'g1', dir: 'v1', version: '1', exe: 'game.exe' }] }));
+  const server = createServer({ accountsDir: dir, gamesDir: games, accountOrigin: 'http://localhost:8080' });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const save = (data) => gzipSync(JSON.stringify({ format: 'orthros-profile', version: 1, game: 'g1', files: [{ path: 'Saves/a.sav', data }] }));
+  try {
+    const cookie = (await fetch(base + '/api/account/register', { method: 'POST', headers: { Origin: 'http://localhost:8080', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'saver', password: 'a long enough password' }) })).headers.get('set-cookie').split(';')[0];
+    const put = (bytes, parent, extra = {}) => fetch(base + '/api/cloud/g1', { method: 'PUT', body: bytes, headers: { Origin: 'http://localhost:8080', Cookie: cookie, 'X-Orthros-Parent-Hash': parent, ...extra } }).then((r) => r.json());
+    const latest = async () => gunzipSync(Buffer.from(await (await fetch(base + '/api/cloud/g1', { headers: { Cookie: cookie } })).arrayBuffer())).toString();
+    const history = async () => (await (await fetch(base + '/api/cloud/g1/history', { headers: { Cookie: cookie } })).json()).versions.map((v) => v.version);
+    const v1 = await put(save('YQ=='), 'none');
+    // the account's copy chosen in a conflict: this browser's sent aside first — in the history, the account's still the latest
+    const aside = await put(save('Yg=='), v1.hash, { 'X-Orthros-Aside': '1' });
+    assert.equal(aside.hash, v1.hash, 'the account\'s copy is still the latest');
+    assert.deepEqual(await history(), [3, 2, 1]);
+    assert.match(await latest(), /YQ==/);
+    assert.match(gunzipSync(Buffer.from(await (await fetch(base + '/api/cloud/g1/2', { headers: { Cookie: cookie } })).arrayBuffer())).toString(), /Yg==/, 'the browser\'s copy kept in the history');
+    // an older version made the latest again; the ones since stay in the history; refused when another save came since
+    const restore = (n, parent) => fetch(base + `/api/cloud/g1/${n}/restore`, { method: 'POST', headers: { Origin: 'http://localhost:8080', Cookie: cookie, ...(parent ? { 'X-Orthros-Parent-Hash': parent } : {}) } });
+    assert.equal((await restore(2, 'f'.repeat(64))).status, 409);
+    const back = await (await restore(2, aside.hash)).json();
+    assert.equal(back.version, 4);
+    assert.match(await latest(), /Yg==/);
+    assert.deepEqual(await history(), [4, 3, 2, 1]);
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(games, { recursive: true, force: true });
+  }
+});
