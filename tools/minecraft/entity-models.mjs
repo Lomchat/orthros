@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+// The entity models the web client's renderer lacks (docs/browser-ports.md, "Minecraft ports", "Entity models"), read
+// from the game's own client jar: its model layers and keyframe animations (DumpModelLayers.java, by reflection — the
+// jar and its libraries fetched from Mojang's servers, each checked by its SHA-1, lock.json client.entityModels) and its
+// paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
+// of minecraft-renderer's patch, src-patches/0020-entity-models.patch): each model's texture size and part tree, its
+// cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
+// bakeJavaCube), which this script checks against the game's own baked polygons for every cube.
+// Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
+// jar is in Git): its output for the locked version, the same bytes at each run, is checked against lock.json
+// client.entityModels.output.sha256 — the renderer's patch is written against it. For another version of the game:
+// --version, then the lock's jar, version JSON and digest, and the patch, together.
+//   node tools/minecraft/entity-models.mjs [--version 26.3] [--out <file>]
+//     --out   the file written (default: stdout)
+//     --list  every layer of the version's client (model#layer), nothing written
+//     --tree <layer>...  those layers' parts and cubes, nothing written
+// Needs Java 25 or newer (ORTHROS_JAVA, else /usr/lib/jvm/java-25-openjdk-amd64/bin/java, else java); its downloads
+// (~110 MB) are kept in /tmp/orthros-scratch/mcbuild/cache/mc-models/.
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const args = process.argv.slice(2)
+const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def }
+const version = opt('--version', '26.3')
+const out = opt('--out')
+const cache = '/tmp/orthros-scratch/mcbuild/cache/mc-models'
+
+// The models written: the renderer's name → the game's layer and the texture it is drawn with by default (the game's
+// own, textures/entity/…: the client ships the same files, mc-assets' latest textures); `only`: the parts whose cubes
+// are kept (the chest of a chest boat, drawn over the renderer's own boat). Part names are the game's: the renderer
+// animates them by name, as the game's models do.
+export const MODELS = {
+  armadillo: { layer: 'armadillo#main', texture: 'textures/entity/armadillo/armadillo.png' },
+  breeze: { layer: 'breeze#main', texture: 'textures/entity/breeze/breeze.png' },
+  camel: { layer: 'camel#main', texture: 'textures/entity/camel/camel.png' },
+  camel_saddle: { layer: 'camel#saddle', texture: 'textures/entity/equipment/camel_saddle/saddle.png' },
+  camel_husk_saddle: { layer: 'camel_husk#saddle', texture: 'textures/entity/equipment/camel_husk_saddle/saddle.png' },
+  breeze_eyes: { layer: 'breeze#eyes', texture: 'textures/entity/breeze/breeze_eyes.png' },
+  breeze_wind: { layer: 'breeze#wind', texture: 'textures/entity/breeze/breeze_wind.png' },
+  creaking: { layer: 'creaking#main', texture: 'textures/entity/creaking/creaking.png' },
+  creaking_eyes: { layer: 'creaking#eyes', texture: 'textures/entity/creaking/creaking_eyes.png' },
+  copper_golem: { layer: 'copper_golem#main', texture: 'textures/entity/copper_golem/copper_golem.png' },
+  copper_golem_eyes: { layer: 'copper_golem#eyes', texture: 'textures/entity/copper_golem/copper_golem_eyes.png' },
+  happy_ghast: { layer: 'happy_ghast#main', texture: 'textures/entity/ghast/happy_ghast.png' },
+  happy_ghast_ropes: { layer: 'happy_ghast_ropes#main', texture: 'textures/entity/ghast/happy_ghast_ropes.png' },
+  happy_ghast_harness: { layer: 'happy_ghast_harness#main', texture: 'textures/entity/equipment/happy_ghast_body/white_harness.png' },
+  nautilus: { layer: 'nautilus#main', texture: 'textures/entity/nautilus/nautilus.png' },
+  zombie_nautilus: { layer: 'zombie_nautilus#main', texture: 'textures/entity/nautilus/zombie_nautilus.png' },
+  zombie_nautilus_coral: { layer: 'zombie_nautilus_coral#main', texture: 'textures/entity/nautilus/zombie_nautilus_coral.png' },
+  wind_charge: { layer: 'wind_charge#main', texture: 'textures/entity/projectiles/wind_charge.png' },
+  end_crystal: { layer: 'end_crystal#main', texture: 'textures/entity/end_crystal/end_crystal.png' },
+  boat_chest: { layer: 'chest_boat/oak#main', texture: 'textures/entity/chest_boat/oak.png', only: ['chest_bottom', 'chest_lid', 'chest_lock'] },
+  raft: { layer: 'boat/bamboo#main', texture: 'textures/entity/boat/bamboo.png' },
+  chest_raft: { layer: 'chest_boat/bamboo#main', texture: 'textures/entity/chest_boat/bamboo.png' }
+}
+
+// The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above
+// play all along — walking, swimming, the breeze's idle —, not those an event of the server starts.
+export const ANIMATIONS = ['ArmadilloAnimation.ARMADILLO_WALK', 'BreezeAnimation.IDLE', 'CamelAnimation.CAMEL_WALK',
+  'CamelAnimation.CAMEL_SIT_POSE', 'CopperGolemAnimation.COPPER_GOLEM_WALK', 'CreakingAnimation.CREAKING_WALK',
+  'NautilusAnimation.SWIMMING']
+
+async function fetchChecked(url, sha1, file) {
+  // (a file without a digest — Mojang's list of versions — is fetched again each time)
+  if (sha1 && fs.existsSync(file) && hash(fs.readFileSync(file), 'sha1') === sha1) return file
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
+  const body = Buffer.from(await res.arrayBuffer())
+  if (sha1 && hash(body, 'sha1') !== sha1) throw new Error(`${url}: SHA-1 ${hash(body, 'sha1')}, expected ${sha1}`)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(`${file}.part`, body)
+  fs.renameSync(`${file}.part`, file)
+  return file
+}
+const hash = (buf, algo) => crypto.createHash(algo).update(buf).digest('hex')
+
+/** The client jar and its libraries (natives aside), fetched from Mojang's servers: the classpath. */
+async function classpath() {
+  // (the version the lock names: its version JSON, whatever Mojang's list of versions says — a build fetches nothing
+  // without a digest; another version: from that list)
+  const locked = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8')).client.entityModels
+  let entry = locked?.version === version && locked.versionJson ? { url: locked.versionJson, sha1: locked.versionJsonSha1 } : undefined
+  if (!entry) {
+    const manifest = JSON.parse(fs.readFileSync(await fetchChecked('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', undefined, `${cache}/version_manifest_v2.json`)))
+    entry = manifest.versions.find(v => v.id === version)
+    if (!entry) throw new Error(`no version ${version} in Mojang's manifest`)
+  }
+  const meta = JSON.parse(fs.readFileSync(await fetchChecked(entry.url, entry.sha1, `${cache}/${version}/${version}.json`)))
+  if (locked?.version === version && locked.clientJarSha1 !== meta.downloads.client.sha1) {
+    throw new Error(`${version}'s client jar is ${meta.downloads.client.sha1}, lock.json client.entityModels says ${locked.clientJarSha1}`)
+  }
+  const files = [await fetchChecked(meta.downloads.client.url, meta.downloads.client.sha1, `${cache}/${version}/client.jar`)]
+  for (const lib of meta.libraries) {
+    const a = lib.downloads?.artifact
+    if (!a || /natives/.test(lib.name) || /natives/.test(a.path)) continue
+    files.push(await fetchChecked(a.url, a.sha1, `${cache}/libraries/${a.path}`))
+  }
+  return { files, clientSha1: meta.downloads.client.sha1 }
+}
+
+function java() {
+  if (process.env.ORTHROS_JAVA) return process.env.ORTHROS_JAVA
+  const jdk25 = '/usr/lib/jvm/java-25-openjdk-amd64/bin/java'
+  return fs.existsSync(jdk25) ? jdk25 : 'java'
+}
+
+function dump(cp, layers) {
+  const text = execFileSync(java(), ['-cp', cp.files.join(':'), path.join(here, 'DumpModelLayers.java'), ...layers],
+    { maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  return JSON.parse(text)
+}
+
+/** The animations of ANIMATIONS, their numbers to a ten-thousandth. */
+function animations(cp) {
+  const all = dump(cp, ['--animations', ...new Set(ANIMATIONS.map(a => a.split('.')[0]))])
+  const out = {}
+  for (const name of ANIMATIONS) {
+    if (!all[name]) throw new Error(`no animation ${name} in ${version}`)
+    out[name] = JSON.parse(JSON.stringify(all[name], (_k, v) => (typeof v === 'number' ? r(v) : v)))
+  }
+  return out
+}
+
+// The game's baking of a cube (ModelPart.Cube and Polygon): its polygons, each four vertices [x, y, z, u, v] in the
+// part's space (pixels; u, v over the texture's size). The renderer has the same code (EntityMesh.ts bakeJavaCube).
+export function bakeCube(c, texW, texH) {
+  const [x, y, z] = c.origin, [w, h, d] = c.size, [gx, gy, gz] = c.grow ?? [0, 0, 0]
+  const tw = texW * (c.texScale?.[0] ?? 1), th = texH * (c.texScale?.[1] ?? 1)
+  let minX = x - gx, minY = y - gy, minZ = z - gz, maxX = x + w + gx, maxY = y + h + gy, maxZ = z + d + gz
+  if (c.mirror) [minX, maxX] = [maxX, minX]
+  const v0 = [minX, minY, minZ], v1 = [maxX, minY, minZ], v2 = [maxX, maxY, minZ], v3 = [minX, maxY, minZ]
+  const v4 = [minX, minY, maxZ], v5 = [maxX, minY, maxZ], v6 = [maxX, maxY, maxZ], v7 = [minX, maxY, maxZ]
+  const u = Math.trunc(c.uv[0]), v = Math.trunc(c.uv[1])
+  const u0 = u, u1 = u + d, u2 = u + d + w, u3 = u + d + w + w, u4 = u + d + w + d, u5 = u + d + w + d + w
+  const va = v, vb = v + d, vc = v + d + h
+  const faces = new Set(c.faces ?? ['down', 'up', 'west', 'north', 'east', 'south'])
+  const polygons = []
+  const poly = (vs, ua, va_, ub, vb_) => {
+    // (Polygon: the vertices take (ub, va), (ua, va), (ua, vb), (ub, vb); a mirrored cube's are in reverse order)
+    const uvs = [[ub, va_], [ua, va_], [ua, vb_], [ub, vb_]]
+    const p = vs.map((p3, i) => [p3[0], p3[1], p3[2], uvs[i][0] / tw, uvs[i][1] / th])
+    if (c.mirror) p.reverse()
+    polygons.push(p)
+  }
+  if (faces.has('down')) poly([v5, v4, v0, v1], u1, va, u2, vb)
+  if (faces.has('up')) poly([v2, v3, v7, v6], u2, vb, u3, va)
+  if (faces.has('west')) poly([v0, v4, v7, v3], u0, vb, u1, vc)
+  if (faces.has('north')) poly([v1, v0, v3, v2], u1, vb, u2, vc)
+  if (faces.has('east')) poly([v5, v1, v2, v6], u2, vb, u4, vc)
+  if (faces.has('south')) poly([v4, v5, v6, v7], u4, vb, u5, vc)
+  return polygons
+}
+
+const r = v => Math.round(v * 1e4) / 1e4
+const isZero = a => a.every(v => v === 0)
+
+/** A part as written: pose [x, y, z, xRot, yRot, zRot] (radians), scale, cubes, children; empty values left out. */
+function convertPart(name, p, tex, only, problems, pathName = name) {
+  const out = {}
+  // (angles to a millionth of a radian, distances to a ten-thousandth of a pixel)
+  const pose = p.pose.slice(0, 6).map((v, i) => (i < 3 ? r(v) : Math.round(v * 1e6) / 1e6))
+  if (!isZero(pose)) out.pose = pose
+  const scale = p.pose.slice(6, 9)
+  if (scale.some(s => s !== 1)) out.scale = scale.map(r)
+  const cubes = []
+  for (const c of p.cubes) {
+    const cube = { origin: c.origin.map(r), size: c.size.map(r), uv: c.uv }
+    if (!isZero(c.grow)) cube.grow = c.grow.map(r)
+    if (c.mirror) cube.mirror = true
+    if (c.texScale.some(s => s !== 1)) cube.texScale = c.texScale
+    if (c.faces.length !== 6) cube.faces = c.faces
+    // (the check: the same polygons as the game's)
+    const mine = bakeCube(c, tex[0], tex[1])
+    const theirs = c.baked
+    const same = mine.length === theirs.length && mine.every((poly, i) => poly.every((vx, k) => vx.every((n, j) => Math.abs(n - theirs[i][k][j]) < 1e-4)))
+    if (!same) problems.push(`${pathName}: cube ${JSON.stringify(c.origin)} bakes differently`)
+    cubes.push(cube)
+  }
+  if (cubes.length && (!only || only.includes(name))) out.cubes = cubes
+  const children = {}
+  for (const [n, child] of Object.entries(p.children)) {
+    const c = convertPart(n, child, tex, only, problems, `${pathName}/${n}`)
+    // (with `only`, the parts left without cubes are left out)
+    if (!only || c.cubes || c.children) children[n] = c
+  }
+  if (Object.keys(children).length) out.children = children
+  return out
+}
+
+/** The game's paintings (its data/minecraft/painting_variant/*.json): key → [width, height, asset id], by key. */
+function paintings(jar) {
+  const names = execFileSync('unzip', ['-Z1', jar, 'data/minecraft/painting_variant/*'], { encoding: 'utf8' })
+    .split('\n').filter(n => n.endsWith('.json')).sort()
+  const out = {}
+  for (const n of names) {
+    const v = JSON.parse(execFileSync('unzip', ['-p', jar, n], { encoding: 'utf8' }))
+    out[path.basename(n, '.json')] = [v.width, v.height, v.asset_id.replace(/^minecraft:/, '')]
+  }
+  return out
+}
+
+async function main() {
+  const cp = await classpath()
+  if (args.includes('--list')) {
+    console.log(Object.keys(dump(cp, [])).join('\n'))
+    return
+  }
+  if (args.includes('--tree')) {
+    // (a layer's parts: name, pose, cubes as defined)
+    const show = (name, p, depth) => {
+      console.log(`${'  '.repeat(depth)}${name} pose ${JSON.stringify(p.pose)} ${p.cubes.map(c => JSON.stringify([c.origin, c.size, c.uv, c.grow, c.mirror ? 'mirror' : ''])).join(' ')}`)
+      for (const [n, child] of Object.entries(p.children)) show(n, child, depth + 1)
+    }
+    for (const [key, layer] of Object.entries(dump(cp, args.slice(args.indexOf('--tree') + 1)))) {
+      console.log(`== ${key} ${layer.texture}`)
+      show('root', layer.root, 0)
+    }
+    return
+  }
+  const layers = dump(cp, [...new Set(Object.values(MODELS).map(m => m.layer))])
+  const problems = []
+  const models = {}
+  for (const [name, m] of Object.entries(MODELS)) {
+    const layer = layers[m.layer]
+    if (!layer) { problems.push(`${name}: no layer ${m.layer} in ${version}`); continue }
+    models[name] = { layer: m.layer, texture: m.texture, textureSize: layer.texture, root: convertPart('', layer.root, layer.texture, m.only, problems) }
+  }
+  if (problems.length) {
+    console.error(problems.join('\n'))
+    process.exit(1)
+  }
+  const about = `entity models and paintings of Minecraft ${version}'s client (client.jar SHA-1 ${cp.clientSha1}): tools/minecraft/entity-models.mjs`
+  const text = `${JSON.stringify({ about, version, models, animations: animations(cp), paintings: paintings(cp.files[0]) })}\n`
+  if (out) fs.writeFileSync(out, text)
+  else process.stdout.write(text)
+  console.error(`${Object.keys(models).length} models, ${text.length} bytes, every cube baked as the game does`)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main()

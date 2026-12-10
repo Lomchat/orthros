@@ -1,0 +1,571 @@
+diff --git a/src/flyingSquidUtils.ts b/src/flyingSquidUtils.ts
+index 2ae0be7..0f7267a 100644
+--- a/src/flyingSquidUtils.ts
++++ b/src/flyingSquidUtils.ts
+@@ -34,6 +34,10 @@ export const saveServer = async (autoSave = true) => {
+   console.timeEnd('save server')
+ }
+ export const disconnect = async () => {
++  // Orthros: leaving a private world (Orthros' server of the game) saves it, as the game's single player does (imported
++  // when needed: this module is among the app's first, a static import would start orthrosWorlds before its importers;
++  // nothing there may keep the player from leaving)
++  await import('./orthrosWorlds').then(async ({ saveServerWorld }) => saveServerWorld()).catch(() => {})
+   if (localServer) {
+     await saveServer()
+     void localServer.quit() // todo investigate we should await
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+new file mode 100644
+index 0000000..a601d55
+--- /dev/null
++++ b/src/orthrosWorlds.ts
+@@ -0,0 +1,197 @@
++// Orthros: a signed-in player's single player on the game's own server — their private worlds, each run by Orthros on
++// Mojang's dedicated server of the game (vanilla, its version the one this client speaks), kept with their Orthros
++// account (Orthros' /api/minecraft/<manifest>/worlds, its docs/browser-ports.md "Private worlds"). A world is joined as
++// any server, through Orthros' gateway (the page's proxy), at its own address — open to its owner only. Without an
++// account (a guest), or when Orthros cannot run one now, the client's own single player in this browser stays.
++import { proxy } from 'valtio'
++import { getAppLanguage } from './optionsStorage'
++import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
++import { getConnectProxy, getCurrentUsername } from './react/ServersList'
++import type { ConnectOptions } from './connect'
++
++export type ServerWorld = {
++  id: string
++  name: string
++  created: number
++  lastPlayed: number | null
++  version: string
++  size: number
++  gameMode: 'survival' | 'hardcore' | 'creative'
++  difficulty: string
++  cheats: boolean
++  type: string
++  state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
++  error?: string
++  progress?: number
++}
++
++export type NewServerWorld = { name: string, seed: string, type: string, gameMode: string, difficulty: string, cheats: boolean, structures: boolean, bonusChest: boolean }
++
++/** The Orthros version (its manifest) whose client this page is: /ports/minecraft/<manifest>/app/… */
++const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
++const api = `/api/minecraft/${encodeURIComponent(manifestId)}/worlds`
++
++export const serverWorldsState = proxy({
++  /** null: not known yet; false: none here (a guest, a version without them, Orthros unreachable) */
++  available: null as null | boolean,
++  /** the client version that joins them (their server's protocol) */
++  clientVersion: '',
++})
++
++// the game's own texts (its en_us and fr_fr of the same version) where it has them, Orthros' own otherwise
++const EN = {
++  tabServer: 'Your worlds (Orthros)', tabBrowser: 'In this browser', group: 'Minecraft %s · kept with your Orthros account',
++  create: 'Create New World', worldName: 'World Name', newWorld: 'New World', gameMode: 'Game Mode', survival: 'Survival', hardcore: 'Hardcore', creative: 'Creative',
++  survivalInfo: 'Explore a mysterious world where you build, collect, craft, and fight monsters.', hardcoreInfo: "Survival Mode locked to 'Hard' difficulty. You can't respawn if you die.",
++  creativeInfo: "Create, build, and explore without limits. You can fly, have endless materials, and can't be hurt by monsters.",
++  difficulty: 'Difficulty', peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard', allowCommands: 'Allow Commands', allowCommandsInfo: 'Commands like /gamemode, /experience',
++  on: 'ON', off: 'OFF', mapType: 'World Type', 'type.normal': 'Default', 'type.flat': 'Superflat', 'type.large_biomes': 'Large Biomes', 'type.amplified': 'AMPLIFIED',
++  seed: 'Seed for the world generator', seedInfo: 'Leave blank for a random seed', structures: 'Generate Structures', bonusChest: 'Bonus Chest', cancel: 'Cancel',
++  deleteQuestion: 'Are you sure you want to delete this world?', deleteWarning: "'%s' will be lost forever! (A long time!)", rename: 'World Name',
++  'mode.survival': 'Survival Mode', 'mode.hardcore': 'Hardcore Mode', 'mode.creative': 'Creative Mode', version: 'Version:',
++  returnToMenu: 'Save and Quit to Title', savingLevel: 'Saving world', preparing: 'Preparing spawn area: %s%%', connecting: 'Connecting to the server...',
++  'error.full': 'Too many worlds are being played on Orthros right now: try again in a few minutes, or play in this browser.',
++  'error.memory': "Orthros' server is short of memory right now: try again in a few minutes, or play in this browser.",
++  'error.start': "The world's server could not start.", 'error.offline': "Orthros' worlds cannot be reached right now: play in this browser meanwhile.",
++  'error.many': 'Your account keeps as many worlds as it may: delete one first.', 'error.quota': 'Your worlds fill the space of your account: delete one first.',
++  'error.name': 'Choose your name on the Orthros page first.', 'error.worldName': 'This world name cannot be used: at most 64 characters, no control characters.', 'error.wait': 'Too many tries: wait a moment.', 'error.signin': 'Sign in to Orthros to keep your worlds there.',
++}
++const FR: typeof EN = {
++  tabServer: 'Tes mondes (Orthros)', tabBrowser: 'Dans ce navigateur', group: 'Minecraft %s · gardés avec ton compte Orthros',
++  create: 'Créer un nouveau monde', worldName: 'Nom du monde', newWorld: 'Nouveau monde', gameMode: 'Mode de jeu', survival: 'Survie', hardcore: 'Hardcore', creative: 'Créatif',
++  survivalInfo: 'Explorez un monde mystérieux où vous pouvez construire, collecter, fabriquer et combattre des monstres.',
++  hardcoreInfo: 'Identique au mode Survie, mais verrouillé sur la difficulté "Difficile". Vous ne pouvez pas réapparaître si vous mourez.',
++  creativeInfo: 'Créez, construisez et explorez sans limites. Vous pouvez voler, avoir des ressources illimitées et vous ne recevez pas de dégâts.',
++  difficulty: 'Difficulté', peaceful: 'Paisible', easy: 'Facile', normal: 'Normale', hard: 'Difficile', allowCommands: 'Commandes', allowCommandsInfo: 'Des commandes telles que /gamemode ou /experience.',
++  on: 'Oui', off: 'Non', mapType: 'Type', 'type.normal': 'Par défaut', 'type.flat': 'Monde plat', 'type.large_biomes': 'Biomes vastes', 'type.amplified': 'Amplifié',
++  seed: 'Graine pour la génération du monde', seedInfo: 'Laisser vide pour une génération aléatoire', structures: 'Structures', bonusChest: 'Coffre bonus', cancel: 'Annuler',
++  deleteQuestion: 'Voulez-vous vraiment supprimer ce monde ?', deleteWarning: '"%s" sera perdu pour toujours ! (Très longtemps !)', rename: 'Nom du monde',
++  'mode.survival': 'Mode Survie', 'mode.hardcore': 'Mode Hardcore', 'mode.creative': 'Mode Créatif', version: 'Version :',
++  returnToMenu: 'Sauvegarder et quitter la partie', savingLevel: 'Sauvegarde du monde...', preparing: "Préparation de la zone d'apparition : %s %%", connecting: 'Connexion au serveur...',
++  'error.full': 'Trop de mondes sont en cours de jeu sur Orthros : réessaie dans quelques minutes, ou joue dans ce navigateur.',
++  'error.memory': 'Le serveur d’Orthros manque de mémoire en ce moment : réessaie dans quelques minutes, ou joue dans ce navigateur.',
++  'error.start': 'Le serveur du monde n’a pas pu démarrer.', 'error.offline': 'Les mondes d’Orthros sont injoignables en ce moment : joue dans ce navigateur en attendant.',
++  'error.many': 'Ton compte garde déjà autant de mondes qu’il peut : supprimes-en un d’abord.', 'error.quota': 'Tes mondes remplissent la place de ton compte : supprimes-en un d’abord.',
++  'error.name': 'Choisis d’abord ton pseudo sur la page d’Orthros.', 'error.worldName': 'Ce nom de monde ne convient pas : 64 caractères au plus, sans caractère de contrôle.', 'error.wait': 'Trop d’essais : attends un instant.', 'error.signin': 'Connecte-toi à Orthros pour y garder tes mondes.',
++}
++/** A text of these screens in the player's language (the client's own setting), formatted as the game's (Java's String.format): `%s` is `arg`, `%%` a percent sign. */
++export const tr = (key: keyof typeof EN, arg?: string | number) => {
++  const text = (/^fr/i.test(getAppLanguage() ?? '') ? FR : EN)[key]
++  return text.replace(/%([%s])/g, (_, c: string) => (c === '%' ? '%' : String(arg ?? '')))
++}
++/** What a refusal means for the player. */
++export const errorText = (error: string | undefined) => (error && `error.${error}` in EN ? tr(`error.${error}` as keyof typeof EN) : `${tr('error.start')} (${error ?? '?'})`)
++
++const call = async (method: string, path = '', body?: unknown) => {
++  const res = await fetch(`${api}${path}`, {
++    method,
++    cache: 'no-store',
++    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
++    body: body === undefined ? undefined : JSON.stringify(body),
++  })
++  const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
++  return { status: res.status, ...out }
++}
++
++/** The account's worlds, or null when it has none here (and the reason the list cannot be shown: `error`). */
++export const listServerWorlds = async (): Promise<{ worlds: ServerWorld[] | null, error?: string }> => {
++  try {
++    const out = await call('GET')
++    if (out.status === 200 && Array.isArray(out.worlds)) {
++      serverWorldsState.available = true
++      serverWorldsState.clientVersion = out.clientVersion
++      return { worlds: out.worlds }
++    }
++    // (a guest, a version without private worlds, a game not in the library: this browser's single player only)
++    if ([401, 403, 404].includes(out.status)) serverWorldsState.available = false
++    return { worlds: null, error: out.error ?? `HTTP ${out.status}` }
++  } catch (err) {
++    return { worlds: null, error: 'offline' }
++  }
++}
++
++let asking: Promise<boolean | null> | null = null
++/**
++ * Whether the private worlds are this player's: asked at the start (the list opens on them then), and again while it is
++ * not known (Orthros could not be reached: `available` null).
++ */
++export const serverWorldsAvailable = async () => {
++  if (serverWorldsState.available !== null) return serverWorldsState.available
++  asking ??= listServerWorlds().then(() => serverWorldsState.available).finally(() => { asking = null })
++  return asking
++}
++void serverWorldsAvailable()
++
++/**
++ * The private world this session plays (its id), or null: read from the address the session joined — a world's,
++ * `w-<id>.<manifest>:443`, playServerWorld's —, so a Reconnect (a reload with the same address) keeps it, and any other
++ * session after it in the page (a server, a world of this browser) is none.
++ */
++export const currentServerWorld = () => {
++  const options = lastConnectOptions.value
++  const match = /^w-([\da-f]{12})\.(.+):\d+$/.exec(options?.server ?? '')
++  return match && match[2] === manifestId && !options?.singleplayer ? match[1] : null
++}
++
++export const createServerWorld = async (world: NewServerWorld) => call('POST', '', world)
++export const deleteServerWorld = async (id: string) => call('DELETE', `/${id}`)
++export const renameServerWorld = async (id: string, name: string) => call('PATCH', `/${id}`, { name })
++export const exportServerWorld = (id: string) => {
++  const a = document.createElement('a')
++  a.href = `${api}/${id}/export`
++  a.download = ''
++  a.click()
++}
++
++/** The game's pause menu, in a private world: its ticks frozen while it is open, as single player pauses. */
++export const pauseServerWorld = (id: string, paused: boolean) => {
++  void call('POST', `/${id}/pause`, { paused }).catch(() => {})
++}
++
++/** Leaving a private world ("Save and Quit to Title", the death screen's "Title Screen"): it is saved, then stopped soon by Orthros unless joined again. Nothing elsewhere. */
++export const saveServerWorld = async () => {
++  const id = currentServerWorld()
++  if (!id) return
++  setLoadingScreenStatus(tr('savingLevel'))
++  // (10 s at most: Orthros unreachable must not keep the player in; the world is saved when it stops anyway)
++  await Promise.race([call('POST', `/${id}/save`, { quit: true }).catch(() => {}), new Promise(resolve => { setTimeout(resolve, 10_000) })])
++}
++
++let playing = false
++/**
++ * A world played: its server started by Orthros (the loading screen follows it: the game's "Preparing spawn area"),
++ * then joined as a server, through Orthros' gateway, at the world's address.
++ */
++export const playServerWorld = async (world: { id: string, name: string }) => {
++  if (playing) return
++  playing = true
++  try {
++    setLoadingScreenStatus(tr('preparing', 0))
++    let out = await call('POST', `/${world.id}/play`)
++    if (out.status !== 200 && out.status !== 202) throw new Error(errorText(out.error))
++    // (its server's start: a few seconds, longer on a world's first start)
++    const until = Date.now() + 5 * 60_000
++    while (out.world?.state !== 'running') {
++      if (out.world?.state === 'failed' || out.world?.error || out.status >= 400 || Date.now() > until) throw new Error(errorText(out.world?.error ?? out.error ?? 'start'))
++      setLoadingScreenStatus(tr('preparing', out.world?.progress ?? 0))
++      // eslint-disable-next-line no-await-in-loop
++      await new Promise(resolve => { setTimeout(resolve, 1000) })
++      // eslint-disable-next-line no-await-in-loop
++      out = await call('GET', `/${world.id}`)
++    }
++    setLoadingScreenStatus(tr('connecting'))
++    const connectOptions: ConnectOptions = {
++      username: getCurrentUsername() || '',
++      server: `w-${world.id}.${manifestId}:443`,
++      proxy: getConnectProxy(),
++      botVersion: serverWorldsState.clientVersion || undefined,
++      ignoreQs: true,
++      saveServerToHistory: false,
++    }
++    window.dispatchEvent(new CustomEvent('connect', { detail: connectOptions }))
++  } catch (err) {
++    setLoadingScreenStatus(err.message, true)
++  } finally {
++    playing = false
++  }
++}
+diff --git a/src/react/CreateServerWorld.tsx b/src/react/CreateServerWorld.tsx
+new file mode 100644
+index 0000000..ece4222
+--- /dev/null
++++ b/src/react/CreateServerWorld.tsx
+@@ -0,0 +1,77 @@
++// Orthros: the game's "Create New World" for a private world on Orthros' server (orthrosWorlds.ts): the game's own
++// options — name, game mode (survival, hardcore, creative), difficulty, commands, world type, seed, structures, bonus
++// chest —, its defaults (commands with creative, hard and no commands in hardcore), its texts.
++import { useState } from 'react'
++import { hideCurrentModal } from '../globalState'
++import { createServerWorld, errorText, playServerWorld, tr } from '../orthrosWorlds'
++import Screen from './Screen'
++import Button from './Button'
++import Input from './Input'
++
++const MODES = ['survival', 'hardcore', 'creative'] as const
++const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const
++const TYPES = ['normal', 'flat', 'large_biomes', 'amplified'] as const
++const next = <T, >(list: readonly T[], value: T) => list[(list.indexOf(value) + 1) % list.length]
++
++export default ({ onCancel }: { onCancel: () => void }) => {
++  const [name, setName] = useState(tr('newWorld'))
++  const [gameMode, setGameMode] = useState<typeof MODES[number]>('survival')
++  const [difficulty, setDifficulty] = useState<typeof DIFFICULTIES[number]>('normal')
++  // (commands follow the game mode until the player sets them, as in the game)
++  const [cheatsSet, setCheats] = useState<boolean | null>(null)
++  const [type, setType] = useState<typeof TYPES[number]>('normal')
++  const [seed, setSeed] = useState('')
++  const [structures, setStructures] = useState(true)
++  const [bonusChest, setBonusChest] = useState(false)
++  const [error, setError] = useState('')
++  const [busy, setBusy] = useState(false)
++  const hardcore = gameMode === 'hardcore'
++  const cheats = hardcore ? false : cheatsSet ?? gameMode === 'creative'
++  const fr = tr('on') === 'Oui'
++  const row = (label: string, value: string) => `${label}${fr ? ' : ' : ': '}${value}`
++
++  const create = async () => {
++    if (!name.trim() || busy) return
++    setBusy(true)
++    setError('')
++    try {
++      const out = await createServerWorld({ name: name.trim(), seed, type, gameMode, difficulty: hardcore ? 'hard' : difficulty, cheats, structures, bonusChest: bonusChest && !hardcore })
++      if (out.error || !out.world) {
++        setError(errorText(out.error))
++        return
++      }
++      hideCurrentModal()
++      await playServerWorld(out.world)
++    } catch {
++      setError(errorText('offline'))
++    } finally {
++      setBusy(false)
++    }
++  }
++
++  return <Screen title={tr('create')} backdrop='dirt'>
++    <form style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} onSubmit={(e) => { e.preventDefault(); void create() }}>
++      <span className='muted' style={{ fontSize: 9 }}>{tr('worldName')}</span>
++      <Input autoFocus value={name} maxLength={64} onChange={({ target: { value } }) => setName(value)} placeholder={tr('worldName')} />
++      <button type='submit' style={{ display: 'none' }} />
++    </form>
++    <Button style={{ width: 310 }} onClick={() => setGameMode(next(MODES, gameMode))}>{row(tr('gameMode'), tr(gameMode))}</Button>
++    <div className='muted' style={{ fontSize: 8, maxWidth: 310, textAlign: 'center' }}>{tr(`${gameMode}Info`)}</div>
++    <div style={{ display: 'flex' }}>
++      <Button style={{ width: 150 }} disabled={hardcore} onClick={() => setDifficulty(next(DIFFICULTIES, difficulty))}>{row(tr('difficulty'), tr(hardcore ? 'hard' : difficulty))}</Button>
++      <Button style={{ width: 150 }} disabled={hardcore} title={tr('allowCommandsInfo')} onClick={() => setCheats(!cheats)}>{row(tr('allowCommands'), tr(cheats ? 'on' : 'off'))}</Button>
++    </div>
++    <div style={{ display: 'flex' }}>
++      <Button style={{ width: 150 }} onClick={() => setType(next(TYPES, type))}>{row(tr('mapType'), tr(`type.${type}`))}</Button>
++      <Button style={{ width: 150 }} onClick={() => setStructures(!structures)}>{row(tr('structures'), tr(structures ? 'on' : 'off'))}</Button>
++    </div>
++    <Button style={{ width: 150 }} disabled={hardcore} onClick={() => setBonusChest(!bonusChest)}>{row(tr('bonusChest'), tr(bonusChest && !hardcore ? 'on' : 'off'))}</Button>
++    <span className='muted' style={{ fontSize: 9 }}>{tr('seed')}</span>
++    <Input value={seed} maxLength={64} spellCheck={false} onChange={({ target: { value } }) => setSeed(value)} placeholder={tr('seedInfo')} />
++    {error && <div style={{ fontSize: 8, color: '#ff8a8a', maxWidth: 310, textAlign: 'center' }}>{error}</div>}
++    <div style={{ display: 'flex' }}>
++      <Button style={{ width: 150 }} disabled={!name.trim() || busy} onClick={() => { void create() }}><b>{tr('create')}</b></Button>
++      <Button style={{ width: 150 }} onClick={onCancel}>{tr('cancel')}</Button>
++    </div>
++  </Screen>
++}
+diff --git a/src/react/CreateWorldProvider.tsx b/src/react/CreateWorldProvider.tsx
+index a4e1d0c..0aa515e 100644
+--- a/src/react/CreateWorldProvider.tsx
++++ b/src/react/CreateWorldProvider.tsx
+@@ -6,12 +6,15 @@ import { mkdirRecursive, uniqueFileNameFromWorldName } from '../browserfs'
+ import supportedVersions, { FORBIDDEN_VERSION_THRESHOLD_SINGLEPLAYER, versionToNumber } from '../supportedVersions.mjs'
+ import { getServerPlugin } from '../clientMods'
+ import CreateWorld, { WorldCustomize, creatingWorldState } from './CreateWorld'
+-import { getWorldsPath, setHasLocalWorlds } from './SingleplayerProvider'
++import { getWorldsPath, selectedWorldsProvider, setHasLocalWorlds } from './SingleplayerProvider'
+ import { useIsModalActive } from './utilsApp'
++import CreateServerWorld from './CreateServerWorld'
+ 
+ export default () => {
+   const activeCreate = useIsModalActive('create-world')
+   const activeCustomize = useIsModalActive('customize-world')
++  // Orthros: a private world on Orthros' server (the list showed those): the game's own world creation
++  if (activeCreate && selectedWorldsProvider() === 'orthros') return <CreateServerWorld onCancel={() => hideCurrentModal()} />
+   if (activeCreate) {
+     const forbiddenThresholdNum = versionToNumber(FORBIDDEN_VERSION_THRESHOLD_SINGLEPLAYER)
+     const filteredVersions = supportedVersions.filter(x => {
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 6df125c..ff89ab5 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -27,6 +27,7 @@ import { downloadPacketsReplay, packetsRecordingState } from '../packetsReplay/p
+ import { options } from '../optionsStorage'
+ import { joinVoiceChat, leaveVoiceChat } from '../voice/voiceChat'
+ import { openEmailBugReport, openGithubBugReport } from '../bugReport'
++import { currentServerWorld, pauseServerWorld, tr } from '../orthrosWorlds'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+ import Button from './Button'
+@@ -168,6 +169,15 @@ export default () => {
+   const { displayRecordButton: displayPacketsButtons } = useSnapshot(options)
+   const { appConfig } = useSnapshot(miscUiState)
+   const { active: voiceActive, serverSupportsVoice, isJoining: voiceJoining } = useSnapshot(voiceChatStatus)
++  // Orthros: in a private world (Orthros' server, orthrosWorlds.ts) the game pauses while its menu is open — the
++  // options opened from it included —, as single player does, and its quit button is the game's "Save and Quit to
++  // Title" (disconnect saves it first); the world is the session's, while it is loaded
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const serverWorld = gameLoaded ? currentServerWorld() : null
++  const pauseMenuOpen = activeModalStackSnap.some(m => m.reactType === 'pause-screen')
++  useEffect(() => {
++    if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen)
++  }, [pauseMenuOpen, serverWorld])
+ 
+   const handlePointerLockChange = () => {
+     if (!pointerLock.hasPointerLock && activeModalStack.length === 0) {
+@@ -362,7 +372,7 @@ export default () => {
+       )}
+       {!lockConnect && <>
+         <Button className="button" style={{ width: '204px' }} onClick={disconnect}>
+-          {fsState.inMemorySave && !fsState.syncFs && !fsState.isReadonly ? 'Save & Quit' : 'Disconnect & Reset'}
++          {serverWorld ? tr('returnToMenu') : fsState.inMemorySave && !fsState.syncFs && !fsState.isReadonly ? 'Save & Quit' : 'Disconnect & Reset'}
+         </Button>
+       </>}
+     </div>
+diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
+index bb91b5c..92edb3c 100644
+--- a/src/react/Singleplayer.tsx
++++ b/src/react/Singleplayer.tsx
+@@ -142,6 +142,8 @@ interface Props {
+   secondRowStyles?: React.CSSProperties
+   lockedEditing?: boolean
+   retriggerFocusCounter?: number
++  /** Orthros: worlds that can be renamed (Edit) — the private worlds */
++  editable?: boolean
+ }
+ 
+ const SingleplayerBase = ({
+@@ -167,7 +169,8 @@ const SingleplayerBase = ({
+   setListHovered,
+   secondRowStyles,
+   lockedEditing,
+-  retriggerFocusCounter
++  retriggerFocusCounter,
++  editable
+ }: Props) => {
+   const containerRef = useRef<any>()
+   const firstButton = useRef<HTMLButtonElement>(null)
+@@ -322,7 +325,7 @@ const SingleplayerBase = ({
+           <Button style={{ width: 100 }} disabled={!focusedWorld || lockedEditing} onClick={() => onWorldAction('delete', focusedWorld)}>Delete</Button>
+           {serversLayout ?
+             <Button style={{ width: 100 }} onClick={() => onGeneralAction('create')} disabled={lockedEditing}>Add</Button> :
+-            <Button style={{ width: 100 }} onClick={() => onWorldAction('edit', focusedWorld)} disabled>Edit</Button>}
++            <Button style={{ width: 100 }} onClick={() => onWorldAction('edit', focusedWorld)} disabled={!editable || !focusedWorld}>Edit</Button>}
+           <Button style={{ width: 100 }} onClick={() => onGeneralAction('cancel')}>Cancel</Button>
+         </div>
+       </div>
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index d2bff2b..369cde0 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -11,14 +11,26 @@ import Singleplayer, { WorldProps } from './Singleplayer'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+ import Input from './Input'
++import { deleteServerWorld, errorText, exportServerWorld, listServerWorlds, playServerWorld, renameServerWorld, serverWorldsAvailable, serverWorldsState, tr } from '../orthrosWorlds'
+ 
+ const worldsProxy = proxy({
+   value: null as null | WorldProps[],
+   brokenWorlds: [] as string[],
+-  selectedProvider: 'local' as const,
++  // Orthros: 'orthros' — the signed-in player's private worlds on the game's own server (orthrosWorlds.ts) —, else
++  // 'local', this browser's worlds (the client's own single player)
++  selectedProvider: 'local' as 'local' | 'orthros',
+   error: '',
+ })
+ 
++// Orthros: the list opens on the private worlds when the player has them (known at the start, or once Orthros answers;
++// asked once the app's modules have all started: orthrosWorlds may start after this one)
++const openOnServerWorlds = async () => {
++  if (await serverWorldsAvailable()) worldsProxy.selectedProvider = 'orthros'
++}
++void Promise.resolve().then(openOnServerWorlds)
++/** the worlds shown now: 'orthros' (private worlds on Orthros' server) or 'local' (this browser) */
++export const selectedWorldsProvider = () => worldsProxy.selectedProvider
++
+ export const getWorldsPath = () => {
+   return '/data/worlds'
+ }
+@@ -29,6 +41,12 @@ const providersEnableFeatures = {
+     delete: true,
+     export: true,
+     icon: true
++  },
++  orthros: {
++    calculateSize: true,
++    delete: true,
++    export: true,
++    icon: false
+   }
+ }
+ 
+@@ -41,9 +59,20 @@ export const setHasLocalWorlds = (has: boolean) => {
+   } catch {}
+ }
+ 
++/** Orthros: whether this browser keeps no world of its own — the flag above, else its folder read (a few hundred ms on a slow CPU) */
++const noBrowserWorlds = async () => {
++  try {
++    const flag = localStorage.getItem(LOCAL_WORLDS_FLAG)
++    if (flag) return flag === '0'
++  } catch {}
++  return (await fs.promises.readdir(getWorldsPath()).catch(() => [] as string[])).length === 0
++}
++
+ /** true only when the last read of the local worlds found none (unknown = false: the list opens and switches to Create World itself) */
+ export const knownNoLocalWorlds = () => {
+-  if (worldsProxy.selectedProvider !== 'local') return false
++  // (Orthros: and only for a player known to have no private worlds — none offered, or not signed in; else the list, whose tabs
++  // lead to them even after a look at the empty browser tab, or once availability is known)
++  if (worldsProxy.selectedProvider !== 'local' || serverWorldsState.available !== false) return false
+   try {
+     return localStorage.getItem(LOCAL_WORLDS_FLAG) === '0'
+   } catch {
+@@ -61,6 +90,27 @@ export const readWorlds = (abortController: AbortController) => {
+       worldsProxy.value = null
+       const worldsPath = getWorldsPath()
+       const provider = worldsProxy.selectedProvider
++      if (provider === 'orthros') {
++        const { worlds, error } = await listServerWorlds()
++        if (abortController.signal.aborted) return
++        if (!worlds) {
++          // (no longer this player's — signed out meanwhile —: this browser's worlds, the tabs gone)
++          if (serverWorldsState.available === false) worldsProxy.selectedProvider = 'local'
++          else worldsProxy.error = errorText(error)
++          return
++        }
++        const modeKey = { survival: 'mode.survival', hardcore: 'mode.hardcore', creative: 'mode.creative' } as const
++        worldsProxy.value = worlds.map(world => ({
++          name: world.id,
++          title: world.name,
++          lastPlayed: world.lastPlayed ?? world.created,
++          // (as the game's list: the mode, the version)
++          detail: `${tr(modeKey[world.gameMode] ?? 'mode.survival')}, ${tr('version')} ${world.version}`,
++          size: world.size,
++          group: tr('group', world.version),
++        }))
++        return
++      }
+ 
+       const worlds = await fs.promises.readdir(worldsPath)
+ 
+@@ -159,12 +209,35 @@ const Inner = () => {
+       return
+     }
+     if (!sawWorldsLoading.current || openedCreateWorld.current) return
+-    if (selectedProvider !== 'local' || worlds.length > 0 || error || brokenWorlds.length > 0) return
+-    openedCreateWorld.current = true
+-    hideCurrentModal()
+-    showModal({ reactType: 'create-world' })
++    if ((selectedProvider !== 'local' && selectedProvider !== 'orthros') || worlds.length > 0 || error || brokenWorlds.length > 0) return
++    let left = false
++    void (async () => {
++      // Orthros: beside the private worlds (a signed-in player: both tabs), only on them, and only when this browser
++      // has no world either — the tabs are the way to the other list, and to playing here when Orthros cannot start a
++      // world now
++      if (await serverWorldsAvailable() && (selectedProvider !== 'orthros' || !await noBrowserWorlds())) return
++      if (left || openedCreateWorld.current) return
++      openedCreateWorld.current = true
++      hideCurrentModal()
++      showModal({ reactType: 'create-world' })
++    })()
++    return () => {
++      left = true
++    }
+   }, [worlds, selectedProvider, error, brokenWorlds])
+ 
++  // Orthros: whether the private worlds are this player's, asked again while it is not known (Orthros was unreachable); the
++  // list opens on them, not on this browser's tab left selected by an earlier visit, when this browser keeps no world
++  useEffect(() => {
++    if (serverWorldsState.available === null) {
++      void openOnServerWorlds()
++    } else if (serverWorldsState.available && worldsProxy.selectedProvider === 'local') {
++      void noBrowserWorlds().then(none => {
++        if (none && serverWorldsState.available && worldsProxy.selectedProvider === 'local') worldsProxy.selectedProvider = 'orthros'
++      })
++    }
++  }, [])
++
+   useEffect(() => {
+     (async () => {
+       if (selectedProvider === 'local' && !(await fs.promises.stat('/data/worlds').catch(() => false))) {
+@@ -179,12 +252,16 @@ const Inner = () => {
+     }
+   }, [selectedProvider])
+ 
++  const { available: serverWorlds } = useSnapshot(serverWorldsState)
+   return <Singleplayer
+     error={error}
+     // providers={{
+     //   local: 'Local',
+     //   google: 'Google Drive',
+     // }}
++    // Orthros: the private worlds beside this browser's, for a signed-in player
++    providers={serverWorlds ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
++    editable={selectedProvider === 'orthros'}
+     worldData={worlds}
+     activeProvider={selectedProvider}
+     setActiveProvider={(provider) => {
+@@ -201,6 +278,27 @@ const Inner = () => {
+     }}
+     warningActionLabel='Remove broken worlds'
+     onWorldAction={async (action, worldName) => {
++      if (worldsProxy.selectedProvider === 'orthros') {
++        const world = worldsProxy.value?.find(w => w.name === worldName)
++        if (!world) return
++        if (action === 'load') await playServerWorld({ id: world.name, name: world.title })
++        if (action === 'delete') {
++          if (!confirm(`${tr('deleteQuestion')}\n${tr('deleteWarning', world.title)}`)) return
++          const out = await deleteServerWorld(world.name)
++          if (out.error) alert(errorText(out.error))
++          readWorlds(readWorldsAbortController.current)
++        }
++        if (action === 'export') exportServerWorld(world.name)
++        if (action === 'edit') {
++          // (the game's field takes 64 characters at most)
++          const name = prompt(tr('rename'), world.title)?.trim().slice(0, 64).trim()
++          if (!name || name === world.title) return
++          const out = await renameServerWorld(world.name, name)
++          if (out.error) alert(errorText(out.error))
++          readWorlds(readWorldsAbortController.current)
++        }
++        return
++      }
+       const worldPath = `${getWorldsPath()}/${worldName}`
+       if (action === 'load') {
+         setLoadingScreenStatus(`Starting loading world ${worldName}`)

@@ -1,0 +1,345 @@
+diff --git a/src/controls.ts b/src/controls.ts
+index 19c4440..c44a64e 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -15,6 +15,7 @@ import { toggleVisualEffectsPanel } from './visualEffectsPanel'
+ import { options } from './optionsStorage'
+ import { openPlayerInventory } from './inventoryWindows'
+ import { chatInputValueGlobal } from './react/Chat'
++import { requestWakeUp } from './react/BedTime'
+ import { fsState } from './loadSave'
+ import { customCommandsConfig } from './customCommands'
+ import type { CustomCommand } from './react/KeybindingsCustom'
+@@ -1055,6 +1056,11 @@ addEventListener('mousedown', async (e) => {
+ 
+ window.addEventListener('keydown', (e) => {
+   if (e.code !== 'Escape') return
++  // (vanilla's in-bed screen: Esc asks the server to wake the player, the screen closes when it does)
++  if (activeModalStack.at(-1)?.reactType === 'bed') {
++    requestWakeUp()
++    return
++  }
+   if (!activeModalStack.length) {
+     getThreeJsRendererMethods()?.onPageInteraction()
+   }
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index d88ccfb..8b9126a 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -1,8 +1,9 @@
+ import { createMouse } from 'mineflayer-mouse'
++import { directionToVector } from 'mineflayer-mouse/dist/blockPlacePrediction'
+ import { Bot } from 'mineflayer'
+ import { Block } from 'prismarine-block'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+-import { isGameActive, showModal } from '../../globalState'
++import { isGameActive } from '../../globalState'
+ 
+ import { isCypress } from '../../standaloneUtils'
+ import { playerState } from '../playerState'
+@@ -51,6 +52,17 @@ export default (bot: Bot) => {
+     preventVehicleInteraction: false,
+     // vanilla mines in the air too (5x slower, which bot.digTime already applies; instant blocks like fire stay instant)
+     allowInAirMining: true,
++    // a bed is used as any block (use_item_on): the server sets the spawn point, refuses, puts to sleep or explodes it
++    // (mineflayer-mouse's own handler called bot.sleep(), which sends nothing by day; the in-bed screen: BedTime.tsx).
++    // The use is the whole click, as in the game, where a bed always consumes it: no item used, nothing in the off hand.
++    blockInteractionHandlers: {
++      bed: {
++        test: (block) => block.name === 'bed' || block.name.endsWith('_bed'),
++        handle (block, bot) {
++          void bot.mouse.placeBlock(block, directionToVector[block['face']], block['intersect'].minus(block.position), false).catch(() => {})
++        },
++      },
++    },
+   }))
+   vanillaEntityInteraction(bot)
+ 
+@@ -65,10 +77,6 @@ const otherListeners = (bot: Bot) => {
+     customEvents.emit('digStart')
+   })
+ 
+-  bot.on('goingToSleep', () => {
+-    showModal({ reactType: 'bed' })
+-  })
+-
+   bot.on('botArmSwingStart', (hand) => {
+     getThreeJsRendererMethods()?.changeHandSwingingState(true, hand === 'left')
+   })
+diff --git a/src/react/BedTime.css b/src/react/BedTime.css
+new file mode 100644
+index 0000000..f96ad60
+--- /dev/null
++++ b/src/react/BedTime.css
+@@ -0,0 +1,25 @@
++/* vanilla's sleep overlay (Gui.renderSleepOverlay) is drawn over the hotbar, the bars and the crosshair, under the chat,
++   the titles and action bar, and the scoreboard */
++.sleep-fade-overlay {
++  position: fixed;
++  inset: 0;
++  z-index: 0;
++  pointer-events: none;
++}
++
++body.sleep-fade div.chat-wrapper,
++body.sleep-fade .title-container,
++body.sleep-fade .scoreboard-container {
++  z-index: 1;
++}
++
++/* InBedChatScreen's "Leave Bed": 200 x 20, centred, 40 from the bottom of the screen (its chat line under it) */
++.in-bed-screen {
++  position: fixed;
++  left: 0;
++  right: 0;
++  bottom: 20px;
++  display: flex;
++  justify-content: center;
++  z-index: 2;
++}
+diff --git a/src/react/BedTime.tsx b/src/react/BedTime.tsx
+index 61e9b14..210a83d 100644
+--- a/src/react/BedTime.tsx
++++ b/src/react/BedTime.tsx
+@@ -1,24 +1,167 @@
+-import { hideCurrentModal } from '../globalState'
++import { useEffect } from 'react'
++import { proxy, subscribe, useSnapshot } from 'valtio'
++import { activeModalStack, hideModal, miscUiState, showModal } from '../globalState'
+ import Button from './Button'
++import { chatInputValueGlobal } from './Chat'
+ import { useIsModalActive } from './utilsApp'
++import './BedTime.css'
++
++// Beds as the game has them. A click on a bed is the ordinary use of a block (mouse.ts): the server decides — spawn
++// point, refusal in the action bar, sleep, explosion — and tells the player he sleeps (his entity's sleeping_pos) or
++// wakes (the wake-up animation, or sleeping_pos cleared). As vanilla's Minecraft.tick: while he sleeps and no other
++// screen is open, the in-bed screen (InBedChatScreen) — the chat, and "Leave Bed" asking the server to wake him (Esc
++// too, controls.ts); it closes when he wakes, the chat staying open if a line was being typed. And Gui's sleep overlay:
++// #101020 from 0 to 220/255 over 100 ticks while asleep, gone in 10 once awake (Player.sleepCounter).
++
++export const bedState = proxy({
++  /** vanilla's Player.isSleeping(): what the server last said */
++  sleeping: false,
++  /** vanilla's Player.sleepCounter: up to 100 while asleep; 100 at the wake-up, then 101 to 109, then 0 */
++  sleepTimer: 0,
++})
++
++/** vanilla's InBedChatScreen.sendWakeUp: the server wakes the player (the screen stays until it does) */
++export const requestWakeUp = () => {
++  if (!bot?.entity) return
++  try {
++    bot._client.write('entity_action', { entityId: bot.entity.id, actionId: 'stop_sleeping' as unknown as number, jumpBoost: 0 })
++  } catch (err) {
++    console.warn('stop_sleeping', err)
++  }
++}
++
++/** the sleep overlay's opacity (of 255) for a sleep counter, as Gui.renderSleepOverlay */
++export const sleepOverlayAlpha = (sleepTimer: number) => {
++  if (sleepTimer <= 0) return 0
++  let g = sleepTimer / 100
++  if (g > 1) g = 1 - (sleepTimer - 100) / 10
++  return Math.max(0, Math.trunc(220 * g))
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  bedState.sleeping = false
++  bedState.sleepTimer = 0
++  let ticks = 0
++  /** the tick the in-bed screen was closed another way than Leave Bed or Esc (the server answers before it reopens) */
++  let closedAt = Number.NEGATIVE_INFINITY
++
++  const bedOpen = () => activeModalStack.some(m => m.reactType === 'bed')
++
++  /** Minecraft.tick: the in-bed screen opens while the player sleeps and no screen is open */
++  const openIfFree = () => {
++    if (!bedState.sleeping || activeModalStack.length || !miscUiState.gameLoaded || ticks - closedAt < 20) return
++    showModal({ reactType: 'bed' })
++  }
++
++  /** InBedChatScreen.onPlayerWokeUp: closed — the chat kept open with the line being typed, if any */
++  const wokeUp = () => {
++    if (!bedOpen()) return
++    const onTop = activeModalStack.at(-1)?.reactType === 'bed'
++    const typed = onTop ? (document.getElementById('chatinput') as HTMLInputElement | null)?.value ?? '' : ''
++    hideModal({ reactType: 'bed' }, undefined, { force: true })
++    if (typed) {
++      chatInputValueGlobal.value = typed
++      showModal({ reactType: 'chat' })
++    }
++  }
++
++  const setSleeping = (sleeping: boolean) => {
++    if (bedState.sleeping === sleeping) return
++    bedState.sleeping = sleeping
++    if (sleeping) {
++      closedAt = Number.NEGATIVE_INFINITY
++      openIfFree()
++    } else {
++      wokeUp()
++    }
++  }
++
++  // (mineflayer: the player's pose or sleeping_pos — older versions' use_bed packet —, and the wake-up animation)
++  bot.on('sleep', () => setSleeping(true))
++  bot.on('wake', () => {
++    // (Player.stopSleepInBed(false, …): the overlay fades out from its darkest)
++    bedState.sleepTimer = 100
++    setSleeping(false)
++  })
++  // (the server also clears sleeping_pos without a wake-up animation: a sleeping player hurt)
++  bot._client.on('entity_metadata', (packet) => {
++    if (packet.entityId !== bot.entity?.id) return
++    const player = bot.registry?.entitiesByName?.player as { metadataKeys?: string[] } | undefined
++    const key = player?.metadataKeys?.indexOf('sleeping_pos') ?? -1
++    if (key < 0) return
++    const entry = (packet.metadata as Array<{ key: number, value: unknown }>).find(m => m.key === key)
++    if (entry) setSleeping(entry.value !== undefined && entry.value !== null)
++  })
++  bot.on('death', () => setSleeping(false))
++  bot.on('respawn', () => {
++    // (a new player: its counter at 0)
++    setSleeping(false)
++    bedState.sleepTimer = 0
++  })
++
++  const tick = () => {
++    ticks++
++    // Player.tick
++    if (bedState.sleeping) {
++      bedState.sleepTimer = Math.min(bedState.sleepTimer + 1, 100)
++    } else if (bedState.sleepTimer > 0) {
++      bedState.sleepTimer = bedState.sleepTimer + 1 >= 110 ? 0 : bedState.sleepTimer + 1
++    }
++    if (bedState.sleeping) openIfFree()
++    else wokeUp()
++  }
++  // (the game's ticks follow the clock, 20 a second: those a late timer missed are caught up, 10 at most at once, as
++  // Minecraft's timer does — mineflayer's physics drops them, and a busy page would fade out of step with the server)
++  let clock = performance.now()
++  bot.on('physicsTick', () => {
++    const now = performance.now()
++    let n = Math.floor((now - clock) / 50)
++    clock += n * 50
++    if (n > 10) {
++      n = 10
++      clock = now
++    }
++    for (let i = 0; i < n; i++) tick()
++  })
++
++  // InBedChatScreen.onClose: the screen closed another way (a gamepad's back, the chat's close button) asks the server
++  // to wake the player too
++  let wasOpen = false
++  const unsubscribe = subscribe(activeModalStack, () => {
++    const open = bedOpen()
++    if (wasOpen && !open && bedState.sleeping) {
++      closedAt = ticks
++      requestWakeUp()
++    }
++    wasOpen = open
++  })
++  bot.on('end', () => {
++    unsubscribe()
++    bedState.sleeping = false
++    bedState.sleepTimer = 0
++  })
++})
+ 
+ export default () => {
+   const isModalActive = useIsModalActive('bed')
++  const { sleepTimer } = useSnapshot(bedState)
++  const alpha = sleepOverlayAlpha(sleepTimer)
++  const fading = alpha > 0
++
++  useEffect(() => {
++    // (the chat, the titles and the scoreboard over the overlay, as the game draws them: BedTime.css)
++    document.body.classList.toggle('sleep-fade', fading)
++    return () => {
++      document.body.classList.remove('sleep-fade')
++    }
++  }, [fading])
++
++  const leaveBed = loadedData?.language?.['multiplayer.stopSleeping'] ?? 'Leave Bed'
+ 
+-  if (!isModalActive) return null
+-
+-  return <div style={{
+-    position: 'fixed',
+-    bottom: 0,
+-    left: 0,
+-    right: 0,
+-    display: 'flex',
+-    justifyContent: 'center',
+-  }}
+-  >
+-    <Button onClick={() => {
+-      void bot.wake()
+-      hideCurrentModal()
+-    }}>Cancel</Button>
+-  </div>
++  return <>
++    {fading && <div className='sleep-fade-overlay' style={{ backgroundColor: `rgba(16, 16, 32, ${alpha / 255})` }} />}
++    {isModalActive && <div className='in-bed-screen'>
++      <Button noTranslate onClick={requestWakeUp}>{leaveBed}</Button>
++    </div>}
++  </>
+ }
+diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
+index a85278a..160fa14 100644
+--- a/src/react/Chat.tsx
++++ b/src/react/Chat.tsx
+@@ -79,6 +79,8 @@ type Props = {
+   opacity?: number
+   opened?: boolean
+   onClose?: () => void
++  /** a line sent empties the input, the chat staying open (vanilla's in-bed chat screen) */
++  stayOpenOnSend?: boolean
+   sendMessage?: (message: string) => Promise<void> | void
+   fetchCompletionItems?: (triggerKind: 'implicit' | 'explicit', completeValue: string, fullValue: string, abortController?: AbortController) => Promise<string[] | void>
+   // width?: number
+@@ -104,6 +106,7 @@ const ChatBase = ({
+   opened,
+   sendMessage,
+   onClose,
++  stayOpenOnSend,
+   usingTouch,
+   allowSelection,
+   inputDisabled,
+@@ -653,7 +656,11 @@ const ChatBase = ({
+             const message = chatInput.current.value
+             if (message) {
+               setSendHistory([...sendHistoryRef.current, message])
+-              onClose?.()
++              if (stayOpenOnSend) {
++                updateInputValue('')
++              } else {
++                onClose?.()
++              }
+               await sendMessage?.(message)
+               // Always scroll to bottom after sending a message
+               scrollToBottom()
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index 0eba6f1..0771314 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -40,7 +40,9 @@ const TypingIndicatorOverlay = () => {
+ 
+ const ChatProviderBase = () => {
+   const [messages, setMessages] = useState([] as Message[])
+-  const isChatActive = useIsModalActive('chat')
++  // (vanilla's in-bed screen is a chat screen: BedTime.tsx)
++  const isInBed = useIsModalActive('bed')
++  const isChatActive = useIsModalActive('chat') || isInBed
+   const lastMessageId = useRef(0)
+   const lastPingTime = useRef(0)
+   const loginPromptDebouncer = useRef(createLoginPromptDebouncer())
+@@ -158,6 +160,7 @@ const ChatProviderBase = () => {
+ 
+   return <>
+     <Chat
++      stayOpenOnSend={isInBed}
+       chatVanillaRestrictions={chatVanillaRestrictions}
+       debugChatScroll={debugChatScroll}
+       allowSelection={chatSelect}

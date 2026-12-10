@@ -1,0 +1,1253 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 93836d1..d5b6e04 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,5 +1,5 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..4982284cc3cafff551ea49f4ca3805b26b894bc2 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..502cee48ef3a6270cf8d0b267f4daa55c07e21e3 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -76,9 +76,17 @@ export const defaultWorldRendererConfig = {
+@@ -20,6 +20,15 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..4982284cc3cafff551ea49f4ca3805b2
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
++@@ -112,6 +120,8 @@ export const defaultWorldRendererConfig = {
++ 
++   // Camera visual related settings
++   showHand: false,
+++  /** The game's interface hidden (F1, the game's hideGui): no hand, no block outline, no living entity's name tag. */
+++  hideGui: false,
++   viewBobbing: false,
++   handRenderer: 'vanilla' as 'vanilla' | 'legacy',
++   renderEars: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+ index 00d26a2574810dd39ee925570dbc790f4ec56491..ec5a281cd667b3f016f37f73d9a890a45a6c36d2 100644
+ --- a/src/graphicsBackend/playerState.ts
+@@ -3927,7 +3936,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a46196f5a1e6 100644
++index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -4497,7 +4506,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,21 +2013,50 @@ export class Entities {
++@@ -1721,29 +2013,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -4556,9 +4565,33 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+    updateNameTagVisibility(entity: SceneEntity) {
+      const playerTeam = this.worldRenderer.playerStateReactive.team
+      const entityTeam = entity.originalEntity.team
+-@@ -1752,11 +2073,7 @@ export class Entities {
++     const nameTagVisibility = entityTeam?.nameTagVisibility || 'always'
+++    // (the interface hidden, F1: a living entity's name hidden, as the game's renderNames() — a player's, a mob's, an
+++    // armour stand's —, not a text display's text nor the custom name of a minecart or a boat)
+++    const name = entity.originalEntity?.name
+++    const type = this.mcData?.entitiesByName?.[name]?.type
+++    const hiddenWithGui =
+++      !!this.worldRenderer.displayOptions.inWorldRenderingConfig.hideGui && name !== 'text_display' && type !== 'other' && type !== 'projectile'
++     const showNameTag =
++-      nameTagVisibility === 'always' ||
++-      (nameTagVisibility === 'hideForOwnTeam' && entityTeam?.team !== playerTeam?.team) ||
++-      (nameTagVisibility === 'hideForOtherTeams' && (entityTeam?.team === playerTeam?.team || playerTeam === undefined))
+++      !hiddenWithGui &&
+++      (nameTagVisibility === 'always' ||
+++        (nameTagVisibility === 'hideForOwnTeam' && entityTeam?.team !== playerTeam?.team) ||
+++        (nameTagVisibility === 'hideForOtherTeams' && (entityTeam?.team === playerTeam?.team || playerTeam === undefined)))
++     entity.traverse(c => {
++       if (c.name === 'nametag') {
++         c.visible = showNameTag
++@@ -1751,12 +2079,13 @@ export class Entities {
++     })
+    }
+  
+++  /** Every entity's name tag shown or hidden again (the interface hidden or shown again, F1). */
+++  updateAllNameTagsVisibility() {
+++    for (const entity of Object.values(this.entities)) this.updateNameTagVisibility(entity)
+++  }
+++
+    addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
+ -    const imageData = this.cachedMapsImages?.[mapNumber]
+ -    let texture: THREE.Texture | null = null
+@@ -4569,7 +4602,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2083,8 @@ export class Entities {
++@@ -1766,7 +2095,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -4579,7 +4612,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2094,11 @@ export class Entities {
++@@ -1776,10 +2106,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -4593,7 +4626,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2114,6 @@ export class Entities {
++@@ -1795,12 +2126,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -4606,7 +4639,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1988,11 +2301,22 @@ export class Entities {
++@@ -1988,11 +2313,22 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -4632,7 +4665,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2329,7 @@ export class Entities {
++@@ -2005,7 +2341,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -4641,7 +4674,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..123bba41d94e422dd2f4a0cd2925a461
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2392,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2404,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -9051,7 +9084,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b99fac3fa7 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5f4637137 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -42,7 +42,8 @@ import { Fountain } from './threeJsParticles'
+@@ -9143,7 +9176,17 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -734,10 +750,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +673,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.onReactiveDebugUpdated('disableEntities', () => {
++       this.entities.syncSceneAttachment()
++     })
+++    this.onReactiveConfigUpdated('hideGui', () => {
+++      this.entities.updateAllNameTagsVisibility()
+++    })
++ 
++     let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
++     this.onReactiveConfigUpdated('handRenderer', value => {
++@@ -734,10 +753,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -9156,7 +9199,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +839,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +842,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -9165,7 +9208,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +848,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +851,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -9241,7 +9284,14 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1472,7 +1528,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1527,19 @@ export class WorldRendererThree extends WorldRendererCommon {
++     const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
++     this.lastRenderTime = start
++     this.cursorBlock.render()
+++    // (the interface hidden, F1: no block outline — the breaking cracks stay, as in the game)
+++    const outline = this.cursorBlock.interactionLines?.mesh
+++    if (outline) outline.visible = !this.cursorBlock.cursorLinesHidden && !this.displayOptions.inWorldRenderingConfig.hideGui
++     this.updateSectionOffsets()
+  
+      // Update skybox position to follow camera
+      const cameraPos = this.getCameraPosition()
+@@ -9255,7 +9305,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1596,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1602,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -9263,7 +9313,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1562,6 +1624,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1557,11 +1625,14 @@ export class WorldRendererThree extends WorldRendererCommon {
++ 
++     if (
++       this.displayOptions.inWorldRenderingConfig.showHand &&
+++      !this.displayOptions.inWorldRenderingConfig.hideGui &&
++       this.playerStateReactive.gameMode !== 'spectator' &&
++       this.playerStateReactive.perspective === 'first_person' &&
+        // !this.freeFlyMode &&
+        !this.renderer.xr.isPresenting
+      ) {
+@@ -9272,7 +9328,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,7 +1689,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,7 +1696,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -9281,7 +9337,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b9
+      info.sunStrength = hasSun ? sunShadowStrength(info.sunDirection.y) : 0
+      if (cfg.vignette) {
+        const light = this.getLightingDebugInfo(info.cameraWorldPosition.x, info.cameraWorldPosition.y, info.cameraWorldPosition.z)
+-@@ -1803,6 +1867,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1803,6 +1874,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      super.destroy()
+      this.skyboxRenderer.dispose()
+      this.fireworks.dispose()
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 6a16b00..81b969f 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -1,5 +1,6 @@
+ import { Vec3 } from 'vec3'
+ import { subscribe } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
+ import {
+   AppViewer,
+   getInitialPlayerState,
+@@ -96,6 +97,13 @@ export const modalStackUpdateChecks = () => {
+ }
+ subscribe(activeModalStack, modalStackUpdateChecks)
+ 
++// (the interface hidden, F1: the renderer hides the hand, the block outline and living entities' names too)
++const syncHideGui = () => {
++  appViewer.inWorldRenderingConfig.hideGui = !miscUiState.showUI
++}
++subscribeKey(miscUiState, 'showUI', syncHideGui)
++syncHideGui()
++
+ /** Chunks that received `update_light` before worldView finished the initial load. */
+ const pendingUpdateLightRelight = new Set<string>()
+ 
+diff --git a/src/controls.ts b/src/controls.ts
+index 2e18e68..1530699 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -11,6 +11,7 @@ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsM
+ import { getPlayerStateUtils } from 'minecraft-renderer/src'
+ import { isGameActive, showModal, gameAdditionalState, activeModalStack, hideCurrentModal, miscUiState, hideModal, hideAllModals } from './globalState'
+ import { goFullscreen, isInRealGameSession, pointerLock, reloadChunks } from './utils'
++import { takeScreenshot } from './screenshot'
+ import { toggleVisualEffectsPanel } from './visualEffectsPanel'
+ import { options } from './optionsStorage'
+ import { openPlayerInventory } from './inventoryWindows'
+@@ -34,7 +35,8 @@ import { tabListState } from './react/PlayerListOverlayProvider'
+ import { type ActionType, type ActionHoldConfig, type CustomAction } from './appConfig'
+ import { playerState } from './mineflayer/playerState'
+ import { shouldBlockSprint, shouldSlowWhileUsing } from './mineflayer/movementWhileUsing'
+-import { controlPress } from './vanillaInput'
++import { changeSpectatorFlySpeed } from './mineflayer/spectatorFlySpeed'
++import { controlPress, createWheelAccumulator } from './vanillaInput'
+ import { setTalking, toggleTalking } from './voice/voiceChat'
+ import { voiceChatStatus } from './react/VoiceMicrophone'
+ import { emulateMouseClick } from './app/gamepadCursor'
+@@ -69,6 +71,16 @@ export const contro = new ControMax({
+       inventory: ['KeyE', 'X'],
+       drop: ['KeyQ', 'B'],
+       dropStack: [null],
++      // the hotbar's slots (the game's key.hotbar.1-9)
++      hotbar1: ['Digit1'],
++      hotbar2: ['Digit2'],
++      hotbar3: ['Digit3'],
++      hotbar4: ['Digit4'],
++      hotbar5: ['Digit5'],
++      hotbar6: ['Digit6'],
++      hotbar7: ['Digit7'],
++      hotbar8: ['Digit8'],
++      hotbar9: ['Digit9'],
+       // game interactions
+       nextHotbarSlot: [null, 'Right Bumper'],
+       prevHotbarSlot: [null, 'Left Bumper'],
+@@ -90,11 +102,13 @@ export const contro = new ControMax({
+       zoom: [null],
+       viewerConsole: [null],
+       togglePerspective: ['F5', 'Up'],
+-      takeScreenshot: ['F2'],
++      // (the browser's own F1 — its help —, F2 and F11 never: in a screen too)
++      takeScreenshot: ['F2', undefined, { preventDefault: true }],
++      toggleGui: ['F1', undefined, { preventDefault: true }],
+       visualEffectsPanel: [null],
+     },
+     ui: {
+-      toggleFullscreen: ['F11'],
++      toggleFullscreen: ['F11', undefined, { preventDefault: true }],
+       back: [null/* 'Escape' */, 'B'],
+       toggleMap: [null],
+       leftClick: [null, 'A'],
+@@ -117,11 +131,6 @@ export const contro = new ControMax({
+     // }
+   } satisfies Record<string, Record<string, SchemaCommandInput>>,
+   movementVector: '2d',
+-  groupedCommands: {
+-    general: {
+-      switchSlot: ['Digits', []]
+-    }
+-  },
+ }, {
+   defaultControlOptions: controlOptions,
+   target: document,
+@@ -322,21 +331,70 @@ const isSpectatingEntity = () => {
+ let lastScreenshotAt = 0
+ const screenshotRepeatCooldownMs = 500
+ 
+-export const takeScreenshotAction = () => {
+-  // without the kept frame the canvas reads back empty (Screenshot Buffer setting, off by default on iOS)
+-  if (!options.preserveDrawingBuffer) return
++/** The game's screenshot (F2): the screen as shown — the world, its interface and any open screen — saved (screenshot.ts). */
++export const takeScreenshotAction = async () => {
+   const now = Date.now()
+   if (now - lastScreenshotAt < screenshotRepeatCooldownMs) return
+   lastScreenshotAt = now
+-  const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement | null
+-  if (!canvas) return
+-  const link = document.createElement('a')
+-  link.href = canvas.toDataURL('image/png')
+-  const date = new Date()
+-  link.download = `screenshot ${date.toLocaleString().replaceAll('.', '-').replace(',', '')}.png`
+-  link.click()
++  await takeScreenshot()
++}
++
++/** The keyboard keys bound to a command: the player's own binding, else its default (as contro-max reads them). */
++const boundKeys = (command: Command): readonly string[] => {
++  const [group, name] = command.split('.')
++  return contro.userConfig?.[group]?.[name]?.keys ?? contro.inputSchema.commands[group]?.[name]?.keys ?? []
++}
++
++const modifierHeld = (e: KeyboardEvent, modifier: string) => ({ Control: e.ctrlKey, Shift: e.shiftKey, Alt: e.altKey, Meta: e.metaKey })[modifier] ?? false
++
++/** Whether a key event is one of `keys`: a key's code (sided or not, as contro-max: Control for ControlLeft), or a
++ *  Modifier+code binding with its modifier held. */
++const eventMatchesKeys = (e: KeyboardEvent, keys: readonly string[]) => {
++  const codes = [e.code, /^(.+?)(Left|Right)$/.exec(e.code)?.[1]]
++  return keys.some(key => {
++    if (!key) return false
++    const plus = key.lastIndexOf('+')
++    if (plus <= 0) return codes.includes(key)
++    return codes.includes(key.slice(plus + 1)) && modifierHeld(e, key.slice(0, plus))
++  })
++}
++
++/** Whether a key event's target takes text (contro-max leaves those keys alone). */
++const isTextField = (e: Event) => {
++  const target = e.composedPath()[0] as HTMLElement | undefined
++  return !!target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
++}
++
++/**
++ * Drops the selected hotbar slot's item, or its whole stack — vanilla's LocalPlayer.drop: the player action
++ * DROP_ITEM (4) or DROP_ALL_ITEMS (3), the slot emptied at once, the arm swung when something was dropped.
++ */
++const dropSelected = (wholeStack: boolean) => {
++  if (!bot || isSpectatingEntity() || bot.game?.gameMode === 'spectator') return
++  // protocol 1.9+
++  bot._client.write('block_dig', {
++    'status': wholeStack ? 3 : 4,
++    'location': {
++      'x': 0,
++      'z': 0,
++      'y': 0
++    },
++    'face': 0,
++    sequence: 0
++  })
++  const slot = bot.inventory.hotbarStart + bot.quickBarSlot
++  const item = bot.inventory.slots[slot]
++  if (!item) return
++  item.count = wholeStack ? 0 : item.count - 1
++  bot.inventory.updateSlot(slot, item.count > 0 ? item : null!)
++  bot.swingArm('right')
++  bot.emit('botArmSwingStart' as any, 'right')
++  bot.emit('botArmSwingEnd' as any, 'right')
+ }
+ 
++/** Ctrl (⌘ on a Mac) held: the drop key drops the whole stack (vanilla's Screen.hasControlDown()). */
++const isDropStackModifierHeld = () => contro.pressedKeys.has('Control') || contro.pressedKeys.has('Meta')
++
+ contro.on('movementUpdate', ({ vector, soleVector, gamepadIndex }) => {
+   miscUiState.usingGamepadInput = gamepadIndex !== undefined
+   if (!bot || !isGameActive(false) || isSpectatingEntity()) return
+@@ -704,9 +762,20 @@ const isCommandAvailableAfterDisconnect = (command: Command) => {
+ contro.on('trigger', ({ command }) => {
+   if (isCommandDisabled(command)) return
+ 
++  // (the game takes these before any screen does: a screenshot and full screen from a menu, the inventory or chat too)
+   if (command === 'general.takeScreenshot') {
++    void takeScreenshotAction()
++    return
++  }
++
++  if (command === 'ui.toggleFullscreen') {
++    void goFullscreen(true)
++    return
++  }
++
++  if (command === 'general.toggleGui') {
+     if (isGameActive(true)) {
+-      takeScreenshotAction()
++      miscUiState.showUI = !miscUiState.showUI
+     }
+     return
+   }
+@@ -770,31 +839,24 @@ contro.on('trigger', ({ command }) => {
+         document.exitPointerLock?.()
+         openPlayerInventory()
+         break
+-      case 'general.drop': {
+-        if (isSpectatingEntity()) break
+-        // protocol 1.9+
+-        bot._client.write('block_dig', {
+-          'status': 4,
+-          'location': {
+-            'x': 0,
+-            'z': 0,
+-            'y': 0
+-          },
+-          'face': 0,
+-          sequence: 0
+-        })
+-        const slot = bot.inventory.hotbarStart + bot.quickBarSlot
+-        const item = bot.inventory.slots[slot]
+-        if (item) {
+-          item.count--
+-          bot.inventory.updateSlot(slot, item.count > 0 ? item : null!)
+-        }
++      case 'general.drop':
++        dropSelected(isDropStackModifierHeld())
+         break
+-      }
+-      case 'general.dropStack': {
+-        if (bot.heldItem) {
+-          void bot.tossStack(bot.heldItem)
+-        }
++      case 'general.dropStack':
++        dropSelected(true)
++        break
++      case 'general.hotbar1':
++      case 'general.hotbar2':
++      case 'general.hotbar3':
++      case 'general.hotbar4':
++      case 'general.hotbar5':
++      case 'general.hotbar6':
++      case 'general.hotbar7':
++      case 'general.hotbar8':
++      case 'general.hotbar9': {
++        if (!isInRealGameSession() || isSpectatingEntity() || bot.game?.gameMode === 'spectator') break
++        const slot = Number(command.slice('general.hotbar'.length)) - 1
++        if (slot !== bot.quickBarSlot) bot.setQuickBarSlot(slot)
+         break
+       }
+       case 'general.chat':
+@@ -825,10 +887,6 @@ contro.on('trigger', ({ command }) => {
+         break
+     }
+   }
+-
+-  if (command === 'ui.toggleFullscreen') {
+-    void goFullscreen(true)
+-  }
+ })
+ 
+ // show-hide Fullmap
+@@ -1109,7 +1167,6 @@ window.addEventListener('keydown', (e) => {
+     }
+     if (activeModalStack.length === 0) {
+       getThreeJsRendererMethods()?.onPageInteraction()
+-      pointerLock.justHitEscape = true
+     }
+   } else if (pointerLock.hasPointerLock) {
+     document.exitPointerLock?.()
+@@ -1121,11 +1178,79 @@ window.addEventListener('keydown', (e) => {
+   }
+ })
+ 
++// (the drop key held: one more drop at each of the system's key repeats — vanilla's KeyMapping click on a repeat;
++// contro-max fires a command once per press. Ctrl held: the next stack)
+ window.addEventListener('keydown', (e) => {
+-  if (e.code !== 'F1' || e.repeat || !isGameActive(true)) return
++  if (!e.repeat || !bot || !isInRealGameSession() || isCommandDisabled('general.drop')) return
++  if (!eventMatchesKeys(e, boundKeys('general.drop'))) return
++  dropSelected(e.ctrlKey || e.metaKey)
++}, { capture: true })
++
++// (the mouse wheel: the hotbar's next or previous slot, a spectator's flying speed — here, not in the hotbar's component,
++// which is not there while the interface is hidden, F1, nor in spectator)
++// (Orthros) the wheel as the game's: a touchpad's small moves added up, Scroll Sensitivity, Discrete Scrolling
++// (vanillaInput.ts; Shift + wheel as the game on each system); a touchpad's pinch, a wheel event with Ctrl though no
++// Control key is down, is no scroll
++const wheelSteps = createWheelAccumulator(/Macintosh|Mac OS X/.test(navigator.userAgent))
++let wheelControlDown = false
++const trackWheelControl = (e: KeyboardEvent) => {
++  if (e.key === 'Control') wheelControlDown = e.type === 'keydown'
++}
++document.addEventListener('keydown', trackWheelControl, { capture: true })
++document.addEventListener('keyup', trackWheelControl, { capture: true })
++window.addEventListener('blur', () => { wheelControlDown = false })
++document.addEventListener('wheel', (e) => {
++  if (!bot || !isInRealGameSession()) return
++  const spectator = bot.game?.gameMode === 'spectator'
++  if (!spectator && isSpectatingEntity()) return
+   e.preventDefault()
+-  miscUiState.showUI = !miscUiState.showUI
+-})
++  if (e.ctrlKey && !wheelControlDown) return
++  const steps = wheelSteps(e, options.mouseWheelSensitivity, options.discreteMouseScroll)
++  if (!steps) return
++  // (MouseHandler.onScroll: the same steps, up positive there)
++  if (spectator) {
++    changeSpectatorFlySpeed(-steps)
++    return
++  }
++  const newSlot = ((bot.quickBarSlot + steps) % 9 + 9) % 9
++  if (newSlot !== bot.quickBarSlot) bot.setQuickBarSlot(newSlot)
++}, { passive: false })
++
++// (F1, F2, F11 — or the keys bound to them —: the browser's own action never, a held key's repeats included; in a text
++// field, where contro-max does not look, the screenshot and full screen still taken, as the game does in its chat)
++const gameKeyCommands = ['general.takeScreenshot', 'ui.toggleFullscreen', 'general.toggleGui'] as const
++document.addEventListener('keydown', (e) => {
++  for (const command of gameKeyCommands) {
++    if (isCommandDisabled(command) || !eventMatchesKeys(e, boundKeys(command))) continue
++    e.preventDefault()
++    if (e.repeat || !isTextField(e)) return
++    if (command === 'general.takeScreenshot') void takeScreenshotAction()
++    if (command === 'ui.toggleFullscreen') void goFullscreen(true)
++    return
++  }
++}, { capture: true })
++
++// (an open inventory's own keys — minecraft-inventory reads Digit1-9 for the slot swap and Q to drop — follow the
++// player's bindings, as the game's screens do: a key bound to a hotbar slot or to drop is shown to it as that slot's
++// digit or as Q, a digit or Q bound elsewhere is kept from it. On the window, where its listener is, and registered
++// before any inventory's: nothing changes with the default keys)
++const inventoryKeys = [
++  ...Array.from({ length: 9 }, (_, i) => [`general.hotbar${i + 1}` as Command, `Digit${i + 1}`, String(i + 1)] as const),
++  ['general.drop', 'KeyQ', 'q'] as const,
++]
++for (const type of ['keydown', 'keyup'] as const) {
++  window.addEventListener(type, (e) => {
++    if (!e.isTrusted || !activeModalStack.length || isTextField(e)) return
++    const bound = inventoryKeys.find(([command]) => eventMatchesKeys(e, boundKeys(command)))
++    if (bound?.[1] === e.code) return
++    if (!bound && !inventoryKeys.some(([, code]) => code === e.code)) return
++    e.stopImmediatePropagation()
++    if (!bound) return
++    window.dispatchEvent(new KeyboardEvent(type, {
++      code: bound[1], key: bound[2], ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat
++    }))
++  })
++}
+ 
+ // #region experimental debug things
+ window.addEventListener('keydown', (e) => {
+diff --git a/src/keybindNames.ts b/src/keybindNames.ts
+index 7d0872d..12df82a 100644
+--- a/src/keybindNames.ts
++++ b/src/keybindNames.ts
+@@ -22,6 +22,7 @@ const KEY_MAPPINGS: Record<string, { command?: string, key?: string | null }> =
+   'key.togglePerspective': { command: 'general.togglePerspective' },
+   'key.screenshot': { command: 'general.takeScreenshot' },
+   'key.fullscreen': { command: 'ui.toggleFullscreen' },
++  'key.toggleGui': { command: 'general.toggleGui' },
+   'key.attack': { key: 'Mouse 0' },
+   'key.use': { key: 'Mouse 2' },
+   'key.pickItem': { key: 'Mouse 1' },
+@@ -96,7 +97,11 @@ const boundKey = (command: string): string | null | undefined => {
+ /** the text component a keybind component shows: the bound key's name, else the mapping's own translation */
+ export const keybindComponent = (mapping: string): KeyName => {
+   const hotbar = /^key\.hotbar\.([1-9])$/.exec(mapping)
+-  if (hotbar) return keyDisplayName(`Digit${hotbar[1]}`)
++  if (hotbar) {
++    // (the slot's own key, which the player may bind — controls.ts general.hotbar1-9 —, else the game's default digit)
++    const key = boundKey(`general.hotbar${hotbar[1]}`)
++    return keyDisplayName(key === undefined ? `Digit${hotbar[1]}` : key)
++  }
+   const known = KEY_MAPPINGS[mapping]
+   if (!known) return { translate: mapping }
+   if (known.command) {
+diff --git a/src/mineflayer/spectatorFlySpeed.ts b/src/mineflayer/spectatorFlySpeed.ts
+index e3c6fb8..62bf7a5 100644
+--- a/src/mineflayer/spectatorFlySpeed.ts
++++ b/src/mineflayer/spectatorFlySpeed.ts
+@@ -1,21 +1,14 @@
+-import { isInRealGameSession } from '../utils'
+-
+ /**
+- * Spectator mode's flying speed on the mouse wheel, as vanilla's MouseHandler.onScroll (no spectator menu here): each
+- * notch up adds 0.005, down takes it off, within 0 and 0.2. Client side only, as in vanilla: the server's next
+- * abilities (a game mode change…) set it back. Returns the listener's removal.
++ * Spectator mode's flying speed on the mouse wheel, as vanilla's MouseHandler.onScroll (no spectator menu here): the
++ * wheel's steps as the hotbar's (controls.ts: Scroll Sensitivity, Discrete Scrolling, a touchpad's moves added up), each
++ * one up adding 0.005, down taking it off, within 0 and 0.2. Client side only, as in vanilla: the server's next abilities
++ * (a game mode change…) set it back.
+  */
+-export const listenSpectatorFlySpeedWheel = () => {
+-  const controller = new AbortController()
+-  document.addEventListener('wheel', (e) => {
+-    if (!isInRealGameSession() || bot.game?.gameMode !== 'spectator' || e.deltaY === 0) return
+-    e.preventDefault()
+-    const abilities = (bot as { abilities?: { flyingSpeed?: number } }).abilities
+-    const current = abilities?.flyingSpeed ?? 0.05
+-    const speed = Math.fround(Math.min(Math.max(current - Math.sign(e.deltaY) * 0.005, 0), 0.2))
+-    if (abilities) abilities.flyingSpeed = speed
+-    const entityAbilities = (bot.entity as { abilities?: { flyingSpeed?: number } } | undefined)?.abilities
+-    if (entityAbilities) entityAbilities.flyingSpeed = speed
+-  }, { passive: false, signal: controller.signal })
+-  return () => controller.abort()
++export const changeSpectatorFlySpeed = (steps: number) => {
++  const abilities = (bot as { abilities?: { flyingSpeed?: number } }).abilities
++  const current = abilities?.flyingSpeed ?? 0.05
++  const speed = Math.fround(Math.min(Math.max(current + steps * 0.005, 0), 0.2))
++  if (abilities) abilities.flyingSpeed = speed
++  const entityAbilities = (bot.entity as { abilities?: { flyingSpeed?: number } } | undefined)?.abilities
++  if (entityAbilities) entityAbilities.flyingSpeed = speed
+ }
+diff --git a/src/react/HotbarRenderApp.tsx b/src/react/HotbarRenderApp.tsx
+index 6f79d1c..6db4280 100644
+--- a/src/react/HotbarRenderApp.tsx
++++ b/src/react/HotbarRenderApp.tsx
+@@ -13,10 +13,6 @@ import {
+ import { activeModalStack, miscUiState } from '../globalState'
+ import { useAppScale } from '../scaleInterface'
+ import { getItemNameRaw } from '../mineflayer/items'
+-import { isInRealGameSession } from '../utils'
+-import { listenSpectatorFlySpeedWheel } from '../mineflayer/spectatorFlySpeed'
+-import { options } from '../optionsStorage'
+-import { createWheelAccumulator } from '../vanillaInput'
+ import { openPlayerInventory } from '../inventoryWindows'
+ import MessageFormattedString from './MessageFormattedString'
+ import SharedHudVars from './SharedHudVars'
+@@ -108,8 +104,7 @@ const HotbarInner = () => {
+   }, [connector])
+ 
+   useEffect(() => {
+-    const controller = new AbortController()
+-
++    // (the slot keys and the mouse wheel: controls.ts — they work while this is not shown, F1)
+     const heldItemChanged = () => {
+       if (!bot.inventory.slots?.[bot.quickBarSlot + 36]) {
+         setItemKey('')
+@@ -122,41 +117,6 @@ const HotbarInner = () => {
+     heldItemChanged() // initial call
+     bot.on('heldItemChanged' as any, heldItemChanged)
+ 
+-    // (Orthros) the wheel as the game's: a touchpad's small moves added up, Scroll Sensitivity, Discrete Scrolling
+-    // (vanillaInput.ts; Shift + wheel as the game on each system); a touchpad's pinch, a wheel event with Ctrl though no
+-    // Control key is down, is no scroll
+-    const wheelSteps = createWheelAccumulator(/Macintosh|Mac OS X/.test(navigator.userAgent))
+-    let controlDown = false
+-    const trackControl = (e: KeyboardEvent) => {
+-      if (e.key === 'Control') controlDown = e.type === 'keydown'
+-    }
+-    document.addEventListener('keydown', trackControl, { capture: true, signal: controller.signal })
+-    document.addEventListener('keyup', trackControl, { capture: true, signal: controller.signal })
+-    window.addEventListener('blur', () => { controlDown = false }, { signal: controller.signal })
+-    document.addEventListener('wheel', (e) => {
+-      if (!isInRealGameSession()) return
+-      e.preventDefault()
+-      if (e.ctrlKey && !controlDown) return
+-      const steps = wheelSteps(e, options.mouseWheelSensitivity, options.discreteMouseScroll)
+-      if (!steps) return
+-      const newSlot = ((bot.quickBarSlot + steps) % 9 + 9) % 9
+-      if (newSlot !== bot.quickBarSlot) bot.setQuickBarSlot(newSlot)
+-    }, {
+-      passive: false,
+-      signal: controller.signal,
+-    })
+-
+-    document.addEventListener('keydown', (e) => {
+-      if (!isInRealGameSession()) return
+-      const numPressed = +((/Digit(\d)/.exec(e.code))?.[1] ?? -1)
+-      if (numPressed < 1 || numPressed > 9) return
+-      const newSlot = numPressed - 1
+-      if (newSlot !== bot.quickBarSlot) bot.setQuickBarSlot(newSlot)
+-    }, {
+-      passive: false,
+-      signal: controller.signal,
+-    })
+-
+     const refresh = () => {
+       clearInventoryCaches()
+       setTextureVersion(v => v + 1)
+@@ -165,7 +125,6 @@ const HotbarInner = () => {
+     appViewer.resourcesManager.on('assetsInventoryReady', refresh)
+ 
+     return () => {
+-      controller.abort()
+       bot.off('heldItemChanged' as any, heldItemChanged)
+       appViewer.resourcesManager.off('assetsTexturesUpdated', refresh)
+       appViewer.resourcesManager.off('assetsInventoryReady', refresh)
+@@ -222,8 +181,7 @@ export default () => {
+     bot.on('game', onGame)
+     return () => { bot.off('game', onGame) }
+   }, [])
+-  // (in spectator, without a hotbar, the wheel sets the flying speed)
+-  useEffect(() => (gameMode === 'spectator' ? listenSpectatorFlySpeedWheel() : undefined), [gameMode])
++  // (in spectator, without a hotbar, the wheel sets the flying speed: controls.ts)
+   return gameMode === 'spectator' ? null : <HotbarInner />
+ }
+ 
+diff --git a/src/react/KeybindingsScreen.tsx b/src/react/KeybindingsScreen.tsx
+index 04e6259..b488f31 100644
+--- a/src/react/KeybindingsScreen.tsx
++++ b/src/react/KeybindingsScreen.tsx
+@@ -427,7 +427,14 @@ export const AwaitingInputOverlay = ({ isGamepad, embedded = false }: { isGamepa
+   </div>
+ }
+ 
++/** Actions named as the game's controls screen names them (en_us key.*), where the action's own name reads badly */
++const actionLabels: Record<string, string> = {
++  toggleGui: 'Toggle GUI',
++  ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`hotbar${i + 1}`, `Hotbar Slot ${i + 1}`])),
++}
++
+ const parseActionName = (action: string) => {
++  if (actionLabels[action]) return translate(actionLabels[action])
+   const parts = action.split(/(?=[A-Z])/)
+   parts[0] = parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
+   return parts.join(' ')
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index a169ec3..7579f45 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -185,11 +185,12 @@ const InGameUi = () => {
+           <ChunksDebugScreen />
+           <RecipeEditorScreen />
+           <RendererDebugMenu />
+-          {!disabledUiParts.includes('fire') && <FireRenderer />}
+         </PerComponentErrorBoundary>
+       </div>
+ 
+       <PerComponentErrorBoundary>
++        {/* (burning: the flames stay in view with the interface hidden, F1, as in the game) */}
++        {!disabledUiParts.includes('fire') && <FireRenderer />}
+         <PauseScreen />
+         <FullscreenTime />
+         <MineflayerPluginHud />
+diff --git a/src/screenshot.ts b/src/screenshot.ts
+new file mode 100644
+index 0000000..c87e89c
+--- /dev/null
++++ b/src/screenshot.ts
+@@ -0,0 +1,420 @@
++/**
++ * The game's screenshot (F2, vanilla's Screenshot.grab): the screen as the player sees it — the world, the interface
++ * over it and any open screen (inventory, chest, chat, pause, a menu) — saved as a PNG named as the game names its
++ * screenshots, and "Saved screenshot as <name>" in chat (screenshot.success, in the game's language).
++ *
++ * The world is the renderer's canvas, copied in the animation frame that drew it (right after the renderer's own
++ * callback, so its drawing buffer is still there without preserveDrawingBuffer). The interface is HTML, so the browser
++ * itself draws it over the world: a copy of the page — each element with its computed style, its pictures, canvases
++ * and fonts inlined as data URLs (the page's own files: nothing is asked of another site) — inside an SVG
++ * <foreignObject>, an image a canvas can draw. What the world's canvas covers in the page (painted before it) is hidden
++ * in the copy, and a backdrop filter over the world (a blurred menu background) is applied to the world itself.
++ */
++import { displayClientChat } from './botUtils'
++
++const WORLD_CANVAS = 'viewer-canvas'
++
++// (the interface's own WebGL canvases — the player in the inventory, a model viewer —: their last frame kept, so that a
++// screenshot reads it rather than an empty picture; cheap at their size. The world's canvas keeps its own setting.)
++const ownGetContext = HTMLCanvasElement.prototype.getContext
++HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, attributes?: any) {
++  if ((type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') && this.id !== WORLD_CANVAS) {
++    attributes = { ...attributes, preserveDrawingBuffer: true }
++  }
++  return ownGetContext.call(this, type, attributes)
++} as typeof HTMLCanvasElement.prototype.getContext
++
++let lastStamp = ''
++let sameStamp = 0
++
++/** yyyy-MM-dd_HH.mm.ss.png, then _2, _3… for more in the same second (vanilla's Screenshot.getFile). */
++export const screenshotFileName = (date = new Date()) => {
++  const pad = (n: number) => String(n).padStart(2, '0')
++  const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}.${pad(date.getMinutes())}.${pad(date.getSeconds())}`
++  sameStamp = stamp === lastStamp ? sameStamp + 1 : 1
++  lastStamp = stamp
++  return sameStamp === 1 ? `${stamp}.png` : `${stamp}_${sameStamp}.png`
++}
++
++const XHTML ='http://www.w3.org/1999/xhtml'
++const SVG = 'http://www.w3.org/2000/svg'
++/** Elements that draw nothing of the screen (or cannot be drawn from a copy) */
++const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'AUDIO', 'VIDEO', 'SOURCE', 'TRACK', 'BASE', 'TITLE', 'HEAD'])
++/** Computed properties a still picture does without (custom properties are resolved in the others; a backdrop filter
++ *  is applied to the world, and visibility is set by the copy) */
++const SKIP_PROPERTY = /^(--|transition|animation|will-change|cursor|caret-color|pointer-events|user-select|-webkit-user-select|touch-action|-webkit-user-drag|-webkit-tap-highlight-color|backdrop-filter|-webkit-backdrop-filter|visibility)/
++/** An HTML element's attributes the copy keeps (its look is its style attribute): any other name could be no XML name */
++const KEPT_ATTRIBUTES = new Set(['class', 'src', 'alt', 'width', 'height', 'value', 'checked', 'selected', 'disabled', 'placeholder', 'type', 'colspan', 'rowspan', 'dir', 'lang', 'rows', 'cols', 'multiple', 'size'])
++/** Characters no XML document may hold (a control character, a lone surrogate) */
++const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
++const URL_IN_CSS = /url\("((?:[^"\\]|\\.)*)"\)/g
++const SIZE_PROPERTIES = new Set(['width', 'height'])
++
++/** Each element kind's computed style with nothing applied but the browser's own (a blank page), by namespace and tag */
++const defaultStyles = new Map<string, Map<string, string>>()
++
++/** A blank page of the same mode as the client's: the browser's own style of each element, compared with. */
++const makeSandbox = () => {
++  const frame = document.createElement('iframe')
++  frame.setAttribute('aria-hidden', 'true')
++  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:100px;height:100px;border:0;visibility:hidden'
++  document.documentElement.append(frame)
++  const doc = frame.contentDocument!
++  doc.open()
++  doc.write('<!DOCTYPE html><html><head></head><body></body></html>')
++  doc.close()
++  return { frame, doc }
++}
++
++const defaultStyleOf = (sandbox: ReturnType<typeof makeSandbox>, element: Element) => {
++  const key = `${element.namespaceURI} ${element.localName}`
++  let style = defaultStyles.get(key)
++  if (style) return style
++  const blank = sandbox.doc.createElementNS(element.namespaceURI, element.localName)
++  // (an SVG element's own style in an <svg>, as it is drawn)
++  const holder = element.namespaceURI === SVG && element.localName !== 'svg' ? sandbox.doc.createElementNS(SVG, 'svg') : sandbox.doc.body
++  if (holder !== sandbox.doc.body) sandbox.doc.body.append(holder)
++  holder.append(blank)
++  const cs = sandbox.frame.contentWindow!.getComputedStyle(blank)
++  style = new Map()
++  for (let i = 0; i < cs.length; i++) style.set(cs[i], cs.getPropertyValue(cs[i]))
++  ;(holder === sandbox.doc.body ? blank : holder).remove()
++  defaultStyles.set(key, style)
++  return style
++}
++
++/** The copy of the page, and what it needs before it can be drawn. */
++type Copy = {
++  sandbox: ReturnType<typeof makeSandbox>
++  /** the world's canvas is read: what it covers in the page is hidden in the copy */
++  world: boolean
++  /** the walk has passed the world's canvas (tree order: what comes after it at the same level paints over it) */
++  afterWorld: boolean
++  /** each URL of the copy's styles, and the custom property its data URL is given as (once, on the copy's root) */
++  urls: Map<string, string>
++  families: Set<string>
++  /** rules of the copy's pseudo-elements (::before, ::after) */
++  rules: string[]
++  images: HTMLImageElement[]
++  /** backdrop filters over the world: its region filtered before the interface is drawn */
++  backdrops: Array<{ rect: DOMRect, filter: string }>
++  pseudoCount: number
++  elements: number
++}
++
++/** Where an element paints against the world's canvas: `above` it; `fixed`, inside a stacking context already placed. */
++type Layer = { above: boolean, fixed: boolean }
++
++/** Whether an element makes a stacking context (CSS 2.1 appendix E and its additions: opacity, transforms, filters…). */
++const isStackingContext = (cs: CSSStyleDeclaration, parent: CSSStyleDeclaration | undefined) =>
++  (cs.position !== 'static' && cs.zIndex !== 'auto') || cs.position === 'fixed' || cs.position === 'sticky'
++  || (cs.zIndex !== 'auto' && /flex|grid/.test(parent?.display ?? ''))
++  || Number(cs.opacity) < 1 || cs.transform !== 'none' || cs.translate !== 'none' || cs.rotate !== 'none' || cs.scale !== 'none'
++  || cs.filter !== 'none' || cs.backdropFilter !== 'none' || cs.mixBlendMode !== 'normal' || cs.isolation === 'isolate'
++  || cs.perspective !== 'none' || cs.clipPath !== 'none' || (cs.maskImage && cs.maskImage !== 'none')
++  || /paint|layout|strict|content/.test(cs.contain) || /transform|opacity|filter|perspective/.test(cs.willChange)
++
++/**
++ * An element's place against the world's canvas, as the browser paints the page's root stacking context: a stacking
++ * context of a positive z-index over it, a negative one under it, z-index 0 or auto — and a positioned element — in
++ * tree order with it (the canvas: fixed, z-index auto); other content under it, with the nearest positioned ancestor.
++ */
++const layerOf = (copy: Copy, cs: CSSStyleDeclaration, parent: CSSStyleDeclaration | undefined, layer: Layer): Layer => {
++  if (!copy.world || layer.fixed) return layer
++  if (isStackingContext(cs, parent)) {
++    const z = Number.parseInt(cs.zIndex, 10) || 0
++    return { above: z > 0 || (z === 0 && copy.afterWorld), fixed: true }
++  }
++  if (cs.position !== 'static') return { above: copy.afterWorld, fixed: false }
++  return layer
++}
++
++/** A style's text: each property that differs from the element's default or from its parent's value (`parent`
++ *  undefined: all of them, the copy's root). Its URLs become custom properties, defined once. */
++const styleText = (copy: Copy, cs: CSSStyleDeclaration, defaults: Map<string, string> | undefined, parent: CSSStyleDeclaration | undefined, always?: Set<string>) => {
++  let text = ''
++  for (let i = 0; i < cs.length; i++) {
++    const property = cs[i]
++    if (SKIP_PROPERTY.test(property)) continue
++    let value = cs.getPropertyValue(property)
++    if (parent && !always?.has(property) && value === defaults?.get(property) && value === parent.getPropertyValue(property)) continue
++    if (property === 'font-family') {
++      for (const family of value.split(',')) copy.families.add(family.trim().replaceAll(/^["']|["']$/g, '').toLowerCase())
++    }
++    if (value.includes('url(')) {
++      value = value.replaceAll(URL_IN_CSS, (_, url: string) => {
++        let name = copy.urls.get(url)
++        if (!name) copy.urls.set(url, name = `--shot-url-${copy.urls.size}`)
++        return `var(${name})`
++      })
++    }
++    text += `${property}:${value};`
++  }
++  return text
++}
++
++/** The copy of `node` (undefined: nothing of it is drawn). */
++const cloneNode = (copy: Copy, node: Node, parentStyle: CSSStyleDeclaration | undefined, parentLayer: Layer): Node | undefined => {
++  if (node.nodeType === Node.TEXT_NODE) return document.createTextNode((node.nodeValue ?? '').replaceAll(NOT_XML, ''))
++  if (node.nodeType !== Node.ELEMENT_NODE) return undefined
++  const element = node as Element
++  if (SKIP_TAGS.has(element.tagName)) return undefined
++  if (element.id === WORLD_CANVAS) {
++    // (drawn under the copy)
++    copy.afterWorld = true
++    return undefined
++  }
++  const cs = getComputedStyle(element)
++  const isHtml = element.namespaceURI === XHTML
++  // (an SVG's gradients, clip paths and symbols are not displayed, yet drawn where they are used)
++  if (cs.display === 'none' && isHtml) return undefined
++  const layer = layerOf(copy, cs, parentStyle, parentLayer)
++  let out: Element
++  if (element instanceof HTMLCanvasElement) {
++    // (a canvas of the interface — an item in a slot, the map —: its picture)
++    out = document.createElement('img')
++    try {
++      (out as HTMLImageElement).src = element.toDataURL()
++    } catch { }
++  } else {
++    out = element.cloneNode(false) as Element
++    if (isHtml) {
++      for (const { name } of [...out.attributes]) if (!KEPT_ATTRIBUTES.has(name)) out.removeAttribute(name)
++    } else {
++      out.removeAttribute('style')
++    }
++  }
++  copy.elements++
++  const replaced = out.localName === 'img' || out.localName === 'svg'
++  const style = styleText(copy, cs, defaultStyleOf(copy.sandbox, out), parentStyle, replaced ? SIZE_PROPERTIES : undefined)
++  // (under the world's canvas in the page: not drawn, its descendants over it still drawn)
++  out.setAttribute('style', `${style}visibility:${layer.above ? cs.visibility : 'hidden'};`)
++  if (layer.above && cs.backdropFilter && cs.backdropFilter !== 'none' && cs.visibility === 'visible') {
++    copy.backdrops.push({ rect: element.getBoundingClientRect(), filter: cs.backdropFilter })
++  }
++
++  if (element instanceof HTMLImageElement) {
++    out.removeAttribute('srcset')
++    if (element.currentSrc || element.src) {
++      out.setAttribute('src', element.currentSrc || element.src)
++      copy.images.push(out as HTMLImageElement)
++    }
++  } else if (element instanceof HTMLInputElement) {
++    if (element.type === 'checkbox' || element.type === 'radio') {
++      if (element.checked) out.setAttribute('checked', '')
++      else out.removeAttribute('checked')
++    } else {
++      out.setAttribute('value', element.value.replaceAll(NOT_XML, ''))
++    }
++  } else if (element instanceof HTMLTextAreaElement) {
++    out.textContent = element.value.replaceAll(NOT_XML, '')
++  } else if (element instanceof HTMLOptionElement) {
++    if (element.selected) out.setAttribute('selected', '')
++    else out.removeAttribute('selected')
++  }
++
++  if (isHtml && !(element instanceof HTMLCanvasElement)) {
++    for (const pseudo of ['::before', '::after']) {
++      const ps = getComputedStyle(element, pseudo)
++      const content = ps.getPropertyValue('content')
++      if (!content || content === 'none' || content === 'normal') continue
++      const name = `shot-pseudo-${copy.pseudoCount++}`
++      out.classList.add(name)
++      copy.rules.push(`.${name}${pseudo}{${styleText(copy, ps, undefined, undefined)}}`)
++    }
++  }
++
++  if (!(element instanceof HTMLCanvasElement) && !(element instanceof HTMLTextAreaElement)) {
++    for (const child of element.childNodes) {
++      const childCopy = cloneNode(copy, child, cs, layer)
++      if (childCopy) out.append(childCopy)
++    }
++    // (a scrolled box — the chat's lines —: its content moved as it is shown, the copy is not scrolled)
++    if (element.scrollTop || element.scrollLeft) {
++      for (const child of out.children) {
++        child.setAttribute('style', `${child.getAttribute('style') ?? ''}translate:${-element.scrollLeft}px ${-element.scrollTop}px;`)
++      }
++    }
++  }
++  return out
++}
++
++const blobToDataUrl = async (blob: Blob) => new Promise<string>((resolve, reject) => {
++  const reader = new FileReader()
++  reader.onload = () => resolve(reader.result as string)
++  reader.onerror = () => reject(reader.error)
++  reader.readAsDataURL(blob)
++})
++
++/** A same-origin (or the page's own blob:) resource as a data URL; undefined for anything else: nothing is asked outside. */
++const toDataUrl = async (url: string): Promise<string | undefined> => {
++  if (url.startsWith('data:')) return url
++  try {
++    const resolved = new URL(url, location.href)
++    if (resolved.protocol !== 'blob:' && resolved.origin !== location.origin) return undefined
++    return await blobToDataUrl(await (await fetch(resolved.href)).blob())
++  } catch {
++    return undefined
++  }
++}
++
++/** The page's @font-face rules of the families the copy uses, and its own scrollbars' rules, their URLs inlined. */
++const pageRules = async (families: Set<string>) => {
++  const out: string[] = []
++  for (const sheet of document.styleSheets) {
++    let rules: CSSRuleList
++    try {
++      rules = sheet.cssRules
++    } catch {
++      continue
++    }
++    const base = sheet.href ?? location.href
++    for (const rule of rules) {
++      if (rule instanceof CSSFontFaceRule) {
++        const family = rule.style.getPropertyValue('font-family').trim().replaceAll(/^["']|["']$/g, '').toLowerCase()
++        if (!families.has(family)) continue
++        let text = rule.cssText
++        for (const [whole, , url] of text.matchAll(/url\((["']?)(.*?)\1\)/g)) {
++          // eslint-disable-next-line no-await-in-loop
++          const data = await toDataUrl(new URL(url, base).href)
++          text = text.replace(whole, data ? `url("${data}")` : 'url("")')
++        }
++        out.push(text)
++      } else if (rule instanceof CSSStyleRule && rule.selectorText.includes('::-webkit-scrollbar')) {
++        out.push(rule.cssText)
++      }
++    }
++  }
++  return out
++}
++
++type Frame = { world?: { canvas: HTMLCanvasElement, rect: DOMRect }, root: HTMLElement, copy: Copy }
++
++/** The world and the page copied, in the animation frame after the renderer drew it (its callback runs before this
++ *  one, asked later). */
++const captureFrame = async () => new Promise<Frame>((resolve, reject) => {
++  requestAnimationFrame(() => {
++    const sandbox = makeSandbox()
++    try {
++      const viewer = document.getElementById(WORLD_CANVAS) as HTMLCanvasElement | null
++      let world: Frame['world']
++      if (viewer?.width && viewer.height && getComputedStyle(viewer).display !== 'none' && getComputedStyle(viewer).visibility === 'visible') {
++        const canvas = document.createElement('canvas')
++        canvas.width = viewer.width
++        canvas.height = viewer.height
++        try {
++          canvas.getContext('2d')!.drawImage(viewer, 0, 0)
++          world = { canvas, rect: viewer.getBoundingClientRect() }
++        } catch {
++          // (an off-thread renderer's canvas cannot always be read here: the page's own content shown instead)
++        }
++      }
++      const copy: Copy = {
++        sandbox, world: !!world, afterWorld: false, urls: new Map(), families: new Set(), rules: [], images: [], backdrops: [], pseudoCount: 0, elements: 0
++      }
++      const root = document.createElement('div')
++      const bodyStyle = getComputedStyle(document.body)
++      // (the page's background and its flow content: under the world's canvas)
++      const rootLayer: Layer = { above: !world, fixed: false }
++      root.setAttribute('style', `${styleText(copy, bodyStyle, undefined, undefined)}visibility:${rootLayer.above ? bodyStyle.visibility : 'hidden'};`)
++      for (const child of document.body.childNodes) {
++        const childCopy = cloneNode(copy, child, bodyStyle, rootLayer)
++        if (childCopy) root.append(childCopy)
++      }
++      resolve({ world, root, copy })
++    } catch (error) {
++      reject(error)
++    } finally {
++      sandbox.frame.remove()
++    }
++  })
++})
++
++/** The screen as a PNG: the world, the page's copy drawn over it. */
++const renderScreen = async () => {
++  const t0 = performance.now()
++  const { world, root, copy } = await captureFrame()
++  const t1 = performance.now()
++  const width = innerWidth
++  const height = innerHeight
++  const scale = devicePixelRatio || 1
++  const out = document.createElement('canvas')
++  out.width = Math.round(width * scale)
++  out.height = Math.round(height * scale)
++  const ctx = out.getContext('2d')!
++  ctx.fillStyle = '#000'
++  ctx.fillRect(0, 0, out.width, out.height)
++  if (world) {
++    const { canvas, rect } = world
++    const drawWorld = () => ctx.drawImage(canvas, rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
++    drawWorld()
++    // (a menu's blurred background: the world under it filtered — its blur radius in the picture's pixels)
++    for (const { rect: r, filter } of copy.backdrops) {
++      ctx.save()
++      ctx.beginPath()
++      ctx.rect(r.x * scale, r.y * scale, r.width * scale, r.height * scale)
++      ctx.clip()
++      ctx.filter = filter.replaceAll(/blur\(([\d.]+)px\)/g, (_, px: string) => `blur(${Number(px) * scale}px)`)
++      drawWorld()
++      ctx.restore()
++    }
++  }
++
++  const [urls, rules] = await Promise.all([
++    Promise.all([...copy.urls].map(async ([url, name]) => `${name}:url("${(await toDataUrl(url)) ?? ''}");`)),
++    pageRules(copy.families),
++    ...copy.images.map(async image => {
++      const data = await toDataUrl(image.getAttribute('src')!)
++      if (data) image.setAttribute('src', data)
++      else image.removeAttribute('src')
++    }),
++  ])
++  root.setAttribute('style', `${urls.join('')}${root.getAttribute('style')}position:relative;margin:0;left:0;top:0;width:${width}px;height:${height}px;overflow:hidden;`)
++  const style = document.createElementNS(XHTML, 'style')
++  style.textContent = [...rules, ...copy.rules].join('\n')
++  root.prepend(style)
++
++  const markup = new XMLSerializer().serializeToString(root)
++  const svg = `<svg xmlns="${SVG}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${height}">${markup}</foreignObject></svg>`
++  const image = new Image()
++  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
++  const t2 = performance.now()
++  try {
++    await image.decode()
++    // (its fonts and pictures settled before it is drawn)
++    await new Promise(resolve => { setTimeout(resolve, 30) })
++    ctx.drawImage(image, 0, 0, out.width, out.height)
++  } catch (error) {
++    // (the interface could not be drawn: the world alone rather than nothing)
++    console.warn('screenshot: the interface could not be drawn', error)
++  }
++  const t3 = performance.now()
++  const blob = await new Promise<Blob | null>(resolve => { out.toBlob(resolve, 'image/png') })
++  if (!blob) throw new Error('no image')
++  const ms = (a: number, b: number) => Math.round(b - a)
++  console.debug(`screenshot: ${copy.elements} elements, ${Math.round(svg.length / 1024)} KB, copied ${ms(t0, t1)} ms, inlined ${ms(t1, t2)} ms, drawn ${ms(t2, t3)} ms, encoded ${ms(t3, performance.now())} ms`)
++  return blob
++}
++
++let taking = false
++
++/** F2: the screen saved as the game's next screenshot, the game's message in chat. */
++export const takeScreenshot = async () => {
++  if (taking) return
++  taking = true
++  const name = screenshotFileName()
++  try {
++    const blob = await renderScreen()
++    const link = document.createElement('a')
++    link.href = URL.createObjectURL(blob)
++    link.download = name
++    link.click()
++    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
++    if (bot?._client) displayClientChat({ translate: 'screenshot.success', with: [{ text: name, underlined: true }] })
++  } catch (error) {
++    console.error('screenshot failed', error)
++    if (bot?._client) displayClientChat({ translate: 'screenshot.failure', with: [String((error as Error)?.message ?? error)] })
++  } finally {
++    taking = false
++  }
++}
+diff --git a/src/utils.ts b/src/utils.ts
+index 39ceb6b..ce4edca 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -31,7 +31,6 @@ export const pointerLock = {
+   get hasPointerLock () {
+     return document.pointerLockElement
+   },
+-  justHitEscape: false,
+   async requestPointerLock () {
+     if (!isGameActive(true) || !document.documentElement.requestPointerLock || miscUiState.currentTouch) {
+       return
+@@ -45,27 +44,25 @@ export const pointerLock = {
+       // notificationProxy.id = 'pointerlockchange'
+       displayHintsState.captureMouseHint = true
+     }
+-    if (!(document.fullscreenElement && navigator['keyboard']) && this.justHitEscape) {
+-      displayMouseCaptureFailure()
+-    } else {
+-      //@ts-expect-error
+-      const promise: any = document.documentElement.requestPointerLock({
+-        unadjustedMovement: options.mouseRawInput
+-      })
+-      promise?.catch(error => {
+-        if (error.name === 'NotSupportedError') {
+-          // Some platforms may not support unadjusted movement, request again a regular pointer lock.
+-          document.documentElement.requestPointerLock()
+-        } else if (error.name === 'SecurityError') {
+-          // cause: https://discourse.threejs.org/t/how-to-avoid-pointerlockcontrols-error/33017/4
+-          displayMouseCaptureFailure()
+-        } else {
+-          displayMouseCaptureFailure()
+-          console.warn('Failed to request pointer lock:', error)
+-        }
+-      })
+-    }
+-    this.justHitEscape = false
++    // Always asked, Esc closing a screen included: the browser gives the mouse back without a click when the page freed
++    // it itself (an inventory, a chest, chat, a sign: exitPointerLock) or in full screen — the page's own, or the frame's
++    // page's — and refuses only after its own Escape freed it out of full screen (it wants a click then: the hint).
++    //@ts-expect-error
++    const promise: any = document.documentElement.requestPointerLock({
++      unadjustedMovement: options.mouseRawInput
++    })
++    promise?.catch(error => {
++      if (error.name === 'NotSupportedError') {
++        // Some platforms may not support unadjusted movement, request again a regular pointer lock.
++        (document.documentElement.requestPointerLock() as any)?.catch?.(displayMouseCaptureFailure)
++      } else if (error.name === 'SecurityError' || error.name === 'NotAllowedError') {
++        // cause: https://discourse.threejs.org/t/how-to-avoid-pointerlockcontrols-error/33017/4
++        displayMouseCaptureFailure()
++      } else {
++        displayMouseCaptureFailure()
++        console.warn('Failed to request pointer lock:', error)
++      }
++    })
+   }
+ }
+ 

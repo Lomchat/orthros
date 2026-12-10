@@ -1,0 +1,574 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+new file mode 100644
+index 0000000..a686217
+--- /dev/null
++++ b/patches/minecraft-renderer.patch
+@@ -0,0 +1,207 @@
++diff --git a/src/graphicsBackend/rendererDefaultOptions.test.ts b/src/graphicsBackend/rendererDefaultOptions.test.ts
++index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436dcff1312 100644
++--- a/src/graphicsBackend/rendererDefaultOptions.test.ts
+++++ b/src/graphicsBackend/rendererDefaultOptions.test.ts
++@@ -83,7 +83,8 @@ describe('visual profiles', () => {
++ 
++   it('the vanilla profile leaves no effect on, including effects added later', () => {
++     // vanillaLook is the exception by design: vanilla shading is what "vanilla" means. Numbers (shadow distance) are not effects.
++-    for (const key of RENDERER_EFFECT_OPTION_KEYS.filter(k => k !== 'vanillaLook')) {
+++    // The vignette too: vanilla draws it (off on weak mobile GPUs only).
+++    for (const key of RENDERER_EFFECT_OPTION_KEYS.filter(k => k !== 'vanillaLook' && k !== 'vignette')) {
++       const value = RENDERER_VISUAL_PROFILES.vanilla.options[key]
++       if (typeof value === 'number') continue
++       expect(value === false || value === 'off', `${key}=${String(value)}`).toBe(true)
++diff --git a/src/graphicsBackend/rendererDefaultOptions.ts b/src/graphicsBackend/rendererDefaultOptions.ts
++index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..4b6e8ac51bb1148a92ef5e64fc94562ee799d502 100644
++--- a/src/graphicsBackend/rendererDefaultOptions.ts
+++++ b/src/graphicsBackend/rendererDefaultOptions.ts
++@@ -62,7 +62,8 @@ export function rendererShaderCubeDebugModeToValue(mode: RendererShaderCubeDebug
++ 
++ const MB = MENU_BACKGROUND_OPTION_DEFAULTS
++ /** shadows and color grading start off on low and mid-range mobile GPUs (Mali-G57 class), see gpuTier.ts */
++-const GPU_DEFAULTS = weakGpuDefaults(isWeakMobileGpu(detectGpuRenderer()))
+++const WEAK_GPU = isWeakMobileGpu(detectGpuRenderer())
+++const GPU_DEFAULTS = weakGpuDefaults(WEAK_GPU)
++ 
++ /** Default values for options owned by minecraft-renderer (spread into app `defaultOptions`). */
++ export const RENDERER_DEFAULT_OPTIONS = {
++@@ -125,7 +126,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
++   gpuPreference: 'default' as RendererGpuPreference,
++   /** WebGL preserveDrawingBuffer: keeps the last frame readable so a screenshot (F2) can copy it; off saves GPU work (memory and a copy per frame on tiled GPUs) */
++   preserveDrawingBuffer: true as boolean,
++-  fov: 75
+++  /** vanilla's field of view (Options > FOV: Normal, 70) */
+++  fov: 70 as number
++ } as const
++ 
++ export type RendererDefaultOptionKey = keyof typeof RENDERER_DEFAULT_OPTIONS
++@@ -152,13 +154,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
++ export type RendererVisualProfileId = 'vanilla' | 'default' | 'maximum'
++ 
++ /**
++- * One-click presets of the visual effects. `default` is what a fresh install gets (cheap enough for phones).
+++ * One-click presets of the visual effects. `default` (shown as Extra) holds the renderer's own defaults: cheap added effects, cheap
+++ * enough for phones. What a fresh install gets is the app's choice (its defaultOptions; Orthros' client starts on `vanilla`).
++  * `maximum` is for desktop GPUs: everything but motion blur and the vignette, which are a matter of taste and stay manual toggles.
++  */
++ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label: string; description: string; options: RendererEffectOptions }> = {
++   vanilla: {
++     label: 'Vanilla',
++-    description: 'All visual effects off, vanilla face shading',
+++    description: WEAK_GPU ? 'All visual effects off, vanilla face shading' : 'As vanilla: no added effects, vanilla face shading and vignette',
++     options: {
++       wavingGrass: false,
++       colorGrading: 'off',
++@@ -168,12 +171,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
++       antialiasing: 'off',
++       bloom: false,
++       godRays: false,
++-      vignette: false,
+++      // vanilla draws its vignette (dark edges in dark places) with the default graphics; weak mobile GPUs skip its full-screen pass
+++      vignette: !WEAK_GPU,
++       motionBlur: false
++     }
++   },
++   default: {
++-    label: 'Default',
+++    label: 'Extra',
++     description:
++       GPU_DEFAULTS.sunShadows === 'off'
++         ? 'Cheap effects for this GPU: waving grass (shadows and colour grading cost too much here)'
++diff --git a/src/graphicsBackend/rendererOptionsSync.ts b/src/graphicsBackend/rendererOptionsSync.ts
++index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d34dc0618 100644
++--- a/src/graphicsBackend/rendererOptionsSync.ts
+++++ b/src/graphicsBackend/rendererOptionsSync.ts
++@@ -117,7 +117,8 @@ function applyFpsLimit(appViewer: AppViewer, o: RendererStorageOptions, windowFo
++   } else if (backgroundFpsLimit === '20fps') {
++     appViewer.config.fpsLimit = 20
++   } else {
++-    appViewer.config.fpsLimit = undefined
+++    // 'full' (no background limit): the foreground's rate, the player's own frame limit kept
+++    appViewer.config.fpsLimit = normalFpsLimit || undefined
++   }
++ }
++ 
++diff --git a/src/lib/spiral.ts b/src/lib/spiral.ts
++index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1dfa691340 100644
++--- a/src/lib/spiral.ts
+++++ b/src/lib/spiral.ts
++@@ -1,4 +1,16 @@
++ //@ts-nocheck
+++/**
+++ * Vanilla's render area (ChunkTrackingView.isInViewDistance, the client's LevelRenderer since 1.20.2): the columns `dx, dz` chunks from
+++ * the camera's column that are drawn at render distance `distance`, a rounded square. Servers send these and a ring more (the same test
+++ * one chunk wider), so a renderer that waits for exactly these is complete once the server has sent its area.
+++ */
+++export function isInViewDistance(dx: number, dz: number, distance: number): boolean {
+++  const x = Math.max(0, Math.abs(dx) - 1)
+++  const z = Math.max(0, Math.abs(dz) - 1)
+++  return x * x + z * z < distance * distance
+++}
+++
+++/** The columns in view at `distance` (see `isInViewDistance`; the camera's own column always), as a spiral from the center. */
++ export function generateSpiralMatrix(distance: number): [number, number][] {
++   const n = distance * 2 + 1
++   if (n <= 0) {
++@@ -12,7 +24,7 @@ export function generateSpiralMatrix(distance: number): [number, number][] {
++   let dy = -1
++ 
++   for (let i = 0; i < n * n; i++) {
++-    if (Math.abs(x) <= n / 2 && Math.abs(y) <= n / 2) {
+++    if (Math.abs(x) <= n / 2 && Math.abs(y) <= n / 2 && (isInViewDistance(x, y, distance) || (x === 0 && y === 0))) {
++       matrix.push([x, y])
++     }
++ 
++diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
++index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
++--- a/src/three/world/cursorBlock.ts
+++++ b/src/three/world/cursorBlock.ts
++@@ -89,24 +89,31 @@ export class CursorBlock {
++     if (this.cursorLineMaterial) {
++       this.cursorLineMaterial.dispose()
++     }
+++    const color = (() => {
+++      switch (this.worldRenderer.worldRendererConfig.highlightBlockColor) {
+++        case 'blue':
+++          return 0x40_80_ff
+++        case 'classic':
+++          return 0x00_00_00
+++        default:
+++          return inCreative ? 0x40_80_ff : 0x00_00_00
+++      }
+++    })()
+++    this.vanillaOutline = color === 0x00_00_00
++     this.cursorLineMaterial = new LineMaterial({
++-      color: (() => {
++-        switch (this.worldRenderer.worldRendererConfig.highlightBlockColor) {
++-          case 'blue':
++-            return 0x40_80_ff
++-          case 'classic':
++-            return 0x00_00_00
++-          default:
++-            return inCreative ? 0x40_80_ff : 0x00_00_00
++-        }
++-      })(),
++-      linewidth: Math.max(pixelRatio * 0.7, 1) * 2
+++      color,
+++      linewidth: Math.max(pixelRatio * 0.7, 1) * 2,
+++      // vanilla's outline colour is 0x66000000: black at 40 % opacity
+++      ...(this.vanillaOutline ? { transparent: true, opacity: 0.4 } : {})
++       // dashed: true,
++       // dashSize: 5,
++     })
++     this.prevColor = this.worldRenderer.worldRendererConfig.highlightBlockColor
++   }
++ 
+++  /** the black outline is drawn as vanilla's: 40 % opacity, and Window.getAppropriateLineWidth's width (2.5 px, more above 1920 px) */
+++  private vanillaOutline = false
+++
++   updateBreakAnimation(blockPosition: { x: number; y: number; z: number } | undefined, stage: number | null, mergedShape?: BlockShape) {
++     this.hideBreakAnimation()
++     if (stage === null || !blockPosition || !mergedShape) return
++@@ -131,6 +138,7 @@ export class CursorBlock {
++     if (this.cursorLineMaterial) {
++       const { renderer } = this.worldRenderer
++       this.cursorLineMaterial.resolution.set(renderer.domElement.width, renderer.domElement.height)
+++      if (this.vanillaOutline) this.cursorLineMaterial.linewidth = Math.max(2.5, (renderer.domElement.width / 1920) * 2.5)
++       this.cursorLineMaterial.dashOffset = performance.now() / 750
++     }
++   }
++diff --git a/src/worldView/columnLoadQueue.ts b/src/worldView/columnLoadQueue.ts
++index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e61342655 100644
++--- a/src/worldView/columnLoadQueue.ts
+++++ b/src/worldView/columnLoadQueue.ts
++@@ -46,7 +46,7 @@ export class ColumnLoadQueue {
++     readonly maxHoldMs = 5000
++   ) {}
++ 
++-  /** Columns around chunk `chunkX, chunkZ` within `viewDistance` chunks (a square, as servers send them), nearest first. */
+++  /** Columns around chunk `chunkX, chunkZ` within `viewDistance` chunks (vanilla's rounded area, see spiral.ts), nearest first. */
++   setCenter(chunkX: number, chunkZ: number, viewDistance: number, now: number) {
++     this.order = generateSpiralMatrix(viewDistance)
++       .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
++diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
++index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..bd804d3b2a7c16379bff964f8a7b32123384fd2f 100644
++--- a/src/worldView/worldView.ts
+++++ b/src/worldView/worldView.ts
++@@ -12,6 +12,7 @@ import TypedEmitter from 'typed-emitter'
++ import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
++ import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
++ import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
+++import { isInViewDistance } from '../lib/spiral'
++ 
++ /**
++  * Helper to calculate chunk position from absolute position.
++@@ -625,9 +626,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++         const [x, z] = coords.split(',').map(Number)
++         const p = new Vec3(x, 0, z)
++         const [chunkX, chunkZ] = chunkPos(p)
++-        const dx = Math.abs(botX - chunkX)
++-        const dz = Math.abs(botZ - chunkZ)
++-        if (dx > viewDistanceWithBuffer || dz > viewDistanceWithBuffer) {
+++        // out of the (rounded) area in view, as columns are loaded (generateSpiralMatrix); the player's own column stays
+++        if ((chunkX !== botX || chunkZ !== botZ) && !isInViewDistance(chunkX - botX, chunkZ - botZ, viewDistanceWithBuffer)) {
++           chunksToUnload.push(p)
++         }
++       }
+diff --git a/src/appViewerLoad.ts b/src/appViewerLoad.ts
+index e76533d..302a5f3 100644
+--- a/src/appViewerLoad.ts
++++ b/src/appViewerLoad.ts
+@@ -6,6 +6,7 @@ import { appViewer, modalStackUpdateChecks } from './appViewer'
+ import { miscUiState } from './globalState'
+ import { watchOptionsAfterViewerInit } from './watchOptions'
+ import { showNotification } from './react/NotificationProvider'
++import { getEffectiveRenderDistance } from './utils'
+ 
+ // (the renderer on the page's thread only: the one in a worker, createGraphicsBackendOffThread, plays no sound from a
+ // place in the world)
+@@ -65,8 +66,8 @@ export const appLoadBackend = async () => {
+     if (appViewer.currentDisplay === 'world' && bot) {
+       appViewer.resetBackend(true)
+       await loadBackend()
+-      const { renderDistance } = options
+-      void appViewer.startWithBot(bot, renderDistance)
++      // the player's distance at most the server's, as connect() starts the world (utils.ts)
++      void appViewer.startWithBot(bot, getEffectiveRenderDistance())
+     }
+   })
+ }
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index f02fe8d..6900a27 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -15,8 +15,19 @@ const isIosDevice = typeof navigator !== 'undefined' &&
+  */
+ const lowEndDevice = isWeakMobileGpu(detectGpuRenderer())
+ 
++/** phones and tablets (a touch screen as the main pointer) */
++const touchDevice = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches
++
++/**
++ * Computers start at 10 chunks (Orthros): vanilla's 12 as the shared servers allow it (FC2M2's view distance is 10, and the renderer
++ * draws at most what the server sends, see `getEffectiveRenderDistance`). Measured on FC2M2 (Paper, which sends one ring more than
++ * asked): 473 columns (2.0 MiB) for 10, 401 (1.75 MiB) for 8, 117 (0.5 MiB) for 3; the near ones come first whatever the distance.
++ * Phones keep the client's own measured defaults.
++ */
++const defaultRenderDistance = lowEndDevice ? 2 : touchDevice ? 3 : 10
++
+ export const defaultOptions = {
+-  renderDistance: lowEndDevice ? 2 : 3,
++  renderDistance: defaultRenderDistance,
+   closeConfirmation: true,
+   autoFullScreen: false,
+   mouseRawInput: true,
+@@ -31,9 +42,10 @@ export const defaultOptions = {
+   chatOpacityOpened: 100,
+   messagesLimit: 200,
+   displayLoadingMessages: true,
+-  volume: 50,
++  // vanilla's Master Volume and Music: 100 %
++  volume: 100,
+   enableMusic: true,
+-  musicVolume: 25,
++  musicVolume: 100,
+   defaultPerspective: 'first_person' as 'first_person' | 'third_person_back' | 'third_person_front',
+   guiScale: 3,
+   autoRequestCompletions: true,
+@@ -50,6 +62,20 @@ export const defaultOptions = {
+   debugLogNotFrequentPackets: false,
+   unimplementedContainers: false,
+   ...RENDERER_DEFAULT_OPTIONS,
++  // vanilla's look (Orthros): the renderer's 'Vanilla' visual preset (no swaying plants, colour grading or sun shadows, vanilla face
++  // shading, vanilla's vignette but on weak mobile GPUs) and vanilla's black block outline; vanilla's FOV of 70 is the renderer's default
++  // (patched). The other presets stay one click away (Options > Graphics).
++  wavingGrass: false as boolean,
++  colorGrading: 'off' as typeof RENDERER_DEFAULT_OPTIONS.colorGrading,
++  vanillaLook: true as boolean,
++  sunShadows: 'off' as typeof RENDERER_DEFAULT_OPTIONS.sunShadows,
++  vignette: !lowEndDevice as boolean,
++  highlightBlockColor: 'classic' as typeof RENDERER_DEFAULT_OPTIONS.highlightBlockColor,
++  /** the renderer's adaptive pacing lowers the render distance a step while play stutters (and raises it back): computers start at 10 */
++  autoSmoothness: !lowEndDevice as boolean,
++  /** vanilla keeps its frame rate when the window loses focus (here: a click on Orthros' header, outside the client's frame); the
++   * player's Max Framerate still applies (the renderer's applyFpsLimit, patched) */
++  backgroundRendering: 'full' as typeof RENDERER_DEFAULT_OPTIONS.backgroundRendering,
+   /** keeping the frame for screenshots (F2) costs GPU work; iPhones and iPads skip it by default (Render > Advanced: Screenshot Buffer) */
+   preserveDrawingBuffer: !isIosDevice,
+   enabledResourcepack: null as string | null,
+diff --git a/src/index.ts b/src/index.ts
+index 4332d98..8a0aea6 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -90,6 +90,7 @@ import { parseFormattedMessagePacket } from './botUtils'
+ import { appStartup } from './clientMods'
+ import { getViewerVersionData, getWsProtocolStream, onBotCreatedViewerHandler } from './viewerConnector'
+ import { getWebsocketStream } from './mineflayer/websocket-core'
++import { getEffectiveRenderDistance, getRequestedRenderDistance } from './utils'
+ import { appQueryParams, appQueryParamsArray } from './appParams'
+ import { playerState } from './mineflayer/playerState'
+ import { states } from 'minecraft-protocol'
+@@ -221,7 +222,7 @@ export async function connect (connectOptions: ConnectOptions) {
+     updateServerConnectionHistory(parsedServer.host, connectOptions.botVersion)
+   }
+ 
+-  const { renderDistance } = options
++  const renderDistance = getRequestedRenderDistance()
+ 
+   const parsedServer = parseServerAddress(connectOptions.server)
+   const server = { host: parsedServer.host, port: parsedServer.port }
+@@ -825,10 +826,29 @@ export async function connect (connectOptions: ConnectOptions) {
+     beginLoadingStage('join')
+   })
+ 
++  /**
++   * The columns the loading screen waits for (Orthros): those within 2 chunks of the player (at most the render distance), as vanilla's
++   * shows the world once the player's surroundings are drawn; the farther ones keep loading in view. Waiting for all of them made a
++   * render distance of 10 (385 columns) keep the single player loading screen for as long as all were generated and drawn.
++   */
++  const nearColumns = () => {
++    const pos = bot?.entity?.position
++    if (!pos) return undefined
++    const radius = Math.min(2, appViewer.worldView?.viewDistance ?? 2)
++    const [cx, cz] = [Math.floor(pos.x / 16), Math.floor(pos.z / 16)]
++    const { chunksLoaded } = appViewer.rendererState.world
++    let loaded = 0
++    for (let x = -radius; x <= radius; x++) for (let z = -radius; z <= radius; z++) if (chunksLoaded[`${cx + x},${cz + z}`]) loaded++
++    return { loaded, total: (2 * radius + 1) ** 2 }
++  }
+   let worldWasReady = false
+-  const waitForChunksToLoad = async (progress?: ProgressReporter) => {
++  const waitForChunksToLoad = async (progress?: ProgressReporter, nearOnly = false) => {
+     await new Promise<void>(resolve => {
+-      const chunksReady = () => appViewer.rendererState.world.allChunksLoaded && appViewer.nonReactiveState.world.chunksTotalNumber
++      const near = () => (nearOnly ? nearColumns() : undefined)
++      const chunksReady = () => {
++        const n = near()
++        return (n && n.loaded === n.total) || (appViewer.rendererState.world.allChunksLoaded && appViewer.nonReactiveState.world.chunksTotalNumber)
++      }
+       if (worldWasReady || chunksReady()) {
+         worldWasReady = true
+         resolve()
+@@ -840,8 +860,9 @@ export async function connect (connectOptions: ConnectOptions) {
+           resolve()
+           unsub()
+         } else {
+-          const loaded = Object.keys(appViewer.rendererState.world.chunksLoaded).length
+-          const total = appViewer.nonReactiveState.world.chunksTotalNumber
++          const n = near()
++          const loaded = n ? n.loaded : Object.keys(appViewer.rendererState.world.chunksLoaded).length
++          const total = n ? n.total : appViewer.nonReactiveState.world.chunksTotalNumber
+           const perc = Math.round(loaded / total * 100)
+           progress?.reportProgress('chunks', perc / 100)
+           reportLoadingStage('chunks', loaded / total, `${loaded} / ${total}`)
+@@ -921,7 +942,7 @@ export async function connect (connectOptions: ConnectOptions) {
+ 
+ 
+       console.log('bot spawned - starting viewer')
+-      await appViewer.startWorld(bot.world, renderDistance)
++      await appViewer.startWorld(bot.world, getEffectiveRenderDistance())
+       if (appViewer.backend) {
+         void appViewer.worldView!.init(bot.entity.position, bot)
+       }
+@@ -978,7 +999,7 @@ export async function connect (connectOptions: ConnectOptions) {
+           'Loading chunks',
+           'chunks',
+           async () => {
+-            await Promise.race([waitForChunksToLoad(progress), stalled])
++            await Promise.race([waitForChunksToLoad(progress, true), stalled])
+           }
+         ).finally(() => { clearInterval(stallTimer) })
+       }
+diff --git a/src/mineflayer/plugins/index.ts b/src/mineflayer/plugins/index.ts
+index 8c9d3fe..765a653 100644
+--- a/src/mineflayer/plugins/index.ts
++++ b/src/mineflayer/plugins/index.ts
+@@ -4,6 +4,7 @@ import packetsPatcher from './packetsPatcher'
+ import mapChunkListener from './mapChunkListener'
+ import { localRelayServerPlugin } from './packetsRecording'
+ import ping from './ping'
++import serverState from './serverState'
+ import webFeatures from './webFeatures'
+ 
+ // register
+@@ -17,6 +18,7 @@ customEvents.on('mineflayerBotCreated', () => {
+     bot.loadPlugin(ping)
+   }
+   bot.loadPlugin(mouse)
++  bot.loadPlugin(serverState)
+   if (!lastConnectOptions.value!.worldStateFileContents) {
+     bot.loadPlugin(localRelayServerPlugin)
+   }
+diff --git a/src/mineflayer/plugins/serverState.ts b/src/mineflayer/plugins/serverState.ts
+new file mode 100644
+index 0000000..047fffb
+--- /dev/null
++++ b/src/mineflayer/plugins/serverState.ts
+@@ -0,0 +1,95 @@
++/**
++ * Server state packets the vanilla client acts on and mineflayer does not (Orthros):
++ * - the server's view distance (login, update_view_distance): the render distance drawn is at most it (utils.ts
++ *   getEffectiveRenderDistance), as vanilla's Options.getEffectiveRenderDistance;
++ * - face_player (`/tp … facing`, `/rotate`…): the player turns to the point or entity, as LocalPlayer.lookAt;
++ * - chunk_biomes (`/fillbiome`): the columns' biomes replaced, and the columns drawn again with them;
++ * - set_ticking_state / step_tick (`/tick rate`, `/tick freeze`, `/tick step`): the player ticks at the server's rate when it is
++ *   slower than 20 per second, as Minecraft.getTickTargetMillis (a frozen world, or a faster rate, leaves the player at 20).
++ */
++import { SmartBuffer } from 'smart-buffer'
++import { Vec3 } from 'vec3'
++import { appViewer } from '../../appViewer'
++import { applyServerViewDistance } from '../../utils'
++
++const TICK_MS = 50
++
++/** Vanilla's yaw and pitch from `from` to `to`, in mineflayer's radians (Entity.lookAt). */
++export const lookAngles = (from: Vec3, to: Vec3) => {
++  const delta = to.minus(from)
++  return {
++    yaw: Math.atan2(-delta.x, -delta.z),
++    pitch: Math.atan2(delta.y, Math.hypot(delta.x, delta.z))
++  }
++}
++
++export default () => {
++  // ---- the server's view distance (mineflayer keeps the login packet's in bot.game.serverViewDistance)
++  bot.on('login', () => {
++    const viewDistance = (bot.game as { serverViewDistance?: number }).serverViewDistance
++    if (viewDistance) applyServerViewDistance(viewDistance)
++  })
++  bot._client.on('update_view_distance' as any, ({ viewDistance }: { viewDistance: number }) => {
++    applyServerViewDistance(viewDistance)
++  })
++
++  // ---- face_player: feet_eyes / entity_feet_eyes are EntityAnchorArgument.Anchor (0 feet, 1 eyes)
++  bot._client.on('face_player' as any, (packet: { feet_eyes: number, x: number, y: number, z: number, isEntity: boolean, entityId?: number, entity_feet_eyes?: number }) => {
++    if (!bot.entity) return
++    const eyes = (bot.entity as { eyeHeight?: number }).eyeHeight ?? 1.62
++    const from = packet.feet_eyes === 1 ? bot.entity.position.offset(0, eyes, 0) : bot.entity.position
++    let target = new Vec3(packet.x, packet.y, packet.z)
++    const entity = packet.isEntity ? bot.entities[packet.entityId!] : undefined
++    if (entity) {
++      const entityEyes = (entity as { eyeHeight?: number }).eyeHeight ?? (entity.height ?? 0) * 0.85
++      target = packet.entity_feet_eyes === 1 ? entity.position.offset(0, entityEyes, 0) : entity.position
++    }
++    const { yaw, pitch } = lookAngles(from, target)
++    void bot.look(yaw, pitch, true)
++    appViewer.backend?.updateCamera(null, bot.entity.yaw, bot.entity.pitch)
++  })
++
++  // ---- chunk_biomes: each column's biome containers, one per section, as in the chunk packet (LevelChunk.replaceBiomes)
++  bot._client.on('chunk_biomes' as any, ({ biomes }: { biomes: Array<{ position: { x: number, z: number }, data: Buffer }> }) => {
++    const noSizePrefix = bot.registry.version['>=']('1.21.5')
++    for (const { position: { x, z }, data } of biomes) {
++      const column = (bot.world as any).getColumn(x, z)
++      if (!column?.biomes?.length) continue
++      const BiomeSection = column.biomes[0].constructor
++      try {
++        const reader = SmartBuffer.fromBuffer(Buffer.from(data))
++        const sections = column.biomes.map(() => BiomeSection.read(reader, column.maxBitsPerBiome, noSizePrefix))
++        column.biomes = sections
++      } catch (error) {
++        console.warn(`chunk_biomes: column ${x},${z} not read`, error)
++        continue
++      }
++      // drawn again from the column (the renderer redraws its neighbours too): its block tints follow the new biomes
++      appViewer.worldView?.queueLightRemesh(x * 16, z * 16)
++    }
++  })
++
++  // ---- the server's tick rate (it sends both packets when the player joins)
++  let tickRate = 20
++  let frozen = false
++  let stepTicks = 0
++  const applyTickRate = () => {
++    const physics = bot.physics as { physicsIntervalMs?: number } | undefined
++    if (!physics || physics.physicsIntervalMs === undefined) return
++    const runsNormally = !frozen || stepTicks > 0
++    const ms = runsNormally && tickRate > 0 ? Math.max(TICK_MS, 1000 / tickRate) : TICK_MS
++    if (physics.physicsIntervalMs !== ms) physics.physicsIntervalMs = ms
++  }
++  bot._client.on('set_ticking_state' as any, ({ tick_rate, is_frozen }: { tick_rate: number, is_frozen: boolean }) => {
++    tickRate = tick_rate
++    frozen = is_frozen
++    applyTickRate()
++  })
++  bot._client.on('step_tick' as any, ({ tick_steps }: { tick_steps: number }) => {
++    stepTicks = tick_steps
++    applyTickRate()
++  })
++  bot.on('physicsTick', () => {
++    if (stepTicks > 0 && --stepTicks === 0) applyTickRate()
++  })
++}
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index a196196..5310172 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -111,7 +111,9 @@ export const groupToTab: Record<OptionsGroupType, SettingsTabId> = {
+ const RenderDistanceRow = () => {
+   const { singleplayer, gameLoaded } = useSnapshot(miscUiState)
+   const sp = singleplayer || !gameLoaded
+-  return <OptionRow item={{ option: 'renderDistance', text: 'Render Distance', tooltip: 'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.', unit: '', min: 1, max: sp ? 16 : 12 }} />
++  // vanilla's 2 to 32: no more is drawn than the server sends (utils.ts getEffectiveRenderDistance); the in-browser single player
++  // generates what it sends, up to 16 (SQUID_MAX_RENDER_DISTANCE)
++  return <OptionRow item={{ option: 'renderDistance', text: 'Render Distance', tooltip: 'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.', unit: '', min: 2, max: sp ? 16 : 32 }} />
+ }
+ 
+ const ResourcePackRow = () => {
+diff --git a/src/utils.ts b/src/utils.ts
+index 2267b22..39ceb6b 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -137,10 +137,30 @@ export const toMajorVersion = version => {
+   return `${a}.${b}`
+ }
+ 
++/** Space Squid (the in-browser single player server) generates all it sends: it is asked for at most its slider's maximum */
++export const SQUID_MAX_RENDER_DISTANCE = 16
++
++/** The render distance asked of the server: the player's, as vanilla sends it (Space Squid: at most SQUID_MAX_RENDER_DISTANCE). */
++export const getRequestedRenderDistance = () => {
++  return miscUiState.flyingSquid ? Math.min(options.renderDistance, SQUID_MAX_RENDER_DISTANCE) : options.renderDistance
++}
++
++/**
++ * The render distance drawn, as vanilla's Options.getEffectiveRenderDistance: the player's, at most the server's view distance (its
++ * login packet's, then its update_view_distance's: plugins/serverState.ts). The server sends no more, and a renderer waiting for more
++ * columns would never finish loading.
++ */
++export const getEffectiveRenderDistance = () => {
++  const requested = getRequestedRenderDistance()
++  const game = (window as any).bot?.game as { serverViewDistance?: number } | undefined
++  const server = miscUiState.flyingSquid ? 0 : game?.serverViewDistance ?? 0
++  return server > 0 ? Math.min(requested, server) : requested
++}
++
+ let prevRenderDistance = options.renderDistance
+ export const setRenderDistance = () => {
+   assertDefined(appViewer.worldView)
+-  let { renderDistance } = options
++  let renderDistance = getRequestedRenderDistance()
+   const zeroRenderDistance = miscUiState.singleplayer && renderDistance === 0
+   if (zeroRenderDistance) {
+     renderDistance = 1 // mineflayer limitation workaround
+@@ -150,11 +170,22 @@ export const setRenderDistance = () => {
+   })
+   if (zeroRenderDistance) {
+     localServer!.players[0].view = 0
+-    renderDistance = 0
+   }
++  renderDistance = zeroRenderDistance ? 0 : getEffectiveRenderDistance()
+   appViewer.worldView?.updateViewDistance(renderDistance)
+   prevRenderDistance = renderDistance
+ }
++
++/** The server's view distance is known or changed (login, update_view_distance): the area drawn follows, as vanilla's does. */
++export const applyServerViewDistance = (viewDistance: number) => {
++  (bot.game as { serverViewDistance?: number }).serverViewDistance = viewDistance
++  const { worldView } = appViewer
++  if (!worldView || !bot.entity || miscUiState.flyingSquid) return
++  const renderDistance = getEffectiveRenderDistance()
++  if (worldView.requestedViewDistance === renderDistance) return
++  worldView.updateViewDistance(renderDistance)
++  void worldView.updatePosition(bot.entity.position, true)
++}
+ export const reloadChunks = async () => {
+   if (!bot || !appViewer.worldView) return
+   setRenderDistance()

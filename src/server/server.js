@@ -63,7 +63,8 @@ import { openmwEngineFiles, openmwInstalled, openmwModes, openmwProxy, openmwWeb
 import { CONTENT_PREFIX, engineContent } from './engine-content.js';
 import { leanPackages, withLeanPackage } from './ports/openmw-lean.js';
 import { re3EngineFiles, re3Installed, re3Modes, re3Module } from './ports/re3.js';
-import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH } from './ports/minecraft.js';
+import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH, soundPackFile } from './ports/minecraft.js';
+import { minecraftWorlds } from './ports/minecraft-worlds.js';
 import { mmoApi } from './mmo.js';
 import { SimLink } from './sim-link.js';
 import { programSourceId, ffKeyRegenerable, programRecipe } from '../gfx/program-id.js';
@@ -2039,7 +2040,9 @@ export function createServer(opts = {}) {
   // (the Minecraft ports: the names players chose — kept beside the accounts —, their server's state, their connections)
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
-  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, log: (m) => console.log(m) });
+  // (a signed-in player's private worlds, on the game's own server: their manager's routes, and the gateway's way to them)
+  const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
+  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, worlds: mcWorlds, log: (m) => console.log(m) });
   const openmw = openmwProxy({ getManifest, session: accountApi?.namedSession, ownsToken: accountApi?.ownsPortToken });
   const openmwAccounts = accountBridge({ accountsDir: opts.accountsDir, accountApi, getManifest });
   const server = http.createServer((req, res) => {
@@ -2058,7 +2061,7 @@ export function createServer(opts = {}) {
       if (openmwAccounts.handle(req, res, url) || openmw.handle(req, res, url) || mmo.handle(req, res, url)) return;
       // (the multiplayer rooms of a browser port, from its server manager)
       if (p.startsWith('/api/rooms/') && rooms.handle(req, res, url)) return;
-      if (p.startsWith('/api/minecraft/') && minecraft.handle(req, res, url)) return;
+      if (p.startsWith('/api/minecraft/') && (minecraft.handle(req, res, url) || mcWorlds.handle(req, res, url))) return;
       if (p.startsWith(PROXY_PATH + '/') && mcGateway.http(req, res, url)) return;
       // (a map's picture for the lobby: the game's own overview, multiplayer.mapImage)
       { const m = /^\/api\/map-image\/([^/]+)\/([^/]+)$/.exec(p);
@@ -2565,6 +2568,9 @@ export function createServer(opts = {}) {
           return send(res, 200, JSON.stringify(clientConfig(m[1], man, shipped)), { 'Content-Type': 'application/json' });
         }
         if (rel === 'service-worker.js') return send(res, 404, 'not served');
+        // (the third-party worldgen datapack — Terralith — the upstream release ships: not served, so single player
+        // generates the game's own terrain — the client looks for it and does without; Orthros' builds ship none)
+        if (rel === 'gendata-ext.zip') return send(res, 404, 'not served');
         if (rel === 'index.html') {
           const f = engineFile(enginesDir, release, 'app/index.html'); if (!f) return send(res, 404, 'engine not installed');
           // (Orthros' patch in it from the build of the Orthros page around it — ?b= —, else from the one a page loaded now
@@ -2576,6 +2582,14 @@ export function createServer(opts = {}) {
         }
         const f = engineFile(enginesDir, release, `app/${rel}`); if (!f) return send(res, 404, 'not found');
         return sendEngineFile(req, res, f, rel.endsWith('.html') ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'no-cache');
+      }
+      // (a Minecraft port's game sounds: a sound pack of the engines folder, by its id — its files never change —, read by
+      // the client's sound map, sounds.js)
+      m = /^\/ports\/minecraft\/([^/]+)\/sounds\/([^/]+)\/(.+)$/.exec(p);
+      if (m) {
+        if (getManifest(m[1])?.runtime !== 'minecraft') return send(res, 404, 'no such port');
+        const f = soundPackFile(enginesDir, m[2], m[3]); if (!f) return send(res, 404, 'not found');
+        return sendFile(req, res, f, 'audio/ogg', { 'Cache-Control': 'public, max-age=31536000, immutable' });
       }
       m = /^\/ports\/([a-z0-9]+)\/([^/]+)\/$/.exec(p);
       if (m) { const man = getManifest(m[2]); if (!man || runtimeOf(man) !== m[1] || m[1] === 'win32') return send(res, 404, 'no such port'); return sendPage(req, res, `src/ports/${m[1]}/play.html`, pageBuild(req, url), channelCookie(url)); }

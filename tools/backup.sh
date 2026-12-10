@@ -34,10 +34,13 @@ HOST=orthros                       # (one name whatever the machine's: the reten
 # tests, agent worktrees) and the backups themselves; the services' state but for caches remade on demand, the frozen
 # builds of the page's code (docs/builds.md: copies of the tree for the sessions in progress, the live one cut again at
 # the server's start — a restored stable pin goes back to auto) and the linked game trees their runners rebuild at each
-# start.
+# start. A Minecraft private world (orthros-minecraft@) being played is read while its server may write it (it saves
+# every 5 minutes and when it stops): a chunk written during the read may be torn in that snapshot; a stopped world —
+# most of the time — is read whole.
 SOURCES=("$ROOT" /var/lib/private/orthros /var/lib/private/orthros-goldsrc /var/lib/orthros-openmw /etc/orthros-openmw.env
+  /var/lib/private/orthros-minecraft
   /etc/systemd/system/orthros.service /etc/systemd/system/orthros-snapshot-jobs.service
-  /etc/systemd/system/orthros-goldsrc@.service /etc/systemd/system/orthros-openmw@.service
+  /etc/systemd/system/orthros-goldsrc@.service /etc/systemd/system/orthros-openmw@.service /etc/systemd/system/orthros-minecraft@.service
   /etc/systemd/system/orthros-backup.service /etc/systemd/system/orthros-backup.timer)
 EXCLUDES=("$ROOT/build" "$ROOT/node_modules" "$ROOT/tests/generated" "$ROOT/.claude/worktrees"
   "$ROOT/backups/restic" "$ROOT/backups/cache" "$ROOT/backups/mnt" "$ROOT/backups/restore-*" "$ROOT/backups/restic-password"

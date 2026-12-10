@@ -12,16 +12,20 @@ print(v)' "$lock" "$1"
 }
 mc_sha() { sha256sum "$1" | cut -d' ' -f1; }
 
-# The pinned sound map in <tree>/generated/sounds.js, which the build copies to dist/ (rsbuild.config.ts): the
-# self-host release's dist/sounds.js (lock.json soundsMap), from an installed release. Upstream's build has none of its
-# own (its CI downloads one from a branch that moves): without it the client plays no sound at all.
+# What the build's sound map is made from (tools/minecraft/sounds.mjs map, the container's `sounds` step, writes
+# <tree>/generated/sounds.js, which the build copies to dist/ — rsbuild.config.ts): the pinned upstream map in
+# generated/sounds-upstream.js — the self-host release's dist/sounds.js (lock.json soundsMap), from an installed release:
+# upstream's build has none of its own (its CI downloads one from a branch that moves) — and the sound pack's part
+# (lock.json sounds) in generated/sound-pack/ (sounds.mjs meta: from the installed pack, else from Mojang's metadata).
 mc_sounds_map() { # <tree> <engines dir>...
   _mc_t=$1; shift; _mc_want=$(mc_lock soundsMap.sha256)
+  mkdir -p "$_mc_t/generated"; command rm -f "$_mc_t/generated/sounds.js"
   for _mc_d; do
     for _mc_f in "$_mc_d"/minecraft-web-client-*/app/sounds.js; do
       [ -f "$_mc_f" ] && [ "$(mc_sha "$_mc_f")" = "$_mc_want" ] || continue
-      mkdir -p "$_mc_t/generated"; command cp -f --remove-destination "$_mc_f" "$_mc_t/generated/sounds.js"
-      return 0
+      command cp -f --remove-destination "$_mc_f" "$_mc_t/generated/sounds-upstream.js"
+      node "$root/tools/minecraft/sounds.mjs" meta "$_mc_t/generated/sound-pack" "$@" --cache "$base/cache/sounds"
+      return
     done
   done
   echo "the pinned sound map (lock.json soundsMap) is in no installed release: node tools/minecraft/install-engine.mjs installs the upstream one" >&2
@@ -73,6 +77,26 @@ for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerBuildF
   echo "$_mc_why: its worker bundles will be rebuilt (build files of minecraft-renderer $_mc_v)"
 }
 
+# The game's entity models the renderer's patch draws (lock.json entityModels) in <tree>/generated/vanillaModels.json,
+# which the client's bundler and renderer-workers.mjs put in place of the renderer's src/three/entity/vanillaModels.json:
+# read from the locked client jar by entity-models.mjs on this machine (Java 25; the jar, its version JSON and its
+# libraries fetched from Mojang's servers once, each checked by its SHA-1, and the output kept, in the builds' cache),
+# checked by its SHA-256 — nothing read from Mojang's jar is in Git.
+mc_entity_models() { # <tree>
+  _mc_out=$1/$(mc_lock entityModels.output.file); _mc_want=$(mc_lock entityModels.output.sha256)
+  _mc_c=$base/cache/mc-models/vanillaModels-$_mc_want.json
+  if [ ! -f "$_mc_c" ] || [ "$(mc_sha "$_mc_c")" != "$_mc_want" ]; then
+    mkdir -p "$(dirname "$_mc_c")"
+    node "$root/tools/minecraft/entity-models.mjs" --version "$(mc_lock entityModels.version)" --out "$_mc_c.part" ||
+      { echo "the entity models could not be read from the game's client jar (tools/minecraft/entity-models.mjs)" >&2; return 1; }
+    [ "$(mc_sha "$_mc_c.part")" = "$_mc_want" ] ||
+      { echo "entity-models.mjs wrote $(mc_sha "$_mc_c.part"), lock.json entityModels.output says $_mc_want" >&2; return 1; }
+    command mv -f "$_mc_c.part" "$_mc_c"
+  fi
+  mkdir -p "$(dirname "$_mc_out")"; command cp -f --remove-destination "$_mc_c" "$_mc_out"
+  echo "entity models: $(mc_lock entityModels.output.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
+}
+
 # The metadata pnpm rewrites in place (node_modules/.modules.yaml, .pnpm/lock.yaml, the .bin shims…) made the tree's
 # own: a dev tree's node_modules is hard-linked from the build tree's, and pnpm would write through to it.
 mc_unshare_pnpm_meta() { # <tree>
@@ -82,22 +106,26 @@ mc_unshare_pnpm_meta() { # <tree>
 
 # container.sh's steps on <tree>, in the build container: Node 22 as the client's authors build it, capped in memory and
 # processors; the pnpm store and the tools' caches (pnpm itself, the game's jar the worldgen data is read from) kept in
-# the builds' folder.
+# the builds' folder. Without the third-party worldgen datapack its build fetches by default (Terralith,
+# gendata-ext.zip): single player generates the game's own terrain (GENDATA_EXT_URL=off — the build neither fetches nor
+# ships it).
 mc_container() { # <tree> <step>...
   _mc_t=$1; shift
   mkdir -p "$base/pnpm-store" "$base/cache"
   docker run --rm --memory "${ORTHROS_BUILD_MEM:-12g}" --cpus "${ORTHROS_BUILD_CPUS:-8}" \
     -v "$_mc_t:/app" -v "$base/pnpm-store:/pnpm-store" -v "$base/cache:/root/.cache" -v "$root/tools/minecraft:/orthros:ro" \
-    -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json -e DISABLE_SERVICE_WORKER=true \
+    -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json -e DISABLE_SERVICE_WORKER=true -e GENDATA_EXT_URL=off \
     -e ORTHROS_MC_RENDERER_WORKERS="${ORTHROS_MC_RENDERER_WORKERS:-}" -e ORTHROS_DEP="${ORTHROS_DEP:-}" \
     -e ORTHROS_DEP_DIR="${ORTHROS_DEP_DIR:-}" -e ORTHROS_DEP_LOCK_BASE="${ORTHROS_DEP_LOCK_BASE:-}" \
     node:22-alpine sh /orthros/container.sh "$@"
 }
 
-# What a build must have made: the page, the pinned sound map, the renderer's worker bundles.
+# What a build must have made: the page, its sound map (with the sound pack's version, its files on this site), the
+# renderer's worker bundles.
 mc_check_dist() { # <dist>
   for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
     [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
   done
-  [ "$(mc_sha "$1/sounds.js")" = "$(mc_lock soundsMap.sha256)" ] || { echo "$1/sounds.js is not the pinned sound map" >&2; return 1; }
+  grep -qF "\"sounds/$(mc_lock sounds.id)/\"" "$1/sounds.js" && grep -qF "\"$(mc_lock sounds.version)\":{" "$1/sounds.js" ||
+    { echo "$1/sounds.js is not the sound map of the sound pack (tools/minecraft/sounds.mjs map)" >&2; return 1; }
 }

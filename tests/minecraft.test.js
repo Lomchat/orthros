@@ -55,6 +55,8 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   for (const [edit, error] of [
     [(m) => { m.servers[0].port = 80; }, /servers/], [(m) => { m.servers.push({ ...m.servers[0] }); }, /servers/], [(m) => { m.servers[0].public = 'not a host'; }, /servers/], [(m) => { m.clientVersions = []; }, /clientVersions/],
     [(m) => { m.clientVersions = ['latest']; }, /clientVersions/], [(m) => { m.reserved = ['no spaces'] }, /reserved/],
+    // (private worlds: their ports apart from the servers', a world's address never a server's)
+    [(m) => { m.worlds = { server: 'minecraft-server-26.1.2', clientVersion: '26.1.2', control: 25880, ports: [25565, 25568] }; }, /worlds/], [(m) => { m.servers[0].id = 'w-1'; }, /servers/],
   ]) {
     const copy = structuredClone(spec); edit(copy.versions[0].minecraft);
     fs.writeFileSync(path.join(mc, 'manifest.json'), JSON.stringify(copy));
@@ -75,6 +77,15 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   fs.writeFileSync(path.join(engines, ENGINE, 'app', 'main.0123abcd.js'), 'x');
   assert.match((await fetch(`${base}/ports/minecraft/mc-survie/app/${ENGINE}/main.0123abcd.js`)).headers.get('cache-control'), /immutable/);
   assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/main.0123abcd.js`)).headers.get('cache-control'), 'no-cache');
+  // (the game's sounds: a sound pack's .ogg files by the pack's id, cached for good — nothing else of the engines folder)
+  for (const f of ['minecraft/sounds/step/stone1.ogg', '1.12.2/minecraft/sounds/music/calm1.ogg', 'release.json']) {
+    fs.mkdirSync(path.dirname(path.join(engines, 'minecraft-sounds-26.1', f)), { recursive: true }); fs.writeFileSync(path.join(engines, 'minecraft-sounds-26.1', f), 'OggS');
+  }
+  const sound = await fetch(`${base}/ports/minecraft/mc-survie/sounds/minecraft-sounds-26.1/1.12.2/minecraft/sounds/music/calm1.ogg`);
+  assert.deepEqual([sound.status, sound.headers.get('content-type'), sound.headers.get('cache-control'), await sound.text()], [200, 'audio/ogg', 'public, max-age=31536000, immutable', 'OggS']);
+  for (const p of ['minecraft-sounds-26.1/release.json', `${ENGINE}/app/main.0123abcd.js`, 'minecraft-sounds-26.1/minecraft/sounds/../../release.json']) {
+    assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/sounds/${p}`)).status, 404, p);
+  }
   assert.equal(clientPage('<head><script defer src="https://stats.example/s.js" data-id="1"></script><script src="./main.js"></script></head>'), '<head><script src="/src/ports/minecraft/client-patch.js"></script><script src="./main.js"></script></head>');
 });
 

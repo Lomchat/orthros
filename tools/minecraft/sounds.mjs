@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+// The Minecraft ports' game sounds (docs/browser-ports.md, "Minecraft ports"): Mojang's own sound files of the client's
+// newest version, served by Orthros — players' browsers ask no other site —, and the web client's sound map built from
+// them. lock.json `sounds` pins them: each client version's JSON (piston-meta, by its SHA-1), its asset index (by the
+// SHA-1 its JSON and the lock give), every object by the SHA-1 its index gives (resources.download.minecraft.net).
+//   node tools/minecraft/sounds.mjs install [--engines-dir <dir>] [--cache <dir>]
+//     the sound pack, data/engines/<sounds.id>/ (minecraft-sounds-<version>): the version's minecraft/sounds.json and
+//     every minecraft/sounds/**.ogg of its asset index; for each older client version of the lock, the files its index
+//     has and the newest has not (renamed or removed since: the old music, old mob sounds…) under
+//     <version>/minecraft/sounds/ — identical objects one file (hard links) —; release.json says what it holds. Made in
+//     <id>.part/ (an interrupted install resumes there: files already right are kept), then renamed: an installed pack is
+//     never changed (new sounds: a new id). install-engine.mjs runs it for a release built from sources.
+//   node tools/minecraft/sounds.mjs meta <out dir> [<engines dir>...] [--cache <dir>]
+//     what a build of the client takes from the pack: its release.json's map part (<out>/pack.json) and the version's
+//     sounds.json (<out>/sounds.json) — from the pack when one of the engines folders has it, else from Mojang's
+//     metadata alone (a few MB, kept in --cache): the build needs no installed pack (lib.sh mc_sounds_map).
+//   node tools/minecraft/sounds.mjs map <tree>
+//     (in the build container, container.sh `sounds`, after the install) the client's sound map <tree>/generated/sounds.js
+//     (rsbuild.config.ts copies it to dist/): the pinned upstream map's versions (generated/sounds-upstream.js, lock.json
+//     soundsMap: 1.9.4 to 1.21.4, their ids from ViaVersion's mappings), the pack's version added — its events' ids from
+//     the tree's minecraft-data (checked against the vanilla 26.1 server's registries report: id − 1 is the protocol id
+//     for all 1902 sound events), their variants from the version's sounds.json, an event that names another (`type:
+//     event`) replaced by that event's variants as the game resolves it (its volume and pitch multiplied, the weights
+//     the named event's) —, the older versions' own files (allSoundsVersionedMap) and the pack's address on this site
+//     (allSoundsMeta.baseUrl: /ports/minecraft/<manifest>/sounds/<id>/, src/server/ports/minecraft.js soundPackFile).
+// A variant is written `volume;file;weight;attenuation distance[;pitch]` (the client's soundMapFormat.ts).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OBJECTS = 'https://resources.download.minecraft.net/';
+const SOUNDS = 'minecraft/sounds/';
+const CACHE = '/tmp/orthros-scratch/mcbuild/cache/sounds';
+const sha1 = (bytes) => crypto.createHash('sha1').update(bytes).digest('hex');
+/** A version as a number that orders them: 1.21.4 → 12104, 26.1 → 260100. */
+export const versionNumber = (v) => { const [x, y = '0', z = '0'] = String(v).split('.'); return Number(`${x.padStart(2, '0')}${y.padStart(2, '0')}${z.padStart(2, '0')}`); };
+/** The pack's address from the client's page (/ports/minecraft/<manifest>/app/<release>/index.html): its manifest's. */
+const baseUrlCode = (id) => `(/^\\/ports\\/minecraft\\/[^/]+\\//.exec(location.pathname) || ["../../"])[0] + ${JSON.stringify(`sounds/${id}/`)}`;
+const num = (x) => String(Math.round(x * 10000) / 10000);
+
+// ---------------------------------------------------------------- the map (pure: tests/minecraft-sounds.test.js)
+/**
+ * A sound event's variants as the game picks them (SoundManager: an entry `type: event` stands for the named event — its
+ * total weight in this one's draw, its own volume and pitch multiplied into the variant drawn there): [{ file, volume,
+ * weight, attenuation, pitch }]; a file named `minecraft:x` is `x`. An event that names none it can resolve: [].
+ */
+export function variantsOf(events, name, seen = new Set()) {
+  const event = events[name];
+  if (!event || seen.has(name)) return [];
+  seen.add(name);
+  const out = [];
+  for (const raw of event.sounds ?? []) {
+    const s = typeof raw === 'string' ? { name: raw } : raw;
+    const volume = s.volume ?? 1, pitch = s.pitch ?? 1;
+    if (s.type === 'event') {
+      for (const v of variantsOf(events, String(s.name).replace(/^minecraft:/, ''), new Set(seen))) out.push({ ...v, volume: v.volume * volume, pitch: v.pitch * pitch });
+    } else {
+      out.push({ file: String(s.name).replace(/^minecraft:/, ''), volume, weight: s.weight ?? 1, attenuation: s.attenuation_distance ?? 16, pitch });
+    }
+  }
+  return out;
+}
+
+/** A variant as the client's map writes it. */
+export const packVariant = (v) => `${num(v.volume)};${v.file};${v.weight};${num(v.attenuation)}${v.pitch === 1 ? '' : `;${num(v.pitch)}`}`;
+
+/**
+ * The client's map of a version: { '<protocol id>;<event>': '<variant>,<variant>…' } in registry order, then the events
+ * the registry has not (sent by name only: `;<event>`); events without a sound left out. `registry`: minecraft-data's
+ * sounds.json of the version ([{ id, name }]), whose ids start at 0 or 1 (its versions differ): the first is the
+ * protocol's 0.
+ */
+export function versionMap(events, registry) {
+  const ids = registry.map((s) => s.id).sort((a, b) => a - b), shift = ids[0];
+  if (!(shift === 0 || shift === 1) || ids.some((id, i) => id !== i + shift)) throw new Error('minecraft-data: the sound ids are not a registry (0 or 1, then one by one)');
+  const map = {}, named = new Set();
+  for (const { id, name } of [...registry].sort((a, b) => a.id - b.id)) {
+    named.add(name);
+    const variants = variantsOf(events, name);
+    if (variants.length) map[`${id - shift};${name}`] = variants.map(packVariant).join(',');
+  }
+  for (const name of Object.keys(events).filter((n) => !named.has(n)).sort()) {
+    const variants = variantsOf(events, name);
+    if (variants.length) map[`;${name}`] = variants.map(packVariant).join(',');
+  }
+  return map;
+}
+
+/** The sound files an older version's asset index has and the newest's has not: names under minecraft/sounds/, no .ogg. */
+export const olderFiles = (latest, older) => Object.keys(older).filter((p) => p.startsWith(SOUNDS) && p.endsWith('.ogg') && !latest[p])
+  .map((p) => p.slice(SOUNDS.length, -4)).sort();
+
+/** The client's sounds.js: the upstream maps, the pack's version's, the older versions' files, the pack's address. */
+export function soundsScript({ upstream, pack, events, registry }) {
+  const maps = { ...upstream.allSoundsMap, [pack.version]: versionMap(events, registry) };
+  // (oldest first: the client takes the oldest version folder at or above its own that has the file)
+  const versioned = Object.fromEntries(Object.entries(pack.older).sort(([a], [b]) => versionNumber(a) - versionNumber(b)).map(([v, o]) => [v, o.files]));
+  return `// The web client's sound map (tools/minecraft/sounds.mjs map): ${Object.keys(maps).length} versions, ${pack.version}'s from Mojang's sounds.json; files from ${pack.id}, on this site\n`
+    + `window.allSoundsMap = ${JSON.stringify(maps)};\n`
+    + `window.allSoundsVersionedMap = ${JSON.stringify(versioned)};\n`
+    + `window.allSoundsMeta = { format: "ogg", baseUrl: ${baseUrlCode(pack.id)} };\n`;
+}
+
+// ---------------------------------------------------------------- Mojang's metadata and files
+const lockOf = () => JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'utf8')).client.sounds;
+
+async function download(url, want, tries = 4) {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(120000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (want && sha1(bytes) !== want) throw new Error(`SHA-1 ${sha1(bytes)}, expected ${want}`);
+      return bytes;
+    } catch (e) {
+      if (i >= tries) throw new Error(`${url}: ${e.message}`);
+      await new Promise((r) => setTimeout(r, 1000 * i));
+    }
+  }
+}
+/** A file checked by its SHA-1, from `cache` when it is there (and right), else downloaded into it. */
+async function cached(cache, url, want) {
+  const file = path.join(cache, want);
+  try { const bytes = fs.readFileSync(file); if (sha1(bytes) === want) return bytes; } catch { /* not yet */ }
+  const bytes = await download(url, want);
+  fs.mkdirSync(cache, { recursive: true }); fs.writeFileSync(`${file}.part`, bytes); fs.renameSync(`${file}.part`, file);
+  return bytes;
+}
+/** Each version's asset index ({ path: { hash, size } }), checked through its version JSON. */
+async function indexes(lock, cache) {
+  const out = {};
+  for (const [version, pin] of Object.entries(lock.versions)) {
+    const json = JSON.parse(await cached(cache, pin.json, pin.sha1));
+    if (json.id !== version || json.assetIndex?.sha1 !== pin.assetIndex.sha1) throw new Error(`${version}: its JSON names asset index ${json.assetIndex?.id} ${json.assetIndex?.sha1}, the lock ${pin.assetIndex.id} ${pin.assetIndex.sha1}`);
+    out[version] = JSON.parse(await cached(cache, json.assetIndex.url, pin.assetIndex.sha1)).objects;
+  }
+  return out;
+}
+/** What the map takes from the pack (its release.json holds it too): deterministic, from the pinned indexes. */
+function packInfo(lock, idx) {
+  const latest = idx[lock.version], json = latest['minecraft/sounds.json'];
+  if (!json || json.hash !== lock.soundsJson) throw new Error(`${lock.version}: minecraft/sounds.json ${json?.hash}, the lock says ${lock.soundsJson}`);
+  const older = {};
+  for (const v of Object.keys(lock.versions).filter((v) => v !== lock.version).sort((a, b) => versionNumber(a) - versionNumber(b))) {
+    older[v] = { assetIndex: lock.versions[v].assetIndex, files: olderFiles(latest, idx[v]) };
+  }
+  return { id: lock.id, version: lock.version, assetIndex: lock.versions[lock.version].assetIndex, soundsJson: json.hash, older };
+}
+/** A pack installed in one of `dirs` with the lock's contents, or null. */
+function installedPack(lock, dirs) {
+  for (const d of dirs) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(d, lock.id, 'release.json'), 'utf8'));
+      if (r.id === lock.id && r.soundsJson === lock.soundsJson && r.assetIndex?.sha1 === lock.versions[lock.version].assetIndex.sha1) return path.join(d, lock.id);
+    } catch { /* not there */ }
+  }
+  return null;
+}
+
+async function meta(out, dirs, cache = CACHE) {
+  const lock = lockOf();
+  fs.mkdirSync(out, { recursive: true });
+  const at = installedPack(lock, dirs);
+  let pack, sounds;
+  if (at) {
+    const r = JSON.parse(fs.readFileSync(path.join(at, 'release.json'), 'utf8'));
+    pack = { id: r.id, version: r.version, assetIndex: r.assetIndex, soundsJson: r.soundsJson, older: r.older };
+    sounds = fs.readFileSync(path.join(at, 'minecraft/sounds.json'));
+  } else {
+    const idx = await indexes(lock, cache);
+    pack = packInfo(lock, idx);
+    sounds = await cached(cache, OBJECTS + lock.soundsJson.slice(0, 2) + '/' + lock.soundsJson, lock.soundsJson);
+  }
+  if (sha1(sounds) !== lock.soundsJson) throw new Error(`sounds.json: SHA-1 ${sha1(sounds)}, the lock says ${lock.soundsJson}`);
+  fs.writeFileSync(path.join(out, 'pack.json'), JSON.stringify(pack, null, 1) + '\n');
+  fs.writeFileSync(path.join(out, 'sounds.json'), sounds);
+  console.log(`sound pack ${pack.id}: ${at ? `installed (${at})` : 'not installed here, its map taken from Mojang\'s metadata'}`);
+}
+
+/** The sound pack installed in `engines` (nothing done when it is). */
+export async function install(engines, cache = CACHE) {
+  const lock = lockOf(), dest = path.join(engines, lock.id), part = `${dest}.part`;
+  if (fs.existsSync(dest)) { console.log(`${dest}: installed already`); return; }
+  const idx = await indexes(lock, cache), info = packInfo(lock, idx), latest = idx[lock.version];
+  // (every file: where it goes, its object)
+  const jobs = Object.entries(latest).filter(([p]) => p === 'minecraft/sounds.json' || (p.startsWith(SOUNDS) && p.endsWith('.ogg'))).map(([p, o]) => ({ rel: p, ...o }));
+  for (const [v, o] of Object.entries(info.older)) for (const f of o.files) jobs.push({ rel: `${v}/${SOUNDS}${f}.ogg`, ...idx[v][`${SOUNDS}${f}.ogg`] });
+  fs.mkdirSync(part, { recursive: true });
+  const first = new Map(); // (hash → the file written with it: the others are links to it)
+  let done = 0, fetched = 0, bytes = 0;
+  const one = async (job) => {
+    const to = path.join(part, job.rel);
+    if (!path.resolve(to).startsWith(path.resolve(part) + path.sep)) throw new Error(`${job.rel}: not a path of the pack`);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    let ok = false; try { ok = fs.statSync(to).size === job.size && sha1(fs.readFileSync(to)) === job.hash; } catch { /* absent */ }
+    if (!ok) {
+      const twin = first.get(job.hash);
+      fs.rmSync(to, { force: true });
+      if (twin) fs.linkSync(twin, to);
+      else { const b = await download(OBJECTS + job.hash.slice(0, 2) + '/' + job.hash, job.hash); fs.writeFileSync(`${to}.part`, b); fs.renameSync(`${to}.part`, to); fetched++; }
+    }
+    if (!first.has(job.hash)) first.set(job.hash, to);
+    bytes += job.size;
+    if (++done % 500 === 0) console.log(`${done}/${jobs.length} files`);
+  };
+  // (identical objects after their first copy: a link, never a second download)
+  const seen = new Set(), firsts = [], twins = [];
+  for (const j of jobs) (seen.has(j.hash) ? twins : firsts).push(j), seen.add(j.hash);
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => { while (next < firsts.length) await one(firsts[next++]); }));
+  for (const j of twins) await one(j);
+  const release = { ...info, kind: 'minecraft-sounds', from: 'Mojang\'s game assets (resources.download.minecraft.net), each object checked by the SHA-1 of its version\'s asset index (tools/minecraft/lock.json sounds)', files: jobs.length, bytes, installed: new Date().toISOString() };
+  fs.writeFileSync(path.join(part, 'release.json'), JSON.stringify(release, null, 1) + '\n');
+  fs.renameSync(part, dest);
+  console.log(`${dest}: ${jobs.length} files (${(bytes / 1e6).toFixed(0)} MB, ${first.size} distinct), ${fetched} downloaded`);
+}
+
+function map(tree) {
+  const g = path.join(tree, 'generated'), md = path.join(tree, 'node_modules/minecraft-data/minecraft-data/data');
+  const pack = JSON.parse(fs.readFileSync(path.join(g, 'sound-pack/pack.json'), 'utf8'));
+  const events = JSON.parse(fs.readFileSync(path.join(g, 'sound-pack/sounds.json'), 'utf8'));
+  const where = JSON.parse(fs.readFileSync(path.join(md, 'dataPaths.json'), 'utf8')).pc[pack.version]?.sounds;
+  if (!where) throw new Error(`minecraft-data has no sounds for ${pack.version}`);
+  const registry = JSON.parse(fs.readFileSync(path.join(md, where, 'sounds.json'), 'utf8'));
+  const upstream = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(g, 'sounds-upstream.js'), 'utf8'), upstream);
+  const script = soundsScript({ upstream: upstream.window, pack, events, registry });
+  fs.writeFileSync(path.join(g, 'sounds.js'), script);
+  console.log(`sound map: ${pack.version} (${Object.keys(versionMap(events, registry)).length} events, ids of minecraft-data ${where}) and the upstream ones, files from ${pack.id}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const opt = (k, d) => { const i = rest.indexOf(k); if (i < 0) return d; const v = rest[i + 1]; rest.splice(i, 2); return v; };
+  const root = path.resolve(HERE, '../..');
+  const cache = path.resolve(opt('--cache', CACHE));
+  const run = { install: () => install(path.resolve(opt('--engines-dir', path.join(root, 'data/engines'))), cache), meta: () => meta(path.resolve(rest[0]), rest.slice(1).map((d) => path.resolve(d)), cache), map: () => map(path.resolve(rest[0] ?? '.')) }[cmd];
+  if (!run || (cmd !== 'install' && !rest[0])) { console.error('usage: sounds.mjs install [--engines-dir <dir>] | meta <out dir> [<engines dir>...] | map <tree>'); process.exit(2); }
+  Promise.resolve().then(run).catch((e) => { console.error(`sounds.mjs ${cmd}: ${e.message}`); process.exit(1); });
+}

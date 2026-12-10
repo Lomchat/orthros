@@ -5,11 +5,13 @@
 # server (this checkout's code) with a scratch games folder — the Minecraft version only, its servers the live ones — and
 # a scratch engines folder holding that build. Everything under /tmp/orthros-scratch/mcdev/<name>/.
 #   sh tools/minecraft/dev.sh new <name>          the tree at mcdev/<name>/tree (a git repository: commit there, diff there)
-#   sh tools/minecraft/dev.sh build <name>        its dependency patches declared and installed, pnpm build, the renderer's
+#   sh tools/minecraft/dev.sh build <name>        its dependency patches declared and installed, the game's entity models
+#                                                 made (lib.sh mc_entity_models), pnpm build, the renderer's
 #                                                 workers rebuilt if it is patched (or ORTHROS_MC_RENDERER_WORKERS=rebuild),
 #                                                 the output checked (~1 min; waits for the build lock)
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
-#                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/)
+#                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
+#                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
@@ -63,6 +65,8 @@ base=/tmp/orthros-scratch/mcbuild dir=/tmp/orthros-scratch/mcdev/$name
 data=$root/data; [ -d "$data/games/minecraft" ] || data=/srv/orthros/data
 tree=$dir/tree
 . "$root/tools/minecraft/lib.sh"
+# The digest of a tree's scripts/makeOptimizedMcData.mjs, which makes the version data in generated/
+mc_data_script_sum() { sha256sum "$1/scripts/makeOptimizedMcData.mjs" | cut -c1-64; }
 # The tree's baseline lockfile, which its dependency patches' lockfile is checked against (dep-patches.mjs sync): only
 # patch hashes may differ from it, as in build.sh, where the pinned lockfile is the reference.
 baseline_lock() {
@@ -86,6 +90,8 @@ case $cmd in
     if [ -d "$base/work/generated" ]; then
       cp -a "$base/work/generated" "$tree/generated"
       command rm -rf "$tree/generated/renderer-build" "$tree/generated/renderer-scripts"
+      # (its version data made by the build tree's scripts/makeOptimizedMcData.mjs: that script's digest, which build compares)
+      mc_data_script_sum "$base/work" > "$tree/generated/.orthros-mcdata-script"
     fi
     echo "$tree (baseline $(git -C "$tree" rev-parse --short HEAD): the pinned sources with Orthros' patches)" ;;
   build)
@@ -95,10 +101,20 @@ case $cmd in
     mc_unshare_pnpm_meta "$tree"
     mc_sounds_map "$tree" "$data/engines"
     mc_renderer_scripts "$tree" "$data/engines"
+    mc_entity_models "$tree"
     baseline_lock
-    if ! mc_container "$tree" deps install build workers > "$dir/build.log" 2>&1; then
+    # (the version data the client's build keeps in generated/ is made again only when missing or for another
+    # minecraft-data (rsbuild.config.ts): made by another scripts/makeOptimizedMcData.mjs than the tree's — the build
+    # tree's, before a src-patch changed it (its attribute ids: a player 0.18 high on a 26.1 server) —, it is dropped)
+    script=$(mc_data_script_sum "$tree")
+    if [ "$(cat "$tree/generated/.orthros-mcdata-script" 2>/dev/null)" != "$script" ]; then
+      echo "dev.sh: the version data in generated/ made again (scripts/makeOptimizedMcData.mjs differs)"
+      command rm -f "$tree/generated/minecraft-data-optimized.json" "$tree/generated/mc-data-compressed.js" "$tree/generated/data-variant.txt"
+    fi
+    if ! mc_container "$tree" deps install sounds build workers > "$dir/build.log" 2>&1; then
       tail -60 "$dir/build.log" >&2; echo "the build failed: $dir/build.log" >&2; exit 1
     fi
+    printf '%s\n' "$script" > "$tree/generated/.orthros-mcdata-script"
     grep -E '^(dependency patch|renderer workers)' "$dir/build.log" || true
     mc_check_dist "$tree/dist"
     echo "built: $tree/dist ($dir/build.log)" ;;
@@ -109,7 +125,19 @@ case $cmd in
     rel=$dir/engines/minecraft-web-client-dev
     command rm -rf "$dir/engines" "$dir/games"; mkdir -p "$rel" "$dir/games/minecraft/base" "$dir/games/minecraft/versions/survie-26.3"
     cp -al "$tree/dist" "$rel/app"
+    # (the game's texts in other languages, as an install puts them in a release — lang.mjs writes new files, never
+    # through the dist's hard links —; downloads kept in the builds' cache by their digests. Optional: without them —
+    # no network and an empty cache — the client stays in English, the server starts all the same)
+    node "$root/tools/minecraft/lang.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
+      echo "dev.sh: no game languages in this dev release (lang.mjs failed): the client stays in English" >&2
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
+    # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
+    # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)
+    pack=$(mc_lock sounds.id)
+    for d in "$data/engines" ${ORTHROS_MC_SOUNDS_ENGINES:+"$ORTHROS_MC_SOUNDS_ENGINES"}; do
+      if [ -f "$d/$pack/release.json" ]; then ln -s "$(cd "$d/$pack" && pwd)" "$dir/engines/$pack"; break; fi
+    done
+    [ -e "$dir/engines/$pack" ] || echo "the sound pack $pack is not installed: no game sounds (node tools/minecraft/sounds.mjs install --engines-dir <dir>, then ORTHROS_MC_SOUNDS_ENGINES=<dir>)" >&2
     command cp -f "$data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
     python3 - "$data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'
 import json, sys

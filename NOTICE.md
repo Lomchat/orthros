@@ -15,7 +15,9 @@ This covers every file of this repository except the ones listed under
 ## No game files
 
 This repository contains no game: no executable, data archive, map, model, texture, sound or video of any commercial
-game. An Orthros server runs the games whose files its operator installs (`data/games/`, outside the repository).
+game. An Orthros server runs the games whose files its operator installs (`data/games/`, outside the repository). The
+Minecraft files its Minecraft port downloads from Mojang are listed
+[below](#minecrafts-own-files-mojang-not-in-this-repository).
 
 Names of games, publishers, characters and their logos are the trademarks of their owners, cited only to say what
 Orthros runs or was tested with. Orthros is not affiliated with or endorsed by Electronic Arts, Rockstar Games,
@@ -41,10 +43,38 @@ upstream notices in its `notices/` folder.
 | reVC | [mrxenginner/reVC](https://github.com/mrxenginner/reVC), Orthros' fork [Lomchat/reVC](https://github.com/Lomchat/reVC) | MIT with an additional "proof of usage" condition (its `LICENSE.md`) | Vice City (`re3`) |
 | librw | aap, Orthros' fork [Lomchat/librw](https://github.com/Lomchat/librw) | MIT | Vice City's renderer |
 | minecraft-web-client | [zardoy/minecraft-web-client](https://github.com/zardoy/minecraft-web-client) | MIT | Minecraft (`minecraft`) |
+| minecraft-renderer | [zardoy/minecraft-renderer](https://github.com/zardoy/minecraft-renderer) | MIT | the Minecraft client's renderer (its worker bundles rebuilt with Orthros' patch) |
+| The Minecraft client's other dependencies Orthros patches (mineflayer, mineflayer-mouse, minecraft-protocol, prismarine-*, minecraft-inventory, `@zardoy/flying-squid`, `@nxg-org/mineflayer-physics-util`, browserfs…) | the client's `pnpm-lock.yaml` | their own (each package's licence file) | the Minecraft client, its single player |
 | Emscripten ports linked into the builds: SDL2, mpg123; OpenAL Soft headers | | zlib, LGPL-2.1, LGPL-2.0 | the ports' WebAssembly builds |
 
 The source of an engine build an Orthros server serves is its pinned upstream source, plus the patches and the build
 script of `tools/<port>/`: both are public, in this repository and upstream.
+
+## Minecraft's own files (Mojang; not in this repository)
+
+The Minecraft port (`tools/minecraft/`, [docs/browser-ports.md](docs/browser-ports.md) "Minecraft ports") uses files
+of Minecraft: Java Edition, © Mojang AB and Microsoft, under the [Minecraft EULA](https://aka.ms/MinecraftEULA) and
+Mojang's [usage guidelines](https://www.minecraft.net/usage-guidelines). Orthros does not redistribute them in this
+repository: the scripts of `tools/minecraft/` download each one from Mojang's own servers (piston-meta.mojang.com,
+piston-data.mojang.com, resources.download.minecraft.net) when a client release is built or installed, check it
+against the digests of `tools/minecraft/lock.json`, and keep it on the machine that runs Orthros, outside Git.
+
+| What | From (`lock.json` `client.…` / `server`) | Where it goes | Who gets it |
+|---|---|---|---|
+| The game's sounds: `sounds.json` and the `.ogg` files of 26.1, and the files of the older client versions offered that 26.1 lacks | the versions' asset indexes and objects (`sounds`), `tools/minecraft/sounds.mjs install` | `data/engines/minecraft-sounds-26.1/` | served by the Orthros server to the players of a Minecraft version |
+| Language files (`fr_fr.json` of 26.1 and 26.3), with the English texts of ViaBackwards' `translation-mappings.json` (ViaBackwards, GPL-3.0, the servers' plugin) mapped back to their keys | the versions' asset indexes and objects (`languages`), `tools/minecraft/lang.mjs` | a client release's `app/lang/` | served to its players |
+| The bitmap fonts of text components (`font/alt.json`, `font/illageralt.json`, `font/include/space.json`, `textures/font/ascii_sga.png`, `textures/font/asciillager.png`) | the 26.1 client jar (`vanillaAssets`), `tools/minecraft/install-engine.mjs` | a client release's `app/vanilla-assets/` | served to its players |
+| Entity models: model layers, keyframe animations, paintings' sizes | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json`, bundled into a client release | served to its players |
+| The dedicated server `server.jar` 26.1.2 and the libraries it bundles (closed source) | piston-data (`server`), `tools/minecraft/install-server.mjs` | `data/engines/minecraft-server-26.1.2/` | run on the Orthros machine for the private worlds (`tools/minecraft/worlds.mjs`), each world's `eula.txt` accepting the EULA; never served |
+
+The client's own build also reads a client jar for its worldgen data (its upstream's build step, kept in the build's
+cache). The textures, default player skins, map decoration sprites and the Mojangles font that the client bundles come
+with the client and its dependencies (mc-assets, the client's sources), as its upstream ships them.
+`tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099): the
+renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and biome
+definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
+server's reports), the lightmap's constants — facts about the game that let the client behave as it does, no file of
+the game.
 
 ## Files under other terms
 
@@ -58,6 +88,7 @@ the upstream code they quote in their context lines stays under its own licence.
 | `tools/goldsrc/patches/hl-arsenal/` | The Half-Life Arsenal's weapons and events are ported from the Half-Life 1 SDK: those parts are © Valve Corporation, under the Half-Life 1 SDK License ([LICENSES/HalfLife1-SDK.txt](LICENSES/HalfLife1-SDK.txt)), which allows modified Valve games and the SDK's modifications to be distributed only for free. |
 | `tools/re3/patches/revc-orthros-vext-*.patch` | Code and files of **Vice Extended**, a modification of reVC by **Cowboy69** ([Cowboy-69/gta-extended](https://github.com/Cowboy-69/gta-extended), as published in [x87/gta-extended-2025](https://github.com/x87/gta-extended-2025)), and of its reVC port by **AltronMaxX** ([AltronMaxX/reVC](https://github.com/AltronMaxX/reVC)). Vice Extended has no licence file; its author lets it be reused with credit and asks that derived work stays open. Those parts remain their authors'. Each patch adds its own credits (`notices/ViceExtended-*.md` in the engine's tree and release). |
 | Binary game files carried by `tools/re3/patches/` (under `gamefiles/`) | `anim/orthros_para.ifp`: six parachute animations of Grand Theft Auto: San Andreas (© Rockstar North), as **ZAZ** converted them for Vice City in his "Vice City Parachute Mod"; its free-fall animations are Orthros' own (`tools/re3/anims/para.py`). `anim/orthros_move.ifp`, `anim/orthros_vext.ifp`: Vice Extended's animations. `models/radio.txd`: Vice Extended's radio station logos, re-encoded (`tools/re3/vext/radio_icons.py`). The headlight texture added to `models/particle.txd`: Vice Extended's. The other files are Orthros' own, made by the scripts of `tools/re3/` (`anim/orthros_jetpack.ifp`, `models/keyicons.txd` — its labels drawn with DejaVu Sans Bold, Bitstream Vera / DejaVu fonts licence —, `models/weaponsights.txd`, `models/orthros_vext.txd`). |
+| The patch of @nxg-org/mineflayer-physics-util carried by `tools/minecraft/src-patches/0017-movement-physics.patch` (`patches/@nxg-org__mineflayer-physics-util@1.9.10.patch`) | GPL-3.0 ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)), the licence of @nxg-org/mineflayer-physics-util, which it modifies. |
 | `tools/goldsrc/assets/pokemon/` | Orthros' own code (AGPL), which models Pokémon characters; the characters and their names belong to Nintendo, Creatures and GAME FREAK. |
 
 The mods a release's recipe installs (`tools/re3/mods/*.json`, `tools/goldsrc/`) are not in this repository: each

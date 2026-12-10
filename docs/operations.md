@@ -20,7 +20,7 @@ Three folders of the checkout stay outside Git, each with its rule:
 | `build/` | regenerable outputs: the oracle, the PE test programs, the Node CLI's profiles (`build/saves/`) | disposable: `make clean` erases it |
 
 The services' state is in `/var/lib`: `orthros` (accounts, learned data, telemetry, caches), `orthros-goldsrc`,
-`orthros-openmw` (OpenMW worlds and accounts). Tests write under `/tmp/orthros-scratch/<task>/`.
+`orthros-openmw` (OpenMW worlds and accounts), `orthros-minecraft` (the Minecraft private worlds). Tests write under `/tmp/orthros-scratch/<task>/`.
 
 ## Backups (restic)
 

@@ -5,16 +5,20 @@
 // the page decides — the first press passes to the game, the next is kept from it and frees the mouse (a press with the
 // mouse free goes to the game; holding Escape still leaves full screen). Out of full screen the browser frees the mouse
 // at the first press and keeps the key from the page — a rule no page can change (checked with real key presses,
-// Chrome 153): the game is sent that Escape all the same, and a click in the game captures the mouse again.
+// Chrome 153): the game is sent that Escape all the same, and a click in the game captures the mouse again — unless the
+// game opens its menu itself when the browser frees the mouse (`freedOpensMenu`: the Minecraft client's pause screen,
+// which that Escape would close again).
 
 const KEY = { key: 'Escape', code: 'Escape', keyCode: 27 };
 
 /**
  * Escape's rule for the game in `win` (this page's window, or a same-origin frame's: the engine page of a port).
  * @param {Window} win
+ * @param {{ freedOpensMenu?: boolean }} [o] freedOpensMenu: the game opens its menu itself when the browser frees the
+ *   mouse (pointerlockchange) — no Escape is sent to it then
  * @returns {{ sent: number }} (how many Escapes were sent to the game for the browser — for tests)
  */
-export function escapeToGame(win = window) {
+export function escapeToGame(win = window, { freedOpensMenu = false } = {}) {
   const doc = win.document, out = { sent: 0 };
   if (win.__orthrosEscape) return win.__orthrosEscape;
   win.__orthrosEscape = out;
@@ -49,7 +53,7 @@ export function escapeToGame(win = window) {
   doc.addEventListener('pointerlockchange', () => {
     if (doc.pointerLockElement) { armed = false; return; }
     const at = win.performance.now();
-    if (at - ours < 500) return;
+    if (at - ours < 500 || freedOpensMenu) return;
     // (the browser freed it: an Escape it kept from the page — unless the page got the key, the window lost the focus,
     // the tab was left or full screen was left by holding Escape)
     setTimeout(() => {

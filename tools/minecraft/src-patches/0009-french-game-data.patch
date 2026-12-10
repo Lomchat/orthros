@@ -1,0 +1,350 @@
+diff --git a/src/connect.ts b/src/connect.ts
+index 23646c5..72f6e82 100644
+--- a/src/connect.ts
++++ b/src/connect.ts
+@@ -9,6 +9,7 @@ import { options } from './optionsStorage'
+ import { downloadSoundsIfNeeded } from './sounds/botSoundSystem'
+ import { AuthenticatedAccount } from './react/serversStorage'
+ import { UserError } from './mineflayer/userError'
++import { loadGameLanguage, localizeData } from './gameLanguage'
+ 
+ export type ConnectOptions = {
+   server?: string
+@@ -54,7 +55,8 @@ export const getVersionAutoSelect = (autoVersionSelect = options.serversAutoVers
+ }
+ 
+ export const loadMinecraftData = async (version: string) => {
+-  await window._LOAD_MC_DATA()
++  // (and the player's language: the game's texts and names in it — Orthros)
++  await Promise.all([window._LOAD_MC_DATA(), loadGameLanguage()])
+   // setLoadingScreenStatus(`Loading data for ${version}`)
+   // // todo expose cache
+   // // const initialDataVersion = Object.keys(minecraftInitialDataJson)[0]!
+@@ -66,6 +68,8 @@ export const loadMinecraftData = async (version: string) => {
+   const mcData = MinecraftData(version)
+   // (a version without data — newer than the client's — would fail below with a TypeError)
+   if (!mcData?.version?.minecraftVersion) throw new UserError(`Version ${version} is not supported`)
++  // (data made before the language was loaded — minecraft-data keeps it — in that language now)
++  localizeData(mcData)
+   window.PrismarineBlock = PrismarineBlock(mcData.version.minecraftVersion!)
+   window.PrismarineItem = PrismarineItem(mcData.version.minecraftVersion!)
+   window.loadedData = mcData
+diff --git a/src/gameLanguage.ts b/src/gameLanguage.ts
+new file mode 100644
+index 0000000..d800cad
+--- /dev/null
++++ b/src/gameLanguage.ts
+@@ -0,0 +1,171 @@
++// Orthros: the game in the player's language, as the game itself does it. The release carries Mojang's own texts of
++// other languages (lang/<locale>.json beside index.html, put there when Orthros installs it, listed in config.json's
++// supportedLanguages); the one of the player's language is laid over the client's English (minecraft-data's en_us) in
++// every version's data, in place, so that what reads it follows: each translatable text a server sends (chat, join and
++// death messages, titles, container names, boss bars — chatUtils, prismarine-chat, the inventory's titles) and the names
++// of items, blocks, entities, effects, enchantments and biomes (hotbar, tooltips, recipe guide, enchanting, effects).
++// The locale goes to the server in the game's form (fr_fr), from the first Client Information on.
++// The language: the player's choice (Options > Language), else the page's (config defaultLanguage: Orthros' page
++// language, client-patch.js), else the browser's — one the release has (fr_ca → fr_fr), else English. A change in
++// Options applies at once, and is sent to the server.
++import { subscribeKey } from 'valtio/utils'
++import { miscUiState } from './globalState'
++import { getAppLanguage, options } from './optionsStorage'
++import { onDataRestored } from './shims/minecraftData'
++
++type Texts = Record<string, string>
++
++/** The region of a bare language, as the game names its files (fr → fr_fr, en → en_us). */
++const MAIN_REGION: Record<string, string> = { en: 'us', ja: 'jp', ko: 'kr', zh: 'cn', pt: 'br', uk: 'ua', sv: 'se', cs: 'cz', da: 'dk', el: 'gr', he: 'il', hi: 'in', ar: 'sa', fa: 'ir', nb: 'no', nn: 'no', et: 'ee', vi: 'vn', ms: 'my', ga: 'ie', cy: 'gb', ca: 'es', gl: 'es', eu: 'es', sl: 'si' }
++
++/** A language tag in the game's form: 'fr-FR' → 'fr_fr', 'fr' → 'fr_fr', 'en' → 'en_us'. */
++export const toGameLocale = (tag: string | undefined | null) => {
++  const [lang = '', region] = String(tag ?? '').trim().toLowerCase().replaceAll('-', '_').split('_')
++  if (!/^[a-z]{2,3}$/.test(lang)) return 'en_us'
++  return `${lang}_${region && /^[a-z0-9]{2,4}$/.test(region) ? region : MAIN_REGION[lang] ?? lang}`
++}
++
++/** The release's languages (config supportedLanguages: 'fr_fr - Français (France)'): [locale, name]. */
++export const shippedLanguages = (): Array<[string, string]> => (miscUiState.appConfig?.supportedLanguages ?? [])
++  .map(l => String(l).split(' - '))
++  .map(([code, ...name]) => [code.trim().toLowerCase(), name.join(' - ').trim() || code.trim()] as [string, string])
++
++/** The player's game language: their choice, else the page's, else the browser's, as one the release has, else English. */
++export const gameLocale = () => {
++  const wanted = toGameLocale(getAppLanguage())
++  const shipped = shippedLanguages().map(([code]) => code)
++  if (!shipped.length || shipped.includes(wanted)) return wanted
++  return shipped.find(code => code.split('_')[0] === wanted.split('_')[0]) ?? 'en_us'
++}
++
++/** The name of the player's game language, as the game's language list shows it ('Français (France)'). */
++export const gameLanguageName = () => {
++  const locale = gameLocale()
++  return shippedLanguages().find(([code]) => code === locale)?.[1] ?? locale
++}
++
++// ---------------------------------------------------------------- the texts
++const tables = new Map<string, Promise<Texts | null>>()
++/**
++ * A locale's texts from the release (lang/<locale>.json, this page's origin), null for the built-in English or none.
++ * Never rejects: a language is optional and never stands in the way of playing — whatever fails (the request, a body cut
++ * off on a thin link, a file that is not a table) leaves the client's English, and the next join asks again (a 404, the
++ * release has no such language: kept).
++ */
++const fetchTexts = async (locale: string) => {
++  if (locale === 'en_us') return null
++  let texts = tables.get(locale)
++  if (!texts) {
++    texts = fetch(new URL(`lang/${locale}.json`, document.baseURI).href)
++      .then(async res => {
++        if (res.status === 404) return null
++        if (!res.ok) throw new Error(`HTTP ${res.status}`)
++        const table = await res.json()
++        if (!table || typeof table !== 'object' || Array.isArray(table)) throw new Error('not a table of texts')
++        return table as Texts
++      })
++      .catch(err => {
++        console.warn(`Game language ${locale} not loaded, English kept:`, err)
++        tables.delete(locale)
++        return null
++      })
++    tables.set(locale, texts)
++  }
++  return texts
++}
++
++/** The language in use: its locale and its texts (null: the client's English). */
++const current = { locale: 'en_us', texts: null as Texts | null }
++
++/** A text of the game in the player's language (the built-in English, else `fallback`). */
++export const gameText = (key: string, fallback: string) => (globalThis as any).loadedData?.language?.[key] ?? current.texts?.[key] ?? fallback
++
++// ---------------------------------------------------------------- a version's data in that language
++type DataParts = { language?: Texts, items?: any[], blocks?: any[], entities?: any[], effects?: any[], enchantments?: any[], biomes?: any[] }
++
++/** What each object's English was before it was first changed, and the locale each is in now (an entry's own: versions'
++ * data may share entries). */
++const english = new WeakMap<object, any>()
++const inLocale = new WeakMap<object, string>()
++
++const snakeCase = (name: string) => name.replaceAll(/[A-Z]/g, letter => `_${letter.toLowerCase()}`).replace(/^_/, '')
++/** The game's keys of an entry's name, the first found used (an item: its own key, else its block's — as a block item's). */
++const NAME_KEYS: Record<Exclude<keyof DataParts, 'language'>, (name: string) => string[]> = {
++  items: name => [`item.minecraft.${name}`, `block.minecraft.${name}`],
++  // (a wall banner is named after its banner, as the game names a wall variant after its item)
++  blocks: name => [`block.minecraft.${name}`, `block.minecraft.${name.replace('_wall_', '_')}`],
++  entities: name => [`entity.minecraft.${name}`],
++  // (minecraft-data's effect names: CamelCase; Bad Luck is the game's unluck)
++  effects: name => [`effect.minecraft.${snakeCase(name) === 'bad_luck' ? 'unluck' : snakeCase(name)}`],
++  enchantments: name => [`enchantment.minecraft.${name}`],
++  biomes: name => [`biome.minecraft.${name}`],
++}
++
++/** A version's data (its parts: minecraft-data's or the restored source's) in `locale`, in place; English kept to go back. */
++const localize = (parts: DataParts, locale: string, texts: Texts | null) => {
++  const { language } = parts
++  if (language && (inLocale.get(language) ?? 'en_us') !== locale) {
++    if (!english.has(language)) english.set(language, { ...language })
++    const en = english.get(language)
++    for (const key of Object.keys(language)) if (!(key in en)) delete language[key]
++    Object.assign(language, en, texts ?? {})
++    inLocale.set(language, locale)
++  }
++  for (const [part, keysOf] of Object.entries(NAME_KEYS)) {
++    const list = parts[part as keyof typeof NAME_KEYS]
++    if (!Array.isArray(list)) continue
++    for (const entry of list) {
++      if (!entry || typeof entry.name !== 'string' || (inLocale.get(entry) ?? 'en_us') === locale) continue
++      if (!english.has(entry)) english.set(entry, entry.displayName)
++      entry.displayName = (texts && keysOf(entry.name).map(key => texts[key]).find(Boolean)) || english.get(entry)
++      inLocale.set(entry, locale)
++    }
++  }
++}
++
++/** `localize`, which never stands in the way of the data: a failure leaves what is done (names stay readable). */
++const localizeSafely = (parts: DataParts, locale: string, texts: Texts | null) => {
++  try {
++    localize(parts, locale, texts)
++  } catch (err) {
++    console.warn(`Game language ${locale}: the data not fully in it:`, err)
++  }
++}
++
++/** minecraft-data's object of a version (window.loadedData, bot.registry: the same arrays and language) in the current language. */
++export const localizeData = (data: any) => {
++  if (!data) return
++  localizeSafely({ language: data.language, items: data.itemsArray, blocks: data.blocksArray, entities: data.entitiesArray, effects: data.effectsArray, enchantments: data.enchantmentsArray, biomes: data.biomesArray }, current.locale, current.texts)
++}
++
++// (each version's data as the client restores it, before minecraft-data indexes it: in the language loaded then)
++onDataRestored(data => localizeSafely(data, current.locale, current.texts))
++
++/** The player's language loaded (its texts fetched once), then the data in use in it; the server told of a change. */
++const applyGameLanguage = async () => {
++  const locale = gameLocale()
++  if (locale === current.locale && (locale === 'en_us' || current.texts)) return
++  const texts = await fetchTexts(locale)
++  // (asked again meanwhile: the latest wins)
++  if (gameLocale() !== locale) return applyGameLanguage()
++  const changed = current.locale !== (texts ? locale : 'en_us')
++  current.locale = texts ? locale : 'en_us'
++  current.texts = texts
++  if (!changed) return
++  const bot = (globalThis as any).bot
++  for (const data of new Set([(globalThis as any).loadedData, bot?.registry])) localizeData(data)
++  // (the items the player has: their names, taken from the data when they were made)
++  for (const item of bot?.inventory?.slots ?? []) {
++    const named = item && bot.registry?.items?.[item.type]
++    if (named?.displayName) item.displayName = named.displayName
++  }
++  if (bot?.settings && typeof bot.setSettings === 'function' && bot.settings.locale !== gameLocale()) bot.setSettings({ locale: gameLocale() })
++}
++
++/** `applyGameLanguage`, which never rejects: a language that cannot be had leaves the game in English, never stops it. */
++export const loadGameLanguage = () => applyGameLanguage().catch(err => {
++  console.warn('Game language not applied, English kept:', err)
++})
++
++subscribeKey(options, 'language', () => { void loadGameLanguage() })
++subscribeKey(miscUiState, 'appConfig', () => { void loadGameLanguage() })
+diff --git a/src/mineflayer/plugins/webFeatures.ts b/src/mineflayer/plugins/webFeatures.ts
+index c56d7d6..f1b03be 100644
+--- a/src/mineflayer/plugins/webFeatures.ts
++++ b/src/mineflayer/plugins/webFeatures.ts
+@@ -1,5 +1,5 @@
+ import { Bot } from 'mineflayer'
+-import { getAppLanguage } from '../../optionsStorage'
++import { gameLocale } from '../../gameLanguage'
+ 
+ export default () => {
+   customEvents.on('mineflayerBotCreated', () => {
+@@ -8,5 +8,11 @@ export default () => {
+ }
+ 
+ const plugin = (bot: Bot) => {
+-  bot.settings['locale'] = getAppLanguage()
++  // (the game's form of the player's language — fr_fr —, as the game sends it in its Client Information: in the play
++  // state — mineflayer's settings — and already in the configuration state, where the protocol library sends en_us)
++  bot.settings['locale'] = gameLocale()
++  const client = (bot as any)._client
++  if (!client?.write) return
++  const write = client.write.bind(client)
++  client.write = (name: string, params: any) => write(name, name === 'settings' && params && typeof params === 'object' ? { ...params, locale: bot.settings['locale'] ?? params.locale } : params)
+ }
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 5310172..a13806a 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -31,6 +31,7 @@ import { ActionRow, ChoicePicker, OptionRow, Segmented, SettingRow, SettingsView
+ import Slider from './react/Slider'
+ import FlatButton from './react/ui/FlatButton'
+ import schemeStyles from './react/settings/settings.module.css'
++import { gameLanguageName } from './gameLanguage'
+ 
+ // Settings screen layout: tabs, each a list of sections and rows.
+ // An option row only names the option: its label, description, choices and limits come from `optionsMeta` (defaultOptions.ts / the renderer),
+@@ -180,10 +181,11 @@ const ClientModsRow = () => {
+ 
+ const LanguageRow = () => {
+   const { appConfig } = useSnapshot(miscUiState)
+-  const { language } = useSnapshot(options)
++  // (the language's name as the game lists it, the one in use when none was chosen; re-rendered on a change)
++  const languageName = useSnapshot(options).language && gameLanguageName()
+   if (!appConfig?.displayLanguageSelector) return null
+   return <ActionRow
+-    label={`Language: ${language}`}
++    label={`Language: ${languageName}`}
+     buttonLabel='Change...'
+     onClick={async () => {
+       const newLang = await showOptionsModal('Set Language', (appConfig.supportedLanguages ?? []) as string[])
+diff --git a/src/react/DeathScreen.tsx b/src/react/DeathScreen.tsx
+index 36450cd..7007a23 100644
+--- a/src/react/DeathScreen.tsx
++++ b/src/react/DeathScreen.tsx
+@@ -3,6 +3,7 @@ import type { MessageFormatPart } from '../chatUtils'
+ import MessageFormatted from './MessageFormatted'
+ import Button from './Button'
+ import { withInjectableUi } from './extendableSystem'
++import { gameText } from '../gameLanguage'
+ 
+ type Props = {
+   dieReasonMessage: MessageFormatPart[]
+@@ -14,18 +15,18 @@ const DeathScreenBase = ({ dieReasonMessage, respawnCallback, disconnectCallback
+   return (
+     <div className='deathScreen-container'>
+       <div className="deathScreen">
+-        <h1 className='deathScreen-title'>You Died!</h1>
++        <h1 className='deathScreen-title'>{gameText('deathScreen.title', 'You Died!')}</h1>
+         <h5 className='deathScreen-reason'>
+           <MessageFormatted parts={dieReasonMessage} />
+         </h5>
+         <div className='deathScreen-buttons-grouped'>
+           <Button
+-            label="Respawn" onClick={() => {
++            label={gameText('deathScreen.respawn', 'Respawn')} onClick={() => {
+               respawnCallback()
+             }}
+           />
+           <Button
+-            label="Disconnect" onClick={() => {
++            label={gameText('deathScreen.titleScreen', 'Title Screen')} onClick={() => {
+               disconnectCallback()
+             }}
+           />
+diff --git a/src/react/IndicatorEffectsProvider.tsx b/src/react/IndicatorEffectsProvider.tsx
+index df52296..e96e15a 100644
+--- a/src/react/IndicatorEffectsProvider.tsx
++++ b/src/react/IndicatorEffectsProvider.tsx
+@@ -32,7 +32,8 @@ export const addEffect = (newEffect: Effect) => {
+   } else {
+     const effect: EffectType = {
+       id: newEffect.id,
+-      name,
++      // (its name as the game shows it, in the player's language — not its data's id)
++      name: effectData?.displayName ?? name,
+       image,
+       level: newEffect.amplifier,
+       initialTime: Date.now(),
+diff --git a/src/shims/minecraftData.ts b/src/shims/minecraftData.ts
+index cdeb319..4ea3be5 100644
+--- a/src/shims/minecraftData.ts
++++ b/src/shims/minecraftData.ts
+@@ -35,6 +35,12 @@ window._LOAD_MC_DATA = async () => {
+   }
+ }
+ 
++/** Orthros: what each version's data goes through once restored, before minecraft-data indexes it (the game's language: gameLanguage.ts) */
++let restoredHook: ((data: any) => void) | undefined
++export const onDataRestored = (hook: (data: any) => void) => {
++  restoredHook = hook
++}
++
+ // 30 seconds
+ const cacheTtl = 30 * 1000
+ const cache = new Map<string, any>()
+@@ -71,6 +77,7 @@ const possiblyGetFromCache = (version: string) => {
+     return allRestored
+   }
+   const data = inner()
++  restoredHook?.(data)
+   cache.set(version, data)
+   cacheTime.set(version, Date.now())
+   return data
+diff --git a/src/styles.css b/src/styles.css
+index ea4fd23..c8e8eb8 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -169,9 +169,13 @@ body {
+   border: var(--border);
+ }
+ 
++/* Orthros: the interface's font is the game's (Mojangles), as the signs': Minecraftia lacks é è É À Ê Œ ’…, which then
++   came from a system font. Both families are used alone (minecraft: books, the inventory; mojangles: signs, chat) and
++   one @font-face cannot have two names, so the font is inlined twice: brotli sends it once (this sheet 46 KB on the
++   wire, down from 52.6 KB with Minecraftia), the page parses 87 KB more */
+ @font-face {
+   font-family: minecraft;
+-  src: url(../assets/minecraftia.woff);
++  src: url(../assets/mojangles.ttf?inline);
+ }
+ 
+ @font-face {

@@ -4,10 +4,11 @@
 // games — and the loading screen), the player sees the version's servers and their state, chooses a name — kept for
 // them by Orthros while they keep it: nobody else can take it — and the client's version for the servers, then plays in
 // a pinned third-party web client of the game's protocol, its own page in a frame (app/, with Orthros' patch:
-// client-patch.js): its main menu, its own single player (worlds kept in this browser) and the version's servers in
-// its multiplayer list, joined through Orthros' gateway. Nothing here names a server.
+// client-patch.js): its main menu, single player — a signed-in player's private worlds on the game's own server
+// (src/server/ports/minecraft-worlds.js), else the client's own, worlds kept in this browser — and the version's servers
+// in its multiplayer list, joined through Orthros' gateway. Nothing here names a server.
 import { pickLang } from '../../web/lang.js';
-import { createShell } from '../../web/shell.js';
+import { createShell, lockKeys } from '../../web/shell.js';
 import { escapeToGame } from '../../web/escape.js';
 import { OWN_BUILD } from '../../shared/build-path.js';
 
@@ -30,6 +31,8 @@ const STRINGS = {
       reserved: 'This name is reserved for the Orthros account of the same name.', many: 'No more names can be taken right now.',
       guest: 'Your browser refused the cookie that keeps your name.', signin: 'This game is for Orthros accounts: sign in first.', wait: 'Too many tries: wait a minute.' },
     capture: 'Click in the game to give it the mouse · Esc goes to the game (in full screen, twice releases the mouse)',
+    soloWorlds: 'Single player: signed in, your worlds run on the game\'s own server and stay with your Orthros account; without an account, in this browser.',
+    ctrlW: 'Out of full screen, Ctrl+W closes the tab: go full screen (⛶ above), or double-tap Walk Forwards to sprint.',
     client: 'Client', clientNote: 'a web client of the game\'s protocol, MIT licence', notInstalled: 'The client is not installed on this server yet.', failed: 'The game could not start: ',
   },
   fr: {
@@ -50,6 +53,8 @@ const STRINGS = {
       reserved: 'Ce pseudo est réservé au compte Orthros du même nom.', many: 'Plus aucun pseudo ne peut être pris pour l’instant.',
       guest: 'Ton navigateur a refusé le cookie qui garde ton pseudo.', signin: 'Ce jeu est réservé aux comptes Orthros : connecte-toi d’abord.', wait: 'Trop d’essais : attends une minute.' },
     capture: 'Clique dans le jeu pour lui donner la souris · Échap va au jeu (en plein écran, deux fois libère la souris)',
+    soloWorlds: 'Solo : connecté, tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros ; sans compte, dans ce navigateur.',
+    ctrlW: 'Hors plein écran, Ctrl+W ferme l’onglet : passe en plein écran (⛶ en haut), ou appuie deux fois sur Avancer pour sprinter.',
     client: 'Client', clientNote: 'un client web du protocole du jeu, licence MIT', notInstalled: 'Le client n’est pas encore installé sur ce serveur.', failed: 'Le jeu n’a pas pu démarrer : ',
   },
 };
@@ -127,11 +132,44 @@ async function enter(name, version, error, controls) {
   session.state = 'running';
 }
 
+// The client's own full screen (F11, its Auto Fullscreen; client-patch.js routes its requestFullscreen, exitFullscreen,
+// fullscreenElement and keyboard lock here): this page's, as the header's ⛶ — Chrome locks the keyboard (Ctrl+W, Ctrl+T,
+// Esc to the game) only for the top page, never for a frame's own full screen.
+window.orthrosFullscreen = {
+  enter: async () => { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await lockKeys(); },
+  exit: () => document.exitFullscreen(),
+  active: () => !!document.fullscreenElement,
+  lock: () => lockKeys(),
+  unlock: () => navigator.keyboard?.unlock?.(),
+};
+// (the client follows its full screen by fullscreenchange on its own document)
+document.addEventListener('fullscreenchange', () => {
+  try { frame.contentDocument?.documentElement?.dispatchEvent(new frame.contentWindow.Event('fullscreenchange', { bubbles: true })); } catch { /* not the client's page */ }
+});
+
+// Out of full screen the browser keeps its shortcuts: Ctrl is the game's sprint, and Ctrl+W — W the forward key on a
+// QWERTY or QWERTZ keyboard — closes the tab (the shell asks first). Said once, the first time Ctrl is held in the game
+// out of full screen on such a keyboard (an AZERTY's forward key, Z, makes no shortcut).
+const CTRL_HINT = 'orthros.minecraft.ctrlHint';
+let ctrlHintChecked = false;
+async function ctrlHint(e, doc) {
+  if (ctrlHintChecked || e.repeat || !/^Control(Left|Right)$/.test(e.code) || document.fullscreenElement || !doc.pointerLockElement) return;
+  ctrlHintChecked = true;
+  try { if (localStorage.getItem(CTRL_HINT)) return; } catch { /* no storage: said this time */ }
+  let forward;
+  try { forward = (await navigator.keyboard?.getLayoutMap?.())?.get('KeyW'); } catch { /* unknown layout */ }
+  if (forward && forward !== 'w') return;
+  shell.toast(S.ctrlW, 9000);
+  try { localStorage.setItem(CTRL_HINT, '1'); } catch { /* optional */ }
+}
+
 /** The client's page loaded: Orthros' keys and Escape rule in it, the mouse and the frames it shows followed. */
 frame.addEventListener('load', () => {
   if (session.state !== 'running') return;
   const win = frame.contentWindow, doc = frame.contentDocument;
-  try { shell.watchKeys(doc); escapeToGame(win); } catch { /* not the client's page */ }
+  // (the client opens its pause screen itself when the browser frees the mouse: no Escape sent to it then)
+  try { shell.watchKeys(doc); escapeToGame(win, { freedOpensMenu: true }); } catch { /* not the client's page */ }
+  doc?.addEventListener('keydown', (e) => { ctrlHint(e, doc); }, true);
   doc?.addEventListener('pointerlockchange', () => shell.setMouse(!!doc.pointerLockElement));
   shell.step('client', 'done'); shell.step('menu', 'active'); shell.progress(70);
   // (the client shows its own loading, then its main menu)
@@ -155,7 +193,8 @@ try {
   await loadName();
   shell = createShell({
     title: man.name, version: man.version, cover: `/api/cover/${encodeURIComponent(id)}${man.coverV ? `?v=${man.coverV}` : ''}`, subtitle: S.subtitle,
-    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: S.tips,
+    // (a version with private worlds: single player on the game's own server for a signed-in player)
+    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: man.minecraft.worlds ? S.tips.map((tip, i) => (i === 1 ? S.soloWorlds : tip)) : S.tips,
     onMouse: () => { frame.focus(); shell.toast(S.capture, 4000); },
     // (signed in now: the name the account keeps)
     onSignedIn: async () => { if (session.state === 'ready') { await loadName(); render(!!entry?.available); } },

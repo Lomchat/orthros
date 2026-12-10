@@ -1,0 +1,148 @@
+// Browser check of a Minecraft port's private worlds (docs/browser-ports.md, "Minecraft ports", "Private worlds"): a
+// signed-in player (--account <name>, an Orthros account with the game and no private world yet; its password in the
+// environment, ORTHROS_CHECK_PASSWORD, not on the command line where ps shows it) chooses a name on the page, opens
+// Single player — no world anywhere: the game's world creation opens by itself —, creates a creative superflat world,
+// plays it (its server started by the worlds' manager, joined through the gateway; the loading screen's "Preparing spawn
+// area" read), breaks a block and places one (a stone its commands give), saves and quits from the pause menu (the
+// game's "Save and Quit to Title"), then plays it again — with --restart once its server has stopped, the world read
+// back from its files — and finds both as it left them. Last, the world deleted and this browser said to keep worlds of
+// its own, Single player shows the list with its two tabs, not the creation, and the browser's tab stays a list. Evidence
+// (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Start it through the browser slot guard:
+//   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>
+//     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>]
+import fs from 'node:fs';
+import { chromium } from 'playwright';
+
+const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const [name] = args, user = arg('--account') ?? '', password = process.env.ORTHROS_CHECK_PASSWORD ?? '';
+if (!name || name.startsWith('--') || !user || !password) { console.error('usage: ORTHROS_CHECK_PASSWORD=… check-worlds.mjs <manifest> --account <name> [--url u] [--restart]'); process.exit(2); }
+const base = arg('--url') ?? 'http://127.0.0.1:8080', root = `/tmp/orthros-scratch/minecraft-check-worlds-${name}`;
+fs.mkdirSync(root, { recursive: true }); process.env.TMPDIR = root;
+const deadline = setTimeout(() => { console.log('RESULT fail: deadline'); process.exit(1); }, Number(arg('--deadline') ?? 400) * 1000);
+const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1), log = (m) => console.log(`[${at()} s] ${m}`);
+
+const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+const external = new Map(), errors = [], consoleErrors = [];
+let worldId = null, context = null, page = null;
+try {
+  context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR' });
+  const api = (path, init = {}) => context.request.fetch(`${base}${path}`, { ...init, headers: { Origin: base, 'Content-Type': 'application/json', ...init.headers } });
+  const login = await api('/api/account/login', { method: 'POST', data: { username: user, password } });
+  if (!login.ok()) throw new Error(`login: ${login.status()} ${await login.text()}`);
+  // (the version as this account sees it: through the public front, a site whose libraries are invite-only lists to a
+  // visitor not signed in none of its games)
+  const listed = (await (await api('/api/manifests')).json()).find((m) => m.name === name);
+  if (listed?.runtime !== 'minecraft') throw new Error(`${name} is not a Minecraft version here`);
+  page = await context.newPage();
+  if (arg('--net')) {
+    const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;
+    await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
+  }
+  page.on('request', (r) => { const u = new URL(r.url()); if (['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) && u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws'))) external.set(u.origin, r.url()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && consoleErrors.length < 10) consoleErrors.push(m.text().slice(0, 300)); });
+  await page.goto(`${base}${listed.launchUrl}`);
+  await page.waitForSelector('#mcName');
+  const player = `Wc${Math.random().toString(36).slice(2, 8)}`;
+  await page.fill('#mcName', player);
+  await page.click('#play');
+  const client = async () => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); };
+  let frame = await client();
+  const spawned = async (what, since) => {
+    await frame.waitForFunction(() => !!window.bot?.entity?.position && window.bot.game?.gameMode, null, { timeout: 180000 });
+    // (the world drawn: chunks meshed by the renderer — with data of another version than the client's, none are)
+    await frame.waitForFunction(() => Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length > 0, null, { timeout: 60000 }).catch(() => {});
+    const state = await frame.evaluate(() => ({ pos: Object.values(window.bot.entity.position).map((v) => Math.floor(v)), mode: window.bot.game.gameMode, version: window.bot.version, drawn: Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length }));
+    log(`${what} in ${((Date.now() - since) / 1000).toFixed(1)} s: in the world ${JSON.stringify(state)}`);
+    return state;
+  };
+  // (Single player: no world on Orthros nor in this new browser: the game's world creation opens by itself)
+  await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
+  const creation = frame.locator('input[placeholder="Nom du monde"]'), list = frame.getByText('Create New World', { exact: true });
+  await creation.or(list).first().waitFor({ timeout: 30000 });
+  // (the list shows while the client asks whether this browser keeps worlds: the creation follows within a moment)
+  const createdByItself = await creation.waitFor({ timeout: 10000 }).then(() => true, () => false);
+  log(`no world anywhere: ${createdByItself ? 'the world creation opened by itself' : 'the list'}`);
+  if (!createdByItself) await list.click();
+  const created = Date.now();
+  const nameInput = frame.locator('input[placeholder="Nom du monde"]');
+  await nameInput.fill(`Vérification ${player}`);
+  // (creative, superflat: the game mode button twice — survie, hardcore, créatif —, the type once)
+  for (let i = 0; i < 2; i++) await frame.getByText(/^Mode de jeu/).click();
+  await frame.getByText(/^Type :/).click();
+  await page.screenshot({ path: `${root}/create.png` });
+  await frame.getByRole('button', { name: 'Créer un nouveau monde' }).click();
+  // (the loading screen while its server starts: the game's text, its percent sign single)
+  const preparing = await frame.getByText(/Préparation de la zone d'apparition/).first().textContent({ timeout: 20000 }).catch(() => null);
+  log(`loading screen: ${JSON.stringify(preparing)}`);
+  const first = await spawned('created and joined', created);
+  worldId = (await (await api(`/api/minecraft/${encodeURIComponent(name)}/worlds`)).json()).worlds?.find((w) => w.name === `Vérification ${player}`)?.id;
+  // (as the player does it, with the client's own mouse: a block of the ground beside the player broken — creative: at
+  // once —, then a stone given by a command — commands are allowed in a creative world — placed on the ground)
+  await page.waitForTimeout(3000);
+  const dug = await frame.evaluate(async () => {
+    const b = window.bot, V = b.entity.position.constructor, p = b.entity.position.floored(), sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+    const click = async (at, button) => {
+      await b.lookAt(new V(at.x + 0.5, at.y + 1, at.z + 0.5), true); await sleep(300);
+      b[`${button}ClickStart`](); await sleep(300); b[`${button}ClickEnd`](); await sleep(1500);
+    };
+    const target = p.offset(2, -1, 0), was = b.blockAt(target)?.name;
+    await click(target, 'left');
+    b.chat('/give @s minecraft:stone 1'); await sleep(2000);
+    b.setQuickBarSlot(b.inventory.slots.findIndex((s) => s?.name === 'stone') - 36);
+    const ground = p.offset(0, -1, 2);
+    await click(ground, 'right');
+    return { at: [target.x, target.y, target.z], was, now: b.blockAt(target)?.name, placed: [ground.x, ground.y + 1, ground.z], placedNow: b.blockAt(ground.offset(0, 1, 0))?.name };
+  });
+  log(`dug ${JSON.stringify(dug)}`);
+  await page.screenshot({ path: `${root}/dug.png` });
+  // (the pause menu: the world paused; its "Save and Quit to Title")
+  await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
+  await frame.getByText('Sauvegarder et quitter la partie').click({ timeout: 10000 });
+  await page.waitForTimeout(3000);
+  frame = await client();
+  if (args.includes('--restart')) {
+    // (its server stopped — a minute after the quit —: the world read back from its files at the next start)
+    for (let i = 0; i < 120; i++) { const w = (await (await api(`/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`)).json()).world; if (w?.state === 'stopped') break; await page.waitForTimeout(1000); }
+    log('its server stopped');
+  }
+  await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
+  await frame.getByText(`Vérification ${player}`).first().click({ timeout: 30000 });
+  await page.screenshot({ path: `${root}/list.png` });
+  const again = Date.now();
+  await frame.getByText('Load World', { exact: true }).click();
+  const second = await spawned('played again', again);
+  await page.waitForTimeout(3000);
+  const [still, kept] = await frame.evaluate((ps) => ps.map((p) => window.bot.blockAt(new window.bot.entity.position.constructor(p[0], p[1], p[2]))?.name), [dug.at, dug.placed]);
+  log(`now: the dug block ${still}, the placed one ${kept}`);
+  await page.screenshot({ path: `${root}/again.png` });
+  // (no private world left, but worlds in this browser — its flag, as the client's own list sets it —: Single player
+  // shows the list and its two tabs, not the creation; the browser's tab stays a list too)
+  await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
+  await frame.getByText('Sauvegarder et quitter la partie').click({ timeout: 10000 });
+  await page.waitForTimeout(3000);
+  frame = await client();
+  const gone = await api(`/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`, { method: 'DELETE' });
+  if (gone.ok()) worldId = null;
+  await frame.evaluate(() => localStorage.setItem('hasLocalWorlds', '1'));
+  await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
+  await frame.getByText('Dans ce navigateur').waitFor({ timeout: 30000 });
+  await page.waitForTimeout(3000);
+  const listKept = !await creation.isVisible() && await frame.getByText('Tes mondes (Orthros)').isVisible();
+  await frame.getByText('Dans ce navigateur').click();
+  await page.waitForTimeout(3000);
+  const browserTabKept = await frame.getByText('Select Saved World').isVisible();
+  await page.screenshot({ path: `${root}/tabs.png` });
+  log(`worlds in this browser only: ${listKept ? 'the list with its tabs' : 'NOT the list'}; its tab: ${browserTabKept ? 'a list' : 'NOT a list'}`);
+  const ok = createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
+    && first.drawn > 0 && second.drawn > 0 && first.mode === 'creative' && dug.now === 'air' && dug.placedNow === 'stone' && still === 'air' && kept === 'stone' && second.mode === 'creative';
+  console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
+  console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
+} finally {
+  clearTimeout(deadline);
+  if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
+  if (consoleErrors.length) console.log(`CONSOLE ERRORS ${JSON.stringify(consoleErrors)}`);
+  await page?.screenshot({ path: `${root}/last.png` }).catch(() => {});
+  if (worldId && context) await context.request.fetch(`${base}/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`, { method: 'DELETE', headers: { Origin: base } }).catch(() => {});
+  await browser.close();
+}

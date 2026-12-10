@@ -17,12 +17,12 @@
 // Usage: node tools/goldsrc/server.mjs <manifest> [--games-dir <dir>] [--engines-dir <dir>] [--state <dir>]
 import fs from 'node:fs';
 import path from 'node:path';
-import http from 'node:http';
 import dgram from 'node:dgram';
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalog.js';
 import { DEFAULT_ENGINES_DIR, engineFile, linkGameLayers, parseServerInfo, roomOptionCommands, roomPort, roomRequest, roomSlots, sameRoomName } from '../../src/server/ports/goldsrc.js';
+import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
 
 const IDLE = 300; // (seconds a created room stays without a human player)
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -102,7 +102,7 @@ function relaunch(room) {
 function stop(room, why) {
   const child = room.child; if (!child || room.stopping) return;
   room.stopping = true; console.log(`room ${room.index} "${room.name}": ${why}, closing`);
-  child.kill('SIGTERM'); setTimeout(() => { if (room.child === child) child.kill('SIGKILL'); }, 10000).unref();
+  stopChild(child, { graceMs: 10000 });
 }
 
 // (every 5 s: each server's name, map and players — `info 49`, as the game's LAN search asks it)
@@ -111,8 +111,6 @@ probe.on('message', (bytes, from) => {
   const room = [...rooms.values()].find((r) => r.port === from.port), info = room && parseServerInfo(bytes);
   if (!info) return;
   room.info = info; room.seen = Date.now();
-  // (the engine counts its human clients only: the bots are the room's own number)
-  if (info.players > 0) room.idleSince = 0; else if (!room.idleSince) room.idleSince = Date.now();
 });
 probe.on('error', (error) => console.error(`probe: ${error.message}`));
 probe.bind(0, '127.0.0.1');
@@ -123,7 +121,9 @@ const poll = setInterval(() => {
     ask(room);
     // (silent a minute once it had answered: stuck — a created room goes, room 0 starts again)
     if (room.seen && Date.now() - room.seen > 60000) { room.stopping = false; stop(room, 'no answer for a minute'); continue; }
-    if (!room.permanent && room.idleSince && Date.now() - room.idleSince > IDLE * 1000) stop(room, `${IDLE} s without players`);
+    // (the engine counts its human clients only: the bots are the room's own number. A created room nobody joins goes
+    // too: its idle time counts from its creation)
+    if (!room.permanent && idleFor(room, room.info?.players ?? 0, IDLE)) stop(room, `${IDLE} s without players`);
   }
 }, 5000);
 
@@ -138,8 +138,8 @@ async function create(request) {
   const { room: spec } = checked, by = typeof request?.by === 'string' ? request.by.slice(0, 64) : '';
   if ([...rooms.values()].some((r) => sameRoomName(r.name, spec.name) || (r.info?.name && sameRoomName(r.info.name, spec.name)))) return [409, { error: 'taken' }];
   if (by && [...rooms.values()].some((r) => r.by === by && !r.stopping)) return [409, { error: 'owned' }]; // (a closing one: not anymore)
-  let index = 1; while (rooms.has(index) && index <= roomSlots(mp)) index++;
-  if (index > roomSlots(mp)) return [503, { error: 'full' }];
+  const index = freeSlot((i) => rooms.has(i), 1, roomSlots(mp));
+  if (index === null) return [503, { error: 'full' }];
   const room = { index, port: roomPort(mp, index), ...spec, by, key: randomBytes(16).toString('hex'), permanent: false, since: Date.now(), child: null, info: null, seen: 0, idleSince: Date.now() };
   rooms.set(index, room);
   try { launch(room); } catch (error) { rooms.delete(index); console.error(`room ${index}: ${error.message}`); return [503, { error: 'start' }]; }
@@ -149,41 +149,34 @@ async function create(request) {
   return [503, { error: 'start' }];
 }
 
-const control = http.createServer((req, res) => {
-  const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-  if (req.url === '/rooms' && req.method === 'GET') return send(200, { rooms: [...rooms.values()].map(view).sort((a, b) => a.index - b.index), maps: MAPS, slots: roomSlots(mp), maxPlayers: mp.maxPlayers ?? 16, bots: mp.rooms?.bots ? { max: mp.rooms.bots.max } : null });
-  if (req.url === '/rooms' && req.method === 'POST' && mp.rooms) {
-    let body = ''; req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
-    req.on('end', () => {
-      let request; try { request = JSON.parse(body); } catch { return send(400, { error: 'json' }); }
-      create(request).then(([status, out]) => send(status, out), (error) => { console.error(`create: ${error.message}`); send(500, { error: 'start' }); });
-    });
-    return;
+const control = controlServer(mp.port, async (req, url) => {
+  if (url.pathname === '/rooms' && req.method === 'GET') return [200, { rooms: [...rooms.values()].map(view).sort((a, b) => a.index - b.index), maps: MAPS, slots: roomSlots(mp), maxPlayers: mp.maxPlayers ?? 16, bots: mp.rooms?.bots ? { max: mp.rooms.bots.max } : null }];
+  if (url.pathname === '/rooms' && req.method === 'POST' && mp.rooms) {
+    const request = await readJson(req, 4096);
+    if (request === null) return [400, { error: 'json' }];
+    return create(request).catch((error) => { console.error(`create: ${error.message}`); return [500, { error: 'start' }]; });
   }
   // (a created room closed by its creator: the key its creation answered)
-  const del = /^\/rooms\/(\d{1,2})$/.exec(req.url ?? '');
+  const del = /^\/rooms\/(\d{1,2})$/.exec(url.pathname);
   if (del && req.method === 'DELETE') {
-    let body = ''; req.on('data', (d) => { body += d; if (body.length > 512) req.destroy(); });
-    req.on('end', () => {
-      let key; try { key = JSON.parse(body)?.key; } catch { return send(400, { error: 'json' }); }
-      const room = rooms.get(Number(del[1]));
-      if (!room) return send(404, { error: 'none' });
-      const given = Buffer.from(typeof key === 'string' ? key : ''), own = Buffer.from(room.key ?? '');
-      if (room.permanent || !own.length || given.length !== own.length || !timingSafeEqual(given, own)) return send(403, { error: 'forbidden' });
-      if (room.child) stop(room, 'closed by its creator'); else rooms.delete(room.index);
-      send(200, { closed: room.index });
-    });
-    return;
+    const body = await readJson(req, 512);
+    if (body === null) return [400, { error: 'json' }];
+    const room = rooms.get(Number(del[1])), key = body?.key;
+    if (!room) return [404, { error: 'none' }];
+    const given = Buffer.from(typeof key === 'string' ? key : ''), own = Buffer.from(room.key ?? '');
+    if (room.permanent || !own.length || given.length !== own.length || !timingSafeEqual(given, own)) return [403, { error: 'forbidden' }];
+    if (room.child) stop(room, 'closed by its creator'); else rooms.delete(room.index);
+    return [200, { closed: room.index }];
   }
-  send(404, { error: 'none' });
+  return [404, { error: 'none' }];
 });
-control.listen(mp.port, '127.0.0.1');
 
 const permanent = { index: 0, port: mp.port, name: `Orthros - ${man.name}`, map: mp.map, maxPlayers: mp.maxPlayers ?? 16, bots: 0, permanent: true, since: Date.now(), child: null, info: null, seen: 0, idleSince: 0 };
 rooms.set(0, permanent); launch(permanent);
-for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
-  shuttingDown = true; clearInterval(poll); clearTimeout(permanent.restart); control.close(); probe.close();
-  for (const room of rooms.values()) room.child?.kill('SIGTERM');
-  const done = setInterval(() => { if (![...rooms.values()].some((r) => r.child)) process.exit(0); }, 200);
-  setTimeout(() => { clearInterval(done); for (const room of rooms.values()) room.child?.kill('SIGKILL'); process.exit(0); }, 8000);
+onShutdown({
+  before: () => { shuttingDown = true; clearInterval(poll); clearTimeout(permanent.restart); control.close(); probe.close(); },
+  stopAll: () => { for (const room of rooms.values()) room.child?.kill('SIGTERM'); },
+  alive: () => [...rooms.values()].some((r) => r.child),
+  killAll: () => { for (const room of rooms.values()) room.child?.kill('SIGKILL'); },
+  graceMs: 8000,
 });

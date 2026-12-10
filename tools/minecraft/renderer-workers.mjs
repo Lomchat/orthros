@@ -50,6 +50,10 @@ fs.mkdirSync(path.join(stage, 'dist'), { recursive: true });
 // (the build scripts in scripts/, tsconfig.json at the root: the release's layout)
 fs.cpSync(pinned, stage, { recursive: true });
 fs.cpSync(path.join(installed, 'src'), path.join(stage, 'src'), { recursive: true });
+// (the game's entity models the renderer's patch imports, made at the build — lib.sh mc_entity_models —, not part of
+// the patch: in their place in the sources, as the client's bundler puts them — rsbuildSharedConfig.ts)
+const models = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'utf8')).client.entityModels?.output;
+if (models && fs.existsSync(models.file)) fs.copyFileSync(models.file, path.join(stage, models.rendererFile));
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)
 fs.symlinkSync(path.dirname(installed), path.join(stage, 'node_modules'));

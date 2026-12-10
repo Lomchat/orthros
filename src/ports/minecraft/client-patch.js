@@ -23,8 +23,17 @@
 //   page: its pause screen's Disconnect, single player's Save and Quit and the death screen strip its address's query
 //   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
 //   (location.search = …): the reloaded client had no name — joining asked for one in a browser prompt, and the gateway
-//   refused any other spelling — and its servers lost the chosen version.
+//   refused any other spelling — and its servers lost the chosen version;
+// - single player played with that name too (the client's localUsername setting, from the address: its default name
+//   'wanderer' was every single player's);
+// - the game's language by default (its config's defaultLanguage, while the player chose none in its Options): the
+//   Orthros page's (src/web/lang.js: the visitor's flags, else the browser's), as a locale the release has ('fr' →
+//   fr_fr, its supportedLanguages), else its English;
+// - its full screen (F11, its Auto Fullscreen) the Orthros page's (play.js window.orthrosFullscreen): a frame's own full
+//   screen gets no keyboard lock from Chrome, so Ctrl+W, Ctrl+T and Esc stayed the browser's.
 (() => {
+  /** This script's address: lang.js beside it, from the same build. */
+  const ownScript = document.currentScript?.src;
   // ---------------------------------------------------------------- Orthros' parameters, kept across the client's reloads
   // (first: the client's bundle reads its address's query as it loads. Kept in this tab's sessionStorage — the Orthros
   // page's next frame, with a name, replaces them —, never in the client's own localStorage 'username': its name field
@@ -44,12 +53,18 @@
     let stored = {}; try { stored = ours(Object.entries(JSON.parse(sessionStorage.getItem(storeKey)) ?? {})); } catch { /* none */ }
     kept = { ...stored, ...kept };
   }
-  /** `url`, an address the client gives its own page, with the parameters of Orthros' it dropped added back (another page's as it is). */
+  /**
+   * `url`, an address the client gives its own page, with the parameters of Orthros' it dropped added back (another
+   * page's as it is) — the name also as single player's (the client's setting localUsername, ?setting=localUsername:"…",
+   * which it locks: its own default played every world as 'wanderer').
+   */
   const withKept = (url) => {
     if (url == null) return url;
     let u; try { u = new URL(String(url), location.href); } catch { return url; }
     if (u.origin !== location.origin || u.pathname !== location.pathname) return url;
-    const missing = new URLSearchParams(Object.entries(kept).filter(([k]) => !u.searchParams.has(k))).toString();
+    const add = new URLSearchParams(Object.entries(kept).filter(([k]) => !u.searchParams.has(k)));
+    if (kept.username && !u.searchParams.getAll('setting').some((s) => s.startsWith('localUsername:'))) add.append('setting', `localUsername:${JSON.stringify(kept.username)}`);
+    const missing = add.toString();
     if (!missing) return url;
     u.search = u.search.length > 1 ? `${u.search}&${missing}` : missing;
     return u.href;
@@ -72,6 +87,32 @@
     try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 0, configurable: true }); } catch { /* kept */ }
     for (const o of [window, Window.prototype]) { try { delete o.ontouchstart; } catch { /* kept */ } }
     window.matchMedia = (query) => nativeMatch(String(query).replace(/\s+/g, '') === '(pointer:coarse)' ? 'not all' : query);
+  }
+
+  // ---------------------------------------------------------------- full screen: the Orthros page's
+  // (asked at each call: the Orthros page's bridge, play.js; none when this page is opened alone — its own full screen)
+  const host = () => { try { return window.parent !== window ? window.parent.orthrosFullscreen : undefined; } catch { return undefined; } };
+  const ownRequest = Element.prototype.requestFullscreen, ownExit = Document.prototype.exitFullscreen;
+  const ownElement = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+  Element.prototype.requestFullscreen = function (options) {
+    const h = host();
+    return h && this.ownerDocument === document ? h.enter() : ownRequest.call(this, options);
+  };
+  Document.prototype.exitFullscreen = function () {
+    const h = host();
+    return h && this === document && !ownElement.get.call(this) ? h.exit() : ownExit.call(this);
+  };
+  Object.defineProperty(Document.prototype, 'fullscreenElement', {
+    configurable: true, enumerable: ownElement.enumerable,
+    get() {
+      const own = ownElement.get.call(this), h = this === document ? host() : undefined;
+      return own ?? (h?.active() ? document.documentElement : null);
+    },
+  });
+  if (navigator.keyboard) {
+    const keyboard = navigator.keyboard, lock = keyboard.lock?.bind(keyboard), unlock = keyboard.unlock?.bind(keyboard);
+    keyboard.lock = (codes) => { const h = host(); return h ? h.lock() : lock(codes); };
+    keyboard.unlock = () => { const h = host(); return h ? h.unlock() : unlock(); };
   }
 
   // ---------------------------------------------------------------- what the player sees
@@ -140,6 +181,14 @@
       const config = await res.json();
       config.defaultProxy = location.origin; config.defaultProxies = [location.origin];
       if (chosen) for (const s of config.promoteServers ?? []) s.version = chosen;
+      const locales = (config.supportedLanguages ?? []).map((l) => String(l).split(' - ')[0]);
+      if (locales.length && ownScript) {
+        try {
+          const { pickLang } = await import(new URL('../../web/lang.js', ownScript).href);
+          const lang = pickLang();
+          config.defaultLanguage = locales.find((l) => l.split('_')[0] === lang) ?? 'en_us';
+        } catch { /* the browser's language, as the client takes it */ }
+      }
       return json(config);
     }
     return res;

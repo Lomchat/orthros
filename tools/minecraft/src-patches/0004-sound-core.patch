@@ -1,0 +1,691 @@
+diff --git a/src/appViewerLoad.ts b/src/appViewerLoad.ts
+index 4fdebc6..e76533d 100644
+--- a/src/appViewerLoad.ts
++++ b/src/appViewerLoad.ts
+@@ -1,5 +1,5 @@
+ import { subscribeKey } from 'valtio/utils'
+-import { createGraphicsBackendSingleThread, createGraphicsBackendOffThread } from 'minecraft-renderer/src'
++import { createGraphicsBackendSingleThread } from 'minecraft-renderer/src'
+ import { beforeRenderFrame } from './beforeRenderFrame'
+ import { options } from './optionsStorage'
+ import { appViewer, modalStackUpdateChecks } from './appViewer'
+@@ -7,13 +7,16 @@ import { miscUiState } from './globalState'
+ import { watchOptionsAfterViewerInit } from './watchOptions'
+ import { showNotification } from './react/NotificationProvider'
+ 
++// (the renderer on the page's thread only: the one in a worker, createGraphicsBackendOffThread, plays no sound from a
++// place in the world)
+ export const appGraphicBackends = [
+   createGraphicsBackendSingleThread,
+-  createGraphicsBackendOffThread,
+ ]
+ 
+ export const getCurrentGraphicsBackend = () => {
+-  const id = options.activeRenderer === 'auto' ? appGraphicBackends[0].id : options.activeRenderer
++  // (a renderer no longer offered — saved before: the worker one — is the default one)
++  const known = appGraphicBackends.some(backend => backend.id === options.activeRenderer)
++  const id = options.activeRenderer === 'auto' || (options.activeRenderer && !known) ? appGraphicBackends[0].id : options.activeRenderer
+ 
+   const backend = appGraphicBackends.find(backend => backend.id === id)
+   return {
+diff --git a/src/basicSounds.ts b/src/basicSounds.ts
+index dfe7a8c..4677b8b 100644
+--- a/src/basicSounds.ts
++++ b/src/basicSounds.ts
+@@ -16,36 +16,62 @@ const activeSounds: Array<{
+ window.activeSounds = activeSounds
+ 
+ // load as many resources on page load as possible instead on demand as user can disable internet connection after he thinks the page is loaded
+-const loadingSounds = [] as string[]
+-const convertedSounds = [] as string[]
+-
+-export async function loadSound (path: string, contents = path) {
+-  if (loadingSounds.includes(path)) return true
+-  loadingSounds.push(path)
++/** each sound being loaded or loaded, once: a second play of a sound still loading waits for it (it was dropped) */
++const loadingSounds = new Map<string, Promise<AudioBuffer | undefined>>()
++/** the game's sound files as blob: addresses, each fetched once (a positional sound is decoded by the renderer from it) */
++const soundFiles = new Map<string, Promise<string | undefined>>()
++
++/**
++ * A sound file's blob: address, its bytes fetched once for the whole session (a failure is tried again at the next play);
++ * an address that is not fetched (data:, blob:) as it is. `priority: 'low'` for a preload, which never delays a play.
++ */
++export const soundFileUrl = (url: string, priority: RequestPriority = 'auto'): Promise<string | undefined> => {
++  if (/^(data|blob):/.test(url)) return Promise.resolve(url)
++  let file = soundFiles.get(url)
++  if (!file) {
++    file = window.fetch(url, { priority }).then(async res => {
++      if (!res.ok) throw new Error(`HTTP ${res.status}`)
++      return URL.createObjectURL(await res.blob())
++    }).catch(err => {
++      console.warn(`Failed to load sound ${url}:`, err)
++      soundFiles.delete(url)
++      return undefined
++    })
++    soundFiles.set(url, file)
++  }
++  return file
++}
+ 
+-  try {
+-    audioContext ??= new window.AudioContext()
++export async function loadSound (path: string, contents = path): Promise<AudioBuffer | undefined> {
++  const loading = loadingSounds.get(path)
++  if (loading) return loading
++  const load = (async () => {
++    try {
++      audioContext ??= new window.AudioContext()
++
++      // (a file fetched for a positional sound or a preload: its bytes, not the network again)
++      const res = await window.fetch(soundFiles.has(contents) ? await soundFiles.get(contents) ?? contents : contents)
++      if (!res.ok) {
++        const error = `Failed to load sound ${path}`
++        if (isCypress()) throw new Error(error)
++        else console.warn(error)
++        loadingSounds.delete(path)
++        return
++      }
++      const arrayBuffer = await res.arrayBuffer()
+ 
+-    const res = await window.fetch(contents)
+-    if (!res.ok) {
+-      const error = `Failed to load sound ${path}`
+-      if (isCypress()) throw new Error(error)
+-      else console.warn(error)
+-      return
++      // Decode the audio data immediately
++      const audioBuffer = await audioContext.decodeAudioData(arrayBuffer)
++      sounds[path] = audioBuffer
++      return audioBuffer
++    } catch (err) {
++      console.warn(`Failed to load sound ${path}:`, err)
++      loadingSounds.delete(path)
++      if (isCypress()) throw err
+     }
+-    const arrayBuffer = await res.arrayBuffer()
+-
+-    // Decode the audio data immediately
+-    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer)
+-    sounds[path] = audioBuffer
+-    convertedSounds.push(path) // Mark as converted immediately
+-
+-    loadingSounds.splice(loadingSounds.indexOf(path), 1)
+-  } catch (err) {
+-    console.warn(`Failed to load sound ${path}:`, err)
+-    loadingSounds.splice(loadingSounds.indexOf(path), 1)
+-    if (isCypress()) throw err
+-  }
++  })()
++  loadingSounds.set(path, load)
++  return load
+ }
+ window.loadSound = loadSound
+ 
+@@ -53,8 +79,8 @@ export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = option
+   const soundBuffer = sounds[url]
+   if (!soundBuffer) {
+     const start = Date.now()
+-    const cancelled = await loadSound(url)
+-    if (cancelled || Date.now() - start > loadTimeout) return
++    // (late: not played now — the sound is kept for the next time)
++    if (!await loadSound(url) || Date.now() - start > loadTimeout) return
+   }
+ 
+   return playSound(url, soundVolume, loop, isMusic)
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 48115ba..48fe1df 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -5,12 +5,10 @@ import type { Block } from 'prismarine-block'
+ import { subscribeKey } from 'valtio/utils'
+ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+-import { loadOrPlaySound } from '../basicSounds'
++import { loadOrPlaySound, soundFileUrl } from '../basicSounds'
+ import { getActiveResourcepackBasePath, resourcePackState } from '../resourcePack'
+-import { showNotification } from '../react/NotificationProvider'
+-import { pixelartIcons } from '../react/PixelartIcon'
+ import { watchUnloadForCleanup } from '../gameUnload'
+-import { createSoundMap, SoundMap } from './soundsMap'
++import { createSoundMap, SoundMap, soundKeyOf } from './soundsMap'
+ import { isWaterBlock, UNDERWATER_ENTER_SOUND, UNDERWATER_EXIT_SOUND, WaterSoundTracker } from './waterSounds'
+ import { musicSystem } from './musicSystem'
+ import { loadEmbeddedSounds } from './embeddedSounds'
+@@ -26,6 +24,23 @@ const updateResourcePack = async () => {
+ 
+ let musicInterval: ReturnType<typeof setInterval> | null = null
+ 
++/** a game sound whose file comes later than this after its event is not played then (its file is kept for the next play) */
++const LATE_SOUND_MS = 1500
++/** the renderer's limit for a positional sound's file already fetched (blob:): its decoding (a music disc: long) */
++const DECODE_SOUND_MS = 4000
++/** the sounds heard first and most, fetched ahead (low priority, one at a time) once the world is there */
++const PRELOADED_SOUNDS = [
++  'block.grass.step', 'block.stone.step', 'block.gravel.step', 'block.wood.step', 'block.sand.step',
++  'block.grass.break', 'block.stone.break', 'block.wood.break', 'block.gravel.break',
++  'entity.player.hurt', 'entity.item.pickup', 'entity.experience_orb.pickup', 'entity.generic.eat'
++]
++/**
++ * sounds the client plays itself for its player that a server sends it too (the burp after eating: the game's server
++ * sends it to everyone, the eater included; single player's may not): heard once — the second within a second, at the
++ * player, is left out
++ */
++const OWN_AND_SERVER_SOUNDS = new Set(['entity.player.burp'])
++
+ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   if (!miscUiState.gameLoaded) {
+     stopMusicSystem()
+@@ -38,27 +53,39 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   globalThis.soundMap = soundMap
+   if (!soundMap) return
+   if (soundMap.noVersionIdMapping) {
+-    showNotification('No exact sound ID mappings for this version', undefined, false, pixelartIcons['warning-box'])
++    console.warn(`Sounds of ${bot.version}: the sound ids of ${soundMap.mapVersion}`)
+   }
+   void updateResourcePack()
+   startMusicSystem()
+ 
+-  const playGeneralSound = async (soundKey: string, position?: Vec3, volume = 1, pitch?: number) => {
++  const ownHeard = new Map<string, number>()
++  const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number) => {
++    const soundKey = soundKeyOf(soundName)
+     if (!options.volume || !soundMap) return
++    if (OWN_AND_SERVER_SOUNDS.has(soundKey) && (!position || (bot.entity && getDistance(bot.entity.position, position) < 2))) {
++      if (Date.now() - (ownHeard.get(soundKey) ?? 0) < 1000) return
++      ownHeard.set(soundKey, Date.now())
++    }
+     const soundData = await soundMap.getSoundUrl(soundKey, volume)
+     if (!soundData) return
+ 
+     const isMuted = options.mutedSounds.includes(soundKey) || options.volume === 0
+     if (position) {
+       if (!isMuted) {
+-        appViewer.backend?.soundSystem?.playSound(
+-          position,
+-          soundData.url,
+-          soundData.volume,
+-          Math.max(Math.min(pitch ?? 1, 2), 0.5),
+-          soundData.timeout ?? options.remoteSoundsLoadTimeout,
+-          soundData.attenuationDistance
+-        )
++        // (the file fetched once: a second play of it, even while it loads, waits for that one — then the renderer only
++        // decodes it)
++        const start = Date.now()
++        const url = await soundFileUrl(soundData.url)
++        if (url && Date.now() - start <= (soundData.timeout ?? LATE_SOUND_MS)) {
++          appViewer.backend?.soundSystem?.playSound(
++            position,
++            url,
++            soundData.volume,
++            Math.max(Math.min((pitch ?? 1) * soundData.pitch, 2), 0.5),
++            DECODE_SOUND_MS,
++            soundData.attenuationDistance
++          )
++        }
+       }
+       if (getDistance(bot.entity.position, position) < 4 * 16) {
+         lastPlayedSounds.lastServerPlayed[soundKey] ??= { count: 0, last: 0 }
+@@ -67,7 +94,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+       }
+     } else {
+       if (!isMuted) {
+-        await loadOrPlaySound(soundData.url, volume)
++        await loadOrPlaySound(soundData.url, volume, soundData.timeout ?? LATE_SOUND_MS)
+       }
+       lastPlayedSounds.lastClientPlayed.push(soundKey)
+       if (lastPlayedSounds.lastClientPlayed.length > 10) {
+@@ -115,26 +142,48 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     await playGeneralSound(soundKey, position, volume, pitch)
+   }
+ 
++  // (the sounds a server names: mineflayer's, for named_sound_effect before 1.19.3 and a sound_effect whose sound is
++  // given inline — its own sounds by id it cannot name, the client's minecraft-data having none: sound_effect below —;
++  // the client's own events too: eating, drinking)
+   bot.on('soundEffectHeard', async (soundId, position, volume, pitch) => {
+-    if (/^https?:/.test(soundId.replace('minecraft:', ''))) {
++    if (/^https?:/.test(soundKeyOf(soundId))) {
+       return
+     }
+     await playHardcodedSound(soundId, position, volume, pitch)
+   })
+ 
+-  bot._client.on('sound_effect', async (packet) => {
+-    const hasNamedSoundEffect = versionToNumber(bot.version) < versionToNumber('1.19.3')
+-
+-    const soundResource = packet['soundEvent']?.resource as string | undefined
+-    const pos = new Vec3(packet.x / 8, packet.y / 8, packet.z / 8)
+-    if (packet.soundId !== 0 || !soundResource) {
+-      const soundKey = soundMap!.soundsIdToName[packet.soundId - (hasNamedSoundEffect ? 0 : 1)]
+-      if (soundKey === undefined) return
+-      await playGeneralSound(soundKey, pos, packet.volume, packet.pitch)
+-      return
++  /**
++   * The sound a server's sound packet plays: { key, inline } — inline: given by its name —, or undefined. 1.19.3+ (and
++   * entity_sound_effect from 1.20.5) a holder, `sound`: the registry id (from 0), or the sound itself; before, `soundId`,
++   * the registry id — but entity_sound_effect of 1.19.3 to 1.20.4 has the holder's raw number (id + 1, 0: the sound in
++   * `soundEvent`).
++   */
++  const packetSound = (packet: any, rawHolder = false): { key: string, inline: boolean } | undefined => {
++    if (packet.sound) {
++      if (packet.sound.data) return { key: packet.sound.data.soundName, inline: true }
++      const key = soundMap?.soundsIdToName[packet.sound.soundId]
++      return key === undefined ? undefined : { key, inline: false }
+     }
++    if (rawHolder && packet.soundId === 0) return packet.soundEvent?.resource ? { key: packet.soundEvent.resource, inline: true } : undefined
++    const key = soundMap?.soundsIdToName[packet.soundId - (rawHolder ? 1 : 0)]
++    return key === undefined ? undefined : { key, inline: false }
++  }
+ 
+-    await playHardcodedSound(soundResource.replace('minecraft:', ''), pos, packet.volume, packet.pitch)
++  bot._client.on('sound_effect', async (packet) => {
++    const sound = packetSound(packet)
++    // (one given inline: mineflayer's soundEffectHeard plays it)
++    if (!sound || sound.inline) return
++    await playGeneralSound(sound.key, new Vec3(packet.x / 8, packet.y / 8, packet.z / 8), packet.volume, packet.pitch)
++  })
++
++  // (a sound an entity makes, where it is: a thrown trident, a goat's horn, a plugin's; an entity this client does not
++  // know is not heard, as in the game)
++  const entitySoundRaw = versionToNumber(bot.version) >= versionToNumber('1.19.3') && versionToNumber(bot.version) < versionToNumber('1.20.5')
++  bot._client.on('entity_sound_effect', async (packet) => {
++    const sound = packetSound(packet, entitySoundRaw)
++    const entity = bot.entities[packet.entityId]
++    if (!sound || /^https?:/.test(soundKeyOf(sound.key)) || !entity?.position) return
++    await playGeneralSound(sound.key, entity.position.clone(), packet.volume, packet.pitch)
+   })
+ 
+   bot.on('entityHurt', async (entity) => {
+@@ -258,6 +307,16 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   }
+ 
+   registerEvents()
++
++  // (the common sounds' files fetched ahead, a little after the world's first chunks, one at a time: their first play is
++  // not late on a slow link)
++  const preloadFor = soundMap
++  setTimeout(async () => {
++    for (const url of new Set(PRELOADED_SOUNDS.flatMap(key => preloadFor.getSoundFileUrls(key)))) {
++      if (soundMap !== preloadFor || !miscUiState.gameLoaded) return
++      await soundFileUrl(url, 'low')
++    }
++  }, 10_000)
+ })
+ 
+ // Break particles: registered independently of sound system
+diff --git a/src/sounds/soundMapFormat.ts b/src/sounds/soundMapFormat.ts
+index 4ba4a78..3662007 100644
+--- a/src/sounds/soundMapFormat.ts
++++ b/src/sounds/soundMapFormat.ts
+@@ -5,21 +5,26 @@ export interface SoundEntry {
+   weight: number
+   volume: number
+   attenuationDistance: number
++  /** the variant's own pitch (sounds.json `pitch`), multiplied into the played one */
++  pitch: number
+ }
+ 
++/** `volume;file;weight[;attenuation distance[;pitch]]` */
+ export function parseSoundMapVariant (packed: string): SoundEntry {
+-  const [volume, name, weight, attenuationDistance] = packed.split(';')
++  const [volume, name, weight, attenuationDistance, pitch] = packed.split(';')
+   if (isNaN(Number(volume))) throw new Error('volume is not a number')
+   if (isNaN(Number(weight))) throw new TypeError('weight is not a number')
+   if (attenuationDistance !== undefined && attenuationDistance !== '' && isNaN(Number(attenuationDistance))) {
+     throw new TypeError('attenuation distance is not a number')
+   }
++  if (pitch !== undefined && pitch !== '' && isNaN(Number(pitch))) throw new TypeError('pitch is not a number')
+   return {
+     file: name,
+     weight: Number(weight),
+     volume: Number(volume),
+     attenuationDistance: attenuationDistance !== undefined && attenuationDistance !== ''
+       ? Number(attenuationDistance)
+-      : DEFAULT_ATTENUATION_DISTANCE
++      : DEFAULT_ATTENUATION_DISTANCE,
++    pitch: pitch !== undefined && pitch !== '' ? Number(pitch) : 1
+   }
+ }
+diff --git a/src/sounds/soundsMap.test.ts b/src/sounds/soundsMap.test.ts
+index 3accc81..744cdc1 100644
+--- a/src/sounds/soundsMap.test.ts
++++ b/src/sounds/soundsMap.test.ts
+@@ -13,7 +13,8 @@ describe('parseSoundMapVariant', () => {
+       file: 'dig/stone1',
+       weight: 1,
+       volume: 1,
+-      attenuationDistance: DEFAULT_ATTENUATION_DISTANCE
++      attenuationDistance: DEFAULT_ATTENUATION_DISTANCE,
++      pitch: 1
+     })
+   })
+ 
+@@ -22,21 +23,28 @@ describe('parseSoundMapVariant', () => {
+       file: 'block/bell/bell_use01',
+       weight: 1,
+       volume: 12,
+-      attenuationDistance: 16
++      attenuationDistance: 16,
++      pitch: 1
+     })
+     expect(parseSoundMapVariant('1;block/amethyst/resonate1;1;48')).toEqual({
+       file: 'block/amethyst/resonate1',
+       weight: 1,
+       volume: 1,
+-      attenuationDistance: 48
++      attenuationDistance: 48,
++      pitch: 1
+     })
+     expect(parseSoundMapVariant('1;block/beacon/activate;1;7')).toEqual({
+       file: 'block/beacon/activate',
+       weight: 1,
+       volume: 1,
+-      attenuationDistance: 7
++      attenuationDistance: 7,
++      pitch: 1
+     })
+   })
++
++  it('parses the pitch of 5-field bundles', () => {
++    expect(parseSoundMapVariant('0.8;mob/cat/meow1;2;16;1.2')).toMatchObject({ volume: 0.8, weight: 2, attenuationDistance: 16, pitch: 1.2 })
++  })
+ })
+ 
+ describe('SoundMap.getSoundUrl', () => {
+@@ -71,7 +79,8 @@ describe('SoundMap.getSoundUrl', () => {
+     const result = await map.getSoundUrl('block.amethyst_block.resonate', 1)
+     expect(result).toMatchObject({
+       volume: 1,
+-      attenuationDistance: 48
++      attenuationDistance: 48,
++      pitch: 1
+     })
+   })
+ 
+@@ -111,3 +120,45 @@ describe('SoundMap.getSoundUrl', () => {
+     readFileSpy.mockRestore()
+   })
+ })
++
++describe('SoundMap versions and names', () => {
++  const soundData = {
++    allSoundsMap: {
++      '1.8': {},
++      '1.12': { '0;block.stone.step': '1;step/stone1;1' },
++      '1.20.3': { '5;block.stone.step': '1;step/stone1;1' },
++      '1.21.4': { '656;block.stone.step': '1;step/stone1;1' },
++      '26.1': {
++        '1600;block.stone.step': '1;step/stone1;1;16',
++        '1177;block.note_block.imitate.zombie': '1;entity.zombie.ambient;1',
++        '1800;entity.zombie.ambient': '1;mob/zombie/say1;1;16;0.5',
++        ';entity.chicken_picky.step': '0.5;mob/chicken/step1;1;16'
++      }
++    },
++    soundsLegacyMap: { '1.16.5': ['step/stone1'], '1.12.2': ['step/stone1'] },
++    soundsMeta: { format: 'ogg', baseUrl: '/sounds/pack/' }
++  }
++
++  it('takes the version\'s own map, else the newest one before it, never the empty one', () => {
++    expect(new SoundMap(soundData, '26.1').soundsIdToName['1600']).toBe('block.stone.step')
++    expect(new SoundMap(soundData, '26.1').noVersionIdMapping).toBe(false)
++    expect(new SoundMap(soundData, '1.20.4').mapVersion).toBe('1.20.3')
++    expect(new SoundMap(soundData, '1.21.4').soundsIdToName['656']).toBe('block.stone.step')
++    expect(new SoundMap(soundData, '26.2').mapVersion).toBe('26.1')
++    expect(new SoundMap(soundData, '1.8.9').mapVersion).toBe('1.12')
++  })
++
++  it('plays an event that names another as that one, a name with its namespace, an event without an id', async () => {
++    const map = new SoundMap(soundData, '26.1')
++    expect(await map.getSoundUrl('block.note_block.imitate.zombie')).toMatchObject({ url: '/sounds/pack/minecraft/sounds/mob/zombie/say1.ogg', pitch: 0.5 })
++    expect((await map.getSoundUrl('minecraft:block.stone.step'))?.url).toBe('/sounds/pack/minecraft/sounds/step/stone1.ogg')
++    expect((await map.getSoundUrl('minecraft:entity.chicken_picky.step'))?.volume).toBe(0.5)
++    expect(Object.values(map.soundsIdToName)).not.toContain('entity.chicken_picky.step')
++  })
++
++  it('takes an older version\'s own file from the oldest version folder at or above it', async () => {
++    expect((await new SoundMap(soundData, '1.12.2').getSoundUrl('block.stone.step'))?.url).toBe('/sounds/pack/1.12.2/minecraft/sounds/step/stone1.ogg')
++    expect((await new SoundMap(soundData, '1.16.5').getSoundUrl('block.stone.step'))?.url).toBe('/sounds/pack/1.16.5/minecraft/sounds/step/stone1.ogg')
++    expect((await new SoundMap(soundData, '1.21.4').getSoundUrl('block.stone.step'))?.url).toBe('/sounds/pack/minecraft/sounds/step/stone1.ogg')
++  })
++})
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index bc4c03a..302e518 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -1,6 +1,6 @@
+ import fs from 'fs'
+ import path from 'path'
+-import { versionsMapToMajor, versionToMajor, versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ 
+ import { stopAllSounds } from '../basicSounds'
+ import { musicSystem } from './musicSystem'
+@@ -30,48 +30,86 @@ interface BlockSoundMap {
+ 
+ interface ResourcePackSoundEntry {
+   name: string
++  /** 'event': `name` is another sound event, played instead */
++  type?: string
+   stream?: boolean
+   volume?: number
++  pitch?: number
+   timeout?: number
+   attenuation_distance?: number
+ }
+ 
+ interface ResourcePackSound {
+   category: string
+-  sounds: ResourcePackSoundEntry[]
++  /** an entry may be a bare file name */
++  sounds: Array<ResourcePackSoundEntry | string>
+ }
+ 
+ interface ResourcePackSoundsJson {
+   [soundId: string]: ResourcePackSound
+ }
+ 
++/** A sound event's name as the maps key it: `minecraft:` left out (servers send it, Paper's /playsound too) */
++export const soundKeyOf = (name: string) => name.replace(/^minecraft:/, '')
++
++/**
++ * Variants of the maps that stand for another sound event (sounds.json `type: event`: a map keeps its name as the file,
++ * no folder in it) replaced by that event's variants, as the game resolves them: the named event counts with its total
++ * weight in the draw, its variant's volume and pitch multiplied by the entry's. A name that resolves to nothing is left out
++ * (the game draws it with no weight).
++ */
++export function resolveEventReferences (soundsPerName: Record<string, SoundEntry[]>) {
++  const isReference = (entry: SoundEntry) => !entry.file.includes('/')
++  const resolved = new Map<string, SoundEntry[]>()
++  const resolve = (name: string, seen: Set<string>): SoundEntry[] => {
++    const done = resolved.get(name)
++    if (done) return done
++    if (seen.has(name)) return []
++    seen.add(name)
++    const out = [] as SoundEntry[]
++    for (const entry of soundsPerName[name] ?? []) {
++      if (!isReference(entry)) {
++        out.push(entry)
++        continue
++      }
++      for (const variant of resolve(soundKeyOf(entry.file), seen)) {
++        out.push({ ...variant, volume: variant.volume * entry.volume, pitch: variant.pitch * entry.pitch })
++      }
++    }
++    seen.delete(name)
++    resolved.set(name, out)
++    return out
++  }
++  for (const name of Object.keys(soundsPerName)) {
++    if (soundsPerName[name].some(isReference)) resolve(name, new Set())
++  }
++  for (const [name, variants] of resolved) soundsPerName[name] = variants
++}
++
+ export class SoundMap {
+   private readonly soundsPerName: Record<string, SoundEntry[]>
+   soundsIdToName: Record<string, string>
+   private readonly existingResourcePackPaths: Set<string>
+   private activeResourcePackBasePath: string | undefined
+   private activeResourcePackSoundsJson: ResourcePackSoundsJson | undefined
++  /** the version folders of older files, oldest first (allSoundsVersionedMap) */
++  private readonly versionedFiles: Array<[string, Set<string>]>
++  /** no map of this very version: the ids are those of the version picked (mapVersion) */
+   noVersionIdMapping = false
++  mapVersion: string | undefined
+ 
+   constructor (
+     private readonly soundData: SoundMapData,
+     private readonly version: string
+   ) {
+-    // First try exact version match
+-    let soundsMap = soundData.allSoundsMap[this.version]
+-
+-    if (!soundsMap) {
+-      // If no exact match, try major version
+-      const allSoundsMajor = versionsMapToMajor(soundData.allSoundsMap)
+-      soundsMap = allSoundsMajor[versionToMajor(version)]
+-
+-      if (!soundsMap) {
+-        // If still no match, use first available mapping
+-        soundsMap = Object.values(allSoundsMajor)[0]
+-      }
+-
+-      this.noVersionIdMapping = true
+-    }
++    // the version's own map, else the newest one before it (sound ids change between versions), else the oldest one —
++    // never an empty map
++    const maps = Object.keys(soundData.allSoundsMap)
++      .filter(v => Object.keys(soundData.allSoundsMap[v]).length)
++      .sort((a, b) => versionToNumber(a) - versionToNumber(b))
++    this.mapVersion = maps.includes(version) ? version : maps.findLast(v => versionToNumber(v) <= versionToNumber(version)) ?? maps[0]
++    this.noVersionIdMapping = this.mapVersion !== version
++    const soundsMap = this.mapVersion ? soundData.allSoundsMap[this.mapVersion] : {}
+ 
+     // Create both mappings
+     this.soundsIdToName = {}
+@@ -81,10 +119,16 @@ export class SoundMap {
+       const sounds = soundsStr.split(',').map(s => parseSoundMapVariant(s))
+ 
+       const [idPart, namePart] = id.split(';')
+-      this.soundsIdToName[idPart] = namePart
++      // (an event the registry has not: sent by name only)
++      if (idPart !== '') this.soundsIdToName[idPart] = namePart
+ 
+       this.soundsPerName[namePart] = sounds
+     }
++    resolveEventReferences(this.soundsPerName)
++
++    this.versionedFiles = Object.entries(soundData.soundsLegacyMap)
++      .sort(([a], [b]) => versionToNumber(a) - versionToNumber(b))
++      .map(([v, files]) => [v, new Set(files)])
+   }
+ 
+   async updateActiveResourcePackBasePath (basePath: string | undefined) {
+@@ -130,18 +174,25 @@ export class SoundMap {
+     await scan(soundsBasePath)
+   }
+ 
+-  async getSoundUrl (soundKey: string, volume = 1): Promise<{ url: string; volume: number; attenuationDistance: number; timeout?: number } | undefined> {
++  async getSoundUrl (soundName: string, volume = 1, depth = 0): Promise<{ url: string; volume: number; attenuationDistance: number; pitch: number; timeout?: number } | undefined> {
++    const soundKey = soundKeyOf(soundName)
+     const effectiveVolume = (soundEntryVolume: number) => computeEffectiveVolume(soundEntryVolume, volume)
+ 
+     // First check resource pack sounds.json
+     if (this.activeResourcePackSoundsJson && soundKey in this.activeResourcePackSoundsJson) {
+       const rpSound = this.activeResourcePackSoundsJson[soundKey]
+       // Pick a random sound from the resource pack
+-      const sound = rpSound.sounds[Math.floor(Math.random() * rpSound.sounds.length)]
+-      const soundVolume = sound.volume ?? 1
+-      const attenuationDistance = sound.attenuation_distance ?? DEFAULT_ATTENUATION_DISTANCE
+-
+-      if (this.activeResourcePackBasePath) {
++      const picked = rpSound.sounds?.[Math.floor(Math.random() * rpSound.sounds.length)]
++      const sound = typeof picked === 'string' ? { name: picked } as ResourcePackSoundEntry : picked
++      const soundVolume = sound?.volume ?? 1
++      const attenuationDistance = sound?.attenuation_distance ?? DEFAULT_ATTENUATION_DISTANCE
++      const pitch = sound?.pitch ?? 1
++
++      // (an entry that is another sound event: that event's sound, this entry's volume and pitch multiplied in)
++      if (sound?.type === 'event' && depth < 8) {
++        const named = await this.getSoundUrl(sound.name, volume * soundVolume, depth + 1)
++        if (named) return { ...named, pitch: named.pitch * pitch }
++      } else if (sound && this.activeResourcePackBasePath) {
+         const tryFormat = async (format: string) => {
+           try {
+             if (sound.name.startsWith('http://') || sound.name.startsWith('https://')) {
+@@ -149,15 +200,17 @@ export class SoundMap {
+                 url: sound.name,
+                 volume: effectiveVolume(soundVolume),
+                 attenuationDistance,
++                pitch,
+                 timeout: sound.timeout
+               }
+             }
+-            const resourcePackPath = path.join(this.activeResourcePackBasePath!, `/assets/minecraft/sounds/${sound.name}.${format}`)
++            const resourcePackPath = path.join(this.activeResourcePackBasePath!, `/assets/minecraft/sounds/${soundKeyOf(sound.name)}.${format}`)
+             const fileData = await fs.promises.readFile(resourcePackPath)
+             return {
+               url: `data:audio/${format};base64,${fileData.toString('base64')}`,
+               volume: effectiveVolume(soundVolume),
+-              attenuationDistance
++              attenuationDistance,
++              pitch
+             }
+           } catch (err) {
+             return null
+@@ -191,35 +244,39 @@ export class SoundMap {
+       return {
+         url: embeddedUrl,
+         volume: effectiveVolume(sound.volume),
+-        attenuationDistance: sound.attenuationDistance
++        attenuationDistance: sound.attenuationDistance,
++        pitch: sound.pitch
+       }
+     }
+ 
+-    const versionedSound = this.getVersionedSound(sound.file)
++    return {
++      url: this.getFileUrl(sound.file),
++      volume: effectiveVolume(sound.volume),
++      attenuationDistance: sound.attenuationDistance,
++      pitch: sound.pitch
++    }
++  }
+ 
+-    const url = this.soundData.soundsMeta.baseUrl.replace(/\/$/, '') +
++  private getFileUrl (file: string) {
++    const versionedSound = this.getVersionedSound(file)
++    return this.soundData.soundsMeta.baseUrl.replace(/\/$/, '') +
+       (versionedSound ? `/${versionedSound}` : '') +
+       '/minecraft/sounds/' +
+-      sound.file +
++      file +
+       '.' +
+       this.soundData.soundsMeta.format
++  }
+ 
+-    return {
+-      url,
+-      volume: effectiveVolume(sound.volume),
+-      attenuationDistance: sound.attenuationDistance
+-    }
++  /** The addresses of every file a sound event may play (what a preload fetches); none for an inline sound pack */
++  getSoundFileUrls (soundName: string): string[] {
++    if (!this.soundData.soundsMeta.baseUrl) return []
++    return [...new Set((this.soundsPerName[soundKeyOf(soundName)] ?? []).map(s => this.getFileUrl(s.file)))]
+   }
+ 
++  /** The oldest version folder at or above this version that has the file (the files a version had that newer ones changed or dropped) */
+   private getVersionedSound (item: string): string | undefined {
+     const verNumber = versionToNumber(this.version)
+-    const entries = Object.entries(this.soundData.soundsLegacyMap)
+-    for (const [itemsVer, items] of entries) {
+-      if (items.includes(item) && verNumber <= versionToNumber(itemsVer)) {
+-        return itemsVer
+-      }
+-    }
+-    return undefined
++    return this.versionedFiles.find(([itemsVer, items]) => items.has(item) && verNumber <= versionToNumber(itemsVer))?.[0]
+   }
+ 
+   getBlockSound (blockName: string, category: string, fallback: string): string {

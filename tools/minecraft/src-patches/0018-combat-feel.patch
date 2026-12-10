@@ -1,0 +1,1445 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index ef5e28d..13caef0 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1310,7 +1310,7 @@ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1d
+      }
+  
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..c7033e43156f090e411928565363d60e49674014 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..62d13e524a791456ceff77ba43ac6987372dc23b 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -1329,6 +1329,15 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..c7033e43156f090e411928565363d60e
+    worldSizeParams = { minY: 0, worldHeight: 256 }
+    /** Block columns for third-person voxel DDA (renderer thread). */
+    cameraCollisionBlockCache: CameraCollisionBlockCache
++@@ -980,7 +978,7 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++     this.updateChunksStats()
++   }
++ 
++-  changeHandSwingingState(isAnimationPlaying: boolean, isLeftHand: boolean): void {}
+++  changeHandSwingingState(isAnimationPlaying: boolean, isLeftHand: boolean, durationMs?: number): void {}
++ 
++   abstract handleWorkerMessage(data: WorkerReceive): void
++ 
+ @@ -999,9 +997,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    moonPhaseUpdated?(phase: number): void
+@@ -1961,6 +1970,162 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..998ff20dedefa40646a833c94b29fa56
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bannerWidth, bannerHeight), material)
+    mesh.renderOrder = 999
+  
++diff --git a/src/three/cameraShake.ts b/src/three/cameraShake.ts
++index b3c2e881242198368bea9cec9a4304b4df1b6663..64692ff74d5f096eff24d094bd4589be052dabad 100644
++--- a/src/three/cameraShake.ts
+++++ b/src/three/cameraShake.ts
++@@ -3,15 +3,17 @@ import * as THREE from 'three'
++ import { computeCameraBob, type CameraBobInput } from '../lib/cameraBobbing'
++ import { WorldRendererThree } from './worldRendererThree'
++ 
+++/** vanilla LivingEntity.hurtDuration: 10 ticks */
+++const HURT_DURATION_MS = 500
+++
++ export class CameraShake {
++-  private rollAngle = 0
++-  private get damageRollAmount() {
++-    return 5
++-  }
++-  private get damageAnimDuration() {
++-    return 200
++-  }
++-  private rollAnimation?: { startTime: number; startRoll: number; targetRoll: number; duration: number; returnToZero?: boolean }
+++  /** vanilla hurt state (GameRenderer.bobHurt): when the last hurt began, from which side (degrees from the facing) */
+++  private hurtStart?: number
+++  private hurtDir = 0
+++  /** the Damage Tilt option, 0..1 */
+++  private hurtStrength = 1
+++  /** when the player died (the death roll), while dead */
+++  private deathStart?: number
++   private basePitch = 0
++   private baseYaw = 0
++   private cameraBobInput: CameraBobInput | null = null
++@@ -39,51 +41,54 @@ export class CameraShake {
++     return { pitch: this.basePitch, yaw: this.baseYaw }
++   }
++ 
++-  shakeFromDamage(yaw?: number) {
++-    // Add roll animation
++-    const startRoll = this.rollAngle
++-    const targetRoll = startRoll + (yaw ?? (Math.random() < 0.5 ? -1 : 1)) * this.damageRollAmount
+++  /**
+++   * The player got hurt (vanilla: hurtTime back to hurtDuration on hurt_animation, damage_event and a health drop, so
+++   * calling it for each of them is harmless). yaw: the side of the hit, degrees from the facing (hurt_animation's yaw;
+++   * kept when not given). strength: the Damage Tilt option (0..1).
+++   */
+++  shakeFromDamage(yaw?: number, strength = 1) {
+++    this.hurtStart = performance.now()
+++    if (yaw !== undefined) this.hurtDir = yaw
+++    this.hurtStrength = strength
+++  }
++ 
++-    this.rollAnimation = {
++-      startTime: performance.now(),
++-      startRoll,
++-      targetRoll,
++-      duration: this.damageAnimDuration / 2
+++  /** the player is dead (vanilla's death roll, while deathTime grows) or alive again */
+++  setDying(dying: boolean) {
+++    this.deathStart = dying ? this.deathStart ?? performance.now() : undefined
+++  }
+++
+++  /**
+++   * The camera's rotation from the hurt and death states: vanilla's GameRenderer.bobHurt rotates the view by
+++   * Rz(40 - 8000 / (min(deathTime, 20) + 200)) while dead, then Ry(-hurtDir) Rz(-sin(f^4 π) 14 strength) Ry(hurtDir),
+++   * f = the hurt time left (1 to 0 over 10 ticks); the camera takes the inverse.
+++   */
+++  private damageQuaternion(): THREE.Quaternion {
+++    const quat = new THREE.Quaternion()
+++    const now = performance.now()
+++    if (this.hurtStart !== undefined) {
+++      const f = 1 - (now - this.hurtStart) / HURT_DURATION_MS
+++      if (f <= 0) {
+++        this.hurtStart = undefined
+++      } else {
+++        const tilt = Math.sin(f ** 4 * Math.PI) * 14 * this.hurtStrength
+++        const dir = THREE.MathUtils.degToRad(this.hurtDir)
+++        quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -dir)
+++          .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(tilt)))
+++          .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dir))
+++      }
+++    }
+++    if (this.deathStart !== undefined) {
+++      const deathTicks = Math.min((now - this.deathStart) / 50, 20)
+++      quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -THREE.MathUtils.degToRad(40 - 8000 / (deathTicks + 200))))
++     }
+++    return quat
++   }
++ 
++   update() {
++     if (this.worldRenderer.playerStateUtils.isSpectatingEntity()) {
++       // Remove any shaking when spectating
++-      this.rollAngle = 0
++-      this.rollAnimation = undefined
++-    }
++-    // Update roll animation
++-    if (this.rollAnimation) {
++-      const now = performance.now()
++-      const elapsed = now - this.rollAnimation.startTime
++-      const progress = Math.min(elapsed / this.rollAnimation.duration, 1)
++-
++-      if (this.rollAnimation.returnToZero) {
++-        // Ease back to zero
++-        this.rollAngle = this.rollAnimation.startRoll * (1 - this.easeInOut(progress))
++-        if (progress === 1) {
++-          this.rollAnimation = undefined
++-        }
++-      } else {
++-        // Initial roll
++-        this.rollAngle = this.rollAnimation.startRoll + (this.rollAnimation.targetRoll - this.rollAnimation.startRoll) * this.easeOut(progress)
++-        if (progress === 1) {
++-          // Start return to zero animation
++-          this.rollAnimation = {
++-            startTime: now,
++-            startRoll: this.rollAngle,
++-            targetRoll: 0,
++-            duration: this.damageAnimDuration / 2,
++-            returnToZero: true
++-          }
++-        }
++-      }
+++      this.hurtStart = undefined
+++      this.deathStart = undefined
++     }
++ 
++     const camera = this.worldRenderer.cameraObject
++@@ -100,7 +105,7 @@ export class CameraShake {
++ 
++       const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitchOffset)
++       const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawOffset)
++-      const rollQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(this.rollAngle))
+++      const damageQuat = this.damageQuaternion()
++ 
++       // Camera bobbing rotation
++       let bobRollQuat = new THREE.Quaternion()
++@@ -119,20 +124,13 @@ export class CameraShake {
++         this.worldRenderer.camera.position.set(0, 0, 0)
++       }
++ 
++-      // Combine: yaw * pitch * damageRoll * bobRoll(Z) * bobPitch(X) — vanilla applies Z then X
++-      const finalQuat = yawQuat.multiply(pitchQuat).multiply(rollQuat).multiply(bobRollQuat).multiply(bobPitchQuat)
+++      // Combine: yaw * pitch * bobRoll(Z) * bobPitch(X) * damage — vanilla applies Z then X; its view is
+++      // bobHurt * bobView * camera, so the camera takes the inverse damage rotation last
+++      const finalQuat = yawQuat.multiply(pitchQuat).multiply(bobRollQuat).multiply(bobPitchQuat).multiply(damageQuat)
++       camera.setRotationFromQuaternion(finalQuat)
++     }
++   }
++ 
++-  private easeOut(t: number): number {
++-    return 1 - (1 - t) * (1 - t)
++-  }
++-
++-  private easeInOut(t: number): number {
++-    return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2
++-  }
++-
++   private addAntiZfightingOffset(angle: number): number {
++     const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
++ 
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+ index a660b3d0af893a2ac119c117db40f67efce68c6c..5e9368eda646fbaae64f95724737028e3cb2dfae 100644
+ --- a/src/three/chunkMeshManager.ts
+@@ -2089,6 +2254,325 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..5e9368eda646fbaae64f95724737028e
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.register({
+                material: banner.bannerMaterial,
++diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..c07940da1b69d17be1607d065d15dbdf86265421 100644
++--- a/src/three/graphicsBackendBase.ts
+++++ b/src/three/graphicsBackendBase.ts
++@@ -59,6 +59,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++       delete worldRenderer.sectionsOffsetsAnimations[id]
++     },
++     shakeFromDamage: worldRenderer.cameraShake.shakeFromDamage.bind(worldRenderer.cameraShake),
+++    setCameraDying: worldRenderer.cameraShake.setDying.bind(worldRenderer.cameraShake),
++     onPageInteraction: worldRenderer.media.onPageInteraction.bind(worldRenderer.media),
++     downloadMesherLog: worldRenderer.downloadMesherLog.bind(worldRenderer),
++     // Fireworks methods
++diff --git a/src/three/handSwing.ts b/src/three/handSwing.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..3145aae4ad0f35005679be0d84a12b795f76e733
++--- /dev/null
+++++ b/src/three/handSwing.ts
++@@ -0,0 +1,61 @@
+++/** A game tick, in milliseconds */
+++const TICK_MS = 50
+++
+++/** Vanilla's swing duration: 6 ticks (LivingEntity.getCurrentSwingDuration without effects or swing_animation) */
+++export const DEFAULT_SWING_MS = 6 * TICK_MS
+++
+++/**
+++ * Vanilla's arm swing timing (LivingEntity.swing and updateSwingTime, drawn at the partial tick by getAttackAnim), in
+++ * milliseconds. A swing goes from 0 to 1 over its duration. A swing requested again while one is running starts over
+++ * only once it reached half of its duration (swingTime >= duration / 2, in whole ticks): while it is held — the attack
+++ * button on a block, vanilla calls swing() every tick — the arm makes the first half of the swing and comes back
+++ * during the next tick, over and over (the short, quick swings of mining).
+++ */
+++export class SwingTiming {
+++  active = false
+++  private startedAt = 0
+++  private durationMs = DEFAULT_SWING_MS
+++  private held = false
+++
+++  /** half of the swing, in whole ticks */
+++  private get halfMs () {
+++    return Math.floor(this.durationMs / TICK_MS / 2) * TICK_MS
+++  }
+++
+++  /** swing() — held until release() */
+++  start (now: number, durationMs = DEFAULT_SWING_MS) {
+++    this.held = true
+++    if (!this.active || now - this.startedAt >= this.halfMs + TICK_MS) {
+++      this.active = true
+++      this.startedAt = now
+++      this.durationMs = Math.max(TICK_MS, durationMs)
+++    }
+++  }
+++
+++  /** no more swing() calls: the running swing ends */
+++  release () {
+++    this.held = false
+++  }
+++
+++  /** the swing's progress (0..1) at `now`; 0 and inactive once it ended */
+++  progress (now: number): number {
+++    if (!this.active) return 0
+++    let t = now - this.startedAt
+++    const d = this.durationMs
+++    const h = this.halfMs
+++    if (this.held) {
+++      const cycle = h + TICK_MS
+++      if (t >= cycle) {
+++        const n = Math.floor(t / cycle)
+++        this.startedAt += n * cycle
+++        t -= n * cycle
+++      }
+++      return t < h ? t / d : h / d + (t - h) / TICK_MS * (1 - h / d)
+++    }
+++    if (t >= d) {
+++      this.active = false
+++      return 0
+++    }
+++    return t / d
+++  }
+++}
++diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
++index 320744b1f410a772063e7ae80188ce9caeef377c..0efdfe5cced10284cc091379fcd0bafd0b8e3e5b 100644
++--- a/src/three/holdingBlock.ts
+++++ b/src/three/holdingBlock.ts
++@@ -19,6 +19,7 @@ import { WorldRendererConfig } from '../graphicsBackend'
++ import { computeCameraBob, type CameraBobInput } from '../lib/cameraBobbing'
++ import { getFirstPersonItemSpecificProps, getHandItemRenderKey } from './holdingBlockItemIdentity'
++ import { computeEatTransform, shouldApplyEatTransform, startEatItemUsedDip, type EatTransform } from './holdingBlockEatTransform'
+++import { SwingTiming } from './handSwing'
++ 
++ const _tempMat = new THREE.Matrix4()
++ const _eatMat = new THREE.Matrix4()
++@@ -240,8 +241,9 @@ export default class HoldingBlock implements IHoldingBlock {
++     this.cameraGroup.add(this.armTransformGroup)
++   }
++ 
++-  startSwing() {
++-    this.swingAnimator?.startSwing()
+++  /** durationMs: the game's swing duration (DEFAULT_SWING_MS) */
+++  startSwing(durationMs?: number) {
+++    this.swingAnimator?.startSwing(durationMs)
++   }
++ 
++   stopSwing() {
++@@ -874,15 +876,14 @@ class HandIdleAnimator {
++ }
++ 
++ class HandSwingAnimator {
++-  private animationTimer = 0
++-  private lastTime = 0
++-  private isAnimating = false
++-  private stopRequested = false
+++  /** vanilla's swing timing: the duration startSwing gets, a held swing restarting at half */
+++  private readonly timing = new SwingTiming()
++   private swingProgress = 0
++   public type: 'hand' | 'block' | 'item' = 'hand'
++ 
++   readonly debugParams = {
++-    animationTime: 250,
+++    /** ms, overrides the game's swing duration when set */
+++    animationTime: 0,
++     animationStage: 0
++   }
++ 
++@@ -895,54 +896,28 @@ class HandSwingAnimator {
++   }
++ 
++   update() {
++-    if (!this.isAnimating && !this.debugParams.animationStage) {
+++    if (!this.timing.active && !this.debugParams.animationStage) {
++       this.swingProgress = 0
++       return
++     }
++-
++-    const now = performance.now()
++-    const deltaTime = (now - this.lastTime) / 1000
++-    this.lastTime = now
++-
++-    this.animationTimer += deltaTime * 1000
++-
++-    const stage = this.debugParams.animationStage || Math.min(this.animationTimer / this.debugParams.animationTime, 1)
++-
++-    if (stage >= 1) {
++-      if (this.stopRequested) {
++-        this.isAnimating = false
++-        this.stopRequested = false
++-        this.animationTimer = 0
++-        this.swingProgress = 0
++-        return
++-      }
++-      this.animationTimer = 0
++-      this.swingProgress = 0
++-      return
++-    }
++-
++-    this.swingProgress = stage
+++    this.swingProgress = this.debugParams.animationStage || this.timing.progress(performance.now())
++   }
++ 
++   getSwingProgress(): number {
++     return this.swingProgress
++   }
++ 
++-  startSwing() {
++-    this.stopRequested = false
++-    if (this.isAnimating) return
++-    this.isAnimating = true
++-    this.animationTimer = 0
++-    this.lastTime = performance.now()
+++  /** a swing held until stopSwing (vanilla swing() every tick); startSwing + stopSwing: one swing */
+++  startSwing(durationMs?: number) {
+++    this.timing.start(performance.now(), this.debugParams.animationTime || durationMs)
++   }
++ 
++   stopSwing() {
++-    if (!this.isAnimating) return
++-    this.stopRequested = true
+++    this.timing.release()
++   }
++ 
++   isCurrentlySwinging() {
++-    return this.isAnimating
+++    return this.timing.active
++   }
++ }
++ 
++diff --git a/src/three/holdingBlockLegacy.ts b/src/three/holdingBlockLegacy.ts
++index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..c845b75c0e51fb38f1e2ceb3bc1f00b9552773b2 100644
++--- a/src/three/holdingBlockLegacy.ts
+++++ b/src/three/holdingBlockLegacy.ts
++@@ -18,6 +18,7 @@ import { IndexedData } from 'minecraft-data'
++ import { WorldRendererConfig } from '../graphicsBackend'
++ import { IHoldingBlock } from './holdingBlockTypes'
++ import { getFirstPersonItemSpecificProps, getHandItemRenderKey } from './holdingBlockItemIdentity'
+++import { SwingTiming } from './handSwing'
++ 
++ const rotationPositionData = {
++   itemRight: {
++@@ -152,8 +153,9 @@ export default class HoldingBlockLegacy implements IHoldingBlock {
++     this.cameraGroup = new THREE.Mesh()
++   }
++ 
++-  startSwing() {
++-    this.swingAnimator?.startSwing()
+++  /** durationMs: the game's swing duration (DEFAULT_SWING_MS) */
+++  startSwing(durationMs?: number) {
+++    this.swingAnimator?.startSwing(durationMs)
++   }
++ 
++   stopSwing() {
++@@ -750,17 +752,15 @@ class HandIdleAnimator {
++ 
++ class HandSwingAnimator {
++   private readonly PI = Math.PI
++-  private animationTimer = 0
++-  private lastTime = 0
++-  private isAnimating = false
++-  private stopRequested = false
+++  /** vanilla's swing timing: the duration startSwing gets, a held swing restarting at half */
+++  private readonly timing = new SwingTiming()
++   private originalRotation: THREE.Euler
++   private originalPosition: THREE.Vector3
++   private originalScale: THREE.Vector3
++ 
++   readonly debugParams = {
++-    // Animation timing
++-    animationTime: 250,
+++    // Animation timing (ms, overrides the game's swing duration when set)
+++    animationTime: 0,
++     animationStage: 0,
++     useClassicSwing: true,
++ 
++@@ -828,41 +828,16 @@ class HandSwingAnimator {
++   }
++ 
++   update() {
++-    if (!this.isAnimating && !this.debugParams.animationStage) {
++-      // If not animating, ensure we're at original position
+++    // Calculate animation stage (0 to 1)
+++    const stage = this.debugParams.animationStage || this.timing.progress(performance.now())
+++    if (!this.timing.active && !this.debugParams.animationStage) {
+++      // Not animating (or the swing just ended): original position
++       this.handMesh.rotation.copy(this.originalRotation)
++       this.handMesh.position.copy(this.originalPosition)
++       this.handMesh.scale.copy(this.originalScale)
++       return
++     }
++ 
++-    const now = performance.now()
++-    const deltaTime = (now - this.lastTime) / 1000
++-    this.lastTime = now
++-
++-    // Update animation progress
++-    this.animationTimer += deltaTime * 1000 // Convert to ms
++-
++-    // Calculate animation stage (0 to 1)
++-    const stage = this.debugParams.animationStage || Math.min(this.animationTimer / this.debugParams.animationTime, 1)
++-
++-    if (stage >= 1) {
++-      // Animation complete
++-      if (this.stopRequested) {
++-        // If stop was requested, actually stop now that we've completed a swing
++-        this.isAnimating = false
++-        this.stopRequested = false
++-        this.animationTimer = 0
++-        this.handMesh.rotation.copy(this.originalRotation)
++-        this.handMesh.position.copy(this.originalPosition)
++-        this.handMesh.scale.copy(this.originalScale)
++-        return
++-      }
++-      // Otherwise reset timer and continue
++-      this.animationTimer = 0
++-      return
++-    }
++-
++     // Start from original transforms
++     this.handMesh.rotation.copy(this.originalRotation)
++     this.handMesh.position.copy(this.originalPosition)
++@@ -907,22 +882,17 @@ class HandSwingAnimator {
++     }
++   }
++ 
++-  startSwing() {
++-    this.stopRequested = false
++-    if (this.isAnimating) return
++-
++-    this.isAnimating = true
++-    this.animationTimer = 0
++-    this.lastTime = performance.now()
+++  /** a swing held until stopSwing (vanilla swing() every tick); startSwing + stopSwing: one swing */
+++  startSwing(durationMs?: number) {
+++    this.timing.start(performance.now(), this.debugParams.animationTime || durationMs)
++   }
++ 
++   stopSwing() {
++-    if (!this.isAnimating) return
++-    this.stopRequested = true
+++    this.timing.release()
++   }
++ 
++   isCurrentlySwinging() {
++-    return this.isAnimating
+++    return this.timing.active
++   }
++ }
++ 
++diff --git a/src/three/holdingBlockTypes.ts b/src/three/holdingBlockTypes.ts
++index 4ef6847fec4ca7f6bcf774a407f8ba98084c75e7..19e4041a71eb525ea78cffa14427f87761817dae 100644
++--- a/src/three/holdingBlockTypes.ts
+++++ b/src/three/holdingBlockTypes.ts
++@@ -14,7 +14,8 @@ export interface IHoldingBlock {
++     ambientLight: THREE.AmbientLight,
++     directionalLight: THREE.DirectionalLight
++   ): void
++-  startSwing(): void
+++  /** durationMs: the game's swing duration (vanilla: 6 ticks, Haste, Conduit Power, Mining Fatigue, swing_animation) */
+++  startSwing(durationMs?: number): void
++   stopSwing(): void
++   updateItem(): void
++   playBlockSwapAnimation(forceState: 'appeared' | 'disappeared'): Promise<boolean>
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..de8a4aa08814565e291d7a7cf9d27766b727e021 100644
+ --- a/src/three/modules/clouds.ts
+@@ -4034,7 +4518,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..efa7949a270b2019ec40b6c927dfbda8826d8910 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..72a578786cadd4a30aca0edd9f6382b99fac3fa7 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -42,7 +42,8 @@ import { Fountain } from './threeJsParticles'
+@@ -4126,6 +4610,19 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..efa7949a270b2019ec40b6c927dfbda8
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
++@@ -734,10 +750,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++     }
++   }
++ 
++-  changeHandSwingingState(isAnimationPlaying: boolean, isLeft = false) {
+++  changeHandSwingingState(isAnimationPlaying: boolean, isLeft = false, durationMs?: number) {
++     const holdingBlock = isLeft ? this.holdingBlockLeft : this.holdingBlock
++     if (isAnimationPlaying) {
++-      holdingBlock.startSwing()
+++      holdingBlock.startSwing(durationMs)
++     } else {
++       holdingBlock.stopSwing()
++     }
+ @@ -823,7 +839,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+diff --git a/patches/mineflayer-mouse.patch b/patches/mineflayer-mouse.patch
+index 1eb8b28..4e1290f 100644
+--- a/patches/mineflayer-mouse.patch
++++ b/patches/mineflayer-mouse.patch
+@@ -306,7 +306,7 @@ index 6f0e08edc4a02175ec5861d39e969fb82ea50582..7934c035a376bfc200558bdc811628f5
+ +    return (0, reach_1.pickTarget)(bot, maxDistance === undefined ? {} : { block: maxDistance, entity: maxDistance }).entity;
+  }
+ diff --git a/dist/mouse.d.ts b/dist/mouse.d.ts
+-index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..28b51ceaad74bf46a1a2128da380bc305fb08a15 100644
++index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..c3397131869e7f28afe7e337f6d036552c15674b 100644
+ --- a/dist/mouse.d.ts
+ +++ b/dist/mouse.d.ts
+ @@ -2,7 +2,7 @@ import { Bot } from 'mineflayer';
+@@ -327,7 +327,17 @@ index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..28b51ceaad74bf46a1a2128da380bc30
+      blockInteractionHandlers?: Record<string, BlockInteractionHandler>;
+      noBreakPositiveUpdate?: boolean;
+      /** @default true */
+-@@ -86,6 +88,8 @@ export declare class MouseManager {
++@@ -73,6 +75,9 @@ export declare class MouseManager {
++     debugLastStopReason: string;
++     brokenBlocks: Block[];
++     lastSwing: number;
+++    /** vanilla Minecraft.missTime: ticks during which an attack does nothing after a swing at air (outside creative) */
+++    missTime: number;
+++    lastSwingTick: number;
++     itemBeingUsed: ItemUseState | null;
++     swingTimeout: any;
++     private blockHandlers;
++@@ -86,6 +91,8 @@ export declare class MouseManager {
+      update(): void;
+      getCursorState(): CursorState;
+      private getCachedRaycastEntity;
+@@ -336,8 +346,17 @@ index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..28b51ceaad74bf46a1a2128da380bc30
+      placeBlock(cursorBlock: Block, direction: Vec3, delta: Vec3, offhand: boolean, forceLook?: 'ignore' | 'lookAt' | 'lookAtForce', doClientSwing?: boolean): Promise<void>;
+      private updatePlaceInteract;
+      getCustomBreakTime(block: Block): number | undefined;
++@@ -123,6 +130,8 @@ declare module 'mineflayer' {
++     interface BotEvents {
++         'botArmSwingStart': (hand: 'right' | 'left') => void;
++         'botArmSwingEnd': (hand: 'right' | 'left') => void;
+++        /** a swing at air (vanilla startAttack's miss: resets the attack strength) */
+++        'botAttackMiss': () => void;
++         'blockBreakProgressStage': (block: Block, stage: number | null) => void;
++         'startDigging': (block: Block) => void;
++         'goingToSleep': (block: Block) => void;
+ diff --git a/dist/mouse.js b/dist/mouse.js
+-index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..b1cb590eed4673cdaf6bddf9d9acf6bc56cc1f02 100644
++index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..6e6b2db428af70ab7f36291fddbdd22d6bca9238 100644
+ --- a/dist/mouse.js
+ +++ b/dist/mouse.js
+ @@ -8,7 +8,7 @@ exports.inject = inject;
+@@ -349,7 +368,84 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..b1cb590eed4673cdaf6bddf9d9acf6bc
+  const blockPlacePrediction_1 = require("./blockPlacePrediction");
+  const itemActivatable_1 = require("./itemActivatable");
+  const itemBlocksStatic_1 = require("./itemBlocksStatic");
+-@@ -309,9 +309,11 @@ class MouseManager {
++@@ -106,6 +106,10 @@ class MouseManager {
++     debugLastStopReason = 'none';
++     brokenBlocks = [];
++     lastSwing = 0;
+++    /** vanilla Minecraft.missTime: ticks during which an attack does nothing after a swing at air (outside creative) */
+++    missTime = 0;
+++    /** the tick of the last swing at a block that does not break (one swing a tick, as vanilla's continueAttack) */
+++    lastSwingTick = -1;
++     itemBeingUsed = null;
++     swingTimeout = null;
++     // todo clear when got a packet from server
++@@ -142,6 +146,7 @@ class MouseManager {
++         this.debugLastStopReason = reason;
++         this.currentDigTime = null;
++         if (!tempStopping) {
+++            this.lastSwingTick = -1;
++             this.bot.emit('botArmSwingEnd', 'right');
++         }
++     }
++@@ -150,6 +155,11 @@ class MouseManager {
++             this.tick++;
++             if (this.rightClickDelay < 4)
++                 this.rightClickDelay++;
+++            // vanilla Minecraft.tick counts the miss delay down, and continueAttack clears it while the attack button is up
+++            if (this.missTime > 0)
+++                this.missTime--;
+++            if (!this.buttons[0])
+++                this.missTime = 0;
++             this.update();
++         });
++         this.bot.on('end', () => {
++@@ -180,17 +190,12 @@ class MouseManager {
++         });
++         this.bot.on('entitySwingArm', (entity) => {
++             if (this.bot.entity && entity.id === this.bot.entity.id) {
++-                if (this.swingTimeout) {
++-                    clearTimeout(this.swingTimeout);
++-                }
+++                // the server swings our arm (vanilla handleAnimate: LocalPlayer.swing): one swing, its length the
+++                // renderer's (the game's swing duration); a swing held by the attack button (digging) goes on
++                 this.bot.swingArm('right');
++                 this.bot.emit('botArmSwingStart', 'right');
++-                this.swingTimeout = setTimeout(() => {
++-                    if (this.ended)
++-                        return;
+++                if (!this.buttons[0])
++                     this.bot.emit('botArmSwingEnd', 'right');
++-                    this.swingTimeout = null;
++-                }, 250);
++             }
++         });
++         //@ts-ignore
++@@ -273,11 +278,20 @@ class MouseManager {
++         }
++         // Handle entity interactions
++         if (entity) {
++-            if (this.buttons[0] && !this.lastButtons[0]) {
++-                // Left click - attack
++-                this.bot.emit('botArmSwingStart', 'right');
+++            // a swing held without its end (at a block that does not break, or the server's while the button is down)
+++            // ends here as the block branch ends it (stopDiggingCompletely): the button released, or the cursor gone
+++            // from that block to an entity (vanilla continueAttack swings only at a block)
+++            if ((!this.buttons[0] && this.lastButtons[0]) || this.lastSwingTick >= 0) {
+++                this.lastSwingTick = -1;
++                 this.bot.emit('botArmSwingEnd', 'right');
++-                this.bot.attack(entity); // already swings to servers
+++            }
+++            if (this.buttons[0] && !this.lastButtons[0]) {
+++                // Left click - attack (vanilla startAttack: nothing during the miss delay)
+++                if (this.missTime <= 0) {
+++                    this.bot.emit('botArmSwingStart', 'right');
+++                    this.bot.emit('botArmSwingEnd', 'right');
+++                    this.bot.attack(entity); // already swings to servers
+++                }
++             }
++             else if (this.buttons[2] && !this.lastButtons[2]) {
++                 // Right click - interact
++@@ -309,9 +323,11 @@ class MouseManager {
+      getCursorState() {
+          const inSpectator = this.bot.game.gameMode === 'spectator';
+          const inAdventure = this.bot.game.gameMode === 'adventure';
+@@ -363,7 +459,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..b1cb590eed4673cdaf6bddf9d9acf6bc
+          if (entity) {
+              cursorBlock = null;
+              if (this.breakStartTime !== undefined) {
+-@@ -342,12 +344,22 @@ class MouseManager {
++@@ -342,12 +358,22 @@ class MouseManager {
+      getCachedRaycastEntity() {
+          if (!this.bot.entity)
+              return null;
+@@ -392,7 +488,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..b1cb590eed4673cdaf6bddf9d9acf6bc
+      }
+      async placeBlock(cursorBlock, direction, delta, offhand, forceLook = 'ignore', doClientSwing = true) {
+          const handToPlaceWith = offhand ? 1 : 0;
+-@@ -459,7 +471,7 @@ class MouseManager {
++@@ -459,7 +485,7 @@ class MouseManager {
+                  const faceNum = cursorBlock['face'];
+                  const direction = blockPlacePrediction_1.directionToVector[faceNum];
+                  // TODO support offhand prediction
+@@ -401,6 +497,46 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..b1cb590eed4673cdaf6bddf9d9acf6bc
+                  if (blockPlacementPredicted) {
+                      this.bot.emit('mouseBlockPlaced', cursorBlock, direction, delta, false, true);
+                  }
++@@ -569,6 +595,9 @@ class MouseManager {
++         }
++     }
++     maybeStartBreaking(cursorBlock, cursorBlockDiggable, cursorChanged, cursorPositionChanged, canStartBreak, onGround) {
+++        // vanilla Minecraft.startAttack and continueAttack do nothing during the miss delay
+++        if (this.missTime > 0)
+++            return;
++         const justStartingNewBreak = !this.lastButtons[0];
++         // Allow resume when stopped and still on a diggable block (e.g. server restored block at same position)
++         const stoppedWithBlock = this.breakStartTime === undefined && !!cursorBlockDiggable;
++@@ -582,11 +611,27 @@ class MouseManager {
++                 this.startBreaking(cursorBlockDiggable);
++             }
++         }
++-        else if (performance.now() - this.lastSwing > 200) {
+++        else if (cursorBlock && !cursorBlock.diggable && this.bot.game.gameMode !== 'adventure' && this.bot.game.gameMode !== 'spectator') {
+++            // a block that does not break (bedrock, barrier in survival): vanilla's continueDestroyBlock goes on and
+++            // swings the arm every tick, until the button is released or the cursor leaves the block (stopDiggingCompletely)
+++            if (justStartingNewBreak || this.lastSwingTick !== this.tick) {
+++                this.bot.swingArm('right');
+++                this.bot.emit('botArmSwingStart', 'right');
+++                this.lastSwingTick = this.tick;
+++            }
+++        }
+++        else if (justStartingNewBreak) {
+++            // vanilla: one swing per press at air, at a breakable block out of mineflayer's dig reach (canDigBlock; a
+++            // MISS for vanilla's shorter block reach too) — a miss: the attack strength restarts, then 10 ticks of miss
+++            // delay outside creative — and at a block the mode may not break (adventure, spectator: startDestroyBlock refused)
++             this.bot.swingArm('right');
++             this.bot.emit('botArmSwingStart', 'right');
++             this.bot.emit('botArmSwingEnd', 'right');
++-            this.lastSwing = performance.now();
+++            if (!cursorBlock || (cursorBlock.diggable && !this.bot.canDigBlock(cursorBlock))) {
+++                if (this.bot.game.gameMode !== 'creative')
+++                    this.missTime = 10;
+++                this.bot.emit('botAttackMiss');
+++            }
++         }
++     }
++     setConfigFromPacket(packet) {
+ diff --git a/dist/reach.d.ts b/dist/reach.d.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..65c888980ee095e0a7845e32e790394e435fecbe
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 170c838..8499514 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -49,6 +49,10 @@ export const defaultOptions = {
+   enableMusic: true,
+   musicVolume: 100,
+   defaultPerspective: 'first_person' as 'first_person' | 'third_person_back' | 'third_person_front',
++  /** vanilla Attack Indicator: under the crosshair, beside the hotbar, or none */
++  attackIndicator: 'crosshair' as 'crosshair' | 'hotbar' | 'off',
++  /** vanilla Damage Tilt (accessibility): how far the camera tilts when hurt, % */
++  damageTiltStrength: 100,
+   guiScale: 3,
+   autoRequestCompletions: true,
+   touchButtonsSize: 40,
+@@ -279,6 +283,10 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   showMinimap: {
+     possibleValues: ['always', 'singleplayer', 'never']
+   },
++  attackIndicator: {
++    // (vanilla's texts: options.attack.crosshair, options.attack.hotbar, options.off)
++    possibleValues: [['crosshair', 'Crosshair'], ['hotbar', 'Hotbar'], ['off', 'OFF']]
++  },
+   wysiwygSignEditor: {
+     possibleValues: ['auto', 'always', 'never']
+   },
+diff --git a/src/entities.ts b/src/entities.ts
+index 9f0a468..7a7c55b 100644
+--- a/src/entities.ts
++++ b/src/entities.ts
+@@ -9,6 +9,7 @@ import { getPlayerStateUtils } from 'minecraft-renderer/src'
+ import { options, watchValue } from './optionsStorage'
+ import { gameAdditionalState, miscUiState } from './globalState'
+ import { EntityStatus } from './mineflayer/entityStatus'
++import { playerSwingDurationMs } from './mineflayer/attackStrength'
+ import {
+   applyEntityMovementAnimation,
+   clearLocalPlayerAnimationCache,
+@@ -126,10 +127,15 @@ customEvents.on('gameLoaded', () => {
+     getThreeJsRendererMethods()?.playEntityAnimation(e.id, 'oneSwing')
+   })
+ 
++  // the own model's swing starts over as vanilla's LivingEntity.swing does: once half of the swing duration has passed,
++  // in whole ticks (the attack button held on a block that does not break asks for a swing every tick)
++  let lastOwnSwing = -Infinity
+   bot.on('botArmSwingStart', (hand) => {
+-    if (hand === 'right') {
+-      getThreeJsRendererMethods()?.playEntityAnimation('player_entity', 'oneSwing')
+-    }
++    if (hand !== 'right') return
++    const now = performance.now()
++    if (now - lastOwnSwing < (Math.floor(playerSwingDurationMs() / 100) + 1) * 50) return
++    lastOwnSwing = now
++    getThreeJsRendererMethods()?.playEntityAnimation('player_entity', 'oneSwing')
+   })
+ 
+   bot.inventory.on('updateSlot', (slot) => {
+diff --git a/src/index.ts b/src/index.ts
+index 6f40a94..e949e9d 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -20,6 +20,7 @@ import './mineflayer/timers'
+ import './mineflayer/plugins'
+ import './app/progressControllers'
+ import './app/gamepadCursor'
++import './mineflayer/combat'
+ import { getServerInfo } from './mineflayer/mc-protocol'
+ import { followServerGamePhysics } from './mineflayer/newerServerPhysics'
+ import { onGameLoad } from './inventoryWindows'
+diff --git a/src/mineflayer/attackStrength.test.ts b/src/mineflayer/attackStrength.test.ts
+new file mode 100644
+index 0000000..419cdb1
+--- /dev/null
++++ b/src/mineflayer/attackStrength.test.ts
+@@ -0,0 +1,26 @@
++import { describe, expect, test } from 'vitest'
++import { attackStrengthDelay, attackStrengthScale, swingDurationTicks } from './attackStrength'
++
++describe('attack strength', () => {
++  test('a sword recovers in 12.5 ticks (0.625 s), bare hands in 5, from the attribute the server syncs', () => {
++    // 26.1: the base value 4 and the sword's add_value modifier, the key as minecraft-data's mapper names it
++    const sword = { 'generic.attack_speed': { value: 4, modifiers: [{ amount: -2.4, operation: 0 }] } }
++    expect(attackStrengthDelay(sword)).toBeCloseTo(12.5)
++    expect(attackStrengthDelay({ 'minecraft:attack_speed': { value: 4, modifiers: [] } })).toBe(5)
++    // 1.9 to 1.15 name it in camel case
++    expect(attackStrengthDelay({ 'generic.attackSpeed': { value: 4, modifiers: [{ amount: -2.4, operation: 0 }] } })).toBeCloseTo(12.5)
++    expect(attackStrengthDelay(undefined)).toBe(5)
++    // add_value, then add_multiplied_base, then add_multiplied_total
++    expect(attackStrengthDelay({ attack_speed: { value: 4, modifiers: [{ amount: 1, operation: 2 }, { amount: 0.5, operation: 1 }, { amount: -2, operation: 0 }] } })).toBeCloseTo(20 / 6)
++    expect(attackStrengthScale(6, 12.5)).toBeCloseTo(0.48)
++    expect(attackStrengthScale(13, 12.5)).toBe(1)
++  })
++
++  test('the swing lasts 6 ticks, less with Haste or Conduit Power, more with Mining Fatigue, or the item\'s duration', () => {
++    expect(swingDurationTicks([])).toBe(6)
++    expect(swingDurationTicks([{ name: 'Haste', amplifier: 1 }])).toBe(4)
++    expect(swingDurationTicks([{ name: 'ConduitPower', amplifier: 0 }, { name: 'Haste', amplifier: 0 }, { name: 'MiningFatigue', amplifier: 2 }])).toBe(5)
++    expect(swingDurationTicks([{ name: 'mining_fatigue', amplifier: 0 }])).toBe(8)
++    expect(swingDurationTicks([], 10)).toBe(10)
++  })
++})
+diff --git a/src/mineflayer/attackStrength.ts b/src/mineflayer/attackStrength.ts
+new file mode 100644
+index 0000000..cf5c235
+--- /dev/null
++++ b/src/mineflayer/attackStrength.ts
+@@ -0,0 +1,90 @@
++import { proxy } from 'valtio'
++
++/** An attribute as mineflayer keeps it (entities.js updateAttributes): the base value and the modifiers the server sent */
++export type SyncedAttribute = {
++  value: number
++  modifiers?: Array<{ amount: number, operation: number | string }>
++}
++
++/**
++ * mineflayer keys attributes by the protocol's name of the version: 'generic.attack_speed', 'minecraft:attack_speed'…,
++ * 'generic.attackSpeed' from 1.9 to 1.15
++ */
++export const findAttribute = (attributes: Record<string, SyncedAttribute> | undefined, name: string): SyncedAttribute | undefined => {
++  if (!attributes) return undefined
++  const camelName = name.replaceAll(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
++  for (const key of [name, `minecraft:${name}`, `generic.${name}`, `minecraft:generic.${name}`, `player.${name}`, `minecraft:player.${name}`, `generic.${camelName}`, `minecraft:generic.${camelName}`]) {
++    if (attributes[key]) return attributes[key]
++  }
++  return undefined
++}
++
++const operationIndex = (operation: number | string) => {
++  if (typeof operation === 'number') return operation
++  return ({ add_value: 0, add_multiplied_base: 1, add_multiplied_total: 2 })[operation] ?? 0
++}
++
++/** Vanilla AttributeInstance.calculateValue: the base, add_value modifiers, then add_multiplied_base, then add_multiplied_total */
++export const attributeValue = (attribute: SyncedAttribute | undefined, defaultValue: number): number => {
++  if (!attribute) return defaultValue
++  const modifiers = attribute.modifiers ?? []
++  let base = attribute.value
++  for (const modifier of modifiers) if (operationIndex(modifier.operation) === 0) base += modifier.amount
++  let value = base
++  for (const modifier of modifiers) if (operationIndex(modifier.operation) === 1) value += base * modifier.amount
++  for (const modifier of modifiers) if (operationIndex(modifier.operation) === 2) value *= 1 + modifier.amount
++  return value
++}
++
++/**
++ * Vanilla Player.getCurrentItemAttackStrengthDelay: 20 / the attack_speed attribute, in ticks (a player's base attack speed is 4:
++ * 5 ticks bare-handed; a sword's -2.4 modifier leaves 1.6, 12.5 ticks). The server syncs the attribute with the held item's modifiers.
++ */
++export const attackStrengthDelay = (attributes: Record<string, SyncedAttribute> | undefined): number => {
++  const speed = Math.min(Math.max(attributeValue(findAttribute(attributes, 'attack_speed'), 4), 0), 1024)
++  return 20 / speed
++}
++
++/** Vanilla Player.getAttackStrengthScale: (ticks since the last attack or held item change + partial tick) / delay, 0 to 1 */
++export const attackStrengthScale = (ticker: number, delay: number, partialTick = 0): number => {
++  return Math.min(Math.max((ticker + partialTick) / delay, 0), 1)
++}
++
++/**
++ * Vanilla LivingEntity.getCurrentSwingDuration, in ticks: the main hand item's swing_animation duration (6 by default), shorter by
++ * 1 + the higher amplifier with Haste or Conduit Power, else longer by 2 × (1 + amplifier) with Mining Fatigue.
++ * effects: the active effects' names (any case: 'Haste', 'mining_fatigue') and amplifiers (0 = level I).
++ */
++export const swingDurationTicks = (effects: Array<{ name: string, amplifier: number }>, itemDuration = 6): number => {
++  const amplifier = (name: string) => {
++    const found = effects.filter(effect => effect.name.toLowerCase().replaceAll('_', '') === name)
++    return found.length ? Math.max(...found.map(effect => effect.amplifier)) : undefined
++  }
++  const haste = amplifier('haste')
++  const conduit = amplifier('conduitpower')
++  const fatigue = amplifier('miningfatigue')
++  let ticks = itemDuration
++  if (haste !== undefined || conduit !== undefined) ticks -= 1 + Math.max(haste ?? 0, conduit ?? 0)
++  else if (fatigue !== undefined) ticks += (1 + fatigue) * 2
++  return Math.max(1, ticks)
++}
++
++/** The local player's swing duration (swingDurationTicks), in milliseconds */
++export const playerSwingDurationMs = (): number => {
++  const effects = Object.values(bot.entity?.effects ?? {}).map(effect => ({
++    name: bot.registry.effects[effect.id]?.name ?? '',
++    amplifier: effect.amplifier,
++  }))
++  const swingAnimation = (bot.heldItem as { componentMap?: Map<string, { data?: { duration?: number } }> } | null)?.componentMap?.get('swing_animation')
++  return swingDurationTicks(effects, swingAnimation?.data?.duration ?? 6) * 50
++}
++
++/** What the HUD draws of the attack strength (vanilla Gui.renderCrosshair and the hotbar's attack indicator), set every tick */
++export const attackIndicatorState = proxy({
++  /** vanilla getAttackStrengthScale(0) */
++  scale: 1,
++  /** the full sprite: a living entity under the crosshair, full strength and a delay over 5 ticks */
++  full: false,
++  /** in spectator mode the crosshair shows only over a container (vanilla canRenderCrosshairForSpectator) */
++  spectatorTarget: false,
++})
+diff --git a/src/mineflayer/cameraShake.ts b/src/mineflayer/cameraShake.ts
+index 9cfdcc4..1a622f4 100644
+--- a/src/mineflayer/cameraShake.ts
++++ b/src/mineflayer/cameraShake.ts
+@@ -1,8 +1,11 @@
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++import { options } from '../optionsStorage'
+ 
+ customEvents.on('mineflayerBotCreated', () => {
++  // vanilla's hurt state: each of hurt_animation (with the side of the hit), damage_event and a health drop sets it
++  // again, so a hit that comes as all three tilts the camera once
+   customEvents.on('hurtAnimation', (yaw) => {
+-    getThreeJsRendererMethods()?.shakeFromDamage()
++    getThreeJsRendererMethods()?.shakeFromDamage(yaw, options.damageTiltStrength / 100)
+   })
+ 
+   bot._client.on('hurt_animation', ({ entityId, yaw }) => {
+@@ -16,10 +19,19 @@ customEvents.on('mineflayerBotCreated', () => {
+     }
+   })
+   let { health } = bot
++  // the death roll (vanilla bobHurt while the player is dead)
++  let dying = false
++  const setDying = (state: boolean) => {
++    if (state === dying) return
++    dying = state
++    getThreeJsRendererMethods()?.setCameraDying(state)
++  }
+   bot.on('health', () => {
+     if (bot.health < health) {
+       customEvents.emit('hurtAnimation')
+     }
+     health = bot.health
++    setDying(bot.health <= 0)
+   })
++  bot.on('respawn', () => setDying(false))
+ })
+diff --git a/src/mineflayer/combat.test.ts b/src/mineflayer/combat.test.ts
+new file mode 100644
+index 0000000..82da31b
+--- /dev/null
++++ b/src/mineflayer/combat.test.ts
+@@ -0,0 +1,98 @@
++import { EventEmitter } from 'node:events'
++import { beforeAll, describe, expect, test, vi } from 'vitest'
++
++const { contro } = vi.hoisted(() => {
++  const g = globalThis as Record<string, any>
++  const { EventEmitter } = require('node:events')
++  g.customEvents = new EventEmitter()
++  g.window = { addEventListener () {} }
++  return { contro: new EventEmitter() }
++})
++vi.mock('../controls', () => ({ contro }))
++
++/** What combat.ts uses of mineflayer's bot */
++type MockBot = EventEmitter & {
++  _client: EventEmitter
++  entity: { id: number, sprinting: boolean, velocity: { x: number, y: number, z: number }, attributes: Record<string, unknown> }
++  controlState: Record<string, boolean>
++  setControlState (control: string, state: boolean): void
++  game: { gameMode: string }
++  heldItem: null
++  physicsEnabled: boolean
++  registry: { entitiesByName: Record<string, unknown> }
++  supportFeature (feature: string): boolean
++  attacked: unknown[]
++  attack (target: unknown): void
++  loadPlugin (plugin: (b: MockBot) => void): void
++}
++
++/** The player's sprint after a sprint hit, as vanilla's client: the server's stop, the sprint key, the hit's slowdown */
++const makeBot = (): MockBot => {
++  const bot = new EventEmitter() as MockBot
++  bot._client = new EventEmitter()
++  bot.entity = { id: 7, sprinting: false, velocity: { x: 0.3, y: 0, z: 0.3 }, attributes: {} }
++  bot.controlState = { forward: false, sprint: false }
++  bot.setControlState = (control, state) => { bot.controlState[control] = state }
++  bot.game = { gameMode: 'survival' }
++  bot.heldItem = null
++  bot.physicsEnabled = true
++  bot.registry = { entitiesByName: {} }
++  bot.supportFeature = (feature) => feature === 'hasAttackCooldown'
++  bot.attacked = []
++  bot.attack = (target) => { bot.attacked.push(target) }
++  bot.loadPlugin = (plugin) => { plugin(bot) }
++  return bot
++}
++const serverStopsSprint = (bot: MockBot) => bot._client.emit('entity_metadata', { entityId: 7, metadata: [{ key: 0, value: 0 }] })
++
++let bot: MockBot
++beforeAll(async () => {
++  await import('./combat')
++})
++const newBot = () => {
++  bot = makeBot();
++  (globalThis as Record<string, unknown>).bot = bot
++  ;(globalThis as Record<string, any>).customEvents.emit('mineflayerBotCreated')
++}
++
++describe('sprint hits', () => {
++  test('the server\'s stop ends a double-tapped sprint; with the sprint key held, a W-tap brings it back', () => {
++    newBot()
++    Object.assign(bot.controlState, { forward: true, sprint: true })
++    bot.entity.sprinting = true
++    serverStopsSprint(bot)
++    expect(bot.entity.sprinting).toBe(false)
++    expect(bot.controlState.sprint).toBe(false)
++
++    contro.emit('trigger', { command: 'movement.sprint' })
++    bot.controlState.sprint = true
++    bot.entity.sprinting = true
++    serverStopsSprint(bot)
++    expect(bot.entity.sprinting).toBe(false)
++    expect(bot.controlState.sprint).toBe(true)
++    // W released (controls.ts drops the sprint), W pressed again, Ctrl still down
++    bot.controlState.sprint = false
++    bot.emit('physicsTick')
++    expect(bot.controlState.sprint).toBe(true)
++    contro.emit('release', { command: 'movement.sprint' })
++  })
++
++  test('a full-strength sprint hit slows the attacker on a player only, and restarts the attack strength', () => {
++    newBot()
++    for (let i = 0; i < 5; i++) bot.emit('physicsTick')
++    bot.entity.sprinting = true
++    bot.controlState.sprint = true
++    bot.attack({ type: 'mob', name: 'zombie' })
++    expect(bot.entity.velocity.x).toBeCloseTo(0.3)
++    expect(bot.entity.sprinting).toBe(true)
++    // (the strength restarted: a hit right after is weak, no sprint hit)
++    bot.attack({ type: 'player', name: 'player' })
++    expect(bot.entity.velocity.x).toBeCloseTo(0.3)
++    for (let i = 0; i < 5; i++) bot.emit('physicsTick')
++    bot.attack({ type: 'player', name: 'player' })
++    expect(bot.entity.velocity.x).toBeCloseTo(0.18)
++    expect(bot.entity.velocity.z).toBeCloseTo(0.18)
++    expect(bot.entity.sprinting).toBe(false)
++    expect(bot.attacked).toHaveLength(3)
++  })
++})
+diff --git a/src/mineflayer/combat.ts b/src/mineflayer/combat.ts
+new file mode 100644
+index 0000000..ccdfbfc
+--- /dev/null
++++ b/src/mineflayer/combat.ts
+@@ -0,0 +1,144 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { contro } from '../controls'
++import { attackIndicatorState, attackStrengthDelay, attackStrengthScale, attributeValue, findAttribute } from './attackStrength'
++
++/**
++ * Combat as vanilla's client plays it: the attack strength (Player.attackStrengthTicker) and its HUD state, the attacker's
++ * slowdown on a hit the client takes part in, the server's sprint stop after a hit, and the explosion knockback of creative players.
++ */
++
++/** the sprint key held down (vanilla keySprint.isDown(): sprinting starts again on its own while it is) */
++let sprintKeyHeld = false
++contro.on('trigger', ({ command }) => {
++  if (command === 'movement.sprint') sprintKeyHeld = true
++})
++contro.on('release', ({ command }) => {
++  if (command === 'movement.sprint') sprintKeyHeld = false
++})
++window.addEventListener('blur', () => {
++  sprintKeyHeld = false
++})
++
++/** the local player as mineflayer and its physics keep it: their sprint state */
++type PlayerEntity = Entity & { sprinting?: boolean }
++
++const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'passive', 'animal', 'ambient', 'water_creature', 'living'])
++
++/**
++ * Targets the client's own Player.attack hits too (hurtClient true: RemotePlayer, VehicleEntity): only they slow the
++ * attacker down there; other hits stop the sprint from the server (its entity data)
++ */
++const isHitOnClient = (entity: Entity) => entity.type === 'player' || /(boat|raft|minecart)$/.test(entity.name ?? '')
++
++/** blocks and entities that open a menu (vanilla canRenderCrosshairForSpectator: getMenuProvider, MenuProvider) */
++const isMenuBlock = (name: string) => /(^|_)(chest|barrel|shulker_box|furnace|smoker|crafting_table|crafter|anvil|enchanting_table|brewing_stand|beacon|hopper|dispenser|dropper|loom|grindstone|smithing_table|stonecutter|cartography_table|lectern)$/.test(name) && name !== 'ender_chest'
++const isMenuEntity = (name: string) => /^(chest_minecart|hopper_minecart|.+_chest_(boat|raft))$/.test(name)
++
++const combatPlugin = (bot: Bot) => {
++  let ticker = 0
++  let lastItem = bot.heldItem?.name ?? ''
++  // (before 1.9 an attack is always at full strength: no attack strength, no indicator)
++  const hasAttackCooldown = () => bot.supportFeature('hasAttackCooldown')
++  const strength = (partialTick: number) => (hasAttackCooldown() ? attackStrengthScale(ticker, attackStrengthDelay(bot.entity?.attributes as any), partialTick) : 1)
++
++  const isAliveLiving = (entity: Entity) => {
++    const info = bot.registry.entitiesByName[entity.name ?? '']
++    if (entity.type !== 'player' && !LIVING_TYPES.has(info?.type ?? '')) return false
++    const healthKey = (info as { metadataKeys?: string[] } | undefined)?.metadataKeys?.indexOf('health') ?? -1
++    const health = healthKey >= 0 ? entity.metadata?.[healthKey] : undefined
++    return typeof health !== 'number' || health > 0
++  }
++
++  /** the sprint stopped by a hit: it goes on only while the sprint key is held (a double-tapped sprint ends) */
++  const sprintStopped = () => {
++    (bot.entity as PlayerEntity).sprinting = false
++    if (!sprintKeyHeld && bot.controlState.sprint) bot.setControlState('sprint', false)
++  }
++
++  bot.on('physicsTick', () => {
++    // vanilla Player.tick: the ticker grows, and starts over when the main hand holds another item
++    ticker++
++    const item = bot.heldItem?.name ?? ''
++    if (item !== lastItem) {
++      lastItem = item
++      ticker = 0
++    }
++    // vanilla LocalPlayer.aiStep: sprinting (again) while the sprint key is held and the player walks forward
++    if (sprintKeyHeld && bot.controlState.forward && !bot.controlState.sprint) bot.setControlState('sprint', true)
++
++    const cooldown = hasAttackCooldown()
++    const delay = attackStrengthDelay(bot.entity?.attributes as any)
++    const scale = cooldown ? attackStrengthScale(ticker, delay) : 1
++    let full = false
++    if (cooldown && scale >= 1 && delay > 5 && bot.mouse) {
++      const entity = (bot.mouse as unknown as { getCachedRaycastEntity (): Entity | null }).getCachedRaycastEntity()
++      full = !!entity && isAliveLiving(entity)
++    }
++    let spectatorTarget = false
++    if (bot.game.gameMode === 'spectator' && bot.mouse) {
++      const entity = (bot.mouse as unknown as { getCachedRaycastEntity (): Entity | null }).getCachedRaycastEntity()
++      spectatorTarget = entity ? isMenuEntity(entity.name ?? '') : !!bot.mouse.cursorBlock && isMenuBlock(bot.mouse.cursorBlock.name)
++    }
++    if (attackIndicatorState.scale !== scale) attackIndicatorState.scale = scale
++    if (attackIndicatorState.full !== full) attackIndicatorState.full = full
++    if (attackIndicatorState.spectatorTarget !== spectatorTarget) attackIndicatorState.spectatorTarget = spectatorTarget
++  })
++
++  // vanilla Minecraft.startAttack: a swing at air restarts the attack strength; so does a new player (respawn, dimension change)
++  bot.on('botAttackMiss', () => {
++    ticker = 0
++  })
++  bot.on('respawn', () => {
++    ticker = 0
++  })
++
++  // vanilla MultiPlayerGameMode.attack, then Player.attack (not in spectator mode)
++  const attack = bot.attack as (target: Entity, swing?: boolean) => void
++  bot.attack = ((target: Entity, swing?: boolean) => {
++    if (bot.game.gameMode !== 'spectator') {
++      const scale = strength(0.5)
++      ticker = 0
++      if (isHitOnClient(target)) {
++        const knockback = attributeValue(findAttribute(bot.entity.attributes as any, 'attack_knockback'), 0) + ((bot.entity as PlayerEntity).sprinting && scale > 0.9 ? 1 : 0)
++        if (knockback > 0) {
++          bot.entity.velocity.x *= 0.6
++          bot.entity.velocity.z *= 0.6
++          sprintStopped()
++        }
++      }
++    }
++    attack(target, swing)
++  }) as typeof bot.attack
++
++  // the server stops the sprint (a sprint hit, Player.attack on its side): its entity data says so to the player too
++  bot._client.on('entity_metadata', (packet: { entityId: number, metadata: Array<{ key: number, value: unknown }> }) => {
++    if (packet.entityId !== bot.entity?.id) return
++    const flags = packet.metadata.find(entry => entry.key === 0)?.value
++    if (typeof flags === 'number' && (flags & 0x08) === 0 && (bot.entity as PlayerEntity).sprinting) sprintStopped()
++  })
++
++  // mineflayer's physics leaves creative players out of the explosion knockback; the server already leaves out those
++  // flying (and spectators), as vanilla's client applies whatever it sends
++  bot._client.on('explosion', (explosion: { playerKnockback?: { x: number, y: number, z: number }, playerMotionX?: number, playerMotionY?: number, playerMotionZ?: number }) => {
++    if (!bot.physicsEnabled || bot.game.gameMode !== 'creative') return
++    const { velocity } = bot.entity
++    if (explosion.playerKnockback) {
++      velocity.x += explosion.playerKnockback.x
++      velocity.y += explosion.playerKnockback.y
++      velocity.z += explosion.playerKnockback.z
++    }
++    if (explosion.playerMotionX !== undefined) {
++      velocity.x += explosion.playerMotionX
++      velocity.y += explosion.playerMotionY ?? 0
++      velocity.z += explosion.playerMotionZ ?? 0
++    }
++  })
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  attackIndicatorState.scale = 1
++  attackIndicatorState.full = false
++  attackIndicatorState.spectatorTarget = false
++  bot.loadPlugin(combatPlugin)
++})
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index c94686e..3be0646 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -10,6 +10,7 @@ import { isGameActive } from '../../globalState'
+ 
+ import { isCypress } from '../../standaloneUtils'
+ import { playerState } from '../playerState'
++import { playerSwingDurationMs } from '../attackStrength'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
+ import { vanillaEntityInteraction } from '../entityInteract'
+ import entityDimensions from '../entityDimensions'
+@@ -158,7 +159,8 @@ const otherListeners = (bot: Bot) => {
+   })
+ 
+   bot.on('botArmSwingStart', (hand) => {
+-    getThreeJsRendererMethods()?.changeHandSwingingState(true, hand === 'left')
++    // vanilla's swing duration (6 ticks, Haste, Conduit Power, Mining Fatigue, the held item's swing_animation)
++    getThreeJsRendererMethods()?.changeHandSwingingState(true, hand === 'left', playerSwingDurationMs())
+   })
+ 
+   bot.on('botArmSwingEnd', (hand) => {
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 0a583e5..1aac5cb 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -511,6 +511,8 @@ export const settingsTabs: SettingsTab[] = [
+       { option: 'showMinimap', text: 'Minimap', requiresRestart: true },
+       { section: 'First Person' },
+       { option: 'viewBobbing', text: 'View Bobbing', tooltip: 'The camera sways while walking.' },
++      // (vanilla's texts, which translate() hands to the language layer: options.damageTiltStrength, its .tooltip, options.off)
++      { option: 'damageTiltStrength', text: 'Damage Tilt', tooltip: 'The amount of camera shake caused by being hurt.', min: 0, max: 100, valueText: (value) => (value === 0 ? 'OFF' : `${value}%`) },
+       { option: 'showHand', text: 'Show Hand' },
+       { section: 'Chat' },
+       { option: 'chatWidth', max: 320, unit: 'px' },
+@@ -522,6 +524,8 @@ export const settingsTabs: SettingsTab[] = [
+       custom('Item List (JEI)', () => <JeiRow />, 'jei recipes'),
+       { option: 'inventoryPlaceholders', text: 'Slot Hints', tooltip: 'Show placeholder hints in empty inventory slots when supported.' },
+       { section: 'HUD' },
++      // (vanilla's text: options.attackIndicator)
++      { option: 'attackIndicator', text: 'Attack Indicator' },
+       custom('Show Hotbar', () => <UiPartRow name='hotbar' label='Hotbar' />, 'hud ui'),
+       custom('Show Chat', () => <UiPartRow name='chat' label='Chat' />, 'hud ui'),
+       custom('Show Title', () => <UiPartRow name='title' label='Titles' description='Big title texts servers show in the middle of the screen.' />, 'hud ui'),
+diff --git a/src/react/Crosshair.css b/src/react/Crosshair.css
+index e840f17..e9b275c 100644
+--- a/src/react/Crosshair.css
++++ b/src/react/Crosshair.css
+@@ -1,30 +1,28 @@
+-.crosshair {
+-  z-index: -1;
+-  width: 16px;
+-  height: 16px;
+-  background: var(--gui-icons);
+-  background-size: calc(256px * var(--crosshair-scale));
++/* the crosshair and the attack indicator, over the world's canvas, inverting it (vanilla's crosshair blend) */
++.crosshair-layer {
+   position: fixed;
+-  top: 50%;
+-  left: 50%;
+-  transform: translate(-50%, -50%);
+-  image-rendering: pixelated;
++  width: 16px;
++  height: 33px;
++  transform-origin: top left;
++  z-index: 7;
++  mix-blend-mode: exclusion;
+   pointer-events: none;
+-  background-color: transparent !important;
++  image-rendering: pixelated;
+ }
+ 
+-.crosshair-indicator {
+-  z-index: -1;
+-  width: var(--crosshair-indicator-size);
+-  height: 1.5px;
++.hotbar-attack-indicator {
+   position: fixed;
+-  top: calc(50% + 8px);
+-  left: 50%;
+-  transform: translate(-50%, -50%);
+-  background: lightgray;
++  bottom: calc(var(--hud-bottom-raw, 0px) + 2px * var(--guiScale, 1));
++  width: 18px;
++  height: 18px;
++  transform-origin: bottom left;
+   pointer-events: none;
++  image-rendering: pixelated;
+ }
+ 
+-.crosshair-indicator-pending {
+-  opacity: 0.55;
++.hud-icon {
++  position: absolute;
++  background-image: var(--gui-icons);
++  background-size: 256px 256px;
++  background-repeat: no-repeat;
+ }
+diff --git a/src/react/Crosshair.tsx b/src/react/Crosshair.tsx
+index 3bb63f3..82d9ef1 100644
+--- a/src/react/Crosshair.tsx
++++ b/src/react/Crosshair.tsx
+@@ -1,28 +1,88 @@
++import { useEffect, useState } from 'react'
++import { createPortal } from 'react-dom'
+ import { useSnapshot } from 'valtio'
++import { activeModalStack, miscUiState } from '../globalState'
++import { options } from '../optionsStorage'
++import { useAppScale } from '../scaleInterface'
++import { attackIndicatorState } from '../mineflayer/attackStrength'
+ import './Crosshair.css'
+ import SharedHudVars from './SharedHudVars'
+-import { useUseIndicatorVisual } from './useItemIndicator'
+ 
++/** The window in GUI pixels, rounded up as vanilla's Window.getGuiScaledWidth/Height do */
++const useGuiSize = (scale: number) => {
++  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
++  useEffect(() => {
++    const onResize = () => setSize({ width: window.innerWidth, height: window.innerHeight })
++    window.addEventListener('resize', onResize)
++    return () => window.removeEventListener('resize', onResize)
++  }, [])
++  return { width: Math.ceil(size.width / scale), height: Math.ceil(size.height / scale) }
++}
++
++/** A sprite of the GUI icons atlas (icons.png: the art of the later sprites), at x, y of its layer, in GUI pixels */
++const Sprite = ({ x, y, u, v, width, height }: { x: number, y: number, u: number, v: number, width: number, height: number }) => {
++  return <div className='hud-icon' style={{ left: x, top: y, width, height, backgroundPosition: `${-u}px ${-v}px` }} />
++}
++
++/**
++ * Vanilla Gui.renderCrosshair: in first person only (in spectator mode, only over a container), the 15×15 crosshair at
++ * ((w - 15) / 2, (h - 15) / 2) of the GUI and the attack indicator at (w / 2 - 8, h / 2 + 9): its bar while the attack
++ * strength recovers, the full sprite over a living entity once it is full (a delay over 5 ticks). Both invert what is
++ * under them (blend ONE_MINUS_DST_COLOR, ONE_MINUS_SRC_COLOR: CSS's exclusion), so they are put beside #ui-root, whose
++ * scale transform makes it a stacking context of its own, right over the world's canvas. The Hotbar choice draws the
++ * indicator to the right of the hotbar instead (vanilla Gui.renderItemHotbar).
++ */
+ export default () => {
+   // In VR the HUD is a floating panel and aiming doesn't follow it, a crosshair there points at nothing
+   const { inVrSession } = useSnapshot(appViewer.rendererState)
+-  const { itemUseSession } = useSnapshot(appViewer.playerState.reactive)
+-  const session = itemUseSession
+-  const action = session?.itemSnapshot.action
+-  const { display: displayIndicator, progress: indicatorProgress, pending } = useUseIndicatorVisual(session)
+-  const alternativeIndicator = displayIndicator && action === 'SHIELD'
+-  const indicatorSize = 20
+-  const indicatorColor = pending ? '#ffd54f' : 'white'
++  const { perspective, gameMode } = useSnapshot(appViewer.playerState.reactive)
++  const { showUI } = useSnapshot(miscUiState)
++  const hasModals = useSnapshot(activeModalStack).length > 0
++  const { attackIndicator, disabledUiParts } = useSnapshot(options)
++  const { scale: strength, full, spectatorTarget } = useSnapshot(attackIndicatorState)
++  const scale = useAppScale()
++  const gui = useGuiSize(scale)
++  // (the HUD shows: not hidden by F1, or under a screen; the portal leaves the parent that hides it)
++  if (inVrSession || !(showUI || hasModals)) return null
++
++  const portal = document.getElementById('ui-portals') ?? document.body
++  let crosshair: React.ReactNode = null
++  if (perspective === 'first_person' && (gameMode !== 'spectator' || spectatorTarget)) {
++    const crossX = Math.floor((gui.width - 15) / 2)
++    const crossY = Math.floor((gui.height - 15) / 2)
++    const indicatorX = Math.floor(gui.width / 2) - 8
++    const indicatorY = Math.floor(gui.height / 2) - 7 + 16
++    const left = Math.min(crossX, indicatorX)
++    let indicator: React.ReactNode = null
++    if (attackIndicator === 'crosshair') {
++      if (full) {
++        indicator = <Sprite x={indicatorX - left} y={indicatorY - crossY} u={68} v={94} width={16} height={16} />
++      } else if (strength < 1) {
++        indicator = <>
++          <Sprite x={indicatorX - left} y={indicatorY - crossY} u={36} v={94} width={16} height={4} />
++          <Sprite x={indicatorX - left} y={indicatorY - crossY} u={52} v={94} width={Math.min(16, Math.floor(strength * 17))} height={4} />
++        </>
++      }
++    }
++    crosshair = <div className='crosshair-layer' style={{ left: left * scale, top: crossY * scale, transform: `scale(${scale})` }}>
++      <Sprite x={crossX - left} y={0} u={0} v={0} width={15} height={15} />
++      {indicator}
++    </div>
++  }
++
++  let hotbarIndicator: React.ReactNode = null
++  if (attackIndicator === 'hotbar' && strength < 1 && gameMode !== 'spectator' && !disabledUiParts.includes('hotbar')) {
++    // vanilla: 18×18 at (w / 2 + 91 + 6, h - 20), its sword filling up from the bottom; under an open screen, as the
++    // hotbar (HotbarRenderApp's layer goes under #ui-root then)
++    const progress = Math.floor(strength * 19)
++    hotbarIndicator = <div className='hotbar-attack-indicator' style={{ left: (Math.floor(gui.width / 2) + 97) * scale, transform: `scale(${scale})`, zIndex: hasModals ? 1 : 8 }}>
++      <Sprite x={0} y={0} u={0} v={94} width={18} height={18} />
++      <Sprite x={0} y={18 - progress} u={18} v={112 - progress} width={18} height={progress} />
++    </div>
++  }
+ 
+   return <SharedHudVars>
+-    {!inVrSession && <div className='crosshair' />}
+-    {displayIndicator && <div
+-      className={pending ? 'crosshair-indicator crosshair-indicator-pending' : 'crosshair-indicator'} style={{
+-      //@ts-expect-error
+-        '--crosshair-indicator-size': `${indicatorSize}px`,
+-        borderLeft: `solid ${indicatorSize * indicatorProgress}px ${indicatorColor}`,
+-        backgroundColor: alternativeIndicator ? 'dodgerblue' : undefined,
+-      }}
+-    />}
++    {crosshair && createPortal(crosshair, portal)}
++    {hotbarIndicator && createPortal(hotbarIndicator, portal)}
+   </SharedHudVars>
+ }

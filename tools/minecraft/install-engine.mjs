@@ -8,15 +8,27 @@
 // Or a client built here from its sources (tools/minecraft/build.sh: --dist <its dist/> --id <release id>
 // --patches-dir <its source patches>): installed the same way, release.json naming the source patches and their
 // digests; the textual patches of patches.json are for the upstream archive only. A build without its sound map
-// (dist/sounds.js: build.sh puts the pinned one in, lock.json soundsMap) is refused: the client would play no sound.
+// (dist/sounds.js) is refused: the client would play no sound. Its map names the sound pack (lock.json sounds: the
+// game's sound files, served by Orthros), installed here beside the release when it is not yet (tools/minecraft/sounds.mjs
+// install), and named in release.json.
 // The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
 // beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz. Both archives (given, or downloaded) are
 // put in place before the release: a release in place always has them (a second run stops at "installed already").
+// The game's texts in other languages than its English (lock.json `languages`: Mojang's lang files, with ViaBackwards'
+// English texts of newer keys mapped back — lang.mjs) go in as app/lang/<locale>.json, listed in its config.json: the
+// servers' ViaBackwards jar given (--viabackwards-jar; build.sh gives it when it is on this machine), downloads kept in
+// --lang-cache (default lang.mjs LANG_CACHE) by their digests.
+// Mojang's files the client draws text with and does not carry (lock.json vanillaAssets: the bitmap fonts of text
+// components — minecraft:alt, the enchanting table's galactic alphabet, and minecraft:illageralt) are taken from the
+// game's official client jar into app/vanilla-assets/ (their paths under assets/), each checked by its SHA-256: from the
+// pinned jar (downloaded from Mojang, checked by its SHA-1), or from --client-jar (any client jar holding the same files).
+// Players' browsers get them from this server only.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
-//     [--renderer-sources <tar.gz>]
+//     [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
 //   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
-//     [--sources <tar.gz>] [--renderer-sources <tar.gz>]       (build.sh gives the archives it has)
+//     [--sources <tar.gz>] [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
+//     [--client-jar <client.jar>]                          (build.sh gives the archives and the jars it has)
 //
 // An installed release is left as it is (its id is new for a new release).
 import { execFileSync } from 'node:child_process';
@@ -26,6 +38,8 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { install as installSounds } from './sounds.mjs';
+import { installLanguages, LANG_CACHE } from './lang.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -38,6 +52,7 @@ if (fs.existsSync(dest)) { console.log(`${dest}: installed already`); process.ex
 
 const scratch = fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : os.tmpdir(), 'minecraft-install-'));
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const sha1 = (file) => crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
 /** A file of the lock: the one given, else downloaded into the scratch folder. */
 function fetched(given, url, name) {
   if (given) return path.resolve(given);
@@ -57,6 +72,20 @@ try {
     execFileSync('bsdtar', ['-xf', zip, '-C', out, lock.artifact.take], { stdio: 'inherit' });
     app = path.join(out, lock.artifact.take);
   }
+  // (a build of ours: Mojang's text assets from a client jar — read with bsdtar into a new, empty folder —, each file
+  // checked; the upstream build does not read them)
+  const assets = lock.vanillaAssets;
+  if (built) {
+    const jar = fetched(arg('--client-jar'), assets.jar.source, 'client.jar');
+    if (!arg('--client-jar') && sha1(jar) !== assets.jar.sha1) throw new Error(`${jar}: SHA-1 ${sha1(jar)}, the lock says ${assets.jar.sha1}`);
+    const fromJar = path.join(scratch, 'jar'); fs.mkdirSync(fromJar);
+    execFileSync('bsdtar', ['-xf', jar, '-C', fromJar, ...Object.keys(assets.files).map((f) => `assets/${f}`)], { stdio: 'inherit' });
+    for (const [f, want] of Object.entries(assets.files)) {
+      const from = path.join(fromJar, 'assets', f), to = path.join(app, 'vanilla-assets', f);
+      if (!fs.lstatSync(from).isFile() || sha256(from) !== want) throw new Error(`${jar}: assets/${f} is not the lock's (SHA-256 ${sha256(from)})`);
+      fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to);
+    }
+  }
   // (every file of the built client a plain file inside it: no link out)
   const files = [];
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
@@ -64,7 +93,9 @@ try {
   if (!files.includes(path.join(app, 'index.html'))) throw new Error('the archive has no dist/index.html');
   if (!files.includes(path.join(app, 'sounds.js'))) throw new Error('no sounds.js (the sound map) in the client: it would play no sound');
   const soundsMap = sha256(path.join(app, 'sounds.js'));
-  if (built && soundsMap !== lock.soundsMap.sha256) console.warn(`sounds.js: SHA-256 ${soundsMap}, not the lock's sound map`);
+  // (a build of ours: its map plays the sound pack's files, served from this engines folder — installed now if it is not)
+  if (built && !fs.readFileSync(path.join(app, 'sounds.js'), 'utf8').includes(`"sounds/${lock.sounds.id}/"`)) throw new Error(`sounds.js is not the sound map of ${lock.sounds.id} (tools/minecraft/sounds.mjs map)`);
+  if (built) await installSounds(engines);
   // (Orthros' patches of the built files: every one matching exactly as many times as it expects, or nothing installed)
   const applied = [];
   if (lock.patches && !built) {
@@ -81,6 +112,9 @@ try {
       applied.push({ why: p.why, matches: count });
     }
   }
+  // (the game's texts in other languages: app/lang/, before the brotli copies)
+  const languages = lock.languages ? installLanguages(app, { langLock: lock.languages, viaBackwardsJar: arg('--viabackwards-jar'), cache: arg('--lang-cache') ?? LANG_CACHE }) : null;
+  for (const f of languages?.files ?? []) if (!files.includes(f)) files.push(f);
   let raw = 0, br = 0;
   for (const f of files) {
     if (!/\.(js|json|html|css|wasm|svg|txt)$/.test(f) || f.endsWith('.map')) continue;
@@ -90,7 +124,7 @@ try {
   }
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
-  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, installed: new Date().toISOString() };
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches, vanillaAssets: { version: assets.version, files: assets.files } } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), ...(languages ? { languages: languages.release } : {}), installed: new Date().toISOString() };
   // (the pinned sources, for reference and the licence, and the renderer's: data/engines/src/ — in place first)
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },

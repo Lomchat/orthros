@@ -19,7 +19,22 @@
     "soundsMap": {
       "from": "dist/sounds.js of the release's self-host.zip (the artifact above, whose SHA-256 covers it): an installed release's app/sounds.js",
       "sha256": "eab63d82bc5fb6c55249b50a475da397947c5012a0c8f7e5c55cc6426c45a3cf",
-      "note": "a source build has no sound map of its own (upstream's CI downloads it from a moving branch): build.sh and dev.sh put this one in generated/sounds.js, which the build copies to dist/"
+      "note": "a source build has no sound map of its own (upstream's CI downloads it from a moving branch): build.sh and dev.sh put this one in generated/sounds-upstream.js, the versions it has (1.9.4 to 1.21.4) taken into the build's own map (tools/minecraft/sounds.mjs map)"
+    },
+    "sounds": {
+      "id": "minecraft-sounds-26.1",
+      "about": "the game's sounds, Mojang's own files, installed as data/engines/<id>/ by tools/minecraft/sounds.mjs (install-engine.mjs runs it for a release built from sources) and served by Orthros (/ports/minecraft/<manifest>/sounds/<id>/…): the version's minecraft/sounds.json and minecraft/sounds/**.ogg, and the files each older client version has that it has not; the client's map of the version (its sounds.js) is built from them. Each version's JSON is pinned by its SHA-1 (piston-meta's address carries it), its asset index by the SHA-1 below (its JSON gives the same), each object by its index's SHA-1 (resources.download.minecraft.net)",
+      "version": "26.1",
+      "soundsJson": "d4bdfba22b31906e9aded146b5e71ac4e16740b1",
+      "versions": {
+        "26.1": { "json": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json", "sha1": "fd586a6602775d7cfa68bfddc6047a2b0868ef6a", "assetIndex": { "id": "30", "sha1": "32d1b5650c60aaada37e214e5fc1909de6e8120f" } },
+        "1.21.4": { "json": "https://piston-meta.mojang.com/v1/packages/f667453e874c99bf190dc5c4233def1e66cc1aa0/1.21.4.json", "sha1": "f667453e874c99bf190dc5c4233def1e66cc1aa0", "assetIndex": { "id": "19", "sha1": "455564c5d607169287a4a8a98e1c197f1229b075" } },
+        "1.20.4": { "json": "https://piston-meta.mojang.com/v1/packages/2a73e00c6b7ac239784f0c5c4a2450e5b47f916c/1.20.4.json", "sha1": "2a73e00c6b7ac239784f0c5c4a2450e5b47f916c", "assetIndex": { "id": "12", "sha1": "952468fc2fccc32e8ebca6a09f89e10cb12c7536" } },
+        "1.16.5": { "json": "https://piston-meta.mojang.com/v1/packages/fba9f7833e858a1257d810d21a3a9e3c967f9077/1.16.5.json", "sha1": "fba9f7833e858a1257d810d21a3a9e3c967f9077", "assetIndex": { "id": "1.16", "sha1": "f3c4aa96e12951cd2781b3e1c0e8ab82bf719cf2" } },
+        "1.12.2": { "json": "https://piston-meta.mojang.com/v1/packages/832d95b9f40699d4961394dcf6cf549e65f15dc5/1.12.2.json", "sha1": "832d95b9f40699d4961394dcf6cf549e65f15dc5", "assetIndex": { "id": "1.12", "sha1": "a21e1ded1a24ea1548dd8db0cf30b6acb02655a9" } }
+      },
+      "versionsNote": "the manifest's client versions (data/games/minecraft/manifest.json clientVersions): the older ones' files the newest has not are in the pack under <version>/ (allSoundsVersionedMap); a file only re-encoded since (Mojang re-encoded them all around 1.20.5) is the newest's",
+      "registryCheck": "minecraft-data 3.117.0 pc/26.1/sounds.json (the client's): id − 1 equals the protocol_id of the vanilla 26.1 server's registries report (java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports, server.jar SHA-1 3872a7f07a1a595e651aef8b058dfc2bb3772f46) for all 1902 minecraft:sound_event entries, 2026-12-10"
     },
     "renderer": {
       "package": "minecraft-renderer",
@@ -42,12 +57,113 @@
       },
       "about": "the client copies the renderer's worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js) prebuilt from its npm package's dist/; with a patch of the renderer they are rebuilt from the patched src/ by these build scripts of its release, with its tsconfig.json (not in the npm package: strict mode, ES2022 class fields, decorators, react-jsx) at the build's root (tools/minecraft/renderer-workers.mjs)"
     },
+    "languages": {
+      "about": "the game's own texts in other languages than the client's English (minecraft-data's en_us, built in): Mojang's lang files of the client's version (26.1, its data) and of the servers' (26.3), the later over the earlier, with ViaBackwards' English texts of newer keys mapped back; put in a release as app/lang/<locale>.json at its install (tools/minecraft/lang.mjs), never fetched by players' browsers from another site. Each file is followed from its version's JSON (piston-meta, by its SHA-1) to the version's asset index (SHA-1) to the object (resources.download.minecraft.net, SHA-1 and SHA-256 below)",
+      "versions": {
+        "26.1": { "url": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json", "sha1": "fd586a6602775d7cfa68bfddc6047a2b0868ef6a", "assetIndex": "32d1b5650c60aaada37e214e5fc1909de6e8120f" },
+        "26.3": { "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json", "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7", "assetIndex": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1" }
+      },
+      "builtIn": { "en_us": "English (United States)" },
+      "locales": {
+        "fr_fr": {
+          "26.1": { "sha1": "c5907265126a41dbef6f843cddddcfefc2d3b022", "sha256": "fb2fc11a18ee60ba9a8cca1b3cee6e81b1ccfdb28540d73cfae30e6b4bf6533d" },
+          "26.3": { "sha1": "c5907265126a41dbef6f843cddddcfefc2d3b022", "sha256": "fb2fc11a18ee60ba9a8cca1b3cee6e81b1ccfdb28540d73cfae30e6b4bf6533d" }
+        }
+      },
+      "viaBackwards": {
+        "version": "5.12.3",
+        "source": "https://github.com/ViaVersion/ViaBackwards/releases/download/5.12.3/ViaBackwards-5.12.3.jar",
+        "sha256": "181f3aadbd172ddc1819e2114d0c2aeccc640f2f1adf6d92144bfbedf1a96e83",
+        "translations": "assets/viabackwards/data/translation-mappings.json",
+        "translationsSha256": "fb2755ad341b403e9cf95d85ac0b6d9750aa9c9f4135b8c93e8ca3adde0a475d",
+        "sections": ["26.3", "26.2"],
+        "note": "sections: the versions after the client's (26.1) up to the servers' (26.3), newest first — the keys ViaBackwards turns into English texts for a 26.1 client. The plugin the servers run (FC2M2: plugins/ViaBackwards-5.12.3.jar, this SHA-256): install-engine.mjs --viabackwards-jar <it>, else this release downloaded; a new ViaBackwards or server version, a new pin and a new release"
+      }
+    },
+    "entityModels": {
+      "version": "26.3",
+      "clientJar": "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
+      "clientJarSha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
+      "versionJson": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+      "versionJsonSha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+      "tool": "tools/minecraft/entity-models.mjs (with DumpModelLayers.java)",
+      "output": {
+        "file": "generated/vanillaModels.json",
+        "rendererFile": "src/three/entity/vanillaModels.json",
+        "sha256": "6f23924759801c3354f79f2bd0a818a804fdb867ce2df8a8f8d3bad67e3ca6b6"
+      },
+      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patch, src-patches/0020-entity-models.patch, is written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+    },
+    "biomeColors": {
+      "version": "26.1",
+      "generator": "tools/minecraft/biome-colors.mjs",
+      "output": "src/mesher-shared/biomeColorTable.ts of the renderer's dependency patch (patches/minecraft-renderer.patch, carried by a src-patch)",
+      "outputSha256": "a757192d2e2deca92d3942fccdce8b428a114e31838f2ebf7ede5ea0a66a0259",
+      "from": [
+        {
+          "role": "colormaps and biomes",
+          "version": "26.1",
+          "manifest": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json",
+          "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
+          "sha1": "191771837687b766537a8c4607cb6fad79c533a1"
+        },
+        {
+          "role": "biomes",
+          "version": "26.3",
+          "manifest": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+          "source": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+          "bundlerSha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+          "take": "META-INF/versions/26.3/server-26.3.jar (the bundler's server jar, given to --biomes-jar)",
+          "sha1": "cc3964451a3b32a0488110d5e3e6ad8d75fe6a66"
+        }
+      ],
+      "about": "the renderer's biome colours: every vanilla biome's water, grass, foliage and dry foliage colours (its effects, else the colormaps' by its climate) and grass modifier, generated once from these Mojang files and kept in the patch — no player's browser fetches anything; the shared server's newer biomes (26.3) come with the client's 26.1 ones, the colours the server's registry gives taking precedence"
+    },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
+    "vanillaAssets": {
+      "about": "Mojang's files a build of ours draws text with and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets. install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too)",
+      "version": "26.1",
+      "jar": {
+        "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
+        "sha1": "191771837687b766537a8c4607cb6fad79c533a1",
+        "size": 38113398,
+        "from": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json (downloads.client)"
+      },
+      "files": {
+        "minecraft/font/alt.json": "af281c33ebf2783cdfcbde6a97046cb7639fde39507609ac4be3d7f1cd903af8",
+        "minecraft/font/illageralt.json": "0777e6c671145f5d78f001d479716f02feec1630eae6cdae657712ecd48e9616",
+        "minecraft/font/include/space.json": "f87f46eca8c1731f0452ca539035ebdfbc52be3024fc74a910721832496d1ee1",
+        "minecraft/textures/font/ascii_sga.png": "2234312cd30c9c19e0a6cfeed885b060e7f8589402ee4353304b3b7967d79e0d",
+        "minecraft/textures/font/asciillager.png": "4ed05e542361e862cae4c09f58061cbb4e5e536241efef2861376057a4fa1df5"
+      }
+    },
     "patches": "tools/minecraft/patches.json",
     "releases": {
       "minecraft-web-client-3.3.0": "the upstream build as released",
       "minecraft-web-client-3.3.0-orthros-r1": "with the first patch (an item's lore as text after its name)",
-      "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip"
+      "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip",
+      "minecraft-web-client-3.3.0-orthros-r3": "built from its sources (tools/minecraft/build.sh) with src-patches 0001 and 0002 (the versions offered end at 26.1; the lore fix as a source patch)",
+      "minecraft-web-client-3.3.0-orthros-r4": "built from its sources with src-patches 0001 to 0024: the client as close to the game's own as the owner asked (docs/browser-ports.md, \"Minecraft ports\"), with the game's sound pack, languages and text fonts"
     }
+  },
+  "server": {
+    "id": "minecraft-server-26.1.2",
+    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers",
+    "version": "26.1.2",
+    "protocol": 775,
+    "dataVersion": 4790,
+    "javaMajor": 25,
+    "versionJson": {
+      "url": "https://piston-meta.mojang.com/v1/packages/e8f220e0a86281990a85efb5691d99418186ebfb/26.1.2.json",
+      "sha1": "e8f220e0a86281990a85efb5691d99418186ebfb",
+      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.1.2 (release, 2026-04-09)"
+    },
+    "jar": {
+      "url": "https://piston-data.mojang.com/v1/objects/97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51/server.jar",
+      "sha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
+      "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
+      "size": 60417480
+    },
+    "why": "the newest release whose protocol the web client speaks (26.1, 26.1.1 and 26.1.2 are protocol 775): the client joins it as 26.1 (minecraft.worlds.clientVersion), without a protocol translator"
   }
 }

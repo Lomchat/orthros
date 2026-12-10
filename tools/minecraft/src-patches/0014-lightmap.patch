@@ -1,0 +1,2516 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index a41b1e6..ef5e28d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,8 +1,8 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..c5d0acf2119ec40e44053f415e8a9487d2f340c5 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..4982284cc3cafff551ea49f4ca3805b26b894bc2 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+-@@ -76,6 +76,8 @@ export const defaultWorldRendererConfig = {
++@@ -76,9 +76,17 @@ export const defaultWorldRendererConfig = {
+    shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
+    /** Synced from player reactive state (dimension / nether) — consumed by mesher */
+    cardinalLight: 'default' as string,
+@@ -11,18 +11,43 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..c5d0acf2119ec40e44053f415e8a9487
+    dayCycle: true,
+    smoothLighting: true,
+    enableLighting: true,
+++  /** Brightness option (vanilla gamma), 0..1: lifts the lightmap's dark end (lib/lightmap.ts) */
+++  brightness: 0.5,
+++  /** Darkness Pulsing option, 0..1 */
+++  darknessEffectScale: 1,
+++  /** Hide Sky Flashes option: no lightning or End flash in the lightmap */
+++  hideLightningFlashes: false,
++   /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
++   enableEntityLighting: true,
++   starfield: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..000b336179bec6294d3e9edd5e9081c7ab816c02 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..5bce53cfcdd95303cb8e58190cdb0bfd394b97b7 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+-@@ -36,6 +36,7 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -36,7 +36,23 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      username: '',
+      onlineMode: false,
+      cardinalLight: 'default',
+ +    skyEnvironment: undefined,
+      lightingDisabled: false,
+++    /** Lightmap inputs (lib/lightmap.ts), filled by the client (src/mineflayer/lightmapInputs.ts). Dimension type name. */
+++    dimension: 'overworld' as string,
+++    /** Level rain and thunder levels, 0..1 (thunder before vanilla multiplies it by the rain) */
+++    rainLevel: 0,
+++    thunderLevel: 0,
+++    /** a lightning bolt flashes the sky (ClientLevel.skyFlashTime > 0) */
+++    skyFlash: false,
+++    /** night vision (or conduit power under water) intensity, flicker included, 0..1 */
+++    nightVision: 0,
+++    /** the Darkness effect's blend factor, 0..1 */
+++    darknessFactor: 0,
+++    /** a boss bar's darkening of the world (GameRenderer.bossOverlayWorldDarkening), 0..1 */
+++    bossDarkening: 0,
+++    /** a boss bar creates world fog */
+++    bossFog: false,
+      shouldHideHand: false,
+      heldItemMain: undefined,
++     heldItemOff: undefined,
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.test.ts b/src/graphicsBackend/rendererDefaultOptions.test.ts
+ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436dcff1312 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.test.ts
+@@ -108,6 +133,758 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d
+    }
+  }
+  
++diff --git a/src/lib/blockEntityLightRegistry.test.ts b/src/lib/blockEntityLightRegistry.test.ts
++index 70f25878dba953b84e7046a6f52c3843b6c19a1b..897a7fae588b593f8efc9de9e59393deacff720f 100644
++--- a/src/lib/blockEntityLightRegistry.test.ts
+++++ b/src/lib/blockEntityLightRegistry.test.ts
++@@ -1,18 +1,25 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
++ import * as THREE from 'three'
++-import { blockEntityBrightness } from './blockEntityLighting'
++ import { BlockEntityLightRegistry } from './blockEntityLightRegistry'
+++import { Lightmap, defaultLightmapParams, dimensionLight, lightmapEnvironment, meshedLight } from './lightmap'
++ 
++ describe('BlockEntityLightRegistry', () => {
++-  it('refreshes overlay brightness when sky level changes', () => {
+++  it('gives overlays the lightmap colour of their (mesher-lifted) light levels, again when the lightmap changes', () => {
+++    const lightmap = new Lightmap()
++     const registry = new BlockEntityLightRegistry()
+++    registry.setLightmap(lightmap)
++     const material = new THREE.MeshBasicMaterial()
++-    registry.register({ material, blockLightNorm: 0, skyLightNorm: 1 })
++-    const nightSky = 4 / 15
++-    registry.setSkyLevel(nightSky)
++-    expect(material.color.r).toBeCloseTo(blockEntityBrightness(0, 1, nightSky), 5)
++-    registry.setSkyLevel(1)
+++    registry.register({ material, blockLightNorm: 2 / 15, skyLightNorm: 1 })
++     expect(material.color.r).toBe(1)
+++    lightmap.update({
+++      ...defaultLightmapParams(),
+++      ...lightmapEnvironment({ dimension: dimensionLight('overworld'), timeOfDay: 18_000, rainLevel: 0, thunderLevel: 0, skyFlash: false, endFlashIntensity: 0, bossFog: false })
+++    })
+++    registry.refreshAll()
+++    const night = lightmap.sample(meshedLight(2 / 15), meshedLight(1))
+++    expect(material.color.r).toBeCloseTo(night.r, 5)
+++    expect(material.color.b).toBeCloseTo(night.b, 5)
+++    expect(material.color.r).toBeLessThan(material.color.b)
++   })
++ })
++diff --git a/src/lib/blockEntityLightRegistry.ts b/src/lib/blockEntityLightRegistry.ts
++index c5a1765e9c871a909f9ba9e880523aa84336c6ee..746928af777dd83e312bd11cc4f1303520511c9c 100644
++--- a/src/lib/blockEntityLightRegistry.ts
+++++ b/src/lib/blockEntityLightRegistry.ts
++@@ -1,6 +1,6 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++-import { blockEntityBrightness, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from './blockEntityLighting'
+++import { meshedLight, type Lightmap } from './lightmap'
++ 
++ export type BlockEntityOverlayLight = {
++   material: THREE.MeshBasicMaterial
++@@ -8,14 +8,23 @@ export type BlockEntityOverlayLight = {
++   skyLightNorm: number
++ }
++ 
+++/** Block entity overlays (banners) drawn with their own material: their colour is the lightmap's at their light levels. */
++ export class BlockEntityLightRegistry {
++   private readonly entries = new Set<BlockEntityOverlayLight>()
++-  private skyLevel = 1
++-  private lightmapParams: BlockLightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS }
+++  private lightmap: Lightmap | undefined
+++
+++  setLightmap(lightmap: Lightmap | undefined): void {
+++    this.lightmap = lightmap
+++    this.refreshAll()
+++  }
+++
+++  getLightmap(): Lightmap | undefined {
+++    return this.lightmap
+++  }
++ 
++   register(entry: BlockEntityOverlayLight): void {
++     this.entries.add(entry)
++-    this.applyBrightness(entry)
+++    this.applyLight(entry)
++   }
++ 
++   unregister(material: THREE.Material): void {
++@@ -27,44 +36,26 @@ export class BlockEntityLightRegistry {
++     }
++   }
++ 
++-  setSkyLevel(value: number): void {
++-    this.skyLevel = value
++-    this.refreshAll()
++-  }
++-
++-  setLightmapParams(params: BlockLightmapParams): void {
++-    this.lightmapParams = { ...this.lightmapParams, ...params }
++-    this.refreshAll()
++-  }
++-
++-  getSkyLevel(): number {
++-    return this.skyLevel
++-  }
++-
++-  getLightmapParams(): BlockLightmapParams {
++-    return { ...this.lightmapParams }
++-  }
++-
++-  private refreshAll(): void {
+++  /** The lightmap changed (it does at most once per game tick). */
+++  refreshAll(): void {
++     for (const entry of this.entries) {
++-      this.applyBrightness(entry)
+++      this.applyLight(entry)
++     }
++   }
++ 
++-  private applyBrightness(entry: BlockEntityOverlayLight): void {
++-    const brightness = blockEntityBrightness(entry.blockLightNorm, entry.skyLightNorm, this.skyLevel, this.lightmapParams)
++-    entry.material.color.setScalar(brightness)
+++  private applyLight(entry: BlockEntityOverlayLight): void {
+++    tintBannerMaterial(entry.material, entry.blockLightNorm, entry.skyLightNorm, this.lightmap)
++   }
++ }
++ 
++-export function tintBannerMaterial(
++-  material: THREE.MeshBasicMaterial,
++-  blockLightNorm: number,
++-  skyLightNorm: number,
++-  skyLevel: number,
++-  lightmapParams: BlockLightmapParams = DEFAULT_LIGHTMAP_PARAMS
++-): number {
++-  const brightness = blockEntityBrightness(blockLightNorm, skyLightNorm, skyLevel, lightmapParams)
++-  material.color.setScalar(brightness)
++-  return brightness
+++const sampled = { r: 1, g: 1, b: 1 }
+++
+++/** `blockLightNorm` and `skyLightNorm` as the mesher gives them (lifted, see meshedLight). */
+++export function tintBannerMaterial(material: THREE.MeshBasicMaterial, blockLightNorm: number, skyLightNorm: number, lightmap?: Lightmap): void {
+++  if (!lightmap) {
+++    material.color.setScalar(1)
+++    return
+++  }
+++  const c = lightmap.sample(meshedLight(blockLightNorm), meshedLight(skyLightNorm), sampled)
+++  material.color.setRGB(c.r, c.g, c.b)
++ }
++diff --git a/src/lib/lightmap.test.ts b/src/lib/lightmap.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..e8d7be74e51aacb9d3521b444c25a2b26d8cf4be
++--- /dev/null
+++++ b/src/lib/lightmap.test.ts
++@@ -0,0 +1,56 @@
+++//@ts-nocheck
+++import { describe, expect, it } from 'vitest'
+++import { LightmapController, computeLightmap, defaultLightmapParams, dimensionLight, lightmapEnvironment, meshedLight } from './lightmap'
+++
+++/** Texels of Minecraft 26.1's lightmap (core/lightmap.fsh with the day timeline and weather layers), from a port of the client. */
+++const texel = (env: { dim?: string; time?: number; rain?: number; thunder?: number }, extra: object, block: number, sky: number) => {
+++  const params = {
+++    ...defaultLightmapParams(),
+++    ...lightmapEnvironment({
+++      dimension: dimensionLight(env.dim ?? 'overworld'),
+++      timeOfDay: env.time ?? 6000,
+++      rainLevel: env.rain ?? 0,
+++      thunderLevel: env.thunder ?? 0,
+++      skyFlash: false,
+++      endFlashIntensity: 0,
+++      bossFog: false
+++    }),
+++    ...extra
+++  }
+++  const out = computeLightmap(params)
+++  const i = (sky * 16 + block) * 4
+++  return [out[i], out[i + 1], out[i + 2]]
+++}
+++
+++const close = (actual: number[], expected: number[]) => actual.forEach((v, i) => expect(Math.abs(v - expected[i])).toBeLessThanOrEqual(1))
+++
+++describe('lightmap', () => {
+++  it('matches vanilla: day, night, rain, thunder, torch light, dimensions, Brightness, night vision', () => {
+++    close(texel({}, {}, 0, 15), [255, 255, 255])
+++    close(texel({ time: 18_000 }, {}, 0, 15), [71, 71, 129])
+++    close(texel({}, {}, 12, 0), [221, 200, 157])
+++    close(texel({}, {}, 0, 0), [24, 24, 24])
+++    close(texel({ rain: 1 }, {}, 0, 15), [194, 194, 230])
+++    close(texel({ rain: 1, thunder: 1 }, {}, 0, 15), [154, 154, 207])
+++    close(texel({ time: 18_000 }, { brightness: 0 }, 0, 15), [39, 39, 71])
+++    close(texel({ time: 18_000 }, { brightness: 1 }, 0, 0), [38, 38, 38])
+++    close(texel({ time: 18_000 }, { nightVisionFactor: 1 }, 0, 0), [201, 201, 201])
+++    close(texel({ dim: 'the_nether' }, {}, 0, 0), [96, 80, 66])
+++    close(texel({ dim: 'the_end' }, {}, 12, 0), [248, 238, 192])
+++  })
+++
+++  it('scales Darkness by the Darkness Pulsing option as vanilla does (the pulse of blend × option, × option)', () => {
+++    const inputs = { dimension: 'overworld', timeOfDay: 6000, dayCycle: true, rainLevel: 0, thunderLevel: 0, skyFlash: false,
+++      nightVision: 0, darknessFactor: 1, bossDarkening: 0, bossFog: false, brightness: 0.5, darknessEffectScale: 0.5, hideLightningFlashes: false }
+++    const params = new LightmapController(() => inputs).params(inputs)
+++    expect(params.darknessScale).toBeCloseTo(0.45 * 0.5 * 0.5, 6)
+++    expect(params.brightness).toBeCloseTo(0, 6)
+++  })
+++
+++  it('undoes the meshers\' +2 light lift', () => {
+++    expect(meshedLight(2 / 15)).toBeCloseTo(0, 6)
+++    expect(meshedLight(9 / 15)).toBeCloseTo(7 / 15, 6)
+++    expect(meshedLight(14 / 15)).toBeCloseTo(12 / 15, 6)
+++    expect(meshedLight(1)).toBeCloseTo(1, 6)
+++  })
+++})
++diff --git a/src/lib/lightmap.ts b/src/lib/lightmap.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68c081c275
++--- /dev/null
+++++ b/src/lib/lightmap.ts
++@@ -0,0 +1,548 @@
+++//@ts-nocheck
+++import * as THREE from 'three'
+++
+++/**
+++ * The vanilla lightmap of Minecraft: Java Edition 26.1 (`Lightmap`, `LightmapRenderStateExtractor`, shaders/core/lightmap.fsh of the
+++ * 26.1 client): a 16×16 table of colours, block light level (x) by sky light level (y). Every block vertex, entity, block entity and
+++ * the first-person hand multiplies its colour by the entry of its light levels, so torch light is warm (block_light_tint #FFD88C at
+++ * the middle levels, white at the top), the night is dim and bluish (the day timeline's sky light factor 0.24 and colour #7A7AFF),
+++ * rain and thunder darken the sky light, each dimension has its ambient colour (#0A0A0A, Nether #302821, End #3F473F), night
+++ * vision, the Darkness effect, a boss's darkening, lightning and End flashes act on it, and the Brightness option (gamma) lifts the
+++ * dark end. The table is computed on the CPU (256 entries, once per game tick at most) and shared as one 16×16 texture, sampled
+++ * like vanilla: linear filtering at `(level + 0.5) / 16`.
+++ */
+++
+++export type Rgb = readonly [number, number, number]
+++
+++const rgb = (hex: number): Rgb => [((hex >> 16) & 0xff) / 255, ((hex >> 8) & 0xff) / 255, (hex & 0xff) / 255]
+++
+++/** A dimension's light attributes (its dimension_type `attributes`, else EnvironmentAttributes' defaults) and the layers it has. */
+++export type DimensionLight = {
+++  /** visual/ambient_light_color (default #000000) */
+++  ambientColor: Rgb
+++  /** visual/sky_light_color (default #FFFFFF) */
+++  skyLightColor: Rgb
+++  /** visual/sky_light_factor (default 1) */
+++  skyLightFactor: number
+++  /** visual/block_light_tint (default #FFD88C) */
+++  blockLightTint: Rgb
+++  /** visual/night_vision_color (default #999999) */
+++  nightVisionColor: Rgb
+++  /** the minecraft:day timeline (dimension timelines #minecraft:in_overworld) */
+++  dayTimeline: boolean
+++  /** Level.canHaveWeather: sky light and no ceiling */
+++  weather: boolean
+++  /** the End's sky flashes (ClientLevel.endFlashState) */
+++  endFlash: boolean
+++}
+++
+++const BLOCK_LIGHT_TINT = rgb(0xff_d8_8c)
+++const NIGHT_VISION_COLOR = rgb(0x99_99_99)
+++const WHITE: Rgb = [1, 1, 1]
+++/** Timelines.NIGHT_SKY_LIGHT_COLOR: ARGB.colorFromFloat(1, 0.48, 0.48, 1) */
+++const NIGHT_SKY_LIGHT_COLOR = rgb(0x7a_7a_ff)
+++
+++const OVERWORLD_LIGHT: DimensionLight = {
+++  ambientColor: rgb(0x0a_0a_0a),
+++  skyLightColor: WHITE,
+++  skyLightFactor: 1,
+++  blockLightTint: BLOCK_LIGHT_TINT,
+++  nightVisionColor: NIGHT_VISION_COLOR,
+++  dayTimeline: true,
+++  weather: true,
+++  endFlash: false
+++}
+++
+++/** data/minecraft/dimension_type/*.json of 26.1 */
+++export const DIMENSION_LIGHT: Record<string, DimensionLight> = {
+++  overworld: OVERWORLD_LIGHT,
+++  overworld_caves: { ...OVERWORLD_LIGHT, weather: false },
+++  the_nether: {
+++    ambientColor: rgb(0x30_28_21),
+++    skyLightColor: rgb(0x7a_7a_ff),
+++    skyLightFactor: 0,
+++    blockLightTint: BLOCK_LIGHT_TINT,
+++    nightVisionColor: NIGHT_VISION_COLOR,
+++    dayTimeline: false,
+++    weather: false,
+++    endFlash: false
+++  },
+++  the_end: {
+++    ambientColor: rgb(0x3f_47_3f),
+++    skyLightColor: rgb(0xac_60_cd),
+++    skyLightFactor: 0,
+++    blockLightTint: BLOCK_LIGHT_TINT,
+++    nightVisionColor: NIGHT_VISION_COLOR,
+++    dayTimeline: false,
+++    weather: true,
+++    endFlash: true
+++  }
+++}
+++
+++/** A dimension's light by its dimension type name (`minecraft:` or not); an unknown one lights as the overworld. */
+++export function dimensionLight(name: string | undefined): DimensionLight {
+++  const key = (name ?? '').replace(/^minecraft:/, '')
+++  return DIMENSION_LIGHT[key] ?? OVERWORLD_LIGHT
+++}
+++
+++const DAY_TICKS = 24_000
+++
+++type Keyframe<T> = readonly [ticks: number, value: T]
+++
+++/** data/minecraft/timeline/day.json: visual/sky_light_factor and visual/sky_light_color (modifier multiply, linear ease) */
+++const DAY_SKY_LIGHT_FACTOR: ReadonlyArray<Keyframe<number>> = [
+++  [730, 1],
+++  [11_270, 1],
+++  [13_140, 0.24],
+++  [22_860, 0.24]
+++]
+++const DAY_SKY_LIGHT_COLOR: ReadonlyArray<Keyframe<Rgb>> = [
+++  [730, WHITE],
+++  [11_270, WHITE],
+++  [13_140, NIGHT_SKY_LIGHT_COLOR],
+++  [22_860, NIGHT_SKY_LIGHT_COLOR]
+++]
+++
+++const lerp = (t: number, a: number, b: number) => a + t * (b - a)
+++const lerpRgb = (t: number, a: Rgb, b: Rgb): Rgb => [lerp(t, a[0], b[0]), lerp(t, a[1], b[1]), lerp(t, a[2], b[2])]
+++
+++/** KeyframeTrackSampler over a looping track (period 24000): linear between keyframes, the last one leading to the first. */
+++function sampleDay<T>(track: ReadonlyArray<Keyframe<T>>, timeOfDay: number, mix: (t: number, a: T, b: T) => T): T {
+++  const t = ((timeOfDay % DAY_TICKS) + DAY_TICKS) % DAY_TICKS
+++  let from = track[track.length - 1]!
+++  let fromTicks = from[0] - DAY_TICKS
+++  for (const key of track) {
+++    if (t < key[0]) {
+++      const span = key[0] - fromTicks
+++      return t <= fromTicks ? from[1] : mix((t - fromTicks) / span, from[1], key[1])
+++    }
+++    from = key
+++    fromTicks = key[0]
+++  }
+++  const first = track[0]!
+++  return mix((t - fromTicks) / (first[0] + DAY_TICKS - fromTicks), from[1], first[1])
+++}
+++
+++export type LightmapEnvironmentInput = {
+++  dimension: DimensionLight
+++  /** ticks of the day (the dimension's clock), for the day timeline */
+++  timeOfDay: number
+++  /** Level.getRainLevel, 0..1 */
+++  rainLevel: number
+++  /** Level's thunder level, 0..1 (before vanilla multiplies it by the rain level) */
+++  thunderLevel: number
+++  /** a lightning bolt's sky flash (ClientLevel.skyFlashTime > 0) */
+++  skyFlash: boolean
+++  /** EndFlashState intensity, 0..1 */
+++  endFlashIntensity: number
+++  /** a boss bar creates world fog: the End flash counts a third */
+++  bossFog: boolean
+++}
+++
+++export type LightmapEnvironment = {
+++  skyFactor: number
+++  skyLightColor: Rgb
+++  ambientColor: Rgb
+++  blockLightTint: Rgb
+++  nightVisionColor: Rgb
+++}
+++
+++/** The weather layer (WeatherAttributes): the rain part then the thunder part blend toward the rainy / stormy value. */
+++const RAIN_ALPHA = 0.3125
+++const THUNDER_ALPHA = 0.527_343_75
+++/** the colour modifiers' alpha goes through ARGB.color(float, int): an 8-bit channel, floor(alpha × 255) */
+++const RAIN_COLOR_ALPHA = Math.floor(RAIN_ALPHA * 255) / 255
+++const THUNDER_COLOR_ALPHA = Math.floor(THUNDER_ALPHA * 255) / 255
+++
+++/**
+++ * The environment attributes the lightmap reads at the camera (LightmapRenderStateExtractor.extract), layer by layer as
+++ * EnvironmentAttributeSystem builds them: dimension, day timeline, weather, then the client's sky flash and the End flash.
+++ */
+++export function lightmapEnvironment(input: LightmapEnvironmentInput): LightmapEnvironment {
+++  const dim = input.dimension
+++  let skyFactor = dim.skyLightFactor
+++  let skyLightColor = dim.skyLightColor
+++  if (dim.dayTimeline) {
+++    skyFactor *= sampleDay(DAY_SKY_LIGHT_FACTOR, input.timeOfDay, lerp)
+++    const c = sampleDay(DAY_SKY_LIGHT_COLOR, input.timeOfDay, lerpRgb)
+++    skyLightColor = [skyLightColor[0] * c[0], skyLightColor[1] * c[1], skyLightColor[2] * c[2]]
+++  }
+++  if (dim.weather) {
+++    const rain = Math.min(1, Math.max(0, input.rainLevel || 0))
+++    // Level.getThunderLevel is the thunder level times the rain level
+++    const thunder = Math.min(1, Math.max(0, input.thunderLevel || 0)) * rain
+++    const rainOnly = rain - thunder
+++    if (rainOnly > 0) {
+++      skyFactor = lerp(rainOnly, skyFactor, lerp(RAIN_ALPHA, skyFactor, 0.24))
+++      skyLightColor = lerpRgb(rainOnly, skyLightColor, lerpRgb(RAIN_COLOR_ALPHA, skyLightColor, NIGHT_SKY_LIGHT_COLOR))
+++    }
+++    if (thunder > 0) {
+++      skyFactor = lerp(thunder, skyFactor, lerp(THUNDER_ALPHA, skyFactor, 0.24))
+++      skyLightColor = lerpRgb(thunder, skyLightColor, lerpRgb(THUNDER_COLOR_ALPHA, skyLightColor, NIGHT_SKY_LIGHT_COLOR))
+++    }
+++  }
+++  if (input.skyFlash) skyFactor = 1
+++  if (dim.endFlash && input.endFlashIntensity > 0) {
+++    skyFactor += input.bossFog ? input.endFlashIntensity / 3 : input.endFlashIntensity
+++  }
+++  return {
+++    skyFactor,
+++    skyLightColor,
+++    ambientColor: dim.ambientColor,
+++    blockLightTint: dim.blockLightTint,
+++    nightVisionColor: dim.nightVisionColor
+++  }
+++}
+++
+++/** LightmapRenderState: what lightmap.fsh reads (its LightmapInfo uniform block). */
+++export type LightmapParams = LightmapEnvironment & {
+++  /** 1.4 + the block light flicker */
+++  blockFactor: number
+++  /** night vision (or conduit power under water) intensity, 0..1 */
+++  nightVisionFactor: number
+++  /** the Darkness effect's pulse, subtracted from every channel */
+++  darknessScale: number
+++  /** a boss bar's darkening of the world, 0..1 */
+++  bossDarkening: number
+++  /** the Brightness option (gamma) less the Darkness effect, 0..1 */
+++  brightness: number
+++}
+++
+++const getBrightness = (level: number) => level / (4 - 3 * level)
+++
+++/**
+++ * lightmap.fsh for every texel, written as the GPU writes an RGBA8 texture (channels rounded to 8 bits). `out[(sky * 16 + block) * 4]`.
+++ */
+++export function computeLightmap(p: LightmapParams, out: Uint8Array = new Uint8Array(16 * 16 * 4)): Uint8Array {
+++  const [ambR, ambG, ambB] = p.ambientColor
+++  const nvR = p.nightVisionColor[0] * p.nightVisionFactor
+++  const nvG = p.nightVisionColor[1] * p.nightVisionFactor
+++  const nvB = p.nightVisionColor[2] * p.nightVisionFactor
+++  const baseR = Math.max(ambR, nvR)
+++  const baseG = Math.max(ambG, nvG)
+++  const baseB = Math.max(ambB, nvB)
+++  const [tintR, tintG, tintB] = p.blockLightTint
+++  const [skyR, skyG, skyB] = p.skyLightColor
+++  for (let sky = 0; sky < 16; sky++) {
+++    const skyBrightness = getBrightness(sky / 15) * p.skyFactor
+++    for (let block = 0; block < 16; block++) {
+++      const blockLevel = block / 15
+++      const blockBrightness = getBrightness(blockLevel) * p.blockFactor
+++      // dips to the tint in the middle levels, close to white at both ends
+++      const toWhite = 0.9 * (2 * blockLevel - 1) * (2 * blockLevel - 1)
+++      let r = baseR + skyR * skyBrightness + (tintR + toWhite * (1 - tintR)) * blockBrightness
+++      let g = baseG + skyG * skyBrightness + (tintG + toWhite * (1 - tintG)) * blockBrightness
+++      let b = baseB + skyB * skyBrightness + (tintB + toWhite * (1 - tintB)) * blockBrightness
+++      if (p.bossDarkening > 0) {
+++        r *= 1 - 0.3 * p.bossDarkening
+++        g *= 1 - 0.4 * p.bossDarkening
+++        b *= 1 - 0.4 * p.bossDarkening
+++      }
+++      r = Math.min(1, Math.max(0, r - p.darknessScale))
+++      g = Math.min(1, Math.max(0, g - p.darknessScale))
+++      b = Math.min(1, Math.max(0, b - p.darknessScale))
+++      if (p.brightness > 0) {
+++        // notGamma: the brightest channel follows 1 - (1 - x)^4, the others keep their ratio to it
+++        const max = Math.max(r, g, b)
+++        if (max > 0) {
+++          const inv = 1 - max
+++          const scale = ((1 - inv * inv * inv * inv) / max - 1) * p.brightness + 1
+++          r *= scale
+++          g *= scale
+++          b *= scale
+++        }
+++      }
+++      const i = (sky * 16 + block) * 4
+++      out[i] = Math.round(Math.min(1, r) * 255)
+++      out[i + 1] = Math.round(Math.min(1, g) * 255)
+++      out[i + 2] = Math.round(Math.min(1, b) * 255)
+++      out[i + 3] = 255
+++    }
+++  }
+++  return out
+++}
+++
+++/** GameRenderer.nightVisionScale: full strength, flickering through its last 10 seconds (remaining ticks, -1 = infinite). */
+++export function nightVisionScale(remainingTicks: number, partialTick = 0): number {
+++  if (remainingTicks < 0 || remainingTicks > 200) return 1
+++  return 0.7 + Math.sin((remainingTicks - partialTick) * Math.PI * 0.2) * 0.3
+++}
+++
+++/** LightmapRenderStateExtractor.calculateDarknessScale, of the blend factor already scaled by the Darkness Pulsing option. */
+++export function darknessPulse(blendFactor: number, ticks: number): number {
+++  return Math.max(0, Math.cos(ticks * Math.PI * 0.025) * 0.45 * blendFactor)
+++}
+++
+++/** java.util.Random-style LCG of SingleThreadedRandomSource (seeded with a long). */
+++class JavaRandom {
+++  private seed: bigint
+++  constructor(seed: bigint) {
+++    this.seed = (BigInt.asIntN(64, seed) ^ 0x5_de_ec_e6_6dn) & 0xff_ff_ff_ff_ff_ffn
+++  }
+++  next(bits: number): number {
+++    this.seed = (this.seed * 0x5_de_ec_e6_6dn + 0xbn) & 0xff_ff_ff_ff_ff_ffn
+++    return Number(BigInt.asIntN(32, this.seed >> BigInt(48 - bits)))
+++  }
+++  nextFloat(): number {
+++    return this.next(24) * 5.960_464_5e-8
+++  }
+++  nextInt(bound: number): number {
+++    if ((bound & (bound - 1)) === 0) return Number((BigInt(bound) * BigInt(this.next(31))) >> 31n)
+++    let i: number
+++    let j: number
+++    do {
+++      i = this.next(31)
+++      j = i % bound
+++    } while (i - j + (bound - 1) > 0x7f_ff_ff_ff)
+++    return j
+++  }
+++}
+++
+++/**
+++ * EndFlashState: every 600 ticks of the End's clock a flash of 100 to 380 ticks, at an offset of 0 to 200, its sky brightness a
+++ * half sine, both drawn from a random seeded with the period's number.
+++ */
+++export class EndFlash {
+++  private seed = Number.NaN
+++  private offset = 0
+++  private duration = 0
+++
+++  intensity(clockTicks: number): number {
+++    const ticks = Math.floor(clockTicks)
+++    const period = Math.floor(ticks / 600)
+++    if (period !== this.seed) {
+++      const random = new JavaRandom(BigInt(period))
+++      random.nextFloat()
+++      this.offset = random.nextInt(201)
+++      this.duration = 100 + random.nextInt(Math.min(380, 600 - this.offset) - 100 + 1)
+++      this.seed = period
+++    }
+++    const inPeriod = ticks - period * 600
+++    if (inPeriod < this.offset || inPeriod > this.offset + this.duration) return 0
+++    return Math.sin(((inPeriod - this.offset) * Math.PI) / this.duration)
+++  }
+++}
+++
+++/** The block light flicker of LightmapRenderStateExtractor.tick: a small random walk around 0, once per game tick. */
+++export class BlockLightFlicker {
+++  value = 0
+++  tick(random: () => number = Math.random): number {
+++    this.value += (random() - random()) * random() * random() * 0.1
+++    this.value *= 0.9
+++    return this.value
+++  }
+++}
+++
+++/**
+++ * The meshers hand light levels over lifted by 2: min(15, level + 2) / 15, a floor of the renderer's own lightmap that its
+++ * WebAssembly mesher bakes in (and the JS one mirrors). This undoes it: levels 0 to 12 come back exact, a lifted 15 (13, 14 or 15
+++ * before) reads as 15, and smooth lighting's averages in between follow the same line. 0..1 in and out.
+++ */
+++export function meshedLight(lifted: number): number {
+++  const l = (Number.isFinite(lifted) ? lifted : 0) * 15
+++  return (l <= 14 ? Math.max(0, l - 2) : 12 + 3 * (l - 14)) / 15
+++}
+++
+++/**
+++ * GLSL: `meshedLight` (above), and the lightmap colour of light levels 0..1 (level / 15), needs `uniform sampler2D u_lightmap`.
+++ * Vanilla samples it in the vertex shader (sample_lightmap.glsl), linear filtering between levels.
+++ */
+++export const SAMPLE_LIGHTMAP_GLSL = /* glsl */ `
+++float meshedLight(float lifted) {
+++    float l = lifted * 15.0;
+++    return (l <= 14.0 ? max(0.0, l - 2.0) : 12.0 + 3.0 * (l - 14.0)) / 15.0;
+++}
+++vec3 sampleLightmap(float blockLight, float skyLight) {
+++    return texture(u_lightmap, (vec2(blockLight, skyLight) * 15.0 + 0.5) / 16.0).rgb;
+++}
+++`
+++
+++/** The block materials (legacy and cube shaders) all sample the one Lightmap texture through their `u_lightmap` uniform. */
+++export function setMaterialLightmap(material: THREE.ShaderMaterial | null | undefined, texture: THREE.Texture | null): void {
+++  const u = material?.uniforms.u_lightmap
+++  if (u) u.value = texture
+++}
+++
+++export type LightmapListener = () => void
+++
+++/** The lightmap table and its texture, shared by the block materials (u_lightmap) and the CPU users (entities, block entities, hand). */
+++export class Lightmap {
+++  readonly data = new Uint8Array(16 * 16 * 4)
+++  readonly texture: THREE.DataTexture
+++  /** changes whenever the table does */
+++  revision = 0
+++  private readonly listeners = new Set<LightmapListener>()
+++
+++  constructor(params?: LightmapParams) {
+++    computeLightmap(params ?? defaultLightmapParams(), this.data)
+++    this.texture = new THREE.DataTexture(this.data, 16, 16, THREE.RGBAFormat, THREE.UnsignedByteType)
+++    this.texture.name = 'lightmap'
+++    this.texture.magFilter = THREE.LinearFilter
+++    this.texture.minFilter = THREE.LinearFilter
+++    this.texture.wrapS = THREE.ClampToEdgeWrapping
+++    this.texture.wrapT = THREE.ClampToEdgeWrapping
+++    this.texture.generateMipmaps = false
+++    this.texture.flipY = false
+++    this.texture.needsUpdate = true
+++  }
+++
+++  /** Recomputes the table; listeners hear of it only if an entry changed. */
+++  update(params: LightmapParams): boolean {
+++    const next = computeLightmap(params, scratch)
+++    let changed = false
+++    for (let i = 0; i < next.length; i++) {
+++      if (next[i] !== this.data[i]) {
+++        changed = true
+++        break
+++      }
+++    }
+++    if (!changed) return false
+++    this.data.set(next)
+++    this.texture.needsUpdate = true
+++    this.revision++
+++    for (const listener of this.listeners) listener()
+++    return true
+++  }
+++
+++  onChange(listener: LightmapListener): () => void {
+++    this.listeners.add(listener)
+++    return () => this.listeners.delete(listener)
+++  }
+++
+++  /**
+++   * The colour of light levels `block` and `sky` (0..1, level / 15) as the shaders sample it (bilinear between levels), into
+++   * `out` (0..1 per channel).
+++   */
+++  sample(block: number, sky: number, out: { r: number; g: number; b: number } = { r: 0, g: 0, b: 0 }) {
+++    const x = Math.min(15, Math.max(0, (Number.isFinite(block) ? block : 0) * 15))
+++    const y = Math.min(15, Math.max(0, (Number.isFinite(sky) ? sky : 1) * 15))
+++    const x0 = Math.floor(x)
+++    const y0 = Math.floor(y)
+++    const x1 = x0 < 15 ? x0 + 1 : 15
+++    const y1 = y0 < 15 ? y0 + 1 : 15
+++    const fx = x - x0
+++    const fy = y - y0
+++    // (bilinear weights, no closures: entities sample it every game tick the table changes)
+++    const w00 = ((1 - fx) * (1 - fy)) / 255
+++    const w10 = (fx * (1 - fy)) / 255
+++    const w01 = ((1 - fx) * fy) / 255
+++    const w11 = (fx * fy) / 255
+++    const i00 = (y0 * 16 + x0) * 4
+++    const i10 = (y0 * 16 + x1) * 4
+++    const i01 = (y1 * 16 + x0) * 4
+++    const i11 = (y1 * 16 + x1) * 4
+++    const d = this.data
+++    out.r = d[i00]! * w00 + d[i10]! * w10 + d[i01]! * w01 + d[i11]! * w11
+++    out.g = d[i00 + 1]! * w00 + d[i10 + 1]! * w10 + d[i01 + 1]! * w01 + d[i11 + 1]! * w11
+++    out.b = d[i00 + 2]! * w00 + d[i10 + 2]! * w10 + d[i01 + 2]! * w01 + d[i11 + 2]! * w11
+++    return out
+++  }
+++
+++  dispose() {
+++    this.listeners.clear()
+++    this.texture.dispose()
+++  }
+++}
+++
+++const scratch = new Uint8Array(16 * 16 * 4)
+++
+++/** Noon in the overworld, clear weather, no effect, Brightness 50 %. */
+++export function defaultLightmapParams(): LightmapParams {
+++  return {
+++    ...lightmapEnvironment({
+++      dimension: OVERWORLD_LIGHT,
+++      timeOfDay: 6000,
+++      rainLevel: 0,
+++      thunderLevel: 0,
+++      skyFlash: false,
+++      endFlashIntensity: 0,
+++      bossFog: false
+++    }),
+++    blockFactor: 1.4,
+++    nightVisionFactor: 0,
+++    darknessScale: 0,
+++    bossDarkening: 0,
+++    brightness: 0.5
+++  }
+++}
+++
+++/** What the world renderer gives the lightmap each game tick. */
+++export type LightmapInputs = {
+++  /** dimension type name (bot.game.dimension) */
+++  dimension: string | undefined
+++  timeOfDay: number
+++  /** the day cycle option: off keeps the world at noon */
+++  dayCycle: boolean
+++  rainLevel: number
+++  thunderLevel: number
+++  skyFlash: boolean
+++  /** night vision / conduit water vision intensity 0..1, flicker included */
+++  nightVision: number
+++  /** the Darkness effect's blend factor 0..1 (MobEffectInstance.getBlendFactor) */
+++  darknessFactor: number
+++  bossDarkening: number
+++  bossFog: boolean
+++  /** Brightness option 0..1 */
+++  brightness: number
+++  /** Darkness Pulsing option 0..1 */
+++  darknessEffectScale: number
+++  /** Hide Sky Flashes option */
+++  hideLightningFlashes: boolean
+++}
+++
+++const TICK_MS = 50
+++
+++/**
+++ * Keeps a Lightmap current: once per game tick (20 per second, from the render loop) it advances the flicker, the Darkness pulse
+++ * and the End flash, reads the inputs and updates the table.
+++ */
+++export class LightmapController {
+++  readonly lightmap = new Lightmap()
+++  private readonly flicker = new BlockLightFlicker()
+++  private readonly endFlash = new EndFlash()
+++  /** game ticks counted here: the Darkness pulse's phase and the End's clock (vanilla's own phases are not seen by others) */
+++  private ticks = 0
+++  private lastTickAt = -Infinity
+++
+++  constructor(private readonly readInputs: () => LightmapInputs) {}
+++
+++  /** Call every frame: one game tick (flicker, pulse, flash, inputs, table) when 50 ms have passed since the last one. */
+++  frame(nowMs: number) {
+++    if (nowMs - this.lastTickAt < TICK_MS) return
+++    // one tick per frame at most: after a pause (hidden tab) the flicker and the pulse do not race
+++    this.lastTickAt = nowMs - this.lastTickAt < TICK_MS * 4 ? this.lastTickAt + TICK_MS : nowMs
+++    this.ticks++
+++    this.flicker.tick()
+++    this.lightmap.update(this.params(this.readInputs()))
+++  }
+++
+++  params(inputs: LightmapInputs): LightmapParams {
+++    const dimension = dimensionLight(inputs.dimension)
+++    const hideFlashes = inputs.hideLightningFlashes === true
+++    const environment = lightmapEnvironment({
+++      dimension,
+++      timeOfDay: inputs.dayCycle === false ? 6000 : inputs.timeOfDay,
+++      rainLevel: inputs.rainLevel,
+++      thunderLevel: inputs.thunderLevel,
+++      skyFlash: inputs.skyFlash && !hideFlashes,
+++      endFlashIntensity: dimension.endFlash && !hideFlashes ? this.endFlash.intensity(this.ticks) : 0,
+++      bossFog: inputs.bossFog
+++    })
+++    // LightmapRenderStateExtractor.extract: the Darkness Pulsing option scales the blend factor, then the pulse again
+++    const darknessScaleOption = Number.isFinite(inputs.darknessEffectScale) ? inputs.darknessEffectScale : 1
+++    const darkness = (inputs.darknessFactor || 0) * darknessScaleOption
+++    const gamma = Number.isFinite(inputs.brightness) ? Math.min(1, Math.max(0, inputs.brightness)) : 0.5
+++    return {
+++      ...environment,
+++      blockFactor: 1.4 + this.flicker.value,
+++      nightVisionFactor: Math.min(1, Math.max(0, inputs.nightVision || 0)),
+++      darknessScale: darknessPulse(darkness, this.ticks) * darknessScaleOption,
+++      bossDarkening: Math.min(1, Math.max(0, inputs.bossDarkening || 0)),
+++      brightness: Math.max(0, gamma - darkness)
+++    }
+++  }
+++
+++  dispose() {
+++    this.lightmap.dispose()
+++  }
+++}
+ diff --git a/src/lib/skyEnvironment.test.ts b/src/lib/skyEnvironment.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..4bd76272e49efef44c6559979626e540dca751cc
+@@ -532,19 +1309,786 @@ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1d
+        matrix.push([x, y])
+      }
+  
++diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..c7033e43156f090e411928565363d60e49674014 100644
++--- a/src/lib/worldrendererCommon.ts
+++++ b/src/lib/worldrendererCommon.ts
++@@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
++ type PlayerStateUtils = ReturnType<typeof getPlayerStateUtils>
++ import { MesherLogReader } from './mesherlogReader'
++ import { setSkinsConfig } from './utils/skins'
++-import { calculateSkyLightSimple } from './skyLight'
++ import { WorldViewWorker } from '../worldView'
++ import { bindAbortableEmitterListener, bindAbortableListener } from './bindAbortableListener'
++ import { generateSpiralMatrix } from './spiral'
++@@ -71,7 +70,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++   worldReadyResolvers = Promise.withResolvers<void>()
++   worldReadyPromise = this.worldReadyResolvers.promise
++   timeOfTheDay = 0
++-  lastMesherSkyLight = 15
++   worldSizeParams = { minY: 0, worldHeight: 256 }
++   /** Block columns for third-person voxel DDA (renderer thread). */
++   cameraCollisionBlockCache: CameraCollisionBlockCache
++@@ -999,9 +997,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++ 
++   moonPhaseUpdated?(phase: number): void
++ 
++-  /** Called when day-cycle sky-light bucket changes; Three.js overrides to remesh. */
++-  protected onDayCycleSkyLightChanged?(_skyLight: number): void
++-
++   biomeUpdated?(biome: any): void
++ 
++   biomeReset?(): void
++@@ -1091,8 +1086,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++   }
++ 
++   getMesherConfig(): MesherConfig {
++-    const timeOfDay = this.timeOfTheDay
++-    const skyLight = timeOfDay < 0 || timeOfDay > 24_000 ? 15 : calculateSkyLightSimple(timeOfDay)
+++    // a section without light data is open sky: level 15, the time of day darkens it in the lightmap (lib/lightmap.ts)
+++    const skyLight = 15
++     return {
++       version: this.version,
++       enableLighting: this.worldRendererConfig.enableLighting,
++@@ -1532,14 +1527,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++         this.timeUpdated?.(timeOfDay)
++ 
++         this.timeOfTheDay = timeOfDay
++-
++-        const skyLight = timeOfDay < 0 || timeOfDay > 24_000 ? 15 : calculateSkyLightSimple(timeOfDay)
++-        if (this.lastMesherSkyLight === skyLight) return
++-        this.lastMesherSkyLight = skyLight
++-        if (this.workers.length > 0) {
++-          this.sendWorkers({ config: { skyLight } } as WorkerSend)
++-        }
++-        this.onDayCycleSkyLightChanged?.(skyLight)
++       },
++       signal
++     )
++diff --git a/src/lighting/cache/rendererLightCache.test.ts b/src/lighting/cache/rendererLightCache.test.ts
++index 8bb2b8f82a907a353cc833cf171e84e3e829e33e..9c640a878b0a0dff324b78a9bdaae27f45d3e761 100644
++--- a/src/lighting/cache/rendererLightCache.test.ts
+++++ b/src/lighting/cache/rendererLightCache.test.ts
++@@ -46,15 +46,15 @@ describe('RendererLightCache', () => {
++     expect(cache.getLight(8, 64, 8)).toEqual({ block: 0, sky: 1 })
++   })
++ 
++-  it('applies +2 floor for a present raw-zero section and clamps at 15', () => {
+++  it('gives the exact levels of a present section (entities are lit at their eye light, as vanilla)', () => {
++     const cache = new RendererLightCache(VERSION)
++     cache.setWorldBounds(0, 256)
++     cache.ingestColumn(0, 0, makePresentZeroSection().toJson())
++-    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(2 / 15, 5)
++-    expect(cache.getLight(8, 64, 8).sky).toBeCloseTo(2 / 15, 5)
+++    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(0, 5)
+++    expect(cache.getLight(8, 64, 8).sky).toBeCloseTo(0, 5)
++ 
++     cache.ingestColumn(0, 0, makeLitBlock(14, 14).toJson())
++-    expect(cache.getLight(8, 64, 8)).toEqual({ block: 1, sky: 1 })
+++    expect(cache.getLight(8, 64, 8)).toEqual({ block: 14 / 15, sky: 14 / 15 })
++   })
++ 
++   it('reads packed channels at negative chunk coordinates', () => {
++@@ -62,8 +62,8 @@ describe('RendererLightCache', () => {
++     cache.setWorldBounds(0, 256)
++     cache.ingestColumn(-16, -16, makeLitBlock(13, 4, 15, 64, 15).toJson())
++     const light = cache.getLight(-1, 64, -1)
++-    expect(light.block).toBeCloseTo(15 / 15, 5)
++-    expect(light.sky).toBeCloseTo(6 / 15, 5)
+++    expect(light.block).toBeCloseTo(13 / 15, 5)
+++    expect(light.sky).toBeCloseTo(4 / 15, 5)
++   })
++ 
++   it('does not bump column revision on identical re-ingest', () => {
++@@ -85,7 +85,7 @@ describe('RendererLightCache', () => {
++     const second = cache.ingestColumn(0, 0, makeLitBlock(12, 0).toJson())
++     expect(second.changed).toBe(true)
++     expect(second.revision).toBeGreaterThan(first.revision)
++-    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(14 / 15, 5)
+++    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(12 / 15, 5)
++ 
++     const globalBefore = cache.getGlobalRevision()
++     cache.removeColumn(0, 0)
++@@ -111,7 +111,7 @@ describe('RendererLightCache', () => {
++     const failed = cache.ingestColumn(0, 0, { not: 'a-chunk' })
++     expect(failed.changed).toBe(false)
++     expect(failed.revision).toBe(ok.revision)
++-    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(10 / 15, 5)
+++    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(8 / 15, 5)
++   })
++ 
++   it('clear and bounds change drop light and bump the global revision', () => {
++@@ -151,9 +151,9 @@ describe('RendererLightCache 1.18+', () => {
++     cache.setWorldBounds(MIN_Y, WORLD_HEIGHT)
++     cache.ingestColumn(0, 0, make118LitBlock(11, 3).toJson())
++     const light = cache.getLight(8, -60, 8)
++-    expect(light.block).toBeCloseTo(13 / 15, 5)
++-    expect(light.sky).toBeCloseTo(5 / 15, 5)
++-    expect(cache.getLight(8, -64, 8).block).toBeGreaterThan(0)
+++    expect(light.block).toBeCloseTo(11 / 15, 5)
+++    expect(light.sky).toBeCloseTo(3 / 15, 5)
+++    expect(cache.getRawLight(8, -64, 8)).toBeDefined()
++   })
++ 
++   it('stores published packed light, skips identical republishing and keeps sky on block-only publications', () => {
++diff --git a/src/lighting/cache/rendererLightCache.ts b/src/lighting/cache/rendererLightCache.ts
++index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a7c011136 100644
++--- a/src/lighting/cache/rendererLightCache.ts
+++++ b/src/lighting/cache/rendererLightCache.ts
++@@ -13,7 +13,8 @@ const alignSection = (coord: number) => Math.floor(coord / 16) * 16
++ const localCoord = (coord: number) => ((coord % 16) + 16) % 16
++ const blockIndex = (lx: number, ly: number, lz: number) => lx + lz * 16 + ly * 256
++ 
++-const channelNorm = (raw: number) => Math.min(15, raw + 2) / 15
+++/** level / 15: entities are lit at their eye's exact light levels, as vanilla (EntityRenderer.getPackedLightCoords) */
+++const channelNorm = (raw: number) => Math.min(15, raw) / 15
++ 
++ const getLightSectionIndex = (y: number, minY = 0) => Math.floor((y - minY) / 16) + 1
++ 
++diff --git a/src/lighting/entity/entityLightController.test.ts b/src/lighting/entity/entityLightController.test.ts
++index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd9686d77a 100644
++--- a/src/lighting/entity/entityLightController.test.ts
+++++ b/src/lighting/entity/entityLightController.test.ts
++@@ -1,23 +1,28 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
++ import * as THREE from 'three'
++-import { blockEntityBrightness, DEFAULT_LIGHTMAP_PARAMS } from '../../lib/blockEntityLighting'
+++import { Lightmap, defaultLightmapParams, dimensionLight, lightmapEnvironment } from '../../lib/lightmap'
++ import { EntityLightController, entityProbeBlock, resolveEntityLightOverride } from './entityLightController'
++ 
++-const nightSky = 4 / 15
+++/** the colour of the test's lightmap at light levels 0..1 */
+++const lit = (lightmap: Lightmap, block: number, sky: number) => lightmap.sample(block, sky)
+++
+++const midnight = () => ({
+++  ...defaultLightmapParams(),
+++  ...lightmapEnvironment({ dimension: dimensionLight('overworld'), timeOfDay: 18_000, rainLevel: 0, thunderLevel: 0, skyFlash: false, endFlashIntensity: 0, bossFog: false })
+++})
++ 
++ function makeController(
++   getLight: (x: number, y: number, z: number) => { block: number; sky: number } = () => ({ block: 0, sky: 1 }),
++   extras: Partial<ConstructorParameters<typeof EntityLightController>[0]> = {}
++ ) {
++-  let skyLevel = 1
+++  const lightmap = new Lightmap()
++   let lightingEnabled = true
++   let globalRevision = 1
++   const columnRevisions = new Map<string, number>([['0,0', 1]])
++   const controller = new EntityLightController({
++     getLight,
++-    getSkyLevel: () => skyLevel,
++-    getLightmapParams: () => DEFAULT_LIGHTMAP_PARAMS,
+++    getLightmap: () => lightmap,
++     getColumnRevision: (cx, cz) => columnRevisions.get(`${cx},${cz}`),
++     getGlobalRevision: () => globalRevision,
++     lightingEnabled: () => lightingEnabled,
++@@ -25,9 +30,10 @@ function makeController(
++   })
++   return {
++     controller,
++-    setSkyLevel: (value: number) => {
++-      skyLevel = value
++-      controller.setSkyLevel(value)
+++    lightmap,
+++    toMidnight: () => {
+++      lightmap.update(midnight())
+++      controller.onLightmapChanged()
++     },
++     setLightingEnabled: (value: boolean) => {
++       lightingEnabled = value
++@@ -58,7 +64,7 @@ describe('resolveEntityLightOverride', () => {
++ 
++ describe('EntityLightController', () => {
++   it('multiplies immutable base tint and is idempotent', () => {
++-    const { controller } = makeController(() => ({ block: 0, sky: 1 }))
+++    const { controller, lightmap } = makeController(() => ({ block: 0.4, sky: 0.6 }))
++     const material = new THREE.MeshLambertMaterial({ color: 0xb5_6d_51 })
++     const mesh = new THREE.Mesh(new THREE.BoxGeometry(), material)
++     const root = new THREE.Group()
++@@ -66,17 +72,17 @@ describe('EntityLightController', () => {
++     const base = material.color.clone()
++     controller.register(root, { eyeHeight: 1.62 })
++     controller.update(root, { x: 8, y: 64, z: 8 })
++-    const brightness = blockEntityBrightness(0, 1, 1)
++-    expect(material.color.r).toBeCloseTo(base.r * brightness, 5)
++-    expect(material.color.g).toBeCloseTo(base.g * brightness, 5)
++-    expect(material.color.b).toBeCloseTo(base.b * brightness, 5)
+++    const light = { ...lit(lightmap, 0.4, 0.6) }
+++    expect(material.color.r).toBeCloseTo(base.r * light.r, 5)
+++    expect(material.color.g).toBeCloseTo(base.g * light.g, 5)
+++    expect(material.color.b).toBeCloseTo(base.b * light.b, 5)
++     controller.update(root, { x: 8, y: 64, z: 8 })
++-    expect(material.color.r).toBeCloseTo(base.r * brightness, 5)
+++    expect(material.color.r).toBeCloseTo(base.r * light.r, 5)
++   })
++ 
++   it('clones a shared material and leaves the original fullbright', () => {
++     const shared = new THREE.MeshBasicMaterial({ color: 0xff_00_00 })
++-    const { controller } = makeController(() => ({ block: 0, sky: 0 }))
+++    const { controller, lightmap } = makeController(() => ({ block: 0, sky: 0 }))
++     const mesh = new THREE.Mesh(new THREE.BoxGeometry(), shared)
++     const root = new THREE.Group()
++     root.add(mesh)
++@@ -84,13 +90,12 @@ describe('EntityLightController', () => {
++     controller.update(root, { x: 1, y: 64, z: 1 })
++     expect(shared.color.getHex()).toBe(0xff_00_00)
++     expect(mesh.material).not.toBe(shared)
++-    const brightness = blockEntityBrightness(0, 0, 1)
++-    expect((mesh.material as THREE.MeshBasicMaterial).color.r).toBeCloseTo(1 * brightness, 5)
+++    expect((mesh.material as THREE.MeshBasicMaterial).color.r).toBeCloseTo(lit(lightmap, 0, 0).r, 5)
++   })
++ 
++   it('keeps two roots independent and skips debug helpers', () => {
++     let sample = { block: 1, sky: 1 }
++-    const { controller } = makeController(() => sample)
+++    const { controller, lightmap } = makeController(() => sample)
++     const brightMat = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
++     const darkMat = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
++     const debugMat = new THREE.MeshBasicMaterial({ color: 0x00_ff_00 })
++@@ -107,12 +112,12 @@ describe('EntityLightController', () => {
++     sample = { block: 0, sky: 0 }
++     controller.update(dark, { x: 20, y: 64, z: 20 })
++     expect(brightMat.color.r).toBeCloseTo(1, 5)
++-    expect(darkMat.color.r).toBeCloseTo(blockEntityBrightness(0, 0, 1), 5)
+++    expect(darkMat.color.r).toBeCloseTo(lit(lightmap, 0, 0).r, 5)
++     expect(debugMat.color.getHex()).toBe(0x00_ff_00)
++   })
++ 
++   it('updates existing entities across entity/world lighting toggles without tint accumulation', () => {
++-    const { controller, setLightingEnabled } = makeController(() => ({ block: 0, sky: 0 }))
+++    const { controller, lightmap, setLightingEnabled } = makeController(() => ({ block: 0, sky: 0 }))
++     const material = new THREE.MeshBasicMaterial({ color: 0xb5_6d_51 })
++     const base = material.color.clone()
++     const root = new THREE.Group()
++@@ -127,10 +132,10 @@ describe('EntityLightController', () => {
++ 
++     setLightingEnabled(true)
++     controller.update(root, { x: 8, y: 64, z: 8 })
++-    const dim = blockEntityBrightness(0, 0, 1)
++-    expect(material.color.r).toBeCloseTo(base.r * dim, 5)
++-    expect(material.color.g).toBeCloseTo(base.g * dim, 5)
++-    expect(material.color.b).toBeCloseTo(base.b * dim, 5)
+++    const dim = { ...lit(lightmap, 0, 0) }
+++    expect(material.color.r).toBeCloseTo(base.r * dim.r, 5)
+++    expect(material.color.g).toBeCloseTo(base.g * dim.g, 5)
+++    expect(material.color.b).toBeCloseTo(base.b * dim.b, 5)
++ 
++     setLightingEnabled(false)
++     controller.update(root, { x: 8, y: 64, z: 8 })
++@@ -139,15 +144,19 @@ describe('EntityLightController', () => {
++     expect(material.color.b).toBeCloseTo(base.b, 5)
++   })
++ 
++-  it('refreshes on sky change and stays fullbright when lighting is disabled', () => {
++-    const { controller, setSkyLevel, setLightingEnabled } = makeController(() => ({ block: 0, sky: 1 }))
+++  it('takes the new lightmap (night: dim and bluish) and stays fullbright when lighting is disabled', () => {
+++    const { controller, lightmap, toMidnight, setLightingEnabled } = makeController(() => ({ block: 0, sky: 1 }))
++     const material = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
++     const root = new THREE.Group()
++     root.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
++     controller.register(root, { eyeHeight: 0 })
++     controller.update(root, { x: 8, y: 64, z: 8 })
++-    setSkyLevel(nightSky)
++-    expect(material.color.r).toBeCloseTo(blockEntityBrightness(0, 1, nightSky), 5)
+++    expect(material.color.r).toBeCloseTo(1, 5)
+++    toMidnight()
+++    const night = lit(lightmap, 0, 1)
+++    expect(material.color.r).toBeCloseTo(night.r, 5)
+++    expect(material.color.b).toBeCloseTo(night.b, 5)
+++    expect(material.color.r).toBeLessThan(material.color.b)
++     setLightingEnabled(false)
++     controller.update(root, { x: 8, y: 64, z: 8 })
++     expect(material.color.r).toBeCloseTo(1, 5)
++@@ -155,7 +164,7 @@ describe('EntityLightController', () => {
++ 
++   it('resamples a stationary root when the column revision changes', () => {
++     let sample = { block: 1, sky: 1 }
++-    const { controller, bumpColumn } = makeController(() => sample)
+++    const { controller, lightmap, bumpColumn } = makeController(() => sample)
++     const material = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
++     const root = new THREE.Group()
++     root.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
++@@ -167,7 +176,7 @@ describe('EntityLightController', () => {
++     expect(material.color.r).toBeCloseTo(1, 5)
++     bumpColumn()
++     controller.update(root, { x: 8, y: 64, z: 8 })
++-    expect(material.color.r).toBeCloseTo(blockEntityBrightness(0, 0, 1), 5)
+++    expect(material.color.r).toBeCloseTo(lit(lightmap, 0, 0).r, 5)
++   })
++ 
++   it('does not resample when only a distant column revision changes', () => {
++@@ -186,21 +195,21 @@ describe('EntityLightController', () => {
++   })
++ 
++   it('adopts an authored material retint after invalidation', () => {
++-    const { controller } = makeController(() => ({ block: 0, sky: 0 }))
+++    const { controller, lightmap } = makeController(() => ({ block: 0, sky: 0 }))
++     const material = new THREE.MeshBasicMaterial({ color: 0xb5_6d_51 })
++     const mesh = new THREE.Mesh(new THREE.BoxGeometry(), material)
++     const root = new THREE.Group()
++     root.add(mesh)
++     controller.register(root, { eyeHeight: 0 })
++     controller.update(root, { x: 8, y: 64, z: 8 })
++-    const brightness = blockEntityBrightness(0, 0, 1)
+++    const light = { ...lit(lightmap, 0, 0) }
++     const brown = new THREE.Color(0xb5_6d_51)
++-    expect(material.color.r).toBeCloseTo(brown.r * brightness, 5)
+++    expect(material.color.r).toBeCloseTo(brown.r * light.r, 5)
++     material.color.setHex(0x00_ff_00)
++     controller.invalidateMaterials(root)
++     controller.update(root, { x: 8, y: 64, z: 8 })
++     expect(material.color.r).toBeCloseTo(0, 5)
++-    expect(material.color.g).toBeCloseTo(brightness, 5)
+++    expect(material.color.g).toBeCloseTo(light.g, 5)
++     expect(material.color.b).toBeCloseTo(0, 5)
++   })
++ 
++diff --git a/src/lighting/entity/entityLightController.ts b/src/lighting/entity/entityLightController.ts
++index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..83119ed937b5181cc83b5f189170e1b390cc5925 100644
++--- a/src/lighting/entity/entityLightController.ts
+++++ b/src/lighting/entity/entityLightController.ts
++@@ -1,6 +1,6 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++-import { blockEntityBrightness, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from '../../lib/blockEntityLighting'
+++import type { Lightmap } from '../../lib/lightmap'
++ 
++ export type EntityLightOverride = 'normal' | 'fullbright'
++ 
++@@ -14,8 +14,8 @@ export type EntityLightMeta = {
++ 
++ export type EntityLightSampler = {
++   getLight: (x: number, y: number, z: number) => { block: number; sky: number }
++-  getSkyLevel: () => number
++-  getLightmapParams: () => BlockLightmapParams
+++  /** the world's lightmap: an entity's colour is the lightmap's at its eye's light levels (vanilla entity.vsh) */
+++  getLightmap: () => Lightmap | undefined
++   getColumnRevision: (chunkX: number, chunkZ: number) => number | undefined
++   getGlobalRevision: () => number
++   lightingEnabled: () => boolean
++@@ -33,6 +33,8 @@ type ControlledMaterial = {
++   base: THREE.Color
++ }
++ 
+++type LightColor = { r: number; g: number; b: number }
+++
++ type TrackedRoot = {
++   meta: EntityLightMeta
++   override: EntityLightOverride
++@@ -42,10 +44,10 @@ type TrackedRoot = {
++   lastProbe?: { x: number; y: number; z: number }
++   lastColumnRevision?: number
++   lastGlobalRevision?: number
++-  lastSkyLevel?: number
++-  lastLightmapParams?: BlockLightmapParams
+++  lastLightmapRevision?: number
++   lastLightingEnabled?: boolean
++-  lastBrightness?: number
+++  /** the light colour last applied, so a lightmap change that leaves it alone costs nothing */
+++  lastLight?: LightColor
++ }
++ 
++ const alignColumn = (coord: number) => Math.floor(coord / 16) * 16
++@@ -112,36 +114,21 @@ const resolveBaseColor = (material: ColorBearingMaterial, flashing: boolean): TH
++   return base
++ }
++ 
++-const applyBrightnessToMaterial = (entry: ControlledMaterial, brightness: number) => {
++-  entry.material.color.setRGB(entry.base.r * brightness, entry.base.g * brightness, entry.base.b * brightness)
+++const applyLightToMaterial = (entry: ControlledMaterial, light: LightColor) => {
+++  entry.material.color.setRGB(entry.base.r * light.r, entry.base.g * light.g, entry.base.b * light.b)
++   storeLastApplied(entry.material, entry.material.color)
++ }
++ 
++-const lightmapParamsEqual = (a?: BlockLightmapParams, b?: BlockLightmapParams) =>
++-  a === b ||
++-  (!!a &&
++-    !!b &&
++-    (a.curve ?? DEFAULT_LIGHTMAP_PARAMS.curve) === (b.curve ?? DEFAULT_LIGHTMAP_PARAMS.curve) &&
++-    (a.minBrightness ?? DEFAULT_LIGHTMAP_PARAMS.minBrightness) === (b.minBrightness ?? DEFAULT_LIGHTMAP_PARAMS.minBrightness) &&
++-    (a.gamma ?? DEFAULT_LIGHTMAP_PARAMS.gamma) === (b.gamma ?? DEFAULT_LIGHTMAP_PARAMS.gamma))
+++const FULL_LIGHT: LightColor = { r: 1, g: 1, b: 1 }
++ 
++ export class EntityLightController {
++   private readonly roots = new Map<THREE.Object3D, TrackedRoot>()
++-  private skyLevel = 1
++-  private lightmapParams: BlockLightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS }
++-
++-  constructor(private readonly sampler: EntityLightSampler) {
++-    this.skyLevel = sampler.getSkyLevel()
++-    this.lightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS, ...sampler.getLightmapParams() }
++-  }
+++  private readonly light: LightColor = { r: 1, g: 1, b: 1 }
++ 
++-  setSkyLevel(value: number) {
++-    this.skyLevel = value
++-    this.refreshAll()
++-  }
+++  constructor(private readonly sampler: EntityLightSampler) {}
++ 
++-  setLightmapParams(params: BlockLightmapParams) {
++-    this.lightmapParams = { ...this.lightmapParams, ...params }
+++  /** The lightmap changed: every tracked root takes its new colour at its last probe. */
+++  onLightmapChanged() {
++     this.refreshAll()
++   }
++ 
++@@ -226,8 +213,7 @@ export class EntityLightController {
++     const probe = entityProbeBlock(worldPos, resolveEntityEyeHeight(tracked.meta))
++     const columnRevision = this.sampler.getColumnRevision(alignColumn(probe.x), alignColumn(probe.z))
++     const globalRevision = this.sampler.getGlobalRevision()
++-    const skyLevel = this.skyLevel
++-    const lightmapParams = this.lightmapParams
+++    const lightmapRevision = this.sampler.getLightmap()?.revision
++ 
++     const unchanged =
++       tracked.lastProbe &&
++@@ -236,25 +222,23 @@ export class EntityLightController {
++       tracked.lastProbe.z === probe.z &&
++       tracked.lastColumnRevision === columnRevision &&
++       tracked.lastGlobalRevision === globalRevision &&
++-      tracked.lastSkyLevel === skyLevel &&
++-      tracked.lastLightingEnabled === lightingEnabled &&
++-      lightmapParamsEqual(tracked.lastLightmapParams, lightmapParams)
+++      tracked.lastLightmapRevision === lightmapRevision &&
+++      tracked.lastLightingEnabled === lightingEnabled
++ 
++     if (unchanged && !materialsWereDirty) return
++ 
++     tracked.lastProbe = probe
++     tracked.lastColumnRevision = columnRevision
++     tracked.lastGlobalRevision = globalRevision
++-    tracked.lastSkyLevel = skyLevel
++-    tracked.lastLightmapParams = lightmapParams
+++    tracked.lastLightmapRevision = lightmapRevision
++     tracked.lastLightingEnabled = lightingEnabled
++ 
++     if (tracked.flashing) return
++ 
++-    const brightness = this.computeBrightness(tracked, probe, lightingEnabled)
++-    tracked.lastBrightness = brightness
+++    const light = this.computeLight(tracked, probe, lightingEnabled)
+++    tracked.lastLight = { r: light.r, g: light.g, b: light.b }
++     for (const entry of tracked.materials) {
++-      applyBrightnessToMaterial(entry, brightness)
+++      applyLightToMaterial(entry, light)
++     }
++   }
++ 
++@@ -264,28 +248,27 @@ export class EntityLightController {
++         tracked.lastProbe = undefined
++         continue
++       }
+++      if (!tracked.lastProbe) continue
++       const lightingEnabled = this.sampler.lightingEnabled()
++-      const probe = tracked.lastProbe ?? { x: 0, y: 0, z: 0 }
++-      const brightness = tracked.lastProbe ? this.computeBrightness(tracked, probe, lightingEnabled) : undefined
++-      if (brightness === undefined) {
++-        tracked.lastProbe = undefined
++-        continue
++-      }
++-      tracked.lastSkyLevel = this.skyLevel
++-      tracked.lastLightmapParams = this.lightmapParams
+++      const light = this.computeLight(tracked, tracked.lastProbe, lightingEnabled)
+++      tracked.lastLightmapRevision = this.sampler.getLightmap()?.revision
++       tracked.lastLightingEnabled = lightingEnabled
++-      tracked.lastBrightness = brightness
+++      const last = tracked.lastLight
+++      if (last && last.r === light.r && last.g === light.g && last.b === light.b) continue
+++      tracked.lastLight = { r: light.r, g: light.g, b: light.b }
++       for (const entry of tracked.materials) {
++-        applyBrightnessToMaterial(entry, brightness)
+++        applyLightToMaterial(entry, light)
++       }
++       void root
++     }
++   }
++ 
++-  private computeBrightness(tracked: TrackedRoot, probe: { x: number; y: number; z: number }, lightingEnabled: boolean) {
++-    if (!lightingEnabled || tracked.override === 'fullbright') return 1
+++  /** The lightmap's colour at the probe's light levels (fullbright: white). Shared object, use before the next call. */
+++  private computeLight(tracked: TrackedRoot, probe: { x: number; y: number; z: number }, lightingEnabled: boolean): LightColor {
+++    const lightmap = this.sampler.getLightmap()
+++    if (!lightingEnabled || tracked.override === 'fullbright' || !lightmap) return FULL_LIGHT
++     const sample = this.sampler.getLight(probe.x, probe.y, probe.z)
++-    return blockEntityBrightness(sample.block, sample.sky, this.skyLevel, this.lightmapParams)
+++    return lightmap.sample(sample.block, sample.sky, this.light)
++   }
++ 
++   private discoverMaterials(root: THREE.Object3D, tracked: TrackedRoot, sharedMaterials?: Set<THREE.Material>) {
++diff --git a/src/lighting/lightingDebugInfo.test.ts b/src/lighting/lightingDebugInfo.test.ts
++index a6b0be32b385655ec9fb35bf4baa63815c514df5..a55cd8c17a9145bb78aa8a3a7d2ed0f60b01b45f 100644
++--- a/src/lighting/lightingDebugInfo.test.ts
+++++ b/src/lighting/lightingDebugInfo.test.ts
++@@ -48,8 +48,8 @@ describe('RendererLightCache.getRawLight', () => {
++     cache.ingestPackedSections([{ sx: 0, sy: 64, sz: 0, blockLight, skyLight }])
++     expect(cache.getRawLight(1, 66, 3)).toEqual({ block: 14, sky: 3 })
++     expect(cache.getRawLight(0, 66, 3)).toEqual({ block: 0, sky: 0 })
++-    // `getLight` is lifted for display ((raw + 2) / 15), which is not what F3 should print
++-    expect(cache.getLight(1, 66, 3).sky).toBeCloseTo(5 / 15)
+++    // `getLight` is normalised (raw / 15), which is not what F3 should print
+++    expect(cache.getLight(1, 66, 3).sky).toBeCloseTo(3 / 15)
++     expect(cache.getRawLight(1, 300, 3)).toBeUndefined()
++   })
++ })
++diff --git a/src/lighting/owner/clientLightOwner.test.ts b/src/lighting/owner/clientLightOwner.test.ts
++index 8d0cf34a4053a55a0324a39dbb357e1ea380db8f..6b6e393db610db35cfc993b55f0a27e8cb3f5465 100644
++--- a/src/lighting/owner/clientLightOwner.test.ts
+++++ b/src/lighting/owner/clientLightOwner.test.ts
++@@ -388,8 +388,8 @@ describe('apply publication → cache + dirty mesh + worker fan-out', () => {
++     const result = applyOwnerPublicationToRenderer(cache, pub, { acceptedGeneration: 1, lastVersion: 0 }, 'section-index')
++     expect(result.applied).toBe(true)
++     expect(result.lastVersion).toBe(3)
++-    expect(cache.getLight(0, 64, 0).block).toBeCloseTo(11 / 15, 5)
++-    expect(cache.getLight(0, 64, 0).sky).toBeCloseTo(4 / 15, 5)
+++    expect(cache.getLight(0, 64, 0).block).toBeCloseTo(9 / 15, 5)
+++    expect(cache.getLight(0, 64, 0).sky).toBeCloseTo(2 / 15, 5)
++     expect(result.dirtyMeshSections.some(s => s.sx === 0 && s.sy === 64 && s.sz === 0)).toBe(true)
++     expect(result.dirtyMeshSections.some(s => s.sx === 16 && s.sy === 64 && s.sz === 0)).toBe(true)
++     expect(result.workerMessage?.type).toBe('applyOwnerLightPublication')
++@@ -459,7 +459,7 @@ describe('flag-on in-process host: load / setBlock / unload → publication →
++     expect(cache.getLight(8, 64, 8).block).toBeGreaterThan(0.5)
++     host.pushEvent(blockChangeEvent(8, 64, 8, 0))
++     await host.stepUntilIdle(32)
++-    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(2 / 15, 5)
+++    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(0, 5)
++     host.pushEvent(eventsFromColumnUnload(0, 0))
++     await host.stepUntilIdle(16)
++   })
++diff --git a/src/lighting/owner/lightOwnerHost.test.ts b/src/lighting/owner/lightOwnerHost.test.ts
++index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c5480c4d0 100644
++--- a/src/lighting/owner/lightOwnerHost.test.ts
+++++ b/src/lighting/owner/lightOwnerHost.test.ts
++@@ -19,8 +19,8 @@ describe('LightOwnerHost publications', () => {
++     }
++     const result = applyLightPublication(cache, pub, { acceptedGeneration: 1, lastVersion: 0 })
++     expect(result.applied).toBe(true)
++-    expect(cache.getLight(0, 64, 0).block).toBeCloseTo(11 / 15, 5)
++-    expect(cache.getLight(0, 64, 0).sky).toBeCloseTo(2 / 15, 5)
+++    expect(cache.getLight(0, 64, 0).block).toBeCloseTo(9 / 15, 5)
+++    expect(cache.getLight(0, 64, 0).sky).toBeCloseTo(0, 5)
++   })
++ 
++   it('discards a stale publication version', () => {
++@@ -51,7 +51,7 @@ describe('LightOwnerHost publications', () => {
++     host.pushEvent({ type: 'blockChange', x: 8, y: 64, z: 8, stateId: 0 })
++     const second = await host.stepUntilIdle(16)
++     expect(second?.publicationVersion).toBeGreaterThan(first!.publicationVersion)
++-    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(2 / 15, 5)
+++    expect(cache.getLight(8, 64, 8).block).toBeCloseTo(0, 5)
++   })
++ 
++   it('publishes sky so an opaque roof darkens the column', async () => {
++@@ -73,6 +73,6 @@ describe('LightOwnerHost publications', () => {
++     }
++     await host.stepUntilIdle(64)
++     expect(cache.getLight(8, 251, 8).sky).toBeCloseTo(1, 5)
++-    expect(cache.getLight(8, 249, 8).sky).toBeCloseTo(2 / 15, 5)
+++    expect(cache.getLight(8, 249, 8).sky).toBeCloseTo(0, 5)
++   })
++ })
++diff --git a/src/lighting/owner/updateLight1171OwnerPath.test.ts b/src/lighting/owner/updateLight1171OwnerPath.test.ts
++index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd0f685940 100644
++--- a/src/lighting/owner/updateLight1171OwnerPath.test.ts
+++++ b/src/lighting/owner/updateLight1171OwnerPath.test.ts
++@@ -62,7 +62,7 @@ describe('1.17.1 fixture owner path (scenario б)', () => {
++       },
++       { acceptedGeneration: 1, lastVersion: 0 }
++     )
++-    expect(cache.getLight(112, 96, 0).block).toBeCloseTo(9 / 15, 5)
++-    expect(cache.getLight(112, 0, 0).block).toBeCloseTo(2 / 15, 5)
+++    expect(cache.getLight(112, 96, 0).block).toBeCloseTo(7 / 15, 5)
+++    expect(cache.getLight(112, 0, 0).block).toBeCloseTo(0, 5)
++   })
++ })
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..ab49b2ceba2cfeb1ab64df65157eeb69a93bee1e 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..747ed0baf6343081c3d2b2edea1500075b0b4adf 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+-@@ -57,6 +57,8 @@ export const getInitialPlayerState = () =>
++@@ -57,7 +57,24 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+ +    /** The dimension's sky and fog (lib/skyEnvironment.ts), from login/respawn and the dimension type registry */
+ +    skyEnvironment: undefined as import('../lib/skyEnvironment').DimensionSky | undefined,
+      lightingDisabled: false,
+++    /** Lightmap inputs (lib/lightmap.ts), filled by the client (src/mineflayer/lightmapInputs.ts). Dimension type name. */
+++    dimension: 'overworld' as string,
+++    /** Level rain and thunder levels, 0..1 (thunder before vanilla multiplies it by the rain) */
+++    rainLevel: 0,
+++    thunderLevel: 0,
+++    /** a lightning bolt flashes the sky (ClientLevel.skyFlashTime > 0) */
+++    skyFlash: false,
+++    /** night vision (or conduit power under water) intensity, flicker included, 0..1 */
+++    nightVision: 0,
+++    /** the Darkness effect's blend factor, 0..1 */
+++    darknessFactor: 0,
+++    /** a boss bar's darkening of the world (GameRenderer.bossOverlayWorldDarkening), 0..1 */
+++    bossDarkening: 0,
+++    /** a boss bar creates world fog */
+++    bossFog: false,
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
++     heldItemOff: undefined as HandItemBlock | undefined,
++diff --git a/src/three/bannerRenderer.ts b/src/three/bannerRenderer.ts
++index 6c8c569144c2c5071b9e2e21373524968987ca0a..998ff20dedefa40646a833c94b29fa56575f2a30 100644
++--- a/src/three/bannerRenderer.ts
+++++ b/src/three/bannerRenderer.ts
++@@ -3,6 +3,7 @@ import * as THREE from 'three'
++ import { Vec3 } from 'vec3'
++ import { createCanvas } from '../lib/utils'
++ import { tintBannerMaterial } from '../lib/blockEntityLightRegistry'
+++import type { Lightmap } from '../lib/lightmap'
++ import type { WorldRendererThree } from './worldRendererThree'
++ 
++ type BannerBlockEntity = {
++@@ -211,7 +212,7 @@ export function createBannerMesh(
++   texture: THREE.Texture,
++   blockLightNorm = 0,
++   skyLightNorm = 1,
++-  skyLevel = 1
+++  lightmap?: Lightmap
++ ): THREE.Group & { bannerTexture?: THREE.Texture; bannerMaterial?: THREE.MeshBasicMaterial } {
++   const bannerWidth = 13.6 / 16
++   const bannerHeight = 28 / 16
++@@ -234,7 +235,7 @@ export function createBannerMesh(
++   }
++ 
++   const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true })
++-  tintBannerMaterial(material, blockLightNorm, skyLightNorm, skyLevel)
+++  tintBannerMaterial(material, blockLightNorm, skyLightNorm, lightmap)
++   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bannerWidth, bannerHeight), material)
++   mesh.renderOrder = 999
++ 
++diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
++index a660b3d0af893a2ac119c117db40f67efce68c6c..5e9368eda646fbaae64f95724737028e3cb2dfae 100644
++--- a/src/three/chunkMeshManager.ts
+++++ b/src/three/chunkMeshManager.ts
++@@ -4,22 +4,13 @@ import * as nbt from 'prismarine-nbt'
++ import { Vec3 } from 'vec3'
++ import { MesherGeometryOutput } from '../mesher-shared/shared'
++ import { getShaderCubeResources } from '../wasm-mesher/bridge/shaderCubeBridge'
++-import {
++-  createCubeBlockMaterial,
++-  computeSectionOriginRel,
++-  setCubeSkyLevel,
++-  setCubeShadingTheme,
++-  setCubeLightmapParams,
++-  type BlockLightmapParams
++-} from './shaders/cubeBlockShader'
+++import { createCubeBlockMaterial, computeSectionOriginRel, setCubeShadingTheme } from './shaders/cubeBlockShader'
++ import {
++   computeCameraRelativeUniforms,
++   createGlobalLegacyBlendMaterial,
++   createGlobalLegacyBlockMaterial,
++   createLegacyBlockMaterial,
++   setLegacyCameraOrigin,
++-  setLegacySkyLevel,
++-  setLegacyLightmapParams,
++   type RenderOrigin
++ } from './shaders/legacyBlockShader'
++ import { sectionBoxInFrustum, setupLegacySectionMatrix, updateLegacySectionCullState } from './legacySectionCull'
++@@ -34,6 +25,7 @@ import { disposeObject } from './threeJsUtils'
++ import { getBannerTexture, createBannerMesh, releaseBannerTexture } from './bannerRenderer'
++ import { getSignTexture, releaseSignTexture, disposeAllSignTextures } from './signTextureCache'
++ import { BlockEntityLightRegistry } from '../lib/blockEntityLightRegistry'
+++import { setMaterialLightmap, type Lightmap } from '../lib/lightmap'
++ import { isClientLightTraceEnabled, recordClientLightTraceGpuSample } from '../lighting/debug/clientLightTrace'
++ import { SectionOcclusionCull, hsvToRgb } from './occlusion/sectionOcclusionCull'
++ import { SectionFadePass } from './sectionFadePass'
++@@ -208,6 +200,7 @@ export class ChunkMeshManager {
++   ) {
++     this.updateViewDistance(viewDistance)
++     this.signHeadsRenderer = new SignHeadsRenderer(worldRenderer)
+++    this.blockEntityLightRegistry.setLightmap(worldRenderer.lightmap)
++ 
++     this.initializePool()
++   }
++@@ -250,6 +243,7 @@ export class ChunkMeshManager {
++     if (!mat) return
++     const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
++     mat.uniforms.u_atlas.value = atlas
+++    setMaterialLightmap(mat, this.lightmapTexture())
++     const resources = getShaderCubeResources()
++     if (!resources) return
++     const { tintPalette } = resources
++@@ -263,37 +257,32 @@ export class ChunkMeshManager {
++ 
++   syncLegacyShaderUniforms(): void {
++     const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+++    const lightmap = this.lightmapTexture()
++     if (this.legacyShaderMaterial) {
++       this.legacyShaderMaterial.uniforms.u_atlas.value = atlas
+++      setMaterialLightmap(this.legacyShaderMaterial, lightmap)
++       this.legacyShaderMaterial.needsUpdate = true
++     }
++     if (this.globalLegacyShaderMaterial) {
++       this.globalLegacyShaderMaterial.uniforms.u_atlas.value = atlas
+++      setMaterialLightmap(this.globalLegacyShaderMaterial, lightmap)
++       this.globalLegacyShaderMaterial.needsUpdate = true
++     }
++     if (this.globalLegacyBlendShaderMaterial) {
++       this.globalLegacyBlendShaderMaterial.uniforms.u_atlas.value = atlas
+++      setMaterialLightmap(this.globalLegacyBlendShaderMaterial, lightmap)
++       this.globalLegacyBlendShaderMaterial.needsUpdate = true
++     }
++   }
++ 
++-  /** Render-time sky light cap (0–1, from time-of-day / 15). */
++-  setSkyLevel(value: number): void {
++-    const cube = this.cubeShaderMaterial ?? (this.isShaderCubesGpuEnabled() ? this.getCubeShaderMaterial() : null)
++-    if (cube) setCubeSkyLevel(cube, value)
++-    if (this.legacyShaderMaterial) setLegacySkyLevel(this.legacyShaderMaterial, value)
++-    if (this.globalLegacyShaderMaterial) setLegacySkyLevel(this.globalLegacyShaderMaterial, value)
++-    if (this.globalLegacyBlendShaderMaterial) setLegacySkyLevel(this.globalLegacyBlendShaderMaterial, value)
++-    this.blockEntityLightRegistry.setSkyLevel(value)
++-    this.worldRenderer.entityLightController?.setSkyLevel(value)
++-  }
++-
++-  getSkyLevel(): number {
++-    return this.blockEntityLightRegistry.getSkyLevel()
+++  /** The world's lightmap texture: every block material samples it (see lib/lightmap.ts). */
+++  private lightmapTexture(): THREE.Texture | null {
+++    return (this.worldRenderer.lightmap as Lightmap | undefined)?.texture ?? null
++   }
++ 
++-  getLightmapParams(): BlockLightmapParams {
++-    return this.blockEntityLightRegistry.getLightmapParams()
+++  /** The lightmap changed: block entity overlays take their new colour (the block materials sample the texture themselves). */
+++  onLightmapChanged(): void {
+++    this.blockEntityLightRegistry.refreshAll()
++   }
++ 
++   setShadingTheme(theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
++@@ -301,17 +290,6 @@ export class ChunkMeshManager {
++     if (cube) setCubeShadingTheme(cube, theme, cardinalLight)
++   }
++ 
++-  /** Vanilla-like lightmap curve params (live tuning via window.setBlockLightmap). */
++-  setBlockLightmapParams(params: BlockLightmapParams): void {
++-    const cube = this.cubeShaderMaterial ?? (this.isShaderCubesGpuEnabled() ? this.getCubeShaderMaterial() : null)
++-    if (cube) setCubeLightmapParams(cube, params)
++-    if (this.legacyShaderMaterial) setLegacyLightmapParams(this.legacyShaderMaterial, params)
++-    if (this.globalLegacyShaderMaterial) setLegacyLightmapParams(this.globalLegacyShaderMaterial, params)
++-    if (this.globalLegacyBlendShaderMaterial) setLegacyLightmapParams(this.globalLegacyBlendShaderMaterial, params)
++-    this.blockEntityLightRegistry.setLightmapParams(params)
++-    this.worldRenderer.entityLightController?.setLightmapParams(params)
++-  }
++-
++   private getLegacyShaderMaterial(): THREE.ShaderMaterial {
++     if (!this.legacyShaderMaterial) {
++       this.legacyShaderMaterial = createLegacyBlockMaterial()
++@@ -1154,8 +1132,7 @@ export class ChunkMeshManager {
++           const [x, y, z] = posKey.split(',')
++           const bannerTexture = getBannerTexture(this.worldRenderer, blockName, nbt.simplify(bannerBlockEntity))
++           if (!bannerTexture) continue
++-          const skyLevel = this.blockEntityLightRegistry.getSkyLevel()
++-          const banner = createBannerMesh(new Vec3(+x, +y, +z), rotation, isWall, bannerTexture, blockLightNorm, skyLightNorm, skyLevel)
+++          const banner = createBannerMesh(new Vec3(+x, +y, +z), rotation, isWall, bannerTexture, blockLightNorm, skyLightNorm, this.blockEntityLightRegistry.getLightmap())
++           if (banner.bannerMaterial) {
++             this.blockEntityLightRegistry.register({
++               material: banner.bannerMaterial,
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..de8a4aa08814565e291d7a7cf9d27766b727e021 100644
+ --- a/src/three/modules/clouds.ts
+@@ -1049,18 +2593,39 @@ index 0000000000000000000000000000000000000000..7c1f3809225a12c0b2c85efce97c2696
+ +  enabledDefault: true
+ +}
+ diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
+-index f0ada5d58d5c914715acc583b224f6144dcee14d..389f2c72894fa51a84f161faf0d150269d0fd4c8 100644
++index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb3082a443 100644
+ --- a/src/three/shaders/cubeBlockShader.ts
+ +++ b/src/three/shaders/cubeBlockShader.ts
+-@@ -6,6 +6,7 @@ import { CUBE_SHADOW_CASTER_FRAGMENT, SUN_SHADOW_FRAGMENT_GLSL, SUN_SHADOW_VERTE
++@@ -1,13 +1,12 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++-import { APPLY_LIGHTMAP_GLSL, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from '../../lib/blockEntityLighting'
+++import { SAMPLE_LIGHTMAP_GLSL } from '../../lib/lightmap'
++ import { FOLIAGE_SWAY_GLSL } from './foliageSwayGlsl'
++ import { CUBE_SHADOW_CASTER_FRAGMENT, SUN_SHADOW_FRAGMENT_GLSL, SUN_SHADOW_VERTEX_GLSL } from './sunShadowGlsl'
+  import { BLOCK_EMISSION_GLSL } from './blockEmissionGlsl'
+  import { COLOR_GRADING_GLSL } from '../colorGrading'
+  import { SECTION_FADE_FRAGMENT_GLSL, SECTION_FADE_VERTEX_GLSL } from './sectionFadeGlsl'
++-
++-export type { BlockLightmapParams }
+ +import { VANILLA_FOG_FRAGMENT_GLSL, VANILLA_FOG_VERTEX_GLSL } from './vanillaFogGlsl'
+  
+- export type { BlockLightmapParams }
++ // Face order: UP=0, DOWN=1, EAST=2, WEST=3, SOUTH=4, NORTH=5
++ // matches WASM mesher face order (mesher.rs FACE_NAMES)
++@@ -83,10 +82,11 @@ layout(location = 3) in uint a_w3;
++ uniform ivec3 u_sectionOriginRel;
++ uniform vec3 u_originDelta;
++ uniform vec3 u_cameraOriginFrac;
++-uniform float u_skyLevel;
+++uniform sampler2D u_lightmap;
+  
+-@@ -113,6 +114,8 @@ out float vFragDepth;
++ out float v_blockLight;
++ out float v_skyLight;
+++out vec3 v_light;
++ out float v_ao;
++ out vec2 v_uv;
++ flat out int v_texIndex;
++@@ -113,6 +113,8 @@ out float vFragDepth;
+  // UniformsLib.fog so Three.js can auto-refresh the fog uniforms each frame.
+  #ifdef USE_FOG
+  out float vFogDepth;
+@@ -1069,7 +2634,35 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..389f2c72894fa51a84f161faf0d15026
+  #endif
+  
+  // projectionMatrix / modelViewMatrix: injected by Three.js ShaderMaterial (do not redeclare)
+-@@ -265,8 +268,9 @@ ${faceUvGlsl}
++@@ -120,6 +122,7 @@ out float vFogDepth;
++ ${FOLIAGE_SWAY_GLSL}
++ ${SUN_SHADOW_VERTEX_GLSL}
++ ${SECTION_FADE_VERTEX_GLSL}
+++${SAMPLE_LIGHTMAP_GLSL}
++ 
++ #ifdef SUN_SHADOWS
++ const vec3 SHADOW_FACE_NORMAL[6] = vec3[6](
++@@ -209,8 +212,8 @@ void main() {
++     uint lightRaw = (a_w1 >> uint(vi * 8)) & 0xFFu;
++     uint sky4 = (lightRaw >> 4u) & 0xFu;
++     uint block4 = lightRaw & 0xFu;
++-    v_skyLight = float(sky4) / 15.0;
++-    v_blockLight = float(block4) / 15.0;
+++    v_skyLight = meshedLight(float(sky4) / 15.0);
+++    v_blockLight = meshedLight(float(block4) / 15.0);
++ 
++     // --- word2: texture index ---
++     v_texIndex = int(a_w2 & 0xFFFu);
++@@ -249,6 +252,8 @@ ${faceUvGlsl}
++ #endif
++     vec4 mvPosition = modelViewMatrix * vec4(relativePos, 1.0);
++     gl_Position = projectionMatrix * mvPosition;
+++    // vanilla terrain.vsh: the vertex colour is multiplied by the lightmap at the vertex's light levels
+++    v_light = sampleLightmap(v_blockLight, v_skyLight);
++ #ifdef SUN_SHADOWS
++     writeSunShadowVaryings(relativePos, SHADOW_FACE_NORMAL[faceId]);
++ #endif
++@@ -265,8 +270,9 @@ ${faceUvGlsl}
+  #endif
+  
+  #ifdef USE_FOG
+@@ -1080,6 +2673,24 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..389f2c72894fa51a84f161faf0d15026
+  #endif
+  }
+  `
++@@ -279,15 +285,13 @@ uniform sampler2D u_atlas;
++ uniform sampler2D u_tintPalette;
++ /** 0=normal 1=holes 2=tileIndex 3=faceId 4=atlasAlpha */
++ uniform float u_debugMode;
++-uniform float u_skyLevel;
++-uniform float u_lightCurve;
++-uniform float u_minBrightness;
++-uniform float u_lightGamma;
+++uniform sampler2D u_lightmap;
++ uniform float u_shadingTheme;  // 0 = vanilla, 1 = high-contrast
++ uniform float u_cardinalLight; // 0 = default, 1 = nether
++ 
++ in float v_blockLight;
++ in float v_skyLight;
+++in vec3 v_light;
++ in float v_ao;
++ in vec2 v_uv;
++ flat in int v_texIndex;
+ @@ -307,6 +311,9 @@ uniform float fogDensity;
+  #else
+  uniform float fogNear;
+@@ -1090,7 +2701,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..389f2c72894fa51a84f161faf0d15026
+  #endif
+  #endif
+  
+-@@ -320,13 +327,13 @@ void writeLogDepth() {
++@@ -320,19 +327,19 @@ void writeLogDepth() {
+  #endif
+  }
+  
+@@ -1106,11 +2717,95 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..389f2c72894fa51a84f161faf0d15026
+  #endif
+      FragColor.rgb = mix(FragColor.rgb, fogColor, fogFactor);
+  #endif
++ }
++ 
++-${APPLY_LIGHTMAP_GLSL}
+++${SAMPLE_LIGHTMAP_GLSL}
++ ${SUN_SHADOW_FRAGMENT_GLSL}
++ ${SECTION_FADE_FRAGMENT_GLSL}
++ ${BLOCK_EMISSION_GLSL}
++@@ -400,19 +407,16 @@ void main() {
++     // Tint from palette (256x1 RGBA texture, index 0 = white [1,1,1])
++     vec3 tint = texelFetch(u_tintPalette, ivec2(v_tintIndex, 0), 0).rgb;
++ 
++-    float sky = min(v_skyLight, u_skyLevel);
+++    vec3 Lm = v_light;
++ #ifdef SUN_SHADOWS
++     // The sun path is the XY plane: north/south faces are exactly side-on to it all day, keep them half lit.
++-    sky = shadowedSkyLight(sky, smoothstep(-0.15, 0.15, dot(FACE_NORMAL[v_faceId], u_sunDir)));
+++    Lm = sampleLightmap(v_blockLight, shadowedSkyLight(v_skyLight, smoothstep(-0.15, 0.15, dot(FACE_NORMAL[v_faceId], u_sunDir))));
++ #endif
++-    float L = max(v_blockLight, sky);
++-    float Lm = applyLightmap(L);
++     float aoFactor = mix(0.8 * v_ao + 0.2, v_ao, u_shadingTheme);
++     float side     = sideShadingFromFaceId(v_faceId, u_shadingTheme, u_cardinalLight);
++-    float brightness = Lm * aoFactor * side;
++ 
++     // Opaque full cubes: always alpha 1 (legacy uses cutout material; avoids seeing blocks behind)
++-    FragColor = vec4(baseColor.rgb * tint * brightness, 1.0);
+++    FragColor = vec4(baseColor.rgb * tint * Lm * (aoFactor * side), 1.0);
++ #ifdef BLOCK_EMISSION
++     FragColor.a = blockEmissionAlpha(tileOrigin / 16, baseColor.rgb * tint);
++ #endif
++@@ -443,12 +447,10 @@ export function createCubeBlockMaterial(): THREE.ShaderMaterial {
++         u_atlas: { value: null },
++         u_tintPalette: { value: null },
++         u_debugMode: { value: 0 },
++-        u_skyLevel: { value: 1.0 },
+++        // the shared Lightmap texture, set after creation (merged uniforms clone their textures)
+++        u_lightmap: { value: null },
++         u_shadingTheme: { value: 1.0 },
++         u_cardinalLight: { value: 0.0 },
++-        u_lightCurve: { value: DEFAULT_LIGHTMAP_PARAMS.curve },
++-        u_minBrightness: { value: DEFAULT_LIGHTMAP_PARAMS.minBrightness },
++-        u_lightGamma: { value: DEFAULT_LIGHTMAP_PARAMS.gamma },
++         u_sectionOriginRel: { value: new THREE.Vector3(0, 0, 0) },
++         u_originDelta: { value: new THREE.Vector3() },
++         u_cameraOriginFrac: { value: new THREE.Vector3() }
++@@ -491,10 +493,6 @@ export function createCubeShadowCasterMaterial(source: THREE.ShaderMaterial, lig
++ }
++ 
++ // Three geometry constants: 6 vertices per face (2 triangles, un-indexed)
++-export function setCubeSkyLevel(material: THREE.ShaderMaterial, value: number): void {
++-  const u = material.uniforms.u_skyLevel
++-  if (u) u.value = value
++-}
++ 
++ export function setCubeShadingTheme(material: THREE.ShaderMaterial, theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
++   const t = material.uniforms.u_shadingTheme
++@@ -503,21 +501,6 @@ export function setCubeShadingTheme(material: THREE.ShaderMaterial, theme: 'vani
++   if (c) c.value = cardinalLight === 'nether' ? 1.0 : 0.0
++ }
++ 
++-export function setCubeLightmapParams(material: THREE.ShaderMaterial, params: BlockLightmapParams): void {
++-  if (params.curve !== undefined) {
++-    const u = material.uniforms.u_lightCurve
++-    if (u) u.value = params.curve
++-  }
++-  if (params.minBrightness !== undefined) {
++-    const u = material.uniforms.u_minBrightness
++-    if (u) u.value = params.minBrightness
++-  }
++-  if (params.gamma !== undefined) {
++-    const u = material.uniforms.u_lightGamma
++-    if (u) u.value = params.gamma
++-  }
++-}
++-
++ export const VERTICES_PER_FACE = 6
++ 
++ /** Section index units for render origin R (R is always a multiple of 16). */
+ diff --git a/src/three/shaders/legacyBlockShader.ts b/src/three/shaders/legacyBlockShader.ts
+-index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f926727d4f1f2 100644
++index fcd5d7948e687059af074cacb9424b11d3299b3a..dfe751c7a26654d94f5d2f2856bcc8893e9ab818 100644
+ --- a/src/three/shaders/legacyBlockShader.ts
+ +++ b/src/three/shaders/legacyBlockShader.ts
+-@@ -6,6 +6,7 @@ import { LEGACY_SHADOW_CASTER_FRAGMENT, LEGACY_SHADOW_NORMAL_GLSL, SUN_SHADOW_FR
++@@ -1,11 +1,12 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++-import { APPLY_LIGHTMAP_GLSL, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from '../../lib/blockEntityLighting'
+++import { SAMPLE_LIGHTMAP_GLSL } from '../../lib/lightmap'
++ import { FOLIAGE_SWAY_GLSL } from './foliageSwayGlsl'
++ import { LEGACY_SHADOW_CASTER_FRAGMENT, LEGACY_SHADOW_NORMAL_GLSL, SUN_SHADOW_FRAGMENT_GLSL, SUN_SHADOW_VERTEX_GLSL } from './sunShadowGlsl'
+  import { BLOCK_EMISSION_GLSL } from './blockEmissionGlsl'
+  import { COLOR_GRADING_GLSL } from '../colorGrading'
+  import { SECTION_FADE_FRAGMENT_GLSL, SECTION_FADE_VERTEX_GLSL } from './sectionFadeGlsl'
+@@ -1118,7 +2813,22 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  
+  export type RenderOrigin = { x: number; y: number; z: number }
+  
+-@@ -53,6 +54,8 @@ out float vFragDepth;
++@@ -40,12 +41,14 @@ uniform vec3 u_cameraOriginFrac;
++ 
++ in float a_skyLight;
++ in float a_blockLight;
+++uniform sampler2D u_lightmap;
++ 
++ // position, uv, color: declared by Three.js shader chunks (vertexColors → USE_COLOR).
++ out vec3 vColor;
++ out vec2 v_uv;
++ out float v_skyLight;
++ out float v_blockLight;
+++out vec3 v_light;
++ 
++ #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
++ out float vFragDepth;
++@@ -53,11 +56,14 @@ out float vFragDepth;
+  
+  #ifdef USE_FOG
+  out float vFogDepth;
+@@ -1127,7 +2837,26 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  #endif
+  
+  ${FOLIAGE_SWAY_GLSL}
+-@@ -96,6 +99,7 @@ void main() {
++ ${SUN_SHADOW_VERTEX_GLSL}
++ ${SECTION_FADE_VERTEX_GLSL}
+++${SAMPLE_LIGHTMAP_GLSL}
++ #ifdef SUN_SHADOWS
++ out vec3 v_legacyRelPos;
++ #endif
++@@ -87,8 +93,10 @@ void main() {
++ 
++     vColor = color;
++     v_uv = uv;
++-    v_skyLight = a_skyLight;
++-    v_blockLight = a_blockLight;
+++    v_skyLight = meshedLight(a_skyLight);
+++    v_blockLight = meshedLight(a_blockLight);
+++    // vanilla terrain.vsh: the vertex colour is multiplied by the lightmap at the vertex's light levels
+++    v_light = sampleLightmap(v_blockLight, v_skyLight);
++ 
++ #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
++     vFragDepth = 1.0 + gl_Position.w;
++@@ -96,6 +104,7 @@ void main() {
+  
+  #ifdef USE_FOG
+      vFogDepth = -mvPosition.z;
+@@ -1135,7 +2864,25 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  #endif
+  }
+  `
+-@@ -127,6 +131,9 @@ uniform float fogDensity;
++@@ -104,15 +113,13 @@ const fragmentShader = /* glsl */ `
++ precision highp float;
++ 
++ uniform sampler2D u_atlas;
++-uniform float u_skyLevel;
++-uniform float u_lightCurve;
++-uniform float u_minBrightness;
++-uniform float u_lightGamma;
+++uniform sampler2D u_lightmap;
++ 
++ in vec3 vColor;
++ in vec2 v_uv;
++ in float v_skyLight;
++ in float v_blockLight;
+++in vec3 v_light;
++ 
++ #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
++ uniform float logDepthBufFC;
++@@ -127,6 +134,9 @@ uniform float fogDensity;
+  #else
+  uniform float fogNear;
+  uniform float fogFar;
+@@ -1145,7 +2892,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  #endif
+  #endif
+  
+-@@ -143,7 +150,7 @@ void applyFog() {
++@@ -143,13 +153,13 @@ void applyFog() {
+  #ifdef FOG_EXP2
+      float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+  #else
+@@ -1154,7 +2901,44 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  #endif
+      FragColor.rgb = mix(FragColor.rgb, fogColor, fogFactor);
+  #endif
+-@@ -208,6 +215,8 @@ out float vFragDepth;
++ }
++ 
++-${APPLY_LIGHTMAP_GLSL}
+++${SAMPLE_LIGHTMAP_GLSL}
++ ${SUN_SHADOW_FRAGMENT_GLSL}
++ ${SECTION_FADE_FRAGMENT_GLSL}
++ ${LEGACY_SHADOW_NORMAL_GLSL}
++@@ -158,12 +168,10 @@ ${COLOR_GRADING_GLSL}
++ 
++ void main() {
++     vec4 texColor = texture(u_atlas, v_uv);
++-    float sky = min(v_skyLight, u_skyLevel);
+++    vec3 Lm = v_light;
++ #ifdef SUN_SHADOWS
++-    sky = legacyShadowedSkyLight(sky);
+++    Lm = sampleLightmap(v_blockLight, legacyShadowedSkyLight(v_skyLight));
++ #endif
++-    float L = max(v_blockLight, sky);
++-    float Lm = applyLightmap(L);
++     vec3 rgb = texColor.rgb * vColor * Lm;
++     float alpha = texColor.a;
++ 
++@@ -195,12 +203,14 @@ uniform vec3 u_cameraOriginFrac;
++ in vec3 a_origin;
++ in float a_skyLight;
++ in float a_blockLight;
+++uniform sampler2D u_lightmap;
++ 
++ // position, uv, color: declared by Three.js shader chunks (vertexColors → USE_COLOR).
++ out vec3 vColor;
++ out vec2 v_uv;
++ out float v_skyLight;
++ out float v_blockLight;
+++out vec3 v_light;
++ 
++ #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
++ out float vFragDepth;
++@@ -208,11 +218,14 @@ out float vFragDepth;
+  
+  #ifdef USE_FOG
+  out float vFogDepth;
+@@ -1163,7 +2947,26 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  #endif
+  
+  ${FOLIAGE_SWAY_GLSL}
+-@@ -251,6 +260,7 @@ void main() {
++ ${SUN_SHADOW_VERTEX_GLSL}
++ ${SECTION_FADE_VERTEX_GLSL}
+++${SAMPLE_LIGHTMAP_GLSL}
++ #ifdef SUN_SHADOWS
++ out vec3 v_legacyRelPos;
++ #endif
++@@ -242,8 +255,10 @@ void main() {
++ 
++     vColor = color;
++     v_uv = uv;
++-    v_skyLight = a_skyLight;
++-    v_blockLight = a_blockLight;
+++    v_skyLight = meshedLight(a_skyLight);
+++    v_blockLight = meshedLight(a_blockLight);
+++    // vanilla terrain.vsh: the vertex colour is multiplied by the lightmap at the vertex's light levels
+++    v_light = sampleLightmap(v_blockLight, v_skyLight);
++ 
++ #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
++     vFragDepth = 1.0 + gl_Position.w;
++@@ -251,6 +266,7 @@ void main() {
+  
+  #ifdef USE_FOG
+      vFogDepth = -mvPosition.z;
+@@ -1171,6 +2974,42 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f9267
+  #endif
+  }
+  `
++@@ -259,10 +275,8 @@ const legacyUniforms = {
++   u_atlas: { value: null },
++   u_originDelta: { value: new THREE.Vector3() },
++   u_cameraOriginFrac: { value: new THREE.Vector3() },
++-  u_skyLevel: { value: 1.0 },
++-  u_lightCurve: { value: DEFAULT_LIGHTMAP_PARAMS.curve },
++-  u_minBrightness: { value: DEFAULT_LIGHTMAP_PARAMS.minBrightness },
++-  u_lightGamma: { value: DEFAULT_LIGHTMAP_PARAMS.gamma }
+++  // the shared Lightmap texture, set after creation (merged uniforms clone their textures)
+++  u_lightmap: { value: null }
++ }
++ 
++ export function createLegacyBlockMaterial(): THREE.ShaderMaterial {
++@@ -342,22 +356,3 @@ export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrig
++   }
++ }
++ 
++-export function setLegacySkyLevel(material: THREE.ShaderMaterial, value: number): void {
++-  const u = material.uniforms.u_skyLevel
++-  if (u) u.value = value
++-}
++-
++-export function setLegacyLightmapParams(material: THREE.ShaderMaterial, params: BlockLightmapParams): void {
++-  if (params.curve !== undefined) {
++-    const u = material.uniforms.u_lightCurve
++-    if (u) u.value = params.curve
++-  }
++-  if (params.minBrightness !== undefined) {
++-    const u = material.uniforms.u_minBrightness
++-    if (u) u.value = params.minBrightness
++-  }
++-  if (params.gamma !== undefined) {
++-    const u = material.uniforms.u_lightGamma
++-    if (u) u.value = params.gamma
++-  }
++-}
+ diff --git a/src/three/shaders/vanillaFogGlsl.ts b/src/three/shaders/vanillaFogGlsl.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..0a0dba911fe5d97cf1bf9134f2ae7698079c792f
+@@ -2170,8 +4009,32 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f
+        this.cursorLineMaterial.dashOffset = performance.now() / 750
+      }
+    }
++diff --git a/src/three/worldGeometryExport.ts b/src/three/worldGeometryExport.ts
++index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959e9e89ac2 100644
++--- a/src/three/worldGeometryExport.ts
+++++ b/src/three/worldGeometryExport.ts
++@@ -6,7 +6,8 @@ import { calculateSkyLightSimple } from '../lib/skyLight'
++ import { bakeLegacyVertexColors } from '../lib/bakeLegacyLight'
++ import { getShaderCubeResources } from '../wasm-mesher/bridge/shaderCubeBridge'
++ import { SHADER_CUBES_FORMAT_VERSION } from '../mesher-shared/shaderCubeFormat'
++-import { createCubeBlockMaterial, setCubeSkyLevel } from './shaders/cubeBlockShader'
+++import { createCubeBlockMaterial } from './shaders/cubeBlockShader'
+++import { Lightmap, setMaterialLightmap } from '../lib/lightmap'
++ import { createShaderCubeMesh } from './shaderCubeMesh'
++ 
++ export type { ExportedSection, ExportedWorldGeometry } from '../mesher-shared/exportedGeometryTypes'
++@@ -165,7 +166,8 @@ function shaderMaterialForExport(legacyMaterial: THREE.Material, skyLevel: numbe
++   if (!atlas) return null
++   const shaderMat = createCubeBlockMaterial()
++   shaderMat.uniforms.u_atlas.value = atlas
++-  setCubeSkyLevel(shaderMat, skyLevel)
+++  // a still export: the lightmap of noon in clear weather
+++  setMaterialLightmap(shaderMat, new Lightmap().texture)
++   const resources = getShaderCubeResources()
++   if (!resources) return null
++   const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5adc09c95 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..efa7949a270b2019ec40b6c927dfbda8826d8910 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -42,7 +42,8 @@ import { Fountain } from './threeJsParticles'
+@@ -2184,7 +4047,73 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -597,6 +598,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -50,6 +51,8 @@ import { ChunkMeshManager } from './chunkMeshManager'
++ import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
++ import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
++ import { EntityLightController } from '../lighting/entity/entityLightController'
+++import { LightmapController, type LightmapInputs } from '../lib/lightmap'
+++import { SmoothTimeOfDay } from './smoothTimeOfDay'
++ import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
++ import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
++ import { BUILTIN_MODULES } from './modules/index'
++@@ -121,6 +124,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++   directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
++   entities = new Entities(this, (globalThis as any).mcData)
++   entityLightController?: EntityLightController
+++  /** the vanilla lightmap every block, entity, block entity and the hand is lit by (lib/lightmap.ts) */
+++  readonly lightmapController = new LightmapController(() => this.lightmapInputs())
+++  get lightmap() {
+++    return this.lightmapController.lightmap
+++  }
+++  /** time of day between the server's time packets (one a second), for the lightmap's day timeline */
+++  private readonly lightmapTime = new SmoothTimeOfDay()
+++  /** the first-person hands lit like entities at the camera's block: their root and current model, main hand then off hand */
+++  private readonly handLight = [
+++    { root: undefined as THREE.Object3D | undefined, model: undefined as THREE.Object3D | undefined },
+++    { root: undefined as THREE.Object3D | undefined, model: undefined as THREE.Object3D | undefined }
+++  ]
++   performanceMonitor!: PerformanceMonitor
++   cameraGroupVr?: THREE.Object3D
++   material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
++@@ -244,8 +259,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
++     this.entityLightController = new EntityLightController({
++       getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
++-      getSkyLevel: () => this.chunkMeshManager.getSkyLevel(),
++-      getLightmapParams: () => this.chunkMeshManager.getLightmapParams(),
+++      getLightmap: () => this.lightmap,
++       getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
++       getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
++       lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
++@@ -254,14 +268,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++       this.chunkMeshManager.updateViewDistance(viewDistance)
++     }
++ 
++-    // Final lightmap values TBD — compare against https://v99.mcraft.fun/
++-    if (typeof window !== 'undefined') {
++-      ;(window as any).setBlockLightmap = (params: { curve?: number; minBrightness?: number; gamma?: number }) => {
++-        this.chunkMeshManager.setBlockLightmapParams(params)
++-      }
++-    }
++-
++-    this.syncSkyLevelFromTime(this.timeOfTheDay)
+++    // a new lightmap (at most once per game tick): block entity overlays and entities take their colour again
+++    this.lightmap.onChange(() => {
+++      this.chunkMeshManager.onLightmapChanged()
+++      this.entityLightController?.onLightmapChanged()
+++    })
++ 
++     this.cursorBlock = new CursorBlock(this)
++     this.holdingBlock = createHoldingBlock(this)
++@@ -533,7 +544,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++       this.cinimaticScript.stopScript()
++       // Clear fireworks
++       this.fireworks.clear()
++-      this.syncSkyLevelFromTime(this.timeOfTheDay)
++     })
++   }
++ 
++@@ -597,6 +607,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -2192,28 +4121,79 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5
+ +    this.onReactivePlayerStateUpdated('skyEnvironment', value => {
+ +      this.skyboxRenderer.setDimension(value)
+ +      this.worldRendererConfig.skybox = value?.skybox ?? 'overworld'
+-+      this.syncSkyLevelFromTime(this.timeOfTheDay)
+++      // (the sky light follows at the lightmap's next tick: lightmapInputs reads the dimension's fixed time)
+ +    })
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -833,7 +840,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +839,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++     }
++ 
++     this.skyboxRenderer.updateTime(newTime)
++-    this.syncSkyLevelFromTime(newTime)
+++    this.lightmapTime.update(newTime, performance.now())
+    }
+  
+-   private syncSkyLevelFromTime(timeOfDay: number): void {
+--    const skyLevel = calculateSkyLightSimple(timeOfDay) / 15
+-+    // a fixed-time dimension (the End before 26.x: 6000) keeps its time whatever the world clock says
+-+    const fixedTime = this.playerStateReactive?.skyEnvironment?.fixedTime
+-+    const skyLevel = calculateSkyLightSimple(typeof fixedTime === 'number' ? fixedTime : timeOfDay) / 15
+-     this.chunkMeshManager.setSkyLevel(skyLevel)
++   moonPhaseUpdated(phase: number): void {
++@@ -832,24 +848,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++     }
+    }
+  
+-@@ -841,15 +850,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+-     // Sky cap is driven by u_skyLevel uniform; no remesh on day/night.
++-  private syncSkyLevelFromTime(timeOfDay: number): void {
++-    const skyLevel = calculateSkyLightSimple(timeOfDay) / 15
++-    this.chunkMeshManager.setSkyLevel(skyLevel)
++-  }
++-
++-  protected onDayCycleSkyLightChanged(_skyLight: number): void {
++-    // Sky cap is driven by u_skyLevel uniform; no remesh on day/night.
+++  /** What the lightmap reads each game tick: the player state the client fills (src/mineflayer/lightmapInputs.ts), options, time. */
+++  private lightmapInputs(): LightmapInputs {
+++    const state = this.playerStateReactive
+++    const cfg = this.worldRendererConfig
+++    // a fixed-time dimension (the End before 26.x: 6000) keeps its time whatever the world clock says
+++    const fixedTime = state?.skyEnvironment?.fixedTime
+++    return {
+++      dimension: state?.dimension,
+++      timeOfDay: typeof fixedTime === 'number' ? fixedTime : this.lightmapTime.get(performance.now()),
+++      dayCycle: cfg?.dayCycle !== false,
+++      rainLevel: state?.rainLevel ?? 0,
+++      thunderLevel: state?.thunderLevel ?? 0,
+++      skyFlash: state?.skyFlash === true,
+++      nightVision: state?.nightVision ?? 0,
+++      darknessFactor: state?.darknessFactor ?? 0,
+++      bossDarkening: state?.bossDarkening ?? 0,
+++      bossFog: state?.bossFog === true,
+++      brightness: cfg?.brightness ?? 0.5,
+++      darknessEffectScale: cfg?.darknessEffectScale ?? 1,
+++      hideLightningFlashes: cfg?.hideLightningFlashes === true
+++    }
+    }
+  
+ -  biomeUpdated(biome: Biome): void {
+ -    if (biome?.temperature !== undefined) {
+++  /**
+++   * The first-person hand and held item take the lightmap's colour at the camera's block, like vanilla's (the player's eye light,
+++   * EntityRenderDispatcher.getPackedLightCoords): through the entity light controller, a block item's shared world material cloned.
+++   */
+++  private updateHandLight(index: 0 | 1, holding: IHoldingBlock | undefined): void {
+++    const controller = this.entityLightController
+++    const root = (holding as { cameraGroup?: THREE.Object3D } | undefined)?.cameraGroup
+++    if (!controller || !root) return
+++    const state = this.handLight[index]!
+++    const shared = [this.material]
+++    if (state.root !== root) {
+++      if (state.root) controller.unregister(state.root)
+++      state.root = root
+++      state.model = holding!.holdingBlock
+++      controller.register(root, {}, shared)
+++    } else if (state.model !== holding!.holdingBlock) {
+++      // a new item model (or hand): its materials are picked up again
+++      state.model = holding!.holdingBlock
+++      controller.invalidateMaterials(root)
+++    }
+++    controller.update(root, this.cameraWorldPos, shared)
+++  }
+++
+ +  biomeUpdated(biome: Biome | BiomeSky): void {
+ +    // the biomes' colours around the camera (worldView.updateBiome), else a biome with a temperature only
+ +    if (typeof (biome as BiomeSky)?.sky === 'number') {
+@@ -2231,7 +4211,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1472,7 +1484,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1472,7 +1528,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+      // Update skybox position to follow camera
+      const cameraPos = this.getCameraPosition()
+@@ -2245,7 +4225,24 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1625,7 +1642,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1596,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++       this.chunkMeshManager.clearCullDirty()
++     }
++     this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+++    this.lightmapController.frame(start)
++     const entitiesStart = performance.now()
++     this.entities.render()
++     entitiesRenderMs = performance.now() - entitiesStart
++@@ -1562,6 +1624,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++       // !this.freeFlyMode &&
++       !this.renderer.xr.isPresenting
++     ) {
+++      this.updateHandLight(0, this.holdingBlock)
+++      this.updateHandLight(1, this.holdingBlockLeft)
++       this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
++       this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
++     }
++@@ -1625,7 +1689,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -2254,6 +4251,14 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5
+      info.sunStrength = hasSun ? sunShadowStrength(info.sunDirection.y) : 0
+      if (cfg.vignette) {
+        const light = this.getLightingDebugInfo(info.cameraWorldPosition.x, info.cameraWorldPosition.y, info.cameraWorldPosition.z)
++@@ -1803,6 +1867,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++     super.destroy()
++     this.skyboxRenderer.dispose()
++     this.fireworks.dispose()
+++    this.lightmapController.dispose()
++   }
++ 
++   shouldObjectVisible(object: THREE.Object3D) {
+ diff --git a/src/worldView/columnLoadQueue.ts b/src/worldView/columnLoadQueue.ts
+ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e61342655 100644
+ --- a/src/worldView/columnLoadQueue.ts
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 6900a27..2d0a9fa 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -42,6 +42,8 @@ export const defaultOptions = {
+   chatOpacityOpened: 100,
+   messagesLimit: 200,
+   displayLoadingMessages: true,
++  /** Brightness (vanilla's gamma, 0-100 %, default 50 %): lifts the dark end of the lightmap (minecraft-renderer lib/lightmap.ts) */
++  brightness: 50,
+   // vanilla's Master Volume and Music: 100 %
+   volume: 100,
+   enableMusic: true,
+diff --git a/src/mineflayer/lightmapInputs.ts b/src/mineflayer/lightmapInputs.ts
+new file mode 100644
+index 0000000..b36331c
+--- /dev/null
++++ b/src/mineflayer/lightmapInputs.ts
+@@ -0,0 +1,171 @@
++import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
++import { nightVisionScale } from 'minecraft-renderer/src/lib/lightmap'
++
++/**
++ * What the lightmap (minecraft-renderer lib/lightmap.ts) reads from the game, as the vanilla client has it each tick: the dimension,
++ * the rain and thunder levels (ClientPacketListener.handleGameEvent), a lightning bolt's sky flash (LightningBolt.tick and
++ * ClientLevel.skyFlashTime), night vision or conduit power's water vision (GameRenderer.nightVisionScale, LocalPlayer.getWaterVision),
++ * the Darkness effect's blend factor (MobEffectInstance.BlendState, 22 ticks in and out) and a boss bar's darkening and fog
++ * (GameRenderer.bossOverlayWorldDarkening). Written to the renderer's player state only when a value changes.
++ */
++
++const TICK_MS = 50
++/** MobEffects.DARKNESS: setBlendDuration(22) */
++const DARKNESS_BLEND_TICKS = 22
++/** LocalPlayer.waterVisionTime: up to 600 ticks with the eye in water */
++const WATER_VISION_TICKS = 600
++
++type TrackedEffect = { duration: number, appliedAt: number }
++type Bolt = { life: number, flashes: number }
++
++const effectKey = (id: number): string | undefined => {
++  const name = (globalThis as any).loadedData?.effects?.[id]?.name as string | undefined
++  return name?.replaceAll(/[\s_]/g, '').toLowerCase()
++}
++
++const weatherReason = (reason: unknown): string | undefined => {
++  if (typeof reason === 'string') return reason
++  return ({ 1: 'start_raining', 2: 'stop_raining', 7: 'rain_level_change', 8: 'thunder_level_change' } as Record<number, string>)[reason as number]
++}
++
++export function watchLightmapInputs (reactive: PlayerStateReactive) {
++  let ticks = 0
++  const effects = new Map<string, TrackedEffect>()
++  const bolts = new Map<number, Bolt>()
++  let skyFlashTime = 0
++  let darknessFactor = 0
++  let waterVisionTime = 0
++  let bossDarkening = 0
++
++  const set = <K extends keyof PlayerStateReactive>(key: K, value: PlayerStateReactive[K]) => {
++    if (typeof value === 'number' && typeof reactive[key] === 'number' && Math.abs(reactive[key] - value) < 1e-4) return
++    if (reactive[key] !== value) reactive[key] = value
++  }
++
++  const remaining = (effect: TrackedEffect) => (effect.duration < 0 ? -1 : effect.duration - (ticks - effect.appliedAt))
++  /** MobEffectInstance.endsWithin */
++  const endsWithin = (effect: TrackedEffect, within: number) => effect.duration >= 0 && remaining(effect) <= within
++
++  const updateDimension = () => {
++    set('dimension', bot.game?.dimension ?? 'overworld')
++  }
++  const clamp01 = (value: unknown) => Math.min(1, Math.max(0, Number(value) || 0))
++  // the levels mineflayer keeps from the server's rain_level_change / thunder_level_change (they come before this may be
++  // watching: the join's weather), none after a dimension change until the server sends them again
++  let weatherKnown = true
++  const readWeather = () => {
++    set('rainLevel', weatherKnown ? clamp01((bot as any).rainState) : 0)
++    set('thunderLevel', weatherKnown ? clamp01(bot.thunderState) : 0)
++  }
++  updateDimension()
++  readWeather()
++  // effects the player has already
++  for (const effect of Object.values(bot.entity?.effects ?? {})) {
++    const key = effectKey(effect.id)
++    if (key) effects.set(key, { duration: effect.duration, appliedAt: 0 })
++  }
++
++  bot._client.on('login', () => {
++    updateDimension()
++  })
++  bot._client.on('respawn', () => {
++    // a new ClientLevel: weather, flashes and the player's effects start over (the server sends them again)
++    weatherKnown = false
++    readWeather()
++    effects.clear()
++    bolts.clear()
++    skyFlashTime = 0
++    darknessFactor = 0
++    updateDimension()
++  })
++
++  bot._client.on('game_state_change', (packet: any) => {
++    // ClientPacketListener.handleGameEvent: start / stop raining set the rain level to 0 / 1 (the levels follow each tick)
++    const reason = weatherReason(packet.reason)
++    if (reason === 'start_raining' || reason === 'stop_raining') {
++      weatherKnown = true
++      set('rainLevel', reason === 'start_raining' ? 0 : 1)
++    }
++  })
++  ;(bot as any).on('weatherUpdate', () => {
++    weatherKnown = true
++    readWeather()
++  })
++
++  bot.on('entityEffect', (entity, effect) => {
++    if (entity !== bot.entity) return
++    const key = effectKey(effect.id)
++    if (key === 'nightvision' || key === 'darkness' || key === 'conduitpower') {
++      effects.set(key, { duration: effect.duration, appliedAt: ticks })
++    }
++  })
++  bot.on('entityEffectEnd', (entity, effect) => {
++    if (entity !== bot.entity) return
++    const key = effectKey(effect.id)
++    if (key) effects.delete(key)
++    // LivingEntity.getEffectBlendFactor is 0 without the effect
++    if (key === 'darkness') darknessFactor = 0
++  })
++
++  bot.on('entitySpawn', (entity) => {
++    // LightningBolt: life 2, then 1 to 3 more flashes
++    if (entity.name === 'lightning_bolt') bolts.set(entity.id, { life: 2, flashes: Math.floor(Math.random() * 3) + 1 })
++  })
++  bot.on('entityGone', (entity) => {
++    bolts.delete(entity.id)
++  })
++
++  const tick = () => {
++    ticks++
++
++    // ClientLevel.tick, then each bolt's tick
++    if (skyFlashTime > 0) skyFlashTime--
++    for (const [id, bolt] of bolts) {
++      bolt.life--
++      if (bolt.life < 0) {
++        if (bolt.flashes === 0) {
++          bolts.delete(id)
++          continue
++        }
++        if (bolt.life < -Math.floor(Math.random() * 10)) {
++          bolt.flashes--
++          bolt.life = 1
++        }
++      }
++      if (bolt.life >= 0) skyFlashTime = 2
++    }
++    set('skyFlash', skyFlashTime > 0)
++
++    const darkness = effects.get('darkness')
++    const darknessTarget = darkness && !endsWithin(darkness, DARKNESS_BLEND_TICKS) ? 1 : 0
++    const step = 1 / DARKNESS_BLEND_TICKS
++    darknessFactor += Math.min(step, Math.max(-step, darknessTarget - darknessFactor))
++    set('darknessFactor', darkness ? darknessFactor : 0)
++
++    const eyeInWater = reactive.inWater
++    waterVisionTime = eyeInWater
++      ? Math.min(WATER_VISION_TICKS, waterVisionTime + (reactive.gameMode === 'spectator' ? 10 : 1))
++      : Math.max(0, waterVisionTime - 10)
++    const nightVision = effects.get('nightvision')
++    let vision = 0
++    if (nightVision) {
++      vision = nightVisionScale(remaining(nightVision))
++    } else if (eyeInWater && effects.has('conduitpower')) {
++      vision = waterVisionTime >= WATER_VISION_TICKS
++        ? 1
++        : Math.min(1, waterVisionTime / 100) * 0.6 + (waterVisionTime < 100 ? 0 : Math.min(1, (waterVisionTime - 100) / 500)) * 0.4
++    }
++    set('nightVision', vision)
++
++    const bars = ((bot as any).bossBars ?? []) as Array<{ shouldDarkenSky?: unknown, shouldCreateFog?: unknown }>
++    if (bars.some(bar => bar.shouldDarkenSky)) bossDarkening = Math.min(1, bossDarkening + 0.05)
++    else if (bossDarkening > 0) bossDarkening = Math.max(0, bossDarkening - 0.0125)
++    set('bossDarkening', bossDarkening)
++    set('bossFog', bars.some(bar => bar.shouldCreateFog))
++  }
++
++  const interval = setInterval(tick, TICK_MS)
++  bot.once('end', () => {
++    clearInterval(interval)
++  })
++}
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 765f186..aec6535 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -13,6 +13,7 @@ import { updateMountedBobState, updateMountedMovementState } from '../mountedPla
+ import { buildUseEffectBoundaries, getCrossedUseEffectBoundaries, getUseEffectDescriptor, type UseEffectPhase } from './useItemEffects'
+ import { canUseItemAtHunger } from './useHungerGate'
+ import { watchSkyEnvironment } from './skyEnvironment'
++import { watchLightmapInputs } from './lightmapInputs'
+ 
+ type UseEffectRecord = {
+   boundaries: Set<number>
+@@ -215,6 +216,7 @@ export class PlayerStateControllerMain {
+     Object.assign(this.reactive, fresh)
+     this.reactive.perspective = options.defaultPerspective
+     this.onBotCreatedOrGameJoined()
++    watchLightmapInputs(this.reactive)
+     bot.on('death', () => this.resetUseSession())
+     bot.on('respawn', () => this.resetUseSession())
+     bot.on('kicked', () => this.resetUseSession())
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index a13806a..0a583e5 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -466,6 +466,9 @@ export const settingsTabs: SettingsTab[] = [
+       ...RENDERER_EFFECT_OPTION_KEYS.map((option): OptionItem => ({ option })),
+       custom('Live Tuning', () => <LiveEffectsRow />, 'visual effects panel f7'),
+       { section: 'World' },
++      // vanilla's Brightness (options.gamma; options.gamma.min, .default, .max: Moody at 0 %, Default at 50 %, Bright at
++      // 100 %), in English as the rest of this screen (its texts handed to translate())
++      { option: 'brightness', text: 'Brightness', min: 0, max: 100, unit: '', valueText: (value) => (value === 0 ? 'Moody' : value === 50 ? 'Default' : value === 100 ? 'Bright' : `${value}`) },
+       { option: 'animatedTextures' },
+       { option: 'chunkFadeMs' },
+       { option: 'cloudsRendering' },
+diff --git a/src/watchOptions.ts b/src/watchOptions.ts
+index fea0dcc..d4d2997 100644
+--- a/src/watchOptions.ts
++++ b/src/watchOptions.ts
+@@ -48,6 +48,11 @@ export const watchOptionsAfterViewerInit = () => {
+     }
+   })
+ 
++  // Brightness (vanilla's gamma option): the renderer's lightmap
++  watchValue(options, o => {
++    appViewer.inWorldRenderingConfig.brightness = Math.min(1, Math.max(0, (o.brightness ?? 50) / 100))
++  })
++
+   // Volume — app-only (not in renderer sync)
+   watchValue(options, o => {
+     appViewer.inWorldRenderingConfig.volume = Math.max(o.volume / 100, 0)

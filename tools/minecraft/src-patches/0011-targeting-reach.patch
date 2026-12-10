@@ -1,0 +1,1322 @@
+diff --git a/patches/mineflayer-mouse.patch b/patches/mineflayer-mouse.patch
+new file mode 100644
+index 0000000..1eb8b28
+--- /dev/null
++++ b/patches/mineflayer-mouse.patch
+@@ -0,0 +1,709 @@
++diff --git a/dist/attackableEntity.d.ts b/dist/attackableEntity.d.ts
++index d17b2d2e18160334990c650b4dfd3ff719a0e007..8bcc63fdd3d7280ba5cf049b234669eb814cc690 100644
++--- a/dist/attackableEntity.d.ts
+++++ b/dist/attackableEntity.d.ts
++@@ -2,3 +2,5 @@ import { Entity } from 'prismarine-entity';
++ import { IndexedData, Entity as EntityData } from 'minecraft-data';
++ export declare const isEntityAttackable: (data: IndexedData, entity: Entity) => any;
++ export declare function isArmorStandAttackable(entity: Entity, entityData: EntityData): boolean;
+++export declare const REDIRECTABLE_PROJECTILES: Set<string>;
+++export declare function isPickableByType(name: string, entityData: EntityData | undefined): boolean;
++diff --git a/dist/attackableEntity.js b/dist/attackableEntity.js
++index 56d52c3319e548eb2f605bf5c1e00a117d92b7bd..07f3d13bc3aa86100620c3e2d0e8f0d14008bdc1 100644
++--- a/dist/attackableEntity.js
+++++ b/dist/attackableEntity.js
++@@ -3,14 +3,25 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
++     return (mod && mod.__esModule) ? mod : { "default": mod };
++ };
++ Object.defineProperty(exports, "__esModule", { value: true });
++-exports.isEntityAttackable = void 0;
+++exports.REDIRECTABLE_PROJECTILES = exports.isEntityAttackable = void 0;
++ exports.isArmorStandAttackable = isArmorStandAttackable;
+++exports.isPickableByType = isPickableByType;
++ const change_case_1 = require("change-case");
++ const entityData_json_1 = __importDefault(require("./entityData.json"));
++ const debug_1 = require("./debug");
++-// TODO support REDIRECTABLE_PROJECTILE
+++/** The #redirectable_projectile entity tag (vanilla data): the projectiles a player picks (Projectile.isPickable), pick radius 1 */
+++exports.REDIRECTABLE_PROJECTILES = new Set(['fireball', 'wind_charge', 'breeze_wind_charge']);
++ const allEntityNames = Object.fromEntries([...entityData_json_1.default.attackable, ...entityData_json_1.default.notAttackable].map(x => [x, true]));
++ const attackableEntityNames = entityData_json_1.default.attackable;
+++/** minecraft-data's entity kinds that are living entities (LivingEntity.isPickable) */
+++const LIVING_TYPES = new Set(['mob', 'animal', 'hostile', 'passive', 'ambient', 'water_creature', 'living', 'player']);
+++/** Entity.isPickable for an entity entityData.json does not list (a newer version's): every living entity, the redirectable
+++ * projectiles; other entities (displays, markers, items…) are not */
+++function isPickableByType(name, entityData) {
+++    if (LIVING_TYPES.has(entityData?.type))
+++        return true;
+++    return entityData?.type === 'projectile' && exports.REDIRECTABLE_PROJECTILES.has(name);
+++}
++ const isEntityAttackable = (data, entity) => {
++     if (!entity.name)
++         throw new Error('Entity has no name');
++@@ -20,8 +31,8 @@ const isEntityAttackable = (data, entity) => {
++     if (!allEntityNames[latestEntityName]) {
++         latestEntityName = (0, change_case_1.snakeCase)(latestEntityName);
++         if (!allEntityNames[latestEntityName]) {
++-            (0, debug_1.debug)(`Cannot find entity ${latestEntityName} in entityData.json`);
++-            return false;
+++            (0, debug_1.debug)(`Cannot find entity ${latestEntityName} in entityData.json: by its kind`);
+++            return isPickableByType(latestEntityName, originalEntityData ?? data.entitiesByName[latestEntityName]);
++         }
++     }
++     const hardcodedCheck = hardcodedChecks[latestEntityName];
++diff --git a/dist/attributes.d.ts b/dist/attributes.d.ts
++index f186f3e11992a10cad9c2c12323209682e565d60..b62b1ff9c1b58eb69ff32e4c1a1817acc01a6c39 100644
++--- a/dist/attributes.d.ts
+++++ b/dist/attributes.d.ts
++@@ -24,9 +24,10 @@ export type AttributeKeys = {
++ };
++ export declare const calculateAttribute: (attribute: {
++     value: number;
++-    modifiers: {
++-        uuid: string;
++-        value: number;
++-        operation: number;
+++    modifiers?: {
+++        uuid?: string;
+++        amount?: number;
+++        value?: number;
+++        operation: number | string;
++     }[];
++ }) => number;
++diff --git a/dist/attributes.js b/dist/attributes.js
++index 0765e84940711694bbe64d78a72e4a660c579e80..d8e7e253f46698f13c0e77422de8e6f7fde71fdb 100644
++--- a/dist/attributes.js
+++++ b/dist/attributes.js
++@@ -1,7 +1,23 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.calculateAttribute = void 0;
+++// AttributeInstance.calculateValue: the base, plus every add_value, plus base times each add_multiplied_base, times (1 + each
+++// add_multiplied_total) (the modifier's amount: 'amount', or 'value' in older packets; its operation: 0-2 or their names)
++ const calculateAttribute = (attribute) => {
++-    return attribute.value;
+++    const modifiers = attribute.modifiers ?? [];
+++    const amount = (modifier) => Number(modifier.amount ?? modifier.value ?? 0);
+++    const operation = (modifier) => ({ add: 0, add_value: 0, multiply_base: 1, add_multiplied_base: 1, multiply_total: 2, add_multiplied_total: 2 })[modifier.operation] ?? Number(modifier.operation);
+++    let base = attribute.value;
+++    for (const modifier of modifiers)
+++        if (operation(modifier) === 0)
+++            base += amount(modifier);
+++    let value = base;
+++    for (const modifier of modifiers)
+++        if (operation(modifier) === 1)
+++            value += base * amount(modifier);
+++    for (const modifier of modifiers)
+++        if (operation(modifier) === 2)
+++            value *= 1 + amount(modifier);
+++    return value;
++ };
++ exports.calculateAttribute = calculateAttribute;
++diff --git a/dist/blockPlacePrediction.d.ts b/dist/blockPlacePrediction.d.ts
++index aa82f4fc435d95457561b4128b967ee725e3f1b9..b1c783a084801e3aca71d61ddec1e765e82f6820 100644
++--- a/dist/blockPlacePrediction.d.ts
+++++ b/dist/blockPlacePrediction.d.ts
++@@ -4,5 +4,7 @@ import { Vec3 } from 'vec3';
++ import { Shape } from 'prismarine-world/types/iterators';
++ export declare const directionToVector: Vec3[];
++ export type BlockPlacePredictionOverride = (computedBlock: Block) => Block | null | undefined;
++-export declare const botTryPlaceBlockPrediction: (bot: Bot, cursorBlock: Block, faceNum: number, delta: Vec3, doWorldUpdate: boolean, doWorldUpdateDelay: number, override: BlockPlacePredictionOverride | null, checkEntities: boolean) => boolean;
+++/** In adventure mode, whether the held item may be placed on the block targeted (its can_place_on) */
+++export type AdventurePlaceCheck = (item: import('prismarine-item').Item, cursorBlock: Block) => boolean;
+++export declare const botTryPlaceBlockPrediction: (bot: Bot, cursorBlock: Block, faceNum: number, delta: Vec3, doWorldUpdate: boolean, doWorldUpdateDelay: number, override: BlockPlacePredictionOverride | null, checkEntities: boolean, adventurePlaceCheck?: AdventurePlaceCheck | null) => boolean;
++ export declare const isBlockIntersectsWithEntities: (entities: Bot["entities"], position: Vec3, blockShapes: Shape[]) => false | import("prismarine-entity").Entity;
++diff --git a/dist/blockPlacePrediction.js b/dist/blockPlacePrediction.js
++index 15d76f214a57e3759c49177ccd5b04f87d3495ad..767465ff9f82fc3d3899812013e37985b4e5cadf 100644
++--- a/dist/blockPlacePrediction.js
+++++ b/dist/blockPlacePrediction.js
++@@ -11,11 +11,12 @@ const minecraft_data_1 = __importDefault(require("minecraft-data"));
++ exports.directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
++ const directionToAxis = ['y', 'y', 'z', 'z', 'x', 'x'];
++ const directionToFacing = ['south', 'west', 'north', 'east', 'up', 'down'];
++-const botTryPlaceBlockPrediction = (bot, cursorBlock, faceNum, delta, doWorldUpdate, doWorldUpdateDelay, override, checkEntities) => {
+++const botTryPlaceBlockPrediction = (bot, cursorBlock, faceNum, delta, doWorldUpdate, doWorldUpdateDelay, override, checkEntities, adventurePlaceCheck = null) => {
++     if (!bot.heldItem)
++         return false;
++     const isSneaking = bot.controlState.sneak;
++-    const adventurePlaceAllowed = bot.heldItem.blocksCanPlaceOn?.some(([blockName]) => blockName === cursorBlock.name) ?? false;
+++    // (adventure: the held item's can_place_on, as the settings' adventurePlaceAllowed tells, else its CanPlaceOn tag)
+++    const adventurePlaceAllowed = adventurePlaceCheck ? !!adventurePlaceCheck(bot.heldItem, cursorBlock) : (bot.heldItem.blocksCanPlaceOn?.some(([blockName]) => blockName === cursorBlock.name) ?? false);
++     const isBlockPlaceAction = bot.game.gameMode === 'adventure' ? adventurePlaceAllowed : (isSneaking ||
++         // not interact action
++         itemBlocksStatic_1.activatableBlockWithoutItemPatterns.every(pattern => !pattern.test(cursorBlock.name)));
++diff --git a/dist/botCommon.d.ts b/dist/botCommon.d.ts
++index 4a5978b77772a28d96e5e17683fb07ca7339e5ca..feddc1882e857bce6bd93950cfe579fd6101a2ec 100644
++--- a/dist/botCommon.d.ts
+++++ b/dist/botCommon.d.ts
++@@ -1,2 +1,2 @@
++ import { Bot } from 'mineflayer';
++-export declare const getBotEyeHeight: (bot: Bot) => 1.27 | 1.62;
+++export declare const getBotEyeHeight: (bot: Bot) => number;
++diff --git a/dist/botCommon.js b/dist/botCommon.js
++index f5c6d9b25f9f5ba076bd09a23cd1cdae4d2ed3ca..e079acf654de07f71d5c4108e27e068dfde35de1 100644
++--- a/dist/botCommon.js
+++++ b/dist/botCommon.js
++@@ -1,8 +1,9 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.getBotEyeHeight = void 0;
+++const reach_1 = require("./reach");
+++// the pose's eye height, scaled (reach.js)
++ const getBotEyeHeight = (bot) => {
++-    // todo use bot.entity.eyeHeight when its not broken
++-    return bot.controlState.sneak ? 1.27 : 1.62;
+++    return (0, reach_1.getBotEyeHeight)(bot);
++ };
++ exports.getBotEyeHeight = getBotEyeHeight;
++diff --git a/dist/entityData.json b/dist/entityData.json
++index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95b5271fa2 100644
++--- a/dist/entityData.json
+++++ b/dist/entityData.json
++@@ -1,5 +1,5 @@
++ {
++-    "version": "1.21.4",
+++    "version": "26.3",
++     "attackable": [
++         "acacia_boat",
++         "acacia_chest_boat",
++@@ -17,6 +17,7 @@
++         "bogged",
++         "breeze",
++         "camel",
+++        "camel_husk",
++         "cat",
++         "cave_spider",
++         "cherry_boat",
++@@ -25,6 +26,7 @@
++         "chicken",
++         "cod",
++         "command_block_minecart",
+++        "copper_golem",
++         "cow",
++         "creaking",
++         "creeper",
++@@ -40,6 +42,7 @@
++         "endermite",
++         "evoker",
++         "falling_block",
+++        "fireball",
++         "fox",
++         "frog",
++         "furnace_minecart",
++@@ -49,6 +52,7 @@
++         "glow_squid",
++         "goat",
++         "guardian",
+++        "happy_ghast",
++         "hoglin",
++         "hopper_minecart",
++         "horse",
++@@ -63,9 +67,11 @@
++         "magma_cube",
++         "mangrove_boat",
++         "mangrove_chest_boat",
+++        "mannequin",
++         "minecart",
++         "mooshroom",
++         "mule",
+++        "nautilus",
++         "oak_boat",
++         "oak_chest_boat",
++         "ocelot",
++@@ -73,6 +79,7 @@
++         "pale_oak_boat",
++         "pale_oak_chest_boat",
++         "panda",
+++        "parched",
++         "parrot",
++         "phantom",
++         "pig",
++@@ -120,6 +127,7 @@
++         "zoglin",
++         "zombie",
++         "zombie_horse",
+++        "zombie_nautilus",
++         "zombie_villager",
++         "zombified_piglin"
++     ],
++@@ -135,13 +143,13 @@
++         "experience_bottle",
++         "experience_orb",
++         "eye_of_ender",
++-        "fireball",
++         "firework_rocket",
++         "fishing_bobber",
++         "interaction",
++         "item",
++         "item_display",
++         "lightning_bolt",
+++        "lingering_potion",
++         "llama_spit",
++         "marker",
++         "ominous_item_spawner",
++@@ -149,6 +157,7 @@
++         "small_fireball",
++         "snowball",
++         "spectral_arrow",
+++        "splash_potion",
++         "text_display",
++         "trident",
++         "wither_skull"
++diff --git a/dist/entityRaycast.js b/dist/entityRaycast.js
++index 6f0e08edc4a02175ec5861d39e969fb82ea50582..7934c035a376bfc200558bdc811628f5e78b3805 100644
++--- a/dist/entityRaycast.js
+++++ b/dist/entityRaycast.js
++@@ -37,47 +37,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
++ };
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.raycastEntity = raycastEntity;
++-const vec3_1 = require("vec3");
++-const iterators = __importStar(require("prismarine-world/src/iterators"));
++-const botCommon_1 = require("./botCommon");
++-const attackableEntity_1 = require("./attackableEntity");
++-const minecraft_data_1 = __importDefault(require("minecraft-data"));
+++const reach_1 = require("./reach");
+++/** The entity under the crosshair (reach.js pickTarget: from the eye, within the entity interaction range, not behind the block
+++ * targeted); `maxDistance` replaces both interaction ranges */
++ function raycastEntity(bot, maxDistance) {
++     if (!bot.entity)
++         return null;
++-    const minecraftData = (0, minecraft_data_1.default)(bot.version);
++-    // TODO shouldn't .5 be added to maxDistance?
++-    maxDistance ??= bot.game.gameMode === 'creative' ? 5 : 3;
++-    const block = bot.blockAtCursor(maxDistance);
++-    maxDistance = block?.['intersect'].distanceTo(bot.entity.position) ?? maxDistance;
++-    const entities = bot.entities;
++-    const dir = new vec3_1.Vec3(-Math.sin(bot.entity.yaw) * Math.cos(bot.entity.pitch), Math.sin(bot.entity.pitch), -Math.cos(bot.entity.yaw) * Math.cos(bot.entity.pitch));
++-    const iterator = new iterators.RaycastIterator(bot.entity.position.offset(0, (0, botCommon_1.getBotEyeHeight)(bot), 0), dir.normalize(), maxDistance);
++-    let result = null;
++-    let minDist = maxDistance;
++-    for (const entity of Object.values(entities)) {
++-        if (entity === bot.entity)
++-            continue;
++-        if (!entity.width || !entity.height)
++-            continue;
++-        if (!entity.position)
++-            continue;
++-        const w = entity.width / 2;
++-        const shapes = [[-w, 0, -w, w, entity.height, w]];
++-        const intersect = iterator.intersect(shapes, entity.position);
++-        if (intersect) {
++-            const entityDir = entity.position.minus(bot.entity.position); // Can be combined into 1 line
++-            const sign = Math.sign(entityDir.dot(dir));
++-            if (sign !== -1) {
++-                const dist = bot.entity.position.distanceTo(intersect.pos);
++-                if (dist < minDist) {
++-                    if ((0, attackableEntity_1.isEntityAttackable)(minecraftData, entity)) {
++-                        minDist = dist;
++-                        result = entity;
++-                    }
++-                }
++-            }
++-        }
++-    }
++-    return result;
+++    return (0, reach_1.pickTarget)(bot, maxDistance === undefined ? {} : { block: maxDistance, entity: maxDistance }).entity;
++ }
++diff --git a/dist/mouse.d.ts b/dist/mouse.d.ts
++index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..28b51ceaad74bf46a1a2128da380bc305fb08a15 100644
++--- a/dist/mouse.d.ts
+++++ b/dist/mouse.d.ts
++@@ -2,7 +2,7 @@ import { Bot } from 'mineflayer';
++ import { Vec3 } from 'vec3';
++ import { Entity } from 'prismarine-entity';
++ import { Block } from 'prismarine-block';
++-import { BlockPlacePredictionOverride } from './blockPlacePrediction';
+++import { AdventurePlaceCheck, BlockPlacePredictionOverride } from './blockPlacePrediction';
++ export interface BlockInteractionHandler {
++     test: (block: Block) => boolean;
++     handle: (block: Block, bot: Bot) => void;
++@@ -24,6 +24,8 @@ export interface BotPluginSettings {
++     /** @default true */
++     blockPlacePredictionCheckEntities?: boolean;
++     blockPlacePredictionHandler?: BlockPlacePredictionOverride;
+++    /** In adventure mode, whether a placement on the block is predicted (the held item's can_place_on); by default its CanPlaceOn tag */
+++    adventurePlaceAllowed?: AdventurePlaceCheck;
++     blockInteractionHandlers?: Record<string, BlockInteractionHandler>;
++     noBreakPositiveUpdate?: boolean;
++     /** @default true */
++@@ -86,6 +88,8 @@ export declare class MouseManager {
++     update(): void;
++     getCursorState(): CursorState;
++     private getCachedRaycastEntity;
+++    /** what the crosshair targets (reach.js pickTarget), computed again only when the tick, the look or the position changed */
+++    getCachedPick(): import('./reach').PickResult;
++     placeBlock(cursorBlock: Block, direction: Vec3, delta: Vec3, offhand: boolean, forceLook?: 'ignore' | 'lookAt' | 'lookAtForce', doClientSwing?: boolean): Promise<void>;
++     private updatePlaceInteract;
++     getCustomBreakTime(block: Block): number | undefined;
++diff --git a/dist/mouse.js b/dist/mouse.js
++index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..b1cb590eed4673cdaf6bddf9d9acf6bc56cc1f02 100644
++--- a/dist/mouse.js
+++++ b/dist/mouse.js
++@@ -8,7 +8,7 @@ exports.inject = inject;
++ const vec3_1 = require("vec3");
++ const prismarine_item_1 = __importDefault(require("prismarine-item"));
++ const debug_1 = require("./debug");
++-const entityRaycast_1 = require("./entityRaycast");
+++const reach_1 = require("./reach");
++ const blockPlacePrediction_1 = require("./blockPlacePrediction");
++ const itemActivatable_1 = require("./itemActivatable");
++ const itemBlocksStatic_1 = require("./itemBlocksStatic");
++@@ -309,9 +309,11 @@ class MouseManager {
++     getCursorState() {
++         const inSpectator = this.bot.game.gameMode === 'spectator';
++         const inAdventure = this.bot.game.gameMode === 'adventure';
++-        const entity = this.getCachedRaycastEntity();
+++        // one vanilla pick for both (reach.js): the entity, else the block, each within its interaction range
+++        const pick = this.getCachedPick();
+++        const entity = pick.entity;
++         // If entity is found, we should stop any current digging
++-        let cursorBlock = this.bot.entity ? this.bot.blockAtCursor(5) : null;
+++        let cursorBlock = this.bot.entity ? pick.block : null;
++         if (entity) {
++             cursorBlock = null;
++             if (this.breakStartTime !== undefined) {
++@@ -342,12 +344,22 @@ class MouseManager {
++     getCachedRaycastEntity() {
++         if (!this.bot.entity)
++             return null;
++-        if (this.entityRaycastCache?.tick === this.tick) {
++-            return this.entityRaycastCache.entity;
++-        }
++-        const entity = (0, entityRaycast_1.raycastEntity)(this.bot);
++-        this.entityRaycastCache = { tick: this.tick, entity };
++-        return entity;
+++        return this.getCachedPick().entity;
+++    }
+++    /** reach.js pickTarget ({ entity, entityPos: the hit point on its box, block }), again only when the tick, the look or the
+++     * position changed */
+++    getCachedPick() {
+++        const self = this.bot.entity;
+++        if (!self?.position)
+++            return { entity: null, entityPos: null, block: null };
+++        const { x, y, z } = self.position;
+++        const cache = this.entityRaycastCache;
+++        if (cache && cache.tick === this.tick && cache.yaw === self.yaw && cache.pitch === self.pitch && cache.x === x && cache.y === y && cache.z === z) {
+++            return cache.pick;
+++        }
+++        const pick = (0, reach_1.pickTarget)(this.bot);
+++        this.entityRaycastCache = { tick: this.tick, yaw: self.yaw, pitch: self.pitch, x, y, z, entity: pick.entity, pick };
+++        return pick;
++     }
++     async placeBlock(cursorBlock, direction, delta, offhand, forceLook = 'ignore', doClientSwing = true) {
++         const handToPlaceWith = offhand ? 1 : 0;
++@@ -459,7 +471,7 @@ class MouseManager {
++                 const faceNum = cursorBlock['face'];
++                 const direction = blockPlacePrediction_1.directionToVector[faceNum];
++                 // TODO support offhand prediction
++-                const blockPlacementPredicted = (0, blockPlacePrediction_1.botTryPlaceBlockPrediction)(this.bot, cursorBlock, faceNum, delta, this.settings.blockPlacePrediction ?? true, this.settings.blockPlacePredictionDelay ?? 0, this.settings.blockPlacePredictionHandler ?? null, this.settings.blockPlacePredictionCheckEntities ?? true);
+++                const blockPlacementPredicted = (0, blockPlacePrediction_1.botTryPlaceBlockPrediction)(this.bot, cursorBlock, faceNum, delta, this.settings.blockPlacePrediction ?? true, this.settings.blockPlacePredictionDelay ?? 0, this.settings.blockPlacePredictionHandler ?? null, this.settings.blockPlacePredictionCheckEntities ?? true, this.settings.adventurePlaceAllowed ?? null);
++                 if (blockPlacementPredicted) {
++                     this.bot.emit('mouseBlockPlaced', cursorBlock, direction, delta, false, true);
++                 }
++diff --git a/dist/reach.d.ts b/dist/reach.d.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..65c888980ee095e0a7845e32e790394e435fecbe
++--- /dev/null
+++++ b/dist/reach.d.ts
++@@ -0,0 +1,45 @@
+++import { Bot } from 'mineflayer';
+++import { Entity } from 'prismarine-entity';
+++import { Block } from 'prismarine-block';
+++import { IndexedData } from 'minecraft-data';
+++import { Vec3 } from 'vec3';
+++export interface EntityAttribute {
+++    value: number;
+++    modifiers?: {
+++        uuid?: string;
+++        amount?: number;
+++        value?: number;
+++        operation: number | string;
+++    }[];
+++}
+++export interface PickResult {
+++    entity: Entity | null;
+++    /** the point where the ray enters the entity's box (the eye when inside it) */
+++    entityPos: Vec3 | null;
+++    block: (Block & {
+++        face: number;
+++        intersect: Vec3;
+++    }) | null;
+++}
+++export declare const POSE_EYE_HEIGHT: Record<number, number>;
+++export declare function findAttribute(entity: Entity | undefined, name: string, prefixes?: string[]): EntityAttribute | undefined;
+++export declare function getEntityScale(entity: Entity | undefined): number;
+++export declare function getBlockInteractionRange(bot: Bot): number;
+++export declare function getEntityInteractionRange(bot: Bot): number;
+++export declare function getBotPose(bot: Bot): number;
+++export declare function getBotEyeHeight(bot: Bot): number;
+++export declare function getBotEyePosition(bot: Bot): Vec3;
+++export declare function getViewDirection(entity: {
+++    yaw: number;
+++    pitch: number;
+++}): Vec3;
+++export declare function isEntityPickable(bot: Bot, entity: Entity, data?: IndexedData): boolean;
+++export declare function pickEntity(bot: Bot, eye: Vec3, dir: Vec3, reach: number): {
+++    entity: Entity;
+++    pos: Vec3;
+++    distance: number;
+++} | null;
+++export declare function pickTarget(bot: Bot, ranges?: {
+++    block?: number;
+++    entity?: number;
+++}): PickResult;
++diff --git a/dist/reach.js b/dist/reach.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..602d6ef37f2e200c50d2aa63ef536774ecd09cad
++--- /dev/null
+++++ b/dist/reach.js
++@@ -0,0 +1,249 @@
+++"use strict";
+++// What the crosshair targets, as vanilla's GameRenderer.pick: one ray from the eye (the pose's eye height, scaled), the
+++// block under it within block_interaction_range, the nearest pickable entity before that block within
+++// entity_interaction_range — an entity hit beyond that range is a miss (neither the entity nor the block behind it).
+++var __importDefault = (this && this.__importDefault) || function (mod) {
+++    return (mod && mod.__esModule) ? mod : { "default": mod };
+++};
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.POSE_EYE_HEIGHT = void 0;
+++exports.findAttribute = findAttribute;
+++exports.getEntityScale = getEntityScale;
+++exports.getBlockInteractionRange = getBlockInteractionRange;
+++exports.getEntityInteractionRange = getEntityInteractionRange;
+++exports.getBotPose = getBotPose;
+++exports.getBotEyeHeight = getBotEyeHeight;
+++exports.getBotEyePosition = getBotEyePosition;
+++exports.getViewDirection = getViewDirection;
+++exports.isEntityPickable = isEntityPickable;
+++exports.pickEntity = pickEntity;
+++exports.pickTarget = pickTarget;
+++const vec3_1 = require("vec3");
+++const minecraft_data_1 = __importDefault(require("minecraft-data"));
+++const attributes_1 = require("./attributes");
+++const attackableEntity_1 = require("./attackableEntity");
+++const utils_1 = require("./utils");
+++/** Vanilla Avatar.POSES eye heights by Pose id; SLEEPING is LivingEntity.SLEEPING_DIMENSIONS and DYING is fixed: neither scales */
+++exports.POSE_EYE_HEIGHT = { 0: 1.62, 1: 0.4, 2: 0.2, 3: 0.4, 4: 0.4, 5: 1.27, 6: 1.62, 7: 1.62 };
+++const POSE_SLEEPING = 2;
+++const POSE_CROUCHING = 5;
+++const POSE_DYING = 7;
+++/** Player.createAttributes (block_interaction_range 4.5, entity_interaction_range 3, both clamped to [0, 64]); the server adds the
+++ * creative_mode_*_range modifiers (+0.5, +2) and syncs them. Before 1.20.5 (no such attributes): 4.5 / 5 in creative for blocks,
+++ * 3 / 6 in creative for entities (GameRenderer.pick's far pick range). */
+++const RANGES = {
+++    block: { name: 'block_interaction_range', base: 4.5, creative: 0.5, legacy: 4.5, legacyCreative: 5 },
+++    entity: { name: 'entity_interaction_range', base: 3, creative: 2, legacy: 3, legacyCreative: 6 }
+++};
+++const INTERACTION_RANGE_ATTRIBUTES = (0, utils_1.versionToNumber)('1.20.5');
+++/**
+++ * An entity's attribute as mineflayer stored it: 'minecraft:<name>' (the registry id), 'player.<name>' / 'generic.<name>' (the
+++ * older packet key names) or the bare name. `prefixes` limits the forms accepted.
+++ */
+++function findAttribute(entity, name, prefixes = ['minecraft:', 'player.', 'generic.', '']) {
+++    const attributes = entity?.attributes;
+++    if (!attributes)
+++        return undefined;
+++    for (const prefix of prefixes) {
+++        const attribute = attributes[prefix + name];
+++        if (attribute && typeof attribute.value === 'number')
+++            return attribute;
+++    }
+++    return undefined;
+++}
+++/**
+++ * The scale attribute (LivingEntity.getScale, clamped to [0.0625, 16]). Read only under its registry id or bare name: the 26.1 packet
+++ * key mapper of minecraft-data gives 'generic.scale' to another attribute's id (movement_speed), its own id maps elsewhere.
+++ */
+++function getEntityScale(entity) {
+++    const attribute = findAttribute(entity, 'scale', ['minecraft:', '']);
+++    if (!attribute)
+++        return 1;
+++    const value = (0, attributes_1.calculateAttribute)(attribute);
+++    return Number.isFinite(value) ? Math.min(16, Math.max(0.0625, value)) : 1;
+++}
+++function getInteractionRange(bot, kind) {
+++    const range = RANGES[kind];
+++    const creative = bot.game?.gameMode === 'creative';
+++    if (bot.version && (0, utils_1.versionToNumber)(bot.version) < INTERACTION_RANGE_ATTRIBUTES)
+++        return creative ? range.legacyCreative : range.legacy;
+++    const attribute = findAttribute(bot.entity, range.name, ['minecraft:', 'player.', '']);
+++    // a server syncs the attribute only once it differs from the default (the creative modifier makes it differ): without it, the
+++    // default, with the modifier a vanilla server would have sent in creative
+++    if (!attribute)
+++        return range.base + (creative ? range.creative : 0);
+++    const value = (0, attributes_1.calculateAttribute)(attribute);
+++    return Number.isFinite(value) ? Math.min(64, Math.max(0, value)) : range.base;
+++}
+++function getBlockInteractionRange(bot) {
+++    return getInteractionRange(bot, 'block');
+++}
+++function getEntityInteractionRange(bot) {
+++    return getInteractionRange(bot, 'entity');
+++}
+++function metadataValue(bot, entity, key) {
+++    const keys = bot.registry?.entitiesByName?.[entity?.name]?.metadataKeys;
+++    const index = keys ? keys.indexOf(key) : -1;
+++    return index >= 0 ? entity.metadata?.[index] : undefined;
+++}
+++/** The local player's pose: the server's sleeping pose (the physics engine does not see beds), else the physics engine's (vanilla
+++ * Player.updatePlayerPose: swimming/crawling, gliding, crouching, standing), standing in a vehicle. */
+++function getBotPose(bot) {
+++    if (metadataValue(bot, bot.entity, 'pose') === POSE_SLEEPING)
+++        return POSE_SLEEPING;
+++    if (bot.vehicle)
+++        return 0;
+++    const state = bot.physicsEngineCtx?.state;
+++    if (typeof state?.pose === 'number')
+++        return state.pose;
+++    const flying = state?.flying ?? bot.entity?.flying;
+++    return bot.controlState?.sneak && !flying ? POSE_CROUCHING : 0;
+++}
+++/** The local player's eye height (Entity.getEyeHeight: the pose's, times the scale attribute) */
+++function getBotEyeHeight(bot) {
+++    const pose = getBotPose(bot);
+++    const eyeHeight = exports.POSE_EYE_HEIGHT[pose] ?? 1.62;
+++    if (pose === POSE_SLEEPING || pose === POSE_DYING)
+++        return eyeHeight;
+++    return eyeHeight * getEntityScale(bot.entity);
+++}
+++function getBotEyePosition(bot) {
+++    return bot.entity.position.offset(0, getBotEyeHeight(bot), 0);
+++}
+++function getViewDirection(entity) {
+++    const { yaw, pitch } = entity;
+++    return new vec3_1.Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+++}
+++/** Entity.isPickable for an entity other than the local player (EntitySelector.CAN_BE_PICKED: no spectator either): the
+++ * attackable entities of isEntityAttackable, and two kinds it leaves out because the renderer reads it too (an entity without a
+++ * model of its own is drawn as a box only when attackable): interaction entities (never drawn) and the redirectable projectiles */
+++function isEntityPickable(bot, entity, data = bot.registry ?? (0, minecraft_data_1.default)(bot.version)) {
+++    if (!entity?.name || entity.isValid === false)
+++        return false;
+++    if (entity.type === 'player') {
+++        const player = entity.uuid ? bot._playerFromUUID?.(entity.uuid) : bot.players?.[entity.username];
+++        if (player?.gamemode === 3)
+++            return false;
+++    }
+++    if (entity.name === 'interaction' || attackableEntity_1.REDIRECTABLE_PROJECTILES.has(entity.name))
+++        return true;
+++    try {
+++        return !!(0, attackableEntity_1.isEntityAttackable)(data, entity);
+++    }
+++    catch {
+++        return false;
+++    }
+++}
+++/** Entity.getPickRadius: 1 for the redirectable projectiles (Projectile), else 0 */
+++function pickRadius(entity) {
+++    return attackableEntity_1.REDIRECTABLE_PROJECTILES.has(entity.name) ? 1 : 0;
+++}
+++/** The segment from→to clipped by a box: the fraction where it enters, or null (AABB.clip) */
+++function clipBox(box, from, delta) {
+++    let tmin = 0;
+++    let tmax = 1;
+++    const origin = [from.x, from.y, from.z];
+++    const d = [delta.x, delta.y, delta.z];
+++    for (let axis = 0; axis < 3; axis++) {
+++        if (d[axis] === 0) {
+++            if (origin[axis] < box[axis] || origin[axis] > box[axis + 3])
+++                return null;
+++            continue;
+++        }
+++        let t1 = (box[axis] - origin[axis]) / d[axis];
+++        let t2 = (box[axis + 3] - origin[axis]) / d[axis];
+++        if (t1 > t2)
+++            [t1, t2] = [t2, t1];
+++        if (t1 > tmin)
+++            tmin = t1;
+++        if (t2 < tmax)
+++            tmax = t2;
+++        if (tmin > tmax)
+++            return null;
+++    }
+++    return tmin;
+++}
+++function rootVehicle(bot, entity) {
+++    let current = entity;
+++    for (let i = 0; i < 16 && current?.vehicle; i++)
+++        current = current.vehicle;
+++    return current;
+++}
+++/**
+++ * The entity the ray from the eye picks within `reach` (ProjectileUtil.getEntityHitResult): boxes inflated by the pick radius, a box
+++ * holding the eye picked at distance 0, the local player's own vehicle stack only when nothing else is.
+++ */
+++function pickEntity(bot, eye, dir, reach) {
+++    const data = bot.registry ?? (0, minecraft_data_1.default)(bot.version);
+++    const delta = dir.scaled(reach);
+++    const ownRoot = rootVehicle(bot, bot.entity);
+++    let nearest = reach * reach;
+++    let result = null;
+++    for (const entity of Object.values(bot.entities)) {
+++        if (entity === bot.entity || !entity.position)
+++            continue;
+++        const width = entity.width ?? 0;
+++        const height = entity.height ?? 0;
+++        if (!(width > 0) && !(height > 0))
+++            continue;
+++        const margin = pickRadius(entity);
+++        const w = width / 2 + margin;
+++        const { x, y, z } = entity.position;
+++        const box = [x - w, y - margin, z - w, x + w, y + height + margin, z + w];
+++        // (far boxes skipped before the pickability test)
+++        if (eye.x < box[0] - reach || eye.x > box[3] + reach || eye.y < box[1] - reach || eye.y > box[4] + reach || eye.z < box[2] - reach || eye.z > box[5] + reach)
+++            continue;
+++        const inside = eye.x >= box[0] && eye.x <= box[3] && eye.y >= box[1] && eye.y <= box[4] && eye.z >= box[2] && eye.z <= box[5];
+++        const t = inside ? null : clipBox(box, eye, delta);
+++        if (!inside && t === null)
+++            continue;
+++        if (!isEntityPickable(bot, entity, data))
+++            continue;
+++        if (inside) {
+++            if (nearest >= 0) {
+++                result = { entity, pos: eye.clone(), distance: 0 };
+++                nearest = 0;
+++            }
+++            continue;
+++        }
+++        const pos = eye.plus(delta.scaled(t));
+++        const distanceSq = eye.distanceSquared(pos);
+++        if (distanceSq < nearest || nearest === 0) {
+++            if (rootVehicle(bot, entity) === ownRoot) {
+++                if (nearest === 0)
+++                    result = { entity, pos, distance: Math.sqrt(distanceSq) };
+++            }
+++            else {
+++                result = { entity, pos, distance: Math.sqrt(distanceSq) };
+++                nearest = distanceSq;
+++            }
+++        }
+++    }
+++    return result;
+++}
+++/**
+++ * GameRenderer.pick: { entity, entityPos (the hit point), block (with face and intersect, as bot.blockAtCursor) }, at most one of
+++ * entity and block set. `ranges` overrides the interaction ranges.
+++ */
+++function pickTarget(bot, ranges = {}) {
+++    const empty = { entity: null, entityPos: null, block: null };
+++    if (!bot.entity?.position || bot.entity.yaw === undefined || !bot.world)
+++        return empty;
+++    const blockRange = ranges.block ?? getBlockInteractionRange(bot);
+++    const entityRange = ranges.entity ?? getEntityInteractionRange(bot);
+++    const pickRange = Math.max(blockRange, entityRange);
+++    const eye = getBotEyePosition(bot);
+++    const dir = getViewDirection(bot.entity).normalize();
+++    const block = bot.world.raycast(eye, dir, pickRange);
+++    const blockDistance = block?.intersect ? eye.distanceTo(block.intersect) : null;
+++    const reach = blockDistance ?? pickRange;
+++    const hit = pickEntity(bot, eye, dir, reach);
+++    if (hit && hit.distance < reach) {
+++        if (hit.distance < entityRange)
+++            return { entity: hit.entity, entityPos: hit.pos, block: null };
+++        return empty;
+++    }
+++    if (block && blockDistance !== null && blockDistance < blockRange)
+++        return { entity: null, entityPos: null, block };
+++    return empty;
+++}
+diff --git a/src/controls.ts b/src/controls.ts
+index c44a64e..7565251 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -1026,7 +1026,8 @@ const physicsFlyingCheck = () => {
+ customEvents.on('gameLoaded', physicsFlyingCheck)
+ 
+ const selectItem = async () => {
+-  const block = bot.blockAtCursor(5)
++  // (the block the crosshair targets, in reach)
++  const { block } = bot.mouse.getCachedPick()
+   if (!block) return
+   const itemId = getItemFromBlock(block)?.id
+   if (!itemId) return
+diff --git a/src/mineflayer/blockPredicate.ts b/src/mineflayer/blockPredicate.ts
+new file mode 100644
+index 0000000..cdc62e4
+--- /dev/null
++++ b/src/mineflayer/blockPredicate.ts
+@@ -0,0 +1,73 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import type { Item } from 'prismarine-item'
++
++// Adventure mode's item predicates (the can_break and can_place_on components, AdventureModePredicate): a block matches one of
++// the item's block predicates — its block set (block ids, or a block tag the server sent in its 'tags' packet) and the state
++// properties it lists. A predicate that also tests block entity data or components is not matched (that data is the server's).
++
++type BlockPredicate = {
++  blockSet?: { name?: string, blockIds?: number[] }
++  properties?: Array<{ name: string, isExactMatch: boolean, value: { exactValue?: string, minValue?: string, maxValue?: string } }>
++  nbt?: unknown
++  components?: { exactMatchers?: unknown[], partialMatchers?: unknown[] }
++}
++
++const blockTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
++
++const tagKey = (name: string) => (name.startsWith('#') ? name.slice(1) : name).replace(/^minecraft:/, '')
++
++/** Keeps the block tags of the server's 'tags' packets (mineflayer does not) */
++export function trackBlockTags (bot: Bot) {
++  const tags = new Map<string, Set<number>>()
++  blockTagsByBot.set(bot, tags)
++  bot._client.on('tags', (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
++    for (const registry of packet.tags ?? []) {
++      if (tagKey(registry.tagType) !== 'block') continue
++      tags.clear()
++      for (const tag of registry.tags) tags.set(tagKey(tag.tagName), new Set(tag.entries))
++    }
++  })
++}
++
++const propertyOrder = (bot: Bot, block: Block, name: string, value: string): number => {
++  const state = (bot.registry.blocks[block.type] as any)?.states?.find((s: { name: string }) => s.name === name)
++  if (state?.type === 'int') return Number(value)
++  if (state?.type === 'bool') return value === 'true' ? 1 : 0
++  const index = state?.values?.indexOf(value)
++  return index === undefined || index < 0 ? Number.NaN : index
++}
++
++const matchesPredicate = (bot: Bot, block: Block, predicate: BlockPredicate): boolean => {
++  if (predicate.nbt !== undefined && predicate.nbt !== null) return false
++  if (predicate.components?.exactMatchers?.length || predicate.components?.partialMatchers?.length) return false
++  const set = predicate.blockSet
++  if (set?.blockIds && !set.blockIds.includes(block.type)) return false
++  if (set?.name !== undefined && !blockTagsByBot.get(bot)?.get(tagKey(set.name))?.has(block.type)) return false
++  if (predicate.properties?.length) {
++    const properties = block.getProperties() as Record<string, string | number | boolean>
++    for (const property of predicate.properties) {
++      if (!(property.name in properties)) return false
++      const actual = String(properties[property.name])
++      if (property.isExactMatch) {
++        if (actual !== property.value.exactValue) return false
++        continue
++      }
++      // a range: by the property's own order (numbers, false < true, the values' order)
++      const value = propertyOrder(bot, block, property.name, actual)
++      // (a value or bound that is not one of the property's: no match)
++      const within = (bound: string | undefined, compare: (a: number, b: number) => boolean) => {
++        return bound === undefined || bound === '' || compare(value, propertyOrder(bot, block, property.name, bound))
++      }
++      if (!within(property.value.minValue, (a, b) => a >= b) || !within(property.value.maxValue, (a, b) => a <= b)) return false
++    }
++  }
++  return true
++}
++
++/** Whether the item's `can_break` / `can_place_on` component lets adventure mode use it on the block */
++export function itemAllowsBlock (bot: Bot, item: Item | null | undefined, component: 'can_break' | 'can_place_on', block: Block | null | undefined): boolean {
++  if (!item || !block) return false
++  const predicates: BlockPredicate[] | undefined = (item as any).componentMap?.get(component)?.data?.predicates
++  return !!predicates?.some(predicate => matchesPredicate(bot, block, predicate))
++}
+diff --git a/src/mineflayer/entityDimensions.ts b/src/mineflayer/entityDimensions.ts
+new file mode 100644
+index 0000000..3b3841f
+--- /dev/null
++++ b/src/mineflayer/entityDimensions.ts
+@@ -0,0 +1,192 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { getEntityScale } from 'mineflayer-mouse/dist/reach'
++
++// Entities' boxes as vanilla sizes them (LivingEntity.getDimensions and the getDefaultDimensions overrides, read from the
++// 26.3 game): the registry's size for the adult, the baby's own size, the size that a slime, a phantom, a pufferfish or a
++// salmon has, a pose (players and mannequins, sitting camels, a goat's long jump, a digging sniffer or warden), a shulker's
++// opening, a small armor stand, an interaction entity's own size, times the scale attribute. The crosshair (mineflayer-mouse's
++// pick) and the block placement test read entity.width/height. mineflayer sets the registry size at spawn and a player size
++// on every crouch flag, so this runs after it.
++
++const POSE = { SLEEPING: 2, CROUCHING: 5, LONG_JUMPING: 6, DYING: 7, SITTING: 10, EMERGING: 13, DIGGING: 14 } as const
++
++/** Avatar.POSES (players, mannequins): [width, height]; DYING is fixed (not scaled) */
++const AVATAR_POSES: Record<number, [number, number]> = {
++  0: [0.6, 1.8], 1: [0.6, 0.6], 3: [0.6, 0.6], 4: [0.6, 0.6], 5: [0.6, 1.5], 6: [0.6, 1.8], 7: [0.2, 0.2],
++}
++
++/** The babies' own BABY_DIMENSIONS: [width, height], or a factor of the adult's size; any other baby is half the adult */
++const BABY_SIZE: Record<string, [number, number] | number> = {
++  armadillo: 0.6,
++  armor_stand: 0.5,
++  axolotl: [0.375, 0.21],
++  camel: [0.95, 1.4],
++  camel_husk: [0.95, 1.4],
++  cat: [0.3, 0.35],
++  chicken: [0.3, 0.4],
++  cow: [0.45, 0.7],
++  dolphin: 0.65,
++  drowned: [0.49, 0.98],
++  fox: 0.6,
++  goat: [0.45, 0.65],
++  happy_ghast: 0.2375,
++  hoglin: [0.75, 0.85],
++  horse: 0.7,
++  husk: [0.49, 0.98],
++  llama: 0.5,
++  mooshroom: [0.45, 0.7],
++  nautilus: 0.5,
++  ocelot: [0.3, 0.35],
++  panda: 0.5,
++  pig: [0.45, 0.45],
++  piglin: [0.49, 0.98],
++  polar_bear: [0.7, 0.7],
++  rabbit: [0.24, 0.4],
++  sheep: [0.45, 0.65],
++  skeleton_horse: 0.7,
++  squid: [0.5, 0.5],
++  glow_squid: [0.5, 0.5],
++  strider: [0.45, 0.85],
++  trader_llama: 0.5,
++  turtle: 0.3,
++  villager: [0.49, 0.98],
++  wolf: [0.3, 0.425],
++  zoglin: [0.75, 0.85],
++  zombie: [0.49, 0.98],
++  zombie_horse: 0.7,
++  zombie_villager: [0.49, 0.98],
++  zombified_piglin: [0.49, 0.98],
++}
++
++/** minecraft-data's kinds of living entities (the scale attribute and the sleeping size apply to them) */
++const LIVING_TYPES = new Set(['mob', 'animal', 'hostile', 'passive', 'ambient', 'water_creature', 'living', 'player'])
++
++const SNIFFER_DIGGING = 5
++const DIRECTION_DOWN = 0
++
++export type EntitySize = { width: number, height: number }
++
++/** The vanilla box size of an entity from its type, metadata and attributes (null: an unknown type, left as mineflayer set it) */
++export function computeEntitySize (registry: any, entity: Entity): EntitySize | null {
++  const data = registry?.entitiesByName?.[entity.name!]
++  if (!data) return null
++  const keys: string[] = data.metadataKeys ?? []
++  const meta = (key: string) => {
++    const index = keys.indexOf(key)
++    return index >= 0 ? (entity.metadata as any)?.[index] : undefined
++  }
++  const living = LIVING_TYPES.has(data.type)
++  const pose = Number(meta('pose') ?? 0)
++  // LivingEntity.getDimensions(SLEEPING): 0.2 × 0.2, not scaled
++  if (living && pose === POSE.SLEEPING) return { width: 0.2, height: 0.2 }
++
++  let { width, height } = data as { width: number, height: number }
++  let scalable = living
++  const baby = meta('baby') === true
++  const scaleBy = (factor: number) => {
++    width *= factor
++    height *= factor
++  }
++  const babySize = () => {
++    const size = BABY_SIZE[entity.name!] ?? 0.5
++    if (typeof size === 'number') scaleBy(size)
++    else [width, height] = size
++  }
++
++  switch (entity.name) {
++    case 'player':
++    case 'mannequin': {
++      [width, height] = AVATAR_POSES[pose] ?? AVATAR_POSES[0]
++      if (pose === POSE.DYING) scalable = false
++      break
++    }
++    case 'slime':
++    case 'magma_cube': {
++      scaleBy(Number(meta('size') ?? 1))
++      break
++    }
++    case 'phantom': {
++      scaleBy(1 + 0.15 * Number(meta('size') ?? 0))
++      break
++    }
++    case 'pufferfish': {
++      const puff = Number(meta('puff_state') ?? 0)
++      scaleBy(puff === 0 ? 0.5 : puff === 1 ? 0.7 : 1)
++      break
++    }
++    case 'salmon': {
++      scaleBy([0.5, 1, 1.5][Number(meta('type') ?? 1)] ?? 1)
++      break
++    }
++    case 'camel':
++    case 'camel_husk': {
++      if (pose === POSE.SITTING) {
++        [width, height] = baby ? [0.95, 0.425] : [data.width, data.height - 1.43]
++      } else if (baby) {
++        babySize()
++      }
++      break
++    }
++    case 'goat': {
++      if (baby) babySize()
++      else if (pose === POSE.LONG_JUMPING) scaleBy(0.7)
++      break
++    }
++    case 'sniffer': {
++      if (meta('state') === SNIFFER_DIGGING) height -= 0.4
++      if (baby) scaleBy(0.5)
++      break
++    }
++    case 'warden': {
++      // fixed: the scale attribute does not apply
++      if (pose === POSE.EMERGING || pose === POSE.DIGGING) {
++        height = 1
++        scalable = false
++      }
++      break
++    }
++    case 'shulker': {
++      // Shulker.makeBoundingBox: the cube grows away from its attach face by getPhysicalPeek(peek). Only the growth upward (on a
++      // floor) is a width × height box; on a ceiling or a wall it grows down or sideways: the cube's size is kept
++      const peek = Number(meta('peek') ?? 0) / 100
++      const physicalPeek = 0.5 - Math.sin((0.5 + peek) * Math.PI) * 0.5
++      if (meta('attach_face') === DIRECTION_DOWN && peek > 0) height *= 1 + physicalPeek
++      break
++    }
++    case 'armor_stand': {
++      const flags = Number(meta('client_flags') ?? 0)
++      if (flags & 16) return { width: 0, height: 0 } // marker
++      if (flags & 1) babySize()
++      break
++    }
++    case 'interaction': {
++      width = Number(meta('width') ?? 1)
++      height = Number(meta('height') ?? 1)
++      break
++    }
++    default: {
++      if (baby) babySize()
++    }
++  }
++
++  if (scalable) scaleBy(getEntityScale(entity))
++  return { width, height }
++}
++
++export default (bot: Bot) => {
++  const update = (entity: Entity) => {
++    // (the local player's box is the physics engine's)
++    if (!entity || entity === bot.entity || !entity.name) return
++    const size = computeEntitySize(bot.registry, entity)
++    if (!size) return
++    entity.width = size.width
++    entity.height = size.height
++  }
++  bot.on('entitySpawn', update)
++  bot.on('entityUpdate', update)
++  bot.on('entityAttributes', update)
++  // (mineflayer sets a player's height on every crouch flag, mobs' too)
++  bot.on('entityCrouch', update)
++  bot.on('entityUncrouch', update)
++}
+diff --git a/src/mineflayer/entityInteract.ts b/src/mineflayer/entityInteract.ts
+index 5cb9af7..f0ffeea 100644
+--- a/src/mineflayer/entityInteract.ts
++++ b/src/mineflayer/entityInteract.ts
+@@ -12,6 +12,10 @@ import type {} from 'mineflayer-mouse'
+  * picked the entity; from inside the box the point is the eye itself (ProjectileUtil.getEntityHitResult).
+  */
+ export function entityHitPoint (bot: Bot, entity: Entity): Vec3 {
++  // (the pick's own hit point when it picked this entity — mineflayer-mouse's reach.js pickTarget, from the pose's eye, its
++  // box inflated by the pick radius as vanilla's: one ray, never two that disagree; the ray below otherwise)
++  const pick = bot.mouse?.getCachedPick?.()
++  if (pick?.entity === entity && pick.entityPos) return pick.entityPos.minus(entity.position)
+   const { yaw, pitch } = bot.entity
+   const eye = bot.entity.position.offset(0, getBotEyeHeight(bot), 0)
+   const dir = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index f699353..edc9890 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -4,6 +4,7 @@ import { subscribe } from 'valtio'
+ import { subscribeKey } from 'valtio/utils'
+ import { HandItemBlock, UseItemAction, UseItemParticleEffect, UseItemSession, UseItemSnapshot } from 'minecraft-renderer/src/playerState/types'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++import { getBotEyeHeight } from 'mineflayer-mouse/dist/reach'
+ import { beforeRenderFrame } from '../beforeRenderFrame'
+ import { gameAdditionalState } from '../globalState'
+ import { options } from '../optionsStorage'
+@@ -75,7 +76,6 @@ const BASE_MOVEMENT_SPEED = 0.1
+ const FOV_EFFECT_SCALE = 1
+ const ZOOM_FOV = 30
+ const STANDING_EYE_HEIGHT = 1.62
+-const SNEAK_EYE_HEIGHT = 1.27
+ 
+ const updateFovMultiplier = () => {
+   if (!playerState.ready || !playerState.reactive) return
+@@ -257,14 +257,27 @@ export class PlayerStateControllerMain {
+       this.updateMovementState()
+       this.reactive.sneaking = bot.controlState.sneak
+       this.reactive.flying = gameAdditionalState.isFlying
+-      this.reactive.eyeHeight = bot.controlState.sneak && !gameAdditionalState.isFlying ? SNEAK_EYE_HEIGHT : STANDING_EYE_HEIGHT
++    }
++    // the camera's eye height (vanilla Camera.tick): halfway to the player's own each tick — its pose's (standing, crouching,
++    // swimming or crawling, gliding, sleeping), scaled, as targeting uses it at once (mineflayer-mouse's getBotEyeHeight); the
++    // camera's short move between two values stands for the partial tick. A new player entity starts at it.
++    const updateCameraEyeHeight = (ease: boolean) => {
++      const target = getBotEyeHeight(bot as unknown as import('mineflayer').Bot)
++      const current = this.reactive.eyeHeight
++      let next = ease && current > 0 ? current + (target - current) * 0.5 : target
++      if (Math.abs(target - next) < 1e-3) next = target
++      if (next !== current) this.reactive.eyeHeight = next
+     }
+     updateSneakingOrFlying()
++    updateCameraEyeHeight(false)
+     bot.on('physicsTick', () => {
+       this.advanceUse()
+       updateSneakingOrFlying()
++      updateCameraEyeHeight(true)
+       this.updateWalkDistAndBob()
+     })
++    bot.on('spawn', () => updateCameraEyeHeight(false))
++    bot.on('respawn', () => updateCameraEyeHeight(false))
+     // todo move from gameAdditionalState to reactive directly
+     subscribeKey(gameAdditionalState, 'isSneaking', () => {
+       updateSneakingOrFlying()
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index 8b9126a..c94686e 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -1,7 +1,10 @@
+ import { createMouse } from 'mineflayer-mouse'
+ import { directionToVector } from 'mineflayer-mouse/dist/blockPlacePrediction'
++import { getBlockInteractionRange, getBotEyePosition, getViewDirection } from 'mineflayer-mouse/dist/reach'
+ import { Bot } from 'mineflayer'
+ import { Block } from 'prismarine-block'
++import type { Item } from 'prismarine-item'
++import type { Vec3 } from 'vec3'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { isGameActive } from '../../globalState'
+ 
+@@ -9,10 +12,74 @@ import { isCypress } from '../../standaloneUtils'
+ import { playerState } from '../playerState'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
+ import { vanillaEntityInteraction } from '../entityInteract'
++import entityDimensions from '../entityDimensions'
++import { itemAllowsBlock, trackBlockTags } from '../blockPredicate'
++
++/** Item.canDestroyBlock in creative: false for a tool component without can_destroy_blocks_in_creative (swords, the trident, the
++ * mace: the default components, which the server does not send, unless the stack's own components say otherwise) and the debug
++ * stick */
++const cannotBreakInCreative = (item: Item | null) => {
++  if (!item) return false
++  const anyItem = item as any
++  if (anyItem.removedComponents?.some((component: any) => (component?.type ?? component) === 'tool')) return false
++  const tool = anyItem.componentMap?.get('tool')?.data
++  if (typeof tool?.canDestroyBlocksInCreative === 'boolean') return !tool.canDestroyBlocksInCreative
++  return item.name.endsWith('_sword') || item.name === 'trident' || item.name === 'mace' || item.name === 'debug_stick'
++}
++
++/** The distance from a point to a block's cube (AABB.distanceToSqr, rooted) */
++const distanceToBlock = (point: Vec3, position: Vec3) => {
++  const dx = Math.max(position.x - point.x, 0, point.x - (position.x + 1))
++  const dy = Math.max(position.y - point.y, 0, point.y - (position.y + 1))
++  const dz = Math.max(position.z - point.z, 0, point.z - (position.z + 1))
++  return Math.hypot(dx, dy, dz)
++}
++
++/**
++ * Targeting as vanilla (mineflayer-mouse's pick from the pose's eye, the interaction ranges: patches/mineflayer-mouse.patch), and
++ * mineflayer's own block ray and reach test on the same eye; what each game mode may do with the block targeted: nothing in
++ * spectator (no dig, no placement prediction, no item use), no breaking in creative with an item that cannot, breaking in
++ * adventure only what the held item's can_break allows (its can_place_on: the plugin's adventurePlaceAllowed, below).
++ */
++function vanillaTargeting (bot: Bot) {
++  const { blockAtEntityCursor } = bot
++  bot.blockAtEntityCursor = (entity = bot.entity, maxDistance = 256, matcher?) => {
++    if (entity !== bot.entity || !entity?.position || entity.yaw === undefined) return blockAtEntityCursor(entity, maxDistance, matcher)
++    return bot.world.raycast(getBotEyePosition(bot), getViewDirection(entity).normalize(), maxDistance, matcher as any) as any
++  }
++  // in reach as the server checks it (ServerPlayer.isWithinBlockInteractionRange(pos, 1)): the block's cube within the range + 1
++  bot.canDigBlock = (block: Block) => !!block?.diggable && !!bot.entity && distanceToBlock(getBotEyePosition(bot), block.position) < getBlockInteractionRange(bot) + 1
++
++  const mouse = bot.mouse as any
++  const getCursorState = mouse.getCursorState.bind(mouse)
++  mouse.getCursorState = () => {
++    const state = getCursorState()
++    const { gameMode } = bot.game
++    if (gameMode === 'spectator' || (gameMode === 'creative' && cannotBreakInCreative(bot.heldItem))) {
++      state.cursorBlockDiggable = null
++    } else if (gameMode === 'adventure' && state.cursorBlock && !state.entity && bot.canDigBlock(state.cursorBlock)
++      && itemAllowsBlock(bot, bot.heldItem, 'can_break', state.cursorBlock)) {
++      state.cursorBlockDiggable = state.cursorBlock
++    }
++    return state
++  }
++
++  // (MultiPlayerGameMode.useItem: nothing in spectator)
++  const startUsingItem = mouse.startUsingItem.bind(mouse)
++  mouse.startUsingItem = (item: Item, isOffhand: boolean) => {
++    if (bot.game.gameMode === 'spectator') return
++    startUsingItem(item, isOffhand)
++  }
++}
+ 
+ function cursorBlockDisplay (bot: Bot) {
++  // (GameRenderer.shouldRenderBlockOutline: in adventure only on a block the held item can break or be placed on)
++  const outlined = (block: Block) => {
++    if (bot.game.gameMode !== 'adventure') return true
++    return itemAllowsBlock(bot, bot.heldItem, 'can_break', block) || itemAllowsBlock(bot, bot.heldItem, 'can_place_on', block)
++  }
+   const updateCursorBlock = (data?: { block: Block }) => {
+-    if (!data?.block || bot.game.gameMode === 'spectator') {
++    if (!data?.block || bot.game.gameMode === 'spectator' || !outlined(data.block)) {
+       playerState.reactive.lookingAtBlock = undefined
+       return
+     }
+@@ -33,6 +100,11 @@ function cursorBlockDisplay (bot: Bot) {
+     const block = bot.mouse.getCursorState().cursorBlock
+     updateCursorBlock(block ? { block } : undefined)
+   })
++  bot.on('heldItemChanged', () => {
++    if (bot.game.gameMode !== 'adventure') return
++    const block = bot.mouse.cursorBlock
++    updateCursorBlock(block ? { block } : undefined)
++  })
+ 
+   bot.on('blockBreakProgressStage', (block, stage) => {
+     const mergedShape = bot.mouse.getMergedCursorShape(block)
+@@ -47,6 +119,8 @@ function cursorBlockDisplay (bot: Bot) {
+ }
+ 
+ export default (bot: Bot) => {
++  bot.loadPlugin(entityDimensions)
++  trackBlockTags(bot)
+   bot.loadPlugin(createMouse({
+     useMineflayerInteractMethods: false,
+     preventVehicleInteraction: false,
+@@ -63,8 +137,14 @@ export default (bot: Bot) => {
+         },
+       },
+     },
++    // no placement prediction in spectator (the click still goes to the server: a spectator opens containers)
++    blockPlacePredictionHandler: () => (bot.game.gameMode === 'spectator' ? null : undefined),
++    // adventure: a placement predicted on a block the held item's can_place_on allows (the click goes to the server anyway)
++    adventurePlaceAllowed: (item, block) => itemAllowsBlock(bot, item, 'can_place_on', block),
+   }))
++  // (mineflayer-mouse's methods replaced: activateEntity, then getCursorState and startUsingItem — none twice)
+   vanillaEntityInteraction(bot)
++  vanillaTargeting(bot)
+ 
+   domListeners(bot)
+   cursorBlockDisplay(bot)
+diff --git a/src/mineflayer/targeting.test.ts b/src/mineflayer/targeting.test.ts
+new file mode 100644
+index 0000000..6725265
+--- /dev/null
++++ b/src/mineflayer/targeting.test.ts
+@@ -0,0 +1,119 @@
++import { EventEmitter } from 'node:events'
++import { expect, test, vi } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import PrismarineItem from 'prismarine-item'
++import PrismarineBlock from 'prismarine-block'
++import { getBlockInteractionRange, getEntityInteractionRange, isEntityPickable, pickTarget } from 'mineflayer-mouse/dist/reach'
++import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
++import { MouseManager } from 'mineflayer-mouse/dist/mouse'
++import { computeEntitySize } from './entityDimensions'
++import { itemAllowsBlock } from './blockPredicate'
++
++// Vanilla targeting (patches/mineflayer-mouse.patch, entityDimensions.ts): what a regression would break is hitting mobs at all,
++// and placing blocks in adventure mode.
++
++const registry = minecraftData('26.1')
++
++// a player at the origin looking toward -z, a wall of blocks whose face is at z = wallZ
++const makeBot = (gameMode = 'survival', wallZ: number | null = null) => {
++  const entity = { id: 1, position: new Vec3(0.5, 64, 0.5), yaw: 0, pitch: 0, metadata: [] }
++  return {
++    version: '26.1',
++    registry,
++    game: { gameMode },
++    controlState: {},
++    entity,
++    entities: { 1: entity } as Record<number, any>,
++    players: {},
++    world: {
++      raycast (from: Vec3, dir: Vec3, range: number) {
++        if (wallZ === null || dir.z >= 0) return null
++        const t = (wallZ - from.z) / dir.z
++        if (t < 0 || t > range) return null
++        const intersect = from.plus(dir.scaled(t))
++        return { name: 'stone', position: intersect.floored().offset(0, 0, -1), face: 3, intersect }
++      },
++    },
++  } as any
++}
++
++const addMob = (bot: any, name: string, z: number, metadata: unknown[] = []) => {
++  const data = registry.entitiesByName[name]
++  const entity = { id: 2, name, type: data.type, width: data.width, height: data.height, position: new Vec3(0.5, 64, z), metadata }
++  bot.entities[2] = entity
++  return entity
++}
++
++test('26.x mobs are targetable, items and arrows are not', () => {
++  for (const name of ['parched', 'copper_golem', 'happy_ghast', 'nautilus', 'zombie_nautilus', 'camel_husk', 'mannequin', 'fireball']) {
++    expect(isEntityAttackable(registry, { name, metadata: [] } as any), name).toBeTruthy()
++  }
++  for (const name of ['item', 'arrow', 'small_fireball', 'text_display']) {
++    expect(isEntityAttackable(registry, { name, metadata: [] } as any), name).toBeFalsy()
++  }
++  // pickable, but not "attackable": the renderer draws an entity without a model as a box only when attackable
++  for (const name of ['interaction', 'breeze_wind_charge']) {
++    expect(isEntityAttackable(registry, { name, metadata: [] } as any), name).toBeFalsy()
++    expect(isEntityPickable(makeBot(), { name, metadata: [] } as any), name).toBe(true)
++  }
++})
++
++test('survival reach: 3 for entities and 4.5 for blocks, from the eye', () => {
++  const bot = makeBot('survival', 0.5 - 4)
++  expect(getBlockInteractionRange(bot)).toBe(4.5)
++  expect(getEntityInteractionRange(bot)).toBe(3)
++  expect(getBlockInteractionRange(makeBot('creative'))).toBe(5)
++  // a zombie whose face is 2.9 from the eye is hit; at 3.1 nothing is, not even the block behind it
++  const zombie = addMob(bot, 'zombie', 0.5 - 2.9 - 0.3)
++  expect(pickTarget(bot).entity).toBe(zombie)
++  zombie.position.z = 0.5 - 3.1 - 0.3
++  expect(pickTarget(bot)).toMatchObject({ entity: null, block: null })
++  delete bot.entities[2]
++  expect(pickTarget(bot).block).toBeTruthy()
++  expect(pickTarget(makeBot('survival', 0.5 - 4.6)).block).toBeNull()
++})
++
++test('boxes: babies, slime size', () => {
++  const sizeKey = registry.entitiesByName.slime.metadataKeys!.indexOf('size')
++  const babyKey = registry.entitiesByName.zombie.metadataKeys!.indexOf('baby')
++  const metadata = (key: number, value: unknown) => Object.assign([], { [key]: value })
++  expect(computeEntitySize(registry, { name: 'slime', metadata: metadata(sizeKey, 4) } as any)).toEqual({ width: 0.52 * 4, height: 0.52 * 4 })
++  expect(computeEntitySize(registry, { name: 'zombie', metadata: metadata(babyKey, true) } as any)).toEqual({ width: 0.49, height: 0.98 })
++})
++
++test('adventure: right click with a can_place_on item places and predicts the block', () => {
++  const Item = PrismarineItem('26.1')
++  const Block = PrismarineBlock('26.1')
++  const grass = Block.fromStateId(registry.blocksByName.grass_block.defaultState, 0)
++  grass.position = new Vec3(0, 63, 0)
++  const target = Object.assign(grass, { face: 1, intersect: new Vec3(0.5, 64, 0.5) })
++  // (a real prismarine-item: its blocksCanPlaceOn is an accessor over the old CanPlaceOn tag)
++  const stone = new Item(registry.itemsByName.stone.id, 1)
++  ;(stone as any).componentMap = new Map([['can_place_on', { type: 'can_place_on', data: { predicates: [{ blockSet: { blockIds: [grass.type] } }] } }]])
++  const bot = Object.assign(new EventEmitter(), {
++    version: '26.1',
++    registry,
++    game: { gameMode: 'adventure' },
++    controlState: {},
++    heldItem: stone,
++    entity: { id: 1, position: new Vec3(0.5, 64, 2.5), yaw: 0, pitch: -1, onGround: true },
++    entities: {},
++    players: {},
++    inventory: { slots: [] },
++    _client: new EventEmitter(),
++    supportFeature: () => false,
++    getControlState: () => false,
++    digTime: () => 1000,
++    stopDigging () {},
++    canDigBlock: () => true,
++    world: { raycast: () => target, getBlock: () => grass, setBlockStateId: vi.fn() },
++  }) as any
++  const mouse = new MouseManager(bot, { adventurePlaceAllowed: (item, block) => itemAllowsBlock(bot, item, 'can_place_on', block) })
++  const placeBlock = vi.spyOn(mouse, 'placeBlock').mockResolvedValue(undefined)
++  mouse.buttons[2] = true
++  expect(() => bot.emit('physicsTick')).not.toThrow()
++  expect(placeBlock).toHaveBeenCalledWith(target, new Vec3(0, 1, 0), expect.anything(), false, undefined, true)
++  expect(bot.world.setBlockStateId).toHaveBeenCalledWith(new Vec3(0, 64, 0), registry.blocksByName.stone.defaultState)
++  expect(mouse.lastButtons[2]).toBe(true)
++})
