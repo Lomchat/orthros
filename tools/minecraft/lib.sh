@@ -82,13 +82,15 @@ mc_unshare_pnpm_meta() { # <tree>
 
 # container.sh's steps on <tree>, in the build container: Node 22 as the client's authors build it, capped in memory and
 # processors; the pnpm store and the tools' caches (pnpm itself, the game's jar the worldgen data is read from) kept in
-# the builds' folder.
+# the builds' folder. Without the third-party worldgen datapack its build fetches by default (Terralith,
+# gendata-ext.zip): single player generates the game's own terrain (GENDATA_EXT_URL=off — the build neither fetches nor
+# ships it).
 mc_container() { # <tree> <step>...
   _mc_t=$1; shift
   mkdir -p "$base/pnpm-store" "$base/cache"
   docker run --rm --memory "${ORTHROS_BUILD_MEM:-12g}" --cpus "${ORTHROS_BUILD_CPUS:-8}" \
     -v "$_mc_t:/app" -v "$base/pnpm-store:/pnpm-store" -v "$base/cache:/root/.cache" -v "$root/tools/minecraft:/orthros:ro" \
-    -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json -e DISABLE_SERVICE_WORKER=true \
+    -w /app -e CI=true -e LOCAL_CONFIG_FILE=config.mcraft-only.json -e DISABLE_SERVICE_WORKER=true -e GENDATA_EXT_URL=off \
     -e ORTHROS_MC_RENDERER_WORKERS="${ORTHROS_MC_RENDERER_WORKERS:-}" -e ORTHROS_DEP="${ORTHROS_DEP:-}" \
     -e ORTHROS_DEP_DIR="${ORTHROS_DEP_DIR:-}" -e ORTHROS_DEP_LOCK_BASE="${ORTHROS_DEP_LOCK_BASE:-}" \
     node:22-alpine sh /orthros/container.sh "$@"

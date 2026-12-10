@@ -23,7 +23,9 @@
 //   page: its pause screen's Disconnect, single player's Save and Quit and the death screen strip its address's query
 //   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
 //   (location.search = …): the reloaded client had no name — joining asked for one in a browser prompt, and the gateway
-//   refused any other spelling — and its servers lost the chosen version.
+//   refused any other spelling — and its servers lost the chosen version;
+// - single player played with that name too (the client's localUsername setting, from the address: its default name
+//   'wanderer' was every single player's).
 (() => {
   // ---------------------------------------------------------------- Orthros' parameters, kept across the client's reloads
   // (first: the client's bundle reads its address's query as it loads. Kept in this tab's sessionStorage — the Orthros
@@ -44,12 +46,18 @@
     let stored = {}; try { stored = ours(Object.entries(JSON.parse(sessionStorage.getItem(storeKey)) ?? {})); } catch { /* none */ }
     kept = { ...stored, ...kept };
   }
-  /** `url`, an address the client gives its own page, with the parameters of Orthros' it dropped added back (another page's as it is). */
+  /**
+   * `url`, an address the client gives its own page, with the parameters of Orthros' it dropped added back (another
+   * page's as it is) — the name also as single player's (the client's setting localUsername, ?setting=localUsername:"…",
+   * which it locks: its own default played every world as 'wanderer').
+   */
   const withKept = (url) => {
     if (url == null) return url;
     let u; try { u = new URL(String(url), location.href); } catch { return url; }
     if (u.origin !== location.origin || u.pathname !== location.pathname) return url;
-    const missing = new URLSearchParams(Object.entries(kept).filter(([k]) => !u.searchParams.has(k))).toString();
+    const add = new URLSearchParams(Object.entries(kept).filter(([k]) => !u.searchParams.has(k)));
+    if (kept.username && !u.searchParams.getAll('setting').some((s) => s.startsWith('localUsername:'))) add.append('setting', `localUsername:${JSON.stringify(kept.username)}`);
+    const missing = add.toString();
     if (!missing) return url;
     u.search = u.search.length > 1 ? `${u.search}&${missing}` : missing;
     return u.href;

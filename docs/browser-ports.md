@@ -4624,6 +4624,39 @@ servers in its multiplayer list.
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
   Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
   (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
+- **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page.
+  Orthros' src-patch of it (`…-squid-blocking-fixes.patch`, 2026-12-10: dependency patches of `@zardoy/flying-squid`,
+  prismarine-windows, browserfs and minecraft-inventory, and the client's sources) makes it play as the game does where
+  it stopped a survival game: the inventory's 2x2 crafting is the server's (the client only showed a result the server
+  never had: planks
+  vanished, no crafting table could be made; the client's own workaround is gone) — the result follows the grid, taking
+  it uses one of each ingredient, a shift-click crafts while the ingredients last and the inventory takes it (the rest
+  thrown); every click mode is the server's too (prismarine-windows, which mineflayer also predicts with: shift-click by
+  the game's quickMoveStack rules — inventory ↔ hotbar, armour to its slot, a chest's stacks backwards into the
+  inventory, a crafting table's into its grid first —, number keys and F — the off-hand, button 40, also mapped in the
+  inventory library —, a drag sharing a stack or one each, a double click gathering a stack, the creative middle click,
+  Q and Ctrl+Q over a slot, a click outside the window throwing the cursor); closing a window gives its cursor and its
+  grid back (or throws them); after each click the server sends again whatever differs from the client's prediction, the
+  cursor with it (no ghost item); an item thrown flies from the eyes and is picked up whole — its count, its
+  enchantments, name and damage (before: one item, a plain one) —, as much as the inventory takes; a chest's stack moved
+  into the inventory is no longer kept in both; no limit of 100 entities on the game's own drops and spawns; no 16 ender
+  pearls for a new survival player; the hardcore flag is the world's (it was any survival player's); a Nether portal
+  links within 16 blocks in the Nether and 128 in the Overworld (it was the reverse), the closest in 3D, a new one
+  along the entrance's axis, and a portal whose frame is broken goes out. BrowserFS creates a folder with its missing
+  parents (`mkdir {recursive: true}`; it failed without calling back, so a new world's Nether and End were never
+  stored and the first trip there hung) and passes a missing folder's error on. The Game Menu pauses the game in a
+  world not opened to others (`src/singleplayerPause.ts`: no tick — mobs, time, furnaces —, the deadlines of the
+  server's modules moved on by the pause, the player's physics off) and saves it, as the game does. Single player plays
+  with the name chosen on the page (client-patch.js gives the client `?setting=localUsername:"<name>"`, which it locks;
+  a world played as `wanderer` before keeps its player). The worldgen datapack the client's build downloads by default
+  (Terralith, `gendata-ext.zip`, a third-party pack layered on every new world) is not shipped (`GENDATA_EXT_URL=off`
+  in the build's container) nor served (the server answers 404, for the releases that have it): single player
+  generates the game's own terrain — a world made before keeps its explored land, new land is the game's. Checked
+  without a browser by `node tools/minecraft/squid-check.mjs <client tree>` (Space Squid and a mineflayer bot of a built
+  tree joined in memory as in the page, ~10 s; it fails on a tree without the patches), and in a browser (a survival
+  world from the main menu under the Orthros name, the pause stopping ticks and a zombie, `/mv tp nether` storing
+  `DIM-1/region`). Not done: items and mobs through portals, item stacks merging on the ground, the game's other
+  windows' own rules (furnace, anvil…), a timer the effects of a potion keep running in the client's display.
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on

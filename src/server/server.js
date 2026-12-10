@@ -2565,6 +2565,9 @@ export function createServer(opts = {}) {
           return send(res, 200, JSON.stringify(clientConfig(m[1], man, shipped)), { 'Content-Type': 'application/json' });
         }
         if (rel === 'service-worker.js') return send(res, 404, 'not served');
+        // (the third-party worldgen datapack — Terralith — the upstream release ships: not served, so single player
+        // generates the game's own terrain — the client looks for it and does without; Orthros' builds ship none)
+        if (rel === 'gendata-ext.zip') return send(res, 404, 'not served');
         if (rel === 'index.html') {
           const f = engineFile(enginesDir, release, 'app/index.html'); if (!f) return send(res, 404, 'engine not installed');
           // (Orthros' patch in it from the build of the Orthros page around it — ?b= —, else from the one a page loaded now
