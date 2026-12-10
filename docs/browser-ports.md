@@ -4511,13 +4511,12 @@ servers in its multiplayer list.
   mineflayer, flying-squid for its single player: no game code), its release's self-host build installed by
   `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
   with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
-  protocols from 1.8 to 26.1; its single player runs 1.21.4. Orthros' release of it
-  (`minecraft-web-client-3.3.0-orthros-r2`) has `tools/minecraft/patches.json` applied to its built code at the install
-  (each patch a regular expression and its expected number of matches, else nothing is installed): an item's lore,
-  which it wrote as raw JSON after the item's name, is now under the name in the inventory's tooltip, purple and italic
-  as in the game (its item mapper fills the tooltip's `lore` lines from `globalThis.__orthrosLoreLines`, Orthros' patch:
-  the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is hidden (the game shows it only
-  with its advanced tooltips).
+  protocols from 1.8 to 26.1; its single player runs 1.21.4. Since release r3 Orthros builds it from its sources with
+  its patches (below); r1-r2 were the upstream archive with `tools/minecraft/patches.json` (regular expressions on the
+  built code) applied at the install. An item's lore, which the client wrote as raw JSON after the item's name, is under
+  the name in the inventory's tooltip, purple and italic as in the game (src-patch 0002: `getItemLoreLines` fills the
+  tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is
+  hidden (the game shows it only with its advanced tooltips).
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,

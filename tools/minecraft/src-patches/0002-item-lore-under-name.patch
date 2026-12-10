@@ -1,0 +1,82 @@
+diff --git a/src/mineflayer/items.ts b/src/mineflayer/items.ts
+index 359c6bf..3b886d5 100644
+--- a/src/mineflayer/items.ts
++++ b/src/mineflayer/items.ts
+@@ -74,12 +74,8 @@ export const getItemMetadata = (item: GeneralInputItem, resourcesManager: Resour
+         }
+       }
+     }
+-    const loreComponent = componentMap.get('lore')
+-    if (loreComponent) {
+-      customText ??= item.displayName ?? item.name
+-      // todo test
+-      customText += `\n${JSON.stringify(loreComponent.data)}`
+-    }
++    // (an item's lore is not part of its name: the tooltip shows it under the name, getItemLoreLines — the name
++    // stays the item's own, as the game shows it in the hotbar and the recipe guide)
+   }
+   if (item.nbt) {
+     const itemNbt: PossibleItemProps = nbt.simplify(item.nbt)
+@@ -99,6 +95,41 @@ export const getItemMetadata = (item: GeneralInputItem, resourcesManager: Resour
+ }
+ 
+ 
++/** A text of the game (JSON text or plain string, a text component, its NBT form typed or not) as plain text. */
++const plainText = (c: any): string => {
++  if (c === null || c === undefined) return ''
++  if (typeof c === 'object' && typeof c.type === 'string' && 'value' in c && Object.keys(c).length === 2) c = nbt.simplify(c)
++  if (typeof c === 'string') {
++    if (/^[[{"]/.test(c)) {
++      try {
++        return plainText(JSON.parse(c))
++      } catch {}
++    }
++    return c
++  }
++  if (Array.isArray(c)) return c.map(plainText).join('')
++  if (typeof c !== 'object') return String(c)
++  return `${plainText(c.text ?? c.translate ?? '')}${(Array.isArray(c.extra) ? c.extra : []).map(plainText).join('')}`
++}
++
++/**
++ * An item's lore lines as the game shows them under its name in a tooltip: its `lore` component (1.20.5 and later), else
++ * its NBT's display.Lore (each line a JSON text).
++ */
++export const getItemLoreLines = (item: Pick<import('prismarine-item').Item, 'nbt'> & { components?: RenderSlotComponent[] } | null): string[] | undefined => {
++  if (!item) return
++  let lines: any
++  const component = item.components?.find(c => c.type === 'lore' || c.type === 'minecraft:lore')
++  if (component) {
++    lines = component.data && typeof component.data === 'object' && typeof component.data.type === 'string' ? nbt.simplify(component.data) : component.data
++  } else if (item.nbt) {
++    lines = (nbt.simplify(item.nbt) as any)?.display?.Lore
++  }
++  if (lines === null || lines === undefined) return
++  const text = (Array.isArray(lines) ? lines : [lines]).map(plainText)
++  return text.length ? text : undefined
++}
++
+ export const getItemNameRaw = (item: Pick<import('prismarine-item').Item, 'nbt'> | null, resourcesManager: ResourcesManagerCommon) => {
+   if (!item) return ''
+   const { customText } = getItemMetadata(item as GeneralInputItem, resourcesManager)
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index f83ab12..ff23783 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -3,7 +3,7 @@ import { flat } from '@xmcl/text-component'
+ import PItem from 'prismarine-item'
+ import type { Item } from 'prismarine-item'
+ import { renderSlot } from 'minecraft-renderer/src/three/renderSlot'
+-import { getItemModelName, getItemNameRaw, RenderItem } from '../../mineflayer/items'
++import { getItemLoreLines, getItemModelName, getItemNameRaw, RenderItem } from '../../mineflayer/items'
+ import { inventoryBundledConfig } from './inventoryTexturesConfig'
+ 
+ // ----- Atlas sprite extraction (for item textures with resource pack support) -----
+@@ -169,6 +169,7 @@ export function buildItemMapper (version: string) {
+         ...mapped,
+         name: slot.name,
+         displayName,
++        lore: getItemLoreLines(slot),
+         texture,
+         blockTexture,
+         durability: (typeof slot.maxDurability === 'number' && typeof slot.durabilityUsed === 'number')

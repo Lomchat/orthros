@@ -17,9 +17,6 @@
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
 //   at once);
-// - an item's lore under its name in the inventory's tooltip: the client wrote its raw JSON after the name — its built
-//   code now leaves the name alone and gives the tooltip its lore lines from globalThis.__orthrosLoreLines
-//   (tools/minecraft/patches.json);
 // - its interface's scale at most the largest that fits the window, as the game's own automatic scale (320 × 240
 //   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window;
 // - Orthros' parameters of its address (?username=&mcVersion=&b=, play.js) kept across the client's own reloads of its
@@ -62,37 +59,6 @@
     History.prototype[method] = function (state, unused, url) { return arguments.length < 3 ? own.apply(this, arguments) : own.call(this, state, unused, withKept(url)); };
   }
   if (withKept(location.href) !== location.href) history.replaceState(history.state, '', location.href);
-
-  // ---------------------------------------------------------------- an item's lore
-  /** A typed NBT value (prismarine-nbt's { type, value } all the way down) as plain data; anything else as it is. */
-  const simplify = (x) => {
-    if (!x || typeof x !== 'object' || typeof x.type !== 'string' || !('value' in x) || Object.keys(x).length !== 2) return x;
-    if (x.type === 'compound') return Object.fromEntries(Object.entries(x.value).map(([k, v]) => [k, simplify(v)]));
-    if (x.type === 'list') return (x.value?.value ?? []).map((v) => simplify(v && typeof v === 'object' && !('type' in v && 'value' in v) ? { type: x.value.type, value: v } : v));
-    return x.value;
-  };
-  /** A text of the game (a string — JSON text or plain —, a component, its NBT form) as plain text. */
-  const plain = (c) => {
-    c = simplify(c);
-    if (c == null) return '';
-    if (typeof c === 'string') { if (/^[[{"]/.test(c)) { try { return plain(JSON.parse(c)); } catch { /* plain text */ } } return c; }
-    if (Array.isArray(c)) return c.map(plain).join('');
-    if (typeof c !== 'object') return String(c);
-    return `${plain(c.text ?? c.translate ?? '')}${(c.extra ?? []).map(plain).join('')}`;
-  };
-  /**
-   * An item's lore lines (its `lore` component — 1.20.5 and later —, else its NBT's display.Lore), for the inventory
-   * tooltip's own lore under the name: tools/minecraft/patches.json puts this call in the client's item mapper.
-   */
-  globalThis.__orthrosLoreLines = (item) => {
-    let lines = null;
-    const component = Array.isArray(item?.components) ? item.components.find((c) => c?.type === 'lore' || c?.type === 'minecraft:lore') : null;
-    if (component) lines = simplify(component.data);
-    else if (item?.nbt) lines = simplify(item.nbt)?.display?.Lore;
-    if (!Array.isArray(lines)) lines = lines == null ? [] : [lines];
-    const text = lines.map(plain);
-    return text.length ? text : undefined;
-  };
 
   // ---------------------------------------------------------------- the interface's scale, fitting the window
   const fit = () => Math.max(1, Math.min(Math.floor(innerWidth / 320), Math.floor(innerHeight / 240)));
