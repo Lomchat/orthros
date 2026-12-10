@@ -4600,6 +4600,12 @@ servers in its multiplayer list.
   more than the client's 26.1, dappled_forest and sulfur_caves, and every biome after them had the wrong id in the
   meshers, so the wrong colours), else from `biomeColorTable.ts`, generated from 26.1's colormaps and biomes and 26.3's
   biomes by `tools/minecraft/biome-colors.mjs` (Mojang's jars, `lock.json` `biomeColors`; nothing fetched by a player).
+  The releases before 1.18 (minecraft-data's lists, no registry before 1.16.2) name 37 biomes 26.1 does not have: each
+  takes the colours, overrides and grass modifier of the biome that replaced it (swamp_hills a swamp's noise,
+  badlands_plateau the badlands' grass, deep_warm_ocean warm water…) with its own climate. The single player
+  (flying-squid, also at a p2p host) generates with minecraft-data's ids whatever registry it sends (its 1.21.4 one
+  misses pale_garden: every later id would move), so there the meshers keep minecraft-data's list
+  (`WorldView.biomesByServerRegistry`, set by the client's `src/index.ts`).
   Not done: vanilla's seeded jitter of a block's biome between 4x4x4 cells (BiomeManager; the seed is not sent to the
   meshers: blended borders follow the cells' grid), and the flowing textures stay at 16x16 in the atlas (vanilla keeps
   them 32x32: the flowing faces show 8 texels per block where the game shows 16).
