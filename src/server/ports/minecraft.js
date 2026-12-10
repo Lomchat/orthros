@@ -73,7 +73,9 @@ export const minecraftInstalled = (manifest, enginesDir) => ['release.json', 'ap
  * site as the proxy — client-patch.js), none of its authors' public proxies, servers, relays or map provider; no
  * players' skins looked up on another site, no packet recording buttons on the pause screen, no frame rate counter of
  * its own (the Orthros header has one: the owner's wish), no notes panel beside the inventory, no performance numbers
- * sent to its authors' proxies (settings the client applies from its config only when forced).
+ * sent to its authors' proxies, every mouse move turning the camera (the client's hidden preciseMouseInput: without it a
+ * move under 4 ms after the last one was dropped, which the releases built with Orthros' controls patch never do)
+ * (settings the client applies from its config only when forced).
  */
 export function clientConfig(version, manifest, shipped = {}) {
   const mc = manifest.minecraft;
@@ -82,8 +84,8 @@ export function clientConfig(version, manifest, shipped = {}) {
     promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
     allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
-    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false },
-    forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true },
+    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true },
+    forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true },
   };
 }
 
