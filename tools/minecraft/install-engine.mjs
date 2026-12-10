@@ -8,7 +8,9 @@
 // Or a client built here from its sources (tools/minecraft/build.sh: --dist <its dist/> --id <release id>
 // --patches-dir <its source patches>): installed the same way, release.json naming the source patches and their
 // digests; the textual patches of patches.json are for the upstream archive only. A build without its sound map
-// (dist/sounds.js: build.sh puts the pinned one in, lock.json soundsMap) is refused: the client would play no sound.
+// (dist/sounds.js) is refused: the client would play no sound. Its map names the sound pack (lock.json sounds: the
+// game's sound files, served by Orthros), installed here beside the release when it is not yet (tools/minecraft/sounds.mjs
+// install), and named in release.json.
 // The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
 // beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz. Both archives (given, or downloaded) are
 // put in place before the release: a release in place always has them (a second run stops at "installed already").
@@ -26,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { install as installSounds } from './sounds.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -64,7 +67,9 @@ try {
   if (!files.includes(path.join(app, 'index.html'))) throw new Error('the archive has no dist/index.html');
   if (!files.includes(path.join(app, 'sounds.js'))) throw new Error('no sounds.js (the sound map) in the client: it would play no sound');
   const soundsMap = sha256(path.join(app, 'sounds.js'));
-  if (built && soundsMap !== lock.soundsMap.sha256) console.warn(`sounds.js: SHA-256 ${soundsMap}, not the lock's sound map`);
+  // (a build of ours: its map plays the sound pack's files, served from this engines folder — installed now if it is not)
+  if (built && !fs.readFileSync(path.join(app, 'sounds.js'), 'utf8').includes(`"sounds/${lock.sounds.id}/"`)) throw new Error(`sounds.js is not the sound map of ${lock.sounds.id} (tools/minecraft/sounds.mjs map)`);
+  if (built) await installSounds(engines);
   // (Orthros' patches of the built files: every one matching exactly as many times as it expects, or nothing installed)
   const applied = [];
   if (lock.patches && !built) {
@@ -90,7 +95,7 @@ try {
   }
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
-  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, installed: new Date().toISOString() };
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), installed: new Date().toISOString() };
   // (the pinned sources, for reference and the licence, and the renderer's: data/engines/src/ — in place first)
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },

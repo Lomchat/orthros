@@ -34,7 +34,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway; their page (`play.html`, `play.js`, `style.css`) | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256), `install-engine.mjs`, `check.mjs` (browser check) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; the game's sounds, SHA-1), `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `check.mjs` (browser check) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network) | no |
@@ -4527,10 +4527,11 @@ servers in its multiplayer list.
   `--work <dir>`, erased at each build: only a folder under `/tmp/orthros-scratch/`, not a dev.sh one, absent, empty or
   an earlier build tree), with the pnpm store and
   the tools' caches (pnpm, the game's jar its worldgen data is read from). What a source build lacks besides its sources
-  is pinned (`tools/minecraft/lib.sh`): the sound map, `dist/sounds.js` of the self-host release (`lock.json`
-  `soundsMap`, its SHA-256; upstream's CI downloads it from a branch that moves), put in `generated/sounds.js` from an
-  installed release — without it the client plays no sound; the build stops without it and `install-engine.mjs` refuses
-  a client without `sounds.js`. A change is developed with
+  is pinned (`tools/minecraft/lib.sh`): the sound map, `dist/sounds.js`, built by `tools/minecraft/sounds.mjs map` in the
+  container after the install (its `sounds` step) from the self-host release's `sounds.js` (`lock.json` `soundsMap`, its
+  SHA-256; upstream's CI downloads it from a branch that moves; its versions 1.9.4 to 1.21.4 kept, their ids from
+  ViaVersion's mappings) and the sound pack's version (below) — without it the client plays no sound; the build stops
+  without it and `install-engine.mjs` refuses a client without `sounds.js`. A change is developed with
   `sh tools/minecraft/dev.sh new|build|serve|stop|patch|dep-patch|rm <name>`: a tree of its own (a clone of the patched
   build tree, node_modules hard-linked, pnpm's metadata files its own, the build's generated data copied), built the same
   way (~30 s), served by a scratch Orthros server of this checkout with a scratch games folder (the Minecraft version,
@@ -4622,8 +4623,31 @@ servers in its multiplayer list.
   authors' proxies (`sendPerfData`) are off in its config. The grid with a plus on the left in game is its own
   indicator of world chunks loading (beside: files read, saved, errors, a weak connection). The `:443` in a server's address: a
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
-  Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
-  (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
+- **The game's sounds** (2026-12-10) are Mojang's own files, served by Orthros — the self-host release fetched mp3 copies
+  from a GitHub repository (dimaka-love/temp-mc-sounds), which stops at 1.21.4: 26.1, the default client version, played
+  no sound at all. The sound pack `data/engines/minecraft-sounds-26.1/` (`node tools/minecraft/sounds.mjs install
+  [--engines-dir <dir>]`; `install-engine.mjs` runs it for a release built from sources; `tools/backup.sh snapshot` first
+  when it writes in `data/`) holds 26.1's `minecraft/sounds.json` and every `minecraft/sounds/**.ogg` of its asset index,
+  and for each older client version of `lock.json` `sounds` (the manifest's: 1.21.4, 1.20.4, 1.16.5, 1.12.2) the files
+  it has and 26.1 has not, under `<version>/minecraft/sounds/` (renamed or removed since: the old music, ~83 MB) — 4915
+  files, 422 MB on disk, identical objects hard-linked; each version's JSON pinned by its SHA-1 (piston-meta), its asset
+  index by the SHA-1 the lock and the JSON give, each object by its index's (resources.download.minecraft.net). A file
+  Mojang only re-encoded since (all of them, around 1.20.5) is 26.1's for every version. Its `release.json` says what it
+  holds; an installed pack is never changed (new sounds: a new id). `/ports/minecraft/<manifest>/sounds/<pack>/<path>.ogg`
+  serves its files (`soundPackFile`, cached for good; the version's library rules as its page), Chrome decodes the Ogg
+  Vorbis itself. The map's 26.1 version (`sounds.mjs map`): each sound event's protocol id from the client's
+  minecraft-data (`pc/26.1/sounds.json`, id − 1: checked against the vanilla 26.1 server's registries report for all 1902
+  events — its 1.20.4 ids, by contrast, start at 0), its variants from 26.1's `sounds.json` as `volume;file;weight;
+  attenuation distance[;pitch]`, an event that names another (`type: event`: a mob head's note block, a parrot's
+  imitations, the creative music) replaced by that one's variants as the game resolves them; the events sent only by name
+  (`entity.chicken_picky.step`) without an id. The client (`src-patches`): the map of its version, else the newest one
+  before it (1.20.4 takes 1.20.3's, 1.16.5 1.16.2's, 1.12.2 1.12's; never the empty 1.8 one; no more "No exact sound ID
+  mappings" notice); the server's sounds by id (`sound_effect`, `entity_sound_effect` — at the entity — from 1.19.3 a
+  holder whose id is already the registry's), those given by name through mineflayer's `soundEffectHeard` (never twice),
+  `minecraft:` names found; each file fetched once (a second play of a file still loading waits for it; a sound later
+  than 1.5 s after its event is not played then, its file kept), the common ones (steps, digging, hurt, pick-up) fetched
+  ahead at low priority 10 s after joining; only the renderer on the page's thread (its worker one plays no sound from a
+  place in the world; a player who chose it gets the other).
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on

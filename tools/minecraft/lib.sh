@@ -12,16 +12,20 @@ print(v)' "$lock" "$1"
 }
 mc_sha() { sha256sum "$1" | cut -d' ' -f1; }
 
-# The pinned sound map in <tree>/generated/sounds.js, which the build copies to dist/ (rsbuild.config.ts): the
-# self-host release's dist/sounds.js (lock.json soundsMap), from an installed release. Upstream's build has none of its
-# own (its CI downloads one from a branch that moves): without it the client plays no sound at all.
+# What the build's sound map is made from (tools/minecraft/sounds.mjs map, the container's `sounds` step, writes
+# <tree>/generated/sounds.js, which the build copies to dist/ — rsbuild.config.ts): the pinned upstream map in
+# generated/sounds-upstream.js — the self-host release's dist/sounds.js (lock.json soundsMap), from an installed release:
+# upstream's build has none of its own (its CI downloads one from a branch that moves) — and the sound pack's part
+# (lock.json sounds) in generated/sound-pack/ (sounds.mjs meta: from the installed pack, else from Mojang's metadata).
 mc_sounds_map() { # <tree> <engines dir>...
   _mc_t=$1; shift; _mc_want=$(mc_lock soundsMap.sha256)
+  mkdir -p "$_mc_t/generated"; command rm -f "$_mc_t/generated/sounds.js"
   for _mc_d; do
     for _mc_f in "$_mc_d"/minecraft-web-client-*/app/sounds.js; do
       [ -f "$_mc_f" ] && [ "$(mc_sha "$_mc_f")" = "$_mc_want" ] || continue
-      mkdir -p "$_mc_t/generated"; command cp -f --remove-destination "$_mc_f" "$_mc_t/generated/sounds.js"
-      return 0
+      command cp -f --remove-destination "$_mc_f" "$_mc_t/generated/sounds-upstream.js"
+      node "$root/tools/minecraft/sounds.mjs" meta "$_mc_t/generated/sound-pack" "$@" --cache "$base/cache/sounds"
+      return
     done
   done
   echo "the pinned sound map (lock.json soundsMap) is in no installed release: node tools/minecraft/install-engine.mjs installs the upstream one" >&2
@@ -94,10 +98,12 @@ mc_container() { # <tree> <step>...
     node:22-alpine sh /orthros/container.sh "$@"
 }
 
-# What a build must have made: the page, the pinned sound map, the renderer's worker bundles.
+# What a build must have made: the page, its sound map (with the sound pack's version, its files on this site), the
+# renderer's worker bundles.
 mc_check_dist() { # <dist>
   for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
     [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
   done
-  [ "$(mc_sha "$1/sounds.js")" = "$(mc_lock soundsMap.sha256)" ] || { echo "$1/sounds.js is not the pinned sound map" >&2; return 1; }
+  grep -qF "\"sounds/$(mc_lock sounds.id)/\"" "$1/sounds.js" && grep -qF "\"$(mc_lock sounds.version)\":{" "$1/sounds.js" ||
+    { echo "$1/sounds.js is not the sound map of the sound pack (tools/minecraft/sounds.mjs map)" >&2; return 1; }
 }

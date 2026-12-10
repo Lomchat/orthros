@@ -19,7 +19,22 @@
     "soundsMap": {
       "from": "dist/sounds.js of the release's self-host.zip (the artifact above, whose SHA-256 covers it): an installed release's app/sounds.js",
       "sha256": "eab63d82bc5fb6c55249b50a475da397947c5012a0c8f7e5c55cc6426c45a3cf",
-      "note": "a source build has no sound map of its own (upstream's CI downloads it from a moving branch): build.sh and dev.sh put this one in generated/sounds.js, which the build copies to dist/"
+      "note": "a source build has no sound map of its own (upstream's CI downloads it from a moving branch): build.sh and dev.sh put this one in generated/sounds-upstream.js, the versions it has (1.9.4 to 1.21.4) taken into the build's own map (tools/minecraft/sounds.mjs map)"
+    },
+    "sounds": {
+      "id": "minecraft-sounds-26.1",
+      "about": "the game's sounds, Mojang's own files, installed as data/engines/<id>/ by tools/minecraft/sounds.mjs (install-engine.mjs runs it for a release built from sources) and served by Orthros (/ports/minecraft/<manifest>/sounds/<id>/…): the version's minecraft/sounds.json and minecraft/sounds/**.ogg, and the files each older client version has that it has not; the client's map of the version (its sounds.js) is built from them. Each version's JSON is pinned by its SHA-1 (piston-meta's address carries it), its asset index by the SHA-1 below (its JSON gives the same), each object by its index's SHA-1 (resources.download.minecraft.net)",
+      "version": "26.1",
+      "soundsJson": "d4bdfba22b31906e9aded146b5e71ac4e16740b1",
+      "versions": {
+        "26.1": { "json": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json", "sha1": "fd586a6602775d7cfa68bfddc6047a2b0868ef6a", "assetIndex": { "id": "30", "sha1": "32d1b5650c60aaada37e214e5fc1909de6e8120f" } },
+        "1.21.4": { "json": "https://piston-meta.mojang.com/v1/packages/f667453e874c99bf190dc5c4233def1e66cc1aa0/1.21.4.json", "sha1": "f667453e874c99bf190dc5c4233def1e66cc1aa0", "assetIndex": { "id": "19", "sha1": "455564c5d607169287a4a8a98e1c197f1229b075" } },
+        "1.20.4": { "json": "https://piston-meta.mojang.com/v1/packages/2a73e00c6b7ac239784f0c5c4a2450e5b47f916c/1.20.4.json", "sha1": "2a73e00c6b7ac239784f0c5c4a2450e5b47f916c", "assetIndex": { "id": "12", "sha1": "952468fc2fccc32e8ebca6a09f89e10cb12c7536" } },
+        "1.16.5": { "json": "https://piston-meta.mojang.com/v1/packages/fba9f7833e858a1257d810d21a3a9e3c967f9077/1.16.5.json", "sha1": "fba9f7833e858a1257d810d21a3a9e3c967f9077", "assetIndex": { "id": "1.16", "sha1": "f3c4aa96e12951cd2781b3e1c0e8ab82bf719cf2" } },
+        "1.12.2": { "json": "https://piston-meta.mojang.com/v1/packages/832d95b9f40699d4961394dcf6cf549e65f15dc5/1.12.2.json", "sha1": "832d95b9f40699d4961394dcf6cf549e65f15dc5", "assetIndex": { "id": "1.12", "sha1": "a21e1ded1a24ea1548dd8db0cf30b6acb02655a9" } }
+      },
+      "versionsNote": "the manifest's client versions (data/games/minecraft/manifest.json clientVersions): the older ones' files the newest has not are in the pack under <version>/ (allSoundsVersionedMap); a file only re-encoded since (Mojang re-encoded them all around 1.20.5) is the newest's",
+      "registryCheck": "minecraft-data 3.117.0 pc/26.1/sounds.json (the client's): id − 1 equals the protocol_id of the vanilla 26.1 server's registries report (java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports, server.jar SHA-1 3872a7f07a1a595e651aef8b058dfc2bb3772f46) for all 1902 minecraft:sound_event entries, 2026-12-10"
     },
     "renderer": {
       "package": "minecraft-renderer",

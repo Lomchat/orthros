@@ -68,6 +68,14 @@ export function serverAt(getManifest, host) {
 export const minecraftInstalled = (manifest, enginesDir) => ['release.json', 'app/index.html'].every((f) => engineFile(enginesDir, manifest.minecraft?.engine, f));
 
 /**
+ * A sound file of a sound pack installed in data/engines/ (minecraft-sounds-<version>: the game's own sounds,
+ * tools/minecraft/sounds.mjs), its path in the pack (`minecraft/sounds/…ogg`, `<older version>/minecraft/sounds/…ogg`),
+ * or null. A pack never changes (new sounds, a new id): its files are cached for good.
+ */
+export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z0-9._-]+$/.test(pack ?? '') && /^(?:[0-9][0-9.]*\/)?minecraft\/sounds\/.+\.ogg$/.test(rel ?? '')
+  ? engineFile(enginesDir, pack, rel) : null);
+
+/**
  * The client's own settings (its config.json) for a version: its servers in the multiplayer list (the client's
  * recommended ones, at the version's first client version: the page's patch puts the player's choice there, and this
  * site as the proxy — client-patch.js), none of its authors' public proxies, servers, relays or map provider; no

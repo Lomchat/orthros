@@ -7,9 +7,10 @@
 #             patch of a dependency is a file patches/<name>[@<version>].patch they add (pnpm's format, dev.sh dep-patch):
 #             package.json's patchedDependencies and the lockfile's hashes are derived from those files in the build
 #             (dep-patches.mjs: nothing else in the lockfile may move), the install stays --frozen-lockfile
-#   pinned:   the sound map (lock.json soundsMap: the self-host release's dist/sounds.js, from an installed release) in
-#             generated/sounds.js; with a renderer patch, its worker bundles rebuilt from the patched sources
-#             (renderer-workers.mjs, lock.json renderer)
+#   pinned:   the sound map generated/sounds.js, built in the container (sounds.mjs map) from the upstream one
+#             (lock.json soundsMap: the self-host release's dist/sounds.js, from an installed release) and the sound pack
+#             (lock.json sounds: Mojang's sounds.json of the client's newest version, its files on this site); with a
+#             renderer patch, its worker bundles rebuilt from the patched sources (renderer-workers.mjs, lock.json renderer)
 #   work:     /tmp/orthros-scratch/mcbuild/work (or --work <dir>) — the patched tree and its node_modules, kept between
 #             builds (a fresh tree each build, node_modules, the pnpm store and the tools' caches reused); the network is
 #             used by pnpm install and the client's own build steps (the game's jar for its worldgen data). It is erased
@@ -78,7 +79,7 @@ if [ -d "$keep" ]; then command mv -f "$keep" "$work/node_modules"; fi
 mc_sounds_map "$work" "$data/engines" "$engines"
 mc_renderer_scripts "$work" "$data/engines" "$engines"
 # ---- install and build, as its own release workflow does (.github/workflows/build-zip.yml), capped in memory
-mc_container "$work" deps install build workers
+mc_container "$work" deps install sounds build workers
 mc_check_dist "$work/dist"
 # (the dependency patches' declarations, derived in the build, are part of the tree dev.sh clones)
 git_ add -A
