@@ -4644,10 +4644,18 @@ servers in its multiplayer list.
   before it (1.20.4 takes 1.20.3's, 1.16.5 1.16.2's, 1.12.2 1.12's; never the empty 1.8 one; no more "No exact sound ID
   mappings" notice); the server's sounds by id (`sound_effect`, `entity_sound_effect` — at the entity — from 1.19.3 a
   holder whose id is already the registry's), those given by name through mineflayer's `soundEffectHeard` (never twice),
-  `minecraft:` names found; each file fetched once (a second play of a file still loading waits for it; a sound later
-  than 1.5 s after its event is not played then, its file kept), the common ones (steps, digging, hurt, pick-up) fetched
-  ahead at low priority 10 s after joining; only the renderer on the page's thread (its worker one plays no sound from a
-  place in the world; a player who chose it gets the other).
+  `minecraft:` names found, the variants' own pitch, the older maps' event references resolved at load (one naming no
+  event dropped, as the game draws it with no weight), the burp after eating once (the client plays it, the game's
+  server sends it to the eater too); each file fetched once (a second play of a file still loading waits for it; a sound
+  later than 1.5 s after its event is not played then, its file kept), the common ones (steps, digging, hurt, pick-up)
+  fetched ahead at low priority 10 s after joining; only the renderer on the page's thread (its worker one plays no
+  sound from a place in the world; a player who chose it gets the other). Not done: `stop_sound` by name or category,
+  per-category volumes, a sound following its entity (it stays where the entity was), the packet's seed choosing the
+  variant. Checked 2026-12-10 on FC2M2 with two guests (one at 26.1, one at 1.21.4; then both at 26.1, one on an
+  85 KB/s link from its arrival in the world): the server's sounds named right in both versions (sheep and chicken steps
+  and calls, a skeleton's shots, a happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps),
+  every one played, the guest's own steps, music; every sound file from this site, answered 200, no outside request;
+  on the slow link 63 files fetched in 374 ms (median), 631 ms at most: none played late.
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on
