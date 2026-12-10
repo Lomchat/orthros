@@ -42,6 +42,13 @@
       },
       "about": "the client copies the renderer's worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js) prebuilt from its npm package's dist/; with a patch of the renderer they are rebuilt from the patched src/ by these build scripts of its release, with its tsconfig.json (not in the npm package: strict mode, ES2022 class fields, decorators, react-jsx) at the build's root (tools/minecraft/renderer-workers.mjs)"
     },
+    "entityModels": {
+      "version": "26.3",
+      "clientJar": "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
+      "clientJarSha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
+      "tool": "tools/minecraft/entity-models.mjs (with DumpModelLayers.java)",
+      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar into minecraft-renderer's src/three/entity/vanillaModels.json (src-patches/0003-entity-models.patch); its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+    },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
     "patches": "tools/minecraft/patches.json",
     "releases": {
