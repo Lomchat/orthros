@@ -4634,6 +4634,37 @@ servers in its multiplayer list.
   damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above (a book's curse given last listed first, a book's
   enchantments with `showInTooltip` false and an Unbreakable false left out); unit test `itemComponents.test.ts`
   (vitest).
+  Sneak, sprint and Shift out of a vehicle reach the server as the game sends them (dependency patches of mineflayer and
+  Space Squid, 2026-12-10). mineflayer wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers,
+  which 1.21.6 renumbered: on 26.1 releasing Shift told the server "start sprinting" (the sprint flag then stayed on:
+  no critical hits, walking drained food as sprinting does), real sprinting arrived as start/stop riding jump, and the
+  sneak press as stop sleeping. The actions now go by the protocol's names (start/stop_sprinting, start_riding_jump),
+  which every version's mapper has; the sneak action only where it exists, up to 1.21.5 (minecraft-data
+  `sneakUsesEntityAction`), the shift of `player_input` alone after. Shift in a vehicle (1.21.3+) is that shift held, as
+  the game does — the client sent `player_input` with only `jump`, which never dismounts —, also on a mount the client's
+  physics does not move (a horse, a pig: no movement packets there, but `player_input` each tick it changes, as the
+  game's LocalPlayer); `bot.dismount()` holds it until the server lets the player off (or 3 s), then releases it —
+  unless it was set again meanwhile (a Shift pressed in between stays down: any other `setControlState('sneak', …)`
+  takes it over). Before 1.21.3 Shift still dismounts through `steer_vehicle`'s flag. Space Squid (single player: the
+  in-page client hands it packets as objects, unserialized) compared the numbers only: it reads the names the client now
+  writes (and the numbers still), and the shift of `player_input`, as the game's server does from 1.21.6 on (its
+  handlePlayerInput) — a 1.21.6 world, the 1.21 that Create World offers, gets no sneak action at all —; else its
+  player would never crouch: a Shift-click against a chest would open it instead of placing a block. Up to 1.21.5 both
+  arrive, only a change is applied. A guest of a shared world, whose packets it decodes, crouches likewise. Checked on
+  a scratch Paper 26.3 with ViaBackwards, with a 26.1 client (mineflayer as built, in Node) and the unpatched one
+  beside it: another player sees the crouch flag while Shift is held and no sprint flag after it (unpatched: sprint
+  flag on), the sprint flag while sprinting; 6.5 m walked after a sneak cycle cost no food (unpatched: +0.66
+  exhaustion, the sprint's 0.1 per metre); a falling hit after it is a critical hit (unpatched: none); Shift leaves a
+  minecart, a boat and a saddled horse within 100 ms (unpatched: never); `bot.dismount()` leaves a minecart and
+  releases Shift, and a Shift pressed right after the call stays down past the 3 s; with a 1.21.4 client (sneak action
+  and `player_input`) all of it likewise. Space Squid run in Node on a 1.21.6 world, a 1.21.6 client joining it: its
+  player crouches while Shift is held and stands up after (a decoded `player_input`, no sneak action); its handler
+  given the in-page client's objects: the same, and the sneak action with the same shift up to 1.21.5 sends the flag
+  once. In the page (Chromium, real keys, on Paper): Shift, W + Ctrl and Shift on a minecart write `player_input`
+  shift, start/stop_sprinting by name, and the server's player leaves the minecart; single player in the page was not
+  run. Not changed: the horse's own controls on 26.1 — the client's local
+  horse physics (and its jump, `start_riding_jump`) runs only for 1.17.1, so a ridden horse is neither steered nor made
+  to jump by this client on 26.1.
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
