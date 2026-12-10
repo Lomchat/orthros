@@ -9,7 +9,8 @@
 #                                                 workers rebuilt if it is patched (or ORTHROS_MC_RENDERER_WORKERS=rebuild),
 #                                                 the output checked (~1 min; waits for the build lock)
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
-#                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/)
+#                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
+#                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
@@ -96,7 +97,7 @@ case $cmd in
     mc_sounds_map "$tree" "$data/engines"
     mc_renderer_scripts "$tree" "$data/engines"
     baseline_lock
-    if ! mc_container "$tree" deps install build workers > "$dir/build.log" 2>&1; then
+    if ! mc_container "$tree" deps install sounds build workers > "$dir/build.log" 2>&1; then
       tail -60 "$dir/build.log" >&2; echo "the build failed: $dir/build.log" >&2; exit 1
     fi
     grep -E '^(dependency patch|renderer workers)' "$dir/build.log" || true
@@ -110,6 +111,13 @@ case $cmd in
     command rm -rf "$dir/engines" "$dir/games"; mkdir -p "$rel" "$dir/games/minecraft/base" "$dir/games/minecraft/versions/survie-26.3"
     cp -al "$tree/dist" "$rel/app"
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
+    # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
+    # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)
+    pack=$(mc_lock sounds.id)
+    for d in "$data/engines" ${ORTHROS_MC_SOUNDS_ENGINES:+"$ORTHROS_MC_SOUNDS_ENGINES"}; do
+      if [ -f "$d/$pack/release.json" ]; then ln -s "$(cd "$d/$pack" && pwd)" "$dir/engines/$pack"; break; fi
+    done
+    [ -e "$dir/engines/$pack" ] || echo "the sound pack $pack is not installed: no game sounds (node tools/minecraft/sounds.mjs install --engines-dir <dir>, then ORTHROS_MC_SOUNDS_ENGINES=<dir>)" >&2
     command cp -f "$data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
     python3 - "$data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'
 import json, sys

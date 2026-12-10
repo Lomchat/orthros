@@ -63,7 +63,7 @@ import { openmwEngineFiles, openmwInstalled, openmwModes, openmwProxy, openmwWeb
 import { CONTENT_PREFIX, engineContent } from './engine-content.js';
 import { leanPackages, withLeanPackage } from './ports/openmw-lean.js';
 import { re3EngineFiles, re3Installed, re3Modes, re3Module } from './ports/re3.js';
-import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH } from './ports/minecraft.js';
+import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH, soundPackFile } from './ports/minecraft.js';
 import { mmoApi } from './mmo.js';
 import { SimLink } from './sim-link.js';
 import { programSourceId, ffKeyRegenerable, programRecipe } from '../gfx/program-id.js';
@@ -2576,6 +2576,14 @@ export function createServer(opts = {}) {
         }
         const f = engineFile(enginesDir, release, `app/${rel}`); if (!f) return send(res, 404, 'not found');
         return sendEngineFile(req, res, f, rel.endsWith('.html') ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'no-cache');
+      }
+      // (a Minecraft port's game sounds: a sound pack of the engines folder, by its id — its files never change —, read by
+      // the client's sound map, sounds.js)
+      m = /^\/ports\/minecraft\/([^/]+)\/sounds\/([^/]+)\/(.+)$/.exec(p);
+      if (m) {
+        if (getManifest(m[1])?.runtime !== 'minecraft') return send(res, 404, 'no such port');
+        const f = soundPackFile(enginesDir, m[2], m[3]); if (!f) return send(res, 404, 'not found');
+        return sendFile(req, res, f, 'audio/ogg', { 'Cache-Control': 'public, max-age=31536000, immutable' });
       }
       m = /^\/ports\/([a-z0-9]+)\/([^/]+)\/$/.exec(p);
       if (m) { const man = getManifest(m[2]); if (!man || runtimeOf(man) !== m[1] || m[1] === 'win32') return send(res, 404, 'no such port'); return sendPage(req, res, `src/ports/${m[1]}/play.html`, pageBuild(req, url), channelCookie(url)); }

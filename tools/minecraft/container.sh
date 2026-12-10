@@ -4,6 +4,8 @@
 #   deps        the dependency patches (patches/*.patch) declared in package.json and the lockfile (dep-patches.mjs sync;
 #               $ORTHROS_DEP_LOCK_BASE: the lockfile nothing but patch hashes may differ from, a dev tree's baseline)
 #   install     pnpm install --frozen-lockfile
+#   sounds      the sound map, generated/sounds.js, from generated/sounds-upstream.js and generated/sound-pack/ (lib.sh
+#               mc_sounds_map) with the installed minecraft-data's sound ids (sounds.mjs map)
 #   build       pnpm build
 #   workers     the renderer's worker bundles rebuilt from its patched sources, when it is patched (renderer-workers.mjs)
 #   dep-open    an editable copy of $ORTHROS_DEP in /app/.orthros-deps/$ORTHROS_DEP_DIR, the tree's patch of it applied
@@ -19,6 +21,7 @@ for step; do
   case $step in
     deps) node /orthros/dep-patches.mjs sync ;;
     install) need_git; pnpm install --frozen-lockfile ;;
+    sounds) node /orthros/sounds.mjs map /app ;;
     build) pnpm build ;;
     workers) node /orthros/renderer-workers.mjs ;;
     dep-open) need_git; node /orthros/dep-patches.mjs open "$ORTHROS_DEP" "$ORTHROS_DEP_DIR" ;;
