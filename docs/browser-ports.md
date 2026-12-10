@@ -4636,10 +4636,15 @@ servers in its multiplayer list.
   (it dropped one per press); `dropStack` (no default key) as Ctrl+Q. F2 takes a screenshot in any screen, and while
   typing in chat: the screen as shown — the world copied in the animation frame after the renderer drew it, the
   interface drawn over it by the browser from a copy of the page in an SVG `<foreignObject>` (each element's computed
-  style, its pictures, canvases and fonts inlined as data URLs: this site's files only) —, named as the game names them
+  style, its pictures, canvases and fonts inlined as data URLs: this site's files only; what the world's canvas covers
+  in the page, by its paint order, hidden; a backdrop filter applied to the world under it; the interface's own WebGL
+  canvases, the player in the inventory, keep their last frame to be read) —, named as the game names them
   (`yyyy-MM-dd_HH.mm.ss.png`, `_2`… within a second), downloaded, and the game's `screenshot.success` in chat ("Saved
   screenshot as …", in the client's language table). It saved the world alone, not in a screen, under a name of the
-  browser's locale, silently. F1, F2 and F11 never reach the browser (its help, its own full screen). F11 and the
+  browser's locale, silently. Checked 2026-12-10 (headless SwiftShader, its browser capped to 4 cores on a loaded host):
+  the inventory's screenshot matches the page's own (player model, slots, items, hotbar, the item list), 223 elements,
+  3.0 s from the key to the file of which 0.3 s copying the page and 0.4 s drawing it on the page's thread, the rest
+  PNG encoding and inlining. F1, F2 and F11 never reach the browser (its help, its own full screen). F11 and the
   client's Auto Fullscreen give the Orthros page's full screen and its keyboard lock, as the header's ⛶: client-patch.js
   routes the frame's `requestFullscreen`, `exitFullscreen`, `fullscreenElement` and `navigator.keyboard.lock` to
   play.js's `window.orthrosFullscreen`, and play.js passes its `fullscreenchange` to the frame — Chrome locks the keyboard
@@ -4649,7 +4654,13 @@ servers in its multiplayer list.
   sends this page no Escape when the browser frees the mouse (`freedOpensMenu`: the client opens its pause screen
   itself, and that Escape closed it again). Out of full screen, the first time Ctrl is held in the game on a keyboard
   whose W key types "w" (QWERTY, QWERTZ; an AZERTY's forward key is Z), the page says once that Ctrl+W closes the tab:
-  full screen, or a double tap of Walk Forwards to sprint.
+  full screen, or a double tap of Walk Forwards to sprint. Checked in a single player world (headless Chromium, key
+  presses through CDP): F1 hid the hand and the HUD, 3 and the wheel still changed slot under it; Q sent DROP_ITEM
+  (10 → 9), Q held with two repeats three of them (9 → 6), Ctrl+Q DROP_ALL_ITEMS (6 → 0); F2 in the inventory and in
+  the chat field saved the screen and said so in chat; Esc out of the inventory captured the mouse again without a
+  click; F11 put the Orthros page in full screen (the client's `fullscreenElement` and its own state following) and
+  left it. Not checked there: the outline and name tags under F1 (no block aimed at, no other player), the Escape
+  that the browser itself keeps out of full screen (it needs real key presses: `tools/check/escape-check.mjs`).
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on
