@@ -4582,6 +4582,29 @@ servers in its multiplayer list.
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
   and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
+  What the client adds to the game's interface is gone (src-patch strip-non-vanilla-ui, 2026-12-10), its options kept
+  for whoever wants them back: its status icons at the top left (chunks loading, files, errors, a weak connection:
+  `disabledUiParts` `['indicators']` by default, Options > Game Indicators), the clock and battery of its own full screen
+  (`topRightTimeDisplay` `never`), `@name` mentions — highlighted, and a list of names at `@` (`chatPingExtension`
+  off) —, the own name in cyan in the tab list, the red X over the open chat (Esc closes it; a
+  phone keeps its button), the network diagram of the pause screen (names, proxy, latencies — and its ping every second
+  while the screen was open). The pause screen says what the game says, from the game's language table
+  (`loadedData.language`: the player's language when the client has it, English otherwise): Game Menu, Back to Game,
+  Options..., Disconnect on a server and Save and Quit to Title in single player (the client's "Disconnect & Reset" and
+  "Save & Quit"); its background, and every menu's (`.backdrop`), is the game's since 1.20.5 — what is behind blurred
+  (5 px) under a light tint (black at 25 %, `inworld_menu_background.png`) — where it was a flat 75 % black. Inventories
+  and containers: no "INV 0.1.47" link to npmjs.com nor settings gear; a click beside the window, or W held with a click,
+  no longer closes it (Esc and E do; a click outside with an item on the cursor still drops it; with touch controls a
+  tap beside it still closes it: a phone has neither key, and the screen covers its pause button); the scroll wheel over a
+  slot moves no items and P has no slot-numbering mode (a dependency patch of minecraft-inventory, `patches/`); the item
+  list (JEI) beside them only in creative (`inventoryJei` `['creative']`: this client has no creative inventory) — and
+  with it R and U over a slot (recipes, uses). Keys the game leaves unbound are unbound (zoom C, pick block H — the middle
+  button picks —, map J, console and push-to-talk \`, effects panel F7, microphone M, voice menu V), the chat opens on T
+  only (not Enter), and the map's key honours `disabledCommands`; a player's own key choices stay. Custom-channel packets
+  were added to the packet replay list even when nothing recorded (a list growing for the whole game): only while
+  recording now. The client's config (`config.json`, `clientConfig`) cannot change these defaults: a remote config's
+  `defaultSettings` reach the options only for the keys it also forces (`forceSettings`, which locks them; appConfig.ts
+  `loadAppConfig`, "todo apply defaultSettings … in case of remote config") — so new defaults are made in the sources.
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
@@ -4612,15 +4635,14 @@ servers in its multiplayer list.
   (320 × 240 units, the game's own automatic rule: `window.currentScaling` capped): the client kept 3 on any window over
   980 px wide, and the inventory's recipe view went out of a laptop's window. Orthros' parameters of its address
   (`username`, `mcVersion`, `b`) survive the client's own reloads of its page — its pause screen's Disconnect, single
-  player's Save & Quit and the death screen strip the query then reload, its Reset App and an update replace it —: kept
+  player's Save and Quit to Title and the death screen strip the query then reload, its Reset App and an update replace it —: kept
   in the tab's sessionStorage, put back in the address before the client reads it, and re-added to any address of its
   own page the client gives `history.replaceState`/`pushState` (its own parameters left as they are). Without them the
   reloaded client had no name (a browser prompt at Join, and the gateway refuses another spelling) and its servers lost
   the chosen version. The name never goes to the client's localStorage `username`: its name field would be editable.
   Its frame rate counter (`renderDebug`, the
   Orthros header has one), its notes panel beside the inventory (`inventoryNotes`) and its performance numbers for its
-  authors' proxies (`sendPerfData`) are off in its config. The grid with a plus on the left in game is its own
-  indicator of world chunks loading (beside: files read, saved, errors, a weak connection). The `:443` in a server's address: a
+  authors' proxies (`sendPerfData`) are off in its config. The `:443` in a server's address: a
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
   Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
   (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.
