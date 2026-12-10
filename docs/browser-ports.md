@@ -4556,7 +4556,14 @@ servers in its multiplayer list.
   inventory (2026-12-10; reproduced with a touch-capable browser context, fixed with the same context plus a fine
   pointer). A phone or a tablet keeps its touch. Its interface's scale is at most the largest that fits the window
   (320 × 240 units, the game's own automatic rule: `window.currentScaling` capped): the client kept 3 on any window over
-  980 px wide, and the inventory's recipe view went out of a laptop's window. Its frame rate counter (`renderDebug`, the
+  980 px wide, and the inventory's recipe view went out of a laptop's window. Orthros' parameters of its address
+  (`username`, `mcVersion`, `b`) survive the client's own reloads of its page — its pause screen's Disconnect, single
+  player's Save & Quit and the death screen strip the query then reload, its Reset App and an update replace it —: kept
+  in the tab's sessionStorage, put back in the address before the client reads it, and re-added to any address of its
+  own page the client gives `history.replaceState`/`pushState` (its own parameters left as they are). Without them the
+  reloaded client had no name (a browser prompt at Join, and the gateway refuses another spelling) and its servers lost
+  the chosen version. The name never goes to the client's localStorage `username`: its name field would be editable.
+  Its frame rate counter (`renderDebug`, the
   Orthros header has one), its notes panel beside the inventory (`inventoryNotes`) and its performance numbers for its
   authors' proxies (`sendPerfData`) are off in its config. The grid with a plus on the left in game is its own
   indicator of world chunks loading (beside: files read, saved, errors, a weak connection). The `:443` in a server's address: a
