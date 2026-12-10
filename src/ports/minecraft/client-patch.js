@@ -28,7 +28,9 @@
 //   'wanderer' was every single player's);
 // - the game's language by default (its config's defaultLanguage, while the player chose none in its Options): the
 //   Orthros page's (src/web/lang.js: the visitor's flags, else the browser's), as a locale the release has ('fr' →
-//   fr_fr, its supportedLanguages), else its English.
+//   fr_fr, its supportedLanguages), else its English;
+// - its full screen (F11, its Auto Fullscreen) the Orthros page's (play.js window.orthrosFullscreen): a frame's own full
+//   screen gets no keyboard lock from Chrome, so Ctrl+W, Ctrl+T and Esc stayed the browser's.
 (() => {
   /** This script's address: lang.js beside it, from the same build. */
   const ownScript = document.currentScript?.src;
@@ -85,6 +87,32 @@
     try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 0, configurable: true }); } catch { /* kept */ }
     for (const o of [window, Window.prototype]) { try { delete o.ontouchstart; } catch { /* kept */ } }
     window.matchMedia = (query) => nativeMatch(String(query).replace(/\s+/g, '') === '(pointer:coarse)' ? 'not all' : query);
+  }
+
+  // ---------------------------------------------------------------- full screen: the Orthros page's
+  // (asked at each call: the Orthros page's bridge, play.js; none when this page is opened alone — its own full screen)
+  const host = () => { try { return window.parent !== window ? window.parent.orthrosFullscreen : undefined; } catch { return undefined; } };
+  const ownRequest = Element.prototype.requestFullscreen, ownExit = Document.prototype.exitFullscreen;
+  const ownElement = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+  Element.prototype.requestFullscreen = function (options) {
+    const h = host();
+    return h && this.ownerDocument === document ? h.enter() : ownRequest.call(this, options);
+  };
+  Document.prototype.exitFullscreen = function () {
+    const h = host();
+    return h && this === document && !ownElement.get.call(this) ? h.exit() : ownExit.call(this);
+  };
+  Object.defineProperty(Document.prototype, 'fullscreenElement', {
+    configurable: true, enumerable: ownElement.enumerable,
+    get() {
+      const own = ownElement.get.call(this), h = this === document ? host() : undefined;
+      return own ?? (h?.active() ? document.documentElement : null);
+    },
+  });
+  if (navigator.keyboard) {
+    const keyboard = navigator.keyboard, lock = keyboard.lock?.bind(keyboard), unlock = keyboard.unlock?.bind(keyboard);
+    keyboard.lock = (codes) => { const h = host(); return h ? h.lock() : lock(codes); };
+    keyboard.unlock = () => { const h = host(); return h ? h.unlock() : unlock(); };
   }
 
   // ---------------------------------------------------------------- what the player sees
