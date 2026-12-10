@@ -4598,18 +4598,28 @@ servers in its multiplayer list.
   its status' version —, 0.66 before), the nether's lava pushes faster, lava's height by its level; weeping, twisting
   and cave vines and an open trapdoor over a ladder facing its way are climbed; powder snow holds a player with leather
   boots (climbed with jump, gone down through when sneaking) and catches a fall (its shape after 2.5 blocks of fall,
-  tracked); scaffolding is entered from the side, climbed with jump, stood on (the top of the one below inside a column),
+  tracked, none while flying); scaffolding is entered from the side, climbed with jump, stood on (the top of the one below inside a column),
   and gone down through when sneaking (its shape from the player's height and sneak, as vanilla's collision context);
   in thin water or shallow lava on the ground, jump is a jump (it only swam up), and shallow lava has its own drag;
   sneaking at an edge also stops a diagonal move into a corner or notch (and while just above the ground); creative and
   spectator flight at the abilities' flying speed (half the speed it was: 10.9 m/s, 21.8 sprinting; spectator's 0.1
   base was 8 times vanilla's), the mouse wheel changing it in spectator (±0.005, 0 to 0.2); Blindness stops a sprint
-  and prevents one (its effect name was misspelt); Depth Strider and Swift Sneak read again (every enchantment was read
-  as Soul Speed's level); a stalled page catches up to 10 ticks a frame (it caught up none: the player fell behind the
-  server's time and was pulled back); the field of view follows the movement speed attribute over the walking speed,
-  flying ×1.1. Unit tests: `src/mineflayer/movementPhysics.test.ts` (vitest, a small world: soul sand, scaffolding,
-  thin water, the server's attributes). Browser check of the dev build: creative flight 0.539 block/tick (10.8 m/s),
-  20.3 ticks/s over a 300 ms stall, the wheel 0.05 → 0.055 in spectator; on FC2M2 (26.1 through ViaVersion) the
+  and prevents one (its effect name was misspelt); the boots (leather on powder snow, Depth Strider, Soul Speed) and
+  the leggings (Swift Sneak) read from the player window's armour slots, feet 8 and legs 7 (the boots were the helmet:
+  mineflayer's `entity.equipment` of its own player is head-first), with a 1.20.5+ item's enchantments from its
+  `enchantments` component (only old NBT ones were read; every enchantment was read as Soul Speed's level); without the
+  server's attributes (single player), Soul Speed's location effect (+0.0405 speed, +0.0105 a level above the first, no
+  slowdown on soul sand and soil; it starts on one and lasts in the air, as vanilla's enchantment) and Depth Strider's
+  water efficiency (a third a level) as a vanilla server applies them; a stalled page catches up to 10 ticks a frame
+  (it caught up none: the player fell behind the server's time and was pulled back); the field of view follows the
+  movement speed attribute over the walking speed, flying ×1.1, the walking speed on a vehicle (vanilla stops the
+  sprint there; the physics does not tick). Unit tests: `src/mineflayer/movementPhysics.test.ts` (vitest, a small
+  world: soul sand with and without Soul Speed boots, leather boots on powder snow, scaffolding, thin water, the
+  server's attributes). Browser check of the dev build: creative flight 0.539 block/tick (10.8 m/s),
+  20.3 ticks/s over a 300 ms stall, the wheel 0.05 → 0.055 in spectator; in single player (1.21.4), barefoot sinks into
+  powder snow, leather boots equipped (feet slot) climb a 3-block column with jump and stand on it, Soul Speed III boots
+  (set by the creative inventory: Space Squid's `/enchant` writes NBT, which 1.20.5+ items do not carry) on soul sand
+  move at 0.1615 (0.1 + 0.0615); on FC2M2 (26.1 through ViaVersion) the
   movement speed attribute under its id 22, sprint 0.13, no correction from the server, no "moved too quickly". A dev
   tree keeps the build tree's generated data: after a change of `makeOptimizedMcData.mjs`, delete its
   `generated/minecraft-data-optimized.json` (a release build starts from a fresh tree).
