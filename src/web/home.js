@@ -3,15 +3,10 @@
 import { startEmbers } from './embers.js';
 import { UI_LANGS, browserLangs, explicitLang, pickLang, endonym } from './lang.js';
 import { h } from './dom.js';
-import { Downloads, downloadStatus, launchFor, launchStatus } from './download.js';
 import { accountState, onAccountChange, favoriteGames, setFavorite, hiddenGames, setHidden, redeemCode } from './account.js';
 
-/** the "download the whole game first" downloads (one at a time, see download.js) */
-const downloads = new Downloads();
 
 const $ = (id) => document.getElementById(id);
-/** the stores' probe after the library is drawn (download.js `probe`): its covers' requests first */
-const PROBE_DELAY_MS = 1500;
 const LOGO = new URL('./orthros_logo.png', import.meta.url).href;
 
 const STRINGS = {
@@ -31,9 +26,6 @@ const STRINGS = {
     kindTitles: { windows: 'The original Windows game, run as it is in Orthros’ emulator', recompiled: 'The game’s engine recompiled for the browser', modified: 'The game’s engine recompiled for the browser and modified' },
     all: 'All', tagFilter: 'Click: show only the games with this tag (again: all of them)', filterEmpty: 'No game has all these tags.', showAll: 'Show all',
     live: (rooms, humans) => [rooms > 1 ? `${rooms} games online` : null, humans ? `${humans} playing` : null].filter(Boolean).join(', '),
-    dlStart: 'Download first', dlPause: 'Pause', dlResume: 'Resume', dlRetry: 'Try again',
-    dlTitle: 'Downloads the whole game into this browser now (it resumes where it stopped on your next visit): on a slow connection the game then starts and plays without waiting for the network.',
-    lnStart: 'Prepare', lnTitle: 'What earlier players needed before the game was playable, measured at your connection. Prepare downloads only that into this browser now (it resumes where it stopped): the game then starts without waiting.',
     favAdd: 'Add to favorites: shown first in the library', favRemove: 'Remove from favorites',
     warnLibrary: 'You are not signed in: sign in to see your library of games, and add games to it with an access code.',
     secFavs: 'Favorites', secOthers: 'Others', hiddenTab: 'Hidden',
@@ -61,9 +53,6 @@ const STRINGS = {
     kindTitles: { windows: 'Le jeu Windows d’origine, tel quel dans l’émulateur d’Orthros', recompiled: 'Le moteur du jeu recompilé pour le navigateur', modified: 'Le moteur du jeu recompilé pour le navigateur et modifié' },
     all: 'Tout', tagFilter: 'Clic : seulement les jeux avec ce tag (encore : tous)', filterEmpty: 'Aucun jeu n’a tous ces tags.', showAll: 'Tout afficher',
     live: (rooms, humans) => [rooms > 1 ? `${rooms} parties en ligne` : null, humans ? `${humans} en jeu` : null].filter(Boolean).join(', '),
-    dlStart: 'Télécharger d’abord', dlPause: 'Pause', dlResume: 'Reprendre', dlRetry: 'Réessayer',
-    dlTitle: 'Télécharge tout le jeu dans ce navigateur maintenant (reprend où il s’est arrêté à la visite suivante) : sur une connexion lente, le jeu démarre et se joue ensuite sans attendre le réseau.',
-    lnStart: 'Préparer', lnTitle: 'Ce dont les joueurs précédents ont eu besoin avant que le jeu soit jouable, mesuré à ta connexion. Préparer télécharge seulement cela dans ce navigateur maintenant (reprend où il s’est arrêté) : le jeu démarre ensuite sans attendre.',
     favAdd: 'Ajouter aux favoris : en tête de la bibliothèque', favRemove: 'Retirer des favoris',
     warnLibrary: 'Tu n’es pas connecté : connecte-toi pour voir ta bibliothèque de jeux, et y en ajouter avec un code d’accès.',
     secFavs: 'Favoris', secOthers: 'Autres', hiddenTab: 'Masqués',
@@ -177,8 +166,6 @@ function choiceRow({ label, aria, items, max, more, onPick }) {
 
 /** Options shown as chips in a row before the rest go into the "Others" select. */
 const MAX_VERSIONS = 3, MAX_LANGS = 6;
-/** A card's download line, shown whole on as many lines as it takes: a figure never apart from its unit, nor ":" or "%" at a line's start. */
-const unbroken = (text) => text.replace(/(\d) (?=\S)/g, '$1\u00a0').replace(/ (?=[:%])/g, '\u00a0');
 
 const ICON = {
   play: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.6v10.8a.6.6 0 0 0 .92.5l8.5-5.4a.6.6 0 0 0 0-1L4.92 2.1A.6.6 0 0 0 4 2.6z" fill="currentColor"/></svg>',
@@ -196,7 +183,7 @@ const ICON = {
 export function mountHome({ onPlay, reload = async () => {} }) {
   const menu = $('menu'), grid = $('hmGrid'), nav = $('hmNav');
   const cleanup = [];
-  let lang = pickLang(), explicit = explicitLang(), games = [], last = null, cards = [], resume = null, embers = null, byName = new Map();
+  let lang = pickLang(), explicit = explicitLang(), games = [], last = null, cards = [], resume = null, embers = null;
   let view = { kind: 'loading' }; // (loading, games, error)
   const S = () => STRINGS[lang];
   const on = (target, type, fn, o) => { target.addEventListener(type, fn, o); cleanup.push(() => target.removeEventListener(type, fn, o)); };
@@ -332,30 +319,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     const wanted = explicit ? [explicit, ...browserLangs()] : [...browserLangs(), lang];
     return wanted.find((l) => options.includes(l)) ?? (options.includes('en') ? 'en' : options[0] ?? null);
   };
-  /** The version game language `gl` runs from version `v`: its language's own (languageVersions), else `v`. */
-  const runs = (v, gl) => { const o = gl && v?.languageVersions?.[gl] ? byName.get(v.languageVersions[gl]) : null; return o?.available ? o : v; };
-  /**
-   * What the stores of this browser hold (download.js `probe`): every game's version shown on its card — the one its
-   * game language runs, the line's — with its launch's engine files, the resume game's first; once a visit, after the
-   * library is drawn (the covers first on a thin link). Only the stores that exist are opened (the worker checks).
-   */
-  let probed = false, probeTimer = 0;
-  /** No probe this visit any more (a game chosen: its worker opens the stores — the timer, else a probe after Play). */
-  const cancelProbe = () => { probed = true; clearTimeout(probeTimer); };
-  function probeStores() {
-    if (probed || !games.length) return; probed = true;
-    const items = [], order = resume ? [resume, ...games.filter((g) => g !== resume)] : games;
-    for (const g of order) {
-      const shown = chosen(g); if (!shown?.available) continue;
-      const gl = gameLang(g, shown), v = runs(shown, gl), launch = launchFor(v.launch, gl);
-      items.push({ name: v.name, lang: gl, engine: launch?.engineFiles?.length ? { files: launch.engineFiles, bytes: launch.engine ?? 0 } : null, reloads: launch?.reloads === true });
-    }
-    probeTimer = setTimeout(() => downloads.probe(items), PROBE_DELAY_MS);
-    cleanup.push(cancelProbe);
-  }
-  // (a download or a probe running stops first, and none starts after — download.js `forGame`: the game's worker opens
-  // the same stores; the probe's timer cancelled at once, before anything awaited)
-  const play = async (g) => { const v = chosen(g); if (!v?.available) return; cancelProbe(); await downloads.forGame(); onPlay(v.name, gameLang(g, v)); };
+  const play = (g) => { const v = chosen(g); if (v?.available) onPlay(v.name, gameLang(g, v)); };
   function playPill(g) { const el = h('button', { type: 'button', class: 'hm-play', onclick: () => play(g) }); el.innerHTML = `${ICON.play}<span>${S().play}</span>`; return el; }
   /** A card's star and eye: shown to a signed-in player, the star pressed for a favourite; the eye on the others only. */
   function syncStar(el) {
@@ -489,46 +453,13 @@ export function mountHome({ onPlay, reload = async () => {} }) {
   function card(g) {
     const el = h('article', { class: 'hm-card', 'data-name': g.id, role: 'group', 'aria-label': g.title });
     const cover = h('div', { class: 'hm-cover' }), desc = h('p'), meta = h('div', { class: 'hm-meta' }), live = h('span', { class: 'hm-live' }), playBtn = playPill(g), langSlot = h('div', { class: 'hm-slot' });
-    // "download the whole game first": status line and its button (download, pause, resume)
-    const dlText = h('span', { class: 'hm-dl-text' }), dlBar = h('i'), dlBtn = h('button', { type: 'button', class: 'hm-dl-btn' });
-    const dlRow = h('div', { class: 'hm-dl', title: S().dlTitle }, h('div', { class: 'hm-dl-bar' }, dlBar), dlText, dlBtn);
-    // "playable after X MB, about Y min at your link" and its button (prepare: the launch set only, pause, resume)
-    const lnText = h('span', { class: 'hm-dl-text' }), lnBar = h('i'), lnBtn = h('button', { type: 'button', class: 'hm-dl-btn' });
-    const lnRow = h('div', { class: 'hm-dl hm-launch', title: S().lnTitle }, h('div', { class: 'hm-dl-bar' }, lnBar), lnText, lnBtn);
-    function syncLaunch(v, whole, gl) {
-      // (the game language's own launch: what its sessions read before playable — a language's texts among them)
-      const launch = launchFor(v?.launch, gl);
-      const st = v?.available ? launchStatus(launch, { st: downloads.get(v.name, 'launch', gl), whole }, lang) : null;
-      // (the whole game here or on its way: its own line says it)
-      lnRow.hidden = !st || whole.state === 'done' || whole.state === 'running'; if (lnRow.hidden) return;
-      lnText.textContent = unbroken(st.text); lnRow.title = `${st.detail}\n\n${S().lnTitle}`; lnBar.style.width = `${st.state === 'none' ? 0 : st.pct}%`;
-      lnRow.dataset.state = st.state;
-      lnBtn.hidden = st.state === 'done';
-      lnBtn.textContent = st.state === 'running' ? S().dlPause : st.state === 'paused' ? S().dlResume : st.state === 'error' ? S().dlRetry : S().lnStart;
-      lnBtn.onclick = (e) => { e.stopPropagation(); if (st.state === 'running') downloads.stop(); else downloads.start(v.name, 'launch', { lang: gl, launch }); };
-    }
-    function syncDownload() {
-      // (every runtime: the game data's block store, the one each game reads — src/vfs/game-data.js)
-      // (the version the game language runs — another one when its language has its own, OpenMW's languageVersions)
-      const shown = chosen(g), gl = shown?.available ? gameLang(g, shown) : null, v = runs(shown, gl);
-      dlRow.hidden = !v?.available; if (dlRow.hidden) { lnRow.hidden = true; return; }
-      const st = downloadStatus(downloads.get(v.name), v.bytes, lang);
-      syncLaunch(v, st, gl);
-      dlText.textContent = unbroken(st.text); dlRow.title = `${st.detail}\n\n${S().dlTitle}`; dlBar.style.width = `${st.state === 'none' ? 0 : st.pct}%`;
-      dlRow.dataset.state = st.state;
-      dlBtn.hidden = st.state === 'done';
-      dlBtn.textContent = st.state === 'running' ? S().dlPause : st.state === 'paused' ? S().dlResume : st.state === 'error' ? S().dlRetry : S().dlStart;
-      dlBtn.onclick = (e) => { e.stopPropagation(); if (st.state === 'running') downloads.stop(); else downloads.start(v.name); };
-    }
-    // (the version shown, or the one its game language runs — the lines are that one's)
-    cardCleanup.push(downloads.onChange((name) => { const v = chosen(g); if (name === v?.name || (v?.available && name === runs(v, gameLang(g, v))?.name)) syncDownload(); }));
     let shown = null, langRow = null;
     // one row for the versions (chips, the oldest in a select past three), one for the game's languages (flags)
     const versions = g.variants.length && g.variants.some((v) => v.version) ? choiceRow({ label: S().gameVersion, aria: S().gameVersion, max: MAX_VERSIONS, more: S().others,
       items: g.variants.map((v) => ({ value: v.name, label: v.version ?? v.name, disabled: !v.available, title: v.available ? null : S().missing })),
       onPick: (name) => { savePref('orthros.version.' + g.id, name); sync(); syncBackdrop(g); setBackdrop(g.id); renderCta(); } }) : null;
 
-    /** Everything that depends on the chosen version: cover, text, size, languages. */
+    /** Everything that depends on the chosen version: cover, text, languages. */
     function sync() {
       const v = chosen(g), ok = !!v?.available;
       el.classList.toggle('unavailable', !ok); el.tabIndex = ok ? 0 : -1;
@@ -546,8 +477,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
       cover.querySelector('.hm-badge')?.remove();
       if (v?.name === last && ok) cover.append(h('span', { class: 'hm-badge' }, S().lastPlayed));
       desc.textContent = (lang === 'fr' ? v?.descriptionFr : null) ?? v?.description ?? '';
-      // (the version's tags, each a filter of the library — a Windows game's executable in its tooltip; the size: the
-      // download line's)
+      // (the version's tags, each a filter of the library — a Windows game's executable in its tooltip)
       meta.replaceChildren(...(ok ? tagsOf(v).map((t) => h('button', { type: 'button', class: 'hm-tag', 'data-tag': t, 'aria-pressed': String(picked.has(t)),
         title: [S().kindTitles[t] && (t === 'windows' && v.exe ? `${S().kindTitles[t]} (${v.exe})` : S().kindTitles[t]), S().tagFilter].filter(Boolean).join('\n'), onclick: () => toggle(t) }, tagLabel(t)))
         : [h('span', { class: 'hm-missing' }, S().missing)]));
@@ -556,10 +486,9 @@ export function mountHome({ onPlay, reload = async () => {} }) {
       versions?.set(v?.name);
       langRow = v?.languages?.length ? choiceRow({ label: S().gameLanguageShort, aria: S().gameLanguage, max: MAX_LANGS, more: S().others,
         items: v.languages.map((code) => ({ value: code, flag: code, label: endonym(code) })),
-        onPick: (code) => { savePref('orthros.gameLanguage.' + g.id, code); langRow.set(code); syncDownload(); } }) : null;
+        onPick: (code) => { savePref('orthros.gameLanguage.' + g.id, code); langRow.set(code); } }) : null;
       langRow?.set(gameLang(g, v));
       langSlot.replaceChildren(...(langRow ? [langRow.el] : []));
-      syncDownload();
     }
 
     // the games running on a port's servers (its lobby, /api/rooms): how many, how many play
@@ -578,9 +507,9 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     const eye = h('button', { type: 'button', class: 'hm-hide', onclick: (e) => { e.stopPropagation(); toggleHidden(g); } });
     el.append(cover, eye, star, h('div', { class: 'hm-body' }, h('h3', {}, g.title), desc,
       h('div', { class: 'hm-choices' }, versions?.el, langSlot),
-      h('div', { class: 'hm-foot-row' }, h('div', { class: 'hm-metas' }, meta, live), playBtn), lnRow, dlRow));
+      h('div', { class: 'hm-foot-row' }, h('div', { class: 'hm-metas' }, meta, live), playBtn)));
     sync(); syncStar(el);
-    el.onclick = (e) => { if (chosen(g)?.available && !e.target.closest('select, button, label, .hm-dl')) play(g); };
+    el.onclick = (e) => { if (chosen(g)?.available && !e.target.closest('select, button, label')) play(g); };
     for (const [type, fn] of [['mouseenter', () => { if (chosen(g)?.available) { setBackdrop(g.id); heat(true); } }], ['mouseleave', () => { setBackdrop(resume?.id ?? null); heat(false); }],
       ['focus', () => { if (chosen(g)?.available) { setBackdrop(g.id); heat(true); } }], ['blur', () => { setBackdrop(resume?.id ?? null); heat(false); }]]) el.addEventListener(type, fn);
     return el;
@@ -710,12 +639,8 @@ export function mountHome({ onPlay, reload = async () => {} }) {
   menu.classList.remove('hidden');
 
   return {
-    /**
-     * The games to show (`last`: the one played last, for the badge and the resume button; `all`: every version, the
-     * hidden ones too — those a game language runs, `languageVersions`).
-     */
-    setGames(list, lastPlayed, all = list) {
-      byName = new Map(all.map((m) => [m.name, m]));
+    /** The games to show (`last`: the one played last, for the badge and the resume button). */
+    setGames(list, lastPlayed) {
       const groups = new Map();
       for (const variant of list) {
         const id = variant.gameId ?? variant.name;
@@ -727,7 +652,6 @@ export function mountHome({ onPlay, reload = async () => {} }) {
       for (const group of games) group.variants.sort((a, b) => (b.versionOrder ?? 0) - (a.versionOrder ?? 0));
       last = lastPlayed; view = { kind: 'games' };
       applyLang();
-      probeStores();
       (cards.find((c) => !c.hidden && c.dataset.name === resume?.id) ?? cards.find((c) => !c.hidden && !c.classList.contains('unavailable')))?.focus({ preventScroll: true });
     },
     setError(text, retry) { view = { kind: 'error', text, retry }; renderView(); },

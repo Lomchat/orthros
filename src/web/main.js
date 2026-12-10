@@ -217,7 +217,7 @@ async function showMenu() {
     try {
       const res = await fetch('/api/manifests'); if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const all = await res.json();
-      home.setGames(all.filter((g) => !g.hidden || params.has('all')), last, all);
+      home.setGames(all.filter((g) => !g.hidden || params.has('all')), last);
     } catch (e) { home.setError(String(e.message ?? e), load); }
   };
   await load();
