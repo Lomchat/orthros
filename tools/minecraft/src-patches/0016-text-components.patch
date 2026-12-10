@@ -1,0 +1,1771 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index f65c7dd..756ae8f 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -1,3 +1,16 @@
++diff --git a/src/components/InventoryWindow/InventoryBackground.tsx b/src/components/InventoryWindow/InventoryBackground.tsx
++index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..5099ef5512381a68372f1b8a47da831069451b95 100644
++--- a/src/components/InventoryWindow/InventoryBackground.tsx
+++++ b/src/components/InventoryWindow/InventoryBackground.tsx
++@@ -131,7 +131,7 @@ export function InventoryBackground({
++             lineHeight: 1,
++           }}
++         >
++-          <MessageFormattedString text={title} fallbackColor="#404040" />
+++          <MessageFormattedString text={title} fallbackColor="#404040" shadow={false} />
++         </div>
++       )}
++ 
+ diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
+ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4eb3f6058a 100644
+ --- a/src/components/ItemCanvas/ItemCanvas.tsx
+@@ -69,6 +82,104 @@ index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63
+  
+    const handleTouchStart = useCallback(
+      (e: React.TouchEvent) => {
++diff --git a/src/components/Text/MessageFormatted.tsx b/src/components/Text/MessageFormatted.tsx
++index 89bde3e804fd3681ee7bcee65fce9655387399ea..bca11b0fdbc0af3d32b0868676b2c3ab0aa124e2 100644
++--- a/src/components/Text/MessageFormatted.tsx
+++++ b/src/components/Text/MessageFormatted.tsx
++@@ -53,23 +53,24 @@ export function parseInlineStyle (style: string): Record<string, any> {
++   return obj
++ }
++ 
+++// (Orthros: the named colours' sRGB values, as vanilla draws them — their shadows a quarter of them)
++ export const messageFormatStylesMap = {
++-  black: 'color:color(display-p3 0 0 0)',
++-  dark_blue: 'color:color(display-p3 0 0 0.6667)',
++-  dark_green: 'color:color(display-p3 0 0.6667 0)',
++-  dark_aqua: 'color:color(display-p3 0 0.6667 0.6667)',
++-  dark_red: 'color:color(display-p3 0.6667 0 0)',
++-  dark_purple: 'color:color(display-p3 0.6667 0 0.6667)',
++-  gold: 'color:color(display-p3 1 0.6667 0)',
++-  gray: 'color:color(display-p3 0.6667 0.6667 0.6667)',
++-  dark_gray: 'color:color(display-p3 0.3333 0.3333 0.3333)',
++-  blue: 'color:color(display-p3 0.3333 0.3333 1)',
++-  green: 'color:color(display-p3 0.3333 1 0.3333)',
++-  aqua: 'color:color(display-p3 0.3333 1 1)',
++-  red: 'color:color(display-p3 1 0.3333 0.3333)',
++-  light_purple: 'color:color(display-p3 1 0.3333 1)',
++-  yellow: 'color:color(display-p3 1 1 0.3333)',
++-  white: 'color:color(display-p3 1 1 1)',
+++  black: 'color:#000000',
+++  dark_blue: 'color:#0000AA',
+++  dark_green: 'color:#00AA00',
+++  dark_aqua: 'color:#00AAAA',
+++  dark_red: 'color:#AA0000',
+++  dark_purple: 'color:#AA00AA',
+++  gold: 'color:#FFAA00',
+++  gray: 'color:#AAAAAA',
+++  dark_gray: 'color:#555555',
+++  blue: 'color:#5555FF',
+++  green: 'color:#55FF55',
+++  aqua: 'color:#55FFFF',
+++  red: 'color:#FF5555',
+++  light_purple: 'color:#FF55FF',
+++  yellow: 'color:#FFFF55',
+++  white: 'color:#FFFFFF',
++   bold: 'font-weight:900',
++   strikethrough: 'text-decoration:line-through',
++   underlined: 'text-decoration:underline',
++diff --git a/src/components/Text/MessageFormattedString.tsx b/src/components/Text/MessageFormattedString.tsx
++index 5f6504ddf95c42947476ec0416af4f404b49d877..1d790b26b6c394d5e8c6b4e681705ad7694c7377 100644
++--- a/src/components/Text/MessageFormattedString.tsx
+++++ b/src/components/Text/MessageFormattedString.tsx
++@@ -15,7 +15,8 @@ const CODE_COLORS: Record<string, string> = {
++ 
++ function parseSectionCodes(text: string): MessageFormatPart[] {
++   const parts: MessageFormatPart[] = []
++-  const regex = /§([0-9a-fk-orA-FK-OR])|([^§]+)/g
+++  // (Orthros: §#rrggbb too — a colour of its own, as the client writes a window title's)
+++  const regex = /§(#[0-9a-fA-F]{6}|[0-9a-fk-orA-FK-OR])|([^§]+)/g
++   regex.lastIndex = 0
++   let color: string | undefined
++   let bold = false, italic = false, underlined = false
++@@ -25,8 +26,8 @@ function parseSectionCodes(text: string): MessageFormatPart[] {
++     const code = match[1]?.toLowerCase()
++     const chunk = match[2]
++     if (code !== undefined) {
++-      if (CODE_COLORS[code]) {
++-        color = CODE_COLORS[code]
+++      if (CODE_COLORS[code] || code.startsWith('#')) {
+++        color = CODE_COLORS[code] ?? code.toUpperCase()
++         bold = italic = underlined = strikethrough = obfuscated = false
++       } else if (code === 'l') bold = true
++       else if (code === 'o') italic = true
++@@ -49,6 +50,8 @@ interface Props {
++   className?: string
++   /** Wrap in a specific element; defaults to the MessageFormatted span wrapper */
++   fallbackColor?: string
+++  /** (Orthros) a drop shadow under the text (default); vanilla draws a container's title without one */
+++  shadow?: boolean
++ }
++ 
++ /**
++@@ -56,7 +59,7 @@ interface Props {
++  * For plain strings without §, renders as a simple <span>.
++  * Used for inventory titles, tooltip names, and lore lines.
++  */
++-export function MessageFormattedString({ text, className, fallbackColor }: Props) {
+++export function MessageFormattedString({ text, className, fallbackColor, shadow = true }: Props) {
++   if (!text) return null
++ 
++   if (!text.includes('§')) {
++@@ -70,6 +73,7 @@ export function MessageFormattedString({ text, className, fallbackColor }: Props
++     )
++   }
++ 
++-  const parts = parseSectionCodes(text)
++-  return <MessageFormatted parts={parts} className={className} />
+++  // (Orthros: a run without a colour of its own in the fallback colour, as the plain text above)
+++  const parts = parseSectionCodes(text).map(part => ({ ...part, color: part.color ?? fallbackColor }))
+++  return <MessageFormatted parts={parts} className={className} formatOptions={{ doShadow: shadow }} />
++ }
+ diff --git a/src/components/Tooltip/ItemTooltipBody.tsx b/src/components/Tooltip/ItemTooltipBody.tsx
+ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc747fa1df 100644
+ --- a/src/components/Tooltip/ItemTooltipBody.tsx
+diff --git a/patches/prismarine-chat@1.11.0.patch b/patches/prismarine-chat@1.11.0.patch
+new file mode 100644
+index 0000000..ba449bf
+--- /dev/null
++++ b/patches/prismarine-chat@1.11.0.patch
+@@ -0,0 +1,40 @@
++diff --git a/index.js b/index.js
++index e8a81be5c99c58c84e970743df3e3131b5dabfd2..8b8a2f6bedc44334c7391ad0c83ceef4df98addd 100644
++--- a/index.js
+++++ b/index.js
++@@ -65,15 +65,18 @@ function loader (registryOrVersion) {
++   class ChatMessage {
++     constructor (message, displayWarning = false) {
++       if (typeof message === 'string') {
++-        if (message === '') {
++-          this.json = { text: '' }
++-        } else {
++-          this.json = MessageBuilder.fromString(message, { colorSeparator: '§' })
++-        }
+++        // (Orthros: the text as it came — its § codes applied when it is drawn, over its style, as vanilla does —, not
+++        // cut into nested components that would pass each code's style on to the next)
+++        this.json = { text: message }
++       } else if (typeof message === 'number') {
++         this.json = { text: message }
++       } else if (typeof message === 'object' && Array.isArray(message)) {
++-        this.json = { extra: message }
+++        // (Orthros: a list is its first component with the others as its siblings, which inherit its style, as vanilla
+++        // reads it)
+++        const [first, ...rest] = message
+++        if (Array.isArray(first)) this.json = { text: '', extra: message }
+++        else if (first !== null && typeof first === 'object') this.json = { ...first, extra: [...(Array.isArray(first.extra) ? first.extra : []), ...rest] }
+++        else this.json = { text: first === undefined || first === null ? '' : first, extra: rest }
++       } else if (typeof message === 'object') {
++         this.json = message
++       } else {
++@@ -456,7 +459,9 @@ function loader (registryOrVersion) {
++       if (format == null) {
++         throw new Error('unknown chat format code: ' + type) // Server may be attempting to send a chat message before sending a login codec, which is not allowed
++       }
++-      return new ChatMessage({ translate: format.formatString, with: format.parameters.map(p => getValueSafely(params, p, '')) })
+++      // (Orthros: the chat type's decoration style — a whisper's grey italics — and its translation key, translated where
+++      // the message is shown, when the registry gives them: prismarine-registry's patch)
+++      return new ChatMessage({ ...(format.style ?? {}), translate: format.translationKey ?? format.formatString, with: format.parameters.map(p => getValueSafely(params, p, '')) })
++     }
++   }
++ 
+diff --git a/patches/prismarine-registry@1.11.0.patch b/patches/prismarine-registry@1.11.0.patch
+index 577c55d..9e76fba 100644
+--- a/patches/prismarine-registry@1.11.0.patch
++++ b/patches/prismarine-registry@1.11.0.patch
+@@ -1,8 +1,19 @@
+ diff --git a/lib/pc/index.js b/lib/pc/index.js
+-index e57e55c487ba0ab5f56158e7c223aae6c09e0c01..349b4ad6e4f11445633446fdb474fa4803b89469 100644
++index e57e55c487ba0ab5f56158e7c223aae6c09e0c01..505f5af06ddd2deeac56c7d9be66fc76f1e49592 100644
+ --- a/lib/pc/index.js
+ +++ b/lib/pc/index.js
+-@@ -62,13 +62,40 @@ module.exports = (data, staticData) => {
++@@ -18,6 +18,10 @@ module.exports = (data, staticData) => {
++               id: chatType.id,
++               name: chatType.name,
++               formatString: staticData.language[d.translation_key] || d.translation_key /* chat type minecraft:raw has the formatString given directly by the translation key */,
+++              // (Orthros: the key, translated when the message is shown — in the player's language —, and the
+++              // decoration's style: a whisper is grey and italic)
+++              translationKey: d.translation_key,
+++              style: d.style,
++               parameters: d.parameters
++             }
++             if (staticData.supportFeature('incrementedChatType')) {
++@@ -62,13 +66,40 @@ module.exports = (data, staticData) => {
+            data.biomesArray = allBiomes
+  
+            hasDynamicDimensionData = true
+diff --git a/src/chatUtils.test.ts b/src/chatUtils.test.ts
+index 6d68391..0042142 100644
+--- a/src/chatUtils.test.ts
++++ b/src/chatUtils.test.ts
+@@ -1,5 +1,6 @@
+ import { test, expect } from 'vitest'
+ import mcData from 'minecraft-data'
++import PrismarineChat from 'prismarine-chat'
+ import { formatMessage, isAllowedChatCharacter, isStringAllowed } from './chatUtils'
+ 
+ //@ts-expect-error
+@@ -11,58 +12,37 @@ const mapIncludeDefined = (props) => {
+   }
+ }
+ 
+-test('formatMessage', () => {
+-  const result = formatMessage({
+-    'json': {
+-      'translate': 'chat.type.announcement',
+-      'with': [
+-        {
+-          'text': 'Server'
+-        },
+-        {
+-          'text': '§cf'
+-        }
+-      ]
+-    },
+-    'translate': 'chat.type.announcement',
+-    'with': [
+-      {
+-        'json': {
+-          'text': 'Server'
+-        },
+-        'text': 'Server'
+-      },
+-      {
+-        'json': {
+-          'text': '§cf'
+-        },
+-        'text': '§cf'
+-      }
+-    ]
+-  }).map(mapIncludeDefined(['text', 'color']))
+-  expect(result).toMatchInlineSnapshot(`
+-    [
+-      {
+-        "text": "[",
+-      },
+-      {
+-        "text": "Server",
+-      },
+-      {
+-        "text": "] ",
+-      },
+-      {
+-        "text": "",
+-      },
+-      {
+-        "color": "red",
+-        "text": "f",
+-      },
+-      {
+-        "text": "",
+-      },
+-    ]
+-  `)
++test('formatMessage: vanilla style inheritance, positional arguments, 1.21.5+ events', () => {
++  const ChatMessage = PrismarineChat('1.20.1')
++  const pick = mapIncludeDefined(['text', 'color', 'bold', 'clickEvent', 'hoverEvent'])
++  // a join message: the player's name inherits the message's yellow (a ChatMessage's own unset colour is no colour)
++  const joined = new ChatMessage({ translate: 'multiplayer.player.joined', color: 'yellow', with: [{ text: 'Steve' }] } as any)
++  expect(formatMessage(joined).map(pick)).toEqual([{ text: 'Steve joined the game', color: 'yellow' }])
++  // a scoreboard line of a team member (mineflayer's Team#displayName): what append() adds is only in the ChatMessage's extra
++  const line = new ChatMessage({ text: '[Red] ', color: 'red' } as any).clone()
++  line.append(new ChatMessage({ text: 'Steve', color: 'blue' } as any), new ChatMessage({ text: ' suffix', color: 'gray' } as any))
++  expect(formatMessage(line).map(pick)).toEqual([{ text: '[Red] ', color: 'red' }, { text: 'Steve', color: 'blue' }, { text: ' suffix', color: 'gray' }])
++  // an argument used twice at every level doubles the text at each: the reader stops at its cap instead of freezing
++  let bomb: any = { text: 'x'.repeat(16) }
++  for (let i = 0; i < 20; i++) bomb = { translate: 'orthros.bomb', fallback: '%1$s%1$s', with: [bomb] }
++  expect(formatMessage(bomb).map(part => part.text).join('').length).toBe(32_768)
++  // %2$s / %1$s by position, %% a percent sign, a primitive argument (0 shown), the fallback of a key the language lacks
++  expect(formatMessage({ translate: 'orthros.test', fallback: '%2$s %% %1$s', with: [0, { text: 'b', color: 'red' }] }).map(pick))
++    .toEqual([{ text: 'b', color: 'red' }, { text: ' % 0' }])
++  // 1.21.5+ snake_case events, inherited by the children; § codes over the run's style, §r back to it
++  const click = { action: 'run_command', value: '/spawn' }
++  const hover = { action: 'show_text', value: { text: 'hi' } }
++  expect(formatMessage({
++    text: '§lA§cB§rC',
++    color: 'yellow',
++    click_event: { action: 'run_command', command: '/spawn' },
++    hover_event: { action: 'show_text', value: { text: 'hi' } },
++    extra: ['D'],
++  }).map(pick)).toEqual([
++    { text: 'A', color: 'yellow', bold: true, clickEvent: click, hoverEvent: hover },
++    { text: 'B', color: 'red', bold: false, clickEvent: click, hoverEvent: hover },
++    { text: 'CD', color: 'yellow', clickEvent: click, hoverEvent: hover },
++  ])
+ })
+ 
+ test('isAllowedChatCharacter', () => {
+diff --git a/src/chatUtils.ts b/src/chatUtils.ts
+index e968dd2..9c326c2 100644
+--- a/src/chatUtils.ts
++++ b/src/chatUtils.ts
+@@ -1,120 +1,366 @@
+ // this should actually be moved to mineflayer / renderer
+ 
+-import { fromFormattedString, TextComponent } from '@xmcl/text-component'
+ import type { IndexedData } from 'minecraft-data'
+-import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import mojangson from 'mojangson'
++import nbt from 'prismarine-nbt'
++import { keybindComponent } from './keybindNames'
+ 
+ export interface MessageFormatOptions {
+   doShadow?: boolean
+ }
+ 
+-export type MessageFormatPart = Pick<TextComponent, 'hoverEvent' | 'clickEvent'> & {
++// (their action any: vanilla's, older ones and the client's own; the shape of @xmcl/text-component's events, which the
++// client's code also passes these runs to)
++/** a click event, 1.21.5+'s click_event (url, command, page, path, dialog, id) and the older clickEvent alike: its target in value */
++export type MessageClickEvent = { action: any, value: string, payload?: unknown }
++/**
++ * a hover event, 1.21.5+'s hover_event and the older hoverEvent (contents; value before 1.16) alike, in value:
++ * show_text's text component, show_item's item ({ id, count, components } or { id, count, tag }), show_entity's entity
++ * ({ type, id: its UUID, name })
++ */
++export type MessageHoverEvent = { action: any, value: any }
++
++/** a run of text with its style resolved as vanilla's Style is (inherited key by key from the parent component) */
++export type MessageFormatPart = {
+   text: string
+   color?: string
++  /** the shadow's colour (ARGB), when the component sets one (shadow_color) */
++  shadowColor?: number
+   bold?: boolean
+   italic?: boolean
+   underlined?: boolean
+   strikethrough?: boolean
+   obfuscated?: boolean
++  /** a font other than the default one (minecraft:alt, minecraft:illageralt…) */
++  font?: string
++  clickEvent?: MessageClickEvent
++  hoverEvent?: MessageHoverEvent
++  insertion?: string
+ }
+ 
+ type MessageInput = {
+-  text?: string
++  text?: string | number
+   translate?: string
+-  with?: Array<MessageInput | string>
++  fallback?: string
++  with?: Array<MessageInput | string | number>
++  keybind?: string
+   color?: string
+   bold?: boolean
+   italic?: boolean
+   underlined?: boolean
+   strikethrough?: boolean
+   obfuscated?: boolean
+-  extra?: MessageInput[]
++  extra?: Array<MessageInput | string>
+   json?: any
++  [key: string]: any
+ }
+ 
++type Style = Omit<MessageFormatPart, 'text'>
++
+ const global = globalThis as any
+ 
+-// todo move to sign-renderer, replace with prismarine-chat, fix mcData issue!
+-export const formatMessage = (message: MessageInput, mcData: IndexedData = global.loadedData) => {
+-  let msglist: MessageFormatPart[] = []
+-
+-  const readMsg = (msg: MessageInput) => {
+-    const styles = {
+-      color: msg.color,
+-      bold: !!msg.bold,
+-      italic: !!msg.italic,
+-      underlined: !!msg.underlined,
+-      strikethrough: !!msg.strikethrough,
+-      obfuscated: !!msg.obfuscated
++// the named colours (ChatFormatting), in the order of their legacy codes 0-f; then the codes k-o
++const LEGACY_COLORS = ['black', 'dark_blue', 'dark_green', 'dark_aqua', 'dark_red', 'dark_purple', 'gold', 'gray', 'dark_gray', 'blue', 'green', 'aqua', 'red', 'light_purple', 'yellow', 'white']
++const NAMED_COLORS = new Set(LEGACY_COLORS)
++const LEGACY_FORMATS = { k: 'obfuscated', l: 'bold', m: 'strikethrough', n: 'underlined', o: 'italic' } as const
++const STYLE_FLAGS = ['bold', 'italic', 'underlined', 'strikethrough', 'obfuscated'] as const
++// (nesting deeper than this is not drawn: a guard against components built to exhaust the stack)
++const MAX_DEPTH = 128
++// (a component's text past this length, or past this many components read, is not drawn: an argument used several
++// times at every level - %1$s%1$s - doubles the work at each, a guard against components built to freeze the page)
++const MAX_TEXT_LENGTH = 32_768
++const MAX_COMPONENTS = 65_536
++
++/** a UUID as vanilla prints it: an int array (NBT), 32 hex digits or the dashed form */
++const uuidString = (uuid: unknown): string | undefined => {
++  if (Array.isArray(uuid) && uuid.length === 4) {
++    return uuidString(uuid.map(n => (Number(n) >>> 0).toString(16).padStart(8, '0')).join(''))
++  }
++  if (typeof uuid !== 'string') return undefined
++  const hex = uuid.replaceAll('-', '')
++  if (!/^[\da-f]{32}$/i.test(hex)) return uuid
++  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`.toLowerCase()
++}
++
++const parseSnbt = (value: unknown) => {
++  if (typeof value !== 'string' || !value.startsWith('{')) return value
++  try {
++    return mojangson.simplify(mojangson.parse(value))
++  } catch {
++    return value
++  }
++}
++
++/** 1.21.5+'s click_event or the older clickEvent, as { action, value } */
++export const normalizeClickEvent = (event: any): MessageClickEvent | undefined => {
++  if (!event || typeof event !== 'object' || typeof event.action !== 'string') return undefined
++  const { action } = event
++  const value = {
++    open_url: event.url,
++    run_command: event.command,
++    suggest_command: event.command,
++    change_page: event.page,
++    open_file: event.path,
++    custom: event.id,
++  }[action] ?? event.value
++  if (action === 'custom') return { action, value: String(value ?? ''), payload: event.payload }
++  if (action === 'show_dialog') return { action, value: '', payload: event.dialog }
++  return { action, value: value === undefined || value === null ? '' : String(value) }
++}
++
++/** 1.21.5+'s hover_event or the older hoverEvent (contents, or value before 1.16), as { action, value } */
++export const normalizeHoverEvent = (event: any): MessageHoverEvent | undefined => {
++  if (!event || typeof event !== 'object' || typeof event.action !== 'string') return undefined
++  const { action } = event
++  if (action === 'show_text') return { action, value: event.contents ?? event.value }
++  if (action === 'show_item') {
++    let item = event.contents ?? (event.id === undefined ? event.value : { id: event.id, count: event.count, components: event.components })
++    if (Array.isArray(item)) item = item[0]
++    if (item && typeof item === 'object' && typeof item.text === 'string') item = item.text
++    item = parseSnbt(item)
++    // (an SNBT value prismarine-chat parsed already)
++    if (item?.type === 'compound' && item.value) item = mojangson.simplify(item)
++    if (typeof item === 'string') item = { id: item }
++    if (!item || typeof item !== 'object' || typeof item.id !== 'string') return undefined
++    return { action, value: { id: item.id, count: item.count ?? item.Count ?? 1, components: item.components, tag: parseSnbt(item.tag) } }
++  }
++  if (action === 'show_entity') {
++    let entity = event.contents ?? (event.uuid === undefined ? event.value : { type: event.id, id: event.uuid, name: event.name })
++    if (entity && typeof entity === 'object' && typeof entity.text === 'string') entity = entity.text
++    entity = parseSnbt(entity)
++    if (!entity || typeof entity !== 'object') return undefined
++    return { action, value: { type: entity.type, id: uuidString(entity.id), name: entity.name } }
++  }
++  return { action, value: event.contents ?? event.value }
++}
++
++/** shadow_color: an ARGB int, or [r, g, b, a] floats */
++const shadowColorArgb = (value: unknown): number | undefined => {
++  if (typeof value === 'number') return value >>> 0
++  if (Array.isArray(value) && value.length === 4) {
++    const [r, g, b, a] = value.map(v => Math.round(Math.min(1, Math.max(0, Number(v))) * 255))
++    return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0
++  }
++  return undefined
++}
++
++const NBT_TAG_TYPES = new Set(['byte', 'short', 'int', 'long', 'float', 'double', 'byteArray', 'string', 'list', 'compound', 'intArray', 'longArray'])
++
++/** the raw component of a prismarine-chat ChatMessage (which keeps it in json) or of an NBT tag, else the component itself */
++const rawComponent = (msg: any) => {
++  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return msg
++  // (a ChatMessage's children are its own extra: what append() adds - mineflayer's team prefix, name and suffix - is
++  // only there, not in its json)
++  if (msg.json && typeof msg.json === 'object') return Array.isArray(msg.extra) ? { ...msg.json, extra: msg.extra } : msg.json
++  if (NBT_TAG_TYPES.has(msg.type) && 'value' in msg) return nbt.simplify(msg)
++  return msg
++}
++
++/** a component's own style over its parent's, key by key: what it leaves unset (or null) it inherits, as vanilla's Style.applyTo */
++const resolveStyle = (c: Record<string, any>, parent: Style): Style => {
++  let color = typeof c.color === 'string' ? c.color : undefined
++  // (prismarine's legacy "reset" colour: the component starts from the default style)
++  const base: Style = color === 'reset' ? {} : parent
++  if (color === 'reset') color = undefined
++  const style: Style = { ...base }
++  if (color !== undefined) {
++    const lower = color.toLowerCase()
++    if (NAMED_COLORS.has(lower)) style.color = lower
++    else if (/^#[\da-f]{6}$/i.test(color)) style.color = color.toUpperCase()
++  }
++  const shadow = shadowColorArgb(c.shadow_color)
++  if (shadow !== undefined) style.shadowColor = shadow
++  for (const flag of STYLE_FLAGS) {
++    if (c[flag] !== undefined && c[flag] !== null) style[flag] = !!c[flag] && c[flag] !== 'false'
++  }
++  if (typeof c.font === 'string') style.font = c.font.includes(':') ? c.font : `minecraft:${c.font}`
++  if (typeof c.insertion === 'string') style.insertion = c.insertion
++  const click = normalizeClickEvent(c.click_event ?? c.clickEvent)
++  if (click) style.clickEvent = click
++  const hover = normalizeHoverEvent(c.hover_event ?? c.hoverEvent)
++  if (hover) style.hoverEvent = hover
++  return style
++}
++
++/** vanilla's legacy code applied to a style (Style.applyLegacyFormat): a colour also clears the formats */
++const applyLegacyCode = (style: Style, code: string): Style => {
++  const color = LEGACY_COLORS['0123456789abcdef'.indexOf(code)]
++  if (color) return { ...style, color, bold: false, italic: false, underlined: false, strikethrough: false, obfuscated: false }
++  return { ...style, [LEGACY_FORMATS[code]]: true }
++}
++
++/**
++ * A translation's template cut as vanilla's TranslatableContents does: literal pieces and argument indices (%s in
++ * order, %n$s by position, %% a percent sign); undefined when vanilla would show the raw template instead (another
++ * conversion than s, a lone %, an argument out of range).
++ */
++export const decomposeTemplate = (template: string, argCount: number): Array<string | number> | undefined => {
++  const pattern = /%(?:(\d+)\$)?([A-Za-z%]|$)/g
++  const pieces: Array<string | number> = []
++  let next = 0
++  let end = 0
++  for (let match = pattern.exec(template); match; match = pattern.exec(template)) {
++    if (match.index > end) {
++      const literal = template.slice(end, match.index)
++      if (literal.includes('%')) return undefined
++      pieces.push(literal)
++    }
++    if (match[2] === '%' && match[0] === '%%') {
++      pieces.push('%')
++    } else {
++      if (match[2] !== 's') return undefined
++      const index = match[1] === undefined ? next++ : Number.parseInt(match[1], 10) - 1
++      if (!(index >= 0 && index < argCount)) return undefined
++      pieces.push(index)
++    }
++    end = match.index + match[0].length
++  }
++  if (end < template.length) {
++    const literal = template.slice(end)
++    if (literal.includes('%')) return undefined
++    pieces.push(literal)
++  }
++  return pieces
++}
++
++/** the player's language (vanilla's, else the key itself), and the component's fallback for a key it lacks */
++const translationOf = (key: string, fallback: unknown, mcData: IndexedData | undefined) => {
++  const value = (mcData?.language as Record<string, unknown> | undefined)?.[key]
++  if (typeof value === 'string') return value
++  return typeof fallback === 'string' ? fallback : key
++}
++
++/**
++ * A text component as runs of styled text, as vanilla draws it: each component's style inherited from its parent key
++ * by key, translations filled in the player's language (positional arguments, fallback), keybinds named after the
++ * player's keys, legacy § codes applied over the run's style (§r back to it).
++ */
++export const formatMessage = (message: MessageInput | string | number | any[], mcData: IndexedData = global.loadedData) => {
++  const msglist: MessageFormatPart[] = []
++  let length = 0
++  let components = 0
++  const exhausted = () => length >= MAX_TEXT_LENGTH || components >= MAX_COMPONENTS
++  // (each template cut once: the same argument read again and again reads the same template)
++  const templates = new Map<string, Map<number, Array<string | number> | undefined>>()
++  const piecesOf = (template: string, argCount: number) => {
++    let byCount = templates.get(template)
++    if (!byCount) templates.set(template, byCount = new Map())
++    if (!byCount.has(argCount)) byCount.set(argCount, decomposeTemplate(template, argCount))
++    return byCount.get(argCount)
++  }
++
++  const push = (text: string, style: Style) => {
++    if (!text || length >= MAX_TEXT_LENGTH) return
++    if (length + text.length > MAX_TEXT_LENGTH) text = text.slice(0, MAX_TEXT_LENGTH - length)
++    length += text.length
++    const part: MessageFormatPart = { text }
++    for (const [key, value] of Object.entries(style)) if (value !== undefined) (part as Record<string, unknown>)[key] = value
++    // (a run in the same style as the one before it: one run)
++    const last = msglist.at(-1)
++    const keys = Object.keys(part)
++    if (last && keys.length === Object.keys(last).length && keys.every(key => key === 'text' || last[key] === part[key])) {
++      last.text += text
++      return
+     }
++    msglist.push(part)
++  }
+ 
+-    if (!msg.text && typeof msg.json?.[''] === 'string') msg.text = msg.json['']
+-    if (msg.text) {
+-      msglist.push({
+-        ...msg,
+-        text: msg.text,
+-        ...styles
+-      })
+-    } else if (msg.translate) {
+-      const tText = mcData?.language[msg.translate] ?? msg.translate
+-
+-      if (msg.with) {
+-        const splitted = tText.split(/%s|%\d+\$s/g)
+-
+-        let i = 0
+-        for (const [j, part] of splitted.entries()) {
+-          msglist.push({ text: part, ...styles })
+-
+-          if (j + 1 < splitted.length) {
+-            if (msg.with[i]) {
+-              const msgWith = msg.with[i]
+-              if (typeof msgWith === 'string') {
+-                readMsg({
+-                  ...styles,
+-                  text: msgWith
+-                })
+-              } else {
+-                readMsg({
+-                  ...styles,
+-                  ...msgWith
+-                })
+-              }
+-            }
+-            i++
+-          }
+-        }
+-      } else {
+-        msglist.push({
+-          ...msg,
+-          text: tText,
+-          ...styles
+-        })
++  const emit = (text: string, style: Style) => {
++    if (length >= MAX_TEXT_LENGTH) return
++    if (!text.includes('§')) {
++      push(text, style)
++      return
++    }
++    // (vanilla's StringDecomposer.iterateFormatted: a code and the character after it are not drawn)
++    let current = style
++    let run = ''
++    for (let i = 0; i < text.length; i++) {
++      if (text[i] !== '§') {
++        run += text[i]
++        continue
++      }
++      if (i + 1 >= text.length) break
++      const code = text[++i].toLowerCase()
++      if (code === 'r' || '0123456789abcdef'.includes(code) || code in LEGACY_FORMATS) {
++        push(run, current)
++        run = ''
++        current = code === 'r' ? style : applyLegacyCode(current, code)
+       }
+     }
++    push(run, current)
++  }
+ 
+-    if (msg.extra) {
+-      for (let ex of msg.extra) {
+-        if (typeof ex === 'string') {
+-          ex = { text: ex }
++  const readMsg = (msg: any, parent: Style, depth: number) => {
++    if (msg === null || msg === undefined || depth > MAX_DEPTH || exhausted()) return
++    components++
++    if (typeof msg !== 'object') {
++      emit(String(msg), parent)
++      return
++    }
++    if (Array.isArray(msg)) {
++      // (a list is its first component, the others its siblings: they inherit its style)
++      if (msg.length === 0) return
++      const [first, ...rest] = msg
++      const head = rawComponent(first)
++      if (Array.isArray(head)) {
++        readMsg({ text: '', extra: msg }, parent, depth + 1)
++      } else if (head && typeof head === 'object') {
++        readMsg({ ...head, extra: [...(Array.isArray(head.extra) ? head.extra : []), ...rest] }, parent, depth + 1)
++      } else {
++        readMsg({ text: head, extra: rest }, parent, depth + 1)
++      }
++      return
++    }
++    const c = rawComponent(msg)
++    if (c !== msg) {
++      readMsg(c, parent, depth + 1)
++      return
++    }
++    // (an NBT list of mixed types wraps its non-compound entries: {"": value})
++    if (c[''] !== undefined && c.text === undefined) {
++      readMsg(c[''], parent, depth + 1)
++      return
++    }
++    const style = resolveStyle(c, parent)
++    const type = typeof c.type === 'string' ? c.type : undefined
++    const has = (key: string, kind: string) => (type ? type === kind : c[key] !== undefined && c[key] !== null)
++    if (has('text', 'text')) {
++      if (typeof c.text !== 'object') emit(String(c.text ?? ''), style)
++    } else if (has('translate', 'translatable') && typeof c.translate === 'string') {
++      const args: any[] = Array.isArray(c.with) ? c.with : []
++      const template = translationOf(c.translate, c.fallback, mcData)
++      const pieces = piecesOf(template, args.length)
++      if (pieces) {
++        for (const piece of pieces) {
++          if (exhausted()) break
++          if (typeof piece === 'string') emit(piece, style)
++          else if (args[piece] === null || args[piece] === undefined) emit('null', style)
++          else readMsg(args[piece], style, depth + 1)
+         }
+-        readMsg({ ...styles, ...ex })
++      } else {
++        emit(template, style)
++      }
++    } else if (has('keybind', 'keybind') && typeof c.keybind === 'string') {
++      readMsg(keybindComponent(c.keybind), style, depth + 1)
++    } else if (has('score', 'score')) {
++      // (a score the server did not resolve shows nothing, as in vanilla; old servers gave its value)
++      if (typeof c.score?.value === 'string') emit(c.score.value, style)
++    } else if (has('selector', 'selector') && typeof c.selector === 'string') {
++      // (an unresolved selector shows its pattern)
++      emit(c.selector, style)
++    } else if (has('object', 'object') || c.sprite !== undefined || c.player !== undefined) {
++      // (an object - an atlas sprite, a player's head - is not drawn here: its fallback text instead)
++      if (c.fallback !== undefined) readMsg(c.fallback, style, depth + 1)
++    }
++    if (Array.isArray(c.extra)) {
++      for (const child of c.extra) {
++        if (exhausted()) break
++        readMsg(child, style, depth + 1)
+       }
+     }
+   }
+ 
+-  readMsg(message)
+-
+-  const flat = (msg) => {
+-    return [msg, msg.extra?.flatMap(flat) ?? []]
+-  }
+-
+-  msglist = msglist.map(msg => {
+-    // normalize §
+-    if (!msg.text.includes?.('§')) return msg
+-    const newMsg = fromFormattedString(msg.text)
+-    return flat(newMsg)
+-  }).flat(Infinity)
+-
++  readMsg(message, {}, 0)
+   return msglist
+ }
+ 
+@@ -126,6 +372,14 @@ export const messageToString = (message: MessageInput | string) => {
+   return msglist.map(msg => msg.text).join('')
+ }
+ 
++/**
++ * a key of the player's language, its arguments filled (vanilla's Component.translatable as plain text); fallback: the
++ * text a language lacking the key shows (vanilla's en_us for a key older versions do not have)
++ */
++export const translateText = (key: string, fallback?: string, ...args: Array<string | number | Record<string, any>>) => {
++  return formatMessage({ translate: key, fallback, with: args }).map(part => part.text).join('')
++}
++
+ const blockToItemRemaps = {
+   water: 'water_bucket',
+   lava: 'lava_bucket',
+diff --git a/src/keybindNames.ts b/src/keybindNames.ts
+new file mode 100644
+index 0000000..7d0872d
+--- /dev/null
++++ b/src/keybindNames.ts
+@@ -0,0 +1,107 @@
++// Vanilla's keybind text components ({ "keybind": "key.jump" }) and key names: the key the player has bound to that action,
++// named as vanilla names it (InputConstants.Key#getDisplayName: the character of a printable key on the keyboard's
++// layout, upper-cased; key.keyboard.* / key.mouse.* of the language for the others), or the action's own translation when
++// the game has no such action (KeyMapping.createNameSupplier). Results are text components, translated by the caller
++// (formatMessage) in the player's language.
++
++/** a vanilla key mapping → the client's command that does it (controls.ts), or the key vanilla binds it to by default */
++const KEY_MAPPINGS: Record<string, { command?: string, key?: string | null }> = {
++  'key.forward': { command: 'movement.forward' },
++  'key.left': { command: 'movement.left' },
++  'key.back': { command: 'movement.back' },
++  'key.right': { command: 'movement.right' },
++  'key.jump': { command: 'movement.jump' },
++  'key.sneak': { command: 'movement.sneak' },
++  'key.sprint': { command: 'movement.sprint' },
++  'key.inventory': { command: 'general.inventory' },
++  'key.drop': { command: 'general.drop' },
++  'key.swapOffhand': { command: 'general.swapHands' },
++  'key.chat': { command: 'general.chat' },
++  'key.command': { command: 'general.command' },
++  'key.playerlist': { command: 'general.playersList' },
++  'key.togglePerspective': { command: 'general.togglePerspective' },
++  'key.screenshot': { command: 'general.takeScreenshot' },
++  'key.fullscreen': { command: 'ui.toggleFullscreen' },
++  'key.attack': { key: 'Mouse 0' },
++  'key.use': { key: 'Mouse 2' },
++  'key.pickItem': { key: 'Mouse 1' },
++  'key.advancements': { key: 'KeyL' },
++  'key.socialInteractions': { key: 'KeyP' },
++  'key.saveToolbarActivator': { key: 'KeyC' },
++  'key.loadToolbarActivator': { key: 'KeyX' },
++  'key.quickActions': { key: 'KeyG' },
++  'key.smoothCamera': { key: null },
++  'key.spectatorOutlines': { key: null },
++}
++
++// KeyboardEvent.code → vanilla's name of the key (GLFW's non-printable keys)
++const NAMED_KEYS: Record<string, string> = {
++  Space: 'space', Tab: 'tab', Enter: 'enter', Escape: 'escape', Backspace: 'backspace', CapsLock: 'caps.lock',
++  Insert: 'insert', Delete: 'delete', Home: 'home', End: 'end', PageUp: 'page.up', PageDown: 'page.down',
++  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', NumLock: 'num.lock',
++  ScrollLock: 'scroll.lock', PrintScreen: 'print.screen', Pause: 'pause', ContextMenu: 'menu',
++  ShiftLeft: 'left.shift', ShiftRight: 'right.shift', ControlLeft: 'left.control', ControlRight: 'right.control',
++  AltLeft: 'left.alt', AltRight: 'right.alt', MetaLeft: 'left.win', MetaRight: 'right.win',
++  NumpadAdd: 'keypad.add', NumpadSubtract: 'keypad.subtract', NumpadMultiply: 'keypad.multiply',
++  NumpadDivide: 'keypad.divide', NumpadDecimal: 'keypad.decimal', NumpadEnter: 'keypad.enter', NumpadEqual: 'keypad.equal',
++}
++// the printable keys' characters on a US layout, when the browser does not give the keyboard's layout
++const US_CHARACTERS: Record<string, string> = {
++  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: '\'',
++  Backquote: '`', Comma: ',', Period: '.', Slash: '/', IntlBackslash: '<',
++}
++
++let layoutMap: Map<string, string> | undefined
++const loadLayoutMap = () => {
++  const { keyboard } = (typeof navigator === 'undefined' ? undefined : navigator) as any ?? {}
++  void keyboard?.getLayoutMap?.().then((map: Map<string, string>) => { layoutMap = map }, () => {})
++}
++loadLayoutMap()
++
++type KeyName = { text: string } | { translate: string, with?: string[] }
++
++/** vanilla's display name of one key (a KeyboardEvent.code, or 'Mouse <button>' as the client stores mouse buttons) */
++export const keyDisplayName = (code: string | null | undefined): KeyName => {
++  if (!code) return { translate: 'key.keyboard.unknown' }
++  if (code.includes('+')) {
++    // (a combination, which vanilla has not: its keys joined)
++    const parts = code.split('+').map(keyDisplayName)
++    return { translate: parts.map(() => '%s').join(' + '), with: parts as any }
++  }
++  const mouse = /^Mouse ?(\d+)$/.exec(code)
++  if (mouse) {
++    const button = Number(mouse[1])
++    if (button <= 2) return { translate: ['key.mouse.left', 'key.mouse.middle', 'key.mouse.right'][button] }
++    return { translate: 'key.mouse', with: [String(button + 1)] }
++  }
++  if (NAMED_KEYS[code]) return { translate: `key.keyboard.${NAMED_KEYS[code]}` }
++  if (/^F\d{1,2}$/.test(code)) return { translate: `key.keyboard.${code.toLowerCase()}` }
++  const keypad = /^Numpad(\d)$/.exec(code)
++  if (keypad) return { translate: `key.keyboard.keypad.${keypad[1]}` }
++  const printable = layoutMap?.get(code) ?? /^(?:Key|Digit)(.)$/.exec(code)?.[1] ?? US_CHARACTERS[code]
++  if (printable) return { text: printable.toUpperCase() }
++  return { text: code }
++}
++
++/** the key bound to a client command ('movement.jump'): undefined when the client has no such command */
++const boundKey = (command: string): string | null | undefined => {
++  const contro = (globalThis as any).controMax
++  const [group, name] = command.split('.')
++  const schema = contro?.inputSchema?.commands?.[group]?.[name]
++  if (!schema) return undefined
++  const keys: string[] | undefined = contro.userConfig?.[group]?.[name]?.keys ?? schema.keys
++  return keys?.length ? keys[0] : null
++}
++
++/** the text component a keybind component shows: the bound key's name, else the mapping's own translation */
++export const keybindComponent = (mapping: string): KeyName => {
++  const hotbar = /^key\.hotbar\.([1-9])$/.exec(mapping)
++  if (hotbar) return keyDisplayName(`Digit${hotbar[1]}`)
++  const known = KEY_MAPPINGS[mapping]
++  if (!known) return { translate: mapping }
++  if (known.command) {
++    const key = boundKey(known.command)
++    if (key !== undefined) return keyDisplayName(key)
++  }
++  return keyDisplayName(known.key)
++}
+diff --git a/src/react/MessageFormatted.css b/src/react/MessageFormatted.css
+index f16a064..5b7d26b 100644
+--- a/src/react/MessageFormatted.css
++++ b/src/react/MessageFormatted.css
+@@ -3,3 +3,31 @@
+ .formatted-message {
+     /* text-shadow: 1px 1px 0px #3f3f3f; */
+ }
++
++/* a text component's tooltip (TextHoverTooltip.tsx), as vanilla's: #100010 at 94 % with a one-pixel rim along each side
++   (not the corners), a purple gradient frame, the text 3 pixels inside, lines 10 pixels apart, 2 more after the first;
++   wrapped at max(half the screen, 200) pixels of text */
++.mc-text-tooltip {
++    position: absolute;
++    box-sizing: border-box;
++    width: max-content;
++    max-width: max(50%, 206px);
++    padding: 2px 2px 0;
++    border: 1px solid transparent;
++    border-image: linear-gradient(to bottom, rgba(80, 0, 255, 0.314), rgba(40, 0, 127, 0.314)) 1;
++    background: rgba(16, 0, 16, 0.94);
++    box-shadow: 0 -1px 0 0 rgba(16, 0, 16, 0.94), 0 1px 0 0 rgba(16, 0, 16, 0.94), -1px 0 0 0 rgba(16, 0, 16, 0.94), 1px 0 0 0 rgba(16, 0, 16, 0.94);
++    font-family: mojangles, minecraft, monospace;
++    font-size: 10px;
++    line-height: 10px;
++    color: white;
++    overflow-wrap: break-word;
++}
++
++.mc-text-tooltip-line {
++    min-height: 10px;
++}
++
++.mc-text-tooltip-line:first-child:not(:last-child) {
++    margin-bottom: 2px;
++}
+diff --git a/src/react/MessageFormatted.tsx b/src/react/MessageFormatted.tsx
+index df0678f..aed68e0 100644
+--- a/src/react/MessageFormatted.tsx
++++ b/src/react/MessageFormatted.tsx
+@@ -1,9 +1,6 @@
+-import { ComponentProps } from 'react'
+-import { render } from '@xmcl/text-component'
+-import { noCase } from 'change-case'
+-import mojangson from 'mojangson'
++import { ComponentProps, CSSProperties, MouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+-import { MessageFormatOptions, MessageFormatPart } from '../chatUtils'
++import { isAllowedChatCharacter, MessageClickEvent, MessageFormatOptions, MessageFormatPart, translateText } from '../chatUtils'
+ import { lastConnectOptions } from '../appStatus'
+ import { runAuthFlow } from '../core/authModal'
+ import { chatInputValueGlobal } from './Chat'
+@@ -11,75 +8,116 @@ import './MessageFormatted.css'
+ import { showOptionsModal } from './SelectOption'
+ import { showAutoFillLoginModal } from './AutoFillLoginModal'
+ import { findServerPassword } from './serversStorage'
++import { BitmapText, ObfuscatedText, useBitmapFont } from './textGlyphs'
++import { hoverTooltipLines, TextHoverTooltip } from './TextHoverTooltip'
+ 
+-const hoverItemToText = (hoverEvent: MessageFormatPart['hoverEvent']) => {
+-  try {
+-    if (!hoverEvent) return undefined
+-    const contents = hoverEvent['contents'] ?? hoverEvent.value
+-    if (typeof contents.text === 'string' && contents.text.startsWith('{')) {
+-      Object.assign(contents, mojangson.simplify(mojangson.parse(contents.text)))
+-    }
+-    if (typeof contents === 'string') return contents
+-    // if (hoverEvent.action === 'show_text') {
+-    //   return contents
+-    // }
+-    if (hoverEvent.action === 'show_item') {
+-      return contents.id
+-    }
+-    if (hoverEvent.action === 'show_entity') {
+-      let str = noCase(contents.type.replace('minecraft:', ''))
+-      if (contents.name) str += `: ${contents.name.text}`
+-      return str
+-    }
+-  } catch (err) {
+-    // todo report critical error
+-    reportError?.('Failed to parse message hover' + err.message)
+-    return undefined
+-  }
++// commands whose arguments vanilla signs (a message in the player's name): a click never runs them, it offers to copy
++// them to the chat (ClientPacketListener: multiplayer.confirm_command.signature_required)
++const SIGNED_COMMANDS = new Set(['msg', 'tell', 'w', 'me', 'say', 'teammsg', 'tm'])
++// vanilla's commands that need a permission level (all but help, list, trigger, random and the signed ones): vanilla asks
++// before a click runs them (multiplayer.confirm_command.permissions_required). A server's own commands (plugins) run at
++// once, as vanilla runs a command that parses with the player's permissions.
++const ELEVATED_COMMANDS = new Set(['advancement', 'attribute', 'ban', 'ban-ip', 'banlist', 'bossbar', 'clear', 'clone', 'damage', 'data', 'datapack', 'debug', 'defaultgamemode', 'deop', 'dialog', 'difficulty', 'effect', 'enchant', 'execute', 'experience', 'xp', 'fetchprofile', 'fill', 'fillbiome', 'forceload', 'function', 'gamemode', 'gamerule', 'give', 'item', 'jfr', 'kick', 'kill', 'locate', 'loot', 'op', 'pardon', 'pardon-ip', 'particle', 'perf', 'place', 'playsound', 'publish', 'raid', 'recipe', 'reload', 'return', 'ride', 'rotate', 'save-all', 'save-off', 'save-on', 'schedule', 'scoreboard', 'seed', 'setblock', 'setidletimeout', 'setworldspawn', 'spawnpoint', 'spectate', 'spreadplayers', 'stop', 'stopsound', 'stopwatch', 'summon', 'swing', 'tag', 'team', 'teleport', 'tp', 'tellraw', 'test', 'tick', 'time', 'title', 'transfer', 'version', 'waypoint', 'weather', 'whitelist', 'worldborder'])
++
++// (vanilla's en_us for these screens' keys: what a language lacking one shows - the confirmations are 1.21.6's, and
++// minecraft-data's language of some versions after it lacks some of their keys)
++const EN_US = {
++  'multiplayer.confirm_command.title': 'Confirm Command Execution',
++  'multiplayer.confirm_command.permissions_required': 'You are trying to execute a command that requires elevated permissions.\nThis might negatively affect your game.\nAre you sure?\nCommand: %s',
++  'multiplayer.confirm_command.signature_required': 'You are trying to execute a command that will send chat messages using your name.\nIt can only be run from the chat screen.\nCommand: %s',
++  'multiplayer.confirm_command.run_command': 'Run Command',
++  'multiplayer.confirm_command.suggest_command': 'Copy to Chat Screen',
++  'chat.link.confirm': 'Are you sure you want to open the following website?',
++  'chat.link.warning': 'Never open links from people that you don\'t trust!',
++  'chat.copy': 'Copy to Clipboard',
++  'gui.yes': 'Yes',
+ }
++const tr = (key: keyof typeof EN_US) => translateText(key, EN_US[key])
+ 
+-const clickEventToProps = (clickEvent: MessageFormatPart['clickEvent']) => {
+-  if (!clickEvent) return
+-  if (clickEvent.action === 'run_command' || clickEvent.action === 'suggest_command') {
+-    return {
+-      onClick () {
+-        chatInputValueGlobal.value = clickEvent.value
+-      }
+-    }
+-  }
+-  if (clickEvent.action === 'open_url' || clickEvent.action === 'open_file') {
+-    return {
+-      async onClick () {
+-        const promptMessageText = `Open "${clickEvent.value}"?`
+-        const confirm = await showOptionsModal(promptMessageText, ['Open', 'Copy'], {
+-          cancel: true
+-        })
+-        if (confirm === 'Open') {
+-          openURL(clickEvent.value)
+-        } else if (confirm === 'Copy') {
+-          void navigator.clipboard.writeText(clickEvent.value)
+-        }
+-      }
+-    }
++// (the modal reads its message as a JSON text: parseFormattedMessagePacket)
++const modalMessage = (component: Record<string, any>) => JSON.stringify(component) as unknown as Record<string, any>
++
++const confirmCommand = async (message: keyof typeof EN_US, command: string, choice: string) => {
++  const answer = await showOptionsModal(tr('multiplayer.confirm_command.title'), [choice], {
++    minecraftJsonMessage: modalMessage({ translate: message, fallback: EN_US[message], with: [{ text: command, color: 'yellow' }] }),
++  })
++  return answer === choice
++}
++
++/** the player's game is this version or a later one */
++const versionAtLeast = (version: string) => !!(globalThis as any).loadedData?.isNewerOrEqualTo?.(version)
++
++/**
++ * run_command as the player's version runs it: from 1.21.6 as the player's command, its / optional, with vanilla's
++ * confirmations (ClientPacketListener#sendUnattendedCommand); from 1.19.1 only a value written with its /, and never a
++ * command that signs its arguments (refused, without a screen); before, the value sent as if typed in the chat. The
++ * characters chat cannot carry (§, controls) are left out, as vanilla's SharedConstants.filterText does.
++ */
++const runCommand = async (value: string) => {
++  const text = [...value].filter(isAllowedChatCharacter).join('')
++  if (!versionAtLeast('1.19.1')) {
++    if (text) bot.chat(text)
++    return
+   }
+-  if (clickEvent.action === 'copy_to_clipboard') {
+-    return {
+-      onClick () {
+-        void navigator.clipboard.writeText(clickEvent.value)
+-      }
++  const confirmations = versionAtLeast('1.21.6')
++  if (!confirmations && !text.startsWith('/')) return
++  const command = text.replace(/^\//, '')
++  if (!command) return
++  const root = command.trim().split(/\s/, 1)[0].toLowerCase().replace(/^minecraft:/, '')
++  if (SIGNED_COMMANDS.has(root)) {
++    if (confirmations && await confirmCommand('multiplayer.confirm_command.signature_required', command, tr('multiplayer.confirm_command.suggest_command'))) {
++      chatInputValueGlobal.value = `/${command}`
+     }
++    return
+   }
+-  const customAction = (clickEvent as { action: string }).action
+-  if (customAction === 'open_auto_fill_login' || customAction === 'open_auto_fill_register' || customAction === 'open_change_password' || customAction === 'open_unregister') {
+-    return {
+-      onClick () {
++  if (confirmations && ELEVATED_COMMANDS.has(root)
++    && !await confirmCommand('multiplayer.confirm_command.permissions_required', command, tr('multiplayer.confirm_command.run_command'))) return
++  bot.chat(`/${command}`)
++}
++
++/** open_url: only http(s), after vanilla's confirmation (ConfirmLinkScreen: open, copy, or not) */
++const openUrl = async (url: string) => {
++  if (!/^https?:\/\//i.test(url)) return
++  const open = tr('gui.yes')
++  const copy = tr('chat.copy')
++  const answer = await showOptionsModal(tr('chat.link.confirm'), [open, copy], {
++    minecraftJsonMessage: modalMessage({ text: url, extra: ['\n', { translate: 'chat.link.warning', fallback: EN_US['chat.link.warning'], color: '#FFCCCC' }] }),
++  })
++  if (answer === open) openURL(url)
++  else if (answer === copy) void navigator.clipboard.writeText(url)
++}
++
++/** shift-click on a run with an insertion: its text where the chat's cursor is (vanilla's ChatScreen#insertText) */
++const insertInChat = (text: string) => {
++  const input = document.querySelector<HTMLInputElement>('#chatinput')
++  const value = input?.value ?? ''
++  const start = input?.selectionStart ?? value.length
++  const end = input?.selectionEnd ?? start
++  chatInputValueGlobal.value = value.slice(0, start) + text + value.slice(end)
++}
++
++const clickAction = (clickEvent: MessageClickEvent | undefined): (() => void) | undefined => {
++  if (!clickEvent) return
++  switch (clickEvent.action) {
++    case 'run_command': return () => { void runCommand(clickEvent.value) }
++    case 'suggest_command': return () => { chatInputValueGlobal.value = clickEvent.value }
++    case 'open_url': return () => { void openUrl(clickEvent.value) }
++    case 'copy_to_clipboard': return () => { void navigator.clipboard.writeText(clickEvent.value) }
++    // (open_file is never accepted from a server; change_page is a book's; show_dialog and custom have nothing here)
++    case 'open_auto_fill_login':
++    case 'open_auto_fill_register':
++    case 'open_change_password':
++    case 'open_unregister': {
++      const { action } = clickEvent
++      return () => {
+         const mode: 'login' | 'register' | 'changepassword' | 'unregister' =
+-          customAction === 'open_auto_fill_register' ? 'register' :
+-            customAction === 'open_change_password' ? 'changepassword' :
+-              customAction === 'open_unregister' ? 'unregister' : 'login'
++          action === 'open_auto_fill_register' ? 'register' :
++            action === 'open_change_password' ? 'changepassword' :
++              action === 'open_unregister' ? 'unregister' : 'login'
+         void openAutoFillLogin(mode)
+       }
+     }
++    default: return undefined
+   }
+ }
+ 
+@@ -97,40 +135,109 @@ const openAutoFillLogin = async (mode: 'login' | 'register' | 'changepassword' |
+   runAuthFlow(bot, mode, result, { serverIp, username, source: 'modal' })
+ }
+ 
++// (one pixel of the font: 0.1em of the default font, at least one screen pixel)
++const PIXEL = 'max(1px, 0.1em)'
++
++/** the text's colour as CSS: a named colour as its sRGB value, as vanilla draws it */
++export const cssColor = (color: string | undefined) => {
++  if (!color) return '#FFFFFF'
++  const named: string | undefined = messageFormatStylesMap[color.toLowerCase()]
++  return named?.startsWith('color:') ? named.slice('color:'.length) : color
++}
++
++/** the shadow's colour: shadow_color (ARGB) when the run sets one, else the text's colour at a quarter (vanilla's Font) */
++const shadowCss = (color: string, shadowColor: number | undefined, doShadow: boolean) => {
++  if (shadowColor !== undefined) {
++    const alpha = (shadowColor >>> 24) / 255
++    if (alpha === 0) return undefined
++    return `rgba(${(shadowColor >>> 16) & 0xFF}, ${(shadowColor >>> 8) & 0xFF}, ${shadowColor & 0xFF}, ${alpha})`
++  }
++  if (!doShadow) return undefined
++  return /^#[\da-f]{6}$/i.test(color) ? getColorShadow(color) : `color-mix(in srgb, ${color} 25%, black)`
++}
++
++const withLineBreaks = (text: string) => {
++  if (!text.includes('\n')) return text
++  return text.split('\n').flatMap((line, i) => (i ? [<br key={i} />, line] : [line]))
++}
++
+ export const MessagePart = ({ part, formatOptions, ...props }: { part: MessageFormatPart, formatOptions?: MessageFormatOptions } & ComponentProps<'span'>) => {
++  const { color: _color, shadowColor, italic, bold, underlined, strikethrough, text, clickEvent, hoverEvent, insertion, obfuscated, font } = part
++  const color = cssColor(_color)
++  const shadow = shadowCss(color, shadowColor, formatOptions?.doShadow ?? true)
++  const bitmapFont = useBitmapFont(font)
++  const [pointer, setPointer] = useState<{ x: number, y: number }>()
++  const tooltip = useMemo(() => (pointer ? hoverTooltipLines(hoverEvent) : undefined), [pointer !== undefined, hoverEvent])
++  const element = useRef<HTMLSpanElement>(null)
++  // (vanilla draws these tooltips only over a screen: the chat closed - its text no longer takes the pointer, or the
++  // game took the pointer back - hides it, which no mouseleave may tell)
++  useEffect(() => {
++    if (pointer && element.current && getComputedStyle(element.current).pointerEvents === 'none') setPointer(undefined)
++  })
++  useEffect(() => {
++    if (!pointer) return
++    const hide = () => {
++      if (document.pointerLockElement) setPointer(undefined)
++    }
++    document.addEventListener('pointerlockchange', hide)
++    return () => document.removeEventListener('pointerlockchange', hide)
++  }, [pointer !== undefined])
++
++  const action = clickAction(clickEvent)
++  const onClick = action || insertion ? (e: MouseEvent) => {
++    if (e.shiftKey) {
++      // (vanilla: with shift held, a click inserts the run's insertion, and does nothing else)
++      if (insertion) insertInChat(insertion)
++      return
++    }
++    action?.()
++  } : undefined
++  // (a click on a run leaves the chat's input as it was: focused, its cursor where it was — no selection started)
++  const onMouseDown = onClick ? (e: MouseEvent) => e.preventDefault() : undefined
++  const hoverProps = hoverEvent ? {
++    onMouseEnter: (e: MouseEvent) => setPointer({ x: e.clientX, y: e.clientY }),
++    onMouseMove: (e: MouseEvent) => setPointer({ x: e.clientX, y: e.clientY }),
++    onMouseLeave: () => setPointer(undefined),
++  } : {}
+ 
+-  const { color: _color, italic, bold, underlined, strikethrough, text, clickEvent, hoverEvent, obfuscated } = part
+-  const color = _color ?? 'white'
+-
+-  const clickProps = clickEventToProps(clickEvent)
+-  const hoverMessageRaw = hoverItemToText(hoverEvent)
+-  const hoverItemText = hoverMessageRaw && typeof hoverMessageRaw !== 'string' ? render(hoverMessageRaw).children.map(child => child.component.text).join('') : hoverMessageRaw
+-
+-  const applyStyles = [
+-    clickProps && messageFormatStylesMap.clickEvent,
+-    colorF(color.toLowerCase()) + ((formatOptions?.doShadow ?? true) ? `; text-shadow: 1px 1px 0px ${getColorShadow(colorF(color.toLowerCase()).replace('color:', ''))}` : ''),
+-    italic && messageFormatStylesMap.italic,
+-    bold && messageFormatStylesMap.bold,
+-    italic && messageFormatStylesMap.italic,
+-    underlined && messageFormatStylesMap.underlined,
+-    strikethrough && messageFormatStylesMap.strikethrough,
+-    obfuscated && messageFormatStylesMap.obfuscated
+-  ].filter(a => a !== false && a !== undefined).filter(Boolean)
+-
+-  return <span title={hoverItemText} style={parseInlineStyle(applyStyles.join(';'))} {...clickProps} {...props}>{text}</span>
++  const style: CSSProperties = { color }
++  if (action) style.cursor = 'pointer'
++  if (italic) style.fontStyle = 'oblique 14deg'
++  let content: ReactNode
++  if (bitmapFont) {
++    content = <BitmapText
++      text={text} font={bitmapFont} color={color} shadow={shadow} bold={bold} underlined={underlined} strikethrough={strikethrough}
++      obfuscated={obfuscated} />
++    style.textShadow = 'none'
++  } else {
++    // (bold: the glyph again one pixel to the right, its advance one pixel more; the shadow under both)
++    const shadows = bold ? [`${PIXEL} 0 0 ${color}`] : []
++    if (shadow) shadows.push(`${PIXEL} ${PIXEL} 0 ${shadow}`, ...bold ? [`calc(2 * ${PIXEL}) ${PIXEL} 0 ${shadow}`] : [])
++    style.textShadow = shadows.length ? shadows.join(', ') : 'none'
++    if (bold) style.letterSpacing = PIXEL
++    const lines = [underlined && 'underline', strikethrough && 'line-through'].filter(Boolean)
++    if (lines.length) {
++      style.textDecorationLine = lines.join(' ')
++      style.textDecorationThickness = PIXEL
++      style.textDecorationSkipInk = 'none'
++    }
++    content = obfuscated ? <ObfuscatedText text={text} /> : withLineBreaks(text)
++  }
++
++  return <span ref={element} style={style} onClick={onClick} onMouseDown={onMouseDown} {...hoverProps} {...props}>
++    {content}
++    {pointer && tooltip && !document.pointerLockElement && <TextHoverTooltip lines={tooltip} x={pointer.x} y={pointer.y} render={parts => <MessageFormatted parts={parts} />} />}
++  </span>
+ }
+ 
+-export default ({ parts, className, formatOptions }: { parts: readonly MessageFormatPart[], className?: string, formatOptions?: MessageFormatOptions }) => {
++const MessageFormatted = ({ parts, className, formatOptions }: { parts: readonly MessageFormatPart[], className?: string, formatOptions?: MessageFormatOptions }) => {
+   return (
+     <span className={`formatted-message ${className ?? ''}`}>
+       {parts.map((part, i) => <MessagePart key={i} part={part} formatOptions={formatOptions} />)}
+     </span>
+   )
+ }
+-
+-const colorF = (color) => {
+-  return color.trim().startsWith('#') ? `color:${color}` : messageFormatStylesMap[color] ?? undefined
+-}
++export default MessageFormatted
+ 
+ export function getColorShadow (hex, dim = 0.25) {
+   const color = parseInt(hex.replace('#', ''), 16)
+@@ -153,27 +260,26 @@ export function parseInlineStyle (style: string): Record<string, any> {
+   return obj
+ }
+ 
++// (the named colours' sRGB values, as vanilla's ChatFormatting: drawn as is, their shadow a quarter of them)
+ export const messageFormatStylesMap = {
+-  black: 'color:color(display-p3 0 0 0)',
+-  dark_blue: 'color:color(display-p3 0 0 0.6667)',
+-  dark_green: 'color:color(display-p3 0 0.6667 0)',
+-  dark_aqua: 'color:color(display-p3 0 0.6667 0.6667)',
+-  dark_red: 'color:color(display-p3 0.6667 0 0)',
+-  dark_purple: 'color:color(display-p3 0.6667 0 0.6667)',
+-  gold: 'color:color(display-p3 1 0.6667 0)',
+-  gray: 'color:color(display-p3 0.6667 0.6667 0.6667)',
+-  dark_gray: 'color:color(display-p3 0.3333 0.3333 0.3333)',
+-  blue: 'color:color(display-p3 0.3333 0.3333 1)',
+-  green: 'color:color(display-p3 0.3333 1 0.3333)',
+-  aqua: 'color:color(display-p3 0.3333 1 1)',
+-  red: 'color:color(display-p3 1 0.3333 0.3333)',
+-  light_purple: 'color:color(display-p3 1 0.3333 1)',
+-  yellow: 'color:color(display-p3 1 1 0.3333)',
+-  white: 'color:color(display-p3 1 1 1)',
+-  bold: 'font-weight:900',
++  black: 'color:#000000',
++  dark_blue: 'color:#0000AA',
++  dark_green: 'color:#00AA00',
++  dark_aqua: 'color:#00AAAA',
++  dark_red: 'color:#AA0000',
++  dark_purple: 'color:#AA00AA',
++  gold: 'color:#FFAA00',
++  gray: 'color:#AAAAAA',
++  dark_gray: 'color:#555555',
++  blue: 'color:#5555FF',
++  green: 'color:#55FF55',
++  aqua: 'color:#55FFFF',
++  red: 'color:#FF5555',
++  light_purple: 'color:#FF55FF',
++  yellow: 'color:#FFFF55',
++  white: 'color:#FFFFFF',
+   strikethrough: 'text-decoration:line-through',
+   underlined: 'text-decoration:underline',
+   italic: 'font-style:italic',
+-  obfuscated: 'filter:blur(2px)',
+   clickEvent: 'cursor:pointer',
+ }
+diff --git a/src/react/TextHoverTooltip.tsx b/src/react/TextHoverTooltip.tsx
+new file mode 100644
+index 0000000..1c08268
+--- /dev/null
++++ b/src/react/TextHoverTooltip.tsx
+@@ -0,0 +1,128 @@
++// Vanilla's tooltips of text components (GuiGraphics: a component's hover event, drawn at the pointer while the chat is
++// open): show_text's text, wrapped at max(half the screen, 200) pixels; show_item's item tooltip (its name in its
++// rarity's colour, italic when renamed, its enchantments, its lore; none when its tooltip is hidden); show_entity's lines
++// only with advanced tooltips (F3+H), which this client has not: none. Placed as DefaultTooltipPositioner places it: 12
++// pixels right of and above the pointer, on its left when it would leave the screen. Its box is vanilla's: #100010 at
++// 94 %, a purple gradient frame, the text 3 pixels inside (MessageFormatted.css).
++import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
++import { createPortal } from 'react-dom'
++import { formatMessage, MessageFormatPart, MessageHoverEvent } from '../chatUtils'
++
++const global = globalThis as any
++
++/** the text's runs cut into lines at its line breaks */
++const splitLines = (parts: MessageFormatPart[]) => {
++  const lines: MessageFormatPart[][] = [[]]
++  for (const part of parts) {
++    for (const [i, piece] of part.text.split('\n').entries()) {
++      if (i > 0) lines.push([])
++      if (piece) lines.at(-1)!.push({ ...part, text: piece })
++    }
++  }
++  return lines
++}
++
++const RARITY_COLORS = { common: 'white', uncommon: 'yellow', rare: 'aqua', epic: 'light_purple' }
++
++/**
++ * an item's name or lore line as a component: before 1.21.5 a JSON text (its tag's display before 1.20.5, then its
++ * components' FLAT_CODEC); from 1.21.5 a string is a plain text
++ */
++const jsonText = (value: unknown) => {
++  if (typeof value !== 'string' || global.loadedData?.isNewerOrEqualTo?.('1.21.5')) return value
++  try {
++    return JSON.parse(value) ?? value
++  } catch {
++    return value
++  }
++}
++
++/** an item's enchantments, from its components (1.21.5+: the map itself; 1.20.5+: its levels) or its NBT tag before */
++const enchantmentsOf = (value: any): Array<[string, number]> => {
++  if (!value) return []
++  if (Array.isArray(value)) return value.map(e => [String(e.id ?? ''), Number(e.lvl ?? 1)])
++  const levels = value.levels && typeof value.levels === 'object' ? value.levels : value
++  return Object.entries(levels).filter(([, level]) => typeof level === 'number').map(([id, level]) => [id, level as number])
++}
++
++/** the lines of an item's tooltip (vanilla's ItemStack#getTooltipLines without advanced tooltips, its common part) */
++const itemLines = (item: { id: string, components?: Record<string, any>, tag?: any }) => {
++  const mcData = global.loadedData
++  const language = mcData?.language ?? {}
++  const name = item.id.replace(/^minecraft:/, '')
++  const component = (key: string) => item.components?.[`minecraft:${key}`] ?? item.components?.[key]
++  const display = component('tooltip_display')
++  if (display?.hide_tooltip) return undefined
++  const hidden = new Set<string>((display?.hidden_components ?? []).map((id: string) => id.replace(/^minecraft:/, '')))
++  const customName = jsonText(component('custom_name')) ?? jsonText(item.tag?.display?.Name)
++  const itemName = jsonText(component('item_name')) ?? {
++    translate: language[`item.minecraft.${name}`] === undefined && language[`block.minecraft.${name}`] !== undefined ? `block.minecraft.${name}` : `item.minecraft.${name}`,
++    fallback: mcData?.itemsByName?.[name]?.displayName ?? name,
++  }
++  const enchantments = [...enchantmentsOf(component('enchantments') ?? item.tag?.Enchantments), ...enchantmentsOf(component('stored_enchantments') ?? item.tag?.StoredEnchantments)]
++  let rarity = typeof component('rarity') === 'string' ? component('rarity') : 'common'
++  // (an enchanted item: one rarity up, at least rare)
++  if (enchantmentsOf(component('enchantments') ?? item.tag?.Enchantments).length) rarity = rarity === 'rare' || rarity === 'epic' ? 'epic' : 'rare'
++  const lines = [formatMessage({ text: '', color: RARITY_COLORS[rarity] ?? 'white', italic: customName ? true : undefined, extra: [customName ?? itemName] })]
++  if (!hidden.has('enchantments') && !hidden.has('stored_enchantments')) {
++    for (const [id, level] of enchantments) {
++      const enchantment = id.replace(/^minecraft:/, '')
++      const data = mcData?.enchantmentsByName?.[enchantment]
++      const showLevel = level !== 1 || (data?.maxLevel ?? 2) !== 1
++      lines.push(formatMessage({
++        translate: `enchantment.minecraft.${enchantment}`,
++        fallback: data?.displayName ?? enchantment,
++        color: data?.curse ? 'red' : 'gray',
++        extra: showLevel ? [' ', { translate: `enchantment.level.${level}` }] : [],
++      }))
++    }
++  }
++  const lore = component('lore') ?? item.tag?.display?.Lore
++  if (Array.isArray(lore) && !hidden.has('lore')) {
++    for (const line of lore) lines.push(formatMessage({ text: '', color: 'dark_purple', italic: true, extra: [jsonText(line)] }))
++  }
++  return lines
++}
++
++/** the lines of a hover event's tooltip, or undefined when vanilla shows none */
++export const hoverTooltipLines = (hoverEvent: MessageHoverEvent | undefined): MessageFormatPart[][] | undefined => {
++  try {
++    if (hoverEvent?.action === 'show_text' && hoverEvent.value !== undefined) {
++      const lines = splitLines(formatMessage(hoverEvent.value))
++      return lines.some(line => line.length) ? lines : undefined
++    }
++    if (hoverEvent?.action === 'show_item' && hoverEvent.value?.id) return itemLines(hoverEvent.value)
++  } catch (err) {
++    console.warn('text component hover', err)
++  }
++  return undefined
++}
++
++const guiScale = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++
++/** a tooltip at the pointer (x, y: the viewport's pixels), its lines drawn by render */
++export const TextHoverTooltip = ({ lines, x, y, render }: { lines: MessageFormatPart[][], x: number, y: number, render: (parts: MessageFormatPart[]) => ReactNode }) => {
++  const box = useRef<HTMLDivElement>(null)
++  const [position, setPosition] = useState<[number, number]>()
++  useLayoutEffect(() => {
++    if (!box.current) return
++    const scale = guiScale()
++    // (the text's size: the box less its 3 pixels around it)
++    const width = box.current.offsetWidth - 6
++    const height = box.current.offsetHeight - 6
++    const screenWidth = window.innerWidth / scale
++    const screenHeight = window.innerHeight / scale
++    let left = x / scale + 12
++    let top = y / scale - 12
++    if (left + width > screenWidth) left = Math.max(left - 24 - width, 4)
++    if (top + height + 3 > screenHeight) top = screenHeight - height - 3
++    setPosition([left - 3, top - 3])
++  }, [x, y, lines])
++  return createPortal(
++    <div className='overlay-top-scaled' style={{ zIndex: 100 }}>
++      <div ref={box} className='mc-text-tooltip' style={{ left: position?.[0] ?? 0, top: position?.[1] ?? 0, visibility: position ? 'visible' : 'hidden' }}>
++        {lines.map((line, i) => <div key={i} className='mc-text-tooltip-line'>{render(line)}</div>)}
++      </div>
++    </div>, document.body
++  )
++}
+diff --git a/src/react/TitleProvider.tsx b/src/react/TitleProvider.tsx
+index 2023e55..40edee9 100644
+--- a/src/react/TitleProvider.tsx
++++ b/src/react/TitleProvider.tsx
+@@ -71,6 +71,13 @@ export default () => {
+       setActionBar(packet)
+       setOpenActionBar(true)
+     })
++    // (vanilla's hint when the player gets on a mount, ClientPacketListener#handleSetEntityPassengersPacket: the key to
++    // get off in the action bar)
++    bot.on('mount', () => {
++      setAnimTimes({ fadeIn: 0, stay: 2000, fadeOut: 1000 })
++      setActionBar({ translate: 'mount.onboard', with: [{ keybind: 'key.sneak' }] })
++      setOpenActionBar(true)
++    })
+ 
+     // before 1.17
+     bot._client.on('title', (packet: ClientOnMap['title'] | string) => {
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index 0b73a88..41a8b2c 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -4,6 +4,7 @@ import PItem from 'prismarine-item'
+ import type { Item } from 'prismarine-item'
+ import { renderSlot } from 'minecraft-renderer/src/three/renderSlot'
+ import { getItemLoreLines, getItemModelName, getItemNameRaw, RenderItem } from '../../mineflayer/items'
++import { formatMessage } from '../../chatUtils'
+ import { inventoryBundledConfig } from './inventoryTexturesConfig'
+ import { options } from '../../optionsStorage'
+ import { getItemTooltipDetails } from './itemComponents'
+@@ -203,40 +204,30 @@ export const textureConfig = {
+ 
+ // ----- Window title formatter – resolves JSON text components to display strings -----
+ 
+-/** Parse a raw window title (JSON string, NBT object, or plain text) into a readable string. */
++const LEGACY_COLOR_CODES = { black: '0', dark_blue: '1', dark_green: '2', dark_aqua: '3', dark_red: '4', dark_purple: '5', gold: '6', gray: '7', dark_gray: '8', blue: '9', green: 'a', aqua: 'b', red: 'c', light_purple: 'd', yellow: 'e', white: 'f' }
++
++/**
++ * A window title (mineflayer's ChatMessage, a JSON or NBT text component, or plain text) as the inventory library draws
++ * it: read as the chat reads components (formatMessage: text and extra, translations with their arguments in the
++ * player's language, inherited styles); plain text when no run is styled (the library's #404040, as vanilla's container
++ * titles), else each run as § codes over a reset (a colour of its own as §#rrggbb).
++ */
+ export function formatWindowTitle (rawTitle: any): string {
+   if (rawTitle === null || rawTitle === undefined) return ''
+-  if (typeof rawTitle === 'string') {
+-    // Try to parse JSON text component
+-    if (rawTitle.startsWith('{') || rawTitle.startsWith('"')) {
+-      try {
+-        return formatWindowTitle(JSON.parse(rawTitle))
+-      } catch {
+-        // Not valid JSON — treat as plain text
+-      }
++  let component = rawTitle
++  if (typeof rawTitle === 'string' && /^[{["]/.test(rawTitle)) {
++    try {
++      component = JSON.parse(rawTitle)
++    } catch {
++      // (not JSON: plain text)
+     }
+-    return rawTitle
+   }
+-  if (typeof rawTitle === 'object') {
+-    // Handle NBT-simplified format: { value: "...", type: "string" }
+-    if ('value' in rawTitle && rawTitle.type === 'string') {
+-      return formatWindowTitle(rawTitle.value)
+-    }
+-    // Handle translate key: { translate: "container.chestDouble" }
+-    if (rawTitle.translate) {
+-      const lang = (globalThis as any).loadedData?.language
+-      return lang?.[rawTitle.translate] ?? rawTitle.translate
+-    }
+-    // Handle text key: { text: "Custom Name" }
+-    if (typeof rawTitle.text === 'string') {
+-      return rawTitle.text
+-    }
+-    // Handle extra/with arrays by joining
+-    if (rawTitle.extra) {
+-      return (rawTitle.extra as any[]).map(formatWindowTitle).join('')
+-    }
+-    // Fallback: stringify for non-empty objects
+-    if (typeof rawTitle[''] === 'string') return rawTitle['']
++  const parts = formatMessage(typeof component === 'string' ? { text: component } : component)
++  if (!parts.some(part => part.color || part.bold || part.italic || part.underlined || part.strikethrough || part.obfuscated)) {
++    return parts.map(part => part.text).join('')
+   }
+-  return String(rawTitle)
++  return parts.map(part => {
++    const color = part.color ? `§${LEGACY_COLOR_CODES[part.color] ?? part.color}` : ''
++    return `§r${color}${part.obfuscated ? '§k' : ''}${part.bold ? '§l' : ''}${part.strikethrough ? '§m' : ''}${part.underlined ? '§n' : ''}${part.italic ? '§o' : ''}${part.text}`
++  }).join('')
+ }
+diff --git a/src/react/textGlyphs.tsx b/src/react/textGlyphs.tsx
+new file mode 100644
+index 0000000..589f72f
+--- /dev/null
++++ b/src/react/textGlyphs.tsx
+@@ -0,0 +1,257 @@
++// Vanilla's text styles the browser's font cannot draw: obfuscated (§k) text, whose characters change all the time to
++// random ones of the same width (Font: FontSet.getRandomGlyph; not spaces), and the bitmap fonts a component can ask for
++// (font: the enchanting table's galactic alphabet minecraft:alt, the illagers' minecraft:illageralt), drawn from the
++// game's own font definitions and glyph sheets, which the release carries in vanilla-assets/ (Orthros'
++// tools/minecraft/install-engine.mjs, from the game's client jar) — fetched from the page's own server, never elsewhere.
++// A glyph is drawn as vanilla's Font does: its sheet's opaque pixels, its advance its width + 1, bold a second copy one
++// pixel to the right (advance + 1), the shadow a copy one pixel down and right, underline and strikethrough one-pixel
++// lines. One pixel of the font is 0.1em (the default font's: 'A' is 6 pixels wide, 0.6em).
++import { useEffect, useReducer, useState } from 'react'
++
++// ---- one ticker for every obfuscated run on screen (stopped while there is none)
++
++const tickListeners = new Set<() => void>()
++let ticker: ReturnType<typeof setInterval> | undefined
++const useTick = () => {
++  const [, tick] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => {
++    tickListeners.add(tick)
++    ticker ??= setInterval(() => {
++      for (const listener of tickListeners) listener()
++    }, 50)
++    return () => {
++      tickListeners.delete(tick)
++      if (tickListeners.size === 0 && ticker) {
++        clearInterval(ticker)
++        ticker = undefined
++      }
++    }
++  }, [])
++}
++
++const pick = <T,>(list: readonly T[]) => list[Math.floor(Math.random() * list.length)]
++
++// ---- obfuscated text in the default font: the characters grouped by advance, measured once in that font
++
++const CANDIDATES = [...Array.from({ length: 94 }, (_, i) => String.fromCodePoint(33 + i)), ...Array.from({ length: 64 }, (_, i) => String.fromCodePoint(0xC0 + i)).filter(c => c !== '×' && c !== '÷')]
++let defaultWidths: { widthOf: Map<string, number>, byWidth: Map<number, string[]> } | undefined
++const measureDefaultFont = () => {
++  if (defaultWidths) return defaultWidths
++  if (typeof document === 'undefined') return undefined
++  if (!document.fonts?.check('10px mojangles')) {
++    void document.fonts?.load('10px mojangles')
++    return undefined
++  }
++  const ctx = document.createElement('canvas').getContext('2d')
++  if (!ctx) return undefined
++  ctx.font = '100px mojangles'
++  const widthOf = new Map<string, number>()
++  const byWidth = new Map<number, string[]>()
++  for (const char of CANDIDATES) {
++    const width = Math.round(ctx.measureText(char).width)
++    widthOf.set(char, width)
++    byWidth.set(width, [...byWidth.get(width) ?? [], char])
++  }
++  defaultWidths = { widthOf, byWidth }
++  return defaultWidths
++}
++
++const obfuscate = (text: string) => {
++  const widths = measureDefaultFont()
++  return [...text].map(char => {
++    if (char === ' ' || char === '\n') return char
++    const width = widths?.widthOf.get(char)
++    return pick((width === undefined ? undefined : widths!.byWidth.get(width)) ?? CANDIDATES)
++  }).join('')
++}
++
++/** obfuscated text in the default font: every character a random one of the same width, changed every tick */
++export const ObfuscatedText = ({ text }: { text: string }) => {
++  useTick()
++  return <>{obfuscate(text)}</>
++}
++
++// ---- bitmap fonts
++
++type Glyph = {
++  advance: number
++  /** its pixels (an SVG path in the sheet's pixels), its sheet's scale to the font's pixels, its ascent */
++  path?: string
++  scale?: number
++  ascent?: number
++}
++type BitmapFont = { glyphs: Map<number, Glyph>, byAdvance: Map<number, Glyph[]> }
++
++// the fonts the release carries (vanilla-assets/), each with what it references
++const BITMAP_FONTS = new Set(['minecraft:alt', 'minecraft:illageralt'])
++// vanilla's glyph for a character the font has not (SpecialGlyphs.MISSING): a 5×8 frame
++const MISSING: Glyph = { advance: 6, path: 'M0 0h5v8h-5zM1 1v6h3v-6z', scale: 1, ascent: 7 }
++
++const assetUrl = (id: string, folder: string, suffix: string) => {
++  const [namespace, name] = id.includes(':') ? id.split(':', 2) : ['minecraft', id]
++  if (!/^[a-z\d_.-]+$/.test(namespace) || !/^[a-z\d_./-]+$/.test(name) || name.includes('..')) throw new Error(`bad resource id ${id}`)
++  return `vanilla-assets/${namespace}/${folder}/${name}${suffix}`
++}
++
++const loadBitmapProvider = async (provider: { file: string, ascent: number, height?: number, chars: string[] }, font: BitmapFont) => {
++  const image = new Image()
++  image.src = assetUrl(provider.file, 'textures', '')
++  await image.decode()
++  const canvas = document.createElement('canvas')
++  canvas.width = image.width
++  canvas.height = image.height
++  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
++  ctx.drawImage(image, 0, 0)
++  const { data } = ctx.getImageData(0, 0, image.width, image.height)
++  const rows = provider.chars.map(row => [...row].map(char => char.codePointAt(0)!))
++  const cellWidth = Math.floor(image.width / rows[0].length)
++  const cellHeight = Math.floor(image.height / rows.length)
++  const scale = (provider.height ?? 8) / cellHeight
++  for (const [row, codepoints] of rows.entries()) {
++    for (const [column, codepoint] of codepoints.entries()) {
++      if (codepoint === 0 || font.glyphs.has(codepoint)) continue
++      const opaque = (x: number, y: number) => data[((row * cellHeight + y) * image.width + column * cellWidth + x) * 4 + 3] !== 0
++      // (its width: up to its last column with a pixel, as BitmapProvider measures it)
++      let width = 0
++      for (let x = cellWidth - 1; x >= 0 && width === 0; x--) {
++        for (let y = 0; y < cellHeight; y++) {
++          if (opaque(x, y)) {
++            width = x + 1
++            break
++          }
++        }
++      }
++      let path = ''
++      for (let y = 0; y < cellHeight; y++) {
++        for (let x = 0; x < width;) {
++          if (!opaque(x, y)) {
++            x++
++            continue
++          }
++          let end = x
++          while (end < width && opaque(end, y)) end++
++          path += `M${x} ${y}h${end - x}v1h${x - end}z`
++          x = end
++        }
++      }
++      font.glyphs.set(codepoint, { advance: Math.floor(0.5 + width * scale) + 1, path, scale, ascent: provider.ascent })
++    }
++  }
++}
++
++const loadBitmapFont = async (id: string) => {
++  const font: BitmapFont = { glyphs: new Map(), byAdvance: new Map() }
++  const loadDefinition = async (definitionId: string, depth: number) => {
++    const response = await fetch(assetUrl(definitionId, 'font', '.json'))
++    if (!response.ok) throw new Error(`${definitionId}: ${response.status}`)
++    const { providers = [] } = await response.json()
++    // (in order: the first provider that has a character gives its glyph)
++    for (const provider of providers) {
++      if (provider.type === 'reference' && depth < 4) {
++        await loadDefinition(provider.id, depth + 1)
++      } else if (provider.type === 'space') {
++        for (const [char, advance] of Object.entries(provider.advances ?? {})) {
++          const codepoint = char.codePointAt(0)!
++          if (!font.glyphs.has(codepoint)) font.glyphs.set(codepoint, { advance: Number(advance) })
++        }
++      } else if (provider.type === 'bitmap') {
++        await loadBitmapProvider(provider, font)
++      }
++    }
++  }
++  await loadDefinition(id, 0)
++  for (const glyph of font.glyphs.values()) {
++    if (glyph.path) font.byAdvance.set(glyph.advance, [...font.byAdvance.get(glyph.advance) ?? [], glyph])
++  }
++  return font
++}
++
++const bitmapFonts = new Map<string, BitmapFont | null>()
++const loadingFonts = new Map<string, Promise<void>>()
++
++/** the bitmap font a component names, once loaded (undefined for the default font, or until it is loaded, or if it cannot be) */
++export const useBitmapFont = (id: string | undefined) => {
++  const known = id && BITMAP_FONTS.has(id) ? bitmapFonts.get(id) : undefined
++  const [, loaded] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => {
++    if (!id || !BITMAP_FONTS.has(id) || bitmapFonts.has(id)) return
++    let current = true
++    let loading = loadingFonts.get(id)
++    if (!loading) {
++      loading = loadBitmapFont(id).then(font => {
++        bitmapFonts.set(id, font)
++      }, (err) => {
++        console.warn(`font ${id} not loaded (the default font instead):`, err)
++        bitmapFonts.set(id, null)
++      })
++      loadingFonts.set(id, loading)
++    }
++    void loading.then(() => {
++      if (current) loaded()
++    })
++    return () => {
++      current = false
++    }
++  }, [id])
++  return known ?? undefined
++}
++
++type BitmapTextProps = {
++  text: string
++  font: BitmapFont
++  color: string
++  shadow?: string
++  bold?: boolean
++  underlined?: boolean
++  strikethrough?: boolean
++}
++
++const BitmapGlyphs = ({ glyphs, color, shadow, bold, underlined, strikethrough }: Omit<BitmapTextProps, 'text' | 'font'> & { glyphs: Glyph[] }) => {
++  return <>{glyphs.map((glyph, i) => {
++    const advance = glyph.advance + (bold ? 1 : 0)
++    const shape = (fill: string, dx: number, dy: number) => <>
++      {glyph.path && <path
++        d={glyph.path}
++        fill={fill}
++        fillRule='evenodd'
++        transform={`translate(${dx} ${dy + 7 - (glyph.ascent ?? 7)}) scale(${glyph.scale ?? 1})`}
++      />}
++      {glyph.path && bold && <path
++        d={glyph.path}
++        fill={fill}
++        fillRule='evenodd'
++        transform={`translate(${dx + 1} ${dy + 7 - (glyph.ascent ?? 7)}) scale(${glyph.scale ?? 1})`}
++      />}
++      {underlined && <rect x={dx - 1} y={dy + 8} width={advance + 1} height={1} fill={fill} />}
++      {strikethrough && <rect x={dx - 1} y={dy + 3.5} width={advance + 1} height={1} fill={fill} />}
++    </>
++    // (a line of the font: 9 pixels, its baseline 7 down — the svg's bottom 2 pixels under the text's baseline)
++    return <svg
++      key={i}
++      width={`${advance / 10}em`}
++      height='0.9em'
++      viewBox={`0 0 ${advance} 9`}
++      style={{ overflow: 'visible', verticalAlign: '-0.2em', display: 'inline' }}
++      shapeRendering='crispEdges'
++      aria-hidden
++    >
++      {shadow && shape(shadow, 1, 1)}
++      {shape(color, 0, 0)}
++    </svg>
++  })}</>
++}
++
++const glyphsOf = (text: string, font: BitmapFont) => [...text].map(char => font.glyphs.get(char.codePointAt(0)!) ?? MISSING)
++
++const ObfuscatedBitmapText = ({ text, font, ...style }: BitmapTextProps) => {
++  useTick()
++  const glyphs = glyphsOf(text, font).map(glyph => (glyph.path ? pick(font.byAdvance.get(glyph.advance) ?? [glyph]) : glyph))
++  return <BitmapGlyphs glyphs={glyphs} {...style} />
++}
++
++/** text in a bitmap font, as the game draws it (the text itself kept for assistive technologies) */
++export const BitmapText = ({ obfuscated, ...props }: BitmapTextProps & { obfuscated?: boolean }) => {
++  return <span role='img' aria-label={props.text}>
++    {obfuscated ? <ObfuscatedBitmapText {...props} /> : <BitmapGlyphs glyphs={glyphsOf(props.text, props.font)} {...props} />}
++  </span>
++}

@@ -1,0 +1,451 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 50ac696..f65c7dd 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -33,6 +33,42 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4e
+          const fillHeight = mcPx
+          const fillBottom = 2 * mcPx
+          return (
++diff --git a/src/components/Slot/Slot.tsx b/src/components/Slot/Slot.tsx
++index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63a7da4675 100644
++--- a/src/components/Slot/Slot.tsx
+++++ b/src/components/Slot/Slot.tsx
++@@ -262,30 +262,7 @@ export function Slot({
++     e.preventDefault()
++   }, [])
++ 
++-  const handleWheel = useCallback(
++-    (e: WheelEvent) => {
++-      if (isMobile || disabled || disableFocusSwap) return
++-      if (onClickOverride) return // JEI slots: let parent handle wheel for pagination
++-      if (!item && !heldItem) return
++-      e.preventDefault()
++-      if (e.deltaY < 0 && item) {
++-        sendAction({ type: 'click', slotIndex: index, button: 'right', mode: 'normal' })
++-      } else if (e.deltaY > 0 && heldItem) {
++-        sendAction({ type: 'click', slotIndex: index, button: 'right', mode: 'normal' })
++-      }
++-    },
++-    [isMobile, disabled, disableFocusSwap, item, heldItem, sendAction, index, onClickOverride],
++-  )
++-
++-  // Attach wheel listener as non-passive so preventDefault() is effective.
++-  // React 17+ registers wheel events at the root as passive, which prevents
++-  // calling preventDefault() from within React's onWheel synthetic handler.
++-  useEffect(() => {
++-    const el = slotRef.current
++-    if (!el) return
++-    el.addEventListener('wheel', handleWheel, { passive: false })
++-    return () => el.removeEventListener('wheel', handleWheel)
++-  }, [handleWheel])
+++  // (no wheel on a slot: the game's scroll wheel moves no items — over a bundle it picks the item to take out, not done here)
++ 
++   const handleTouchStart = useCallback(
++     (e: React.TouchEvent) => {
+ diff --git a/src/components/Tooltip/ItemTooltipBody.tsx b/src/components/Tooltip/ItemTooltipBody.tsx
+ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc747fa1df 100644
+ --- a/src/components/Tooltip/ItemTooltipBody.tsx
+@@ -175,10 +211,69 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+    const fs = Math.round(8 * scale)
+    const pad = Math.round(3 * scale)
+ diff --git a/src/hooks/useKeyboardShortcuts.ts b/src/hooks/useKeyboardShortcuts.ts
+-index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..f3cd102b086e35b403d8fb9e15930145d6ceda73 100644
++index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d7f0c8f41 100644
+ --- a/src/hooks/useKeyboardShortcuts.ts
+ +++ b/src/hooks/useKeyboardShortcuts.ts
+-@@ -68,6 +68,11 @@ export function useKeyboardShortcuts(enabled = true) {
++@@ -10,13 +10,9 @@ export function useKeyboardShortcuts(enabled = true) {
++     setPKeyActive,
++     focusedSlot,
++     setFocusedSlot,
++-    pKeyDigit,
++     setPKeyDigit,
++   } = useInventoryContext()
++ 
++-  const pKeyDigitRef = useRef(pKeyDigit)
++-  pKeyDigitRef.current = pKeyDigit
++-
++   useEffect(() => {
++     if (!enabled) return
++ 
++@@ -24,50 +20,18 @@ export function useKeyboardShortcuts(enabled = true) {
++       // Ignore when typing in inputs
++       if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return
++ 
++-      // P toggles slot numbering mode
++-      if (e.code === 'KeyP' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
++-        if (pKeyActive) {
++-          setPKeyActive(false)
++-          setFocusedSlot(null)
++-          setPKeyDigit('')
++-        } else {
++-          setPKeyActive(true)
++-          setPKeyDigit('')
++-        }
++-        return
++-      }
++-
++-      // Escape exits P-key mode
++-      if (e.code === 'Escape' && pKeyActive) {
++-        setPKeyActive(false)
++-        setFocusedSlot(null)
++-        setPKeyDigit('')
++-        return
++-      }
++-
++-      // Number entry during P-key mode
++-      if (pKeyActive && e.code >= 'Digit0' && e.code <= 'Digit9') {
++-        const digit = e.code.replace('Digit', '')
++-        const current = pKeyDigitRef.current
++-        if (current.length === 0) {
++-          setPKeyDigit(digit)
++-        } else {
++-          const slotNum = parseInt(current + digit, 10)
++-          setPKeyDigit('')
++-          if (slotNum <= 99) {
++-            setFocusedSlot(slotNum)
++-            // Exit P mode but keep focused slot
++-            setPKeyActive(false)
++-          }
++-        }
++-        return
++-      }
+++      // (no P slot-numbering mode, nor its digit entry: not the game's — 1-9 always swap with the hotbar, Q drops)
++ 
++       // Normal hotbar number keys (only when P-key not active)
++       if (!pKeyActive && e.code >= 'Digit1' && e.code <= 'Digit9') {
+          setActiveNumberKey(parseInt(e.code.replace('Digit', ''), 10) - 1)
+        }
+  
+diff --git a/src/controls.ts b/src/controls.ts
+index 7565251..a540e99 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -62,6 +62,8 @@ export const contro = new ControMax({
+       toggleSneakOrDown: [null, 'Right Stick'],
+       sprint: ['ControlLeft', 'Left Stick'],
+     },
++    // (what vanilla leaves without a key has none here either — zoom, pick block, map, console, effects panel, voice —;
++    // pick block is the middle button, the chat T only)
+     general: {
+       inventory: ['KeyE', 'X'],
+       drop: ['KeyQ', 'B'],
+@@ -72,37 +74,37 @@ export const contro = new ControMax({
+       attackDestroy: [null, 'Right Trigger'],
+       interactPlace: [null, 'Left Trigger'],
+       swapHands: ['KeyF'],
+-      selectItem: ['KeyH'],
++      selectItem: [null],
+       rotateCameraLeft: [null],
+       rotateCameraRight: [null],
+       rotateCameraUp: [null],
+       rotateCameraDown: [null],
+       // ui?
+-      chat: [['KeyT', 'Enter'], 'Right'],
++      chat: ['KeyT', 'Right'],
+       command: ['Slash'],
+       playersList: ['Tab', 'Left'],
+       debugOverlay: ['F3'],
+       debugOverlayHelpMenu: [null],
+       // client side
+-      zoom: ['KeyC'],
+-      viewerConsole: ['Backquote'],
++      zoom: [null],
++      viewerConsole: [null],
+       togglePerspective: ['F5', 'Up'],
+       takeScreenshot: ['F2'],
+-      visualEffectsPanel: ['F7'],
++      visualEffectsPanel: [null],
+     },
+     ui: {
+       toggleFullscreen: ['F11'],
+       back: [null/* 'Escape' */, 'B'],
+-      toggleMap: ['KeyJ'],
++      toggleMap: [null],
+       leftClick: [null, 'A'],
+       rightClick: [null, 'X'],
+       speedupCursor: [null, 'Left Stick'],
+       pauseMenu: [null, 'Start']
+     },
+     communication: {
+-      toggleMicrophone: ['KeyM'],
+-      pushToTalk: ['Backquote'],
+-      voiceMenu: ['KeyV'],
++      toggleMicrophone: [null],
++      pushToTalk: [null],
++      voiceMenu: [null],
+     },
+     advanced: {
+       lockUrl: [null],
+@@ -799,7 +801,7 @@ contro.on('trigger', ({ command }) => {
+ 
+ // show-hide Fullmap
+ contro.on('trigger', ({ command }) => {
+-  if (command !== 'ui.toggleMap') return
++  if (command !== 'ui.toggleMap' || isCommandDisabled(command)) return
+   const isActive = isGameActive(true)
+   if (activeModalStack.at(-1)?.reactType === 'full-map') {
+     miscUiState.displayFullmap = false
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 2d0a9fa..170c838 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -94,7 +94,8 @@ export const defaultOptions = {
+   // todo ui setting, maybe enable by default?
+   /** keep the loading screen (with its progress bar) until the chunks around the player are loaded; 'sp-only' = only in singleplayer */
+   waitForChunksRender: 'sp-only' as 'sp-only' | boolean,
+-  inventoryJei: true as boolean | Array<'creative' | 'survival' | 'adventure' | 'spectator'>,
++  /** the item list beside inventories: in creative only, where it stands in for the creative inventory (vanilla has none in survival) */
++  inventoryJei: ['creative'] as boolean | Array<'creative' | 'survival' | 'adventure' | 'spectator'>,
+   inventoryNotes: true as boolean,
+   inventoryPlaceholders: false,
+   inventoryPlayerModel: true,
+@@ -109,11 +110,11 @@ export const defaultOptions = {
+   debugChatScroll: false,
+   chatVanillaRestrictions: true,
+   debugResponseTimeIndicator: false,
+-  chatPingExtension: true,
++  chatPingExtension: false,
+   chatSpellCheckEnabled: false,
+   chatAlwaysDisplayTypingIndicator: false,
+   // antiAliasing: false,
+-  topRightTimeDisplay: 'only-fullscreen' as 'only-fullscreen' | 'always' | 'never',
++  topRightTimeDisplay: 'never' as 'only-fullscreen' | 'always' | 'never',
+ 
+   singleplayerAutoSave: false,
+   alwaysBackupWorldBeforeLoading: undefined as boolean | undefined | null,
+@@ -154,7 +155,8 @@ export const defaultOptions = {
+   showMinimap: 'never' as 'always' | 'singleplayer' | 'never',
+   minimapOptimizations: true,
+   displayBossBars: true,
+-  disabledUiParts: [] as string[],
++  /** the client's own status icons (chunks loading, files, errors, connection) at the top left: vanilla has none */
++  disabledUiParts: ['indicators'] as string[],
+   neighborChunkUpdates: true,
+   activeRenderer: 'auto' as 'auto' | string | null,
+ 
+diff --git a/src/mineflayer/plugins/packetsRecording.ts b/src/mineflayer/plugins/packetsRecording.ts
+index e9bac4e..a61291f 100644
+--- a/src/mineflayer/plugins/packetsRecording.ts
++++ b/src/mineflayer/plugins/packetsRecording.ts
+@@ -92,15 +92,19 @@ export const localRelayServerPlugin = (bot: Bot) => {
+   })
+   const oldWriteChannel = bot._client.writeChannel.bind(bot._client)
+   bot._client.writeChannel = (channel, params) => {
+-    packetsReplayState.packetsPlayback.push({
+-      name: channel,
+-      data: params,
+-      isFromClient: true,
+-      isUpcoming: false,
+-      position: position++,
+-      timestamp: Date.now(),
+-      isCustomChannel: true,
+-    })
++    // (kept only while recording, as the packets are: else the list grew for as long as the game ran)
++    if (packetsRecordingState.active) {
++      packetsReplayState.packetsPlayback.push({
++        name: channel,
++        data: params,
++        isFromClient: true,
++        isUpcoming: false,
++        position: position++,
++        timestamp: Date.now(),
++        isCustomChannel: true,
++      })
++      packetsReplayState.progress.current++
++    }
+     oldWriteChannel(channel, params)
+   }
+ 
+diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
+index 160fa14..a0bd102 100644
+--- a/src/react/Chat.tsx
++++ b/src/react/Chat.tsx
+@@ -469,21 +469,6 @@ const ChatBase = ({
+           userSelect: opened && allowSelection ? 'text' : undefined,
+         }}
+       >
+-        {/* Close button for desktop when chat is opened */}
+-        {!usingTouch && opened && (
+-          <div style={{
+-            position: 'absolute',
+-            top: '-19px',
+-            left: '5px',
+-            pointerEvents: 'auto',
+-          }}>
+-            <Button
+-              icon={pixelartIcons['close']}
+-              onClick={() => onClose?.()}
+-              style={{ color: '#ff5d5d' }}
+-            />
+-          </div>
+-        )}
+         {opacity && <div ref={chatMessages} className={`chat ${opened ? 'opened' : ''}`} id="chat-messages" style={{ opacity }}>
+           {debugChatScroll && (
+             <div
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index 0771314..c8e696f 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -175,10 +175,10 @@ const ChatProviderBase = () => {
+       onSpellCheckEnabledChange={(enabled) => {
+         options.chatSpellCheckEnabled = enabled
+       }}
+-      getPingComplete={async (value) => {
++      getPingComplete={chatPingExtension ? async (value) => {
+         const players = Object.keys(bot.players)
+         return players.filter(name => (!value || name.toLowerCase().includes(value.toLowerCase())) && name !== bot.username).map(name => `@${name}`)
+-      }}
++      } : undefined}
+       sendMessage={async (message) => {
+       // Record ping command time
+         if (message === '/ping') {
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index ff89ab5..dcdecf6 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -7,7 +7,6 @@ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { Vec3 } from 'vec3'
+ import { generateSpiralMatrix } from 'flying-squid/dist/utils'
+ import { subscribeKey } from 'valtio/utils'
+-import { ErrorBoundary } from '@zardoy/react-util'
+ import {
+   activeModalStack,
+   showModal,
+@@ -36,12 +35,14 @@ import styles from './PauseScreen.module.css'
+ import { DiscordButton } from './DiscordButton'
+ import { showNotification } from './NotificationProvider'
+ import { appStatusState, reconnectReload } from './AppStatusProvider'
+-import NetworkStatus from './NetworkStatus'
+ import PauseLinkButtons from './PauseLinkButtons'
+ import { pixelartIcons } from './PixelartIcon'
+ import LoadingTimer from './LoadingTimer'
+ import { voiceChatStatus } from './VoiceMicrophone'
+ 
++/** A text of the game's own (its language table: the player's language when the client has it), else `fallback`: vanilla's English. */
++const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? fallback
++
+ const waitForPotentialRender = async () => {
+   return new Promise<void>(resolve => {
+     requestAnimationFrame(() => requestAnimationFrame(resolve as any))
+@@ -244,7 +245,7 @@ export default () => {
+ 
+   if (!isModalActive) return null
+ 
+-  return <Screen title='Game Menu'>
++  return <Screen title={gameText('menu.game', 'Game Menu')}>
+     <div style={{ position: 'fixed', top: '5px', left: 'calc(env(safe-area-inset-left) + 5px)', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+       {/* the only action is saving a local world to browser memory: nothing to show on a server or an in-memory save */}
+       {!fsStateSnap.inMemorySave && singleplayer && (
+@@ -274,11 +275,6 @@ export default () => {
+         </>
+       )}
+     </div>
+-    <ErrorBoundary renderError={() => <div>error</div>}>
+-      <div style={{ position: 'fixed', top: '5px', left: 'calc(env(safe-area-inset-left) + 35px)' }}>
+-        <NetworkStatus />
+-      </div>
+-    </ErrorBoundary>
+     {serverSupportsVoice && (
+       <div style={{ position: 'fixed', top: '5px', right: 'calc(env(safe-area-inset-right) + 5px)', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+         <Button
+@@ -289,9 +285,9 @@ export default () => {
+       </div>
+     )}
+     <div className={styles.pause_container}>
+-      <Button className="button" style={{ width: '204px' }} onClick={onReturnPress}>Back to Game</Button>
++      <Button className="button" style={{ width: '204px' }} onClick={onReturnPress}>{gameText('menu.returnToGame', 'Back to Game')}</Button>
+       <PauseLinkButtons />
+-      <Button className="button" style={{ width: '204px' }} onClick={() => openOptionsMenu('main')}>Options...</Button>
++      <Button className="button" style={{ width: '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
+       {serverSupportsVoice && (
+         <Button
+           className="button"
+@@ -372,7 +368,7 @@ export default () => {
+       )}
+       {!lockConnect && <>
+         <Button className="button" style={{ width: '204px' }} onClick={disconnect}>
+-          {serverWorld ? tr('returnToMenu') : fsState.inMemorySave && !fsState.syncFs && !fsState.isReadonly ? 'Save & Quit' : 'Disconnect & Reset'}
++          {serverWorld ? tr('returnToMenu') : singleplayer ? gameText('menu.returnToMenu', 'Save and Quit to Title') : gameText('menu.disconnect', 'Disconnect')}
+         </Button>
+       </>}
+     </div>
+diff --git a/src/react/PlayerListOverlay.css b/src/react/PlayerListOverlay.css
+index 5314f86..8f8867a 100644
+--- a/src/react/PlayerListOverlay.css
++++ b/src/react/PlayerListOverlay.css
+@@ -31,11 +31,6 @@
+   width: 100%;
+ }
+ 
+-.active-player {
+-  color: rgb(42, 204, 237);
+-  text-shadow: 1px 1px 0px rgb(4, 44, 67);
+-}
+-
+ .playerlist-ping {
+   text-align: right;
+   float: right;
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index 624f908..1d2c2e8 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -13,9 +13,10 @@ import {
+   type RecipeGuide,
+ } from 'minecraft-inventory/src'
+ import { useAppScale } from '../../scaleInterface'
+-import { activeModalStack, hideCurrentModal, openOptionsMenu } from '../../globalState'
++import { activeModalStack, hideCurrentModal } from '../../globalState'
+ import { options } from '../../optionsStorage'
+ import { getJeiItems, getItemRecipes, getItemUsages } from '../../inventoryWindows'
++import { useUsingTouch } from '../utilsApp'
+ import { PlayerModelViewer } from './PlayerModelViewer'
+ import { buildItemMapper, textureConfig, clearInventoryCaches, formatWindowTitle } from './sharedConnectorSetup'
+ 
+@@ -138,6 +139,8 @@ export const Inventory = () => {
+   const handleJeiItemClick = useCallback((item: JEIItem) => handleJeiItemGive(item, 1), [handleJeiItemGive])
+   const handleJeiItemRightClick = useCallback((item: JEIItem) => handleJeiItemGive(item, 64), [handleJeiItemGive])
+ 
++  // (a touch screen has no E nor Esc, and the screen covers its pause button: a tap beside the window closes it there)
++  const usingTouch = useUsingTouch()
+   const handleClose = useCallback(() => {
+     void connector?.sendAction({ type: 'close' })
+     hideCurrentModal()
+@@ -162,14 +165,17 @@ export const Inventory = () => {
+               type={inventoryType}
+               showJEI={jeiEnabled && jeiReady}
+               jeiItems={jeiReady ? jeiItems : []}
+-              jeiOnGetRecipes={handleGetRecipes}
+-              jeiOnGetUsages={handleGetUsages}
++              // (R and U over a slot open its recipes or uses: only with the item list, not in a vanilla inventory)
++              jeiOnGetRecipes={jeiEnabled ? handleGetRecipes : undefined}
++              jeiOnGetUsages={jeiEnabled ? handleGetUsages : undefined}
+               jeiOnItemClick={gameMode === 'creative' ? handleJeiItemClick : undefined}
+               jeiOnItemRightClick={gameMode === 'creative' ? handleJeiItemRightClick : undefined}
+-              onClose={handleClose}
++              // (with a mouse, a click beside the window does not close it, nor W held with a click — Esc and E do, as in
++              // vanilla —; no version watermark nor settings gear on the screen: the options are in the pause menu)
++              onClose={usingTouch ? handleClose : undefined}
+               renderEntity={inventoryPlayerModelEnabled ? renderEntity : undefined}
+               enableNotes={inventoryNotesEnabled}
+-              onOpenSettings={() => openOptionsMenu('inventory')}
++              noWatermark
+             />
+           </InventoryProvider>
+         </ScaleProvider>
+diff --git a/src/screens.css b/src/screens.css
+index 63a800d..c46bec7 100644
+--- a/src/screens.css
++++ b/src/screens.css
+@@ -16,7 +16,10 @@
+     position: fixed;
+     inset: 0;
+     height: 100dvh;
+-    background: rgba(0, 0, 0, 0.75);
++    /* vanilla's menu background (since 1.20.5): what is behind blurred (Menu Background Blur 5), under its in-world
++       tint (inworld_menu_background.png, black at 64/255) — not a flat 75 % black */
++    background: rgba(0, 0, 0, 0.25);
++    backdrop-filter: blur(5px);
+     z-index: 12;
+ }
+ 

@@ -1,0 +1,232 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+new file mode 100644
+index 0000000..50d2793
+--- /dev/null
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -0,0 +1,44 @@
++diff --git a/dist/lib/modules/animations.js b/dist/lib/modules/animations.js
++index 15224aba4900b418e92a8446a8493d309ffb9171..1ed27d00b9721f412e04a062d230b75363c168d2 100644
++--- a/dist/lib/modules/animations.js
+++++ b/dist/lib/modules/animations.js
++@@ -10,21 +10,35 @@ const player = function (player) {
++             });
++         });
++     });
+++    // The action by its protocol name: what a client's packet decodes to (the mapper), and what the in-page client
+++    // writes; a number as 1.8-1.21.5 numbered them.
+++    const actionNames = ['start_sneaking', 'stop_sneaking', 'stop_sleeping', 'start_sprinting', 'stop_sprinting'];
++     player._client.on('entity_action', ({ actionId }) => {
++-        if (actionId === 3) {
+++        const action = typeof actionId === 'number' ? actionNames[actionId] : actionId;
+++        if (action === 'start_sprinting') {
++             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x08 }]);
++         }
++-        else if (actionId === 4) {
+++        else if (action === 'stop_sprinting') {
++             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
++         }
++-        else if (actionId === 0) {
+++        else if (action === 'start_sneaking') {
++             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x02 }]);
++             player.crouching = true;
++         }
++-        else if (actionId === 1) {
+++        else if (action === 'stop_sneaking') {
++             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
++             player.crouching = false;
++         }
++     });
+++    // 1.21.3+: the keys held (player_input). From 1.21.6 on its shift alone says the player is sneaking (no sneak
+++    // action any more), as vanilla's handlePlayerInput sets it; up to 1.21.5 the sneak action says it too, so only a
+++    // change is applied.
+++    player._client.on('player_input', ({ inputs }) => {
+++        const shift = !!inputs?.shift;
+++        if (shift === !!player.crouching)
+++            return;
+++        player.setAndUpdateMetadata([{ key: 0, type: 0, value: shift ? 0x02 : 0x00 }]);
+++        player.crouching = shift;
+++    });
++ };
++ exports.player = player;
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 0fd4608..752ceec 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -45,3 +45,177 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c6131
+ +    return []
+ +  }
+ +}
++diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
++index 721cd32f274347e75786e3ba9a8f3c160077be69..ff11a7fd29dc8ca516c8ad83912ef61c115d0c54 100644
++--- a/lib/plugins/entities.js
+++++ b/lib/plugins/entities.js
++@@ -1241,15 +1241,34 @@ function inject (bot) {
++     }
++   }
++ 
+++  // 1.21.3+: the server lets a passenger off while the shift of its last player_input is down (Player#rideTick), so
+++  // dismount() holds the sneak control — sent with the other keys by the physics plugin, each tick it changes — until
+++  // the passenger is off (or the request's time is out), then releases it, unless it was down already or someone else
+++  // has set it since: any other setControlState('sneak', …) clears bot._dismountHoldsShift (physics plugin), the
+++  // control is then the caller's.
+++  bot._dismountHoldsShift = false
+++  let dismountShiftTimer = null
+++
+++  function releaseDismountShift () {
+++    clearTimeout(dismountShiftTimer)
+++    dismountShiftTimer = null
+++    if (!bot._dismountHoldsShift) return
+++    bot.setControlState('sneak', false)
+++  }
+++
+++  bot.on('dismount', releaseDismountShift)
+++  bot.on('end', releaseDismountShift)
+++
++   function dismount () {
++     if (bot.vehicle) {
++       requestDismount()
++       if (bot.supportFeature('newPlayerInputPacket')) {
++-        bot._client.write('player_input', {
++-          inputs: {
++-            jump: true
++-          }
++-        })
+++        if (!bot.getControlState('sneak')) {
+++          bot.setControlState('sneak', true)
+++          bot._dismountHoldsShift = true // (after the call, which clears it)
+++          clearTimeout(dismountShiftTimer)
+++          dismountShiftTimer = setTimeout(releaseDismountShift, DISMOUNT_REQUEST_TIMEOUT_MS)
+++        }
++       } else {
++         bot._client.write('steer_vehicle', {
++           sideways: 0.0,
++diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda94092228 100644
++--- a/lib/plugins/physics.js
+++++ b/lib/plugins/physics.js
++@@ -768,9 +768,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     pendingHorseJumpRelease = null
++ 
++     if (jumpRelease?.released) {
+++      // By the mapper's name: the action's number moves between versions (5 is open_inventory from 1.21.6 on).
++       bot._client.write('entity_action', {
++         entityId: bot.entity.id,
++-        actionId: 5,
+++        actionId: 'start_riding_jump',
++         jumpBoost: jumpRelease.jumpBoost
++       })
++     }
++@@ -1175,7 +1176,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++       bot.emit('entityPhysicsTick')
++     }
++ 
++-    if (shouldUsePhysics) updatePosition(now)
+++    if (shouldUsePhysics) {
+++      updatePosition(now)
+++    } else if (bot.vehicle && bot.supportFeature('newPlayerInputPacket') && !bot.inConfigurationPhase) {
+++      // A passenger whose vehicle moves without local physics (a horse, a pig, a boat's back seat…): no updatePosition,
+++      // but vanilla's LocalPlayer#tick still sends its input each tick it changes — its shift is how the server lets the
+++      // passenger off (Player#rideTick).
+++      sendPlayerInputIfChanged()
+++    }
++ 
++     // move this afterward to sync inputs.
++     if (bot.physicsEnabled && shouldUsePhysics) {
++@@ -1298,6 +1306,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
++   }
++ 
+++  // 1.21.3+: the whole input (keys held), sent when it changes, as vanilla's LocalPlayer#tick does.
+++  function sendPlayerInputIfChanged () {
+++    if (!bot.supportFeature('newPlayerInputPacket')) return
+++    if (checkInputEquality(lastSent.previousInputState, controlState)) return
+++    lastSent.previousInputState = cloneInput(controlState)
+++    bot._client.write('player_input', {
+++      inputs: {
+++        forward: controlState.forward,
+++        backward: controlState.back,
+++        left: controlState.left,
+++        right: controlState.right,
+++        jump: controlState.jump,
+++        shift: controlState.sneak,
+++        sprint: controlState.sprint
+++      }
+++    })
+++  }
+++
++   function isEntityRemoved () {
++     if (bot.isAlive === true) deadTicks = 0
++     if (bot.isAlive === false && deadTicks <= 20) deadTicks++
++@@ -1324,39 +1350,26 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     // elytra entity_action not to trail behind a movement packet.
++     tryStartPendingElytraFly(isJumpRisingEdge)
++ 
+++    // entity_action by the mapper's names, which every version's mapper has: its numbers move between versions (from
+++    // 1.21.6 on 0, 1, 3, 4 are stop_sleeping, start_sprinting, start_riding_jump, stop_riding_jump).
+++    // The sneak action exists up to 1.21.5; from 1.21.6 the shift of player_input alone tells the server.
++     if (lastSent.sneakState !== controlState.sneak) {
++-      bot._client.write('entity_action', {
++-        entityId: bot.entity.id,
++-        actionId: bot.supportFeature('entityActionUsesStringMapper')
++-          ? (controlState.sneak ? 'start_sneaking' : 'stop_sneaking')
++-          : (controlState.sneak ? 0 : 1),
++-        jumpBoost: 0
++-      })
+++      if (bot.supportFeature('sneakUsesEntityAction')) {
+++        bot._client.write('entity_action', {
+++          entityId: bot.entity.id,
+++          actionId: controlState.sneak ? 'start_sneaking' : 'stop_sneaking',
+++          jumpBoost: 0
+++        })
+++      }
++       lastSent.sneakState = controlState.sneak
++     }
++ 
++-    if (bot.supportFeature('newPlayerInputPacket') &&
++-        !checkInputEquality(lastSent.previousInputState, controlState)) {
++-      lastSent.previousInputState = cloneInput(controlState)
++-      bot._client.write('player_input', {
++-        inputs: {
++-          forward: controlState.forward,
++-          backward: controlState.back,
++-          left: controlState.left,
++-          right: controlState.right,
++-          jump: controlState.jump,
++-          shift: controlState.sneak,
++-          sprint: controlState.sprint
++-        }
++-      })
++-    }
+++    sendPlayerInputIfChanged()
++ 
++     if (lastSent.sprintState !== actualSprint) {
++       bot._client.write('entity_action', {
++         entityId: bot.entity.id,
++-        actionId: bot.supportFeature('entityActionUsesStringMapper')
++-          ? (actualSprint ? 'start_sprinting' : 'stop_sprinting')
++-          : (actualSprint ? 3 : 4),
+++        actionId: actualSprint ? 'start_sprinting' : 'stop_sprinting',
++         jumpBoost: 0
++       })
++       lastSent.sprintState = actualSprint
++@@ -1699,13 +1712,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++   }
++ 
++   bot.setControlState = (control, state) => {
++-    if (control === 'sneak' && state === true && bot.vehicle) {
+++    // Before 1.21.3 Shift leaves a vehicle through steer_vehicle's unmount flag (dismount()); from 1.21.3 on it is the
+++    // shift of player_input, held like any key: sent with the others (sendPlayerInputIfChanged), the server lets the
+++    // passenger off while it is down.
+++    if (control === 'sneak' && state === true && bot.vehicle && !bot.supportFeature('newPlayerInputPacket')) {
++       bot.dismount()
++       return
++     }
++ 
++     assert.ok(control in controlState, `invalid control: ${control}`)
++     assert.ok(typeof state === 'boolean', `invalid state: ${state}`)
+++    // A sneak set by anyone (a key, an API caller) is theirs from now on: bot.dismount() (entities plugin) no longer
+++    // releases the one it held, whatever its value.
+++    if (control === 'sneak') bot._dismountHoldsShift = false
++     if (control === 'jump' && isElytraTakeoffControlActive()) return
++     if (controlState[control] === state) return
++ 

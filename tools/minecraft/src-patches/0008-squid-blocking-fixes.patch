@@ -1,0 +1,2184 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 50d2793..6bcfa52 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -1,3 +1,69 @@
++diff --git a/dist/levelDat.js b/dist/levelDat.js
++index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..c0ec94414b9c5ae87024a5427e43d5b04b833bc8 100644
++--- a/dist/levelDat.js
+++++ b/dist/levelDat.js
++@@ -80,6 +80,7 @@ async function writeLevelDat(path, value, oldLevelRaw) {
++                         type: 'byte',
++                         value: (value.allowCommands ?? true) ? 1 : 0
++                     },
+++                    ...(value.hardcore !== undefined ? { hardcore: { type: 'byte', value: value.hardcore ? 1 : 0 } } : {}),
++                     DayTime: {
++                         type: 'long',
++                         value: (0, exports.numberToLongArray)(value.time ?? 0)
++diff --git a/dist/lib/itemStacks.js b/dist/lib/itemStacks.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..54fa1f39242d0f4246a264e6d5bf7401721cee5c
++--- /dev/null
+++++ b/dist/lib/itemStacks.js
++@@ -0,0 +1,48 @@
+++"use strict";
+++// (Orthros) item stacks as the game handles them: copied with their data (nbt, and from 1.20.5 the components:
+++// enchantments, name, damage), compared with it, keyed by it.
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.itemKey = exports.sameItem = exports.copyItem = void 0;
+++const copyData = (v) => {
+++    if (v === null || typeof v !== 'object')
+++        return v;
+++    if (ArrayBuffer.isView(v))
+++        return typeof Buffer !== 'undefined' && Buffer.isBuffer(v) ? Buffer.from(v) : v.slice();
+++    if (Array.isArray(v))
+++        return v.map(copyData);
+++    if (v instanceof Map)
+++        return new Map([...v].map(([k, x]) => [k, copyData(x)]));
+++    const out = {};
+++    for (const k of Object.keys(v))
+++        out[k] = copyData(v[k]);
+++    return out;
+++};
+++/** `item` (a prismarine-item of the class `Item`), `count` of it, its data copied */
+++const copyItem = (Item, item, count = item.count) => {
+++    const copy = new Item(item.type, count, item.metadata, copyData(item.nbt));
+++    if (item.components) {
+++        copy.components = copyData(item.components);
+++        copy.removedComponents = copyData(item.removedComponents ?? []);
+++        copy.componentMap = new Map(copy.components.map((c) => [c.type, c]));
+++        for (const [k, c] of item.componentMap ?? [])
+++            if (!copy.componentMap.has(k))
+++                copy.componentMap.set(k, copyData(c));
+++    }
+++    return copy;
+++};
+++exports.copyItem = copyItem;
+++const dataKey = (v) => JSON.stringify(v ?? null, (k, x) => (typeof x === 'bigint' ? x.toString() : x));
+++/** the components, list and map (prismarine-item's setters write the map only), in a stable order */
+++const componentsKey = (item) => {
+++    const all = new Map((item.components ?? []).map((c) => [c.type, c]));
+++    for (const [k, c] of item.componentMap ?? [])
+++        all.set(k, c);
+++    return dataKey([...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+++};
+++/** the same item with the same data (the game's isSameItemSameComponents), whatever the counts */
+++const sameItem = (a, b) => !!a && !!b && a.type === b.type && a.metadata === b.metadata &&
+++    dataKey(a.nbt) === dataKey(b.nbt) && componentsKey(a) === componentsKey(b);
+++exports.sameItem = sameItem;
+++/** a stack as a string: item, count and data ('' for none) */
+++const itemKey = (item) => (item ? `${item.type}:${item.count}:${item.metadata}:${dataKey(item.nbt)}:${componentsKey(item)}` : '');
+++exports.itemKey = itemKey;
+ diff --git a/dist/lib/modules/animations.js b/dist/lib/modules/animations.js
+ index 15224aba4900b418e92a8446a8493d309ffb9171..1ed27d00b9721f412e04a062d230b75363c168d2 100644
+ --- a/dist/lib/modules/animations.js
+@@ -42,3 +108,1127 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..1ed27d00b9721f412e04a062d230b753
+ +    });
+  };
+  exports.player = player;
++diff --git a/dist/lib/modules/containers.js b/dist/lib/modules/containers.js
++index e330ad75e6b01fc02c8562271142f272e4504097..9ccf05f8460f47b8595ee5170a2c79dfa070f7df 100644
++--- a/dist/lib/modules/containers.js
+++++ b/dist/lib/modules/containers.js
++@@ -7,6 +7,7 @@ exports.player = exports.server = void 0;
++ const vec3_1 = require("vec3");
++ const user_error_1 = __importDefault(require("../user_error"));
++ const store_1 = require("../containers/store");
+++const itemStacks_1 = require("../itemStacks");
++ const HORIZONTAL = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
++ const CLOCKWISE = { north: 'east', east: 'south', south: 'west', west: 'north' };
++ const COUNTER_CLOCKWISE = Object.fromEntries(Object.entries(CLOCKWISE).map(([a, b]) => [b, a]));
++@@ -210,9 +211,8 @@ const server = (serv, options) => {
++                 continue;
++             serv.spawnObject(entityId, world, pos.offset(0.5, 0.5, 0.5), {
++                 velocity: new vec3_1.Vec3(Math.random() * 2 - 1, Math.random() * 2 + 1, Math.random() * 2 - 1),
++-                itemId: item.type,
++-                itemDamage: item.metadata,
++-                itemCount: item.count,
+++                // (the stack itself: its count and data come back with it when it is picked up)
+++                item: (0, itemStacks_1.copyItem)(serv.PrismarineItem, item),
++                 pickupTime: 500,
++                 deathTime: 60 * 5 * 1000
++             });
++diff --git a/dist/lib/modules/crafting.js b/dist/lib/modules/crafting.js
++index c577658d9a2f3058d10da5251489999c3f277f49..346fdc75f4637586315e085209bc385b364c6482 100644
++--- a/dist/lib/modules/crafting.js
+++++ b/dist/lib/modules/crafting.js
++@@ -18,8 +18,7 @@ const server = (serv, { version }) => {
++                 window.slots[i] = player.inventory.slots[i - window.inventoryStart + player.inventory.inventoryStart];
++             }
++             const updateSlotBackInInventory = (craftingSlot, item) => {
++-                // TODO! needs to be fixed!
++-                if (craftingSlot < window.inventoryStart || craftingSlot > window.inventoryEnd)
+++                if (craftingSlot < window.inventoryStart || craftingSlot >= window.inventoryEnd)
++                     return;
++                 player.inventory.updateSlot(craftingSlot - window.inventoryStart + player.inventory.inventoryStart, item);
++             };
++@@ -35,18 +34,11 @@ const server = (serv, { version }) => {
++             player._client.write('open_window', {
++                 windowId: player.windowId,
++                 inventoryType: window.type,
++-                windowTitle: serv._createChatComponent('Crafting').toNetworkFormat()
+++                // (the game's title, in the player's language)
+++                windowTitle: serv._createChatComponent({ translate: 'container.crafting' }).toNetworkFormat()
++             });
++-            const sendItems = () => {
++-                // Sending container content
++-                player._client.write('window_items', {
++-                    windowId: player.windowId,
++-                    stateId: 1,
++-                    items: window.slots.map(item => Item.toNotch(item)),
++-                    carriedItem: { present: false }
++-                });
++-            };
++-            sendItems();
+++            // Sending container content (with its cursor; after a click, inventory.js sends what the client lacks)
+++            player.sendWindowState(window);
++             let skipUpdate = false;
++             const updateWindowSlot = (slot, item) => {
++                 skipUpdate = true;
++@@ -60,6 +52,9 @@ const server = (serv, { version }) => {
++                 if (oldItem === newItem || skipUpdate)
++                     return;
++                 if (oldSlot === 0) { // crafting result slot
+++                    // (taken — emptied —: one of each ingredient used; nothing else changes it)
+++                    if (!oldItem || newItem)
+++                        return;
++                     for (let i = 1; i < 10; i++) { // clear all crafting slots
++                         const count = window.slots[i]?.count;
++                         if (count && count > 1) {
++@@ -80,49 +75,54 @@ const server = (serv, { version }) => {
++                 else {
++                     updateWindowSlot(0, null);
++                 }
++-                sendItems();
++             });
++             return true;
++         });
++     });
++ };
++ exports.server = server;
+++/** the item a crafting grid's slots (a 2x2 or 3x3 grid, row by row) make, or undefined (also used by inventory.js) */
++ const getResultingRecipe = (mcData, slots, gridRows) => {
++     const PItem = (0, prismarine_item_1.default)(mcData.version.minecraftVersion);
++-    const inputSlotsItems = slots.map(blockSlot => blockSlot?.type);
++-    let currentShape = (0, rambda_1.splitEvery)(gridRows, inputSlotsItems);
++-    // todo rewrite with candidates search
++-    if (currentShape.length > 1) {
++-        // eslint-disable-next-line @typescript-eslint/no-for-in-array
++-        for (const slotX in currentShape[0]) {
++-            if (currentShape[0][slotX] !== undefined) {
++-                for (const [otherY] of Array.from({ length: gridRows }).entries()) {
++-                    if (currentShape[otherY]?.[slotX] === undefined) {
++-                        currentShape[otherY][slotX] = null;
++-                    }
++-                }
+++    // (Orthros) as the game matches a shaped recipe: the grid's filled area, wherever it is in the grid, against the
+++    // pattern or its mirror; a shapeless one: the same ingredients in any place. (Before, a pattern matched only where
+++    // it touched the grid's bottom row — sticks or a crafting table at the top of a crafting table's grid made nothing —
+++    // and the recipes' ingredient lists were sorted in place.)
+++    const cell = (x) => (x == null ? null : typeof x === 'object' ? x.id ?? null : x);
+++    const ids = slots.map(s => (s ? s.type : null));
+++    let top = gridRows, bottom = -1, left = gridRows, right = -1;
+++    for (let r = 0; r < gridRows; r++)
+++        for (let c = 0; c < gridRows; c++)
+++            if (ids[r * gridRows + c] != null) {
+++                top = Math.min(top, r);
+++                bottom = Math.max(bottom, r);
+++                left = Math.min(left, c);
+++                right = Math.max(right, c);
++             }
++-        }
++-    }
++-    currentShape = currentShape.map(arr => arr.filter(x => x !== undefined)).filter(x => x.length !== 0);
++-    // todo rewrite
++-    // eslint-disable-next-line @typescript-eslint/require-array-sort-compare
++-    const slotsIngredients = [...inputSlotsItems].sort().filter(item => item !== undefined);
++-    let shapelessResult;
++-    let shapeResult;
++-    outer: for (const [id, recipeVariants] of Object.entries(mcData.recipes)) {
+++    if (bottom < 0)
+++        return;
+++    const shape = [];
+++    for (let r = top; r <= bottom; r++)
+++        shape.push(ids.slice(r * gridRows + left, r * gridRows + right + 1));
+++    const mirrored = shape.map(row => [...row].reverse());
+++    const sameShape = (a, b) => a.length === b.length && a.every((row, i) => row.length === b[i].length && row.every((x, j) => x === cell(b[i][j])));
+++    const filled = ids.filter(x => x != null).sort((a, b) => a - b);
+++    let result;
+++    outer: for (const recipeVariants of Object.values(mcData.recipes)) {
++         for (const recipeVariant of recipeVariants) {
++-            if ('inShape' in recipeVariant && (0, rambda_1.equals)(currentShape, recipeVariant.inShape)) {
++-                shapeResult = recipeVariant.result;
+++            if (recipeVariant.inShape && (sameShape(shape, recipeVariant.inShape) || sameShape(mirrored, recipeVariant.inShape))) {
+++                result = recipeVariant.result;
++                 break outer;
++             }
++-            if ('ingredients' in recipeVariant && (0, rambda_1.equals)(slotsIngredients, recipeVariant.ingredients?.sort())) {
++-                shapelessResult = recipeVariant.result;
++-                break outer;
+++            if (recipeVariant.ingredients) {
+++                const ingredients = recipeVariant.ingredients.map(cell).sort((a, b) => a - b);
+++                if (ingredients.length === filled.length && ingredients.every((x, i) => x === filled[i])) {
+++                    result = recipeVariant.result;
+++                    break outer;
+++                }
++             }
++         }
++     }
++-    const result = shapeResult ?? shapelessResult;
++     if (!result)
++         return;
++     const id = typeof result === 'number' ? result : Array.isArray(result) ? result[0] : result.id;
++@@ -133,3 +133,4 @@ const getResultingRecipe = (mcData, slots, gridRows) => {
++     const item = new PItem(id, count, metadata);
++     return item;
++ };
+++exports.getResultingRecipe = getResultingRecipe;
++diff --git a/dist/lib/modules/digging.js b/dist/lib/modules/digging.js
++index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..03005f1f4643c278155109d0381084b100a5e88a 100644
++--- a/dist/lib/modules/digging.js
+++++ b/dist/lib/modules/digging.js
++@@ -2,6 +2,7 @@
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.player = void 0;
++ const vec3_1 = require("vec3");
+++const itemStacks_1 = require("../itemStacks");
++ const player = function (player, serv, { version }) {
++     const mcData = serv.mcData;
++     function cancelDig({ position, block }) {
++@@ -13,7 +14,7 @@ const player = function (player, serv, { version }) {
++             if (!heldItem || heldItem.type === -1)
++                 return;
++             const count = (status === 4) ? 1 : heldItem.count;
++-            // TODO: correct position & velocity + physic simulation
+++            const slot = 36 + player.heldItemSlot;
++             player.behavior('item_drop', {
++                 blockDropPosition: player.position,
++                 blockDropWorld: player.world,
++@@ -24,12 +25,13 @@ const player = function (player, serv, { version }) {
++                 blockDropPickup: 500,
++                 blockDropDeath: 60 * 5 * 1000
++             }, async (data) => {
++-                const currentItem = player.inventory.slots[36 + player.heldItemSlot];
+++                const currentItem = player.inventory.slots[slot];
++                 if (currentItem && currentItem.count > 0) {
++-                    dropBlock(data);
++-                    currentItem.count -= count;
++-                    if (currentItem.count === 0)
++-                        player.inventory.slots[36 + player.heldItemSlot] = null;
+++                    // (Q, Ctrl+Q: the held stack — its data with it — thrown as the game throws it, and the slot sent)
+++                    const n = Math.min(data.blockDropCount ?? count, currentItem.count);
+++                    player.dropItemStack((0, itemStacks_1.copyItem)(serv.PrismarineItem, currentItem, n));
+++                    currentItem.count -= n;
+++                    player.inventory.updateSlot(slot, currentItem.count > 0 ? currentItem : null);
++                 }
++             });
++         }
++diff --git a/dist/lib/modules/inventory.js b/dist/lib/modules/inventory.js
++index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..32135189aecd72bf7fc31a06f9bfd44415f26a13 100644
++--- a/dist/lib/modules/inventory.js
+++++ b/dist/lib/modules/inventory.js
++@@ -6,12 +6,99 @@ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.player = void 0;
++ const vec3_1 = require("vec3");
++ const prismarine_windows_1 = __importDefault(require("prismarine-windows"));
+++const crafting_1 = require("./crafting");
+++const itemStacks_1 = require("../itemStacks");
+++const range = (start, end) => Array.from({ length: end - start }, (_, i) => start + i);
++ const player = function (player, serv, { version }) {
++     const windows = (0, prismarine_windows_1.default)(version);
++     const Item = serv.PrismarineItem;
+++    const copy = (item, count) => (0, itemStacks_1.copyItem)(Item, item, count);
+++    const { sameItem, itemKey } = itemStacks_1;
++     player.heldItemSlot = 0;
++     // player.heldItem = new Item(256, 1)
++     player.inventory = windows.createWindow(1, 'minecraft:inventory', 'inv', 36);
+++    // ------------------------------------------------------------ (Orthros) the client's view of the open window
+++    // As the game's AbstractContainerMenu (remote slots): what the client was sent and what its own clicks predicted
+++    // (changedSlots, cursorItem); after each click whatever differs from the server's state is sent again, the cursor
+++    // with it, so that a click the server did otherwise (or not at all) never leaves a ghost item on the client.
+++    let stateId = 0;
+++    const nextStateId = () => (stateId = (stateId + 1) & 0x7fff);
+++    const remote = new WeakMap();
+++    const windowIdOf = (window) => window === player.inventory ? 0 : player.windowId;
+++    /** the whole window sent again with its cursor (the game's sendAllDataToRemote) */
+++    player.sendWindowState = (window = player.customWindow || player.inventory) => {
+++        player._client.write('window_items', {
+++            windowId: windowIdOf(window),
+++            stateId: nextStateId(),
+++            items: window.slots.map(item => Item.toNotch(item)),
+++            carriedItem: Item.toNotch(window.selectedItem ?? null)
+++        });
+++        remote.set(window, { slots: window.slots.map(itemKey), carried: itemKey(window.selectedItem) });
+++    };
+++    const resync = (window, force) => {
+++        const r = remote.get(window);
+++        if (!force && r && r.carried === itemKey(window.selectedItem) && window.slots.every((s, i) => r.slots[i] === itemKey(s)))
+++            return;
+++        player.sendWindowState(window);
+++    };
+++    /** a stack thrown by the player as the game throws it (Player.drop): from the eyes, forward, picked up after 2 s */
+++    player.dropItemStack = (item) => {
+++        if (!item || !(item.count > 0))
+++            return;
+++        const entityId = serv.mcData.entitiesByName[serv.mcData.version['<']('1.11') ? 'Item' : 'item']?.id;
+++        if (entityId === undefined)
+++            return;
+++        // (the server keeps a player's yaw and pitch as protocol bytes)
+++        const yaw = (player.yaw ?? 0) * 2 * Math.PI / 256;
+++        const pitch = (player.pitch ?? 0) * 2 * Math.PI / 256;
+++        const angle = Math.random() * Math.PI * 2;
+++        const spread = 0.02 * Math.random();
+++        // (blocks per tick in the game, per second here)
+++        const velocity = new vec3_1.Vec3(-Math.sin(yaw) * Math.cos(pitch) * 0.3 + Math.cos(angle) * spread, -Math.sin(pitch) * 0.3 + 0.1 + (Math.random() - Math.random()) * 0.1, Math.cos(yaw) * Math.cos(pitch) * 0.3 + Math.sin(angle) * spread).scaled(20);
+++        serv.spawnObject(entityId, player.world, player.position.offset(0, 1.62 - 0.3, 0), {
+++            velocity,
+++            item: copy(item),
+++            pickupTime: 2000,
+++            deathTime: 5 * 60 * 1000
+++        });
+++    };
+++    /**
+++     * `item`'s count into the inventory as the game's Inventory.add: onto the held stack, the off-hand's, the stacks with
+++     * room (hotbar first), then into empty slots (hotbar first); `item` keeps what did not fit
+++     */
+++    player.addToInventory = (item) => {
+++        const inv = player.inventory;
+++        for (const i of [36 + player.heldItemSlot, 45, ...range(36, 45), ...range(9, 36)]) {
+++            if (!item.count)
+++                break;
+++            const s = inv.slots[i];
+++            if (!s || !sameItem(s, item))
+++                continue;
+++            const n = Math.min(s.stackSize - s.count, item.count);
+++            if (n <= 0)
+++                continue;
+++            s.count += n;
+++            item.count -= n;
+++            inv.updateSlot(i, s);
+++        }
+++        for (const i of [...range(36, 45), ...range(9, 36)]) {
+++            if (!item.count)
+++                break;
+++            if (inv.slots[i])
+++                continue;
+++            const n = Math.min(item.count, item.stackSize);
+++            item.count -= n;
+++            inv.updateSlot(i, copy(item, n));
+++        }
+++    };
+++    /** a stack given back to the player (the game's placeItemBackInInventory): into the inventory, the rest thrown */
+++    const giveBack = (item) => {
+++        if (!item || !(item.count > 0))
+++            return;
+++        player.addToInventory(item);
+++        if (item.count > 0)
+++            player.dropItemStack(item);
+++    };
++     player.openCustomWindow = (options) => {
++         const windowInfo = windows.windows[options.inventoryType];
++         // before 1.14 `minecraft:chest` / `minecraft:container` have no fixed size: the caller gives the slot count
++@@ -36,6 +123,7 @@ const player = function (player, serv, { version }) {
++                 window.slots[i] = options.windowSlots[i] ?? null;
++             }
++         }
+++        window.noPlayerInventory = !!options.noPlayerInventory;
++         if (player.windowId === undefined) {
++             player.windowId = 1;
++         }
++@@ -50,18 +138,10 @@ const player = function (player, serv, { version }) {
++             slotCount: options.slotCount ?? window.slots.length,
++             useProvidedTitle: true,
++         });
++-        const sendItems = () => {
++-            // Sending container content
++-            player.writePacket('window_items', {
++-                windowId: player.windowId,
++-                stateId: 1,
++-                items: window.slots.map(item => Item.toNotch(item)),
++-                carriedItem: { present: false }
++-            });
++-        };
++-        sendItems();
+++        // Sending container content
+++        player.sendWindowState(window);
++         const updateSlotBackInInventory = (slot, item) => {
++-            if (slot < window.inventoryStart || slot > window.inventoryEnd || player.lockInventory || options.noPlayerInventory)
+++            if (slot < window.inventoryStart || slot >= window.inventoryEnd || player.lockInventory || options.noPlayerInventory)
++                 return;
++             player.inventory.updateSlot(slot - window.inventoryStart + player.inventory.inventoryStart, item);
++         };
++@@ -70,12 +150,7 @@ const player = function (player, serv, { version }) {
++             if (closed)
++                 return;
++             closed = true;
++-            player.writePacket('window_items', {
++-                windowId: 0,
++-                stateId: 1,
++-                items: player.inventory.slots.map(item => Item.toNotch(item)),
++-                carriedItem: { present: false }
++-            });
+++            player.sendWindowState(player.inventory);
++             options.onClose?.(window);
++         };
++         const listener = ({ windowId }) => {
++@@ -87,13 +162,16 @@ const player = function (player, serv, { version }) {
++         const unlisten = player.onPacket('close_window', listener);
++         //@ts-ignore
++         window.on('updateSlot', (oldSlot, oldItem, newItem) => {
++-            updateSlotBackInInventory(oldSlot, oldItem);
+++            // (the slot's new stack into the player's inventory — the old one put back duplicated what was moved out)
+++            updateSlotBackInInventory(oldSlot, newItem);
++             options.onSlotClick?.(oldSlot, oldItem, newItem, closeWindow);
++         });
++         const closeWindow = () => {
++             player.writePacket('close_window', {
++                 windowId: player.windowId,
++             });
+++            windowRemoved(window);
+++            player.customWindow = undefined;
++             onWindowClosed();
++         };
++         window.close = closeWindow;
++@@ -153,132 +231,138 @@ const player = function (player, serv, { version }) {
++             });
++         }
++     });
+++    /**
+++     * A window closed (the game's AbstractContainerMenu.removed): the stack on the cursor and what is left in a crafting
+++     * grid go back into the inventory, or are thrown when it is full.
+++     */
+++    const windowRemoved = (window) => {
+++        const back = [];
+++        if (window.selectedItem) {
+++            back.push(window.selectedItem);
+++            window.selectedItem = null;
+++        }
+++        const grid = window === player.inventory ? range(1, 5) : window.type === 'minecraft:crafting' ? range(1, 10) : [];
+++        for (const i of grid) {
+++            const item = window.slots[i];
+++            if (!item)
+++                continue;
+++            back.push(copy(item));
+++            window.updateSlot(i, null);
+++        }
+++        if (window !== player.inventory)
+++            player.customWindow = undefined;
+++        for (const item of back)
+++            giveBack(item);
+++    };
++     // Dynamic window ID feature (closing window)
++-    player._client.on('close_window', function (clickInfo) {
+++    player._client.on('close_window', function () {
+++        // (the game closes whatever window is open, whatever the id)
+++        windowRemoved(player.customWindow || player.inventory);
++         // When window is closed we remove data about it from player
++         player.windowType = '';
++         player.windowPos = undefined;
++         player.customWindow = undefined;
++     });
++-    player._client.on('window_click', function (clickInfo) {
++-        // Do other stuff the inventory doesn't do, eg spawn the dropped item.
++-        // I've left in stuff that inventory handles, because the cancelling hooks
++-        // might go here (?)
++-        switch (clickInfo.mode) {
++-            case 0: {
++-                if (clickInfo.mouseButton === 0) {
++-                    // Left mouse click
++-                    // Inventory deals with this
++-                }
++-                else {
++-                    // Right mouse click
++-                    // Inventory deals with this
++-                }
++-                break;
++-            }
++-            case 1: {
++-                if (clickInfo.mouseButton === 0) {
++-                    // Shift + Left click
++-                    // Inventory deals with this
++-                    return;
++-                }
++-                else {
++-                    // Shift + right click
++-                    // Inventory deals with this
+++    // ------------------------------------------------------------ (Orthros) clicks, as the game's doClick
+++    /** a crafting grid's result slot (the inventory's, a crafting table's; not a furnace's output) */
+++    const resultSlotOf = (window) => window.craftingResultSlot >= 0 && (window === player.inventory || window.type === 'minecraft:crafting') ? window.craftingResultSlot : undefined;
+++    const handleClick = (window, clickInfo, formAcceptClickData) => {
+++        const { mode, slot, mouseButton: button } = clickInfo;
+++        const accept = () => window.acceptClick(formAcceptClickData(slot), player.gameMode);
+++        const resultSlot = resultSlotOf(window);
+++        switch (mode) {
+++            case 0:
+++                if (slot === -999) {
+++                    // a click outside the window: the cursor's stack (left button) or one of it (right) thrown
+++                    const carried = window.selectedItem;
+++                    if (carried)
+++                        player.dropItemStack(copy(carried, button === 0 ? carried.count : 1));
+++                    accept();
++                     return;
++                 }
++-            }
++-            case 2: {
++-                // button 0 -> 8, indication hotbar switching items
++-                // (Nothing to do with held_item_slot)
++-                // DANGER! crashes because windows.js hasn't implemented it yet.
++-                return;
++-            }
++-            case 3: {
++-                // Middle click
++-                // DANGER! crashes because windows.js hasn't implemented it yet.
++-                return;
++-            }
++-            case 4: {
++-                if (clickInfo.slot === -999) {
++-                    // Click with nothing outside window. Do nothing.
++-                }
++-                else {
++-                    // I'd love to implement this, but dropped entities are not finished.
++-                    if (clickInfo.mouseButton === 0) {
++-                        // Drop one item at slot
++-                        // Inventory handles removing one
++-                        const heldItem = player.inventory.slots[36 + player.heldItemSlot];
++-                        if (heldItem) {
++-                            serv.spawnObject(2, player.world, player.position, {
++-                                velocity: new vec3_1.Vec3(0, 0, 0),
++-                                itemId: heldItem.type,
++-                                itemDamage: heldItem.metadata,
++-                                pickupTime: 500,
++-                                deathTime: 60 * 5 * 100
++-                            });
+++                break;
+++            case 1:
+++                if (slot === resultSlot) {
+++                    // shift-click on a crafting result: crafted again and again while the ingredients last and the
+++                    // inventory takes it; what did not fit, thrown
+++                    const first = window.slots[slot];
+++                    for (let i = 0; first && i < 64; i++) {
+++                        const item = window.slots[slot];
+++                        if (!item || !sameItem(item, first))
+++                            break;
+++                        accept();
+++                        if (window.slots[slot] === item)
+++                            break;
+++                        if (item.count > 0) {
+++                            player.dropItemStack(copy(item));
+++                            break;
++                         }
++                     }
++-                    else {
++-                        // Drop full stack at slot
++-                        // Inventory handles removing the whole stack
++-                        return;
++-                    }
+++                    return;
++                 }
++                 break;
++-            }
++-            // Inventory does not support dragging yet, so not implementing yet.
++-            case 5: {
++-                if (clickInfo.slot === -999) {
++-                    switch (clickInfo.mouseButton) {
++-                        case 0: {
++-                            // Start left mouse drag
++-                            return;
++-                        }
++-                        case 4: {
++-                            // Start right mouse drag
++-                            return;
++-                        }
++-                        case 2: {
++-                            // End left mouse drag
++-                            return;
++-                        }
++-                        case 6: {
++-                            // End right mouse drag
++-                            return;
++-                        }
++-                    }
+++            case 2:
+++                if (button === 40 && window !== player.inventory) {
+++                    // F over a container's slot: swapped with the off-hand, which the window does not show
+++                    if (window.selectedItem || slot < 0 || slot >= window.slots.length)
+++                        return;
+++                    const item = window.slots[slot];
+++                    const off = player.inventory.slots[45];
+++                    if ((!item && !off) || (off && slot === resultSlot))
+++                        return;
+++                    player.inventory.updateSlot(45, item);
+++                    window.updateSlot(slot, off);
+++                    return;
++                 }
++-                else {
++-                    switch (clickInfo.mouseButton) {
++-                        case 1: {
++-                            // Add slot for left mouse drag
++-                            return;
++-                        }
++-                        case 5: {
++-                            // Add slot for right mouse drag
++-                            return;
++-                        }
+++                break;
+++            case 4: {
+++                if (slot === -999 || window.selectedItem)
+++                    return;
+++                const item = window.slots[slot];
+++                if (!item)
+++                    return;
+++                if (slot === resultSlot) {
+++                    // Q on a crafting result: one craft thrown; Ctrl+Q: crafted and thrown while the ingredients last
+++                    for (let i = 0; i < (button === 1 ? 64 : 1); i++) {
+++                        const result = window.slots[slot];
+++                        if (!result || !sameItem(result, item))
+++                            break;
+++                        player.dropItemStack(copy(result));
+++                        accept();
++                     }
+++                    return;
++                 }
+++                // Q: one item of the slot, Ctrl+Q: the whole stack
+++                player.dropItemStack(copy(item, button === 0 ? 1 : item.count));
++                 break;
++             }
++-            // Inventory does not support double click yet, so not implementing yet.
++-            case 6: {
++-                // Double click
++-                return;
++-            }
++         }
+++        accept();
+++    };
+++    player._client.on('window_click', function (clickInfo) {
+++        const window = (player.customWindow || player.inventory);
+++        // (a click for a window that is not the open one any more: ignored, as the game does)
+++        if ((clickInfo.windowId ?? 0) !== windowIdOf(window))
+++            return;
++         if (!player.customWindow && player.lockInventory) {
++-            player._client.write('window_items', {
++-                windowId: 0,
++-                stateId: 1,
++-                items: player.inventory.slots.map(item => Item.toNotch(item)),
++-                carriedItem: { present: false }
++-            });
+++            player.sendWindowState(player.inventory);
++             return;
++         }
++-        const window = (player.customWindow || player.inventory);
+++        const { mode, slot, mouseButton } = clickInfo;
+++        // the client's own prediction of this click, as its state from now on — except for the clicks the client's
+++        // inventory sends without one (a drag, a double click, a click outside the window): those are sent back whole
+++        const unpredicted = mode === 5 || mode === 6 || slot === -999;
+++        let force = unpredicted || !Array.isArray(clickInfo.changedSlots) || clickInfo.stateId === -1;
+++        if (!unpredicted) {
+++            const r = remote.get(window) ?? { slots: window.slots.map(() => '?'), carried: '?' };
+++            for (const { location, item } of clickInfo.changedSlots ?? []) {
+++                if (location >= 0 && location < r.slots.length)
+++                    r.slots[location] = itemKey(Item.fromNotch(item));
+++            }
+++            if (clickInfo.cursorItem !== undefined)
+++                r.carried = itemKey(Item.fromNotch(clickInfo.cursorItem));
+++            remote.set(window, r);
+++        }
++         const formAcceptClickData = (index) => {
++             return {
++                 ...clickInfo,
++@@ -287,20 +371,34 @@ const player = function (player, serv, { version }) {
++                 "item": window.slots[index],
++             };
++         };
++-        // Let the inventory know of the click.
++-        // It's important to let it know of the click later, because it destroys
++-        // information we need about the inventory.
++         try {
++-            window.acceptClick(formAcceptClickData(clickInfo.slot), player.gameMode);
+++            handleClick(window, clickInfo, formAcceptClickData);
++         }
++         catch (err) {
+++            force = true;
++             serv.emit('error', err);
++         }
+++        // (a click in a crafting area: its result sent, changed or not, as the game's slotChangedCraftingGrid does —
+++        // mineflayer waits for it after such a click)
+++        const craftingArea = window === player.inventory ? 4 : window.type === 'minecraft:crafting' ? 9 : -1;
+++        if (slot >= 0 && slot <= craftingArea && !force) {
+++            player._client.write('set_slot', { windowId: windowIdOf(window), stateId: nextStateId(), slot: 0, item: Item.toNotch(window.slots[0]) });
+++            const r = remote.get(window);
+++            if (r)
+++                r.slots[0] = itemKey(window.slots[0]);
+++        }
+++        // (a drag going on — its start, its slots —: nothing to send before its end)
+++        if (mode === 5 && (mouseButton & 3) !== 2 && clickInfo.stateId !== -1)
+++            return;
+++        resync(window, force);
++     });
++     player._client.on('set_creative_slot', ({ slot, item } = {}) => {
++         if (player.gameMode !== 1)
++             return;
++-        const window = player.customWindow || player.inventory;
+++        // (the packet's slots are the inventory's, whatever window is open)
+++        const window = player.inventory;
+++        if (!item)
+++            return;
++         if (item.blockId === -1) {
++             window.updateSlot(slot, null);
++             return;
++@@ -311,12 +409,64 @@ const player = function (player, serv, { version }) {
++                 return;
++             }
++         }
+++        if (slot < 0) {
+++            // (an item thrown out of the creative inventory)
+++            if (newItem)
+++                player.dropItemStack(newItem);
+++            return;
+++        }
+++        if (slot >= window.slots.length)
+++            return;
++         window.updateSlot(slot, newItem);
++     });
+++    // ------------------------------------------------------------ (Orthros) the inventory's 2x2 crafting grid
+++    // Crafted on the server, as in the game (before, only the client showed a result, which the server never had: the
+++    // planks of a survival world vanished, and the first crafting table could not be made): the result follows the grid
+++    // (slots 1-4), and taking it (slot 0 emptied by a click) uses one of each ingredient.
+++    let crafting2x2 = false;
+++    player.inventory.on('updateSlot', (slot, oldItem, newItem) => {
+++        if (crafting2x2 || slot > 4)
+++            return;
+++        crafting2x2 = true;
+++        try {
+++            if (slot === 0) {
+++                if (!oldItem || newItem)
+++                    return;
+++                for (let i = 1; i <= 4; i++) {
+++                    const s = player.inventory.slots[i];
+++                    if (!s)
+++                        continue;
+++                    s.count--;
+++                    player.inventory.updateSlot(i, s.count > 0 ? s : null);
+++                }
+++            }
+++            const result = (0, crafting_1.getResultingRecipe)(serv.mcData, player.inventory.slots.slice(1, 5), 2) ?? null;
+++            const current = player.inventory.slots[0];
+++            if (!(result === null ? current === null : current && sameItem(current, result) && current.count === result.count))
+++                player.inventory.updateSlot(0, result);
+++        }
+++        finally {
+++            crafting2x2 = false;
+++        }
+++    });
++     //@ts-ignore
++     player.inventory.on('updateSlot', function (slot, oldItem, newItem) {
++-        if (player.customWindow)
+++        const custom = player.customWindow;
+++        if (custom) {
+++            // (the inventory changed while a container is open — an item picked up —: the container's view of the
+++            // inventory follows, else its next click put the old stack back)
+++            const j = slot - player.inventory.inventoryStart + custom.inventoryStart;
+++            if (!custom.noPlayerInventory && slot >= player.inventory.inventoryStart && slot < player.inventory.inventoryEnd && j < custom.inventoryEnd && custom.slots[j] !== newItem) {
+++                custom.slots[j] = newItem;
+++                if (newItem)
+++                    newItem.slot = j;
+++                player._client.write('set_slot', { windowId: player.windowId, stateId: nextStateId(), slot: j, item: Item.toNotch(newItem) });
+++                const r = remote.get(custom);
+++                if (r)
+++                    r.slots[j] = itemKey(newItem);
+++            }
++             return;
+++        }
++         const equipments = {
++             5: 4,
++             6: 3,
++@@ -345,37 +495,39 @@ const player = function (player, serv, { version }) {
++         }
++         player._client.write('set_slot', {
++             windowId: 0,
+++            stateId: nextStateId(),
++             slot,
++             item: Item.toNotch(newItem)
++         });
+++        const r = remote.get(player.inventory);
+++        if (r)
+++            r.slots[slot] = itemKey(newItem);
++     });
++     player.collect = (collectEntity) => {
++-        // Add it to a stack already in the player's inventory if possible
++-        for (let slot = 0; slot < player.inventory.slots.length; slot++) {
++-            const item = player.inventory.slots[slot];
++-            if (item && (item.type === collectEntity.itemId) && (item.count < item.stackSize)) {
++-                item.count += 1;
++-                player.inventory.updateSlot(slot, item);
++-                collectEntity._writeOthersNearby('collect', {
++-                    collectedEntityId: collectEntity.id,
++-                    collectorEntityId: player.id
++-                });
++-                player.playSoundAtSelf('random.pop');
++-                collectEntity.destroy();
++-                return;
++-            }
++-        }
++-        // If we couldn't add it to a already existing stack, put it in a new stack if the inventory has room
++-        const emptySlot = player.inventory.firstEmptyInventorySlot();
++-        if (emptySlot) {
++-            collectEntity._writeOthersNearby('collect', {
++-                collectedEntityId: collectEntity.id,
++-                collectorEntityId: player.id
++-            });
++-            player.playSoundAtSelf('random.pop');
++-            const newItem = new Item(collectEntity.itemId, 1, collectEntity.damage);
++-            player.inventory.updateSlot(emptySlot, newItem);
+++        // (a spectator picks nothing up)
+++        if (player.gameMode === 3)
+++            return;
+++        const item = collectEntity.item ?? (collectEntity.itemId !== undefined ? new Item(collectEntity.itemId, collectEntity.itemCount ?? 1, collectEntity.itemDamage) : undefined);
+++        if (!item || !(item.count > 0))
+++            return;
+++        // the whole stack, its data with it, as much of it as the inventory takes; the rest stays on the ground
+++        const before = item.count;
+++        player.addToInventory(item);
+++        const taken = before - item.count;
+++        if (taken <= 0)
+++            return;
+++        collectEntity._writeOthersNearby('collect', {
+++            collectedEntityId: collectEntity.id,
+++            collectorEntityId: player.id,
+++            pickupItemCount: taken
+++        });
+++        player.playSoundAtSelf('random.pop');
+++        if (item.count <= 0)
++             collectEntity.destroy();
+++        else {
+++            collectEntity.item = item;
+++            collectEntity.itemCount = item.count;
+++            collectEntity.updateItemMetadata?.();
++         }
++     };
++ };
++diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
++index ea8296e321214717226e9649dad33841ddd1de14..599c94e4bc0df3589d9ef0a0e399cc743d524c95 100644
++--- a/dist/lib/modules/playerLogin.js
+++++ b/dist/lib/modules/playerLogin.js
++@@ -294,7 +294,8 @@ const player = async function (player, serv, settings) {
++             ...serv.mcData.loginPacket, // for new fields
++             ...(worldState ? { worldState } : {}),
++             entityId: player.id,
++-            isHardcore: player.gameMode === 0,
+++            // (the world's own flag — level.dat's `hardcore`, or the world created hardcore —, not any survival player)
+++            isHardcore: !!(serv.levelData?.hardcore ?? settings.hardcore),
++             gameMode: player.gameMode,
++             previousGameMode: player.prevGameMode,
++             worldNames: Object.values(serv.dimensionNames),
++diff --git a/dist/lib/modules/portal.js b/dist/lib/modules/portal.js
++index 75350ffb8ac75524acd46e418d41d7da670f5e41..c6300faf1069ad114fe8bc5e1426c07740242514 100644
++--- a/dist/lib/modules/portal.js
+++++ b/dist/lib/modules/portal.js
++@@ -94,45 +94,55 @@ const server = function (serv, { version, worldFolder, noWorldRegion }) {
++                 return y;
++         return 80;
++     }
++-    /** a 4x5 obsidian frame (plane x) with portal blocks inside, a platform below and free space around; returns the portal record */
++-    async function buildNetherPortal(world, x, y, z) {
+++    /**
+++     * a 4x5 obsidian frame along `axis` ('x' or 'z', the entrance portal's, as the game builds it) with portal blocks
+++     * inside, a platform below and free space around; returns the portal record
+++     */
+++    async function buildNetherPortal(world, x, y, z, axis = 'x') {
++         const bottom = [];
++         const left = [];
++         const right = [];
++         const top = [];
++         const air = [];
++         const obsidian = mcData.blocksByName.obsidian.id;
++-        for (let dx = -1; dx <= 2; dx++)
++-            for (let dz = -1; dz <= 1; dz++)
+++        // (along: the frame's width; across: its thickness)
+++        const at = (along, across, dy) => axis === 'z' ? new vec3_1.Vec3(x + across, y + dy, z + along) : new vec3_1.Vec3(x + along, y + dy, z + across);
+++        // (the frame and its surroundings first, the portal blocks last: a portal block checks its frame when it is set)
+++        for (let da = -1; da <= 2; da++)
+++            for (let dc = -1; dc <= 1; dc++)
++                 for (let dy = -1; dy <= 4; dy++) {
++-                    const pos = new vec3_1.Vec3(x + dx, y + dy, z + dz);
++-                    const onFrame = dz === 0 && (dx === -1 || dx === 2 || dy === -1 || dy === 3);
++-                    if (dy === -1 && dz !== 0)
+++                    const pos = at(da, dc, dy);
+++                    const onFrame = dc === 0 && (da === -1 || da === 2 || dy === -1 || dy === 3);
+++                    if (dy === -1 && dc !== 0)
++                         await serv.setBlockType(world, pos, obsidian);
++                     else if (onFrame && dy <= 3) {
++                         await serv.setBlockType(world, pos, obsidian);
++-                        if (dy === -1 && dx >= 0 && dx <= 1)
+++                        if (dy === -1 && da >= 0 && da <= 1)
++                             bottom.push(pos);
++-                        else if (dy === 3 && dx >= 0 && dx <= 1)
+++                        else if (dy === 3 && da >= 0 && da <= 1)
++                             top.push(pos);
++-                        else if (dx === -1 && dy >= 0 && dy <= 2)
+++                        else if (da === -1 && dy >= 0 && dy <= 2)
++                             left.push(pos);
++-                        else if (dx === 2 && dy >= 0 && dy <= 2)
+++                        else if (da === 2 && dy >= 0 && dy <= 2)
++                             right.push(pos);
++                     }
++-                    else if (dz === 0 && dx >= 0 && dx <= 1 && dy >= 0 && dy <= 2) {
++-                        await serv.setBlock(world, pos, portalX);
+++                    else if (dc === 0 && da >= 0 && da <= 1 && dy >= 0 && dy <= 2)
++                         air.push(pos);
++-                    }
++                     else
++                         await serv.setBlockType(world, pos, 0);
++                 }
+++        for (const pos of air)
+++            await serv.setBlock(world, pos, axis === 'z' ? portalZ : portalX);
++         const portal = { bottom, left, right, top, air };
++         world.portals.push(portal);
++         return portal;
++     }
++-    /** nearest registered portal of `world` around (x, z), or a new one at the column's standable height */
++-    async function portalNear(world, x, z, radius) {
+++    /**
+++     * where a player arrives in `world` near (x, y, z): the game's PortalForcer — the closest registered portal within a
+++     * square of `radius` blocks (16 in the Nether, 128 in the Overworld), the nearest in 3D then the lowest; else a new
+++     * portal along `axis` at the column's standable height
+++     */
+++    async function portalNear(world, x, z, radius, y = undefined, axis = 'x') {
++         let best;
++         let bestD = Infinity;
++         for (const portal of world.portals ?? []) {
++@@ -140,22 +150,50 @@ const server = function (serv, { version, worldFolder, noWorldRegion }) {
++             if (!air?.length)
++                 continue;
++             // standing spot: centre of the portal's free blocks at their lowest level
++-            const y = Math.min(...air.map(a => a.y));
++-            const c = new vec3_1.Vec3(air.reduce((a, p) => a + p.x, 0) / air.length + 0.5, y, air.reduce((a, p) => a + p.z, 0) / air.length + 0.5);
++-            const d = Math.hypot(c.x - x, c.z - z);
++-            if (d <= radius && d < bestD) {
+++            const py = Math.min(...air.map(a => a.y));
+++            const c = new vec3_1.Vec3(air.reduce((a, p) => a + p.x, 0) / air.length + 0.5, py, air.reduce((a, p) => a + p.z, 0) / air.length + 0.5);
+++            if (Math.max(Math.abs(c.x - x), Math.abs(c.z - z)) > radius)
+++                continue;
+++            const d = (c.x - x) ** 2 + (c.z - z) ** 2 + (y === undefined ? 0 : (c.y - y) ** 2);
+++            if (d < bestD || (d === bestD && best && c.y < best.y)) {
++                 best = c;
++                 bestD = d;
++             }
++         }
++         if (best)
++             return best;
++-        await world.getColumn(x >> 4, z >> 4);
++-        const y = await findStandY(world, Math.floor(x), Math.floor(z));
++-        await buildNetherPortal(world, Math.floor(x), y, Math.floor(z));
++-        return new vec3_1.Vec3(Math.floor(x) + 1, y, Math.floor(z) + 0.5);
+++        const bx = Math.floor(x);
+++        const bz = Math.floor(z);
+++        await world.getColumn(bx >> 4, bz >> 4);
+++        const standY = await findStandY(world, bx, bz);
+++        await buildNetherPortal(world, bx, standY, bz, axis);
+++        return axis === 'z' ? new vec3_1.Vec3(bx + 0.5, standY, bz + 1) : new vec3_1.Vec3(bx + 1, standY, bz + 0.5);
++     }
++     serv.netherPortalNear = portalNear;
+++    // a portal whose frame is broken goes out, as the game's NetherPortalBlock.updateShape: a portal block that has
+++    // neither portal nor obsidian next to it along its axis, above or below becomes air (then its neighbours, and so on)
+++    serv.once('asap', () => {
+++        if (!serv.onBlockUpdate || !mcData.blocksByName[netherPortalName])
+++            return;
+++        const portalBlockType = mcData.blocksByName[netherPortalName].id;
+++        const holds = (type) => type === portalBlockType || type === obsidianType;
+++        serv.onBlockUpdate(netherPortalName, async (world, block) => {
+++            const pos = block.position;
+++            const zAxis = serv.supportFeature('theFlattening') && block.stateId === portalZ;
+++            const neighbours = [pos.offset(0, 1, 0), pos.offset(0, -1, 0), zAxis ? pos.offset(0, 0, 1) : pos.offset(1, 0, 0), zAxis ? pos.offset(0, 0, -1) : pos.offset(-1, 0, 0)];
+++            for (const n of neighbours) {
+++                if (holds(await world.getBlockType(n)))
+++                    continue;
+++                await serv.setBlock(world, pos, 0);
+++                // (the portal's record goes with it: it is never an arrival point again)
+++                const i = (world.portals ?? []).findIndex(p => p.air?.some(a => a.equals(pos)));
+++                if (i !== -1)
+++                    world.portals.splice(i, 1);
+++                return false;
+++            }
+++            return false;
+++        });
+++    });
++     /** where a player standing at `from` (in the world `fromWorld`) arrives when sent to `world` without an explicit position (/mv tp, /changeworld) */
++     serv.worldEntryPoint = async (world, fromWorld, from) => {
++         if (world.environment === 'end') {
++@@ -254,7 +292,14 @@ const server = function (serv, { version, worldFolder, noWorldRegion }) {
++             if (!dest || dest === world || world.environment === 'end')
++                 return;
++             const f = toNether ? 1 / 8 : 8;
++-            const pos = await portalNear(dest, player.position.x * f, player.position.z * f, toNether ? 128 : 16);
+++            // (the game: the closest portal within 16 blocks in the Nether, 128 in the Overworld — a Nether block is 8
+++            // of the Overworld's —; a new one built along the entrance portal's axis, at the player's height clamped)
+++            const stateHere = serv.supportFeature('theFlattening') ? (here === netherPortalType ? await player.world.getBlockStateId(feet) : await player.world.getBlockStateId(feet.offset(0, 1, 0))) : undefined;
+++            const axis = stateHere === portalZ ? 'z' : 'x';
+++            const minY = dest['min_y'] ?? 0;
+++            const maxY = minY + (dest.environment === 'nether' ? 128 : (dest['height'] ?? 256)) - 1;
+++            const y = Math.min(maxY, Math.max(minY, player.position.y));
+++            const pos = await portalNear(dest, player.position.x * f, player.position.z * f, toNether ? 16 : 128, y, axis);
++             await player.changeWorld(dest, { dimension: dest.dimensionId, position: pos });
++         }
++         catch (e) {
++diff --git a/dist/lib/modules/spawn.js b/dist/lib/modules/spawn.js
++index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..80cc28290f974cfb499327b526b5bd75991b0351 100644
++--- a/dist/lib/modules/spawn.js
+++++ b/dist/lib/modules/spawn.js
++@@ -18,9 +18,8 @@ const server = function (serv, options) {
++     const entitiesById = mcData.entities;
++     const livingEntityTypes = new Set(['mob', 'hostile', 'animal', 'ambient', 'passive', 'water_creature', 'living']);
++     serv.initEntity = (type, entityType, world, position) => {
++-        if (Object.keys(serv.entities).length > options['max-entities']) {
++-            throw new Error('Too many mobs !');
++-        }
+++        // (no limit on the world's entities, as in the game: past `max-entities` every drop and spawn of the game itself
+++        // threw and was lost; only the /summon, /summonMany and /pile commands keep it as their own limit)
++         serv.entityMaxId++;
++         const entity = new Entity(serv.entityMaxId);
++         // Add ready state management
++@@ -54,7 +53,15 @@ const server = function (serv, options) {
++         serv.emit('newEntity', entity);
++         return entity;
++     };
++-    serv.spawnObject = (type, world, position, { pitch = 0, yaw = 0, velocity = new vec3_1.Vec3(0, 0, 0), data = 1, itemId, itemDamage = 0, itemCount = 1, pickupTime = undefined, deathTime = undefined }) => {
+++    const Item = require('prismarine-item')(version);
+++    serv.spawnObject = (type, world, position, { pitch = 0, yaw = 0, velocity = new vec3_1.Vec3(0, 0, 0), data = 1, itemId, itemDamage = 0, itemCount = 1, item = undefined, pickupTime = undefined, deathTime = undefined }) => {
+++        // (an item entity carries its stack — `item`, a prismarine-item —: its count and data, enchantments, name and
+++        // damage, are what a pickup gives back)
+++        if (item) {
+++            itemId = item.type;
+++            itemDamage = item.metadata;
+++            itemCount = item.count;
+++        }
++         const object = serv.initEntity('object', type, world, position);
++         object.uuid = uuid_1345_1.default.v4();
++         // TODO: don't use objectsById, it doesn't exist
++@@ -72,6 +79,7 @@ const server = function (serv, options) {
++         object.itemId = itemId;
++         object.itemDamage = itemDamage;
++         object.itemCount = itemCount;
+++        object.item = item ?? (itemId !== undefined ? new Item(itemId, itemCount, itemDamage) : undefined);
++         object.metadata = [
++             { key: 0, type: 0, value: 0 },
++             { key: 1, type: 1, value: 300 },
++@@ -86,17 +94,35 @@ const server = function (serv, options) {
++             if (mcData.version['>=']('1.14')) {
++                 object.metadata.push({ key, type: 18, value: 0 });
++                 ++key;
+++                // (1.17+: the ticks frozen, which puts the item at the game's index, 8)
+++                if (mcData.version['>=']('1.17')) {
+++                    object.metadata.push({ key, type: 1, value: 0 });
+++                    ++key;
+++                }
++             }
++         }
+++        /** the stack as the item's metadata value: from 1.13 the whole stack, its data with it */
+++        const itemValue = () => serv.supportFeature('theFlattening') && object.item ? Item.toNotch(object.item) : {
+++            present: true,
+++            itemId: object.itemId,
+++            itemCount: object.itemCount
+++        };
+++        object.itemMetadataKey = key;
++         object.metadata.push({
++             key,
++             type: 6,
++-            value: {
++-                present: true,
++-                itemId,
++-                itemCount
++-            }
+++            value: itemValue()
++         });
+++        /** the stack's count changed (picked up in part): the players around see it */
+++        object.updateItemMetadata = () => {
+++            if (object.item)
+++                object.itemCount = object.item.count;
+++            const entry = object.metadata.find(m => m.key === object.itemMetadataKey);
+++            if (!entry)
+++                return;
+++            entry.value = itemValue();
+++            object.sendMetadata([entry]);
+++        };
++         object.updateAndSpawn();
++         return object;
++     };
++@@ -263,10 +289,11 @@ const player = function (player, serv, options) {
++         }
++         if (typeof entity.itemId !== 'undefined') {
++             if (serv.supportFeature('theFlattening')) {
+++                // (the stack at the item's own metadata index — 6 here was the pose's —, its data with it)
++                 entity.sendMetadata([{
++-                        key: 6,
+++                        key: entity.itemMetadataKey ?? 6,
++                         type: 6,
++-                        value: {
+++                        value: entity.item ? Item.toNotch(entity.item) : {
++                             present: true,
++                             itemId: entity.itemId,
++                             itemCount: entity.itemCount
++diff --git a/dist/lib/modules/tick.js b/dist/lib/modules/tick.js
++index 75386c263323afad52b8d7f5b8fecf6da7438bf9..721bf6cf6d2866b310dba2b743598ce54c1c3244 100644
++--- a/dist/lib/modules/tick.js
+++++ b/dist/lib/modules/tick.js
++@@ -1,6 +1,10 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.server = void 0;
+++// (Orthros) the wall-clock deadlines the modules keep (Date.now() based): moved on by the length of a pause, so that a
+++// paused game resumes where it stopped — an item's despawn and pickup, a fire, a stun, a mob's cooldowns, the dragon's dive
+++const ENTITY_TIMES = ['bornTime', 'burnUntil', 'stunUntil', 'lastHurt', 'lastDamageTime', 'bowStart'];
+++const AI_TIMES = ['lastHit', 'lastShot', 'until', 'angryUntil', 'fleeUntil', 'fuse', 'nextDive', 'diveStart'];
++ const server = function (serv) {
++     serv.tickCount = 0;
++     serv.lastTickTime = 0;
++@@ -22,5 +26,54 @@ const server = function (serv) {
++         serv.tickInterval = null;
++     };
++     serv.setTickInterval(20);
+++    // ------------------------------------------------------------ (Orthros) a paused game, as the game's single player
+++    serv.paused = false;
+++    let pausedAt = 0;
+++    /** the game stopped: no tick (mobs, time, furnaces, the dragon), the effects' timers held */
+++    serv.pause = () => {
+++        if (serv.paused)
+++            return;
+++        serv.paused = true;
+++        pausedAt = Date.now();
+++        serv.stopTickInterval();
+++        for (const entity of Object.values(serv.entities ?? {})) {
+++            for (const effect of Object.values(entity.effects ?? {})) {
+++                if (!effect?.timeout)
+++                    continue;
+++                clearTimeout(effect.timeout);
+++                effect.timeout = undefined;
+++                effect.pausedLeft = Math.max(0, effect.end - pausedAt);
+++            }
+++        }
+++        serv.emit('paused');
+++    };
+++    /** the game going on: every deadline moved on by the pause, the ticks again (the first one without the pause's delta) */
+++    serv.resume = () => {
+++        if (!serv.paused)
+++            return;
+++        const now = Date.now();
+++        const d = now - pausedAt;
+++        for (const entity of Object.values(serv.entities ?? {})) {
+++            for (const k of ENTITY_TIMES)
+++                if (typeof entity[k] === 'number' && entity[k] > 0)
+++                    entity[k] += d;
+++            const state = entity.ai?.state;
+++            if (state)
+++                for (const k of AI_TIMES)
+++                    if (typeof state[k] === 'number' && state[k] > 0)
+++                        state[k] += d;
+++            for (const [id, effect] of Object.entries(entity.effects ?? {})) {
+++                if (!effect || effect.pausedLeft === undefined)
+++                    continue;
+++                effect.end = now + effect.pausedLeft;
+++                effect.timeout = setTimeout(() => entity.removeEffect?.(Number.isNaN(+id) ? id : +id, {}), effect.pausedLeft);
+++                effect.pausedLeft = undefined;
+++            }
+++        }
+++        serv.paused = false;
+++        serv.lastTickTime = now;
+++        serv.setTickInterval(20);
+++        serv.emit('resumed', d);
+++    };
++ };
++ exports.server = server;
++diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
++index da3339e628360f8b3dbacb33afed4ef90056bf27..8de43cabe1593a4023f31b4d01c3aff46c9c0358 100644
++--- a/dist/lib/modules/world.js
+++++ b/dist/lib/modules/world.js
++@@ -665,6 +665,8 @@ const levelDatWriter = (serv, options) => {
++             // },
++             LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
++             allowCommands: serv.levelData?.allowCommands ?? 1,
+++            // (kept: a hardcore world stays one — the writer dropped it)
+++            hardcore: serv.levelData?.hardcore ?? (options.hardcore ? 1 : undefined),
++             time: serv.time,
++             GameRules: serv.gamerules,
++         };
+diff --git a/patches/browserfs@2.0.0-zardoy.patch b/patches/browserfs@2.0.0-zardoy.patch
+new file mode 100644
+index 0000000..b3718ff
+--- /dev/null
++++ b/patches/browserfs@2.0.0-zardoy.patch
+@@ -0,0 +1,208 @@
++diff --git a/dist/browserfs.js b/dist/browserfs.js
++index 0601e7ef552dd6153d578dc1bd477d07346bc31f..b9c702fd71ac5b86609594d1dd04c8a934db63e9 100644
++--- a/dist/browserfs.js
+++++ b/dist/browserfs.js
++@@ -3083,10 +3083,31 @@ var FS = class {
++       cb = mode;
++       mode = 511;
++     }
+++    let recursive = false;
+++    if (mode && typeof mode === "object") {
+++      recursive = !!mode.recursive;
+++      mode = mode.mode;
+++    }
+++    mode = normalizeMode(mode, 511);
++     const newCb = wrapCb(cb, 1);
++     try {
++       path = normalizePath(path);
++-      assertRoot(this.root).mkdir(path, mode, this.cred, newCb);
+++      const root = assertRoot(this.root), cred = this.cred;
+++      if (!recursive) {
+++        root.mkdir(path, mode, cred, newCb);
+++        return;
+++      }
+++      const parts = path.split("/").filter(Boolean);
+++      const step = (k) => {
+++        if (k > parts.length) return newCb(null);
+++        const sub = "/" + parts.slice(0, k).join("/");
+++        root.stat(sub, false, cred, (e, stats) => {
+++          if (!e) return stats.isDirectory() ? step(k + 1) : newCb(ApiError.ENOTDIR(sub));
+++          if (e.code !== "ENOENT") return newCb(e);
+++          root.mkdir(sub, mode, cred, (e2) => e2 && e2.code !== "EEXIST" ? newCb(e2) : step(k + 1));
+++        });
+++      };
+++      step(1);
++     } catch (e) {
++       newCb(e);
++     }
++@@ -3097,7 +3118,32 @@ var FS = class {
++    * @param mode defaults to `0777`
++    */
++   mkdirSync(path, mode) {
++-    assertRoot(this.root).mkdirSync(normalizePath(path), normalizeMode(mode, 511), this.cred);
+++    let recursive = false;
+++    if (mode && typeof mode === "object") {
+++      recursive = !!mode.recursive;
+++      mode = mode.mode;
+++    }
+++    const root = assertRoot(this.root), p = normalizePath(path), m = normalizeMode(mode, 511);
+++    if (!recursive) return root.mkdirSync(p, m, this.cred);
+++    const parts = p.split("/").filter(Boolean);
+++    for (let k = 1; k <= parts.length; k++) {
+++      const sub = "/" + parts.slice(0, k).join("/");
+++      let stats = null;
+++      try {
+++        stats = root.statSync(sub, false, this.cred);
+++      } catch (e) {
+++        if (e.code !== "ENOENT") throw e;
+++      }
+++      if (stats) {
+++        if (!stats.isDirectory()) throw ApiError.ENOTDIR(sub);
+++        continue;
+++      }
+++      try {
+++        root.mkdirSync(sub, m, this.cred);
+++      } catch (e) {
+++        if (e.code !== "EEXIST") throw e;
+++      }
+++    }
++   }
++   /**
++    * Asynchronous `readdir`. Reads the contents of a directory.
++@@ -7428,8 +7474,8 @@ var AsyncKeyValueFileSystem = class extends BaseFileSystem {
++     };
++     const processInodeAndListings = (p) => {
++       this.findINodeAndDirListing(tx, p, (e, node, dirList) => {
++-        if (!node.toStats().hasAccess(2 /* WRITE */, cred)) {
++-          throw ApiError.EACCES(p);
+++        if (!e && !node.toStats().hasAccess(2 /* WRITE */, cred)) {
+++          e = ApiError.EACCES(p);
++         }
++         if (e) {
++           if (!errorOccurred) {
++@@ -7726,8 +7772,8 @@ var AsyncKeyValueFileSystem = class extends BaseFileSystem {
++       return cb(ApiError.EEXIST(p));
++     }
++     this.findINodeAndDirListing(tx, parentDir, (e, parentNode, dirListing) => {
++-      if (!parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
++-        cb(ApiError.EACCES(p));
+++      if (!e && !parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
+++        return tx.abort(() => cb(ApiError.EACCES(p)));
++       }
++       if (noErrorTx(e, tx, cb)) {
++         if (dirListing[fname]) {
++@@ -7770,8 +7816,8 @@ var AsyncKeyValueFileSystem = class extends BaseFileSystem {
++     }
++     const tx = this.store.beginTransaction("readwrite"), parent = dirname(p), fileName = basename(p);
++     this.findINodeAndDirListing(tx, parent, (e, parentNode, parentListing) => {
++-      if (!parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
++-        cb(ApiError.EACCES(p));
+++      if (!e && !parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
+++        return tx.abort(() => cb(ApiError.EACCES(p)));
++       }
++       if (noErrorTx(e, tx, cb)) {
++         if (!parentListing[fileName]) {
++diff --git a/dist/browserfs.mjs b/dist/browserfs.mjs
++index c661c1447d9851c7c0598b93141a0eb5263f5e65..31c3a83c1fb0909b519a8ee845f0b313dbd8f3ce 100644
++--- a/dist/browserfs.mjs
+++++ b/dist/browserfs.mjs
++@@ -3054,10 +3054,31 @@ var FS = class {
++       cb = mode;
++       mode = 511;
++     }
+++    let recursive = false;
+++    if (mode && typeof mode === "object") {
+++      recursive = !!mode.recursive;
+++      mode = mode.mode;
+++    }
+++    mode = normalizeMode(mode, 511);
++     const newCb = wrapCb(cb, 1);
++     try {
++       path = normalizePath(path);
++-      assertRoot(this.root).mkdir(path, mode, this.cred, newCb);
+++      const root = assertRoot(this.root), cred = this.cred;
+++      if (!recursive) {
+++        root.mkdir(path, mode, cred, newCb);
+++        return;
+++      }
+++      const parts = path.split("/").filter(Boolean);
+++      const step = (k) => {
+++        if (k > parts.length) return newCb(null);
+++        const sub = "/" + parts.slice(0, k).join("/");
+++        root.stat(sub, false, cred, (e, stats) => {
+++          if (!e) return stats.isDirectory() ? step(k + 1) : newCb(ApiError.ENOTDIR(sub));
+++          if (e.code !== "ENOENT") return newCb(e);
+++          root.mkdir(sub, mode, cred, (e2) => e2 && e2.code !== "EEXIST" ? newCb(e2) : step(k + 1));
+++        });
+++      };
+++      step(1);
++     } catch (e) {
++       newCb(e);
++     }
++@@ -3068,7 +3089,32 @@ var FS = class {
++    * @param mode defaults to `0777`
++    */
++   mkdirSync(path, mode) {
++-    assertRoot(this.root).mkdirSync(normalizePath(path), normalizeMode(mode, 511), this.cred);
+++    let recursive = false;
+++    if (mode && typeof mode === "object") {
+++      recursive = !!mode.recursive;
+++      mode = mode.mode;
+++    }
+++    const root = assertRoot(this.root), p = normalizePath(path), m = normalizeMode(mode, 511);
+++    if (!recursive) return root.mkdirSync(p, m, this.cred);
+++    const parts = p.split("/").filter(Boolean);
+++    for (let k = 1; k <= parts.length; k++) {
+++      const sub = "/" + parts.slice(0, k).join("/");
+++      let stats = null;
+++      try {
+++        stats = root.statSync(sub, false, this.cred);
+++      } catch (e) {
+++        if (e.code !== "ENOENT") throw e;
+++      }
+++      if (stats) {
+++        if (!stats.isDirectory()) throw ApiError.ENOTDIR(sub);
+++        continue;
+++      }
+++      try {
+++        root.mkdirSync(sub, m, this.cred);
+++      } catch (e) {
+++        if (e.code !== "EEXIST") throw e;
+++      }
+++    }
++   }
++   /**
++    * Asynchronous `readdir`. Reads the contents of a directory.
++@@ -7399,8 +7445,8 @@ var AsyncKeyValueFileSystem = class extends BaseFileSystem {
++     };
++     const processInodeAndListings = (p) => {
++       this.findINodeAndDirListing(tx, p, (e, node, dirList) => {
++-        if (!node.toStats().hasAccess(2 /* WRITE */, cred)) {
++-          throw ApiError.EACCES(p);
+++        if (!e && !node.toStats().hasAccess(2 /* WRITE */, cred)) {
+++          e = ApiError.EACCES(p);
++         }
++         if (e) {
++           if (!errorOccurred) {
++@@ -7697,8 +7743,8 @@ var AsyncKeyValueFileSystem = class extends BaseFileSystem {
++       return cb(ApiError.EEXIST(p));
++     }
++     this.findINodeAndDirListing(tx, parentDir, (e, parentNode, dirListing) => {
++-      if (!parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
++-        cb(ApiError.EACCES(p));
+++      if (!e && !parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
+++        return tx.abort(() => cb(ApiError.EACCES(p)));
++       }
++       if (noErrorTx(e, tx, cb)) {
++         if (dirListing[fname]) {
++@@ -7741,8 +7787,8 @@ var AsyncKeyValueFileSystem = class extends BaseFileSystem {
++     }
++     const tx = this.store.beginTransaction("readwrite"), parent = dirname(p), fileName = basename(p);
++     this.findINodeAndDirListing(tx, parent, (e, parentNode, parentListing) => {
++-      if (!parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
++-        cb(ApiError.EACCES(p));
+++      if (!e && !parentNode.toStats().hasAccess(2 /* WRITE */, cred)) {
+++        return tx.abort(() => cb(ApiError.EACCES(p)));
++       }
++       if (noErrorTx(e, tx, cb)) {
++         if (!parentListing[fileName]) {
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 9b2c739..50ac696 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -174,6 +174,22 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+  
+    const fs = Math.round(8 * scale)
+    const pad = Math.round(3 * scale)
++diff --git a/src/hooks/useKeyboardShortcuts.ts b/src/hooks/useKeyboardShortcuts.ts
++index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..f3cd102b086e35b403d8fb9e15930145d6ceda73 100644
++--- a/src/hooks/useKeyboardShortcuts.ts
+++++ b/src/hooks/useKeyboardShortcuts.ts
++@@ -68,6 +68,11 @@ export function useKeyboardShortcuts(enabled = true) {
++         setActiveNumberKey(parseInt(e.code.replace('Digit', ''), 10) - 1)
++       }
++ 
+++      // F over a slot: swapped with the off-hand, as the game's swap-hands key in a container screen (button 40)
+++      if (!pKeyActive && e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey && hoveredSlot !== null && hoveredSlot >= 0) {
+++        sendAction({ type: 'hotbar-swap', slotIndex: hoveredSlot, hotbarSlot: 40 })
+++      }
+++
++       // Q to drop
++       if (e.code === 'KeyQ') {
++         if (hoveredSlot !== null) {
+ diff --git a/src/types.ts b/src/types.ts
+ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac749a4be7a 100644
+ --- a/src/types.ts
+diff --git a/patches/prismarine-windows.patch b/patches/prismarine-windows.patch
+new file mode 100644
+index 0000000..629ad02
+--- /dev/null
++++ b/patches/prismarine-windows.patch
+@@ -0,0 +1,519 @@
++diff --git a/lib/Window.js b/lib/Window.js
++index 1733ff194b38736a1695f657c1c8425bca3dc3e3..86c2cdb1525f740d16f0498f10ef20760682e0c7 100644
++--- a/lib/Window.js
+++++ b/lib/Window.js
++@@ -2,6 +2,48 @@ const assert = require('assert')
++ const EventEmitter = require('events').EventEmitter
++ 
++ module.exports = (Item, registry) => {
+++  // (Orthros: an item's data — nbt, and from 1.20.5 its components — kept by every copy and compared by every stacking,
+++  // as the game does: a split stack kept its enchantments and name, two stacks of different names never merged)
+++  const copyData = (v) => {
+++    if (v === null || typeof v !== 'object') return v
+++    if (ArrayBuffer.isView(v)) return typeof Buffer !== 'undefined' && Buffer.isBuffer(v) ? Buffer.from(v) : v.slice()
+++    if (Array.isArray(v)) return v.map(copyData)
+++    if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copyData(x)]))
+++    const out = {}
+++    for (const k of Object.keys(v)) out[k] = copyData(v[k])
+++    return out
+++  }
+++  /** `item`, `count` of it, its data copied. */
+++  const copyItem = (item, count) => {
+++    const copy = new Item(item.type, count, item.metadata, copyData(item.nbt))
+++    if (item.components) {
+++      copy.components = copyData(item.components)
+++      copy.removedComponents = copyData(item.removedComponents ?? [])
+++      copy.componentMap = new Map(copy.components.map((c) => [c.type, c]))
+++      for (const [k, c] of item.componentMap ?? []) if (!copy.componentMap.has(k)) copy.componentMap.set(k, copyData(c))
+++    }
+++    return copy
+++  }
+++  const dataKey = (v) => JSON.stringify(v ?? null, (k, x) => (typeof x === 'bigint' ? x.toString() : x))
+++  /** An item's components, the list and the map (prismarine-item's setters write the map only), in a stable order. */
+++  const componentsKey = (item) => {
+++    const all = new Map((item.components ?? []).map((c) => [c.type, c]))
+++    for (const [k, c] of item.componentMap ?? []) all.set(k, c)
+++    return dataKey([...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+++  }
+++  /** The same item with the same data (the game's isSameItemSameComponents), whatever the counts. */
+++  const sameItem = (a, b) => !!a && !!b && a.type === b.type && a.metadata === b.metadata &&
+++    dataKey(a.nbt) === dataKey(b.nbt) && componentsKey(a) === componentsKey(b)
+++  /** The inventory window's armour slot of an item (5 head … 8 feet), or null. */
+++  const armorSlotOf = (item) => {
+++    const name = item?.name ?? ''
+++    if (/_helmet$|^carved_pumpkin$|_head$|_skull$/.test(name)) return 5
+++    if (/_chestplate$|^elytra$/.test(name)) return 6
+++    if (/_leggings$/.test(name)) return 7
+++    if (/_boots$/.test(name)) return 8
+++    return null
+++  }
+++  const isOffhandItem = (item) => item?.name === 'shield'
++   return class Window extends EventEmitter {
++     constructor (id, type, title, slotCount,
++       inventorySlotsRange = { start: 27, end: 62 },
++@@ -24,9 +66,10 @@ module.exports = (Item, registry) => {
++ 
++     acceptClick (click, gamemode = 0) {
++       const { mode, slot, mouseButton } = click
+++      // (button 40: the off-hand's number key, F; buttons 8-10: a creative middle-button drag)
++       assert.ok(
++         (mode >= 0 && mode <= 6) &&
++-        (mouseButton >= 0 && mouseButton <= 8) &&
+++        ((mouseButton >= 0 && mouseButton <= 10) || (mode === 2 && mouseButton === 40)) &&
++         ((slot >= 0 && slot < this.inventoryEnd) || slot === -999 ||
++          (this.type === 'minecraft:inventory' && slot === 45)),
++         'invalid operation')
++@@ -41,7 +84,7 @@ module.exports = (Item, registry) => {
++           return this.shiftClick(click)
++ 
++         case 2:
++-          assert.ok(mouseButton <= 8, 'invalid operation')
+++          assert.ok(mouseButton <= 8 || mouseButton === 40, 'invalid operation')
++           return this.numberClick(click)
++ 
++         case 3:
++@@ -53,117 +96,211 @@ module.exports = (Item, registry) => {
++           return this.dropClick(click)
++ 
++         case 5:
++-          assert.ok([1, 5, 9, 2, 6, 10].includes(mouseButton), 'invalid operation')
+++          assert.ok([0, 1, 2, 4, 5, 6, 8, 9, 10].includes(mouseButton), 'invalid operation')
++           return this.dragClick(click, gamemode)
++ 
++         case 6:
++-          assert.ok(mouseButton === 0, 'invalid operation')
+++          assert.ok(mouseButton <= 1, 'invalid operation')
++           return this.doubleClick(click)
++       }
++     }
++ 
++     mouseClick (click) {
++       if (click.slot === -999) {
++-        this.dropSelectedItem(click.mouseButton === 0)
++-      } else {
++-        let { item } = click
++-        if (click.mouseButton === 0) { // left click
++-          if (item && this.selectedItem) {
++-            if (Item.equal(item, this.selectedItem, false)) {
++-              if (click.slot === this.craftingResultSlot) {
++-                const maxTransferrable = this.selectedItem.stackSize - this.selectedItem.count
++-                if (item.count > maxTransferrable) {
++-                  this.selectedItem.count += maxTransferrable
++-                  item.count -= maxTransferrable
++-                } else if (item.count <= maxTransferrable) {
++-                  this.selectedItem.count += item.count
++-                  this.updateSlot(item.slot, null)
++-                }
++-              } else {
++-                this.fillSlotWithSelectedItem(item, true)
++-              }
++-            } else {
++-              this.swapSelectedItem(click.slot, item)
++-            }
++-
+++        if (this.selectedItem) this.dropSelectedItem(click.mouseButton === 0)
+++        return []
+++      }
+++      let { item } = click
+++      if (click.slot === this.craftingResultSlot) {
+++        // (the game's: nothing is ever put there; a crafting result is taken whole, with either button, onto an empty
+++        // cursor or onto the same item with room for all of it — another output, a furnace's, gives half of it to the
+++        // right button)
+++        if (!item) return []
+++        if (!this.selectedItem) {
+++          if (click.mouseButton === 1 && !this.isCraftingGrid()) {
+++            this.splitSlot(item)
++             return [click.slot]
++-          } else if (this.selectedItem || item) {
+++          }
+++          this.selectedItem = item
+++        } else if (sameItem(item, this.selectedItem) && this.selectedItem.count + item.count <= this.selectedItem.stackSize) {
+++          this.selectedItem.count += item.count
+++        } else return []
+++        this.updateSlot(click.slot, null)
+++        return [click.slot]
+++      }
+++      if (click.mouseButton === 0) { // left click
+++        if (item && this.selectedItem) {
+++          if (sameItem(item, this.selectedItem)) {
+++            this.fillSlotWithSelectedItem(item, true)
+++            this.updateSlot(click.slot, item)
+++          } else {
+++            if (!this.mayPlace(click.slot, this.selectedItem)) return []
++             this.swapSelectedItem(click.slot, item)
++-
++-            return [click.slot]
++           }
++-        } else if (click.mouseButton === 1) { // right click
++-          if (this.selectedItem) {
++-            if (item) {
++-              if (Item.equal(item, this.selectedItem, false)) {
++-                this.fillSlotWithSelectedItem(item, false)
++-              } else {
++-                this.swapSelectedItem(click.slot, item)
++-              }
++-            } else {
++-              item = new Item(this.selectedItem.type, 0, this.selectedItem.metadata, this.selectedItem.nbt)
++-              this.updateSlot(click.slot, item)
+++
+++          return [click.slot]
+++        } else if (this.selectedItem || item) {
+++          if (this.selectedItem && !this.mayPlace(click.slot, this.selectedItem)) return []
+++          this.swapSelectedItem(click.slot, item)
+++
+++          return [click.slot]
+++        }
+++      } else if (click.mouseButton === 1) { // right click
+++        if (this.selectedItem) {
+++          if (item) {
+++            if (sameItem(item, this.selectedItem)) {
++               this.fillSlotWithSelectedItem(item, false)
+++              this.updateSlot(click.slot, item)
+++            } else {
+++              if (!this.mayPlace(click.slot, this.selectedItem)) return []
+++              this.swapSelectedItem(click.slot, item)
++             }
+++          } else {
+++            if (!this.mayPlace(click.slot, this.selectedItem)) return []
+++            item = copyItem(this.selectedItem, 0)
+++            this.fillSlotWithSelectedItem(item, false)
+++            this.updateSlot(click.slot, item)
+++          }
++ 
++-            return [click.slot]
++-          } else if (item && click.slot !== this.craftingResultSlot) {
++-            this.splitSlot(item)
+++          return [click.slot]
+++        } else if (item) {
+++          this.splitSlot(item)
++ 
++-            return [click.slot]
++-          }
+++          return [click.slot]
++         }
++       }
++ 
++       return []
++     }
++ 
+++    /** The game's quick move (shift-click): where a slot's stack goes depends on the window and on the slot. */
++     shiftClick (click) {
++-      const { item } = click
++-      if (!item) return
+++      const { slot } = click
+++      const item = this.slots[slot]
+++      if (!item) return []
+++      const changed = new Set([slot])
+++      const move = (start, end, reverse = false) => this.moveItemStackTo(item, start, end, reverse, changed)
+++      const s = this.inventoryStart
+++      const e = this.inventoryEnd
+++      const hotbar = this.hotbarStart
++       if (this.type === 'minecraft:inventory') {
++-        if (click.slot < this.inventoryStart) {
++-          this.fillAndDump(item, this.inventoryStart, this.inventoryEnd, click.slot === this.craftingResultSlot)
++-        } else {
++-          if (click.slot >= this.inventoryStart && click.slot < this.inventoryEnd - 10) {
++-            this.fillAndDump(item, this.hotbarStart, this.inventoryEnd)
++-          } else {
++-            this.fillAndDump(item, this.inventoryStart, this.inventoryEnd)
++-          }
+++        const armor = armorSlotOf(item)
+++        if (slot === this.craftingResultSlot) move(s, e, true)
+++        else if (slot < s) move(s, e)
+++        else if (armor !== null && !this.slots[armor]) move(armor, armor + 1)
+++        else if (isOffhandItem(item) && slot !== 45 && !this.slots[45]) move(45, 46)
+++        else if (slot >= s && slot < hotbar) move(hotbar, e)
+++        else if (slot >= hotbar && slot < e) move(s, hotbar)
+++        else move(s, e)
+++      } else if (this.type === 'minecraft:crafting') {
+++        // (the crafting table: a stack of the inventory goes into the grid first)
+++        if (slot === this.craftingResultSlot) move(s, e, true)
+++        else if (slot < s) move(s, e)
+++        else if (!move(1, s)) {
+++          if (slot < hotbar) move(hotbar, e)
+++          else move(s, hotbar)
++         }
+++      } else if (slot < s) {
+++        move(s, e, true)
++       } else {
++-        if (click.slot < this.inventoryStart) {
++-          this.fillAndDump(item, this.inventoryStart, this.inventoryEnd, this.craftingResultSlot === -1 || click.slot === this.craftingResultSlot)
++-        } else {
++-          this.fillAndDump(item, 0, this.inventoryStart - 1)
++-        }
+++        move(0, s)
+++      }
+++      if (slot === this.craftingResultSlot && this.isCraftingGrid()) {
+++        // (nothing moved: nothing crafted; moved, even in part: the result is taken — the game drops what did not fit)
+++        if (changed.size === 1) return []
+++        this.updateSlot(slot, null)
+++        return [...changed]
+++      }
+++      this.updateSlot(slot, item.count ? item : null)
+++      return [...changed]
+++    }
+++
+++    /**
+++     * The game's moveItemStackTo: `item`'s count into slots start…end-1 (backwards with `reverse`), onto the stacks of
+++     * the same item with room first, then into the first empty slot that takes it; `item` keeps what did not fit.
+++     * True when anything moved.
+++     */
+++    moveItemStackTo (item, start, end, reverse = false, changed = new Set()) {
+++      const from = item.slot
+++      const order = []
+++      for (let i = 0; i < end - start; i++) order.push(reverse ? end - 1 - i : start + i)
+++      let moved = false
+++      for (const i of order) {
+++        if (!item.count) break
+++        const other = this.slots[i]
+++        if (!other || i === from || i === this.craftingResultSlot || !sameItem(other, item)) continue
+++        const n = Math.min(Math.min(other.stackSize, this.maxStackSizeAt(i, item)) - other.count, item.count)
+++        if (n <= 0) continue
+++        other.count += n
+++        item.count -= n
+++        this.updateSlot(i, other)
+++        changed.add(i)
+++        moved = true
++       }
+++      for (const i of order) {
+++        if (!item.count) break
+++        if (this.slots[i] || i === from || i === this.craftingResultSlot || !this.mayPlace(i, item)) continue
+++        const n = Math.min(item.count, item.stackSize, this.maxStackSizeAt(i, item))
+++        item.count -= n
+++        this.updateSlot(i, copyItem(item, n))
+++        changed.add(i)
+++        moved = true
+++        break
+++      }
+++      return moved
++     }
++ 
+++    /** A number key (or F, button 40: the off-hand) over a slot: that slot and the hotbar's (or off-hand's) swapped. */
++     numberClick (click) {
++       if (this.selectedItem) return
+++      if (this.type !== 'minecraft:inventory' && registry.version['<']('1.9')) return this.legacyNumberClick(click)
+++      const { slot } = click
+++      const hotbarSlot = click.mouseButton === 40 ? (this.type === 'minecraft:inventory' ? 45 : null) : this.hotbarStart + click.mouseButton
+++      if (hotbarSlot === null || hotbarSlot === slot) return
+++      const item = this.slots[slot]
+++      const held = this.slots[hotbarSlot]
+++      if (!item && !held) return
+++      if (!held) {
+++        // (from the crafting result: the whole result, taken)
+++        this.updateSlot(hotbarSlot, item)
+++        this.updateSlot(slot, null)
+++      } else if (!item) {
+++        if (!this.mayPlace(slot, held)) return
+++        const max = this.maxStackSizeAt(slot, held)
+++        if (held.count > max) {
+++          held.count -= max
+++          this.updateSlot(slot, copyItem(held, max))
+++          this.updateSlot(hotbarSlot, held)
+++        } else {
+++          this.updateSlot(hotbarSlot, null)
+++          this.updateSlot(slot, held)
+++        }
+++      } else {
+++        if (!this.mayPlace(slot, held)) return
+++        this.updateSlot(slot, held)
+++        this.updateSlot(hotbarSlot, item)
+++      }
+++    }
+++
+++    /** Before 1.9, a number key over a container's slot moved the stacks around instead of swapping them. */
+++    legacyNumberClick (click) {
++       const { item } = click
++       const hotbarSlot = this.hotbarStart + click.mouseButton
++       const itemAtHotbarSlot = this.slots[hotbarSlot]
++       if (Item.equal(item, itemAtHotbarSlot) && item?.slot === hotbarSlot) return
++       if (item) {
++         if (itemAtHotbarSlot) {
++-          if ((this.type === 'minecraft:inventory' || registry.version['>=']('1.9')) && click.slot !== this.craftingResultSlot) {
++-            this.updateSlot(click.slot, itemAtHotbarSlot)
+++          this.dumpItem(itemAtHotbarSlot, this.hotbarStart, this.inventoryEnd)
+++          if (this.slots[hotbarSlot]) {
+++            this.dumpItem(itemAtHotbarSlot, this.inventoryStart, this.hotbarStart - 1)
+++          }
+++          if (this.slots[hotbarSlot] === null) {
+++            this.updateSlot(item.slot, null)
++             this.updateSlot(hotbarSlot, item)
++-          } else {
++-            this.dumpItem(itemAtHotbarSlot, this.hotbarStart, this.inventoryEnd)
++-            if (this.slots[hotbarSlot]) {
++-              this.dumpItem(itemAtHotbarSlot, this.inventoryStart, this.hotbarStart - 1)
++-            }
++-            if (this.slots[hotbarSlot] === null) {
++-              this.updateSlot(item.slot, null)
++-              this.updateSlot(hotbarSlot, item)
++-              let slots = this.findItemsRange(this.hotbarStart, this.inventoryEnd, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt)
++-              slots.push(...this.findItemsRange(this.inventoryStart, this.hotbarStart - 1, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt))
++-              slots = slots.filter(slot => slot.slot !== itemAtHotbarSlot.slot)
++-              this.fillSlotsWithItem(slots, itemAtHotbarSlot)
++-            }
+++            let slots = this.findItemsRange(this.hotbarStart, this.inventoryEnd, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt)
+++            slots.push(...this.findItemsRange(this.inventoryStart, this.hotbarStart - 1, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt))
+++            slots = slots.filter(slot => slot.slot !== itemAtHotbarSlot.slot)
+++            this.fillSlotsWithItem(slots, itemAtHotbarSlot)
++           }
++         } else {
++           this.updateSlot(item.slot, null)
++@@ -179,31 +316,135 @@ module.exports = (Item, registry) => {
++       if (this.selectedItem) return []
++       const { item } = click
++       if (gamemode === 1 && item) {
++-        this.selectedItem = new Item(item.type, item.stackSize, item.metadata, item.nbt)
+++        this.selectedItem = copyItem(item, item.stackSize)
++       }
++       return []
++     }
++ 
++     dropClick (click) {
++       const { item } = click
++-      if (this.selectedItem || item === null) return []
++-      if (click.mouseButton === 0) {
++-        if (--click.item.count === 0) this.updateSlot(click.slot, null)
++-        return [click.slot]
++-      } else if (click.mouseButton === 1) {
+++      if (this.selectedItem || !item) return []
+++      if (click.mouseButton === 1 || (click.slot === this.craftingResultSlot && this.isCraftingGrid())) {
+++        // (Ctrl+Q, or a crafting result: the whole stack)
++         this.updateSlot(click.slot, null)
++-        return [click.slot]
+++      } else if (--item.count === 0) {
+++        this.updateSlot(click.slot, null)
+++      } else {
+++        this.updateSlot(click.slot, item)
+++      }
+++      return [click.slot]
+++    }
+++
+++    /**
+++     * The game's quick craft (a drag with a stack on the cursor), one packet at a time: start (button 0 left, 4 right,
+++     * 8 middle — creative), a slot added (1, 5, 9), end (2, 6, 10). The left button shares the stack evenly between
+++     * the slots, the right one puts one item in each, the middle one a full stack; what is left stays on the cursor.
+++     */
+++    dragClick (click, gamemode = 0) {
+++      const previous = this.quickCraftStatus ?? 0
+++      const header = click.mouseButton & 3
+++      const type = (click.mouseButton >> 2) & 3
+++      this.quickCraftStatus = header
+++      if ((previous !== 1 || header !== 2) && previous !== header) return this.resetQuickCraft()
+++      if (!this.selectedItem) return this.resetQuickCraft()
+++      if (header === 0) {
+++        if (type === 0 || type === 1 || (type === 2 && gamemode === 1)) {
+++          this.quickCraftStatus = 1
+++          this.quickCraftType = type
+++          this.quickCraftSlots = []
+++          return []
+++        }
+++        return this.resetQuickCraft()
+++      }
+++      if (header === 1) {
+++        const slot = click.slot
+++        const slots = this.quickCraftSlots ?? (this.quickCraftSlots = [])
+++        if (slot >= 0 && slot < this.slots.length && !slots.includes(slot) && this.canQuickPlace(slot, this.selectedItem) &&
+++          (this.quickCraftType === 2 || this.selectedItem.count > slots.length)) slots.push(slot)
+++        return []
++       }
+++      if (header !== 2) return this.resetQuickCraft()
+++      const slots = this.quickCraftSlots ?? []
+++      const placeType = this.quickCraftType
+++      this.resetQuickCraft()
+++      if (slots.length === 0) return []
+++      if (slots.length === 1) {
+++        // (one slot: an ordinary click of that button)
+++        if (placeType > 1) return []
+++        return this.mouseClick({ ...click, mode: 0, slot: slots[0], mouseButton: placeType, item: this.slots[slots[0]] })
+++      }
+++      const carried = this.selectedItem
+++      const stack = copyItem(carried, carried.count)
+++      let left = carried.count
+++      const changed = []
+++      for (const slot of slots) {
+++        if (!this.canQuickPlace(slot, carried) || !(placeType === 2 || carried.count >= slots.length)) continue
+++        const had = this.slots[slot] ? this.slots[slot].count : 0
+++        const max = Math.min(stack.stackSize, this.maxStackSizeAt(slot, stack))
+++        const place = placeType === 0 ? Math.floor(stack.count / slots.length) : placeType === 1 ? 1 : stack.stackSize
+++        const now = Math.min(place + had, max)
+++        left -= now - had
+++        this.updateSlot(slot, copyItem(stack, now))
+++        changed.push(slot)
+++      }
+++      this.selectedItem = left > 0 ? copyItem(stack, left) : null
+++      return changed
+++    }
+++
+++    resetQuickCraft () {
+++      this.quickCraftStatus = 0
+++      this.quickCraftSlots = []
+++      return []
++     }
++ 
++-    dragClick (click, gamemode) {
++-      // unimplemented
++-      assert.ok(false, 'unimplemented')
+++    /** A slot a drag can fill with `item`: empty, or the same item not over a full stack; never the result slot. */
+++    canQuickPlace (slot, item) {
+++      if (!this.mayPlace(slot, item)) return false
+++      const other = this.slots[slot]
+++      return !other || (sameItem(other, item) && other.count <= item.stackSize)
++     }
++ 
+++    /**
+++     * The game's pick-up-all (a double click with a stack on the cursor, over an empty slot): the window's stacks of that
+++     * item gathered onto the cursor up to a full stack, those that are not full first.
+++     */
++     doubleClick (click) {
++-      // unimplemented
++-      assert.ok(false, 'unimplemented')
+++      const carried = this.selectedItem
+++      if (!carried || click.slot < 0 || this.slots[click.slot]) return []
+++      const changed = []
+++      const count = this.slots.length
+++      for (let pass = 0; pass < 2; pass++) {
+++        for (let k = 0; k < count && carried.count < carried.stackSize; k++) {
+++          const i = click.mouseButton === 0 ? k : count - 1 - k
+++          const item = this.slots[i]
+++          if (!item || i === this.craftingResultSlot || !sameItem(item, carried)) continue
+++          if (pass === 0 && item.count === item.stackSize) continue
+++          const n = Math.min(item.count, carried.stackSize - carried.count)
+++          carried.count += n
+++          item.count -= n
+++          this.updateSlot(i, item.count ? item : null)
+++          changed.push(i)
+++        }
+++      }
+++      return changed
+++    }
+++
+++    /** Whether the window's result slot is a crafting grid's (the inventory's, the crafting table's). */
+++    isCraftingGrid () {
+++      return this.type === 'minecraft:inventory' || this.type === 'minecraft:crafting'
+++    }
+++
+++    /** Whether slot `slot` takes `item`: an inventory armour slot only its piece, the crafting result nothing. */
+++    mayPlace (slot, item) {
+++      if (slot === this.craftingResultSlot) return false
+++      if (this.type === 'minecraft:inventory' && slot >= 5 && slot <= 8) return armorSlotOf(item) === slot
+++      return true
+++    }
+++
+++    /** The most of `item` slot `slot` holds (an armour slot: one). */
+++    maxStackSizeAt (slot, item) {
+++      if (this.type === 'minecraft:inventory' && slot >= 5 && slot <= 8) return 1
+++      return item.stackSize
++     }
++ 
++     acceptOutsideWindowClick = this.acceptClick
++@@ -269,9 +510,9 @@ module.exports = (Item, registry) => {
++ 
++     splitSlot (item) {
++       if (!item) return
++-      this.selectedItem = new Item(item.type, Math.ceil(item.count / 2), item.metadata, item.nbt)
+++      this.selectedItem = copyItem(item, Math.ceil(item.count / 2))
++       item.count -= this.selectedItem.count
++-      if (item.count === 0) this.updateSlot(item.slot, null)
+++      this.updateSlot(item.slot, item.count === 0 ? null : item)
++     }
++ 
++     swapSelectedItem (slot, item) {
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index 1370a58..c2d3574 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -291,7 +291,8 @@ const appConfig = defineConfig({
+                     // Dev too, so phones behave the same in dev (the compressed files are generated anyway). ALWAYS_COMPRESS_LARGE_DATA=false opts out.
+                     genLargeDataAliases(SINGLE_FILE_BUILD || process.env.ALWAYS_COMPRESS_LARGE_DATA !== 'false')
+                     fs.mkdirSync('./dist', { recursive: true })
+-                    if (!SINGLE_FILE_BUILD && fs.existsSync('./generated/gendata-ext.zip')) {
++                    // (GENDATA_EXT_URL=off: none shipped, even one downloaded by an earlier build)
++                    if (!SINGLE_FILE_BUILD && process.env.GENDATA_EXT_URL !== 'off' && fs.existsSync('./generated/gendata-ext.zip')) {
+                         fs.copyFileSync('./generated/gendata-ext.zip', './dist/gendata-ext.zip')
+                     }
+                     fsExtra.copySync('./node_modules/mc-assets/dist/other-textures/latest/entity', './dist/textures/entity')
+diff --git a/src/defaultLocalServerOptions.js b/src/defaultLocalServerOptions.js
+index 50c14d7..5c8d814 100644
+--- a/src/defaultLocalServerOptions.js
++++ b/src/defaultLocalServerOptions.js
+@@ -32,6 +32,8 @@ module.exports = {
+   keepAlive: false,
+   'everybody-op': true,
+   'max-entities': 100,
++  // a new survival player starts with nothing, as in the game (Space Squid gave 16 ender pearls)
++  startingPearls: false,
+   'version': '1.21.4',
+   versionMajor: '1.21'
+ }
+diff --git a/src/flyingSquidEvents.ts b/src/flyingSquidEvents.ts
+index 7231dd2..33e7199 100644
+--- a/src/flyingSquidEvents.ts
++++ b/src/flyingSquidEvents.ts
+@@ -4,8 +4,10 @@ import { showModal } from './globalState'
+ import { options } from './optionsStorage'
+ import { chatInputValueGlobal } from './react/Chat'
+ import { showNotification } from './react/NotificationProvider'
++import singleplayerPause from './singleplayerPause'
+ 
+ export default () => {
++  singleplayerPause()
+   localServer!.on('warpsLoaded', () => {
+     if (!localServer) return
+     showNotification(`${localServer.warps.length} Warps loaded`, 'Use /warp <name> to teleport to a warp point.', false, 'label-alt', () => {
+diff --git a/src/inventoryWindows.ts b/src/inventoryWindows.ts
+index 2bd267a..4eaab60 100644
+--- a/src/inventoryWindows.ts
++++ b/src/inventoryWindows.ts
+@@ -1,8 +1,6 @@
+ import { proxy, subscribe } from 'valtio'
+ 
+-import { RecipeItem } from 'minecraft-data'
+ import { flat } from '@xmcl/text-component'
+-import { splitEvery, equals } from 'rambda'
+ import PItem, { Item } from 'prismarine-item'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { renderSlot } from 'minecraft-renderer/src/three/renderSlot'
+@@ -99,37 +97,7 @@ export const onGameLoad = () => {
+     }
+   })
+ 
+-  // Workaround: singleplayer player-inventory crafting
+-  let skipUpdate = false
+-  bot.inventory.on('updateSlot', ((_oldSlot, oldItem, newItem) => {
+-    const currentSlot = _oldSlot as number
+-    if (!miscUiState.singleplayer || oldItem === newItem || skipUpdate) return
+-    const { craftingResultSlot } = bot.inventory
+-    if (currentSlot === craftingResultSlot && oldItem && !newItem) {
+-      for (let i = 1; i < 5; i++) {
+-        const count = bot.inventory.slots[i]?.count
+-        if (count && count > 1) {
+-          const slot = bot.inventory.slots[i]!
+-          slot.count--
+-          void bot.creative.setInventorySlot(i, slot)
+-        } else {
+-          void bot.creative.setInventorySlot(i, null)
+-        }
+-      }
+-      return
+-    }
+-    if (currentSlot > 4) return
+-    const craftingSlots = bot.inventory.slots.slice(1, 5)
+-    try {
+-      const resultingItem = getResultingRecipe(craftingSlots, 2)
+-      skipUpdate = true
+-      void bot.creative.setInventorySlot(craftingResultSlot, resultingItem ?? null).then(() => {
+-        skipUpdate = false
+-      })
+-    } catch (err) {
+-      console.error(err)
+-    }
+-  }) as any)
++  // (single player's 2x2 crafting is the local server's own, as in the game: Orthros' patch of @zardoy/flying-squid)
+ 
+   bot.on('windowClose', () => {
+     const modal = activeModalStack.at(-1)
+@@ -162,50 +130,6 @@ export const openPlayerInventory = () => {
+   showModal({ reactType: 'player_win:player' })
+ }
+ 
+-const getResultingRecipe = (slots: Array<Item | null>, gridRows: number) => {
+-  const inputSlotsItems = slots.map(blockSlot => blockSlot?.type)
+-  let currentShape = splitEvery(gridRows, inputSlotsItems as Array<number | undefined | null>)
+-  if (currentShape.length > 1) {
+-    // eslint-disable-next-line @typescript-eslint/no-for-in-array
+-    for (const slotX in currentShape[0]) {
+-      if (currentShape[0][slotX] !== undefined) {
+-        for (const [otherY] of Array.from({ length: gridRows }).entries()) {
+-          if (currentShape[otherY]?.[slotX] === undefined) {
+-            currentShape[otherY]![slotX] = null
+-          }
+-        }
+-      }
+-    }
+-  }
+-  currentShape = currentShape.map(arr => arr.filter(x => x !== undefined)).filter(x => x.length !== 0)
+-
+-  // eslint-disable-next-line @typescript-eslint/require-array-sort-compare
+-  const slotsIngredients = [...inputSlotsItems].sort().filter(item => item !== undefined)
+-  type Result = RecipeItem | undefined
+-  let shapelessResult: Result
+-  let shapeResult: Result
+-  outer: for (const [id, recipeVariants] of Object.entries(loadedData.recipes ?? {})) {
+-    for (const recipeVariant of recipeVariants) {
+-      if ('inShape' in recipeVariant && equals(currentShape, recipeVariant.inShape as number[][])) {
+-        shapeResult = recipeVariant.result!
+-        break outer
+-      }
+-      if ('ingredients' in recipeVariant && equals(slotsIngredients, recipeVariant.ingredients?.sort() as number[])) {
+-        shapelessResult = recipeVariant.result
+-        break outer
+-      }
+-    }
+-  }
+-  const result = shapeResult ?? shapelessResult
+-  if (!result) return
+-  const id = typeof result === 'number' ? result : Array.isArray(result) ? result[0] : (result as any).id
+-  if (!id) return
+-  const count = (typeof result === 'number' ? undefined : Array.isArray(result) ? result[1] : (result as any).count) ?? 1
+-  const metadata = typeof result === 'object' && !Array.isArray(result) ? (result as any).metadata : undefined
+-  const item = new PrismarineItem(id as number, count, metadata)
+-  return item
+-}
+-
+ const ingredientToItem = (recipeItem) => (recipeItem === null ? null : new PrismarineItem(recipeItem, 1))
+ 
+ // Legacy format used by openItemsCanvas / HotbarRenderApp
+diff --git a/src/loadSave.ts b/src/loadSave.ts
+index 8f940d3..5af0094 100644
+--- a/src/loadSave.ts
++++ b/src/loadSave.ts
+@@ -128,6 +128,14 @@ export const loadSave = async (root = '/world', connectOptions?: Partial<Connect
+         await mkdirRecursive(path.dirname(playerDatPath))
+         await fs.promises.writeFile(playerDatPath, playerDat)
+       }
++    } else if (!fsState.isReadonly && options.localUsername !== 'wanderer') {
++      // (Orthros: single player plays with the name chosen on Orthros' page; a world played before as 'wanderer', the
++      // client's default, keeps its player — inventory, position —, as the game's host keeps theirs whatever the name)
++      const before = `${root}/playerdata/${nameToMcOfflineUUID('wanderer')}.dat`
++      if (!await existsViaStats(playerDatPath) && await existsViaStats(before)) {
++        await fs.promises.writeFile(playerDatPath, await fs.promises.readFile(before))
++        await fs.promises.unlink(before)
++      }
+     }
+   }
+ 
+diff --git a/src/singleplayerPause.ts b/src/singleplayerPause.ts
+new file mode 100644
+index 0000000..449dbb7
+--- /dev/null
++++ b/src/singleplayerPause.ts
+@@ -0,0 +1,46 @@
++// (Orthros) The game's pause in single player: while the Game Menu is open (its options screens too, stacked above it)
++// in a world that is not opened to others, the local server stops — no tick: mobs, time, furnaces, the dragon; its
++// wall-clock deadlines moved on by the pause (serv.pause / serv.resume, Orthros' patch of @zardoy/flying-squid) — and so
++// does the player's own physics; the world is saved as it pauses, as the game's integrated server does ("Saving and
++// pausing game"). The inventory, the chat and the other screens do not pause, as in the game.
++import { subscribe } from 'valtio'
++import { activeModalStack, miscUiState } from './globalState'
++import { saveServer } from './flyingSquidUtils'
++
++export default () => {
++  const server = localServer as any
++  if (typeof server?.pause !== 'function') return
++  let paused = false
++  let loaded = false
++  let physicsBefore: boolean | undefined
++  const update = () => {
++    // (the world left — the game unloaded after it had loaded, or another server —: no more watching, the server is
++    // quitting and never resumed. Not gameUnload's watchUnloadForCleanup: registered while the world still loads, as
++    // here, its cleanup runs at the next change of miscUiState)
++    if (miscUiState.gameLoaded) loaded = true
++    if ((loaded && !miscUiState.gameLoaded) || localServer !== server) {
++      for (const u of unsubscribe) u()
++      return
++    }
++    const want = miscUiState.singleplayer && !miscUiState.wanOpened && !miscUiState.wanOpening &&
++      activeModalStack.some(m => m.reactType === 'pause-screen')
++    if (want === paused) return
++    paused = want
++    const player = (globalThis as any).bot
++    if (want) {
++      server.pause()
++      if (player) {
++        physicsBefore = player.physicsEnabled
++        player.physicsEnabled = false
++        player.clearControlStates?.()
++      }
++      saveServer(true).catch(err => console.error('saving on pause', err))
++    } else {
++      server.resume()
++      if (player && physicsBefore !== undefined) player.physicsEnabled = physicsBefore
++      physicsBefore = undefined
++    }
++  }
++  const unsubscribe = [subscribe(activeModalStack, update), subscribe(miscUiState, update)]
++  update()
++}

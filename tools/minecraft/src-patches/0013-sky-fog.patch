@@ -1,0 +1,2445 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index a686217..a41b1e6 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,3 +1,28 @@
++diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..c5d0acf2119ec40e44053f415e8a9487d2f340c5 100644
++--- a/src/graphicsBackend/config.ts
+++++ b/src/graphicsBackend/config.ts
++@@ -76,6 +76,8 @@ export const defaultWorldRendererConfig = {
++   shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
++   /** Synced from player reactive state (dimension / nether) — consumed by mesher */
++   cardinalLight: 'default' as string,
+++  /** The dimension's sky (vanilla dimension type `skybox`), synced from the player state's skyEnvironment: sun, moon, stars, clouds only in 'overworld' */
+++  skybox: 'overworld' as 'overworld' | 'none' | 'end',
++   dayCycle: true,
++   smoothLighting: true,
++   enableLighting: true,
++diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
++index 00d26a2574810dd39ee925570dbc790f4ec56491..000b336179bec6294d3e9edd5e9081c7ab816c02 100644
++--- a/src/graphicsBackend/playerState.ts
+++++ b/src/graphicsBackend/playerState.ts
++@@ -36,6 +36,7 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++     username: '',
++     onlineMode: false,
++     cardinalLight: 'default',
+++    skyEnvironment: undefined,
++     lightingDisabled: false,
++     shouldHideHand: false,
++     heldItemMain: undefined,
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.test.ts b/src/graphicsBackend/rendererDefaultOptions.test.ts
+ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436dcff1312 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.test.ts
+@@ -83,6 +108,400 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d
+    }
+  }
+  
++diff --git a/src/lib/skyEnvironment.test.ts b/src/lib/skyEnvironment.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..4bd76272e49efef44c6559979626e540dca751cc
++--- /dev/null
+++++ b/src/lib/skyEnvironment.test.ts
++@@ -0,0 +1,75 @@
+++//@ts-nocheck
+++import { describe, expect, it } from 'vitest'
+++import { blendBiomeColors, resolveBiomeSky, resolveDimensionSky } from './skyEnvironment'
+++
+++// what servers send, NBT simplified: 26.x attributes (the vanilla 26.3 data pack), 1.16-1.21.10 effects, the single player's codec
+++describe('sky environment from the server registry', () => {
+++  it('reads 26.x dimension types and biome attributes', () => {
+++    const nether = resolveDimensionSky('minecraft:the_nether', {
+++      skybox: 'none',
+++      cardinal_light: 'nether',
+++      has_fixed_time: 1,
+++      has_skylight: 0,
+++      attributes: { 'minecraft:visual/fog_start_distance': 10, 'minecraft:visual/fog_end_distance': 96 }
+++    })
+++    expect(nether).toMatchObject({ skybox: 'none', cardinalLight: 'nether', fixedTime: 18_000, fogStart: 10, fogEnd: 96, hasSkyLight: false })
+++    expect(resolveBiomeSky({ name: 'crimson_forest', attributes: { 'minecraft:visual/fog_color': '#330303' } }, nether).fog).toBe(0x33_03_03)
+++
+++    const overworld = resolveDimensionSky('overworld', {
+++      timelines: '#minecraft:in_overworld',
+++      attributes: { 'minecraft:visual/fog_color': '#c0d8ff', 'minecraft:visual/sky_color': '#78a7ff' }
+++    })
+++    expect(overworld.skybox).toBe('overworld')
+++    const paleGarden = resolveBiomeSky(
+++      {
+++        name: 'pale_garden',
+++        has_precipitation: 1,
+++        attributes: { 'minecraft:visual/sky_color': '#b9b9b9', 'minecraft:visual/fog_color': '#817770', 'minecraft:visual/water_fog_color': '#556980' }
+++      },
+++      overworld
+++    )
+++    expect(paleGarden).toEqual({ sky: 0xb9_b9_b9, fog: 0x81_77_70, waterFog: 0x55_69_80, waterFogEndScale: 1, precipitation: true })
+++    // a biome without fog colour takes the dimension's
+++    const swamp = resolveBiomeSky(
+++      {
+++        name: 'swamp',
+++        attributes: {
+++          'minecraft:visual/sky_color': 7_907_327,
+++          'minecraft:visual/water_fog_end_distance': { modifier: 'multiply', argument: 0.85 }
+++        }
+++      },
+++      overworld
+++    )
+++    expect(swamp).toMatchObject({ sky: 0x78_a7_ff, fog: 0xc0_d8_ff, waterFog: 0x05_05_33, waterFogEndScale: 0.85 })
+++    expect(resolveBiomeSky({ name: 'the_end' }, resolveDimensionSky('the_end', { skybox: 'end', attributes: { 'minecraft:visual/fog_color': '#181318' } })).fog).toBe(
+++      0x18_13_18
+++    )
+++  })
+++
+++  it('reads 1.16-1.21.10 effects and falls back to vanilla values', () => {
+++    const end = resolveDimensionSky('the_end', { effects: 'minecraft:the_end', fixed_time: [0, 6000], has_skylight: 0 })
+++    expect(end).toMatchObject({ skybox: 'end', fixedTime: 6000, attributes: false })
+++    // the End's sky effects darken its biomes' fog
+++    expect(resolveBiomeSky({ name: 'the_end', effects: { sky_color: 0, fog_color: 0xa0_80_a0 } }, end).fog).toBe(0x18_13_18)
+++
+++    const nether = resolveDimensionSky('the_nether', { effects: 'minecraft:the_nether', fixed_time: 18_000 })
+++    expect(nether).toMatchObject({ skybox: 'none', cardinalLight: 'nether' })
+++    // the single player's codec: sky colour only
+++    expect(resolveBiomeSky({ name: 'soul_sand_valley', effects: { sky_color: 7_254_527 } }, nether).fog).toBe(0x1b_47_45)
+++    const plains = resolveBiomeSky({ name: 'plains', color: 7_907_327, temperature: 0.8, precipitation: 'rain' }, resolveDimensionSky('overworld', undefined))
+++    expect(plains).toEqual({ sky: 7_907_327, fog: 0xc0_d8_ff, waterFog: 0x05_05_33, waterFogEndScale: 1, precipitation: true })
+++    // minecraft-data up to 1.21.1 (a 1.12.2 server: no registry): `color` is the map colour, never the sky
+++    expect(resolveBiomeSky({ name: 'plains', color: 9_286_496, temperature: 0.8 }, resolveDimensionSky('overworld', undefined)).sky).toBe(0x78_a7_ff)
+++    // flat worlds: no dark disc above the bottom, the void darkness right under it
+++    expect(resolveDimensionSky('overworld', undefined, { isFlat: true, minY: -64 })).toMatchObject({ horizonHeight: -64, voidDarknessRange: 1 })
+++  })
+++
+++  it('blends the biome grid around the camera', () => {
+++    const a = { sky: 0xff_00_00, fog: 0x00_00_00, waterFog: 0, waterFogEndScale: 1, precipitation: true }
+++    const b = { sky: 0x00_00_ff, fog: 0xff_ff_ff, waterFog: 0, waterFogEndScale: 1, precipitation: true }
+++    expect(blendBiomeColors(100, 64, 100, () => a)).toEqual({ sky: 0xff_00_00, fog: 0 })
+++    // on the border (x = 0) half of the weight is each side's
+++    const half = blendBiomeColors(0, 64, 0, qx => (qx < 0 ? a : b))
+++    expect(half.sky).toBe(0x80_00_80)
+++  })
+++})
++diff --git a/src/lib/skyEnvironment.ts b/src/lib/skyEnvironment.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a5b4704f6
++--- /dev/null
+++++ b/src/lib/skyEnvironment.ts
++@@ -0,0 +1,307 @@
+++//@ts-nocheck
+++/**
+++ * Sky, fog and water fog colours of the dimension and the biomes around the camera, as the vanilla client resolves them.
+++ *
+++ * Servers describe them three ways:
+++ * - 26.x: environment attributes (`minecraft:visual/sky_color`, `fog_color`, `water_fog_color`, `fog_start_distance`...) on the
+++ *   dimension type, overridden by the biome's, colours as '#rrggbb' (or ints);
+++ * - 1.16.2-1.21.10: the biome's `effects` (sky_color, fog_color, water_fog_color as ints) and the dimension type's `effects`
+++ *   ('minecraft:overworld' | 'minecraft:the_nether' | 'minecraft:the_end') choosing the sky;
+++ * - servers before 1.16.2 (no registry: minecraft-data's static biomes) and entries without some of these fields: the vanilla
+++ *   values below, by biome and dimension name, the sky from the biome's temperature.
+++ * Everything here is plain data (structured-clone safe: it crosses to the off-thread renderer).
+++ */
+++
+++export type SkyboxKind = 'overworld' | 'none' | 'end'
+++
+++export interface DimensionSky {
+++  /** dimension type name without the namespace */
+++  name: string
+++  /** vanilla `DimensionType.skybox`: the overworld's sky, none (Nether: fog colour only) or the End's box */
+++  skybox: SkyboxKind
+++  cardinalLight: 'default' | 'nether'
+++  /** time of day the sky shows in a fixed-time dimension (Nether 18000, End 6000), else null */
+++  fixedTime: number | null
+++  hasSkyLight: boolean
+++  /** the server uses 26.x environment attributes */
+++  attributes: boolean
+++  /** 26.x dimension attributes, null when absent */
+++  skyColor: number | null
+++  fogColor: number | null
+++  fogStart: number | null
+++  fogEnd: number | null
+++  /** world Y under which the dark disc is drawn below the horizon (63, the bottom on a flat world) */
+++  horizonHeight: number
+++  /** vanilla `voidDarknessOnsetRange`: the fog darkens over this many blocks under the bottom of the world (1 on a flat world) */
+++  voidDarknessRange: number
+++  minY: number
+++}
+++
+++export interface BiomeSky {
+++  /** 0xRRGGBB */
+++  sky: number
+++  fog: number
+++  waterFog: number
+++  /** vanilla `has_closer_water_fog` (swamps): 0.85, else 1 */
+++  waterFogEndScale: number
+++  precipitation: boolean
+++}
+++
+++export const DEFAULT_SKY_COLOR = 0x78_a7_ff
+++export const DEFAULT_FOG_COLOR = 0xc0_d8_ff
+++export const DEFAULT_WATER_FOG_COLOR = 0x05_05_33
+++/** End biomes' fog colour before 26.x; the End's sky effects scale it by 0.15. */
+++const LEGACY_END_FOG_COLOR = 0xa0_80_a0
+++
+++/** Vanilla biome colours that differ from the defaults, for servers that do not send them. */
+++const FOG_BY_BIOME: Record<string, number> = {
+++  nether_wastes: 0x33_08_08,
+++  crimson_forest: 0x33_03_03,
+++  warped_forest: 0x1a_05_1a,
+++  soul_sand_valley: 0x1b_47_45,
+++  basalt_deltas: 0x68_5f_70,
+++  pale_garden: 0x81_77_70
+++}
+++const WATER_FOG_BY_BIOME: Record<string, number> = {
+++  swamp: 0x23_23_17,
+++  mangrove_swamp: 0x4d_7a_60,
+++  lukewarm_ocean: 0x04_16_33,
+++  deep_lukewarm_ocean: 0x04_16_33,
+++  warm_ocean: 0x04_1f_33,
+++  cherry_grove: 0x5d_b7_ef,
+++  pale_garden: 0x55_69_80
+++}
+++const CLOSER_WATER_FOG = new Set(['swamp', 'mangrove_swamp'])
+++const SKY_BY_BIOME: Record<string, number> = {
+++  pale_garden: 0xb9_b9_b9
+++}
+++
+++const stripNamespace = (name: unknown) => (typeof name === 'string' ? name.replace(/^minecraft:/, '') : '')
+++
+++/** A colour as servers send it: an int, '#rrggbb' / '#aarrggbb' (alpha dropped), [r, g, b] floats, or a 26.x override modifier. */
+++export function parseColor(value: any): number | null {
+++  if (value === undefined || value === null) return null
+++  if (typeof value === 'number' && Number.isFinite(value)) return value & 0xff_ff_ff
+++  if (typeof value === 'bigint') return Number(value & 0xff_ff_ffn)
+++  if (typeof value === 'string') {
+++    const hex = value.trim().replace(/^#/, '')
+++    if (!/^[\da-f]{6}([\da-f]{2})?$/i.test(hex)) return null
+++    return Number.parseInt(hex.slice(-6), 16)
+++  }
+++  if (Array.isArray(value) && value.length >= 3 && value.every(v => typeof v === 'number')) {
+++    const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+++    return (c(value[0]) << 16) | (c(value[1]) << 8) | c(value[2])
+++  }
+++  if (typeof value === 'object' && 'argument' in value && (value.modifier === undefined || value.modifier === 'override')) {
+++    return parseColor(value.argument)
+++  }
+++  return null
+++}
+++
+++function parseNumber(value: any): number | null {
+++  if (typeof value === 'number' && Number.isFinite(value)) return value
+++  if (typeof value === 'bigint') return Number(value)
+++  // prismarine-nbt longs: [high, low]
+++  if (Array.isArray(value) && value.length === 2 && value.every(v => typeof v === 'number')) return value[0] * 2 ** 32 + (value[1] >>> 0)
+++  if (value && typeof value === 'object' && 'argument' in value && (value.modifier === undefined || value.modifier === 'override')) {
+++    return parseNumber(value.argument)
+++  }
+++  return null
+++}
+++
+++const visual = (attributes: any, key: string) => attributes?.[`minecraft:visual/${key}`] ?? attributes?.[`visual/${key}`]
+++
+++/**
+++ * The sky of a dimension type. `element` is its registry entry (NBT simplified: 26.x, or 1.16.2+ with `effects`); without one, the
+++ * vanilla dimension of that name.
+++ */
+++export function resolveDimensionSky(name: string, element: any, world: { isFlat?: boolean; minY?: number } = {}): DimensionSky {
+++  const dimName = stripNamespace(name) || 'overworld'
+++  const minY = Number.isFinite(world.minY) ? world.minY! : (parseNumber(element?.min_y) ?? 0)
+++  const byName: SkyboxKind = dimName === 'the_nether' ? 'none' : dimName === 'the_end' ? 'end' : 'overworld'
+++  const effects = typeof element?.effects === 'string' ? stripNamespace(element.effects) : undefined
+++  const attributes = element?.attributes && typeof element.attributes === 'object' ? element.attributes : undefined
+++
+++  let skybox: SkyboxKind = byName
+++  if (typeof element?.skybox === 'string') {
+++    const s = stripNamespace(element.skybox)
+++    skybox = s === 'none' || s === 'end' ? s : 'overworld'
+++  } else if (effects) {
+++    skybox = effects === 'the_nether' ? 'none' : effects === 'the_end' ? 'end' : 'overworld'
+++  } else if (element && (attributes || 'timelines' in element || 'default_clock' in element)) {
+++    // 26.x leaves out the default skybox
+++    skybox = 'overworld'
+++  }
+++
+++  let cardinalLight: 'default' | 'nether' = skybox === 'none' && !element ? 'nether' : 'default'
+++  if (typeof element?.cardinal_light === 'string') cardinalLight = stripNamespace(element.cardinal_light) === 'nether' ? 'nether' : 'default'
+++  else if (effects) cardinalLight = effects === 'the_nether' ? 'nether' : 'default'
+++  else if (!element) cardinalLight = dimName === 'the_nether' ? 'nether' : 'default'
+++
+++  // 1.16-1.21.10 give the time (a long), 26.x only says it is fixed
+++  let fixedTime = parseNumber(element?.fixed_time)
+++  if (fixedTime === null && (element?.has_fixed_time === true || element?.has_fixed_time === 1)) fixedTime = skybox === 'none' ? 18_000 : 6000
+++  if (fixedTime === null && !element && byName !== 'overworld') fixedTime = byName === 'none' ? 18_000 : 6000
+++
+++  const hasSkyLightRaw = element?.has_skylight
+++  const hasSkyLight = hasSkyLightRaw === undefined ? dimName !== 'the_nether' : hasSkyLightRaw === true || hasSkyLightRaw === 1
+++
+++  return {
+++    name: dimName,
+++    skybox,
+++    cardinalLight,
+++    fixedTime,
+++    hasSkyLight,
+++    attributes: !!attributes,
+++    skyColor: parseColor(visual(attributes, 'sky_color')),
+++    fogColor: parseColor(visual(attributes, 'fog_color')),
+++    fogStart: parseNumber(visual(attributes, 'fog_start_distance')),
+++    fogEnd: parseNumber(visual(attributes, 'fog_end_distance')),
+++    horizonHeight: world.isFlat ? minY : 63,
+++    voidDarknessRange: world.isFlat ? 1 : 32,
+++    minY
+++  }
+++}
+++
+++/** Vanilla `OverworldBiomeBuilder.calculateSkyColor`: the sky of a biome from its temperature. */
+++export function skyColorFromTemperature(temperature: number): number {
+++  const t = Math.max(-1, Math.min(1, temperature / 3))
+++  return hsvToRgb(0.622_222_24 - t * 0.05, 0.5 + t * 0.1, 1)
+++}
+++
+++function hsvToRgb(hue: number, saturation: number, value: number): number {
+++  const i = Math.floor(hue * 6) % 6
+++  const f = hue * 6 - Math.floor(hue * 6)
+++  const p = value * (1 - saturation)
+++  const q = value * (1 - f * saturation)
+++  const t = value * (1 - (1 - f) * saturation)
+++  const [r, g, b] = [
+++    [value, t, p],
+++    [q, value, p],
+++    [p, value, t],
+++    [p, q, value],
+++    [t, p, value],
+++    [value, p, q]
+++  ][(i + 6) % 6]!
+++  const c = (v: number) => Math.max(0, Math.min(255, Math.trunc(v * 255)))
+++  return (c(r) << 16) | (c(g) << 8) | c(b)
+++}
+++
+++function defaultFog(biomeName: string, dim: DimensionSky): number {
+++  if (dim.fogColor !== null) return dim.fogColor
+++  if (FOG_BY_BIOME[biomeName] !== undefined) return FOG_BY_BIOME[biomeName]
+++  if (dim.skybox === 'none') return FOG_BY_BIOME.nether_wastes
+++  if (dim.skybox === 'end') return dim.attributes ? 0x18_13_18 : LEGACY_END_FOG_COLOR
+++  return DEFAULT_FOG_COLOR
+++}
+++
+++/**
+++ * Colours of one biome in a dimension. `element` is `bot.registry.biomes[id]`: the server's registry entry (26.x `attributes`,
+++ * or `effects`), else minecraft-data's static entry (servers before 1.16.2: its `name` and `temperature`).
+++ */
+++export function resolveBiomeSky(element: any, dim: DimensionSky): BiomeSky {
+++  const biomeName = stripNamespace(element?.name)
+++  const attributes = element?.attributes && typeof element.attributes === 'object' ? element.attributes : undefined
+++  const effects = element?.effects && typeof element.effects === 'object' ? element.effects : undefined
+++  const precipitation =
+++    element?.has_precipitation !== undefined
+++      ? element.has_precipitation === true || element.has_precipitation === 1
+++      : element?.precipitation !== undefined
+++        ? element.precipitation !== 'none'
+++        : dim.skybox === 'overworld'
+++
+++  if (attributes || dim.attributes) {
+++    // 26.x: the biome's attribute, else the dimension's, else the attribute's default
+++    const waterFogEnd = visual(attributes, 'water_fog_end_distance')
+++    return {
+++      sky: parseColor(visual(attributes, 'sky_color')) ?? dim.skyColor ?? (dim.skybox === 'overworld' ? DEFAULT_SKY_COLOR : 0),
+++      fog: parseColor(visual(attributes, 'fog_color')) ?? defaultFog(biomeName, dim),
+++      waterFog: parseColor(visual(attributes, 'water_fog_color')) ?? DEFAULT_WATER_FOG_COLOR,
+++      waterFogEndScale:
+++        waterFogEnd && typeof waterFogEnd === 'object' && waterFogEnd.modifier === 'multiply' && typeof waterFogEnd.argument === 'number'
+++          ? waterFogEnd.argument
+++          : 1,
+++      precipitation
+++    }
+++  }
+++
+++  const temperature = typeof element?.temperature === 'number' ? element.temperature : 0.8
+++  // (not minecraft-data's `color`: up to 1.21.1 it is the biome's map colour, the sky colour only from 1.21.3 on; vanilla derives
+++  // the sky from the temperature, which gives that later `color` for every biome but the pale garden)
+++  const sky =
+++    parseColor(effects?.sky_color) ??
+++    SKY_BY_BIOME[biomeName] ??
+++    (dim.skybox === 'overworld' ? skyColorFromTemperature(temperature) : 0)
+++  let fog = parseColor(effects?.fog_color) ?? defaultFog(biomeName, dim)
+++  // the End's sky effects darken its biomes' fog (vanilla EndEffects.getBrightnessDependentFogColor)
+++  if (dim.skybox === 'end' && !dim.attributes) fog = scaleColor(fog, 0.15)
+++  return {
+++    sky,
+++    fog,
+++    waterFog: parseColor(effects?.water_fog_color) ?? WATER_FOG_BY_BIOME[biomeName] ?? DEFAULT_WATER_FOG_COLOR,
+++    waterFogEndScale: CLOSER_WATER_FOG.has(biomeName) ? 0.85 : 1,
+++    precipitation
+++  }
+++}
+++
+++/** The dimension's colours where no biome is known (unloaded chunk, unknown id). */
+++export function defaultBiomeSky(dim: DimensionSky): BiomeSky {
+++  return resolveBiomeSky(undefined, dim)
+++}
+++
+++export function scaleColor(color: number, k: number): number {
+++  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)))
+++  return (c((color >> 16) & 0xff) << 16) | (c((color >> 8) & 0xff) << 8) | c(color & 0xff)
+++}
+++
+++/** Vanilla `CubicSampler.GAUSSIAN_SAMPLE_KERNEL` */
+++const KERNEL = [0, 1, 4, 6, 4, 1, 0]
+++
+++/**
+++ * Vanilla `CubicSampler.gaussianSampleVec3` over the biome grid (4-block cells) around a camera position: the sky and fog colours
+++ * blend over ~10 blocks at a biome border. `sample(qx, qy, qz)` gives the cell's colours (cell = block >> 2).
+++ */
+++export function blendBiomeColors(
+++  x: number,
+++  y: number,
+++  z: number,
+++  sample: (qx: number, qy: number, qz: number) => BiomeSky
+++): { sky: number; fog: number } {
+++  const sx = (x - 2) * 0.25
+++  const sy = (y - 2) * 0.25
+++  const sz = (z - 2) * 0.25
+++  const ix = Math.floor(sx)
+++  const iy = Math.floor(sy)
+++  const iz = Math.floor(sz)
+++  const fx = sx - ix
+++  const fy = sy - iy
+++  const fz = sz - iz
+++  let total = 0
+++  let skyR = 0
+++  let skyG = 0
+++  let skyB = 0
+++  let fogR = 0
+++  let fogG = 0
+++  let fogB = 0
+++  for (let a = 0; a < 6; a++) {
+++    const wx = KERNEL[a + 1]! + (KERNEL[a]! - KERNEL[a + 1]!) * fx
+++    for (let b = 0; b < 6; b++) {
+++      const wy = KERNEL[b + 1]! + (KERNEL[b]! - KERNEL[b + 1]!) * fy
+++      for (let c = 0; c < 6; c++) {
+++        const w = wx * wy * (KERNEL[c + 1]! + (KERNEL[c]! - KERNEL[c + 1]!) * fz)
+++        if (w === 0) continue
+++        const s = sample(ix - 2 + a, iy - 2 + b, iz - 2 + c)
+++        total += w
+++        skyR += ((s.sky >> 16) & 0xff) * w
+++        skyG += ((s.sky >> 8) & 0xff) * w
+++        skyB += (s.sky & 0xff) * w
+++        fogR += ((s.fog >> 16) & 0xff) * w
+++        fogG += ((s.fog >> 8) & 0xff) * w
+++        fogB += (s.fog & 0xff) * w
+++      }
+++    }
+++  }
+++  const pack = (r: number, g: number, b: number) =>
+++    (Math.round(r / total) << 16) | (Math.round(g / total) << 8) | Math.round(b / total)
+++  return { sky: pack(skyR, skyG, skyB), fog: pack(fogR, fogG, fogB) }
+++}
+ diff --git a/src/lib/spiral.ts b/src/lib/spiral.ts
+ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1dfa691340 100644
+ --- a/src/lib/spiral.ts
+@@ -113,6 +532,1589 @@ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1d
+        matrix.push([x, y])
+      }
+  
++diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
++index 10604906d13c1c71536881c5052f2de09f7ff802..ab49b2ceba2cfeb1ab64df65157eeb69a93bee1e 100644
++--- a/src/playerState/playerState.ts
+++++ b/src/playerState/playerState.ts
++@@ -57,6 +57,8 @@ export const getInitialPlayerState = () =>
++     onlineMode: false,
++     /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
++     cardinalLight: 'default' as string,
+++    /** The dimension's sky and fog (lib/skyEnvironment.ts), from login/respawn and the dimension type registry */
+++    skyEnvironment: undefined as import('../lib/skyEnvironment').DimensionSky | undefined,
++     lightingDisabled: false,
++     shouldHideHand: false,
++     heldItemMain: undefined as HandItemBlock | undefined,
++diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..de8a4aa08814565e291d7a7cf9d27766b727e021 100644
++--- a/src/three/modules/clouds.ts
+++++ b/src/three/modules/clouds.ts
++@@ -100,7 +100,8 @@ export class CloudsModule implements RendererModuleController {
++ 
++   autoEnableCheck(): boolean {
++     const cfg = this.worldRenderer.worldRendererConfig
++-    return cfg.clouds && cfg.cardinalLight !== 'nether'
+++    // no clouds in the Nether nor the End (vanilla: their dimensions have no cloud height)
+++    return cfg.clouds && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
++   }
++ 
++   updateTimeOfDay(time: number): void {
++diff --git a/src/three/modules/index.ts b/src/three/modules/index.ts
++index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..cd3951d4e9f27c8857ff7802b0d163e8e04cde1b 100644
++--- a/src/three/modules/index.ts
+++++ b/src/three/modules/index.ts
++@@ -5,12 +5,14 @@ import { cloudsManifest } from './clouds'
++ import { rainManifest } from './rain'
++ import { starfieldManifest } from './starfield'
++ import { sunMoonManifest } from './sunMoon'
+++import { sunriseGlowManifest } from './sunriseGlow'
++ import { wavingGrassManifest } from './wavingGrass'
++ import { sunShadowsManifest } from './sunShadows'
++ 
++ export const BUILTIN_MODULES = {
++   starfield: starfieldManifest,
++   sunMoon: sunMoonManifest,
+++  sunriseGlow: sunriseGlowManifest,
++   clouds: cloudsManifest,
++   rain: rainManifest,
++   cameraBobbing: cameraBobbingManifest,
++diff --git a/src/three/modules/starfield.ts b/src/three/modules/starfield.ts
++index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac804b2e0a 100644
++--- a/src/three/modules/starfield.ts
+++++ b/src/three/modules/starfield.ts
++@@ -2,56 +2,96 @@
++ import * as THREE from 'three'
++ import type { WorldRendererThree } from '../worldRendererThree'
++ import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
+++import { SKY_RENDER_ORDER } from '../skyboxRenderer'
++ 
++-// Get Three.js revision as integer
++-const threeVersion = parseInt(THREE.REVISION.replaceAll(/\D+/g, ''), 10)
++-
++-class StarfieldMaterial extends THREE.ShaderMaterial {
++-  constructor() {
++-    super({
++-      uniforms: { time: { value: 0 } },
++-      vertexShader: /* glsl */ `
++-        uniform float time;
++-        attribute float size;
++-        varying vec3 vColor;
++-        attribute vec3 color;
++-        void main() {
++-          vColor = color;
++-          vec4 mvPosition = modelViewMatrix * vec4(position, 0.5);
++-          gl_PointSize = 0.7 * size * (30.0 / -mvPosition.z) * (3.0 + sin(time + 100.0));
++-          gl_Position = projectionMatrix * mvPosition;
++-        }`,
++-      fragmentShader: /* glsl */ `
++-        uniform sampler2D pointTexture;
++-        varying vec3 vColor;
++-        void main() {
++-          gl_FragColor = vec4(vColor, 1.0);
++-
++-          #include <tonemapping_fragment>
++-          #include <${threeVersion >= 154 ? 'colorspace_fragment' : 'encodings_fragment'}>
++-        }`
++-    })
+++/** Java's `java.util.Random` / Minecraft's `LegacyRandomSource`: the 48-bit LCG, so the stars are vanilla's. */
+++class LegacyRandom {
+++  private seed: bigint
+++
+++  constructor(seed: number) {
+++    this.seed = (BigInt(seed) ^ 0x5_de_ec_e6_6dn) & ((1n << 48n) - 1n)
+++  }
+++
+++  private next(bits: number): number {
+++    this.seed = (this.seed * 0x5_de_ec_e6_6dn + 0xbn) & ((1n << 48n) - 1n)
+++    return Number(BigInt.asIntN(32, this.seed >> BigInt(48 - bits)))
+++  }
+++
+++  nextFloat(): number {
+++    return this.next(24) / (1 << 24)
+++  }
+++
+++  nextDouble(): number {
+++    return (this.next(26) * 2 ** 27 + this.next(27)) * 2 ** -53
++   }
++ }
++ 
+++/**
+++ * vanilla `SkyRenderer.buildStars`: seed 10842, 1500 tries, the points inside the unit ball pushed out to 100 blocks, each a
+++ * square of 0.15-0.25 facing the camera with a random roll.
+++ */
+++export function buildVanillaStars(): THREE.BufferGeometry {
+++  const random = new LegacyRandom(10_842)
+++  const positions: number[] = []
+++  const index: number[] = []
+++  const dir = new THREE.Vector3()
+++  const basis = new THREE.Matrix4()
+++  const roll = new THREE.Matrix4()
+++  const corner = new THREE.Vector3()
+++  const up = new THREE.Vector3(0, 1, 0)
+++  const origin = new THREE.Vector3()
+++  for (let i = 0; i < 1500; i++) {
+++    const x = random.nextFloat() * 2 - 1
+++    const y = random.nextFloat() * 2 - 1
+++    const z = random.nextFloat() * 2 - 1
+++    const size = 0.15 + random.nextFloat() * 0.1
+++    const lengthSq = x * x + y * y + z * z
+++    if (lengthSq <= 0.010_000_001 || lengthSq >= 1) continue
+++    dir.set(x, y, z).normalize().multiplyScalar(100)
+++    const rollAngle = random.nextDouble() * Math.PI * 2
+++    // JOML rotateTowards(-dir, up): local +Z toward the camera, then the roll about it
+++    basis.lookAt(origin, dir, up)
+++    roll.makeRotationZ(-rollAngle)
+++    basis.multiply(roll)
+++    const base = positions.length / 3
+++    for (const [cx, cy] of [
+++      [size, -size],
+++      [size, size],
+++      [-size, size],
+++      [-size, -size]
+++    ]) {
+++      corner.set(cx!, cy!, 0).applyMatrix4(basis).add(dir)
+++      positions.push(corner.x, corner.y, corner.z)
+++    }
+++    index.push(base, base + 1, base + 2, base, base + 2, base + 3)
+++  }
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+++  geometry.setIndex(index)
+++  return geometry
+++}
+++
+++/**
+++ * Vanilla stars: the fixed starfield turning with the sun, fading in at dusk and out at dawn (getStarBrightness) and with the rain,
+++ * overworld only, drawn with the sky before the terrain; the "Starfield" option turns them off.
+++ */
++ export class StarfieldModule implements RendererModuleController {
++-  private points?: THREE.Points
++-  private timer = new THREE.Timer()
+++  private pivot?: THREE.Group
+++  private stars?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
++   private enabled = false
++-  private currentTime?: number
++ 
++   constructor(private readonly worldRenderer: WorldRendererThree) {}
++ 
++   enable(): void {
++     if (this.enabled) return
++     this.enabled = true
++-    this.updateVisibility()
+++    this.update()
++   }
++ 
++   disable(): void {
++     if (!this.enabled) return
++     this.enabled = false
++-    this.removeStars()
+++    if (this.pivot) this.pivot.visible = false
++   }
++ 
++   toggle(): boolean {
++@@ -63,109 +103,76 @@ export class StarfieldModule implements RendererModuleController {
++     return this.enabled
++   }
++ 
++-  enablementCheck?: () => boolean = () => {
++-    if (!this.currentTime) return false
++-    const nightTime = 13_500
++-    const morningStart = 23_000
++-    return this.currentTime > nightTime && this.currentTime < morningStart
+++  autoEnableCheck(): boolean {
+++    const cfg = this.worldRenderer.worldRendererConfig
+++    return cfg.starfield !== false && cfg.defaultSkybox && (cfg.skybox ?? 'overworld') === 'overworld'
++   }
++ 
++   render?: (deltaTime: number) => void = () => {
++-    if (!this.points) return
++-    this.points.position.set(0, 0, 0)
++-
++-    const material = this.points.material as StarfieldMaterial
++-    this.timer.update(performance.now())
++-    material.uniforms.time.value = this.timer.getElapsed() * 0.2
+++    this.update()
++   }
++ 
++-  /**
++-   * Update visibility based on time of day (0-24000 Minecraft ticks).
++-   */
++-  updateTimeOfDay(time: number): void {
++-    this.currentTime = time
++-    if (this.enabled) {
++-      this.updateVisibility()
++-    }
+++  updateTimeOfDay(_time: number): void {
+++    if (this.enabled) this.update()
++   }
++ 
++-  private updateVisibility(): void {
++-    if (!this.enabled) return
++-    const shouldShow = this.enablementCheck?.() ?? false
++-    if (shouldShow && !this.points) {
++-      this.createStars()
++-    } else if (!shouldShow && this.points) {
++-      this.removeStars()
++-    }
+++  private create(): void {
+++    this.pivot = new THREE.Group()
+++    this.pivot.name = 'stars'
+++    // vanilla blends the stars with (SRC_ALPHA, ONE), colour and alpha = brightness
+++    const material = new THREE.MeshBasicMaterial({
+++      color: 0xff_ff_ff,
+++      transparent: false,
+++      blending: THREE.CustomBlending,
+++      blendSrc: THREE.SrcAlphaFactor,
+++      blendDst: THREE.OneFactor,
+++      blendSrcAlpha: THREE.ZeroFactor,
+++      blendDstAlpha: THREE.OneFactor,
+++      depthTest: false,
+++      depthWrite: false,
+++      fog: false,
+++      side: THREE.DoubleSide
+++    })
+++    this.stars = new THREE.Mesh(buildVanillaStars(), material)
+++    this.stars.frustumCulled = false
+++    // with the sky, before the terrain
+++    this.stars.renderOrder = SKY_RENDER_ORDER + 3
+++    this.pivot.add(this.stars)
+++    this.worldRenderer.scene.add(this.pivot)
++   }
++ 
++-  private createStars(): void {
++-    if (this.points) return
++-
++-    const radius = 80
++-    const depth = 50
++-    const count = 7000
++-    const factor = 7
++-    const saturation = 10
++-
++-    const geometry = new THREE.BufferGeometry()
++-
++-    const genStar = (r: number): THREE.Vector3 =>
++-      new THREE.Vector3().setFromSpherical(new THREE.Spherical(r, Math.acos(1 - Math.random() * 2), Math.random() * 2 * Math.PI))
++-
++-    const positions: number[] = []
++-    const colors: number[] = []
++-    const sizes = Array.from({ length: count }, () => (0.5 + 0.5 * Math.random()) * factor)
++-    const color = new THREE.Color()
++-    let r = radius + depth
++-    const increment = depth / count
++-
++-    for (let i = 0; i < count; i++) {
++-      r -= increment * Math.random()
++-      positions.push(...genStar(r).toArray())
++-      color.setHSL(i / count, saturation, 0.9)
++-      colors.push(color.r, color.g, color.b)
+++  private update(): void {
+++    if (!this.enabled) return
+++    const sky = this.worldRenderer.skyboxRenderer
+++    if (!sky) return
+++    const brightness = sky.starBrightness
+++    if (brightness <= 0 || !sky.skyGroup.visible) {
+++      if (this.pivot) this.pivot.visible = false
+++      return
++     }
++-
++-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
++-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
++-    geometry.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1))
++-
++-    const material = new StarfieldMaterial()
++-    material.blending = THREE.AdditiveBlending
++-    // depthTest=true so opaque blocks in front correctly occlude stars (was false, which
++-    // made them additively visible THROUGH every opaque mesh — most visible against the
++-    // new shader-cube path which renders in the opaque queue). depthWrite=false keeps
++-    // stars from clobbering the depth buffer for any transparent meshes drawn after
++-    // them in the same pass (clouds, foliage cutouts, particles…).
++-    material.depthTest = true
++-    material.depthWrite = false
++-    material.transparent = true
++-
++-    this.points = new THREE.Points(geometry, material)
++-    // renderOrder=-1 keeps stars at the FRONT of the transparent queue, so any
++-    // transparent foreground (leaves, glass, water) still composites on top of them.
++-    this.points.renderOrder = -1
++-    this.worldRenderer.scene.add(this.points)
+++    if (!this.pivot) this.create()
+++    const pivot = this.pivot!
+++    pivot.visible = true
+++    pivot.position.copy(sky.skyGroup.position)
+++    // vanilla's sky pose: Y by -90°, then X by the celestial angle
+++    pivot.rotation.set(sky.celestialAngle * Math.PI * 2, -Math.PI / 2, 0, 'YXZ')
+++    const material = this.stars!.material
+++    material.color.setScalar(brightness)
+++    material.opacity = brightness
++   }
++ 
++   dispose(): void {
++-    this.removeStars()
++-  }
++-
++-  private removeStars(): void {
++-    if (!this.points) return
++-
++-    this.points.geometry.dispose()
++-    ;(this.points.material as THREE.Material).dispose()
++-    this.worldRenderer.scene.remove(this.points)
++-    this.points = undefined
+++    if (!this.pivot) return
+++    this.worldRenderer.scene.remove(this.pivot)
+++    this.stars?.geometry.dispose()
+++    this.stars?.material.dispose()
+++    this.pivot = undefined
+++    this.stars = undefined
++   }
++ }
++ 
++ export const starfieldManifest: RendererModuleManifest = {
++   id: 'starfield',
++   controller: StarfieldModule,
++-  enabledDefault: true,
++-  cannotBeDisabled: true
+++  enabledDefault: true
++ }
++diff --git a/src/three/modules/sunMoon.ts b/src/three/modules/sunMoon.ts
++index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..44953d14a88a900ab46c0b71d41391143e027a73 100644
++--- a/src/three/modules/sunMoon.ts
+++++ b/src/three/modules/sunMoon.ts
++@@ -69,7 +69,8 @@ export class SunMoonModule implements RendererModuleController {
++ 
++   autoEnableCheck(): boolean {
++     const cfg = this.worldRenderer.worldRendererConfig
++-    return cfg.defaultSkybox && cfg.cardinalLight !== 'nether'
+++    // vanilla draws them in the overworld's sky only (not in the Nether nor the End)
+++    return cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
++   }
++ 
++   updateTimeOfDay(time: number): void {
++diff --git a/src/three/modules/sunShadows.ts b/src/three/modules/sunShadows.ts
++index d9db1e242bdfe905f799b5c1db641084042fcb0f..cddc54161be071344460ed10dbdae8a9989b418f 100644
++--- a/src/three/modules/sunShadows.ts
+++++ b/src/three/modules/sunShadows.ts
++@@ -104,7 +104,7 @@ export class SunShadowsModule implements RendererModuleController {
++     effects.setSunShadows(mode)
++ 
++     const cfg = this.worldRenderer.worldRendererConfig
++-    const hasSun = cfg.defaultSkybox && cfg.cardinalLight !== 'nether'
+++    const hasSun = cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
++     sunDirectionFromTime(this.timeOfDay.get(now), this.sunDir)
++     const strength = hasSun ? sunShadowStrength(this.sunDir.y) : 0
++     const params = effects.uniforms.u_shadowParams.value
++diff --git a/src/three/modules/sunriseGlow.ts b/src/three/modules/sunriseGlow.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..7c1f3809225a12c0b2c85efce97c2696fc756652
++--- /dev/null
+++++ b/src/three/modules/sunriseGlow.ts
++@@ -0,0 +1,140 @@
+++//@ts-nocheck
+++import * as THREE from 'three'
+++import type { WorldRendererThree } from '../worldRendererThree'
+++import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
+++import { SKY_RENDER_ORDER } from '../skyboxRenderer'
+++
+++const RING = 16
+++
+++/**
+++ * Vanilla `SkyRenderer.renderSunriseAndSunset`: at dawn and dusk a fan glows at the horizon on the sun's side, its centre 100 blocks
+++ * away with the sunrise colour, fading to nothing toward a ring of radius 120 tilted up by 40 × alpha. Overworld only, drawn with
+++ * the sky before the terrain. The colour and alpha come from the SkyboxRenderer (it also tints the fog with them).
+++ */
+++export class SunriseGlowModule implements RendererModuleController {
+++  private mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+++  private enabled = false
+++  private builtAlpha = -1
+++  private builtWest: boolean | undefined
+++  private readonly pose = new THREE.Matrix4()
+++  private readonly tmp = new THREE.Matrix4()
+++  private readonly vertex = new THREE.Vector3()
+++
+++  constructor(private readonly worldRenderer: WorldRendererThree) {}
+++
+++  enable(): void {
+++    if (this.enabled) return
+++    this.enabled = true
+++    this.update()
+++  }
+++
+++  disable(): void {
+++    if (!this.enabled) return
+++    this.enabled = false
+++    if (this.mesh) this.mesh.visible = false
+++  }
+++
+++  autoEnableCheck(): boolean {
+++    const cfg = this.worldRenderer.worldRendererConfig
+++    return cfg.defaultSkybox && (cfg.skybox ?? 'overworld') === 'overworld'
+++  }
+++
+++  render?: (deltaTime: number) => void = () => {
+++    this.update()
+++  }
+++
+++  updateTimeOfDay(_time: number): void {
+++    if (this.enabled) this.update()
+++  }
+++
+++  private create(): void {
+++    const geometry = new THREE.BufferGeometry()
+++    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((RING + 2) * 3), 3))
+++    geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array((RING + 2) * 4), 4))
+++    const index: number[] = []
+++    for (let k = 1; k <= RING; k++) index.push(0, k, k + 1)
+++    geometry.setIndex(index)
+++    const material = new THREE.MeshBasicMaterial({
+++      vertexColors: true,
+++      transparent: false,
+++      blending: THREE.CustomBlending,
+++      blendSrc: THREE.SrcAlphaFactor,
+++      blendDst: THREE.OneMinusSrcAlphaFactor,
+++      blendSrcAlpha: THREE.ZeroFactor,
+++      blendDstAlpha: THREE.OneFactor,
+++      depthTest: false,
+++      depthWrite: false,
+++      fog: false,
+++      side: THREE.DoubleSide
+++    })
+++    this.mesh = new THREE.Mesh(geometry, material)
+++    this.mesh.name = 'sunrise-glow'
+++    this.mesh.frustumCulled = false
+++    // after the sky disc, before the stars and the terrain
+++    this.mesh.renderOrder = SKY_RENDER_ORDER + 2
+++    this.worldRenderer.scene.add(this.mesh)
+++  }
+++
+++  /** The fan in vanilla's pose: X by 90°, Z by 180° in the morning (sin(sunAngle) < 0), Z by 90°: the centre east at dawn, west at dusk. */
+++  private build(alpha: number, west: boolean, r: number, g: number, b: number): void {
+++    const geometry = this.mesh!.geometry
+++    const positions = geometry.attributes.position as THREE.BufferAttribute
+++    const colors = geometry.attributes.color as THREE.BufferAttribute
+++    this.pose.makeRotationX(Math.PI / 2)
+++    if (!west) this.pose.multiply(this.tmp.makeRotationZ(Math.PI))
+++    this.pose.multiply(this.tmp.makeRotationZ(Math.PI / 2))
+++    this.vertex.set(0, 100, 0).applyMatrix4(this.pose)
+++    positions.setXYZ(0, this.vertex.x, this.vertex.y, this.vertex.z)
+++    colors.setXYZW(0, r, g, b, alpha)
+++    for (let k = 0; k <= RING; k++) {
+++      const angle = (k * Math.PI * 2) / RING
+++      const s = Math.sin(angle)
+++      const c = Math.cos(angle)
+++      this.vertex.set(s * 120, c * 120, -c * 40 * alpha).applyMatrix4(this.pose)
+++      positions.setXYZ(k + 1, this.vertex.x, this.vertex.y, this.vertex.z)
+++      colors.setXYZW(k + 1, r, g, b, 0)
+++    }
+++    positions.needsUpdate = true
+++    colors.needsUpdate = true
+++    this.builtAlpha = alpha
+++    this.builtWest = west
+++  }
+++
+++  private update(): void {
+++    if (!this.enabled) return
+++    const sky = this.worldRenderer.skyboxRenderer
+++    if (!sky) return
+++    const { sunrise } = sky
+++    if (!sunrise.visible || !sky.skyGroup.visible) {
+++      if (this.mesh) this.mesh.visible = false
+++      return
+++    }
+++    if (!this.mesh) this.create()
+++    const mesh = this.mesh!
+++    mesh.visible = true
+++    mesh.position.copy(sky.skyGroup.position)
+++    const colors = mesh.geometry.attributes.color as THREE.BufferAttribute
+++    if (
+++      this.builtWest !== sunrise.west ||
+++      Math.abs(this.builtAlpha - sunrise.a) > 0.002 ||
+++      Math.abs(colors.getX(0) - sunrise.r) > 0.002 ||
+++      Math.abs(colors.getY(0) - sunrise.g) > 0.002
+++    ) {
+++      this.build(sunrise.a, sunrise.west, sunrise.r, sunrise.g, sunrise.b)
+++    }
+++  }
+++
+++  dispose(): void {
+++    if (!this.mesh) return
+++    this.worldRenderer.scene.remove(this.mesh)
+++    this.mesh.geometry.dispose()
+++    this.mesh.material.dispose()
+++    this.mesh = undefined
+++  }
+++}
+++
+++export const sunriseGlowManifest: RendererModuleManifest = {
+++  id: 'sunriseGlow',
+++  controller: SunriseGlowModule,
+++  enabledDefault: true
+++}
++diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
++index f0ada5d58d5c914715acc583b224f6144dcee14d..389f2c72894fa51a84f161faf0d150269d0fd4c8 100644
++--- a/src/three/shaders/cubeBlockShader.ts
+++++ b/src/three/shaders/cubeBlockShader.ts
++@@ -6,6 +6,7 @@ import { CUBE_SHADOW_CASTER_FRAGMENT, SUN_SHADOW_FRAGMENT_GLSL, SUN_SHADOW_VERTE
++ import { BLOCK_EMISSION_GLSL } from './blockEmissionGlsl'
++ import { COLOR_GRADING_GLSL } from '../colorGrading'
++ import { SECTION_FADE_FRAGMENT_GLSL, SECTION_FADE_VERTEX_GLSL } from './sectionFadeGlsl'
+++import { VANILLA_FOG_FRAGMENT_GLSL, VANILLA_FOG_VERTEX_GLSL } from './vanillaFogGlsl'
++ 
++ export type { BlockLightmapParams }
++ 
++@@ -113,6 +114,8 @@ out float vFragDepth;
++ // UniformsLib.fog so Three.js can auto-refresh the fog uniforms each frame.
++ #ifdef USE_FOG
++ out float vFogDepth;
+++out vec2 vFogDistances;
+++${VANILLA_FOG_VERTEX_GLSL}
++ #endif
++ 
++ // projectionMatrix / modelViewMatrix: injected by Three.js ShaderMaterial (do not redeclare)
++@@ -265,8 +268,9 @@ ${faceUvGlsl}
++ #endif
++ 
++ #ifdef USE_FOG
++-    // Mirrors three.js fog_vertex chunk: view-space depth (positive in front of camera).
+++    // view-space depth (three's fallback) and vanilla's spherical / cylindrical distances (vanillaFogGlsl.ts)
++     vFogDepth = -mvPosition.z;
+++    vFogDistances = vanillaFogDistances(mvPosition.xyz);
++ #endif
++ }
++ `
++@@ -307,6 +311,9 @@ uniform float fogDensity;
++ #else
++ uniform float fogNear;
++ uniform float fogFar;
+++uniform vec4 fogDistances;
+++in vec2 vFogDistances;
+++${VANILLA_FOG_FRAGMENT_GLSL}
++ #endif
++ #endif
++ 
++@@ -320,13 +327,13 @@ void writeLogDepth() {
++ #endif
++ }
++ 
++-// Mirrors three.js fog_fragment chunk: applied after lighting/tint on the final colour.
+++// Vanilla fog (vanillaFogGlsl.ts), applied after lighting/tint on the final colour.
++ void applyFog() {
++ #ifdef USE_FOG
++ #ifdef FOG_EXP2
++     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
++ #else
++-    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+++    float fogFactor = vanillaFogValue(vFogDistances, vFogDepth);
++ #endif
++     FragColor.rgb = mix(FragColor.rgb, fogColor, fogFactor);
++ #endif
++diff --git a/src/three/shaders/legacyBlockShader.ts b/src/three/shaders/legacyBlockShader.ts
++index fcd5d7948e687059af074cacb9424b11d3299b3a..3e8f8cb145b595c5271edbfd263f926727d4f1f2 100644
++--- a/src/three/shaders/legacyBlockShader.ts
+++++ b/src/three/shaders/legacyBlockShader.ts
++@@ -6,6 +6,7 @@ import { LEGACY_SHADOW_CASTER_FRAGMENT, LEGACY_SHADOW_NORMAL_GLSL, SUN_SHADOW_FR
++ import { BLOCK_EMISSION_GLSL } from './blockEmissionGlsl'
++ import { COLOR_GRADING_GLSL } from '../colorGrading'
++ import { SECTION_FADE_FRAGMENT_GLSL, SECTION_FADE_VERTEX_GLSL } from './sectionFadeGlsl'
+++import { VANILLA_FOG_FRAGMENT_GLSL, VANILLA_FOG_VERTEX_GLSL } from './vanillaFogGlsl'
++ 
++ export type RenderOrigin = { x: number; y: number; z: number }
++ 
++@@ -53,6 +54,8 @@ out float vFragDepth;
++ 
++ #ifdef USE_FOG
++ out float vFogDepth;
+++out vec2 vFogDistances;
+++${VANILLA_FOG_VERTEX_GLSL}
++ #endif
++ 
++ ${FOLIAGE_SWAY_GLSL}
++@@ -96,6 +99,7 @@ void main() {
++ 
++ #ifdef USE_FOG
++     vFogDepth = -mvPosition.z;
+++    vFogDistances = vanillaFogDistances(mvPosition.xyz);
++ #endif
++ }
++ `
++@@ -127,6 +131,9 @@ uniform float fogDensity;
++ #else
++ uniform float fogNear;
++ uniform float fogFar;
+++uniform vec4 fogDistances;
+++in vec2 vFogDistances;
+++${VANILLA_FOG_FRAGMENT_GLSL}
++ #endif
++ #endif
++ 
++@@ -143,7 +150,7 @@ void applyFog() {
++ #ifdef FOG_EXP2
++     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
++ #else
++-    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+++    float fogFactor = vanillaFogValue(vFogDistances, vFogDepth);
++ #endif
++     FragColor.rgb = mix(FragColor.rgb, fogColor, fogFactor);
++ #endif
++@@ -208,6 +215,8 @@ out float vFragDepth;
++ 
++ #ifdef USE_FOG
++ out float vFogDepth;
+++out vec2 vFogDistances;
+++${VANILLA_FOG_VERTEX_GLSL}
++ #endif
++ 
++ ${FOLIAGE_SWAY_GLSL}
++@@ -251,6 +260,7 @@ void main() {
++ 
++ #ifdef USE_FOG
++     vFogDepth = -mvPosition.z;
+++    vFogDistances = vanillaFogDistances(mvPosition.xyz);
++ #endif
++ }
++ `
++diff --git a/src/three/shaders/vanillaFogGlsl.ts b/src/three/shaders/vanillaFogGlsl.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..0a0dba911fe5d97cf1bf9134f2ae7698079c792f
++--- /dev/null
+++++ b/src/three/shaders/vanillaFogGlsl.ts
++@@ -0,0 +1,109 @@
+++//@ts-nocheck
+++import * as THREE from 'three'
+++
+++/**
+++ * Vanilla fog (1.21.6+ `fog.glsl`): two straight-line fades, the larger one wins —
+++ * - the environmental fog over the spherical distance to the camera (0..1024 in clear weather, closer in rain, 10..96 in the
+++ *   Nether, -8..96 under water...),
+++ * - the render-distance band over the cylindrical distance max(horizontal, vertical): from renderDistance - clamp(rd / 10, 4, 64)
+++ *   to renderDistance, fully opaque at the world's edge.
+++ * Distances are measured per vertex from the camera and interpolated, as vanilla does.
+++ *
+++ * One shared uniform carries the four distances to every material with fog (blocks, entities, particles...): three.js only
+++ * refreshes fogNear / fogFar, so `fogDistances` is a Float32Array every material's uniforms point to (three's uniform cloning
+++ * copies only its own math types, and keeps other values by reference). The SkyboxRenderer writes it each frame.
+++ */
+++export const FOG_DISTANCES = new Float32Array([0, 1024, 0, 0])
+++
+++/** env start, env end, render distance start, render distance end */
+++export function setFogDistances(envStart: number, envEnd: number, renderStart: number, renderEnd: number): void {
+++  FOG_DISTANCES[0] = envStart
+++  FOG_DISTANCES[1] = envEnd
+++  FOG_DISTANCES[2] = renderStart
+++  FOG_DISTANCES[3] = renderEnd
+++}
+++
+++/** Vertex side: `vFogDistances` = (spherical, cylindrical) distance of the vertex from the camera, from its view-space position. */
+++export const VANILLA_FOG_VERTEX_GLSL = /* glsl */ `
+++vec2 vanillaFogDistances(vec3 viewPosition) {
+++    // view space to world orientation (the view matrix is a rotation and a translation)
+++    vec3 rel = viewPosition * mat3(viewMatrix);
+++    return vec2(length(rel), max(length(rel.xz), abs(rel.y)));
+++}
+++`
+++
+++/** Fragment side: needs `uniform vec4 fogDistances`, `uniform float fogNear/fogFar` (fallback) declared before. */
+++export const VANILLA_FOG_FRAGMENT_GLSL = /* glsl */ `
+++float vanillaLinearFog(float distance, float start, float end) {
+++    if (distance <= start) return 0.0;
+++    if (distance >= end) return 1.0;
+++    return (distance - start) / (end - start);
+++}
+++float vanillaFogValue(vec2 distances, float fallbackDepth) {
+++    // no distances given (a material made before the uniform existed): three's own fog
+++    if (fogDistances.w <= 0.0) return smoothstep(fogNear, fogFar, fallbackDepth);
+++    return max(vanillaLinearFog(distances.x, fogDistances.x, fogDistances.y), vanillaLinearFog(distances.y, fogDistances.z, fogDistances.w));
+++}
+++`
+++
+++/** The uniform, for ShaderMaterials that merge UniformsLib.fog after this module ran (they all get it from there). */
+++const fogDistancesUniform = () => ({ value: FOG_DISTANCES })
+++
+++let installed = false
+++
+++/**
+++ * three's fog chunks and uniforms replaced once, before any program compiles: every built-in material with fog (entities, items,
+++ * particles, signs...) gets the same fog as the blocks. Exponential fog (the menu background) is left as it was.
+++ */
+++export function installVanillaFog(): void {
+++  if (installed) return
+++  installed = true
+++  THREE.UniformsLib.fog.fogDistances = fogDistancesUniform()
+++  for (const shader of Object.values(THREE.ShaderLib)) {
+++    if (shader?.uniforms?.fogNear && !shader.uniforms.fogDistances) shader.uniforms.fogDistances = fogDistancesUniform()
+++  }
+++  THREE.ShaderChunk.fog_pars_vertex = /* glsl */ `
+++#ifdef USE_FOG
+++	varying float vFogDepth;
+++	#ifndef FOG_EXP2
+++		varying vec2 vFogDistances;
+++		${VANILLA_FOG_VERTEX_GLSL}
+++	#endif
+++#endif
+++`
+++  THREE.ShaderChunk.fog_vertex = /* glsl */ `
+++#ifdef USE_FOG
+++	vFogDepth = - mvPosition.z;
+++	#ifndef FOG_EXP2
+++		vFogDistances = vanillaFogDistances( mvPosition.xyz );
+++	#endif
+++#endif
+++`
+++  THREE.ShaderChunk.fog_pars_fragment = /* glsl */ `
+++#ifdef USE_FOG
+++	uniform vec3 fogColor;
+++	varying float vFogDepth;
+++	#ifdef FOG_EXP2
+++		uniform float fogDensity;
+++	#else
+++		uniform float fogNear;
+++		uniform float fogFar;
+++		uniform vec4 fogDistances;
+++		varying vec2 vFogDistances;
+++		${VANILLA_FOG_FRAGMENT_GLSL}
+++	#endif
+++#endif
+++`
+++  THREE.ShaderChunk.fog_fragment = /* glsl */ `
+++#ifdef USE_FOG
+++	#ifdef FOG_EXP2
+++		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+++	#else
+++		float fogFactor = vanillaFogValue( vFogDistances, vFogDepth );
+++	#endif
+++	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+++#endif
+++`
+++}
+++
+++installVanillaFog()
++diff --git a/src/three/skyboxFog.test.ts b/src/three/skyboxFog.test.ts
++index 8ec1af694d4f0c0eb826b55d4f1de8f3e9190cd5..bacdf6630515720e23d9188393368baea1b3e53b 100644
++--- a/src/three/skyboxFog.test.ts
+++++ b/src/three/skyboxFog.test.ts
++@@ -8,7 +8,10 @@ vi.mock('../lib/DebugGui', () => ({
++   }
++ }))
++ 
+++vi.mock('mc-assets/dist/other-textures/latest/environment/end_sky.png', () => ({ default: '' }))
+++
++ const { SkyboxRenderer } = await import('./skyboxRenderer')
+++const { FOG_DISTANCES } = await import('./shaders/vanillaFogGlsl')
++ 
++ describe('SkyboxRenderer fog', () => {
++   it('keeps one fog and background object while their values change', () => {
++@@ -27,8 +30,12 @@ describe('SkyboxRenderer fog', () => {
++     expect((scene.fog as THREE.Fog).color.getHex()).not.toBe(colorAtNoon)
++     expect((scene.background as THREE.Color).getHex()).toBe((scene.fog as THREE.Fog).color.getHex())
++ 
+++    // vanilla: the render-distance band ends at the render distance, the environmental fog starts at 0 in clear weather
+++    expect(Array.from(FOG_DISTANCES)).toEqual([0, 1024, 8 * 16 - 12.8, 8 * 16].map(v => Math.fround(v)))
+++
++     sky.updateWaterState(true, false)
++     expect(scene.fog).toBe(fog)
++-    expect((scene.fog as THREE.Fog).near).toBe(0)
+++    // vanilla WaterFogEnvironment starts 8 blocks behind the camera
+++    expect(FOG_DISTANCES[0]).toBe(-8)
++   })
++ })
++diff --git a/src/three/skyboxRenderer.ts b/src/three/skyboxRenderer.ts
++index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a7232f9be 100644
++--- a/src/three/skyboxRenderer.ts
+++++ b/src/three/skyboxRenderer.ts
++@@ -1,29 +1,179 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
+++import endSkyPng from 'mc-assets/dist/other-textures/latest/environment/end_sky.png'
++ import { DebugGui } from '../lib/DebugGui'
++-import { DEFAULT_WATER_FOG_COLOR, getWaterFogEnd, waterFogColorToRgb } from './waterFog'
+++import { vanillaCelestialAngle } from '../lib/skyLight'
+++import { type BiomeSky, type DimensionSky, defaultBiomeSky, resolveDimensionSky, skyColorFromTemperature } from '../lib/skyEnvironment'
+++import { DEFAULT_WATER_FOG_COLOR, getWaterFogEnd } from './waterFog'
+++import { setFogDistances } from './shaders/vanillaFogGlsl'
+++import { SmoothTimeOfDay } from './smoothTimeOfDay'
+++import { loadThreeJsTextureFromUrlSync } from './threeJsUtils'
++ 
++ export const DEFAULT_TEMPERATURE = 0.75
++ 
+++/** Sky objects are drawn first, before the terrain (which then covers them), like vanilla's sky pass. */
+++export const SKY_RENDER_ORDER = -1e9
+++/** vanilla `WaterFogEnvironment`: the water fog colour changes over 5 s after the camera's biome changed */
+++const WATER_FOG_BLEND_MS = 5000
+++/** vanilla server: the rain level moves by 0.01 per tick */
+++const RAIN_LEVEL_PER_SECOND = 0.2
+++/** the weather a server sends right after the join (or a dimension change) is taken at once, not faded in */
+++const WEATHER_JOIN_MS = 3000
+++
+++const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+++const red = (c: number) => ((c >> 16) & 0xff) / 255
+++const green = (c: number) => ((c >> 8) & 0xff) / 255
+++const blue = (c: number) => (c & 0xff) / 255
+++
+++/** vanilla `SkyRenderer.buildSkyDisc`: a fan of 8 triangles, radius 512, at height y */
+++function buildSkyDisc(y: number): THREE.BufferGeometry {
+++  const f = Math.sign(y) * 512
+++  const positions = [0, y, 0]
+++  for (let i = -180; i <= 180; i += 45) {
+++    positions.push(f * Math.cos((i * Math.PI) / 180), y, 512 * Math.sin((i * Math.PI) / 180))
+++  }
+++  const index: number[] = []
+++  for (let k = 1; k < positions.length / 3 - 1; k++) index.push(0, k, k + 1)
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+++  geometry.setIndex(index)
+++  return geometry
+++}
+++
+++/**
+++ * vanilla `sky.vsh` / `sky.fsh`: a flat colour faded into the fog colour over the spherical distance, from 0 to the sky's fog end
+++ * (the render distance), distances interpolated from the vertices: what gives the overworld sky its gradient toward the horizon.
+++ */
+++function createSkyMaterial(): THREE.ShaderMaterial {
+++  return new THREE.ShaderMaterial({
+++    uniforms: {
+++      u_color: { value: new THREE.Color() },
+++      u_fogColor: { value: new THREE.Color() },
+++      u_skyEnd: { value: 128 }
+++    },
+++    vertexShader: /* glsl */ `
+++      varying vec2 vDistances;
+++      void main() {
+++        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+++        // as vanilla, from the untransformed position (the sky is centred on the camera): the dark disc's distances are those of
+++        // its built height (-16), not of the height it is drawn at
+++        vDistances = vec2(length(position), max(length(position.xz), abs(position.y)));
+++      }`,
+++    fragmentShader: /* glsl */ `
+++      uniform vec3 u_color;
+++      uniform vec3 u_fogColor;
+++      uniform float u_skyEnd;
+++      varying vec2 vDistances;
+++      float linearFog(float d, float start, float end) {
+++        if (d <= start) return 0.0;
+++        if (d >= end) return 1.0;
+++        return (d - start) / (end - start);
+++      }
+++      void main() {
+++        float fog = max(linearFog(vDistances.x, 0.0, u_skyEnd), linearFog(vDistances.y, u_skyEnd, u_skyEnd));
+++        gl_FragColor = vec4(mix(u_color, u_fogColor, fog), 1.0);
+++      }`,
+++    side: THREE.DoubleSide,
+++    depthTest: false,
+++    depthWrite: false,
+++    fog: false
+++  })
+++}
+++
+++/** vanilla `SkyRenderer.buildEndSky`: six faces of a 200-block box, end_sky.png repeated 16 times on each, tinted 0x282828 */
+++function buildEndSky(): THREE.BufferGeometry {
+++  const rotations = [
+++    new THREE.Matrix4(),
+++    new THREE.Matrix4().makeRotationX(Math.PI / 2),
+++    new THREE.Matrix4().makeRotationX(-Math.PI / 2),
+++    new THREE.Matrix4().makeRotationX(Math.PI),
+++    new THREE.Matrix4().makeRotationZ(Math.PI / 2),
+++    new THREE.Matrix4().makeRotationZ(-Math.PI / 2)
+++  ]
+++  const corners = [
+++    [-100, -100, -100, 0, 0],
+++    [-100, -100, 100, 0, 16],
+++    [100, -100, 100, 16, 16],
+++    [100, -100, -100, 16, 0]
+++  ]
+++  const positions: number[] = []
+++  const uvs: number[] = []
+++  const index: number[] = []
+++  const v = new THREE.Vector3()
+++  for (const [face, m] of rotations.entries()) {
+++    for (const [x, y, z, u, w] of corners) {
+++      v.set(x!, y!, z!).applyMatrix4(m)
+++      positions.push(v.x, v.y, v.z)
+++      uvs.push(u!, w!)
+++    }
+++    const b = face * 4
+++    index.push(b, b + 1, b + 2, b, b + 2, b + 3)
+++  }
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+++  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+++  geometry.setIndex(index)
+++  return geometry
+++}
+++
+++export interface SunriseState {
+++  visible: boolean
+++  /** 0..1 colour and alpha (vanilla `getSunriseOrSunsetColor`) */
+++  r: number
+++  g: number
+++  b: number
+++  a: number
+++  /** true after noon: the glow is in the west */
+++  west: boolean
+++}
+++
+++/**
+++ * The sky and the fog, as the vanilla client draws them: the overworld's sky disc and dark disc, the End's sky box, no sky in the
+++ * Nether; the fog colour (biome colours blended around the camera, time of day, sunrise tint toward the sun, rain, void darkness)
+++ * as the clear colour and the fog of every material; the fog distances (shaders/vanillaFogGlsl.ts).
+++ */
++ export class SkyboxRenderer {
++   private texture: THREE.Texture | null = null
++   private mesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null
++-  private skyMesh: THREE.Mesh | null = null
++-  private voidMesh: THREE.Mesh | null = null
+++  /** follows the camera: the sky is centred on it */
+++  readonly skyGroup = new THREE.Group()
+++  private skyDisc: THREE.Mesh | null = null
+++  private darkDisc: THREE.Mesh | null = null
+++  private endSky: THREE.Mesh | null = null
++ 
++   // World state
++   private worldTime = 0
++   private partialTicks = 0
+++  private readonly smoothTime = new SmoothTimeOfDay()
++   private viewDistance = 4
++-  private temperature = DEFAULT_TEMPERATURE
++   private inWater = false
++   private waterBreathing = false
++   private underwaterSeconds = 0
++-  private readonly waterFogColor = DEFAULT_WATER_FOG_COLOR
++-  private fogBrightness = 0
++-  private prevFogBrightness = 0
++-  private readonly fogOrangeness = 0 // Debug property to control sky color orangeness
++-  private readonly distanceFactor = 2.7
+++  private dimension: DimensionSky = resolveDimensionSky('overworld', undefined)
+++  private biome: BiomeSky = defaultBiomeSky(this.dimension)
+++  /** sky / fog colours of the biomes around the camera, blended (worldView) */
+++  private biomeSkyColor = this.biome.sky
+++  private biomeFogColor = this.biome.fog
+++  /** the dimension those colours were worked out for */
+++  private biomeDimension = this.dimension.name
+++  private waterFogFrom = DEFAULT_WATER_FOG_COLOR
+++  private waterFogTo = DEFAULT_WATER_FOG_COLOR
+++  private waterFogChangedAt = -Infinity
+++  private raining = false
+++  private weatherSince = performance.now()
+++  private rainFogMultiplier = 0
+++  /** wall clock of the last update: the weather moves with time, not with frames (the frame delta is capped) */
+++  private lastUpdateAt = performance.now()
+++  private cameraSkyLight = 15
+++  private cameraY = 64
+++  private readonly lookDirection = new THREE.Vector3(0, 0, -1)
+++
+++  /** what the sky modules (stars, sunrise glow) read each frame */
+++  celestialAngle = 0
+++  rainLevel = 0
+++  starBrightness = 0
+++  readonly sunrise: SunriseState = { visible: false, r: 0, g: 0, b: 0, a: 0, west: false }
+++
++   /**
++    * One fog and one background colour, changed in place. A new THREE.Fog every frame made three.js look up the program of every
++    * material with fog (all chunk materials, entities) on every frame: it compares the fog by identity. ~20 % of the main thread on a
++@@ -31,9 +181,9 @@ export class SkyboxRenderer {
++    */
++   private readonly fog = new THREE.Fog(0x00_00_00, 0, 1)
++   private readonly backgroundColor = new THREE.Color()
++-  private readonly tempColor = new THREE.Color()
+++  private readonly fogColor = new THREE.Color()
+++  private readonly skyColor = new THREE.Color()
++ 
++-  private readonly brightnessAtPosition = 1
++   debugGui: DebugGui
++ 
++   constructor(
++@@ -41,21 +191,13 @@ export class SkyboxRenderer {
++     public defaultSkybox: boolean,
++     public initialImage: string | null
++   ) {
++-    this.debugGui = new DebugGui(
++-      'skybox_renderer',
++-      this,
++-      ['temperature', 'worldTime', 'inWater', 'waterBreathing', 'fogOrangeness', 'brightnessAtPosition', 'distanceFactor'],
++-      {
++-        brightnessAtPosition: { min: 0, max: 1, step: 0.01 },
++-        temperature: { min: 0, max: 1, step: 0.01 },
++-        worldTime: { min: 0, max: 24_000, step: 1 },
++-        fogOrangeness: { min: -1, max: 1, step: 0.01 },
++-        distanceFactor: { min: 0, max: 5, step: 0.01 }
++-      }
++-    )
+++    this.debugGui = new DebugGui('skybox_renderer', this, ['worldTime', 'inWater', 'waterBreathing', 'viewDistance'], {
+++      worldTime: { min: 0, max: 24_000, step: 1 },
+++      viewDistance: { min: 2, max: 32, step: 1 }
+++    })
++ 
++     if (!initialImage) {
++-      this.createGradientSky()
+++      this.createVanillaSky()
++     }
++     // this.debugGui.activate()
++   }
++@@ -109,22 +251,48 @@ export class SkyboxRenderer {
++     }
++   }
++ 
++-  update(cameraPosition: THREE.Vector3, newViewDistance: number, deltaSeconds = 0) {
+++  /**
+++   * Once per frame before drawing. `cameraPosition` is the camera's world position; `camera` (when given) centres the sky on it and
+++   * gives the look direction (the sunrise tint of the fog).
+++   */
+++  update(cameraPosition: THREE.Vector3, newViewDistance: number, deltaSeconds = 0, camera?: THREE.Camera) {
++     if (this.inWater) this.underwaterSeconds += deltaSeconds
++-    if (newViewDistance !== this.viewDistance) {
++-      this.viewDistance = newViewDistance
++-      this.updateSkyColors()
+++    if (!this.debugGui.visible) this.viewDistance = newViewDistance
+++    this.cameraY = cameraPosition.y
+++    if (camera) {
+++      camera.getWorldPosition(this.skyGroup.position)
+++      camera.getWorldDirection(this.lookDirection)
++     }
++ 
+++    const now = performance.now()
+++    const elapsed = Math.min(Math.max((now - this.lastUpdateAt) / 1000, 0), 1)
+++    this.lastUpdateAt = now
+++    // the rain level follows the weather at the server's pace
+++    const target = this.raining ? 1 : 0
+++    const step = RAIN_LEVEL_PER_SECOND * elapsed
+++    this.rainLevel = Math.abs(target - this.rainLevel) <= step ? target : this.rainLevel + Math.sign(target - this.rainLevel) * step
+++    // vanilla AtmosphericFogEnvironment: the rain fog follows the rain where the camera sees the sky (sky light 8-15)
+++    const skyExposure = clamp01((this.cameraSkyLight - 8) / 7)
+++    const rainFogTarget = this.dimension.skybox === 'overworld' ? this.rainLevel * skyExposure * (this.biome.precipitation ? 1 : 0.5) : 0
+++    this.rainFogMultiplier += (rainFogTarget - this.rainFogMultiplier) * Math.min(1, elapsed * 4)
+++
++     if (this.mesh) {
++       // Update skybox position
++       this.mesh.position.set(0, 0, 0)
++-    } else if (this.skyMesh) {
++-      // Update gradient sky position
++-      this.skyMesh.position.set(0, 0, 0)
++-      this.voidMesh?.position.set(0, 0, 0)
++-      this.updateSkyColors() // Update colors based on time of day
++     }
+++    this.updateSkyColors()
+++  }
+++
+++  /** Raw sky light (0-15) at the camera: the rain fog only thickens where the sky is seen. */
+++  setCameraSkyLight(skyLight: number | undefined) {
+++    if (typeof skyLight === 'number' && Number.isFinite(skyLight)) this.cameraSkyLight = skyLight
+++  }
+++
+++  setRaining(raining: boolean) {
+++    if (raining === this.raining) return
+++    this.raining = raining
+++    // the weather sent with the join is there at once (vanilla sets the level from the server's packets), later changes fade
+++    if (performance.now() - this.weatherSince < WEATHER_JOIN_MS) this.rainLevel = raining ? 1 : 0
++   }
++ 
++   // Update world time
++@@ -132,22 +300,73 @@ export class SkyboxRenderer {
++     if (this.debugGui.visible) return
++     this.worldTime = timeOfDay
++     this.partialTicks = partialTicks
+++    this.smoothTime.update(((timeOfDay % 24_000) + 24_000) % 24_000, performance.now())
++     this.updateSkyColors()
++   }
++ 
+++  /** Time of day the sky shows now: the dimension's fixed time, else the world time between packets (smoothTimeOfDay.ts). */
+++  getSkyTime(): number {
+++    if (this.dimension.fixedTime !== null) return this.dimension.fixedTime
+++    if (this.debugGui.visible) return this.worldTime
+++    return this.smoothTime.get(performance.now())
+++  }
+++
+++  getDimension(): DimensionSky {
+++    return this.dimension
+++  }
+++
++   // Update view distance
++   updateViewDistance(viewDistance: number) {
++     this.viewDistance = viewDistance
++     this.updateSkyColors()
++   }
++ 
++-  // Update temperature (for biome support)
++-  updateTemperature(temperature: number) {
+++  /** The dimension's sky (lib/skyEnvironment.ts), from its dimension type. */
+++  setDimension(dimension: DimensionSky | undefined) {
+++    const next = dimension ?? resolveDimensionSky('overworld', undefined)
+++    const changed = next.name !== this.dimension.name || next.skybox !== this.dimension.skybox
+++    this.dimension = next
+++    if (changed) {
+++      // the world view may have sent the new dimension's biome colours already
+++      if (this.biomeDimension !== next.name) this.updateBiomeColours({ ...defaultBiomeSky(next), dimension: next.name })
+++      this.rainFogMultiplier = 0
+++      this.weatherSince = performance.now()
+++    }
+++    this.updateSkyColors()
+++  }
+++
+++  /** Colours of the biomes around the camera (worldView's 'biomeUpdate', lib/skyEnvironment.ts). */
+++  updateBiomeColours(biome: Partial<BiomeSky> & { dimension?: string }) {
++     if (this.debugGui.visible) return
++-    this.temperature = temperature
+++    this.biomeDimension = typeof biome.dimension === 'string' ? biome.dimension : this.dimension.name
+++    const base = defaultBiomeSky(this.dimension)
+++    const next: BiomeSky = {
+++      sky: typeof biome.sky === 'number' ? biome.sky : base.sky,
+++      fog: typeof biome.fog === 'number' ? biome.fog : base.fog,
+++      waterFog: typeof biome.waterFog === 'number' ? biome.waterFog : base.waterFog,
+++      waterFogEndScale: typeof biome.waterFogEndScale === 'number' ? biome.waterFogEndScale : 1,
+++      precipitation: typeof biome.precipitation === 'boolean' ? biome.precipitation : base.precipitation
+++    }
+++    this.biome = next
+++    this.biomeSkyColor = next.sky
+++    this.biomeFogColor = next.fog
+++    // vanilla: the water fog fades from the colour shown now to the new biome's over 5 s
+++    if (next.waterFog !== this.waterFogTo) {
+++      const now = performance.now()
+++      this.waterFogFrom = this.currentWaterFogColor(now)
+++      this.waterFogTo = next.waterFog
+++      this.waterFogChangedAt = now
+++    }
++     this.updateSkyColors()
++   }
++ 
+++  // Update temperature (for biome support): servers whose biomes have no colours
+++  updateTemperature(temperature: number) {
+++    if (this.debugGui.visible) return
+++    if (this.dimension.skybox !== 'overworld') return
+++    this.updateBiomeColours({ sky: skyColorFromTemperature(temperature) })
+++  }
+++
++   // Update water state
++   updateWaterState(inWater: boolean, waterBreathing: boolean) {
++     if (this.debugGui.visible) return
++@@ -165,234 +384,199 @@ export class SkyboxRenderer {
++     this.updateSkyColors()
++   }
++ 
++-  private createGradientSky() {
++-    const size = 64
++-    const scale = 256 / size + 2
++-
++-    {
++-      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
++-      geometry.rotateX(-Math.PI / 2)
++-      geometry.translate(0, 16, 0)
++-
++-      const material = new THREE.MeshBasicMaterial({
++-        color: 0xff_ff_ff,
++-        side: THREE.DoubleSide,
++-        depthTest: false
++-      })
++-
++-      this.skyMesh = new THREE.Mesh(geometry, material)
++-      this.scene.add(this.skyMesh)
++-    }
++-
++-    {
++-      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
++-      geometry.rotateX(-Math.PI / 2)
++-      geometry.translate(0, -16, 0)
++-
++-      const material = new THREE.MeshBasicMaterial({
++-        color: 0xff_ff_ff,
++-        side: THREE.DoubleSide,
++-        depthTest: false
++-      })
++-
++-      this.voidMesh = new THREE.Mesh(geometry, material)
++-      this.scene.add(this.voidMesh)
+++  private createVanillaSky() {
+++    this.skyGroup.name = 'vanilla-sky'
+++    this.skyDisc = new THREE.Mesh(buildSkyDisc(16), createSkyMaterial())
+++    this.darkDisc = new THREE.Mesh(buildSkyDisc(-16), createSkyMaterial())
+++    // vanilla draws the dark disc 12 blocks higher than it builds it
+++    this.darkDisc.position.y = 12
+++    ;(this.darkDisc.material as THREE.ShaderMaterial).uniforms.u_color.value.setRGB(0, 0, 0)
+++    // vanilla's sky pass: the sky disc, the sunrise glow (+2), the stars (+3), the dark disc last, over what is under the horizon
+++    this.skyDisc.renderOrder = SKY_RENDER_ORDER
+++    this.darkDisc.renderOrder = SKY_RENDER_ORDER + 4
+++    for (const mesh of [this.skyDisc, this.darkDisc]) {
+++      mesh.frustumCulled = false
+++      this.skyGroup.add(mesh)
++     }
++-
+++    this.scene.add(this.skyGroup)
++     this.updateSkyColors()
++   }
++ 
++-  private getFogColor(partialTicks = 0): THREE.Vector3 {
++-    const angle = this.getCelestialAngle(partialTicks)
++-    let rotation = Math.cos(angle * Math.PI * 2) * 2 + 0.5
++-    rotation = Math.max(0, Math.min(1, rotation))
++-
++-    let x = 0.752_941_2
++-    let y = 0.847_058_83
++-    let z = 1
++-
++-    x *= rotation * 0.94 + 0.06
++-    y *= rotation * 0.94 + 0.06
++-    z *= rotation * 0.91 + 0.09
++-
++-    return new THREE.Vector3(x, y, z)
+++  private ensureEndSky() {
+++    if (this.endSky) return
+++    const { texture, promise } = loadThreeJsTextureFromUrlSync(endSkyPng)
+++    void promise.catch(err => console.error('[sky] end_sky.png failed to load', err))
+++    texture.wrapS = THREE.RepeatWrapping
+++    texture.wrapT = THREE.RepeatWrapping
+++    texture.magFilter = THREE.NearestFilter
+++    texture.minFilter = THREE.NearestFilter
+++    texture.generateMipmaps = false
+++    // vanilla UV (0, 0) is the image's top left
+++    texture.flipY = false
+++    const material = new THREE.MeshBasicMaterial({
+++      map: texture,
+++      color: new THREE.Color(0x28 / 255, 0x28 / 255, 0x28 / 255),
+++      side: THREE.DoubleSide,
+++      depthTest: false,
+++      depthWrite: false,
+++      fog: false
+++    })
+++    this.endSky = new THREE.Mesh(buildEndSky(), material)
+++    this.endSky.frustumCulled = false
+++    this.endSky.renderOrder = SKY_RENDER_ORDER
+++    this.skyGroup.add(this.endSky)
++   }
++ 
++-  private getSkyColor(x = 0, z = 0, partialTicks = 0): THREE.Vector3 {
++-    const angle = this.getCelestialAngle(partialTicks)
++-    let brightness = Math.cos(angle * 3.141_593 * 2) * 2 + 0.5
++-
++-    if (brightness < 0) brightness = 0
++-    if (brightness > 1) brightness = 1
++-
++-    const temperature = this.getTemperature(x, z)
++-    const rgb = this.getSkyColorByTemp(temperature)
++-
++-    const red = ((rgb >> 16) & 0xff) / 255
++-    const green = ((rgb >> 8) & 0xff) / 255
++-    const blue = (rgb & 0xff) / 255
++-
++-    return new THREE.Vector3(red * brightness, green * brightness, blue * brightness)
+++  private currentWaterFogColor(now: number): number {
+++    const t = clamp01((now - this.waterFogChangedAt) / WATER_FOG_BLEND_MS)
+++    if (t >= 1) return this.waterFogTo
+++    const lerp = (shift: number) => {
+++      const a = (this.waterFogFrom >> shift) & 0xff
+++      const b = (this.waterFogTo >> shift) & 0xff
+++      return Math.round(a + (b - a) * t) << shift
+++    }
+++    return lerp(16) | lerp(8) | lerp(0)
++   }
++ 
++-  private calculateCelestialAngle(time: number, partialTicks: number): number {
++-    const modTime = time % 24_000
++-    let angle = (modTime + partialTicks) / 24_000 - 0.25
++-
++-    if (angle < 0) {
++-      angle++
+++  private updateSkyColors() {
+++    if (!this.skyDisc || !this.darkDisc) return
+++
+++    const dim = this.dimension
+++    const renderDistance = this.viewDistance * 16
+++    const angle = vanillaCelestialAngle(this.getSkyTime())
+++    this.celestialAngle = angle
+++    const cosAngle = Math.cos(angle * Math.PI * 2)
+++    const dayBrightness = clamp01(cosAngle * 2 + 0.5)
+++    const overworld = dim.skybox === 'overworld'
+++    const rain = overworld ? this.rainLevel : 0
+++
+++    // ClientLevel.getSkyColor: the biomes' sky colour by the daylight, greyed by rain
+++    let skyR = red(this.biomeSkyColor) * dayBrightness
+++    let skyG = green(this.biomeSkyColor) * dayBrightness
+++    let skyB = blue(this.biomeSkyColor) * dayBrightness
+++    if (rain > 0) {
+++      const grey = (skyR * 0.3 + skyG * 0.59 + skyB * 0.11) * 0.6
+++      const k = 1 - rain * 0.75
+++      skyR = skyR * k + grey * (1 - k)
+++      skyG = skyG * k + grey * (1 - k)
+++      skyB = skyB * k + grey * (1 - k)
++     }
++-    if (angle > 1) {
++-      angle--
+++    this.skyColor.setRGB(skyR, skyG, skyB)
+++
+++    // the sunrise / sunset glow (overworld only)
+++    const sunrise = this.sunrise
+++    sunrise.visible = overworld && cosAngle >= -0.4 && cosAngle <= 0.4
+++    if (sunrise.visible) {
+++      const g = (cosAngle / 0.4) * 0.5 + 0.5
+++      sunrise.r = g * 0.3 + 0.7
+++      sunrise.g = g * g * 0.7 + 0.2
+++      sunrise.b = 0.2
+++      sunrise.a = (1 - (1 - Math.sin(g * Math.PI)) * 0.99) ** 2
+++      sunrise.west = Math.sin(angle * Math.PI * 2) > 0
++     }
++-
++-    angle = 1 - (Math.cos(angle * Math.PI) + 1) / 2
++-    angle += (angle - angle) / 3
++-
++-    return angle
++-  }
++-
++-  private getCelestialAngle(partialTicks: number): number {
++-    return this.calculateCelestialAngle(this.worldTime, partialTicks)
++-  }
++-
++-  private getTemperature(x: number, z: number): number {
++-    return this.temperature
++-  }
++-
++-  private getSkyColorByTemp(temperature: number): number {
++-    temperature /= 3
++-    if (temperature < -1) temperature = -1
++-    if (temperature > 1) temperature = 1
++-
++-    // Apply debug fog orangeness to hue - positive values make it more orange, negative make it less orange
++-    const baseHue = 0.622_222_2 - temperature * 0.05
++-    // Orange is around hue 0.08-0.15, so we need to shift from blue-purple (0.62) toward orange
++-    // Use a more dramatic shift and also increase saturation for more noticeable effect
++-    const orangeHue = 0.12 // Orange hue value
++-    const hue =
++-      this.fogOrangeness > 0
++-        ? baseHue + (orangeHue - baseHue) * this.fogOrangeness * 0.8 // Blend toward orange
++-        : baseHue + this.fogOrangeness * 0.1 // Subtle shift for negative values
++-    const saturation = 0.5 + temperature * 0.1 + Math.abs(this.fogOrangeness) * 0.3 // Increase saturation with orangeness
++-    const brightness = 1
++-
++-    return this.hsbToRgb(hue, saturation, brightness)
++-  }
++-
++-  private hsbToRgb(hue: number, saturation: number, brightness: number): number {
++-    let r = 0
++-    let g = 0
++-    let b = 0
++-    if (saturation === 0) {
++-      r = g = b = Math.floor(brightness * 255 + 0.5)
+++    // vanilla getStarBrightness, hidden by rain
+++    const starBase = clamp01(1 - (cosAngle * 2 + 0.25))
+++    this.starBrightness = overworld ? starBase * starBase * 0.5 * (1 - rain) : 0
+++
+++    let envStart: number
+++    let envEnd: number
+++    let skyEnd: number
+++    let fogR: number
+++    let fogG: number
+++    let fogB: number
+++    if (this.inWater) {
+++      // vanilla WaterFogEnvironment
+++      const color = this.currentWaterFogColor(performance.now())
+++      fogR = red(color)
+++      fogG = green(color)
+++      fogB = blue(color)
+++      envStart = -8
+++      envEnd = getWaterFogEnd(this.underwaterSeconds, this.waterBreathing) * this.biome.waterFogEndScale
+++      skyEnd = envEnd
++     } else {
++-      const h = (hue - Math.floor(hue)) * 6
++-      const f = h - Math.floor(h)
++-      const p = brightness * (1 - saturation)
++-      const q = brightness * (1 - saturation * f)
++-      const t = brightness * (1 - saturation * (1 - f))
++-      switch (Math.floor(h)) {
++-        case 0:
++-          r = Math.floor(brightness * 255 + 0.5)
++-          g = Math.floor(t * 255 + 0.5)
++-          b = Math.floor(p * 255 + 0.5)
++-          break
++-        case 1:
++-          r = Math.floor(q * 255 + 0.5)
++-          g = Math.floor(brightness * 255 + 0.5)
++-          b = Math.floor(p * 255 + 0.5)
++-          break
++-        case 2:
++-          r = Math.floor(p * 255 + 0.5)
++-          g = Math.floor(brightness * 255 + 0.5)
++-          b = Math.floor(t * 255 + 0.5)
++-          break
++-        case 3:
++-          r = Math.floor(p * 255 + 0.5)
++-          g = Math.floor(q * 255 + 0.5)
++-          b = Math.floor(brightness * 255 + 0.5)
++-          break
++-        case 4:
++-          r = Math.floor(t * 255 + 0.5)
++-          g = Math.floor(p * 255 + 0.5)
++-          b = Math.floor(brightness * 255 + 0.5)
++-          break
++-        case 5:
++-          r = Math.floor(brightness * 255 + 0.5)
++-          g = Math.floor(p * 255 + 0.5)
++-          b = Math.floor(q * 255 + 0.5)
++-          break
+++      // AirBasedFogEnvironment.getBaseColor
+++      fogR = red(this.biomeFogColor)
+++      fogG = green(this.biomeFogColor)
+++      fogB = blue(this.biomeFogColor)
+++      if (overworld) {
+++        fogR *= dayBrightness * 0.94 + 0.06
+++        fogG *= dayBrightness * 0.94 + 0.06
+++        fogB *= dayBrightness * 0.91 + 0.09
+++        if (this.viewDistance >= 4 && sunrise.visible) {
+++          // looking toward the sun at dawn and dusk tints the fog with the glow
+++          const facing = Math.max(0, this.lookDirection.x * (sunrise.west ? -1 : 1)) * sunrise.a
+++          if (facing > 0) {
+++            fogR += (sunrise.r - fogR) * facing
+++            fogG += (sunrise.g - fogG) * facing
+++            fogB += (sunrise.b - fogB) * facing
+++          }
+++        }
++       }
++-    }
++-    return 0xff_00_00_00 | (r << 16) | (g << 8) | Math.trunc(b)
++-  }
++-
++-  private updateSkyColors() {
++-    if (!this.skyMesh || !this.voidMesh) return
++-
++-    // If default skybox is disabled, hide the skybox meshes
++-    if (!this.defaultSkybox) {
++-      this.skyMesh.visible = false
++-      this.voidMesh.visible = false
++-      if (this.mesh) {
++-        this.mesh.visible = false
+++      const towardSky = 1 - (0.25 + (0.75 * this.viewDistance) / 32) ** 0.25
+++      fogR += (skyR - fogR) * towardSky
+++      fogG += (skyG - fogG) * towardSky
+++      fogB += (skyB - fogB) * towardSky
+++      if (rain > 0) {
+++        fogR *= 1 - rain * 0.5
+++        fogG *= 1 - rain * 0.5
+++        fogB *= 1 - rain * 0.4
++       }
++-      return
++-    }
++ 
++-    // Show skybox meshes when default skybox is enabled
++-    this.skyMesh.visible = true
++-    this.voidMesh.visible = true
++-    if (this.mesh) {
++-      this.mesh.visible = true
+++      if (dim.fogStart !== null && dim.fogEnd !== null) {
+++        // 26.x dimension attributes (the Nether: 10..96)
+++        envStart = dim.fogStart
+++        envEnd = dim.fogEnd
+++        skyEnd = overworld ? renderDistance : envEnd
+++      } else if (dim.skybox === 'none') {
+++        // DimensionOrBossFogEnvironment (the Nether before 26.x)
+++        envStart = renderDistance * 0.05
+++        envEnd = Math.min(renderDistance, 192) * 0.5
+++        skyEnd = envEnd
+++      } else {
+++        // AtmosphericFogEnvironment
+++        envStart = -160 * this.rainFogMultiplier || 0
+++        envEnd = 1024 - 256 * this.rainFogMultiplier
+++        skyEnd = renderDistance
+++      }
++     }
++ 
++-    // Update fog brightness with smooth transition
++-    this.prevFogBrightness = this.fogBrightness
++-    const renderDistance = this.viewDistance / 32
++-    const targetBrightness = this.brightnessAtPosition * (1 - renderDistance) + renderDistance
++-    this.fogBrightness += (targetBrightness - this.fogBrightness) * 0.1
++-
++-    // Handle water fog
++-    if (this.inWater) {
++-      const fogColor = this.tempColor.setRGB(...waterFogColorToRgb(this.waterFogColor))
++-      const fogEnd = Math.min(getWaterFogEnd(this.underwaterSeconds, this.waterBreathing), this.viewDistance * 16 * this.distanceFactor)
++-      this.applyFog(fogColor, 0, fogEnd)
++-
++-      // Looking at the sky or void from below the surface shows the water fog colour.
++-      ;(this.skyMesh.material as THREE.MeshBasicMaterial).color.copy(fogColor)
++-      ;(this.voidMesh.material as THREE.MeshBasicMaterial).color.copy(fogColor)
++-      return
+++    // vanilla void darkness: the fog darkens under the bottom of the world
+++    const voidDarkness = clamp01((dim.voidDarknessRange + dim.minY - this.cameraY) / dim.voidDarknessRange)
+++    if (voidDarkness > 0) {
+++      const k = (1 - voidDarkness) ** 2
+++      fogR *= k
+++      fogG *= k
+++      fogB *= k
++     }
++-
++-    // Normal sky colors
++-    const viewDistance = this.viewDistance * 16
++-    const viewFactor = 1 - (0.25 + (0.75 * this.viewDistance) / 32) ** 0.25
++-
++-    const angle = this.getCelestialAngle(this.partialTicks)
++-    const skyColor = this.getSkyColor(0, 0, this.partialTicks)
++-    const fogColor = this.getFogColor(this.partialTicks)
++-
++-    const brightness = Math.cos(angle * Math.PI * 2) * 2 + 0.5
++-    const clampedBrightness = Math.max(0, Math.min(1, brightness))
++-
++-    // Interpolate fog brightness
++-    const interpolatedBrightness = this.prevFogBrightness + (this.fogBrightness - this.prevFogBrightness) * this.partialTicks
++-
++-    const red = (fogColor.x + (skyColor.x - fogColor.x) * viewFactor) * clampedBrightness * interpolatedBrightness
++-    const green = (fogColor.y + (skyColor.y - fogColor.y) * viewFactor) * clampedBrightness * interpolatedBrightness
++-    const blue = (fogColor.z + (skyColor.z - fogColor.z) * viewFactor) * clampedBrightness * interpolatedBrightness
++-
++-    this.applyFog(this.tempColor.setRGB(red, green, blue), 0.0025, viewDistance * this.distanceFactor)
++-    ;(this.skyMesh.material as THREE.MeshBasicMaterial).color.setRGB(skyColor.x, skyColor.y, skyColor.z)
++-    ;(this.voidMesh.material as THREE.MeshBasicMaterial).color.setRGB(skyColor.x * 0.2 + 0.04, skyColor.y * 0.2 + 0.04, skyColor.z * 0.6 + 0.1)
+++    this.fogColor.setRGB(fogR, fogG, fogB)
+++
+++    // the render-distance band, fully opaque at the world's edge
+++    const band = Math.min(64, Math.max(4, renderDistance / 10))
+++    this.applyFog(this.fogColor, envStart, envEnd, renderDistance - band, renderDistance)
+++
+++    const skyMaterial = this.skyDisc.material as THREE.ShaderMaterial
+++    skyMaterial.uniforms.u_color.value.copy(this.skyColor)
+++    skyMaterial.uniforms.u_fogColor.value.copy(this.fogColor)
+++    skyMaterial.uniforms.u_skyEnd.value = Math.max(skyEnd, 0.001)
+++    const darkMaterial = this.darkDisc.material as THREE.ShaderMaterial
+++    darkMaterial.uniforms.u_fogColor.value.copy(this.fogColor)
+++    darkMaterial.uniforms.u_skyEnd.value = Math.max(skyEnd, 0.001)
+++
+++    // the "Default skybox" option off hides the sky, the fog stays
+++    this.skyGroup.visible = this.defaultSkybox
+++    if (this.mesh) this.mesh.visible = this.defaultSkybox
+++    this.skyDisc.visible = overworld
+++    this.darkDisc.visible = overworld && this.cameraY - dim.horizonHeight < 0
+++    if (dim.skybox === 'end' && this.defaultSkybox) this.ensureEndSky()
+++    if (this.endSky) this.endSky.visible = dim.skybox === 'end'
++   }
++ 
++-  private applyFog(color: THREE.Color, near: number, far: number) {
+++  private applyFog(color: THREE.Color, envStart: number, envEnd: number, renderStart: number, renderEnd: number) {
++     this.fog.color.copy(color)
++-    this.fog.near = near
++-    this.fog.far = far
+++    // three's own fog, for a material made without the vanilla fog uniform
+++    this.fog.near = renderStart
+++    this.fog.far = renderEnd
+++    setFogDistances(envStart, envEnd, renderStart, Math.max(renderEnd, 0.001))
++     this.backgroundColor.copy(color)
++     if (this.scene.fog !== this.fog) this.scene.fog = this.fog
++     if (this.scene.background !== this.backgroundColor) this.scene.background = this.backgroundColor
++@@ -407,15 +591,15 @@ export class SkyboxRenderer {
++       ;(this.mesh.material as THREE.Material).dispose()
++       this.scene.remove(this.mesh)
++     }
++-    if (this.skyMesh) {
++-      this.skyMesh.geometry.dispose()
++-      ;(this.skyMesh.material as THREE.Material).dispose()
++-      this.scene.remove(this.skyMesh)
++-    }
++-    if (this.voidMesh) {
++-      this.voidMesh.geometry.dispose()
++-      ;(this.voidMesh.material as THREE.Material).dispose()
++-      this.scene.remove(this.voidMesh)
+++    for (const mesh of [this.skyDisc, this.darkDisc, this.endSky]) {
+++      if (!mesh) continue
+++      mesh.geometry.dispose()
+++      ;(mesh.material as THREE.MeshBasicMaterial).map?.dispose()
+++      ;(mesh.material as THREE.Material).dispose()
++     }
+++    this.scene.remove(this.skyGroup)
+++    this.skyDisc = null
+++    this.darkDisc = null
+++    this.endSky = null
++   }
++ }
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
+ --- a/src/three/world/cursorBlock.ts
+@@ -168,6 +2170,90 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f
+        this.cursorLineMaterial.dashOffset = performance.now() / 750
+      }
+    }
++diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
++index b073a74e0ebd8226d116219102f90c0f131ef288..7baec138d9281d634c9cd0885a1da9c5adc09c95 100644
++--- a/src/three/worldRendererThree.ts
+++++ b/src/three/worldRendererThree.ts
++@@ -42,7 +42,8 @@ import { Fountain } from './threeJsParticles'
++ import { WaypointsRenderer } from './waypoints'
++ import { FireworksRenderer } from './fireworksRenderer'
++ import { CinimaticScriptRunner, CinimaticScript } from './cinimaticScript'
++-import { DEFAULT_TEMPERATURE, SkyboxRenderer } from './skyboxRenderer'
+++import { SkyboxRenderer } from './skyboxRenderer'
+++import type { BiomeSky } from '../lib/skyEnvironment'
++ import { FireworksManager } from './fireworks'
++ import { SceneOrigin } from './sceneOrigin'
++ import { downloadWorldGeometry } from './worldGeometryExport'
++@@ -597,6 +598,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.onReactivePlayerStateUpdated('waterBreathing', value => {
++       this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
++     })
+++    // the dimension's sky (lib/skyEnvironment.ts): the sky modules follow config.skybox
+++    this.onReactivePlayerStateUpdated('skyEnvironment', value => {
+++      this.skyboxRenderer.setDimension(value)
+++      this.worldRendererConfig.skybox = value?.skybox ?? 'overworld'
+++      this.syncSkyLevelFromTime(this.timeOfTheDay)
+++    })
++     this.onReactivePlayerStateUpdated('ambientLight', value => {
++       if (!value) return
++       this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
++@@ -833,7 +840,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++   }
++ 
++   private syncSkyLevelFromTime(timeOfDay: number): void {
++-    const skyLevel = calculateSkyLightSimple(timeOfDay) / 15
+++    // a fixed-time dimension (the End before 26.x: 6000) keeps its time whatever the world clock says
+++    const fixedTime = this.playerStateReactive?.skyEnvironment?.fixedTime
+++    const skyLevel = calculateSkyLightSimple(typeof fixedTime === 'number' ? fixedTime : timeOfDay) / 15
++     this.chunkMeshManager.setSkyLevel(skyLevel)
++   }
++ 
++@@ -841,15 +850,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++     // Sky cap is driven by u_skyLevel uniform; no remesh on day/night.
++   }
++ 
++-  biomeUpdated(biome: Biome): void {
++-    if (biome?.temperature !== undefined) {
+++  biomeUpdated(biome: Biome | BiomeSky): void {
+++    // the biomes' colours around the camera (worldView.updateBiome), else a biome with a temperature only
+++    if (typeof (biome as BiomeSky)?.sky === 'number') {
+++      this.skyboxRenderer.updateBiomeColours(biome as BiomeSky)
+++    } else if (biome?.temperature !== undefined) {
++       this.skyboxRenderer.updateTemperature(biome.temperature)
++     }
++   }
++ 
++   biomeReset(): void {
++-    // Reset to default temperature when biome is unknown
++-    this.skyboxRenderer.updateTemperature(DEFAULT_TEMPERATURE)
+++    // the dimension's colours when the biome is unknown
+++    this.skyboxRenderer.updateBiomeColours({})
++   }
++ 
++   getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
++@@ -1472,7 +1484,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++ 
++     // Update skybox position to follow camera
++     const cameraPos = this.getCameraPosition()
++-    this.skyboxRenderer.update(cameraPos, this.viewDistance, deltaTime)
+++    this.skyboxRenderer.setRaining(this.worldRendererConfig.isRaining === true)
+++    // the rain fog thickens where the camera sees the sky
+++    if (this.skyboxRenderer.rainLevel > 0) {
+++      this.skyboxRenderer.setCameraSkyLight(this.rendererLightCache.getRawLight(Math.floor(cameraPos.x), Math.floor(cameraPos.y), Math.floor(cameraPos.z))?.sky)
+++    }
+++    this.skyboxRenderer.update(cameraPos, this.viewDistance, deltaTime, this.camera)
++ 
++     this.updateSmoothFov()
++     if (sizeChanged) {
++@@ -1625,7 +1642,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++     info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
++     info.inWater = this.playerStateReactive.inWater
++     sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
++-    const hasSun = cfg.defaultSkybox && cfg.cardinalLight !== 'nether'
+++    const hasSun = cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
++     info.sunStrength = hasSun ? sunShadowStrength(info.sunDirection.y) : 0
++     if (cfg.vignette) {
++       const light = this.getLightingDebugInfo(info.cameraWorldPosition.x, info.cameraWorldPosition.y, info.cameraWorldPosition.z)
+ diff --git a/src/worldView/columnLoadQueue.ts b/src/worldView/columnLoadQueue.ts
+ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e61342655 100644
+ --- a/src/worldView/columnLoadQueue.ts
+@@ -181,19 +2267,214 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
+    setCenter(chunkX: number, chunkZ: number, viewDistance: number, now: number) {
+      this.order = generateSpiralMatrix(viewDistance)
+        .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
++diff --git a/src/worldView/worldView.biomeArrival.test.ts b/src/worldView/worldView.biomeArrival.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2353d2f98
++--- /dev/null
+++++ b/src/worldView/worldView.biomeArrival.test.ts
++@@ -0,0 +1,51 @@
+++//@ts-nocheck
+++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+++import { Vec3 } from 'vec3'
+++import { WorldView } from './worldView'
+++
+++// every column of the world is a pale garden (sky b9b9b9 where the overworld's default is 78a7ff)
+++const createView = () => {
+++  const columns = new Set<string>()
+++  const column = { toJson: () => '{}', minY: 0, worldHeight: 256, blockEntities: {} }
+++  const chunkKey = (pos: Vec3) => `${Math.floor(pos.x / 16)},${Math.floor(pos.z / 16)}`
+++  const world = {
+++    getColumnAt: (pos: Vec3) => (columns.has(chunkKey(pos)) ? column : null),
+++    getBiome: () => 0,
+++    setBlockStateId: vi.fn()
+++  }
+++  const view = new WorldView(world, 1, new Vec3(8, 64, 8))
+++  const bot = { registry: { biomes: { 0: { id: 0, name: 'pale_garden', temperature: 0.7 } } }, game: { dimension: 'overworld', minY: 0, height: 256 } }
+++  const skies: number[] = []
+++  view.on('biomeUpdate', ({ biome }) => skies.push(biome.sky))
+++  return { view, bot, columns, skies }
+++}
+++
+++describe('WorldView blends the biome colours again when the columns around the camera arrive', () => {
+++  beforeEach(() => {
+++    vi.useFakeTimers()
+++  })
+++  afterEach(() => {
+++    vi.useRealTimers()
+++  })
+++
+++  it('one column per task in the queue order, each through the waiting branch (a slow link, a server without chunk batches)', async () => {
+++    const { view, bot, columns, skies } = createView()
+++    void view.init(new Vec3(8, 64, 8), bot)
+++    let waited = 0
+++    for (let i = 0; i < 9; i++) {
+++      await vi.advanceTimersByTimeAsync(0)
+++      const [key] = Object.keys(view.waitingSpiralChunksLoad)
+++      expect(key).toBeDefined()
+++      const [x, z] = key.split(',').map(Number)
+++      columns.add(`${x / 16},${z / 16}`)
+++      // what the client's chunkColumnLoad does with the column the queue waits for (src/appViewer.ts)
+++      view.waitingSpiralChunksLoad[key](true)
+++      delete view.waitingSpiralChunksLoad[key]
+++      waited++
+++    }
+++    await vi.runAllTimersAsync()
+++    expect(waited).toBe(9)
+++    expect(view.loadedChunks['0,0']).toBeTruthy()
+++    expect(skies.at(-1)?.toString(16)).toBe('b9b9b9')
+++  })
+++})
+ diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
+-index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..bd804d3b2a7c16379bff964f8a7b32123384fd2f 100644
++index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef13c01746d 100644
+ --- a/src/worldView/worldView.ts
+ +++ b/src/worldView/worldView.ts
+-@@ -12,6 +12,7 @@ import TypedEmitter from 'typed-emitter'
++@@ -12,6 +12,8 @@ import TypedEmitter from 'typed-emitter'
+  import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
+  import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
+  import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
+ +import { isInViewDistance } from '../lib/spiral'
+++import { type BiomeSky, type DimensionSky, blendBiomeColors, defaultBiomeSky, resolveBiomeSky, resolveDimensionSky } from '../lib/skyEnvironment'
+  
+  /**
+   * Helper to calculate chunk position from absolute position.
+-@@ -625,9 +626,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -244,6 +246,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++    */
++   async init(pos: Vec3, bot?: any): Promise<void> {
++     console.log('WorldView init')
+++    // the biomes' sky and fog colours come from the bot's registry (main thread only)
+++    if (bot?.registry) this.biomeColorsBot = bot
++     this.updateViewDistance(this.viewDistance)
++     this.emit('chunkPosUpdate', { pos })
++ 
++@@ -262,6 +266,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++     this.emitterGotConnected(bot)
++ 
++     this.lastPos.update(pos)
+++    // the columns the world already has (they reach `loadChunk` no more)
+++    this.updateBiome(pos)
++     const [botX, botZ] = chunkPos(pos)
++     await this.recenter(botX, botZ)
++   }
++@@ -280,6 +286,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++    * in `columnQueue`, so columns appear nearest first and never in the order the server sends them.
++    */
++   columnArrived(pos: { x: number; z: number }): void {
+++    // (every arrival path comes here, the client's waiting branch as well as `loadChunk`'s: the biome colours are blended again)
+++    this.biomeColumnArrived(pos)
++     const key = `${pos.x},${pos.z}`
++     this.columnQueue.arrived(key, Date.now())
++     if (this.loadedChunks[key]) {
++@@ -365,9 +373,11 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++    */
++   async loadChunk(pos: { x: number; z: number; y?: number }, isLightUpdate = false, reason = 'reload'): Promise<boolean> {
++     if (!this.loadedChunks[`${pos.x},${pos.z}`]) {
+++      // (columnArrived runs the biome hook)
++       this.columnArrived(pos)
++       return false
++     }
+++    if (!isLightUpdate) this.biomeColumnArrived(pos)
++     return this.emitColumn(pos, isLightUpdate, reason)
++   }
++ 
++@@ -582,22 +592,91 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++   }
++ 
++   lastBiomeId: number | null = null
+++  /** the bot given to `init`: its registry and dimension (`bot.game.skyEnvironment`) give the biomes' colours */
+++  biomeColorsBot: any
+++  private lastBiomeColors = ''
+++  private readonly biomeSkyById = new Map<number, BiomeSky>()
+++  private biomeSkyFor: { dimension: DimensionSky; biomes: any } | undefined
+++
+++  /** vanilla's camera height above the feet, for the biome blend (vanilla samples around the camera) */
+++  private static readonly EYE_HEIGHT = 1.62
++ 
++   updateBiome(pos: Vec3): void {
++     try {
++       if (!this.world.getBiome) return
++-      const biomeId = this.world.getBiome(pos)
++-      if (biomeId !== this.lastBiomeId) {
++-        this.lastBiomeId = biomeId
++-        // Note: Biome data lookup would need to be provided externally
++-        // This is a simplified version
++-        this.emit('biomeReset')
+++      const bot = this.biomeColorsBot
+++      const biomes = bot?.registry?.biomes
+++      if (!biomes) {
+++        const biomeId = this.world.getBiome(pos)
+++        if (biomeId !== this.lastBiomeId) {
+++          this.lastBiomeId = biomeId
+++          this.emit('biomeReset')
+++        }
+++        return
++       }
+++      this.emitBiomeColors(pos, bot, biomes)
++     } catch (e) {
++       console.error('error updating biome', e)
++     }
++   }
++ 
+++  /**
+++   * The sky, fog and water fog colours of the biomes around the camera (lib/skyEnvironment.ts): sky and fog blended over the biome
+++   * grid like vanilla's CubicSampler, the rest from the camera's biome. Emitted when they change.
+++   */
+++  private emitBiomeColors(pos: Vec3, bot: any, biomes: any): void {
+++    const dimension: DimensionSky =
+++      bot.game?.skyEnvironment ?? resolveDimensionSky(bot.game?.dimension ?? 'overworld', undefined, { minY: bot.game?.minY })
+++    if (this.biomeSkyFor?.dimension !== dimension || this.biomeSkyFor?.biomes !== biomes) {
+++      this.biomeSkyById.clear()
+++      this.biomeSkyFor = { dimension, biomes }
+++    }
+++    const minY = Number.isFinite(bot.game?.minY) ? bot.game.minY : 0
+++    const maxY = minY + (Number.isFinite(bot.game?.height) ? bot.game.height : 256) - 1
+++    const columns = new Map<string, boolean>()
+++    const at = new Vec3(0, 0, 0)
+++    const biomeAt = (x: number, y: number, z: number): BiomeSky | undefined => {
+++      at.set(x, Math.min(maxY, Math.max(minY, y)), z)
+++      if (this.world.getColumnAt) {
+++        const key = `${x >> 4},${z >> 4}`
+++        let loaded = columns.get(key)
+++        if (loaded === undefined) {
+++          loaded = !!this.world.getColumnAt(at)
+++          columns.set(key, loaded)
+++        }
+++        if (!loaded) return undefined
+++      }
+++      const id = this.world.getBiome(at)
+++      if (typeof id !== 'number') return undefined
+++      let sky = this.biomeSkyById.get(id)
+++      if (!sky) {
+++        sky = resolveBiomeSky(biomes[id], dimension)
+++        this.biomeSkyById.set(id, sky)
+++      }
+++      return sky
+++    }
+++    const eyeY = pos.y + WorldView.EYE_HEIGHT
+++    const center = biomeAt(Math.floor(pos.x), Math.floor(eyeY), Math.floor(pos.z)) ?? defaultBiomeSky(dimension)
+++    const blended = blendBiomeColors(pos.x, eyeY, pos.z, (qx, qy, qz) => biomeAt(qx * 4, qy * 4, qz * 4) ?? center)
+++    const colors = { ...center, sky: blended.sky, fog: blended.fog, dimension: dimension.name }
+++    const key = JSON.stringify(colors)
+++    if (key === this.lastBiomeColors) return
+++    this.lastBiomeColors = key
+++    this.emit('biomeUpdate', { biome: colors })
+++  }
+++
+++  /**
+++   * A column's data arrived: the biome colours are blended again when it is the camera's column or a neighbour (vanilla's blend window
+++   * reaches 14 blocks from the camera). Colours resolved before the columns around the camera came (a join, a dimension change: the
+++   * dimension's defaults) would otherwise stay until the player moved by a block.
+++   */
+++  private biomeColumnArrived(pos: { x: number; z: number }): void {
+++    const [cameraX, cameraZ] = chunkPos(this.lastPos)
+++    const [x, z] = chunkPos(pos)
+++    if (Math.abs(x - cameraX) > 1 || Math.abs(z - cameraZ) > 1) return
+++    this.updateBiome(this.lastPos)
+++  }
+++
++   lastPosCheck: Vec3 | null = null
++ 
++   /**
++@@ -625,9 +704,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+          const [x, z] = coords.split(',').map(Number)
+          const p = new Vec3(x, 0, z)
+          const [chunkX, chunkZ] = chunkPos(p)
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index edc9890..765f186 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -12,6 +12,7 @@ import { getCameraMovementMode } from '../cameraMovementMode'
+ import { updateMountedBobState, updateMountedMovementState } from '../mountedPlayerState'
+ import { buildUseEffectBoundaries, getCrossedUseEffectBoundaries, getUseEffectDescriptor, type UseEffectPhase } from './useItemEffects'
+ import { canUseItemAtHunger } from './useHungerGate'
++import { watchSkyEnvironment } from './skyEnvironment'
+ 
+ type UseEffectRecord = {
+   boundaries: Set<number>
+@@ -224,15 +225,9 @@ export class PlayerStateControllerMain {
+         hasSkyLight = data.dimension.value.has_skylight.value
+       } catch {}
+       this.reactive.lightingDisabled = bot.game.dimension === 'the_nether' || bot.game.dimension === 'the_end' || !hasSkyLight
+-      let cardinalLight = 'default'
+-      try {
+-        cardinalLight = data.dimension.value.effects.value === 'minecraft:the_nether' ? 'nether' : 'default'
+-      } catch {}
+-      try {
+-        cardinalLight = data.dimension.value.cardinal_light.value //servers after 1.21.11, untested
+-      } catch {}
+-      this.reactive.cardinalLight = cardinalLight
+     }
++    // the dimension's sky, fog and cardinal light (skyEnvironment.ts)
++    watchSkyEnvironment(bot, this.reactive)
+ 
+     bot._client.on('login', (packet) => {
+       handleDimensionData(packet)
+diff --git a/src/mineflayer/skyEnvironment.ts b/src/mineflayer/skyEnvironment.ts
+new file mode 100644
+index 0000000..59f5dc8
+--- /dev/null
++++ b/src/mineflayer/skyEnvironment.ts
+@@ -0,0 +1,76 @@
++import * as nbt from 'prismarine-nbt'
++import { resolveDimensionSky } from 'minecraft-renderer/src/lib/skyEnvironment'
++import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
++
++const stripNamespace = (name: string) => name.replace(/^minecraft:/, '')
++
++const simplifyNbt = (value: any) => {
++  if (!value || typeof value !== 'object') return undefined
++  try {
++    return 'type' in value && 'value' in value ? nbt.simplify(value) : value
++  } catch {
++    return undefined
++  }
++}
++
++/**
++ * The sky of the dimension the player is in (renderer lib/skyEnvironment.ts): its dimension type as the server describes it —
++ * registry data (1.20.2+), the login's dimension codec (1.19-1.20.1) or the dimension NBT of login / respawn (1.16.2-1.18) —
++ * resolved on every 'game' event (join, respawn, dimension change), given to the renderer's player state and kept on
++ * `bot.game.skyEnvironment` for the world view (the biomes' colours depend on it). mineflayer keeps only min_y and height.
++ */
++export const watchSkyEnvironment = (bot: any, reactive: PlayerStateReactive) => {
++  const dimensionTypes = new Map<string, any>()
++  let packetDimension: any
++
++  const loadCodec = (codec: any) => {
++    const simple = simplifyNbt(codec)
++    const list = simple?.['minecraft:dimension_type']?.value ?? simple?.dimension_type?.value
++    if (!Array.isArray(list)) return
++    for (const entry of list) {
++      if (typeof entry?.name === 'string') dimensionTypes.set(stripNamespace(entry.name), entry.element)
++    }
++  }
++
++  bot._client.on('registry_data', (packet: any) => {
++    // 1.20.2-1.20.4: every registry in one NBT
++    if (packet?.codec) {
++      loadCodec(packet.codec)
++      return
++    }
++    if (typeof packet?.id !== 'string' || stripNamespace(packet.id) !== 'dimension_type' || !Array.isArray(packet.entries)) return
++    for (const entry of packet.entries) {
++      if (typeof entry?.key !== 'string' || !entry.value) continue
++      dimensionTypes.set(stripNamespace(entry.key), simplifyNbt(entry.value))
++    }
++  })
++
++  // before mineflayer's game plugin reads the packet and emits 'game'
++  const stash = (packet: any) => {
++    if (packet?.dimensionCodec) loadCodec(packet.dimensionCodec)
++    const dimension = (packet?.worldState ?? packet)?.dimension
++    packetDimension = dimension && typeof dimension === 'object' ? simplifyNbt(dimension) : undefined
++  }
++  bot._client.prependListener('login', stash)
++  bot._client.prependListener('respawn', stash)
++
++  let published = ''
++  const publish = () => {
++    if (!bot.game) return
++    const name = bot.game.dimension ?? 'overworld'
++    const sky = resolveDimensionSky(name, dimensionTypes.get(name) ?? packetDimension, {
++      isFlat: bot.game.levelType === 'flat',
++      minY: bot.game.minY,
++    })
++    bot.game.skyEnvironment = sky
++    // (the server's dimension types, NBT simplified, for whoever needs more of them)
++    bot.game.dimensionTypes = dimensionTypes
++    reactive.cardinalLight = sky.cardinalLight
++    const key = JSON.stringify(sky)
++    if (key === published) return
++    published = key
++    reactive.skyEnvironment = sky
++  }
++  bot.on('game', publish)
++  if (bot.game?.dimension) publish()
++}

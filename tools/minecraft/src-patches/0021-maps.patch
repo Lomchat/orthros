@@ -1,0 +1,1283 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index f4d085f..2628540 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -2265,10 +2265,18 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..5e9368eda646fbaae64f95724737028e
+              this.blockEntityLightRegistry.register({
+                material: banner.bannerMaterial,
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f8d84620a 100644
++index b821d1897a4c4709676891643f85684014e4ff02..bd1fa01ad5fbe8c8ded2555b8f30855e2da815c8 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+-@@ -60,6 +60,22 @@ import {
++@@ -17,6 +17,7 @@ import { renderComponent } from '../sign-renderer'
++ import { createCanvas } from '../lib/utils'
++ import { configurePlayerSkinMaterials, PlayerObjectType } from '../lib/createPlayerObject'
++ import { getBlockMeshFromModel } from './holdingBlock'
+++import { getItemMapId, MAP_IMAGE_EXTENT } from './heldMap'
++ import { createItemMesh } from './itemMesh'
++ import * as Entity from './entity/EntityMesh'
++ import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
++@@ -60,8 +61,24 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -2289,9 +2297,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+ +  updateCrystalBeam
+ +} from './entity/specialEntities'
+  import { LEG_ANIMATION_USER_DATA_KEY, LEG_RIG_USER_DATA_KEY, applyLegRig, createLegRig, type LegRig } from './entity/legWalkAnimation'
+- import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
++-import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+++import { disposeObject, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+  import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+-@@ -319,8 +335,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++ import { WorldRendererThree } from './worldRendererThree'
++ import type { EntityLightMeta } from '../lighting/entity/entityLightController'
++@@ -319,8 +336,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -2302,7 +2313,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +378,13 @@ function getEntityMesh(
++@@ -362,24 +379,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -2334,7 +2345,52 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -620,6 +625,8 @@ export class Entities {
++@@ -392,6 +398,31 @@ export type SceneEntity = THREE.Object3D & {
++   originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
++ }
++ 
+++/** A map's texture given its new image: the same texture when the size is the same (its old bitmap closed), else a new one. */
+++const setMapTextureImage = (texture: THREE.Texture | undefined, image: ImageBitmap): THREE.Texture => {
+++  const previous = texture?.image
+++  if (texture && previous instanceof ImageBitmap && previous.width === image.width && previous.height === image.height) {
+++    texture.image = image
+++    texture.needsUpdate = true
+++    previous.close()
+++    return texture
+++  }
+++  if (texture) disposeMapTexture(texture)
+++  const created = new THREE.Texture(image)
+++  created.flipY = false
+++  created.premultiplyAlpha = false
+++  created.generateMipmaps = false
+++  created.magFilter = THREE.NearestFilter
+++  created.minFilter = THREE.NearestFilter
+++  created.needsUpdate = true
+++  return created
+++}
+++
+++const disposeMapTexture = (texture: THREE.Texture) => {
+++  texture.dispose()
+++  if (typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) texture.image.close()
+++}
+++
++ export class Entities {
++   entities = {} as Record<string, SceneEntity>
++   playerEntity: SceneEntity | null = null // Special entity for the player in third person
++@@ -402,7 +433,11 @@ export class Entities {
++   onSkinUpdate: () => void
++   clock = new THREE.Timer()
++   currentlyRendering = true
++-  cachedMapsImages = {} as Record<number, string>
+++  /**
+++   * The maps the client has data of, by map id: their texture as held (every decoration) and, when it differs, as framed
+++   * (only the decorations an item frame shows: no player markers). One texture per map, shared by every mesh showing it.
+++   */
+++  mapTextures = {} as Record<number, { hand: THREE.Texture; frame?: THREE.Texture }>
++   itemFrameMaps = {} as Record<number, Array<THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>>>
++   pendingModelOverrides = new Map<string, { parts: EntityModelOverridePart[] }>()
++   private boatPaddleScratch = createBoatPaddlePivotScratch()
++@@ -620,6 +655,8 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -2343,7 +2399,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -668,6 +675,44 @@ export class Entities {
++@@ -668,6 +705,44 @@ export class Entities {
+      this.applyEntityLights()
+    }
+  
+@@ -2388,7 +2444,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -1195,7 +1240,8 @@ export class Entities {
++@@ -1195,7 +1270,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -2398,7 +2454,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1292,6 +1338,9 @@ export class Entities {
++@@ -1292,6 +1368,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -2408,7 +2464,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1315,7 +1364,8 @@ export class Entities {
++@@ -1315,7 +1394,8 @@ export class Entities {
+        const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
+        if (boatMeshYawOffset != null) {
+          mesh.rotation.y = boatMeshYawOffset
+@@ -2418,7 +2474,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1349,7 +1399,14 @@ export class Entities {
++@@ -1349,7 +1429,14 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -2434,7 +2490,49 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1545,6 +1602,8 @@ export class Entities {
++@@ -1491,7 +1578,9 @@ export class Entities {
++       // todo! fix errors in mc-data (no entities data prior 1.18.2)
++       const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
++       mesh!.scale.set(1, 1, 1)
++-      mesh!.position.set(0, 0, -0.5)
+++      // (the frame's model has its back against the wall from the block's centre, where the entity is drawn: as the game's
+++      // ItemFrameRenderer draws the item_frame model; the framed item or map 1/16 in front of it, 0.4375 from the centre)
+++      mesh!.position.set(0, 0, 0)
++ 
++       e.rotation.x = -entity.pitch
++       e.children
++@@ -1500,9 +1589,7 @@ export class Entities {
++             disposeObject(c)
++             const existingMapNumber = parseInt(c.name.split('_')[1], 10)
++             this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
++-            if (c instanceof THREE.Mesh) {
++-              c.material?.map?.dispose()
++-            }
+++            // (its texture is the map's, shared: not disposed)
++             return true
++           } else if (c.name === 'item') {
++             disposeObject(c)
++@@ -1516,8 +1603,8 @@ export class Entities {
++         // Get rotation from metadata, default to 0 if not present
++         // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
++         const rotation = (itemFrameMeta.rotation as any as number) ?? 0
++-        const mapNumber = item.nbtData?.value?.map?.value ?? item.components?.find(x => x.type === 'map_id')?.data
++-        if (mapNumber) {
+++        const mapNumber = getItemMapId(item, this.mcData?.items?.[item.itemId ?? item.blockId]?.name, this.worldRenderer.version)
+++        if (mapNumber !== undefined) {
++           // TODO: Use proper larger item frame model when a map exists
++           mesh!.scale.set(16 / 12, 16 / 12, 1)
++           // Handle map rotation (4 possibilities, 90° increments)
++@@ -1528,7 +1615,7 @@ export class Entities {
++             'minecraft:display_context': 'fixed'
++           })
++           if (itemMesh) {
++-            itemMesh.mesh.position.set(0, 0, -0.05)
+++            itemMesh.mesh.position.set(0, 0, 0.4375)
++             if (itemMesh.isBlock) {
++               itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
++             } else {
++@@ -1545,6 +1632,8 @@ export class Entities {
+        }
+      }
+  
+@@ -2443,7 +2541,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1619,126 @@ export class Entities {
++@@ -1560,6 +1649,126 @@ export class Entities {
+      }
+    }
+  
+@@ -2570,7 +2668,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +1790,15 @@ export class Entities {
++@@ -1611,6 +1820,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -2586,6 +2684,115 @@ index b821d1897a4c4709676891643f85684014e4ff02..01b118dc7f901aceb82f6acf70a98d4f
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
++@@ -1721,21 +1939,50 @@ export class Entities {
++     delete this.currentSkinUrls[entity.id.toString()]
++   }
++ 
++-  updateMap(mapNumber: string | number, data: string) {
++-    this.cachedMapsImages[mapNumber] = data
++-    let itemFrameMeshes = this.itemFrameMaps[mapNumber]
+++  /**
+++   * A map's new image (the client draws its colours and decorations, src/mineflayer/maps.ts): `image` as held, `frameImage`
+++   * as framed when it differs (null: the same). ImageBitmaps upside down (createImageBitmap imageOrientation 'flipY':
+++   * a bitmap is uploaded as it is), each covering the map and its margin (heldMap.ts MAP_IMAGE_MARGIN), at any
+++   * resolution. `image` null forgets the map.
+++   */
+++  updateMap(mapNumber: string | number, image: ImageBitmap | null, frameImage?: ImageBitmap | null) {
+++    const old = this.mapTextures[mapNumber]
+++    if (!image) {
+++      if (old) {
+++        disposeMapTexture(old.hand)
+++        if (old.frame) disposeMapTexture(old.frame)
+++      }
+++      delete this.mapTextures[mapNumber]
+++    } else {
+++      const hand = setMapTextureImage(old?.hand, image)
+++      let frame: THREE.Texture | undefined
+++      if (frameImage) {
+++        frame = setMapTextureImage(old?.frame, frameImage)
+++      } else if (old?.frame) {
+++        disposeMapTexture(old.frame)
+++      }
+++      this.mapTextures[mapNumber] = { hand, frame }
+++    }
+++    const texture = this.getMapTexture(mapNumber, true)
+++    const itemFrameMeshes = this.itemFrameMaps[mapNumber]?.filter(mesh => mesh.parent)
++     if (!itemFrameMeshes) return
++-    itemFrameMeshes = itemFrameMeshes.filter(mesh => mesh.parent)
++     this.itemFrameMaps[mapNumber] = itemFrameMeshes
++-    if (itemFrameMeshes) {
++-      for (const mesh of itemFrameMeshes) {
++-        mesh.material.map = this.loadMap(data)
+++    for (const mesh of itemFrameMeshes) {
+++      if (mesh.material.map !== (texture ?? null)) {
+++        mesh.material.map = texture ?? null
++         mesh.material.needsUpdate = true
++-        mesh.visible = true
++       }
+++      mesh.visible = !!texture
++     }
++   }
++ 
+++  /** A map's texture, as held or as framed; undefined while the client has no data of the map. */
+++  getMapTexture(mapNumber: string | number | undefined, inFrame: boolean): THREE.Texture | undefined {
+++    if (mapNumber === undefined) return undefined
+++    const textures = this.mapTextures[mapNumber]
+++    return inFrame ? (textures?.frame ?? textures?.hand) : textures?.hand
+++  }
+++
++   updateNameTagVisibility(entity: SceneEntity) {
++     const playerTeam = this.worldRenderer.playerStateReactive.team
++     const entityTeam = entity.originalEntity.team
++@@ -1752,11 +1999,7 @@ export class Entities {
++   }
++ 
++   addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
++-    const imageData = this.cachedMapsImages?.[mapNumber]
++-    let texture: THREE.Texture | null = null
++-    if (imageData) {
++-      texture = this.loadMap(imageData)
++-    }
+++    const texture = this.getMapTexture(mapNumber, true)
++     const parameters = {
++       transparent: true,
++       alphaTest: 0.1
++@@ -1766,7 +2009,8 @@ export class Entities {
++     }
++     const material = new THREE.MeshLambertMaterial(parameters)
++ 
++-    const mapMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
+++    // (the map covers the block, its image's margin past it: ItemFrameRenderer draws the map's 128 pixels over one block)
+++    const mapMesh = new THREE.Mesh(new THREE.PlaneGeometry(MAP_IMAGE_EXTENT / 128, MAP_IMAGE_EXTENT / 128), material)
++ 
++     mapMesh.rotation.set(0, Math.PI, 0)
++     entityMesh.add(mapMesh)
++@@ -1776,10 +2020,11 @@ export class Entities {
++         isInvisible = false
++       }
++     })
+++    // (ItemFrameRenderer: 1/128 in front of the frame's face, 0.4375 from the centre, or of the wall without a frame)
++     if (isInvisible) {
++-      mapMesh.position.set(0, 0, 0.499)
+++      mapMesh.position.set(0, 0, 0.5 - 1 / 128)
++     } else {
++-      mapMesh.position.set(0, 0, 0.437)
+++      mapMesh.position.set(0, 0, 0.4375 - 1 / 128)
++     }
++     // Apply 90° increment rotation for maps (0-3)
++     mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
++@@ -1795,12 +2040,6 @@ export class Entities {
++     this.itemFrameMaps[mapNumber].push(mapMesh)
++   }
++ 
++-  loadMap(data: any) {
++-    const texture = loadNearestFilterTexture(data)
++-    texture.needsUpdate = true
++-    return texture
++-  }
++-
++   addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
++     const bedrockParentName = `bone_${hand}item`
++     const itemName = `custom_item_${hand}`
+ diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
+ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c340bedeb28 100644
+ --- a/src/three/entity/EntityMesh.ts
+@@ -3971,19 +4178,350 @@ index 0000000000000000000000000000000000000000..3145aae4ad0f35005679be0d84a12b79
+ +    return t / d
+ +  }
+ +}
++diff --git a/src/three/heldMap.ts b/src/three/heldMap.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d7adbbeb6
++--- /dev/null
+++++ b/src/three/heldMap.ts
++@@ -0,0 +1,315 @@
+++//@ts-nocheck
+++/**
+++ * A filled map held in first person, drawn as the game draws it (ItemInHandRenderer: renderTwoHandedMap, renderOneHandedMap,
+++ * renderMapHand, renderMap, calculateMapTilt): the map on its paper in both hands when the main hand holds it and the off
+++ * hand is empty, else in one hand beside its arm; held low while the player looks ahead, raised as they look down.
+++ * The paper is map_background until the map's data is known, then map_background_checkerboard (seen through the map's
+++ * unexplored pixels); the map itself (colours and decorations) is the map's texture as held, kept by
+++ * Entities.updateMap / getMapTexture, looked up on every frame so that the map's updates show at once.
+++ */
+++import * as THREE from 'three'
+++import mapBackgroundPng from 'mc-assets/dist/other-textures/latest/map/map_background.png'
+++import mapBackgroundCheckerboardPng from 'mc-assets/dist/other-textures/latest/map/map_background_checkerboard.png'
+++import { loadNearestFilterTexture } from './threeJsUtils'
+++import { versionToNumber } from '../lib/utils'
+++
+++/**
+++ * A map's image (Entities.updateMap) covers map pixels -MAP_IMAGE_MARGIN to 128 + MAP_IMAGE_MARGIN on each axis: the
+++ * map's 128 pixels and, around them, room for what the game draws past its edges without clipping (MapRenderer): a
+++ * decoration at the edge (the player's marker off the map sits on it) and a banner's name, up to 25 pixels wide centred
+++ * on its banner and under it.
+++ */
+++export const MAP_IMAGE_MARGIN = 16
+++/** an image's side in map pixels */
+++export const MAP_IMAGE_EXTENT = 128 + 2 * MAP_IMAGE_MARGIN
+++
+++/**
+++ * The map id of an item stack (as a player's held item or an item frame's item), undefined when it is not a map: its
+++ * map_id component since 1.20.5 (where an item without it is not drawn as a map), else its NBT's `map` (1.13 to
+++ * 1.20.4: a filled map without it is not one, MapItem.getMapId), else the damage of a filled map before 1.13, where the
+++ * damage is the map id.
+++ */
+++export const getItemMapId = (item, itemName: string | undefined, version: string | undefined): number | undefined => {
+++  if (!item) return undefined
+++  if (Array.isArray(item.components)) {
+++    const mapId = item.components.find(component => component.type === 'map_id')
+++    return typeof mapId?.data === 'number' ? mapId.data : undefined
+++  }
+++  const nbtId = (item.nbt ?? item.nbtData)?.value?.map?.value
+++  if (typeof nbtId === 'number') return nbtId
+++  if ((itemName ?? item.name) === 'filled_map' && version && versionToNumber(version) < versionToNumber('1.13')) {
+++    return item.metadata ?? item.itemDamage ?? 0
+++  }
+++  return undefined
+++}
+++
+++/**
+++ * Whether an item stack is held as a map (ItemInHandRenderer.renderArmWithItem): an item with a map id since 1.20.5,
+++ * any filled map before (1.13 to 1.20.4: on its blank paper without a map id). An item frame shows a map only with its id.
+++ */
+++export const isHeldMap = (item, itemName: string | undefined, version: string | undefined): boolean => {
+++  if (!item) return false
+++  if (Array.isArray(item.components)) return getItemMapId(item, itemName, version) !== undefined
+++  return (itemName ?? item.name) === 'filled_map'
+++}
+++
+++const deg = THREE.MathUtils.degToRad
+++const _m = new THREE.Matrix4()
+++const translate = (target: THREE.Matrix4, x: number, y: number, z: number) => target.multiply(_m.makeTranslation(x, y, z))
+++const rotateX = (target: THREE.Matrix4, degrees: number) => target.multiply(_m.makeRotationX(deg(degrees)))
+++const rotateY = (target: THREE.Matrix4, degrees: number) => target.multiply(_m.makeRotationY(deg(degrees)))
+++const rotateZ = (target: THREE.Matrix4, radians: number) => target.multiply(_m.makeRotationZ(radians))
+++const scale = (target: THREE.Matrix4, x: number, y = x, z = x) => target.multiply(_m.makeScale(x, y, z))
+++
+++/** renderMap's own transform: from the map's pixels (x right, y down, 128 to the side) to the item's place in the hand */
+++const MAP_ITEM = new THREE.Matrix4()
+++rotateY(MAP_ITEM, 180)
+++rotateZ(MAP_ITEM, Math.PI)
+++scale(MAP_ITEM, 0.38)
+++translate(MAP_ITEM, -0.5, -0.5, 0)
+++scale(MAP_ITEM, 1 / 128)
+++/** x mirrored: the off hand is drawn mirrored (HoldingBlock.render), but its map is not */
+++const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1)
+++
+++let paperTextures: { plain: THREE.Texture; checkerboard: THREE.Texture } | undefined
+++const getPaperTextures = () => {
+++  paperTextures ??= {
+++    plain: loadNearestFilterTexture(mapBackgroundPng),
+++    checkerboard: loadNearestFilterTexture(mapBackgroundCheckerboardPng)
+++  }
+++  return paperTextures
+++}
+++
+++/** a quad in map pixels from (x0, y0) to (x1, y1), its texture's top left corner at (x0, y0) */
+++const mapQuad = (x0: number, y0: number, x1: number, y1: number, z: number) => {
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.Float32BufferAttribute([x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z], 3))
+++  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2))
+++  geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], 3))
+++  geometry.setIndex([0, 1, 2, 0, 2, 3])
+++  return geometry
+++}
+++
+++type HeldMapState = {
+++  mapId: number | undefined
+++  offHand: boolean
+++  paper: THREE.Group
+++  background: THREE.Mesh
+++  colors: THREE.Mesh
+++  /** the hand the arms were made from (HoldingBlock.playerHand: they follow the player's skin) */
+++  hand: THREE.Object3D | undefined
+++  rightArm: THREE.Group | undefined
+++  leftArm: THREE.Group | undefined
+++}
+++
+++/** The held map's model: its paper (background and map) and the arms that hold it, placed by updateHeldMap on every frame. */
+++export const createHeldMapModel = (mapId: number | undefined, offHand: boolean): THREE.Group => {
+++  const model = new THREE.Group()
+++  model.name = 'heldMap'
+++  const paper = new THREE.Group()
+++  paper.matrixAutoUpdate = false
+++  // (the game's render type for both is text: the texture as it is, no shading by the light's direction)
+++  const background = new THREE.Mesh(
+++    mapQuad(-7, -7, 135, 135, 0),
+++    // (its pixels are opaque or clear)
+++    new THREE.MeshBasicMaterial({ map: getPaperTextures().plain, alphaTest: 0.5, side: THREE.DoubleSide })
+++  )
+++  // (the map's image with its margin: decorations and names past the map's edges, over the paper's border and beyond)
+++  const colors = new THREE.Mesh(
+++    mapQuad(-MAP_IMAGE_MARGIN, -MAP_IMAGE_MARGIN, 128 + MAP_IMAGE_MARGIN, 128 + MAP_IMAGE_MARGIN, -0.01),
+++    new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.01, side: THREE.DoubleSide })
+++  )
+++  // (drawn after the paper, which it lies on: half-transparent decoration names)
+++  colors.renderOrder = 1
+++  colors.visible = false
+++  paper.add(background, colors)
+++  model.add(paper)
+++  const state: HeldMapState = { mapId, offHand, paper, background, colors, hand: undefined, rightArm: undefined, leftArm: undefined }
+++  model.userData.heldMap = state
+++  return model
+++}
+++
+++/**
+++ * The left arm's geometry from the right one's (the player model: the right arm at texOffs(40, 16) from x = 1 - width,
+++ * the left one at texOffs(32, 48) from x = -1, their sleeves at texOffs(40, 32) and (48, 48), width 4 or 3 pixels for a
+++ * slim model): the same box moved, with the left arm's part of the skin.
+++ */
+++const leftArmGeometry = (rightArm: THREE.BufferGeometry) => {
+++  const geometry = rightArm.clone()
+++  const position = geometry.getAttribute('position')
+++  const uv = geometry.getAttribute('uv')
+++  let minX = Infinity
+++  let maxX = -Infinity
+++  let minV = Infinity
+++  for (let i = 0; i < position.count; i++) {
+++    minX = Math.min(minX, position.getX(i))
+++    maxX = Math.max(maxX, position.getX(i))
+++    // (in skin pixels from the top)
+++    minV = Math.min(minV, (1 - uv.getY(i)) * 64)
+++  }
+++  const sleeve = minV >= 32
+++  const width = Math.round((maxX - minX) * 16 - (sleeve ? 0.5 : 0))
+++  const [du, dv] = sleeve ? [8, 16] : [-8, 32]
+++  for (let i = 0; i < position.count; i++) {
+++    position.setX(i, position.getX(i) + (width - 2) / 16)
+++    uv.setXY(i, uv.getX(i) + du / 64, uv.getY(i) - dv / 64)
+++  }
+++  position.needsUpdate = true
+++  uv.needsUpdate = true
+++  return { geometry, slim: width === 3 }
+++}
+++
+++/** The arms holding the map, from the hand the player's first person shows (its skin and model), their own copies. */
+++const makeArms = (state: HeldMapState, hand: THREE.Object3D) => {
+++  const rightArm = new THREE.Group()
+++  const leftArm = new THREE.Group()
+++  rightArm.matrixAutoUpdate = false
+++  leftArm.matrixAutoUpdate = false
+++  // (the off hand's arm is the left one, mirrored back by its node: the off hand is drawn mirrored)
+++  const leftParts = new THREE.Group()
+++  if (state.offHand) leftParts.scale.x = -1
+++  leftArm.add(leftParts)
+++  let slim = false
+++  hand.updateMatrixWorld(true)
+++  hand.traverse(part => {
+++    if (!(part instanceof THREE.Mesh) || !part.geometry.getAttribute('uv')) return
+++    const material = Array.isArray(part.material) ? part.material.map(m => m.clone()) : part.material.clone()
+++    const right = new THREE.Mesh(part.geometry.clone(), material)
+++    right.matrixAutoUpdate = false
+++    right.matrix.copy(part.matrixWorld).premultiply(_m.copy(hand.matrixWorld).invert())
+++    rightArm.add(right)
+++    const left = leftArmGeometry(part.geometry)
+++    slim ||= left.slim
+++    const leftMesh = new THREE.Mesh(left.geometry, Array.isArray(material) ? material.map(m => m.clone()) : material.clone())
+++    leftMesh.matrixAutoUpdate = false
+++    leftMesh.matrix.copy(right.matrix)
+++    leftParts.add(leftMesh)
+++  })
+++  return { rightArm, leftArm, slim }
+++}
+++
+++const disposeArm = (arm: THREE.Object3D | undefined) => {
+++  arm?.removeFromParent()
+++  arm?.traverse(part => {
+++    if (part instanceof THREE.Mesh) {
+++      part.geometry.dispose()
+++      for (const material of Array.isArray(part.material) ? part.material : [part.material]) material.dispose()
+++    }
+++  })
+++}
+++
+++/** calculateMapTilt: 0 looking 45° or more down, 1 looking straight ahead or up */
+++const mapTilt = (xRot: number) => {
+++  const f = THREE.MathUtils.clamp(1 - xRot / 45 + 0.1, 0, 1)
+++  return -Math.cos(f * Math.PI) * 0.5 + 0.5
+++}
+++
+++export type HeldMapPose = {
+++  /** the camera's pitch as the game has it, in degrees: positive looking down */
+++  xRot: number
+++  /** 0 held, 1 lowered out of view (switching items) */
+++  equipProgress: number
+++  swingProgress: number
+++  /** the main hand with an empty off hand */
+++  twoHanded: boolean
+++  /** the bare arm's transform of the first person hand at this swing and equip progress (renderPlayerArm), its arm's pivot included */
+++  bareArm: () => THREE.Matrix4
+++  /** the player's first person hand (skin, model) or undefined while it loads */
+++  hand: THREE.Object3D | undefined
+++  /** the map's texture as held, undefined while the client has no data of it */
+++  texture: THREE.Texture | undefined
+++}
+++
+++/** Places the held map's paper and arms for this frame (in the camera's space) and gives the paper the map's texture. */
+++export const updateHeldMap = (model: THREE.Object3D, pose: HeldMapPose) => {
+++  const state = model.userData.heldMap as HeldMapState | undefined
+++  if (!state) return
+++  const { paper, background, colors } = state
+++
+++  const paperTextures = getPaperTextures()
+++  const backgroundTexture = pose.texture ? paperTextures.checkerboard : paperTextures.plain
+++  if (background.material.map !== backgroundTexture) {
+++    background.material.map = backgroundTexture
+++    background.material.needsUpdate = true
+++  }
+++  if (colors.material.map !== (pose.texture ?? null)) {
+++    colors.material.map = pose.texture ?? null
+++    colors.material.needsUpdate = true
+++  }
+++  colors.visible = !!pose.texture
+++
+++  if (pose.hand !== state.hand) {
+++    disposeArm(state.rightArm)
+++    disposeArm(state.leftArm)
+++    state.rightArm = undefined
+++    state.leftArm = undefined
+++    state.hand = pose.hand
+++    if (pose.hand) {
+++      const arms = makeArms(state, pose.hand)
+++      state.rightArm = arms.rightArm
+++      state.leftArm = arms.leftArm
+++      state.rightArm.userData.slim = arms.slim
+++      model.add(state.rightArm, state.leftArm)
+++    }
+++  }
+++  const slim = !!state.rightArm?.userData.slim
+++  const { rightArm, leftArm } = state
+++  const swing = pose.swingProgress
+++  const equip = pose.equipProgress
+++  const sqrtSwing = Math.sqrt(swing)
+++  const sinSqrtSwing = Math.sin(sqrtSwing * Math.PI)
+++
+++  if (pose.twoHanded && !state.offHand) {
+++    // renderTwoHandedMap
+++    const base = new THREE.Matrix4()
+++    translate(base, 0, (0.2 * Math.sin(swing * Math.PI)) / 2, -0.4 * sinSqrtSwing)
+++    const tilt = mapTilt(pose.xRot)
+++    translate(base, 0, 0.04 + equip * -1.2 + tilt * -0.5, -0.72)
+++    rotateX(base, tilt * -85)
+++    // renderMapHand for each arm (the arm's pivot and its zRot as AvatarRenderer.renderHand draws it)
+++    const pivotY = (slim ? 2.5 : 2) / 16
+++    for (const [arm, side] of [
+++      [rightArm, 1],
+++      [leftArm, -1]
+++    ] as const) {
+++      if (!arm) continue
+++      arm.visible = true
+++      const matrix = arm.matrix.copy(base)
+++      rotateY(matrix, 90)
+++      rotateY(matrix, 92)
+++      rotateX(matrix, 45)
+++      rotateZ(matrix, deg(side * -41))
+++      translate(matrix, side * 0.3, -1.1, 0.45)
+++      translate(matrix, (side * -5) / 16, pivotY, 0)
+++      rotateZ(matrix, side * 0.1)
+++      arm.matrixWorldNeedsUpdate = true
+++    }
+++    const matrix = paper.matrix.copy(base)
+++    rotateX(matrix, sinSqrtSwing * 20)
+++    scale(matrix, 2)
+++    matrix.multiply(MAP_ITEM)
+++  } else {
+++    // renderOneHandedMap, drawn for the right hand (the off hand's is mirrored as a whole by HoldingBlock.render)
+++    const base = new THREE.Matrix4().makeTranslation(0.125, -0.125, 0)
+++    // the hand's own arm: the main hand's right arm, the off hand's left one (mirrored back by its node)
+++    const arm = state.offHand ? leftArm : rightArm
+++    const other = state.offHand ? rightArm : leftArm
+++    if (other) other.visible = false
+++    if (arm) {
+++      arm.visible = true
+++      const matrix = arm.matrix.copy(base)
+++      rotateZ(matrix, deg(10))
+++      matrix.multiply(pose.bareArm())
+++      rotateZ(matrix, 0.1)
+++      arm.matrixWorldNeedsUpdate = true
+++    }
+++    const matrix = paper.matrix.copy(base)
+++    translate(matrix, 0.51, -0.08 + equip * -1.2, -0.75)
+++    translate(matrix, -0.5 * sinSqrtSwing, 0.4 * Math.sin(sqrtSwing * Math.PI * 2) - 0.3 * sinSqrtSwing, -0.3 * Math.sin(swing * Math.PI))
+++    rotateX(matrix, sinSqrtSwing * -45)
+++    rotateY(matrix, sinSqrtSwing * -30)
+++    if (state.offHand) matrix.multiply(MIRROR_X)
+++    matrix.multiply(MAP_ITEM)
+++  }
+++  paper.matrixWorldNeedsUpdate = true
+++}
+ diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
+-index 320744b1f410a772063e7ae80188ce9caeef377c..0efdfe5cced10284cc091379fcd0bafd0b8e3e5b 100644
++index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b184e51b2dc 100644
+ --- a/src/three/holdingBlock.ts
+ +++ b/src/three/holdingBlock.ts
+-@@ -19,6 +19,7 @@ import { WorldRendererConfig } from '../graphicsBackend'
++@@ -19,6 +19,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
+  import { computeCameraBob, type CameraBobInput } from '../lib/cameraBobbing'
+  import { getFirstPersonItemSpecificProps, getHandItemRenderKey } from './holdingBlockItemIdentity'
+  import { computeEatTransform, shouldApplyEatTransform, startEatItemUsedDip, type EatTransform } from './holdingBlockEatTransform'
+ +import { SwingTiming } from './handSwing'
+++import { createHeldMapModel, getItemMapId, isHeldMap, updateHeldMap } from './heldMap'
+  
+  const _tempMat = new THREE.Matrix4()
+  const _eatMat = new THREE.Matrix4()
+-@@ -240,8 +241,9 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -106,7 +108,7 @@ export default class HoldingBlock implements IHoldingBlock {
++   stopUpdate = false
++   lastHeldItem: HandItemBlock | undefined
++   lastHeldItemRenderKey: string | undefined
++-  currentDisplayType: 'hand' | 'item' | 'block' = 'hand'
+++  currentDisplayType: 'hand' | 'item' | 'block' | 'map' = 'hand'
++   isSwinging = false
++   nextIterStopCallbacks: Array<() => void> | undefined
++   idleAnimator: HandIdleAnimator | undefined
++@@ -240,8 +242,9 @@ export default class HoldingBlock implements IHoldingBlock {
+      this.cameraGroup.add(this.armTransformGroup)
+    }
+  
+@@ -3995,7 +4533,68 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0efdfe5cced10284cc091379fcd0bafd
+    }
+  
+    stopSwing() {
+-@@ -874,15 +876,14 @@ class HandIdleAnimator {
++@@ -459,6 +462,23 @@ export default class HoldingBlock implements IHoldingBlock {
++     // Eat/drink uses applyItemArmTransform only (swingProgress=0), not the attack swing.
++     const armSwingProgress = eatTransform ? 0 : swingProgress
++     let matrix: THREE.Matrix4
+++    if (type === 'map' && this.holdingBlock) {
+++      // a filled map places its paper and arms itself (renderTwoHandedMap / renderOneHandedMap)
+++      const ps = this.worldRenderer.playerStateReactive
+++      updateHeldMap(this.holdingBlock, {
+++        xRot: -THREE.MathUtils.radToDeg(actualPitch),
+++        equipProgress: this.equipProgress,
+++        swingProgress,
+++        twoHanded: !this.offHand && !ps.heldItemOff,
+++        bareArm: () => buildBareHandMatrix(swingProgress, this.equipProgress),
+++        // (the off hand has no hand of its own: the main hand's, the same skin)
+++        hand: this.playerHand ?? (this.worldRenderer.holdingBlock as HoldingBlock | undefined)?.playerHand,
+++        texture: this.worldRenderer.entities.getMapTexture(this.holdingBlock.userData.heldMap?.mapId, false)
+++      })
+++      this.armTransformGroup.matrix.identity()
+++      this.armTransformGroup.matrixWorldNeedsUpdate = true
+++      return
+++    }
++     if (type === 'hand') {
++       matrix = buildBareHandMatrix(armSwingProgress, this.equipProgress)
++     } else {
++@@ -486,11 +506,17 @@ export default class HoldingBlock implements IHoldingBlock {
++   }
++ 
++   lastItemModelName: string | undefined
++-  private async createItemModel(handItem: HandItemBlock): Promise<{ model: THREE.Object3D; type: 'hand' | 'block' | 'item' } | undefined> {
+++  private async createItemModel(handItem: HandItemBlock): Promise<{ model: THREE.Object3D; type: 'hand' | 'block' | 'item' | 'map' } | undefined> {
++     this.lastUpdate = performance.now()
++     if (!handItem || (handItem.type === 'hand' && !this.playerHand)) return undefined
++ 
++     let blockInner: THREE.Object3D | undefined
+++    const { version } = this.worldRenderer
+++    if (handItem.type === 'item' && isHeldMap(handItem.fullItem, handItem.name, version)) {
+++      const model = createHeldMapModel(getItemMapId(handItem.fullItem, handItem.name, version), this.offHand)
+++      model.name = 'holdingBlock'
+++      return { model, type: 'map' }
+++    }
++     if (handItem.type === 'item' || handItem.type === 'block') {
++       const result = this.worldRenderer.entities.getItemMesh(
++         {
++@@ -547,6 +573,17 @@ export default class HoldingBlock implements IHoldingBlock {
++   async replaceItemModel(handItem?: HandItemBlock): Promise<void> {
++     // if switch animation is in progress, do not replace the item
++     if (this.blockSwapAnimation?.switcher.isTransitioning) return
+++    // (a held map's model follows its map on every frame: the same map, the same model)
+++    const { version } = this.worldRenderer
+++    if (
+++      this.currentDisplayType === 'map' &&
+++      handItem?.type === 'item' &&
+++      isHeldMap(handItem.fullItem, handItem.name, version) &&
+++      this.holdingBlock?.userData.heldMap?.mapId === getItemMapId(handItem.fullItem, handItem.name, version)
+++    ) {
+++      this.lastUpdate = performance.now()
+++      return
+++    }
++ 
++     if (!handItem) {
++       this.holdingBlock?.removeFromParent()
++@@ -874,15 +911,14 @@ class HandIdleAnimator {
+  }
+  
+  class HandSwingAnimator {
+@@ -4015,7 +4614,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0efdfe5cced10284cc091379fcd0bafd
+      animationStage: 0
+    }
+  
+-@@ -895,54 +896,28 @@ class HandSwingAnimator {
++@@ -895,54 +931,28 @@ class HandSwingAnimator {
+    }
+  
+    update() {
+@@ -4077,6 +4676,38 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0efdfe5cced10284cc091379fcd0bafd
+    }
+  }
+  
++diff --git a/src/three/holdingBlockItemIdentity.ts b/src/three/holdingBlockItemIdentity.ts
++index 2103314b98d1002389a6536da6b2e3cae6908828..3c3ff3e8f2c73709fadd588e95bf24cbd0604b53 100644
++--- a/src/three/holdingBlockItemIdentity.ts
+++++ b/src/three/holdingBlockItemIdentity.ts
++@@ -1,6 +1,7 @@
++ //@ts-nocheck
++ import type { HandItemBlock, ItemSpecificContextProperties } from '../playerState/types'
++ import type { WorldRendererThree } from './worldRendererThree'
+++import { getItemMapId } from './heldMap'
++ 
++ export const getFirstPersonItemSpecificProps = (worldRenderer: WorldRendererThree): ItemSpecificContextProperties => ({
++   'minecraft:display_context': 'firstperson',
++@@ -17,8 +18,11 @@ export const getHandItemRenderKey = (worldRenderer: WorldRendererThree, handItem
++   if (handItem.type === 'hand') return 'hand'
++ 
++   const itemIdentifier = handItem.name ?? (handItem.id !== undefined ? `#${handItem.id}` : 'unknown')
+++  // (a filled map is drawn with its own map: another map is another item to draw)
+++  const mapId = getItemMapId(handItem.fullItem, handItem.name, worldRenderer.version)
+++  const mapKey = mapId === undefined ? '' : `:map${mapId}`
++   if (!worldRenderer.resourcesManager.currentResources) {
++-    return `${handItem.type}:${itemIdentifier}`
+++    return `${handItem.type}:${itemIdentifier}${mapKey}`
++   }
++ 
++   const renderData = worldRenderer.getItemRenderData(
++@@ -29,5 +33,5 @@ export const getHandItemRenderKey = (worldRenderer: WorldRendererThree, handItem
++     getFirstPersonItemIdentityProps()
++   )
++ 
++-  return `${handItem.type}:${itemIdentifier}:${renderData.modelName}`
+++  return `${handItem.type}:${itemIdentifier}:${renderData.modelName}${mapKey}`
++ }
+ diff --git a/src/three/holdingBlockLegacy.ts b/src/three/holdingBlockLegacy.ts
+ index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..c845b75c0e51fb38f1e2ceb3bc1f00b9552773b2 100644
+ --- a/src/three/holdingBlockLegacy.ts
+diff --git a/src/index.ts b/src/index.ts
+index e949e9d..5dee0b5 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -692,8 +692,6 @@ export async function connect (connectOptions: ConnectOptions) {
+       // the physics' ticks a stalled page catches up with, as vanilla's (at most 10 a frame): with 0 the player went
+       // slower than the server's time while the page stalled, and was pulled back
+       maxCatchupTicks: 10,
+-      'mapDownloader-saveToFile': false,
+-      // "mapDownloader-saveInternal": false, // do not save into memory, todo must be implemeneted as we do really care of ram
+     }) as unknown as typeof __type_bot
+     window.bot = bot
+     if (connectOptions.viewerWsConnect) {
+diff --git a/src/mineflayer/maps.ts b/src/mineflayer/maps.ts
+index 748f89b..9bf966c 100644
+--- a/src/mineflayer/maps.ts
++++ b/src/mineflayer/maps.ts
+@@ -1,24 +1,356 @@
+-import { mapDownloader } from 'mineflayer-item-map-downloader'
+-import { setImageConverter } from 'mineflayer-item-map-downloader/lib/util'
++// Maps as the game keeps and draws them (ClientPacketListener.handleMapItemData, MapItemSavedData, MapRenderer): every map
++// packet's colour patch is applied to the map's 128 x 128 colours and its decoration list replaces the map's; the map is
++// drawn with the game's colour table and decoration sprites and given to the renderer, which shows it in item frames and
++// in the player's hands (minecraft-renderer heldMap.ts). A framed map does not show player markers: it gets its own
++// image when they differ.
++import * as nbt from 'prismarine-nbt'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++// (an image covers the map and a margin around it, where decorations and names spill unclipped as the game draws them)
++import { MAP_IMAGE_EXTENT as EXTENT, MAP_IMAGE_MARGIN as MARGIN } from 'minecraft-renderer/src/three/heldMap'
++// textures/map/decorations, in the order of the game's map decoration type ids (MapDecorationTypes, 26.1; the same
++// order since 1.13 and in the packed type of 1.8-1.12)
++import player from 'mc-assets/dist/other-textures/latest/map/decorations/player.png'
++import frame from 'mc-assets/dist/other-textures/latest/map/decorations/frame.png'
++import redMarker from 'mc-assets/dist/other-textures/latest/map/decorations/red_marker.png'
++import blueMarker from 'mc-assets/dist/other-textures/latest/map/decorations/blue_marker.png'
++import targetX from 'mc-assets/dist/other-textures/latest/map/decorations/target_x.png'
++import targetPoint from 'mc-assets/dist/other-textures/latest/map/decorations/target_point.png'
++import playerOffMap from 'mc-assets/dist/other-textures/latest/map/decorations/player_off_map.png'
++import playerOffLimits from 'mc-assets/dist/other-textures/latest/map/decorations/player_off_limits.png'
++import woodlandMansion from 'mc-assets/dist/other-textures/latest/map/decorations/woodland_mansion.png'
++import oceanMonument from 'mc-assets/dist/other-textures/latest/map/decorations/ocean_monument.png'
++import whiteBanner from 'mc-assets/dist/other-textures/latest/map/decorations/white_banner.png'
++import orangeBanner from 'mc-assets/dist/other-textures/latest/map/decorations/orange_banner.png'
++import magentaBanner from 'mc-assets/dist/other-textures/latest/map/decorations/magenta_banner.png'
++import lightBlueBanner from 'mc-assets/dist/other-textures/latest/map/decorations/light_blue_banner.png'
++import yellowBanner from 'mc-assets/dist/other-textures/latest/map/decorations/yellow_banner.png'
++import limeBanner from 'mc-assets/dist/other-textures/latest/map/decorations/lime_banner.png'
++import pinkBanner from 'mc-assets/dist/other-textures/latest/map/decorations/pink_banner.png'
++import grayBanner from 'mc-assets/dist/other-textures/latest/map/decorations/gray_banner.png'
++import lightGrayBanner from 'mc-assets/dist/other-textures/latest/map/decorations/light_gray_banner.png'
++import cyanBanner from 'mc-assets/dist/other-textures/latest/map/decorations/cyan_banner.png'
++import purpleBanner from 'mc-assets/dist/other-textures/latest/map/decorations/purple_banner.png'
++import blueBanner from 'mc-assets/dist/other-textures/latest/map/decorations/blue_banner.png'
++import brownBanner from 'mc-assets/dist/other-textures/latest/map/decorations/brown_banner.png'
++import greenBanner from 'mc-assets/dist/other-textures/latest/map/decorations/green_banner.png'
++import redBanner from 'mc-assets/dist/other-textures/latest/map/decorations/red_banner.png'
++import blackBanner from 'mc-assets/dist/other-textures/latest/map/decorations/black_banner.png'
++import redX from 'mc-assets/dist/other-textures/latest/map/decorations/red_x.png'
++import desertVillage from 'mc-assets/dist/other-textures/latest/map/decorations/desert_village.png'
++import plainsVillage from 'mc-assets/dist/other-textures/latest/map/decorations/plains_village.png'
++import savannaVillage from 'mc-assets/dist/other-textures/latest/map/decorations/savanna_village.png'
++import snowyVillage from 'mc-assets/dist/other-textures/latest/map/decorations/snowy_village.png'
++import taigaVillage from 'mc-assets/dist/other-textures/latest/map/decorations/taiga_village.png'
++import jungleTemple from 'mc-assets/dist/other-textures/latest/map/decorations/jungle_temple.png'
++import swampHut from 'mc-assets/dist/other-textures/latest/map/decorations/swamp_hut.png'
++import trialChambers from 'mc-assets/dist/other-textures/latest/map/decorations/trial_chambers.png'
++import { formatMessage } from '../chatUtils'
+ 
+-setImageConverter((buf: Uint8Array) => {
+-  const canvas = document.createElement('canvas')
+-  const ctx = canvas.getContext('2d')!
+-  canvas.width = 128
+-  canvas.height = 128
+-  const imageData = ctx.createImageData(canvas.width, canvas.height)
+-  imageData.data.set(buf)
+-  ctx.putImageData(imageData, 0, 0)
+-  // data url
+-  return canvas.toDataURL('image/png')
++/** [sprite, showOnItemFrame] by decoration type id */
++const DECORATION_TYPES: ReadonlyArray<readonly [string, boolean]> = [
++  [player, false], [frame, true], [redMarker, false], [blueMarker, false], [targetX, true], [targetPoint, true],
++  [playerOffMap, false], [playerOffLimits, false], [woodlandMansion, true], [oceanMonument, true],
++  [whiteBanner, true], [orangeBanner, true], [magentaBanner, true], [lightBlueBanner, true], [yellowBanner, true],
++  [limeBanner, true], [pinkBanner, true], [grayBanner, true], [lightGrayBanner, true], [cyanBanner, true],
++  [purpleBanner, true], [blueBanner, true], [brownBanner, true], [greenBanner, true], [redBanner, true],
++  [blackBanner, true], [redX, true], [desertVillage, true], [plainsVillage, true], [savannaVillage, true],
++  [snowyVillage, true], [taigaVillage, true], [jungleTemple, true], [swampHut, true], [trialChambers, true],
++]
++
++/** MapColor.col by id (0 NONE, then GRASS, SAND… GLOW_LICHEN, 61); 62 and 63 are NONE */
++const BASE_COLORS = [
++  0x00_00_00, 0x7f_b2_38, 0xf7_e9_a3, 0xc7_c7_c7, 0xff_00_00, 0xa0_a0_ff, 0xa7_a7_a7, 0x00_7c_00, 0xff_ff_ff, 0xa4_a8_b8,
++  0x97_6d_4d, 0x70_70_70, 0x40_40_ff, 0x8f_77_48, 0xff_fc_f5, 0xd8_7f_33, 0xb2_4c_d8, 0x66_99_d8, 0xe5_e5_33, 0x7f_cc_19,
++  0xf2_7f_a5, 0x4c_4c_4c, 0x99_99_99, 0x4c_7f_99, 0x7f_3f_b2, 0x33_4c_b2, 0x66_4c_33, 0x66_7f_33, 0x99_33_33, 0x19_19_19,
++  0xfa_ee_4d, 0x5c_db_d5, 0x4a_80_ff, 0x00_d9_3a, 0x81_56_31, 0x70_02_00, 0xd1_b1_a1, 0x9f_52_24, 0x95_57_6c, 0x70_6c_8a,
++  0xba_85_24, 0x67_75_35, 0xa0_4d_4e, 0x39_29_23, 0x87_6b_62, 0x57_5c_5c, 0x7a_49_58, 0x4c_3e_5c, 0x4c_32_23, 0x4c_52_2a,
++  0x8e_3c_2e, 0x25_16_10, 0xbd_30_31, 0x94_3f_61, 0x5c_19_1d, 0x16_7e_86, 0x3a_8e_8c, 0x56_2c_3e, 0x14_b4_85, 0x64_64_64,
++  0xd8_af_93, 0x7f_a7_96,
++]
++/** MapColor.Brightness: LOW, NORMAL, HIGH, LOWEST */
++const BRIGHTNESS = [180, 220, 255, 135]
++
++/** a packed colour (base id << 2 | brightness) as ImageData's 32-bit pixel (little-endian: ABGR); NONE is transparent */
++const PALETTE = new Uint32Array(256)
++for (let packed = 4; packed < 256; packed++) {
++  const base = BASE_COLORS[packed >> 2]
++  if (base === undefined) continue
++  const modifier = BRIGHTNESS[packed & 3]
++  const r = Math.floor(((base >> 16) & 0xff) * modifier / 255)
++  const g = Math.floor(((base >> 8) & 0xff) * modifier / 255)
++  const b = Math.floor((base & 0xff) * modifier / 255)
++  PALETTE[packed] = (0xff << 24 | b << 16 | g << 8 | r) >>> 0
++}
++
++const SIZE = 128
++/**
++ * Canvas pixels per map pixel of a map with decorations: the game draws them over the map at the screen's resolution,
++ * centred on half pixels, turned by steps of 22.5°, their names at two thirds of the font's pixel at most.
++ */
++const DECORATION_SCALE = 4
++/** at most one image of a map per this many ms: a map in use changes every tick */
++const MIN_UPDATE_MS = 100
++/** the legacy text colours of a component's color */
++const TEXT_COLORS: Record<string, string> = {
++  black: '#000000', dark_blue: '#0000AA', dark_green: '#00AA00', dark_aqua: '#00AAAA', dark_red: '#AA0000',
++  dark_purple: '#AA00AA', gold: '#FFAA00', gray: '#AAAAAA', dark_gray: '#555555', blue: '#5555FF', green: '#55FF55',
++  aqua: '#55FFFF', red: '#FF5555', light_purple: '#FF55FF', yellow: '#FFFF55', white: '#FFFFFF',
++}
++
++type Decoration = { type: number, x: number, z: number, rot: number, name?: ReturnType<typeof formatMessage> }
++type MapData = {
++  colors: Uint8Array
++  decorations: Decoration[]
++  dirty: boolean
++  busy: boolean
++  lastImage: number
++  timer?: ReturnType<typeof setTimeout>
++}
++
++let sprites: Promise<HTMLImageElement[]> | undefined
++const loadSprites = async () => {
++  sprites ??= Promise.all(DECORATION_TYPES.map(async ([url]) => {
++    const image = new Image()
++    image.src = url
++    await image.decode()
++    return image
++  })).catch(err => {
++    // (tried again by the next image)
++    sprites = undefined
++    throw err
++  })
++  return sprites
++}
++
++/** A decoration's name as text parts (a JSON text up to 1.20.2, an NBT text since 1.20.3). */
++const decorationName = (displayName: unknown): Decoration['name'] => {
++  if (displayName === undefined || displayName === null) return undefined
++  try {
++    let component: any = displayName
++    if (typeof displayName === 'string') {
++      try {
++        component = JSON.parse(displayName)
++      } catch {
++        component = { text: displayName }
++      }
++    } else if (typeof (displayName as any).type === 'string') {
++      component = nbt.simplify(displayName as any)
++    }
++    if (typeof component === 'string') component = { text: component }
++    const parts = formatMessage(component)
++    return parts.some(part => part.text) ? parts : undefined
++  } catch (err) {
++    console.warn('map decoration name', err)
++    return undefined
++  }
++}
++
++/** The decorations of a map packet: `type`, `direction` since 1.13, packed (type << 4 | direction) before. */
++const readDecorations = (icons: any[]): Decoration[] => icons.map(icon => {
++  const packed = icon.directionAndType === undefined ? undefined : icon.directionAndType & 0xff
++  return {
++    type: packed === undefined ? icon.type : packed >> 4,
++    rot: packed === undefined ? icon.direction & 15 : packed & 15,
++    x: icon.x,
++    z: icon.z,
++    name: decorationName(icon.displayName),
++  }
+ })
+ 
++class MapPainter {
++  /** the map's colours, one pixel each, inside the image's transparent margin */
++  private readonly base = document.createElement('canvas')
++  private readonly baseContext: CanvasRenderingContext2D
++  private readonly pixels: ImageData
++  private readonly pixels32: Uint32Array
++  private readonly large = document.createElement('canvas')
++  private readonly largeContext: CanvasRenderingContext2D
++
++  constructor () {
++    this.base.width = EXTENT
++    this.base.height = EXTENT
++    this.baseContext = this.base.getContext('2d')!
++    this.pixels = this.baseContext.createImageData(SIZE, SIZE)
++    this.pixels32 = new Uint32Array(this.pixels.data.buffer)
++    this.large.width = EXTENT * DECORATION_SCALE
++    this.large.height = EXTENT * DECORATION_SCALE
++    this.largeContext = this.large.getContext('2d')!
++  }
++
++  /**
++   * The map's images as held and, when they differ, as framed: upside down for the renderer (an ImageBitmap is uploaded
++   * as it is). Drawn synchronously: the canvases are shared, and createImageBitmap copies them at once.
++   */
++  paint (map: MapData, loadedSprites: HTMLImageElement[] | undefined) {
++    for (let i = 0; i < SIZE * SIZE; i++) this.pixels32[i] = PALETTE[map.colors[i]]
++    this.baseContext.putImageData(this.pixels, MARGIN, MARGIN)
++    const inFrame = map.decorations.filter(decoration => DECORATION_TYPES[decoration.type]?.[1])
++    const hand = this.bitmap(map.decorations, loadedSprites)
++    const framed = inFrame.length === map.decorations.length ? undefined : this.bitmap(inFrame, loadedSprites)
++    return { hand, framed }
++  }
++
++  // (async, but drawn before its first await: at once)
++  private async bitmap (decorations: Decoration[], loadedSprites: HTMLImageElement[] | undefined) {
++    const options: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none' }
++    if (!decorations.length || !loadedSprites) return createImageBitmap(this.base, options)
++    const ctx = this.largeContext
++    ctx.setTransform(1, 0, 0, 1, 0, 0)
++    ctx.clearRect(0, 0, this.large.width, this.large.height)
++    ctx.imageSmoothingEnabled = false
++    ctx.drawImage(this.base, 0, 0, this.large.width, this.large.height)
++    // MapRenderer.render: each decoration's sprite (8 x 8 map pixels) centred on (x / 2 + 64, z / 2 + 64), turned by
++    // rot * 22.5°, the quad half a pixel off its centre and its texture upside down as the game's vertices have it; not
++    // clipped (a player off the map is marked on its edge)
++    const origin = MARGIN * DECORATION_SCALE
++    for (const decoration of decorations) {
++      const sprite = loadedSprites[decoration.type]
++      if (!sprite) continue
++      ctx.setTransform(DECORATION_SCALE, 0, 0, DECORATION_SCALE, origin, origin)
++      ctx.translate(decoration.x / 2 + 64, decoration.z / 2 + 64)
++      ctx.rotate(decoration.rot * Math.PI / 8)
++      ctx.scale(4, 4)
++      ctx.translate(-0.125, 0.125)
++      ctx.scale(1, -1)
++      ctx.drawImage(sprite, -1, -1, 2, 2)
++    }
++    for (const decoration of decorations) {
++      if (decoration.name) this.drawName(ctx, decoration)
++    }
++    return createImageBitmap(this.large, options)
++  }
++
++  /**
++   * A decoration's name (a banner's): white on a half-transparent black background, centred 4 pixels under the
++   * decoration, scaled to be at most 25 map pixels wide and at most 6/9 of the font's size.
++   */
++  private drawName (ctx: CanvasRenderingContext2D, decoration: Decoration) {
++    const parts = decoration.name!
++    const style = (part: (typeof parts)[number], size: number) => `${part.italic ? 'italic ' : ''}${part.bold ? 'bold ' : ''}${size}px mojangles`
++    // (from the map's top left corner, inside the margin)
++    ctx.setTransform(1, 0, 0, 1, MARGIN * DECORATION_SCALE, MARGIN * DECORATION_SCALE)
++    // the font's pixel at a size of 8px, from the advance of 'A' (6 pixels of the game's font)
++    ctx.font = '8px mojangles'
++    const fontPixel = ctx.measureText('A').width / 6
++    if (!fontPixel) return
++    const widths = parts.map(part => {
++      ctx.font = style(part, 8)
++      return ctx.measureText(part.text).width / fontPixel
++    })
++    const width = widths.reduce((sum, w) => sum + w, 0)
++    if (!width) return
++    const scale = Math.min(Math.max(25 / width, 0), 6 / 9)
++    const left = decoration.x / 2 + 64 - width * scale / 2
++    const top = decoration.z / 2 + 64 + 4
++    // (in canvas pixels: one font pixel)
++    const pixel = scale * DECORATION_SCALE
++    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)'
++    ctx.fillRect(left * DECORATION_SCALE - pixel, top * DECORATION_SCALE - pixel, (width + 1) * pixel, 10 * pixel)
++    let x = left * DECORATION_SCALE
++    const baseline = top * DECORATION_SCALE + 7 * pixel
++    for (const [i, part] of parts.entries()) {
++      ctx.font = style(part, 8 * pixel / fontPixel)
++      const color = part.color ?? 'white'
++      ctx.fillStyle = color.startsWith('#') ? color : (TEXT_COLORS[color] ?? '#FFFFFF')
++      ctx.fillText(part.text, x, baseline)
++      x += widths[i] * pixel
++    }
++  }
++}
++
+ customEvents.on('mineflayerBotCreated', () => {
+-  bot.on('login', () => {
+-    bot.loadPlugin(mapDownloader)
+-    bot.mapDownloader.on('new_map', ({ png, id }) => {
+-      getThreeJsRendererMethods()?.updateMap(id, png)
++  const maps = new Map<number, MapData>()
++  let painter: MapPainter | undefined
++  // the world renderer the maps were given to: a new one (a new world, another renderer) gets them all again
++  let rendererReady: Promise<void> | undefined
++  let ready = false
++
++  const watchRenderer = () => {
++    const { worldReady } = appViewer
++    if (worldReady === rendererReady) return
++    rendererReady = worldReady
++    ready = false
++    void worldReady.then(() => {
++      if (rendererReady !== worldReady) return
++      ready = true
++      for (const id of maps.keys()) schedule(id)
+     })
++  }
++
++  const schedule = (id: number) => {
++    const map = maps.get(id)
++    if (!map) return
++    map.dirty = true
++    if (map.timer || map.busy) return
++    map.timer = setTimeout(() => {
++      map.timer = undefined
++      void sendImage(id, map)
++    }, Math.max(0, map.lastImage + MIN_UPDATE_MS - performance.now()))
++  }
++
++  const sendImage = async (id: number, map: MapData) => {
++    watchRenderer()
++    if (!map.dirty || !ready) return
++    map.dirty = false
++    map.busy = true
++    map.lastImage = performance.now()
++    try {
++      const loadedSprites = map.decorations.length ? await loadSprites() : undefined
++      painter ??= new MapPainter()
++      const images = painter.paint(map, loadedSprites)
++      const [hand, framed] = await Promise.all([images.hand, images.framed])
++      const renderer = getThreeJsRendererMethods()
++      if (maps.get(id) !== map || !renderer || !ready) {
++        hand.close()
++        framed?.close()
++        map.dirty = maps.get(id) === map
++        return
++      }
++      // (not awaited: an off-thread renderer's worker that is replaced, or whose call fails, never answers; its messages
++      // keep their order)
++      renderer.updateMap(id, hand, framed ?? null).catch(err => console.warn('map', id, err))
++    } catch (err) {
++      console.warn('map', id, err)
++    } finally {
++      map.busy = false
++      if (map.dirty) schedule(id)
++    }
++  }
++
++  bot._client.on('map', (packet: any) => {
++    const id: number = packet.itemDamage
++    let map = maps.get(id)
++    if (!map) {
++      map = { colors: new Uint8Array(SIZE * SIZE), decorations: [], dirty: false, busy: false, lastImage: 0 }
++      maps.set(id, map)
++    }
++    // a patch of colours (MapPatch.applyToMap; columns, rows and offsets are signed bytes up to 1.16: 128 is -128)
++    const columns = (packet.columns ?? 0) & 0xff
++    if (columns > 0 && packet.data) {
++      const rows = packet.rows & 0xff
++      const x0 = packet.x & 0xff
++      const y0 = packet.y & 0xff
++      for (let row = 0; row < rows; row++) {
++        for (let column = 0; column < columns; column++) {
++          const x = x0 + column
++          const y = y0 + row
++          if (x < SIZE && y < SIZE) map.colors[y * SIZE + x] = packet.data[row * columns + column]
++        }
++      }
++    }
++    // the whole decoration list (absent since 1.17 when unchanged)
++    if (packet.icons) map.decorations = readDecorations(packet.icons)
++    schedule(id)
++  })
++
++  const watch = setInterval(watchRenderer, 1000)
++  bot.on('end', () => {
++    clearInterval(watch)
++    for (const map of maps.values()) clearTimeout(map.timer)
++    const renderer = getThreeJsRendererMethods()
++    if (ready && renderer) {
++      for (const id of maps.keys()) renderer.updateMap(id, null)?.catch(() => {})
++    }
++    maps.clear()
+   })
+ })
+diff --git a/src/react/HeldMapUi.tsx b/src/react/HeldMapUi.tsx
+deleted file mode 100644
+index 4fadf64..0000000
+--- a/src/react/HeldMapUi.tsx
++++ /dev/null
+@@ -1,45 +0,0 @@
+-import { useEffect, useState } from 'react'
+-
+-export default () => {
+-  const [dataUrl, setDataUrl] = useState<string | null | true>(null) // true means loading
+-
+-  useEffect(() => {
+-    // TODO delete maps!
+-    const updateHeldMap = () => {
+-      setDataUrl(null)
+-      const item = bot.heldItem
+-      if (!item || !['filled_map', 'map'].includes(item.name)) return
+-      // setDataUrl(true)
+-      const mapNumber = ((item?.nbt?.value as any)?.map?.value) ?? (item['components']?.find(x => x.type === 'map_id')?.data)
+-      // if (!mapNumber) return
+-      setDataUrl(bot.mapDownloader.maps?.[mapNumber] as unknown as string)
+-    }
+-
+-    bot.on('heldItemChanged' as any, () => {
+-      updateHeldMap()
+-    })
+-
+-    bot.on('new_map', ({ id }) => {
+-      // total maps: Object.keys(bot.mapDownloader.maps).length
+-      updateHeldMap()
+-    })
+-
+-    updateHeldMap()
+-  }, [])
+-
+-  return dataUrl && dataUrl !== true ? <div style={{
+-    position: 'fixed',
+-    bottom: 20,
+-    left: 8,
+-    pointerEvents: 'none',
+-  }}
+-  >
+-    <img
+-      src={dataUrl} style={{
+-        width: 92,
+-        height: 92,
+-        imageRendering: 'pixelated',
+-      }}
+-    />
+-  </div> : null
+-}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index c721cf0..a169ec3 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -43,7 +43,6 @@ import ButtonAppProvider from './react/ButtonAppProvider'
+ import ServersListProvider from './react/ServersListProvider'
+ import GamepadUiCursor from './react/GamepadUiCursor'
+ import KeybindingsScreenProvider from './react/KeybindingsScreenProvider'
+-import HeldMapUi from './react/HeldMapUi'
+ import BedTime from './react/BedTime'
+ import NoModalFoundProvider from './react/NoModalFoundProvider'
+ import SignInMessageProvider from './react/SignInMessageProvider'
+@@ -146,12 +145,6 @@ const GameHud = ({ children }) => {
+   return gameLoaded ? children : null
+ }
+ 
+-const InGameComponent = ({ children }) => {
+-  const { gameLoaded } = useSnapshot(miscUiState)
+-  if (!gameLoaded) return null
+-  return children
+-}
+-
+ // for Fullmap and Minimap in InGameUi
+ let adapter: DrawerAdapterImpl
+ 
+@@ -243,11 +236,6 @@ const AppBase = () => {
+       <div>
+         <ButtonAppProvider>
+           <RobustPortal to={document.body}>
+-            <div className='overlay-bottom-scaled'>
+-              <InGameComponent>
+-                <HeldMapUi />
+-              </InGameComponent>
+-            </div>
+             <ControDebug />
+             <div />
+           </RobustPortal>

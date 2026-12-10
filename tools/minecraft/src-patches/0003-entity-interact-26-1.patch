@@ -1,0 +1,452 @@
+diff --git a/patches/minecraft-protocol@1.68.0.patch b/patches/minecraft-protocol@1.68.0.patch
+index da02307..06882da 100644
+--- a/patches/minecraft-protocol@1.68.0.patch
++++ b/patches/minecraft-protocol@1.68.0.patch
+@@ -1,92 +1,5 @@
+-diff --git a/src/client.js b/src/client.js
+-index e369e77..5395c9a 100644
+---- a/src/client.js
+-+++ b/src/client.js
+-@@ -75,7 +75,35 @@ class Client extends EventEmitter {
+-       }
+-       const deserializerDirection = this.isServer ? 'toServer' : 'toClient'
+-       e.field = [this.protocolState, deserializerDirection].concat(parts).join('.')
+--      e.message = e.buffer ? `Parse error for ${e.field} (${e.buffer?.length} bytes, ${e.buffer?.toString('hex').slice(0, 6)}...) : ${e.message}` : `Parse error for ${e.field}: ${e.message}`
+-+      e.message = e.buffer
+-+        ? `Parse error for ${e.field} (${e.buffer?.length} bytes, ${e.buffer?.toString('hex').slice(0, 6)}...) : ${e.message}`
+-+        : `Parse error for ${e.field}: ${e.message}`
+-+
+-+      // Non-fatal play-state parse error — e.g. Hypixel sending NBT tag IDs outside
+-+      // the standard 0-20 range (tag 71 = custom component data introduced in 1.21.4+).
+-+      // The deserializer stream is destroyed by Node.js on error, so we tear it down
+-+      // fully, rebuild it via setSerializer, and re-pipe it into the chain so packet
+-+      // processing continues normally. We emit 'warning' instead of 'error' so nothing
+-+      // upstream treats this as a fatal connection failure.
+-+      if (this.protocolState === states.PLAY) {
+-+        console.warn(`[minecraft-protocol] Non-fatal parse error (connection kept alive): ${e.message}`)
+-+        this.deserializer.removeAllListeners()
+-+        if (!this.compressor) {
+-+          this.splitter.unpipe(this.deserializer)
+-+        } else {
+-+          this.decompressor.unpipe(this.deserializer)
+-+        }
+-+        this.setSerializer(states.PLAY)
+-+        if (!this.compressor) {
+-+          this.splitter.pipe(this.deserializer)
+-+        } else {
+-+          this.decompressor.pipe(this.deserializer)
+-+        }
+-+        this.emit('warning', e)
+-+        return
+-+      }
+-+
+-+      // All other parse errors are still fatal — re-pipe attempt then propagate.
+-       if (!this.compressor) { this.splitter.pipe(this.deserializer) } else { this.decompressor.pipe(this.deserializer) }
+-       this.emit('error', e)
+-     })
+-@@ -111,7 +139,13 @@ class Client extends EventEmitter {
+-           this._hasBundlePacket = false
+-         }
+-       } else {
+--        emitPacket(parsed)
+-+        try {
+-+          emitPacket(parsed)
+-+        } catch (err) {
+-+          console.log('Client incorrectly handled packet ' + parsed.metadata.name)
+-+          console.error(err)
+-+          // todo investigate why it doesn't close the stream even if unhandled there
+-+        }
+-       }
+-     })
+-   }
+-@@ -169,7 +203,10 @@ class Client extends EventEmitter {
+-     }
+- 
+-     const onFatalError = (err) => {
+--      this.emit('error', err)
+-+      // todo find out what is trying to write after client disconnect
+-+      if (err.code !== 'ECONNABORTED') {
+-+        this.emit('error', err)
+-+      }
+-       endSocket()
+-     }
+- 
+-@@ -198,6 +235,10 @@ class Client extends EventEmitter {
+-     serializer -> framer -> socket -> splitter -> deserializer */
+-     if (this.serializer) {
+-       this.serializer.end()
+-+      setTimeout(() => {
+-+        this.socket?.end()
+-+        this.socket?.emit('end')
+-+      }, 2000) // allow the serializer to finish writing
+-     } else {
+-       if (this.socket) this.socket.end()
+-     }
+-@@ -243,6 +284,7 @@ class Client extends EventEmitter {
+-       debug('writing packet ' + this.state + '.' + name)
+-       debug(params)
+-     }
+-+    this.emit('writePacket', name, params)
+-     this.serializer.write({ name, params })
+-   }
+- 
+ diff --git a/src/client/chat.js b/src/client/chat.js
+-index e23f25f..a1e1f7b 100644
++index e23f25fccbb4e1f70959dbc63948c658ef28ef62..a1e1f7b0c9cf2093905197552d4f82a4e5e11c0d 100644
+ --- a/src/client/chat.js
+ +++ b/src/client/chat.js
+ @@ -116,7 +116,7 @@ module.exports = function (client, options) {
+@@ -144,7 +57,7 @@ index e23f25f..a1e1f7b 100644
+          previousMessages: client._lastSeenMessages.map((e) => ({
+            messageSender: e.sender,
+ diff --git a/src/client/encrypt.js b/src/client/encrypt.js
+-index 63cc2bd..36df57d 100644
++index 63cc2bd9615100bd2fd63dfe14c094aa6b8cd1c9..36df57d1196af9761d920fa285ac48f85410eaef 100644
+ --- a/src/client/encrypt.js
+ +++ b/src/client/encrypt.js
+ @@ -25,7 +25,11 @@ module.exports = function (client, options) {
+@@ -161,7 +74,7 @@ index 63cc2bd..36df57d 100644
+  
+        function onJoinServerResponse (err) {
+ diff --git a/src/client/pluginChannels.js b/src/client/pluginChannels.js
+-index 671eb45..7f69f51 100644
++index 671eb452f31e6b5fcd57d715f1009d010160c65f..7f69f511c8fb97d431ec5125c851b49be8e2ab76 100644
+ --- a/src/client/pluginChannels.js
+ +++ b/src/client/pluginChannels.js
+ @@ -57,7 +57,7 @@ module.exports = function (client, options) {
+@@ -173,3 +86,117 @@ index 671eb45..7f69f51 100644
+            return
+          }
+        }
++diff --git a/src/client.js b/src/client.js
++index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c3060fb96 100644
++--- a/src/client.js
+++++ b/src/client.js
++@@ -54,7 +54,7 @@ class Client extends EventEmitter {
++ 
++     this.splitter.recognizeLegacyPing = state === states.HANDSHAKING
++ 
++-    this.serializer.on('error', (e) => {
+++    const serializationError = (e) => {
++       let parts
++       if (e.field) {
++         parts = e.field.split('.')
++@@ -63,11 +63,8 @@ class Client extends EventEmitter {
++       const serializerDirection = !this.isServer ? 'toServer' : 'toClient'
++       e.field = [this.protocolState, serializerDirection].concat(parts).join('.')
++       e.message = `Serialization error for ${e.field} : ${e.message}`
++-      if (!this.compressor) { this.serializer.pipe(this.framer) } else { this.serializer.pipe(this.compressor) }
++-      this.emit('error', e)
++-    })
++-
++-    this.deserializer.on('error', (e) => {
+++    }
+++    const parseError = (e) => {
++       let parts = []
++       if (e.field) {
++         parts = e.field.split('.')
++@@ -75,7 +72,39 @@ class Client extends EventEmitter {
++       }
++       const deserializerDirection = this.isServer ? 'toServer' : 'toClient'
++       e.field = [this.protocolState, deserializerDirection].concat(parts).join('.')
++-      e.message = e.buffer ? `Parse error for ${e.field} (${e.buffer?.length} bytes, ${e.buffer?.toString('hex').slice(0, 6)}...) : ${e.message}` : `Parse error for ${e.field}: ${e.message}`
+++      e.message = e.buffer
+++        ? `Parse error for ${e.field} (${e.buffer?.length} bytes, ${e.buffer?.toString('hex').slice(0, 6)}...) : ${e.message}`
+++        : `Parse error for ${e.field}: ${e.message}`
+++    }
+++
+++    // In the play state a packet that cannot be written or read is dropped, and the connection goes on ('warning'
+++    // instead of 'error'). readable-stream destroys a transform whose _transform fails, and every later packet with
+++    // it: one outgoing packet the version's protocol cannot encode (an entity interaction of the wrong shape) silenced
+++    // the client until the server timed it out, one incoming packet it cannot parse (Hypixel's NBT tag 71 in 1.21.4+
+++    // component data) stopped the world. The failure is caught in the transform itself: no stream is rebuilt or piped
+++    // again, nothing queued before or after the bad packet is lost, the compression state is untouched.
+++    const dropInPlay = (stream, describe) => {
+++      const transform = stream._transform
+++      stream._transform = (chunk, encoding, callback) => transform.call(stream, chunk, encoding, (err, data) => {
+++        if (!err || this.protocolState !== states.PLAY) return callback(err, data)
+++        describe(err)
+++        console.warn(`[minecraft-protocol] packet dropped, connection kept: ${err.message}`)
+++        this.emit('warning', err)
+++        callback()
+++      })
+++    }
+++    dropInPlay(this.serializer, serializationError)
+++    dropInPlay(this.deserializer, parseError)
+++
+++    // (before the play state an error stays fatal)
+++    this.serializer.on('error', (e) => {
+++      serializationError(e)
+++      if (!this.compressor) { this.serializer.pipe(this.framer) } else { this.serializer.pipe(this.compressor) }
+++      this.emit('error', e)
+++    })
+++
+++    this.deserializer.on('error', (e) => {
+++      parseError(e)
++       if (!this.compressor) { this.splitter.pipe(this.deserializer) } else { this.decompressor.pipe(this.deserializer) }
++       this.emit('error', e)
++     })
++@@ -111,7 +140,13 @@ class Client extends EventEmitter {
++           this._hasBundlePacket = false
++         }
++       } else {
++-        emitPacket(parsed)
+++        try {
+++          emitPacket(parsed)
+++        } catch (err) {
+++          console.log('Client incorrectly handled packet ' + parsed.metadata.name)
+++          console.error(err)
+++          // todo investigate why it doesn't close the stream even if unhandled there
+++        }
++       }
++     })
++   }
++@@ -169,7 +204,10 @@ class Client extends EventEmitter {
++     }
++ 
++     const onFatalError = (err) => {
++-      this.emit('error', err)
+++      // todo find out what is trying to write after client disconnect
+++      if (err.code !== 'ECONNABORTED') {
+++        this.emit('error', err)
+++      }
++       endSocket()
++     }
++ 
++@@ -198,6 +236,10 @@ class Client extends EventEmitter {
++     serializer -> framer -> socket -> splitter -> deserializer */
++     if (this.serializer) {
++       this.serializer.end()
+++      setTimeout(() => {
+++        this.socket?.end()
+++        this.socket?.emit('end')
+++      }, 2000) // allow the serializer to finish writing
++     } else {
++       if (this.socket) this.socket.end()
++     }
++@@ -243,6 +285,7 @@ class Client extends EventEmitter {
++       debug('writing packet ' + this.state + '.' + name)
++       debug(params)
++     }
+++    this.emit('writePacket', name, params)
++     this.serializer.write({ name, params })
++   }
++ 
+diff --git a/src/mineflayer/entityInteract.test.ts b/src/mineflayer/entityInteract.test.ts
+new file mode 100644
+index 0000000..55b9b60
+--- /dev/null
++++ b/src/mineflayer/entityInteract.test.ts
+@@ -0,0 +1,101 @@
++import { Duplex } from 'node:stream'
++import { describe, expect, test } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import Client from 'minecraft-protocol/src/client'
++import states from 'minecraft-protocol/src/states'
++import { createDeserializer } from 'minecraft-protocol/src/transforms/serializer'
++import { entityHitPoint, interactWithEntity } from './entityInteract'
++
++// A right click on an armour stand two blocks north, aimed at its boots (0.1 above its feet, on its front face), with
++// the version's real serializer: the packets that leave the client, read back as the server reads them.
++const connect = (version: string) => {
++  const sent: Buffer[] = []
++  const socket = new Duplex({ write (chunk, _encoding, callback) { sent.push(chunk); callback() }, read () {} })
++  const client = new Client(false, version)
++  client.setSocket(socket)
++  client.state = states.PLAY
++  const events: string[] = []
++  client.on('error', () => events.push('error'))
++  client.on('warning', () => events.push('warning'))
++  const reader = createDeserializer({ isServer: true, state: states.PLAY, version, customPackets: undefined })
++  const packets = async () => {
++    await new Promise(resolve => { setTimeout(resolve, 0) })
++    const all = Buffer.concat(sent.splice(0))
++    const out: Array<{ name: string, params: any }> = []
++    for (let at = 0; at < all.length;) {
++      let length = 0
++      let shift = 0
++      let byte: number
++      do { byte = all[at++]; length |= (byte & 0x7F) << shift; shift += 7 } while (byte & 0x80)
++      out.push((reader.parsePacketBuffer(all.subarray(at, at + length)) as any).data)
++      at += length
++    }
++    return out
++  }
++  const eye = 1.62
++  const pitch = Math.atan2(64.1 - (64 + eye), 1.75)
++  const bot: any = {
++    version,
++    entity: { position: new Vec3(0, 64, 0), yaw: 0, pitch },
++    controlState: { sneak: false },
++    getControlState: () => false,
++    supportFeature: minecraftData(version).supportFeature,
++    game: { gameMode: 'survival' },
++    heldItem: null,
++    inventory: { slots: [] },
++    _client: client,
++  }
++  const stand: any = { id: 42, name: 'armor_stand', position: new Vec3(0, 64, -2), width: 0.5, height: 1.975 }
++  return { client, socket, bot, stand, packets, events }
++}
++
++describe('right click on an entity', () => {
++  test('26.1: one use_entity with the hit point; a packet that cannot be encoded or read is dropped, the next ones still leave', async () => {
++    const { client, socket, bot, stand, packets, events } = connect('26.1')
++    interactWithEntity(bot, stand)
++    const [use, ...rest] = await packets()
++    expect(rest).toEqual([])
++    expect(use.name).toBe('use_entity')
++    expect(use.params).toMatchObject({ target: 42, hand: 'main_hand', sneaking: false })
++    expect(use.params.location.x).toBeCloseTo(0, 3)
++    expect(use.params.location.y).toBeCloseTo(0.1, 3)
++    expect(use.params.location.z).toBeCloseTo(0.25, 3)
++
++    // (the shape older versions send: no location)
++    client.write('use_entity', { target: 42, mouse: 2, x: 0.58, y: 0.58, z: 0.58, hand: 0, sneaking: false })
++    client.write('keep_alive', { keepAliveId: 7n })
++    // (an i64 reads back as [high, low])
++    expect((await packets()).map(p => [p.name, p.params.keepAliveId])).toEqual([['keep_alive', [0, 7]]])
++
++    // (a packet from the server that cannot be read, other than a partial read: as an unknown NBT tag gives)
++    const deserializer = client.deserializer!
++    const parse = deserializer.parsePacketBuffer
++    deserializer.parsePacketBuffer = () => {
++      deserializer.parsePacketBuffer = parse
++      throw new Error('unknown NBT tag 71')
++    }
++    socket.push(Buffer.from([1, 0]))
++    await packets()
++    client.write('keep_alive', { keepAliveId: 8n })
++    expect((await packets()).map(p => [p.name, p.params.keepAliveId])).toEqual([['keep_alive', [0, 8]]])
++    expect(events).toEqual(['warning', 'warning'])
++  })
++
++  test('1.21.4: interact_at with the hit point, then interact only when the client sees it not consumed', async () => {
++    const { bot, stand, packets } = connect('1.21.4')
++    interactWithEntity(bot, stand)
++    const [at, ...rest] = await packets()
++    expect(rest).toEqual([])
++    expect(at.params).toMatchObject({ target: 42, mouse: 2, hand: 0, sneaking: false })
++    expect([at.params.x, at.params.y, at.params.z].map(v => Math.round(v * 1000) / 1000)).toEqual([0, 0.1, 0.25])
++
++    // (a name tag goes through interact: the armour stand's interactAt passes it)
++    bot.heldItem = { name: 'name_tag' }
++    interactWithEntity(bot, stand)
++    expect((await packets()).map(p => p.params.mouse)).toEqual([2, 0])
++
++    // (a box the ray no longer meets, beside it and parallel to one of its faces: its middle, never a non-finite point)
++    expect(entityHitPoint(bot, { ...stand, position: new Vec3(3, 64, -2) })).toEqual(new Vec3(0, stand.height / 2, 0))
++  })
++})
+diff --git a/src/mineflayer/entityInteract.ts b/src/mineflayer/entityInteract.ts
+new file mode 100644
+index 0000000..5cb9af7
+--- /dev/null
++++ b/src/mineflayer/entityInteract.ts
+@@ -0,0 +1,85 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { Vec3 } from 'vec3'
++import { getBotEyeHeight } from 'mineflayer-mouse/dist/botCommon'
++// (its Bot augmentation: bot.mouse and its events)
++import type {} from 'mineflayer-mouse'
++
++/**
++ * Where the eye's ray enters the entity's box, relative to the entity's position (its feet): the point vanilla sends
++ * with an interaction (MultiPlayerGameMode: hitResult.getLocation() minus the entity's x, y, z), by which an armour
++ * stand gives the piece of equipment at that height. The ray and the box are mineflayer-mouse's raycastEntity's, which
++ * picked the entity; from inside the box the point is the eye itself (ProjectileUtil.getEntityHitResult).
++ */
++export function entityHitPoint (bot: Bot, entity: Entity): Vec3 {
++  const { yaw, pitch } = bot.entity
++  const eye = bot.entity.position.offset(0, getBotEyeHeight(bot), 0)
++  const dir = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
++  const w = entity.width / 2
++  const { x, y, z } = entity.position
++  const slabs: Array<[number, number, number, number]> = [
++    [eye.x, dir.x, x - w, x + w], [eye.y, dir.y, y, y + entity.height], [eye.z, dir.z, z - w, z + w]
++  ]
++  // (missed: the entity was picked from the same ray, so only a box changed in between — its middle)
++  const missed = new Vec3(0, entity.height / 2, 0)
++  let near = -Infinity
++  let far = Infinity
++  for (const [from, d, min, max] of slabs) {
++    if (d === 0) {
++      // (a ray parallel to this slab, outside it)
++      if (from < min || from > max) return missed
++      continue
++    }
++    const a = (min - from) / d
++    const b = (max - from) / d
++    near = Math.max(near, Math.min(a, b))
++    far = Math.min(far, Math.max(a, b))
++  }
++  if (near > far || far < 0) return missed
++  return eye.plus(dir.scaled(Math.max(near, 0))).minus(entity.position)
++}
++
++/**
++ * Whether the client sees an interact_at consumed, so that vanilla sends no interact after it (Minecraft.startUseItem):
++ * Entity.interactAt passes but an armour stand's, which takes anything but a name tag (ArmorStand.interactAt); nothing
++ * consumes for a spectator (MultiPlayerGameMode.interactAt).
++ */
++function interactAtConsumes (bot: Bot, entity: Entity, hand: 0 | 1) {
++  if (bot.game.gameMode === 'spectator') return false
++  // (ArmorStand up to 1.10, armorstand in some data sets)
++  if (entity.name?.toLowerCase().replaceAll('_', '') !== 'armorstand') return false
++  const item = hand === 0 ? bot.heldItem : bot.inventory.slots[45]
++  return item?.name !== 'name_tag'
++}
++
++/**
++ * A right click on an entity with one hand (0 main, 1 off), the packets vanilla sends for it: since 26.1 one use_entity
++ * carrying the hit point (useEntityHasLocation; its hand is a varint mapper, given as a number); before, interact_at
++ * with the hit point, then interact unless the client sees the first one consumed.
++ */
++export function interactWithEntity (bot: Bot, entity: Entity, hand: 0 | 1 = 0) {
++  const location = entityHitPoint(bot, entity)
++  const sneaking = bot.getControlState('sneak')
++  if (bot.supportFeature('useEntityHasLocation')) {
++    bot._client.write('use_entity', { target: entity.id, hand, location, sneaking })
++    return
++  }
++  bot._client.write('use_entity', { target: entity.id, mouse: 2, x: location.x, y: location.y, z: location.z, hand, sneaking })
++  if (interactAtConsumes(bot, entity, hand)) return
++  bot._client.write('use_entity', { target: entity.id, mouse: 0, hand, sneaking })
++}
++
++/**
++ * mineflayer-mouse's right click on an entity (MouseManager.activateEntity, which update() calls) with vanilla's
++ * packets: its own sends a fixed point (0.58, 0.58, 0.58) whatever was clicked, and on 26.1 a use_entity of the old
++ * shape that cannot be encoded. The arm swings as it did.
++ */
++export function vanillaEntityInteraction (bot: Bot) {
++  bot.mouse.activateEntity = (entity: Entity) => {
++    bot.emit('botArmSwingStart', 'right')
++    bot.emit('botArmSwingEnd', 'right')
++    if (bot.supportFeature('armAnimationBeforeUse')) bot.swingArm('right')
++    interactWithEntity(bot, entity, 0)
++    if (!bot.supportFeature('armAnimationBeforeUse')) bot.swingArm('right')
++  }
++}
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index 192984e..d88ccfb 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -7,6 +7,7 @@ import { isGameActive, showModal } from '../../globalState'
+ import { isCypress } from '../../standaloneUtils'
+ import { playerState } from '../playerState'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
++import { vanillaEntityInteraction } from '../entityInteract'
+ 
+ function cursorBlockDisplay (bot: Bot) {
+   const updateCursorBlock = (data?: { block: Block }) => {
+@@ -51,6 +52,7 @@ export default (bot: Bot) => {
+     // vanilla mines in the air too (5x slower, which bot.digTime already applies; instant blocks like fire stay instant)
+     allowInAirMining: true,
+   }))
++  vanillaEntityInteraction(bot)
+ 
+   domListeners(bot)
+   cursorBlockDisplay(bot)
