@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "client": {
-    "id": "minecraft-web-client-3.3.0-orthros-r1",
+    "id": "minecraft-web-client-3.3.0-orthros-r2",
     "upstream": "https://github.com/zardoy/minecraft-web-client",
     "tag": "v3.3.0",
     "commit": "a781948aeb990980adb8e9150b137ecdb201b4ca",
@@ -20,7 +20,8 @@
     "patches": "tools/minecraft/patches.json",
     "releases": {
       "minecraft-web-client-3.3.0": "the upstream build as released",
-      "minecraft-web-client-3.3.0-orthros-r1": "with tools/minecraft/patches.json (an item's lore as text)"
+      "minecraft-web-client-3.3.0-orthros-r1": "with the first patch (an item's lore as text after its name)",
+      "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip"
     }
   }
 }

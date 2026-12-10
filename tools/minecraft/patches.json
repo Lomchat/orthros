@@ -3,11 +3,18 @@
   "about": "Textual patches of the web client's built files, applied by install-engine.mjs to make an Orthros release (its id in lock.json). Each: the files (glob under app/), a regular expression, its replacement, the number of matches expected in all those files together (else the install stops).",
   "patches": [
     {
-      "why": "An item's lore was shown as its raw JSON after its name (items.ts getItemMetadata: customText += JSON.stringify(lore.data), 'todo test'): its lines as text instead, by Orthros' client-patch.js (globalThis.__orthrosLore).",
+      "why": "An item's lore was written as its raw JSON after its name (items.ts getItemMetadata: customText += JSON.stringify(lore.data), 'todo test'): the name alone now; the lore goes to the tooltip's own lore lines (next patch).",
       "files": "static/js/*.js",
       "find": "([\\w$]+)\\+=\"\\\\n\"\\.concat\\(JSON\\.stringify\\(([\\w$]+)\\.data\\)\\)",
-      "replace": "$1+=\"\\n\".concat((globalThis.__orthrosLore||JSON.stringify)($2.data))",
+      "replace": "$1+=\"\"",
       "expect": 2
+    },
+    {
+      "why": "The inventory's item stacks (sharedConnectorSetup.ts buildItemMapper) had no `lore`, which the inventory library's tooltip shows under the name (purple, italic, as the game does): its lines from the item, by Orthros' client-patch.js (globalThis.__orthrosLoreLines).",
+      "files": "static/js/*.js",
+      "find": "\\{name:([\\w$]+)\\.name,displayName:([\\w$]+),texture:([\\w$]+),blockTexture:([\\w$]+),durability:",
+      "replace": "{name:$1.name,displayName:$2,lore:(globalThis.__orthrosLoreLines||function(){})($1),texture:$3,blockTexture:$4,durability:",
+      "expect": 1
     }
   ]
 }

@@ -4512,9 +4512,12 @@ servers in its multiplayer list.
   `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
   with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
   protocols from 1.8 to 26.1; its single player runs 1.21.4. Orthros' release of it
-  (`minecraft-web-client-3.3.0-orthros-r1`) has `tools/minecraft/patches.json` applied to its built code at the install
+  (`minecraft-web-client-3.3.0-orthros-r2`) has `tools/minecraft/patches.json` applied to its built code at the install
   (each patch a regular expression and its expected number of matches, else nothing is installed): an item's lore,
-  which it wrote as raw JSON after the item's name, now as text (`globalThis.__orthrosLore`, from Orthros' patch).
+  which it wrote as raw JSON after the item's name, is now under the name in the inventory's tooltip, purple and italic
+  as in the game (its item mapper fills the tooltip's `lore` lines from `globalThis.__orthrosLoreLines`, Orthros' patch:
+  the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is hidden (the game shows it only
+  with its advanced tooltips).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
