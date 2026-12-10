@@ -20,8 +20,6 @@ const base = arg('--url') ?? 'http://127.0.0.1:8080', root = `/tmp/orthros-scrat
 fs.mkdirSync(root, { recursive: true }); process.env.TMPDIR = root;
 const deadline = setTimeout(() => { console.log('RESULT fail: deadline'); process.exit(1); }, Number(arg('--deadline') ?? 400) * 1000);
 const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1), log = (m) => console.log(`[${at()} s] ${m}`);
-const listed = (await (await fetch(`${base}/api/manifests`)).json()).find((m) => m.name === name);
-if (listed?.runtime !== 'minecraft') throw new Error(`${name} is not a Minecraft version here`);
 
 const browser = await chromium.launch({ headless: true, channel: 'chromium' });
 const external = new Map(), errors = [], consoleErrors = [];
@@ -31,6 +29,10 @@ try {
   const api = (path, init = {}) => context.request.fetch(`${base}${path}`, { ...init, headers: { Origin: base, 'Content-Type': 'application/json', ...init.headers } });
   const login = await api('/api/account/login', { method: 'POST', data: { username: user, password } });
   if (!login.ok()) throw new Error(`login: ${login.status()} ${await login.text()}`);
+  // (the version as this account sees it: through the public front, a site whose libraries are invite-only lists to a
+  // visitor not signed in none of its games)
+  const listed = (await (await api('/api/manifests')).json()).find((m) => m.name === name);
+  if (listed?.runtime !== 'minecraft') throw new Error(`${name} is not a Minecraft version here`);
   page = await context.newPage();
   if (arg('--net')) {
     const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;

@@ -390,7 +390,7 @@ index bb91b5c..92edb3c 100644
          </div>
        </div>
 diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
-index d2bff2b..ba90032 100644
+index d2bff2b..369cde0 100644
 --- a/src/react/SingleplayerProvider.tsx
 +++ b/src/react/SingleplayerProvider.tsx
 @@ -11,14 +11,26 @@ import Singleplayer, { WorldProps } from './Singleplayer'
@@ -484,7 +484,7 @@ index d2bff2b..ba90032 100644
  
        const worlds = await fs.promises.readdir(worldsPath)
  
-@@ -159,12 +209,28 @@ const Inner = () => {
+@@ -159,12 +209,35 @@ const Inner = () => {
        return
      }
      if (!sawWorldsLoading.current || openedCreateWorld.current) return
@@ -509,15 +509,22 @@ index d2bff2b..ba90032 100644
 +    }
    }, [worlds, selectedProvider, error, brokenWorlds])
  
-+  // Orthros: whether the private worlds are this player's, asked again while it is not known (Orthros was unreachable)
++  // Orthros: whether the private worlds are this player's, asked again while it is not known (Orthros was unreachable); the
++  // list opens on them, not on this browser's tab left selected by an earlier visit, when this browser keeps no world
 +  useEffect(() => {
-+    if (serverWorldsState.available === null) void openOnServerWorlds()
++    if (serverWorldsState.available === null) {
++      void openOnServerWorlds()
++    } else if (serverWorldsState.available && worldsProxy.selectedProvider === 'local') {
++      void noBrowserWorlds().then(none => {
++        if (none && serverWorldsState.available && worldsProxy.selectedProvider === 'local') worldsProxy.selectedProvider = 'orthros'
++      })
++    }
 +  }, [])
 +
    useEffect(() => {
      (async () => {
        if (selectedProvider === 'local' && !(await fs.promises.stat('/data/worlds').catch(() => false))) {
-@@ -179,12 +245,16 @@ const Inner = () => {
+@@ -179,12 +252,16 @@ const Inner = () => {
      }
    }, [selectedProvider])
  
@@ -534,7 +541,7 @@ index d2bff2b..ba90032 100644
      worldData={worlds}
      activeProvider={selectedProvider}
      setActiveProvider={(provider) => {
-@@ -201,6 +271,27 @@ const Inner = () => {
+@@ -201,6 +278,27 @@ const Inner = () => {
      }}
      warningActionLabel='Remove broken worlds'
      onWorldAction={async (action, worldName) => {

@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index 2628540..ed20adc 100644
+index 2628540..5c086b9 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -1310,7 +1310,7 @@ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1d
@@ -1946,31 +1946,79 @@ index 2628540..ed20adc 100644
  diff --git a/src/worldView/worldView.biomeArrival.test.ts b/src/worldView/worldView.biomeArrival.test.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2353d2f98
-@@ -7096,11 +8987,15 @@ index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2
+@@ -7095,12 +8986,63 @@ index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2
+ +    expect(skies.at(-1)?.toString(16)).toBe('b9b9b9')
  +  })
  +})
++diff --git a/src/worldView/worldView.staticBiomeIds.test.ts b/src/worldView/worldView.staticBiomeIds.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b8571fa3e16
++--- /dev/null
+++++ b/src/worldView/worldView.staticBiomeIds.test.ts
++@@ -0,0 +1,40 @@
+++//@ts-nocheck
+++import { describe, expect, it } from 'vitest'
+++import { Vec3 } from 'vec3'
+++import MinecraftData from 'minecraft-data'
+++import { WorldView } from './worldView'
+++
+++// flying-squid (the client's single player) builds its 1.21.4 chunks with minecraft-data's biome ids, but the registry it
+++// sends is 1.21.3's, without pale_garden: every later id is one off there (static 58, warm_ocean, is its warped_forest)
+++const squidRegistry = () => {
+++  const biomes = MinecraftData('1.21.4').biomesArray.filter(b => b.name !== 'pale_garden').sort((a, b) => a.id - b.id)
+++  const fog = { warm_ocean: 0xc0_d8_ff, warped_forest: 0x1a_05_1a }
+++  const registry = { biomes: [], biomesByName: {} }
+++  biomes.forEach((b, id) => {
+++    const element = { name: b.name, temperature: b.temperature, has_precipitation: b.has_precipitation, effects: { fog_color: fog[b.name] ?? 0xc0_d8_ff } }
+++    registry.biomes[id] = element
+++    registry.biomesByName[`minecraft:${b.name}`] = element
+++  })
+++  return registry
+++}
+++
+++const fogOver = (biomesByServerRegistry: boolean) => {
+++  const world = { getBiome: () => 58, getColumnAt: () => ({}) }
+++  const view = new WorldView(world, 1, new Vec3(8, 64, 8))
+++  view.biomesByServerRegistry = biomesByServerRegistry
+++  view.biomeColorsBot = { version: '1.21.4', registry: squidRegistry(), game: { dimension: 'overworld', minY: -64, height: 384 } }
+++  let fog: number | undefined
+++  view.on('biomeUpdate', ({ biome }) => {
+++    fog = biome.fog
+++  })
+++  view.updateBiome(new Vec3(8, 64, 8))
+++  return fog
+++}
+++
+++describe("WorldView biome colours by the chunks' own ids", () => {
+++  it("a world with minecraft-data's ids reads each biome by its name in the registry the server sent", () => {
+++    expect(fogOver(false)?.toString(16)).toBe('c0d8ff')
+++    // (the same ids read as the server's: its warped_forest, what the flag is for)
+++    expect(fogOver(true)?.toString(16)).toBe('1a051a')
+++  })
+++})
  diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
 -index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef13c01746d 100644
-+index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..1b0a7cca2201cb0d0fb29d127e5e076a4869ec8d 100644
++index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bbf57e6b5c 100644
  --- a/src/worldView/worldView.ts
  +++ b/src/worldView/worldView.ts
 -@@ -12,6 +12,8 @@ import TypedEmitter from 'typed-emitter'
 - import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
-+@@ -9,9 +9,11 @@
++@@ -9,9 +9,12 @@
 + import { EventEmitter } from 'events'
 + import { Vec3 } from 'vec3'
 + import TypedEmitter from 'typed-emitter'
 +-import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
+++import MinecraftData from 'minecraft-data'
 ++import { meshersBiomeRegistry, type WorldViewEvents, type ChunkPosKey, type WorldSizeParams } from './types'
   import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
   import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
  +import { isInViewDistance } from '../lib/spiral'
-@@ -7108,7 +9003,20 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+@@ -7108,7 +9050,20 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
   
   /**
    * Helper to calculate chunk position from absolute position.
 -@@ -244,6 +246,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -172,6 +174,12 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -172,6 +175,12 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
 +   keepChunksDistance = 0
 +   isPlayground = false
 +   allowPositionUpdate = true
@@ -1983,16 +2031,16 @@ index 2628540..ed20adc 100644
 + 
 +   constructor(
 +     public world: WorldProvider,
-+@@ -244,6 +252,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -244,6 +253,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
      */
     async init(pos: Vec3, bot?: any): Promise<void> {
       console.log('WorldView init')
-@@ -7117,7 +9025,15 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+@@ -7117,7 +9072,15 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
       this.updateViewDistance(this.viewDistance)
       this.emit('chunkPosUpdate', { pos })
   
 -@@ -262,6 +266,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -257,11 +267,16 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -257,11 +268,16 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
 +     if (bot?.entity) {
 +       this.emit('playerEntity', bot.entity)
 +     }
@@ -2004,39 +2052,87 @@ index 2628540..ed20adc 100644
       this.emitterGotConnected(bot)
   
       this.lastPos.update(pos)
-@@ -7126,7 +9042,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+@@ -7126,7 +9089,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
       const [botX, botZ] = chunkPos(pos)
       await this.recenter(botX, botZ)
     }
 -@@ -280,6 +286,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -280,6 +295,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -280,6 +296,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
      * in `columnQueue`, so columns appear nearest first and never in the order the server sends them.
      */
     columnArrived(pos: { x: number; z: number }): void {
-@@ -7135,7 +9051,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+@@ -7135,7 +9098,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
       const key = `${pos.x},${pos.z}`
       this.columnQueue.arrived(key, Date.now())
       if (this.loadedChunks[key]) {
 -@@ -365,9 +373,11 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -365,9 +382,11 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -365,9 +383,11 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
      */
     async loadChunk(pos: { x: number; z: number; y?: number }, isLightUpdate = false, reason = 'reload'): Promise<boolean> {
       if (!this.loadedChunks[`${pos.x},${pos.z}`]) {
-@@ -7147,7 +9063,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+@@ -7147,7 +9110,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
       return this.emitColumn(pos, isLightUpdate, reason)
     }
   
 -@@ -582,22 +592,91 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -582,22 +601,91 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -582,22 +602,116 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
     }
   
     lastBiomeId: number | null = null
-@@ -7245,7 +9161,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+@@ -7156,6 +9119,8 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+ +  private lastBiomeColors = ''
+ +  private readonly biomeSkyById = new Map<number, BiomeSky>()
+ +  private biomeSkyFor: { dimension: DimensionSky; biomes: any } | undefined
+++  /** `biomesByChunkIds`' table for chunks with minecraft-data's ids, kept while the registry and the version are the same */
+++  private staticIdBiomes: { registry: any; version: string; byId: any[] } | undefined
+ +
+ +  /** vanilla's camera height above the feet, for the biome blend (vanilla samples around the camera) */
+ +  private static readonly EYE_HEIGHT = 1.62
+@@ -7170,7 +9135,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+ -        // This is a simplified version
+ -        this.emit('biomeReset')
+ +      const bot = this.biomeColorsBot
+-+      const biomes = bot?.registry?.biomes
+++      const biomes = this.biomesByChunkIds(bot)
+ +      if (!biomes) {
+ +        const biomeId = this.world.getBiome(pos)
+ +        if (biomeId !== this.lastBiomeId) {
+@@ -7185,6 +9150,29 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
+      }
+    }
+  
+++  /**
+++   * The biomes by the ids the chunks give (`world.getBiome`): the server's registry when they are its ids. Else
+++   * (`biomesByServerRegistry` false: flying-squid, whose chunks have minecraft-data's ids whatever registry it sends — its
+++   * 1.21.4 registry misses pale_garden, which moves every later id) minecraft-data's list of the version, each biome given
+++   * the registry's entry of the same name (the colours the server sent), its own when the registry has none — the same ids
+++   * as the meshers' then.
+++   */
+++  private biomesByChunkIds(bot: any): any {
+++    const registry = bot?.registry?.biomes
+++    if (this.biomesByServerRegistry || !registry || !bot.version) return registry
+++    if (this.staticIdBiomes?.registry === registry && this.staticIdBiomes.version === bot.version) return this.staticIdBiomes.byId
+++    let byId = registry
+++    const statics = MinecraftData(bot.version)?.biomesArray
+++    if (Array.isArray(statics) && statics.length > 0) {
+++      const byName = bot.registry.biomesByName ?? {}
+++      byId = []
+++      for (const biome of statics) byId[biome.id] = byName[biome.name] ?? byName[`minecraft:${biome.name}`] ?? biome
+++    }
+++    // (kept: the colours' cache, biomeSkyFor, follows this table)
+++    this.staticIdBiomes = { registry, version: bot.version, byId }
+++    return byId
+++  }
+++
+ +  /**
+ +   * The sky, fog and water fog colours of the biomes around the camera (lib/skyEnvironment.ts): sky and fog blended over the biome
+ +   * grid like vanilla's CubicSampler, the rest from the camera's biome. Emitted when they change.
+@@ -7245,7 +9233,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..58002bb681ad46750be9bdc3647eaef1
     lastPosCheck: Vec3 | null = null
   
     /**
 -@@ -625,9 +704,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -625,9 +713,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -625,9 +739,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
           const [x, z] = coords.split(',').map(Number)
           const p = new Vec3(x, 0, z)
           const [chunkX, chunkZ] = chunkPos(p)

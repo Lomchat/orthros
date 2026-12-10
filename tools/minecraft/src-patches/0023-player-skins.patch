@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index ed20adc..84ab63b 100644
+index 5c086b9..93836d1 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -21,10 +21,19 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..4982284cc3cafff551ea49f4ca3805b2
@@ -1009,12 +1009,12 @@ index ed20adc..84ab63b 100644
  diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
-@@ -5434,6 +6053,136 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..c07940da1b69d17be1607d065d15dbdf
+@@ -5434,6 +6053,151 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..c07940da1b69d17be1607d065d15dbdf
       onPageInteraction: worldRenderer.media.onPageInteraction.bind(worldRenderer.media),
       downloadMesherLog: worldRenderer.downloadMesherLog.bind(worldRenderer),
       // Fireworks methods
 +diff --git a/src/three/hand.ts b/src/three/hand.ts
-+index 793da3ce09445335532d499a9dd30fdbd72b2553..1e26a3eeb72e0fef16c0bde3573fe975241bb0dc 100644
++index 793da3ce09445335532d499a9dd30fdbd72b2553..1629b10531c56ccea2b7db3cec89d8c17f90d311 100644
 +--- a/src/three/hand.ts
 ++++ b/src/three/hand.ts
 +@@ -1,12 +1,19 @@
@@ -1041,7 +1041,7 @@ index ed20adc..84ab63b 100644
 +   } else {
 +     if (!image) {
 +       image = await loadSkinFromUsername(userName!, 'skin')
-+@@ -14,18 +21,21 @@ export const getMyHand = async (image?: string, userName?: string) => {
++@@ -14,28 +21,49 @@ export const getMyHand = async (image?: string, userName?: string) => {
 +     if (!image) {
 +       return
 +     }
@@ -1055,38 +1055,53 @@ index ed20adc..84ab63b 100644
 +   newMap.minFilter = THREE.NearestFilter
 + 
 +-  const slim = false
++-  const pixelWidth = slim ? 3 : 4
 ++  const slim = skinModelType(image, canvas) === 'slim'
-+   const pixelWidth = slim ? 3 : 4
+++  const arm = createArmModel(newMap, slim, { sleeve, left })
+++  if (left) arm.scale.x = -1
+++  const group = new THREE.Group()
+++  group.add(arm)
+++  // (what the held map's arms are made from: both arms of this skin, heldMap.ts)
+++  group.userData.skin = { texture: newMap, slim, sleeve }
+++  return group
+++}
 + 
 +-  // Exact replica of vanilla's Cube: addBox(-3, -2, -2, 4, 12, 4) at texOffs(40, 16)
 +-  const box = createVanillaCubeGeometry(40, 16, slim ? -2 : -3, -2, -2, pixelWidth, 12, 4, 64, 64)
-++  // Exact replica of vanilla's PlayerModel arms: right addBox(-3, -2, -2, 4, 12, 4) at texOffs(40, 16) (slim: -2, 3 wide),
-++  // its sleeve the same box grown by 0.25 at texOffs(40, 32); left addBox(-1, -2, -2, 4, 12, 4) at texOffs(32, 48), its
-++  // sleeve at texOffs(48, 48)
+++/**
+++ * One arm of a skin's player model as the game has it, not mirrored (its own materials; the texture is the caller's).
+++ * Exact replica of vanilla's PlayerModel arms: right addBox(-3, -2, -2, 4, 12, 4) at texOffs(40, 16) (slim: -2, 3 wide),
+++ * its sleeve the same box grown by 0.25 at texOffs(40, 32); left addBox(-1, -2, -2, 4, 12, 4) at texOffs(32, 48), its
+++ * sleeve at texOffs(48, 48).
+++ */
+++export const createArmModel = (skin: THREE.Texture, slim: boolean, { sleeve = true, left = false }: { sleeve?: boolean; left?: boolean } = {}) => {
+++  const pixelWidth = slim ? 3 : 4
 ++  const [armU, armV, sleeveU, sleeveV, originX] = left ? [32, 48, 48, 48, -1] : [40, 16, 40, 32, slim ? -2 : -3]
 ++  const box = createVanillaCubeGeometry(armU, armV, originX, -2, -2, pixelWidth, 12, 4, 64, 64)
 + 
 +   const material = new THREE.MeshStandardMaterial()
-+   material.map = newMap
-+@@ -34,7 +44,16 @@ export const getMyHand = async (image?: string, userName?: string) => {
++-  material.map = newMap
+++  material.map = skin
++   material.needsUpdate = true
++ 
 +   const mesh = new THREE.Mesh(box, material)
 + 
-+   const group = new THREE.Group()
++-  const group = new THREE.Group()
 +-  group.add(mesh)
++-  return group
 ++  const arm = new THREE.Group()
 ++  arm.add(mesh)
 ++  if (sleeve) {
-++    const sleeveMaterial = new THREE.MeshStandardMaterial({ map: newMap, alphaTest: 0.1, side: THREE.DoubleSide })
+++    const sleeveMaterial = new THREE.MeshStandardMaterial({ map: skin, alphaTest: 0.1, side: THREE.DoubleSide })
 ++    arm.add(new THREE.Mesh(createVanillaCubeGeometry(sleeveU, sleeveV, originX, -2, -2, pixelWidth, 12, 4, 64, 64, false, 0.25), sleeveMaterial))
 ++  }
 ++  // (the slim arms' pivot: 2.5 pixels down instead of 2)
 ++  if (slim) arm.position.y = 0.5 / 16
-++  if (left) arm.scale.x = -1
-++  group.add(arm)
-+   return group
+++  return arm
 + }
 + 
-+@@ -54,14 +73,16 @@ function createVanillaCubeGeometry(
++ /**
++@@ -54,14 +82,16 @@ function createVanillaCubeGeometry(
 +   sizeZ: number,
 +   texWidth: number,
 +   texHeight: number,
@@ -1146,12 +1161,189 @@ index ed20adc..84ab63b 100644
  diff --git a/src/three/handSwing.ts b/src/three/handSwing.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3145aae4ad0f35005679be0d84a12b795f76e733
-@@ -5823,10 +6572,18 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+@@ -5503,10 +6267,10 @@ index 0000000000000000000000000000000000000000..3145aae4ad0f35005679be0d84a12b79
+ +}
+ diff --git a/src/three/heldMap.ts b/src/three/heldMap.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d7adbbeb6
++index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58ad88c1291
+ --- /dev/null
+ +++ b/src/three/heldMap.ts
+-@@ -0,0 +1,315 @@
++@@ -0,0 +1,287 @@
+ +//@ts-nocheck
+ +/**
+ + * A filled map held in first person, drawn as the game draws it (ItemInHandRenderer: renderTwoHandedMap, renderOneHandedMap,
+@@ -5520,6 +6284,7 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +import mapBackgroundPng from 'mc-assets/dist/other-textures/latest/map/map_background.png'
+ +import mapBackgroundCheckerboardPng from 'mc-assets/dist/other-textures/latest/map/map_background_checkerboard.png'
+ +import { loadNearestFilterTexture } from './threeJsUtils'
+++import { createArmModel } from './hand'
+ +import { versionToNumber } from '../lib/utils'
+ +
+ +/**
+@@ -5577,7 +6342,7 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +scale(MAP_ITEM, 0.38)
+ +translate(MAP_ITEM, -0.5, -0.5, 0)
+ +scale(MAP_ITEM, 1 / 128)
+-+/** x mirrored: the off hand is drawn mirrored (HoldingBlock.render), but its map is not */
+++/** x mirrored: the hand on the left is drawn mirrored (HoldingBlock.render), but its map is not */
+ +const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1)
+ +
+ +let paperTextures: { plain: THREE.Texture; checkerboard: THREE.Texture } | undefined
+@@ -5609,6 +6374,8 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +  hand: THREE.Object3D | undefined
+ +  rightArm: THREE.Group | undefined
+ +  leftArm: THREE.Group | undefined
+++  /** the left arm's parts, mirrored back while the hand is drawn mirrored */
+++  leftParts: THREE.Group | undefined
+ +}
+ +
+ +/** The held map's model: its paper (background and map) and the arms that hold it, placed by updateHeldMap on every frame. */
+@@ -5633,68 +6400,28 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +  colors.visible = false
+ +  paper.add(background, colors)
+ +  model.add(paper)
+-+  const state: HeldMapState = { mapId, offHand, paper, background, colors, hand: undefined, rightArm: undefined, leftArm: undefined }
+++  const state: HeldMapState = { mapId, offHand, paper, background, colors, hand: undefined, rightArm: undefined, leftArm: undefined, leftParts: undefined }
+ +  model.userData.heldMap = state
+ +  return model
+ +}
+ +
+ +/**
+-+ * The left arm's geometry from the right one's (the player model: the right arm at texOffs(40, 16) from x = 1 - width,
+-+ * the left one at texOffs(32, 48) from x = -1, their sleeves at texOffs(40, 32) and (48, 48), width 4 or 3 pixels for a
+-+ * slim model): the same box moved, with the left arm's part of the skin.
+++ * The arms holding the map, both of the skin of the hand the player's first person shows (hand.ts: its texture, model
+++ * and sleeve; that hand is the left arm for a left main hand), their own copies.
+ + */
+-+const leftArmGeometry = (rightArm: THREE.BufferGeometry) => {
+-+  const geometry = rightArm.clone()
+-+  const position = geometry.getAttribute('position')
+-+  const uv = geometry.getAttribute('uv')
+-+  let minX = Infinity
+-+  let maxX = -Infinity
+-+  let minV = Infinity
+-+  for (let i = 0; i < position.count; i++) {
+-+    minX = Math.min(minX, position.getX(i))
+-+    maxX = Math.max(maxX, position.getX(i))
+-+    // (in skin pixels from the top)
+-+    minV = Math.min(minV, (1 - uv.getY(i)) * 64)
+-+  }
+-+  const sleeve = minV >= 32
+-+  const width = Math.round((maxX - minX) * 16 - (sleeve ? 0.5 : 0))
+-+  const [du, dv] = sleeve ? [8, 16] : [-8, 32]
+-+  for (let i = 0; i < position.count; i++) {
+-+    position.setX(i, position.getX(i) + (width - 2) / 16)
+-+    uv.setXY(i, uv.getX(i) + du / 64, uv.getY(i) - dv / 64)
+-+  }
+-+  position.needsUpdate = true
+-+  uv.needsUpdate = true
+-+  return { geometry, slim: width === 3 }
+-+}
+-+
+-+/** The arms holding the map, from the hand the player's first person shows (its skin and model), their own copies. */
+-+const makeArms = (state: HeldMapState, hand: THREE.Object3D) => {
+++const makeArms = (hand: THREE.Object3D) => {
+++  const skin = hand.userData.skin as { texture: THREE.Texture; slim: boolean; sleeve: boolean } | undefined
+++  if (!skin) return undefined
+ +  const rightArm = new THREE.Group()
+ +  const leftArm = new THREE.Group()
+ +  rightArm.matrixAutoUpdate = false
+ +  leftArm.matrixAutoUpdate = false
+-+  // (the off hand's arm is the left one, mirrored back by its node: the off hand is drawn mirrored)
+++  rightArm.add(createArmModel(skin.texture, skin.slim, { sleeve: skin.sleeve }))
+++  // (the left arm's parts: mirrored back by their node while the hand is drawn mirrored, updateHeldMap)
+ +  const leftParts = new THREE.Group()
+-+  if (state.offHand) leftParts.scale.x = -1
+++  leftParts.add(createArmModel(skin.texture, skin.slim, { sleeve: skin.sleeve, left: true }))
+ +  leftArm.add(leftParts)
+-+  let slim = false
+-+  hand.updateMatrixWorld(true)
+-+  hand.traverse(part => {
+-+    if (!(part instanceof THREE.Mesh) || !part.geometry.getAttribute('uv')) return
+-+    const material = Array.isArray(part.material) ? part.material.map(m => m.clone()) : part.material.clone()
+-+    const right = new THREE.Mesh(part.geometry.clone(), material)
+-+    right.matrixAutoUpdate = false
+-+    right.matrix.copy(part.matrixWorld).premultiply(_m.copy(hand.matrixWorld).invert())
+-+    rightArm.add(right)
+-+    const left = leftArmGeometry(part.geometry)
+-+    slim ||= left.slim
+-+    const leftMesh = new THREE.Mesh(left.geometry, Array.isArray(material) ? material.map(m => m.clone()) : material.clone())
+-+    leftMesh.matrixAutoUpdate = false
+-+    leftMesh.matrix.copy(right.matrix)
+-+    leftParts.add(leftMesh)
+-+  })
+-+  return { rightArm, leftArm, slim }
+++  return { rightArm, leftArm, leftParts, slim: skin.slim }
+ +}
+ +
+ +const disposeArm = (arm: THREE.Object3D | undefined) => {
+@@ -5721,6 +6448,11 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +  swingProgress: number
+ +  /** the main hand with an empty off hand */
+ +  twoHanded: boolean
+++  /**
+++   * the hand drawn mirrored (HoldingBlock.render: the hand on the left — the off hand, or the main hand of a left-handed
+++   * player —, never a map in both hands): its arm is the left one and its map is not mirrored
+++   */
+++  mirrored: boolean
+ +  /** the bare arm's transform of the first person hand at this swing and equip progress (renderPlayerArm), its arm's pivot included */
+ +  bareArm: () => THREE.Matrix4
+ +  /** the player's first person hand (skin, model) or undefined while it loads */
+@@ -5752,17 +6484,21 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +    disposeArm(state.leftArm)
+ +    state.rightArm = undefined
+ +    state.leftArm = undefined
+++    state.leftParts = undefined
+ +    state.hand = pose.hand
+-+    if (pose.hand) {
+-+      const arms = makeArms(state, pose.hand)
+++    const arms = pose.hand && makeArms(pose.hand)
+++    if (arms) {
+ +      state.rightArm = arms.rightArm
+ +      state.leftArm = arms.leftArm
+++      state.leftParts = arms.leftParts
+ +      state.rightArm.userData.slim = arms.slim
+ +      model.add(state.rightArm, state.leftArm)
+ +    }
+ +  }
+ +  const slim = !!state.rightArm?.userData.slim
+ +  const { rightArm, leftArm } = state
+++  // (the left arm as the game has it, in a hand drawn mirrored too)
+++  if (state.leftParts) state.leftParts.scale.x = pose.mirrored ? -1 : 1
+ +  const swing = pose.swingProgress
+ +  const equip = pose.equipProgress
+ +  const sqrtSwing = Math.sqrt(swing)
+@@ -5798,11 +6534,11 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +    scale(matrix, 2)
+ +    matrix.multiply(MAP_ITEM)
+ +  } else {
+-+    // renderOneHandedMap, drawn for the right hand (the off hand's is mirrored as a whole by HoldingBlock.render)
+++    // renderOneHandedMap, drawn for the right hand (the hand on the left is mirrored as a whole by HoldingBlock.render)
+ +    const base = new THREE.Matrix4().makeTranslation(0.125, -0.125, 0)
+-+    // the hand's own arm: the main hand's right arm, the off hand's left one (mirrored back by its node)
+-+    const arm = state.offHand ? leftArm : rightArm
+-+    const other = state.offHand ? rightArm : leftArm
+++    // the hand's own arm: the right arm, the left one in the hand on the left (mirrored back by its node)
+++    const arm = pose.mirrored ? leftArm : rightArm
+++    const other = pose.mirrored ? rightArm : leftArm
+ +    if (other) other.visible = false
+ +    if (arm) {
+ +      arm.visible = true
+@@ -5817,16 +6553,24 @@ index 0000000000000000000000000000000000000000..8b3f5e40a35c7ceadc4ee07503bac28d
+ +    translate(matrix, -0.5 * sinSqrtSwing, 0.4 * Math.sin(sqrtSwing * Math.PI * 2) - 0.3 * sinSqrtSwing, -0.3 * Math.sin(swing * Math.PI))
+ +    rotateX(matrix, sinSqrtSwing * -45)
+ +    rotateY(matrix, sinSqrtSwing * -30)
+-+    if (state.offHand) matrix.multiply(MIRROR_X)
+++    if (pose.mirrored) matrix.multiply(MIRROR_X)
+ +    matrix.multiply(MAP_ITEM)
+ +  }
  +  paper.matrixWorldNeedsUpdate = true
  +}
  diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
 -index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b184e51b2dc 100644
-+index 320744b1f410a772063e7ae80188ce9caeef377c..6f3da68cdf0502af37ec15914a228ca3a5860046 100644
++index 320744b1f410a772063e7ae80188ce9caeef377c..4847c91f7dc3eef99874f5f56466c73795b136f7 100644
  --- a/src/three/holdingBlock.ts
  +++ b/src/three/holdingBlock.ts
 -@@ -19,6 +19,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
@@ -1167,7 +1359,7 @@ index ed20adc..84ab63b 100644
   import { computeCameraBob, type CameraBobInput } from '../lib/cameraBobbing'
   import { getFirstPersonItemSpecificProps, getHandItemRenderKey } from './holdingBlockItemIdentity'
   import { computeEatTransform, shouldApplyEatTransform, startEatItemUsedDip, type EatTransform } from './holdingBlockEatTransform'
-@@ -5835,7 +6592,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+@@ -5835,7 +6579,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
   
   const _tempMat = new THREE.Matrix4()
   const _eatMat = new THREE.Matrix4()
@@ -1176,7 +1368,7 @@ index ed20adc..84ab63b 100644
     stopUpdate = false
     lastHeldItem: HandItemBlock | undefined
     lastHeldItemRenderKey: string | undefined
-@@ -5844,7 +6601,32 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+@@ -5844,7 +6588,32 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
     isSwinging = false
     nextIterStopCallbacks: Array<() => void> | undefined
     idleAnimator: HandIdleAnimator | undefined
@@ -1210,7 +1402,7 @@ index ed20adc..84ab63b 100644
       this.cameraGroup.add(this.armTransformGroup)
     }
   
-@@ -5856,7 +6638,19 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+@@ -5856,18 +6625,51 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
     }
   
     stopSwing() {
@@ -1222,52 +1414,111 @@ index ed20adc..84ab63b 100644
 +-    // Mirror the scene for offhand by scaling
 +-    const { offHandDisplay } = this
 ++    // Mirror the scene for the hand on the left by scaling: the off hand, or the main hand of a left-handed player (the
-++    // game's Main Hand option: the main hand on the left, the off hand on the right)
-++    const offHandDisplay = this.offHand !== (this.worldRenderer.playerStateReactive.mainHand === 'left')
+++    // game's Main Hand option: the main hand on the left, the off hand on the right) — not a map in both hands
+++    const offHandDisplay = this.isMirrored()
 +     if (offHandDisplay) {
 +       this.cameraGroup.scale.x = -1
 +     }
-+@@ -459,6 +466,23 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -316,6 +323,20 @@ export default class HoldingBlock implements IHoldingBlock {
++     }
++   }
++ 
+++  /** a filled map in the main hand with the off hand empty: held in both hands (renderTwoHandedMap) */
+++  private holdsMapInBothHands() {
+++    return this.currentDisplayType === 'map' && !this.offHand && !this.worldRenderer.playerStateReactive.heldItemOff
+++  }
+++
+++  /**
+++   * Whether this hand is drawn mirrored (render: the scene scaled by -1 on x): the hand on the left. Not a map held in
+++   * both hands, which the game draws the same whichever the main hand (renderTwoHandedMap takes no side).
+++   */
+++  private isMirrored() {
+++    if (this.holdsMapInBothHands()) return false
+++    return this.offHand !== (this.worldRenderer.playerStateReactive.mainHand === 'left')
+++  }
+++
++   // worldTest () {
++   //   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhongMaterial({ color: 0x00_00_ff, transparent: true, opacity: 0.5 }))
++   //   mesh.position.set(0.5, 0.5, 0.5)
++@@ -459,6 +480,23 @@ export default class HoldingBlock implements IHoldingBlock {
       // Eat/drink uses applyItemArmTransform only (swingProgress=0), not the attack swing.
       const armSwingProgress = eatTransform ? 0 : swingProgress
       let matrix: THREE.Matrix4
-@@ -5880,7 +6674,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+ +    if (type === 'map' && this.holdingBlock) {
+ +      // a filled map places its paper and arms itself (renderTwoHandedMap / renderOneHandedMap)
+-+      const ps = this.worldRenderer.playerStateReactive
+ +      updateHeldMap(this.holdingBlock, {
+ +        xRot: -THREE.MathUtils.radToDeg(actualPitch),
+ +        equipProgress: this.equipProgress,
+ +        swingProgress,
+-+        twoHanded: !this.offHand && !ps.heldItemOff,
+++        twoHanded: this.holdsMapInBothHands(),
+++        mirrored: this.isMirrored(),
+ +        bareArm: () => buildBareHandMatrix(swingProgress, this.equipProgress),
+ +        // (the off hand has no hand of its own: the main hand's, the same skin)
+ +        hand: this.playerHand ?? (this.worldRenderer.holdingBlock as HoldingBlock | undefined)?.playerHand,
+@@ -5880,7 +6682,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
       if (type === 'hand') {
         matrix = buildBareHandMatrix(armSwingProgress, this.equipProgress)
       } else {
 -@@ -486,11 +506,17 @@ export default class HoldingBlock implements IHoldingBlock {
-+@@ -486,11 +510,17 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -486,11 +524,17 @@ export default class HoldingBlock implements IHoldingBlock {
     }
   
     lastItemModelName: string | undefined
-@@ -5899,7 +6693,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+@@ -5899,7 +6701,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
       if (handItem.type === 'item' || handItem.type === 'block') {
         const result = this.worldRenderer.entities.getItemMesh(
           {
 -@@ -547,6 +573,17 @@ export default class HoldingBlock implements IHoldingBlock {
-+@@ -547,6 +577,17 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -547,6 +591,17 @@ export default class HoldingBlock implements IHoldingBlock {
     async replaceItemModel(handItem?: HandItemBlock): Promise<void> {
       // if switch animation is in progress, do not replace the item
       if (this.blockSwapAnimation?.switcher.isTransitioning) return
-@@ -5917,7 +6711,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+@@ -5917,7 +6719,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
   
       if (!handItem) {
         this.holdingBlock?.removeFromParent()
 -@@ -874,15 +911,14 @@ class HandIdleAnimator {
-+@@ -874,15 +915,14 @@ class HandIdleAnimator {
++@@ -874,15 +929,14 @@ class HandIdleAnimator {
   }
   
   class HandSwingAnimator {
-@@ -5937,7 +6731,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+@@ -5937,15 +6739,14 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
       animationStage: 0
     }
   
 -@@ -895,54 +931,28 @@ class HandSwingAnimator {
-+@@ -895,54 +935,28 @@ class HandSwingAnimator {
++@@ -895,54 +949,28 @@ class HandSwingAnimator {
     }
   
     update() {
-@@ -6032,7 +6826,7 @@ index 2103314b98d1002389a6536da6b2e3cae6908828..3c3ff3e8f2c73709fadd588e95bf24cb
+ -    if (!this.isAnimating && !this.debugParams.animationStage) {
+-+    if (!this.timing.active && !this.debugParams.animationStage) {
+-       this.swingProgress = 0
+-       return
+-     }
++-      this.swingProgress = 0
++-      return
++-    }
+ -
+ -    const now = performance.now()
+ -    const deltaTime = (now - this.lastTime) / 1000
+@@ -5964,9 +6765,10 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..bb73de503109a9b590f31e5c06960b18
+ -        return
+ -      }
+ -      this.animationTimer = 0
+--      this.swingProgress = 0
+--      return
+--    }
+++    if (!this.timing.active && !this.debugParams.animationStage) {
++       this.swingProgress = 0
++       return
++     }
+ -
+ -    this.swingProgress = stage
+ +    this.swingProgress = this.debugParams.animationStage || this.timing.progress(performance.now())
+@@ -6032,7 +6834,7 @@ index 2103314b98d1002389a6536da6b2e3cae6908828..3c3ff3e8f2c73709fadd588e95bf24cb
  +  return `${handItem.type}:${itemIdentifier}:${renderData.modelName}${mapKey}`
   }
  diff --git a/src/three/holdingBlockLegacy.ts b/src/three/holdingBlockLegacy.ts
@@ -1276,7 +1527,7 @@ index ed20adc..84ab63b 100644
  --- a/src/three/holdingBlockLegacy.ts
  +++ b/src/three/holdingBlockLegacy.ts
  @@ -18,6 +18,7 @@ import { IndexedData } from 'minecraft-data'
-@@ -6055,6 +6849,25 @@ index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..c845b75c0e51fb38f1e2ceb3bc1f00b9
+@@ -6055,6 +6857,25 @@ index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..c845b75c0e51fb38f1e2ceb3bc1f00b9
     }
   
     stopSwing() {
@@ -1424,10 +1675,10 @@ index ae28892..4ab4304 100644
        // noPongTimeout: 240 * 1000,
        closeTimeout: 240 * 1000,
 diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
-index 7bc0251..c02b479 100644
+index 336bb99..42bd299 100644
 --- a/src/optionsGuiScheme.tsx
 +++ b/src/optionsGuiScheme.tsx
-@@ -486,6 +486,16 @@ export const settingsTabs: SettingsTab[] = [
+@@ -488,6 +488,16 @@ export const settingsTabs: SettingsTab[] = [
        custom('Resource Pack', () => <ResourcePackRow />, 'texture pack textures'),
        custom('Client Mods', () => <ClientModsRow />, 'mods plugins', () => miscUiState.appConfig?.showModsButton !== false),
        custom('Language', () => <LanguageRow />, 'translation', () => !!miscUiState.appConfig?.displayLanguageSelector),

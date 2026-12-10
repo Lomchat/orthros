@@ -8,6 +8,9 @@
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
 //     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
 // --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection.
+// Its guests are not signed in: on a site whose libraries are invite-only (the live one) run it from the machine against
+// the server's own loopback port (--url http://127.0.0.1:8095 for orthros.service), a local request without
+// X-Forwarded-For reading every game; through the public front it would find the version in no library.
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 

@@ -65,6 +65,8 @@ base=/tmp/orthros-scratch/mcbuild dir=/tmp/orthros-scratch/mcdev/$name
 data=$root/data; [ -d "$data/games/minecraft" ] || data=/srv/orthros/data
 tree=$dir/tree
 . "$root/tools/minecraft/lib.sh"
+# The digest of a tree's scripts/makeOptimizedMcData.mjs, which makes the version data in generated/
+mc_data_script_sum() { sha256sum "$1/scripts/makeOptimizedMcData.mjs" | cut -c1-64; }
 # The tree's baseline lockfile, which its dependency patches' lockfile is checked against (dep-patches.mjs sync): only
 # patch hashes may differ from it, as in build.sh, where the pinned lockfile is the reference.
 baseline_lock() {
@@ -88,6 +90,8 @@ case $cmd in
     if [ -d "$base/work/generated" ]; then
       cp -a "$base/work/generated" "$tree/generated"
       command rm -rf "$tree/generated/renderer-build" "$tree/generated/renderer-scripts"
+      # (its version data made by the build tree's scripts/makeOptimizedMcData.mjs: that script's digest, which build compares)
+      mc_data_script_sum "$base/work" > "$tree/generated/.orthros-mcdata-script"
     fi
     echo "$tree (baseline $(git -C "$tree" rev-parse --short HEAD): the pinned sources with Orthros' patches)" ;;
   build)
@@ -99,9 +103,18 @@ case $cmd in
     mc_renderer_scripts "$tree" "$data/engines"
     mc_entity_models "$tree"
     baseline_lock
+    # (the version data the client's build keeps in generated/ is made again only when missing or for another
+    # minecraft-data (rsbuild.config.ts): made by another scripts/makeOptimizedMcData.mjs than the tree's — the build
+    # tree's, before a src-patch changed it (its attribute ids: a player 0.18 high on a 26.1 server) —, it is dropped)
+    script=$(mc_data_script_sum "$tree")
+    if [ "$(cat "$tree/generated/.orthros-mcdata-script" 2>/dev/null)" != "$script" ]; then
+      echo "dev.sh: the version data in generated/ made again (scripts/makeOptimizedMcData.mjs differs)"
+      command rm -f "$tree/generated/minecraft-data-optimized.json" "$tree/generated/mc-data-compressed.js" "$tree/generated/data-variant.txt"
+    fi
     if ! mc_container "$tree" deps install sounds build workers > "$dir/build.log" 2>&1; then
       tail -60 "$dir/build.log" >&2; echo "the build failed: $dir/build.log" >&2; exit 1
     fi
+    printf '%s\n' "$script" > "$tree/generated/.orthros-mcdata-script"
     grep -E '^(dependency patch|renderer workers)' "$dir/build.log" || true
     mc_check_dist "$tree/dist"
     echo "built: $tree/dist ($dir/build.log)" ;;

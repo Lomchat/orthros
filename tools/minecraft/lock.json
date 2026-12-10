@@ -148,7 +148,7 @@
   },
   "server": {
     "id": "minecraft-server-26.1.2",
-    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA, accepted by the owner for Orthros' private single-player worlds): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers",
+    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers",
     "version": "26.1.2",
     "protocol": 775,
     "dataVersion": 4790,

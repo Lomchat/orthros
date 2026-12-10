@@ -13,6 +13,7 @@ header lists the commands); the README's « Sauvegardes » section is the short 
 | `/var/lib/private/orthros` | the server's accounts (players' cloud saves, Google sign-in configuration), learned data (orders, GL programs, snapshots), telemetry | `brcache/` and `covers/`: precompressed copies of the games' files and light covers, remade on demand |
 | `/var/lib/private/orthros-goldsrc` | the GoldSrc dedicated servers' state | `*/game`: the linked game trees, rebuilt at each start |
 | `/var/lib/orthros-openmw` | the OpenMW gateways' worlds, accounts, operator credentials, configuration | `*/gamedata`: the linked game trees, rebuilt at each start |
+| `/var/lib/private/orthros-minecraft` | the Minecraft private worlds (each account's world folders: `orthros-world.json` and the game server's files; a deleted world, renamed `*.deleted-<time>`, until the manager's next start removes it). A world being played may be read while its server writes it (a torn chunk in that snapshot); a stopped one is read whole | |
 | `/etc` | `orthros-openmw.env` and the `orthros*` systemd units | |
 
 Repository: `backups/restic/` (same NVMe disk as `data/`), password `backups/restic-password` (root, 0600), cache
@@ -57,8 +58,9 @@ Restoring:
   `pre-restore` snapshot of the current state, and makes `<path>` exactly as it was — files added since are removed
   (`rsync -aHAX --delete`). `--yes` skips the question (scripts, agents: only after reading the change list). The
   stage is removed at the end. A restore can therefore always be undone with the newest `pre-restore` snapshot.
-- **A service's state** (e.g. an OpenMW world): stop its unit first (`systemctl stop orthros-openmw@<manifest>`),
-  restore, start it again — a running service would overwrite or not see the restored files.
+- **A service's state** (e.g. an OpenMW world, a Minecraft private world): stop its unit first (`systemctl stop
+  orthros-openmw@<manifest>`, `systemctl stop orthros-minecraft@<manifest>` — its worlds saved as it stops —), restore,
+  start it again — a running service would overwrite or not see the restored files.
 - **Everything after a disaster** (the folder deleted, the disk replaced): the repository lives on the same disk, so
   first recover `backups/` itself (see Limits); then
   `restic -r <repository> --password-file <file> restore latest --target /` puts every path back where it was.

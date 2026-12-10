@@ -4557,8 +4557,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   upstream's build fetches by default (Terralith) is left out (`GENDATA_EXT_URL=off` in the container: "Single player").
   A change is developed with `sh tools/minecraft/dev.sh new|build|serve|stop|patch|dep-patch|rm <name>`: a tree of its
   own (a clone of the patched build tree, node_modules hard-linked, pnpm's metadata files its own, the build's generated
-  data copied — after a change of `scripts/makeOptimizedMcData.mjs`, delete the tree's
-  `generated/minecraft-data-optimized.json`; a release build starts from a fresh tree), built the same way (~30 s),
+  data copied — made again by `build` when the tree's `scripts/makeOptimizedMcData.mjs` is not the one that made it
+  (its digest beside it, `generated/.orthros-mcdata-script`: version data of an older script gave a 26.1 player a
+  height of 0.18); a release build starts from a fresh tree), built the same way (~30 s),
   served by a scratch Orthros server of this checkout with a scratch games folder (the Minecraft version, the live
   servers) and the build as the release `minecraft-web-client-dev` (with the game's languages and the installed sound
   pack, without the text components' fonts); `patch` prints the tree's changes as the next `src-patches/` file. The
@@ -4718,8 +4719,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`src/mineflayer/attackStrength.ts`, `combat.ts`: 20 / the `attack_speed` attribute the server syncs with the held
   item's modifiers — a sword 12.5 ticks —, restarted by an attack, a swing at air and another item in the hand; none
   before 1.9, which has no attack cooldown) is drawn under the crosshair or right of the hotbar, under an open screen as
-  the hotbar (Options > Interface: Attack Indicator, `options.attackIndicator`; `icons.png`'s sprites, the art of the
-  later ones), its full sprite over a living entity; the crosshair shows in first person only (in spectator mode only
+  the hotbar (Options > Interface: Attack Indicator, `options.attackIndicator`; the labels are vanilla's English texts,
+  which `translate()` hands to the language layer, their lang keys noted beside them: `options.attack.crosshair`,
+  `options.attack.hotbar`, `options.off`, `options.damageTiltStrength` and its `.tooltip`; `icons.png`'s sprites, the
+  art of the later ones), its full sprite over a living entity; the crosshair shows in first person only (in spectator mode only
   over a container) and inverts the world under it — put beside `#ui-root`, whose scale transform makes a stacking
   context, with `mix-blend-mode: exclusion`, which is the game's ONE_MINUS_DST_COLOR, ONE_MINUS_SRC_COLOR blend —, and
   the client's item-use bar under it is gone. The server's sprint stop after a sprint hit reaches the player's sprint
@@ -4795,7 +4798,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   up), and shallow lava has its own drag; sneaking at an edge also stops a diagonal move into a corner or notch (and
   while just above the ground); creative and spectator flight at the abilities' flying speed (half the speed it was:
   10.9 m/s, 21.8 sprinting; spectator's 0.1 base was 8 times vanilla's), the mouse wheel changing it in spectator
-  (±0.005, 0 to 0.2); Blindness stops a sprint and prevents one (its effect name was misspelt); the boots (leather on
+  (±0.005 for each of the hotbar wheel's steps — Scroll Sensitivity, Discrete Scrolling, a touchpad's moves added up —,
+  0 to 0.2, the interface hidden or not: controls.ts); Blindness stops a sprint and prevents one (its effect name was misspelt); the boots (leather on
   powder snow, Depth Strider, Soul Speed) and the leggings (Swift Sneak) read from the player window's armour slots,
   feet 8 and legs 7 (the boots were the helmet: mineflayer's `entity.equipment` of its own player is head-first), with a
   1.20.5+ item's enchantments from its `enchantments` component (only old NBT ones were read; every enchantment was read
@@ -4828,7 +4832,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   sprint goes on once it is let go; a tap that cannot start one is dropped —; the field of view from the real sprint and
   the movement speed attribute with its modifiers (Speed, Slowness; their names from "The player's movement"), ×1.1
   flying, the walking speed on a vehicle, scaled by FOV Effects, within 0.1-1.5. Options > Controls (FOV Effects:
-  Interface) shows them under the game's names, in the player's language once the game's texts are loaded.
+  Interface) shows them under the game's names, in English as the rest of the client's own settings screen (through
+  `translate()`, their language file's keys beside them: a translation takes that screen as a whole, not a few rows of
+  it).
 - **The game's keys** (`src-patches/0024-game-keys.patch` and its minecraft-renderer change; client-patch.js, play.js):
   F1 (`general.toggleGui`, "Toggle GUI", rebindable) hides the interface and, through the renderer's `hideGui`
   (`inWorldRenderingConfig`), the hand, the block outline (the breaking cracks stay) and living entities' name tags (a
@@ -5087,7 +5093,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   biome that replaced it (swamp_hills a swamp's noise, badlands_plateau the badlands' grass, deep_warm_ocean warm
   water…) with its own climate. The single player (flying-squid, also at a p2p host) generates with minecraft-data's ids
   whatever registry it sends (its 1.21.4 one misses pale_garden: every later id would move), so there the meshers keep
-  minecraft-data's list (`WorldView.biomesByServerRegistry`, set by the client's `src/index.ts`). Not done: vanilla's
+  minecraft-data's list (`WorldView.biomesByServerRegistry`, set by the client's `src/index.ts`), and the sky and fog
+  read each biome of that list by its name in the registry the server sent (a warm ocean had a warped forest's purple
+  fog, a swamp a taiga's water). Not done: vanilla's
   seeded jitter of a block's biome between 4x4x4 cells (BiomeManager; the seed is not sent to the meshers: blended
   borders follow the cells' grid), and the flowing textures stay at 16x16 in the atlas (vanilla keeps them 32x32: the
   flowing faces show 8 texels per block where the game shows 16).
@@ -5173,8 +5181,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   1.20.5, the NBT's `map` from 1.13 (a filled map without it is held on its blank paper, framed as a plain item), the
   damage before 1.13 only. Held in first person, the map is on its paper (`map_background`,
   `map_background_checkerboard` once its data is known) in both hands when the main hand holds it and the off hand is
-  empty, rising as the player looks down, else in one hand beside its arm (the off hand's not mirrored), with the game's
-  swing and switch; the 92-pixel image in a corner of the screen is gone. Map id 0 (a server's first map) was never
+  empty, rising as the player looks down — drawn the same whichever the main hand —, else in one hand beside its arm
+  (the hand on the left, the off hand or a left-handed player's main hand: its left arm, the map not mirrored; both arms
+  made from the skin, hand.ts `createArmModel`), with the game's swing and switch; the 92-pixel image in a corner of the screen is gone. Map id 0 (a server's first map) was never
   shown in a frame, and the frame's model was drawn half a block off the wall, in front of its map: both fixed (the
   model and a framed item at the game's depth, for every item frame). The held map and its paper are drawn at full
   light, not darkened at night or in caves (the lightmap does not reach their material yet); a framed map keeps the
