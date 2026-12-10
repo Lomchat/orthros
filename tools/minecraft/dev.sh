@@ -5,7 +5,8 @@
 # server (this checkout's code) with a scratch games folder — the Minecraft version only, its servers the live ones — and
 # a scratch engines folder holding that build. Everything under /tmp/orthros-scratch/mcdev/<name>/.
 #   sh tools/minecraft/dev.sh new <name>          the tree at mcdev/<name>/tree (a git repository: commit there, diff there)
-#   sh tools/minecraft/dev.sh build <name>        its dependency patches declared and installed, pnpm build, the renderer's
+#   sh tools/minecraft/dev.sh build <name>        its dependency patches declared and installed, the game's entity models
+#                                                 made (lib.sh mc_entity_models), pnpm build, the renderer's
 #                                                 workers rebuilt if it is patched (or ORTHROS_MC_RENDERER_WORKERS=rebuild),
 #                                                 the output checked (~1 min; waits for the build lock)
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
@@ -96,6 +97,7 @@ case $cmd in
     mc_unshare_pnpm_meta "$tree"
     mc_sounds_map "$tree" "$data/engines"
     mc_renderer_scripts "$tree" "$data/engines"
+    mc_entity_models "$tree"
     baseline_lock
     if ! mc_container "$tree" deps install sounds build workers > "$dir/build.log" 2>&1; then
       tail -60 "$dir/build.log" >&2; echo "the build failed: $dir/build.log" >&2; exit 1

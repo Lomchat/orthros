@@ -1,0 +1,193 @@
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.*;
+
+/**
+ * The game's entity model layers as JSON on stdout, read from its client jar by reflection (no game code copied or run
+ * beyond the layers' own definitions): LayerDefinitions.createRoots(), each layer's texture size and part tree — every
+ * part's pose and its cubes as defined (origin, size, growth, mirror, texture offset and scale, visible faces) and as the
+ * game bakes them (polygons: four vertices, position and texture coordinates), which tools/minecraft/entity-models.mjs
+ * checks its own baking against. Arguments: the layers wanted ("<model>#<layer>" or "<model>"), all without any; or
+ * --animations and classes of net.minecraft.client.animation.definitions: their keyframe animations.
+ * Run by entity-models.mjs: java -cp <client jar>:<its libraries> DumpModelLayers.java [layer...] (Java 25+).
+ */
+public class DumpModelLayers {
+  static Object get(Object o, String field) throws Exception {
+    for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass()) {
+      try {
+        Field f = c.getDeclaredField(field);
+        f.setAccessible(true);
+        return f.get(o);
+      } catch (NoSuchFieldException e) { /* the superclass's */ }
+    }
+    throw new NoSuchFieldException(o.getClass() + "." + field);
+  }
+
+  static Object call(Object o, String name) throws Exception {
+    Method m = o.getClass().getMethod(name);
+    m.setAccessible(true);
+    return m.invoke(o);
+  }
+
+  static float fl(Object o, String name) throws Exception { return (Float) call(o, name); }
+
+  static String num(float v) {
+    // (a layer without a texture size — the boat's water patch — has NaN texture coordinates)
+    if (Float.isNaN(v) || Float.isInfinite(v)) return "null";
+    if (v == (long) v) return Long.toString((long) v);
+    return Float.toString(v);
+  }
+
+  static void nums(StringBuilder sb, float... vs) {
+    sb.append('[');
+    for (int i = 0; i < vs.length; i++) { if (i > 0) sb.append(','); sb.append(num(vs[i])); }
+    sb.append(']');
+  }
+
+  /** A part's definition (pose, cubes) and its children, with the baked part of the same name beside it. */
+  static void part(StringBuilder sb, Object def, Object baked) throws Exception {
+    Object pose = get(def, "partPose");
+    sb.append("{\"pose\":");
+    nums(sb, fl(pose, "x"), fl(pose, "y"), fl(pose, "z"), fl(pose, "xRot"), fl(pose, "yRot"), fl(pose, "zRot"),
+      fl(pose, "xScale"), fl(pose, "yScale"), fl(pose, "zScale"));
+    sb.append(",\"cubes\":[");
+    List<?> cubes = (List<?>) get(def, "cubes");
+    List<?> bakedCubes = (List<?>) get(baked, "cubes");
+    for (int i = 0; i < cubes.size(); i++) {
+      if (i > 0) sb.append(',');
+      Object c = cubes.get(i), o = get(c, "origin"), d = get(c, "dimensions"), g = get(c, "grow");
+      Object uv = get(c, "texCoord"), ts = get(c, "texScale");
+      sb.append("{\"origin\":");
+      nums(sb, fl(o, "x"), fl(o, "y"), fl(o, "z"));
+      sb.append(",\"size\":");
+      nums(sb, fl(d, "x"), fl(d, "y"), fl(d, "z"));
+      sb.append(",\"grow\":");
+      nums(sb, (Float) get(g, "growX"), (Float) get(g, "growY"), (Float) get(g, "growZ"));
+      sb.append(",\"uv\":");
+      nums(sb, fl(uv, "u"), fl(uv, "v"));
+      sb.append(",\"texScale\":");
+      nums(sb, fl(ts, "u"), fl(ts, "v"));
+      sb.append(",\"mirror\":").append((Boolean) get(c, "mirror")).append(",\"faces\":[");
+      boolean first = true;
+      for (Object face : (Set<?>) get(c, "visibleFaces")) {
+        if (!first) sb.append(',');
+        first = false;
+        sb.append('"').append(face.toString().toLowerCase(Locale.ROOT)).append('"');
+      }
+      sb.append("],\"baked\":[");
+      Object[] polygons = (Object[]) get(bakedCubes.get(i), "polygons");
+      first = true;
+      for (Object p : polygons) {
+        if (p == null) continue;
+        if (!first) sb.append(',');
+        first = false;
+        sb.append('[');
+        Object[] vs = (Object[]) call(p, "vertices");
+        for (int k = 0; k < vs.length; k++) {
+          if (k > 0) sb.append(',');
+          nums(sb, fl(vs[k], "x"), fl(vs[k], "y"), fl(vs[k], "z"), fl(vs[k], "u"), fl(vs[k], "v"));
+        }
+        sb.append(']');
+      }
+      sb.append("]}");
+    }
+    sb.append("],\"children\":{");
+    Map<?, ?> children = (Map<?, ?>) get(def, "children");
+    Map<?, ?> bakedChildren = (Map<?, ?>) get(baked, "children");
+    boolean first = true;
+    for (Object name : new TreeSet<Object>(children.keySet())) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append('"').append(name).append("\":");
+      part(sb, children.get(name), bakedChildren.get(name));
+    }
+    sb.append("}}");
+  }
+
+  /**
+   * The keyframe animations (AnimationDefinition) of classes of net.minecraft.client.animation.definitions, by
+   * "Class.FIELD": length (seconds), looping, and each part's channels — target (position, rotation, scale: the
+   * vectors as the game adds them to the part, radians and pixels) and keyframes [time, pre, post, interpolation].
+   */
+  @SuppressWarnings("unchecked")
+  static void animations(List<String> classes) throws Exception {
+    Class<?> definition = Class.forName("net.minecraft.client.animation.AnimationDefinition");
+    Class<?> targets = Class.forName("net.minecraft.client.animation.AnimationChannel$Targets");
+    Class<?> interpolations = Class.forName("net.minecraft.client.animation.AnimationChannel$Interpolations");
+    Map<Object, String> names = new IdentityHashMap<>();
+    for (String t : new String[] { "POSITION", "ROTATION", "SCALE" }) names.put(targets.getField(t).get(null), t.toLowerCase(Locale.ROOT));
+    for (String t : new String[] { "LINEAR", "CATMULLROM" }) names.put(interpolations.getField(t).get(null), t.toLowerCase(Locale.ROOT));
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    for (String className : classes) {
+      Class<?> c = Class.forName("net.minecraft.client.animation.definitions." + className);
+      for (Field f : c.getDeclaredFields()) {
+        if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType() != definition) continue;
+        f.setAccessible(true);
+        Object def = f.get(null);
+        if (!first) sb.append(",\n");
+        first = false;
+        sb.append('"').append(className).append('.').append(f.getName()).append("\":{\"length\":").append(num((Float) call(def, "lengthInSeconds")))
+          .append(",\"looping\":").append(call(def, "looping")).append(",\"bones\":{");
+        boolean firstBone = true;
+        for (Map.Entry<?, ?> bone : new TreeMap<String, Object>((Map<String, Object>) call(def, "boneAnimations")).entrySet()) {
+          if (!firstBone) sb.append(',');
+          firstBone = false;
+          sb.append('"').append(bone.getKey()).append("\":[");
+          boolean firstChannel = true;
+          for (Object channel : (List<?>) bone.getValue()) {
+            if (!firstChannel) sb.append(',');
+            firstChannel = false;
+            sb.append("{\"target\":\"").append(names.get(call(channel, "target"))).append("\",\"keyframes\":[");
+            Object[] keyframes = (Object[]) call(channel, "keyframes");
+            for (int k = 0; k < keyframes.length; k++) {
+              if (k > 0) sb.append(',');
+              Object kf = keyframes[k], pre = call(kf, "preTarget"), post = call(kf, "postTarget");
+              sb.append('[').append(num((Float) call(kf, "timestamp"))).append(',');
+              nums(sb, (Float) pre.getClass().getMethod("x").invoke(pre), (Float) pre.getClass().getMethod("y").invoke(pre), (Float) pre.getClass().getMethod("z").invoke(pre));
+              sb.append(',');
+              nums(sb, (Float) post.getClass().getMethod("x").invoke(post), (Float) post.getClass().getMethod("y").invoke(post), (Float) post.getClass().getMethod("z").invoke(post));
+              sb.append(",\"").append(names.get(call(kf, "interpolation"))).append("\"]");
+            }
+            sb.append("]}");
+          }
+          sb.append(']');
+        }
+        sb.append("}}");
+      }
+    }
+    System.out.print(sb.append("}\n"));
+  }
+
+  public static void main(String[] args) throws Exception {
+    if (args.length > 0 && args[0].equals("--animations")) {
+      animations(Arrays.asList(args).subList(1, args.length));
+      return;
+    }
+    Set<String> wanted = new HashSet<>(Arrays.asList(args));
+    Class<?> layers = Class.forName("net.minecraft.client.model.geom.LayerDefinitions");
+    Map<?, ?> roots = (Map<?, ?>) layers.getMethod("createRoots").invoke(null);
+    TreeMap<String, Object> byName = new TreeMap<>();
+    for (Map.Entry<?, ?> e : roots.entrySet()) {
+      Object location = e.getKey();
+      String model = call(location, "model").toString().replaceFirst("^minecraft:", "");
+      byName.put(model + "#" + call(location, "layer"), e.getValue());
+    }
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    for (Map.Entry<String, Object> e : byName.entrySet()) {
+      String key = e.getKey();
+      if (!wanted.isEmpty() && !wanted.contains(key) && !wanted.contains(key.substring(0, key.indexOf('#')))) continue;
+      if (!first) sb.append(",\n");
+      first = false;
+      Object definition = e.getValue(), material = get(definition, "material");
+      Object root = call(get(definition, "mesh"), "getRoot");
+      Object baked = call(definition, "bakeRoot");
+      sb.append('"').append(key).append("\":{\"texture\":[").append(get(material, "xTexSize")).append(',')
+        .append(get(material, "yTexSize")).append("],\"root\":");
+      part(sb, root, baked);
+      sb.append('}');
+    }
+    System.out.print(sb.append("}\n"));
+  }
+}
