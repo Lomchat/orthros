@@ -4,9 +4,10 @@
 // customClient.js): no browser, ~10 s. What a player does in an inventory, checked against the server's own state and
 // the client's view of it (no ghost item): survival 2x2 crafting (logs, planks, a crafting table — shift-click crafts
 // while the ingredients last, a drag shares a stack), closing gives the cursor and the grid back, shift-click, number
-// keys, F, a double click, Q and Ctrl+Q, a click outside the window, a chest without duplication, a 64 stack and a worn
-// pickaxe picked up whole, more than 100 entities, the pause (no tick, deadlines moved on), and the inventory after the
-// world is saved and loaded again.
+// keys, F, a double click, Q and Ctrl+Q, a click outside the window, a chest without duplication, a crafting table (a
+// pattern at the top of its grid), a 64 stack and a worn pickaxe picked up whole, more than 100 entities, the pause (no
+// tick, deadlines moved on), and the inventory after the world is saved and loaded again. It fails on a tree without
+// Orthros' patch of Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
@@ -76,6 +77,8 @@ async function start(worldFolder) {
   serv.looseProtocolMode = true;
   if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));
   const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, plugins: { physics: false } });
+  // (the physics plugin's, which activateBlock calls: nothing to turn here)
+  bot.lookAt = bot.look = async () => {};
   const supportFeature = bot.supportFeature;
   bot.supportFeature = (f) => (f === 'transactionPacketExists' ? false : supportFeature(f));
   bot.emit('inject_allowed');
@@ -203,6 +206,31 @@ async function main() {
   await settle();
   assert.equal(total('dirt'), 0, 'and no longer in the inventory');
   await checkView('after the chest');
+
+  // ---- a crafting table: planks into its grid, sticks crafted while they last, the rest given back on closing
+  const tablePos = player.position.floored().offset(-2, 0, 0);
+  await serv.setBlockType(player.world, tablePos, serv.mcData.blocksByName.crafting_table.id);
+  inv().updateSlot(12, new Item(id('oak_planks'), 5));
+  await settle();
+  const tableOpened = new Promise((resolve) => bot.once('windowOpen', resolve));
+  await bot.activateBlock(bot.blockAt(tablePos));
+  const table = await tableOpened;
+  await settle();
+  const planks = table.inventoryStart + 3;
+  await bot.clickWindow(planks, 0, 0);
+  await bot.clickWindow(1, 1, 0);
+  await bot.clickWindow(4, 1, 0);
+  await bot.clickWindow(4, 1, 0);
+  await until('sticks in the table\'s result (the pattern at the top of the grid)', () => player.customWindow?.slots[0]?.name === 'stick');
+  const sticks = total('stick');
+  await bot.clickWindow(0, 0, 1);
+  await settle();
+  assert.equal(total('stick') - sticks, 4, 'a shift-click on the result: sticks while the grid allows (one craft)');
+  assert.equal(player.customWindow.slots[0]?.name, 'oak_button', 'one plank left in the grid: a button, and no more sticks');
+  bot.closeWindow(table);
+  await settle();
+  assert.equal(total('oak_planks'), 3, 'the planks left on the cursor and in the grid come back');
+  await checkView('after the crafting table');
 
   // ---- picked up whole: a 64 stack, a worn pickaxe (its components)
   const itemEntity = serv.mcData.entitiesByName.item.id;

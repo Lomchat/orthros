@@ -4631,7 +4631,9 @@ servers in its multiplayer list.
   never had: planks
   vanished, no crafting table could be made; the client's own workaround is gone) — the result follows the grid, taking
   it uses one of each ingredient, a shift-click crafts while the ingredients last and the inventory takes it (the rest
-  thrown); every click mode is the server's too (prismarine-windows, which mineflayer also predicts with: shift-click by
+  thrown), the result is sent after any click in the grid (mineflayer waits for it); a shaped recipe matches wherever it
+  is in the grid, or mirrored (it matched only touching the grid's bottom row: sticks or a crafting table at the top of
+  a crafting table's grid made nothing); every click mode is the server's too (prismarine-windows, which mineflayer also predicts with: shift-click by
   the game's quickMoveStack rules — inventory ↔ hotbar, armour to its slot, a chest's stacks backwards into the
   inventory, a crafting table's into its grid first —, number keys and F — the off-hand, button 40, also mapped in the
   inventory library —, a drag sharing a stack or one each, a double click gathering a stack, the creative middle click,
