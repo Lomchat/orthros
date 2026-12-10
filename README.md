@@ -9,7 +9,10 @@ sa propre page (`src/ports/goldsrc/`), sans passer par l'émulateur ; le multijo
 [docs/browser-ports.md](docs/browser-ports.md). Même principe pour les portages re3 (`"runtime": "re3"`, un objet `re3`
 à la place de `exe`) : un moteur décompilé de la famille re3 (reVC pour GTA Vice City) compilé en WebAssembly, en solo,
 dans sa page `src/ports/re3/` — moteur construit depuis notre fork public [Lomchat/reVC](https://github.com/Lomchat/reVC)
-(branche `orthros`), une carte à part sur l'accueil, sur les fichiers de la version Windows du jeu.
+(branche `orthros`), une carte à part sur l'accueil, sur les fichiers de la version Windows du jeu. Et Minecraft
+(`"runtime": "minecraft"`, D168) : le serveur Minecraft de la machine rejoint depuis le navigateur, sans compte de jeu,
+par un client web épinglé (minecraft-web-client, `src/ports/minecraft/`) et la passerelle d'Orthros, qui garde le pseudo
+choisi par chaque joueur.
 
 - `CLAUDE.md` — contraintes, architecture, conventions.
 - `DECISIONS.md` — journal des décisions d'architecture.
@@ -87,9 +90,9 @@ sa 1.09 fonctionne. La langue du site se règle indépendamment dans l'en-tête.
 |---|---|---|
 | `src/cpu`, `src/loader`, `src/win32`, `src/gfx`, `src/media`, `src/vfs`, `src/core` | l'émulateur Win32 (x86, PE, API Windows, DirectX→WebGL, fichiers du jeu, snapshots) | navigateur (worker) et Node |
 | `src/web` | la page du joueur : accueil, cadre commun (`shell.js`), worker du jeu, téléchargement, compte | navigateur |
-| `src/ports/<goldsrc\|openmw\|re3>` | la page de chaque portage (moteurs tiers) ; `port-files.js`, `port-profile.js` communs | navigateur |
+| `src/ports/<goldsrc\|openmw\|re3\|minecraft>` | la page de chaque portage (moteurs tiers) ; `port-files.js`, `port-profile.js` communs | navigateur |
 | `src/server` | le serveur Node (`server.js`) : catalogue, fichiers des jeux, comptes, multijoueur, snapshots, apprentissage | Node |
-| `src/server/ports` | la partie serveur des portages (`goldsrc.js` : routes communes à tous les portages ; `openmw.js`, `re3.js`) | Node |
+| `src/server/ports` | la partie serveur des portages (`goldsrc.js` : routes communes à tous les portages ; `openmw.js`, `re3.js`, `minecraft.js`) | Node |
 | `src/shared` | protocoles et formats lus des deux côtés (LAN, MMO, mesures, profils de premier lancement) | les deux |
 | `tests` | `node --test` (`make test`) | Node |
 | `tools/` | à la racine, l'exploitation : `headless.mjs`, `with-browser-slot.sh`, `mem-check.sh`, `disk-check.sh`, `backup.sh`, `snapshot-jobs.mjs`, `snapshot-publish.mjs` | — |

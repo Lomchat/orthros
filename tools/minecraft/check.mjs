@@ -1,0 +1,78 @@
+// Browser check of a Minecraft port (docs/browser-ports.md, "Minecraft ports"): the home lists the version as available;
+// on its page, each of --players guests (one browser context each: another device) chooses a name and plays — the web
+// client loads in the page's frame and joins the version's server, which then counts them online; a name reserved by
+// the manifest (minecraft.reserved) is refused on the page. The requests the client made outside the site are listed
+// (EXTERNAL): it should need none. Evidence (screenshots) under /tmp/orthros-scratch/minecraft-check-<manifest>/.
+// Start it through the browser slot guard:
+//   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
+//     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
+// --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection.
+import fs from 'node:fs';
+import { chromium } from 'playwright';
+
+const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const [name] = args;
+if (!name || name.startsWith('--')) { console.error('usage: check.mjs <manifest> [--url u] [--players n] [--version v] [--seconds s]'); process.exit(2); }
+const base = arg('--url') ?? 'http://127.0.0.1:8080', players = Number(arg('--players') ?? 2), seconds = Number(arg('--seconds') ?? 20);
+const root = `/tmp/orthros-scratch/minecraft-check-${name}`;
+fs.mkdirSync(root, { recursive: true }); process.env.TMPDIR = root;
+const deadline = setTimeout(() => { console.log('RESULT fail: deadline'); process.exit(1); }, Number(arg('--deadline') ?? 240) * 1000);
+const listed = (await (await fetch(`${base}/api/manifests`)).json()).find((m) => m.name === name);
+if (!listed?.available || listed.runtime !== 'minecraft') throw new Error(`${name} is not an available Minecraft version: ${JSON.stringify(listed)}`);
+const manifest = await (await fetch(`${base}/api/manifest/${encodeURIComponent(name)}`)).json();
+const status = async () => (await fetch(`${base}/api/minecraft/${encodeURIComponent(name)}/status`)).json();
+const before = await status();
+console.log('SERVER', JSON.stringify(before));
+if (!before.online) throw new Error('the server is not running');
+
+const browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--autoplay-policy=no-user-gesture-required'] });
+const external = new Map(), errors = [];
+const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
+try {
+  /** A guest on the page: its name chosen, Play — the page as it is then. */
+  const open = async (who, version = arg('--version')) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR' });
+    const page = await context.newPage();
+    if (arg('--net')) {
+      const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;
+      await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
+    }
+    page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
+    page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
+    await page.goto(`${base}${listed.launchUrl}`);
+    await page.waitForSelector('#mcName');
+    await page.fill('#mcName', who);
+    if (version) await page.selectOption('#mcVersion', version);
+    await page.click('#play');
+    return page;
+  };
+  // (a reserved name: refused on the page, nothing loaded)
+  const reserved = manifest.minecraft.reserved?.[0];
+  if (reserved) {
+    const page = await open(reserved);
+    await page.waitForFunction(() => document.querySelector('#loader .choices .error')?.textContent, null, { timeout: 15000 });
+    console.log(`RESERVED ${reserved}: ${await page.textContent('#loader .choices .error')}`);
+    await page.context().close();
+  }
+  // (names of this run's own: a name is its first chooser's for good, another run's are taken)
+  const run = Math.random().toString(36).slice(2, 7), names = Array.from({ length: players }, (_, i) => `Check${run}${i + 1}`);
+  const pages = [];
+  for (const n of names) pages.push(await open(n));
+  // (each client joined: the server counts them; the client's player in its world — its own `bot`)
+  // (the server's list of who is online: this run's names in it)
+  const joined = async () => { const s = await status(); return names.filter((n) => s.players?.names?.includes(n)).length; };
+  for (let i = 0; i < 90 && await joined() < players; i++) await new Promise((r) => setTimeout(r, 1000));
+  const online = await joined();
+  console.log(`JOINED ${online} / ${players} at ${at()} s`);
+  const spawned = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.bot?.entity?.position, null, { timeout: 60000 }).then(() => true, () => false)));
+  console.log(`SPAWNED ${spawned.filter(Boolean).length} / ${players} at ${at()} s`);
+  await new Promise((r) => setTimeout(r, seconds * 1000));
+  for (const [i, p] of pages.entries()) {
+    const state = await p.evaluate(() => { const w = document.getElementById('game').contentWindow; return { pos: w.bot?.entity?.position && Object.values(w.bot.entity.position).map((v) => Math.round(v)), players: w.bot && Object.keys(w.bot.players ?? {}), version: w.bot?.version, fps: document.querySelector('#tbPerf .fps')?.textContent }; });
+    console.log(`PLAYER ${names[i]} ${JSON.stringify(state)}`);
+    await p.screenshot({ path: `${root}/player-${i + 1}.png` });
+  }
+  console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
+  if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
+  console.log(`RESULT ${online >= players && spawned.every(Boolean) ? 'ok' : 'fail'}`);
+} finally { clearTimeout(deadline); await browser.close(); }

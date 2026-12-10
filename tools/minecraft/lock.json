@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "client": {
+    "id": "minecraft-web-client-3.3.0",
+    "upstream": "https://github.com/zardoy/minecraft-web-client",
+    "tag": "v3.3.0",
+    "commit": "a781948aeb990980adb8e9150b137ecdb201b4ca",
+    "license": "MIT",
+    "artifact": {
+      "source": "https://github.com/zardoy/minecraft-web-client/releases/download/v3.3.0/self-host.zip",
+      "sha256": "e542fa850689cc54087f3e62118cb86bb06665deebb1c1162bd7fce5436150da",
+      "take": "dist/"
+    },
+    "sources": {
+      "source": "https://codeload.github.com/zardoy/minecraft-web-client/tar.gz/a781948aeb990980adb8e9150b137ecdb201b4ca",
+      "sha256": "91a6181137ba205300f05aee9904779e685ef562f7c227fff5db19152549d24a",
+      "note": "GitHub's generated archive: its bytes may change some day, its content not (a different hash is reported, not refused)"
+    },
+    "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server"
+  }
+}

@@ -63,6 +63,7 @@ import { openmwEngineFiles, openmwInstalled, openmwModes, openmwProxy, openmwWeb
 import { CONTENT_PREFIX, engineContent } from './engine-content.js';
 import { leanPackages, withLeanPackage } from './ports/openmw-lean.js';
 import { re3EngineFiles, re3Installed, re3Modes, re3Module } from './ports/re3.js';
+import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH } from './ports/minecraft.js';
 import { mmoApi } from './mmo.js';
 import { SimLink } from './sim-link.js';
 import { programSourceId, ffKeyRegenerable, programRecipe } from '../gfx/program-id.js';
@@ -78,7 +79,7 @@ import { Warmer, LearnedScenarios, ModeUse, learnScenarios } from './warm-jobs.j
 import { pipeline } from 'node:stream/promises';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.wasm': 'application/wasm', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.lua': 'text/plain; charset=utf-8' };
+const MIME = { '.ttf': 'font/ttf', '.zip': 'application/zip', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.wasm': 'application/wasm', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.lua': 'text/plain; charset=utf-8' };
 
 export const listTree = (dir) => listGameTree({ folder: dir });
 /** A file version's validator (weak: the same for its encoded answers — a brotli body decodes to the same bytes). */
@@ -1979,6 +1980,10 @@ export function createServer(opts = {}) {
   }
   const mapImages = new Map(); // (the lobby's map pictures, compressed: file|mtime -> { raw, gzip, zstd })
   const rooms = roomsApi({ getManifest, identify, ...(opts.roomsRequest ? { request: opts.roomsRequest } : {}) });
+  // (the Minecraft ports: the names players chose — kept beside the accounts —, their server's state, their connections)
+  const mcNames = nameRegistry(namesFile(opts.accountsDir));
+  const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
+  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, log: (m) => console.log(m) });
   const openmw = openmwProxy({ getManifest, session: accountApi?.session, ownsToken: accountApi?.ownsPortToken });
   const openmwAccounts = accountBridge({ accountsDir: opts.accountsDir, accountApi, getManifest });
   const server = http.createServer((req, res) => {
@@ -1989,6 +1994,8 @@ export function createServer(opts = {}) {
       if (openmwAccounts.handle(req, res, url) || openmw.handle(req, res, url) || mmo.handle(req, res, url)) return;
       // (the multiplayer rooms of a browser port, from its server manager)
       if (p.startsWith('/api/rooms/') && rooms.handle(req, res, url)) return;
+      if (p.startsWith('/api/minecraft/') && minecraft.handle(req, res, url)) return;
+      if (p.startsWith(PROXY_PATH + '/') && mcGateway.http(req, res, url)) return;
       // (a map's picture for the lobby: the game's own overview, multiplayer.mapImage)
       { const m = /^\/api\/map-image\/([^/]+)\/([^/]+)$/.exec(p);
         if (m) {
@@ -2121,11 +2128,11 @@ export function createServer(opts = {}) {
           const runtime = runtimeOf(m), port = runtime !== 'win32';
           return { name, title: m.name ?? name, gameId: m.gameId ?? name, version: m.version ?? null,
             versionOrder: m.versionOrder ?? 0, languages: m.languages ?? [], ...portLanguages(m, name, memo, ok), runtime, exe: port ? null : m.exe,
-            modes: runtime === 'goldsrc' ? goldsrcModes(m.goldsrc) : runtime === 'openmw' ? openmwModes(m.openmw) : runtime === 're3' ? re3Modes(m.re3) : null, launchUrl: port ? portLaunchUrl(name, m) : null,
+            modes: runtime === 'goldsrc' ? goldsrcModes(m.goldsrc) : runtime === 'openmw' ? openmwModes(m.openmw) : runtime === 're3' ? re3Modes(m.re3) : runtime === 'minecraft' ? minecraftModes(m.minecraft) : null, launchUrl: port ? portLaunchUrl(name, m) : null,
             description: m.description ?? null, descriptionFr: m.descriptionFr ?? null,
             hidden: !!m.hidden, modified: !!m.modified, cover: !!coverFile(m), coverV: coverStamp(m), bytes, owners: ownersOf(name, m).owners, launch: bytes === null ? null : launchOf(name, m), saveKey: port ? m.saveKey ?? null : null, mmo: !!m.mmo,
             profileKey: m.profileKey ?? name, // (the player's profile: shared by the versions of the game — docs/profiles.md)
-            available: bytes !== null && (runtime !== 'goldsrc' || goldsrcInstalled(m, enginesDir)) && (runtime !== 'openmw' || openmwOk(name, m, memo, ok)) && (runtime !== 're3' || re3Installed(m, enginesDir)) };
+            available: bytes !== null && (runtime !== 'goldsrc' || goldsrcInstalled(m, enginesDir)) && (runtime !== 'openmw' || openmwOk(name, m, memo, ok)) && (runtime !== 're3' || re3Installed(m, enginesDir)) && (runtime !== 'minecraft' || minecraftInstalled(m, enginesDir)) };
         });
         return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json' });
       }
@@ -2475,6 +2482,21 @@ export function createServer(opts = {}) {
         }
         return sendEngineFile(req, res, f, cache);
       }
+      // (a Minecraft port's web client, its release's app/ — its settings, config.json, from the manifest; no service
+      // worker of its own: the page's code comes from this server, never from a cache it keeps)
+      m = /^\/ports\/minecraft\/([^/]+)\/app\/(.+)$/.exec(p);
+      if (m) {
+        const man = getManifest(m[1]); if (man?.runtime !== 'minecraft') return send(res, 404, 'no such port');
+        if (m[2] === 'config.json') {
+          let shipped = {}; try { shipped = JSON.parse(fs.readFileSync(engineFile(enginesDir, man.minecraft.engine, 'app/config.json'), 'utf8')); } catch { /* none */ }
+          return send(res, 200, JSON.stringify(clientConfig(man, shipped)), { 'Content-Type': 'application/json' });
+        }
+        if (m[2] === 'service-worker.js') return send(res, 404, 'not served');
+        if (m[2] === 'index.html') { const f = engineFile(enginesDir, man.minecraft.engine, 'app/index.html'); return f ? send(res, 200, clientPage(fs.readFileSync(f, 'utf8')), { 'Content-Type': MIME['.html'] }) : send(res, 404, 'engine not installed'); }
+        const f = engineFile(enginesDir, man.minecraft.engine, `app/${m[2]}`); if (!f) return send(res, 404, 'not found');
+        // (its build's files named by their content: kept for good; the others a day, its page revalidated)
+        return sendEngineFile(req, res, f, m[2].endsWith('.html') ? 'no-cache' : /\.[0-9a-f]{8}\.(js|css|wasm)$/.test(m[2]) ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+      }
       m = /^\/ports\/([a-z0-9]+)\/([^/]+)\/$/.exec(p);
       if (m) { const man = getManifest(m[2]); if (!man || runtimeOf(man) !== m[1] || m[1] === 'win32') return send(res, 404, 'no such port'); return sendPage(req, res, `src/ports/${m[1]}/play.html`, pageBuild(req, url), channelCookie(url)); }
       // (an engine file by its content — engine-content.js: every release with those bytes shares its address —, or an
@@ -2537,6 +2559,7 @@ export function createServer(opts = {}) {
   // WebSockets: the virtual LAN of the Win32 games (/api/lan), the multiplayer relay of the ports (/api/udp/<manifest>)
   // and the shared worlds (/api/mmo/<version>/ws) (on a server with accounts, multiplayer is for signed-in players)
   const upgrades = [lanUpgrades(opts.lanLog ?? ((m) => console.log(m)), { identify }), udpRelay({ getManifest, accept: acceptWebSocket, identify, log: (m) => console.log(m) }),
+    mcGateway,
     { handle: (req, socket, url) => mmo.upgrade(req, socket, url) }];
   server.on('upgrade', (req, socket, head) => {
     let url; try { url = new URL(req.url, 'http://x'); } catch { socket.destroy(); return; }

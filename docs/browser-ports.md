@@ -11,6 +11,8 @@ which kind it is:
   `src/ports/goldsrc/`; it never loads the Win32 runtime, and the Win32 runtime never imports it.
 - **`re3`**: a browser port. The game's original files run on a decompiled engine of the re3 family (reVC: Grand Theft
   Auto: Vice City's) compiled to WebAssembly, single player. Its page is `src/ports/re3/`; see "re3 ports" below.
+- **`minecraft`**: a Minecraft: Java Edition server players join from the browser, through a pinned third-party web
+  client of the game's protocol and Orthros' gateway. Its page is `src/ports/minecraft/`; see "Minecraft ports" below.
 
 Nothing in the code names a game: engine release, game directory, modules, maps and server ports come from the manifest.
 
@@ -31,6 +33,8 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/re3/` | `lock.json` (the engine's pinned sources — Orthros' fork —, image, Emscripten ports and digests), `build.sh` (the engine from source), `patches/` (a build's own patches), `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
+| `src/server/ports/minecraft.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway; their page (`play.html`, `play.js`, `style.css`) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256), `install-engine.mjs`, `check.mjs` (browser check) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network) | no |
@@ -4487,3 +4491,58 @@ never stopped there, and `tools/re3/check.mjs` uses it — a fault of the headle
   downloaded unmodified on 2026-10-20 at the owner's request): the free mode's game completed at 100 %, `orthros/freemode.b` in the
   `vice-city-orthros` version folder, outside Git; its source and digest in that manifest's `installedFrom`.
 - The game files are the games' own, never modified; their provenance is recorded in each manifest's `installedFrom`.
+
+## Minecraft ports
+
+`"runtime": "minecraft"` (D168, 2026-12-10): a Minecraft: Java Edition server that players join from their browser,
+with nothing to install and no account of the game's publisher. The version is the server; Orthros hosts the client and
+the way in.
+
+```json
+"minecraft": {
+  "engine": "minecraft-web-client-3.3.0",
+  "server": { "port": 25565 },
+  "clientVersions": ["26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
+  "reserved": ["AnOperator", "AnotherOne"]
+}
+```
+
+- **The client** is [minecraft-web-client](https://github.com/zardoy/minecraft-web-client) (MIT; TypeScript, Three.js,
+  mineflayer: no game code), its release's self-host build installed by `tools/minecraft/install-engine.mjs` from
+  `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`, with brotli copies (34 MB of text → 7 MB);
+  its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the protocols from 1.8 to 26.1.
+- **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the server's state
+  (`/api/minecraft/<manifest>/status`: online, version, players), the player's name and the client's version
+  (`clientVersions`, the first by default; both remembered by the browser). Play takes the name, then opens the client's
+  own page in a frame (`app/index.html?ip=<manifest>:443&proxy=<this site>&version&username&autoConnect&lockConnect`):
+  it connects at once, its own screens show its progress and why it was kicked. The header follows its mouse capture and
+  animation frames; the save indicator says the world keeps the progress.
+- **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release, `config.json` made from the
+  manifest (`clientConfig`: none of its authors' public proxies, servers, relays or map provider; automatic connection
+  allowed; players' skins not looked up on playerdb.co), `index.html` without its scripts from other sites (its authors'
+  audience statistics), no `service-worker.js` (the client never keeps its own copy of the page's code). Outside requests
+  left: the sound files of versions other than the bundled one, from a GitHub repository (dimaka-love/temp-mc-sounds,
+  ~450 MB), not mirrored here yet. `:443` in the address: a port other than the game's usual one, or the client asks an
+  outside DNS service for the name's service record.
+- **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <manifest> }`
+  gives a token — a host that names no Minecraft version is refused: this server is nobody's proxy —, then the WebSocket
+  `/api/vm/net/socket?token=` becomes a TCP connection to `127.0.0.1:<server.port>`, from a loopback address of its own
+  (`127.65.0.0/16`: the server throttles connections per address). Same-origin pages only, 64 connections at once, a
+  token used within 30 s. The client's direct WebSocket transport (`ip=wss://…`) is not used: v3.3.0 starts the login
+  twice on that path (`emit('connect')` beside the library's own), which a real server kicks ("Unexpected hello packet").
+- **Names** (`nameRegistry`, `<accounts dir>/minecraft-names.json`): the server runs in offline mode, where a name is
+  anyone's to type, so Orthros keeps who chose which. The gateway reads the client's handshake and login start before
+  anything reaches the server: a status request passes, a login only with a name this player owns (exact spelling),
+  else the client gets the game's own login refusal ("This name is not yours…", in the page's language) and the server
+  sees nothing. A name is its first chooser's, whatever the case; `reserved` names (the server's operators) only the
+  Orthros account of the same name's; 3 names a player and version. A player is their Orthros account, else this
+  browser (a guest key, cookie `orthros_mc`, HttpOnly, path `/api`, a year): a guest's name moves to their account when
+  they take it again signed in. `guests: false` keeps a version for accounts.
+- **The server** is not Orthros': the one checked here is `/srv/minecraft_servers/server_pc` (Paper 26.3, unit
+  `minecraft-pc.service`, `server-ip=127.0.0.1`, ViaVersion + ViaBackwards so that every offered client version joins,
+  console by RCON on 127.0.0.1 `./rcon.py`). A newer server than the client (26.3 against 26.1) shows the blocks and
+  items added since with their nearest older look.
+- **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
+  [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) joins and spawns;
+  outside requests listed. 2026-12-10, SwiftShader: two players joined in 10.6 s and saw each other (26.1); 1.21.4 and
+  1.12.2 joined; at 300 KB/s and 100 ms a first visit joined in 30.5 s, no outside request.

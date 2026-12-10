@@ -22,7 +22,7 @@ export const MIN_SPLIT_MS = 5000;
 export const PERF_MAX_BYTES = 24 * 1024;
 /** frames longer than these are counted (ms) */
 export const SLOW_A = 40, SLOW_B = 100;
-export const RUNTIMES = ['win32', 'goldsrc', 'openmw', 're3'];
+export const RUNTIMES = ['win32', 'goldsrc', 'openmw', 're3', 'minecraft'];
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;

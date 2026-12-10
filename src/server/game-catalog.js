@@ -8,6 +8,7 @@ import { resolveGameFile, releaseGameFiles } from './game-files.js';
 import { goldsrcProblem, DEFAULT_ENGINES_DIR } from './ports/goldsrc.js';
 import { openmwProblem } from './ports/openmw.js';
 import { re3Problem } from './ports/re3.js';
+import { minecraftProblem } from './ports/minecraft.js';
 import { mmoProblem } from './mmo.js';
 import { profileMovesProblem } from '../vfs/profile-moves.js';
 import { newProfileIniProblem } from '../vfs/profile-ini.js';
@@ -21,7 +22,7 @@ const WIN_MOUNT = /^[A-Za-z]:\\[^/:*?"<>|]*$/;
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const fail = (file, message) => { throw new Error(`${file}: ${message}`); };
 const directory = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-const RUNTIMES = ['win32', 'goldsrc', 'openmw', 're3'];
+const RUNTIMES = ['win32', 'goldsrc', 'openmw', 're3', 'minecraft'];
 const COVER_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|svg|webp)$/i;
 const HEX = /^(?:[0-9a-f]{2})+$/i;
 /** What is wrong with a version's `patches` (process.js applyPatches), null when nothing. */
@@ -135,6 +136,11 @@ export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR } = {
       manifest.saveKey = installation;
       // (the engine release's own game files over the version's, whatever their case — none while it is not installed)
       manifest.overlays = [releaseGameFiles(enginesDir, manifest.re3.engine)];
+    }
+    if (runtime === 'minecraft') {
+      // (a game server players join: no game files, no saves of the page's — the world is the server's)
+      const problem = minecraftProblem(manifest.minecraft);
+      if (problem) fail(file, `${id}: ${problem}`);
     }
     // (an image beside manifest.json, for a game whose own files hold none a browser displays)
     if (manifest.coverFile !== undefined) {

@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// Installs the Minecraft ports' web client (docs/browser-ports.md, "Minecraft ports") from tools/minecraft/lock.json:
+// the release's self-host archive, checked by its SHA-256, its built client (dist/) as data/engines/<id>/app/, a
+// brotli copy beside each text and WebAssembly file (the server sends it to browsers that take it: the client is
+// ~12 MB of scripts), release.json, and the pinned sources as data/engines/src/<id>.tar.gz. Nothing is run from the
+// archives: they are read with bsdtar into a new, empty folder.
+//
+//   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
+//
+// An installed release is left as it is (its id is new for a new release).
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/minecraft/lock.json'), 'utf8')).client;
+const engines = path.resolve(arg('--engines-dir') ?? path.join(ROOT, 'data/engines'));
+const dest = path.join(engines, lock.id);
+if (fs.existsSync(dest)) { console.log(`${dest}: installed already`); process.exit(0); }
+
+const scratch = fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : os.tmpdir(), 'minecraft-install-'));
+const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+/** A file of the lock: the one given, else downloaded into the scratch folder. */
+function fetched(given, url, name) {
+  if (given) return path.resolve(given);
+  const file = path.join(scratch, name);
+  execFileSync('curl', ['-sfL', '--max-time', '600', '-o', file, url], { stdio: 'inherit' });
+  return file;
+}
+try {
+  const zip = fetched(arg('--archive'), lock.artifact.source, 'self-host.zip');
+  if (sha256(zip) !== lock.artifact.sha256) throw new Error(`${zip}: SHA-256 ${sha256(zip)}, the lock says ${lock.artifact.sha256}`);
+  const out = path.join(scratch, 'x'); fs.mkdirSync(out);
+  execFileSync('bsdtar', ['-xf', zip, '-C', out, lock.artifact.take], { stdio: 'inherit' });
+  const app = path.join(out, lock.artifact.take);
+  // (every file of the built client a plain file inside it: no link out)
+  const files = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
+  walk(app);
+  if (!files.includes(path.join(app, 'index.html'))) throw new Error('the archive has no dist/index.html');
+  let raw = 0, br = 0;
+  for (const f of files) {
+    if (!/\.(js|json|html|css|wasm|svg|txt)$/.test(f) || f.endsWith('.map')) continue;
+    const bytes = fs.readFileSync(f); if (bytes.length < 1024) continue;
+    const packed = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
+    if (packed.length < bytes.length * 0.9) { fs.writeFileSync(f + '.br', packed); raw += bytes.length; br += packed.length; }
+  }
+  const release = { id: lock.id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, artifact: lock.artifact, installed: new Date().toISOString() };
+  // (the release: release.json and app/ — the built client —, staged, then copied into place)
+  const staged = path.join(scratch, lock.id); fs.mkdirSync(staged);
+  fs.writeFileSync(path.join(staged, 'release.json'), JSON.stringify(release, null, 2) + '\n');
+  fs.renameSync(app, path.join(staged, 'app'));
+  fs.mkdirSync(engines, { recursive: true });
+  execFileSync('cp', ['-a', staged, dest]);
+  console.log(`${dest}: ${files.length} files; brotli copies ${(raw / 1e6).toFixed(1)} MB → ${(br / 1e6).toFixed(1)} MB`);
+  // (the pinned sources, for reference and the licence: data/engines/src/)
+  const srcFile = path.join(engines, 'src', `${lock.id}.tar.gz`);
+  if (!fs.existsSync(srcFile)) {
+    const tgz = fetched(arg('--sources'), lock.sources.source, 'sources.tar.gz'), got = sha256(tgz);
+    if (got !== lock.sources.sha256) console.warn(`sources: SHA-256 ${got}, the lock says ${lock.sources.sha256} (${lock.sources.note})`);
+    fs.mkdirSync(path.dirname(srcFile), { recursive: true }); fs.copyFileSync(tgz, srcFile);
+    console.log(`${srcFile}: the sources at ${lock.commit}`);
+  }
+} finally { fs.rmSync(scratch, { recursive: true, force: true }); }
