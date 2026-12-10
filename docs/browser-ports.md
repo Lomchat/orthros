@@ -4526,7 +4526,10 @@ servers in its multiplayer list.
   Steve. Nothing is asked of the game's texture server: a `textures.minecraft.net` URL is loaded only through the
   config's `skinTexturesProxy`, which Orthros leaves empty (`clientConfig`), so such a texture shows as its profile's
   default skin, as the game does while it cannot download it (a server-side cache of those textures would need one
-  fetch per texture from Orthros' server: not done without the owner's agreement). The game's Skin Customization screen
+  fetch per texture from Orthros' server: not done without the owner's agreement). Nor of any other site: a skin, cape
+  or head texture is loaded only from the page's own site, an image the client holds (`data:`, `blob:`) or that proxy
+  (`isLoadableTextureUrl`, checked again by the texture loader) — the URL a server or a plugin puts in a profile is
+  never fetched from elsewhere, and the profile shows its default skin instead. The game's Skin Customization screen
   is a section of the settings' Content tab ("Personnalisation du skin", the game's French: Cape, Veste, Manches,
   Jambes, Chapeau, Main principale): sent to the server in the client information at login and at each change, applied
   to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the other
