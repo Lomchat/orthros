@@ -126,7 +126,7 @@ function choiceRow({ label, aria, items, max, more, onPick }) {
   const solo = items.length === 1, shown = items.slice(0, max), rest = items.slice(max);
   const seg = h('div', { class: 'hm-seg', role: solo ? 'group' : 'radiogroup', 'aria-label': aria });
   for (const it of shown) {
-    const inner = it.flag ? flagEl(it.flag) : it.label, common = { class: 'hm-opt' + (it.flag ? ' is-flag' : '') + (solo ? ' solo on' : ''), 'data-value': it.value, title: it.title ?? (it.flag ? it.label : null) };
+    const inner = it.flag ? flagEl(it.flag) : it.label, common = { class: 'hm-opt' + (it.flag ? ' is-flag' : '') + (solo ? ' solo on' : ''), 'data-value': it.value, title: it.title ?? it.label }; // (a long label cut short: whole in its tooltip)
     seg.append(solo ? h('span', { ...common, role: 'img', 'aria-label': it.title ?? it.label }, inner)
       : h('button', { ...common, type: 'button', role: 'radio', 'aria-label': it.flag ? (it.title ?? it.label) : null, disabled: it.disabled, onclick: () => onPick(it.value) }, inner));
   }
@@ -482,7 +482,6 @@ export function mountHome({ onPlay }) {
     $('hmTabs').hidden = view.kind !== 'games' || !games.length;
     if (view.kind === 'loading') {
       cta.classList.add('hidden'); $('hmCount').textContent = '';
-      grid.style.setProperty('--n', 2);
       grid.replaceChildren(...[0, 1].map((i) => h('div', { class: 'hm-card skeleton', style: `--i:${i}`, 'aria-hidden': 'true' }, h('div', { class: 'hm-cover' }), h('div', { class: 'hm-body' }, h('h3', {}, ' '), h('p', {}, ' ')))));
       grid.setAttribute('aria-busy', 'true');
     } else if (view.kind === 'error') {
@@ -543,7 +542,6 @@ export function mountHome({ onPlay }) {
     for (const b of grid.querySelectorAll('.hm-tag')) b.setAttribute('aria-pressed', String(picked.has(b.dataset.tag)));
     if (left) { setBackdrop(resume?.id ?? null); heat(false); } // (the card under the pointer hidden: no mouseleave)
     noneEl.hidden = shown > 0;
-    grid.style.setProperty('--n', shown || 2);
     $('hmCount').textContent = S().games(shown);
   }
 
@@ -553,7 +551,6 @@ export function mountHome({ onPlay }) {
       h('div', {}, h('h3', {}, title), h('p', {}, text), action));
   }
   function message(kind, title, text, action) {
-    grid.style.setProperty('--n', 2);
     grid.replaceChildren(emptyEl(kind, title, text, action));
     grid.setAttribute('aria-busy', 'false');
   }

@@ -34,7 +34,7 @@
 
 #menu .hm-page { min-height: 100%; display: flex; flex-direction: column; }
 #menu main { flex: 1; display: flex; flex-direction: column; }
-#menu .hm-wrap { width: min(1180px, 100% - 48px); margin-inline: auto; }
+#menu .hm-wrap { width: calc(100% - 2 * clamp(16px, 3vw, 56px)); margin-inline: auto; } /* (the whole window's width, a margin each side) */
 
 /* ---- header */
 #menu .hm-nav { position: sticky; top: 0; z-index: 20; height: 56px; border-bottom: 1px solid transparent; transition: background .3s, border-color .3s; }
@@ -72,7 +72,7 @@
 #menu .hm-flag.code { display: inline-grid; place-items: center; background: #232c45; color: var(--muted); font: 700 9px var(--mono); letter-spacing: .04em; }
 
 /* ---- hero */
-#menu .hm-hero { --k: 2; --cell: 6px; position: relative; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: 24px; padding: 0 0 12px; }
+#menu .hm-hero { --k: 2; --cell: 6px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px; padding: 0 0 12px; }
 #menu .hm-copy { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; max-width: 660px; }
 #menu .hm-copy > * { animation: hm-rise .8s var(--ease) backwards; animation-delay: calc(var(--d, 0) * 90ms + 80ms); }
 #menu .hm-over { --d: 0; display: flex; align-items: center; gap: 12px; margin: 0; font: 600 11px var(--mono); letter-spacing: .26em; text-transform: uppercase; color: var(--ember); }
@@ -93,7 +93,7 @@
 #menu .hm-points { --d: 4; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; color: var(--muted); font: 12.5px var(--sans); }
 #menu .hm-points li::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 1px 0; background: var(--ember-lo); transform: rotate(45deg); }
 
-#menu .hm-hound { --k: 2; position: relative; align-self: end; justify-self: center; width: calc(140px * var(--k)); margin: 0 0 -14px; animation: hm-fade 1.2s ease backwards .15s; user-select: none; }
+#menu .hm-hound { --k: 2; position: relative; align-self: end; justify-self: center; width: calc(140px * var(--k)); margin: 0 clamp(0px, 6vw, 140px) -14px 0; animation: hm-fade 1.2s ease backwards .15s; user-select: none; }
 #menu .hm-sprite { position: relative; animation: hm-bob 3.4s steps(1, end) infinite; } /* (idle: up by one pixel of the art, in a step — never a fractional move of pixel art) */
 #menu .hm-hound img { display: block; width: 100%; height: auto; image-rendering: pixelated; filter: drop-shadow(0 0 1px rgba(248, 144, 31, .5)) drop-shadow(0 10px 22px rgba(0, 0, 0, .6)); }
 #menu .hm-halo { position: absolute; inset: -18% -32% -6%; background: radial-gradient(closest-side, rgba(248, 144, 31, .26), rgba(224, 36, 42, .1) 58%, transparent 78%); filter: blur(8px); animation: hm-pulse 5.5s ease-in-out infinite; }
@@ -153,7 +153,7 @@
 #menu [data-tag="multiplayer"] { --c: #ff7aa8; }
 #menu [data-tag="story"] { --c: #7fd4e6; }
 #menu [data-tag="free"] { --c: #f39a6b; }
-#menu .hm-grid { --n: 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 24px; max-width: calc(var(--n) * 460px + (var(--n) - 1) * 24px); }
+#menu .hm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 20px; } /* (the cards' size depends on the window alone: 5 a row at 1920 px) */
 
 #menu .hm-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: 18px; border: 1px solid var(--line); cursor: pointer; outline: none;
   background: linear-gradient(180deg, rgba(22, 30, 52, .9), rgba(13, 19, 34, .94)); box-shadow: 0 10px 30px rgba(0, 0, 0, .38);
@@ -186,20 +186,20 @@
 #menu .hm-fav[aria-pressed="true"] svg { fill: currentColor; filter: drop-shadow(0 0 6px rgba(248, 144, 31, .55)); }
 #menu .hm-body { display: flex; flex: 1; flex-direction: column; gap: 4px; padding: 2px 18px 14px; }
 #menu .hm-body h3 { margin: 0; font: 700 19px/1.25 var(--serif); color: #f6efdc; }
-#menu .hm-body p { margin: 0; flex: 1; color: var(--muted); font-size: 13.5px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+#menu .hm-body p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 /* choices: one row each — the version (chips, the rest in an "Others" select), the game's language (flags) */
-#menu .hm-choices { display: grid; gap: 6px; margin-top: 8px; }
+#menu .hm-choices { display: grid; gap: 6px; margin-top: auto; padding-top: 8px; } /* (the description its two lines, never a third cut in half: the space left goes above the choices, aligned from card to card) */
 #menu .hm-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
 #menu .hm-row-label { flex: none; width: 58px; font: 600 10.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
-#menu .hm-seg { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
-#menu .hm-opt { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; margin: 0; border-radius: 8px; border: 1px solid var(--line); background: rgba(8, 12, 23, .55);
-  color: var(--muted); font: 600 12px var(--sans); white-space: nowrap; cursor: pointer; transition: border-color .2s, background .2s, color .2s, box-shadow .2s; }
+#menu .hm-seg { flex: 1; display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+#menu .hm-opt { appearance: none; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; height: 28px; text-align: center; padding: 0 10px; margin: 0; border-radius: 8px; border: 1px solid var(--line); background: rgba(8, 12, 23, .55);
+  color: var(--muted); font: 600 12px/26px var(--sans); white-space: nowrap; cursor: pointer; transition: border-color .2s, background .2s, color .2s, box-shadow .2s; }
 #menu .hm-opt:hover:not(:disabled):not(.solo) { border-color: #4a5a82; background: rgba(27, 35, 64, .75); color: var(--fg); }
 #menu .hm-opt.on:not(.solo) { border-color: var(--ember); background: rgba(248, 144, 31, .14); color: var(--ember-hi); box-shadow: 0 0 0 1px rgba(248, 144, 31, .22), 0 0 16px -4px rgba(248, 144, 31, .5); }
 #menu .hm-opt:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
 #menu .hm-opt:disabled { opacity: .4; cursor: not-allowed; border-style: dashed; }
 #menu .hm-opt.solo { cursor: default; border-color: var(--line-soft); background: transparent; color: var(--bone); }
-#menu .hm-opt.is-flag { padding: 0 8px; }
+#menu .hm-opt.is-flag { display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; }
 #menu .hm-opt.is-flag .hm-flag { opacity: .72; filter: saturate(.7); transition: opacity .2s, filter .2s; }
 #menu .hm-opt.is-flag:hover:not(:disabled) .hm-flag, #menu .hm-opt.is-flag.on .hm-flag, #menu .hm-opt.is-flag.solo .hm-flag { opacity: 1; filter: none; }
 #menu select.hm-opt { max-width: 100%; padding-right: 28px; color-scheme: dark; text-overflow: ellipsis;
@@ -261,7 +261,6 @@
   #menu .hm-cover { max-height: none; }
 }
 @media (max-width: 560px) {
-  #menu .hm-wrap { width: calc(100% - 32px); }
   #menu .hm-hound { --k: 1; margin-top: 10px; }
   #menu .hm-cta { width: 100%; }
   #menu .hm-brand span { display: none; }
