@@ -4511,13 +4511,17 @@ servers in its multiplayer list.
   mineflayer, flying-squid for its single player: no game code), its release's self-host build installed by
   `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
   with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
-  protocols from 1.8 to 26.1; its single player runs 1.21.4.
+  protocols from 1.8 to 26.1; its single player runs 1.21.4. Orthros' release of it
+  (`minecraft-web-client-3.3.0-orthros-r1`) has `tools/minecraft/patches.json` applied to its built code at the install
+  (each patch a regular expression and its expected number of matches, else nothing is installed): an item's lore,
+  which it wrote as raw JSON after the item's name, now as text (`globalThis.__orthrosLore`, from Orthros' patch).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
   player's name and the client's version for the servers (`clientVersions`, the first by default; remembered by the
   browser). Play takes the name, then opens the client's own page in a frame
-  (`app/index.html?username=<name>&mcVersion=<version>&b=<build>`) on its main menu: Singleplayer (create, load,
+  (`app/<release>/index.html?username=<name>&mcVersion=<version>&b=<build>`: its files under the release's id, cached
+  for good — a new release, new addresses; `app/…` without it, revalidated) on its main menu: Singleplayer (create, load,
   export worlds — IndexedDB of this origin) and "Connect to server", whose list shows the version's servers ("featured",
   with their state) ready to join. The header follows its mouse capture and animation frames.
 - **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release; `config.json` made from
@@ -4537,7 +4541,12 @@ servers in its multiplayer list.
   `useMobile`) takes any touch capability — `navigator.maxTouchPoints > 0`, `ontouchstart`, a coarse primary pointer —
   for a phone and then ignores mouse clicks on its slots: on the owner's laptop nothing could be clicked in the
   inventory (2026-12-10; reproduced with a touch-capable browser context, fixed with the same context plus a fine
-  pointer). A phone or a tablet keeps its touch. The `:443` in a server's address: a
+  pointer). A phone or a tablet keeps its touch. Its interface's scale is at most the largest that fits the window
+  (320 × 240 units, the game's own automatic rule: `window.currentScaling` capped): the client kept 3 on any window over
+  980 px wide, and the inventory's recipe view went out of a laptop's window. Its frame rate counter (`renderDebug`, the
+  Orthros header has one), its notes panel beside the inventory (`inventoryNotes`) and its performance numbers for its
+  authors' proxies (`sendPerfData`) are off in its config. The grid with a plus on the left in game is its own
+  indicator of world chunks loading (beside: files read, saved, errors, a weak connection). The `:443` in a server's address: a
   port other than the game's usual one, or the client asks an outside DNS service for the name's service record.
   Outside requests left: the sound files of versions other than the bundled one, from a GitHub repository
   (dimaka-love/temp-mc-sounds, ~450 MB), not mirrored here.

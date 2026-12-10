@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Installs the Minecraft ports' web client (docs/browser-ports.md, "Minecraft ports") from tools/minecraft/lock.json:
-// the release's self-host archive, checked by its SHA-256, its built client (dist/) as data/engines/<id>/app/, a
-// brotli copy beside each text and WebAssembly file (the server sends it to browsers that take it: the client is
+// the release's self-host archive, checked by its SHA-256, its built client (dist/) as data/engines/<id>/app/ with
+// Orthros' textual patches applied (lock.json `patches`: tools/minecraft/patches.json — each a regular expression and
+// the number of matches it must have), a brotli copy beside each text and WebAssembly file (the server sends it to browsers that take it: the client is
 // ~12 MB of scripts), release.json, and the pinned sources as data/engines/src/<id>.tar.gz. Nothing is run from the
 // archives: they are read with bsdtar into a new, empty folder.
 //
@@ -43,6 +44,22 @@ try {
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
   walk(app);
   if (!files.includes(path.join(app, 'index.html'))) throw new Error('the archive has no dist/index.html');
+  // (Orthros' patches of the built files: every one matching exactly as many times as it expects, or nothing installed)
+  const applied = [];
+  if (lock.patches) {
+    const { patches } = JSON.parse(fs.readFileSync(path.join(ROOT, lock.patches), 'utf8'));
+    for (const p of patches) {
+      const [dir, glob] = [path.dirname(p.files), path.basename(p.files)];
+      const pattern = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+      let count = 0;
+      for (const f of files.filter((f) => path.dirname(path.relative(app, f)) === dir && pattern.test(path.basename(f)))) {
+        const text = fs.readFileSync(f, 'utf8'), matches = text.match(new RegExp(p.find, 'g'))?.length ?? 0;
+        if (matches) { fs.writeFileSync(f, text.replace(new RegExp(p.find, 'g'), p.replace)); count += matches; }
+      }
+      if (count !== p.expect) throw new Error(`patch "${p.why.slice(0, 60)}…": ${count} matches, ${p.expect} expected`);
+      applied.push({ why: p.why, matches: count });
+    }
+  }
   let raw = 0, br = 0;
   for (const f of files) {
     if (!/\.(js|json|html|css|wasm|svg|txt)$/.test(f) || f.endsWith('.map')) continue;
@@ -50,7 +67,7 @@ try {
     const packed = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
     if (packed.length < bytes.length * 0.9) { fs.writeFileSync(f + '.br', packed); raw += bytes.length; br += packed.length; }
   }
-  const release = { id: lock.id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, artifact: lock.artifact, installed: new Date().toISOString() };
+  const release = { id: lock.id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, artifact: lock.artifact, patches: applied, installed: new Date().toISOString() };
   // (the release: release.json and app/ — the built client —, staged, then copied into place)
   const staged = path.join(scratch, lock.id); fs.mkdirSync(staged);
   fs.writeFileSync(path.join(staged, 'release.json'), JSON.stringify(release, null, 2) + '\n');
@@ -59,7 +76,7 @@ try {
   execFileSync('cp', ['-a', staged, dest]);
   console.log(`${dest}: ${files.length} files; brotli copies ${(raw / 1e6).toFixed(1)} MB → ${(br / 1e6).toFixed(1)} MB`);
   // (the pinned sources, for reference and the licence: data/engines/src/)
-  const srcFile = path.join(engines, 'src', `${lock.id}.tar.gz`);
+  const srcFile = path.join(engines, 'src', `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`);
   if (!fs.existsSync(srcFile)) {
     const tgz = fetched(arg('--sources'), lock.sources.source, 'sources.tar.gz'), got = sha256(tgz);
     if (got !== lock.sources.sha256) console.warn(`sources: SHA-256 ${got}, the lock says ${lock.sources.sha256} (${lock.sources.note})`);

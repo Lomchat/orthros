@@ -2551,18 +2551,21 @@ export function createServer(opts = {}) {
         }
         return sendEngineFile(req, res, f, cache);
       }
-      // (a Minecraft port's web client, its release's app/ — its settings, config.json, from the manifest; no service
-      // worker of its own: the page's code comes from this server, never from a cache it keeps)
+      // (a Minecraft port's web client, its release's app/, under the release's id — app/<release>/…: a new release's files
+      // are new addresses, its files cached for good —; app/… without it, the current release's, revalidated (a page of
+      // before). Its settings, config.json, from the manifest; no service worker of its own: the page's code comes from
+      // this server, never from a cache it keeps)
       m = /^\/ports\/minecraft\/([^/]+)\/app\/(.+)$/.exec(p);
       if (m) {
         const man = getManifest(m[1]); if (man?.runtime !== 'minecraft') return send(res, 404, 'no such port');
-        if (m[2] === 'config.json') {
-          let shipped = {}; try { shipped = JSON.parse(fs.readFileSync(engineFile(enginesDir, man.minecraft.engine, 'app/config.json'), 'utf8')); } catch { /* none */ }
+        const release = man.minecraft.engine, versioned = m[2].startsWith(`${release}/`), rel = versioned ? m[2].slice(release.length + 1) : m[2];
+        if (rel === 'config.json') {
+          let shipped = {}; try { shipped = JSON.parse(fs.readFileSync(engineFile(enginesDir, release, 'app/config.json'), 'utf8')); } catch { /* none */ }
           return send(res, 200, JSON.stringify(clientConfig(m[1], man, shipped)), { 'Content-Type': 'application/json' });
         }
-        if (m[2] === 'service-worker.js') return send(res, 404, 'not served');
-        if (m[2] === 'index.html') {
-          const f = engineFile(enginesDir, man.minecraft.engine, 'app/index.html'); if (!f) return send(res, 404, 'engine not installed');
+        if (rel === 'service-worker.js') return send(res, 404, 'not served');
+        if (rel === 'index.html') {
+          const f = engineFile(enginesDir, release, 'app/index.html'); if (!f) return send(res, 404, 'engine not installed');
           // (Orthros' patch in it from the build of the Orthros page around it — ?b= —, else from the one a page loaded now
           // gets: as the OpenMW engine page's)
           let page = clientPage(fs.readFileSync(f, 'utf8'));
@@ -2570,9 +2573,8 @@ export function createServer(opts = {}) {
           if (b) { builds.touch(b); page = pageInBuild(page, b.id); }
           return send(res, 200, page, { 'Content-Type': MIME['.html'], 'Cache-Control': 'private, no-store' });
         }
-        const f = engineFile(enginesDir, man.minecraft.engine, `app/${m[2]}`); if (!f) return send(res, 404, 'not found');
-        // (its build's files named by their content: kept for good; the others a day, its page revalidated)
-        return sendEngineFile(req, res, f, m[2].endsWith('.html') ? 'no-cache' : /\.[0-9a-f]{8}\.(js|css|wasm)$/.test(m[2]) ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+        const f = engineFile(enginesDir, release, `app/${rel}`); if (!f) return send(res, 404, 'not found');
+        return sendEngineFile(req, res, f, rel.endsWith('.html') ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'no-cache');
       }
       m = /^\/ports\/([a-z0-9]+)\/([^/]+)\/$/.exec(p);
       if (m) { const man = getManifest(m[2]); if (!man || runtimeOf(man) !== m[1] || m[1] === 'win32') return send(res, 404, 'no such port'); return sendPage(req, res, `src/ports/${m[1]}/play.html`, pageBuild(req, url), channelCookie(url)); }

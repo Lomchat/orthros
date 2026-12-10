@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "about": "Textual patches of the web client's built files, applied by install-engine.mjs to make an Orthros release (its id in lock.json). Each: the files (glob under app/), a regular expression, its replacement, the number of matches expected in all those files together (else the install stops).",
+  "patches": [
+    {
+      "why": "An item's lore was shown as its raw JSON after its name (items.ts getItemMetadata: customText += JSON.stringify(lore.data), 'todo test'): its lines as text instead, by Orthros' client-patch.js (globalThis.__orthrosLore).",
+      "files": "static/js/*.js",
+      "find": "([\\w$]+)\\+=\"\\\\n\"\\.concat\\(JSON\\.stringify\\(([\\w$]+)\\.data\\)\\)",
+      "replace": "$1+=\"\\n\".concat((globalThis.__orthrosLore||JSON.stringify)($2.data))",
+      "expect": 2
+    }
+  ]
+}

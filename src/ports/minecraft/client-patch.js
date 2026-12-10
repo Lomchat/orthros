@@ -15,8 +15,44 @@
 //   a world shared through their relay); and the pause screen's buttons on its left;
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
-//   at once).
+//   at once);
+// - an item's lore as text: the client wrote its raw JSON after the item's name — its built code now calls
+//   globalThis.__orthrosLore there (tools/minecraft/patches.json);
+// - its interface's scale at most the largest that fits the window, as the game's own automatic scale (320 × 240
+//   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window.
 (() => {
+  // ---------------------------------------------------------------- an item's lore
+  /** A text of the game (a string — JSON text or plain —, a component, its NBT form typed or not) as plain text. */
+  const plain = (c) => {
+    if (c == null) return '';
+    if (typeof c === 'string') { if (/^[[{"]/.test(c)) { try { return plain(JSON.parse(c)); } catch { /* plain text */ } } return c; }
+    if (Array.isArray(c)) return c.map(plain).join('');
+    if (typeof c !== 'object') return String(c);
+    // (prismarine-nbt's typed form: { type, value } all the way down)
+    if (typeof c.type === 'string' && 'value' in c && Object.keys(c).length === 2) {
+      const v = c.value;
+      if (c.type === 'compound') return plain(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typed(x)])));
+      if (c.type === 'list') return listItems(c).map(plain).join('');
+      return plain(v);
+    }
+    return `${plain(c.text ?? c.translate ?? '')}${(Array.isArray(c.extra) ? c.extra : c.extra ? listItems(c.extra) : []).map(plain).join('')}`;
+  };
+  /** A typed NBT value as plain data (its strings as strings, its lists as arrays), a component's own fields kept. */
+  const typed = (x) => (x && typeof x === 'object' && typeof x.type === 'string' && 'value' in x ? (x.type === 'list' ? listItems(x) : x.type === 'compound' ? x : x.value) : x);
+  /** A typed NBT list's items, each typed again ({ type: list, value: { type, value: [...] } }). */
+  const listItems = (l) => (l?.value?.value ?? []).map((x) => (x && typeof x === 'object' && !('type' in x && 'value' in x) ? { type: l.value.type, value: x } : x));
+  /** The lore's lines, one a line. */
+  globalThis.__orthrosLore = (lore) => {
+    const lines = Array.isArray(lore) ? lore : lore?.type === 'list' ? listItems(lore) : [lore];
+    return lines.map(plain).join('\n');
+  };
+
+  // ---------------------------------------------------------------- the interface's scale, fitting the window
+  const fit = () => Math.max(1, Math.min(Math.floor(innerWidth / 320), Math.floor(innerHeight / 240)));
+  const cap = () => { const s = window.currentScaling; if (s && s.scale > fit()) s.scale = fit(); };
+  addEventListener('resize', () => setTimeout(cap, 0));
+  setInterval(cap, 1000);
+
   // ---------------------------------------------------------------- a touch screen on a computer
   const nativeMatch = window.matchMedia.bind(window);
   if (nativeMatch('(any-pointer: fine)').matches) {

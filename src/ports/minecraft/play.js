@@ -119,9 +119,9 @@ async function enter(name, version, error, controls) {
   store('name', name); store('version', version);
   session.name = name; session.version = version;
   shell.showProgress(true); shell.step('client', 'active'); shell.progress(10, S.loadingClient);
-  // (the client's page: the name it plays with, the version for the servers of its list — client-patch.js —, Orthros'
-  // patch from this page's build)
-  frame.src = `app/index.html?${new URLSearchParams({ username: name, mcVersion: version, ...(OWN_BUILD ? { b: OWN_BUILD } : {}) })}`;
+  // (the client's page, under its release — app/<release>/: its files' addresses new with each release —: the name it
+  // plays with, the version for the servers of its list — client-patch.js —, Orthros' patch from this page's build)
+  frame.src = `app/${encodeURIComponent(man.minecraft.engine)}/index.html?${new URLSearchParams({ username: name, mcVersion: version, ...(OWN_BUILD ? { b: OWN_BUILD } : {}) })}`;
   frame.hidden = false;
   shell.setSave({ state: 'server' });
   session.state = 'running';

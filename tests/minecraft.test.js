@@ -71,6 +71,10 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   assert.deepEqual([config.defaultProxy, config.defaultProxies, config.promoteServers, config.mobileButtons], ['', [], [{ ip: 'srv.mc-survie:443', name: 'Server', version: '26.1' }], [{ label: 'S' }]]);
   assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/service-worker.js`)).status, 404);
   assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/../release.json`)).status, 404);
+  // (under its release's id, its files cached for good; without it, revalidated)
+  fs.writeFileSync(path.join(engines, ENGINE, 'app', 'main.0123abcd.js'), 'x');
+  assert.match((await fetch(`${base}/ports/minecraft/mc-survie/app/${ENGINE}/main.0123abcd.js`)).headers.get('cache-control'), /immutable/);
+  assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/main.0123abcd.js`)).headers.get('cache-control'), 'no-cache');
   assert.equal(clientPage('<head><script defer src="https://stats.example/s.js" data-id="1"></script><script src="./main.js"></script></head>'), '<head><script src="/src/ports/minecraft/client-patch.js"></script><script src="./main.js"></script></head>');
 });
 
