@@ -12,7 +12,9 @@
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 id=${1:?usage: build.sh <release id> [--engines-dir <dir>] [--no-install]}; shift
-engines=$root/data/engines install=1
+# (a git worktree has no data/: the live one's)
+data=$root/data; [ -d "$data/engines" ] || data=/srv/orthros/data
+engines=$data/engines install=1
 while [ $# -gt 0 ]; do
   case $1 in
     --engines-dir) engines=$2; shift 2 ;;

@@ -19,6 +19,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cmd=${1:?usage: dev.sh new|build|serve|stop|patch|rm <name> [port]}; name=${2:?a name}
 case $name in *[!a-z0-9-]*|'') echo "a name is [a-z0-9-]" >&2; exit 2 ;; esac
 base=/tmp/orthros-scratch/mcbuild dir=/tmp/orthros-scratch/mcdev/$name
+# (a git worktree has no data/: the live one's, read only)
+data=$root/data; [ -d "$data/games/minecraft" ] || data=/srv/orthros/data
 tree=$dir/tree
 case $cmd in
   new)
@@ -48,8 +50,8 @@ case $cmd in
     command rm -rf "$dir/engines" "$dir/games"; mkdir -p "$rel" "$dir/games/minecraft/base" "$dir/games/minecraft/versions/survie-26.3"
     cp -al "$tree/dist" "$rel/app"
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
-    command cp -f "$root/data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
-    python3 - "$root/data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'
+    command cp -f "$data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
+    python3 - "$data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1], encoding='utf-8'))
 m['versions'][0]['minecraft']['engine'] = 'minecraft-web-client-dev'
