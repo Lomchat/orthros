@@ -1,4 +1,4 @@
-// The folders outside Git (README.md "Dossiers hors Git"): data/ the precious (games, engines, …: never tracked, never
+// The folders outside Git (docs/operations.md "Folders outside Git"): data/ the precious (games, engines, …: never tracked, never
 // under build/), backups/ the backups, build/ the disposable (make clean); the live OpenMW state with the services'.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
