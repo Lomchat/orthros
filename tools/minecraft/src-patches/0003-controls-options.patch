@@ -48,10 +48,18 @@ index 84d9748..f0d7df2 100644
    bot.mouse.update()
    updateMotion()
 diff --git a/src/controls.ts b/src/controls.ts
-index 897dd61..132bfea 100644
+index 897dd61..5af70d9 100644
 --- a/src/controls.ts
 +++ b/src/controls.ts
-@@ -178,6 +178,22 @@ const setSprinting = (state: boolean) => {
+@@ -33,6 +33,7 @@ import { tabListState } from './react/PlayerListOverlayProvider'
+ import { type ActionType, type ActionHoldConfig, type CustomAction } from './appConfig'
+ import { playerState } from './mineflayer/playerState'
+ import { shouldBlockSprint, shouldSlowWhileUsing } from './mineflayer/movementWhileUsing'
++import { controlPress } from './vanillaInput'
+ import { setTalking, toggleTalking } from './voice/voiceChat'
+ import { voiceChatStatus } from './react/VoiceMicrophone'
+ import { emulateMouseClick } from './app/gamepadCursor'
+@@ -178,6 +179,32 @@ const setSprinting = (state: boolean) => {
    gameAdditionalState.isSprinting = state
  }
  
@@ -71,19 +79,30 @@ index 897dd61..132bfea 100644
 +  if (Boolean(bot.controlState.sprint) !== wanted) bot.setControlState('sprint', wanted)
 +}
 +
++/**
++ * (Orthros) Sneak: Toggle: the sneak control follows the toggled key each tick, as the game reads it: again after a
++ * respawn or a login (mineflayer lets every control go), and once off the vehicle the press got the player out of (in a
++ * vehicle the control dismounts instead of being set).
++ */
++const syncSneakControl = () => {
++  if (options.sneakMode !== 'toggle' || bot.vehicle) return
++  if (Boolean(bot.controlState.sneak) !== gameAdditionalState.isSneaking) bot.setControlState('sneak', gameAdditionalState.isSneaking)
++}
++
  const applyMovementControls = () => {
    if (!bot) return
  
-@@ -234,6 +250,8 @@ const setupMovementUseGuards = () => {
+@@ -234,6 +261,9 @@ const setupMovementUseGuards = () => {
    for (const key of movementControls) {
      desiredMovementState[key] = false
    }
 +  sprintKeyDown = false
 +  bot.on('physicsTick', syncSprintControl)
++  bot.on('physicsTick', syncSneakControl)
    if (movementPulseTimer) {
      clearInterval(movementPulseTimer)
      movementPulseTimer = undefined
-@@ -346,17 +364,14 @@ contro.on('movementUpdate', ({ vector, soleVector, gamepadIndex }) => {
+@@ -346,17 +376,14 @@ contro.on('movementUpdate', ({ vector, soleVector, gamepadIndex }) => {
      const action = !!newState[key]
      if (action && !isGameActive(true)) continue
      desiredMovementState[key] = action
@@ -103,7 +122,7 @@ index 897dd61..132bfea 100644
  const secondActionCommands: Partial<Record<Command, () => void>> = {
    'movement.jump' () {
      // if (bot.game.gameMode === 'spectator') return
-@@ -485,18 +500,24 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+@@ -485,18 +512,23 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
          // }
          break
        case 'movement.sneak':
@@ -114,11 +133,10 @@ index 897dd61..132bfea 100644
 -        setSneaking(pressed)
 -        // }
 +        // (Orthros) Sneak: Toggle (Options > Controls): a press in the game turns it on or off, as the game's toggled key
-+        // (flying too: down until pressed again), kept through screens. In a vehicle the press dismounts without
-+        // setting the control: it is set at the key's release, the player sneaking once off, as in the game
++        // (flying too: down until pressed again), kept through screens, a respawn, a vehicle the press dismounts from
++        // (the control follows it each tick: syncSneakControl)
 +        if (options.sneakMode === 'toggle') {
 +          if (pressed && isGameActive(true)) setSneaking(!gameAdditionalState.isSneaking)
-+          else if (!pressed && Boolean(bot.controlState.sneak) !== gameAdditionalState.isSneaking) setSneaking(gameAdditionalState.isSneaking)
 +        } else {
 +          setSneaking(pressed)
 +        }
@@ -137,7 +155,20 @@ index 897dd61..132bfea 100644
          break
        case 'movement.toggleSneakOrDown':
          if (gameAdditionalState.isFlying) {
-@@ -686,7 +707,7 @@ contro.on('trigger', ({ command }) => {
+@@ -524,10 +556,10 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
+     switch (command) {
+       case 'general.attackDestroy':
+-        document.dispatchEvent(new MouseEvent(pressed ? 'mousedown' : 'mouseup', { button: 0 }))
++        document.dispatchEvent(controlPress(pressed ? 'mousedown' : 'mouseup', 0))
+         break
+       case 'general.interactPlace':
+-        document.dispatchEvent(new MouseEvent(pressed ? 'mousedown' : 'mouseup', { button: 2 }))
++        document.dispatchEvent(controlPress(pressed ? 'mousedown' : 'mouseup', 2))
+         break
+       case 'general.zoom':
+         gameAdditionalState.isZooming = pressed
+@@ -686,7 +718,7 @@ contro.on('trigger', ({ command }) => {
  
    const secondActionCommand = secondActionCommands[command]
    if (secondActionCommand) {
@@ -293,30 +324,32 @@ index f699353..959c5d0 100644
    const baseFov = gameAdditionalState.isZooming ? ZOOM_FOV : options.fov
    playerState.reactive.fovMultiplier = (baseFov / options.fov) * fovModifier
 diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
-index 192984e..34465f2 100644
+index 192984e..1a253af 100644
 --- a/src/mineflayer/plugins/mouse.ts
 +++ b/src/mineflayer/plugins/mouse.ts
-@@ -3,6 +3,7 @@ import { Bot } from 'mineflayer'
+@@ -3,6 +3,8 @@ import { Bot } from 'mineflayer'
  import { Block } from 'prismarine-block'
  import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
  import { isGameActive, showModal } from '../../globalState'
 +import { options } from '../../optionsStorage'
++import { pressMayToggle } from '../../vanillaInput'
  
  import { isCypress } from '../../standaloneUtils'
  import { playerState } from '../playerState'
-@@ -104,18 +105,22 @@ const domListeners = (bot: Bot) => {
+@@ -104,18 +106,23 @@ const domListeners = (bot: Bot) => {
        return
      }
  
-+    // (Orthros) Attack/Destroy and Use Item/Place Block held or toggled (Options > Controls): toggled, a press starts
-+    // or stops it and the release does nothing; a screen or the page losing focus stops it (beforeUpdateChecks)
++    // (Orthros) Attack/Destroy and Use Item/Place Block held or toggled (Options > Controls): toggled, a press of the
++    // mouse or of a control bound to it starts or stops it and the release does nothing (a touch screen's taps stay
++    // held: pressMayToggle); a screen or the page losing focus stops it (beforeUpdateChecks)
      if (e.button === 0) {
 -      bot.leftClickStart()
-+      if (options.attackMode === 'toggle' && bot.mouse.buttons[0]) bot.leftClickEnd()
++      if (options.attackMode === 'toggle' && pressMayToggle(e) && bot.mouse.buttons[0]) bot.leftClickEnd()
 +      else bot.leftClickStart()
      } else if (e.button === 2) {
 -      bot.rightClickStart()
-+      if (options.useMode === 'toggle' && bot.mouse.buttons[2]) bot.rightClickEnd()
++      if (options.useMode === 'toggle' && pressMayToggle(e) && bot.mouse.buttons[2]) bot.rightClickEnd()
 +      else bot.rightClickStart()
      }
    }, { signal: abortController.signal })
@@ -324,10 +357,10 @@ index 192984e..34465f2 100644
    document.addEventListener('mouseup', (e) => {
      if (e.button === 0) {
 -      bot.leftClickEnd()
-+      if (options.attackMode !== 'toggle') bot.leftClickEnd()
++      if (options.attackMode !== 'toggle' || !pressMayToggle(e)) bot.leftClickEnd()
      } else if (e.button === 2) {
 -      bot.rightClickEnd()
-+      if (options.useMode !== 'toggle') bot.rightClickEnd()
++      if (options.useMode !== 'toggle' || !pressMayToggle(e)) bot.rightClickEnd()
      }
    }, { signal: abortController.signal })
  
@@ -448,7 +481,7 @@ index e628a00..213e08b 100644
  
    return options
 diff --git a/src/react/HotbarRenderApp.tsx b/src/react/HotbarRenderApp.tsx
-index 4ac9a87..80347d4 100644
+index 4ac9a87..489f126 100644
 --- a/src/react/HotbarRenderApp.tsx
 +++ b/src/react/HotbarRenderApp.tsx
 @@ -14,6 +14,8 @@ import { activeModalStack, miscUiState } from '../globalState'
@@ -460,13 +493,14 @@ index 4ac9a87..80347d4 100644
  import { openPlayerInventory } from '../inventoryWindows'
  import MessageFormattedString from './MessageFormattedString'
  import SharedHudVars from './SharedHudVars'
-@@ -119,10 +121,23 @@ const HotbarInner = () => {
+@@ -119,10 +121,24 @@ const HotbarInner = () => {
      heldItemChanged() // initial call
      bot.on('heldItemChanged' as any, heldItemChanged)
  
 +    // (Orthros) the wheel as the game's: a touchpad's small moves added up, Scroll Sensitivity, Discrete Scrolling
-+    // (vanillaInput.ts); a touchpad's pinch, a wheel event with Ctrl though no Control key is down, is no scroll
-+    const wheelSteps = createWheelAccumulator()
++    // (vanillaInput.ts; Shift + wheel as the game on each system); a touchpad's pinch, a wheel event with Ctrl though no
++    // Control key is down, is no scroll
++    const wheelSteps = createWheelAccumulator(/Macintosh|Mac OS X/.test(navigator.userAgent))
 +    let controlDown = false
 +    const trackControl = (e: KeyboardEvent) => {
 +      if (e.key === 'Control') controlDown = e.type === 'keydown'
@@ -487,10 +521,10 @@ index 4ac9a87..80347d4 100644
        passive: false,
 diff --git a/src/vanillaInput.test.ts b/src/vanillaInput.test.ts
 new file mode 100644
-index 0000000..013b15a
+index 0000000..5542059
 --- /dev/null
 +++ b/src/vanillaInput.test.ts
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,42 @@
 +import { expect, test } from 'vitest'
 +import { createWheelAccumulator, migrateMouseSensitivity, sensitivityRadiansPerCount } from './vanillaInput'
 +
@@ -528,15 +562,20 @@ index 0000000..013b15a
 +  // three notches merged into one event: three slots
 +  expect(steps(px(300))).toBe(3)
 +  expect(steps(px(4), 1, true)).toBe(1)
++  // the wheel turned down with Shift held (sneaking): Chrome sends it sideways, the game's next slot outside macOS
++  const shiftDown = { deltaX: 100, deltaY: 0, deltaMode: 0, wheelDeltaX: -120, wheelDeltaY: 0, shiftKey: true }
++  expect(steps(shiftDown)).toBe(1)
++  expect(createWheelAccumulator(true)(shiftDown)).toBe(-1)
 +})
 diff --git a/src/vanillaInput.ts b/src/vanillaInput.ts
 new file mode 100644
-index 0000000..a7f11f4
+index 0000000..310f241
 --- /dev/null
 +++ b/src/vanillaInput.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,104 @@
 +// Orthros: the game's own arithmetic of the mouse and its wheel (MouseHandler, ScrollWheelHandler of Minecraft: Java
-+// Edition), on the browser's events. No imports: the settings, the camera and the hotbar use it, and its tests run alone.
++// Edition), on the browser's events. No imports: the settings, the camera, the hotbar and the mouse's buttons use it, and
++// its tests run alone.
 +
 +const DEGREE = Math.PI / 180
 +
@@ -575,7 +614,26 @@ index 0000000..a7f11f4
 +  if (percent !== 100) changed.mouseSensitivity = percent
 +}
 +
-+export type WheelInput = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'> & { wheelDeltaX?: number, wheelDeltaY?: number }
++const CONTROL_PRESS = 'orthrosControlPress'
++
++/**
++ * A press or release of Attack/Destroy or Use Item/Place Block by a control bound to it (a key, a gamepad's trigger), as
++ * the mouse event the client turns it into: Toggle applies to it as to the mouse's own buttons (pressMayToggle).
++ */
++export const controlPress = (type: 'mousedown' | 'mouseup', button: number) => {
++  const e = new MouseEvent(type, { button })
++  Object.defineProperty(e, CONTROL_PRESS, { value: true })
++  return e
++}
++
++/**
++ * Whether Attack/Destroy and Use Item/Place Block's Toggle applies to this mouse event: the mouse's own buttons and the
++ * controls bound to them. A touch screen's taps (a press and its release, a long press let go when the finger lifts) stay
++ * held, whatever the setting.
++ */
++export const pressMayToggle = (e: MouseEvent) => e.isTrusted || CONTROL_PRESS in e
++
++export type WheelInput = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'> & { wheelDeltaX?: number, wheelDeltaY?: number, shiftKey?: boolean }
 +
 +/**
 + * A wheel event in the game's units (GLFW's scroll offsets: a wheel's notch = 1), right and down positive as the
@@ -593,13 +651,16 @@ index 0000000..a7f11f4
 + * (only its sign with Discrete Scrolling) added up per axis — a sum reset when the sign turns —, its whole part taken.
 + * Returns the slots to move: down one slot to the right; sideways only when the vertical gives none, right one slot to
 + * the left (GLFW's x axis counts left positive, and the game moves by -x). The game moves one slot per event: Chrome
-+ * merges the events of a busy frame into one, which moves as many as the notches it holds.
++ * merges the events of a busy frame into one, which moves as many as the notches it holds. The wheel turned with Shift
++ * held (sneaking) is the wheel's still: Chrome hands it over sideways outside macOS (deltaY 0) where the game (GLFW on
++ * Windows and Linux) gets it as vertical, so it is turned back; macOS makes it sideways itself, and the game gets it so.
 + */
-+export const createWheelAccumulator = () => {
++export const createWheelAccumulator = (macOS = false) => {
 +  let accX = 0
 +  let accY = 0
 +  return (e: WheelInput, sensitivity = 1, discrete = false) => {
-+    const n = wheelNotches(e)
++    const shifted = !macOS && e.shiftKey && e.deltaY === 0 && e.deltaX !== 0
++    const n = wheelNotches(shifted ? { deltaX: 0, deltaY: e.deltaX, deltaMode: e.deltaMode, wheelDeltaY: e.wheelDeltaX } : e)
 +    const x = (discrete ? Math.sign(n.x) : n.x) * sensitivity
 +    const y = (discrete ? Math.sign(n.y) : n.y) * sensitivity
 +    if (accX !== 0 && Math.sign(x) !== Math.sign(accX)) accX = 0
