@@ -4582,6 +4582,37 @@ servers in its multiplayer list.
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1, 1.21.11…,
   and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5).
+  **The player's movement** (`src-patches/0003-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
+  bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency
+  patch), which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
+  attributes packet
+  (1.21 to 26.1: 31 names for 35 attributes in 26.1) misnamed every attribute from id 20 on: `makeOptimizedMcData.mjs`
+  rebuilds it in the registry's order (each version's own `attributes.json`, 1.21 on; a known attribute keeps its old
+  name, `generic.movement_speed`…; the build stops when the count differs). The physics reads the server's attributes
+  under any of the protocol's spellings (movement speed with its modifiers — the server's sprint modifier replaced by the
+  local sprint's, Speed and Slowness counted once —, sneaking speed, movement and water movement efficiency, step
+  height, jump strength, gravity, scale), and without them (single player's server sends none) vanilla's defaults and
+  effects. Restored as vanilla's: soul sand and honey slow down in 1.21+ (speed factor of the feet's block, else the one
+  under, lerped by movement efficiency, 0 by default), the block under the feet taken 0.5 below the feet (ice under a
+  slab is slippery), slime slows a walker, every bed bounces (only when falling; 0.75 of the fall on a 26.2+ server —
+  its status' version —, 0.66 before), the nether's lava pushes faster, lava's height by its level; weeping, twisting
+  and cave vines and an open trapdoor over a ladder facing its way are climbed; powder snow holds a player with leather
+  boots (climbed with jump, gone down through when sneaking) and catches a fall (its shape after 2.5 blocks of fall,
+  tracked); scaffolding is entered from the side, climbed with jump, stood on (the top of the one below inside a column),
+  and gone down through when sneaking (its shape from the player's height and sneak, as vanilla's collision context);
+  in thin water or shallow lava on the ground, jump is a jump (it only swam up), and shallow lava has its own drag;
+  sneaking at an edge also stops a diagonal move into a corner or notch (and while just above the ground); creative and
+  spectator flight at the abilities' flying speed (half the speed it was: 10.9 m/s, 21.8 sprinting; spectator's 0.1
+  base was 8 times vanilla's), the mouse wheel changing it in spectator (±0.005, 0 to 0.2); Blindness stops a sprint
+  and prevents one (its effect name was misspelt); Depth Strider and Swift Sneak read again (every enchantment was read
+  as Soul Speed's level); a stalled page catches up to 10 ticks a frame (it caught up none: the player fell behind the
+  server's time and was pulled back); the field of view follows the movement speed attribute over the walking speed,
+  flying ×1.1. Unit tests: `src/mineflayer/movementPhysics.test.ts` (vitest, a small world: soul sand, scaffolding,
+  thin water, the server's attributes). Browser check of the dev build: creative flight 0.539 block/tick (10.8 m/s),
+  20.3 ticks/s over a 300 ms stall, the wheel 0.05 → 0.055 in spectator; on FC2M2 (26.1 through ViaVersion) the
+  movement speed attribute under its id 22, sprint 0.13, no correction from the server, no "moved too quickly". A dev
+  tree keeps the build tree's generated data: after a change of `makeOptimizedMcData.mjs`, delete its
+  `generated/minecraft-data-optimized.json` (a release build starts from a fresh tree).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and,
   for a server with `public`, the address a player types in the game itself (Java Edition), the
