@@ -4517,6 +4517,32 @@ servers in its multiplayer list.
   the name in the inventory's tooltip, purple and italic as in the game (src-patch 0002: `getItemLoreLines` fills the
   tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is
   hidden (the game shows it only with its advanced tooltips).
+  **Sky and fog** as the game draws them (renderer patch, `lib/skyEnvironment.ts`, `three/skyboxRenderer.ts`,
+  `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the fog is vanilla's two
+  straight-line fades, the larger winning — the environmental fog over the spherical distance (0-1024 blocks in clear
+  weather, closer in rain where the camera sees the sky, 10-96 in the Nether, -8 to 96 × the water vision under water,
+  × 0.85 in swamps) and the render-distance band over the cylindrical distance, from rd − clamp(rd/10, 4, 64) to rd,
+  opaque at the world's edge — in the block shaders and, through three's fog chunks and one shared uniform, in every
+  material with fog (entities, items, particles); the client fogged a smoothstep over 2.7 × the render distance. The
+  sky: vanilla's sky disc (radius 512 at +16, faded into the fog colour from 0 to the render distance, distances from its
+  vertices: the horizon gradient) and dark disc under the horizon, the sunrise and sunset fan with the sun-facing fog
+  tint, vanilla's 1500-try starfield (seed 10842, turning with the sun, getStarBrightness, gone in rain; the
+  "Starfield" option honoured), all drawn before the terrain as the game's sky pass; the fog colour as the clear colour
+  (biome fog colour × daylight, mixed toward the sky by the render distance, rain, void darkness under the world).
+  The dimension comes from the server's `dimension_type` registry data (26.x `skybox`, `cardinal_light`,
+  `has_fixed_time`, `minecraft:visual/*` attributes; `effects` and `fixed_time` before; the name for older servers):
+  the Nether has no sky, its biome's fog colour and short fog; the End its box of `end_sky.png` (16 × 16 per face,
+  0x282828); sun, moon, stars, clouds and sun shadows only in the overworld's sky. The biomes' sky, fog and water fog
+  colours come from `bot.registry.biomes` (26.x attributes over the dimension's, `effects`, or vanilla's values by
+  name for the single player's codec), sky and fog blended around the camera on the biome grid like the game's
+  CubicSampler (the world view's `biomeUpdate`), the water fog changing over 5 s. Not done: thunder, the End's flashes,
+  lava / powder snow / blindness fogs, the water vision's brightening of the fog colour, the sun and moon fading in
+  rain (they are still drawn after the terrain). Checked 2026-12-10 on FC2M2 (26.1 through ViaBackwards): its
+  dimension types arrive with their 26.x attributes (the Nether `skybox: none`, fog 10-96; the End `#181318`), the
+  overworld's are read (sky #78a7ff, fog #c0d8ff); at render distance 8 the terrain fades into the sky at 115-128 blocks;
+  sunrise, sunset, night stars, rain and a pale garden's grey sky drawn as the game does (screenshots, the renderer
+  driven: time, weather and colours set in the page, nothing sent to the server); in the Nether's state no sun, moon,
+  stars nor clouds and a dark red fog. The End's box was not seen (the guest died under the shot).
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
