@@ -4655,10 +4655,13 @@ servers in its multiplayer list.
   in the build's container) nor served (the server answers 404, for the releases that have it): single player
   generates the game's own terrain — a world made before keeps its explored land, new land is the game's. Checked
   without a browser by `node tools/minecraft/squid-check.mjs <client tree>` (Space Squid and a mineflayer bot of a built
-  tree joined in memory as in the page, ~10 s; it fails on a tree without the patches), and in a browser (a survival
-  world from the main menu under the Orthros name, the pause stopping ticks and a zombie, `/mv tp nether` storing
-  `DIM-1/region`). Not done: items and mobs through portals, item stacks merging on the ground, the game's other
-  windows' own rules (furnace, anvil…), a timer the effects of a potion keep running in the client's display.
+  tree joined in memory as in the page, ~10 s; it fails on a tree without the patches), and in a browser (2026-12-10,
+  SwiftShader: a survival world created from the main menu in 19 s, its player named as on the page, not hardcore, no
+  pearls; the Game Menu: 0 ticks and a zombie unmoved for 2 s, ticking again once closed; `/mv tp nether` stored four
+  `DIM-1/region/r.*.mca` files; the client's look for `gendata-ext.zip` answered 404, no page error). Not done: items
+  and mobs through portals, item stacks merging on the ground, the game's other windows' own rules (furnace, anvil…),
+  hardcore worlds (creation, death screen), F3+Esc, a "saving" indicator; an effect's remaining time shown by the
+  client keeps counting during a pause (the server's is held).
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version is refused: this server is
   nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP connection to that server on
