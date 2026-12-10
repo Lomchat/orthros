@@ -112,11 +112,12 @@ textarea.ox-input { height: auto; min-height: 64px; padding: 9px 12px; resize: v
 .ox-card h3 { margin: 0; font: 700 18px var(--serif); color: #f6efdc; overflow-wrap: anywhere; }
 .ox-code { font: 700 19px var(--mono); letter-spacing: .1em; color: var(--ember-hi); text-shadow: 0 0 14px rgba(248, 144, 31, .35); overflow-wrap: anywhere; }
 .ox-card .note { margin: -4px 0 0; color: var(--muted); font-size: 13.5px; }
-.ox-kv { display: grid; grid-template-columns: 92px 1fr; gap: 6px 10px; align-items: start; font-size: 13px; }
+.ox-link { line-height: 24px; color: var(--muted); overflow-wrap: anywhere; user-select: all; }
+.ox-kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 6px 10px; align-items: start; font-size: 13px; }
 .ox-kv > span { font: 600 10px/24px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
 .ox-card footer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-soft); }
 .ox-uses { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
-.ox-uses li { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); }
+.ox-uses li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; color: var(--muted); }
 .ox-uses li b { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ox-meter { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .06); overflow: hidden; }
 .ox-meter i { display: block; height: 100%; background: var(--ember); border-radius: 2px; }

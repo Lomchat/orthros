@@ -94,7 +94,7 @@ const validBackup = (bytes, game) => readBackup(bytes)?.game === game;
  * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star; `catalog()`:
  * the catalog's games for the players' libraries (library.js), `admins`: the usernames of the administration.
  */
-export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [] } = {}) {
+export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [], shareOrigin = null } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
@@ -139,7 +139,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     );
   `);
   // (the games each player may play, hidden, the codes and groups: library.js)
-  const library = createLibrary(db, { catalog, admins });
+  const library = createLibrary(db, { catalog, admins, shareOrigin });
   const favoritesOf = (userId) => db.prepare('SELECT game_id FROM favorites WHERE user_id=? ORDER BY created_at, game_id').all(userId).map((r) => r.game_id);
   const markerOf = (userId, key) => db.prepare('SELECT sources FROM profile_migrations WHERE user_id=? AND profile_key=?').get(userId, key);
   /**
@@ -197,16 +197,20 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     const record = db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
     return { username: user.username, google: g ? g.email || true : null, password: !!record?.password_hash, ...(library.isAdmin(user) ? { admin: true } : {}) };
   }
-  /** A new session's cookies (and the older /api-scoped one cleared). */
-  function sessionCookies(user, secure) {
+  /**
+   * A new session's cookies (and the older /api-scoped one cleared); `req`: the sign-in's request — its browser's
+   * invitation codes entered on the account (library.js adoptGuest).
+   */
+  function sessionCookies(user, secure, req = null) {
+    if (req) library.adoptGuest(req, user);
     const token = randomBytes(32).toString('hex');
     db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(Date.now());
     db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
       .run(sha256(token), user.id, Date.now() + SESSION_MS);
     return [cookie(token, secure), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`];
   }
-  function signIn(res, user, secure) {
-    reply(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookies(user, secure) });
+  function signIn(req, res, user, secure) {
+    reply(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookies(user, secure, req) });
   }
   const flowCookie = (name, value, secure, sameSite, maxAge = FLOW_MS / 1000) =>
     `${name}=${value}; Path=/api/account/google; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
@@ -274,7 +278,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       }
       if (known) {
         const user = db.prepare('SELECT id, username FROM users WHERE id=?').get(known.user_id);
-        return done(200, { result: 'signed-in', ok: true, username: user.username }, sessionCookies(user, webSecure));
+        return done(200, { result: 'signed-in', ok: true, username: user.username }, sessionCookies(user, webSecure, req));
       }
       const token = randomBytes(32).toString('hex');
       keep(signups, sha256(token), { sub: claims.sub, email, lang, ...ctx });
@@ -310,7 +314,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       signups.delete(key);
       return reply(res, 200, { user: publicUser(user), title: S.title, message: S.signedIn(user.username) },
-        { 'Set-Cookie': [...sessionCookies(user, secure), flowCookie(SIGNUP_COOKIE, '', secure, 'Strict', 0)] });
+        { 'Set-Cookie': [...sessionCookies(user, secure, req), flowCookie(SIGNUP_COOKIE, '', secure, 'Strict', 0)] });
     }
     return reply(res, 404, { error: 'Introuvable.' });
   }
@@ -362,7 +366,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const hash = await passwordHash(password), user = { id: randomUUID(), username };
       try { db.prepare('INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, username, hash, Date.now()); }
       catch (e) { if (e.code === 'ERR_SQLITE_ERROR' || String(e).includes('UNIQUE')) return reply(res, 409, { error: 'Cet identifiant est déjà pris.' }); throw e; }
-      return signIn(res, user, secure);
+      return signIn(req, res, user, secure);
     }
     if (p === '/api/account/login' && req.method === 'POST') {
       if (limited(req, 'login', 10, 60_000)) return reply(res, 429, { error: 'Trop de tentatives. Réessaie plus tard.' });
@@ -370,7 +374,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       const user = USERNAME.test(username) ? db.prepare('SELECT * FROM users WHERE username=?').get(username) : null;
       const valid = typeof password === 'string' && password.length <= 128 && await verifyPassword(password, user?.password_hash ?? await passwordHash('invalid-password'));
       if (!user || !valid) return reply(res, 401, { error: 'Identifiant ou mot de passe incorrect.' });
-      return signIn(res, user, secure);
+      return signIn(req, res, user, secure);
     }
     if (p === '/api/account/logout' && req.method === 'POST') {
       const token = requestToken(req);
@@ -402,7 +406,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       return reply(res, 200, { ok: true }, { 'Set-Cookie': [cookie('', secure, 0), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] });
     }
     // (hidden games, a code entered, the administration: library.js)
-    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes })) return;
+    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes, secure })) return;
     if (!p.startsWith('/api/cloud')) return reply(res, 404, { error: 'Introuvable.' });
     const user = session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' });
     const scope = req.headers['x-orthros-player-scope'];

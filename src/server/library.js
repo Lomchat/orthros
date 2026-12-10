@@ -6,6 +6,11 @@
 // A group: a named set of games and its members — a game added to a group later reaches every member. A code: games
 // and/or groups, given to whoever enters it (at most `max_uses` players, until `expires_at`, unless disabled); its
 // uses are kept (who, when). An administrator (the server's `admins`, by username) has every game.
+//
+// An invitation link (/?code=…): a visitor without an account gets the code's games in that browser — a guest, known by
+// a cookie (`orthros_guest`) that keeps them —, and when they sign in or make an account the guest's codes are entered
+// on it, as if typed. A code's `max_uses` counts people: each account, each guest browser not yet signed in (a guest
+// who makes an account is not counted twice).
 import { randomBytes, randomUUID } from 'node:crypto';
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // (no 0/O, 1/I/L: read aloud or copied by hand)
@@ -14,6 +19,15 @@ const ID = /^[a-f0-9-]{36}$/;
 const GAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const MAX_JSON = 64 * 1024;
 const SEEN_EVERY_MS = 5 * 60 * 1000;
+const GUEST_COOKIE = 'orthros_guest', GUEST = /^[a-f0-9]{32}$/;
+const GUEST_MAX_AGE = 400 * 24 * 60 * 60; // (the longest a browser keeps a cookie)
+/** The guest id a request's browser carries (an invitation link's), or null. */
+export function guestOf(req) {
+  const raw = String(req.headers?.cookie ?? '').split(';').map((x) => x.trim()).find((x) => x.startsWith(`${GUEST_COOKIE}=`));
+  const id = raw?.slice(GUEST_COOKIE.length + 1) ?? '';
+  return GUEST.test(id) ? id : null;
+}
+const guestCookie = (id, secure) => `${GUEST_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${GUEST_MAX_AGE}${secure ? '; Secure' : ''}`;
 
 /** A code as players type it — any case, spaces or dashes — reduced to its letters and digits. */
 export const normCode = (s) => String(s ?? '').toUpperCase().replace(/[\s-]+/g, '');
@@ -26,10 +40,11 @@ export function newCode() {
 
 /**
  * @param {import('node:sqlite').DatabaseSync} db the accounts' database
- * @param {{ catalog: () => { id: string, title: string, versions: object[] }[], admins?: string[], now?: () => number }} o
- *   `catalog`: the server's games (their ids, the home's `gameId`), read at each use — a game added appears.
+ * @param {{ catalog: () => { id: string, title: string, versions: object[] }[], admins?: string[], shareOrigin?: string | null, now?: () => number }} o
+ *   `catalog`: the server's games (their ids, the home's `gameId`), read at each use — a game added appears;
+ *   `shareOrigin`: the address invitation links name (the administration's page; else the page's own).
  */
-export function createLibrary(db, { catalog, admins = [], now = () => Date.now() }) {
+export function createLibrary(db, { catalog, admins = [], shareOrigin = null, now = () => Date.now() }) {
   db.exec(`
     -- (the games a player hid from the home screen: shown only under "Hidden")
     CREATE TABLE IF NOT EXISTS hidden_games (
@@ -65,6 +80,13 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
       used_at INTEGER NOT NULL, PRIMARY KEY(code_id, user_id)
     );
     CREATE TABLE IF NOT EXISTS library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    -- (a guest browser's codes, from an invitation link; adopted_by: the account it became — no longer counted apart)
+    CREATE TABLE IF NOT EXISTS guest_codes (
+      guest_id TEXT NOT NULL, code_id TEXT NOT NULL REFERENCES access_codes(id) ON DELETE CASCADE,
+      added_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, adopted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      PRIMARY KEY(guest_id, code_id)
+    );
+    CREATE INDEX IF NOT EXISTS guest_codes_code ON guest_codes(code_id);
   `);
   // (when each player was last seen: the administration's list)
   if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='last_seen_at'").get()) db.exec('ALTER TABLE users ADD COLUMN last_seen_at INTEGER');
@@ -106,6 +128,37 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
     cache.set(user.id, { games, until: t + 60_000 });
     return games;
   }
+  const guestStmt = db.prepare(`SELECT cg.game_id FROM guest_codes g JOIN access_codes c ON c.id=g.code_id JOIN code_games cg ON cg.code_id=c.id
+      WHERE g.guest_id=? AND c.disabled=0 AND (c.expires_at IS NULL OR c.expires_at>?)
+    UNION SELECT gg.game_id FROM guest_codes g JOIN access_codes c ON c.id=g.code_id JOIN code_groups cr ON cr.code_id=c.id JOIN group_games gg ON gg.group_id=cr.group_id
+      WHERE g.guest_id=? AND c.disabled=0 AND (c.expires_at IS NULL OR c.expires_at>?)`);
+  /** The games guest `id`'s codes give (codes still valid: not disabled, not expired). */
+  function guestGames(id) {
+    const key = `guest:${id}`, hit = cache.get(key), t = now();
+    if (hit && hit.until > t) return hit.games;
+    const games = new Set(guestStmt.all(id, t, id, t).map((r) => r.game_id));
+    if (cache.size > 5000) cache.clear();
+    cache.set(key, { games, until: t + 60_000 });
+    return games;
+  }
+  /**
+   * The games request `req` may play: its player's (`user`, signed in) and its browser's invitation codes' — a Set, or
+   * null: every game (an administrator).
+   */
+  function accessFor(req, user) {
+    const own = user ? gamesOf(user) : new Set();
+    if (own === null) return null;
+    const g = guestOf(req); if (!g) return own;
+    const guest = guestGames(g); if (!guest.size) return own;
+    touchGuest(g);
+    return new Set([...own, ...guest]);
+  }
+  const guestSeen = new Map();
+  function touchGuest(id) {
+    const t = now(); if ((guestSeen.get(id) ?? 0) > t - SEEN_EVERY_MS) return;
+    if (guestSeen.size > 5000) guestSeen.clear();
+    guestSeen.set(id, t); db.prepare('UPDATE guest_codes SET seen_at=? WHERE guest_id=?').run(t, id);
+  }
   const hiddenOf = (userId) => db.prepare('SELECT game_id FROM hidden_games WHERE user_id=? ORDER BY created_at, game_id').all(userId).map((r) => r.game_id);
   const seen = new Map();
   /** Player `user` seen now (written at most every few minutes). */
@@ -116,22 +169,34 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
 
   // ---------------------------------------------------------------- codes
   const codeRow = (code) => db.prepare('SELECT * FROM access_codes WHERE code=?').get(normCode(code));
+  const findCode = (code) => (CODE.test(normCode(code)) ? codeRow(code) : null);
+  /** The people a code served: its accounts, and its guest browsers not signed in since. */
+  const usesOf = (codeId) => db.prepare('SELECT COUNT(*) n FROM code_uses WHERE code_id=?').get(codeId).n
+    + db.prepare('SELECT COUNT(*) n FROM guest_codes WHERE code_id=? AND adopted_by IS NULL').get(codeId).n;
+  /** Why code row `c` cannot be entered now (`already`: this person has it — not counted again), or null. */
+  function refusal(c, already) {
+    if (!c) return { status: 404, error: 'Code inconnu.' };
+    if (c.disabled) return { status: 410, error: 'Ce code n’est plus valable.' };
+    if (c.expires_at && c.expires_at <= now()) return { status: 410, error: 'Ce code a expiré.' };
+    if (!already && c.max_uses !== null && usesOf(c.id) >= c.max_uses) return { status: 410, error: 'Ce code a déjà servi autant de fois que prévu.' };
+    return null;
+  }
+  const guestHas = (guestId, codeId) => !!guestId && !!db.prepare('SELECT 1 FROM guest_codes WHERE guest_id=? AND code_id=?').get(guestId, codeId);
   /**
-   * Player `user` enters `code`: its games and groups added to the library. Resolves to { added: [game ids new to the
+   * Player `user` enters `code`: its games and groups added to the library (`guestId`: their browser's invitation, the
+   * same person — not counted again, the guest's use becomes theirs). Resolves to { added: [game ids new to the
    * library], groups: [group names joined] }, or { error, status } (the message in French, as the accounts API's).
    */
-  function redeem(user, code) {
-    const c = CODE.test(normCode(code)) ? codeRow(code) : null, t = now();
-    if (!c) return { status: 404, error: 'Code inconnu.' };
-    const used = !!db.prepare('SELECT 1 FROM code_uses WHERE code_id=? AND user_id=?').get(c.id, user.id);
-    if (c.disabled) return { status: 410, error: 'Ce code n’est plus valable.' };
-    if (c.expires_at && c.expires_at <= t) return { status: 410, error: 'Ce code a expiré.' };
-    if (!used && c.max_uses !== null && db.prepare('SELECT COUNT(*) n FROM code_uses WHERE code_id=?').get(c.id).n >= c.max_uses) return { status: 410, error: 'Ce code a déjà servi autant de fois que prévu.' };
+  function redeem(user, code, guestId = null) {
+    const c = findCode(code), t = now();
+    const why = refusal(c, !!c && (!!db.prepare('SELECT 1 FROM code_uses WHERE code_id=? AND user_id=?').get(c.id, user.id) || guestHas(guestId, c.id)));
+    if (why) return why;
     const before = gamesOf(user) ?? gameIds();
     const groups = db.prepare('SELECT g.id, g.name FROM code_groups cg JOIN game_groups g ON g.id=cg.group_id WHERE cg.code_id=?').all(c.id);
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('INSERT OR IGNORE INTO code_uses(code_id,user_id,used_at) VALUES(?,?,?)').run(c.id, user.id, t);
+      if (guestHas(guestId, c.id)) db.prepare('UPDATE guest_codes SET adopted_by=? WHERE guest_id=? AND code_id=?').run(user.id, guestId, c.id);
       for (const r of db.prepare('SELECT game_id FROM code_games WHERE code_id=?').all(c.id)) db.prepare('INSERT OR IGNORE INTO user_games(user_id,game_id,granted_at,source) VALUES(?,?,?,?)').run(user.id, r.game_id, t, `code:${c.id}`);
       for (const g of groups) db.prepare('INSERT OR IGNORE INTO group_members(group_id,user_id,added_at,source) VALUES(?,?,?,?)').run(g.id, user.id, t, `code:${c.id}`);
       db.exec('COMMIT');
@@ -139,6 +204,27 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
     changed();
     const after = gamesOf(user) ?? gameIds(), known = gameIds();
     return { added: [...after].filter((id) => !before.has(id) && known.has(id)), groups: groups.map((g) => g.name) };
+  }
+
+  /**
+   * A visitor without an account enters `code` (an invitation link, or the home's window): the code's games for their
+   * browser — guest `guestId`, a new one when null. Resolves to { guestId, added, groups } or { error, status }.
+   */
+  function claim(guestId, code) {
+    const c = findCode(code), why = refusal(c, !!c && guestHas(guestId, c.id));
+    if (why) return why;
+    const id = guestId ?? randomBytes(16).toString('hex'), t = now(), before = guestGames(id);
+    db.prepare('INSERT INTO guest_codes(guest_id,code_id,added_at,seen_at) VALUES(?,?,?,?) ON CONFLICT(guest_id,code_id) DO UPDATE SET seen_at=excluded.seen_at').run(id, c.id, t, t);
+    changed();
+    const known = gameIds(), groups = db.prepare('SELECT g.name FROM code_groups cg JOIN game_groups g ON g.id=cg.group_id WHERE cg.code_id=?').all(c.id).map((g) => g.name);
+    return { guestId: id, added: [...guestGames(id)].filter((g) => !before.has(g) && known.has(g)), groups };
+  }
+  /** Player `user` just signed in (or made their account): their browser's invitation codes entered on the account. */
+  function adoptGuest(req, user) {
+    const g = guestOf(req); if (!g || !user) return;
+    for (const r of db.prepare('SELECT c.code FROM guest_codes gc JOIN access_codes c ON c.id=gc.code_id WHERE gc.guest_id=? AND gc.adopted_by IS NULL').all(g)) {
+      try { redeem(user, r.code, g); } catch (e) { console.error('library: an invitation\'s code not entered on the account:', e.message); }
+    }
   }
 
   // ---------------------------------------------------------------- the administration's view
@@ -161,8 +247,9 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
     const groupGames = by(db.prepare('SELECT group_id, game_id FROM group_games').all(), 'group_id');
     const codeGames = by(db.prepare('SELECT code_id, game_id FROM code_games').all(), 'code_id');
     const codeGroups = by(db.prepare('SELECT code_id, group_id FROM code_groups').all(), 'code_id');
+    const guests = new Map(db.prepare('SELECT code_id, SUM(adopted_by IS NULL) n, SUM(adopted_by IS NOT NULL) adopted, MAX(seen_at) lastAt FROM guest_codes GROUP BY code_id').all().map((r) => [r.code_id, r]));
     return {
-      me: me.username,
+      me: me.username, shareOrigin,
       admins: [...adminNames],
       games: catalog(),
       players: players.map((p) => ({ ...p, password: !!p.password, admin: adminNames.has(p.username),
@@ -175,7 +262,9 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
         games: (groupGames.get(g.id) ?? []).map((r) => r.game_id), members: (membersOf.get(g.id) ?? []).map((r) => ({ user: r.user_id, addedAt: r.addedAt, source: r.source })) })),
       codes: db.prepare('SELECT id, code, label, created_at createdAt, max_uses maxUses, expires_at expiresAt, disabled FROM access_codes ORDER BY created_at DESC').all().map((c) => ({ ...c,
         disabled: !!c.disabled, games: (codeGames.get(c.id) ?? []).map((r) => r.game_id), groups: (codeGroups.get(c.id) ?? []).map((r) => r.group_id),
-        uses: (usesBy.get(c.id) ?? []).map((r) => ({ user: r.user_id, usedAt: r.usedAt })) })),
+        uses: (usesBy.get(c.id) ?? []).map((r) => ({ user: r.user_id, usedAt: r.usedAt })),
+        // (the browsers that opened its link without an account — `adopted`: of them, those that made one since)
+        guests: { count: guests.get(c.id)?.n ?? 0, adopted: guests.get(c.id)?.adopted ?? 0, lastAt: guests.get(c.id)?.lastAt ?? null } })),
     };
   }
   /** One player's saves and lists (the page's player panel). */
@@ -275,7 +364,7 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
 
   /**
    * The library's routes: the player's hidden games and code (/api/account/hidden[/<game>], /api/account/redeem), and the
-   * administration's (/api/admin/...). `io`: the accounts API's { session, reply, readJson, limited, limitedKey, sendBackup }.
+   * administration's (/api/admin/...). `io`: the accounts API's { session, reply, readJson, limited, limitedKey, sendBackup, secure }.
    * Returns true when it answered (a promise: the answer may come later).
    */
   async function route(req, res, p, io) {
@@ -299,12 +388,15 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
     }
     if (p === '/api/account/redeem') {
       if (req.method !== 'POST') return reply(res, 405, { error: 'Méthode refusée.' }), true;
-      const user = io.session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' }), true;
+      const user = io.session(req);
       // (guessing codes: a few tries a quarter of an hour, by address and by player)
-      if (io.limited(req, 'redeem', 10, 15 * 60_000) || io.limitedKey(`user:${user.id}`, 'redeem', 20, 60 * 60_000)) return reply(res, 429, { error: 'Trop de tentatives. Réessaie plus tard.' }), true;
+      if (io.limited(req, 'redeem', 10, 15 * 60_000) || (user && io.limitedKey(`user:${user.id}`, 'redeem', 20, 60 * 60_000))) return reply(res, 429, { error: 'Trop de tentatives. Réessaie plus tard.' }), true;
       const body = await io.readJson(req, 4096);
-      const out = redeem(user, body?.code);
-      return out.error ? reply(res, out.status, { error: out.error }) : reply(res, 200, out), true;
+      // (a signed-in player: on the account; a visitor: on their browser, kept by its cookie — an invitation link)
+      if (user) { const out = redeem(user, body?.code, guestOf(req)); return out.error ? reply(res, out.status, { error: out.error }) : reply(res, 200, out), true; }
+      const out = claim(guestOf(req), body?.code);
+      if (out.error) return reply(res, out.status, { error: out.error }), true;
+      return reply(res, 200, { added: out.added, groups: out.groups, guest: true }, { 'Set-Cookie': guestCookie(out.guestId, io.secure) }), true;
     }
     if (!p.startsWith('/api/admin/') && p !== '/api/admin') return false;
     const me = io.session(req);
@@ -358,7 +450,7 @@ export function createLibrary(db, { catalog, admins = [], now = () => Date.now()
   }
 
   return {
-    gamesOf, isAdmin, hiddenOf, touch, route, redeem,
+    gamesOf, accessFor, adoptGuest, isAdmin, hiddenOf, touch, route, redeem, claim,
     /** A game starred: no longer hidden (a favourite is never hidden). */
     starred: (userId, game) => db.prepare('DELETE FROM hidden_games WHERE user_id=? AND game_id=?').run(userId, game),
     /** The libraries changed outside this module (an account deleted): the kept answers dropped. */

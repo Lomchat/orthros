@@ -279,6 +279,10 @@
 #menu .hm-empty h3 { margin: 0 0 6px; font: 700 20px var(--serif); color: #f6efdc; }
 #menu .hm-empty p { margin: 0 0 14px; color: var(--muted); }
 #menu .hm-empty.error h3 { color: #ffb0b0; }
+#menu .hm-empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+/* an invitation link's outcome, above the library (main.js: the code's games added) */
+#menu .hm-note { border-color: rgba(248, 144, 31, .45); background: rgba(248, 144, 31, .08); color: var(--bone); }
+#menu .hm-note::before { content: "✦"; color: var(--ember-hi); }
 #menu .hm-empty code { white-space: nowrap; padding: 2px 8px; border-radius: 6px; background: #0b101c; border: 1px solid var(--line); color: var(--ember-hi); font: 12.5px var(--mono); }
 
 /* ---- sizes: a tall window gets the big hound, a short one the small hound (the library always fits when it can) */

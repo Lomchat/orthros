@@ -67,12 +67,16 @@ function accessOf(p) {
   for (const m of p.groups) for (const g of group(m.group)?.games ?? []) add(g, { kind: 'group', group: m.group });
   return out;
 }
+/** The people a code served: its accounts and its guest browsers (an invitation link, no account yet) — the count `maxUses` limits. */
+const usedBy = (c) => c.uses.length + c.guests.count;
 function codeStatus(c) {
   if (c.disabled) return ['Désactivé', 'off'];
   if (c.expiresAt && c.expiresAt <= Date.now()) return ['Expiré', 'off'];
-  if (c.maxUses !== null && c.uses.length >= c.maxUses) return ['Épuisé', 'warn'];
+  if (c.maxUses !== null && usedBy(c) >= c.maxUses) return ['Épuisé', 'warn'];
   return ['Actif', 'ok'];
 }
+/** A code's invitation link: the server's address for them (--share-origin: a front's), else this page's. */
+const inviteLink = (c) => `${state.shareOrigin || location.origin}/?code=${encodeURIComponent(c.code)}`;
 function avatar(name) {
   let x = 0; for (const ch of name) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
   const hue = (x % 50) + 10; // (amber to blood: the hound's colours)
@@ -233,20 +237,23 @@ function codesTab() {
     list.length ? h('div', { class: 'ox-cards' }, ...list.map(codeCard)) : h('p', { class: 'ox-empty' }, 'Aucun code. Crée le premier pour inviter un joueur.')];
 }
 function codeCard(c) {
-  const [status, kind] = codeStatus(c), used = c.uses.length;
-  const copy = () => navigator.clipboard?.writeText(c.code).then(() => toast(`Code ${c.code} copié.`), () => toast('Copie impossible : sélectionne le code.', true));
+  const [status, kind] = codeStatus(c), used = usedBy(c);
+  const copy = (text, what) => navigator.clipboard?.writeText(text).then(() => toast(`${what} copié.`), () => toast('Copie impossible : sélectionne-le à la main.', true));
   return h('article', { class: 'ox-card' + (kind === 'ok' ? '' : ' dim') },
     h('header', {}, h('span', { class: 'ox-code' }, c.code), chip(status, kind)),
     c.label ? h('p', { class: 'note' }, c.label) : null,
     h('div', { class: 'ox-kv' },
       h('span', {}, 'Donne'), h('div', { class: 'ox-chips' }, ...c.games.slice().sort(byTitle).map((g) => chip(gameTitle(g), 'game')), ...c.groups.map((g) => chip(`groupe ${group(g)?.name ?? '?'}`, 'group'))),
-      h('span', {}, 'Utilisé'), h('div', {}, h('div', { class: 'ox-num' }, c.maxUses === null ? `${used} fois · sans limite` : `${used} / ${c.maxUses}`),
+      h('span', {}, 'Lien'), h('div', { class: 'ox-mono ox-link', title: 'Sans compte, ce lien donne les jeux du code dans le navigateur qui l’ouvre ; à la création d’un compte, ils lui sont ajoutés.' }, inviteLink(c)),
+      h('span', {}, 'Utilisé'), h('div', {}, h('div', { class: 'ox-num' }, `${c.maxUses === null ? `${plural(used, 'personne')} · sans limite` : `${used} / ${c.maxUses} personnes`}`),
         c.maxUses !== null ? h('div', { class: 'ox-meter' }, h('i', { style: `width:${Math.min(100, (used / c.maxUses) * 100)}%` })) : null),
       h('span', {}, 'Expire'), h('div', { class: 'ox-num' }, c.expiresAt ? date(c.expiresAt) : 'jamais'),
       h('span', {}, 'Créé'), h('div', { class: 'ox-num' }, date(c.createdAt)),
-      ...(used ? [h('span', {}, 'Par'), h('ul', { class: 'ox-uses' }, ...c.uses.slice().reverse().map((u) => h('li', {}, h('b', {}, player(u.user)?.username ?? 'compte supprimé'), h('span', { class: 'ox-num' }, when(u.usedAt)))))] : [])),
+      ...(c.uses.length || c.guests.count ? [h('span', {}, 'Par'), h('ul', { class: 'ox-uses' }, ...c.uses.slice().reverse().map((u) => h('li', {}, h('b', {}, player(u.user)?.username ?? 'compte supprimé'), h('span', { class: 'ox-num' }, when(u.usedAt)))),
+        c.guests.count ? h('li', {}, h('b', {}, `${plural(c.guests.count, 'navigateur')} sans compte`), h('span', { class: 'ox-num', title: 'Dernière visite' }, ago(c.guests.lastAt))) : null)] : [])),
     h('footer', {},
-      btn('Copier', copy, 'small'),
+      btn('Copier le lien', () => copy(inviteLink(c), 'Lien'), 'small primary'),
+      btn('Copier le code', () => copy(c.code, `Code ${c.code}`), 'small'),
       btn('Modifier', () => codeForm(c), 'small'),
       btn(c.disabled ? 'Réactiver' : 'Désactiver', () => change(`/api/admin/codes/${c.id}`, { method: 'PATCH', body: { disabled: !c.disabled } }, c.disabled ? 'Code réactivé.' : 'Code désactivé.'), 'small ghost'),
       btn('Supprimer', async () => { if (await confirmBox(`Supprimer le code ${c.code} ?`, used ? `Ses ${used} joueur${used > 1 ? 's' : ''} gardent ce qu’il leur a donné ; seule la trace de qui l’a utilisé disparaît. Le désactiver la garde.` : 'Il n’a jamais servi.', 'Supprimer')) change(`/api/admin/codes/${c.id}`, { method: 'DELETE' }, 'Code supprimé.'); }, 'small danger')));
@@ -262,12 +269,12 @@ async function codeForm(c = null) {
     const exp = h('input', { class: 'ox-input', name: 'exp', type: 'date', value: c?.expiresAt ? new Date(c.expiresAt - new Date(c.expiresAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10) : '' });
     const err = h('p', { class: 'err', role: 'alert' });
     form.append(h('h3', {}, c ? `Modifier le code ${c.code}` : 'Nouveau code d’accès'),
-      h('p', {}, 'Le joueur l’entre avec « Ajouter un jeu » sur l’accueil : les jeux et les groupes cochés rejoignent sa bibliothèque.'),
+      h('p', {}, 'Partage son lien, ou le code à entrer avec « Ajouter un jeu » sur l’accueil : les jeux et les groupes cochés rejoignent la bibliothèque. Sans compte, le lien les donne dans le navigateur qui l’ouvre, et ils passent sur le compte créé ensuite.'),
       field('Code', c ? codeIn : h('div', { class: 'ox-codegen' }, codeIn, regen), c ? 'Un code ne se renomme pas : crée-en un autre.' : 'Proposé au hasard ; tu peux taper le tien (4 à 32 lettres ou chiffres, les tirets et les espaces ne comptent pas).'),
       field('Note', label),
       field('Jeux donnés', checks('games', gameItems(), c?.games ?? [])),
       field('Groupes rejoints', checks('groups', groupItems(), c?.groups ?? []), 'Un jeu ajouté plus tard à un groupe arrive aussi chez ses membres.'),
-      h('div', { class: 'row' }, field('Utilisations au plus', max, 'Vide : sans limite'), field('Valable jusqu’au', exp, 'Vide : sans fin')),
+      h('div', { class: 'row' }, field('Personnes au plus', max, 'Chaque compte, et chaque navigateur venu par le lien sans compte (compté une fois s’il en crée un). Vide : sans limite.'), field('Valable jusqu’au', exp, 'Vide : sans fin')),
       err,
       h('div', { class: 'actions' }, btn('Annuler', () => close(), 'ghost'), h('button', { type: 'submit', class: 'ox-btn primary' }, c ? 'Enregistrer' : 'Créer le code')));
     form.onsubmit = async (e) => {

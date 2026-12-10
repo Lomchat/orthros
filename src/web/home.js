@@ -30,12 +30,16 @@ const STRINGS = {
     warnLibrary: 'You are not signed in: sign in to see your library of games, and add games to it with an access code.',
     secFavs: 'Favorites', secOthers: 'Others', hiddenTab: 'Hidden',
     hide: 'Hide this game: it then shows only under “Hidden”', unhide: 'Show this game in the library again',
-    addGame: 'Add a game', addGameSub: 'With an access code', addGameSignIn: 'Sign in first',
+    addGame: 'Add a game', addGameSub: 'With an access code',
     codeText: 'Enter the access code you were given: its games join your library.', codeLabel: 'Access code', codeSubmit: 'Add', cancel: 'Cancel', close: 'Close',
     codeAdded: (titles) => `Added to your library: ${titles}.`, codeNothing: 'This code gives no game you do not have already.', codeWorking: 'Checking…',
     libEmptyTitle: 'Your library is empty', libEmptyText: 'Enter an access code to add games to it.',
-    signedOutTitle: 'Sign in to play', signedOutText: 'Orthros’ games are in each player’s library: sign in, then enter an access code to add some.',
-    admin: 'Administration',
+    signedOutTitle: 'Sign in to play', signedOutText: 'Orthros’ games are in each player’s library: sign in, or enter the access code you were given.',
+    admin: 'Administration', haveCode: 'I have a code',
+    warnGuest: 'You are playing as a guest: your games and your progress stay in this browser. Sign in or make an account to keep them everywhere.',
+    keepThem: 'Make an account to keep them on all your devices, with your saves.',
+    invited: (titles) => `Invitation: ${titles} — added to your library.`, invitedNothing: 'This invitation gives no game you do not have already.',
+    invitedError: (m) => `Invitation link: ${m}`, dismiss: 'Close',
   },
   fr: {
     over: 'Jeux Windows et moteurs recompilés · dans ton navigateur', tagline: 'Tes jeux, directement dans ton navigateur.',
@@ -57,12 +61,16 @@ const STRINGS = {
     warnLibrary: 'Tu n’es pas connecté : connecte-toi pour voir ta bibliothèque de jeux, et y en ajouter avec un code d’accès.',
     secFavs: 'Favoris', secOthers: 'Autres', hiddenTab: 'Masqués',
     hide: 'Masquer ce jeu : il n’apparaît plus que dans « Masqués »', unhide: 'Réafficher ce jeu dans la bibliothèque',
-    addGame: 'Ajouter un jeu', addGameSub: 'Avec un code d’accès', addGameSignIn: 'Connecte-toi d’abord',
+    addGame: 'Ajouter un jeu', addGameSub: 'Avec un code d’accès',
     codeText: 'Entre le code d’accès qu’on t’a donné : ses jeux rejoignent ta bibliothèque.', codeLabel: 'Code d’accès', codeSubmit: 'Ajouter', cancel: 'Annuler', close: 'Fermer',
     codeAdded: (titles) => `Ajouté à ta bibliothèque : ${titles}.`, codeNothing: 'Ce code ne t’apporte aucun jeu que tu n’as pas déjà.', codeWorking: 'Vérification…',
     libEmptyTitle: 'Ta bibliothèque est vide', libEmptyText: 'Entre un code d’accès pour y ajouter des jeux.',
-    signedOutTitle: 'Connecte-toi pour jouer', signedOutText: 'Les jeux d’Orthros sont dans la bibliothèque de chaque joueur : connecte-toi, puis entre un code d’accès pour en ajouter.',
-    admin: 'Administration',
+    signedOutTitle: 'Connecte-toi pour jouer', signedOutText: 'Les jeux d’Orthros sont dans la bibliothèque de chaque joueur : connecte-toi, ou entre le code d’accès qu’on t’a donné.',
+    admin: 'Administration', haveCode: 'J’ai un code',
+    warnGuest: 'Tu joues en invité : tes jeux et ta progression restent dans ce navigateur. Connecte-toi ou crée un compte pour les garder partout.',
+    keepThem: 'Crée un compte pour les garder sur tous tes appareils, avec tes sauvegardes.',
+    invited: (titles) => `Invitation : ${titles} — ajouté à ta bibliothèque.`, invitedNothing: 'Cette invitation ne t’apporte aucun jeu que tu n’as pas déjà.',
+    invitedError: (m) => `Lien d’invitation : ${m}`, dismiss: 'Fermer',
   },
 };
 
@@ -215,12 +223,14 @@ export function mountHome({ onPlay, reload = async () => {} }) {
   $('hmLibTitle').closest('.hm-lib-head').after(whoEl);
   function renderWho() {
     whoEl.className = 'hm-who' + (who.accounts && !who.user ? ' warn' : '');
-    // (a server of libraries, nobody signed in: the library's own place says it — signedOutTitle —, not twice)
-    whoEl.hidden = !who.accounts || (who.library && !who.user);
+    // (a server of libraries, nobody signed in: the library's own place says it — signedOutTitle —, not twice; a guest
+    // with an invitation's games: that they stay in this browser)
+    const guest = who.library && !who.user && games.length > 0;
+    whoEl.hidden = !who.accounts || (who.library && !who.user && !guest);
     if (!who.accounts) { whoEl.replaceChildren(); return; }
     // (replaceChildren writes a null as the text "null": the button only when there is one)
     whoEl.replaceChildren(...(who.user ? [h('span', {}, S().signedAs(who.user.username))]
-      : [h('span', {}, who.library ? S().warnLibrary : S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: signInFirst }, S().warnAction)]));
+      : [h('span', {}, guest ? S().warnGuest : who.library ? S().warnLibrary : S().warn), h('button', { type: 'button', class: 'hm-btn', onclick: signInFirst }, S().warnAction)]));
   }
   const signInFirst = () => window.orthrosData?.open?.('account');
   // "Lancer mon jeu": a game folder of the player's own (drop-game.js), behind ?dropgame=1 until validated
@@ -392,13 +402,13 @@ export function mountHome({ onPlay, reload = async () => {} }) {
   function addTile() {
     const el = h('button', { type: 'button', class: 'hm-add', onclick: () => openCode() });
     el.innerHTML = `<span class="hm-add-plus">${ICON.plus}</span>`;
-    el.append(h('b', {}, S().addGame), h('small', {}, who.user ? S().addGameSub : S().addGameSignIn));
+    el.append(h('b', {}, S().addGame), h('small', {}, S().addGameSub));
     return el;
   }
   // the code's window: the code typed, its answer (the games added, or why not), the library asked again
   let codeDlg = null;
+  // (a visitor without an account too: the code's games for this browser, as an invitation link gives them)
   function openCode() {
-    if (!who.user) { signInFirst(); return; }
     if (!codeDlg) {
       const input = h('input', { class: 'hm-code-input', name: 'code', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', maxlength: '48', required: true });
       const note = h('p', { class: 'hm-code-note', role: 'status', 'aria-live': 'polite' });
@@ -415,7 +425,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
           const r = await redeemCode(input.value, lang);
           await reload();
           const titles = r.added.map((id) => games.find((g) => g.id === id)?.title ?? id);
-          note.className = 'hm-code-note ok'; note.textContent = titles.length ? S().codeAdded(titles.join(', ')) : S().codeNothing;
+          note.className = 'hm-code-note ok'; note.textContent = titles.length ? S().codeAdded(titles.join(', ')) + (r.guest ? ' ' + S().keepThem : '') : S().codeNothing;
           input.value = ''; cancel.textContent = S().close;
         } catch (err) { note.className = 'hm-code-note error'; note.textContent = err.message; input.select(); }
         finally { submit.disabled = false; }
@@ -529,7 +539,7 @@ export function mountHome({ onPlay, reload = async () => {} }) {
     } else if (!games.length) {
       cta.classList.add('hidden'); $('hmCount').textContent = '';
       // (a server of libraries: nobody signed in, or a library still empty — the way to fill it)
-      if (who.library && !who.user) message('signin', S().signedOutTitle, S().signedOutText, h('button', { class: 'hm-btn hm-btn-primary', onclick: signInFirst }, S().warnAction));
+      if (who.library && !who.user) message('signin', S().signedOutTitle, S().signedOutText, h('div', { class: 'hm-empty-actions' }, h('button', { class: 'hm-btn hm-btn-primary', onclick: signInFirst }, S().warnAction), h('button', { class: 'hm-btn', onclick: () => openCode() }, S().haveCode)));
       else if (who.library) message('empty', S().libEmptyTitle, S().libEmptyText, h('button', { class: 'hm-btn hm-btn-primary', onclick: () => openCode() }, S().addGame));
       else message('empty', S().emptyTitle, [S().emptyText + ' ', h('code', {}, 'orthros run <folder>')]);
     } else renderGames();
@@ -653,6 +663,14 @@ export function mountHome({ onPlay, reload = async () => {} }) {
       last = lastPlayed; view = { kind: 'games' };
       applyLang();
       (cards.find((c) => !c.hidden && c.dataset.name === resume?.id) ?? cards.find((c) => !c.hidden && !c.classList.contains('unavailable')))?.focus({ preventScroll: true });
+    },
+    /** An invitation link's outcome (main.js): { added: [game ids], guest? } — what it gave —, or { error }. */
+    invited(result) {
+      const titles = (result.added ?? []).map((id) => games.find((g) => g.id === id)?.title ?? id);
+      const text = result.error ? S().invitedError(result.error) : titles.length ? S().invited(titles.join(', ')) + (result.guest ? ' ' + S().keepThem : '') : S().invitedNothing;
+      const note = h('div', { class: 'hm-who' + (result.error ? ' warn' : ' hm-note'), role: 'status' }, h('span', {}, text));
+      note.append(h('button', { type: 'button', class: 'hm-btn', onclick: () => note.remove() }, S().dismiss));
+      whoEl.before(note);
     },
     setError(text, retry) { view = { kind: 'error', text, retry }; renderView(); },
     setLoading() { view = { kind: 'loading' }; renderView(); },
