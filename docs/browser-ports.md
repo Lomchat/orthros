@@ -4517,6 +4517,21 @@ servers in its multiplayer list.
   the name in the inventory's tooltip, purple and italic as in the game (src-patch 0002: `getItemLoreLines` fills the
   tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`); the item's id under the tooltip is
   hidden (the game shows it only with its advanced tooltips).
+  Players' skins as the game draws them (src-patch player-skins, with a patch of minecraft-renderer): a profile without
+  a skin of its own — everyone on an offline-mode server such as FC2M2 — gets the game's default skin of its UUID
+  (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of the client's
+  assets, bundled — `defaultSkinForUuid` in the renderer's `lib/utils/skins.ts`), slim arms included, for the other
+  players, the player's own model in third person, their first-person arm (with its sleeve) and the inventory's
+  preview; player heads (block or worn) show their profile's skin patch, else the default skin of their UUID, else
+  Steve. Nothing is asked of the game's texture server: a `textures.minecraft.net` URL is loaded only through the
+  config's `skinTexturesProxy`, which Orthros leaves empty (`clientConfig`), so such a texture shows as its profile's
+  default skin, as the game does while it cannot download it (a server-side cache of those textures would need one
+  fetch per texture from Orthros' server: not done without the owner's agreement). The game's Skin Customization screen
+  is a section of the settings' Content tab ("Personnalisation du skin", the game's French: Cape, Veste, Manches,
+  Jambes, Chapeau, Main principale): sent to the server in the client information at login and at each change, applied
+  to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the other
+  players' come from their entity data (`player_mode_customisation`, `player_main_hand`: hidden layers, the held item
+  and the swing on the main hand's side).
   Built from its sources (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,

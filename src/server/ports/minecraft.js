@@ -71,9 +71,11 @@ export const minecraftInstalled = (manifest, enginesDir) => ['release.json', 'ap
  * The client's own settings (its config.json) for a version: its servers in the multiplayer list (the client's
  * recommended ones, at the version's first client version: the page's patch puts the player's choice there, and this
  * site as the proxy — client-patch.js), none of its authors' public proxies, servers, relays or map provider; no
- * players' skins looked up on another site, no packet recording buttons on the pause screen, no frame rate counter of
- * its own (the Orthros header has one: the owner's wish), no notes panel beside the inventory, no performance numbers
- * sent to its authors' proxies (settings the client applies from its config only when forced).
+ * players' skins looked up on another site and no proxy for the game's texture server (skinTexturesProxy empty: the
+ * client built from source then never asks textures.minecraft.net and draws such a texture as its profile's default
+ * skin — docs/browser-ports.md, "Minecraft ports"), no packet recording buttons on the pause screen, no frame rate
+ * counter of its own (the Orthros header has one: the owner's wish), no notes panel beside the inventory, no
+ * performance numbers sent to its authors' proxies (settings the client applies from its config only when forced).
  */
 export function clientConfig(version, manifest, shipped = {}) {
   const mc = manifest.minecraft;
