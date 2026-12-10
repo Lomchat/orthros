@@ -8,7 +8,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { acceptWebSocket } from '../src/server/lan.js';
 import { minecraftGateway, nameRegistry, packet, varInt } from '../src/server/ports/minecraft.js';
-import { admission, offlineUuid, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
+import { admission, offlineUuid, runningFit, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
 import { freeSlot, idleFor } from '../src/server/ports/supervisor.js';
 import { wsConnect } from './ws-client.js';
 
@@ -23,11 +23,14 @@ test('a world\'s server: loopback only, its owner\'s name only, the game\'s sing
   // (the game's offline UUID: Java's UUID.nameUUIDFromBytes("OfflinePlayer:Steve_42"), as the server wrote its file)
   assert.equal(offlineUuid('Steve_42'), 'fab7127a-3f71-352a-8315-b11bad816c86');
   assert.deepEqual(worldRequest({ name: 'x', gameMode: 'creative' }).world, { name: 'x', seed: '', type: 'normal', gameMode: 'creative', difficulty: 'normal', cheats: true, structures: true, bonusChest: false });
-  assert.equal(worldRequest({ name: ' ' }).error, 'name'); assert.equal(worldRequest({ name: 'x', type: 'debug_all_block_states' }).error, 'type');
-  // (at most maxRunning JVMs, none that would leave the machine under its floor)
+  assert.equal(worldRequest({ name: ' ' }).error, 'worldName'); assert.equal(worldRequest({ name: 'x', type: 'debug_all_block_states' }).error, 'type');
+  // (at most maxRunning JVMs, none that would leave the machine under its floor, nor more than the unit's MemoryMax holds:
+  // the kernel would kill one, its player's last minutes lost)
   assert.equal(admission({ running: 4, maxRunning: 4, availableMB: 64000, heapMB: 1280 }), 'full');
   assert.equal(admission({ running: 1, maxRunning: 4, availableMB: 17000, heapMB: 1280 }), 'memory');
   assert.equal(admission({ running: 1, maxRunning: 4, availableMB: 30000, heapMB: 1280 }), null);
+  assert.equal(runningFit({ maxRunning: 4, heapMB: 1280, limitMB: 8192 }), 4); assert.equal(runningFit({ maxRunning: 4, heapMB: 1280, limitMB: 7168 }), 3);
+  assert.equal(runningFit({ maxRunning: 4, heapMB: 1280, limitMB: Infinity }), 4);
   assert.equal(freeSlot((p) => p === 25881, 25881, 25882), 25882); assert.equal(freeSlot(() => true, 25881, 25882), null);
   const w = { idleSince: 0 };
   assert.equal(idleFor(w, 0, 300, 1000), false); assert.equal(idleFor(w, 0, 300, 301001), true); assert.equal(idleFor(w, 1, 300, 302000), false); assert.equal(w.idleSince, 0);

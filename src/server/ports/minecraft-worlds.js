@@ -73,7 +73,8 @@ const text = (v, max) => (typeof v === 'string' && !/\p{C}/u.test(v) && v.trim()
 export function worldRequest(body) {
   if (!isObject(body)) return { error: 'json' };
   const name = text(body.name ?? '', 64), seed = text(body.seed ?? '', 64);
-  if (!name) return { error: 'name' };
+  // ('worldName': not 'name', the account's want of a player name)
+  if (!name) return { error: 'worldName' };
   if (seed === null) return { error: 'seed' };
   const type = body.type ?? 'normal', gameMode = body.gameMode ?? 'survival';
   if (!Object.hasOwn(WORLD_TYPES, type)) return { error: 'type' };
@@ -116,13 +117,21 @@ export function serverProperties(world, { port, rconPort, rconPassword, viewDist
   });
 }
 
+/** A JVM's resident memory counted for a heap of `heapMB`: its heap and 50 % more (1.0 GB measured with 1280 MB just started, 1.2-1.4 GB played). */
+const jvmMB = (heapMB) => heapMB * 1.5;
+
 /** Whether one more world may start: null, or why not — 'full' (`maxRunning` running), 'memory' (the machine's floor). */
 export function admission({ running, maxRunning, availableMB, heapMB, floorMB = 16384 }) {
   if (running >= maxRunning) return 'full';
-  // (a JVM's resident memory: its heap and ~50 % more — measured 1.0 GB with a 1280 MB heap just started)
-  if (availableMB - heapMB * 1.5 < floorMB) return 'memory';
+  if (availableMB - jvmMB(heapMB) < floorMB) return 'memory';
   return null;
 }
+
+/**
+ * How many worlds may run at once under a memory limit of `limitMB` (the manager's unit's MemoryMax; Infinity: none):
+ * `maxRunning`, or fewer when their JVMs — and 512 MB for the manager and zip — would not fit (the kernel would kill one).
+ */
+export const runningFit = ({ maxRunning, heapMB, limitMB }) => Math.max(0, Math.min(maxRunning, Math.floor((limitMB - 512) / jvmMB(heapMB))));
 
 /**
  * A console of the game's server (its RCON protocol: little-endian length, id, type, text, two zero bytes) on
@@ -163,12 +172,16 @@ export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000
 /** A streamed answer of the worlds' manager (an export): its status and headers, its body piped to `res`. */
 export function managerStream(port, where, res) {
   return new Promise((resolve, reject) => {
+    let ended = false;
     const req = http.get({ host: '127.0.0.1', port, path: where, timeout: 60000 }, (up) => {
       const headers = { 'Cache-Control': 'no-store' };
       for (const h of ['content-type', 'content-disposition']) if (up.headers[h]) headers[h] = up.headers[h];
       res.writeHead(up.statusCode ?? 502, headers);
-      up.pipe(res); up.on('end', resolve); up.on('error', reject);
+      up.pipe(res); up.on('end', () => { ended = true; resolve(); }); up.on('error', reject);
     });
+    // (the download given up, before the manager's answer or during it: the manager's request ended too — it stops its
+    // zip and turns the world's saving back on)
+    res.on('close', () => { if (!ended) req.destroy(); });
     req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
   });
 }
@@ -183,10 +196,10 @@ export function managerStream(port, where, res) {
  *   PATCH  worlds/<id> { name }    renamed
  *   DELETE worlds/<id>             gone, files and all
  *   POST   worlds/<id>/play        its server started for the player's name (202, then GET until running), or
- *                                  503 { error: full | memory }
+ *                                  503 { error: full | memory }, 409 { error: quota } (the account's disk)
  *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open
  *   POST   worlds/<id>/save { quit }      saved (save-all); quit: stopped a minute later unless joined again
- *   GET    worlds/<id>/export      the world as a zip (the game's own folder)
+ *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
  * Changes need the page's origin. `lookup(version, id, owner)`: the port of the owner's running world (the gateway's
  * question), or null. `handle(req, res, url)` answers or returns false.
  */
@@ -230,7 +243,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
         ask('POST', '/worlds', { owner, world: checked.world });
       });
     } else if (id && !action && req.method === 'PATCH') {
-      withBody(512, (body) => { const name = text(body?.name ?? '', 64); if (!name) send(400, { error: 'name' }); else ask('POST', `/worlds/${id}/rename`, { owner, name }); });
+      withBody(512, (body) => { const name = text(body?.name ?? '', 64); if (!name) send(400, { error: 'worldName' }); else ask('POST', `/worlds/${id}/rename`, { owner, name }); });
     } else if (id && !action && req.method === 'DELETE') {
       ask('POST', `/worlds/${id}/delete`, { owner });
     } else if (id && action === 'play' && req.method === 'POST') {

@@ -3,7 +3,8 @@
 // worlds on Mojang's own dedicated server of the game (minecraft.worlds.server: tools/minecraft/install-server.mjs), one
 // JVM per world, on 127.0.0.1 only — players reach a world through the Orthros server's gateway, its owner only
 // (src/server/ports/minecraft-worlds.js). A world starts when its owner plays it (one of an account's at a time, at most
-// `maxRunning` in all, none while the machine's free memory is under its floor), pauses by itself once nobody is in it
+// `maxRunning` in all — fewer when the unit's memory limit holds fewer: runningFit —, none while the machine's free
+// memory is under its floor), pauses by itself once nobody is in it
 // (the server's pause-when-empty-seconds) and stops `idleSeconds` later, saved. Its files — the game's own world folder
 // and the server's — are in $STATE_DIRECTORY/worlds/<account>/<world id>/ (or --state <dir>), in the backups
 // (tools/backup.sh).
@@ -11,11 +12,12 @@
 //   GET  /worlds?owner=           { worlds: [world], usage: { bytes, quota }, maxWorlds, running, maxRunning }
 //   POST /worlds { owner, world } 201 { world } (worldRequest's settings)
 //   GET  /worlds/<id>?owner=      { world } — state: stopped, starting, running, stopping, failed (+ error)
-//   POST /worlds/<id>/play { owner, player }   202 { world } (started, or running already), 503 { error: full | memory }
+//   POST /worlds/<id>/play { owner, player }   202 { world } (started, or running already), 503 { error: full | memory },
+//                                              409 { error: quota } (the account's worlds over its quotaMB)
 //   POST /worlds/<id>/pause { owner, paused }  its ticks frozen or not (the game's pause menu), 409 when not running
 //   POST /worlds/<id>/save { owner, quit }     saved; quit: stopped a minute later unless joined again
 //   POST /worlds/<id>/rename { owner, name }, POST /worlds/<id>/delete { owner }
-//   GET  /worlds/<id>/export?owner=            the world folder as a zip
+//   GET  /worlds/<id>/export?owner=            the world folder as a zip (409 busy: one export of a world at a time)
 // A world's console is its RCON on 127.0.0.1:<its port + 100> (a new password at each start).
 // Usage: node tools/minecraft/worlds.mjs <manifest> [--games-dir <dir>] [--engines-dir <dir>] [--state <dir>] [--java <path>]
 import fs from 'node:fs';
@@ -25,7 +27,7 @@ import { randomBytes } from 'node:crypto';
 import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalog.js';
 import { DEFAULT_ENGINES_DIR, engineFile } from '../../src/server/ports/goldsrc.js';
 import { serverStatus } from '../../src/server/ports/minecraft.js';
-import { admission, offlineUuid, rconClient, serverProperties, worldRequest, worldsSettings, WORLD_ID } from '../../src/server/ports/minecraft-worlds.js';
+import { admission, offlineUuid, rconClient, runningFit, serverProperties, worldRequest, worldsSettings, WORLD_ID } from '../../src/server/ports/minecraft-worlds.js';
 import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -50,6 +52,22 @@ const java = arg('--java') ?? process.env.ORTHROS_MINECRAFT_JAVA ?? [`/usr/lib/j
 
 const IDLE = W.idleSeconds, QUIT_GRACE = 60; // (seconds: a world without players stopped after IDLE — after QUIT_GRACE once its player saved and quit)
 const FLOOR_MB = Number(process.env.ORTHROS_MINECRAFT_FLOOR_MB ?? 16384); // (the machine's free memory left to the other services)
+const QUOTA = W.quotaMB * 1048576, QUOTA_STOP = 1.5; // (an account's disk; a world played on past QUOTA_STOP times it is stopped)
+/** The memory limit of this process' cgroup and its parents (the unit's MemoryMax), in MB: Infinity without one. */
+const cgroupLimitMB = () => {
+  let limit = Infinity;
+  try {
+    let dir = /^0::(\/.*)$/m.exec(fs.readFileSync('/proc/self/cgroup', 'utf8'))?.[1];
+    for (; dir; dir = dir === '/' ? null : path.dirname(dir)) {
+      const max = fs.readFileSync(path.join('/sys/fs/cgroup', dir, 'memory.max'), 'utf8').trim();
+      if (/^\d+$/.test(max)) limit = Math.min(limit, Number(max) / 1048576);
+    }
+  } catch { /* none readable: no limit known */ }
+  return limit;
+};
+// (as many JVMs as the unit's MemoryMax holds — a JVM the kernel kills for memory loses its player's last minutes)
+const MAX_RUNNING = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: cgroupLimitMB() });
+if (MAX_RUNNING < W.maxRunning) console.error(`${id}: ${MAX_RUNNING} worlds at most, not ${W.maxRunning}: the memory limit (${Math.round(cgroupLimitMB())} MB) holds no more of ${W.heapMB} MB heaps (× 1.5, + 512 MB)`);
 const META = 'orthros-world.json';
 /** @type {Map<string, any>} the worlds by id: { id, owner, dir, meta, state, child, port, rcon, error, idleSince, players, paused, size } */
 const worlds = new Map();
@@ -68,7 +86,7 @@ for (const o of fs.existsSync(root) ? fs.readdirSync(root) : []) {
     try { const meta = readMeta(dir); worlds.set(wid, { id: wid, owner: meta.owner, dir, meta, state: 'stopped', child: null, size: null }); } catch (e) { console.error(`${dir}: ${e.message}`); }
   }
 }
-console.log(`${id}: ${worlds.size} worlds, Minecraft ${release.version} (${W.server}), ports ${W.ports[0]}-${W.ports[1]}, at most ${W.maxRunning} running`);
+console.log(`${id}: ${worlds.size} worlds, Minecraft ${release.version} (${W.server}), ports ${W.ports[0]}-${W.ports[1]}, at most ${MAX_RUNNING} running`);
 
 /** The bytes of a folder's files. */
 const sizeOf = (dir) => { let n = 0; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) n += sizeOf(p); else if (e.isFile()) n += fs.statSync(p).size; } return n; };
@@ -144,6 +162,8 @@ async function halt(w, why, { save = true } = {}) {
   w.stopping = true; w.state = 'stopping';
   console.log(`world ${w.id} "${w.meta.name}": ${why}, stopping`);
   if (save && w.rcon) {
+    // (an export under way turned its saving off)
+    if (w.exporting) await w.rcon.command('save-on').catch(() => {});
     try { const d = /difficulty is (\w+)/i.exec(await w.rcon.command('difficulty'))?.[1]?.toLowerCase(); if (d && ['peaceful', 'easy', 'normal', 'hard'].includes(d)) w.meta.difficulty = d; } catch { /* kept */ }
     try { await w.rcon.command('stop'); } catch { /* the signal below */ }
     if (child.exitCode === null && child.signalCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 60000))]);
@@ -190,6 +210,9 @@ async function probe(w) {
   if (w.players > 0) { w.meta.lastPlayed = Date.now(); if (w.quitAt && Date.now() - w.quitAt > 15000) w.quitAt = 0; }
   // (nobody in it: not paused by a menu any more — the server pauses an empty world by itself)
   else if (w.paused) { w.paused = false; w.rcon?.command('tick unfreeze').catch(() => {}); }
+  // (an account well over its disk — a world played on keeps growing: flights over new land —: stopped, saved, and not
+  // played again until the account frees room, play's 'quota'; its files' size read every minute)
+  if (ticks % 60 < 5 && usage(w.owner) > QUOTA_STOP * QUOTA) { w.error = 'quota'; halt(w, `its account is over ${QUOTA_STOP} × its disk quota`); return; }
   // (stopped IDLE s after its last player left; QUIT_GRACE s after its player saved and quit)
   const quit = !!w.quitAt && !w.players;
   if (quit ? Date.now() - w.quitAt > QUIT_GRACE * 1000 : idleFor(w, w.players, IDLE)) halt(w, quit ? 'its player saved and quit' : `${IDLE} s without players`);
@@ -199,29 +222,61 @@ async function probe(w) {
 async function play(w, player) {
   if (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player)) return [400, { error: 'player' }];
   if (w.pending || (w.child && !w.stopping && w.meta.player === player)) return [w.state === 'running' && !w.pending ? 200 : 202, { world: view(w) }];
+  // (an account over its disk quota plays none of its worlds until it frees room: a played world grows)
+  if (usage(w.owner) >= QUOTA) return [409, { error: 'quota' }];
   // (one of an account's worlds at a time: the game runs one; another of its own stopped first, saved)
   const others = running().filter((o) => o.owner === w.owner && o !== w);
-  const why = admission({ running: running().length - others.length - (w.child ? 1 : 0), maxRunning: W.maxRunning, availableMB: availableMB(), heapMB: W.heapMB, floorMB: FLOOR_MB });
+  const room = (minus) => admission({ running: running().length - minus, maxRunning: MAX_RUNNING, availableMB: availableMB(), heapMB: W.heapMB, floorMB: FLOOR_MB });
+  const why = room(others.length + (w.child ? 1 : 0));
   if (why) { console.log(`world ${w.id}: not started (${why})`); return [503, { error: why }]; }
   w.pending = true; w.error = null; w.progress = 0;
   (async () => {
     await Promise.all([...others, ...(w.child ? [w] : [])].map((o) => halt(o, o === w ? 'its player changed names' : 'its owner plays another world')));
     for (const o of [...others, w]) if (o.child) await new Promise((r) => o.child.once('exit', r));
-    if (!shuttingDown) launch(w, player);
+    if (shuttingDown) return;
+    // (asked again, the others stopped: worlds of other accounts may have started meanwhile — maxRunning holds)
+    const late = room(0);
+    if (late) { w.error = late; console.log(`world ${w.id}: not started (${late})`); return; }
+    launch(w, player);
   })().catch((e) => { w.state = 'failed'; w.error = e.error ?? 'start'; console.error(`world ${w.id}: ${e.message}`); }).finally(() => { w.pending = false; });
   return [202, { world: view(w) }];
 }
 
-/** The world's folder as a zip (`zip` of the game's world folder), saved first — its saving off while read. */
+/**
+ * The world's folder as a zip (`zip` of the game's world folder) streamed to `res`, saved first — a running world's
+ * saving off while it is read, and on again whatever happens: the download given up, zip failing —; one export of a
+ * world at a time. [status, json] when it could not start, else undefined once `res` is answered.
+ */
 async function exportZip(w, res) {
-  const live = w.child && w.rcon && w.state === 'running';
-  if (live) { await w.rcon.command('save-off').catch(() => {}); await w.rcon.command('save-all flush').catch(() => {}); }
-  const file = `${w.meta.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 48) || 'world'}.zip`;
-  res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="world.zip"; filename*=UTF-8''${encodeURIComponent(file)}` });
-  const zip = spawn('zip', ['-q', '-r', '-', 'world', '-x', 'world/session.lock'], { cwd: w.dir, stdio: ['ignore', 'pipe', 'ignore'] });
-  zip.stdout.pipe(res);
-  await new Promise((r) => zip.on('close', r));
-  if (live && w.rcon) await w.rcon.command('save-on').catch(() => {});
+  if (w.exporting) return [409, { error: 'busy' }];
+  w.exporting = true;
+  const rcon = w.child && w.state === 'running' ? w.rcon : null;
+  // (the download given up — the player's browser, or the Orthros server's timeout —, at any moment: zip stopped, not left
+  // blocked on its full pipe)
+  let zip = null;
+  const gone = () => res.closed || res.destroyed, stop = () => { if (zip && zip.exitCode === null && zip.signalCode === null) zip.kill('SIGKILL'); };
+  res.once('close', stop);
+  try {
+    if (rcon) { await rcon.command('save-off').catch(() => {}); await rcon.command('save-all flush').catch(() => {}); }
+    if (gone()) return undefined;
+    zip = spawn('zip', ['-q', '-r', '-', 'world', '-x', 'world/session.lock'], { cwd: w.dir, stdio: ['ignore', 'pipe', 'ignore'] });
+    const closed = new Promise((resolve) => { zip.once('close', resolve); });
+    const started = await new Promise((resolve) => {
+      zip.once('spawn', () => resolve(true));
+      zip.on('error', (e) => { console.error(`world ${w.id}: export: ${e.message}`); resolve(false); });
+    });
+    if (!started) return [500, { error: 'export' }];
+    if (gone()) { stop(); await closed; return undefined; }
+    const file = `${w.meta.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 48) || 'world'}.zip`;
+    res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="world.zip"; filename*=UTF-8''${encodeURIComponent(file)}` });
+    zip.stdout.pipe(res, { end: false });
+    // (a zip that failed midway: the download fails too, not a truncated file taken for the world)
+    if (await closed === 0) res.end(); else res.destroy();
+    return undefined;
+  } finally {
+    w.exporting = false;
+    if (rcon && w.rcon === rcon) await rcon.command('save-on').catch(() => {});
+  }
 }
 
 const control = controlServer(W.control, async (req, url, res) => {
@@ -229,7 +284,7 @@ const control = controlServer(W.control, async (req, url, res) => {
   if (url.pathname === '/worlds' && req.method === 'GET') {
     if (!owner) return [400, { error: 'owner' }];
     const mine = [...worlds.values()].filter((w) => w.owner === owner).map(view).sort((a, b) => (b.lastPlayed ?? b.created) - (a.lastPlayed ?? a.created));
-    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: W.quotaMB * 1048576 }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: W.maxRunning }];
+    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: QUOTA }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: MAX_RUNNING }];
   }
   if (url.pathname === '/worlds' && req.method === 'POST') {
     const body = await readJson(req, 4096), checked = worldRequest(body?.world);
@@ -237,7 +292,7 @@ const control = controlServer(W.control, async (req, url, res) => {
     if (checked.error) return [400, checked];
     const mine = [...worlds.values()].filter((w) => w.owner === body.owner);
     if (mine.length >= W.maxWorlds) return [409, { error: 'many' }];
-    if (usage(body.owner) >= W.quotaMB * 1048576) return [409, { error: 'quota' }];
+    if (usage(body.owner) >= QUOTA) return [409, { error: 'quota' }];
     let wid; do wid = randomBytes(6).toString('hex'); while (worlds.has(wid));
     const dir = path.join(root, ownerDir(body.owner), wid);
     fs.mkdirSync(dir, { recursive: true });
@@ -254,14 +309,14 @@ const control = controlServer(W.control, async (req, url, res) => {
     const w = own(wid, owner);
     // (a world never played has no folder yet)
     if (!fs.existsSync(path.join(w.dir, 'world', 'level.dat'))) return [404, { error: 'empty' }];
-    await exportZip(w, res); return undefined;
+    return exportZip(w, res);
   }
   if (req.method !== 'POST' || !action || action === 'export') return [405, { error: 'method' }];
   const body = await readJson(req, 1024), w = own(wid, body?.owner);
   if (action === 'play') return play(w, body.player);
   if (action === 'rename') {
     const name = typeof body.name === 'string' && !/\p{C}/u.test(body.name) ? body.name.trim().slice(0, 64) : '';
-    if (!name) return [400, { error: 'name' }];
+    if (!name) return [400, { error: 'worldName' }];
     w.meta.name = name; writeMeta(w); return [200, { world: view(w) }];
   }
   if (action === 'delete') {

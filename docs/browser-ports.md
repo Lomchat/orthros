@@ -4671,14 +4671,19 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **The manager** (`tools/minecraft/worlds.mjs`, unit `tools/minecraft/orthros-minecraft@.service`, instance = the
     manifest; its lifecycle shared with GoldSrc's rooms: `src/server/ports/supervisor.js`): a world's server starts
     when its owner plays it — at most `maxRunning` at once, none while the machine's free memory would fall under 16 GB
-    (`heapMB` × 1.5 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first) —
+    (`heapMB` × 1.5 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
+    the room asked again once it is gone) —
     on the first free port of `ports`, its console (RCON) on that port + 100 with a new password at each start, both on
     127.0.0.1 only. It pauses by itself once nobody is in it (`pause-when-empty-seconds=60`) and stops, saved (the
     console's `stop`), `idleSeconds` without a player, or a minute after its player's "Save and Quit to Title". Its files:
     `$STATE_DIRECTORY/worlds/<account>/<world id>/` — `orthros-world.json` (name, settings, owner, last played), the
     server's files written at each start (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`) and the game's
     own world folder `world/` —, `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups
-    (`tools/backup.sh`). An account keeps `maxWorlds` worlds in `quotaMB`. Measured 2026-12-10 (this machine under a
+    (`tools/backup.sh`). An account keeps `maxWorlds` worlds in `quotaMB`: no world created nor played (409 `quota`)
+    once its worlds fill it, and a world played on past 1.5 × the quota (flights over new land) stopped, saved. The unit's
+    `MemoryMax` must hold `maxRunning` × `heapMB` × 1.5 + 512 MB (8G for 4 × 1280 MB): the manager reads its cgroup's
+    limit and starts no more JVMs than it holds (`runningFit`; it says so at its start) — over it, the kernel would kill
+    a JVM and its player's last minutes. Measured 2026-12-10 (this machine under a
     load of 20-30, Java 25; a starting world probed every second): a new world's server ready in 11.9 s, its first player
     in it 3.8 s later; an existing one ready in 9.1 s; 1.0 GB resident just started, 1.2-1.4 GB with a player (4 worlds
     at once, ~135 threads each; a fifth refused, `full`). A Java AOT cache (JDK 25, `-XX:AOTCache`) was measured and
@@ -4695,18 +4700,25 @@ no account of the game's publisher — single player (a signed-in player's priva
     in `world/players/` are moved to the new name's UUID before the start.
   - **The Orthros server** (`minecraftWorlds`, `src/server/ports/minecraft-worlds.js`): `/api/minecraft/<manifest>/worlds`
     for a signed-in named account with the game in its library (401 / 403 otherwise): list, create, rename (`PATCH`),
-    delete, play (202 then its state until `running`; 503 `full` or `memory`), pause, save (and quit), export (the
-    world folder as a zip, its saving off while read) — asked of the manager on `127.0.0.1:<control>` for that account
+    delete, play (202 then its state until `running`; 503 `full` or `memory`, 409 `quota`), pause, save (and quit),
+    export (the world folder as a zip, one at a time per world, its saving off while read and on again whatever happens —
+    a download given up stops the zip) — asked of the manager on `127.0.0.1:<control>` for that account
     (`u:<id>`); changes from the page's origin only, one at a time per account. The gateway opens a world's address,
     `w-<world id>.<manifest>:443`, to its owner only, the world running (asked of the manager), and its token to the same
     account; the name the client logs in with is checked as on any server.
   - **The client** (src-patch `NNNN-private-worlds`: `src/orthrosWorlds.ts`, `src/react/CreateServerWorld.tsx`, hooks
-    in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`, `PauseScreen`): Single player opens on the
-    account's worlds (tab "Tes mondes (Orthros)", the browser's beside: "Dans ce navigateur"); Create New World is the
-    game's own screen and options; Load World starts the world's server (the loading screen shows the game's "Preparing
-    spawn area"), then joins it as a server through the gateway; Edit renames, Export downloads the zip, Delete asks the
-    game's question; the pause menu's last button is "Save and Quit to Title". Texts from the game's own en_us / fr_fr
-    (26.1.2) where it has them, in the client's language setting.
+    in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`, `PauseScreen`, `flyingSquidUtils`): Single player
+    opens on the account's worlds (tab "Tes mondes (Orthros)", the browser's beside: "Dans ce navigateur"; whether the
+    account has them is asked again while Orthros could not be reached); with no world on either side, the game's
+    Create New World opens by itself as in the game — never while the browser keeps worlds, whose tab is the way to them
+    and to playing here when Orthros cannot start a world (`full`, `memory`); Create New World is the game's own screen
+    and options; Load World starts the world's server (the loading screen shows the game's "Preparing spawn area"), then
+    joins it as a server through the gateway; Edit renames, Export downloads the zip, Delete asks the game's question.
+    The session is a private world when the address it joined is one (`w-<id>.<manifest>`: a Reconnect keeps it, a
+    server or a browser world joined after it in the page is none): then the pause menu freezes it, its last button is
+    "Save and Quit to Title", and leaving it (that button, the death screen's "Title Screen") saves it first. Texts from
+    the game's own en_us / fr_fr (26.1.2) where it has them (formatted as the game's: `%%` a percent sign), in the
+    client's language setting.
   - **Install** (the integrator, as root): `node tools/minecraft/install-server.mjs` (into `data/engines/`), the
     `worlds` entry in the version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service
     /etc/systemd/system/`, `systemctl daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then
@@ -4714,9 +4726,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **Not there**: content of 26.2 and 26.3 (the client speaks 26.1 at most); Open to LAN (friends in a private world);
     importing a browser world (its zip upload); the world's icon (the integrated server's screenshot); the network is
     needed (no offline play in these worlds) and every action has the link's latency.
-  - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>:<password>
-    --url <server> [--restart]` — create a creative superflat world, play it, dig a block, save and quit, play it again
-    (with `--restart`: once its server has stopped), the block still dug; the world deleted at the end.
+  - **Check**: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest>
+    --account <name> --url <server> [--restart]` (an account with no private world; its password never on the command
+    line) — no world anywhere: the creation opens by itself; create a creative superflat world, play it (the loading
+    screen's text read), dig a block, place one, save and quit, play it again (with `--restart`: once its server has
+    stopped), both kept; then, the world deleted and the browser said to keep worlds, the list with its two tabs rather
+    than the creation, the browser's tab a list too.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
   [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) goes from the
   client's main menu to its multiplayer list and joins the first server; outside requests listed. 2026-12-10,
