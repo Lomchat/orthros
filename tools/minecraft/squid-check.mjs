@@ -300,7 +300,8 @@ async function survival() {
   player.foodSaturation = 0;
   const from = player.position.clone();
   bot._client.write('entity_action', { entityId: player.id, actionId: 3, jumpBoost: 0 });
-  for (let i = 1; i <= 45; i++) bot._client.write('position', { x: from.x + i * 0.9, y: from.y, z: from.z, onGround: true, flags: { onGround: true, hasHorizontalCollision: false } });
+  // (onGround only in the 1.21.2+ flags, as a serialized packet — a LAN guest's — has it)
+  for (let i = 1; i <= 45; i++) bot._client.write('position', { x: from.x + i * 0.9, y: from.y, z: from.z, flags: { onGround: true, hasHorizontalCollision: false } });
   await until('a point of food gone after 40 m of sprinting', () => player.food === 19);
   await until('the client sees it', () => bot.food === 19);
   bot._client.write('entity_action', { entityId: player.id, actionId: 4, jumpBoost: 0 });
