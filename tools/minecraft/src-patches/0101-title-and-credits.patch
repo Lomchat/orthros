@@ -1,8 +1,8 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index 10c0aa2..fff523a 100644
+index 5ce306d..5e64fb8 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
-@@ -23883,7 +23883,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+@@ -23884,7 +23884,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
  +  for (const overlay of overlays) overlay.removeFromParent()
  +}
  diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
@@ -11,7 +11,7 @@ index 10c0aa2..fff523a 100644
  --- a/src/three/graphicsBackendBase.ts
  +++ b/src/three/graphicsBackendBase.ts
  @@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
-@@ -23975,7 +23975,87 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb404930
+@@ -23976,7 +23976,87 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb404930
       async loadGeometryExport(exportData: any) {
         // Import dynamically to avoid circular dependencies
         const { applyWorldGeometryExport } = await import('./worldGeometryExport')
@@ -100,7 +100,7 @@ index 10c0aa2..fff523a 100644
       if (worldRenderer) {
         worldRenderer.destroy()
         worldRenderer = null
-@@ -23986,6 +24066,22 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb404930
+@@ -23987,6 +24067,22 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb404930
       }
     }
   
@@ -1041,7 +1041,7 @@ index 361ec87..5f2f461 100644
              <NoModalFoundProvider />
              <ProxiesList />
 diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
-index 281e870..1e995e1 100644
+index 281e870..3ddaab0 100644
 --- a/src/sounds/musicSystem.ts
 +++ b/src/sounds/musicSystem.ts
 @@ -11,7 +11,7 @@ import { options } from '../optionsStorage'
@@ -1071,7 +1071,7 @@ index 281e870..1e995e1 100644
      const biome = biomeAtCamera(bot)
      const situation: MusicSituation = {
        inWorld: true,
-@@ -178,12 +178,18 @@ const manager = new MusicManager<Track>(player, options.musicFrequency as MusicF
+@@ -178,12 +178,19 @@ const manager = new MusicManager<Track>(player, options.musicFrequency as MusicF
  let lastTick = performance.now()
  /** the dimension of the last tick: another one (a portal, a respawn elsewhere) stops the track, as the game's respawn does */
  let lastDimension: string | undefined
@@ -1084,13 +1084,14 @@ index 281e870..1e995e1 100644
    lastTick = ticks > 1200 ? now : lastTick + ticks * 50
    const { music, volume, canStart, dimension } = currentSituation()
 +  // (a credits roll closed — this one or the End Poem's —: its music stopped if it still plays, the next track after the
-+  // situation's delay — WinScreen.removed: MusicManager.stopPlaying(Musics.CREDITS))
-+  if (creditsMusic && music !== MUSICS.credits && manager.currentMusic?.sound === MUSICS.credits.sound) manager.stopPlaying(music)
++  // credits' own delay plus 5 s — WinScreen.removed: MusicManager.stopPlaying(Musics.CREDITS), the situational music
++  // still the credits' while the screen is removed)
++  if (creditsMusic && music !== MUSICS.credits && manager.currentMusic?.sound === MUSICS.credits.sound) manager.stopPlaying(MUSICS.credits)
 +  creditsMusic = music === MUSICS.credits
    if (dimension !== lastDimension) {
      // (the next track after the new place's delay, plus 5 s; the world joined from the title screen keeps its track)
      if (dimension && lastDimension) manager.stopPlaying(music)
-@@ -200,10 +206,6 @@ subscribeKey(options, 'musicFrequency', frequency => {
+@@ -200,10 +207,6 @@ subscribeKey(options, 'musicFrequency', frequency => {
  subscribeKey(options, 'musicToast', toast => {
    if (toast !== 'pauseMenuAndToast') nowPlaying.toastSince = 0
  })

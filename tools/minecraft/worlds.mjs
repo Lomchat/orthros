@@ -174,6 +174,8 @@ const backupRoom = (w) => {
  */
 async function makeBackup(w, reason) {
   const dir = path.join(w.dir, BACKUPS), name = backupFileName('world'), file = path.join(dir, name), part = `${file}.part`;
+  // (the world's folder must be there: a deleted world's is never made again)
+  if (!fs.existsSync(w.dir)) throw Object.assign(new Error('backup: the world was deleted'), { error: 'none' });
   fs.mkdirSync(dir, { recursive: true });
   const level = readLevel(w), started = Date.now();
   const code = await new Promise((resolve) => {
@@ -426,6 +428,8 @@ function startTurn(w, { others, copy, reason, why, start, failed }) {
     await Promise.all([...others, ...(w.child ? [w] : [])].map((o) => halt(o, o === w ? why : 'its owner plays another world')));
     for (const o of [...others, w]) if (o.child) await new Promise((r) => o.child.once('exit', r));
     if (shuttingDown) return;
+    // (deleted meanwhile: its folder is gone, not made again by its copy or its start)
+    if (worlds.get(w.id) !== w) { failed(); return; }
     // (asked again, the others stopped: worlds of other accounts may have started meanwhile — maxRunning holds)
     const late = room(0);
     if (late) { w.error = late; console.log(`world ${w.id}: not started (${late})`); failed(); return; }

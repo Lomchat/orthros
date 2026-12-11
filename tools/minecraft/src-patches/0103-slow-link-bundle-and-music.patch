@@ -534,7 +534,7 @@ index 0430827..9563d2f 100644
 +// (for checks and debugging, as musicSystem.ts's window.musicManager: what the link was measured at, the loading ahead's state)
 +;(globalThis as any).slowLinkStartup = { linkRate, slowLink, state: () => ({ ahead, worldShown, menuMusicMayStart: menuMusicMayStart() }) }
 diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
-index 1e995e1..0ceb56a 100644
+index 3ddaab0..d58be6f 100644
 --- a/src/sounds/musicSystem.ts
 +++ b/src/sounds/musicSystem.ts
 @@ -10,7 +10,7 @@ import { miscUiState } from '../globalState'
@@ -566,7 +566,7 @@ index 1e995e1..0ceb56a 100644
    }
    try {
      const dimension = bot.game?.dimension as string | undefined
-@@ -195,8 +196,14 @@ setInterval(() => {
+@@ -196,8 +197,14 @@ setInterval(() => {
      if (dimension && lastDimension) manager.stopPlaying(music)
      lastDimension = dimension
    }

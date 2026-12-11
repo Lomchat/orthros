@@ -7072,8 +7072,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     mask: the blend the poem uses only sees its own layers), the logo first; Esc or its end goes back to Credits &
     Attribution. While a credits roll is the screen — this one or the End Poem's — the music is the game's credits
     music (`WinScreen.getBackgroundMusic`, `music.credits`, starting at once as a music that replaces another), and it
-    stops when the roll closes (`WinScreen.removed`: the title screen's music again after its delay) — the End Poem
-    played none before. **Attribution** and **Licenses** open two pages of Mojang's site in the game (through its
+    stops when the roll closes (`WinScreen.removed`: `MusicManager.stopPlaying(Musics.CREDITS)`, the next track after
+    the credits' own delay — none — plus 5 s: the title screen's music 5 s later) — the End Poem played none before.
+    **Attribution** and **Licenses** open two pages of Mojang's site in the game (through its
     "open this link?" screen), about the game's own program: Orthros opens no other site and this program is another,
     so they are screens of this client, lists between the header and the footer as the game's (its list background,
     separators and scroll bar; only the lines in view drawn): Attribution — Minecraft (Mojang Studios, the game's files
@@ -8157,7 +8158,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     the normal size (the movement physics already read it: the player's own box was scaled).
   - **Beams**: a guardian's to the middle of the target's box as it is now (a crouching player's lower); the dragon's
     healing beam 2 above the dragon and the crystal, to the crystal's glass at its own bob (`submitCrystalBeams`, as the
-    crystal's own beam). The tethers free their materials and textures with them.
+    crystal's own beam), on each entity's own clock (`entityNow`, `0095-tick-freeze-and-pause.patch`: the bob and the
+    beam's scroll stop while the game is paused or the level frozen, the glass and the beam's end together). The tethers
+    free their materials and textures with them.
   - **Hovering happy ghasts and what a lead holds** are no longer predicted by the client (mineflayer's entity physics,
     `src/mineflayer/entityPrediction.ts`, moved there from `src/entities.ts`): a happy ghast was drawn fallen to the
     ground, its leads with it, and a boat it lifts sank. The prediction of what the server steers, and the fall of what
@@ -9148,8 +9151,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     (WeatherEffectRenderer.tickRainParticles: around the camera), the music's biome and the lasting sounds' range (the
     player's eyes until the renderer has placed its camera, after a world change too).
   - **Credits music**: while the End Poem shows (`gameEventsState.winScreen`), `music.credits` replaces the track at
-    full volume (WinScreen.getBackgroundMusic); closing it stops it, the next track after the situation's delay
-    (WinScreen.removed).
+    full volume (WinScreen.getBackgroundMusic); closing it stops it as WinScreen.removed does
+    (`stopPlaying(Musics.CREDITS)`: the credits' own delay — none — plus 5 s before the next track).
   - Kept apart from 26.3 on purpose: a source turned down to 0 stops its sounds (26.3 leaves them playing silently, so a
     disc or a track comes back when the slider goes up): stopping spares a slow link a stream nobody hears. The lasting
     sounds that end by themselves (a sound bound to its entity, the sniffer's digging, the underwater additions) end the
@@ -9487,8 +9490,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     start, not before.
   - **Not there**: importing a browser world (its zip upload); the world's icon (the integrated server's screenshot);
     the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le
-    dossier des sauvegardes"); a copy is restored by hand (the world stopped: its `world/` replaced by the zip's); the
-    network is needed (no offline play in these worlds) and every action has the link's latency.
+    dossier des sauvegardes"); a copy is restored by hand, the manager stopped: in the world's folder, its `world/`
+    moved aside (into `backups/`), the zip extracted there (`bsdtar -xf backups/<date>_world.zip`: its entries are
+    `world/…`), then `chown -R --reference=<the world's folder> world backups` — systemd gives the unit's DynamicUser
+    state back to it only when the state folder's own owner differs, so files left root's (`unzip` or Python as root;
+    bsdtar keeps the zip's owners) would stop its server from locking and writing the world, which then fails to start
+    (`failed`, `start`); the network is needed (no offline play in these worlds) and every action has the link's
+    latency.
   - **Check**: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest>
     --account <name> --url <server> [--restart] [--net KB/s] [--distance n] [--terrain]` (an account with no private
     world; its password never on the command line) — no world anywhere: the creation opens by itself; create a creative

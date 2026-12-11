@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index b5fbecf..10c0aa2 100644
+index b5fbecf..5ce306d 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -11546,7 +11546,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
@@ -7,7 +7,7 @@ index b5fbecf..10c0aa2 100644
     }
  diff --git a/src/three/entities.ts b/src/three/entities.ts
 -index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa05597c1839dc 100644
-+index b821d1897a4c4709676891643f85684014e4ff02..bd4c5d7b1d7b5026b02749005ecff90277239588 100644
++index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af5603b493de6 100644
  --- a/src/three/entities.ts
  +++ b/src/three/entities.ts
  @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
@@ -519,7 +519,7 @@ index b5fbecf..10c0aa2 100644
         if (c.name === 'nametag') {
           c.visible = showNameTag
 -@@ -1751,12 +2653,425 @@ export class Entities {
-+@@ -1751,12 +2654,443 @@ export class Entities {
++@@ -1751,12 +2654,444 @@ export class Entities {
       })
     }
   
@@ -540,7 +540,7 @@ index b5fbecf..10c0aa2 100644
  +      return {
  +        id: latest.id,
  +        name: latest.name,
-@@ -13813,10 +13815,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13813,10 +13815,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
  +        height: latest.height ?? 1.8,
  +        crouching: (flags & 0x02) !== 0,
  +        meta: metaOf(latest),
@@ -553,11 +553,12 @@ index b5fbecf..10c0aa2 100644
  +        objectData: latest.objectData,
  +        leashHolderId: latest.leashHolderId,
 ++        burning: !!e.userData._burning,
-++        ageTicks: since === undefined ? undefined : (now - since) / 50,
+++        // (on the entity's own clock, entityNow: the crystal's bob and the beams' scroll stop while it does not tick)
+++        ageTicks: since === undefined ? undefined : (this.entityNow(e.userData) - since) / 50,
  +        object: e
  +      }
  +    }
-@@ -13837,7 +13844,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13837,7 +13845,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
  +        continue
  +      }
  +      involved.push(e)
@@ -566,7 +567,7 @@ index b5fbecf..10c0aa2 100644
  +    if (involved.length === 0) {
  +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
  +      return
-@@ -13862,20 +13869,32 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13862,20 +13870,32 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
  +      const eyeHeight = this.worldRenderer.playerStateReactive.eyeHeight || 1.62
  +      const feet = { x: eye.x, y: eye.y - eyeHeight, z: eye.z }
  +      const firstPerson = !wr.playerStateUtils.isThirdPerson()
@@ -604,7 +605,7 @@ index b5fbecf..10c0aa2 100644
  +      }
  +    })
  +  }
-@@ -13909,7 +13928,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13909,7 +13929,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
  +
  +  private emptyTetherFrame(now: number): TetherFrame {
  +    const wr = this.worldRenderer
@@ -613,70 +614,70 @@ index b5fbecf..10c0aa2 100644
  +  }
  +
  +  addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
-@@ -13917,7 +13936,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13917,7 +13937,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
       const parameters = {
         transparent: true,
         alphaTest: 0.1
 -@@ -1766,7 +3081,8 @@ export class Entities {
-+@@ -1766,7 +3100,8 @@ export class Entities {
++@@ -1766,7 +3101,8 @@ export class Entities {
       }
       const material = new THREE.MeshLambertMaterial(parameters)
   
-@@ -13927,7 +13946,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13927,7 +13947,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
   
       mapMesh.rotation.set(0, Math.PI, 0)
       entityMesh.add(mapMesh)
 -@@ -1776,10 +3092,11 @@ export class Entities {
-+@@ -1776,10 +3111,11 @@ export class Entities {
++@@ -1776,10 +3112,11 @@ export class Entities {
           isInvisible = false
         }
       })
-@@ -13941,7 +13960,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13941,7 +13961,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
       }
       // Apply 90° increment rotation for maps (0-3)
       mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
 -@@ -1795,19 +3112,21 @@ export class Entities {
-+@@ -1795,19 +3131,21 @@ export class Entities {
++@@ -1795,19 +3132,21 @@ export class Entities {
       this.itemFrameMaps[mapNumber].push(mapMesh)
     }
   
-@@ -13971,7 +13990,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -13971,7 +13991,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
       const keyStore = entityMesh.userData as Record<string, unknown>
       const keyName = `${itemName}_key`
       if (keyStore[keyName] === itemKey) return
 -@@ -1822,11 +3141,58 @@ export class Entities {
-+@@ -1822,11 +3160,58 @@ export class Entities {
++@@ -1822,11 +3161,58 @@ export class Entities {
         c.removeFromParent()
         if (c['additionalCleanup']) c['additionalCleanup']()
       }
-@@ -14032,7 +14051,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -14032,7 +14052,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
       if (itemObject?.mesh) {
         let added = false
         entityMesh.traverse(c => {
 -@@ -1914,33 +3280,16 @@ export class Entities {
-+@@ -1914,33 +3299,16 @@ export class Entities {
++@@ -1914,33 +3300,16 @@ export class Entities {
       apply(this.playerEntity)
     }
   
-@@ -14075,7 +14094,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -14075,7 +14095,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
     }
   
     raycastSceneDebug() {
 -@@ -1988,27 +3337,107 @@ export class Entities {
-+@@ -1988,27 +3356,107 @@ export class Entities {
++@@ -1988,27 +3357,107 @@ export class Entities {
     }
   
     private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
-@@ -14196,7 +14215,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+@@ -14196,7 +14216,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
     }
   }
   
 -@@ -2058,103 +3487,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
-+@@ -2058,103 +3506,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3507,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
     return getGeneralEntitiesMetadata(entity, mcData) as any
   }
   
-@@ -16340,41 +16359,36 @@ index 0000000000000000000000000000000000000000..62c835533aa41124944f6542d5ba5142
+@@ -16340,41 +16360,36 @@ index 0000000000000000000000000000000000000000..62c835533aa41124944f6542d5ba5142
  +}
  diff --git a/src/three/entity/entityTethers.ts b/src/three/entity/entityTethers.ts
  new file mode 100644
@@ -730,7 +731,7 @@ index b5fbecf..10c0aa2 100644
  +  object: THREE.Object3D
  +}
  +
-@@ -16386,101 +16400,39 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16386,101 +16401,39 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +  camera: THREE.PerspectiveCamera
  +  /** the local player's eyes (world) */
  +  eye: Vec
@@ -858,7 +859,7 @@ index b5fbecf..10c0aa2 100644
  +
  +/** The guardian's attack duration (Guardian.getAttackDuration: 80 ticks, 60 for an elder). */
  +const attackDuration = (name: string) => (name === 'elder_guardian' ? 60 : 80)
-@@ -16606,21 +16558,34 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16606,21 +16559,34 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +    this.lines.commit(n)
  +  }
  +
@@ -900,7 +901,7 @@ index b5fbecf..10c0aa2 100644
  +      const f = end.x - start.x
  +      const g = end.y - start.y
  +      const h = end.z - start.z
-@@ -16628,17 +16593,14 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16628,17 +16594,14 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +      const half = (0.05 / 2) / horizontal
  +      const dx = h * half
  +      const dz = f * half
@@ -922,7 +923,7 @@ index b5fbecf..10c0aa2 100644
  +        for (const [ox, oy, oz] of [
  +          [-dx, yOffset, dz],
  +          [dx, 0.05 - yOffset, -dz]
-@@ -16647,9 +16609,9 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16647,9 +16610,9 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +          positions[v * 3] = s.x
  +          positions[v * 3 + 1] = s.y
  +          positions[v * 3 + 2] = s.z
@@ -935,7 +936,7 @@ index b5fbecf..10c0aa2 100644
  +          v++
  +        }
  +      }
-@@ -16733,10 +16695,10 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16733,10 +16696,10 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +    const scale = attackTime / duration
  +    const g = attackTime
  +    const h = (g * 0.5) % 1
@@ -950,7 +951,7 @@ index b5fbecf..10c0aa2 100644
  +    const dir = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z)
  +    const length = dir.length() + 1
  +    dir.normalize()
-@@ -16832,10 +16794,11 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16832,10 +16795,11 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +        state.beam.visible = false
  +        continue
  +      }
@@ -966,7 +967,7 @@ index b5fbecf..10c0aa2 100644
  +      updateCrystalBeam(state.beam, from, to, ageTicks)
  +      state.beam.updateMatrix()
  +      state.beam.visible = true
-@@ -16844,22 +16807,34 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+@@ -16844,22 +16808,34 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
  +      if (seen.has(id)) continue
  +      state.beam.removeFromParent()
  +      state.beam.geometry.dispose()
@@ -1007,7 +1008,7 @@ index b5fbecf..10c0aa2 100644
  diff --git a/src/three/entity/humanoidLayers.ts b/src/three/entity/humanoidLayers.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..f2612c772d710a84bdd54d2a39e6764801527d93
-@@ -22202,6 +22177,297 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
+@@ -22202,6 +22178,297 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
  +  mesh.name = 'fallback_box'
  +  return mesh
  +}
