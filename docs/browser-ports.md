@@ -6682,47 +6682,58 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **Display transforms.** An item is placed by its model's `display` for the context (ItemTransform.apply: translation
     in pixels, X then Y then Z turns, scale; the left hand's translation x and Y, Z turns negated), found up the model's
     parents (the nearest that has one; a model naming only the right hand's gives it to the left), in first person (the
-    left hand's mirrored back into the hand scene the renderer mirrors), on the ground (a block a quarter, an item half a
-    block), in item frames and in players' hands in third person (ItemInHandLayer: from the arm, X −90°, Y 180°, (±1, 2,
-    −10) px). The hard-coded "handheld" and "block" transforms of the first person, and the ground's and frames' scales,
-    are gone. The few displays the asset store lost (item/generated, the shield, the conduit, the dragon head, an
-    inventory sprite in their place) are the jar's.
+    left hand's mirrored back into the hand scene the renderer mirrors), on the ground (a block a quarter, an item half
+    a block), in item frames (ItemFrameRenderer: turned by the item's eighths of a turn about +Z — clockwise as seen,
+    the sense a framed map turns —, at half its size, then its `fixed` display) and in players' hands in third person
+    (ItemInHandLayer: from the arm, X −90°, Y 180°, (±1, 2, −10) px). The hard-coded "handheld" and "block" transforms
+    of the first person, and the ground's and frames' scales, are gone. The few displays the asset store lost
+    (item/generated, the shield, the conduit, the dragon head, an inventory sprite in their place) are the jar's.
   - **Special items in 3D** (the item definition's `minecraft:special` and `minecraft:composite`, which mc-assets' patch
     now returns with their base model, transformation and parts): heads and skulls, banners (their base colour), beds
     (head and foot), chests (normal, trapped, ender, copper), shulker boxes (a dyed one: the white box tinted by its
     dye), the conduit, decorated pots and copper golem statues, drawn with the world's block-entity models in the
-    orientation of the game's special renderers; the shield with the game's ShieldModel (plate and handle) in its item
-    space; the trident in hand and raised to throw with the thrown trident's model. The inventory keeps its sprites.
+    orientation the item definition's transformation gives them (a head's X half-turn: its face toward +Z, out of a
+    frame, toward the player in hand — the store's block state rotation 8; a banner's front toward +Z); the shield with
+    the game's ShieldModel (plate and handle) in its item space; the trident in hand and raised to throw with the thrown
+    trident's model. The inventory keeps its sprites.
   - **First-person use poses** (`handUsePose.ts`, the game's switch on ItemUseAnimation): the bow drawn (pull, shake at
     full draw, the scale along the arrow), the crossbow charging (its charge time, 25 ticks less 5 per Quick Charge
     level) and loaded (moved to the centre in the main hand), the trident raised, a blocking item that is not a shield,
-    the brush (each arm's own pose), a bundle's swing, the riptide spin; a spear's raise (SpearAnimations.firstPersonUse,
-    from its `kinetic_weapon` component) and stab (`attack_animation`). The ticks are the item models' (counted from the
-    use's start without the session's cap). The use session's action comes from the item (its consumable component's
-    animation, else the trident, spear, spyglass, goat horn, brush, bundle, a non-shield blocking item; the crossbow's
-    charge time): the movement slowdown applies to them all.
+    the brush (each arm's own pose), a bundle's swing, the riptide spin; a spear's raise
+    (SpearAnimations.firstPersonUse, from its `kinetic_weapon` component) and stab (`attack_animation`). The ticks are
+    the item models' (counted from the use's start without the session's cap). The use session's action comes from the
+    item (its consumable component's animation, else the trident, spear, spyglass, goat horn, brush, bundle, a
+    non-shield blocking item; the crossbow's charge time): the movement slowdown applies to them all.
   - **Worn armour** (HumanoidArmorLayer, EquipmentLayerRenderer): the equipment asset of the piece's `equippable`
     component, else of its material (leather, chainmail, iron, gold, diamond, netherite, copper; the turtle helmet's
-    turtle_scute), its layers from the release's `textures/entity/equipment/humanoid[_leggings]/` — leather dyed
-    (undyed 0xA06540) under its overlay —, and an armour trim over them: `trims/entity/humanoid[_leggings]/<pattern>`
-    recoloured from `trim_palette.png` to the material's palette (its darker one on armour of the same material), the
-    pattern and material from the server's `trim_pattern` and `trim_material` registries (the client's
-    `itemModelContext.ts` keeps both) — composed into one texture per combination (`mobTextures.ts`: a paletted layer).
-    The trims' textures and palettes are mc-assets' (`textures/trims/` in the release, 548 KB, fetched only when a
-    trimmed piece is drawn). Each piece follows the parts it covers (its bones carry the motion of the wearer's: a
-    player's head, body, arms and legs — the chestplate's arms too, and crouching —, a zombie's limbs, an armour stand's
-    pose), at the game's sizes (the outer layer 1.0, the helmet on the head). A head or a block worn on the head
-    (CustomHeadLayer): a skull 1.1875 times its size facing forward, a carved pumpkin or another block at 0.625 of a
-    block by its `head` display.
+    turtle_scute), its layers from the release's `textures/entity/equipment/humanoid[_leggings]/` — leather dyed (undyed
+    0xA06540) under its overlay —, and an armour trim over them: `trims/entity/humanoid[_leggings]/<pattern>` recoloured
+    from `trim_palette.png` to the material's palette (its darker one on armour of the same material), the pattern and
+    material from the server's `trim_pattern` and `trim_material` registries (the client's `itemModelContext.ts` keeps
+    both) — composed into one texture per combination (`mobTextures.ts`: a paletted layer). The trims' textures and
+    palettes are mc-assets' (`textures/trims/entity` and `color_palettes` in the release, 89 files, 10 KB, fetched only
+    when a trimmed piece is drawn). The composed textures are shared and counted: given back when a piece changes or is
+    taken off, or its wearer leaves. Each piece follows the parts it covers (its bones carry the motion of the wearer's:
+    a player's head, body, arms and legs — the chestplate's arms too, and crouching —, a zombie's limbs, an armour
+    stand's pose; only for an entity wearing some), at the game's sizes (HumanoidModel.createArmorMeshSet and
+    createBaseArmorMesh: the outer layer 1.0 — helmet, chestplate and its arms —, the helmet's hat layer 1.5, the boots
+    0.9, the leggings 0.5 and their legs 0.4; the helmet on the head). A head or a block worn on the head
+    (CustomHeadLayer): a skull 1.1875 times its size facing forward, a player head (its skin) at the same size from the
+    neck, a carved pumpkin or another block at 0.625 of a block by its `head` display.
   - **Checked** 2026-12-11 against a scratch vanilla 26.1.2 server (offline, flat, RCON) in headless Chromium (two runs,
     `check-held.mjs`, 7/7, no page error, no request outside the page's origin): in first person a shield (its back,
     then raised), a bow drawn, a crossbow charging and loaded, a trident held and raised, a bed, a banner, a skull, a
     chest, a sword with a shield in the off hand (on the left, raised); its own model in third person in a dyed leather
     tunic, gold-trimmed iron leggings, copper boots, a diamond-trimmed diamond helmet, then a skeleton skull and a
     carved pumpkin on its head, a raised shield in front of the hand; a zombie with a creeper head and armour, an armour
-    stand posed in netherite with an amethyst trim and dyed leggings, item frames (a shield, a sword, a head, a bed) and
-    dropped items (a shield, a bed, a sword, stone). Not seen: the riptide spin, the brush, bundles, goat horns and
-    spears, glints on special items, single player (Space Squid 1.21.4), the multi-threaded renderer.
+    stand posed in netherite with an amethyst trim and dyed leggings, item frames (a shield, a sword, a bed) and dropped
+    items (a shield, a bed, a sword, stone). After the review (`check-fix.mjs` 5/5, `check-map.mjs` 6/6): framed
+    swords and an arrow at ItemRotation 0, 1 and 2 turned clockwise as seen, as the game turns them; framed zombie,
+    creeper and player heads and a skeleton skull showing their face; a zombie head and a player head worn facing
+    forward at the skull's size; a zombie wearing a creeper head, iron leggings and diamond boots; the armour's new
+    sizes. A framed map at rotation 1 is drawn, but the new map was still blank: its turn was compared in the code only
+    (the same +Z sense). Not seen: the riptide spin, the brush, bundles, goat horns and spears, glints on special items,
+    single player (Space Squid 1.21.4), the multi-threaded renderer.
   - **Not done:** patterns on shields and banner items, and a player head's own skin on the item (the default skin);
     the vanilla spears' use pose (the server sends a stack's components only where they differ from its item's: no
     `kinetic_weapon` for a plain spear); mobs' held items (their bedrock models keep the renderer's own placement, a

@@ -102,9 +102,9 @@ about the game that let the client behave as it does, no file of the game:
   client jar's `EntityType`, `0057-f3-debug.patch`);
 - the display transforms of the item models the asset store lost (item/generated, the shield, the conduit, the dragon
   head: the 26.3 client jar's `models/item`), the first-person use poses' constants (`FirstPersonHandsAndItemsRenderer`,
-  `SpearAnimations`), the shield's model (`ShieldModel`) and the armour's sizes (`HumanoidArmorModel`), read in the 26.3
-  client (src-patch held-items-armour; the armour trims' textures and palettes it draws are mc-assets', as the client's
-  dependency ships them).
+  `SpearAnimations`), the shield's model (`ShieldModel`) and the armour's sizes (`HumanoidModel.createArmorMeshSet` and
+  `createBaseArmorMesh`), read in the 26.3 client (src-patch held-items-armour; the armour trims' textures and palettes
+  it draws are mc-assets', as the client's dependency ships them).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
