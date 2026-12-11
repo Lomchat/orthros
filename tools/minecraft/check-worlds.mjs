@@ -8,7 +8,7 @@
 // back from its files — and finds both as it left them. Last, the world deleted and this browser said to keep worlds of
 // its own, Single player shows the list with its two tabs, not the creation, and the browser's tab stays a list. Evidence
 // (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Its browser is French: the client's own
-// buttons are found by their English or their French (releases with the src-patch french-interface show the latter).
+// buttons are found by their English or their French (releases with 0031-french-interface.patch show the latter).
 // Start it through the browser slot guard:
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>
 //     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>]

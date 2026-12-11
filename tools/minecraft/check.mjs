@@ -4,7 +4,7 @@
 // the server then counts them online; a name reserved by the manifest (minecraft.reserved) is refused on the page. The
 // requests the client made outside the site are listed (EXTERNAL): it should need none. The guests' browsers are French
 // (fr-FR): when the release has its interface in the game's French — a language layer of its own (the client's
-// window.translateText, src-patch french-interface: uiLanguage.ts) and the game's French (its config's
+// window.translateText, src-patches/0031-french-interface.patch: uiLanguage.ts) and the game's French (its config's
 // supportedLanguages) —, the first guest's interface must be in it (FRENCH, part of RESULT) — the title screen's buttons,
 // its Options screen, the pause screen —, the game's own texts where it has them (menu.singleplayer "Solo", menu.game
 // "Menu du jeu"…); a release before it is checked without (FRENCH: not in this release). Evidence (screenshots) under
@@ -59,7 +59,7 @@ try {
   const clientFrame = async (page) => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); };
   /**
    * Whether the client in `frame` has its interface in French: a language layer of its own (window.translateText, which
-   * releases before the src-patch french-interface lack) and the game's French among its languages.
+   * releases before 0031-french-interface.patch lack) and the game's French among its languages.
    */
   const frenchInterface = (frame) => frame.evaluate(() => typeof window.translateText === 'function'
     && (window.miscUiState?.appConfig?.supportedLanguages ?? []).some((l) => String(l).startsWith('fr_fr')));

@@ -3,7 +3,7 @@
   "about": "Textual patches of the web client's built files, applied by install-engine.mjs to make an Orthros release (its id in lock.json). Each: the files (glob under app/), a regular expression, its replacement, the number of matches expected in all those files together (else the install stops).",
   "patches": [
     {
-      "why": "An item's lore was written as its raw JSON after its name (items.ts getItemMetadata: customText += JSON.stringify(lore.data), 'todo test'): the name alone now. (The upstream archive's tooltip then shows no lore: a client built from its sources shows the game's whole tooltip, the item-tooltips-names source patch.)",
+      "why": "An item's lore was written as its raw JSON after its name (items.ts getItemMetadata: customText += JSON.stringify(lore.data), 'todo test'): the name alone now. (The upstream archive's tooltip then shows no lore: a client built from its sources shows the game's whole tooltip, src-patches/0033-item-tooltips-names.patch.)",
       "files": "static/js/*.js",
       "find": "([\\w$]+)\\+=\"\\\\n\"\\.concat\\(JSON\\.stringify\\(([\\w$]+)\\.data\\)\\)",
       "replace": "$1+=\"\"",

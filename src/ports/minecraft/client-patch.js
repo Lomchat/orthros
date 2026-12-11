@@ -6,21 +6,21 @@
 //   (?mcVersion=);
 // - a listed server's state, which the client asks of an outside service (api.mcstatus.io): answered from Orthros' own
 //   status of the version's servers (/api/minecraft/<manifest>/status) and of its worlds opened to LAN (…/lan: the
-//   client's Open to LAN, through Orthros since its src-patch open-to-lan); another server is told offline, nothing is
-//   asked outside;
+//   client's Open to LAN, through Orthros since src-patches/0061-open-to-lan.patch); another server is told offline,
+//   nothing is asked outside;
 // - a computer's touch screen: not shown when the computer has a mouse or a touchpad. The client's inventory library
 //   takes any touch capability (navigator.maxTouchPoints, ontouchstart, a coarse primary pointer) for a phone and then
 //   ignores the mouse: nothing could be clicked in the inventory on a laptop with a touch screen (the owner's, 2026-12-10;
 //   reproduced with a touch-capable context). A phone or a tablet — no fine pointer — keeps its touch;
 // - what leads outside, hidden: the main menu's links to its authors' sites, a server's join link (a link to their
 //   site), the pause screen's join-link row (a world shared through their relay and Google's and Cloudflare's STUN —
-//   gone from the client since the open-to-lan src-patch, the rule kept for an older release this server may still
+//   gone from the client since 0061-open-to-lan.patch, the rule kept for an older release this server may still
 //   serve: a manifest not yet switched, a rollback); and the pause screen's buttons on its left, the item id under a
-//   tooltip (the game shows it only with its advanced tooltips — a release built with the item-tooltips-names src-patch
+//   tooltip (the game shows it only with its advanced tooltips — a release built with 0033-item-tooltips-names.patch
 //   draws the game's own tooltip, the rule kept for the older releases the same way);
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
-//   at once). Releases built with the src-patch french-interface do both in the client itself — its interface in the
+//   at once). Releases built with 0031-french-interface.patch do both in the client itself — its interface in the
 //   player's language (uiLanguage.ts), "Connect to server" shown as the game's Multiplayer, the world creation without
 //   its "More options…" —: the renaming and the opening below, which find their English texts, then find none (a French
 //   interface, a release without the toggle) and change nothing; they stay for the releases before it;
@@ -29,7 +29,7 @@
 // - Orthros' parameters of its address (?username=&mcVersion=&b=, play.js) kept across the client's own reloads of its
 //   page: single player's Save and Quit and its death screen's Title Screen strip its address's query
 //   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
-//   (location.search = …) — leaving a server or a private world no longer reloads (src-patch connection-screens) —:
+//   (location.search = …) — leaving a server or a private world no longer reloads (0030-connection-screens.patch) —:
 //   the reloaded client had no name — joining asked for one in a browser prompt, and the gateway refused any other
 //   spelling — and its servers lost the chosen version;
 // - single player played with that name too (the client's localUsername setting, from the address: its default name

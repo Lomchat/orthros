@@ -44,7 +44,7 @@ upstream notices in its `notices/` folder.
 | librw | aap, Orthros' fork [Lomchat/librw](https://github.com/Lomchat/librw) | MIT | Vice City's renderer |
 | minecraft-web-client | [zardoy/minecraft-web-client](https://github.com/zardoy/minecraft-web-client) | MIT | Minecraft (`minecraft`) |
 | minecraft-renderer | [zardoy/minecraft-renderer](https://github.com/zardoy/minecraft-renderer) | MIT | the Minecraft client's renderer (its worker bundles rebuilt with Orthros' patch) |
-| minecraft-data with 26.2 and 26.3 | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) 3.117.0 and the data of its open pull requests #1300, #1301, #1345, #1348 (lantern-eight/minecraft-data, the commit in `tools/minecraft/lock.json` `minecraftData`) | MIT | the Minecraft client's game data (packed by `tools/minecraft/minecraft-data.mjs`) |
+| minecraft-data with 26.2 and 26.3 | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) 3.117.0 and the data of its open pull requests #1300, #1301, #1345, #1348 (lantern-eight/minecraft-data, the commit in `tools/minecraft/lock.json` `minecraftData`), with the changes of #1350, #1353 and #1354 made again by `tools/minecraft/minecraft-data.mjs` | MIT | the Minecraft client's game data (`3.117.0-orthros.1`, packed by `tools/minecraft/minecraft-data.mjs`, kept in `data/engines/src/`; `src-patches/0065-native-26-3.patch`) |
 | The Minecraft client's other dependencies Orthros patches (mineflayer, mineflayer-mouse, minecraft-protocol, prismarine-*, minecraft-inventory, mc-assets, `@zardoy/flying-squid`, `@nxg-org/mineflayer-physics-util`, browserfs…) | the client's `pnpm-lock.yaml` | their own (each package's licence file) | the Minecraft client, its single player |
 | Emscripten ports linked into the builds: SDL2, mpg123; OpenAL Soft headers | | zlib, LGPL-2.1, LGPL-2.0 | the ports' WebAssembly builds |
 
@@ -62,28 +62,51 @@ against the digests of `tools/minecraft/lock.json`, and keep it on the machine t
 
 | What | From (`lock.json` `client.…` / `server`) | Where it goes | Who gets it |
 |---|---|---|---|
-| The game's sounds: `sounds.json` and the `.ogg` files of 26.1, and the files of the older client versions offered that 26.1 lacks | the versions' asset indexes and objects (`sounds`), `tools/minecraft/sounds.mjs install` | `data/engines/minecraft-sounds-26.1/` | served by the Orthros server to the players of a Minecraft version |
+| The game's sounds: `sounds.json` and the `.ogg` files of the pack's version (26.1 for `minecraft-sounds-26.1`; 26.3 for `minecraft-sounds-26.3`, with the `sounds.json` of 26.2 and 26.1 for their own maps), and the files of the older client versions offered that it lacks; the sound map made from them (events, variants, the subtitle keys of the closed captions) | the versions' asset indexes and objects (`sounds`), `tools/minecraft/sounds.mjs install` | `data/engines/minecraft-sounds-26.1/`, `data/engines/minecraft-sounds-26.3/` (the files an installed pack has linked from it); the map in a client release's `sounds.js` | served by the Orthros server to the players of a Minecraft version |
 | Language files (`fr_fr.json` of 26.1 and 26.3), with the English texts of ViaBackwards' `translation-mappings.json` (ViaBackwards, GPL-3.0, the servers' plugin) mapped back to their keys | the versions' asset indexes and objects (`languages`), `tools/minecraft/lang.mjs` | a client release's `app/lang/` | served to its players |
 | The bitmap fonts of text components (`font/alt.json`, `font/illageralt.json`, `font/include/space.json`, `textures/font/ascii_sga.png`, `textures/font/asciillager.png`); the win screen's texts (`texts/end.txt`, the End Poem by Julian Gough, which he dedicated to the public domain (CC0) in 2022; `texts/postcredits.txt`; `texts/credits.json`, the game's credits) | the 26.1 client jar, or 26.3's (`vanillaAssets`), `tools/minecraft/install-engine.mjs` with `vanilla-assets.mjs` | a client release's `app/vanilla-assets/` | served to its players |
-| Entity models: model layers (the elder guardian's among them, for its curse), keyframe animations, paintings' sizes | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json`, bundled into a client release | served to its players |
+| Entity models: model layers (the elder guardian's among them, for its curse; the mobs' variant and baby models and the babies' armour; 26.3's sulfur cube and cushion), keyframe animations, paintings' sizes | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json`, bundled into a client release | served to its players |
 | The dedicated server `server.jar` 26.1.2 and the libraries it bundles (closed source) | piston-data (`server`), `tools/minecraft/install-server.mjs` | `data/engines/minecraft-server-26.1.2/` | run on the Orthros machine for the private worlds (`tools/minecraft/worlds.mjs`), each world's `eula.txt` accepting the EULA; never served |
 
 The client's own build also reads a client jar for its worldgen data (its upstream's build step, kept in the build's
 cache). The textures, default player skins, map decoration sprites and the Mojangles font that the client bundles come
 with the client and its dependencies (mc-assets, the client's sources), as its upstream ships them.
-`tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099): the
-renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and biome
-definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
-server's reports), the potions' effects, the mob effects' colours and the items with a default enchantment glint (the
-26.1.2 server's registries and item components reports, its `MobEffects`), the lightmap's constants, the blocks' sound types (each block's sound events, volume and pitch, and
-the block tags its steps read: `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, from the 26.1.2 server
-jar, `lock.json` `client.blockSounds`), the particle engine's numbers (each particle type's sprite list, from the 26.1
-client's `particles/*.json`; lifetimes, motions, sizes and colours of its particle classes; the ambient particles of
-the Nether's biomes), the dyes' sign text and pattern colours and the default font's character advances (read from the 26.3 client jar's glyph sheets, for the signs' line widths), the models' poses and animations (the formulas and constants of their `setupAnim` and their renderers' `setupRotations`, read in the 26.3 client), the entity types' eye heights of the hitboxes (F3 + B: the 26.1 client jar's `EntityType`) — facts about the game that let the client behave as it does, no file of the game (the particle
-textures are mc-assets' atlas, as the client's dependency ships it).
-Some re-implement in the client's own TypeScript the behaviour of the game's classes, read in the 26.1
-client jar: the chat screen's command line (CommandSuggestions, SuggestionsList, ChatScreen, ClientSuggestionProvider,
-EntitySelectorParser; the chat-completion src-patch).
+`tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099) — facts
+about the game that let the client behave as it does, no file of the game:
+
+- the renderer's biome colours, computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and
+  biome definitions and the 26.3 server's biomes (`0022-mesher-liquids-tints.patch`);
+- the map colours, items' default rarities and enchantment tags (the 26.1 server's reports), the lightmap's constants
+  (r4's patches);
+- the potions' effects, the mob effects' colours and the items with a default enchantment glint (the 26.1.2 server's
+  registries and item components reports, its `MobEffects`: `0038-icon-glint-tints.patch`);
+- the items' defaults shown in tooltips and their component counts, the potions' effects, the effects' categories and
+  attribute modifiers, the attributes' sentiments, the dyes' firework colours and the renamed language keys
+  (`lang/deprecated.json`), generated from the 26.1.2 server's reports and registries by
+  `tools/minecraft/item-tooltip-data.mjs` with `DumpItemTooltipData.java` (`0033-item-tooltips-names.patch`);
+- the blocks' sound types (each block's sound events, volume and pitch, and the block tags its steps read), generated
+  from the 26.1.2 server jar by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
+  `client.blockSounds` (`0028-gameplay-sounds.patch`);
+- the level events' sounds, volumes and pitches (the 26.1 client's `LevelEventHandler`:
+  `0041-level-events-explosions.patch`);
+- the particle engine's numbers: each particle type's sprite list (the 26.1 client's `particles/*.json`), the
+  lifetimes, motions, sizes and colours of its particle classes, the ambient particles of the Nether's biomes
+  (`0037-particles.patch`; the particle textures are mc-assets' atlas, as the client's dependency ships it);
+- the statistics' tables (the custom statistics and their formatters, the blocks and items whose counterpart has another
+  name), read from the 26.1.2 server by `tools/minecraft/StatsRegistry.java` (`0049-advancements-stats.patch`);
+- the dyes' sign text and pattern colours and the default font's character advances, read from the 26.3 client jar's
+  glyph sheets for the signs' line widths (`0050-signs-banners.patch`);
+- the entities' shadow radii (the 26.3 client's renderer registrations: `0051-entity-render-details.patch`), the models'
+  poses and animations (the formulas and constants of their `setupAnim` and their renderers' `setupRotations`, read in
+  the 26.3 client: `0052-animations-poses.patch`), the entity types' eye heights of the hitboxes (F3 + B: the 26.1
+  client jar's `EntityType`, `0057-f3-debug.patch`).
+
+The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
+behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
+follows: docs/browser-ports.md, "Minecraft ports") — for instance the chat screen's command line (CommandSuggestions,
+SuggestionsList, ChatScreen, ClientSuggestionProvider, EntitySelectorParser: `0055-chat-completion.patch`), the
+trading screen's prices (MerchantOffer: `0025-villager-trading.patch`) or the survival rules of the single player
+(FoodData, ServerPlayer, ServerExplosion…: `0063-squid-survival-basics.patch`).
 
 ## Files under other terms
 
@@ -97,8 +120,8 @@ the upstream code they quote in their context lines stays under its own licence.
 | `tools/goldsrc/patches/hl-arsenal/` | The Half-Life Arsenal's weapons and events are ported from the Half-Life 1 SDK: those parts are © Valve Corporation, under the Half-Life 1 SDK License ([LICENSES/HalfLife1-SDK.txt](LICENSES/HalfLife1-SDK.txt)), which allows modified Valve games and the SDK's modifications to be distributed only for free. |
 | `tools/re3/patches/revc-orthros-vext-*.patch` | Code and files of **Vice Extended**, a modification of reVC by **Cowboy69** ([Cowboy-69/gta-extended](https://github.com/Cowboy-69/gta-extended), as published in [x87/gta-extended-2025](https://github.com/x87/gta-extended-2025)), and of its reVC port by **AltronMaxX** ([AltronMaxX/reVC](https://github.com/AltronMaxX/reVC)). Vice Extended has no licence file; its author lets it be reused with credit and asks that derived work stays open. Those parts remain their authors'. Each patch adds its own credits (`notices/ViceExtended-*.md` in the engine's tree and release). |
 | Binary game files carried by `tools/re3/patches/` (under `gamefiles/`) | `anim/orthros_para.ifp`: six parachute animations of Grand Theft Auto: San Andreas (© Rockstar North), as **ZAZ** converted them for Vice City in his "Vice City Parachute Mod"; its free-fall animations are Orthros' own (`tools/re3/anims/para.py`). `anim/orthros_move.ifp`, `anim/orthros_vext.ifp`: Vice Extended's animations. `models/radio.txd`: Vice Extended's radio station logos, re-encoded (`tools/re3/vext/radio_icons.py`). The headlight texture added to `models/particle.txd`: Vice Extended's. The other files are Orthros' own, made by the scripts of `tools/re3/` (`anim/orthros_jetpack.ifp`, `models/keyicons.txd` — its labels drawn with DejaVu Sans Bold, Bitstream Vera / DejaVu fonts licence —, `models/weaponsights.txd`, `models/orthros_vext.txd`). |
-| The patch of @nxg-org/mineflayer-physics-util carried by `tools/minecraft/src-patches/0017-movement-physics.patch` (`patches/@nxg-org__mineflayer-physics-util@1.9.10.patch`) | GPL-3.0 ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)), the licence of @nxg-org/mineflayer-physics-util, which it modifies. |
-| `src/react/commandTree.ts`, added to the Minecraft client by the chat-completion src-patch (`tools/minecraft/src-patches/*-chat-completion.patch`) | Its parser and suggestion code (StringReader, SuggestionsBuilder, Suggestions.create/merge, CommandDispatcher.parseNodes, getCompletionSuggestions and getSmartUsage, CommandContextBuilder.findSuggestionContext) is ported from **Brigadier** ([Mojang/brigadier](https://github.com/Mojang/brigadier)), Copyright (c) Microsoft Corporation, under the MIT licence: "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE." |
+| The patch of @nxg-org/mineflayer-physics-util carried by `tools/minecraft/src-patches/0017-movement-physics.patch` (`patches/@nxg-org__mineflayer-physics-util@1.9.10.patch`), with the changes `0035-vehicles-26-1.patch` and `0060-world-border-collisions.patch` add to it | GPL-3.0 ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)), the licence of @nxg-org/mineflayer-physics-util, which it modifies. |
+| `src/react/commandTree.ts`, added to the Minecraft client by `tools/minecraft/src-patches/0055-chat-completion.patch` | Its parser and suggestion code (StringReader, SuggestionsBuilder, Suggestions.create/merge, CommandDispatcher.parseNodes, getCompletionSuggestions and getSmartUsage, CommandContextBuilder.findSuggestionContext) is ported from **Brigadier** ([Mojang/brigadier](https://github.com/Mojang/brigadier)), Copyright (c) Microsoft Corporation, under the MIT licence: "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE." |
 | `tools/goldsrc/assets/pokemon/` | Orthros' own code (AGPL), which models Pokémon characters; the characters and their names belong to Nintendo, Creatures and GAME FREAK. |
 
 The mods a release's recipe installs (`tools/re3/mods/*.json`, `tools/goldsrc/`) are not in this repository: each

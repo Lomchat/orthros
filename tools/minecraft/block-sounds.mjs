@@ -3,7 +3,7 @@
 // hits, falls: their sound events, volume and pitch, and the block tags the game's step and fall sounds read), read
 // from the vanilla server of tools/minecraft/lock.json `server` (installed by install-server.mjs: Mojang's own jar,
 // its registries built by its own bootstrap) by DumpBlockSounds.java. Generated once per game version and kept in the
-// client's patch (src-patches, gameplay-sounds: src/sounds/blockSounds.json), checked by the SHA-256 of lock.json
+// client's patch (src-patches/0028-gameplay-sounds.patch: src/sounds/blockSounds.json), checked by the SHA-256 of lock.json
 // `client.blockSounds` — no player's browser fetches anything, a build needs no jar.
 //
 //   node tools/minecraft/block-sounds.mjs --out <file> [--engines-dir <dir>]   writes the table, checks it against the lock

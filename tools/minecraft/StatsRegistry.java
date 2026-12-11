@@ -1,6 +1,6 @@
 // The statistics' tables of a game version, read from Mojang's own server (the one the private worlds run:
 // data/engines/minecraft-server-<version>, release.json's class path), for the web client's Statistics screen
-// (src/statsRegistry.ts of the advancements-stats src-patch): the custom statistics in their registry order (their ids
+// (src/statsRegistry.ts of src-patches/0049-advancements-stats.patch): the custom statistics in their registry order (their ids
 // on the wire, minecraft:custom_stat) with the formatter each uses (StatFormatter), and the blocks and items whose
 // counterpart has another name (Block#asItem, BlockItem#getBlock) — what the screen's Items tab reads.
 //   s=data/engines/minecraft-server-26.1.2

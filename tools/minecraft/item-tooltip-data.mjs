@@ -2,7 +2,7 @@
 // The tables the web client's item tooltips and names need from the game itself (docs/browser-ports.md, "Minecraft
 // ports", "Item tooltips"), read from the official server Orthros installs for the private worlds (lock.json server:
 // data/engines/<id>/, its release.json class path), written as the client's src/react/inventory/itemTooltipData.ts
-// (part of the item-tooltips-names source patch):
+// (part of src-patches/0033-item-tooltips-names.patch):
 // - each item's default components that its tooltip shows (the game never sends an item's defaults): attribute
 //   modifiers (a sword's attack damage and speed, armour points…), a music disc's song, a rocket's flight duration, a
 //   beehive's bees and honey, a potion's empty contents and duration scale, a goat horn's instrument…; and how many
