@@ -5360,7 +5360,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   Indicator, Chunk Fade); Music & Sounds (Master Volume, the ten other sources, Device, Closed Captions, Directional
   Audio, Music Frequency, Music Toast); Controls (Mouse Settings..., Key Binds..., Sneak, Sprint, Attack/Destroy, Use
   Item/Place Block, Auto-Jump, Sprint Window) and Mouse Settings (Sensitivity, Scroll Sensitivity, Discrete Scrolling,
-  Invert Mouse X/Y); Chat Settings (the game's seventeen but Save Unsent Chats); Skin Customization; Accessibility
+  Invert Mouse X/Y); Chat Settings (the game's eighteen, Save Unsent Chats last); Skin Customization; Accessibility
   Settings (Narrator and Controls..., Closed Captions, Menu Background Blur, Text Background Opacity, Chat Text Opacity,
   Line Spacing, Chat Delay, View Bobbing, Distortion Effects, FOV Effects and Darkness Pulsing — their sliders the
   value's square root, as the game's —, Damage Tilt, Hide Sky Flashes, Panorama Scroll Speed, Hide Splash Texts,
@@ -5704,8 +5704,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   the build before them at night) and three openings drawn on one preview canvas. Unit test `src/windowTypes.test.ts`
   (vitest: the mount window shapes 26.1 to 1.20.4, the crafter's and lectern's ranges). Not done: the nautilus screen
   was not opened in a browser; mount windows of 1.8-1.13 (`EntityHorse` in open_window) keep the library's horse layout;
-  a written book's `change_page` click events (its name and author/generation tooltip lines: "Item tooltips and names");
-  the lectern and crafter in the client's single player (Space Squid has no logic for them).
+  a written book's name and author/generation tooltip lines ("Item tooltips and names"); the lectern and crafter in the
+  client's single player (Space Squid has no logic for them). A book's `change_page` links: "Chat and books details".
 - **The hotbar and the slots' overlays** as the game draws them (`src-patches/0039-hotbar-slot-overlays.patch`,
   2026-12-11, read in the 26.3 client jar's code: `Hud`, `GuiGraphicsExtractor`, `ItemCooldowns`, `BundleItem`,
   `BundleContents`, `ClientBundleTooltip`, `BundleMouseActions`, `ClientPacketListener`):
@@ -6049,11 +6049,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   for the player's language). Drawn (`src/react/MessageFormatted.tsx`, `textGlyphs.tsx`, `TextHoverTooltip.tsx`): the
   named colours as their sRGB values with vanilla's quarter-colour shadow, bold as a second copy one pixel right,
   obfuscated text cycling random glyphs of the same width, hover tooltips in vanilla's box at the pointer (show_text;
-  show_item's name in its rarity's colour, enchantments, lore — its own tooltip beside the inventory's; show_entity not
-  shown, as in the game without advanced tooltips; gone when the chat closes), `run_command` sent as the player's
-  version does it (1.21.6+: a signed command — msg, me, say… — offered for the chat instead, vanilla's commands that
-  need a permission level asked first; 1.19.1–1.21.5: only a value with its `/`, a signed command refused; before: the
-  value as if typed in the chat), `open_url` (http/https only) after vanilla's link confirmation, shift-click inserting
+  show_item's name in its rarity's colour, enchantments, lore — its own tooltip beside the inventory's; show_entity
+  only with the advanced tooltips, F3 + H: "Chat and books details"; gone when the chat closes), `run_command` sent as
+  the player's version does it (1.21.6+: a signed command — msg, me, say… — offered for the chat instead, a command the
+  game cannot read or that needs elevated permissions asked first, read with the server's command tree as
+  `ClientPacketListener.verifyCommand` reads it; 1.19.1–1.21.5: only a value with its `/`, a command with a message
+  argument refused; before: the value as if typed in the chat), `open_url` (http/https only) after vanilla's link confirmation, shift-click inserting
   an `insertion`; those screens' texts in the player's language, vanilla's en_us for a key its version lacks. The reader
   stops at 32 Ki characters or 65 536 components (an argument repeated at every level would double the work at each).
   The bitmap fonts a component can name (`minecraft:alt`, the enchanting table's galactic alphabet;
@@ -6079,8 +6080,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     own included, as the game on a server that cannot sign; none for the player's own in single player or a private
     world — Space Squid sends it back as a server message, `<name> text`: the client files that one as the player's
     own), a disguised one "Server message. Cannot be reported.", the server's and the client's own "Server message.";
-    and the game's notice on joining a server that does not enforce secure chat ("Chat messages can't be verified",
-    once a connection, not in the player's own worlds);
+    and the game's system toast on joining a server that does not enforce secure chat ("Chat messages can't be
+    verified", 10 s, once a connection, not in the player's own worlds: "Chat and books details");
   - the game's Chat Settings in Options > Chat Settings, in its order and with its texts' keys: Chat (Shown /
     Commands Only / Hidden: in the client information, so the server sends no player chat; the client also drops what
     the setting hides — Space Squid ignores it — and keeps the player's lines it hides from being sent, with the game's
@@ -6101,9 +6102,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     the centre, the subtitle 2× below it, the action bar at the text's size 72 above the bottom;
   - elsewhere: the narrator (its module, Ctrl+B and the Chat Settings row: "The Key Binds screen"), Hide Matched Names
     ("Social Interactions"), the tab list's header and footer ("The tab list and the scoreboards"), "Now Playing" itself
-    (the jukebox's level event: "Level events, jukeboxes and explosions"); not done: Save Unsent Chats; the restricted
-    chat's notice opens Options rather than the game's restrictions screen, and a line the setting refuses is told in
-    the chat (the game keeps its screen open and shows it under the input).
+    (the jukebox's level event: "Level events, jukeboxes and explosions"), Save Unsent Chats and a line the setting
+    refuses ("Chat and books details"); not done: the restricted chat's notice opens Options rather than the game's
+    restrictions screen.
 - **The chat's command line** is the game's (`src-patches/0055-chat-completion.patch`, 2026-12-11; read in the 26.1
   client jar's CommandSuggestions, SuggestionsList, ClientSuggestionProvider and ChatScreen, and Brigadier 1.3.10). The
   server's command tree (`declare_commands`) is parsed on the client as the game's CommandDispatcher parses it
@@ -6135,9 +6136,61 @@ no account of the game's publisher — single player (a signed-in player's priva
   node-minecraft-protocol decodes it (`extraNodeData.suggestionType`): the plugins' commands (Bukkit's `args`) and the
   game's custom ones (`/function`, bossbar ids, `/tag … remove`) ask the server. Brigadier's parser code is ported under
   its MIT licence (NOTICE.md). The client's `/pos` and `/mesherlog` are single player only: on a server every command is
-  the server's. Not done: `hide_message` (FC2M2 never sends it), the Command Suggestions switch in the chat settings,
-  entity tags and block/item tags in local suggestions (the server's answer is not asked for them), block entities' `{`
-  after a block id.
+  the server's. The server's tags (block, item, entity type and registry tags: "Chat and books details") are suggested
+  where the game suggests them. Not done: block entities' `{` after a block id or a block tag.
+- **Chat and books details** (`src-patches/00NN-chat-and-books-leftovers.patch`, 2026-12-11; read in the 26.3 client
+  jar with `javap`: `ChatComponent` and its `Draft` and `ChatMethod`, `ChatScreen`, `Options`, `ChatOptionsScreen`,
+  `CommandSuggestions`, `ClientPacketListener`, `BookViewScreen`, `SystemToast`, `HoverEvent`, `GuiGraphicsExtractor`,
+  `BlockStateParser`, `ComponentPredicateParser`, `EntitySelectorOptions`, `SharedSuggestionProvider`):
+  - **Save Unsent Chats** (`src/chatDraft.ts`; the last row of Chat Settings, off by default as the game's,
+    `options.chat.drafts`): with it on, the line left when the chat is closed by Esc is kept, and the chat opens on it
+    next time — Open Chat on any draft, Open Command only on a command's (else on `/`) —, grey and italic until edited,
+    Backspace clearing it whole; a line sent, a blank line, or Esc with the option off drops it; a chat closed any other
+    way (another screen, death, the bed's wake-up, a disconnection) keeps its line whatever the option, as the game's
+    `ExitReason.INTERRUPTED`; a screen opened over the chat (a click's confirmation) gives it back as it was. Restoring a
+    draft only fills the input: nothing is sent. Enter on an empty line closes the chat, as the game's.
+  - **A line the Chat setting refuses** (Commands Only: chat lines and commands with a message argument — `/msg`, `/me`,
+    `/say`…; Hidden: commands too) gets the game's red line under the input, after the usage
+    (`chat_screen.messages_not_allowed`, `chat_screen.commands_not_allowed`), and Enter does nothing
+    (`CommandSuggestions.hasAllowedInput`): no red line in the chat once it has closed.
+  - **The server's tags in the command line** (its `tags` packet, kept by `src/debugScreen.ts`), where the game's client
+    suggests them: a block predicate's `#minecraft:logs` beside the blocks, then `[` after a tag whose blocks have
+    properties; an item predicate's `#` and `*` beside the items, the item tags after `#`, `[` after one; a registry's
+    `#…` beside its elements (`resource_or_tag`: `/locate biome`); a selector's `type=` `#…` and `!#…`. A tag the server
+    did not send is the game's error (`arguments.block.tag.unknown`, `arguments.item.tag.unknown`,
+    `argument.resource_tag.not_found`). Compared with a vanilla 26.3 server's own answers (`tab_complete`, the same
+    Brigadier code) on twelve lines (`/clear @s #`, `/execute if block ~ ~ ~ #minecraft:lo`, `/locate biome #`,
+    `/kill @e[type=`…): identical.
+  - **A clicked `run_command`** (1.21.6+) is read as `ClientPacketListener.verifyCommand` reads it, with the server's
+    command tree, twice — as the game's client may (restricted nodes included), then without the nodes the server marks
+    restricted (`allows_restricted`) nor selectors: a command that cannot be read asks first
+    (`multiplayer.confirm_command.parse_errors`), one with a message argument is offered for the chat
+    (`signature_required`), one that needs elevated permissions asks (`permissions_required`), the rest runs at once;
+    without a tree (Space Squid) the command's name decides as before. 1.19.1–1.21.5: a command with a message argument
+    (from the tree) is refused.
+  - **show_entity hovers** with the advanced tooltips (F3 + H), as the game's `EntityTooltipInfo`: the entity's name, then
+    "Type: …" (`gui.entity_tooltip.type`, the type's name in the player's language), then its UUID; none without them.
+  - **A written book's links** (`BookViewScreen.handleClickEvent`): `change_page` turns to its page (clamped; a lectern
+    asks the server for it, button 100 + page), `run_command` closes the book (a lectern's window too) and runs as
+    above, a suggested command does nothing there, the others act as in the chat. A pre-1.20.5 page that is a JSON
+    number, boolean or null shows as its text, as Component.Serializer leaves it.
+  - **The game's system toast** (`src/react/SystemToast.tsx`, 26.3's `SystemToast`: the title yellow, the message white,
+    lines of 200 pixels, as wide as the widest (160 at least) plus 30, 20 plus 12 a line high, the `toast/system` sprite
+    nine-sliced, shown its id's time from its last change) for the unverified-chat notice (10 s). Toasts added before
+    the toast stack was there (by the in-game interface's first effects) now show at once (`Toasts.tsx`).
+  - A closed chat's line starts its fade exactly 9 s after it came: the CSS animation's start is set on the page's
+    timeline, not left to the next recalculation of the styles a frame later.
+  - Checked in a browser against a scratch vanilla 26.3 server (two runs, `tools/with-browser-slot.sh`): the draft kept
+    by Esc and restored grey by T, cleared by Backspace, a command's restored by /, dropped after Enter and by Esc with
+    the option off; Commands Only's line under the input, Enter leaving the chat open, a `/msg` refused too; `#` and `*`
+    first after `/clear @s `; the toast drawn (late before the stack fix). Checked without a browser: the tags'
+    suggestions and the command checks on the server's real tree (a Node run of `commandTree.ts` against the server's
+    answers), the show_entity lines (a scratch vitest). Not checked in a browser: the toast at the join after the fix, the
+    tags in the page (the tag store is now read when asked: read when the module loaded, it was empty), the show_entity
+    tooltip, a clicked command's confirmation and the book's links. Unit test: `src/react/commandTree.test.ts` (a
+    clicked command checked as `verifyCommand` checks it, an item predicate's tags).
+  - Not done: block entities' `{` after a block tag; the narrator's toasts (`src/narrator.ts`) and the resource pack
+    download's toast (`ServerPackPrompt.tsx`, a 160 × 32 copy of its own) could use the system toast module.
 - **The tab list and the scoreboards** as the game's (`src-patches/0056-tab-list-scoreboard.patch`, 2026-12-11; checked
   against the 26.3 client's `PlayerTabOverlay`, `Hud` and `ClientPacketListener`, the classes read with `javap`). The
   list (Tab): the players the server lists (`update_listed`), 80 at most, in the game's order (list order high first,
