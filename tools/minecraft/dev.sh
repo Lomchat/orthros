@@ -219,6 +219,8 @@ PY
         # (an install: under the build lock)
         exec 8>/tmp/orthros-heavy-build.lock; flock 8
         baseline_lock
+        # (the install reads the client's minecraft-data from vendor/, which only a build put there before)
+        mc_minecraft_data "$tree" > /dev/null
         if ! ORTHROS_DEP_DIR=$edit mc_container "$tree" dep-commit install > "$dir/dep-patch.log" 2>&1; then
           tail -40 "$dir/dep-patch.log" >&2; echo "dep-patch failed: $dir/dep-patch.log (the copy is kept)" >&2; exit 1
         fi
