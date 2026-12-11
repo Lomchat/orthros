@@ -4945,10 +4945,28 @@ no account of the game's publisher — single player (a signed-in player's priva
   acknowledgement (`block_changed_ack`), when the block takes the server's state if it differs — a use the server refused
   (spawn protection, reach, a plugin) rolls back — and the player goes back where it stood if that block now holds it
   (not after a teleport); a prediction no acknowledgement ends in 10 s is ended as if acknowledged (a server that never
-  sends one). Space Squid now acknowledges `use_item_on` and `use_item` as the game's server does, a door's halves sent
-  first (its dependency patch; it acknowledged digs only, so its predicted blocks would have kept their state). Its unit
-  test: the store (an acknowledgement ends its own actions only, with the server's last state; a block predicted twice
-  keeps its first server state; no move back after a teleport).
+  sends one). The bucket in the hand is filled or emptied at once too (`ItemUtils.createFilledResult`; one of a stack:
+  the stack less one; in creative it stays), so a held click alternates as the server does. Space Squid now acknowledges
+  `use_item_on` and `use_item` as the game's server does, a door's halves sent first (its dependency patch; it
+  acknowledged digs only, so its predicted blocks would have kept their state). Its unit test: the store (an
+  acknowledgement ends its own actions only, with the server's last state; a block predicted twice keeps its first
+  server state; no move back after a teleport). Checked 2026-12-11 in a browser on a scratch vanilla 26.3 server (dev
+  server, RCON for the scene, two guests, B an operator): A opening an oak door, pressing a stone button, stripping an
+  oak log with an iron axe, filling a bucket at a water source — each shown before the server's update came (0.15 to
+  0.45 s before it in the headless page), its sound played by A's client (`block.wooden_door.open`,
+  `block.stone_button.click_on`, `item.axe.strip`, `item.bucket.fill`), none of them sent to A by the server, each sent
+  once to B; the log stripped with its axis kept; a door inside spawn protection opened at once, then closed again at
+  the acknowledgement. The water bucket emptied on the ground showed its water and sound at once, but the check's click
+  lasted two uses and the second, with the bucket still full on the client, played the emptying again where the server
+  filled the bucket — hence the hand's bucket now changed at once, checked by a unit run of the predictions (fill, the
+  hand's water bucket, empty, the hand's bucket; a door's two halves; a log's axis; a hoe on a block's bottom face
+  passing), not again in a browser. Space Squid (in memory, the tree's patched package, as `squid-check.mjs` joins it):
+  a door's `use_item_on` sent its two halves, then its acknowledgement; `use_item` acknowledged. Not checked in a
+  browser: Space Squid, a 26.1 server (the table's transformers), the Nether's boiling water, fire. Not done: the
+  candles' smoke when put out, a lever's state (as in the game, the server's), the transformers' `update_from_neighbors`
+  (their properties copied, as the game's tables give them), the client-side states the game also predicts for sweet
+  berries and glow berries picked, a respawn anchor charged and redstone dust toggled, a seed's or a powder snow's block
+  shown before the server's (their sound is), the honeycomb's sound split assumed from 26.3 (no 26.2 jar read).
 - **Combat** plays as vanilla's client does (`src-patches/0018-combat-feel.patch`, 2026-12-10): the attack strength
   (`src/mineflayer/attackStrength.ts`, `combat.ts`: 20 / the `attack_speed` attribute the server syncs with the held
   item's modifiers — a sword 12.5 ticks —, restarted by an attack, a swing at air and another item in the hand; none
