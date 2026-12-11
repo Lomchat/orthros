@@ -91,7 +91,8 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * preciseMouseInput: without it a move under 4 ms after the last one was dropped, which the releases built with
  * Orthros' controls patch never do), the game's sign editor on every sign, always the plain one (the client's markdown
  * editor for operators asked the server for its commands at each sign and wrote pre-1.20 Text1-4 with /data merge)
- * (settings the client applies from its config only when forced). The game's
+ * (settings the client applies from its config only when forced), no client mods (its mods page and Options row: mods
+ * are scripts fetched from other sites). The game's
  * languages its release has (`supportedLanguages` of its own config.json, written at its install:
  * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js).
  */
@@ -101,7 +102,7 @@ export function clientConfig(version, manifest, shipped = {}) {
   return {
     version: 1, defaultProxy: '', defaultProxies: [], mapsProvider: '', skinTexturesProxy: '', p2pRelayServer: '',
     promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
-    allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
+    allowAutoConnect: false, pauseLinks: [], showModsButton: false, rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
