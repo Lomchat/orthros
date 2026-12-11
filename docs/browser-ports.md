@@ -6672,6 +6672,63 @@ no account of the game's publisher — single player (a signed-in player's priva
   it is typed (it changes when the server answers), Mojangles' few glyphs wider than the game's (f, k, l, space: a full
   line looks a little wider; what fits is the game's), a sign texture already drawn keeping its language when the player
   switches it.
+- **Held items and worn armour** as the game draws them (src-patch held-items-armour, 2026-12-11: minecraft-renderer's
+  `lib/itemDisplay.ts`, `lib/specialItemSpec.ts`, `lib/itemUseAnimation.ts`, `three/specialItems.ts`,
+  `three/handUsePose.ts`, `three/entity/armorLayers.ts` and hooks in `entities.ts`, `holdingBlock.ts`, `appShared.ts`,
+  `lib/items.ts`, `liveItems.ts`, `mobTextures.ts`, `EntityMesh.ts`; mc-assets' item definitions resolver; the client's
+  `src/mineflayer/useItemAction.ts`; read in the 26.3 client jar: FirstPersonHandsAndItemsRenderer, ItemTransform,
+  ItemTransforms, ItemUseAnimation, SpearAnimations, ItemInHandLayer, CustomHeadLayer, EquipmentLayerRenderer and the
+  jar's item models).
+  - **Display transforms.** An item is placed by its model's `display` for the context (ItemTransform.apply: translation
+    in pixels, X then Y then Z turns, scale; the left hand's translation x and Y, Z turns negated), found up the model's
+    parents (the nearest that has one; a model naming only the right hand's gives it to the left), in first person (the
+    left hand's mirrored back into the hand scene the renderer mirrors), on the ground (a block a quarter, an item half a
+    block), in item frames and in players' hands in third person (ItemInHandLayer: from the arm, X −90°, Y 180°, (±1, 2,
+    −10) px). The hard-coded "handheld" and "block" transforms of the first person, and the ground's and frames' scales,
+    are gone. The few displays the asset store lost (item/generated, the shield, the conduit, the dragon head, an
+    inventory sprite in their place) are the jar's.
+  - **Special items in 3D** (the item definition's `minecraft:special` and `minecraft:composite`, which mc-assets' patch
+    now returns with their base model, transformation and parts): heads and skulls, banners (their base colour), beds
+    (head and foot), chests (normal, trapped, ender, copper), shulker boxes (a dyed one: the white box tinted by its
+    dye), the conduit, decorated pots and copper golem statues, drawn with the world's block-entity models in the
+    orientation of the game's special renderers; the shield with the game's ShieldModel (plate and handle) in its item
+    space; the trident in hand and raised to throw with the thrown trident's model. The inventory keeps its sprites.
+  - **First-person use poses** (`handUsePose.ts`, the game's switch on ItemUseAnimation): the bow drawn (pull, shake at
+    full draw, the scale along the arrow), the crossbow charging (its charge time, 25 ticks less 5 per Quick Charge
+    level) and loaded (moved to the centre in the main hand), the trident raised, a blocking item that is not a shield,
+    the brush (each arm's own pose), a bundle's swing, the riptide spin; a spear's raise (SpearAnimations.firstPersonUse,
+    from its `kinetic_weapon` component) and stab (`attack_animation`). The ticks are the item models' (counted from the
+    use's start without the session's cap). The use session's action comes from the item (its consumable component's
+    animation, else the trident, spear, spyglass, goat horn, brush, bundle, a non-shield blocking item; the crossbow's
+    charge time): the movement slowdown applies to them all.
+  - **Worn armour** (HumanoidArmorLayer, EquipmentLayerRenderer): the equipment asset of the piece's `equippable`
+    component, else of its material (leather, chainmail, iron, gold, diamond, netherite, copper; the turtle helmet's
+    turtle_scute), its layers from the release's `textures/entity/equipment/humanoid[_leggings]/` — leather dyed
+    (undyed 0xA06540) under its overlay —, and an armour trim over them: `trims/entity/humanoid[_leggings]/<pattern>`
+    recoloured from `trim_palette.png` to the material's palette (its darker one on armour of the same material), the
+    pattern and material from the server's `trim_pattern` and `trim_material` registries (the client's
+    `itemModelContext.ts` keeps both) — composed into one texture per combination (`mobTextures.ts`: a paletted layer).
+    The trims' textures and palettes are mc-assets' (`textures/trims/` in the release, 548 KB, fetched only when a
+    trimmed piece is drawn). Each piece follows the parts it covers (its bones carry the motion of the wearer's: a
+    player's head, body, arms and legs — the chestplate's arms too, and crouching —, a zombie's limbs, an armour stand's
+    pose), at the game's sizes (the outer layer 1.0, the helmet on the head). A head or a block worn on the head
+    (CustomHeadLayer): a skull 1.1875 times its size facing forward, a carved pumpkin or another block at 0.625 of a
+    block by its `head` display.
+  - **Checked** 2026-12-11 against a scratch vanilla 26.1.2 server (offline, flat, RCON) in headless Chromium (two runs,
+    `check-held.mjs`, 7/7, no page error, no request outside the page's origin): in first person a shield (its back,
+    then raised), a bow drawn, a crossbow charging and loaded, a trident held and raised, a bed, a banner, a skull, a
+    chest, a sword with a shield in the off hand (on the left, raised); its own model in third person in a dyed leather
+    tunic, gold-trimmed iron leggings, copper boots, a diamond-trimmed diamond helmet, then a skeleton skull and a
+    carved pumpkin on its head, a raised shield in front of the hand; a zombie with a creeper head and armour, an armour
+    stand posed in netherite with an amethyst trim and dyed leggings, item frames (a shield, a sword, a head, a bed) and
+    dropped items (a shield, a bed, a sword, stone). Not seen: the riptide spin, the brush, bundles, goat horns and
+    spears, glints on special items, single player (Space Squid 1.21.4), the multi-threaded renderer.
+  - **Not done:** patterns on shields and banner items, and a player head's own skin on the item (the default skin);
+    the vanilla spears' use pose (the server sends a stack's components only where they differ from its item's: no
+    `kinetic_weapon` for a plain spear); mobs' held items (their bedrock models keep the renderer's own placement, a
+    special item flat); horses' armour and saddles and wolves' armour on the renderer's horse and wolf models, a
+    strider's saddle (pigs' and camels' saddles, the happy ghast's harness and llamas' carpets are drawn: "Entity
+    models", "Mob variants"); the legacy hand renderer.
 - **Players' skins** as the game draws them (`src-patches/0023-player-skins.patch`, with its minecraft-renderer change):
   a profile without a skin of its own — everyone on an offline-mode server such as FC2M2 — gets the game's default skin
   of its UUID (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of
