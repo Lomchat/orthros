@@ -6,8 +6,11 @@
 // while the ingredients last, a drag shares a stack), closing gives the cursor and the grid back, shift-click, number
 // keys, F, a double click, Q and Ctrl+Q, a click outside the window, a chest without duplication, a crafting table (a
 // pattern at the top of its grid), a 64 stack and a worn pickaxe picked up whole, more than 100 entities, the pause (no
-// tick, deadlines moved on), and the inventory after the world is saved and loaded again. It fails on a tree without
-// Orthros' patch of Space Squid.
+// tick, deadlines moved on), and the inventory after the world is saved and loaded again. Then survival in a Normal world:
+// sprinting drains the food bar and a full one heals, eating bread, a potion of regeneration
+// and a poisonous one, a death (the death message, the inventory on the ground, nothing kept) and keep_inventory, the
+// rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
+// stands, a chest spills), air under water. It fails on a tree without Orthros' patch of Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
@@ -59,20 +62,22 @@ class LocalServer extends EventEmitter {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** `promise`, or a failure after `ms` */
+const within = (promise, what, ms = 5000) => Promise.race([promise, sleep(ms).then(() => { throw new Error(`timed out: ${what}`); })]);
 const until = async (what, test, ms = 5000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (await test()) return; await sleep(20); }
   throw new Error(`timed out: ${what}`);
 };
 
-/** The local server on `worldFolder` (superflat, survival), and the bot joined. */
-async function start(worldFolder) {
+/** The local server on `worldFolder` (superflat, survival; `options` over these), and the bot joined. */
+async function start(worldFolder, options = {}) {
   window.serverDataChannel = {};
   const serv = createMCServer({
     'online-mode': false, version: VERSION, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
     'everybody-op': true, generation: { name: 'superflat', options: {} }, 'view-distance': 1, kickTimeout: 10000,
     plugins: {}, pluginsFolder: false, modpe: false, keepAlive: false, logging: false, savingInterval: false,
-    startingPearls: false, Server: LocalServer,
+    startingPearls: false, Server: LocalServer, ...options,
   });
   serv.looseProtocolMode = true;
   if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));
@@ -268,6 +273,161 @@ async function main() {
   ({ serv, bot, player, stop } = await start(world));
   await settle();
   assert.equal(contents(), before, 'the inventory is the same after the world is loaded again');
+  await stop();
+  await survival();
+}
+
+/** Survival in a Normal world: hunger, food, potions, an explosion, death, rules, weather, time. */
+async function survival() {
+  const world = path.join(scratch, 'survival');
+  let { serv, bot, player, stop } = await start(world, { difficulty: 2 });
+  const nbt = req('prismarine-nbt');
+  const Item = serv.PrismarineItem;
+  const id = (name) => serv.mcData.itemsByName[name].id;
+  const inv = () => player.inventory;
+  const settle = () => sleep(150);
+  // (what the client was told, as the game's translation keys)
+  const said = [];
+  bot._client.on('system_chat', (p) => said.push(p.content?.type ? nbt.simplify(p.content) : p.content));
+  const lastSaid = (key) => said.findLast((c) => c?.translate === key);
+  const command = async (text) => { bot._client.write('chat_command', { command: text }); await settle(); };
+  const respawn = () => bot._client.write('client_command', { actionId: 0, payload: 0 });
+  const effect = (name) => player.effects[serv.mcData.effectsByName[name].id];
+
+  // ---- hunger: sprinting costs 0.1 a metre, past 4 a point of food once saturation is gone; a full bar heals
+  assert.equal(serv.difficulty, 2);
+  assert.deepEqual([player.food, player.foodSaturation], [20, 5], 'a new player: 20 food, 5 saturation');
+  player.foodSaturation = 0;
+  const from = player.position.clone();
+  bot._client.write('entity_action', { entityId: player.id, actionId: 3, jumpBoost: 0 });
+  // (onGround only in the 1.21.2+ flags, as a serialized packet — a LAN guest's — has it)
+  for (let i = 1; i <= 45; i++) bot._client.write('position', { x: from.x + i * 0.9, y: from.y, z: from.z, flags: { onGround: true, hasHorizontalCollision: false } });
+  await until('a point of food gone after 40 m of sprinting', () => player.food === 19);
+  await until('the client sees it', () => bot.food === 19);
+  bot._client.write('entity_action', { entityId: player.id, actionId: 4, jumpBoost: 0 });
+  player.food = 20;
+  player.foodSaturation = 5;
+  player.updateHealth(10);
+  await until('a full food bar heals', () => player.health > 10 && bot.health > 10, 3000);
+  await until('healing costs saturation', () => player.foodSaturation < 5);
+
+  // ---- eating: 1.6 s, the food and saturation of the item, one eaten
+  player.food = 10;
+  player.foodSaturation = 0;
+  inv().updateSlot(36, new Item(id('bread'), 2));
+  await settle();
+  const finished = new Promise((resolve) => bot._client.on('entity_status', (p) => { if (p.entityId === player.id && p.entityStatus === 9) resolve(); }));
+  const started = Date.now();
+  bot._client.write('use_item', { hand: 0, sequence: 0, rotation: { x: 0, y: 0 } });
+  await within(finished, "the end of eating (entity event 9)");
+  assert.ok(Date.now() - started >= 1400, 'eating takes 32 ticks');
+  assert.deepEqual([player.food, player.foodSaturation, inv().slots[36]?.count], [15, 6, 1], 'bread: 5 food, 6 saturation, one eaten');
+
+  // ---- a potion of regeneration (potion_contents id 31): its effect, the bottle back; poison never kills
+  const potion = new Item(id('potion'), 1);
+  potion.components.push({ type: 'potion_contents', data: { potionId: 31, customEffects: [] } });
+  potion.componentMap.set('potion_contents', potion.components.at(-1));
+  inv().updateSlot(36, potion);
+  await settle();
+  bot._client.write('use_item', { hand: 0, sequence: 0, rotation: { x: 0, y: 0 } });
+  await until('the potion drunk', () => effect('Regeneration') && inv().slots[36]?.name === 'glass_bottle', 3000);
+  assert.equal(effect('Regeneration').duration > 800, true, 'regeneration for 45 s');
+  await command('effect clear @s');
+  assert.ok(!effect('Regeneration') && lastSaid('commands.effect.clear.everything.success.single'), '/effect clear');
+  player.updateHealth(2);
+  await command('effect give @s minecraft:poison 3');
+  assert.ok(lastSaid('commands.effect.give.success.single'), '/effect give, the game\'s syntax');
+  await until('poison down to half a heart', () => player.health === 1, 3000);
+  await sleep(1300);
+  assert.equal(player.health, 1, 'poison never kills');
+  await command('effect clear @s');
+
+  // ---- an explosion: obsidian stands, stone does not, a chest spills its items
+  const w = player.world;
+  const at = player.position.floored().offset(8, 0, 0);
+  await serv.setBlockType(w, at.offset(1, 0, 0), serv.mcData.blocksByName.obsidian.id);
+  await serv.setBlockType(w, at.offset(0, 0, 1), serv.mcData.blocksByName.stone.id);
+  // (a dry chest: a waterlogged one holds, as in the game — its water's resistance)
+  await serv.setBlock(w, at.offset(-1, 0, 0), serv.PrismarineBlock.fromProperties('chest', { facing: 'north', type: 'single', waterlogged: false }, 0).stateId);
+  await serv.containers.setSlot(w, at.offset(-1, 0, 0), 'chest', 27, 0, new Item(id('diamond'), 3));
+  const boom = new Promise((resolve) => bot._client.once('explosion', resolve));
+  await serv.explode(w, at.offset(0.5, 0.5, 0.5), 3);
+  await within(boom, "the explosion packet");
+  assert.equal((await w.getBlock(at.offset(1, 0, 0))).name, 'obsidian', 'obsidian resists');
+  assert.equal((await w.getBlock(at.offset(0, 0, 1))).name, 'air', 'stone is blown up');
+  assert.equal((await w.getBlock(at.offset(-1, 0, 0))).name, 'air', 'the chest is blown up');
+  const thrown = (name) => Object.values(serv.entities).filter((e) => e.name === 'item' && e.item?.name === name);
+  assert.equal(thrown('diamond').reduce((a, e) => a + e.item.count, 0), 3, 'and its items spill');
+  for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+
+  // ---- breath: eyes under water lose air (the client's bubbles), out of the water it comes back
+  const head = player.position.floored().offset(0, 1, 0);
+  await serv.setBlockType(w, head, serv.mcData.blocksByName.water.id);
+  await until('air lost with the eyes under water', () => player.air < 285 && bot.oxygenLevel < 20, 3000);
+  await serv.setBlockType(w, head, 0);
+  await until('air back out of the water', () => player.air === 300, 3000);
+
+  // ---- death: the game's message, the inventory on the ground, the experience as orbs; a respawn starts afresh
+  inv().updateSlot(36, new Item(id('diamond'), 5));
+  inv().updateSlot(10, new Item(id('dirt'), 32));
+  player.setXp(160);
+  await settle();
+  const died = new Promise((resolve) => bot._client.once('death_combat_event', resolve));
+  await command('kill');
+  const message = nbt.simplify((await within(died, "the death message")).message);
+  assert.equal(message.translate, 'death.attack.genericKill', 'the death screen\'s message');
+  assert.ok(lastSaid('death.attack.genericKill'), 'and in the chat');
+  assert.ok(inv().slots.every((s) => !s), 'nothing kept');
+  assert.deepEqual([thrown('diamond')[0]?.item.count, thrown('dirt')[0]?.item.count], [5, 32], 'the inventory on the ground');
+  const orbs = Object.values(serv.entities).filter((e) => e.name === 'experience_orb');
+  assert.equal(orbs.reduce((a, o) => a + o.xpValue, 0), Math.min(player.level * 7, 100), 'experience left as orbs (7 a level, 100 at most)');
+  for (const e of Object.values(serv.entities)) if (e.name === 'item' || e.name === 'experience_orb') e.destroy();
+  player.food = 3;
+  respawn();
+  await until('respawned', () => player.health === 20 && !player.dead);
+  assert.deepEqual([player.food, player.xp], [20, 0], 'a respawn: full food, no experience');
+
+  // ---- keep_inventory, typed rules
+  await command('gamerule keep_inventory true');
+  assert.deepEqual(lastSaid('commands.gamerule.set')?.with?.map((a) => a.text ?? a), ['keep_inventory', 'true'], '/gamerule answers with the 26.x id');
+  await command('gamerule keepInventory 7');
+  assert.ok(lastSaid('parsing.bool.invalid'), 'a rule\'s value is typed');
+  await command('gamerule random_tick_speed 5');
+  assert.equal(serv.gameRule('randomTickSpeed'), 5, 'a whole number rule (its old name too)');
+  inv().updateSlot(36, new Item(id('emerald'), 3));
+  await settle();
+  await command('kill');
+  await until('dead', () => player.dead);
+  assert.equal(inv().slots[36]?.count, 3, 'keep_inventory: the inventory is kept');
+  respawn();
+  await until('respawned', () => !player.dead);
+
+  // ---- rain, the day count
+  await command('weather rain');
+  assert.ok(lastSaid('commands.weather.set.rain'));
+  await until('rain on the client (/weather rain starts rain)', () => bot.isRaining, 3000);
+  await command('time set 1000');
+  await command('time add 1d');
+  assert.equal(serv.time, 25000, 'the day time does not wrap');
+  await until('the moon of the next day', () => bot.time.day === 1 && bot.time.moonPhase === 1, 3000);
+
+  // ---- saved, loaded again: the rules typed, the day stopped then going on again (doDaylightCycle was read backwards,
+  // then a second copy of it kept the day still once the rule was set again), food kept
+  await command('gamerule advance_time false');
+  player.food = 13;
+  await serv.writeLevelDat();
+  await serv.savePlayersSingleplayer();
+  await stop();
+  await sleep(300);
+  ({ serv, bot, player, stop } = await start(world, { difficulty: 0 }));
+  await settle();
+  assert.equal(serv.difficulty, 2, 'the world\'s difficulty, saved');
+  assert.deepEqual([serv.gameRule('keep_inventory'), serv.gameRule('random_tick_speed'), serv.gameRule('advance_time')], [true, 5, false], 'the rules, typed');
+  assert.ok(serv.time >= 25000 && serv.weather.raining, 'the day count and the rain, saved');
+  const t = serv.time;
+  await command('gamerule advance_time true');
+  await until('the day goes on once the rule is set again', () => serv.time > t, 2500);
+  assert.equal(player.food, 13, 'the food level, saved');
   await stop();
 }
 
