@@ -94,7 +94,11 @@ about the game that let the client behave as it does, no file of the game:
   `0041-level-events-explosions.patch`);
 - the particle engine's numbers: each particle type's sprite list (the 26.1 client's `particles/*.json`), the
   lifetimes, motions, sizes and colours of its particle classes, the ambient particles of the Nether's biomes
-  (`0037-particles.patch`; the particle textures are mc-assets' atlas, as the client's dependency ships it);
+  (`0037-particles.patch`; the particle textures are mc-assets' atlas, as the client's dependency ships it); the blocks'
+  and fluids' `animateTick` of the 26.3 client (chances, offsets, particle types, the flammable blocks of
+  `FireBlock.bootStrap`, the `impermeable` tag, the leaves' falling particles per kind, the 26.3 poplar leaves' and
+  sulfur bubbles' providers, the block marker) and its `ClientLevel.tickWeatherEffects` Particles rule (the src-patch of
+  the particles-ambient-and-options package);
 - the statistics' tables (the custom statistics and their formatters, the blocks and items whose counterpart has another
   name), read from the 26.1.2 server by `tools/minecraft/StatsRegistry.java` (`0049-advancements-stats.patch`);
 - the creative inventory's tabs (each tab's place, name key and icon, its items in order with the data components the
