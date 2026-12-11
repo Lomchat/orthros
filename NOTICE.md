@@ -110,7 +110,12 @@ about the game that let the client behave as it does, no file of the game:
   ShulkerBoxBlockEntity, BellBlockEntity and BellModel, DecoratedPotBlockEntity and EnchantingTableBlockEntity), the
   beacon's beam (BeaconBlockEntity, BeaconRenderer) and its colours (the dyes' `DyeColor.getTextureDiffuseColor`), and the
   end portal's and end gateway's starfield: the 26.3 client's `rendertype_end_portal` shader (its layers' colours, scales
-  and transforms) ported to WebGL 2 (the block-entity-animations patch, numbered at its integration).
+  and transforms) ported to WebGL 2 (the block-entity-animations patch, numbered at its integration);
+- the display transforms of the item models the asset store lost (item/generated, the shield, the conduit, the dragon
+  head: the 26.3 client jar's `models/item`), the first-person use poses' constants (`FirstPersonHandsAndItemsRenderer`,
+  `SpearAnimations`), the shield's model (`ShieldModel`) and the armour's sizes (`HumanoidModel.createArmorMeshSet` and
+  `createBaseArmorMesh`), read in the 26.3 client (src-patch held-items-armour; the armour trims' textures and palettes
+  it draws are mc-assets', as the client's dependency ships them).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
