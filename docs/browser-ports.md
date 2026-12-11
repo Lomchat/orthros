@@ -5365,8 +5365,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   Line Spacing, Chat Delay, View Bobbing, Distortion Effects, FOV Effects and Darkness Pulsing — their sliders the
   value's square root, as the game's —, Damage Tilt, Hide Sky Flashes, Panorama Scroll Speed, Hide Splash Texts,
   Narrator Hotkey); Online (Allow Server Listings: the client information's `allowsListing`, which the client always
-  sent true — now the player's in the configuration phase's client information, minecraft-protocol's `clientSettings`,
-  and in play's, put in the bot's settings once mineflayer's plugins have loaded, before its login sends them). Left
+  sent true — now the player's, in the configuration phase's client information and in play's at each change: below,
+  "The connection's own packets"). Left
   out, the browser doing it or the client having none: VSync, Reduce fps when, Fullscreen Resolution, Exclusive
   Fullscreen, Graphics API, the graphics Preset, Biome Blend, Chunk Builder, Simulation Distance, Mipmap Levels, Entity
   Distance, Cloud Distance, See-Through Leaves, Improved Transparency, Texture Filtering, Show Autosave Indicator, High
@@ -6227,12 +6227,19 @@ no account of the game's publisher — single player (a signed-in player's priva
   and minecraft-protocol's patch). **Cookies** (`store_cookie`, 5 KiB at most as the game's codec reads them — more ends
   the connection with its "Network Protocol Error"; `cookie_request` in the login, configuration and play states) kept
   for the connection and the one a transfer opens, nowhere else. **Transfers** (`/transfer`): to a server of the version
-  only (its address, or its `public` name and port, from `status`), the page reloading to join it as the client's own
-  Reconnect does (a second connection in the same page lost the in-game interface), with the game's TRANSFER intention
-  and the cookies — the gateway lets that opening through under the players' names check, the target accepts it only
-  with `accepts-transfers=true` —; any other host ends the connection with the game's "Connection failed while
-  transferring to the server" and Orthros' reason (mineflayer's `velocity.js` no longer leaves the player frozen: the
-  connection ends). **Server links** (`server_links`): the pause menu's "Server Links..." (the `minecraft:server_links`
+  (its address, or its `public` name and port, from `status`; joined with the server list's client version) or to one
+  of the player's own private worlds (its address, `w-<id>.<manifest>`: started first, as its Play button does), followed
+  in the same page as the game follows them (ClientCommonPacketListenerImpl.handleTransfer: the session left as its
+  Disconnect leaves it, no screen of its own, the game's connecting screen at once with the menus it came from under it
+  — where its Cancel goes back; since `src-patches/00NN-connection-and-settings-packets.patch`: the page reloaded before,
+  a second connection in the same page having lost the in-game interface until "Joining and leaving" fixed that), with
+  the game's TRANSFER intention and the cookies — the gateway lets that opening through under the players' names check
+  (a private world for its owner only, as any join), the target accepts it only with `accepts-transfers=true` (FC2M2
+  and the private worlds' servers: false, so today a transfer ends on the target's "This server does not accept
+  transfers") —; any other host ends the connection with the game's "Connection failed while transferring to the
+  server" and Orthros' reason (mineflayer's `velocity.js` no longer leaves the player frozen: the connection ends). Not
+  carried as the game's TransferState carries them: the players seen and the "Chat messages can't be verified" notice
+  already shown (it shows again after a transfer). **Server links** (`server_links`): the pause menu's "Server Links..." (the `minecraft:server_links`
   dialog), each link opened after the game's link confirmation, and the disconnect screen's "Report To Server" after a
   protocol error (its bug report link). **Dialogs** (`show_dialog` in configuration and play, a `minecraft:dialog`
   registry id or the dialog itself; `clear_dialog`; the registry's `quick_actions` and `pause_screen_additions` tags):
@@ -6575,6 +6582,61 @@ no account of the game's publisher — single player (a signed-in player's priva
   Background on: the client's silent sound keeps the browser from slowing the tab's timers; server connections only, not
   single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the client dropped those over 2
   MiB). No "Loading world chunks" toast by default (Options > Client Settings... > Loading Messages).
+- **The connection's own packets** as the game's (`src-patches/00NN-connection-and-settings-packets.patch`, 2026-12-11,
+  read in the 26.3 client and server jars: ClientHandshakePacketListenerImpl.handleLoginFinished,
+  Options.buildPlayerInformation, ClientPacketListener's clientLoaded and notifyPlayerLoaded, LocalPlayer.tick,
+  ServerGamePacketListenerImpl's client load timer; the client's `src/clientInformation.ts` and `src/playerLoaded.ts`,
+  the dependency patches of mineflayer, minecraft-protocol, minecraft-renderer and mcraft-fun-mineflayer). The login's
+  configuration phase opens with the game's
+  brand (`vanilla`), then its client information from the player's options: language (`fr_fr`), render distance, Chat
+  and Colors, the skin parts shown, main hand, text filtering (off: an account's, which this client's players have
+  not), Allow Server Listings and Particles. It carried minecraft-protocol's defaults (`en_us`, 10 chunks, every chat
+  message, all particles…) and mineflayer sent the brand and the player's values again at the play phase's login, its
+  language `en_US`: neither is sent in play now, nor again when a server configures the connection anew; in play the
+  client information goes at each change of one of those options (the game's Options.broadcastOptions). Before 1.20.2,
+  which has no configuration phase, both go at the login as the game then sent them; the browser's own world (Space
+  Squid reads only play's) still gets the client information at the login. **`player_loaded`** (from 1.21.4) is sent
+  when the level loading screen closes — after the world's login and after every respawn (death, portal, dimension
+  change), as the game's ClientPacketListener does — instead of at the first health packet, before any terrain was
+  there. The server ignores the player's moves, actions and attacks until it comes and nothing hurts them, at most 60
+  ticks after the login or the respawn (its own fallback: the player is not left invulnerable longer than with the
+  game, and no longer vulnerable on a loading screen). Until then the player does not tick, as the game's local
+  player: its physics are held (mineflayer's `physicsEnabled`, given back at the close, or 31 s after the login or
+  the respawn whatever the screens do — the game's tracker timeout), so the client moves nothing the server would
+  ignore. The client's single-player loading screen no longer shows its English "No progress for N s" line and its
+  Reconnect (the game has none): a stall is told in the console. A session's connect options are dropped when it is
+  cleaned up, so a status shown before the next connection (a private world's "Preparing spawn area") looks as it
+  does before the first. **What a session leaves behind** is released when it ends, the page playing several without
+  reloading: each world left stayed in memory for good — its renderer (light cache, meshes' buffers, textures), its
+  view and the bot with its columns —, held by the renderer's entities' listeners on the page's resources manager, its
+  reactive subscriptions to the page's rendering config and player state (now ended with it, whoever subscribed:
+  `untilDestroyed`), its debug overlay's 200 ms timer, the document renderer's resize listener, `window.world`, the
+  render distance limit's subscription (each world's held the one before it), the client's watch of the options for
+  the world view, the viewer connector of each bot (mcraft-fun-mineflayer, its own dependency patch: a stats timer every
+  second and an exit hook), and the debug registries `window.debugEntityMetadata` (the player's own entity holds the
+  bot) and `window.holdingBlock`. Found in two heap snapshots of the browser check below (after the first leave, and
+  after two more Disconnect / rejoin cycles): the heap after a forced GC grew 4.4 MB a cycle (81.8, 87.0, 91.0, 95.0
+  MB) and the array buffers besides (the left worlds' light caches and meshes: 28 MB more over the two cycles), four
+  world renderers and 649 world columns alive with no world shown. Those snapshots read again without the retainers
+  removed (each fix modelled on the snapshot's graph: `heapwhatif.mjs` in the package's scratch): 144 → 114 MB
+  reachable after the first leave and 183 → 122 MB after the two cycles, array buffers 57 → 6 MB, no world renderer or
+  view left; what stays is at most the last bot or two with their columns until the next session (the client's
+  movement guards keep the last one, `controls.ts`; V8's descriptor array shared by the page's event emitters keeps an
+  accessor of mineflayer-mouse's with its bot). Also: a section dispatch queued before the leave no longer throws (a
+  renderer destroyed meanwhile has no workers: "Cannot read properties of undefined (reading 'postMessage')" when
+  leaving a world 2 s after it showed), the hurt animation's listener is registered once for the page (it was added
+  again each session), the server integration's connection is not kept past its end, and a transfer's connection
+  carries the "Chat messages can't be verified" notice already shown (the game's TransferState.seenInsecureChatWarning).
+  Checked 2026-12-11 in a browser (dev server, SwiftShader, two runs, the packets read in the page) on a scratch vanilla
+  26.3 server, a French browser at render distance 5: configuration `custom_payload minecraft:brand "vanilla"`, then
+  `settings {locale: fr_fr, viewDistance: 5, chatFlags: 0, chatColors: true, skinParts: 127, mainHand: 1,
+  enableTextFiltering: false, enableServerListing: true, particleStatus: all}`, no settings or brand written in play;
+  `player_loaded` once at the join, 1.8 s after the first health, in the same task as the loading screen's close (the
+  page's main thread then busy 0.8 s drawing the game's interface), once after `/kill` and a respawn, at the terrain
+  screen's close (12.893 s against 12.903 s); a `/transfer` to the server's public name followed in the same page,
+  TRANSFER intention, version 26.3; `lastConnectOptions` null after leaving. The fixes of what a session leaves behind
+  came after those runs (the package's two browser runs used): checked on the snapshots, a unit test
+  (`playerLoaded.test.ts`: the physics given back, one `player_loaded`) and the build, not in a browser.
 - **The multiplayer screen** as the game's (`src-patches/0077-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
   client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
   ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,
@@ -7485,7 +7547,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   proxy (`isLoadableTextureUrl`, checked again by the texture loader) — the URL a server or a plugin puts in a profile
   is never fetched from elsewhere, and the profile shows its default skin instead. The game's Skin Customization screen
   is a section of the settings' Content tab (Skin Customization, the game's English as the rest of the settings: Cape,
-  Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information at login and at each change,
+  Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information as the connection opens
+  (its configuration phase: "The connection's own packets") and at each change,
   applied to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the
   other players' come from their entity data (`player_mode_customisation`, `player_main_hand`: hidden layers, the held
   item and the swing on the main hand's side).
@@ -8160,8 +8223,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   refusal ("This name is not yours…", in the page's language) and the server sees nothing. A transfer's connection (the
   game's TRANSFER intention, 3: a server's `transfer` packet sent the client to another server) is a login all the same,
   under the same check; the client follows a transfer only to a server of its version (its address or its `public`
-  name and port, from `status`), any other host refused with the game's "Connection failed while transferring to the
-  server", and the target accepts it only with `accepts-transfers=true` (FC2M2: false). A guest's name moves to their
+  name and port, from `status`) or one of the player's private worlds, any other host refused with the game's
+  "Connection failed while transferring to the server", and the target accepts it only with `accepts-transfers=true`
+  (FC2M2: false). A guest's name moves to their
   account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a server
   directly with a regular game client (its port opened to the internet) are not covered: the owner chose to keep it open
   as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare relays
