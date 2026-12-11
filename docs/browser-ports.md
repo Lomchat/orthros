@@ -6284,14 +6284,21 @@ no account of the game's publisher — single player (a signed-in player's priva
   `remove_resource_pack` takes one (or all) out of use; leaving the server takes them all. Answers per pack UUID,
   mineflayer's automatic acceptance in the configuration phase off (`bot.manualResourcePackReplies`, its patch: the
   server holds the configuration until the player answers). **No request to another site**: a server's pack is fetched
-  from this site only — its own address, or Orthros' copy of a pack the manifest declares (`servers[].resourcePacks: [{
+  from this site's pack route only (with the player's session, the route being the version's; no redirection followed)
+  — an address of that route, `/ports/minecraft/<manifest>/packs/<sha1>.zip`, or Orthros' copy of a pack the manifest
+  declares (since wave 4 `outside-requests-hardening`, no other address of this site: its routes are not packs, some act,
+  one redirects to Google) (`servers[].resourcePacks: [{
   url, sha1 }]`, the address the server sends, e.g. server.properties `resource-pack`, and its SHA-1): `minecraftPacks`
   (minecraft.js) fetches it once, checks its SHA-1, keeps it in `--minecraft-packs` (default
   `<learn>/../minecraft-packs`: `/var/lib/orthros/minecraft-packs` live, the service's state directory
   `/var/lib/private/orthros/`, in its backups — at most the packs the manifests declare —; a `<sha1>.zip` put there by
   hand is checked, never fetched) and serves it at `/ports/minecraft/<manifest>/packs/<sha1>.zip` (cached for good, the
   library's access rules as every port path), `config.json` telling the client (`serverResourcePacks`); an undeclared
-  hash is not found (nobody's proxy) and any other address fails its download unasked. FC2M2 sends no pack today.
+  hash is not found (nobody's proxy) and any other address fails its download unasked. FC2M2 sends no pack today. A
+  pack's `sounds.json` names files of the packs in use only, as the game reads it (`packSoundFile` in the client's
+  `src/sounds/soundsMap.ts`: a resource location, `assets/<namespace>/sounds/<path>.ogg`; the client played a name
+  starting with http:// or https:// straight from that address): an entry that names no file a pack can hold is none —
+  the event's other entries, none left nothing when it replaces the game's event, else the game's sound.
   `dev.sh serve` takes `ORTHROS_MC_SERVER_PACKS` (a JSON list for the first server). Check (scratch, 2026-12-11): a
   vanilla 26.1.2 server with a required pack, the client on 26.1 — the question declined (connection left with the
   game's message), accepted (ACCEPTED, DOWNLOADED, SUCCESSFULLY_LOADED, the pack on top), rejoined (Enabled: no
@@ -7018,7 +7025,7 @@ no account of the game's publisher — single player (a signed-in player's priva
     charges, the bamboo raft and chest raft, the chest of chest boats.
   - **Older models with the right texture**: the bogged (the stray's model, its overlay), the parched (the skeleton's),
     the illusioner (the vindicator's), the giant (the zombie's, six times as large); the mannequin is drawn as a player
-    (the default skin); each boat in its wood's texture.
+    (its profile's skin: "Players' skins"); each boat in its wood's texture.
   - **Without a model of parts**, as the game's renderers draw them: paintings (their size and image from the server's
     `painting_variant` registry, kept from its `registry_data` by the client's `src/entities.ts` and given with each
     painting by `appViewer.ts`, else the game's list; from 1.19 to 1.20.6 an index into the game's built-in registry, in
@@ -7053,7 +7060,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   ropes, the multi-threaded renderer (its worker bundle is built from the same sources). Not done: items held by the
   game's models (the copper golem's), the bogged's mushrooms and the parched's outer layer (their older models),
   the animations the server starts by an event (the breeze's shot, the
-  armadillo rolling up, the creaking's attack), the mannequin's skin from its profile; paintings keep a 0.5 × 0.5 hit
+  armadillo rolling up, the creaking's attack); paintings keep a 0.5 × 0.5 hit
   box. The newest mobs are targeted and hit as the game's ("Targeting and reach").
 - **Mob variants, babies and their cues** (`src-patches/0040-mob-variants.patch`, 2026-12-11): every cat, wolf, cow,
   sheep, villager, horse or llama looked the same, babies were the adults at half size, no eye glowed in the dark.
@@ -7465,8 +7472,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     sizes. A framed map at rotation 1 is drawn, but the new map was still blank: its turn was compared in the code only
     (the same +Z sense). Not seen: the riptide spin, the brush, bundles, goat horns and spears, glints on special items,
     single player (Space Squid 1.21.4), the multi-threaded renderer.
-  - **Not done:** patterns on shields and banner items, and a player head's own skin on the item (the default skin);
-    the vanilla spears' use pose (the server sends a stack's components only where they differ from its item's: no
+  - **Not done:** patterns on shields and banner items (a player head item has its profile's skin since wave 4:
+    "Players' skins"); the vanilla spears' use pose (the server sends a stack's components only where they differ from its item's: no
     `kinetic_weapon` for a plain spear); mobs' held items (their bedrock models keep the renderer's own placement, a
     special item flat); horses' armour and saddles and wolves' armour on the renderer's horse and wolf models, a
     strider's saddle (pigs' and camels' saddles, the happy ghast's harness and llamas' carpets are drawn: "Entity
@@ -7476,14 +7483,29 @@ no account of the game's publisher — single player (a signed-in player's priva
   of its UUID (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of
   the client's assets, bundled — `defaultSkinForUuid` in the renderer's `lib/utils/skins.ts`), slim arms included, for
   the other players, the player's own model in third person, their first-person arm (with its sleeve) and the
-  inventory's preview; player heads (block or worn) show their profile's skin patch, else the default skin of their
-  UUID, else Steve. Nothing is asked of the game's texture server: a `textures.minecraft.net` URL is loaded only through
-  the config's `skinTexturesProxy`, which Orthros leaves empty (`clientConfig`), so such a texture shows as its
-  profile's default skin, as the game does while it cannot download it (a server-side cache of those textures would need
-  one fetch per texture from Orthros' server: not done without the owner's agreement). Nor of any other site: a skin,
-  cape or head texture is loaded only from the page's own site, an image the client holds (`data:`, `blob:`) or that
-  proxy (`isLoadableTextureUrl`, checked again by the texture loader) — the URL a server or a plugin puts in a profile
-  is never fetched from elsewhere, and the profile shows its default skin instead. The game's Skin Customization screen
+  inventory's preview; player heads — placed, worn, and as items in hand, on the ground and in frames (the skull
+  model with the stack's skin: `withHeadSkin` in the renderer's `lib/specialItemSpec.ts`, `specialItems.ts`) — and
+  mannequins (their `profile` entity data) show their profile's skin patch, else the default skin of their UUID — a
+  profile known by its name only: its name's offline UUID (`UUIDUtil.createOfflinePlayerUUID`, MD5 in
+  `lib/utils/textureUrls.ts`); a profile with neither, as a mannequin's by default: the nil UUID's, slim Alex —, a
+  head without a profile Steve (ResolvableProfile.partialProfile, DefaultPlayerSkin, ClientMannequin, read in 26.3's
+  classes). Nothing is asked of the game's texture server: a `textures.minecraft.net` URL is loaded only through the
+  config's `skinTexturesProxy`, which Orthros leaves empty (`clientConfig`), so such a texture shows as its profile's
+  default skin, as the game does while it cannot download it (a server-side cache of those textures would need one
+  fetch per texture from Orthros' server: not done without the owner's agreement). Nor of any other site (2026-12-11,
+  wave 4 `outside-requests-hardening`; the renderer's `lib/utils/textureUrls.ts`, decided on the URL as `fetch()`
+  resolves it — a URL holding a space, a control character or a backslash refused: " //host/x", "\\host\x" or
+  "/\host" looked relative and named another site): a profile's texture is taken only as the game takes it, from its
+  texture server through that proxy, which must be of the page's own site (`profileTextureUrlOf`: no other address of
+  this site either — its routes are not textures, one redirects to Google —, no image inlined in the profile); and
+  every texture the renderer loads (`loadImageFromUrl`, skins `isLoadableTextureUrl`) is an image the client holds
+  (`data:`, `blob:`) or one of the page's own site. A player's skin is never looked up by name (`loadSkinFromUsername`
+  asked playerdb.co when its option was on: it answers none). Checked 2026-12-11 (scratch vanilla 26.1.2, client on
+  26.1, headless Chromium): a framed and a dropped player head, a placed one, a head in hand and two mannequins whose
+  profiles' textures were " //host", "\\host", "/\host", this site's Google sign-in route and the texture server drew
+  their UUIDs' default skins (the empty mannequin slim Alex), no request left the page's origin nor reached the sign-in
+  route. Not done: the inventory's icon of a player head (the flat sprite), a skin patch's arm model, a profile known by
+  name shown with its real skin (the game asks Mojang for it: the offline UUID's default skin instead). The game's Skin Customization screen
   is a section of the settings' Content tab (Skin Customization, the game's English as the rest of the settings: Cape,
   Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information at login and at each change,
   applied to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the
@@ -8192,7 +8214,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   no proxy for the game's texture server, `skinTexturesProxy` empty ("Players' skins"); no packet recording buttons on
   the pause screen, no frame rate counter of its own — `renderDebug`, the Orthros header has one —, no notes panel
   beside the inventory — `inventoryNotes` —, no performance numbers for its authors' proxies — `sendPerfData` —, every
-  mouse move counted — `preciseMouseInput` —: settings it takes from a remote config only when forced, which locks them
+  mouse move counted — `preciseMouseInput` —, no custom channels — `customChannels`, the client's own plugin messages,
+  with which a server shows images, videos and pages of any site in the world; already off for every address but
+  ws://, off whatever the address since wave 4 `outside-requests-hardening` —: settings it takes from a remote config only when forced, which locks them
   (`forceSettings`; appConfig.ts `loadAppConfig` applies `defaultSettings` only to forced keys, "todo apply
   defaultSettings … in case of remote config"), so Orthros' other new defaults are made in the sources; its release's
   languages, `supportedLanguages` of the release's own `config.json`, for Options > Language; the title screen's version
