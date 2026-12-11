@@ -5228,6 +5228,29 @@ no account of the game's publisher — single player (a signed-in player's priva
   respawning), the immediate respawn without a screen, a totem's activation, the curse, the no-bed line, the win screen
   (poem, 4,736 lines with the credits); the server's win event without a browser, a bot of the patched mineflayer
   entering an end portal in the End: `winGame`, no respawn until `respawnAfterWin`, then back in the overworld.
+- **Social Interactions** as the game has them (the social-interactions src-patch, 2026-12-11, read from the 26.1
+  client's `SocialInteractionsScreen`, `PlayerEntry`, `PlayerSocialManager` and `ChatListener`): P
+  (`general.socialInteractions`, the game's `key.socialInteractions`, rebindable; not F3+P) opens the game's screen in
+  multiplayer — a server, or this browser's world opened to others —, and in single player (this browser's world, a
+  private world) puts `multiplayer.socialInteractions.not_available` in the action bar instead; the Game Menu's "Player
+  Reporting" (`menu.playerReporting`, beside Options… as in the game) opens it above the menu. The screen
+  (`src/react/SocialInteractionsScreen.tsx`: the game's places and sizes, its sprites from mc-assets — the same files as
+  the jar's —, its texts from the language table): the server's name and its count of players, All / Hidden / Blocked, a
+  search box that has the focus (16 characters; P is typed there, closes the screen elsewhere), the rows sorted as the
+  game sorts them (the player first, without buttons; the players this connection saw in the world and gone since,
+  "Offline", their face darkened), per player Hide in Chat / Show in Chat with their 0.5 s tooltips and the game's chat
+  line ("Chat messages from … will be hidden"), and Report greyed, "The reporting service is unavailable": the servers
+  play in offline mode and the client has no Microsoft account, so, as in the game then, nobody is blocked (Blocked
+  stays empty, its "Manage with Microsoft account" inactive). The hidden players are kept for the page's session, as the
+  game keeps them for its run (`src/socialInteractions.ts`, never saved). The chat leaves out a hidden player's chat
+  messages (their sender's UUID) and, with Chat > Hide Matched Names (`hideMatchedNames`, on as in the game), a system
+  message naming one as `<name>`; other system lines, disguised chat and the action bar stay. Checked 2026-12-11 with
+  two headless guests (fr-FR) on a scratch vanilla 26.1.2 server behind a dev Orthros server: P and the menu's button
+  opened it, the French texts, B hidden (its chat line, the Hidden tab, its status), B's chat and a tellraw `<B> …` not
+  shown to A while another system line was, shown again and B's next line seen, B gone marked "Hors ligne", the single
+  player line in the action bar. Not done: the game's one-time "Press P to open" tutorial toast on a first multiplayer
+  join (for the shared toasts the advancements' work brings), and the chat log's order (players with signed recent
+  messages first: offline servers sign none).
 - **Items**: an item's lore, which the client wrote as raw JSON after the item's name, is under the name in the
   inventory's tooltip, purple and italic as in the game (`src-patches/0002-item-lore-under-name.patch`:
   `getItemLoreLines` fills the tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`). Items'
