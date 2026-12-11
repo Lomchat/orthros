@@ -5094,6 +5094,60 @@ no account of the game's publisher — single player (a signed-in player's priva
   its text was typed again, Escape took it out (nothing saved empty), a key on its second slot was saved as its only key,
   and W still walked with no page error; F3 + F4 through a creeper's eyes left the effect, F4 alone turned it off; Ctrl+B
   in the chat field left the narrator off, in game it went to Narrates All.
+- **The debug screen** (F3) and its keys are 26.1's (`src-patches/…-f3-debug.patch` and its minecraft-renderer change,
+  2026-12-11; read in the 26.1 client jar, which is not obfuscated: `KeyboardHandler`, `DebugScreenOverlay`,
+  `DebugScreenEntries`, `GameModeSwitcherScreen`). The client's `src/debugScreen.ts` (state, keys' actions, packets),
+  `debugScreenFormat.ts` (pure: entries, profiles, layout, position lines, SNBT; its vitest test) and
+  `debugScreenEntries.ts` (each entry's lines from the game state): the screen is made of the game's debug entries by
+  their ids, Always / In Overlay / Never each, the Default profile at first — the version and FPS lines, the server line
+  (`"<brand>" server, n tx, n rx`; `Integrated server @ t/50.0 ms` in the browser's single player), memory (the JS
+  heap), the system lines (no Java line: CPU threads, the WebGL drawing buffer, vendor, renderer, version), XYZ, Block,
+  Chunk with its region file, Facing, the dimension, Section-relative, and the 3D crosshair (the world's axes in place
+  of the crosshair, `react/DebugCrosshair3d.tsx`) —, laid out as `DebugScreenOverlay` does (priority lines alternating
+  sides, regular lines halved, then groups), the charts and `To edit: press [F3+F6]` lines at the bottom left while it
+  is open; the client's own lines (packets, client TPS, backend, renderer, model diagnostics) are gone. F3+F6 is the
+  Debug Options screen (`react/DebugOptionsScreen.tsx`: every entry this client has, its three statuses, the two
+  profiles; kept in the options `debugProfile` / `debugEntries`, as the game keeps `debug-profile.json`); entries it
+  adds there: targeted block (20 blocks, its properties coloured) and fluid with the server's tags (the `tags` packet),
+  targeted entity and its tags, light, biome, day, entity counts. F3 toggles the overlay on its release, unless a debug
+  key was taken meanwhile: A (chunks reloaded, said), B (hitboxes: the renderer's `three/entityHitbox.ts`, a white box
+  from the entity type's size and pose — a player crouching, swimming… —, a red box at its eye height — the 26.1 jar's
+  `EntityType` eye heights —, a blue line two blocks along its view, axis-aligned — the entity group's whole rotation
+  undone, an item frame's pitch too —, none on an invisible entity; `inWorldRenderingConfig.showHitboxes`), C (`/execute
+  in … run tp @s …` to the clipboard), D (the chat cleared, its sent history kept), G (chunk borders: the
+  `chunk_borders` entry drives the `showChunkBorders` option, and the renderer settings' Chunk borders row toggles the
+  entry as G does), H, I (`/setblock` or `/summon` to the clipboard; with permission level 2 the server's data through
+  `query_block_nbt` / `query_entity_nbt`, Shift the client's; SNBT as `CompoundTag.toString`), N (spectator and back to
+  the previous mode), P (Pause on Lost Focus, option `pauseOnLostFocus`: off, the page losing focus opens no pause
+  menu), T (packs and textures reloaded), V (the version lines the client knows), F4 (the game mode switcher,
+  `react/GameModeSwitcher.tsx`, the game's own textures and item icons; each F4 the next mode, F3's release applies it,
+  Esc closes it without a change and without a pause), F6, Esc (paused without the menu, "Jeu en pause", where the game
+  can pause: single player not opened to the network — Space Squid stopped and the player's physics off,
+  `singleplayerPause.ts`, as by the pause menu —, a private world — frozen —; the pause menu elsewhere). The window
+  losing focus while F3 is held lets go of it (contro-max releases held keys only when the page is hidden): no key is
+  then taken as a debug key without F3. L, S and 1-4 are taken and do nothing (no profiler, texture dump or charts
+  here); Q is no debug key in 26.1 (it drops, and F3's release toggles). Each says what it did as the game does
+  (`[Debug]:` in bold yellow, the game's text: French with the release's fr_fr). Game modes change with
+  `change_gamemode` (1.21.6+; before, and in Space Squid, `/gamemode`), after the game's permission check (entity
+  statuses 24-28, op in Space Squid; "Unable to open game mode switcher; no permission" otherwise); the previous mode
+  from login, respawn and each change. Reduced debug info (the login flag, entity statuses 22/23, Options > Chat >
+  Reduced Debug Info) leaves the entries the game allows (version, FPS, server, memory, system, Section-relative) and
+  hides hitboxes and chunk borders; B, C and G then reach the game. The client's own tools (chunks debug, widgets, ping,
+  the recipe editor…) are in the F3 long press menu only. Checked 2026-12-11 (headless Chromium through the browser
+  slots, a scratch vanilla 26.1.2 server and the browser's single player): F3 held then released, combos leaving the
+  overlay as it was; the lines at -10.5 -60 -20.25 (`Block: -11 -60 -21`, `Chunk: -1 -4 -2 [31 30 in r.-1.-1.mca]`,
+  `Section-relative: 05 04 11`); G and B with their French feedback; F4 refused without permission, then the switcher
+  applying creative as op; N to spectator and back; C and I (the server's `/setblock …
+  minecraft:grass_block[snowy=false]`) in the clipboard; the targeted block with 44 tags; D; the gamerule
+  `reduced_debug_info` on then off; F6; F3+Esc in multiplayer (the pause menu) and in single player (paused without
+  menu: Space Squid's `paused` set and the player's physics off, both back after Esc); `Integrated server @ 0.1/50.0
+  ms`; the renderer's Chunk borders row setting the entry (Always, kept across F3) and clearing it (Never); a window
+  blur while F3 is held (B then not taken, no toggle at the release, the next F3 tap toggling); Esc on the switcher
+  (closed, no pause, the mode kept); a pig, an item frame on the floor and the player's own model in third person drawn
+  with their hitboxes (white box, red eye box, blue view line), each box's world rotation zero under a turned or pitched
+  group. Not checked: F3+F4 in Space Squid after its fix (its server sends the current mode as the previous one: now
+  taken as none), the local player's view line following the camera (fixed after the last run), F3+P and a real focus
+  loss (headless).
 - **Beds** are the server's, as in the game (`src-patches/0010-bed-sleep.patch`): a click on a bed is the ordinary use
   of a block — the client's own handler called mineflayer's `bot.sleep()`, which by day sent nothing (no spawn point, no
   refusal) and opened a "Cancel" screen that stayed —, so the server sets the spawn point, refuses in the action bar,
