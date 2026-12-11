@@ -120,7 +120,13 @@ about the game that let the client behave as it does, no file of the game:
   head: the 26.3 client jar's `models/item`), the first-person use poses' constants (`FirstPersonHandsAndItemsRenderer`,
   `SpearAnimations`), the shield's model (`ShieldModel`) and the armour's sizes (`HumanoidModel.createArmorMeshSet` and
   `createBaseArmorMesh`), read in the 26.3 client (`0072-held-items-armour.patch`; the armour trims' textures and
-  palettes it draws are mc-assets', as the client's dependency ships them).
+  palettes it draws are mc-assets', as the client's dependency ships them);
+- the banners' sway (`BannerRenderer`, `BannerFlagModel`), the banner and shield items' patterns
+  (`BannerRenderer.submitPatterns`, `ShieldSpecialRenderer`) and the GUI's flat item lighting they are shown with
+  (`Lighting`'s `ITEMS_FLAT` directions, `shaders/include/light.glsl`), the signs' glow outline distance
+  (`SignRenderer.isOutlineVisible`) and the sign editors' pictures' places (`SignEditScreen`, `HangingSignEditScreen`),
+  read in the 26.3 client (the banners-shields-signs patch of wave 4; the pattern masks and the editors'
+  `textures/gui/signs` and `hanging_signs` pictures it draws are mc-assets', as the client's dependency ships them).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
