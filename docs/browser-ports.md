@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, private worlds (their routes, settings, console); their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, entity models' and biome colours' jars — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs` and `check-worlds.mjs` (browser checks), `squid-check.mjs` (single player, without a browser) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, entity models' and biome colours' jars — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs` and `check-worlds.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources) | no |
@@ -4774,9 +4774,56 @@ no account of the game's publisher — single player (a signed-in player's priva
   (a decoded `player_input`, no sneak action); its handler given the in-page client's objects: the same, and the sneak
   action with the same shift up to 1.21.5 sends the flag once. In the page (Chromium, real keys, on Paper): Shift, W +
   Ctrl and Shift on a minecart write `player_input` shift, start/stop_sprinting by name, and the server's player leaves
-  the minecart; single player in the page was not run. Not changed: the horse's own controls on 26.1 — the client's
-  local horse physics (and its jump, `start_riding_jump`) runs only for 1.17.1, so a ridden horse is neither steered nor
-  made to jump by this client on 26.1.
+  the minecart; single player in the page was not run. A ridden horse's own controls and jump: "Vehicles and mounts"
+  below.
+- **Vehicles and mounts** are driven as the game drives them (src-patch `vehicles-26-1`, 2026-12-11: dependency patches
+  of mineflayer, `@nxg-org/mineflayer-physics-util` and minecraft-renderer; `src/boatRenderHints.ts`, `src/appViewer.ts`,
+  `src/react/JumpBar.tsx` with `XPBarProvider.tsx`; checked against the 26.1 client and server jars, decompiled). The
+  game's client moves the vehicle it drives itself (Entity.isLocalInstanceAuthoritative) and sends its position each tick
+  in `vehicle_move`, which the server only replays with its collisions; the client's local boat and horse physics ran
+  for 1.17.1 alone, so on 26.1 a boat or a horse never moved, and a pig, a camel, a strider, a happy ghast or a nautilus
+  had no physics at all. Now, from 1.17.1 on: any boat or raft, with or without a chest (each type's own box, not a
+  player's), its first passenger driving it — paddles (`steer_boat`) every tick, the rider turned with the boat and kept
+  within 105° of it; and the mounts, each as its class (`HorsePhysics` with a `MountKind` in its `HorseState`):
+  horses, donkeys, mules, skeleton and zombie horses (AbstractHorse: half-speed strafing, a quarter backwards, the speed
+  and jump strength attributes, the charged jump — the charge LocalPlayer counts, `start_riding_jump` with floor(charge ×
+  100) on release, the jump on the next tick on the ground, with its forward impulse; rearing stops it), camels (and
+  camel husks: +0.1 speed while the rider sprints, the charge a dash of 22.2222 × charge × speed along its look and a
+  55-tick cooldown, no move while it sits or stands up, forward standing it up), pigs on a carrot on a stick and striders
+  on a warped fungus on a stick held in either hand (always forward, 0.225 or 0.55 — 0.35 cold — of their speed, the
+  boost the server syncs as `boost_time`, 1 + 1.15 sin(t/total π); the strider standing on lava sources' half-block
+  floor and rising out of deeper lava), harnessed happy ghasts (flying where the rider looks, jump to rise, no gravity,
+  its yaw catching up 8 % a tick) and saddled nautiluses (swimming where the rider looks, 0.0325 × speed in water, a dash
+  of 1.2 × charge × speed, 40-tick cooldown) — the vanilla travel of each (friction-influenced ground speed, air, water
+  with the horses' floating, lava, the step height at least a block), the saddle counted only where the game counts it
+  (the 1.21.5+ saddle slot; an adult; a tamed horse, camel or nautilus; never a llama). The rider sits where
+  Entity.positionRider puts it (1.20.2+): the 26.1 passenger attachment of each vehicle (horse 1.44375, donkey 1.1125,
+  pig 0.86875…, a camel's two seats, a happy ghast's four, the boats' two and a chest boat's 0.15 forward) less the
+  player's own 0.6. `vehicle_move` carries the vehicle's ground flag (1.21.2+); a passenger of a vehicle it does not drive
+  sends its look each tick and its input when it changes, never the server's position back (it did); the server's
+  corrections (`vehicle_move`), its teleports of the vehicle and its velocity are taken, its other position updates of
+  the driven vehicle are not (as the game's ClientPacketListener); every correction is taken and the vehicle stays
+  driven (the client gave up its local physics after 3 corrections a second). The rider's sprint goes after the
+  vehicle's move, only where the vehicle can sprint (a camel); `stop_riding_jump` is never sent (the 26.1 client does
+  not). The renderer draws the driven mount under the camera less the rider's seat (`localVehicleSeatOffset`), its yaw the
+  rider's where the game sets it so; riding a mount that can jump, the jump bar (the game's `hud/jump_bar_*` sprites:
+  charge, or the cooldown) takes the experience bar's place, as Gui's JUMPABLE_VEHICLE bar. Unit tests:
+  `vehiclePhysics.test.ts` (a boat's 0.4 blocks a tick on water and 2 on ice, a horse's walk and full jump, a pig with
+  and without boost, a camel's dash and cooldown). Checked without a browser by `node tools/minecraft/vehicles-check.cjs
+  --tree <client tree> --server-dir <scratch folder>` (the tree's patched mineflayer and physics-util as a 26.1 client of
+  a scratch vanilla 26.1.2 server it starts and stops, 1.5 GB of heap; 90 s; `--running <log> --rcon-password <p>` for a
+  server already running), 15/15, every vehicle's server position equal to the client's after the drive and no "moved
+  wrongly" or "moved too quickly": a horse (0.3 speed: 0.648 block a tick; a full charge 3.97 blocks up with 0.8 jump
+  strength; taken back after a /tp of it), a boat on water (15.3 blocks in 55 ticks, turning), a chest boat on packed
+  ice (46.6 blocks), a pig (boost synced), a sitting camel stood up, walked and dashed (13.8 blocks), a happy ghast flown
+  up, a strider on lava, a tamed nautilus underwater; the same 15/15 on a scratch copy of FC2M2's Paper 26.3 with its
+  ViaVersion and ViaBackwards 5.12.3 (the client speaking 26.1 through them), no warning in its log. In the page
+  (Chromium, the dev build, real keys, the scratch vanilla server through the dev Orthros server's gateway): W drives a
+  horse (19.4 blocks, server position equal) and a boat (15.9), Space charges the jump bar (127 of 182 pixels after
+  400 ms) and jumps (2.4 blocks released after some 15 ticks: the charge falls back to 0.8 after its 10th tick, as the
+  game's), Shift leaves the horse, no "moved wrongly", no page error. Not
+  done: the mount's hearts in the food bar's place (Gui.extractVehicleHealth), the mount's inventory key (window-types),
+  boats' bubble columns, Space Squid single player (no riding at all).
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
   bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency patch),
   which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
