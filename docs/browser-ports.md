@@ -5294,8 +5294,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   campfire and lava (40-44: smoke, flames, the campfire's smoke column), a cow's death poof, a large-ball firework with
   trail and fade (about 2800), a TNT's explosion (about 3400-3700), a splash potion (175-217), a broken block (150), a
   totem of undying (157); screenshots in `/tmp/orthros-scratch/mcdev/particles/shots/`; no request outside the site
-  (the sprint dust, the older versions' packets, the entity data read by key name and the world's column cache came
-  after these two runs: type-checked and built, not seen in a browser);
+  (the sprint dust, the older versions' packets, the entity data read by key name, the world's column cache, the Nether
+  biomes' lookup and the group placed again after a scene reset came after these two runs: type-checked, built and the
+  engine's unit test run, not seen in a browser; the Nether's ash and spores not seen at all);
   the one page error, "The source image could not be decoded.", an entity texture's (seen on builds without this
   patch too). Cost: 4000 end rods, 0.92 ms a tick (20 a second) and 0.55 ms a frame to fill the instances (Node on this
   server's CPU, the engine alone); in the browser, SwiftShader's frame time went from 67-83 to 83-100 ms (median) with
