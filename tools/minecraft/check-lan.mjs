@@ -5,8 +5,10 @@
 // browser context, in French) finds the world in Multiplayer ("Monde en réseau local") and joins it; both see each other,
 // the guest in creative from its login on (its world shown before its first chunks have all come: the mode read then),
 // with the name they chose; the world is not saved to the guest's servers list or its history (its client storage,
-// localStorage or cookies: SAVED false). The requests either page made outside the site are listed (EXTERNAL: none
-// expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
+// localStorage or cookies: SAVED false); the world sends each player the chunks of their own render distance past the
+// first ones (VIEW: Space Squid's view of each — the client information of their configuration phase — and the guest's
+// chunks, more than the first square of the world's view-distance). The requests either page made outside the site are
+// listed (EXTERNAL: none expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
 // The site's guests must reach the version (a dev server, or the machine's own loopback port of a server with libraries).
 //   tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url http://127.0.0.1:8386
 import fs from 'node:fs';
@@ -98,6 +100,22 @@ try {
     if (g.players.includes(hostName) && h.players.includes(guestName)) break;
   }
   console.log('GUEST', JSON.stringify(g), 'HOST', JSON.stringify(h));
+  // (the host's world sends each player the rest of their render distance after the first chunks: up to 30 s)
+  const views = () => host.page.evaluate(() => {
+    const server = document.getElementById('game').contentWindow.localServer;
+    const first = (2 * (server?.options?.['view-distance'] ?? 8) + 1) ** 2;
+    return { first, players: (server?.players ?? []).map((p) => ({ name: p.username, view: p.view, chunks: Object.keys(p.loadedChunks ?? {}).length })) };
+  });
+  let view;
+  for (let i = 0; i < 30; i++) {
+    view = await views();
+    const guestView = view.players.find((p) => p.name === guestName);
+    if (guestView && guestView.chunks > view.first) break;
+    await guest.page.waitForTimeout(1000);
+  }
+  const viewOk = view.players.length === 2 && view.players.every((p) => Number.isInteger(p.view))
+    && view.players.find((p) => p.name === guestName)?.chunks > view.first;
+  console.log('VIEW', JSON.stringify(view));
   // (the game saves no LAN world — its code lasts one session —: not in the client's servers list nor its history, in
   // its localStorage or its cookies; any other entry naming the world is listed)
   const naming = await guest.frame.evaluate((needle) => [
@@ -109,7 +127,7 @@ try {
   await guest.page.screenshot({ path: `${out}/4-guest-joined.png` });
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  const ok = !!code && g.mode === 'creative' && shownMode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && external.size === 0;
+  const ok = !!code && g.mode === 'creative' && shownMode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && viewOk && external.size === 0;
   console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
 } catch (e) {
   console.log(`RESULT fail: ${e.message}`);

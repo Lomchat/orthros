@@ -6229,17 +6229,20 @@ no account of the game's publisher — single player (a signed-in player's priva
   for the connection and the one a transfer opens, nowhere else. **Transfers** (`/transfer`): to a server of the version
   (its address, or its `public` name and port, from `status`; joined with the server list's client version) or to one
   of the player's own private worlds (its address, `w-<id>.<manifest>`: started first, as its Play button does), followed
-  in the same page as the game follows them (ClientCommonPacketListenerImpl.handleTransfer: the session left as its
-  Disconnect leaves it, no screen of its own, the game's connecting screen at once with the menus it came from under it
-  — where its Cancel goes back; since `src-patches/00NN-connection-and-settings-packets.patch`: the page reloaded before,
-  a second connection in the same page having lost the in-game interface until "Joining and leaving" fixed that), with
-  the game's TRANSFER intention and the cookies — the gateway lets that opening through under the players' names check
-  (a private world for its owner only, as any join), the target accepts it only with `accepts-transfers=true` (FC2M2
-  and the private worlds' servers: false, so today a transfer ends on the target's "This server does not accept
-  transfers") —; any other host ends the connection with the game's "Connection failed while transferring to the
-  server" and Orthros' reason (mineflayer's `velocity.js` no longer leaves the player frozen: the connection ends). Not
-  carried as the game's TransferState carries them: the players seen and the "Chat messages can't be verified" notice
-  already shown (it shows again after a transfer). **Server links** (`server_links`): the pause menu's "Server Links..." (the `minecraft:server_links`
+  in the same page as the game follows them (ClientCommonPacketListenerImpl.handleTransfer: the session left at once as
+  its Disconnect leaves it — nothing its server still sends shows a screen —, the game's connecting screen while
+  Orthros looks the destination up, with the menus it came from under it — where its Cancel goes back; since
+  `src-patches/00NN-connection-and-settings-packets.patch`: the page reloaded before, a second connection in the same
+  page having lost the in-game interface until "Joining and leaving" fixed that), with the game's TRANSFER intention and
+  what its TransferState carries — the cookies and the "Chat messages can't be verified" notice already shown, in the
+  new connection's own options (`transfer`): a connection cancelled or failed before its bot leaves nothing behind for
+  the next join of that address — the gateway lets that opening through under the players' names check (a private world
+  for its owner only, as any join), the target accepts it only with `accepts-transfers=true` (FC2M2 and the private
+  worlds' servers: false, so today a transfer ends on the target's "This server does not accept transfers", under the
+  game's title for a transfer's connection that failed: "Connection failed while transferring to the server") —; any
+  other host gets the game's screen of a transfer that failed ("Connection failed while transferring to the server")
+  with Orthros' reason and "Back to Server List" (mineflayer's `velocity.js` no longer leaves the player frozen: the
+  connection ends). Not carried: the players seen. **Server links** (`server_links`): the pause menu's "Server Links..." (the `minecraft:server_links`
   dialog), each link opened after the game's link confirmation, and the disconnect screen's "Report To Server" after a
   protocol error (its bug report link). **Dialogs** (`show_dialog` in configuration and play, a `minecraft:dialog`
   registry id or the dialog itself; `clear_dialog`; the registry's `quick_actions` and `pause_screen_additions` tags):
@@ -6586,7 +6589,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   read in the 26.3 client and server jars: ClientHandshakePacketListenerImpl.handleLoginFinished,
   Options.buildPlayerInformation, ClientPacketListener's clientLoaded and notifyPlayerLoaded, LocalPlayer.tick,
   ServerGamePacketListenerImpl's client load timer; the client's `src/clientInformation.ts` and `src/playerLoaded.ts`,
-  the dependency patches of mineflayer, minecraft-protocol, minecraft-renderer and mcraft-fun-mineflayer). The login's
+  the dependency patches of mineflayer, minecraft-protocol, minecraft-renderer, mcraft-fun-mineflayer and Space Squid
+  — @zardoy/flying-squid). The login's
   configuration phase opens with the game's
   brand (`vanilla`), then its client information from the player's options: language (`fr_fr`), render distance, Chat
   and Colors, the skin parts shown, main hand, text filtering (off: an account's, which this client's players have
@@ -6594,49 +6598,63 @@ no account of the game's publisher — single player (a signed-in player's priva
   message, all particles…) and mineflayer sent the brand and the player's values again at the play phase's login, its
   language `en_US`: neither is sent in play now, nor again when a server configures the connection anew; in play the
   client information goes at each change of one of those options (the game's Options.broadcastOptions). Before 1.20.2,
-  which has no configuration phase, both go at the login as the game then sent them; the browser's own world (Space
-  Squid reads only play's) still gets the client information at the login. **`player_loaded`** (from 1.21.4) is sent
+  which has no configuration phase, both go at the login as the game then sent them. Space Squid — the browser's own
+  world and its Open to LAN guests — keeps the configuration phase's client information for the player, as the game's
+  server does (its dependency patch: the view distance it sends each player the chunks of, else the world's own; it read
+  only play's, and a LAN guest that sends it only in the configuration got no chunk past the first square around its
+  spawn). **`player_loaded`** (from 1.21.4) is sent
   when the level loading screen closes — after the world's login and after every respawn (death, portal, dimension
   change), as the game's ClientPacketListener does — instead of at the first health packet, before any terrain was
   there. The server ignores the player's moves, actions and attacks until it comes and nothing hurts them, at most 60
   ticks after the login or the respawn (its own fallback: the player is not left invulnerable longer than with the
   game, and no longer vulnerable on a loading screen). Until then the player does not tick, as the game's local
   player: its physics are held (mineflayer's `physicsEnabled`, given back at the close, or 31 s after the login or
-  the respawn whatever the screens do — the game's tracker timeout), so the client moves nothing the server would
-  ignore. The client's single-player loading screen no longer shows its English "No progress for N s" line and its
-  Reconnect (the game has none): a stall is told in the console. A session's connect options are dropped when it is
-  cleaned up, so a status shown before the next connection (a private world's "Preparing spawn area") looks as it
-  does before the first. **What a session leaves behind** is released when it ends, the page playing several without
-  reloading: each world left stayed in memory for good — its renderer (light cache, meshes' buffers, textures), its
-  view and the bot with its columns —, held by the renderer's entities' listeners on the page's resources manager, its
-  reactive subscriptions to the page's rendering config and player state (now ended with it, whoever subscribed:
-  `untilDestroyed`), its debug overlay's 200 ms timer, the document renderer's resize listener, `window.world`, the
-  render distance limit's subscription (each world's held the one before it), the client's watch of the options for
-  the world view, the viewer connector of each bot (mcraft-fun-mineflayer, its own dependency patch: a stats timer every
-  second and an exit hook), and the debug registries `window.debugEntityMetadata` (the player's own entity holds the
-  bot) and `window.holdingBlock`. Found in two heap snapshots of the browser check below (after the first leave, and
-  after two more Disconnect / rejoin cycles): the heap after a forced GC grew 4.4 MB a cycle (81.8, 87.0, 91.0, 95.0
-  MB) and the array buffers besides (the left worlds' light caches and meshes: 28 MB more over the two cycles), four
-  world renderers and 649 world columns alive with no world shown. Those snapshots read again without the retainers
-  removed (each fix modelled on the snapshot's graph: `heapwhatif.mjs` in the package's scratch): 144 → 114 MB
-  reachable after the first leave and 183 → 122 MB after the two cycles, array buffers 57 → 6 MB, no world renderer or
-  view left; what stays is at most the last bot or two with their columns until the next session (the client's
-  movement guards keep the last one, `controls.ts`; V8's descriptor array shared by the page's event emitters keeps an
-  accessor of mineflayer-mouse's with its bot). Also: a section dispatch queued before the leave no longer throws (a
-  renderer destroyed meanwhile has no workers: "Cannot read properties of undefined (reading 'postMessage')" when
-  leaving a world 2 s after it showed), the hurt animation's listener is registered once for the page (it was added
-  again each session), the server integration's connection is not kept past its end, and a transfer's connection
-  carries the "Chat messages can't be verified" notice already shown (the game's TransferState.seenInsecureChatWarning).
-  Checked 2026-12-11 in a browser (dev server, SwiftShader, two runs, the packets read in the page) on a scratch vanilla
-  26.3 server, a French browser at render distance 5: configuration `custom_payload minecraft:brand "vanilla"`, then
-  `settings {locale: fr_fr, viewDistance: 5, chatFlags: 0, chatColors: true, skinParts: 127, mainHand: 1,
-  enableTextFiltering: false, enableServerListing: true, particleStatus: all}`, no settings or brand written in play;
-  `player_loaded` once at the join, 1.8 s after the first health, in the same task as the loading screen's close (the
-  page's main thread then busy 0.8 s drawing the game's interface), once after `/kill` and a respawn, at the terrain
-  screen's close (12.893 s against 12.903 s); a `/transfer` to the server's public name followed in the same page,
-  TRANSFER intention, version 26.3; `lastConnectOptions` null after leaving. The fixes of what a session leaves behind
-  came after those runs (the package's two browser runs used): checked on the snapshots, a unit test
-  (`playerLoaded.test.ts`: the physics given back, one `player_loaded`) and the build, not in a browser.
+  the respawn whatever the screens do — the game's tracker timeout) and it sends no input, look or position
+  (LocalPlayer.sendChanges returns until the client has loaded: mineflayer's physics reads the client's
+  `bot.clientLoaded`, its dependency patch); a teleport's answer still goes, from the packet handler, and so does
+  `tick_end`, which the game's Minecraft.tick sends whatever the player. The client's single-player loading screen no
+  longer shows its English "No progress for N s" line and its Reconnect (the game has none): a stall is told in the
+  console. A session's connect options are dropped when it is cleaned up, so a status shown before the next connection
+  (a private world's "Preparing spawn area") looks as it does before the first. **What a session leaves behind** is
+  released when it ends, the page playing several without reloading: each world left stayed in memory for good — its
+  renderer (light cache, meshes' buffers, textures), its view and the bot with its columns —, held by the renderer's
+  entities' listeners on the page's resources manager (now bound to the renderer's abort signal,
+  `bindAbortableEmitterListener`), its reactive subscriptions to the page's rendering config and player state (now
+  ended with it, whoever subscribed: `untilDestroyed`, whose unsubscribe also forgets it for a caller that ends one
+  earlier), its hands (HoldingBlock: their watch of the player's skin, sleeve and main hand — now disposed with the
+  renderer), its debug overlay's 200 ms timer, the document renderer's resize listener, `window.world`, the render
+  distance limit's subscription (each world's held the one before it), the client's watch of the options for the world
+  view, the viewer connector of each bot (mcraft-fun-mineflayer, its own dependency patch: a stats timer every second
+  and an exit hook), and the debug registries `window.debugEntityMetadata` (the player's own entity holds the bot) and
+  `window.holdingBlock`. Before: the heap after a forced GC grew 4.4 MB a Disconnect / rejoin cycle (81.8, 87.0, 91.0,
+  95.0 MB), the array buffers 14 MB more a cycle besides (the left worlds' light caches and meshes), one more world
+  renderer, view and bot alive each session. Measured 2026-12-11 on the final build (dev server, SwiftShader): a LAN
+  guest's page (a French browser in a browser-hosted world) left and joined again three times — no world renderer alive
+  after them (`Runtime.queryObjects` of its prototype: 0), its heap after a forced GC 82.2, 84.8, 86.1, 91.0 MB; on the
+  build before the hands' fix, a server's (two snapshots, the session before them and two Disconnect / rejoin cycles):
+  every world renderer then still alive was held by its hands alone, and without them the reachable heap grows 1.5 MB a
+  cycle, array buffers none (5.7 MB in both), half of it the engine's compiled code. What stays: the last bot or two until
+  the next session (the client's camera controls, `controls.ts`, keep the last; V8's descriptor array shared by the
+  page's event emitters keeps an accessor of mineflayer-mouse's with its bot), and each session's three.js WebGLRenderer
+  object (its WebGL context lost and its GPU resources freed at its release, about 0.3 MB of the heap a session): the
+  page's shared three.js resources — the Sprite geometry of every name tag, the cached entity textures — keep the
+  dispose listeners each renderer adds to what it draws (three.js' WebGLGeometries and WebGLTextures), never removed.
+  Also: a section dispatch queued before the leave no longer throws (a renderer destroyed meanwhile has no workers:
+  "Cannot read properties of undefined (reading 'postMessage')" when leaving a world 2 s after it showed), the hurt
+  animation's listener is registered once for the page (it was added again each session), and the server
+  integration's connection is not kept past its end. Checked 2026-12-11 in a browser (dev server, SwiftShader, the
+  packets read in the page) on a scratch vanilla 26.3 server, a French browser at render distance 5: configuration
+  `custom_payload minecraft:brand "vanilla"`, then `settings {locale: fr_fr, viewDistance: 5, chatFlags: 0, chatColors:
+  true, skinParts: 127, mainHand: 1, enableTextFiltering: false, enableServerListing: true, particleStatus: all}`, no
+  settings or brand written in play; `player_loaded` once at the join, in the same task as the loading screen's close
+  (a 10 ms poll of the screen saw it 0.6-0.8 s later: the page's main thread then busy drawing the game's interface),
+  once after `/kill` and a respawn, at the terrain screen's close; no input, look or position written between the
+  login or the respawn and `player_loaded` (a teleport's answer aside), 25 `tick_end` before it; a `/transfer` to a host
+  Orthros does not reach: the game's "Échec de la connexion lors du transfert vers le serveur" with Orthros' reason and
+  "Retour à la liste des serveurs", back to the list; a `/transfer` to the server's public name followed in the same
+  page, TRANSFER intention, version 26.3; `lastConnectOptions` null after leaving; no page error. On a browser world
+  opened to LAN (`tools/minecraft/check-lan.mjs`, its VIEW line): Space Squid's view of the guest 3 — its render
+  distance, from its configuration phase; the host's 2 —, the guest sent 49 chunks, past the world's first 25.
 - **The multiplayer screen** as the game's (`src-patches/0077-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
   client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
   ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,
@@ -8141,7 +8159,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   the check now waits up to 20 s for both lists. On the r6 candidate (2026-12-11, the check made for 0073's Create New
   World: a superflat survival world, Open to LAN with Creative for the others): the guest in creative the moment its
   world showed, the host in survival, the code 8.6 s after the host was in its world, the guest in the world 10.9 s
-  after the code (its page's load included). The client's own sharing is gone: its "Copy Join Link", QR and share
+  after the code (its page's load included). The check also reads each player's view in Space Squid and the guest's
+  chunks (VIEW: more than the first square of the world's `view-distance`; since connection-and-settings-packets, a
+  client sending its client information only in the configuration phase as the game does, a guest whose view Space
+  Squid did not keep got no chunk past that square — "The connection's own packets"). The client's own sharing is gone: its "Copy Join Link", QR and share
   buttons, `/share` and `/close`, the `?connectPeer=` join links and their peer-to-peer join (Trystero over its authors'
   relay `wss://p2p.mcraft.fun`, with Google's and Cloudflare's STUN servers) — nothing of it is in the bundle. Not done:
   a list of chosen players (any player of the version may join, as anyone on a local network), the game's "Scanning for
