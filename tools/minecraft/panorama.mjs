@@ -6,7 +6,7 @@
 // release's app/vanilla-assets/minecraft/textures/gui/title/background/panorama_<n>.webp: 1024 × 1024 faces, 4.7 MB of
 // PNG, about 0.5 MB of WebP at the lock's quality (the owner's slowest link: 85 KB/s). Its overlay (panorama_overlay.png)
 // is fully transparent since 1.20.5: not taken. The client draws the faces as the game does (minecraft-renderer's
-// classic.ts, patched by a src-patch); players' browsers get them from this server only. install-engine.mjs runs it for
+// classic.ts, patched by src-patches/0075-title-menus.patch); players' browsers get them from this server only. install-engine.mjs runs it for
 // a release built from sources, dev.sh serve for its dev release (optional there: without them the client draws its own
 // older panorama).
 //   node tools/minecraft/panorama.mjs --app <a release's app/> [--cache <dir>]

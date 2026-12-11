@@ -23,7 +23,7 @@
 // --lang-cache (default lang.mjs LANG_CACHE) by their digests.
 // Mojang's files the client reads and does not carry (lock.json vanillaAssets: the bitmap fonts of text components —
 // minecraft:alt, the enchanting table's galactic alphabet, and minecraft:illageralt —, the End Poem and the credits, the
-// title screen's splash texts and edition logo) are taken from the game's official client jar into app/vanilla-assets/
+// title screen's splash texts and edition logo, the game's pack icon — pack.png, at the jar's root) are taken from the game's official client jar into app/vanilla-assets/
 // (their paths under assets/), each checked by its SHA-256 (vanilla-assets.mjs): from the pinned jar (downloaded from
 // Mojang, checked by its SHA-1), or from --client-jar (any client jar holding the same files, or a file the lock lists
 // the digest of for it: 26.3's credits and splashes). So is the title screen's panorama (lock.json panorama: its six faces, objects of the

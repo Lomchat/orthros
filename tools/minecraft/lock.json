@@ -95,7 +95,7 @@
         "rendererFile": "src/three/entity/vanillaModels.json",
         "sha256": "d393715f9a35a19a52fdfb2985001af80872785541b3607a4f94419deef3d491"
       },
-      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch and the block-entity-animations package's — the enchanting table's and lectern's book —, are written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch and 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, are written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
     },
     "biomeColors": {
       "version": "26.1",
@@ -132,7 +132,7 @@
     },
     "creativeTabs": {
       "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
-      "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (the creative-inventory src-patch), one chunk each, loaded when the creative inventory first opens",
+      "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (src-patches/0067-creative-inventory.patch), one chunk each, loaded when the creative inventory first opens",
       "about": "the creative inventory's tabs — their place, background, name key and icon, their items in order with the data components the game gives them (each potion, splash and lingering potion and tipped arrow, enchanted books of every level, goat horns, paintings, fireworks, light levels, ominous bottles, suspicious stews, the ominous banner, the test blocks) and the items each gives the search tab —, and the registries those components name entries of (potions, mob effects; enchantments, paintings, goat horns and banner patterns as the vanilla data pack orders them, the server's own registry_data taking precedence); one table per version the client speaks natively, the nearest one (filtered to the items the version has) for the others; no player's browser fetches anything from Mojang",
       "versions": {
         "26.3": {
@@ -215,7 +215,8 @@
       "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip",
       "minecraft-web-client-3.3.0-orthros-r3": "built from its sources (tools/minecraft/build.sh) with src-patches 0001 and 0002 (the versions offered end at 26.1; the lore fix as a source patch)",
       "minecraft-web-client-3.3.0-orthros-r4": "built from its sources with src-patches 0001 to 0024: the client as close to the game's own as the owner asked (docs/browser-ports.md, \"Minecraft ports\"), with the game's sound pack, languages and text fonts",
-      "minecraft-web-client-3.3.0-orthros-r5": "built from its sources with src-patches 0001 to 0065: r4's, then the second wave's 41 (docs/browser-ports.md, \"Minecraft ports\"), the last one speaking 26.2 and 26.3 natively (minecraftData, the sound pack minecraft-sounds-26.3)"
+      "minecraft-web-client-3.3.0-orthros-r5": "built from its sources with src-patches 0001 to 0065: r4's, then the second wave's 41 (docs/browser-ports.md, \"Minecraft ports\"), the last one speaking 26.2 and 26.3 natively (minecraftData, the sound pack minecraft-sounds-26.3)",
+      "minecraft-web-client-3.3.0-orthros-r6": "built from its sources with src-patches 0001 to 0079: r5's, then the third wave's 14 (docs/browser-ports.md, \"Minecraft ports\"), the last one a first join on a slow link (the game data in parts, brotli copies of every file that compresses); its install adds the title screen's panorama (panorama), splashes, edition logo and pack icon (vanillaAssets)"
     }
   },
   "server": {

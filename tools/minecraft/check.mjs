@@ -77,7 +77,7 @@ try {
       french.menu = [await text('[data-test-id="singleplayer-button"]'), await text('[data-test-id="servers-screen-button"]')];
       await page.screenshot({ path: `${root}/menu.png` });
       await frame.locator('[data-test-id="options-button"]').click({ timeout: 10000 });
-      // (the game's Options screen — a release with the Options screens' source patch, .mc-options-screen — or the
+      // (the game's Options screen — a release with src-patches/0074-options-screens.patch, .mc-options-screen — or the
       // client's tabbed settings before it)
       const options = frame.locator('.mc-options-screen, .settings-screen').first();
       await options.waitFor({ timeout: 10000 });

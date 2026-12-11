@@ -60,7 +60,7 @@ try {
   };
   // (Single player: no world on Orthros nor in this new browser: the game's world creation opens by itself)
   await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
-  // (the name field: its placeholder until the game's tabbed screen, its label since — sp-world-screens)
+  // (the name field: its placeholder until the game's tabbed screen, its label since — src-patches/0073-sp-world-screens.patch)
   const creation = frame.locator('input[placeholder="Nom du monde"], input[aria-label="Nom du monde"]'), list = frame.getByText(/^(Create New World|Créer un nouveau monde)$/);
   await creation.or(list).first().waitFor({ timeout: 30000 });
   // (the list shows while the client asks whether this browser keeps worlds: the creation follows within a moment)

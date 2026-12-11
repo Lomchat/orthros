@@ -4,7 +4,7 @@
 // data components (the potions, tipped arrows, enchanted books, goat horns, paintings, fireworks, lights, ominous
 // bottles, suspicious stews… the game makes in its code, CreativeModeTabs), and the registries those components name
 // entries of — read by DumpCreativeTabs.java from the official server of that version, written as the client's
-// src/react/inventory/creativeTabs/tabs-<version>.json (part of the creative-inventory src-patch; nothing of it is
+// src/react/inventory/creativeTabs/tabs-<version>.json (part of src-patches/0067-creative-inventory.patch; nothing of it is
 // fetched by players: the client loads its version's file as a chunk of its own when the creative inventory opens).
 // The version of lock.json `server` is run from its installed release (data/engines/<id>/, release.json); another one's
 // server jar is downloaded from its pinned address, checked by its SHA-1 and size, and its bundle's libraries and server
