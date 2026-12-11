@@ -5713,28 +5713,38 @@ no account of the game's publisher — single player (a signed-in player's priva
     `FullTextSearchTree` does: a substring of one of the stack's tooltip lines in the player's language (its name,
     enchantments, effects and attribute lines: "épée" finds the seven swords, "rapidité" the swiftness potions and
     arrows and the slowness ones — their "-15 % de rapidité" line), or of its id; with a colon, the namespace's and
-    path's parts; `#` searches the item tags the server sent, and those tags show in purple in the tooltips. Outside a
-    category tab a stack's tooltip names the tabs it is in, in blue (`getTooltipFromContainerItem`).
+    path's parts; `#` searches the item tags the server sent, and those tags show in purple in the tooltips of the list's
+    stacks. Outside a category tab's list a stack's tooltip names the tabs it is in, in blue
+    (`getTooltipFromContainerItem`).
   - *Clicks* as `CreativeModeInventoryScreen.slotClicked`: the stack on the pointer is the client's own (the server never
-    knew it; closing the screen drops it, as the game). On the list: a click takes one (the stack's count), Shift or the
+    knew it; closing the screen loses it, as in the game). On the list: a click takes one (the stack's count), Shift or the
     middle button a full stack, a click with the same item adds one (Shift: fills it), the right button removes one, a
     click with another item (or on an empty cell) empties the pointer; a number key puts a full stack in that hotbar
-    slot, F in the off-hand; Q throws one, Ctrl+Q a stack. On the hotbar under an item tab and in the Survival
-    Inventory tab: the inventory menu's own rules (prismarine-windows' click of the inventory window: pick up, place,
-    swap, Shift's quick move, double click, drags, number keys, F), but Shift on the hotbar under an item tab deletes the
+    slot, F in the off-hand; Q throws one, Ctrl+Q a stack (Q acts only over a slot holding a stack: never the destroy
+    slot's). On the hotbar under an item tab and in the Survival Inventory tab: the inventory menu's own rules
+    (prismarine-windows' click of the inventory window: pick up, place, swap, Shift's quick move, double click, drags,
+    number keys, F), but Shift on the hotbar under an item tab deletes the
     stack (`ItemPickerMenu.quickMoveStack`). The destroy slot empties the pointer; with Shift it empties the whole
     inventory. A click outside the window (not on a tab) throws the pointer's stack, the right button one of it (in the
     Survival Inventory tab the whole stack). Every change of the inventory goes to the server as the game's client sends
     it — `set_creative_slot` with that slot (or -1 for a throw), never a window click (`mineflayer/creativeSlots.ts`):
     from 1.21.5 the packet carries an untrusted stack, each component's data its own bytes (prismarine-item wrote the
     component objects there, which the protocol could not write).
+  - *On a touch screen* (no E nor Esc, and the screen covers the pause button) a tap beside the window throws the
+    pointer's stack, else closes the screen, as the survival screen does there; the search box takes the focus only once
+    tapped (its keyboard would cover the screen).
   - *Saved hotbars* (`src/savedHotbars.ts`): C (Save Hotbar Activator) and a hotbar key save the hotbar as that saved
     hotbar, with the game's message ("Barre d'action sauvegardée (restaurez avec X + 1)", `inventory.hotbarSaved`); X
     (Load Hotbar Activator) and the key load it — every slot, an empty one emptied —, in creative with no screen open;
     both keys are in Key Binds' Mode Créatif category. Nine hotbars kept in the browser's storage for every server and
     world (the game's `hotbar.nbt`), with the version they were saved in: a stack with data loads only in that version,
-    a plain one in any version that has its item. The Saved Hotbars tab shows them a row each, an empty one its hint
-    (a paper in its key's column: `inventory.hotbarInfo`, not to be taken).
+    a plain one in any version that has its item. The entries of the server's data-driven registries a stack names
+    (enchantments, a painting's or an animal's variant, a goat horn's instrument, banner and trim patterns, a song, those
+    of the stacks it holds: `creativeItems.ts` `registryRefs`) are kept by key, as `hotbar.nbt` names them, and found
+    again in the registries of the server where the hotbar is loaded (`registry_data`): each server numbers them its own
+    way (another world, data packs). A stack naming an entry that server has not is left out, as `Hotbar.load` leaves
+    out a stack it cannot read. The Saved Hotbars tab shows them a row each, an empty one its hint (a paper in its key's
+    column: `inventory.hotbarInfo`, not to be taken).
   - *A protocol fix* found on the way (`scripts/holderComponents.mjs`, used by `makeOptimizedMcData.mjs`): from 26.1 the
     game's `instrument`, `jukebox_playable` and `provides_trim_material` components are plain registry holders (the
     26.1.2 and 26.3 jars have no `EitherHolder` left), where minecraft-data's 26.1 to 26.3 kept 1.21.5's either form: a
@@ -5749,9 +5759,14 @@ no account of the game's publisher — single player (a signed-in player's priva
   (level 14) each given with its number key and stored by the server with its components, and a goat horn (the first,
   Ponder: the server keeps no component, its instrument being the item's default) — the player still connected; the
   Operator Utilities tab, the destroy slot (a stack, then Shift: an empty inventory), C+1 then X+1 after a `/clear`
-  (the hotbar back on the server), the Saved Hotbars tab; no request outside the site.
+  (the hotbar back on the server), the Saved Hotbars tab; no request outside the site. Again after the review (same
+  server, one browser): Q over the destroy slot keeps the pointer's stack; a saved Sharpness V book whose stored id was
+  made wrong loads as Sharpness V, from its key; on a touch screen (a `hasTouch` context) the search box waits for a tap,
+  a tap on the list then on the hotbar moves one item and leaves the pointer empty, a tap beside then closes the screen,
+  and with a stack on the pointer a tap beside throws it (an item in the world), the next one closes.
   `src/react/inventory/creativeItems.test.ts` writes every stack of both tables as a creative slot packet of its version
-  (and of 1.21.4) and reads it back, and checks a goat horn's bytes. Not done: the 26.1 path (private worlds) and the
+  (and of 1.21.4) and reads it back, checks a goat horn's bytes, and that a saved stack's registry entries come back by
+  key under another server's ids. Not done: the 26.1 path (private worlds) and the
   browser's single player (1.21.4, Space Squid) were not run in a browser (the unit test covers their packets); a
   server's experimental features add no items to the tabs (the tables are the default features'); the `#` search's
   tags are the server's item tags only, by their id (not the block tags the game also searches).
