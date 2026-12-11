@@ -5828,9 +5828,11 @@ no account of the game's publisher — single player (a signed-in player's priva
     (prismarine-windows' `Window.slotRule`, given to each window as it opens) and the screen's drags (the connector's
     `slotRule`, for the stack on the cursor) both follow: a furnace's, blast furnace's or smoker's fuel slot takes fuels
     only (the 26.3 fuel list the recipe book has, a `cooking_fuel` component), a bucket one at a time; a brewing stand's
-    bottles its potion inputs (the server's `brewing_inputs` property set from `declare_recipes`,
+    bottles its potion inputs (the server's `brewing_input` property set from `declare_recipes`,
     `#brewing_potion_inputs`, else potions and glass bottles), one each, its ingredient slot the server's
-    `brewing_reagents`, its fuel slot `brewing_fuel` (blaze powder); a beacon's payment one of `#beacon_payment_items`;
+    `brewing_reagent` (26.3; a 26.1.2 server sends no brewing sets — its client knows the brewing mixes itself —:
+    anything there, the server decides), its fuel slot `brewing_fuel` (blaze powder); a beacon's payment one of
+    `#beacon_payment_items`;
     the enchanting table's item slot one item; the loom's banner, dye and pattern; the cartography table's map and
     paper, map or glass pane; the grindstone's damageable or enchanted items; the smithing table's template, base and
     addition (the server's property sets); a shulker box no shulker box; a mount's saddle slot a saddle, its body slot
@@ -5838,7 +5840,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     and its result is only shown (`NonInteractiveResultSlot`: never highlighted, nothing put in nor taken, gathered nor
     quick-moved). A click puts in what the slot holds (`safeInsert`: three potions on a bottle slot, one goes in), swaps
     only a stack the slot takes whole, takes from a slot that takes nothing onto the same item; stack sizes from
-    `max_stack_size`.
+    `max_stack_size`. The property sets are read from the bot's creation on: the server sends `declare_recipes` right
+    after the login packet (`PlayerList.placeNewPlayer`), before the first position and the game's load, and again at a
+    `/reload`.
   - *Off-hand swap in a container*: F over a chest's (any container's) slot swaps it with the off-hand at once — the
     window's `offhandWindow` is the inventory's, whose slot 45 the game's SWAP reads —, no longer a round trip later.
   - *When a click is made* (`AbstractContainerScreen.mouseClicked` / `mouseReleased`): with nothing on the cursor at the
@@ -5851,7 +5855,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     with Shift). The creative screen's slots and backdrop follow the same.
   - *A bundle's clicks* (`BundleItem.overrideStackedOnOther` / `overrideOtherStackedOnMe`: one put in, one taken out)
     are not predicted any more — the client swapped the stacks, a wrong guess —: the server's slot and cursor
-    (set_cursor_item) show them.
+    (set_cursor_item) show them. Only in the client's own windows (prismarine-windows' `clientPrediction`, set by
+    `slotRules.ts` on the inventory and each window opened): the single player's Space Squid applies the player's clicks
+    with the same library's windows, unmarked, where a bundle's click stays an ordinary one (a swap; it has no bundle
+    contents).
   - *Choosing a villager's offer* moves the payment as the game's client does before the server
     (`MerchantMenu.tryMoveItems`, `merchantOffers.ts`): the payment slots emptied into the inventory, then filled from
     it with what the offer asks, up to a stack, and the result shown (`MerchantContainer.updateSellItem`); the server
@@ -5880,12 +5887,18 @@ no account of the game's publisher — single player (a signed-in player's priva
   dirt;
   a farmer's offer: 10 emeralds in the payment slot and the 6 bread at once, the server agreeing; screenshots of the
   chest's, furnace's, beacon's, horse's (lit) and villager's screens, the brewing stand's potions (the splash potion of
-  healing red); no request outside the site. `inventoryClicks.test.ts`: F in a chest and a furnace's fuel slot refusing
-  a drag. Not done: a bundle's clicks are not predicted (the server's answer shows them a round trip later; the game
+  healing red); no request outside the site. After the review (a third run, same setup): the smithing table's template,
+  base and addition slots and the brewing stand's ingredient slot had their rules from the join (dirt refused, the
+  template, a diamond sword, a netherite ingot, nether wart taken); 10 dirt dragged over the template slot, then over the
+  ingredient slot, and two inventory slots: 5 and 5, the station's slot skipped at once; nether wart clicked into the
+  ingredient slot at once, the server agreeing; a bundle's click in the inventory screen still not guessed.
+  `inventoryClicks.test.ts`: F in a chest, a furnace's fuel slot refusing a drag, and a bundle clicked on a stack (left
+  to the server in a client's window, swapped in a server's). Not done: a bundle's clicks are not predicted (the server's answer shows them a round trip later; the game
   predicts them by its contents' weights); a mount's shift-click with no chest (the game moves between the inventory
   and the hotbar); the long-press menu's texts are the library's English; the mount slots read the items' default
   `equippable` by name (a server's own equippable component is not read); not checked in a browser: 26.1 (private
-  worlds), the single player (Space Squid 1.21.4), a touch screen, the creative search's idle work.
+  worlds), the single player (Space Squid 1.21.4: its bundles are covered by the unit test only), a touch screen, the
+  creative search's idle work.
 - **The creative inventory** as the game's (`src-patches/0067-creative-inventory.patch`, 2026-12-11; read in the 26.3
   client jar's `CreativeModeInventoryScreen`, `CreativeModeTabs`, `HotbarManager`): in creative, the inventory key opens
   it in place of the survival screen (the game mode changing with either open switches them,
