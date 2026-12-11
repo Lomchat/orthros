@@ -4887,16 +4887,22 @@ no account of the game's publisher — single player (a signed-in player's priva
   an AZERTY keyboard; `navigator.keyboard.getLayoutMap`, read once, a refusal tolerated: `keybindNames.ts`), the game's
   `key.keyboard.*` / `key.mouse.*` otherwise (Maj. gauche, Clic molette, Bouton 4) — the F3 menu's combinations too. A
   click on a key, then the key or the mouse button to bind (any button, the left one included), Escape for none (Non
-  assignée), as KeyBindsScreen; a key two actions share is `[ key ]` in red on both rows, its tooltip naming the others
+  assignée), as KeyBindsScreen — a custom command's key taken out of its list, never saved empty: contro-max reads every
+  saved key as a string and one null stopped every key (empty keys an older screen saved are dropped at load,
+  `dropEmptyKeys`) —; a key two actions share is `[ key ]` in red on both rows, its tooltip naming the others
   (`controls.keybinds.duplicateKeybinds`), unless both are the game's defaults (F3, the debug keys, F4, the middle
   button); Réinit. per row, Réinitialiser les touches for all (the custom commands kept). The mouse's buttons are
   bindings: Attack/Destroy, Use Item/Place Block and Pick Block on the left, right and middle buttons by default (the
   middle button was wired to pick block); a real press goes through contro-max to the command, which hands mineflayer's
   mouse plugin its press (`controlPress`; the touch controls' and the gamepad cursor's synthetic presses go to the plugin
-  as before, never to a binding); the click that captures the mouse does nothing else, as the game's; a key a player had
+  as before, never to a binding; a button's release reaches contro-max in the window's capture phase, before a screen
+  can stop it — an inventory's slot does, and the first click in game after a container did nothing —, and a press whose
+  release was lost is released first); the click that captures the mouse does nothing else, as the game's; a key a player had
   bound to one of the three stays beside its button (migrated once: `orthros.mouseButtons` in the saved bindings). The
   debug keys are bindings too (`debug.modifier`, F3, and the five the client does: reload chunks, chunk borders,
-  advanced tooltips, reload resource packs, game mode switcher). The game's mappings it had not: Toggle Cinematic Camera
+  advanced tooltips, reload resource packs, game mode switcher); a key one of the client's F3 combinations takes presses
+  no mapping of `vanillaKeys.ts` with the modifier held, as the game's KeyboardHandler (F3 + F4 switches the game mode,
+  not the spectator effect; F3 + G shows the chunk borders, no Quick Actions). The game's mappings it had not: Toggle Cinematic Camera
   (no key: the look eased as MouseHandler eases it, a SmoothDouble per axis fed the frame's time times the sensitivity's
   factor, turning on after the mouse stops), Toggle Spectator Shader Effects (F4: through a creeper's eyes green and
   coarse, through an enderman's inverted, post_effect/creeper and invert's arithmetic as SVG filters on the world's
@@ -4904,7 +4910,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   Players (held: `vanillaKeyState.spectatorOutlines`, for a glowing outline the renderer has not yet), Quick Actions (G:
   `quickActions.open`, for the server's dialogs the client cannot show yet; nothing until then, as the game with no such
   dialog), and the narrator (Options > Audio > Accessibility: Narrator, Narrator Hotkey; Ctrl+B, ⌘+B on a Mac, goes to
-  the next setting with the game's toast; players' chat read as "<nom> dit <message>" and system messages, by the
+  the next setting with the game's toast, not while a text field has the focus; players' chat read as "<nom> dit <message>" and system messages, by the
   setting, with this computer's own voices only — `localService`, never a voice that sends the text away —; none in the
   game's language: Indisponible; the screens' narration is not done). The camera packet's handler (`entities.ts`) reads
   the player's own entity from `bot.entity`: it threw where `bot.player` was not there yet, and no camera entity was
@@ -4918,7 +4924,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   spectating a creeper turned the world green and coarse, F4 off and on, an enderman's inverted, nothing back in the
   player; Ctrl+B cycled the narrator (no local voice headless: Narrateur désactivé, Indisponible). Not checked in a
   browser: the click that captures the mouse doing nothing else (headless Chromium held the mouse from the join on), a
-  real narrator voice, the gamepad column.
+  real narrator voice, the gamepad column. After the review (same server, fr-FR): a click on an inventory slot left no
+  mouse button held, and after E the first left and right clicks attacked and used; a chat macro's key K was kept while
+  its text was typed again, Escape took it out (nothing saved empty), a key on its second slot was saved as its only key,
+  and W still walked with no page error; F3 + F4 through a creeper's eyes left the effect, F4 alone turned it off; Ctrl+B
+  in the chat field left the narrator off, in game it went to Narrates All.
 - **Beds** are the server's, as in the game (`src-patches/0010-bed-sleep.patch`): a click on a bed is the ordinary use
   of a block — the client's own handler called mineflayer's `bot.sleep()`, which by day sent nothing (no spawn point, no
   refusal) and opened a "Cancel" screen that stayed —, so the server sets the spawn point, refuses in the action bar,
