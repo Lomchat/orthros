@@ -5348,6 +5348,60 @@ no account of the game's publisher — single player (a signed-in player's priva
     components); the Notification Time accessibility option (the name's 2 s scaled by it); the carried item after a
     right click on a bundle is the client's own guess (the whole bundle) until set_cursor_item is applied (the
     inventory's fidelity, not this).
+- **Inventory screens** as the game's (src-patch inventory-fidelity, 2026-12-11; read in the 26.1 client jar's
+  `AbstractContainerScreen`, `AbstractContainerMenu`, `CyclingSlotBackground`, `SmithingTemplateItem`), mostly in the
+  minecraft-inventory dependency patch:
+  - *Clicks that never left.* From 1.20.5 a click's cursor is an item or nothing in the protocol, never
+    `{ present: false }`: the library's drags, double clicks and clicks outside the window wrote that, the packet could
+    not be written (only an error report), and on FC2M2 and in single player none of them reached the server. They are
+    now sent as the game's client sends them (the connector's `predictedClick`): applied first to mineflayer's window
+    by prismarine-windows' rules (the game's), with the slots they changed, the cursor they left (prismarine-item
+    writes both for the version) and the last stateId received — the library used to raise it at each packet, so the
+    server resent the whole window after each, and the screen flickered back.
+  - *Drags* (QUICK_CRAFT): a slot is taken only if it takes the item (not a result slot, an inventory armour slot only
+    its piece, the enchanting table's lapis slot only lapis), is empty or holds the same item (same components) with
+    room, and — but for the middle button — while there are fewer slots than items on the cursor: 3 items over 5 slots
+    fill 3. Counts by the game's end of a drag (each slot's limit, the stack size from `max_stack_size`, else the type's),
+    shown while dragging in white, yellow when a limit cut them, a single item uncounted. The middle button is a creative
+    player's only: with nothing on the cursor the slot's item picked as a full stack, with a stack a drag putting a full
+    stack in each slot (QUICK_CRAFT type 2; the game then empties the cursor); in survival it does nothing (it was a right
+    click on its release). A drag that took one slot clicks that slot with its button wherever it is released (on
+    another slot, outside any), as the game's QUICK_CRAFT over one slot — not the slot under the mouse.
+  - *F over a slot* swaps it with the off-hand (SWAP, button 40), and the number keys with the hotbar, only with nothing
+    on the cursor, Shift or not; the player's own swap-hands key works there too (`controls.ts`' inventory keys). Over an
+    inventory slot Shift+F is no longer the item list's favourites filter.
+  - *Shift + double click*: every stack of the item last moved with Shift (the game's `lastQuickMoved`) in the clicked
+    slot's part of the window (the container, or the inventory — hotbar, armour and off-hand included) quick-moved, in
+    slot order, each looked at after the last move. As in the game this needs an item on the cursor; with none, the
+    second press is a Shift click on the emptied slot and nothing more moves. A plain double click with nothing on the
+    cursor picks the slot's stack up before gathering, as the game's second press. Where the game's menu gathers nothing
+    (its `canTakeItemForPickAll`, the registry's `pickAll`: the result of the inventory, crafting, stonecutter,
+    cartography and smithing tables, every slot of a villager's) the second click is an ordinary one (one more result
+    taken); a furnace's, loom's, anvil's or grindstone's output gathers as any slot. A result slot is a part of its own
+    (the game's container), but a furnace's, which is the furnace's.
+  - *The cursor the server sets* (set_cursor_item, 1.21.2+), which mineflayer ignored:
+    `src/mineflayer/plugins/cursorItem.ts` puts it on the open window (its `selectedItem`) and the screen follows.
+  - *Empty slots* show the game's sprites (`gui/sprites/container/slot/`, bundled from mc-assets' — byte for byte the
+    26.1 jar's —, a resource pack's when it has them): the armour pieces and the shield, the enchanting table's lapis,
+    the brewing stand's bottles and blaze powder, the loom's banner, dye and pattern, a horse's saddle and armour, a
+    llama's carpet (its body slot, 1, where a horse's armour goes: slot 0, the saddle, is not a llama's); at the
+    smithing table the template slot shows both templates in turn and a template gives the other two slots its lists
+    (armour pieces, tools, materials), a new icon every 1.5 s with a 0.2 s cross-fade.
+  - *Labels*: "Inventaire" (`container.inventory`) above the player's rows in every container screen but the beacon's,
+    "Fabrication" (`container.crafting`) over the inventory screen's grid, from the release's language
+    (`gameText`); titles where the game puts them (crafting table, smithing table, cartography table, loom,
+    stonecutter). The backdrop is the game's in-world one, a gradient from #101010 at 75 % to 82 %, no blur.
+  Checked 2026-12-11 on a scratch vanilla 26.1.2 server (two runs through a browser slot, items given by RCON, the
+  server's record read back): F, Shift + double click (all 33 cobblestone of the inventory and hotbar into the chest),
+  the left drag (3 planks over 5 slots, one of dirt: 3 filled), the right drag, a right then a left click outside, the
+  creative middle drag (3 × 64), an item put on the cursor by `/item … player.cursor`, the silhouettes, the cycling
+  smithing icons, the labels; no request outside the site. A third run after the review: a one-plank drag pressed on an
+  empty slot and released on dirt, then outside the window, put the plank in the pressed slot each time (nothing
+  thrown), and a double click on a furnace's 5 output ingots gathered the inventory's 10 + 7 (22 on the cursor, the
+  server agreeing). `src/react/inventory/inventoryClicks.test.ts` writes those packets with the 26.1 protocol (and
+  checks that a villager's screen moves nothing on a Shift double click). Not done: the off-hand swap is not predicted
+  in a container (the server's answer shows it, a round trip later); the smithing lists are 26.1's (a spear and
+  nautilus armour also on older versions).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
