@@ -7403,7 +7403,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   the page, not hardcore, no pearls; the Game Menu: 0 ticks and a zombie unmoved for 2 s, ticking again once closed;
   `/mv tp nether` stored four `DIM-1/region/r.*.mca` files; the client's look for `gendata-ext.zip` answered 404, no
   page error). Not done: items and mobs through portals, item stacks merging on the ground, the game's other windows'
-  own rules (furnace, anvil…), hardcore worlds' creation, F3+Esc, a "saving" indicator; an effect's
+  own rules (furnace, anvil…), F3+Esc, a "saving" indicator; an effect's
   remaining time shown by the client keeps counting during a pause (the server's is held); its 60 s autosave writes only
   the player's file, which a load then replaces with `level.dat`'s (saved at the pause and at Save and Quit): a tab
   closed without either can bring an older inventory back.
@@ -7518,7 +7518,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     against 8.6-8.8 s, for a 68 MB cache and a training run per release.
   - **As close to the game's single player as a dedicated server goes** (`serverProperties`): the world's settings from
     the game's own world creation (name, game mode — survival, hardcore, creative —, difficulty, commands, world type —
-    default, superflat, large biomes, amplified —, seed, structures, bonus chest — placed by the console's `place
+    default, superflat, large biomes, amplified, single biome (`minecraft:single_biome_surface`: plains) —, seed,
+    structures, bonus chest — placed by the console's `place
     feature minecraft:bonus_chest` at the spawn once its player is there: the server keeps no chunk loaded before); no
     spawn protection, no kick for flying, command blocks working; commands ("Allow Commands") = the player an operator
     of level 4 (`ops.json`), else not — anyone made an operator otherwise (Open to LAN's guests, `/op`) gets the
@@ -7573,6 +7574,65 @@ no account of the game's publisher — single player (a signed-in player's priva
     --engines-dir <e> --accounts <a> --open` and an account registered there; stopped afterwards (SIGTERM: the worlds
     saved). 2026-12-11, the r4 candidate: passed (created and joined in 18 s, played again after its server stopped in
     14 s, the player 1.8 high).
+- **The world screens** as the game's (`src-patches/<n>-sp-world-screens.patch`, 2026-12-11; read in the 26.1 client's
+  CreateWorldScreen, WorldCreationUiState, SelectWorldScreen, WorldSelectionList, LevelSummary, EditWorldScreen and
+  ConfirmScreen), for this browser's worlds and the private worlds alike.
+  - **Create New World** is one screen (`src/react/CreateWorld.tsx`; its providers `CreateWorldProvider.tsx`, this
+    browser's, and `CreateServerWorld.tsx`, a private world's): the tabs Game, World and More (Ctrl+Tab, Ctrl+1…3; Enter
+    creates), Create New World and Cancel under them. Game: World Name, "Nouveau monde" (the folder it will get in its
+    tooltip, the game's "Nouveau monde (1)" when taken — before: today's date), Game Mode Survival → Hardcore → Creative
+    (Survival first — before: Creative), Difficulty (Normal; Hard and inactive in Hardcore — before: none, Peaceful),
+    Allow Commands (on with Creative until the player sets it, off and inactive in Hardcore — before: always on), each
+    with the game's tooltip. World: World Type Default, Superflat, Large Biomes, AMPLIFIED, Single Biome (plains: no
+    customizer, its Customize inactive; Debug Mode with Alt held, this browser's), the seed read as the game reads it
+    (`src/javaSeed.ts` and its test: trimmed, a long with its sign, else its String.hashCode — before: a preview line and
+    no trim), Generate Structures and Bonus Chest as the game's switches. More: this browser's Data Packs (its one
+    worldgen pack, `worldgen/datapack.ts`) and the version the world is played with; a private world has no More tab.
+    Gone: Use Mods (its list of mods fetched from GitHub), the storage notes, the types Empty and Nether.
+  - **Space Squid** makes them (the dependency patch of `@zardoy/flying-squid`): its noise generator takes Generate
+    Structures off and Single Biome's biome as a recipe of the same noise settings (minecraft-worldgen's
+    `structures: false`, a fixed biome source), Large Biomes and AMPLIFIED as its presets; level.dat gets what the game
+    wrote before 1.16 and upgrades when it opens the world — GameType (the world's mode), LastPlayed, MapFeatures,
+    `generatorName` `largeBiomes`, `amplified` or `buffet` with its biome, allowCommands as the world was made — and
+    they are read back (a world opened again keeps its type, its mode for a new player, its commands; a world of the
+    game since 1.16 by its WorldGenSettings, which it misread); a world saved before GameType was written gets none
+    (its mode unknown: the list shows its player's — most of them were made in Creative —, never the client's default
+    Survival saved over it); with Bonus Chest, the game's BonusChestFeature once, at a
+    new world's spawn: a chest of `chests/spawn_bonus_chest` on top of a random column of the spawn chunk, a torch on
+    each side that holds one.
+  - **Select World** (`Singleplayer.tsx`, `SingleplayerProvider.tsx`, `src/worldScreens.ts`): each world as the game
+    lists it — its name, "<folder> (<date>)" (the browser's short date and time; before: "3 days ago"), "<mode>,
+    Commandes, Version : <v>" with Hardcore in red (before: the version, the folder and the size) —, the most recently
+    played first, its icon (taken at its first play as the game takes it: the world's frame, its centre square at 64 ×
+    64, `icon.png`), no group header; the game's buttons Play Selected World and Create New World, Edit, Delete,
+    Re-Create and Back. Edit World (`EditWorld.tsx`): World Name (level.dat's LevelName rewritten, the rest kept), Reset
+    Icon, Make Backup (the former Export: the zip named as the game names its backups, or a folder where the browser
+    can), Save and Cancel; Delete asks the game's question ("'<name>' sera perdu pour toujours !", Delete / Cancel; before:
+    the browser's confirm()); a failure stays on its screen in red (a private world's reason from the server, else the
+    game's "Échec de l'accès au monde", "Échec de la sauvegarde", "Échec de la suppression du monde"), ready for another
+    try, and either screen keeps its state under Make Backup's choice and progress; Re-Create opens the creation with
+    the world's name, mode, difficulty, commands, type, seed and structures (its version when the screen offers it, else
+    the default one). A private world the same: its seed as its server made it (`tools/minecraft/worlds.mjs` asks its
+    console's `seed` once it runs and keeps it), Single Biome made by its server (`level-type=minecraft:single_biome_surface`).
+  - Checked without a browser (Space Squid and a bot of the built tree joined in memory, as `squid-check.mjs` does: a
+    creative world without commands written and read back — not an operator, its mode and difficulty kept —, a hardcore
+    one with the hardcore flag at login and again after a reload, the bonus chest with its loot table and four torches,
+    Single Biome desert generating desert only; `squid-check.mjs` keeps the first and the chest, and an older world saved
+    again without a GameType), on a scratch 26.1.2
+    server (Single Biome: no forest within reach, plains at the spawn; its console's seed of "Glacier" 1772835215, the
+    client's own hash of it; "+42" read as 42), and in a browser (2026-12-11, French, SwiftShader, a guest): the
+    creation opened by itself, Hardcore → "Difficulté : Difficile" and the commands inactive, the world joined with
+    hardcore hearts and Hard; the list "Nouveau monde (11/12/2026 15:42)", "Mode Hardcore, Version : 1.21.4" in red, its
+    icon; a second world with the defaults (Survie, Normale, Commandes : Non), superflat, in "Nouveau monde (1)", not
+    hardcore, Normal; Re-Create with Hardcore and the seed 12345; a rename; the deletion's question; no request to
+    another site, no page error. After the review (same day, a second browser run): a Creative world made into one
+    of before GameType (level.dat without it), listed "Mode Créatif", played and saved again, still without GameType and
+    still Creative; Edit World hidden under Make Backup's choice, back with the name typed once Escape closed it; a
+    name typed with spaces around it saved trimmed ("Renommé"); a deletion refused by the folder shows "Échec de la
+    suppression du monde" in red, and Delete again deletes it. Not done: the game's preset editors (Superflat's layers,
+    Single Biome's biome), Game Rules and Experiments in More, Open World Folder / Optimize World (a browser has
+    neither), Re-Create keeping a bonus chest of this browser's worlds (not in a level.dat of before 1.16), a private
+    world's icon.
 - **Open to LAN** (`src-patches/0061-open-to-lan.patch`: the client's `localServerMultiplayer.ts`,
   `react/OpenToLanScreen.tsx`, `react/lanWorlds.ts`; `src/server/ports/minecraft-lan.js`; the manager's `lan` and
   `admit`, 2026-12-11): the game's pause-menu button, beside Options… as in the game, for a world the player plays — a
