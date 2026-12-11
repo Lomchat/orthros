@@ -1,8 +1,8 @@
 diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
-index 752ceec..e148710 100644
+index 752ceec..75850d7 100644
 --- a/patches/mineflayer@8.0.0.patch
 +++ b/patches/mineflayer@8.0.0.patch
-@@ -1,8 +1,117 @@
+@@ -1,8 +1,130 @@
 +diff --git a/index.d.ts b/index.d.ts
 +index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..2ea4c3763d56aaa6c36665f24aada7d010a1f86a 100644
 +--- a/index.d.ts
@@ -32,7 +32,7 @@ index 752ceec..e148710 100644
 +   placeEntity: (referenceBlock: Block, faceVector: Vec3) => Promise<Entity>
  diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
 -index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c61314db11724 100644
-+index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..a21e2a5220d918a280153b866feef9db741de114 100644
++index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067f35e9d7a 100644
  --- a/lib/plugins/digging.js
  +++ b/lib/plugins/digging.js
 -@@ -236,15 +236,14 @@ function inject (bot) {
@@ -107,6 +107,19 @@ index 752ceec..e148710 100644
 +       bot.targetDigBlock = null
 +       bot.targetDigFace = null
 +       bot.lastDigTime = performance.now()
++@@ -212,10 +223,10 @@ function inject (bot) {
++     await diggingTask.promise
++   }
++ 
+++  // a death stops the dig (the game's death screen: stopDestroyBlock); the dig events' listeners stay — removing them all
+++  // left every later break of the session without its listeners (the break's sound and particles)
++   bot.on('death', () => {
++     try {
++-      bot.removeAllListeners('diggingAborted')
++-      bot.removeAllListeners('diggingCompleted')
++       bot.stopDigging()
++     } catch (_) {}
++   })
 +@@ -228,7 +239,9 @@ function inject (bot) {
 +     )
 +   }
@@ -122,7 +135,7 @@ index 752ceec..e148710 100644
       const currentlyHeldItem = bot.heldItem
       if (currentlyHeldItem) {
         type = currentlyHeldItem.type
-@@ -20,21 +129,48 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c6131
+@@ -20,21 +142,48 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c6131
       }
   
       const creative = bot.game.gameMode === 'creative'
@@ -175,6 +188,46 @@ index 752ceec..e148710 100644
  +// An item's enchantments as a list, whatever the item: a shape this code does not expect must never stop digging (nor
  +// the physics tick that asks for the dig time)
  +function enchantsOf (item) {
+@@ -46,10 +195,37 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c6131
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..ff11a7fd29dc8ca516c8ad83912ef61c115d0c54 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..e57332922acda9e7a00531c20e84b01e27eea5b7 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+-@@ -1241,15 +1241,34 @@ function inject (bot) {
++@@ -124,6 +124,26 @@ function inject (bot) {
++     bot.entities = {}
++   })
++ 
+++  // A respawn (a death, the end's exit, a dimension change) keeps the player's entity, as the game's client does
+++  // (ClientPacketListener.handleRespawn: the new LocalPlayer takes the old one's id). A world switch (blocks.js, whose
+++  // listener runs before this one) emptied bot.entities: the player goes back there, so that the server's next updates of
+++  // it (attributes, effects, metadata) reach bot.entity, not a new entity. Its attributes keep their base values, their
+++  // modifiers only with the packet's KEEP_ATTRIBUTE_MODIFIERS (bit 1 of copyMetadata from 1.20.5, the whole flag from
+++  // 1.16, never before): a death drops them (an Efficiency tool's, an Aqua Affinity helmet's), and the server sends again
+++  // only those that change later.
+++  bot._client.on('respawn', (packet) => {
+++    const self = bot.entity
+++    if (!self) return
+++    if (bot.entities[self.id] !== self) {
+++      bot.entities[self.id] = self
+++      self.isValid = true
+++    }
+++    const keepModifiers = typeof packet.copyMetadata === 'number' ? (packet.copyMetadata & 1) !== 0 : packet.copyMetadata === true
+++    if (keepModifiers || !self.attributes) return
+++    for (const attribute of Object.values(self.attributes)) attribute.modifiers = []
+++    bot.emit('entityAttributes', self)
+++  })
+++
++   bot._client.on('entity_equipment', (packet) => {
++     // entity equipment
++     const entity = fetchEntity(packet.entityId)
++@@ -1241,15 +1261,34 @@ function inject (bot) {
+      }
+    }
+  
 diff --git a/patches/prismarine-block@1.23.0.patch b/patches/prismarine-block@1.23.0.patch
 index b194054..27157dc 100644
 --- a/patches/prismarine-block@1.23.0.patch
@@ -321,10 +374,10 @@ index b194054..27157dc 100644
 + 
 diff --git a/src/mineflayer/blockBreaking.test.ts b/src/mineflayer/blockBreaking.test.ts
 new file mode 100644
-index 0000000..96baebe
+index 0000000..f050aef
 --- /dev/null
 +++ b/src/mineflayer/blockBreaking.test.ts
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,149 @@
 +import { EventEmitter } from 'node:events'
 +import { expect, test } from 'vitest'
 +import { Vec3 } from 'vec3'
@@ -333,6 +386,7 @@ index 0000000..96baebe
 +import PrismarineItem from 'prismarine-item'
 +import { inject } from 'mineflayer-mouse/dist/mouse'
 +import digging from 'mineflayer/lib/plugins/digging'
++import entities from 'mineflayer/lib/plugins/entities'
 +import { isEyeInWater, vanillaBlockBreaking } from './blockBreaking'
 +
 +// Vanilla block breaking (blockBreaking.ts, mineflayer's manual dig, prismarine-block's digProgress): what a regression would
@@ -390,6 +444,8 @@ index 0000000..96baebe
 +    if (name === 'block_dig') written.push({ status: data.status, tick: bot.mouse.tick })
 +  }
 +  digging(bot)
++  entities(bot)
++  bot.entities[bot.entity.id] = bot.entity
 +  inject(bot, {})
 +  vanillaBlockBreaking(bot)
 +  return { bot, written, target, blocks }
@@ -430,6 +486,18 @@ index 0000000..96baebe
 +
 +  bot.leftClickEnd()
 +  expect(written.at(-1)!.status).toBe(1)
++
++  // the server's mining_efficiency (an Efficiency V tool's +26): a dimension change (KEEP_ALL_DATA, after its world switch)
++  // keeps the player's entity and its modifiers, a death respawn (nothing kept) drops them as the game's client does — a
++  // stale one finished the digs too early for the server, which left ghost blocks
++  const plain = bot.digProgress(stone)
++  const efficiency = { key: 'mining_efficiency', value: 0, modifiers: [{ id: 'minecraft:enchantment.efficiency/mainhand', amount: 26, operation: 0 }] }
++  bot.emit('worldSwitch')
++  bot._client.emit('respawn', { copyMetadata: 3 })
++  bot._client.emit('entity_update_attributes', { entityId: bot.entity.id, properties: [efficiency] })
++  expect(bot.digProgress(stone)).toBeGreaterThan(plain * 5)
++  bot._client.emit('respawn', { copyMetadata: 0 })
++  expect(bot.digProgress(stone)).toBe(plain)
 +})
 +
 +test('eyes in water: under the water surface of their block, as each version tests it', () => {
@@ -461,10 +529,10 @@ index 0000000..96baebe
 +})
 diff --git a/src/mineflayer/blockBreaking.ts b/src/mineflayer/blockBreaking.ts
 new file mode 100644
-index 0000000..02ca31e
+index 0000000..4102418
 --- /dev/null
 +++ b/src/mineflayer/blockBreaking.ts
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,314 @@
 +import type { Bot } from 'mineflayer'
 +import type { Block } from 'prismarine-block'
 +import { Vec3 } from 'vec3'
@@ -492,6 +560,7 @@ index 0000000..02ca31e
 +
 +/** MultiPlayerGameMode.destroyDelay: the ticks after a block broken by its progress, or in creative */
 +const DESTROY_DELAY_TICKS = 5
++const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air'])
 +/** Entity.updateFluidOnEyes from 1.13 to 1.21: the eye tested 0.11111111F lower */
 +const EYE_FLUID_OFFSET = Math.fround(0.111_111_11)
 +/** a block face's direction, by its number (mineflayer-mouse's) */
@@ -753,6 +822,8 @@ index 0000000..02ca31e
 +      // unless at a block that does not break, where mineflayer-mouse swings it each tick — and mineflayer-mouse's press
 +      // goes on there (a swing, a miss at air)
 +      if (pressed || tick) {
++        // (continueDestroyBlock runs at any block that is not air, and spends the delay there first)
++        if (tick && mouse.missTime <= 0 && state.destroyDelay > 0 && cursorBlock && !AIR_BLOCKS.has(cursorBlock.name)) state.destroyDelay--
 +        const { gameMode } = bot.game
 +        const swingsOn = !!cursorBlock && !cursorBlock.diggable && gameMode !== 'adventure' && gameMode !== 'spectator'
 +        if (isDestroying() || (!swingsOn && mouse.lastSwingTick >= 0)) mouse.stopDiggingCompletely('block change delay', swingsOn)

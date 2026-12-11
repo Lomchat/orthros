@@ -4766,14 +4766,21 @@ no account of the game's publisher — single player (a signed-in player's priva
   26.1 the eye itself, 1.13 to 1.21 the eye 1/9 lower, before 1.13 the old `isInsideOfMaterial` (the block's name only
   before). Efficiency is the `mining_efficiency` attribute a 1.21+ server syncs with the tool's modifier, else the
   enchantment's level² + 1 (single player: Space Squid sends no attributes); `submerged_mining_speed` is read under the
-  name the client's protocol data now gives it (`makeOptimizedMcData`'s attribute ids). Checked 2026-12-11 on a scratch
-  vanilla 26.1.2 server (client 26.1, the dev build in a browser slot): the block under the feet mined while jumping
-  without a stop — stone with a wooden pickaxe one start and one finish 85 ticks apart (7 on the ground), dirt under
-  Mining Fatigue 192 (16) — and broken by the server; an Efficiency V pickaxe (attribute +26) on stone 2 ticks, under
-  water 113 ticks after the 2 left of the previous dig's delay, the server's air back within 0.3 s each time (no delayed
-  destroy). Not done: no attack while an item is used (the game skips startAttack/continueAttack then), the hit sound
-  every 4 ticks and the crack particles each tick of a dig (one particle per crack stage), the boat's exemption from the
-  eyes-in-water test.
+  name the client's protocol data now gives it (`makeOptimizedMcData`'s attribute ids). Those attributes must not go
+  stale (the same patch, `entities.js`): a respawn drops the player's attribute modifiers unless the packet keeps them
+  (the game's `handleRespawn`, `KEEP_ATTRIBUTE_MODIFIERS`) — after a death the server sends again only those that change,
+  and a dead player's Efficiency modifier made the next digs finish too early for the server (ghost blocks) — and the
+  player's entity goes back into mineflayer's list after a dimension change's world switch, where its later attributes,
+  effects and metadata reached a stray entity instead. A death no longer removes every dig listener either (mineflayer's
+  `digging.js` did: no break sound nor particles after the first death). Checked 2026-12-11 on a scratch vanilla 26.1.2
+  server (client 26.1, the dev build in a browser slot): the block under the feet mined while jumping without a stop —
+  stone with a wooden pickaxe one start and one finish 85 ticks apart (7 on the ground), dirt under Mining Fatigue 192
+  (16) — and broken by the server; an Efficiency V pickaxe (attribute +26) on stone 2 ticks, under water 113 ticks after
+  the 2 left of the previous dig's delay, the server's air back within 0.3 s each time (no delayed destroy); killed
+  holding the Efficiency V pickaxe then respawned, the modifier gone and the dig listeners kept, stone with a new stone
+  pickaxe in its own 12 ticks, broken by the server 0.25 s after the finish. Not done: no attack while an item is used
+  (the game skips startAttack/continueAttack then), the hit sound every 4 ticks and the crack particles each tick of a
+  dig (one particle per crack stage), the boat's exemption from the eyes-in-water test.
 - **Sneak, sprint and Shift out of a vehicle** reach the server as the game sends them
   (`src-patches/0006-entity-action-ids.patch`: dependency patches of mineflayer and Space Squid, 2026-12-10). mineflayer
   wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers, which 1.21.6 renumbered: on 26.1
