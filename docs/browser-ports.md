@@ -5163,6 +5163,69 @@ no account of the game's publisher — single player (a signed-in player's priva
   babies' own models (the adults at half size), the animations the server starts by an event (the breeze's shot, the
   armadillo rolling up, the creaking's attack), the mannequin's skin from its profile; paintings keep a 0.5 × 0.5 hit
   box. The newest mobs are targeted and hit as the game's ("Targeting and reach").
+- **Entity details** (wave 2 `entity-render-details`, 2026-12-11; the client's `src/entityRenderDetails.ts`, the renderer's
+  `three/entity/nameTags.ts`, `entityInvisibility.ts`, `entityFlames.ts`, `entityShadows.ts`, `entityTethers.ts`,
+  `itemEntityLook.ts`, `three/entityOutline.ts`, hooks in `entities.ts` and `worldRendererThree.ts`; mineflayer's
+  `entities.js` and `team.js`). What the game's entity renderers draw around a model, read from the 26.3 client jar
+  (its classes are not obfuscated since 26.1: `javap` of `EntityRenderer`, `LivingEntityRenderer`, `FlameFeatureRenderer`,
+  `ShadowFeatureRenderer`, `LeashFeatureRenderer`, `FishingHookRenderer`, `ItemEntityRenderer`, `EnderDragonRenderer`,
+  the `entity_outline` post effect):
+  - **Name tags** in the game's two passes: one seen through blocks (the text at 0x20 alpha over the 25 % black
+    background), the opaque text over it with the depth test; a sneaking entity's in one dimmed pass behind blocks
+    (`isDiscrete`), not past 32 blocks, none past 64; the size and height of the game's (0.025 a font pixel, its centre
+    0.4 over the entity's height — a player's by its pose: 1.5 crouching). Who shows one: players; a mob's custom name
+    when always shown or under the crosshair (the client gives the renderer the entity the mouse plugin picks,
+    `lookingAtEntityId`); an armour stand's when shown; an invisible entity's not, but to a spectator or a team mate whose
+    team sees friendly invisibles; the team's visibility rule as the game's (26.1 sends `hide_for_other_teams`: the
+    renderer hid every name of such teams), F1 hiding a player's name outside a team. The name in the team's colour with
+    its prefix and suffix (`PlayerTeam.formatNameForTeam`), made again when the team or its members change; a player's
+    below-name line within 10 blocks (the objective shown below names: the score, 0 without one, then the objective's
+    name). The local player's own name is never drawn. Text displays keep their own drawing.
+  - **Invisible entities** (shared flag 0x20, armour stands' Invisible): the body's materials are not drawn — the objects
+    stay, so held items, armour, an elytra and the name tag still are; translucent (0.15) to a spectator or a team mate
+    that sees friendly invisibles; a cape and ears go with the body. (They hid every child of the model, held items with
+    it.)
+  - **Flames** on a burning entity (flag 0x01, not fire immune — `EntityType.fireImmune`: blaze, ghast, strider, wither…
+    —, nor an item that resists fire): the blocks atlas' `fire_0`/`fire_1` quads of `FlameFeatureRenderer`, 1.4 × the
+    width, layered up to the height in front of the entity, turned to the camera, full bright, animated with the fire
+    blocks; on the local player's model in third person (the first-person overlay is the client's).
+  - **Glowing outline** (flag 0x40: the Glowing effect, a spectral arrow's hit): the glowing meshes (armour and held
+    items too, an invisible body too) drawn flat in the team's colour (white without one) into a mask without the depth
+    test, then a band about two pixels wide on each side of the silhouette over the frame, before the hand — nothing in a
+    frame where nothing glows.
+  - **Shadows** (Options > Video > Entity Shadows, `entityShadows`, on by default; the client's row
+    `options.entityShadows`): the game's black disc (drawn in a canvas: no file) under each visible entity of its
+    renderer's radius (a table read from the renderers' constructors: 0.5 a zombie, 0.7 a cow, 0.8 a spider, 1.5 a ghast,
+    0.15 an item at 0.75 strength, 0.25 × size a slime, none for an armour stand; babies half; a display's own), on the
+    top faces of the full blocks under it (the renderer's camera collision cache keeps the full-block bits beside its
+    solid ones: leaves and glass, not slabs or farmland), fainter with the depth under the feet, with the distance (none
+    past 16 blocks) and in the dark (none at light 3 or less), as `EntityRenderer.extractShadow`; one mesh rebuilt each
+    frame.
+  - **Fishing lines** from the rod's hand to the bobber (its owner is the spawn packet's object data), 16 black
+    segments sagging as the game's: a player's hand by its body's yaw, the local player's in first person from the tip
+    of the rod as the client draws it. **Leads**: mineflayer took `attach_entity` (only leads since 1.9) for riding — a
+    leashed cow became a passenger of its holder —; it now keeps `leashHolderId`; the lead is the game's two crossed
+    strips of 24 segments, brown in two shades, sagging, lit by the lightmap at both ends, from the mob's eyes 0.4 of
+    its width ahead to a player's hand, a fence knot or another mob. **Guardian beams** to their `attack_target`
+    (`guardian_beam.png`, the colour ramp and scroll of the 80 ticks of an attack, 60 for an elder). **The dragon's
+    healing beam** from the nearest end crystal within 32 blocks of it (`EnderDragon.checkCrystals`, every half second).
+    mineflayer also reads 1.21.5+ teams' `flags` (friendly fire, see friendly invisibles: it read `friendlyFire`, absent).
+  - **Dropped items** bob (`sin(age / 10 + offset) × 0.1 + 0.1` over their lowest point 1/16 above the ground) and turn
+    (`age / 20 + offset`), a stack drawn as 1 to 5 copies (1, 2-16, 17-32, 33-48, 49+) placed by java.util.Random seeded
+    with the item's id and damage as the game places them, made again when stacks merge.
+  - Checked (2026-12-11) in a browser (SwiftShader) through the slot guard, dev server on 8376 and a scratch vanilla
+    26.1.2 server (flat world, RCON): an invisible armour stand and an invisible zombie (armour and swords drawn, no
+    body), a burning glowing zombie in a red team with a prefix (flames, red outline, `[R] Burny` in red), a villager's
+    name through a stone wall, a pig's custom name only under the crosshair, the burning zombie's name dimmed while it
+    sneaks (its flag set in the client), stacks of 1, 2, 17, 64 diamonds and 64 stone as 1, 2, 3, 5, 5 copies, shadows
+    and the option turning them off and on, a cow on a fence knot and one on the player's lead, a guardian's beam (its
+    target set in the client: a NoAI guardian), the fishing line from the rod's tip, flames on the player in third
+    person, the dragon's beam from a crystal, a second player's red name with `20 PV` under it; no page error. One unit
+    test (`src/entityNameTags.test.ts`: the name tag rules of teams, invisibility, sneaking and custom names). Not done:
+    the vanilla leash offsets of the mobs that have their own (horses, boats…: the default eyes and 0.4 of the width),
+    the eye heights not in the tethers' table (0.85 × the height), the below-name number format (1.20.3+) and
+    `translate` parts in a prefix (the renderer's text drawing has no translations), the leash of a happy ghast's
+    harness held taut, the rod's line while the hand swings.
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image
