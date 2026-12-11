@@ -5032,8 +5032,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   before 1.16.2, the 1.12.2 client), sky and fog blended around the camera on the biome grid like the game's
   CubicSampler (the world view's `biomeUpdate`: when the player moves by a block, and again when a column within one
   chunk of him arrives — a join, a dimension change), the water fog changing over 5 s. Not done: the End's flashes,
-  lava / powder snow / blindness fogs, the water vision's brightening of the fog colour; the sun and moon are still
-  drawn after the terrain (thunder and their fading in rain: "Weather"). Checked 2026-12-10 on FC2M2 (26.1 through ViaBackwards): its
+  lava / powder snow / blindness fogs, the water vision's brightening of the fog colour; the sun and moon are drawn
+  after the terrain ("Weather": thunder, their fading in rain). Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
   dimension types arrive with their 26.x attributes (the Nether `skybox: none`, fog 10-96; the End `#181318`), the
   overworld's are read (sky #78a7ff, fog #c0d8ff); at render distance 8 the terrain fades into the sky at 115-128
   blocks; sunrise, sunset, night stars, rain and a pale garden's grey sky drawn as the game does (screenshots, the
@@ -5071,16 +5071,16 @@ no account of the game's publisher — single player (a signed-in player's priva
   the lightmap's, no longer the meshers'). Not yet lit by it: signs' text and heads, a held map ("Maps"); the vignette
   keeps its own estimate of the eye's light. The Vanilla preset's lack of colour grading ("Default options") keeps the
   renderer's 'warm' grade from tinting over it.
-- **Weather** (wave 2, package `weather`: the renderer's `lib/weather.ts`, `lib/biomeClimate.ts`, `modules/rain.ts`,
-  the client's `src/mineflayer/weather.ts`, `src/sounds/weatherSounds.ts`; read in the 26.1 client's
+- **Weather** (wave 2, package `weather`: the renderer's `lib/weather.ts`, `lib/biomeClimate.ts`, `modules/rain.ts`, the
+  client's `src/mineflayer/weather.ts`, `src/sounds/weatherSounds.ts`; read in the 26.1 client's
   `WeatherEffectRenderer`, `WeatherAttributes`, `Biome`, `LightningBolt(Renderer)`, `ClientLevel`,
   `AtmosphericFogEnvironment`, `SkyRenderer`): the client's blue boxes falling everywhere are replaced by vanilla's
-  columns — one quad per block column within the Weather Effect Radius (Options > Graphics > World, 3-10, 10 by
-  default) of the camera, turned toward it, from max(camera − radius, the column's height) to max(camera + radius, that
-  height), `rain.png` or `snow.png` (mc-assets' copies, identical to 26.1's) scrolling at each column's own speed
-  (java.util.Random seeded per column as the game does, checked against the game's classes), alpha 1 (snow 0.8) near
-  the camera to half at the radius × the rain level, lit by the lightmap at the column's light. The column's height is
-  the MOTION_BLOCKING heightmap the server sends with each chunk, updated on block changes as vanilla's Heightmap does
+  columns — one quad per block column within the Weather Effect Radius (Options > Graphics > World, 3-10, 10 by default)
+  of the camera, turned toward it, from max(camera − radius, the column's height) to max(camera + radius, that height),
+  `rain.png` or `snow.png` (mc-assets' copies, identical to 26.1's) scrolling at each column's own speed
+  (java.util.Random seeded per column as the game does, checked against the game's classes), alpha 1 (snow 0.8) near the
+  camera to half at the radius × the rain level, lit by the lightmap at the column's light. The column's height is the
+  MOTION_BLOCKING heightmap the server sends with each chunk, updated on block changes as vanilla's Heightmap does
   (blocksMotion or a fluid: the 26.1 classification of every block state, from the game's own classes, as two name
   patterns over minecraft-data's collision boxes); single player in the browser (Space Squid sends a placeholder) and
   versions before 1.16 compute it from the blocks. What falls is the biome's at the camera's height (Biome.
@@ -5093,10 +5093,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   darkened by both, the sunrise glow's colour darkened, the stars and (1 − rain) the sun and the moon faded, the clouds
   greyed (0.24 / 0.5, 0.095 / 0.94); the lightmap had its layers already ("Light"). A lightning bolt flashes the sky
   (#CCCCFF at 0.22) with the lightmap's flash unless Hide Sky Flashes (Options > Interface, vanilla's texts) is on; its
-  shape (entity-models' bolt) is drawn from a seed, a new one at each of its 1-3 flashes, back faces culled as the game's
-  lightning pipeline. Sounds (SoundSource.WEATHER, the sound system's positional path): a bolt's thunder (volume 10000:
-  heard everywhere, pitch 0.8-1) and impact (2, pitch 0.5-0.7) when it appears; the rain as tickRainParticles plays
-  it, from the same random sequence (about 99 × rain² tries a tick at radius 10): `weather.rain` 0.2, or
+  shape (entity-models' bolt) is drawn from a seed, a new one at each of its 1-3 flashes, back faces culled as the
+  game's lightning pipeline. Sounds (SoundSource.WEATHER, the sound system's positional path): a bolt's thunder (volume
+  10000: heard everywhere, pitch 0.8-1) and impact (2, pitch 0.5-0.7) when it appears; the rain as tickRainParticles
+  plays it, from the same random sequence (about 99 × rain² tries a tick at radius 10): `weather.rain` 0.2, or
   `weather.rain.above` 0.1 at pitch 0.5 above a roof. Space Squid (the browser's single player): vanilla's weather cycle
   (random durations, the doWeatherCycle rule), the levels' ramp and their packets, `/weather clear|rain|thunder
   [duration]` (it sent stop raining for rain), the weather told on joining and respawning in the overworld; read from a
@@ -5109,8 +5109,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   `/weather thunder`, fog (0.15, 0.17, 0.24); a summoned bolt drawn 6 frames in 2 shapes (its second flash's seed), 8
   frames of sky flash, thunder and impact played; a snowy taiga, 439 snow columns and no rain; on a desert's warm-ocean
   shore, 18 rain columns over the ocean's 20-29 within the radius (the server's own biome test, by RCON) and none over
-  the desert's; no request outside the site. That first run found the rain never ending after a clear: the light
-  inputs' 1e-4 tolerance dropped the last step of the server's float ramp (6.7e-7 → 0); fixed and unit-tested
+  the desert's; no request outside the site. That first run found the rain never ending after a clear: the light inputs'
+  1e-4 tolerance dropped the last step of the server's float ramp (6.7e-7 → 0); fixed and unit-tested
   (`src/mineflayer/weather.test.ts`), not run again in a browser.
 - **Liquids and block tints** (`src-patches/0022-mesher-liquids-tints.patch`: both meshers — the JS one and the
   WebAssembly one's JS half — from one module each, the renderer's `src/mesher-shared/liquidGeometry.ts` and
