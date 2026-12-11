@@ -5343,7 +5343,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   - entity event 35 for the player (a totem): the item that saved it (either hand's with `death_protection`, else a
     totem) swirls in front of the camera over 40 ticks, as `renderItemActivationAnimation` (a flat sprite under the
     page's perspective; hidden with the interface, F1);
-  - their sounds and particles are the sound and particle systems' (other packages), the credits' music the music's.
+  - their sounds and particles are "The player's own sounds"' and "Particles"', the credits' music "Music and the
+    sound mixer"'.
   Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (fr-FR): death by a zombie ("… s'est fait tuer par
   un(e) Zombie", "Score : 7" in yellow, buttons inactive then active, Esc ignored, the confirmation and its Esc
   respawning), the immediate respawn without a screen, a totem's activation, the curse, the no-bed line, the win screen
@@ -6716,19 +6717,20 @@ no account of the game's publisher — single player (a signed-in player's priva
   since 1.21.11: damage comes in `damage_event`). Not done: block markers (barrier and light in creative), the pointed
   dripstone's drips, end gateways' and trial spawners' and vaults' particles, other mobs' own ones (blaze smoke,
   enderman portals, slimes' landing…), the spyglass hiding nearby swirls, the cloud particle's pull to a player below;
-  sounds of these events are the sound packages'. Checked 2026-12-11 with a dev build on a scratch official vanilla
-  26.1.2 server (RCON, flat world; FC2M2 not used), headless Chromium/SwiftShader through the slot guard, twice: the
-  renderer's count after `/particle` flame and dust (230-261), block, large smoke and hearts (166-220), a torch, a
-  campfire and lava (40-44: smoke, flames, the campfire's smoke column), a cow's death poof, a large-ball firework with
-  trail and fade (about 2800), a TNT's explosion (about 3400-3700), a splash potion (175-217), a broken block (150), a
-  totem of undying (157); screenshots in `/tmp/orthros-scratch/mcdev/particles/shots/`; no request outside the site (the
-  sprint dust, the older versions' packets, the entity data read by key name, the world's column cache, the Nether
-  biomes' lookup and the group placed again after a scene reset came after these two runs: type-checked, built and the
-  engine's unit test run, not seen in a browser; the Nether's ash and spores not seen at all); the one page error, "The
-  source image could not be decoded.", an entity texture's (seen on builds without this patch too). Cost: 4000 end rods,
-  0.92 ms a tick (20 a second) and 0.55 ms a frame to fill the instances (Node on this server's CPU, the engine alone);
-  in the browser, SwiftShader's frame time went from 67-83 to 83-100 ms (median) with them — its fill rate; not measured
-  on a GPU, nor the p99 over minutes on the owner's machine.
+  sounds of these events are "The player's own sounds"' and "Level events, jukeboxes and explosions"'. Checked
+  2026-12-11 with a dev build on a scratch official vanilla 26.1.2 server (RCON, flat world; FC2M2 not used), headless
+  Chromium/SwiftShader through the slot guard, twice: the renderer's count after `/particle` flame and dust (230-261),
+  block, large smoke and hearts (166-220), a torch, a campfire and lava (40-44: smoke, flames, the campfire's smoke
+  column), a cow's death poof, a large-ball firework with trail and fade (about 2800), a TNT's explosion (about
+  3400-3700), a splash potion (175-217), a broken block (150), a totem of undying (157); screenshots in
+  `/tmp/orthros-scratch/mcdev/particles/shots/`; no request outside the site (the sprint dust, the older versions'
+  packets, the entity data read by key name, the world's column cache, the Nether biomes' lookup and the group placed
+  again after a scene reset came after these two runs: type-checked, built and the engine's unit test run, not seen in a
+  browser; the Nether's ash and spores not seen at all); the one page error, "The source image could not be decoded.",
+  an entity texture's (seen on builds without this patch too). Cost: 4000 end rods, 0.92 ms a tick (20 a second) and
+  0.55 ms a frame to fill the instances (Node on this server's CPU, the engine alone); in the browser, SwiftShader's
+  frame time went from 67-83 to 83-100 ms (median) with them — its fill rate; not measured on a GPU, nor the p99 over
+  minutes on the owner's machine.
 - **The game's sounds** (2026-12-10) are Mojang's own files, served by Orthros — the self-host release fetched mp3
   copies from a GitHub repository (dimaka-love/temp-mc-sounds), which stops at 1.21.4: 26.1, the default client version,
   played no sound at all. The sound pack `data/engines/minecraft-sounds-26.1/` (`node tools/minecraft/sounds.mjs install
