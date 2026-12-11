@@ -68,7 +68,7 @@ against the digests of `tools/minecraft/lock.json`, and keep it on the machine t
 | The title screen's panorama: the six faces `textures/gui/title/background/panorama_0.png` … `panorama_5.png` of 26.3, encoded as WebP | the version's asset index and objects (`panorama`), `tools/minecraft/panorama.mjs` (install-engine.mjs, dev.sh serve) | a client release's `app/vanilla-assets/minecraft/textures/gui/title/background/` | served to its players |
 | Entity models: model layers (the elder guardian's among them, for its curse; the mobs' variant and baby models and the babies' armour; 26.3's sulfur cube and cushion), keyframe animations, paintings' sizes | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json`, bundled into a client release | served to its players |
 | The dedicated server `server.jar` 26.1.2 and the libraries it bundles (closed source) | piston-data (`server`), `tools/minecraft/install-server.mjs` | `data/engines/minecraft-server-26.1.2/` | run on the Orthros machine for the private worlds (`tools/minecraft/worlds.mjs`), each world's `eula.txt` accepting the EULA; never served |
-| The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`client.creativeTabs.versions`), `tools/minecraft/creative-tabs.mjs` | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/creative-tabs/`) | its own classes run on the Orthros machine to read the creative inventory's tabs (below); never served |
+| The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`client.creativeTabs.versions`, `client.useTables`), `tools/minecraft/official-server.mjs` (for `creative-tabs.mjs` and `use-tables.mjs`) | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | its own classes run on the Orthros machine to read the creative inventory's tabs and the use tables (below); never served |
 
 The client's own build also reads a client jar for its worldgen data (its upstream's build step, kept in the build's
 cache). The textures, default player skins, map decoration sprites and the Mojangles font that the client bundles come
@@ -90,6 +90,11 @@ about the game that let the client behave as it does, no file of the game:
 - the blocks' sound types (each block's sound events, volume and pitch, and the block tags its steps read), generated
   from the 26.1.2 server jar by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
   `client.blockSounds` (`0028-gameplay-sounds.patch`);
+- the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
+  the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a
+  hand opens them, the buckets' fluids and sounds, the blocks fire burns, the tags those rules read), read from the 26.3
+  server's classes and vanilla data pack by `tools/minecraft/use-tables.mjs` with `DumpUseTables.java`, checked by
+  `lock.json` `client.useTables` (block-use-prediction: `src/mineflayer/useTables.json`);
 - the level events' sounds, volumes and pitches (the 26.1 client's `LevelEventHandler`:
   `0041-level-events-explosions.patch`);
 - the particle engine's numbers: each particle type's sprite list (the 26.1 client's `particles/*.json`), the

@@ -130,6 +130,20 @@
       "from": "the server jar of `server` (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
       "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
     },
+    "useTables": {
+      "version": "26.3",
+      "generator": "tools/minecraft/use-tables.mjs (with DumpUseTables.java), run on the official 26.3 server below (official-server.mjs: downloaded once into the builds' cache, read, never served)",
+      "output": "src/mineflayer/useTables.json of the client's source patch (block-use-prediction), a chunk of its own loaded once a world shows",
+      "server": {
+        "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+        "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+        "size": 62294556,
+        "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json (downloads.server)"
+      },
+      "javaMajor": 25,
+      "sha256": "c75b35521421333e33bf5bef23474d3d1ceed742c31823cafe69a5df70f48520",
+      "about": "what the game's client runs when its player uses a block or an item on a block, as data: the block transformers (the minecraft:block_transformer registry in the game's own codec — axes, hoes, shovels — and the items naming one), honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a hand opens them, the buckets' fluids and sounds and the blocks they pick up, the blocks fire burns, the block and item tags those rules read; a 26.3 server sends its own transformers (registry_data), the table serves the others (26.1, single player, older versions through Via): the client predicts the use and plays its sound at once, as the game does, no player's browser fetches anything from Mojang"
+    },
     "creativeTabs": {
       "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
       "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (src-patches/0067-creative-inventory.patch), one chunk each, loaded when the creative inventory first opens",
