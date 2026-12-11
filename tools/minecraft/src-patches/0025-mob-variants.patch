@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index d5b6e04..b8da18e 100644
+index d5b6e04..cedb6c7 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -1796,7 +1796,7 @@ index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a
@@ -238,7 +238,7 @@ index d5b6e04..b8da18e 100644
         const group = new THREE.Group()
  diff --git a/src/three/entities.ts b/src/three/entities.ts
 -index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
-+index b821d1897a4c4709676891643f85684014e4ff02..59cbf57b085ee850103758550ac8acc31a4b71ed 100644
++index b821d1897a4c4709676891643f85684014e4ff02..6d9ff39b9ed81d62e4d49beb3f06469392332870 100644
  --- a/src/three/entities.ts
  +++ b/src/three/entities.ts
  @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
@@ -252,7 +252,7 @@ index d5b6e04..b8da18e 100644
   } from './entity/horseHeadAnimation'
   import { WalkingGeneralSwing } from './entity/animations'
  +import { VanillaEntity, endCrystalY } from './entity/vanillaEntities'
-++import { animateMobLook, applyMobLook, mobModelKey } from './entity/mobLook'
+++import { animateMobLook, applyMobLook, mobModelKey, ownsMobEquipment } from './entity/mobLook'
  +import {
  +  ITEM_DISPLAY_CONTEXTS,
  +  applyDisplayTransform,
@@ -572,29 +572,38 @@ index d5b6e04..b8da18e 100644
       const bedrockParentName = `bone_${hand}item`
       const itemName = `custom_item_${hand}`
 -@@ -1988,11 +2313,22 @@ export class Entities {
-+@@ -1988,11 +2319,22 @@ export class Entities {
++@@ -1988,11 +2319,24 @@ export class Entities {
     }
   
     private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
-@@ -4665,7 +4734,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4655,6 +4724,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +      if (!playerObject.elytra?.visible) playerObject.cape.visible = !!playerObject.cape.map && capeShown(playerObject)
+ +    }
+ +    if (!entity.equipment) return
+++    // (a humanoid baby drawn with the game's model: its armour and held items are its model's, mobLook.ts)
+++    if (ownsMobEquipment(entityMesh)) return
+  
+      const isPlayer = entity.type === 'player'
+ -    this.addItemModel(entityMesh, isPlayer ? 'right' : 'left', entity.equipment[0], isPlayer)
+@@ -4665,7 +4736,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
       addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
       addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
 -@@ -2005,7 +2341,7 @@ export class Entities {
-+@@ -2005,7 +2347,7 @@ export class Entities {
++@@ -2005,7 +2349,7 @@ export class Entities {
         if (playerObject.backEquipment === 'elytra') {
           void this.loadAndApplyCape(entity.id, elytraTexture)
         }
-@@ -4674,7 +4743,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4674,7 +4745,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
           playerObject.cape.visible = false
         }
       }
 -@@ -2068,31 +2404,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
-+@@ -2068,31 +2410,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2412,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
     const isPlayerHead = slotType === 'head' && item.name === 'player_head'
     if (isPlayerHead) {
       removeArmorModel(entityMesh, slotType)
-@@ -4714,7 +4783,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4714,7 +4785,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
     const armorMaterial = itemParts[0]
     if (!texturePath) {
  diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
@@ -603,7 +612,7 @@ index d5b6e04..b8da18e 100644
  --- a/src/three/entity/EntityMesh.ts
  +++ b/src/three/entity/EntityMesh.ts
  @@ -18,6 +18,8 @@ import { createAnimatedObject } from './gltfAnimationUtils'
-@@ -4726,7 +4795,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4726,7 +4797,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
   
   interface ElemFace {
     dir: [number, number, number]
@@ -621,7 +630,7 @@ index d5b6e04..b8da18e 100644
     { pattern: 'skeleton_horse', target: 'horse' },
     { pattern: 'mule', target: 'horse' },
     { pattern: 'ocelot', target: 'cat' },
-@@ -4738,7 +4816,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4738,7 +4818,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
     // Regex patterns
     { pattern: /_minecraft$/, target: 'minecraft' },
     { pattern: /_boat$/, target: 'boat' },
@@ -630,7 +639,7 @@ index d5b6e04..b8da18e 100644
     arrow: 0.0025
   }
   
-@@ -4775,12 +4853,13 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4775,12 +4855,13 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
   const offsetEntity: Record<string, Vec3> = {
     zombie: new Vec3(0, 1, 0),
     husk: new Vec3(0, 1, 0),
@@ -647,7 +656,7 @@ index d5b6e04..b8da18e 100644
  +    if (vanilla) {
  +      this.mesh = vanilla.object
  +      debugFlags.type = 'vanilla'
-@@ -4796,7 +4875,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4796,7 +4877,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
           zombie_horse: `textures/${version}/entity/horse/horse_zombie.png`,
           husk: huskPng,
           skeleton_horse: `textures/${version}/entity/horse/horse_skeleton.png`,
@@ -656,7 +665,7 @@ index d5b6e04..b8da18e 100644
           }
         })
         if (type === 'horse') createHorseHeadRig(obj)
-@@ -4804,7 +4883,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4804,7 +4885,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
         this.mesh = obj
         debugFlags.type = 'obj'
         return
@@ -665,7 +674,7 @@ index d5b6e04..b8da18e 100644
       }
   
       this.mesh = new THREE.Object3D()
-@@ -4821,7 +4900,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4821,7 +4902,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
         if (!texture) continue
         // console.log(JSON.stringify(jsonModel, null, 2))
         const mesh = getMesh(
@@ -674,16 +683,16 @@ index d5b6e04..b8da18e 100644
           debugFlags
         )
         mesh.name = `geometry_${name}`
-@@ -4885,6 +4964,1262 @@ index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..8445f845efa0a426ec003aa81774df18
+@@ -4885,6 +4966,1478 @@ index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..8445f845efa0a426ec003aa81774df18
       }
     }
   }
 +diff --git a/src/three/entity/mobLook.ts b/src/three/entity/mobLook.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..3bcedb409fc97aa6a6e74d3bbc0079a6f53faabb
++index 0000000000000000000000000000000000000000..a2def68ae767e28ddd12ea15366ea5e510fee65b
 +--- /dev/null
 ++++ b/src/three/entity/mobLook.ts
-+@@ -0,0 +1,788 @@
++@@ -0,0 +1,980 @@
 ++//@ts-nocheck
 ++// A mob's look as the game draws it from its metadata (the client's src/mobVariants.ts adds what the metadata alone does
 ++// not say: its variant's entry of the server's registries, whether it is angry or turning into a zombie):
@@ -695,13 +704,14 @@ index d5b6e04..b8da18e 100644
 ++//   tamed cats and wolves, a sheep's wool (dyed, sheared, jeb_'s rainbow), composed into one texture (mobTextures.ts);
 ++// - its layers: the eyes that glow in the dark (spiders, endermen, phantoms, the dragon), a charged creeper's and a
 ++//   wither's armour swirling, a salmon's size, the mushrooms on a mooshroom's back;
+++// - a humanoid baby's equipment on its own model: its armour on its armour model set's layers, its items in its hands;
 ++// - its state: shaking while it freezes or turns into another mob, upside down when named Dinnerbone or Grumm, the
 ++//   arrows and stingers stuck in a player.
 ++import * as THREE from 'three'
 ++import nbt from 'prismarine-nbt'
 ++import { getMesh } from './EntityMesh'
 ++import entitiesJson from './entities.json'
-++import { MOB_MODELS } from './mobModels'
+++import { ARMED_BABIES, ARMOR_PIECES, MOB_MODELS } from './mobModels'
 ++import { VanillaModel } from './vanillaModel'
 ++import { acquireMobTexture, createRecolorableTexture, DYE_COLORS, jebWoolColor, releaseMobTexture, sheepWoolColor, type TextureLayer } from './mobTextures'
 ++
@@ -770,7 +780,7 @@ index d5b6e04..b8da18e 100644
 ++const VILLAGER_TYPES = ['desert', 'jungle', 'plains', 'savanna', 'snow', 'swamp', 'taiga']
 ++const PROFESSIONS = ['none', 'armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher', 'leatherworker', 'librarian', 'mason', 'nitwit', 'shepherd', 'toolsmith', 'weaponsmith']
 ++const LEVELS = ['stone', 'iron', 'gold', 'emerald', 'diamond']
-++/** Their hats (the textures' villager metadata section): full, partial, none. */
+++/** Their hats (the textures' villager metadata section, the villager's only): full, partial, none. */
 ++const TYPE_HATS: Record<string, string> = { desert: 'full', snow: 'full' }
 ++const PROFESSION_HATS: Record<string, string> = { butcher: 'partial', farmer: 'full', fisherman: 'full', fletcher: 'full', librarian: 'full', shepherd: 'full' }
 ++/** The head, its hat and nose in a villager's 64×64 texture: left out of its biome's layer under a profession's hat (the
@@ -921,8 +931,8 @@ index d5b6e04..b8da18e 100644
 ++      const dir = name === 'villager' ? 'villager' : 'zombie_villager'
 ++      if (babyModel) return { base: [{ url: T(`${dir}/${dir}_baby`) }, { url: T(`${dir}/baby/${type}`) }] }
 ++      // (VillagerProfessionLayer: its biome, its profession unless none, its level unless none or nitwit; the biome's
-++      // hat under the profession's)
-++      const typeHat = TYPE_HATS[type] ?? 'none'
+++      // hat under the profession's — a zombie villager's biomes have no hat of their own)
+++      const typeHat = name === 'villager' ? (TYPE_HATS[type] ?? 'none') : 'none'
 ++      const professionHat = PROFESSION_HATS[profession] ?? 'none'
 ++      const typeHatVisible = professionHat === 'none' || (professionHat === 'partial' && typeHat !== 'full')
 ++      const layers: TextureLayer[] = [{ url: T(`${dir}/${dir}`) }, { url: T(`${dir}/type/${type}`), clear: typeHatVisible ? undefined : VILLAGER_HEAD }]
@@ -1018,7 +1028,10 @@ index d5b6e04..b8da18e 100644
 ++
 ++type State = {
 ++  lookKey?: string
+++  /** Each material's texture asked for (acquired). */
 ++  textures: Map<THREE.Material, THREE.Texture>
+++  /** The one on its map (acquired too when it is another: released once the next is on). */
+++  shown: Map<THREE.Material, THREE.Texture>
 ++  wool?: ReturnType<typeof createRecolorableTexture> & { material: THREE.Material }
 ++  jeb?: boolean
 ++  swirl?: THREE.Material[]
@@ -1029,20 +1042,51 @@ index d5b6e04..b8da18e 100644
 ++  airborneUntil?: number
 ++  lastY?: number
 ++  mushrooms?: string
+++  /** jeb_'s wool texture until the dyed one replacing it is on. */
+++  retiredWool?: THREE.Texture
+++  /** A humanoid baby's armour pieces and held items, by what decides their look. */
+++  armor?: Record<string, string>
+++  held?: Record<string, string>
 ++}
 ++
-++/** The texture of these layers on these materials (each acquired once, released when replaced or with the entity). */
-++function setTexture(state: State, materials: THREE.Material[], layers: TextureLayer[], flipY: boolean) {
+++/**
+++ * The texture of these layers on these materials, each acquired once: put on its material once drawn, and the one it
+++ * replaces released only then — a frame drawn in between would upload a freed texture again —, else with the entity
+++ * (a composition that fails leaves the previous one on). `onShown`: once it is on.
+++ */
+++function setTexture(state: State, materials: THREE.Material[], layers: TextureLayer[], flipY: boolean, onShown?: () => void) {
 ++  for (const material of materials) {
-++    const previous = state.textures.get(material)
+++    const wanted = state.textures.get(material)
 ++    const texture = acquireMobTexture(layers, flipY, ready => {
 ++      if (state.textures.get(material) !== ready) return
-++      material.map = ready
-++      material.needsUpdate = true
+++      const shown = state.shown.get(material)
+++      if (shown !== ready) {
+++        material.map = ready
+++        material.needsUpdate = true
+++        state.shown.set(material, ready)
+++        if (shown) releaseMobTexture(shown)
+++      }
+++      onShown?.()
 ++    })
+++    if (texture === wanted) {
+++      // (the same composition: one reference kept)
+++      releaseMobTexture(texture)
+++      continue
+++    }
+++    // (one asked for before and never shown: not needed any more)
+++    if (wanted && wanted !== state.shown.get(material)) releaseMobTexture(wanted)
 ++    state.textures.set(material, texture)
-++    if (previous) releaseMobTexture(previous)
 ++  }
+++}
+++
+++/** A material's textures released (its map replaced or its mesh hidden first). */
+++function dropTexture(state: State, material: THREE.Material) {
+++  const wanted = state.textures.get(material)
+++  const shown = state.shown.get(material)
+++  state.textures.delete(material)
+++  state.shown.delete(material)
+++  if (shown && shown !== wanted) releaseMobTexture(shown)
+++  releaseMobTexture(wanted)
 ++}
 ++
 ++function addEyes(mesh: THREE.Object3D, url: string) {
@@ -1095,12 +1139,14 @@ index d5b6e04..b8da18e 100644
 ++  const old = armor.material as THREE.Material
 ++  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0x808080 })
 ++  material.userData.entityLightFullbright = true
-++  // (a texture of its own: its offset scrolls)
-++  void acquireMobTexture([{ url: T('wither/wither_armor') }], false, ready => {
+++  // (a texture of its own: its offset scrolls; both freed with the entity)
+++  material.userData.mobTexture = acquireMobTexture([{ url: T('wither/wither_armor') }], false, ready => {
+++    if (material.userData.disposed) return
 ++    const own = ready.clone()
 ++    own.needsUpdate = true
 ++    own.wrapS = THREE.RepeatWrapping
 ++    own.wrapT = THREE.RepeatWrapping
+++    material.userData.ownTexture = own
 ++    material.map = own
 ++    material.needsUpdate = true
 ++  })
@@ -1267,34 +1313,36 @@ index d5b6e04..b8da18e 100644
 ++  const name = entity.name
 ++  const model = e.userData.mobModelKey as string | undefined
 ++  const babyModel = !!model?.endsWith('_baby')
-++  const state: State = (e.userData.mobLookState ??= { textures: new Map() })
+++  const state: State = (e.userData.mobLookState ??= { textures: new Map(), shown: new Map() })
 ++  if (!mesh.userData.mobLookCleanup) {
 ++    mesh.userData.mobLookCleanup = true
 ++    const previous = mesh['additionalCleanup']
 ++    mesh['additionalCleanup'] = () => {
 ++      previous?.()
-++      for (const texture of state.textures.values()) releaseMobTexture(texture)
-++      state.textures.clear()
+++      for (const material of [...state.textures.keys(), ...state.shown.keys()]) dropTexture(state, material)
 ++      state.wool?.texture.dispose()
+++      state.retiredWool?.dispose()
 ++      const materials = new Set<THREE.Material>()
 ++      mesh.traverse(c => {
 ++        // (a geometry shared with its part or with every stuck arrow: not freed with this mesh)
 ++        if (c.userData.sharedGeometry && c instanceof THREE.Mesh) c.geometry = new THREE.BufferGeometry()
 ++        if (c.material?.userData?.mobTexture) materials.add(c.material)
 ++      })
-++      for (const material of materials) releaseMobTexture(material.userData.mobTexture)
+++      for (const material of materials) {
+++        releaseMobTexture(material.userData.mobTexture)
+++        material.userData.ownTexture?.dispose()
+++        material.userData.disposed = true
+++      }
 ++    }
 ++  }
 ++
 ++  // (a baby: its own model at its size, else the adult's at half size — the game's babies without a model of their own)
 ++  const baby = !!meta.baby
 ++  e.scale.setScalar(baby && !babyModel ? 0.5 : 1)
-++  if (babyModel) {
-++    // (the adult armour it wears, at half size as before: the game's baby armour layers are not drawn)
-++    for (const c of e.children) if (c.name.startsWith('geometry_armor_')) c.scale.setScalar(1 / 32)
-++  }
 ++  const vanillaEntity = mesh.userData.vanillaEntity
-++  e.userData.mobLook = { angry: !!hint?.angry, airborne: isAirborne(state, entity) }
+++  // (what its model's animation reads: whether it is angry here, whether it is off the ground each frame)
+++  const modelLook = (e.userData.mobLook ??= {})
+++  modelLook.angry = !!hint?.angry
 ++
 ++  const look = resolveLook(name, meta, hint, babyModel, entity)
 ++  const lookKey = look ? JSON.stringify({ ...look, wool: look.wool && { ...look.wool, tint: look.wool.jeb ? 0 : look.wool.tint } }) : ''
@@ -1321,17 +1369,147 @@ index d5b6e04..b8da18e 100644
 ++      placeStuck(e, intOf(meta.arrow_count), intOf(meta.stinger_count))
 ++    }
 ++  }
+++
+++  const armed = ARMED_BABIES[model ?? '']
+++  if (armed && vanillaEntity) {
+++    applyArmor(vanillaEntity.model, armed, entity.equipment, state)
+++    applyHeldItems(ents, vanillaEntity.model, entity.equipment, (intOf(meta.mob_flags) & 2) !== 0, state)
+++  }
 ++}
 ++
-++/** A chicken's flapping: off the ground while its height changes (the client is not told whether a mob is on the
-++ * ground), for a moment after. */
-++function isAirborne(state: State, entity) {
-++  const y = entity.pos?.y ?? entity.position?.y
-++  if (typeof y !== 'number') return false
-++  const now = performance.now()
-++  if (state.lastY !== undefined && Math.abs(y - state.lastY) > 0.02) state.airborneUntil = now + 250
-++  state.lastY = y
-++  return (state.airborneUntil ?? 0) > now
+++/** Whether Entities.update leaves its equipment to mobLook.ts (its armour and held items on the game's model of a
+++ * humanoid baby), rather than drawing the renderer's own on it. */
+++export const ownsMobEquipment = (e): boolean => !!ARMED_BABIES[e?.userData?.mobModelKey ?? '']
+++
+++/** The armour assets (EquipmentAssets) by the material in an armour item's name. */
+++const ARMOR_ASSETS: Record<string, string> = {
+++  leather: 'leather',
+++  chainmail: 'chainmail',
+++  iron: 'iron',
+++  golden: 'gold',
+++  diamond: 'diamond',
+++  netherite: 'netherite',
+++  copper: 'copper'
+++}
+++/** Leather's colour undyed (DyedItemColor.LEATHER_COLOR). */
+++const LEATHER = 0xa06540
+++
+++/** A dyed item's colour: its dyed_color component, else an older version's display.color. */
+++function dyedColor(item): number | undefined {
+++  const data = item?.components?.find?.(c => c?.type === 'dyed_color')?.data
+++  const value = typeof data === 'number' ? data : typeof data?.color === 'number' ? data.color : typeof data?.rgb === 'number' ? data.rgb : undefined
+++  if (value !== undefined) return value & 0xffffff
+++  const old = item?.nbt?.value?.display?.value?.color?.value
+++  return typeof old === 'number' ? old & 0xffffff : undefined
+++}
+++
+++/** A piece of armour as the game draws it on a baby (HumanoidArmorLayer: its equippable's asset if it is that slot's,
+++ * the asset's humanoid_baby layer — leather dyed, its overlay over it). */
+++function armorLayers(item, piece: string): TextureLayer[] | undefined {
+++  const name = item?.name as string | undefined
+++  if (!name) return undefined
+++  if (name === 'turtle_helmet') return piece === 'helmet' ? [{ url: T('equipment/humanoid_baby/turtle_scute') }] : undefined
+++  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots)$/.exec(name)
+++  const asset = m && m[2] === piece ? ARMOR_ASSETS[m[1]] : undefined
+++  if (!asset) return undefined
+++  const url = T(`equipment/humanoid_baby/${asset}`)
+++  return asset === 'leather' ? [{ url, tint: dyedColor(item) ?? LEATHER }, { url: T('equipment/humanoid_baby/leather_overlay') }] : [{ url }]
+++}
+++
+++/** A humanoid baby's armour on its armour model set's layers: each piece shown once its texture is on. */
+++function applyArmor(model: VanillaModel, prefix: string, equipment, state: State) {
+++  const armor = (state.armor ??= {})
+++  for (const [piece, slot] of ARMOR_PIECES) {
+++    const mesh = model.meshes.find(m => m.userData.vanillaLayer === `${prefix}_${piece}`)
+++    if (!mesh) continue
+++    const layers = armorLayers(equipment?.[slot], piece)
+++    const key = layers ? JSON.stringify(layers) : ''
+++    if (armor[piece] === key) continue
+++    armor[piece] = key
+++    const material = mesh.material as THREE.MeshLambertMaterial
+++    // (the game's armorCutoutNoCull: both sides drawn)
+++    material.side = THREE.DoubleSide
+++    mesh.visible = false
+++    if (!layers) {
+++      dropTexture(state, material)
+++      continue
+++    }
+++    setTexture(state, [material], layers, false, () => {
+++      if (armor[piece] === key) mesh.visible = true
+++    })
+++  }
+++}
+++
+++/** ItemInHandLayer.submitArmWithItem's offset after its turn, in pixels: a baby's (an adult's is (±1, 2, −10)). */
+++const HAND_OFFSET = [0, 1, -4.5]
+++/** From the hand's part (HumanoidModel.translateToHand): turned −90° about X, then 180° about Y. */
+++const HAND_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI))
+++/** The third-person display of the game's default item models (block/block, item/handheld, item/handheld_rod,
+++ * item/generated): rotation (degrees, XYZ), translation (pixels), scale. */
+++const HAND_DISPLAY: Record<string, { rotation: number[]; translation: number[]; scale: number }> = {
+++  block: { rotation: [75, 45, 0], translation: [0, 2.5, 0], scale: 0.375 },
+++  handheld: { rotation: [0, -90, 55], translation: [0, 4, 0.5], scale: 0.85 },
+++  handheld_rod: { rotation: [0, 90, 55], translation: [0, 4, 2.5], scale: 0.85 },
+++  generated: { rotation: [0, 0, 0], translation: [0, 3, 1], scale: 0.55 }
+++}
+++const HANDHELD = /_(sword|axe|pickaxe|shovel|hoe|spear)$|^(stick|bone|blaze_rod|breeze_rod|bamboo|mace|trident|debug_stick)$/
+++const HANDHELD_ROD = /^(fishing_rod|carrot_on_a_stick|warped_fungus_on_a_stick)$/
+++
+++const itemKey = (item): string => {
+++  if (!item?.name) return ''
+++  try {
+++    return `${item.name}|${JSON.stringify([item.components ?? null, item.nbt ?? null], (_k, v) => (typeof v === 'bigint' ? String(v) : v))}`
+++  } catch {
+++    return `${item.name}|${Math.random()}`
+++  }
+++}
+++
+++/** An item in a hand of the game's humanoid model, as ItemInHandLayer draws it: from the hand's part, its item model's
+++ * third-person display (mirrored in the left hand: ItemTransform's left-hand fix) — getItemMesh's third-person mesh is
+++ * that model 6 pixels a block. */
+++function holdItem(ents, model: VanillaModel, item, arm: 'right' | 'left'): THREE.Object3D | undefined {
+++  const part = model.parts.get(`${arm}_arm`)?.[0]
+++  if (!part) return undefined
+++  const made = ents.getItemMesh(item, { 'minecraft:display_context': 'thirdperson' })
+++  if (!made?.mesh) return undefined
+++  const side = arm === 'left' ? -1 : 1
+++  const display = HAND_DISPLAY[made.isBlock ? 'block' : HANDHELD.test(item.name) ? 'handheld' : HANDHELD_ROD.test(item.name) ? 'handheld_rod' : 'generated']
+++  const [x, y, z] = HAND_OFFSET
+++  const holder = new THREE.Object3D()
+++  holder.name = 'mob_held_item'
+++  holder.userData.mobLookPart = true
+++  holder.quaternion.copy(HAND_TURN)
+++  const inner = new THREE.Object3D()
+++  inner.position.set(side * (x + display.translation[0]), y + display.translation[1], z + display.translation[2])
+++  inner.rotation.set(display.rotation[0] * DEG, side * display.rotation[1] * DEG, side * display.rotation[2] * DEG, 'XYZ')
+++  inner.scale.setScalar((16 * display.scale) / 6)
+++  inner.add(made.mesh)
+++  holder.add(inner)
+++  // (its textures freed when it is replaced, or with the entity: Entities.update calls every part's cleanup)
+++  holder['additionalCleanup'] = () => made.cleanup?.()
+++  part.add(holder)
+++  return holder
+++}
+++
+++/** A humanoid baby's items in its hands: its main hand's in its right arm, unless it is left-handed (Mob's flags). */
+++function applyHeldItems(ents, model: VanillaModel, equipment, leftHanded: boolean, state: State) {
+++  const held = (state.held ??= {})
+++  const hands: Array<['right' | 'left', unknown]> = [
+++    [leftHanded ? 'left' : 'right', equipment?.[0]],
+++    [leftHanded ? 'right' : 'left', equipment?.[1]]
+++  ]
+++  for (const [arm, item] of hands) {
+++    const key = itemKey(item)
+++    if (held[arm] === key) continue
+++    held[arm] = key
+++    const part = model.parts.get(`${arm}_arm`)?.[0]
+++    for (const old of part?.children.filter(c => c.name === 'mob_held_item') ?? []) {
+++      old.removeFromParent()
+++      old['additionalCleanup']?.()
+++    }
+++    // (no mesh yet — the item's textures still loading —: again at the next update)
+++    if (key && !holdItem(ents, model, item, arm)) held[arm] = undefined
+++  }
 ++}
 ++
 ++function applyLook(ents, e, mesh: THREE.Object3D, look: Look, state: State, first: boolean, model?: VanillaModel) {
@@ -1349,15 +1527,18 @@ index d5b6e04..b8da18e 100644
 ++          state.wool = { ...createRecolorableTexture(look.wool.url, false), material: woolMesh.material }
 ++          woolMesh.material.map = state.wool.texture
 ++          woolMesh.material.needsUpdate = true
-++          releaseMobTexture(state.textures.get(woolMesh.material))
-++          state.textures.delete(woolMesh.material)
+++          dropTexture(state, woolMesh.material)
 ++        }
 ++      } else {
-++        if (state.wool) {
-++          state.wool.texture.dispose()
-++          state.wool = undefined
-++        }
-++        setTexture(state, [woolMesh.material], [{ url: look.wool.url, tint: look.wool.tint }], false)
+++        // (jeb_'s texture freed once the dyed one is on, or with the entity)
+++        const jebTexture = state.wool?.texture
+++        if (jebTexture) state.retiredWool = jebTexture
+++        state.wool = undefined
+++        setTexture(state, [woolMesh.material], [{ url: look.wool.url, tint: look.wool.tint }], false, () => {
+++          if (!jebTexture || state.retiredWool !== jebTexture) return
+++          jebTexture.dispose()
+++          state.retiredWool = undefined
+++        })
 ++      }
 ++    }
 ++    const decorMesh = model.meshes.find(m => m.userData.vanillaLayer === 'llama_baby_decor')
@@ -1419,7 +1600,7 @@ index d5b6e04..b8da18e 100644
 ++}
 ++
 ++/** The flip of Dinnerbone and Grumm: about the entity's own origin (the model's offset turned with it), lifted by its
-++ * height; its name tag kept upright where it was. */
+++ * height; its name tag kept upright where it was (uprightNameTags). */
 ++function applyUpsideDown(e, mesh: THREE.Object3D, state: State) {
 ++  const target = e.playerObject ?? mesh
 ++  const base = (target.userData.mobLookBase ??= { x: target.position.x, y: target.position.y, z: target.rotation.z })
@@ -1441,25 +1622,45 @@ index d5b6e04..b8da18e 100644
 ++    target.position.y = base.y
 ++    target.rotation.z = base.z
 ++  }
+++  uprightNameTags(target)
+++}
+++
+++/** A flipped mob's name tags where they were before the flip (Entities.update puts a new one in its mesh after each
+++ * update of it: set right at the next frame, before it is drawn). */
+++function uprightNameTags(target: THREE.Object3D) {
+++  const base = target.userData.mobLookBase
+++  const flipped = !!target.userData.mobLookFlipped
 ++  for (const tag of target.children) {
 ++    if (tag.name !== 'nametag') continue
 ++    const own = (tag.userData.mobLookBase ??= tag.position.clone())
 ++    if (flipped) {
-++      // (where it was in its parent before the flip: R(π)·(base + own − new position))
+++      // (R(π)·(base + own − new position))
 ++      tag.position.set(-(base.x + own.x - target.position.x), -(base.y + own.y - target.position.y), own.z)
 ++    } else tag.position.copy(own)
 ++  }
 ++}
 ++
-++/** A frame of the look: the armour's swirl scrolling, the shaking, jeb_'s wool (Entities.render, for each entity). */
+++/** A frame of the look: the armour's swirl scrolling, the shaking, jeb_'s wool, a flipped mob's name tag, whether it
+++ * is off the ground (Entities.render, for each entity). */
 ++export function animateMobLook(e, ageTicks: number) {
 ++  const state: State | undefined = e.userData.mobLookState
 ++  if (!state) return
+++  if (e.userData.vanillaEntity) {
+++    // (a chicken's flapping, ChickenModel: off the ground while its height drawn changes — the client is not told
+++    // whether a mob is on the ground —, and for a moment after; read by its model's next frame)
+++    const y = e.userData._tweenTarget?.y ?? e.position.y
+++    const now = performance.now()
+++    if (state.lastY !== undefined && Math.abs(y - state.lastY) > 1e-3) state.airborneUntil = now + 250
+++    state.lastY = y
+++    const look = (e.userData.mobLook ??= {})
+++    look.airborne = (state.airborneUntil ?? 0) > now
+++  }
 ++  if (state.swirl) {
 ++    const x = e.originalEntity?.name === 'wither' ? SWIRL.wither(ageTicks) : SWIRL.creeper(ageTicks)
 ++    for (const material of state.swirl) material.map?.offset.set(x % 1, (ageTicks * 0.01) % 1)
 ++  }
 ++  const mesh = e.children.find(c => c.name === 'mesh')
+++  if (mesh && state.upsideDown && !e.playerObject) uprightNameTags(mesh)
 ++  if (mesh) {
 ++    // (setupRotations: the body turned by cos(⌊age⌋ · 3.25) · π · 0.4 degrees)
 ++    const shake = state.shaking ? Math.cos(Math.floor(ageTicks) * 3.25) * Math.PI * 0.4 * DEG : 0
@@ -1474,17 +1675,18 @@ index d5b6e04..b8da18e 100644
 ++export const _forTests = { resolveLook, mobModelKey, isShaking, isUpsideDown, plainText }
 +diff --git a/src/three/entity/mobModels.ts b/src/three/entity/mobModels.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..08c79910efcaa12ce90c0572a8f6b31a3e292b5e
++index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510c3f6c249
 +--- /dev/null
 ++++ b/src/three/entity/mobModels.ts
-+@@ -0,0 +1,267 @@
++@@ -0,0 +1,291 @@
 ++//@ts-nocheck
 ++// Mobs drawn with the game's own models (vanillaModel.ts) for their variants and as babies (mobLook.ts chooses which):
 ++// the farm animals of 26.1, whose cold and warm variants have models of their own (the cows, the cold pig and chicken),
 ++// the sheep with its wool, the creeper with its charge, and every mob's baby model of 26.1 — the game draws a baby with
 ++// a model of its own at its own size, not the adult's at half size —, each animated as the game's model does
 ++// (setupAnim: QuadrupedModel, ChickenModel, HumanoidModel and the zombies' arms, VillagerModel, their keyframe
-++// animations), the rarer ones by their parts' names (head, legs, wings, tentacles, tail).
+++// animations), the rarer ones by their parts' names (head, legs, wings, tentacles, tail); the humanoid babies with
+++// their armour model set's layers, which move with their parts.
 ++import type { VanillaAnimState, VanillaSpec } from './vanillaEntities'
 ++import { applyVanillaAnimation, applyVanillaWalk, type VanillaModel } from './vanillaModel'
 ++
@@ -1638,6 +1840,29 @@ index d5b6e04..b8da18e 100644
 ++  update
 ++})
 ++
+++/** The armour pieces of the game's baby armour model sets (HumanoidArmorLayer): their layer, by the equipment slot that
+++ * wears them (5 head … 2 feet). */
+++export const ARMOR_PIECES: Array<[piece: string, slot: number]> = [
+++  ['helmet', 5],
+++  ['chestplate', 4],
+++  ['leggings', 3],
+++  ['boots', 2]
+++]
+++/** The humanoid babies (HumanoidMobRenderer and its kin): drawn holding their items in their hands' parts
+++ * (ItemInHandLayer) and wearing their armour on their armour model set's layers, the layers' prefix here — zombie_baby's
+++ * for the zombie, husk, drowned and zombie villager, piglin_baby's for the piglins (mobLook.ts applyMobEquipment). */
+++export const ARMED_BABIES: Record<string, string> = {
+++  zombie_baby: 'zombie_baby',
+++  husk_baby: 'zombie_baby',
+++  drowned_baby: 'zombie_baby',
+++  zombie_villager_baby: 'zombie_baby',
+++  piglin_baby: 'piglin_baby',
+++  zombified_piglin_baby: 'piglin_baby'
+++}
+++/** A humanoid baby's layers: its own, then its armour's (hidden until it wears a piece; animated with its parts, which
+++ * share their names). */
+++const armed = (key: string, layers: VanillaSpec['layers']) => [...layers, ...ARMOR_PIECES.map(([piece]) => ({ model: `${ARMED_BABIES[key]}_${piece}` }))]
+++
 ++/** The models by the name mobLook.ts gives (mobModelKey): an adult variant's model, or `<model>_baby`. */
 ++export const MOB_MODELS: Record<string, VanillaSpec> = {
 ++  // the farm animals' variants (CowModel, ColdCowModel, WarmCowModel; PigModel, ColdPigModel; Adult/ColdChickenModel)
@@ -1707,12 +1932,12 @@ index d5b6e04..b8da18e 100644
 ++  dolphin_baby: spec([{ model: 'dolphin_baby' }], generic),
 ++  strider_baby: spec([{ model: 'strider_baby' }], generic),
 ++  villager_baby: spec([{ model: 'villager_baby' }], villager),
-++  zombie_baby: spec([{ model: 'zombie_baby' }], (m, s) => humanoid(m, s, true)),
-++  husk_baby: spec([{ model: 'husk_baby' }], (m, s) => humanoid(m, s, true)),
-++  drowned_baby: spec([{ model: 'drowned_baby' }, { model: 'drowned_baby_outer' }], (m, s) => humanoid(m, s, true)),
-++  zombie_villager_baby: spec([{ model: 'zombie_villager_baby' }], (m, s) => humanoid(m, s, true)),
-++  piglin_baby: spec([{ model: 'piglin_baby' }], (m, s) => piglin(m, s, false)),
-++  zombified_piglin_baby: spec([{ model: 'zombified_piglin_baby' }], (m, s) => piglin(m, s, true)),
+++  zombie_baby: spec(armed('zombie_baby', [{ model: 'zombie_baby' }]), (m, s) => humanoid(m, s, true)),
+++  husk_baby: spec(armed('husk_baby', [{ model: 'husk_baby' }]), (m, s) => humanoid(m, s, true)),
+++  drowned_baby: spec(armed('drowned_baby', [{ model: 'drowned_baby' }, { model: 'drowned_baby_outer' }]), (m, s) => humanoid(m, s, true)),
+++  zombie_villager_baby: spec(armed('zombie_villager_baby', [{ model: 'zombie_villager_baby' }]), (m, s) => humanoid(m, s, true)),
+++  piglin_baby: spec(armed('piglin_baby', [{ model: 'piglin_baby' }]), (m, s) => piglin(m, s, false)),
+++  zombified_piglin_baby: spec(armed('zombified_piglin_baby', [{ model: 'zombified_piglin_baby' }]), (m, s) => piglin(m, s, true)),
 ++  // (the babies of the mobs vanillaEntities.ts draws: their adult's setupAnim, the baby's own keyframes)
 ++  armadillo_baby: spec([{ model: 'armadillo_baby' }], (m, s) => {
 ++    const hiding = s.meta.armadillo_state === 1 || s.meta.armadillo_state === 2 || s.meta.armadillo_state === 3
@@ -1937,7 +2162,7 @@ index d5b6e04..b8da18e 100644
  diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
-@@ -5357,16 +6692,17 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
+@@ -5357,16 +6910,17 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
  +}
  diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
  new file mode 100644
@@ -1957,7 +2182,7 @@ index d5b6e04..b8da18e 100644
  +
  +const DEG = Math.PI / 180
  +const clamp = THREE.MathUtils.clamp
-@@ -5388,9 +6724,11 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+@@ -5388,9 +6942,11 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
  +  /** The boat's paddles' phases (rafts). */
  +  paddleLeft?: number
  +  paddleRight?: number
@@ -1970,7 +2195,7 @@ index d5b6e04..b8da18e 100644
  +  frame: VanillaFrame
  +  layers: VanillaLayer[]
  +  /** Textures and layers from the metadata and the equipment (when they change). */
-@@ -5625,15 +6963,16 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+@@ -5625,15 +7181,16 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
  +}
  +
  +export function createVanillaEntity(name: string): VanillaEntity | undefined {
@@ -1990,7 +2215,7 @@ index d5b6e04..b8da18e 100644
  +//@ts-nocheck
  +// Entity models as the game defines them (its model layers: parts with a pose, boxes with box UVs), read from the
  +// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json — made at each build from the
-@@ -5750,8 +7089,10 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+@@ -5750,8 +7307,10 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
  +}
  +
  +/** How a layer is drawn: solid (the entity's cutout material), eyes (the game's eyes render type: light added, at full
@@ -2003,7 +2228,7 @@ index d5b6e04..b8da18e 100644
  +
  +export type VanillaLayer = { model: string; texture?: string; kind?: VanillaLayerKind; name?: string }
  +
-@@ -5762,8 +7103,10 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+@@ -5762,8 +7321,10 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
  +    depthWrite: false,
  +    side: THREE.DoubleSide,
  +    forceSinglePass: true,
@@ -2015,7 +2240,7 @@ index d5b6e04..b8da18e 100644
  +  // (entityLightController leaves it as it is: the game draws these at full brightness)
  +  material.userData.entityLightFullbright = true
  +  return material
-@@ -5967,7 +7310,7 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+@@ -5967,7 +7528,7 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
  +    mesh.bind(new THREE.Skeleton(bones))
  +    mesh.userData.vanillaLayer = layer.model
  +    mesh.userData.vanillaKind = kind
@@ -2046,10 +2271,10 @@ index 81b969f..9aa82b7 100644
  
 diff --git a/src/mobVariants.ts b/src/mobVariants.ts
 new file mode 100644
-index 0000000..4a6aee4
+index 0000000..592dfd3
 --- /dev/null
 +++ b/src/mobVariants.ts
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,173 @@
 +// What the renderer needs to draw a mob as the game does and cannot read from its metadata alone (minecraft-renderer's
 +// entity/mobLook.ts): its variant's entry of the server's registries — the cat, wolf, frog, pig, cow and chicken
 +// variants are synchronised registries since 1.21.5, sent while the client configures (registry_data), in their order:
@@ -2057,7 +2282,8 @@ index 0000000..4a6aee4
 +// tame and angry assets) and model (cold, warm) when the server sent them (it does: the client tells it it knows no
 +// data pack), else the game's own naming of them —, whether a neutral mob is angry (its anger_end_time against the
 +// world's time) and whether a piglin or hoglin is turning into a zombie (a dimension whose piglins_zombify is not
-+// false). appViewer.ts gives each entity it sends to the renderer its `mobLook`.
++// false: the server's dimension types as src/mineflayer/skyEnvironment.ts keeps them). appViewer.ts gives each entity it
++// sends to the renderer its `mobLook`.
 +import * as nbt from 'prismarine-nbt'
 +
 +type VariantEntry = {
@@ -2153,25 +2379,11 @@ index 0000000..4a6aee4
 +}
 +
 +const registries = new Map<string, VariantEntry[]>()
-+/** Dimension types whose piglins do not turn into zombies (piglins_zombify false: the Nether). */
-+const piglinSafe = new Set<string>(['the_nether'])
 +
 +customEvents.on('mineflayerBotCreated', () => {
 +  registries.clear()
-+  piglinSafe.clear()
-+  piglinSafe.add('the_nether')
 +  bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
 +    const id = strip(packet.id)
-+    if (id === 'dimension_type') {
-+      piglinSafe.clear()
-+      for (const entry of packet.entries ?? []) {
-+        const key = strip(entry.key)
-+        const value = entry.value ? nbt.simplify(entry.value) : undefined
-+        const zombify = value?.attributes?.['minecraft:gameplay/piglins_zombify']
-+        if (value ? zombify === false || zombify === 0 || value.piglin_safe === 1 || value.piglin_safe === true : key === 'the_nether') piglinSafe.add(key)
-+      }
-+      return
-+    }
 +    if (!(VARIANT_REGISTRIES as readonly string[]).includes(id)) return
 +    registries.set(id, (packet.entries ?? []).map(entry => {
 +      const key = strip(entry.key)
@@ -2192,6 +2404,16 @@ index 0000000..4a6aee4
 +  if (typeof v === 'number') return v
 +  if (Array.isArray(v) && v.length === 2) return v[0] * 2 ** 32 + (v[1] >>> 0)
 +  return undefined
++}
++
++/** Whether piglins stay piglins in the player's dimension: its type's piglins_zombify false (an older version's
++ * piglin_safe), the Nether's when the server sent no description of it. */
++const piglinSafe = (): boolean => {
++  const dimension = strip(bot.game?.dimension)
++  const type = (bot.game as { dimensionTypes?: Map<string, any> } | undefined)?.dimensionTypes?.get(dimension)
++  if (!type) return dimension === 'the_nether'
++  const zombify = type.attributes?.['minecraft:gameplay/piglins_zombify']
++  return zombify === false || zombify === 0 || type.piglin_safe === 1 || type.piglin_safe === true
 +}
 +
 +/** The entity's `mobLook` for the renderer, or nothing for an entity it needs none for. */
@@ -2222,7 +2444,7 @@ index 0000000..4a6aee4
 +    // (Piglin/Hoglin.isConverting: not immune, with its AI, where piglins turn into zombies)
 +    const immune = !!metaOf(e, name, 'immune_to_zombification')
 +    const noAi = ((metaOf(e, name, 'mob_flags') ?? 0) & 1) !== 0
-+    hint.converting = !immune && !noAi && !piglinSafe.has(strip(bot.game?.dimension))
++    hint.converting = !immune && !noAi && !piglinSafe()
 +  }
 +  return Object.keys(hint).length ? hint : undefined
 +}

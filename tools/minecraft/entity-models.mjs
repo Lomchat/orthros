@@ -119,7 +119,17 @@ export const MODELS = {
   villager_baby: { layer: 'villager_baby#main', texture: 'textures/entity/villager/villager_baby.png' },
   wolf_baby: { layer: 'wolf_baby#main', texture: 'textures/entity/wolf/wolf_baby.png' },
   zombie_baby: { layer: 'zombie_baby#main', texture: 'textures/entity/zombie/zombie_baby.png' },
-  zombie_villager_baby: { layer: 'zombie_villager_baby#main', texture: 'textures/entity/zombie_villager/zombie_villager_baby.png' }
+  zombie_villager_baby: { layer: 'zombie_villager_baby#main', texture: 'textures/entity/zombie_villager/zombie_villager_baby.png' },
+  // (the armour the humanoid babies wear, HumanoidArmorLayer's baby model set: one for the zombie, husk, drowned and
+  // zombie villager — their layers are the same —, one for the piglins; drawn with the armour's humanoid_baby texture)
+  zombie_baby_helmet: { layer: 'zombie_baby#helmet', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  zombie_baby_chestplate: { layer: 'zombie_baby#chestplate', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  zombie_baby_leggings: { layer: 'zombie_baby#leggings', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  zombie_baby_boots: { layer: 'zombie_baby#boots', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_helmet: { layer: 'piglin_baby#helmet', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_chestplate: { layer: 'piglin_baby#chestplate', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_leggings: { layer: 'piglin_baby#leggings', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_boots: { layer: 'piglin_baby#boots', texture: 'textures/entity/equipment/humanoid_baby/iron.png' }
 }
 
 // The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above

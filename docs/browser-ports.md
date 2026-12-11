@@ -5109,7 +5109,7 @@ no account of the game's publisher — single player (a signed-in player's priva
     its libraries from Mojang's servers, their SHA-1 checked; the jar's and the version JSON's in `lock.json`
     `client.entityModels`) at each build of the client (`lib.sh` `mc_entity_models`, from `build.sh` and `dev.sh build`:
     Java 25 on the build's machine, ~5 s, the downloads and the output kept in the builds' cache) into the tree's
-    `generated/vanillaModels.json` (131 KB with the mobs' variant and baby models of "Mob variants" below, the same
+    `generated/vanillaModels.json` (137 KB with the mobs' variant and baby models of "Mob variants" below, the same
     bytes at each run, checked against `client.entityModels.output`'s
     SHA-256: the renderer's patch is written against it), which the client's bundler (`rsbuildSharedConfig.ts`, a module
     replacement) and `renderer-workers.mjs` (a copy in its sources' stage) put in place of the renderer's
@@ -5173,38 +5173,49 @@ no account of the game's publisher — single player (a signed-in player's priva
     `baby_asset_id`, `model` and the wolf's wild, tame and angry assets; before them, or from a server that sends none,
     26.1's own entries); a variant equal to its default is never sent (the game's synched data: a black cat, a pale
     wolf, the others temperate — a red collar likewise); a wolf or a bee is angry while its `anger_end_time` is ahead
-    of the world's time; a piglin or hoglin shakes outside a dimension whose `piglins_zombify` is false.
+    of the world's time; a piglin or hoglin shakes outside a dimension whose `piglins_zombify` is false (the server's
+    dimension types as `src/mineflayer/skyEnvironment.ts` keeps them, `bot.game.dimensionTypes`).
   - **Textures and layers** (the renderer's `mobLook.ts`, `mobTextures.ts`): the game draws a collar, horse markings, a
     villager's biome, profession and level, a tropical fish's pattern… as more copies of the model; here they are
     composed into one texture (an OffscreenCanvas, each layer cut out below 0.1 alpha and coloured by its dye — the
     game's `DyeColor` colours, a sheep's wool at three quarters, white `0xE6E6E6`), shared by every entity of the same
-    look and freed with the last. Cats (11 variants, a dyed collar while tame), wolves (9 variants, tame, angry, a dyed
-    collar), sheep (wool dyed, gone when sheared, its undercoat coloured, jeb_'s rainbow redrawn each frame —
-    `ColorLerper`, 25 ticks a dye), villagers and zombie villagers (biome, profession, level badge; a profession's hat
-    over the biome's hidden as `VillagerProfessionLayer` hides it), horses (7 coats, 4 markings), llamas and trader
-    llamas (4 variants, the carpet's colour or the trader's blanket, the chests only while carried — donkeys' and
-    mules' too), foxes (red, snow, asleep), rabbits (6 kinds, Toast, the killer rabbit), frogs, axolotls, parrots,
-    pandas (the gene shown: a recessive one only when both are), mooshrooms (red, brown, and their three mushroom
-    blocks placed as `MushroomCowMushroomLayer` places them), bees (angry, with nectar), striders (cold), tropical fishes
-    (two shapes, 12 patterns, two dyes), salmons (three sizes), the wither (invulnerable while it grows, blinking).
+    look and freed with the last (a material's previous texture released only once the next is on it). Cats (11
+    variants, a dyed collar while tame), wolves (9 variants, tame, angry, a dyed collar), sheep (wool dyed, gone when
+    sheared, its undercoat coloured, jeb_'s rainbow redrawn each frame — `ColorLerper`, 25 ticks a dye), villagers and
+    zombie villagers (biome, profession, level badge; a profession's hat over the biome's hidden as
+    `VillagerProfessionLayer` hides it — a villager's: a zombie villager's biomes have no hat), horses (7 coats, 4
+    markings), llamas and trader llamas (4 variants, the carpet's colour or the trader's blanket, the chests only while
+    carried — donkeys' and mules' too), foxes (red, snow, asleep), rabbits (6 kinds, Toast, the killer rabbit), frogs,
+    axolotls, parrots, pandas (the gene shown: a recessive one only when both are), mooshrooms (red, brown, and their
+    three mushroom blocks placed as `MushroomCowMushroomLayer` places them), bees (angry, with nectar), striders (cold),
+    tropical fishes (two shapes, 12 patterns, two dyes), salmons (three sizes), the wither (invulnerable while it grows,
+    blinking).
   - **The game's own models** (`mobModels.ts`, from the same `vanillaModels.json` as "Entity models", its models list
-    extended): the cows (temperate, and the cold and warm cows of their own shape), the mooshroom, the pigs (the cold one
-    woolly, a saddle when saddled), the chickens (the cold one's), the sheep (its wool grown over it) and the creeper —
-    the renderer's own models of them were older than 26.1's —, and **every baby with a model of its own in 26.1**
-    (43 models: the farm animals, cats, wolves, foxes, rabbits, horses, llamas, villagers, zombies, piglins, bees…), at
-    its own size (the game draws no baby at half size since 26.1; the others still are). Each moves as its game's model
-    does: `QuadrupedModel` (head, legs), `ChickenModel` (legs, wings beating while it flies), `HumanoidModel` and the
-    zombies' raised arms (higher when aggressive), `VillagerModel` (the head shaking while unhappy), the babies' own
-    keyframe animations (armadillo, camel, fox, rabbit, axolotl, sniffer), the rarer ones by their parts' names. A mob
-    is drawn again when it grows up or its variant changes its model (`Entities.update`).
+    extended): the cows (temperate, and the cold and warm cows of their own shape), the mooshroom, the pigs (the cold
+    one woolly, a saddle when saddled), the chickens (the cold one's), the sheep (its wool grown over it) and the
+    creeper — the renderer's own models of them were older than 26.1's —, and **every baby with a model of its own in
+    26.1** (43 models: the farm animals, cats, wolves, foxes, rabbits, horses, llamas, villagers, zombies, piglins,
+    bees…), at its own size (the game draws no baby at half size since 26.1; the others still are). Each moves as its
+    game's model does: `QuadrupedModel` (head, legs), `ChickenModel` (legs, wings beating while it flies),
+    `HumanoidModel` and the zombies' raised arms (higher when aggressive), `VillagerModel` (the head shaking while
+    unhappy), the babies' own keyframe animations (armadillo, camel, fox, rabbit, axolotl, sniffer), the rarer ones by
+    their parts' names. A mob is drawn again when it grows up or its variant changes its model (`Entities.update`). The
+    humanoid babies (zombie, husk, drowned, zombie villager, piglin, zombified piglin) wear their armour as
+    `HumanoidArmorLayer` draws it on a baby: its baby armour model set's layers (helmet, chestplate, leggings, boots —
+    the zombies' set and the piglins'), moved with the baby's parts, in the armour's `humanoid_baby` texture (leather
+    dyed — `dyed_color`, else its brown `0xA06540` — under its overlay), each piece only on its own slot; and hold their
+    items as `ItemInHandLayer` does: in their main hand's arm (the left one when left-handed), from the hand
+    (`translateToHand`, then −90° about X, 180° about Y and the baby's `(0, 1, −4.5)` pixels), the item model's
+    third-person display (the default models': `block/block`, `item/handheld`, `item/handheld_rod`, `item/generated`;
+    mirrored in the left hand).
   - **Cues**: the eyes that glow in the dark (spiders, cave spiders, endermen, phantoms, the dragon: light added at full
     brightness), blazes, magma cubes, vexes, allays and glow squids lit as at full block light (the light controller's
     `glow`: `getBlockLightLevel` 15), a charged creeper's and a half-dead wither's armour swirling (`EnergySwirlLayer`:
     added light at half its colour, the texture scrolling), shaking while freezing (140 ticks frozen) or turning into
     another mob (a zombie villager being cured, a zombie or husk drowning, a skeleton turning stray, a piglin or hoglin
     out of the Nether: `cos(⌊age⌋·3.25)·π·0.4°` on the body), upside down when named Dinnerbone or Grumm (a player: when
-    its cape is shown), the arrows and bee stingers stuck in a player (`StuckInBodyLayer`: the game's arrow and stinger
-    models, in a random body part and point of it drawn from its id).
+    its cape is shown; a mob's name tag kept above it at each frame), the arrows and bee stingers stuck in a player
+    (`StuckInBodyLayer`: the game's arrow and stinger models, in a random body part and point of it drawn from its id).
   - **Checked** 2026-12-11 against a scratch vanilla 26.1.2 server (offline, flat, mobs summoned by RCON) in headless
     Chromium, two runs: the variants above (calico cat, ashen and spotted wolves, red, sheared blue and jeb_ sheep, a
     desert farmer and a snowy librarian, a brown horse with white field markings, a brown llama in a red carpet, a
@@ -5213,14 +5224,22 @@ no account of the game's publisher — single player (a signed-in player's priva
     (cow, warm pig, red sheep, chick, wolf, cat, savanna villager, horse) in their own models, at night the spiders',
     enderman's and phantom's eyes, the blaze and magma cube lit, a cured zombie villager, a Dinnerbone pig, an arrow
     stuck in a mannequin; no page error, no request outside the site. After them (checked in Node on the renderer's
-    code: no third browser run): the defaults of a variant or collar the server does not send (the second run drew a
+    code, not in those runs): the defaults of a variant or collar the server does not send (the second run drew a
     black kitten as a tabby, a red collar white), a Dinnerbone player's lift in its model's units (the mannequin was
     under the ground), arrows on the arms not stretched by skinview's scaled boxes. Not seen in a browser: the shaking
     (a motion), a jeb_ sheep's undercoat, stingers, the multi-threaded renderer (its worker bundle has the code).
-  - **Not done**: babies' armour (the adult's at half size, not the game's baby armour layers) and their held items
-    (the baby models have no hand bones the renderer knows); the rarer babies' own setupAnim (horses, bees, squids,
-    dolphins, striders, piglins' poses: head and legs only); the cats' and wolves' sitting and lying poses, a sheep
-    eating (event animations, not this change); the adult llama's carpet on its model rather than grown over it;
+    The review's fixes, a third run (same server): six humanoid babies in armour (iron, diamond, dyed leather, gold,
+    chainmail, turtle, netherite, leather) holding a sword, an apple, a trident, a shovel, golden swords and a torch,
+    beside an adult zombie in the same armour — the pieces fitted to the babies' models, the items in their hands —; a
+    Dinnerbone zombie's name tag above it; a desert zombie butcher with its biome's head, a desert villager butcher
+    without; no page error, no request outside the site. In Node: the textures' references (a look changed twice
+    before it is drawn, the previous one kept until the next is on, all released with the entity), a chicken
+    flapping only while its height drawn changes.
+  - **Not done**: a baby's head items other than armour (pumpkins, heads, skulls: `CustomHeadLayer`), armour trims and
+    the enchantment glint, the drowned's trident pose and the 3D trident in its hand, the piglins' crossbow poses; an
+    invisible baby's armour is hidden with it (the game still draws it); the rarer babies' own setupAnim (horses, bees,
+    squids, dolphins, striders, piglins' poses: head and legs only); the cats' and wolves' sitting and lying poses, a
+    sheep eating (event animations, not this change); the adult llama's carpet on its model rather than grown over it;
     adult rabbits on the renderer's older model (its older textures); horse saddles and armour, wolf armour (equipment
     layers); a jeb_ sheep's undercoat stays white; a glow squid stays lit while dark; the local player's own stuck
     arrows and flip in third person (its model is not updated from metadata). The renderer keeps a debug trace of each
