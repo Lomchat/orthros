@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -6530,7 +6530,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   game's message), accepted (ACCEPTED, DOWNLOADED, SUCCESSFULLY_LOADED, the pack on top), rejoined (Enabled: no
   question, the browser's copy, no request), left (the pack out of use); two packs of the player's stacked and
   reordered; no outside request. Not done: the game's built-in Programmer Art and High Contrast packs, a resource pack's
-  language files, fonts and shaders (the client reads none), the server's packs in single player (Space Squid sends
+  fonts and shaders (the client reads none; its language files since "The game's font"), the server's packs in single player (Space Squid sends
   none); the browser's copies of servers' packs (`orthros-minecraft-server-packs` at the root of the site's OPFS, ten at
   most) are not on Orthros' storage screen, which lists only the folders it knows.
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
@@ -6569,7 +6569,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   and one `@font-face` has one name, so the 72 KB font is in the sheet twice — brotli sends it once, the sheet is 46 KB
   on the wire against 52.6 KB with Minecraftia, and the page parses 87 KB more): Minecraftia, its former face, has no é,
   è, É, À, Ê, Œ or ’, which then came from a system font in the middle of a word; Mojangles has every character of the
-  French file but four arrows.
+  French file but four arrows — the game's own font draws them all since "The game's font" (Mojangles stays as its
+  stand-in).
 - **The interface's language** (`src-patches/0031-french-interface.patch`, 2026-12-11): the client's own screens in the
   player's language too — the title screen, the server list and its forms, the world list and creation, the settings
   screen (tabs, rows, descriptions, choices, costs; its search finds a row by its French, accents aside), the pause
@@ -6604,6 +6605,57 @@ no account of the game's publisher — single player (a signed-in player's priva
   has this layer (`window.translateText`) and the game's French; a release before it is checked without (FRENCH: not in
   this release). Left in English: its mods page, Microsoft sign-in and VR screens (the mods page and the VR settings no
   longer reached from the Options since "The Options screens").
+- **The game's font** (`src-patches/00NN-text-styles-and-fonts.patch`, 2026-12-11; read in 26.3's FontManager,
+  FontSet, BitmapProvider, UnihexProvider, SpaceProvider, LanguageSelectScreen, FontOptionsScreen, Window): every text the
+  client draws — its screens, the chat, the inventory's, the name tags and signs it draws on canvases — is drawn with
+  the game's own default font, where it had Mojangles alone (250 characters, and other advances than the game's for the
+  space, f, k, l, ', (, ), *, œ, …, — and more: a line came out wider than the game's). At a release's install
+  `tools/minecraft/fonts.mjs` (install-engine.mjs, dev.sh serve; `lock.json` `fonts`) makes the game's font chain
+  (`font/default.json`: the space provider, the sheets `ascii.png`, `nonlatin_european.png` and `accented.png`, then GNU
+  Unifont) into TrueType fonts in `app/fonts/`, each glyph as the game draws it — a sheet glyph its opaque pixels, its
+  advance its last opaque column + 1, then + 1; a Unifont glyph its 16 rows at half a pixel, trimmed to its opaque
+  columns unless the definition sizes its range, its advance half its width + 1 —, one pixel of the font 100 units of a
+  1,000-unit em (0.1em, as Mojangles) with Mojangles' vertical metrics (lines keep their height and baseline):
+  `default.ttf` (the space and the sheets' Latin, punctuation, currency signs and arrows — every character of the game's
+  English and French texts but ∞ —, 6.7 KB brotli), `sheets-<n>.ttf` (the rest of the sheets: Greek, Cyrillic,
+  symbols…), `unifont-<n>.ttf` (Unifont's 114,432 glyphs in 437 slices of whole 256-character blocks),
+  `unifont-jp-<n>.ttf` (its 9,813 Japanese variants), `space.ttf`, `fonts.json` (which file has which characters) and
+  Unifont's licence; 37 MB in all (4.6 MB brotli), of which a page fetches only what its text uses. The client
+  (`src/gameFont.ts`) adds them as font faces of the families its text is drawn with (`mojangles`, `minecraft`; faces
+  added by script come before the stylesheet's Mojangles, which stays for a release without `fonts/`), each with its
+  characters (`unicode-range`): `default.ttf` loaded first and put in use whole (until then the text stays in Mojangles,
+  never invisible: one request of 6.7 KB at startup, plus `fonts.json`'s 1.6 KB), the others fetched by the browser when a text
+  has one of their characters — fr_fr's four arrows (`mirror.left_right` "← →"), a Cyrillic or Chinese name in the
+  chat. Widths measured in the font (`react/guiText.ts`, obfuscated text's same-width characters in `textGlyphs.tsx`) are
+  measured again when the faces change. **Options > Language...** is the game's screen (`react/LanguageScreen.tsx`,
+  where a list of choices was: the title and search box in a 36-pixel header, the languages each by its own name on an
+  18-pixel row, the chosen one framed, in the 53-pixel footer "(Certaines traductions peuvent être inexactes)" in grey,
+  **Font Settings...** and Done; a double click or Enter chooses and closes, Done applies, Escape leaves it), opened from
+  the title screen's globe, the Options and the client's settings alike. **Font Settings** (the Options screens' `font`
+  page) has the game's two options: **Force Unicode Font** (`options.forceUnicodeFont`: the game's `font/uniform.json`,
+  every character but the space from Unifont — its Latin loaded before the switch —, the GUI scale made even as
+  Window.calculateScale makes it) and **Japanese Glyph Variants** (`options.japaneseGlyphVariants`, on where the
+  system's language is Japanese: Unifont's Japanese variants before its other CJK glyphs). The inventory library's runs of
+  text (item names, lore, titles) are drawn by the client's own renderer (its patch: `setTextPartRenderer`): bold as the
+  game's second copy a pixel to the right and a pixel wider a character, obfuscated text as random characters of the same
+  width changing every tick, where it drew bold heavier and obfuscated blurred. Name tags draw bold the same way and
+  measure their plate from it (the renderer's patch: `componentLineWidths`), and their `translate` parts (a team's
+  prefix or suffix) in the player's language. **A resource pack's language files** (`src/packLanguages.ts`) are read as
+  the game's ClientLanguage reads them — each pack in use, the lowest first, every namespace's `lang/en_us.json` then the
+  player's language's — and laid over the game's own: the game's English, the packs' English, the game's language, the
+  packs': an item, a block, a subtitle, a button renamed (the interface drawn again: `gameLanguageState.revision`).
+  **A stalled language request never holds up a join**: a join waits for the player's language 5 s at most, then goes
+  on in English and takes the language when it comes; a request is given up after a minute (the next join asks again).
+  Check (2026-12-11, the dev server, a French guest on FC2M2): "Hello World!" 57 pixels and the space 4 (Mojangles: 61
+  and 5), fr_fr's arrows, œ « » — ½ ∞, Greek, Cyrillic, Chinese, Korean and Japanese in the game's glyphs (the slices
+  fetched as the text needed them), the Language and Font Settings screens, Force Unicode Font on and off, a pack's
+  `fr_fr.json` renaming the diamond and the title screen's Solo, a name tag's `translate` part drawn in French and a bold
+  name a pixel wider a character; no request to another site. A first visit and join at 85 KB/s: the world shown at
+  70.7 s with 4,457 KB over HTTP (r6: 71.8 s, 4.6 MB), the font's share 9 KB (`fonts.json` and `default.ttf`, one
+  request each; no slice needed). Not done: obfuscated text and bold in a name tag drawn
+  once (the game animates obfuscated name tags), Unifont's half-pixel bold and shadow offsets (the client offsets every
+  font by one pixel), a pack's own fonts (`font/*.json` of a resource pack), the Japanese default from the browser's
+  language rather than the system's.
 - **Advancements, statistics and toasts** as the game has them (`src-patches/0049-advancements-stats.patch`, 2026-12-11;
   read in the 26.3 client jar, which Mojang no longer obfuscates). The client keeps the player's advancements as the
   game's client does (`src/advancementsTree.ts`: ClientAdvancements, AdvancementTree, AdvancementProgress — an
