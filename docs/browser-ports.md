@@ -5193,16 +5193,27 @@ no account of the game's publisher — single player (a signed-in player's priva
     and tips over onto its side in 20 ticks (spiders, endermites and silverfish onto their back), red until the server
     removes it — after 20 ticks in the game; 2 s at most —; one's own model too in third person, until respawning. The
     poof as it goes is the particles'.
+  - **Hurt** (`LivingEntityRenderer.getOverlayCoords`): a hit shows the game's red overlay (`OverlayTexture`: the
+    texture 70 %, red 30 %) for `hurtTime`'s 10 ticks, then none, one's own model too in third person; a dying entity
+    keeps it. Both are a tint of the model's light (`entityLightController.setTint`: 1.3, 0.7, 0.7, exact on green and
+    blue). A hit drew the model pure red fading back over cloned materials, and left it red for good when the hits came
+    faster than the fade (a burning skeleton, a player in a wall).
   - **Checked** 2026-12-11 against a scratch vanilla 26.1.2 server (offline, flat, RCON) in headless Chromium: player A
-    in the browser watching player B (a protocol client driven by the check: sneaking, drawing a bow, raising a shield
-    in the off hand, a charged crossbow, a spyglass, swimming under water, gliding, asleep in a bed, killed, respawned)
-    and mobs (a cow and a spider killed, a zombie and an aggressive skeleton aiming, a sitting wolf and cat, an enderman
-    with its block, a swelling creeper, an iron golem attacking, a bat, a phantom, a blaze), and its own model in third
-    person drawing a bow: each as above, no page error. Not seen: crawling, riptide, the trident, horn and brush poses,
-    capes (no cape on the server), the multi-threaded renderer (its worker bundle is built from the same sources). Not
-    done: the game's keyframe animations of the frog, warden, sniffer, goat and armadillo-era mobs the renderer draws
-    with its own models, illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a
-    witch drinking, foxes, pandas and polar bears' own poses, hoglins' and ravagers' attacks, the dragon.
+    in the browser watching player B (a protocol client driven by the check: standing, sneaking, drawing a bow, raising
+    a shield in the off hand with a sword in the main hand, swimming under water, gliding with an elytra, asleep in a
+    bed, killed, respawned) and mobs (a cow and a spider killed: on their side and on its back, red; a pig hit: red,
+    back to its colours a second later; B hurt in a wall then not red while gliding and asleep; a skeleton aiming and
+    zombies with their arms out at night, an iron golem attacking a zombie, a sitting cat, an enderman with its block,
+    an ignited creeper swollen, a chicken, a sheep, a bat, a parrot, a phantom, a blaze), and its own model in third
+    person drawing a bow: each as above, no page error. Its cost in the page with 24 mobs walking around (the shared
+    server's loaded CPU): 0.9 ms a frame — the mobs' rigs 0.7, the roots 0.14, the players' state 0.04 — of the
+    entities' 1.5 ms. Not seen: crawling, riptide, the crossbow, trident, spear, spyglass, horn and brush poses, capes
+    (no cape on the server), the multi-threaded renderer (its worker bundle is built from the same sources). Not done: a
+    player's body turning behind its head (the renderer turns the whole model with the head), the game's keyframe
+    animations of the frog, warden, sniffer, goat and armadillo-era mobs the renderer draws with its own models,
+    illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking, foxes,
+    pandas and polar bears' own poses, hoglins' and ravagers' attacks, the dragon; the overlay also reddens held items
+    and armour, which the game draws without it.
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image
