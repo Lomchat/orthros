@@ -13,7 +13,7 @@
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
 #                                                 the game's languages and vanilla assets (lock.json vanillaAssets) when
-#                                                 the builds' caches have them
+#                                                 the builds' caches have them (else the live release's vanilla-assets/)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
@@ -133,9 +133,14 @@ case $cmd in
     node "$root/tools/minecraft/lang.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
       echo "dev.sh: no game languages in this dev release (lang.mjs failed): the client stays in English" >&2
     # (Mojang's files the client reads from the release, lock.json vanillaAssets — fonts of text components, the win
-    # screen's texts —, from the client jar the builds cached, as an install puts them; optional the same way)
-    node "$root/tools/minecraft/vanilla-assets.mjs" --jar "$base/cache/mc-worldgen/client.jar" --app "$rel/app" > /dev/null ||
-      echo "dev.sh: no vanilla assets in this dev release (no cached client jar?): no bitmap fonts, no End Poem" >&2
+    # screen's texts —, from the client jar the builds cached, as an install puts them; optional the same way. Without
+    # that jar, the live release's vanilla-assets/ — each file checked by its SHA-256 at its install —, else none: the
+    # enchanting table's words and illager text drawn in the default font, no End Poem)
+    if ! node "$root/tools/minecraft/vanilla-assets.mjs" --jar "$base/cache/mc-worldgen/client.jar" --app "$rel/app" > /dev/null; then
+      live=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["versions"][0]["minecraft"]["engine"])' "$data/games/minecraft/manifest.json")
+      if [ -d "$data/engines/$live/app/vanilla-assets" ]; then cp -r "$data/engines/$live/app/vanilla-assets" "$rel/app/"
+      else echo "dev.sh: no vanilla assets in this dev release (no cached client jar, none in $live): no bitmap fonts, no End Poem" >&2; fi
+    fi
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
     # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)
