@@ -7256,7 +7256,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   `lastConnectOptions` null after leaving; no page error. On a browser world opened to LAN
   (`tools/minecraft/check-lan.mjs`, its VIEW line): Space Squid's view of the guest 3 — its render distance, from its
   configuration phase; the host's 2 then, the world's own, before the fix of its login above —, the guest sent 49
-  chunks, past the world's first 25.
+  chunks, past the world's first 25. On the r7 integration's build (2026-12-11, the check now setting each player's
+  render distance before it joins: the host 3, the guest 4 — SwiftShader's default, 2, is the world's view-distance):
+  the host's view 3, the guest's 4 and 61 chunks after 30 s; the guest creative when its world showed; RESULT ok.
 - **The multiplayer screen** as the game's (`src-patches/0077-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
   client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
   ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,
