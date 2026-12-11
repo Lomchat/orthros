@@ -7201,7 +7201,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     harness held taut, the rod's line while the hand swings.
 - **Leads and beams where the game attaches them** (`src-patches/00NN-leads-and-beams.patch`, 2026-12-11; the
   renderer's `three/entity/tetherPoints.ts`, `entityTethers.ts` and its hook in `entities.ts`; the client's
-  `src/entities.ts`; `tools/minecraft/entity-models.mjs` and `DumpModelLayers.java --dimensions`). The Entity details'
+  `src/entities.ts` and `src/mineflayer/entityPrediction.ts`; mineflayer-mouse's `getEntityScale`;
+  `tools/minecraft/entity-models.mjs` and `DumpModelLayers.java --dimensions`). The Entity details'
   leads, lines and beams, attached by the 26.3 client's own code (`javap`: `Leashable`, `EntityRenderer.extractRenderState`,
   `LeashFeatureRenderer`, `Player`/`AbstractVillager`/`LeashFenceKnotEntity.getRopeHoldPosition`, `FishingHookRenderer`,
   `GuardianRenderer`, `EndCrystalRenderer`, `EnderDragonRenderer`):
@@ -7224,11 +7225,23 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **Fishing lines**: a player's hand by its pose and scale (its crouching eyes, the arm by the rod's hand: the other
     one when the main hand holds something else, or nothing); in first person from the tip of the rod as the client
     draws it, its swing with it (`FishingHookRenderer`'s near-plane point and swing turn when the rod is not drawn).
+    One's own box, which leads and lines start from, is its pose's at once times its scale, as the game's (the camera's
+    eye height only eases toward it): the client puts the scale on the player's entity for the renderer.
+  - **The scale attribute** is read (mineflayer-mouse's `getEntityScale`, the client's one reader: a player's camera eye
+    height and reach, every entity's box, the leads): under the packet's key `generic.scale` too, which servers send and
+    which the client's data names right on 26.1 and 26.3 (its rebuilt attribute key mapper, `makeOptimizedMcData.mjs`);
+    it read only `minecraft:scale` or `scale`, so a scaled mob's box, a scaled player's camera eye and reach stayed at
+    the normal size (the movement physics already read it: the player's own box was scaled).
   - **Beams**: a guardian's to the middle of the target's box as it is now (a crouching player's lower); the dragon's
     healing beam 2 above the dragon and the crystal, to the crystal's glass at its own bob (`submitCrystalBeams`, as the
     crystal's own beam). The tethers free their materials and textures with them.
   - **Hovering happy ghasts and what a lead holds** are no longer predicted by the client (mineflayer's entity physics,
-    `src/entities.ts`): a happy ghast was drawn fallen to the ground, its leads with it, and a boat it lifts sank.
+    `src/mineflayer/entityPrediction.ts`, moved there from `src/entities.ts`): a happy ghast was drawn fallen to the
+    ground, its leads with it, and a boat it lifts sank. The prediction of what the server steers, and the fall of what
+    never falls, are dropped on every event that makes them again (`syncEntity`'s: equipment, effects and crouching too —
+    a harnessed ghast's harness comes after its spawn and data), and from the bot's start (`inject_allowed`, after the
+    plugins): registered when the world had loaded, an entity there at the join (a hovering happy ghast, a text display,
+    an end crystal) had already fallen, for good.
   - Found, not changed here: 26.3's rotation-only entity packet (`ClientboundMoveEntityPacket.Rot`) writes onGround
     before the yaw and pitch (26.1.2 and 26.2 after them); the vendored 26.3 `protocol.json` has the old order, so a mob
     turning without moving reads as yaw 0 and its yaw as its pitch. `minecraft-data.mjs` has the fix
@@ -7242,7 +7255,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     fishing line in first person through a swing and in third person (eyes + (0.35, -0.45, 0.8)), a guardian attacking
     the player (its server's `attack_target`), the dragon's beam from a crystal: 22 checks of 22, every end within 0.01
     block, no page error, no outside request. In first person the line follows the rod as last drawn: a frame late (the hand is drawn
-    after the world).
+    after the world). After the review's fixes, a second check (4 of 4, no page error, no outside request): a harnessed
+    happy ghast there before the join and one given its harness while seen both hover where the server has them (they
+    were drawn 6 blocks down), and at scale 2 the player's camera eye is 3.24 and a horse's lead ends at its hand 2.6 up.
 - **Animations and poses** (`src-patches/0052-animations-poses.patch`, 2026-12-11). The renderer's mobs were stiff
   (two or four legs swinging, heads never turning, a killed mob gone at once) and players only walked, crouched and
   swung. Now they move as the game's models' `setupAnim` and its renderers' `setupRotations` move them, read in the

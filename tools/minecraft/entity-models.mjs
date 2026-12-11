@@ -199,10 +199,23 @@ function java() {
   return fs.existsSync(jdk25) ? jdk25 : 'java'
 }
 
+/**
+ * DumpModelLayers.java's output for those arguments, run in a folder of its own, removed after: the game's code sets up its
+ * logging, which writes logs/ (latest.log, the older ones gzipped) in the current folder — the builder's, often the
+ * repository's.
+ */
+function runDumper(cp, args) {
+  const cwd = fs.mkdtempSync(path.join(cache, 'dumper-'))
+  try {
+    return execFileSync(java(), ['-cp', cp.files.join(':'), path.join(here, 'DumpModelLayers.java'), ...args],
+      { cwd, maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+}
+
 function dump(cp, layers) {
-  const text = execFileSync(java(), ['-cp', cp.files.join(':'), path.join(here, 'DumpModelLayers.java'), ...layers],
-    { maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
-  return JSON.parse(text)
+  return JSON.parse(runDumper(cp, layers))
 }
 
 /** The animations of ANIMATIONS, their numbers to a ten-thousandth. */
@@ -225,8 +238,7 @@ function animations(cp) {
  * LivingEntity's sleeping size, which every living type has; "avatarPoses", a player's by pose (Avatar.POSES).
  */
 function entityDimensions(cp) {
-  const text = execFileSync(java(), ['-cp', cp.files.join(':'), path.join(here, 'DumpModelLayers.java'), '--dimensions'],
-    { maxBuffer: 1 << 26, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  const text = runDumper(cp, ['--dimensions'])
   // (the game's bootstrap logs on stdout: the table is the line after its mark)
   const line = text.split('\n').find(l => l.startsWith('@@dimensions'))
   if (!line) throw new Error('DumpModelLayers.java --dimensions wrote no table')
