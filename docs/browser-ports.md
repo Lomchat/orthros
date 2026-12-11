@@ -5646,8 +5646,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`showModsButton: false`: mods are scripts from other sites). GUI Scale is the game's: Auto (0, the default) is the
   largest scale whose 320 × 240 GUI pixels fit the window, a chosen one at most that (`scaleInterface.ts`, in place of
   the client's table of small-screen scales, which overrode the player's choice) — 2 on a 1280 × 720 window, 4 on
-  1920 × 1080. The title screen has the game's Accessibility Settings button (`icon/accessibility`) in 26.x's row of icon
-  buttons, beside the language's globe ("The title screen and the menus' backgrounds"). Every button clicks as the
+  1920 × 1080. The title screen has the game's Accessibility Settings button (`icon/accessibility`) in 26.x's row of
+  icon buttons, beside the language's globe ("The title screen and the menus' backgrounds"). Every button clicks as the
   game's (`ui.button.click` at 0.25): the stone buttons as before, and now the client's flat buttons (server list,
   settings), its settings' switches, choices, tabs, and every slider when it is let go (AbstractSliderButton.onRelease).
   Checked in a browser (SwiftShader, fr-FR, the dev server, 2026-12-11): from the title screen, Options and each page
@@ -7364,18 +7364,18 @@ no account of the game's publisher — single player (a signed-in player's priva
   Measured after (same conditions, 2026-12-11): at 85 KB/s with an immediate Join the title screen at 38.7 s (r5 41.7),
   the player in the world (spawned) at 58.5 s (r5 114.4; r4 joined at 90 s), the world shown at 71.8 s (r5 128.7), 4.6
   MB over HTTP before it (r5 11.3); at 3.9 MB/s 3.5 s, 10.5-11 s (r5 11.7) and 4.6 MB (r5 7.2); 26.1 (FC2M2 through
-  ViaBackwards: the private worlds' version until r7) at 3.9 MB/s shown at 10.6 s; no request outside the site. With the whole of
-  r6 (the 14 wave-3 patches, 2026-12-11, `check.mjs --net 85`, FC2M2 on 26.3): joined and spawned at 59.3 s, the world
-  shown at 72.4 s, 4.3 MB over HTTP before it; what `index.html` loads before the title screen, its scripts and styles
-  each brotli-compressed at quality 11, 2.93 MB (r5 2.96, this patch alone 2.84: the other packages add 82 KB). Not
-  done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still held the single player's code
-  (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression) — split out since: "Single
-  player's code, the title screen's music and the fonts on a slow link" below. (2) The terrain screen then still took 13
-  s at 85 KB/s (2.5-4 s at 3.9 MB/s): the renderer's mesher came only once the world started — the next bullet, since
-  `src-patches/0082-first-terrain-meshing.patch`. Under CDP throttling the game's WebSocket got 20-30 KB/s meanwhile
-  (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints, per guest, when its
-  world showed (SHOWN), the bytes its page took over HTTP until then (BYTES) and how long its terrain screen stayed
-  after its world's start (TERRAIN: the client's "bot spawned" and "Loading terrain: <reason>" logs).
+  ViaBackwards: the private worlds' version until r7) at 3.9 MB/s shown at 10.6 s; no request outside the site. With the
+  whole of r6 (the 14 wave-3 patches, 2026-12-11, `check.mjs --net 85`, FC2M2 on 26.3): joined and spawned at 59.3 s,
+  the world shown at 72.4 s, 4.3 MB over HTTP before it; what `index.html` loads before the title screen, its scripts
+  and styles each brotli-compressed at quality 11, 2.93 MB (r5 2.96, this patch alone 2.84: the other packages add 82
+  KB). Not done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still held the single
+  player's code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression) — split out since:
+  "Single player's code, the title screen's music and the fonts on a slow link" below. (2) The terrain screen then still
+  took 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s): the renderer's mesher came only once the world started — the next bullet,
+  since `src-patches/0082-first-terrain-meshing.patch`. Under CDP throttling the game's WebSocket got 20-30 KB/s
+  meanwhile (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints, per guest,
+  when its world showed (SHOWN), the bytes its page took over HTTP until then (BYTES) and how long its terrain screen
+  stayed after its world's start (TERRAIN: the client's "bot spawned" and "Loading terrain: <reason>" logs).
 - **The terrain screen's renderer part** (`src-patches/0082-first-terrain-meshing.patch`, 2026-12-11: the client's
   `src/core/mesherWorkerPreload.ts`, `src/index.ts`, `src/slowLinkStartup.ts`; the renderer's `lib/mesherWorkerPool.ts`,
   `lib/worldrendererCommon.ts` and `wasm-mesher/worker/mesherWasm.ts` in its dependency patch, its worker bundles
@@ -7470,25 +7470,26 @@ no account of the game's publisher — single player (a signed-in player's priva
     scripts.
   Measured (cold cache, a browser context each in one browser, CDP throttling with 100 ms of latency, SwiftShader, the
   dev release with the install's brotli copies against r6 on orthros.service's loopback port, FC2M2 at 26.3, a `Check…`
-  guest joining from the title screen at once; `/tmp/orthros-scratch/mcdev/slow-link-bundle-and-music/ measure.mjs`, two
-  runs): at 85 KB/s the title screen at 35.9-36.1 s (r6 42.7), the world shown at 65.1-65.5 s (r6 73.4), 4.0-4.1 MB over
-  HTTP before it (r6 4.4), no music track nor single player's file before it (r6 none either: no track had started
-  before the click); one request for the font (the preload's), the icons' WOFF2 only. At 3.9 MB/s with 6-10 s on the
-  title screen first: the title screen at 4.6-5.0 s (r6 5.9), single player's four files asked for 2.6 s after it (the
-  loading ahead over) and in 0.25 s, the world shown 5.0-5.5 s after the click (r6 5.7). Single player at 400 KB/s (a
-  slow link: nothing ahead): its four files asked for at the click on Singleplayer (0.33 MB, in 2.5 s), the world
-  (1.21.4, Space Squid, its generator in workers) shown 22.7-25.2 s after the click, its music after it. At 150 KB/s,
-  the title screen's music let start (`forceStartMusic`: it waited for the loading ahead, 13 s after the title screen)
-  and Join 2.5 s after its request: the track's request ended at the join (held), taken up at its position (`Range:
-  bytes=327680-`) 0.3 s after the world showed, the same track then playing in the world; no page error in any run. The
-  fast-link rule of the held track came after these runs (not run again in a browser). Not done: the single player
-  screens themselves (the world list, creation and edition, ~70 KB of script, ~20 KB on the wire: imported by
-  `reactUi.tsx`, `index.ts` and the title screen, files many packages change); the resource packs screen (~25 KB, ~13 KB
-  on the wire, half of it its sprites in base64: five modules import it, three of them shared); minecraft-protocol's
-  server half (node-rsa: ~70 KB, ~18 KB on the wire — its index requires it, so only an alias of the package with a
-  late-bound `createServer` would split it); deepslate's world generator (~63 KB, ~15 KB on the wire), which the
-  renderer's `guiRenderer.ts` imports whole from deepslate's index (a renderer patch; marking deepslate free of side
-  effects would risk what its modules register as they load).
+  guest joining from the title screen at once;
+  `data/proof/minecraft-2026-12-11/wave4/slow-link-bundle-and-music/measure.mjs`, two runs): at 85 KB/s the title screen
+  at 35.9-36.1 s (r6 42.7), the world shown at 65.1-65.5 s (r6 73.4), 4.0-4.1 MB over HTTP before it (r6 4.4), no music
+  track nor single player's file before it (r6 none either: no track had started before the click); one request for the
+  font (the preload's), the icons' WOFF2 only. At 3.9 MB/s with 6-10 s on the title screen first: the title screen at
+  4.6-5.0 s (r6 5.9), single player's four files asked for 2.6 s after it (the loading ahead over) and in 0.25 s, the
+  world shown 5.0-5.5 s after the click (r6 5.7). Single player at 400 KB/s (a slow link: nothing ahead): its four files
+  asked for at the click on Singleplayer (0.33 MB, in 2.5 s), the world (1.21.4, Space Squid, its generator in workers)
+  shown 22.7-25.2 s after the click, its music after it. At 150 KB/s, the title screen's music let start
+  (`forceStartMusic`: it waited for the loading ahead, 13 s after the title screen) and Join 2.5 s after its request:
+  the track's request ended at the join (held), taken up at its position (`Range: bytes=327680-`) 0.3 s after the world
+  showed, the same track then playing in the world; no page error in any run. The fast-link rule of the held track came
+  after these runs (not run again in a browser). Not done: the single player screens themselves (the world list,
+  creation and edition, ~70 KB of script, ~20 KB on the wire: imported by `reactUi.tsx`, `index.ts` and the title
+  screen, files many packages change); the resource packs screen (~25 KB, ~13 KB on the wire, half of it its sprites in
+  base64: five modules import it, three of them shared); minecraft-protocol's server half (node-rsa: ~70 KB, ~18 KB on
+  the wire — its index requires it, so only an alias of the package with a late-bound `createServer` would split it);
+  deepslate's world generator (~63 KB, ~15 KB on the wire), which the renderer's `guiRenderer.ts` imports whole from
+  deepslate's index (a renderer patch; marking deepslate free of side effects would risk what its modules register as
+  they load).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
@@ -8812,27 +8813,28 @@ no account of the game's publisher — single player (a signed-in player's priva
       every particle above through `addParticle` (Decreased: one in three dropped; Minimal: none but the overridden
       types — campfire smoke, sparks, markers… — and one in ten of those always shown).
     - Checked 2026-12-11 (dev build, scratch vanilla 26.3 server on 127.0.0.1, RCON; FC2M2 and the private worlds not
-      used), headless Chromium/SwiftShader through the slot guard, twice (`/tmp/orthros-scratch/mcdev/
-      particles-ambient-and-options/check-particles.mjs`, `scene.mjs`; results and screenshots in its `check/`): in 20 s
-      by the scene's blocks, the particles the renderer made — 15 dripstone lava drops, 12 landed with 12 `drip_lava`
-      sounds, 19 honey drops landed with 19 `beehive.drip`, 60 sulfur bubbles and 5 noxious gas sounds, 442 portal
-      particles (nether portal, end gateway), 176 candle flames with 27 crackles, 2 red poplar leaves, spore blossom,
-      campfire embers and columns, lava pops with their sound —; Decreased about two thirds of them, Minimal none but
-      the campfire's smoke (overridden) and one sulfur bubble in ten (6 of about 60), the crackles and pops still heard,
-      no drip heard (no drop made); the barrier held in creative: 16 markers in 6 s, the icon as the game's (its slash's
-      way checked against the texture); a storm: 8018 rain splashes in 10 s at All, 2262 at Decreased (the tries halved,
-      then the limiter), none at Minimal (the rain still heard, 24-28 sounds), 20-36 sparks on the rod at every level;
-      the Nether: basalt deltas' white ash (18351 in 12 s) and crimson forest's spores (847), the biome read from the
-      server's data; the final build again (oak leaves' tinted fall, 20 fireflies in 15 s at midnight by a firefly bush,
-      the basalt deltas' ash seen from their ground). No request outside the site, no page error. Cost, the same slot, a
-      torch-lit stone room (52 torches) for 20 s, the baseline r6 then this build and the other way round: frame time
-      (median) 267 → 133 ms and 317 → 117 ms (SwiftShader), the page's main thread per game tick (every `physicsTick`
-      listener: physics, soundscape, particles) 3.36 → 0.68 ms and 1.52 → 0.50 ms, the shared draw and both its
-      listeners 0.27-0.34 ms a tick; the first join's code +2 KB (brotli). The baseline's frames also drew 2.8 times the
-      particles (478-598 against 212-331): the renderer holds a frame's delta to 0.1 s, so under 10 fps the particles
-      aged slower than the blocks made them — more particles, slower frames (in basalt deltas at 2 fps the count reached
-      the 16384 cap). The engine now ticks by the time that passed (up to 10 ticks a frame, as the game's timer; its
-      unit test) — built and tested in Node, not seen in a browser (after the two runs).
+      used), headless Chromium/SwiftShader through the slot guard, twice
+      (`data/proof/minecraft-2026-12-11/wave4/particles-ambient-and-options/check-particles.mjs`, `scene.mjs`; results
+      and screenshots in its `check/`): in 20 s by the scene's blocks, the particles the renderer made — 15 dripstone
+      lava drops, 12 landed with 12 `drip_lava` sounds, 19 honey drops landed with 19 `beehive.drip`, 60 sulfur bubbles
+      and 5 noxious gas sounds, 442 portal particles (nether portal, end gateway), 176 candle flames with 27 crackles, 2
+      red poplar leaves, spore blossom, campfire embers and columns, lava pops with their sound —; Decreased about two
+      thirds of them, Minimal none but the campfire's smoke (overridden) and one sulfur bubble in ten (6 of about 60),
+      the crackles and pops still heard, no drip heard (no drop made); the barrier held in creative: 16 markers in 6 s,
+      the icon as the game's (its slash's way checked against the texture); a storm: 8018 rain splashes in 10 s at All,
+      2262 at Decreased (the tries halved, then the limiter), none at Minimal (the rain still heard, 24-28 sounds),
+      20-36 sparks on the rod at every level; the Nether: basalt deltas' white ash (18351 in 12 s) and crimson forest's
+      spores (847), the biome read from the server's data; the final build again (oak leaves' tinted fall, 20 fireflies
+      in 15 s at midnight by a firefly bush, the basalt deltas' ash seen from their ground). No request outside the
+      site, no page error. Cost, the same slot, a torch-lit stone room (52 torches) for 20 s, the baseline r6 then this
+      build and the other way round: frame time (median) 267 → 133 ms and 317 → 117 ms (SwiftShader), the page's main
+      thread per game tick (every `physicsTick` listener: physics, soundscape, particles) 3.36 → 0.68 ms and 1.52 → 0.50
+      ms, the shared draw and both its listeners 0.27-0.34 ms a tick; the first join's code +2 KB (brotli). The
+      baseline's frames also drew 2.8 times the particles (478-598 against 212-331): the renderer holds a frame's delta
+      to 0.1 s, so under 10 fps the particles aged slower than the blocks made them — more particles, slower frames (in
+      basalt deltas at 2 fps the count reached the 16384 cap). The engine now ticks by the time that passed (up to 10
+      ticks a frame, as the game's timer; its unit test) — built and tested in Node, not seen in a browser (after the
+      two runs).
     - Not done: the potent sulfur's geysers and noxious gas clouds (its block entity's client tickers, 26.3: the
       particles `geyser_*` — their limiter overridden as the game's — and `noxious_gas` have no provider yet), the trial
       spawners' and vaults' client particles, the blocks' random offset (flowers, dripstone: the renderer draws them
