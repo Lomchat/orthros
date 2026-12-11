@@ -119,6 +119,14 @@
       ],
       "about": "the renderer's biome colours: every vanilla biome's water, grass, foliage and dry foliage colours (its effects, else the colormaps' by its climate) and grass modifier, generated once from these Mojang files and kept in the patch — no player's browser fetches anything; the shared server's newer biomes (26.3) come with the client's 26.1 ones, the colours the server's registry gives taking precedence"
     },
+    "blockSounds": {
+      "version": "26.1.2",
+      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of `server` (install-server.mjs)",
+      "output": "src/sounds/blockSounds.json of the client's source patch (src-patches, gameplay-sounds)",
+      "sha256": "c98634c802ad5ff7d8484c34673fa8eefd2f776c3929fe5bffb29f009fc78b31",
+      "from": "the server jar of `server` (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
+      "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
+    },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
     "vanillaAssets": {
       "about": "Mojang's files a build of ours draws text with and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets. install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too)",

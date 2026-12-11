@@ -73,8 +73,10 @@ with the client and its dependencies (mc-assets, the client's sources), as its u
 `tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099): the
 renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and biome
 definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
-server's reports), the lightmap's constants — facts about the game that let the client behave as it does, no file of
-the game.
+server's reports), the lightmap's constants, the blocks' sound types (each block's sound events, volume and pitch, and
+the block tags its steps read: `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, from the 26.1.2 server
+jar, `lock.json` `client.blockSounds`) — facts about the game that let the client behave as it does, no file of the
+game.
 
 ## Files under other terms
 
