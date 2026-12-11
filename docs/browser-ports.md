@@ -6672,6 +6672,55 @@ no account of the game's publisher — single player (a signed-in player's priva
   it is typed (it changes when the server answers), Mojangles' few glyphs wider than the game's (f, k, l, space: a full
   line looks a little wider; what fits is the game's), a sign texture already drawn keeping its language when the player
   switches it.
+- **Block entities that move, and the other players' cracks** (the block-entity-animations package, wave 3, 2026-12-11:
+  the client's `src/blockEntityEvents.ts`, two lines in `src/appViewer.ts` and `src/mineflayer/plugins/mouse.ts`; its
+  minecraft-renderer change — `mesher-shared/blockEntityParts.ts`, `three/blockEntityAnimations.ts`,
+  `three/blockEntityOverlays.ts`, `three/world/breakingCracks.ts`, the meshers, `chunkMeshManager.ts`,
+  `blockEntityMetadata.ts` —; mc-assets' ender chest blockstate; the `book` model layer in `tools/minecraft/entity-models.mjs`;
+  read in the 26.3 client jar: ChestRenderer and ChestModel, ChestLidController, ShulkerBoxRenderer, BellRenderer and
+  BellModel, BellBlockEntity, DecoratedPotRenderer, ClientLevel.destroyBlockProgress, LevelRenderer, BeaconRenderer,
+  BeaconBlockEntity, EnchantTableRenderer, EnchantingTableBlockEntity, LecternRenderer, BookModel, CampfireRenderer,
+  ShelfRenderer, TheEndPortalRenderer, TheEndGatewayRenderer and its rendertype_end_portal shader). The game's block
+  events (`block_action`, the raw packet: mineflayer's chestLidMove drops a repeated value and takes bells for chests)
+  go to the renderer (WorldView `blockAction`), as ClientLevel.blockEvent gives them to the block named: a chest's lid
+  (chest, trapped, ender, the copper ones; both halves of a double chest) opens while its count is above 0 —
+  ChestLidController's ±0.1 a tick, drawn turned by (1 − (1 − openness)³) × 90° about its back edge —, a shulker box's lid
+  rises half a block along its facing turning 270° (±0.1 a tick), a bell swings 50 ticks, sin(t/π)/(4 + t/3) about the
+  axis of the side struck, a decorated pot tilts (7 ticks) or twists (10). Their moving parts — a chest's lid and latch, a
+  shulker box's lid, a bell's body, the whole pot, found in the block's own model (mc-assets') — leave the section's
+  static mesh for its "animated parts", one small mesh per section drawn with the terrain's shader (the same light,
+  ambient occlusion and fog as the rest of the block: a closed chest looks as before), its vertices turned about the
+  part's pivot only while it moves; a section meshed again keeps an open lid open. The ender chest no longer faces
+  backwards (mc-assets' blockstate turned it 180°). Another player's breaking (`block_break_animation`) is drawn as the
+  game's ClientLevel.destroyBlockProgress: one entry per breaker, the highest stage on each block, forgotten 400 ticks
+  after its last update, none beyond 32 blocks, a block changed under it taking the new model, air ending it, cleared on
+  a world switch; every crack, the player's own too, lies on the block's model (its quads, UVs from the vertex's place in
+  the block as SheetedDecalTextureGenerator, each face turned to its direction) blended as the game's crumbling pipeline
+  (2 × texture × what is behind) instead of a stretched box multiplied over it. Over their block (mesher
+  `overlays`): the enchanting table's book (the game's `book` model layer, its texture the release's
+  `textures/entity/enchantment/enchanting_table_book.png`; it floats, turns toward the nearest player within 3 blocks and
+  opens, pages flipping, else closes and turns slowly — bookAnimationTick), the lectern's open book, a campfire's (4) and
+  a shelf's (3) items placed as their renderers place them (the items' `fixed` look), the end portal's and end gateway's
+  starfield (the game's shader: 15 or 16 layers of end_portal.png over end_sky.png projected on the screen; the gateway's
+  faces its neighbours leave), and the beacon's beam: the client finds beacons in the columns' block entities and block
+  changes and does what BeaconBlockEntity.tick does — the sections of the blocks above (stained glass or panes start a
+  section of their dye's colour, the next ones an average; a block that stops light, bedrock aside, ends the beam), the
+  pyramid's levels every 80 ticks — and the renderer draws each section as BeaconRenderer (the inner beam turning, the
+  translucent glow, the texture scrolling, wider than 96 blocks away, the last section 2048 blocks high; WorldView
+  `beaconBeams`). No sound is added: the server sends them. Checked 2026-12-11 on a scratch vanilla 26.1.2 server with
+  two headless clients (one opening, ringing and mining, the other watching): single, double, trapped, copper and ender
+  chests and shulker boxes (upright and sideways) opening and closing, a bell rung, a stair's crack seen by the other
+  player on the stair's shape and gone at the abort, the player's own crack on the same model; 693 chests in view:
+  4 parts meshes (14 030 triangles, moved out of the static mesh, not added), frames 146 ms with the parts drawn and
+  127 ms hidden in SwiftShader (the lids themselves; a GPU draws them in a fraction). The ender chest's new facing, the
+  pot, the books, the campfire and shelf items, the starfield and the beacon's beam were checked in Node only (their
+  code run against the game's models and a fake renderer: poses, books turning toward a player, beams' sections), not in
+  a browser: the second browser check ran on the first build by mistake (dev.sh serve copies the build: serve again
+  after each build). Not done: pistons sliding (the client would have to resolve the pushed blocks as
+  PistonStructureResolver, with each block's push reaction, which minecraft-data lacks), the spawner's and trial
+  spawner's turning mob, the vault's item, the conduit's cage and eye, the end gateway's beam (when it teleports or
+  spawns), decorated pots' sherd faces, dyed shulker boxes' own colours (mc-assets draws every dyed box with the white
+  texture), Christmas chests, the lids' shadows with sun shadows on, cracks on a chest drawn closed while it is open.
 - **Players' skins** as the game draws them (`src-patches/0023-player-skins.patch`, with its minecraft-renderer change):
   a profile without a skin of its own — everyone on an offline-mode server such as FC2M2 — gets the game's default skin
   of its UUID (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of
