@@ -14,6 +14,8 @@
 // The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
 // beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz. Both archives (given, or downloaded) are
 // put in place before the release: a release in place always has them (a second run stops at "installed already").
+// So is the client's minecraft-data with the newer versions (lock.json minecraftData: made here from an open pull
+// request's data, build.sh gives it, --minecraft-data): data/engines/src/<its file>, where lib.sh takes it for the next builds.
 // The game's texts in other languages than its English (lock.json `languages`: Mojang's lang files, with ViaBackwards'
 // English texts of newer keys mapped back — lang.mjs) go in as app/lang/<locale>.json, listed in its config.json: the
 // servers' ViaBackwards jar given (--viabackwards-jar; build.sh gives it when it is on this machine), downloads kept in
@@ -27,7 +29,7 @@
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
 //     [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
 //   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
-//     [--sources <tar.gz>] [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
+//     [--sources <tar.gz>] [--renderer-sources <tar.gz>] [--minecraft-data <tgz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
 //     [--client-jar <client.jar>]                          (build.sh gives the archives and the jars it has)
 //
 // An installed release is left as it is (its id is new for a new release).
@@ -129,6 +131,8 @@ try {
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },
     { file: `minecraft-renderer-${lock.renderer.version}.tar.gz`, given: arg('--renderer-sources'), pin: lock.renderer.sources, what: `the renderer's sources at ${lock.renderer.commit}` },
+    // (no address to download it from: only when given)
+    ...(built && arg('--minecraft-data') ? [{ file: lock.minecraftData.output.file, given: arg('--minecraft-data'), pin: { sha256: lock.minecraftData.output.sha256, note: 'tools/minecraft/minecraft-data.mjs build' }, what: `the client's minecraft-data ${lock.minecraftData.output.version}` }] : []),
   ].filter((a) => !fs.existsSync(path.join(engines, 'src', a.file)));
   for (const a of archives) {
     a.tgz = fetched(a.given, a.pin.source, a.file);

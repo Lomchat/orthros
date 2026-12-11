@@ -44,6 +44,7 @@ upstream notices in its `notices/` folder.
 | librw | aap, Orthros' fork [Lomchat/librw](https://github.com/Lomchat/librw) | MIT | Vice City's renderer |
 | minecraft-web-client | [zardoy/minecraft-web-client](https://github.com/zardoy/minecraft-web-client) | MIT | Minecraft (`minecraft`) |
 | minecraft-renderer | [zardoy/minecraft-renderer](https://github.com/zardoy/minecraft-renderer) | MIT | the Minecraft client's renderer (its worker bundles rebuilt with Orthros' patch) |
+| minecraft-data with 26.2 and 26.3 | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) 3.117.0 and the data of its open pull requests #1300, #1301, #1345, #1348 (lantern-eight/minecraft-data, the commit in `tools/minecraft/lock.json` `minecraftData`) | MIT | the Minecraft client's game data (packed by `tools/minecraft/minecraft-data.mjs`) |
 | The Minecraft client's other dependencies Orthros patches (mineflayer, mineflayer-mouse, minecraft-protocol, prismarine-*, minecraft-inventory, `@zardoy/flying-squid`, `@nxg-org/mineflayer-physics-util`, browserfs…) | the client's `pnpm-lock.yaml` | their own (each package's licence file) | the Minecraft client, its single player |
 | Emscripten ports linked into the builds: SDL2, mpg123; OpenAL Soft headers | | zlib, LGPL-2.1, LGPL-2.0 | the ports' WebAssembly builds |
 

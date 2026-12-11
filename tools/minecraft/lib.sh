@@ -97,6 +97,28 @@ mc_entity_models() { # <tree>
   echo "entity models: $(mc_lock entityModels.output.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
 }
 
+# The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2, 26.3) in
+# <tree>/vendor/, where its lockfile takes it (a `file:` dependency, the tarball's sha512 its integrity): the archive kept
+# with the engines' sources (data/engines/src/<file>, backed up: the pieces it is made of live in an open pull request's
+# branch), else the builds' cache, else made by minecraft-data.mjs build on this machine (its pieces fetched once from npm
+# and the data's repository, each checked by its digest, kept in the builds' cache) — each checked by its SHA-256.
+# vendor/ is never part of the tree's commits.
+mc_minecraft_data() { # <tree>
+  _mc_f=$(mc_lock minecraftData.output.file); _mc_want=$(mc_lock minecraftData.output.sha256)
+  _mc_c=$base/cache/minecraft-data/$_mc_f _mc_src=
+  for _mc_s in "$data/engines/src/$_mc_f" "$_mc_c"; do
+    if [ -f "$_mc_s" ] && [ "$(mc_sha "$_mc_s")" = "$_mc_want" ]; then _mc_src=$_mc_s; break; fi
+  done
+  if [ -z "$_mc_src" ]; then
+    node "$root/tools/minecraft/minecraft-data.mjs" build --out "$_mc_c" --cache "$base/cache/minecraft-data" ||
+      { command rm -f "$_mc_c"; echo "the client's minecraft-data could not be made (tools/minecraft/minecraft-data.mjs build)" >&2; return 1; }
+    _mc_src=$_mc_c
+  fi
+  mkdir -p "$1/vendor"; command cp -f --remove-destination "$_mc_src" "$1/vendor/$_mc_f"
+  grep -qx '/vendor/' "$1/.git/info/exclude" 2>/dev/null || printf '/vendor/\n' >> "$1/.git/info/exclude"
+  echo "minecraft-data: vendor/$_mc_f ($(mc_lock minecraftData.output.version), versions $(python3 -c 'import json, sys; print(", ".join(json.load(open(sys.argv[1]))["client"]["minecraftData"]["versions"]))' "$lock") added)"
+}
+
 # The metadata pnpm rewrites in place (node_modules/.modules.yaml, .pnpm/lock.yaml, the .bin shims…) made the tree's
 # own: a dev tree's node_modules is hard-linked from the build tree's, and pnpm would write through to it.
 mc_unshare_pnpm_meta() { # <tree>
