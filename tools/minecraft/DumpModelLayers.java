@@ -8,7 +8,9 @@ import java.util.*;
  * part's pose and its cubes as defined (origin, size, growth, mirror, texture offset and scale, visible faces) and as the
  * game bakes them (polygons: four vertices, position and texture coordinates), which tools/minecraft/entity-models.mjs
  * checks its own baking against. Arguments: the layers wanted ("<model>#<layer>" or "<model>"), all without any; or
- * --animations and classes of net.minecraft.client.animation.definitions: their keyframe animations.
+ * --animations and classes of net.minecraft.client.animation.definitions: their keyframe animations; or
+ * --sample-animations and such classes: their animations as the game plays them at a few times (the check of the
+ * animations entity-models.mjs writes).
  * Run by entity-models.mjs: java -cp <client jar>:<its libraries> DumpModelLayers.java [layer...] (Java 25+).
  */
 public class DumpModelLayers {
@@ -159,9 +161,75 @@ public class DumpModelLayers {
     System.out.print(sb.append("}\n"));
   }
 
+  /** The times (ms) each animation is sampled at by --sample-animations: through its length and past it. */
+  static long[] sampleTimes(float length) {
+    long[] times = new long[12];
+    for (int i = 0; i < times.length; i++) times[i] = (long) (length * 1000 * i / 8) + i * 7;
+    return times;
+  }
+
+  /**
+   * The keyframe animations of these classes as the game plays them (AnimationDefinition.bake, KeyframeAnimation.apply
+   * at full weight), on parts of their bones' names at rest, at sampleTimes: by "Class.FIELD", [time, { part: [x, y, z,
+   * xRot, yRot, zRot, xScale, yScale, zScale] }] — what entity-models.mjs checks its written animations against.
+   */
+  static void sampleAnimations(List<String> classes) throws Exception {
+    Class<?> definition = Class.forName("net.minecraft.client.animation.AnimationDefinition");
+    Class<?> modelPart = Class.forName("net.minecraft.client.model.geom.ModelPart");
+    java.lang.reflect.Constructor<?> newPart = modelPart.getConstructor(List.class, Map.class);
+    Method bake = definition.getMethod("bake", modelPart);
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    for (String className : classes) {
+      Class<?> c = Class.forName("net.minecraft.client.animation.definitions." + className);
+      for (Field f : c.getDeclaredFields()) {
+        if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType() != definition) continue;
+        f.setAccessible(true);
+        Object def = f.get(null);
+        @SuppressWarnings("unchecked")
+        TreeSet<String> bones = new TreeSet<>(((Map<String, Object>) call(def, "boneAnimations")).keySet());
+        // ("root" is the model's root: ModelPart.createPartLookup)
+        Map<String, Object> children = new TreeMap<>();
+        for (String bone : bones) if (!bone.equals("root")) children.put(bone, newPart.newInstance(List.of(), Map.of()));
+        Object root = newPart.newInstance(List.of(), children);
+        Map<String, Object> parts = new TreeMap<>(children);
+        if (bones.contains("root")) parts.put("root", root);
+        Object anim = bake.invoke(def, root);
+        Method apply = anim.getClass().getMethod("apply", long.class, float.class);
+        if (!first) sb.append(",\n");
+        first = false;
+        sb.append('"').append(className).append('.').append(f.getName()).append("\":[");
+        boolean firstTime = true;
+        for (long t : sampleTimes((Float) call(def, "lengthInSeconds"))) {
+          for (Object part : parts.values()) part.getClass().getMethod("resetPose").invoke(part);
+          apply.invoke(anim, t, 1f);
+          if (!firstTime) sb.append(',');
+          firstTime = false;
+          sb.append('[').append(t).append(",{");
+          boolean firstPart = true;
+          for (Map.Entry<String, Object> e : parts.entrySet()) {
+            if (!firstPart) sb.append(',');
+            firstPart = false;
+            Object p = e.getValue();
+            sb.append('"').append(e.getKey()).append("\":");
+            nums(sb, (Float) get(p, "x"), (Float) get(p, "y"), (Float) get(p, "z"), (Float) get(p, "xRot"), (Float) get(p, "yRot"),
+              (Float) get(p, "zRot"), (Float) get(p, "xScale"), (Float) get(p, "yScale"), (Float) get(p, "zScale"));
+          }
+          sb.append("}]");
+        }
+        sb.append(']');
+      }
+    }
+    System.out.print(sb.append("}\n"));
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length > 0 && args[0].equals("--animations")) {
       animations(Arrays.asList(args).subList(1, args.length));
+      return;
+    }
+    if (args.length > 0 && args[0].equals("--sample-animations")) {
+      sampleAnimations(Arrays.asList(args).subList(1, args.length));
       return;
     }
     Set<String> wanted = new HashSet<>(Arrays.asList(args));
