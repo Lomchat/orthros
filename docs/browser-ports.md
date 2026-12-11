@@ -4931,7 +4931,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   to what burns, its sides from it; soul fire on soul sand and soil; next to obsidian the server's: a portal may light),
   with its sound — a fire charge the same, its sound the server's, to all —; a bucket takes a source, a waterlogged
   block's water or powder snow (its sound at the player) and empties (the source placed; a waterloggable block's water
-  the server's, its sound only; water boiling away in the Nether); a powder snow bucket places with its own sound
+  the server's, its sound only — not a double slab, nor a barrier outside creative, whose water goes to the clicked
+  face's neighbour, `LiquidBlockContainer.canPlaceLiquid`; seagrass and kelp take it with the sound only —; water
+  boiling away in the Nether); a powder snow bucket places with its own sound
   (`SolidBucketItem`), seeds and the like with their block's (`gameplaySounds.ts`). The tables — the transformers for a
   server that sends none (26.1, single player, older versions through Via), the rest for all — are the game's own, read
   from the 26.3 server's classes and vanilla data pack by `node tools/minecraft/use-tables.mjs --out <file>`
@@ -4944,11 +4946,18 @@ no account of the game's publisher — single player (a signed-in player's priva
   `block_change` and `multi_block_change` through `bot._blockStatePredictions`, its dependency patch) until the action's
   acknowledgement (`block_changed_ack`), when the block takes the server's state if it differs — a use the server refused
   (spawn protection, reach, a plugin) rolls back — and the player goes back where it stood if that block now holds it
-  (not after a teleport); a prediction no acknowledgement ends in 10 s is ended as if acknowledged (a server that never
-  sends one). The bucket in the hand is filled or emptied at once too (`ItemUtils.createFilledResult`; one of a stack:
-  the stack less one; in creative it stays), so a held click alternates as the server does. Space Squid now acknowledges
-  `use_item_on` and `use_item` as the game's server does, a door's halves sent first (its dependency patch; it
-  acknowledged digs only, so its predicted blocks would have kept their state). Its unit test: the store (an
+  (not after a teleport). As in the game, nothing else ends a prediction — no timer: an acknowledgement held up behind
+  chunks on a slow link, or by a stalled page, leaves the block as predicted until it comes. The bucket in the hand is
+  filled or emptied at once too (`ItemUtils.createFilledResult`; one of a stack: the stack less one; in creative it
+  stays), so a held click alternates as the server does. Space Squid (single player, a LAN world) now acknowledges every
+  action as the game's server does, once its block changes are sent (its dependency patch): `use_item_on` and
+  `use_item` — a door's two halves sent first, an item's use (a bucket's) awaited — and each dig's start, abort or
+  finish, refused or not (it acknowledged survival digs only: a creative dig's predicted air hid the server's later
+  updates of that block — water flowing in, a guest's block); a bucket's fill and empty sounds go to everyone but its
+  user, whose client plays them. Space Squid does only some of these uses, so in its worlds (`miscUiState.flyingSquid`)
+  only those are predicted — doors, trapdoors and fence gates opened (a gate not turned), flint and steel's fire, a
+  water or lava source taken or poured — and the others are left to the click as before (no sound, nothing shown and
+  then taken back). Its unit test: the store (an
   acknowledgement ends its own actions only, with the server's last state; a block predicted twice keeps its first
   server state; no move back after a teleport). Checked 2026-12-11 in a browser on a scratch vanilla 26.3 server (dev
   server, RCON for the scene, two guests, B an operator): A opening an oak door, pressing a stone button, stripping an
@@ -4958,11 +4967,20 @@ no account of the game's publisher — single player (a signed-in player's priva
   once to B; the log stripped with its axis kept; a door inside spawn protection opened at once, then closed again at
   the acknowledgement. The water bucket emptied on the ground showed its water and sound at once, but the check's click
   lasted two uses and the second, with the bucket still full on the client, played the emptying again where the server
-  filled the bucket — hence the hand's bucket now changed at once, checked by a unit run of the predictions (fill, the
-  hand's water bucket, empty, the hand's bucket; a door's two halves; a log's axis; a hoe on a block's bottom face
-  passing), not again in a browser. Space Squid (in memory, the tree's patched package, as `squid-check.mjs` joins it):
-  a door's `use_item_on` sent its two halves, then its acknowledgement; `use_item` acknowledged. Not checked in a
-  browser: Space Squid, a 26.1 server (the table's transformers), the Nether's boiling water, fire. Not done: the
+  filled the bucket — hence the hand's bucket now changed at once. Checked again in a browser the same day, the
+  scratch server behind a link of 85 KB/s each way with 50 ms of latency (a scratch TCP pacer in front of it, the dev
+  server's gateway joining through it; a normal world): as soon as the world showed, while its chunks streamed (21
+  before it showed, 43 more in the next 19 s), the server's answers were held 15 s and the guest placed a stone and broke
+  a block in creative — both stayed as predicted the whole time, their acknowledgements came 13.9 to 14.2 s after the
+  actions, no rollback and no move back (the 10 s timer this package first had would have undone both); then, in
+  survival on a stone platform, one click each: a water bucket on the floor — the water shown 1.1 s before the server's
+  update, `item.bucket.empty` played once by the client and not sent by the server, the hand's empty bucket at once and
+  kept — and on a double slab — the water at once on the slab's top neighbour, the same on the server, the slab kept.
+  Space Squid: `node tools/minecraft/squid-check.mjs <client tree>` checks a creative
+  dig, a door's `use_item_on` (its two halves) and a water bucket's `use_item` each acknowledged after its block changes,
+  and the bucket's sound not sent to its user. Not checked in a browser: Space Squid, a 26.1 server (the table's
+  transformers), the Nether's boiling water, fire. Not done: Space Squid performing the other uses (the transformers,
+  buttons, levers, comparators, repeaters, cakes, candles, campfires, waterlogging, the gate's turn); the
   candles' smoke when put out, a lever's state (as in the game, the server's), the transformers' `update_from_neighbors`
   (their properties copied, as the game's tables give them), the client-side states the game also predicts for sweet
   berries and glow berries picked, a respawn anchor charged and redstone dust toggled, a seed's or a powder snow's block
