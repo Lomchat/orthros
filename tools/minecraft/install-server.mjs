@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Installs the dedicated server of Minecraft: Java Edition that runs the Minecraft ports' private single-player worlds
-// (docs/browser-ports.md, "Minecraft ports", tools/minecraft/worlds.mjs), from tools/minecraft/lock.json `server`:
+// (docs/browser-ports.md, "Minecraft ports", tools/minecraft/worlds.mjs), from tools/minecraft/lock.json `server` — or
+// one of the releases it replaced, `server.earlier`, with --version <v> (the tables read in an older server's classes):
 // Mojang's server.jar of the version (downloaded from its pinned address, or --jar <file>), checked by its SHA-1 — the
 // one Mojang's version manifest gives — and its SHA-256, size included. The jar is a bundle: its libraries and the
 // server itself are extracted (bsdtar, into a new empty folder) as data/engines/<id>/libraries/ and versions/, each
@@ -9,7 +10,7 @@
 // version needs. Closed source under the Minecraft EULA: never served to browsers (the Orthros server serves no file of
 // it: /engines/ only for the GoldSrc, OpenMW and re3 ports' releases, /ports/minecraft/…/app/ only the client's app/).
 //
-//   node tools/minecraft/install-server.mjs [--engines-dir <dir>] [--jar <server.jar>]
+//   node tools/minecraft/install-server.mjs [--version <v>] [--engines-dir <dir>] [--jar <server.jar>]
 //
 // An installed release is left as it is (its id names its version).
 import { execFileSync } from 'node:child_process';
@@ -21,7 +22,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
-const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/minecraft/lock.json'), 'utf8')).server;
+const pins = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/minecraft/lock.json'), 'utf8')).server;
+const lock = arg('--version') ? [pins, ...(pins.earlier ?? [])].find((s) => s.version === arg('--version')) : pins;
+if (!lock) { console.error(`lock.json server: no release ${arg('--version')} (${[pins, ...(pins.earlier ?? [])].map((s) => s.version).join(', ')})`); process.exit(2); }
 const engines = path.resolve(arg('--engines-dir') ?? path.join(ROOT, 'data/engines'));
 const dest = path.join(engines, lock.id);
 if (fs.existsSync(dest)) { console.log(`${dest}: installed already`); process.exit(0); }

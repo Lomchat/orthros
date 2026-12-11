@@ -6,7 +6,8 @@
 // entries of — read by DumpCreativeTabs.java from the official server of that version, written as the client's
 // src/react/inventory/creativeTabs/tabs-<version>.json (part of src-patches/0067-creative-inventory.patch; nothing of it is
 // fetched by players: the client loads its version's file as a chunk of its own when the creative inventory opens).
-// The version of lock.json `server` is run from its installed release (data/engines/<id>/, release.json); another one's
+// A version pinned `installed` is run from the installed release of its server (lock.json `server` or `server.earlier`:
+// data/engines/<id>/, release.json); another one's
 // server jar is downloaded from its pinned address, checked by its SHA-1 and size, and its bundle's libraries and server
 // extracted into this tool's cache — read, never served.
 //   node tools/minecraft/creative-tabs.mjs --out <client tree>/src/react/inventory/creativeTabs [--versions 26.3,26.1]
@@ -31,12 +32,14 @@ const versions = (opt('--versions') ?? Object.keys(pins.versions).join(',')).spl
 const cache = '/tmp/orthros-scratch/mcbuild/cache/creative-tabs'
 const digest = (algo, file) => crypto.createHash(algo).update(fs.readFileSync(file)).digest('hex')
 
-/** The class path and Java of a version's official server: the installed one of lock.json `server`, else its pinned jar. */
+/** The class path and Java of a version's official server: the installed one of lock.json `server` / `server.earlier`, else its pinned jar. */
 const serverOf = (version) => {
   const pin = pins.versions[version]
   if (!pin) throw new Error(`lock.json client.creativeTabs.versions has no ${version}`)
   if (pin.server === 'installed') {
-    const serverDir = opt('--server-dir', path.join(dataDir, 'engines', lock.server.id))
+    const installed = [lock.server, ...(lock.server.earlier ?? [])].find(s => s.version === version || s.version.startsWith(`${version}.`))
+    if (!installed) throw new Error(`lock.json server: no release of ${version} (server, server.earlier)`)
+    const serverDir = opt('--server-dir', path.join(dataDir, 'engines', installed.id))
     const release = JSON.parse(fs.readFileSync(path.join(serverDir, 'release.json'), 'utf8'))
     return { classpath: release.classpath.map(c => path.join(serverDir, c)), javaMajor: release.javaMajor }
   }

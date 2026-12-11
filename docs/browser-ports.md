@@ -37,7 +37,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
 | `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
-| `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
+| `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
 
 The engines stay out of Git like the games: the repository is public, the engine, wrapper and SDK-derived modules
@@ -4505,7 +4505,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3", "public": "fc2m2.minecraft.chalco.website" }],
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
-  "worlds": { "server": "minecraft-server-26.1.2", "clientVersion": "26.1", "control": 25580, "ports": [25581, 25588],
+  "worlds": { "server": "minecraft-server-26.3", "clientVersion": "26.3", "control": 25580, "ports": [25581, 25588],
     "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
 }
 ```
@@ -7875,10 +7875,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   outside the player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds
   in the browser (its second tab).
   - **The server** (`tools/minecraft/install-server.mjs`, `lock.json` `server`): Mojang's `server.jar` of the newest
-    release whose protocol the client speaks (26.1.2: 26.1, 26.1.1 and 26.1.2 are protocol 775, joined without a
-    protocol translator — the client joins it as 26.1, `clientVersion`: "The versions offered"), downloaded at the
-    install from its pinned address and checked (SHA-1 as Mojang's version manifest gives it, SHA-256, size); the
-    bundle's libraries and server extracted into `data/engines/minecraft-server-26.1.2/`, each checked by the SHA-256
+    release the client speaks natively (26.3, protocol 777, since `src-patches/0065-native-26-3.patch`: joined without a
+    protocol translator — the client joins it as 26.3, `clientVersion`: "The versions offered" —, its blocks, items,
+    mobs and world generation: sulfur caves, dappled forests…; until 2026-12-11 26.1.2, joined as 26.1: `lock.json`
+    `server.earlier`, still installable with `--version 26.1.2` — the tables read in its classes name it), downloaded at
+    the install from its pinned address and checked (SHA-1 as Mojang's version manifest gives it, SHA-256, size); the
+    bundle's libraries and server extracted into `data/engines/minecraft-server-26.3/`, each checked by the SHA-256
     the bundle lists, run directly (`release.json`: class path, main class, Java 25) — nothing is ever written in the
     release. Closed source under the Minecraft EULA, which each world's `eula.txt` accepts (the owner's agreement to run
     it is to be recorded in DECISIONS.md before the install): never served to browsers (the Orthros server serves
@@ -7905,7 +7907,45 @@ no account of the game's publisher — single player (a signed-in player's priva
     every second): a new world's server ready in 11.9 s, its first player in it 3.8 s later; an existing one ready in
     9.1 s; 1.0 GB resident just started, 1.2-1.4 GB with a player (4 worlds at once, ~135 threads each; a fifth refused,
     `full`). A Java AOT cache (JDK 25, `-XX:AOTCache`) was measured and left out: 7.4-8.6 s to the server's "Done"
-    against 8.6-8.8 s, for a 68 MB cache and a training run per release.
+    against 8.6-8.8 s, for a 68 MB cache and a training run per release. The 26.3 server, measured 2026-12-11 (load
+    ~15-20, `heapMB` 1280): a new world ready in 14.2 s, 1.08 GB resident just started, 1.37-1.46 GB with a player
+    teleported five times over new land (under the 1.875 GB counted per JVM: 4 × 1280 MB still hold in 8G).
+  - **A world of an older release** (its level.dat's `DataVersion` under the server's: every world made before the
+    server's version changed, 26.1.2 → 26.3) is upgraded at its next start, never while it runs: the manager first keeps
+    a copy of its world folder beside it, the game's backup (`backups/<yyyy-MM-dd_HH-mm-ss>_world.zip`, as
+    `LevelStorageAccess.makeWorldBackup` names it, recorded in `orthros-world.json` `backups`), then starts it on the new
+    server, which upgrades it as the game opens an older world — its files by the game's file fixer (26.3 has fixes
+    after 26.1.2's data version: the game itself asks for a backup before them, `selectWorld.backupQuestion.file_fixing_required`),
+    its chunks as they load (DataFixers) —; the loading screen says the game's "Création de la sauvegarde", then "Mise à
+    niveau des fichiers du monde", then "Préparation de la zone d'apparition". Every chunk is not upgraded at once (the
+    game does not either: that is Optimize World, below) — a big world's start stays short. The copies are out of the
+    account's quota (its worlds alone are counted for `quota`), in its margin: an upgrade whose copy would take the
+    account's worlds and copies past 1.5 × its quota is refused (409 `room`: "Votre compte n'a plus la place…"; the world
+    stays as it was). A world of a newer release than the server's (the manifest's server taken back) is not started
+    (409 `newer`, the game's "Rétrograder un monde vers une version antérieure n'est pas pris en charge"). Select World
+    shows a world's version as the game does (its level.dat's `Version.Name`), an older one in italics, a newer one in
+    red (LevelSummary.createInfo); each world joins with its server's version (the manager's `clientVersion`), so a
+    manager still on the older server after the manifest's change is joined as that server's version. Checked
+    2026-12-11 on a scratch manager: a 26.1.2 world (7 diamonds and 13 copper ingots held, the advancement "Âge de
+    pierre", a diamond block and a lodestone placed, the player an operator) played again on 26.3: copied (6.7 MB in
+    0.3 s), its files upgraded, ready in 10.1 s, joined as 26.3: all of it kept, a 26.3 biome (`sulfur_caves`) found by
+    `locate`; a new 26.3 world has sulfur caves 131 blocks from its spawn.
+  - **Optimize World** (Edit World's button, as the game's EditWorldScreen; `POST
+    /api/minecraft/<manifest>/worlds/<id>/optimize { backup, eraseCache }`): the game's question first
+    (BackupConfirmScreen: "Optimisation du monde", its warning, "Effacer les données mises en cache", "Sauvegarder et
+    optimiser" — the copy above, kept by Orthros, made first —, "Je sais ce que je fais !", "Annuler"), then the manager
+    stops the world if it runs (saved), keeps the copy, and runs its server once with `--forceUpgrade` (and
+    `--eraseCache`) — the dedicated server's own WorldUpgrader, every chunk, entity and point of interest upgraded
+    before the world loads — and stops it as soon as it has started. The game's OptimizeWorldScreen follows it from the
+    server's log: "Optimisation du monde "<name>"", the status ("Comptage des chunks...", "Mise à jour de tous les
+    chunks...", "Finalisation..."), the total, the bar (one colour, the overworld's: the log gives one count for all
+    dimensions, not each one's, nor the upgraded and skipped chunks apart — "Chunks mis à jour" and "Chunks ignorés" are
+    left out), its percentage and "done / total"; back to the world list once done, as the game's. Cancel leaves the
+    screen but not the optimization: the dedicated server's upgrader cannot be stopped midway without a risk to the
+    world (`--forceUpgrade` runs to its end), so it ends by itself — the world says `busy` (409) to Play until then.
+    This browser's worlds have no Optimize World (Space Squid has no upgrader). Checked 2026-12-11 on a scratch manager:
+    the world above, running, optimized with a copy and its cache erased — stopped, copied (7.4 MB), 1849 chunks counted
+    and upgraded, ready again and stopped in 14.5 s.
   - **As close to the game's single player as a dedicated server goes** (`serverProperties`): the world's settings from
     the game's own world creation (name, game mode — survival, hardcore, creative —, difficulty, commands, world type —
     default, superflat, large biomes, amplified, single biome (`minecraft:single_biome_surface`: plains) —, seed,
@@ -7923,8 +7963,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **The Orthros server** (`minecraftWorlds`, `src/server/ports/minecraft-worlds.js`):
     `/api/minecraft/<manifest>/worlds` for a signed-in named account with the game in its library (401 / 403 otherwise):
     list, create, rename (`PATCH`), delete, play (202 then its state until `running`; 503 `full` or `memory`, 409
-    `quota`), pause, save (and quit), export (the world folder as a zip, one at a time per world, its saving off while
-    read and on again whatever happens — a download given up stops the zip) — asked of the manager on
+    `quota`, `room`, `newer`, `busy`), pause, save (and quit), optimize, export (the world folder as a zip, one at a
+    time per world, its saving off while read and on again whatever happens — a download given up stops the zip) — asked of the manager on
     `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a time per account.
     The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world running (asked of
     the manager), and its token to the same account; the name the client logs in with is checked as on any server.
@@ -7941,21 +7981,34 @@ no account of the game's publisher — single player (a signed-in player's priva
     the pause menu freezes it, its last button is "Save and Quit to Title" (the game's label, "The interface"), and
     leaving it (that button, the death screen's "Title Screen") saves it first. Texts from the game's own en_us / fr_fr
     (26.1.2) where it has them (formatted as the game's: `%%` a percent sign), in the client's language setting. The
-    page's loading screen says where single player's worlds are kept.
+    page's loading screen says where single player's worlds are kept. Since the 26.3 server (`src-patches/<n>-private-worlds-26-3.patch`):
+    a world is joined with its own `clientVersion` (the manager's), the loading screen names an upgrade's stages, Select
+    World marks an older or newer world's version, and Edit World has Optimize World (`src/react/OptimizeWorld.tsx`).
   - **Install** (as root): `node tools/minecraft/install-server.mjs` (into `data/engines/`), the `worlds` entry in the
     version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service /etc/systemd/system/`, `systemctl
     daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then the Orthros server restarted (it
-    reads the new manifest field).
-  - **Not there**: content of 26.2 and 26.3 (the worlds' server is 26.1.2, joined as 26.1: a 26.3 dedicated server and
-    `clientVersion` 26.3 would bring it); importing a browser world (its zip upload); the world's icon (the integrated
-    server's screenshot); the network is needed (no offline play in these worlds) and every action has the link's
-    latency.
+    reads the new manifest field). **A new server version** (as 26.1.2 → 26.3, 2026-12-11): `tools/backup.sh snapshot -m
+    "<why>"` first (the worlds' state), `node tools/minecraft/install-server.mjs` (the new `server`), the manifest's
+    `worlds.server` and `worlds.clientVersion` changed (`minecraft-server-26.3`, `26.3`), the Orthros server restarted
+    with a client release that has this change (`src/orthrosWorlds.ts`: the world's own `clientVersion`), then — nobody
+    in a world: `GET 127.0.0.1:<control>/worlds?owner=…` is per account, the manager's log and `systemctl status` say
+    which JVMs run — the manager restarted (`systemctl restart orthros-minecraft@minecraft-survie`: its worlds stopped,
+    saved; it says at its start how many are of an older version). Each world is then copied and upgraded at its next
+    start, not before.
+  - **Not there**: importing a browser world (its zip upload); the world's icon (the integrated server's screenshot);
+    the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le dossier
+    des sauvegardes"); a copy is restored by hand (the world stopped: its `world/` replaced by the zip's); the network is
+    needed (no offline play in these worlds) and every action has the link's latency.
   - **Check**: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest>
     --account <name> --url <server> [--restart]` (an account with no private world; its password never on the command
     line) — no world anywhere: the creation opens by itself; create a creative superflat world, play it (the loading
     screen's text read), dig a block, place one, save and quit, play it again (with `--restart`: once its server has
-    stopped), both kept; then, the world deleted and the browser said to keep worlds, the list with its two tabs rather
-    than the creation, the browser's tab a list too. Before a client release goes live, on its build, from scratch
+    stopped), both kept; Edit World's Optimize World ("Je sais ce que je fais !") done and the list back, the world's
+    line in its server's version; then, the world deleted and the browser said to keep worlds, the list with its two
+    tabs rather than the creation, the browser's tab a list too (the pause menu asked again while the game closes it at
+    once, as `check-lan.mjs` does). `node tools/minecraft/worlds.mjs <manifest> --report [--state <s>]` lists each
+    world's version against the server's (older: copied and upgraded at its next start, or refused for want of room;
+    newer: not started) and exits, writing nothing — before a server version's change. Before a client release goes live, on its build, from scratch
     folders: `install-server.mjs --engines-dir <e>` with the dev release (`dev.sh serve`'s
     `engines/minecraft-web-client-dev`) and the sound pack linked in `<e>`, a games folder whose manifest has `"engine":
     "minecraft-web-client-dev"` and a `worlds` entry on free ports (`"control": 25590, "ports": [25591, 25592],
@@ -7963,7 +8016,14 @@ no account of the game's publisher — single player (a signed-in player's priva
     --engines-dir <e> --state <s> --java <Java 25>`, `node src/server/server.js --port 8341 --games-dir <g>
     --engines-dir <e> --accounts <a> --open` and an account registered there; stopped afterwards (SIGTERM: the worlds
     saved). 2026-12-11, the r4 candidate: passed (created and joined in 18 s, played again after its server stopped in
-    14 s, the player 1.8 high).
+    14 s, the player 1.8 high). 2026-12-11, the 26.3 server (a dev build of this change, a scratch manager on
+    `minecraft-server-26.3`, a signed-in account given a world played on 26.1.2 — 7 diamonds, 13 copper ingots —; two
+    browser runs, French, SwiftShader): the list "Mode Survie, Commandes, Version : 26.1.2", the version in italics;
+    Load World copied it, the loading screen said "Mise à niveau des fichiers du monde" then the spawn's progress, the
+    client joined as 26.3 in 17.6-18.5 s, the world drawn, the 7 diamonds and 13 copper ingots in the hotbar, no page
+    error, no request outside the site. Not seen in a browser: the run stopped at the pause menu (one `showModal` the
+    game closed at once — `check-worlds.mjs` now asks again), so Optimize World's two screens were checked through the
+    manager's answers only (above).
 - **The world screens** as the game's (`src-patches/0073-sp-world-screens.patch`, 2026-12-11; read in the 26.1 client's
   CreateWorldScreen, WorldCreationUiState, SelectWorldScreen, WorldSelectionList, LevelSummary, EditWorldScreen and
   ConfirmScreen), for this browser's worlds and the private worlds alike.
@@ -8180,7 +8240,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   players), its language files (a release's `app/lang/`), the bitmap fonts of text components, the win screen's texts,
   the title screen's splash texts and edition logo, its pack icon, and its panorama as WebP (`app/vanilla-assets/`),
   the entity models read from its client jar at each build (in the release's bundles), and the dedicated server of
-  private worlds (`data/engines/minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
+  private worlds (`data/engines/minecraft-server-26.3/`, before it `minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
   game's values read in its classes and data (biome colours, map colours, default rarities and enchantment tags, the
   lightmap's, the blocks' sound types, the items' default components, potions, effects and attribute sentiments, the
   particles' numbers, the models' poses, the dyes' sign and pattern colours, the default font's advances, the creative

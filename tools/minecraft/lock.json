@@ -124,10 +124,10 @@
     },
     "blockSounds": {
       "version": "26.1.2",
-      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of `server` (install-server.mjs)",
+      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of its version (`server` or `server.earlier`, installed by install-server.mjs)",
       "output": "src/sounds/blockSounds.json of the client's source patch (src-patches/0028-gameplay-sounds.patch)",
       "sha256": "c98634c802ad5ff7d8484c34673fa8eefd2f776c3929fe5bffb29f009fc78b31",
-      "from": "the server jar of `server` (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
+      "from": "the server jar of `server.earlier` 26.1.2 (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
       "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
     },
     "creativeTabs": {
@@ -142,7 +142,7 @@
         },
         "26.1": {
           "server": "installed",
-          "note": "the server of `server` (26.1.2, its installed release: install-server.mjs)",
+          "note": "the installed release of the server of its version (`server.earlier` 26.1.2: install-server.mjs --version 26.1.2)",
           "sha256": "99eb146aec8dee04d8954d30e195a9d9865107756b5d7b60e3f60ba8e7314671"
         }
       }
@@ -220,23 +220,44 @@
     }
   },
   "server": {
-    "id": "minecraft-server-26.1.2",
-    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers",
-    "version": "26.1.2",
-    "protocol": 775,
-    "dataVersion": 4790,
+    "id": "minecraft-server-26.3",
+    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175, D176): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers. `earlier`: the releases it replaced, still installable (install-server.mjs --version <v>): a world last played on one of them is upgraded by this one at its next start, after a copy (worlds.mjs)",
+    "version": "26.3",
+    "protocol": 777,
+    "dataVersion": 5023,
     "javaMajor": 25,
     "versionJson": {
-      "url": "https://piston-meta.mojang.com/v1/packages/e8f220e0a86281990a85efb5691d99418186ebfb/26.1.2.json",
-      "sha1": "e8f220e0a86281990a85efb5691d99418186ebfb",
-      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.1.2 (release, 2026-04-09)"
+      "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+      "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.3 (release, 2026-09-15)"
     },
     "jar": {
-      "url": "https://piston-data.mojang.com/v1/objects/97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51/server.jar",
-      "sha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
-      "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
-      "size": 60417480
+      "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+      "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+      "sha256": "d052f14d7a173734fba553711e5b570162e2f2a313267ee31a21b975a679be64",
+      "size": 62294556
     },
-    "why": "the newest release whose protocol the web client speaks (26.1, 26.1.1 and 26.1.2 are protocol 775): the client joins it as 26.1 (minecraft.worlds.clientVersion), without a protocol translator"
+    "why": "the newest release, the one the web client speaks natively since src-patches/0065-native-26-3.patch and FC2M2 runs (26.3, protocol 777): the client joins it as 26.3 (minecraft.worlds.clientVersion), without a protocol translator — its blocks, items, mobs and world generation in the private worlds",
+    "earlier": [
+      {
+        "id": "minecraft-server-26.1.2",
+        "version": "26.1.2",
+        "protocol": 775,
+        "dataVersion": 4790,
+        "javaMajor": 25,
+        "versionJson": {
+          "url": "https://piston-meta.mojang.com/v1/packages/e8f220e0a86281990a85efb5691d99418186ebfb/26.1.2.json",
+          "sha1": "e8f220e0a86281990a85efb5691d99418186ebfb",
+          "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.1.2 (release, 2026-04-09)"
+        },
+        "jar": {
+          "url": "https://piston-data.mojang.com/v1/objects/97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51/server.jar",
+          "sha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
+          "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
+          "size": 60417480
+        },
+        "why": "the private worlds' server until 26.3 (the client spoke 26.1 at most: it joined it as 26.1, protocol 775 as 26.1 and 26.1.1); kept installable — the tables read in its classes name it (client.blockSounds, client.creativeTabs.versions 26.1, item-tooltip-data.mjs)"
+      }
+    ]
   }
 }
