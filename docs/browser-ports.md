@@ -4857,6 +4857,31 @@ no account of the game's publisher — single player (a signed-in player's priva
   pickaxe in its own 12 ticks, broken by the server 0.25 s after the finish. Not done: no attack while an item is used
   (the game skips startAttack/continueAttack then), the hit sound every 4 ticks and the crack particles each tick of a
   dig (one particle per crack stage), the boat's exemption from the eyes-in-water test.
+- **Spectator mode** as the game's (the spectator src-patch, 2026-12-11: the client's `src/mineflayer/spectatorMenu.ts`,
+  `spectatorLocalServer.ts`, `src/react/SpectatorHotbar.tsx`; checked against vanilla's SpectatorGui and SpectatorMenu
+  and the 26.1.2 server's handlers). The spectator menu in the hotbar's place: a hotbar key or the middle mouse button
+  opens it, a key selects a slot and the same key again uses it, the wheel moves the selection over the usable slots,
+  the middle button uses the selected one; Teleport to Player (the player list's listed players, spectators left out,
+  in their UUIDs' order as Java compares them, their faces from their skins through the texture proxy, else their
+  default skin), Teleport to Team Member (each team with such players, its colour behind a random member's face; disabled
+  without one), pages of 7 then 6 with the previous and next page's slots, Close; each usable slot's key under it, the
+  selected item's name or the page's prompt 35 GUI pixels over the bottom, in the game's language (`spectatorMenu.*`);
+  shown 3 s after the last selection, then fading out over 2 s while it slides down, as vanilla's. A player is
+  teleported to with `spectate` (the menu stays open, as the game's). With the menu closed, the wheel sets the flying
+  speed ("The player's movement"). A click on an entity views through it: 26.1 sends `spectate_entity` (the server
+  refuses an attack from a spectator), older versions the attack, which their servers take so; no swing. The sneak key
+  gives the view back (the server's, from the input's shift). The camera packet now follows an entity: the client read
+  its own entity from `bot.player`, which mineflayer leaves unset for the player itself since 1.19.3 (the handler
+  threw). Space Squid (single player for guests) does the server's side: a spectator hits nothing, a click views through
+  the entity (the player kept within 16 blocks of it, its chunks sent), sneaking, the entity gone or another game mode
+  give the view back, `spectate` teleports. Unit tests: `spectatorMenu.test.ts` (keys, pages, wheel, middle button, the
+  `spectate` and `spectate_entity` packets). Browser check of the dev build on a scratch vanilla 26.1.2 server with a
+  second player in a team: the menu opens, selects and teleports (0.5, -58, 0.5 → the player's 40.5, -60, 40.5), Close,
+  middle button, wheel to Teleport to Team Member and its team page, the wheel's flying speed with the menu closed
+  (0.05 → 0.055), a click on a pig gives the server's camera on it and sneaking gives it back; no request outside the
+  site. Space Squid's side by a Node run of the tree's Space Squid (camera on a pig without harm, back on sneaking, a hit
+  again in survival). Not done: touch screens and gamepads (vanilla has neither for it), a resource pack's spectator
+  sprites (the bundled ones are drawn).
 - **Sneak, sprint and Shift out of a vehicle** reach the server as the game sends them
   (`src-patches/0006-entity-action-ids.patch`: dependency patches of mineflayer and Space Squid, 2026-12-10). mineflayer
   wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers, which 1.21.6 renumbered: on 26.1
