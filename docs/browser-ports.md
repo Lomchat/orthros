@@ -4920,7 +4920,40 @@ no account of the game's publisher — single player (a signed-in player's priva
   an Efficiency V pickaxe digs stone in 100 ms (300 without, 7.5 s by hand with an Aqua Affinity helmet), a real dig in
   survival with both completes, the damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above (a book's curse
   given last listed first, a book's enchantments with `showInTooltip` false and an Unbreakable false left out). Not
-  done: the enchantment glint, the attribute modifiers' tooltip lines ("When in Main Hand: …").
+  done: the enchantment glint.
+- **Item tooltips and names** as the game's (the item-tooltips-names source patch, 2026-12-11;
+  `src/react/inventory/itemTooltipLines.ts`): an item's name is its custom name (italic), a written book's title, else
+  what its type calls it — a potion, splash or lingering potion and a tipped arrow after its potion
+  (`item.minecraft.<item>.effect.<potion>`), a shield after its base colour, a player's head after the player, a
+  lodestone compass —, its `item_name`, its type's; in its rarity's colour, in the tooltip and above the hotbar. The
+  tooltip is the game's lines in the game's order (26.1 `ItemStack.addDetailsToTooltip`): a smithing template's,
+  a disc fragment's and a painting's own lines; the instrument, map (id, locked; scale and level with the advanced
+  tooltips), bees, container loot, container contents (5 and "and N more…"), banner layers (6), pot sherds, written book
+  (author, generation), crossbow projectiles (each kind's own lines indented), fireworks and firework star (shapes,
+  colours named after the dyes, fade, trail, twinkle), potion effects (amplifier, duration, colour by category, "When
+  Applied:" and the attribute changes), music disc, armour trim (the pattern in the material's colour), enchantments,
+  dye (its colour with the advanced tooltips), lore (purple italic under each line's own style); the attribute
+  modifiers per slot group ("When in Main Hand:" — an item's base attack plus the player's in dark green, others in
+  their attribute's sentiment colour) with its enchantments' attribute effects (Efficiency's mining efficiency…);
+  Intangible, Unbreakable, an ominous bottle's Bad Omen, a suspicious stew's effects (creative), a beehive's honey, the
+  can break / can place on blocks (a tag's blocks from the server's `tags`); with the advanced tooltips (F3+H) the
+  durability, the item id and the "N component(s)" count. The server never sends an item's default components: the
+  tooltip reads the 26.1 game's own, generated from the official server Orthros installs for the private worlds
+  (`tools/minecraft/item-tooltip-data.mjs`, its data generator's item reports and `DumpItemTooltipData.java` reading its
+  registries: defaults shown in tooltips, each item's default component count, the potions' effects, the effects'
+  categories and attribute modifiers, the attributes' sentiments, the dyes' firework colours, the renamed language keys)
+  as `src/react/inventory/itemTooltipData.ts` in the patch — run it again when the client's game version moves —, and
+  the data-driven registries (trim materials and patterns, banner patterns, instruments, songs, paintings, enchantments'
+  effects) from the server's `registry_data`, else the version's own. The game's renamed language keys
+  (`lang/deprecated.json`: a smithing template is called "Netherite Upgrade", a banner pattern after its pattern, a
+  shulker box's contents lines read `item.container.item_count`…) are applied to every language the client loads
+  (`src/gameLanguageRenames.ts`, from `src/gameLanguage.ts`). minecraft-inventory draws the lines (`tooltipLines`, §
+  codes) in the game's box (#100010 at 94 %, the purple gradient frame, notched corners, a line every 10 pixels, the
+  name 2 above the others, no bold, no separators) placed as the game places it (12 pixels right of and above the
+  pointer); the recipe guide's and the item list's items get their type's default tooltip; the id line client-patch.js
+  hid is gone. Not done: a bundle's contents picture and fill bar, the tropical fish bucket's pattern, a spawn egg's
+  "Disabled in Peaceful", a dynamic player profile's line; show_item hovers in the chat keep their own lines
+  (`TextHoverTooltip.tsx`).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join

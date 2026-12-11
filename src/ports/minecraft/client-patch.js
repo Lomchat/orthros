@@ -12,8 +12,8 @@
 //   ignores the mouse: nothing could be clicked in the inventory on a laptop with a touch screen (the owner's, 2026-12-10;
 //   reproduced with a touch-capable context). A phone or a tablet — no fine pointer — keeps its touch;
 // - what leads outside, hidden: the main menu's links to its authors' sites, the join links (a link to their site, or
-//   a world shared through their relay); and the pause screen's buttons on its left, the item id under a tooltip (the
-//   game shows it only with its advanced tooltips);
+//   a world shared through their relay); and the pause screen's buttons on its left (an item's tooltip is the game's,
+//   the item id only with its advanced tooltips: the item-tooltips-names source patch);
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
 //   at once);
@@ -120,8 +120,7 @@
   style.textContent = `[class*="product-link"],
     [title^="Copy a link that opens this server"],
     [class*="row"]:has(> [title="Display QR for the Join Link"]),
-    div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button),
-    [class^="typeId-"] { display: none !important; }
+    div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button) { display: none !important; }
     div[class^="menu-"]:not([class^="menu-row"]) > :has([data-test-id="singleplayer-button"]) { order: -1; }
     :has(> [data-test-id="singleplayer-button"]) > button:disabled:not([data-test-id]) { display: none !important; }`;
   document.head.append(style);
