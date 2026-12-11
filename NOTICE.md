@@ -105,7 +105,12 @@ about the game that let the client behave as it does, no file of the game:
 - the entities' shadow radii (the 26.3 client's renderer registrations: `0051-entity-render-details.patch`), the models'
   poses and animations (the formulas and constants of their `setupAnim` and their renderers' `setupRotations`, read in
   the 26.3 client: `0052-animations-poses.patch`), the entity types' eye heights of the hitboxes (F3 + B: the 26.1
-  client jar's `EntityType`, `0057-f3-debug.patch`).
+  client jar's `EntityType`, `0057-f3-debug.patch`);
+- the block entities' animations (the constants and formulas of the 26.3 client's ChestLidController,
+  ShulkerBoxBlockEntity, BellBlockEntity and BellModel, DecoratedPotBlockEntity and EnchantingTableBlockEntity), the
+  beacon's beam (BeaconBlockEntity, BeaconRenderer) and its colours (the dyes' `DyeColor.getTextureDiffuseColor`), and the
+  end portal's and end gateway's starfield: the 26.3 client's `rendertype_end_portal` shader (its layers' colours, scales
+  and transforms) ported to WebGL 2 (the block-entity-animations patch, numbered at its integration).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
