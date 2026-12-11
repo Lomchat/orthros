@@ -90,9 +90,9 @@
       "output": {
         "file": "generated/vanillaModels.json",
         "rendererFile": "src/three/entity/vanillaModels.json",
-        "sha256": "6f23924759801c3354f79f2bd0a818a804fdb867ce2df8a8f8d3bad67e3ca6b6"
+        "sha256": "55f14be5549e92d094b2449c4eaf0ad0b9f66ec9fa6963d5fe958aa36f80778e"
       },
-      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patch, src-patches/0020-entity-models.patch, is written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch and 0025-mob-variants.patch, are written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
     },
     "biomeColors": {
       "version": "26.1",
