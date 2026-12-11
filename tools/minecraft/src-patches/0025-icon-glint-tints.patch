@@ -1,0 +1,2430 @@
+diff --git a/patches/mc-assets.patch b/patches/mc-assets.patch
+new file mode 100644
+index 0000000..0e3796e
+--- /dev/null
++++ b/patches/mc-assets.patch
+@@ -0,0 +1,53 @@
++diff --git a/dist/itemDefinitions.js b/dist/itemDefinitions.js
++index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15deac5fd2 100644
++--- a/dist/itemDefinitions.js
+++++ b/dist/itemDefinitions.js
++@@ -5,7 +5,20 @@ const formatDatePattern = (date, pattern) => {
++         .replace('MM', month)
++         .replace('dd', day);
++ };
++-const getPropertyValue = (property, source, target, properties) => {
+++/**
+++ * (Orthros) A property its caller gives as a function is asked for its value with the model node that reads it: the node
+++ * says what a single value per property cannot (a compass's target, a clock's source, has_component's component,
+++ * block_state's block_state_property, custom_model_data's index, damage's normalize…).
+++ */
+++const propertyValue = (model, properties) => {
+++    const value = properties[model.property];
+++    return typeof value === 'function' ? value(model) : value;
+++};
+++const getPropertyValue = (property, source, target, properties, model) => {
+++    if (model && typeof properties[property] === 'function') {
+++        const value = propertyValue(model, properties);
+++        return typeof value === 'number' ? value : undefined;
+++    }
++     // Handle special cases based on source
++     switch (source) {
++         case 'daytime':
++@@ -33,7 +46,7 @@ const resolveModel = (model, properties) => {
++                 model: 'minecraft:builtin/empty'
++             };
++         case 'minecraft:select': {
++-            const contextValue = properties[model.property];
+++            const contextValue = propertyValue(model, properties);
++             let formattedValue = contextValue;
++             // Handle date pattern formatting
++             if (model.pattern && (model.property === 'minecraft:local_time' || model.property === 'minecraft:date') && contextValue) {
++@@ -59,7 +72,7 @@ const resolveModel = (model, properties) => {
++             };
++         }
++         case 'minecraft:range_dispatch': {
++-            const value = getPropertyValue(model.property, model.source, model.target, properties);
+++            const value = getPropertyValue(model.property, model.source, model.target, properties, model);
++             if (typeof value !== 'number') {
++                 return resolveModel(model.fallback ?? model.entries[0].model, properties);
++             }
++@@ -85,7 +98,7 @@ const resolveModel = (model, properties) => {
++             };
++         }
++         case 'minecraft:condition': {
++-            const value = properties[model.property];
+++            const value = propertyValue(model, properties);
++             const selectedModel = value ? model.on_true : model.on_false;
++             const resolvedModel = resolveModel(selectedModel, properties);
++             return {
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 756ae8f..dd86241 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -11,11 +11,43 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..5099ef5512381a68372f1b8a47da8310
+          </div>
+        )}
+  
++diff --git a/src/components/ItemCanvas/ItemCanvas.module.css b/src/components/ItemCanvas/ItemCanvas.module.css
++new file mode 100644
++index 0000000000000000000000000000000000000000..5a9f4bb7d9a3d6d84d6c7da5461c2e1aeca1d182
++--- /dev/null
+++++ b/src/components/ItemCanvas/ItemCanvas.module.css
++@@ -0,0 +1,18 @@
+++/* (Orthros) The enchantment glint's scrolling (ItemCanvas.tsx ItemGlint): one whole texture (--glint-tile) in x every
+++   27.5 s and in y every 7.5 s, as TextureTransform.setupGlintTexturing at the game's default Glint Speed. */
+++@keyframes glintX {
+++  from { background-position-x: 0; }
+++  to { background-position-x: var(--glint-tile); }
+++}
+++
+++@keyframes glintY {
+++  from { background-position-y: 0; }
+++  to { background-position-y: calc(-1 * var(--glint-tile)); }
+++}
+++
+++.glintLayer {
+++  animation-name: glintX, glintY;
+++  animation-duration: 27.5s, 7.5s;
+++  animation-timing-function: linear, linear;
+++  animation-iteration-count: infinite, infinite;
+++}
+ diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
+-index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4eb3f6058a 100644
++index 2715871dc3e81de209a261a679d115bf4684b47d..ddc20a7b03011ae8bfa04728ef90a20d94d60fcf 100644
+ --- a/src/components/ItemCanvas/ItemCanvas.tsx
+ +++ b/src/components/ItemCanvas/ItemCanvas.tsx
+-@@ -16,11 +16,15 @@ interface ItemCanvasProps {
++@@ -1,5 +1,6 @@
++-import React, { useState, useEffect, memo } from 'react'
+++import React, { useState, useEffect, memo, useMemo, useSyncExternalStore } from 'react'
++ import type { ItemStack } from '../../types'
+++import glintStyles from './ItemCanvas.module.css'
++ import { useTextures } from '../../context/TextureContext'
++ import { useScale } from '../../context/ScaleContext'
++ import { useDataUrl, isTextureFailed } from '../../cache/textureCache'
++@@ -16,11 +17,15 @@ interface ItemCanvasProps {
+    style?: React.CSSProperties
+  }
+  
+@@ -35,7 +67,94 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4e
+  }
+  
+  /** Resolve item texture source: direct override, block render, or URL lookup. */
+-@@ -202,8 +206,8 @@ export const ItemCanvas = memo(function ItemCanvas({
++@@ -128,6 +133,64 @@ function useItemTextureSrc(item: ItemStack): {
++   }
++ }
++ 
+++const noLiveSubscribe = () => () => {}
+++const noLiveTexture = () => undefined
+++
+++/** The glint's cycles at the game's default Glint Speed (0.5): TextureTransform.setupGlintTexturing moves the texture by
+++ * one whole texture in x every 110000 / (0.5 × 8) ms and in y every 30000 / (0.5 × 8) ms. */
+++const GLINT_X_MS = 27_500
+++const GLINT_Y_MS = 7_500
+++
+++/**
+++ * (Orthros) The enchantment glint as the game draws it over an item: its texture (already squared and dimmed by Glint
+++ * Strength: the game adds source × source) added to the icon only where the icon is (masked by it), turned 10° and
+++ * scrolling. A 16-pixel item covers 1/8 of the texture (glint scale 8 over item atlas coordinates); every glint in the same
+++ * phase (one clock, as the game's).
+++ */
+++const ItemGlint = memo(function ItemGlint({ icon, glint, size }: { icon: string; glint: string; size: number }) {
+++  const delays = useMemo(() => {
+++    const now = performance.now()
+++    return `${-(now % GLINT_X_MS)}ms, ${-(now % GLINT_Y_MS)}ms`
+++  }, [])
+++  const mask = `url("${icon}")`
+++  return (
+++    <div
+++      className="mc-inv-item-glint"
+++      style={{
+++        position: 'absolute',
+++        inset: 0,
+++        overflow: 'hidden',
+++        pointerEvents: 'none',
+++        maskImage: mask,
+++        WebkitMaskImage: mask,
+++        maskSize: '100% 100%',
+++        WebkitMaskSize: '100% 100%',
+++        maskRepeat: 'no-repeat',
+++        WebkitMaskRepeat: 'no-repeat',
+++        mixBlendMode: 'plus-lighter',
+++      }}
+++    >
+++      <div
+++        className={glintStyles.glintLayer}
+++        style={{
+++          position: 'absolute',
+++          left: -size / 2,
+++          top: -size / 2,
+++          width: size * 2,
+++          height: size * 2,
+++          transform: 'rotate(-10deg)',
+++          backgroundImage: `url("${glint}")`,
+++          backgroundRepeat: 'repeat',
+++          backgroundSize: `${size * 8}px ${size * 8}px`,
+++          imageRendering: 'auto',
+++          animationDelay: delays,
+++          ['--glint-tile' as any]: `${size * 8}px`,
+++        }}
+++      />
+++    </div>
+++  )
+++})
+++
++ /** Renders a single item: texture as <img>, count as <span>, durability as CSS bars. */
++ export const ItemCanvas = memo(function ItemCanvas({
++   item,
++@@ -140,7 +203,10 @@ export const ItemCanvas = memo(function ItemCanvas({
++   const { contentSize, pixelSize } = useScale()
++   const renderSize = size ?? contentSize
++ 
++-  const { src, failed, loading } = useItemTextureSrc(item)
+++  // (Orthros) an icon that changes while shown (a compass, a clock, a drawn bow): its current texture
+++  const live = useSyncExternalStore(item.liveTexture?.subscribe ?? noLiveSubscribe, item.liveTexture?.get ?? noLiveTexture)
+++  const shown = useMemo(() => (live ? { ...item, texture: live.texture, blockTexture: live.blockTexture } : item), [item, live])
+++  const { src, failed, loading } = useItemTextureSrc(shown)
++ 
++   const hasDurability =
++     !noDurability &&
++@@ -193,6 +259,9 @@ export const ItemCanvas = memo(function ItemCanvas({
++         />
++       ) : null /* still loading — render nothing (slot stays empty) */}
++ 
+++      {/* (Orthros) the enchantment glint over the icon */}
+++      {item.glint && src && !failed && <ItemGlint icon={src} glint={item.glint} size={renderSize} />}
+++
++       {/* Durability bar — vanilla layout: x=2, y=13 in 16×16 item area */}
++       {hasDurability && (() => {
++         // Derive mcPx from renderSize so the bar always fits the container,
++@@ -202,8 +271,8 @@ export const ItemCanvas = memo(function ItemCanvas({
+          const bgBottom = mcPx
+          const bgWidth = 13 * mcPx
+          const bgHeight = 2 * mcPx
+@@ -397,7 +516,7 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+        if (e.code === 'KeyQ') {
+          if (hoveredSlot !== null) {
+ diff --git a/src/types.ts b/src/types.ts
+-index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac749a4be7a 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..8567afbc8c585496341e21668cb5ced5e043f376 100644
+ --- a/src/types.ts
+ +++ b/src/types.ts
+ @@ -27,10 +27,25 @@ export interface ItemStack {
+@@ -427,3 +546,24 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac7
+    /**
+     * Override texture lookup key. When set, this path is used instead of the item `name`
+     * to resolve the item texture. Useful for custom resource packs or items that share a
++@@ -51,6 +66,20 @@ export interface ItemStack {
++    * top/left/right face slices into the icon. Use in mineflayer itemMapper for blocks.
++    */
++   blockTexture?: BlockTextureRender
+++  /**
+++   * The enchantment glint: the URL of its texture (drawn over the icon, only where the icon is, added to it and scrolling,
+++   * as the game draws it). Unset: no glint.
+++   */
+++  glint?: string
+++  /**
+++   * An icon that changes while it is shown (a compass's needle, a clock's face, a bow or crossbow being drawn): its current
+++   * `texture` / `blockTexture` (the same object while it does not change) and a subscription to its changes. When set, it
+++   * takes the place of `texture` and `blockTexture`.
+++   */
+++  liveTexture?: {
+++    get(): { texture?: string; blockTexture?: BlockTextureRender }
+++    subscribe(onChange: () => void): () => void
+++  }
++   /**
++    * Arbitrary debug identifier exposed as a `data-debug` attribute on the slot element.
++    * The mineflayer connector sets this to `"<type>:<metadata>"` by default, making it easy
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index d5b6e04..817bf92 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -287,6 +287,897 @@ index c5a1765e9c871a909f9ba9e880523aa84336c6ee..746928af777dd83e312bd11cc4f13035
+ +  const c = lightmap.sample(meshedLight(blockLightNorm), meshedLight(skyLightNorm), sampled)
+ +  material.color.setRGB(c.r, c.g, c.b)
+  }
++diff --git a/src/lib/itemIcon.ts b/src/lib/itemIcon.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..e95fa955931f910ca1a96c6f5bec0d690a92b299
++--- /dev/null
+++++ b/src/lib/itemIcon.ts
++@@ -0,0 +1,268 @@
+++//@ts-nocheck
+++// (Orthros) An item model's layers (item/generated's layer0, layer1…) drawn one over the other, each multiplied by its
+++// tint's colour for the stack — tint index N is layer N's, as the game's ItemRenderer — on a canvas: the inventory's icon
+++// of a stack whose colours are its own (a potion, dyed leather, a firework star, a tipped arrow), the texture of the 3D item
+++// a hand holds or the ground shows. The armour trims' layers, which the game makes at load from palettes (the
+++// paletted_permutations atlas source: a grey texture's shades swapped for a material's), are made here from the same files.
+++import trimPaletteKey from 'mc-assets/dist/other-textures/latest/trims/color_palettes/trim_palette.png'
+++import amethystPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/amethyst.png'
+++import copperPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/copper.png'
+++import copperDarkerPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/copper_darker.png'
+++import diamondPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/diamond.png'
+++import diamondDarkerPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/diamond_darker.png'
+++import emeraldPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/emerald.png'
+++import goldPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/gold.png'
+++import goldDarkerPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/gold_darker.png'
+++import ironPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/iron.png'
+++import ironDarkerPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/iron_darker.png'
+++import lapisPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/lapis.png'
+++import netheritePalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/netherite.png'
+++import netheriteDarkerPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/netherite_darker.png'
+++import quartzPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/quartz.png'
+++import redstonePalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/redstone.png'
+++import resinPalette from 'mc-assets/dist/other-textures/latest/trims/color_palettes/resin.png'
+++import helmetTrim from 'mc-assets/dist/other-textures/latest/trims/items/helmet_trim.png'
+++import chestplateTrim from 'mc-assets/dist/other-textures/latest/trims/items/chestplate_trim.png'
+++import leggingsTrim from 'mc-assets/dist/other-textures/latest/trims/items/leggings_trim.png'
+++import bootsTrim from 'mc-assets/dist/other-textures/latest/trims/items/boots_trim.png'
+++
+++import { stackHasTintData, stackTintColor, type LookItem } from './itemLook'
+++
+++const TRIM_IMAGES: Record<string, string> = {
+++  trim_palette: trimPaletteKey,
+++  amethyst: amethystPalette,
+++  copper: copperPalette,
+++  copper_darker: copperDarkerPalette,
+++  diamond: diamondPalette,
+++  diamond_darker: diamondDarkerPalette,
+++  emerald: emeraldPalette,
+++  gold: goldPalette,
+++  gold_darker: goldDarkerPalette,
+++  iron: ironPalette,
+++  iron_darker: ironDarkerPalette,
+++  lapis: lapisPalette,
+++  netherite: netheritePalette,
+++  netherite_darker: netheriteDarkerPalette,
+++  quartz: quartzPalette,
+++  redstone: redstonePalette,
+++  resin: resinPalette,
+++  helmet_trim: helmetTrim,
+++  chestplate_trim: chestplateTrim,
+++  leggings_trim: leggingsTrim,
+++  boots_trim: bootsTrim
+++}
+++
+++/** The layers of the models mc-assets replaced by a pre-drawn sprite (invsprite_…) that have tints: the game's own
+++ * (assets/minecraft/models/item/firework_star.json) */
+++const INVSPRITE_MODEL_LAYERS: Record<string, string[]> = {
+++  'item/firework_star': ['item/firework_star', 'item/firework_star_overlay']
+++}
+++
+++const TRIM_TEXTURE = /trims\/items\/(helmet|chestplate|leggings|boots)_trim_([a-z_]+)$/
+++
+++type Pixels = { width: number; height: number; data: Uint8ClampedArray }
+++
+++const makeCanvas = (width: number, height: number): HTMLCanvasElement | OffscreenCanvas => {
+++  if (typeof document !== 'undefined') {
+++    const canvas = document.createElement('canvas')
+++    canvas.width = width
+++    canvas.height = height
+++    return canvas
+++  }
+++  return new OffscreenCanvas(width, height)
+++}
+++
+++// ---- the trims' palettes and grey textures, loaded once (small images of the release itself)
+++const trimPixels = new Map<string, Pixels>()
+++let trimLoading: Promise<void> | undefined
+++const trimLoadListeners = new Set<() => void>()
+++
+++const loadPixels = async (url: string): Promise<Pixels> => {
+++  const blob = await (await fetch(url)).blob()
+++  const bitmap = await createImageBitmap(blob)
+++  const canvas = makeCanvas(bitmap.width, bitmap.height)
+++  const ctx = canvas.getContext('2d')!
+++  ctx.drawImage(bitmap, 0, 0)
+++  bitmap.close?.()
+++  return ctx.getImageData(0, 0, canvas.width, canvas.height)
+++}
+++
+++const loadTrimImages = () => {
+++  trimLoading ??= Promise.all(
+++    Object.entries(TRIM_IMAGES).map(async ([name, url]) => {
+++      try {
+++        trimPixels.set(name, await loadPixels(url))
+++      } catch (err) {
+++        console.warn(`[itemIcon] trim texture ${name}:`, err)
+++      }
+++    })
+++  ).then(() => {
+++    for (const listener of trimLoadListeners) listener()
+++  })
+++  return trimLoading
+++}
+++
+++/** Called once the trims' images are loaded (the icons drawn before without their trim can be drawn again). */
+++export const onItemIconAssetsLoaded = (listener: () => void) => {
+++  trimLoadListeners.add(listener)
+++  return () => trimLoadListeners.delete(listener)
+++}
+++
+++/** PalettedPermutations: each pixel of a grey texture whose colour is the key palette's Nth takes the material palette's Nth
+++ * (its alpha times the palette's); other pixels keep their colour. Undefined while the images load. */
+++const trimLayer = (part: string, material: string): Pixels | undefined => {
+++  const grey = trimPixels.get(`${part}_trim`)
+++  const key = trimPixels.get('trim_palette')
+++  const palette = trimPixels.get(material)
+++  if (!grey || !key || !palette) {
+++    void loadTrimImages()
+++    return undefined
+++  }
+++  const map = new Map<number, number>()
+++  for (let i = 0; i < key.width && i < palette.width; i++) {
+++    const k = (key.data[i * 4] << 16) | (key.data[i * 4 + 1] << 8) | key.data[i * 4 + 2]
+++    map.set(k, i)
+++  }
+++  const out = new Uint8ClampedArray(grey.data)
+++  for (let p = 0; p < out.length; p += 4) {
+++    if (out[p + 3] === 0) continue
+++    const index = map.get((out[p] << 16) | (out[p + 1] << 8) | out[p + 2])
+++    if (index === undefined) continue
+++    out[p] = palette.data[index * 4]
+++    out[p + 1] = palette.data[index * 4 + 1]
+++    out[p + 2] = palette.data[index * 4 + 2]
+++    out[p + 3] = Math.trunc((out[p + 3] * palette.data[index * 4 + 3]) / 255)
+++  }
+++  return { width: grey.width, height: grey.height, data: out }
+++}
+++
+++const bare = (name: string) => name.replace(/^minecraft:/, '')
+++
+++/** The model's layer textures in order (its own textures over its parents'), undefined for a model without layers. */
+++export const getItemModelLayers = (resources: any, model: string): string[] | undefined => {
+++  const store = resources?.itemsRenderer?.modelsStore
+++  if (!store) return undefined
+++  let path = bare(model)
+++  if (INVSPRITE_MODEL_LAYERS[path]) return INVSPRITE_MODEL_LAYERS[path]
+++  const textures: Record<string, string> = {}
+++  for (let depth = 0; path && depth < 8; depth++) {
+++    const json = store.get(resources.itemsRenderer.version ?? resources.version, path)
+++    if (!json) break
+++    for (const [key, value] of Object.entries(json.textures ?? {})) textures[key] ??= value as string
+++    path = json.parent ? bare(json.parent) : ''
+++  }
+++  const layers: string[] = []
+++  for (let i = 0; typeof textures[`layer${i}`] === 'string'; i++) layers.push(textures[`layer${i}`])
+++  if (!layers.length || layers.some(layer => layer.startsWith('invsprite_'))) return undefined
+++  return layers
+++}
+++
+++/** Whether one of the layers is an armour trim (made from palettes: no pre-drawn icon has it). */
+++export const hasTrimLayer = (layers: string[] | undefined) => !!layers?.some(layer => TRIM_TEXTURE.test(layer))
+++
+++/** A layer's pixels: from the items or blocks atlas, or made (a trim); undefined when missing or not loaded yet. */
+++const layerPixels = (resources: any, texture: string, size: number): Pixels | undefined => {
+++  const trim = TRIM_TEXTURE.exec(texture)
+++  if (trim) return trimLayer(trim[1], trim[2])
+++  const resolved = resources.itemsRenderer?.resolveTexture?.(texture)
+++  if (!resolved?.slice) return undefined
+++  const image = resolved.type === 'blocks' ? resources.blocksAtlasImage : resources.itemsAtlasImage
+++  if (!image) return undefined
+++  const [x, y, w, h] = resolved.slice
+++  const canvas = makeCanvas(size, size)
+++  const ctx = canvas.getContext('2d')!
+++  ctx.imageSmoothingEnabled = false
+++  ctx.drawImage(image, x, y, w, h, 0, 0, size, size)
+++  return ctx.getImageData(0, 0, size, size)
+++}
+++
+++/** A layer's size: its atlas slice's (16 for the game's textures). */
+++const layerSize = (resources: any, texture: string): number | undefined => {
+++  if (TRIM_TEXTURE.test(texture)) return undefined
+++  const slice = resources.itemsRenderer?.resolveTexture?.(texture)?.slice
+++  return slice ? Math.max(1, Math.round(slice[2])) : undefined
+++}
+++
+++const iconCache = new Map<string, HTMLCanvasElement | OffscreenCanvas>()
+++const imageIds = new WeakMap<object, number>()
+++let nextImageId = 1
+++const imageId = (image: object | undefined) => {
+++  if (!image) return 0
+++  let id = imageIds.get(image)
+++  if (!id) {
+++    id = nextImageId++
+++    imageIds.set(image, id)
+++  }
+++  return id
+++}
+++
+++/**
+++ * The stack's icon: the model's layers, layer N multiplied by colours[N] (ARGB; undefined or none: white), composited in
+++ * order. `key` names it (the model, the colours and the atlases: the same key, the same pixels). Undefined when a layer is
+++ * missing or still loading (its pre-drawn icon then stands in).
+++ */
+++export const composeItemIcon = (
+++  resources: any,
+++  layers: string[],
+++  colours: Array<number | undefined>
+++): { key: string; canvas: HTMLCanvasElement | OffscreenCanvas } | undefined => {
+++  const key = `${layers.join('+')}|${colours.map(c => (c === undefined ? '' : (c >>> 0).toString(16))).join(',')}|${imageId(resources.itemsAtlasImage)}.${imageId(resources.blocksAtlasImage)}`
+++  const cached = iconCache.get(key)
+++  if (cached) return { key, canvas: cached }
+++  const size = layers.map(layer => layerSize(resources, layer)).find(s => s !== undefined) ?? 16
+++  const out = new Uint8ClampedArray(size * size * 4)
+++  for (const [index, texture] of layers.entries()) {
+++    const pixels = layerPixels(resources, texture, size)
+++    if (!pixels) return undefined
+++    const colour = colours[index]
+++    const tr = colour === undefined ? 255 : (colour >>> 16) & 0xff
+++    const tg = colour === undefined ? 255 : (colour >>> 8) & 0xff
+++    const tb = colour === undefined ? 255 : colour & 0xff
+++    const ta = colour === undefined ? 255 : (colour >>> 24) & 0xff
+++    // (a layer of another size: its nearest pixel)
+++    const scale = pixels.width / size
+++    for (let y = 0; y < size; y++) {
+++      for (let x = 0; x < size; x++) {
+++        const s = (Math.floor(y * scale) * pixels.width + Math.floor(x * scale)) * 4
+++        const sa = (pixels.data[s + 3] * ta) / 255 / 255
+++        if (sa <= 0) continue
+++        const d = (y * size + x) * 4
+++        const da = out[d + 3] / 255
+++        const a = sa + da * (1 - sa)
+++        const blend = (src: number, dst: number) => ((src * sa + dst * da * (1 - sa)) / a)
+++        out[d] = Math.round(blend((pixels.data[s] * tr) / 255, out[d]))
+++        out[d + 1] = Math.round(blend((pixels.data[s + 1] * tg) / 255, out[d + 1]))
+++        out[d + 2] = Math.round(blend((pixels.data[s + 2] * tb) / 255, out[d + 2]))
+++        out[d + 3] = Math.round(a * 255)
+++      }
+++    }
+++  }
+++  const canvas = makeCanvas(size, size)
+++  canvas.getContext('2d')!.putImageData(new ImageData(out, size, size), 0, 0)
+++  if (iconCache.size > 256) iconCache.delete(iconCache.keys().next().value)
+++  iconCache.set(key, canvas)
+++  return { key, canvas }
+++}
+++
+++/**
+++ * The stack's own drawing of its model (the item definition's `model` and `tints` for it: lib/items.ts
+++ * getItemModelResolved): its layers with the colours its tints give this stack. For an icon (`allLayers` false) only when it
+++ * differs from the model's pre-drawn icon — a tint read from the stack's data, an armour trim —; for a 3D item, whenever the
+++ * model has more than one layer or a tint (the 3D item is otherwise built from its first layer alone). Undefined otherwise,
+++ * or when a layer or a tint cannot be drawn here (the pre-drawn sprite stands in).
+++ */
+++export const getItemDrawing = (
+++  resources: any,
+++  model: string | undefined,
+++  tints: Array<Record<string, any>> | undefined,
+++  item: LookItem,
+++  allLayers = false
+++): { key: string; canvas: HTMLCanvasElement | OffscreenCanvas } | undefined => {
+++  if (!model || !resources) return undefined
+++  const layers = getItemModelLayers(resources, model)
+++  if (!layers) return undefined
+++  if (allLayers ? layers.length < 2 && !tints?.length : !stackHasTintData(tints, item) && !hasTrimLayer(layers)) return undefined
+++  const colours = layers.map((_, i) => (tints?.[i] ? stackTintColor(tints[i], item) : undefined))
+++  if (colours.some((colour, i) => tints?.[i] && colour === undefined)) return undefined
+++  return composeItemIcon(resources, layers, colours)
+++}
++diff --git a/src/lib/itemLook.ts b/src/lib/itemLook.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..5eb8b5dfb4ded87eaceddd2d6721845fe7cf3248
++--- /dev/null
+++++ b/src/lib/itemLook.ts
++@@ -0,0 +1,262 @@
+++//@ts-nocheck
+++// (Orthros) The look of an item stack as the game draws it, beyond its model's name: its enchantment glint
+++// (ItemStack.hasFoil) and the colour each tint of its model gives its layer (the item model's ItemTintSource list:
+++// potion, dye, firework, map colour, custom model data, constant). Read from the stack's data components (1.20.5 and
+++// later: the components the server sent, a patch over the item type's defaults), else from its NBT. One implementation for
+++// every surface: the inventory's icons (the client's sharedConnectorSetup), held, dropped and framed items, worn armour.
+++import nbt from 'prismarine-nbt'
+++
+++export type LookItem = {
+++  name?: string
+++  metadata?: number
+++  components?: Array<{ type: string; data?: any }>
+++  removedComponents?: Array<{ type: string } | string>
+++  removeComponents?: Array<{ type: string } | string>
+++  nbt?: any
+++  nbtData?: any
+++}
+++
+++/** The game's items with a glint of their own: the default enchantment_glint_override (true) of the 26.1 server's item
+++ * components report (java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports, server 26.1.2,
+++ * reports/minecraft/components/item/*.json). The server sends a stack's components as a patch over these defaults. */
+++const DEFAULT_GLINT = new Set(['debug_stick', 'enchanted_book', 'enchanted_golden_apple', 'end_crystal', 'experience_bottle', 'nether_star', 'written_book'])
+++
+++const bareName = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
+++
+++/** The stack's components by name (without their namespace); undefined for a stack without components (before 1.20.5). */
+++export const itemComponents = (item: LookItem | null | undefined): Map<string, any> | undefined => {
+++  if (!item || !Array.isArray(item.components)) return undefined
+++  const map = new Map<string, any>()
+++  for (const c of item.components) {
+++    if (c && typeof c.type === 'string') map.set(bareName(c.type), c.data)
+++  }
+++  return map
+++}
+++
+++/** The components the stack's patch removes from its type's defaults. */
+++export const removedItemComponents = (item: LookItem | null | undefined): Set<string> => {
+++  const list = item?.removedComponents ?? item?.removeComponents ?? []
+++  return new Set((Array.isArray(list) ? list : []).map(c => bareName(typeof c === 'string' ? c : c?.type)))
+++}
+++
+++/** The stack's NBT, simplified (before 1.20.5). */
+++export const itemNbt = (item: LookItem | null | undefined): Record<string, any> | undefined => {
+++  const tag = item?.nbt ?? item?.nbtData
+++  if (!tag || typeof tag !== 'object') return undefined
+++  try {
+++    return tag.type ? nbt.simplify(tag) : tag
+++  } catch {
+++    return undefined
+++  }
+++}
+++
+++/**
+++ * ItemStack.hasFoil: the enchantment_glint_override component when the stack has one, else whether it is enchanted (a
+++ * non-empty enchantments component); the default-glint items have the override in their defaults unless the patch removes
+++ * it. Before components: enchantments in the NBT (Enchantments, ench before 1.13), or one of those items (the enchanted
+++ * golden apple was golden_apple:1 before 1.13).
+++ */
+++export const hasGlint = (item: LookItem | null | undefined): boolean => {
+++  if (!item) return false
+++  const name = bareName(item.name)
+++  const components = itemComponents(item)
+++  if (components) {
+++    const override = components.get('enchantment_glint_override')
+++    if (typeof override === 'boolean') return override
+++    const enchantments = components.get('enchantments')?.enchantments
+++    if (Array.isArray(enchantments) && enchantments.length > 0) return true
+++    return DEFAULT_GLINT.has(name) && !removedItemComponents(item).has('enchantment_glint_override')
+++  }
+++  const tag = itemNbt(item)
+++  const enchantments = tag?.Enchantments ?? tag?.ench
+++  if (Array.isArray(enchantments) && enchantments.length > 0) return true
+++  return DEFAULT_GLINT.has(name) || (name === 'golden_apple' && item.metadata === 1)
+++}
+++
+++// ---- tints
+++
+++/** The tint sources whose colour depends on the stack (the others are the same for every stack, the pre-rendered icons'). */
+++const STACK_TINTS = new Set(['minecraft:dye', 'minecraft:firework', 'minecraft:potion', 'minecraft:map_color', 'minecraft:custom_model_data'])
+++export const isStackTint = (tint: { type?: string } | undefined) => !!tint && STACK_TINTS.has(tint.type ?? '')
+++
+++/** The game's mob effects in their registry's order (protocol ids, 26.1 registries report) and their colours
+++ * (MobEffects of the 26.1.2 server). Before 1.20.5 the NBT's numeric ids are these, from 1. */
+++const EFFECTS: Array<[string, number]> = [
+++  ['speed', 3402751], ['slowness', 9154528], ['haste', 14270531], ['mining_fatigue', 4866583], ['strength', 16762624],
+++  ['instant_health', 16262179], ['instant_damage', 11101546], ['jump_boost', 16646020], ['nausea', 5578058],
+++  ['regeneration', 13458603], ['resistance', 9520880], ['fire_resistance', 16750848], ['water_breathing', 10017472],
+++  ['invisibility', 16185078], ['blindness', 2039587], ['night_vision', 12779366], ['hunger', 5797459], ['weakness', 4738376],
+++  ['poison', 8889187], ['wither', 7561558], ['health_boost', 16284963], ['absorption', 2445989], ['saturation', 16262179],
+++  ['glowing', 9740385], ['levitation', 13565951], ['luck', 5882118], ['unluck', 12624973], ['slow_falling', 15978425],
+++  ['conduit_power', 1950417], ['dolphins_grace', 8954814], ['bad_omen', 745784], ['hero_of_the_village', 4521796],
+++  ['darkness', 2696993], ['trial_omen', 1484454], ['raid_omen', 14565464], ['wind_charged', 12438015], ['weaving', 7891290],
+++  ['oozing', 10092451], ['infested', 9214860], ['breath_of_the_nautilus', 65518]
+++]
+++const EFFECT_COLOR = new Map(EFFECTS)
+++
+++/** The game's potions in their registry's order (protocol ids, 26.1 registries report) and their effects' amplifiers
+++ * (Potions: the only part of an effect a potion's colour depends on). */
+++const POTIONS: Array<[string, Array<[string, number]>]> = [
+++  ['water', []], ['mundane', []], ['thick', []], ['awkward', []],
+++  ['night_vision', [['night_vision', 0]]], ['long_night_vision', [['night_vision', 0]]],
+++  ['invisibility', [['invisibility', 0]]], ['long_invisibility', [['invisibility', 0]]],
+++  ['leaping', [['jump_boost', 0]]], ['long_leaping', [['jump_boost', 0]]], ['strong_leaping', [['jump_boost', 1]]],
+++  ['fire_resistance', [['fire_resistance', 0]]], ['long_fire_resistance', [['fire_resistance', 0]]],
+++  ['swiftness', [['speed', 0]]], ['long_swiftness', [['speed', 0]]], ['strong_swiftness', [['speed', 1]]],
+++  ['slowness', [['slowness', 0]]], ['long_slowness', [['slowness', 0]]], ['strong_slowness', [['slowness', 3]]],
+++  ['turtle_master', [['slowness', 3], ['resistance', 2]]], ['long_turtle_master', [['slowness', 3], ['resistance', 2]]],
+++  ['strong_turtle_master', [['slowness', 5], ['resistance', 3]]],
+++  ['water_breathing', [['water_breathing', 0]]], ['long_water_breathing', [['water_breathing', 0]]],
+++  ['healing', [['instant_health', 0]]], ['strong_healing', [['instant_health', 1]]],
+++  ['harming', [['instant_damage', 0]]], ['strong_harming', [['instant_damage', 1]]],
+++  ['poison', [['poison', 0]]], ['long_poison', [['poison', 0]]], ['strong_poison', [['poison', 1]]],
+++  ['regeneration', [['regeneration', 0]]], ['long_regeneration', [['regeneration', 0]]], ['strong_regeneration', [['regeneration', 1]]],
+++  ['strength', [['strength', 0]]], ['long_strength', [['strength', 0]]], ['strong_strength', [['strength', 1]]],
+++  ['weakness', [['weakness', 0]]], ['long_weakness', [['weakness', 0]]],
+++  ['luck', [['luck', 0]]], ['slow_falling', [['slow_falling', 0]]], ['long_slow_falling', [['slow_falling', 0]]],
+++  ['wind_charged', [['wind_charged', 0]]], ['weaving', [['weaving', 0]]], ['oozing', [['oozing', 0]]], ['infested', [['infested', 0]]]
+++]
+++const POTION_EFFECTS = new Map(POTIONS)
+++
+++const opaque = (rgb: number) => (0xff_00_00_00 | rgb) >>> 0
+++const argb = (color: number) => color >>> 0
+++
+++/** PotionContents.getColorOptional: the visible effects' colours, each weighted by its amplifier + 1 (integer means). */
+++const mixEffects = (effects: Array<{ name: string; amplifier: number; visible: boolean }>): number | undefined => {
+++  let r = 0
+++  let g = 0
+++  let b = 0
+++  let total = 0
+++  for (const effect of effects) {
+++    if (!effect.visible) continue
+++    const color = EFFECT_COLOR.get(effect.name)
+++    if (color === undefined) continue
+++    const weight = effect.amplifier + 1
+++    r += weight * ((color >> 16) & 0xff)
+++    g += weight * ((color >> 8) & 0xff)
+++    b += weight * (color & 0xff)
+++    total += weight
+++  }
+++  if (total === 0) return undefined
+++  return (Math.trunc(r / total) << 16) | (Math.trunc(g / total) << 8) | Math.trunc(b / total)
+++}
+++
+++const effectName = (id: unknown): string | undefined => {
+++  if (typeof id === 'number') return EFFECTS[id]?.[0]
+++  if (typeof id === 'string') return bareName(id)
+++  return undefined
+++}
+++
+++/** PotionContents.getColorOr: its custom colour, else its potion's and custom effects' mixed colour, else the default. */
+++const potionColor = (item: LookItem, fallback: number): number => {
+++  const components = itemComponents(item)
+++  if (components) {
+++    const contents = components.get('potion_contents')
+++    if (!contents) return fallback
+++    if (typeof contents.customColor === 'number') return contents.customColor
+++    const potion = typeof contents.potionId === 'number' ? POTIONS[contents.potionId]?.[0] : typeof contents.potion === 'string' ? bareName(contents.potion) : undefined
+++    const effects = (POTION_EFFECTS.get(potion) ?? []).map(([name, amplifier]) => ({ name, amplifier, visible: true }))
+++    for (const custom of Array.isArray(contents.customEffects) ? contents.customEffects : []) {
+++      const name = effectName(custom?.id)
+++      if (name) effects.push({ name, amplifier: custom.details?.amplifier ?? 0, visible: custom.details?.showParticles !== false })
+++    }
+++    return mixEffects(effects) ?? fallback
+++  }
+++  const tag = itemNbt(item)
+++  if (!tag) return fallback
+++  if (typeof tag.CustomPotionColor === 'number') return tag.CustomPotionColor
+++  const effects = (POTION_EFFECTS.get(bareName(tag.Potion)) ?? []).map(([name, amplifier]) => ({ name, amplifier, visible: true }))
+++  for (const custom of Array.isArray(tag.CustomPotionEffects) ? tag.CustomPotionEffects : []) {
+++    const name = typeof custom?.Id === 'number' ? EFFECTS[custom.Id - 1]?.[0] : effectName(custom?.id)
+++    if (name) effects.push({ name, amplifier: custom.Amplifier ?? custom.amplifier ?? 0, visible: (custom.ShowParticles ?? custom.show_particles ?? 1) !== 0 })
+++  }
+++  return mixEffects(effects) ?? fallback
+++}
+++
+++/** FireworkExplosion's colours: none the default, one itself, several their mean. */
+++const fireworkColor = (colors: unknown, fallback: number): number => {
+++  const list = Array.isArray(colors) ? colors.filter(c => typeof c === 'number') : []
+++  if (list.length === 0) return fallback
+++  if (list.length === 1) return opaque(list[0] & 0xff_ff_ff)
+++  let r = 0
+++  let g = 0
+++  let b = 0
+++  for (const c of list) {
+++    r += (c >> 16) & 0xff
+++    g += (c >> 8) & 0xff
+++    b += c & 0xff
+++  }
+++  const n = list.length
+++  return opaque((Math.trunc(r / n) << 16) | (Math.trunc(g / n) << 8) | Math.trunc(b / n))
+++}
+++
+++/** The stack's dyed_color (its rgb), else undefined. */
+++export const dyedColor = (item: LookItem | null | undefined): number | undefined => {
+++  const components = itemComponents(item)
+++  if (components) {
+++    const dyed = components.get('dyed_color')
+++    const rgb = typeof dyed === 'number' ? dyed : dyed?.color ?? dyed?.rgb
+++    return typeof rgb === 'number' ? rgb & 0xff_ff_ff : undefined
+++  }
+++  const color = itemNbt(item)?.display?.color
+++  return typeof color === 'number' ? color & 0xff_ff_ff : undefined
+++}
+++
+++/**
+++ * The colour (ARGB, unsigned) one tint source of the stack's item model gives its layer (ItemTintSource.calculate), or
+++ * undefined for a source this does not compute (grass: the pre-rendered icons have it).
+++ */
+++export const stackTintColor = (tint: Record<string, any>, item: LookItem): number | undefined => {
+++  const fallback = typeof tint.default === 'number' ? argb(tint.default) : 0xff_ff_ff_ff
+++  switch (tint.type) {
+++    case 'minecraft:constant':
+++      return argb(tint.value)
+++    case 'minecraft:dye': {
+++      const rgb = dyedColor(item)
+++      return rgb === undefined ? fallback : opaque(rgb)
+++    }
+++    case 'minecraft:potion':
+++      return opaque(potionColor(item, fallback) & 0xff_ff_ff)
+++    case 'minecraft:firework': {
+++      const components = itemComponents(item)
+++      const colors = components ? components.get('firework_explosion')?.colors : itemNbt(item)?.Explosion?.Colors
+++      return fireworkColor(colors, fallback)
+++    }
+++    case 'minecraft:map_color': {
+++      const components = itemComponents(item)
+++      const value = components ? components.get('map_color') : itemNbt(item)?.display?.MapColor
+++      const rgb = typeof value === 'number' ? value : value?.rgb
+++      return typeof rgb === 'number' ? opaque(rgb & 0xff_ff_ff) : fallback
+++    }
+++    case 'minecraft:custom_model_data': {
+++      const colors = itemComponents(item)?.get('custom_model_data')?.colors
+++      const color = Array.isArray(colors) ? colors[tint.index ?? 0] : undefined
+++      return typeof color === 'number' ? opaque(color & 0xff_ff_ff) : fallback
+++    }
+++    case 'minecraft:team':
+++      return fallback
+++    default:
+++      return undefined
+++  }
+++}
+++
+++/** Whether the stack carries what one of these tints reads (else every stack of it looks alike: its pre-rendered icon). */
+++export const stackHasTintData = (tints: Array<Record<string, any>> | undefined, item: LookItem): boolean => {
+++  if (!tints?.some(isStackTint)) return false
+++  const components = itemComponents(item)
+++  const tag = components ? undefined : itemNbt(item)
+++  return tints.some(tint => {
+++    switch (tint.type) {
+++      case 'minecraft:dye': return dyedColor(item) !== undefined
+++      case 'minecraft:potion': return components ? components.has('potion_contents') : !!(tag?.Potion || tag?.CustomPotionColor !== undefined || tag?.CustomPotionEffects)
+++      case 'minecraft:firework': return components ? components.has('firework_explosion') : !!tag?.Explosion
+++      case 'minecraft:map_color': return components ? components.has('map_color') : tag?.display?.MapColor !== undefined
+++      case 'minecraft:custom_model_data': return !!components?.get('custom_model_data')?.colors?.length
+++      default: return false
+++    }
+++  })
+++}
+++
+++/** What of the stack's look its model's name does not say: its glint and its tints' colours (a held item's identity). */
+++export const itemLookKey = (item: LookItem, tints?: Array<Record<string, any>>): string =>
+++  `${hasGlint(item) ? 'g' : ''}${(tints ?? []).map(tint => stackTintColor(tint, item)?.toString(16) ?? '').join(',')}`
++diff --git a/src/lib/itemModelProperties.ts b/src/lib/itemModelProperties.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..e7e4697c69f69f46c818e14a4ead713b57a1a5b2
++--- /dev/null
+++++ b/src/lib/itemModelProperties.ts
++@@ -0,0 +1,291 @@
+++//@ts-nocheck
+++// (Orthros) The values item models read (their item definitions' properties, resolved by mc-assets' getItemDefinition) as
+++// the game computes them for a stack held or shown by the local player (net.minecraft.client.renderer.item.properties of
+++// the 26.x client): compass needles, clock faces, a loaded or drawn crossbow, a cast fishing rod, a broken elytra, an
+++// armour trim's material, a block state, damage, count, custom model data. ItemModelContext is what the game knows of the
+++// player and its level, which the client mirrors (its src/mineflayer/itemModelContext.ts) and advances once per game tick
+++// (tickItemModelContext: the needles' wobble). A property whose value depends on the model node reading it (a compass's
+++// target, a clock's source, has_component's component…) is given as a function of that node (mc-assets' patch).
+++import { vanillaCelestialAngle } from './skyLight'
+++import { itemComponents, itemNbt, removedItemComponents } from './itemLook'
+++
+++export type GlobalPos = { dimension: string; x: number; y: number; z: number }
+++
+++/** NeedleDirectionHelper.Wobbler (standardWobbler(factor)): a needle swinging toward its target, once per tick */
+++export type Wobbler = { rotation: number; deltaRotation: number; factor: number }
+++const wobbler = (factor: number): Wobbler => ({ rotation: 0, deltaRotation: 0, factor })
+++const positiveModulo = (value: number, mod: number) => ((value % mod) + mod) % mod
+++const updateWobbler = (w: Wobbler, target: number) => {
+++  const f = positiveModulo(target - w.rotation + 0.5, 1) - 0.5
+++  w.deltaRotation += f * 0.1
+++  w.deltaRotation *= w.factor
+++  w.rotation = positiveModulo(w.rotation + w.deltaRotation, 1)
+++}
+++
+++export interface ItemModelContext {
+++  /** the level the player is in (ClientLevel.dimension(): minecraft:overworld, minecraft:the_nether…) */
+++  dimension?: string
+++  /** the level's day time, in ticks (undefined: not known yet) */
+++  dayTime?: number
+++  /** the player's position, and its yaw in the game's degrees (0 south, 90 west) */
+++  position?: { x: number; y: number; z: number }
+++  yaw: number
+++  /** the level's spawn point (ClientLevel.getRespawnData) and the player's last death location (Player.getLastDeathLocation) */
+++  spawn?: GlobalPos
+++  death?: GlobalPos
+++  /** the player's fishing hook is out (Player.fishing) */
+++  fishing: boolean
+++  /** the server's armour trim materials by registry id (its registry_data), for a trim component's material id */
+++  trimMaterials: string[]
+++  /** the stacks the player holds (main hand, off hand), as the client has them: `using_item`, `use_duration` and
+++   * `fishing_rod/cast` compare a stack with them by identity, as the game does */
+++  mainHand?: object
+++  offHand?: object
+++  /** the hand of the item in use (LivingEntity.getUsedItemHand), and the ticks it has been used (getTicksUsingItem) */
+++  usingHand?: 0 | 1
+++  useTicks: number
+++  /** an enchantment's name by its id (the server's enchantment registry) */
+++  enchantmentName?: (id: number) => string | undefined
+++  needle: Wobbler
+++  noTargetNeedle: Wobbler
+++  clock: Wobbler
+++  randomClock: Wobbler
+++}
+++
+++export const createItemModelContext = (): ItemModelContext => ({
+++  yaw: 0,
+++  fishing: false,
+++  trimMaterials: [],
+++  useTicks: 0,
+++  // (CompassAngleState: 0.8; Time: 0.9)
+++  needle: wobbler(0.8),
+++  noTargetNeedle: wobbler(0.8),
+++  clock: wobbler(0.9),
+++  randomClock: wobbler(0.9)
+++})
+++
+++/**
+++ * One game tick of the needles (the game updates a wobbler once per game time, when an item reading it is drawn: here
+++ * every tick): the compass's toward the player's yaw (CompassAngleState, local player), the spinning compass's and the
+++ * random clock's toward a random value, the clock's toward the time of day (Time, source daytime: the sun's angle).
+++ */
+++export const tickItemModelContext = (context: ItemModelContext, random: () => number = Math.random) => {
+++  const yaw = positiveModulo(context.yaw / 360, 1)
+++  updateWobbler(context.needle, 0.5 - (yaw - 0.25))
+++  updateWobbler(context.noTargetNeedle, random())
+++  if (context.dayTime !== undefined) updateWobbler(context.clock, vanillaCelestialAngle(context.dayTime))
+++  updateWobbler(context.randomClock, random())
+++}
+++
+++const bare = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
+++const withNamespace = (name: string) => (name.includes(':') ? name : `minecraft:${name}`)
+++
+++/** CompassAngleState.calculate for the local player: toward a valid target (same level, not on it), else spinning. */
+++const compassAngle = (context: ItemModelContext, target: GlobalPos | undefined) => {
+++  const position = context.position
+++  const valid =
+++    target &&
+++    position &&
+++    context.dimension &&
+++    withNamespace(target.dimension) === withNamespace(context.dimension) &&
+++    (target.x + 0.5 - position.x) ** 2 + (target.y + 0.5 - position.y) ** 2 + (target.z + 0.5 - position.z) ** 2 >= 1e-5
+++  if (!valid) {
+++    // (getRandomlySpinningRotation, seed 0: its hash is 0)
+++    return positiveModulo(context.noTargetNeedle.rotation, 1)
+++  }
+++  const angle = Math.atan2(target.z + 0.5 - position.z, target.x + 0.5 - position.x) / (Math.PI * 2)
+++  return positiveModulo(angle + context.needle.rotation, 1)
+++}
+++
+++const globalPos = (value: any): GlobalPos | undefined => {
+++  if (!value) return undefined
+++  const dimension = value.dimensionName ?? value.dimension
+++  const location = value.location ?? value.position ?? value.pos
+++  if (typeof dimension !== 'string' || !location) return undefined
+++  return { dimension, x: location.x, y: location.y, z: location.z }
+++}
+++
+++const itemName = (id: unknown): string | undefined => {
+++  if (typeof id === 'string') return bare(id)
+++  if (typeof id === 'number') return (globalThis as any).loadedData?.items?.[id]?.name
+++  return undefined
+++}
+++
+++/** The item's type data of the version (its durability, stack size). */
+++const itemType = (name: string) => (globalThis as any).loadedData?.itemsByName?.[name]
+++
+++export type ModelPropertyItem = {
+++  name?: string
+++  count?: number
+++  itemCount?: number
+++  metadata?: number
+++  durabilityUsed?: number
+++  components?: Array<{ type: string; data?: any }>
+++  nbt?: any
+++  nbtData?: any
+++}
+++
+++/**
+++ * The item model properties of a stack (getItemDefinition's `properties`), with the display context's own (display
+++ * context, using_item and use_duration of the first-person hand, whose `orthros:hand` names it: 0 main, 1 off).
+++ * Without a context (before the player joins) only the stack's own.
+++ */
+++export const getItemModelProperties = (
+++  context: ItemModelContext | undefined,
+++  item: ModelPropertyItem | undefined,
+++  specific: Record<string, any>,
+++  mainHandSide: 'left' | 'right' = 'right'
+++): Record<string, any> => {
+++  const properties: Record<string, any> = {
+++    'minecraft:local_time': () => new Date(),
+++    'minecraft:main_hand': mainHandSide
+++  }
+++  if (context) {
+++    properties['minecraft:context_dimension'] = context.dimension ? withNamespace(context.dimension) : undefined
+++    properties['minecraft:time'] = (node: { source?: string }) =>
+++      node.source === 'random' ? context.randomClock.rotation : node.source === 'moon_phase' ? undefined : context.clock.rotation
+++  }
+++  if (!item) return properties
+++
+++  const name = bare(item.name)
+++  const components = itemComponents(item)
+++  const removed = components ? removedItemComponents(item) : new Set<string>()
+++  const tag = components ? undefined : itemNbt(item)
+++  const type = itemType(name)
+++
+++  // ---- whose stack: the hand the first person draws (orthros:hand), else the stack itself compared with the held ones
+++  const hand: 0 | 1 | undefined =
+++    specific['orthros:hand'] ?? (context && item === context.mainHand ? 0 : context && item === context.offHand ? 1 : undefined)
+++  const usingThis = !!context && hand !== undefined && context.usingHand === hand
+++  if (hand !== undefined && context) {
+++    properties['minecraft:using_item'] = usingThis
+++    properties['minecraft:use_duration'] = usingThis ? context.useTicks : 0
+++  }
+++
+++  // ---- damage (ItemStack.isDamageableItem: max_damage, damage and not unbreakable)
+++  const maxDamage = components
+++    ? components.has('max_damage')
+++      ? components.get('max_damage')
+++      : removed.has('max_damage')
+++        ? 0
+++        : (type?.maxDurability ?? 0)
+++    : (type?.maxDurability ?? 0)
+++  const damage = components
+++    ? typeof components.get('damage') === 'number'
+++      ? components.get('damage')
+++      : 0
+++    : Number(item.durabilityUsed ?? tag?.Damage ?? 0)
+++  const unbreakable = components ? components.has('unbreakable') : !!tag?.Unbreakable
+++  const damageable = maxDamage > 0 && !unbreakable && (!components || !removed.has('damage'))
+++  properties['minecraft:damaged'] = damageable && damage > 0
+++  properties['minecraft:broken'] = damageable && damage >= maxDamage - 1
+++  properties['minecraft:damage'] = (node: { normalize?: boolean }) =>
+++    !damageable ? 0 : node.normalize === false ? Math.max(0, damage) : Math.min(1, Math.max(0, damage / maxDamage))
+++  const count = item.count ?? item.itemCount ?? 1
+++  const maxStack = (components?.get('max_stack_size') as number | undefined) ?? type?.stackSize ?? 64
+++  properties['minecraft:count'] = (node: { normalize?: boolean }) =>
+++    node.normalize === false ? count : Math.min(1, Math.max(0, count / Math.max(1, maxStack)))
+++
+++  // ---- has_component (HasComponent: the stack's components; a default the server does not send is not seen)
+++  properties['minecraft:has_component'] = (node: { component?: string }) => !!components?.has(bare(node.component))
+++
+++  // ---- compass (CompassAngle: lodestone_tracker's target, the level's spawn, the player's last death; none: spinning)
+++  if (context) {
+++    properties['minecraft:compass'] = (node: { target?: string }) => {
+++      switch (node.target) {
+++        case 'lodestone':
+++          return compassAngle(
+++            context,
+++            components
+++              ? globalPos(components.get('lodestone_tracker')?.globalPosition ?? components.get('lodestone_tracker')?.target)
+++              : tag?.LodestonePos && tag?.LodestoneDimension
+++                ? { dimension: tag.LodestoneDimension, x: tag.LodestonePos.X, y: tag.LodestonePos.Y, z: tag.LodestonePos.Z }
+++                : undefined
+++          )
+++        case 'spawn':
+++          return compassAngle(context, context.spawn)
+++        case 'recovery':
+++          return compassAngle(context, context.death)
+++        default:
+++          return compassAngle(context, undefined)
+++      }
+++    }
+++  }
+++
+++  // ---- crossbow (Charge: charged_projectiles' firework rocket, else arrow; CrossbowPull: use ticks over the charge time)
+++  const projectiles = components
+++    ? components.get('charged_projectiles')?.projectiles
+++    : Array.isArray(tag?.ChargedProjectiles)
+++      ? tag.ChargedProjectiles
+++      : undefined
+++  const charged = Array.isArray(projectiles) && projectiles.length > 0
+++  properties['minecraft:charge_type'] = !charged
+++    ? 'none'
+++    : projectiles.some(p => itemName(p?.itemId ?? p?.id) === 'firework_rocket')
+++      ? 'rocket'
+++      : 'arrow'
+++  if (context && usingThis && !charged) {
+++    // (CrossbowItem.getChargeDuration: 1.25 s, Quick Charge taking 0.25 s per level)
+++    const quickCharge = enchantmentLevel(context, components, tag, 'quick_charge')
+++    const chargeTicks = Math.floor(Math.max(0, 1.25 - 0.25 * quickCharge) * 20)
+++    properties['minecraft:crossbow/pull'] = chargeTicks > 0 ? context.useTicks / chargeTicks : 1
+++  } else {
+++    properties['minecraft:crossbow/pull'] = 0
+++  }
+++
+++  // ---- fishing rod (FishingRodCast: the hook is out and this is the stack in the hand holding the rod)
+++  if (context?.fishing && hand !== undefined) {
+++    const mainIsRod = bare((hand === 0 ? item : context.mainHand)?.name) === 'fishing_rod'
+++    properties['minecraft:fishing_rod/cast'] = hand === 0 ? mainIsRod : !mainIsRod
+++  } else {
+++    properties['minecraft:fishing_rod/cast'] = false
+++  }
+++
+++  // ---- trim material (TrimMaterialProperty: the material's registry key)
+++  if (components) {
+++    const material = components.get('trim')?.material
+++    properties['minecraft:trim_material'] =
+++      typeof material?.materialId === 'number' && context?.trimMaterials[material.materialId]
+++        ? withNamespace(context.trimMaterials[material.materialId])
+++        : typeof material === 'string'
+++          ? withNamespace(material)
+++          : undefined
+++  } else if (tag?.Trim?.material) {
+++    properties['minecraft:trim_material'] = withNamespace(String(tag.Trim.material))
+++  }
+++
+++  // ---- block_state (ItemBlockState: a property of the block_state component)
+++  properties['minecraft:block_state'] = (node: { block_state_property?: string }) => {
+++    const state = components?.get('block_state')
+++    const list = Array.isArray(state?.properties) ? state.properties : undefined
+++    if (list) return list.find(p => p?.name === node.block_state_property)?.value
+++    const nbtState = tag?.BlockStateTag
+++    return nbtState?.[node.block_state_property]
+++  }
+++
+++  // ---- custom_model_data (floats for range_dispatch, flags for condition, strings for select)
+++  properties['minecraft:custom_model_data'] = (node: { type?: string; index?: number }) => {
+++    const data = components?.get('custom_model_data')
+++    const index = node.index ?? 0
+++    if (node.type === 'minecraft:range_dispatch') return data?.floats?.[index] ?? (typeof data === 'number' && index === 0 ? data : undefined)
+++    if (node.type === 'minecraft:condition') return !!data?.flags?.[index]
+++    return data?.strings?.[index]
+++  }
+++
+++  return properties
+++}
+++
+++/** An enchantment's level on the stack (components: by the server's enchantment ids; NBT: by name). */
+++const enchantmentLevel = (context: ItemModelContext, components: Map<string, any> | undefined, tag: any, name: string) => {
+++  if (components) {
+++    for (const e of components.get('enchantments')?.enchantments ?? []) {
+++      const enchantment = typeof e?.id === 'number' ? context.enchantmentName?.(e.id) : e?.id
+++      if (bare(enchantment) === name) return e.level ?? 0
+++    }
+++    return 0
+++  }
+++  for (const e of tag?.Enchantments ?? tag?.ench ?? []) {
+++    if (bare(e?.id) === name) return e.lvl ?? 0
+++  }
+++  return 0
+++}
++diff --git a/src/lib/items.ts b/src/lib/items.ts
++index 0bf08a10fa1473131b43326217c7f8fe8230a880..6fbc10c55cf161b163729b48bf5480d3c3f08e83 100644
++--- a/src/lib/items.ts
+++++ b/src/lib/items.ts
++@@ -127,22 +127,40 @@ export const getItemModelName = (
++   specificProps: ItemSpecificContextProperties,
++   resourcesManager: ResourcesManagerCommon,
++   playerState: PlayerStateRenderer
++-) => {
+++) => getItemModelResolved(item, specificProps, resourcesManager, playerState).model
+++
+++/**
+++ * (Orthros) The model the item definition picks for the stack (its properties read from the stack itself and the player:
+++ * lib/itemModelProperties.ts), that model's tints (lib/itemLook.ts gives their colours for the stack) and the properties
+++ * the choice read.
+++ */
+++export const getItemModelResolved = (
+++  item: GeneralInputItem,
+++  specificProps: ItemSpecificContextProperties,
+++  resourcesManager: ResourcesManagerCommon,
+++  playerState: PlayerStateRenderer
+++): { model: string; tints?: Array<Record<string, any>>; watch?: string[] } => {
++   let itemModelName = item.name
++   const { customModel } = getItemMetadata(item, resourcesManager)
++   if (customModel) {
++     itemModelName = customModel
++   }
++ 
++-  const itemSelector = getItemSelector(playerState, {
++-    ...specificProps
++-  })
+++  const itemSelector = getItemSelector(
+++    playerState,
+++    {
+++      ...specificProps
+++    },
+++    item
+++  )
++   const resources = resourcesManager.currentResources!
++-  const modelFromDef = getItemDefinition(getItemsDefinitionsStoreForRender(resources), {
+++  const resolved = getItemDefinition(getItemsDefinitionsStoreForRender(resources), {
++     name: itemModelName,
++     version: resources.version,
++     properties: itemSelector
++-  })?.model
+++  })
+++  const modelFromDef = resolved?.model
++   const model = (modelFromDef === 'minecraft:special' ? undefined : modelFromDef) ?? itemModelName
++-  return model
+++  // (watch: the properties the choice read — a compass's, a clock's: an icon that changes while shown)
+++  return { model, tints: modelFromDef === model ? resolved?.tints : undefined, watch: resolved?.watchProperties?.map(w => w.property) }
++ }
+ diff --git a/src/lib/lightmap.test.ts b/src/lib/lightmap.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..e8d7be74e51aacb9d3521b444c25a2b26d8cf4be
+@@ -3555,10 +4446,18 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e965581
+      //@ts-expect-error
+      block.biome = this.biomeCache[column.getBiome(locInChunk)] ?? this.biomeCache[1] ?? this.biomeCache[0]
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..11070fbc2525d3eca3e17c9e69d5c524330a0a9e 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..2016feea1969d54f57c1f39fc308f64691fc3702 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+-@@ -16,6 +16,10 @@ import type {
++@@ -1,5 +1,6 @@
++ //@ts-nocheck
++-import { proxy } from 'valtio'
+++import { proxy, ref } from 'valtio'
+++import { createItemModelContext, getItemModelProperties, ItemModelContext } from '../lib/itemModelProperties'
++ import type {
++   GameMode,
++   HandItemBlock,
++@@ -16,6 +17,10 @@ import type {
+  export const getInitialPlayerState = () =>
+    proxy({
+      playerSkin: undefined as string | undefined,
+@@ -3569,7 +4468,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..11070fbc2525d3eca3e17c9e69d5c524
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -57,7 +61,24 @@ export const getInitialPlayerState = () =>
++@@ -57,7 +62,24 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+@@ -3594,6 +4493,64 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..11070fbc2525d3eca3e17c9e69d5c524
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
++@@ -68,6 +90,10 @@ export const getInitialPlayerState = () =>
++ 
++     cameraSpectatingEntity: undefined as number | undefined,
++ 
+++    /** (Orthros) what item models read of the player and its level (lib/itemModelProperties.ts), updated every tick by the
+++     * client without notifying (a ref: not tracked) */
+++    itemModelContext: ref(createItemModelContext()) as ItemModelContext,
+++
++     team: undefined as Team | undefined
++   })
++ 
++@@ -96,8 +122,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++ export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
++   return {
++     ...specificProperties,
++-    'minecraft:date': new Date()
++-    // "minecraft:context_dimension": bot.entityp,
++-    // 'minecraft:time': bot.time.timeOfDay / 24_000,
+++    'minecraft:date': new Date(),
+++    // (Orthros) the stack's and the player's item model properties: compass, clock, crossbow, fishing rod, trims…
+++    ...getItemModelProperties(playerState?.itemModelContext, item, specificProperties, playerState?.mainHand)
++   }
++ }
++diff --git a/src/three/appShared.ts b/src/three/appShared.ts
++index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..bab5a1fd3b107fde2e5579f0c71f61d4e31ac5a9 100644
++--- a/src/three/appShared.ts
+++++ b/src/three/appShared.ts
++@@ -2,7 +2,7 @@
++ import { BlockModel } from 'mc-assets/dist/types'
++ import { ItemSpecificContextProperties } from '../playerState/types'
++ import { PlayerStateRenderer } from '../playerState/playerState'
++-import { GeneralInputItem, getItemModelName } from '../lib/items'
+++import { GeneralInputItem, getItemModelResolved } from '../lib/items'
++ import { ResourcesManagerTransferred } from '../resourcesManager'
++ import { renderSlot } from './renderSlot'
++ 
++@@ -37,7 +37,8 @@ export const getItemUv = (
++         : idOrName
++     if (!name) throw new Error(`Item not found: ${idOrName}`)
++ 
++-    const model = getItemModelName(
+++    // (Orthros) the model's tints too: the stack's colours (entities.ts getItemMesh draws its layers with them)
+++    const { model, tints } = getItemModelResolved(
++       {
++         ...item,
++         name
++@@ -77,7 +78,10 @@ export const getItemUv = (
++         sv,
++         renderInfo,
++         // texture: img,
++-        modelName: renderInfo.modelName!
+++        modelName: renderInfo.modelName!,
+++        // (Orthros) the item definition's model and its tints
+++        itemModel: model,
+++        tints
++       }
++     }
++ 
+ diff --git a/src/three/bannerRenderer.ts b/src/three/bannerRenderer.ts
+ index 6c8c569144c2c5071b9e2e21373524968987ca0a..998ff20dedefa40646a833c94b29fa56575f2a30 100644
+ --- a/src/three/bannerRenderer.ts
+@@ -3936,7 +4893,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
++index b821d1897a4c4709676891643f85684014e4ff02..8927ce42c8bc3437c3e07cf91ca8a2d39fbdbd09 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -3964,7 +4921,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,8 +72,24 @@ import {
++@@ -60,9 +72,28 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -3988,9 +4945,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ -import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+ +import { disposeObject, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+  import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+++import { addGlintOverlay, removeGlintOverlay } from './glint'
+++import { dyedColor, hasGlint } from '../lib/itemLook'
+++import { getItemDrawing } from '../lib/itemIcon'
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+-@@ -319,8 +347,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++ import { IndexedData } from 'minecraft-data'
++@@ -319,8 +350,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -4001,7 +4962,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +390,13 @@ function getEntityMesh(
++@@ -362,24 +393,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -4033,7 +4994,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +409,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +412,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -4065,7 +5026,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,7 +444,11 @@ export class Entities {
++@@ -402,7 +447,11 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -4078,7 +5039,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    itemFrameMaps = {} as Record<number, Array<THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>>>
+    pendingModelOverrides = new Map<string, { parts: EntityModelOverridePart[] }>()
+    private boatPaddleScratch = createBoatPaddlePivotScratch()
+-@@ -457,7 +503,13 @@ export class Entities {
++@@ -457,7 +506,13 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -4093,7 +5054,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+  
+-@@ -477,7 +529,45 @@ export class Entities {
++@@ -477,7 +532,45 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -4139,7 +5100,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      this.worldRenderer.entityLightController?.clear()
+      for (const mesh of Object.values(this.entities)) {
+        this.worldRenderer.sceneOrigin.removeAndUntrack(mesh)
+-@@ -620,6 +710,8 @@ export class Entities {
++@@ -620,6 +713,8 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -4148,7 +5109,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -668,6 +760,44 @@ export class Entities {
++@@ -668,6 +763,44 @@ export class Entities {
+      this.applyEntityLights()
+    }
+  
+@@ -4193,7 +5154,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -889,7 +1019,8 @@ export class Entities {
++@@ -889,7 +1022,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -4203,7 +5164,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1064,7 @@ export class Entities {
++@@ -933,9 +1067,7 @@ export class Entities {
+        return
+      }
+  
+@@ -4214,7 +5175,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1120,23 @@ export class Entities {
++@@ -991,13 +1123,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -4240,7 +5201,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1187,8 @@ export class Entities {
++@@ -1048,6 +1190,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -4249,7 +5210,33 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1195,7 +1336,8 @@ export class Entities {
++@@ -1139,6 +1283,8 @@ export class Entities {
++       mesh.scale.set(SCALE, SCALE, SCALE)
++       const outerGroup = new THREE.Group()
++       outerGroup.add(mesh)
+++      // (Orthros) the enchantment glint (lib/itemLook.ts hasGlint, three/glint.ts)
+++      if (hasGlint(lookItem(item))) addGlintOverlay(outerGroup, 'atlas')
++       return {
++         mesh: outerGroup,
++         isBlock: true,
++@@ -1163,9 +1309,15 @@ export class Entities {
++         },
++         {
++           faceCamera,
++-          use3D: !faceCamera // Only use 3D for non-camera-facing items
+++          use3D: !faceCamera, // Only use 3D for non-camera-facing items
+++          // (Orthros) every layer of the model with the stack's tints: a potion's colour, dyed leather, a trim…
+++          drawn: faceCamera
+++            ? undefined
+++            : getItemDrawing(this.worldRenderer.resourcesManager.currentResources, textureUv.itemModel, textureUv.tints, lookItem(item), true)
++         }
++       )
+++      // (Orthros) the enchantment glint
+++      if (!faceCamera && hasGlint(lookItem(item))) addGlintOverlay(result.mesh, 'item')
++ 
++       let SCALE = 1
++       if (specificProps['minecraft:display_context'] === 'ground') {
++@@ -1195,7 +1347,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -4259,7 +5246,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1292,6 +1434,9 @@ export class Entities {
++@@ -1292,6 +1445,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -4269,7 +5256,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1315,7 +1460,8 @@ export class Entities {
++@@ -1315,7 +1471,8 @@ export class Entities {
+        const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
+        if (boatMeshYawOffset != null) {
+          mesh.rotation.y = boatMeshYawOffset
+@@ -4279,7 +5266,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1338,7 +1484,15 @@ export class Entities {
++@@ -1338,7 +1495,15 @@ export class Entities {
+        this.entities[entity.id] = e
+  
+        if (isPlayerModel) {
+@@ -4296,7 +5283,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,7 +1503,14 @@ export class Entities {
++@@ -1349,7 +1514,14 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -4312,7 +5299,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1491,7 +1652,9 @@ export class Entities {
++@@ -1491,7 +1663,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -4323,7 +5310,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1663,7 @@ export class Entities {
++@@ -1500,9 +1674,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -4334,7 +5321,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1677,8 @@ export class Entities {
++@@ -1516,8 +1688,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -4345,7 +5332,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1528,7 +1689,7 @@ export class Entities {
++@@ -1528,7 +1700,7 @@ export class Entities {
+              'minecraft:display_context': 'fixed'
+            })
+            if (itemMesh) {
+@@ -4354,7 +5341,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1706,8 @@ export class Entities {
++@@ -1545,6 +1717,8 @@ export class Entities {
+        }
+      }
+  
+@@ -4363,7 +5350,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1723,126 @@ export class Entities {
++@@ -1560,6 +1734,126 @@ export class Entities {
+      }
+    }
+  
+@@ -4490,7 +5477,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +1894,15 @@ export class Entities {
++@@ -1611,6 +1905,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -4506,7 +5493,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2013,65 @@ export class Entities {
++@@ -1721,29 +2024,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -4583,7 +5570,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2079,13 @@ export class Entities {
++@@ -1751,12 +2090,13 @@ export class Entities {
+      })
+    }
+  
+@@ -4602,7 +5589,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2095,8 @@ export class Entities {
++@@ -1766,7 +2106,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -4612,7 +5599,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2106,11 @@ export class Entities {
++@@ -1776,10 +2117,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -4626,7 +5613,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2126,6 @@ export class Entities {
++@@ -1795,12 +2137,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -4639,7 +5626,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1988,11 +2313,22 @@ export class Entities {
++@@ -1988,11 +2324,22 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -4665,7 +5652,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2341,7 @@ export class Entities {
++@@ -2005,7 +2352,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -4674,7 +5661,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2404,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2415,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -4713,6 +5700,40 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
++@@ -2131,19 +2465,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++     }
++   }
++   if (armorMaterial === 'leather' && !overlay) {
++-    const color = (item.nbt?.value as any)?.display?.value?.color?.value
++-    if (color) {
++-      const r = (color >> 16) & 0xff
++-      const g = (color >> 8) & 0xff
++-      const b = color & 0xff
++-      material.color.setRGB(r / 255, g / 255, b / 255)
++-    } else {
++-      material.color.setHex(0xb5_6d_51) // default brown color
++-    }
+++    // (Orthros) the stack's dyed_color (its NBT's display.color before 1.20.5), else the game's undyed leather
+++    // (equipment/leather.json: color_when_undyed -6265536)
+++    material.color.setHex(dyedColor(lookItem(item)) ?? 0xa0_65_40)
++     addArmorModel(worldRenderer, entityMesh, slotType, item, layer, true)
++   } else {
++     material.color.setHex(0xff_ff_ff)
++   }
+++  // (Orthros) the enchantment glint on each layer (EquipmentLayerRenderer: the armour glint texture)
+++  removeGlintOverlay(mesh)
+++  if (!isPlayerHead && hasGlint(lookItem(item))) addGlintOverlay(mesh, 'armor')
++   const group = new THREE.Object3D()
++   group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
++   group.add(mesh)
++@@ -2158,3 +2489,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++     }
++   }
++ }
+++
+++/** (Orthros) A stack as lib/itemLook.ts reads it: with its item's name (a dropped item's metadata has its id only). */
+++const lookItem = (item: any) =>
+++  !item || item.name || typeof item.itemId !== 'number' ? item : { ...item, name: (globalThis as any).loadedData?.items?.[item.itemId]?.name }
+ diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
+ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c340bedeb28 100644
+ --- a/src/three/entity/EntityMesh.ts
+@@ -6074,6 +7095,188 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+ +    return this.parts.get(name)?.[0]?.userData.pose
+ +  }
+ +}
++diff --git a/src/three/glint.ts b/src/three/glint.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a87b3cd938
++--- /dev/null
+++++ b/src/three/glint.ts
++@@ -0,0 +1,176 @@
+++//@ts-nocheck
+++// (Orthros) The enchantment glint as the game draws it (the glint pipeline: shaders core/glint, blend GLINT): the same
+++// geometry drawn again with the glint texture, its coordinates moved by TextureTransform.setupGlintTexturing (a translation
+++// of one texture in x every 13.75 s and in y every 3.75 s at Glint Speed 1, a 10° rotation, a scale), its colour times
+++// Glint Strength, added to what is under it squared (source colour × source colour + destination), only where the item
+++// itself is (the game: the same depth; here also its texture's alpha). Options' defaults: Glint Speed 0.5, Glint
+++// Strength 0.75.
+++import * as THREE from 'three'
+++import { loadThreeJsTextureFromUrlSync } from './threeJsUtils'
+++import glintItemPng from 'mc-assets/dist/other-textures/latest/misc/enchanted_glint_item.png'
+++import glintArmorPng from 'mc-assets/dist/other-textures/latest/misc/enchanted_glint_armor.png'
+++
+++const GLINT_SPEED = 0.5
+++const GLINT_STRENGTH = 0.75
+++
+++/**
+++ * The surfaces a glint is drawn on, by their texture coordinates: `item`, a 3D item built from one sprite (its 0-1 are the
+++ * sprite: the game's item glint scale 8 over atlas coordinates, a 16-pixel sprite of a 1024-pixel atlas: 0.125); `atlas`, a
+++ * block model on the blocks atlas (scale 8); `armor`, worn armour (its whole texture: ARMOR_ENTITY_GLINT_TEXTURING 0.16,
+++ * the armour glint texture).
+++ */
+++export type GlintKind = 'item' | 'atlas' | 'armor'
+++const KINDS: Record<GlintKind, { scale: number; png: string }> = {
+++  item: { scale: 8 * (16 / 1024), png: glintItemPng },
+++  atlas: { scale: 8, png: glintItemPng },
+++  armor: { scale: 0.16, png: glintArmorPng }
+++}
+++
+++/** TextureTransform.setupGlintTexturing at a time (ms): translation(-f, g) · rotateZ(π/18) · scale(s), as a 3×3 matrix. */
+++export const glintTextureMatrix = (timeMs: number, scale: number, target = new THREE.Matrix3()) => {
+++  const l = Math.trunc(timeMs * GLINT_SPEED * 8)
+++  const f = (l % 110_000) / 110_000
+++  const g = (l % 30_000) / 30_000
+++  const c = Math.cos(Math.PI / 18) * scale
+++  const s = Math.sin(Math.PI / 18) * scale
+++  return target.set(c, -s, -f, s, c, g, 0, 0, 1)
+++}
+++
+++const vertexShader = /* glsl */ `
+++#include <common>
+++#include <skinning_pars_vertex>
+++#include <logdepthbuf_pars_vertex>
+++uniform mat3 glintMatrix;
+++varying vec2 vGlintUv;
+++varying vec2 vMaskUv;
+++void main() {
+++  vMaskUv = uv;
+++  vGlintUv = (glintMatrix * vec3(uv, 1.0)).xy;
+++  #include <skinbase_vertex>
+++  #include <begin_vertex>
+++  #include <skinning_vertex>
+++  #include <project_vertex>
+++  #include <logdepthbuf_vertex>
+++}
+++`
+++
+++const fragmentShader = /* glsl */ `
+++uniform sampler2D glintMap;
+++uniform sampler2D maskMap;
+++uniform float glintStrength;
+++varying vec2 vGlintUv;
+++varying vec2 vMaskUv;
+++#include <logdepthbuf_pars_fragment>
+++void main() {
+++  #include <logdepthbuf_fragment>
+++  if (texture2D(maskMap, vMaskUv).a < 0.1) discard;
+++  vec4 color = texture2D(glintMap, vGlintUv);
+++  if (color.a < 0.1) discard;
+++  gl_FragColor = vec4(color.rgb * glintStrength, color.a);
+++}
+++`
+++
+++let whiteTexture: THREE.DataTexture | undefined
+++const white = () => {
+++  if (!whiteTexture) {
+++    whiteTexture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+++    whiteTexture.needsUpdate = true
+++  }
+++  return whiteTexture
+++}
+++
+++const materials = new Map<GlintKind, THREE.ShaderMaterial>()
+++/** One material per kind for every glint of the session (never disposed: no shader compiled again when items change); the
+++ * mask, each object's own texture, set before it is drawn. */
+++const glintMaterial = (kind: GlintKind) => {
+++  let material = materials.get(kind)
+++  if (material) return material
+++  // (on the page or in the renderer's worker; its rows top first, as the items' coordinates)
+++  const { texture } = loadThreeJsTextureFromUrlSync(KINDS[kind].png)
+++  texture.flipY = false
+++  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+++  // (the texture's .mcmeta: blur)
+++  texture.magFilter = THREE.LinearFilter
+++  texture.minFilter = THREE.LinearFilter
+++  texture.generateMipmaps = false
+++  material = new THREE.ShaderMaterial({
+++    uniforms: {
+++      glintMap: { value: texture },
+++      maskMap: { value: white() },
+++      glintMatrix: { value: new THREE.Matrix3() },
+++      glintStrength: { value: GLINT_STRENGTH }
+++    },
+++    vertexShader,
+++    fragmentShader,
+++    transparent: true,
+++    depthWrite: false,
+++    depthFunc: THREE.LessEqualDepth,
+++    side: THREE.DoubleSide,
+++    forceSinglePass: true,
+++    blending: THREE.CustomBlending,
+++    blendEquation: THREE.AddEquation,
+++    blendSrc: THREE.SrcColorFactor,
+++    blendDst: THREE.OneFactor,
+++    blendSrcAlpha: THREE.ZeroFactor,
+++    blendDstAlpha: THREE.OneFactor
+++  })
+++  material.name = `glint_${kind}`
+++  material.dispose = () => {}
+++  materials.set(kind, material)
+++  return material
+++}
+++
+++const maskOf = (mesh: THREE.Mesh) => {
+++  const material = Array.isArray(mesh.material) ? mesh.material.find(m => m?.map) : mesh.material
+++  return material?.map ?? material?.uniforms?.map?.value ?? null
+++}
+++
+++/** Whether the object already shows a glint. */
+++export const hasGlintOverlay = (root: THREE.Object3D) => {
+++  let found = false
+++  root.traverse(o => {
+++    if (o.userData?.glintOverlay) found = true
+++  })
+++  return found
+++}
+++
+++/** The glint drawn over every mesh of the object (its own geometry, bones and texture as the mask). */
+++export const addGlintOverlay = (root: THREE.Object3D, kind: GlintKind) => {
+++  const meshes: THREE.Mesh[] = []
+++  root.traverse(o => {
+++    if ((o as THREE.Mesh).isMesh && !o.userData?.glintOverlay && !(o as THREE.Sprite).isSprite) meshes.push(o as THREE.Mesh)
+++  })
+++  const material = glintMaterial(kind)
+++  const { scale } = KINDS[kind]
+++  for (const mesh of meshes) {
+++    const overlay = (mesh as THREE.SkinnedMesh).isSkinnedMesh
+++      ? new THREE.SkinnedMesh(mesh.geometry, material)
+++      : new THREE.Mesh(mesh.geometry, material)
+++    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+++      ;(overlay as THREE.SkinnedMesh).bind((mesh as THREE.SkinnedMesh).skeleton, (mesh as THREE.SkinnedMesh).bindMatrix)
+++    }
+++    overlay.name = 'glint'
+++    overlay.userData.glintOverlay = true
+++    overlay.renderOrder = mesh.renderOrder
+++    overlay.frustumCulled = mesh.frustumCulled
+++    overlay.castShadow = false
+++    overlay.receiveShadow = false
+++    overlay.raycast = () => {}
+++    overlay.onBeforeRender = () => {
+++      const uniforms = material.uniforms
+++      glintTextureMatrix(performance.now(), scale, uniforms.glintMatrix.value)
+++      uniforms.maskMap.value = maskOf(mesh) ?? white()
+++      material.uniformsNeedUpdate = true
+++    }
+++    mesh.add(overlay)
+++  }
+++}
+++
+++/** The object's glint removed. */
+++export const removeGlintOverlay = (root: THREE.Object3D) => {
+++  const overlays: THREE.Object3D[] = []
+++  root.traverse(o => {
+++    if (o.userData?.glintOverlay) overlays.push(o)
+++  })
+++  for (const overlay of overlays) overlay.removeFromParent()
+++}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..c07940da1b69d17be1607d065d15dbdf86265421 100644
+ --- a/src/three/graphicsBackendBase.ts
+@@ -6592,7 +7795,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
+ +  paper.matrixWorldNeedsUpdate = true
+ +}
+ diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
+-index 320744b1f410a772063e7ae80188ce9caeef377c..4847c91f7dc3eef99874f5f56466c73795b136f7 100644
++index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d0d2ef8f8 100644
+ --- a/src/three/holdingBlock.ts
+ +++ b/src/three/holdingBlock.ts
+ @@ -7,6 +7,7 @@ import { BlockModel } from 'mc-assets'
+@@ -6715,7 +7918,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..4847c91f7dc3eef99874f5f56466c737
+      if (type === 'hand') {
+        matrix = buildBareHandMatrix(armSwingProgress, this.equipProgress)
+      } else {
+-@@ -486,11 +524,17 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -486,18 +524,24 @@ export default class HoldingBlock implements IHoldingBlock {
+    }
+  
+    lastItemModelName: string | undefined
+@@ -6734,6 +7937,14 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..4847c91f7dc3eef99874f5f56466c737
+      if (handItem.type === 'item' || handItem.type === 'block') {
+        const result = this.worldRenderer.entities.getItemMesh(
+          {
++           ...handItem.fullItem,
++           itemId: handItem.id
++         },
++-        getFirstPersonItemSpecificProps(this.worldRenderer),
+++        getFirstPersonItemSpecificProps(this.worldRenderer, this.offHand),
++         false,
++         this.lastItemModelName
++       )
+ @@ -547,6 +591,17 @@ export default class HoldingBlock implements IHoldingBlock {
+    async replaceItemModel(handItem?: HandItemBlock): Promise<void> {
+      // if switch animation is in progress, do not replace the item
+@@ -6835,18 +8046,28 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..4847c91f7dc3eef99874f5f56466c737
+  }
+  
+ diff --git a/src/three/holdingBlockItemIdentity.ts b/src/three/holdingBlockItemIdentity.ts
+-index 2103314b98d1002389a6536da6b2e3cae6908828..3c3ff3e8f2c73709fadd588e95bf24cbd0604b53 100644
++index 2103314b98d1002389a6536da6b2e3cae6908828..7e82399dfec0ed014a342a8303c7206a62b3eff5 100644
+ --- a/src/three/holdingBlockItemIdentity.ts
+ +++ b/src/three/holdingBlockItemIdentity.ts
+-@@ -1,6 +1,7 @@
++@@ -1,11 +1,15 @@
+  //@ts-nocheck
+  import type { HandItemBlock, ItemSpecificContextProperties } from '../playerState/types'
+  import type { WorldRendererThree } from './worldRendererThree'
+ +import { getItemMapId } from './heldMap'
+++import { itemLookKey } from '../lib/itemLook'
+  
+- export const getFirstPersonItemSpecificProps = (worldRenderer: WorldRendererThree): ItemSpecificContextProperties => ({
++-export const getFirstPersonItemSpecificProps = (worldRenderer: WorldRendererThree): ItemSpecificContextProperties => ({
+++export const getFirstPersonItemSpecificProps = (worldRenderer: WorldRendererThree, offHand = false): ItemSpecificContextProperties => ({
+    'minecraft:display_context': 'firstperson',
+-@@ -17,8 +18,11 @@ export const getHandItemRenderKey = (worldRenderer: WorldRendererThree, handItem
++   'minecraft:use_duration': worldRenderer.playerStateReactive.itemUsageTicks,
++-  'minecraft:using_item': !!worldRenderer.playerStateReactive.itemUsageTicks
+++  'minecraft:using_item': !!worldRenderer.playerStateReactive.itemUsageTicks,
+++  // (Orthros) the hand drawn: what compares a stack with the held ones (lib/itemModelProperties.ts: using_item, a cast rod)
+++  'orthros:hand': offHand ? 1 : 0
++ })
++ 
++ const getFirstPersonItemIdentityProps = (): ItemSpecificContextProperties => ({
++@@ -17,8 +21,11 @@ export const getHandItemRenderKey = (worldRenderer: WorldRendererThree, handItem
+    if (handItem.type === 'hand') return 'hand'
+  
+    const itemIdentifier = handItem.name ?? (handItem.id !== undefined ? `#${handItem.id}` : 'unknown')
+@@ -6859,15 +8080,17 @@ index 2103314b98d1002389a6536da6b2e3cae6908828..3c3ff3e8f2c73709fadd588e95bf24cb
+    }
+  
+    const renderData = worldRenderer.getItemRenderData(
+-@@ -29,5 +33,5 @@ export const getHandItemRenderKey = (worldRenderer: WorldRendererThree, handItem
++@@ -29,5 +36,7 @@ export const getHandItemRenderKey = (worldRenderer: WorldRendererThree, handItem
+      getFirstPersonItemIdentityProps()
+    )
+  
+ -  return `${handItem.type}:${itemIdentifier}:${renderData.modelName}`
+-+  return `${handItem.type}:${itemIdentifier}:${renderData.modelName}${mapKey}`
+++  // (Orthros) its glint and its tints' colours: another potion, another dye, an enchantment is another item to draw
+++  const lookKey = itemLookKey({ ...handItem.fullItem, name: handItem.fullItem?.name ?? handItem.name }, renderData.tints)
+++  return `${handItem.type}:${itemIdentifier}:${renderData.modelName}${mapKey}:${lookKey}`
+  }
+ diff --git a/src/three/holdingBlockLegacy.ts b/src/three/holdingBlockLegacy.ts
+-index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..c89644feb19b771964caef00621f965984eb275d 100644
++index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..8513bd3a5b9719ba23198a16e6feff51d5427bb1 100644
+ --- a/src/three/holdingBlockLegacy.ts
+ +++ b/src/three/holdingBlockLegacy.ts
+ @@ -18,6 +18,7 @@ import { IndexedData } from 'minecraft-data'
+@@ -6909,6 +8132,15 @@ index bbf0f2fdfe24b902943f65953d5faaf1ba45172e..c89644feb19b771964caef00621f9659
+        renderer.setViewport(0, 0, minSize, minSize)
+      } else {
+        const x = viewerSize.width - minSize
++@@ -307,7 +309,7 @@ export default class HoldingBlockLegacy implements IHoldingBlock {
++           ...handItem.fullItem,
++           itemId: handItem.id
++         },
++-        getFirstPersonItemSpecificProps(this.worldRenderer),
+++        getFirstPersonItemSpecificProps(this.worldRenderer, this.offHand),
++         false,
++         this.lastItemModelName
++       )
+ @@ -750,17 +752,15 @@ class HandIdleAnimator {
+  
+  class HandSwingAnimator {
+@@ -7019,6 +8251,86 @@ index 4ef6847fec4ca7f6bcf774a407f8ba98084c75e7..19e4041a71eb525ea78cffa14427f877
+    stopSwing(): void
+    updateItem(): void
+    playBlockSwapAnimation(forceState: 'appeared' | 'disappeared'): Promise<boolean>
++diff --git a/src/three/itemMesh.ts b/src/three/itemMesh.ts
++index e83c2b2538e2bb1691a0f39594dd8b579e33983e..77f21445e2601ecd1e5c04b033c97f8e5e34378f 100644
++--- a/src/three/itemMesh.ts
+++++ b/src/three/itemMesh.ts
++@@ -349,6 +349,51 @@ export function acquireSharedItemGeometry(
++   }
++ }
++ 
+++/**
+++ * (Orthros) The same for an item drawn on a canvas — its layers composed with the stack's tints (lib/itemIcon.ts:
+++ * composeItemIcon) —, named by that drawing's key.
+++ */
+++export function acquireSharedItemGeometryFromCanvas(
+++  drawingKey: string,
+++  source: ItemTextureCanvas,
+++  depth: number
+++): { geometry: THREE.BufferGeometry; texture: THREE.Texture; release: () => void } {
+++  const key = `canvas|${drawingKey}|${depth}`
+++  let entry: SharedItemGeometry | undefined = sharedItemGeometries.get(key)
+++  if (!entry) {
+++    // (a copy: the drawing's canvas is cached and shared with the inventory's icons)
+++    const canvas = createItemTextureCanvas(source.width, source.height)
+++    ;(canvas.getContext('2d') as CanvasRenderingContext2D).drawImage(source as CanvasImageSource, 0, 0)
+++    const { geometry } = create3DItemMesh(canvas, { depth })
+++    const texture = new THREE.CanvasTexture(canvas)
+++    texture.magFilter = THREE.NearestFilter
+++    texture.minFilter = THREE.NearestFilter
+++    texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping
+++    texture.flipY = false
+++    texture.needsUpdate = true
+++    entry = { key, geometry, texture, refs: 0 }
+++    sharedItemGeometries.set(key, entry)
+++  }
+++  const acquired: SharedItemGeometry = entry
+++  acquired.refs++
+++  unusedItemGeometries.delete(acquired)
+++  let released = false
+++  return {
+++    geometry: acquired.geometry,
+++    texture: acquired.texture,
+++    release() {
+++      if (released) return
+++      released = true
+++      acquired.refs--
+++      if (acquired.refs > 0 || sharedItemGeometries.get(acquired.key) !== acquired) return
+++      unusedItemGeometries.add(acquired)
+++      if (unusedItemGeometries.size > MAX_UNUSED_ITEM_GEOMETRIES) {
+++        disposeSharedItemGeometry(unusedItemGeometries.values().next().value!)
+++      }
+++    }
+++  }
+++}
+++
++ /** Drops every cached item geometry that no mesh uses (for example after the textures changed). */
++ export function clearUnusedItemGeometries() {
++   for (const entry of [...unusedItemGeometries]) disposeSharedItemGeometry(entry)
++@@ -378,9 +423,11 @@ export function createItemMesh(
++     faceCamera?: boolean
++     use3D?: boolean
++     depth?: number
+++    /** (Orthros) the item drawn with its layers and tints (lib/itemIcon.ts), for the 3D item in place of the sprite */
+++    drawn?: { key: string; canvas: ItemTextureCanvas }
++   } = {}
++ ): ItemMeshResult {
++-  const { faceCamera = false, use3D = true, depth = 0.04 } = options
+++  const { faceCamera = false, use3D = true, depth = 0.04, drawn } = options
++   const { u, v, sizeX, sizeY } = textureInfo
++ 
++   if (faceCamera) {
++@@ -412,7 +459,9 @@ export function createItemMesh(
++   if (use3D) {
++     // Try to create 3D mesh
++     try {
++-      const shared = acquireSharedItemGeometry(sourceTexture as THREE.Texture<HTMLImageElement | ImageBitmap>, textureInfo, depth)
+++      const shared = drawn
+++        ? acquireSharedItemGeometryFromCanvas(drawn.key, drawn.canvas, depth)
+++        : acquireSharedItemGeometry(sourceTexture as THREE.Texture<HTMLImageElement | ImageBitmap>, textureInfo, depth)
++ 
++       // one material per mesh: entity lighting changes material.color per entity
++       const material = new THREE.MeshStandardMaterial({
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..de8a4aa08814565e291d7a7cf9d27766b727e021 100644
+ --- a/src/three/modules/clouds.ts
+diff --git a/src/mineflayer/itemModelContext.ts b/src/mineflayer/itemModelContext.ts
+new file mode 100644
+index 0000000..8df6639
+--- /dev/null
++++ b/src/mineflayer/itemModelContext.ts
+@@ -0,0 +1,118 @@
++import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
++import { tickItemModelContext, type GlobalPos, type ItemModelContext } from 'minecraft-renderer/src/lib/itemModelProperties'
++
++/**
++ * (Orthros) What the game's item models read of the player and its level (minecraft-renderer lib/itemModelProperties.ts),
++ * mirrored from the game each tick into the renderer's player state (itemModelContext, not tracked: no update storm): the
++ * level's key and day time, the player's position and yaw, the level's spawn point (set_default_spawn_position), the
++ * player's last death location (login and respawn), its fishing hook, the server's armour trim materials (registry_data),
++ * the stacks it holds and the item it uses and for how long. Then the needles move (compass, clock) and the inventory's
++ * live icons are told (onItemModelTick).
++ */
++
++const tickListeners = new Set<() => void>()
++/** Called after each game tick's item model update (the live icons: a compass, a clock, a drawn bow). */
++export const onItemModelTick = (listener: () => void) => {
++  tickListeners.add(listener)
++  return () => {
++    tickListeners.delete(listener)
++  }
++}
++
++const globalPos = (value: any): GlobalPos | undefined => {
++  if (!value) return undefined
++  const dimension = value.dimensionName ?? value.dimension
++  const location = value.location ?? value.position
++  if (typeof dimension !== 'string' || !location) return undefined
++  return { dimension, x: location.x, y: location.y, z: location.z }
++}
++
++export function watchItemModelContext (reactive: PlayerStateReactive) {
++  const context = () => reactive.itemModelContext as ItemModelContext | undefined
++  let level: string | undefined
++  let spawn: GlobalPos | undefined
++  let death: GlobalPos | undefined
++  let trimMaterials: string[] = []
++  let hookId: number | undefined
++  let useTicks = 0
++  let useSessionId: number | undefined
++
++  /** What the game knows at once (a packet, not a tick): written as soon as it changes — the inventory's icons can be made
++   * before the first tick (the player's chunk not loaded yet) */
++  const sync = () => {
++    const ctx = context()
++    if (!ctx) return ctx
++    ctx.dimension = level ?? (bot.game?.dimension ? `minecraft:${bot.game.dimension}` : undefined)
++    const timeOfDay = bot.time?.timeOfDay
++    ctx.dayTime = typeof timeOfDay === 'number' ? timeOfDay : undefined
++    if (bot.entity) {
++      ctx.position = bot.entity.position
++      // (mineflayer's yaw: radians, 0 north, counterclockwise; the game's: degrees, 0 south, clockwise)
++      ctx.yaw = 180 - (bot.entity.yaw * 180) / Math.PI
++    }
++    ctx.spawn = spawn
++    ctx.death = death
++    ctx.fishing = hookId !== undefined && !!bot.entities[hookId]
++    ctx.trimMaterials = trimMaterials
++    ctx.mainHand = bot.heldItem ?? undefined
++    ctx.offHand = bot.inventory?.slots?.[45] ?? undefined
++    ctx.enchantmentName ??= (id: number) => (bot.registry as any)?.enchantments?.[id]?.name
++    return ctx
++  }
++
++  // the level (ClientLevel.dimension()) and the last death location (CommonPlayerSpawnInfo.lastDeathLocation)
++  const onSpawnInfo = (packet: any) => {
++    const info = packet?.worldState ?? packet
++    const name = info?.name ?? info?.worldName
++    level = typeof name === 'string' ? name : bot.game?.dimension ? `minecraft:${bot.game.dimension}` : undefined
++    death = globalPos(info?.death)
++    sync()
++  }
++  bot._client.on('login', onSpawnInfo)
++  bot._client.on('respawn', onSpawnInfo)
++  // the level's spawn point: a global position since 1.21.9; before, the shared spawn of the overworld
++  bot._client.on('spawn_position', (packet: any) => {
++    const position = globalPos(packet?.globalPos)
++    const location = packet?.location
++    spawn = position ?? (location ? { dimension: 'minecraft:overworld', x: location.x, y: location.y, z: location.z } : undefined)
++    sync()
++  })
++  // the server's trim materials, in its registry's order (a trim component names its material by that index)
++  bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string }> }) => {
++    if (String(packet.id).replace(/^minecraft:/, '') !== 'trim_material') return
++    trimMaterials = (packet.entries ?? []).map(entry => String(entry.key))
++    sync()
++  })
++  // the player's fishing hook (Player.fishing): a bobber whose owner is the player
++  bot.on('entitySpawn', (entity: any) => {
++    if (entity?.name === 'fishing_bobber' && entity.ownerId !== undefined && entity.ownerId === bot.entity?.id) hookId = entity.id
++  })
++  bot.on('entityGone', (entity: any) => {
++    if (entity?.id === hookId) hookId = undefined
++  })
++  bot.on('respawn', () => {
++    hookId = undefined
++  })
++  bot.on('heldItemChanged' as any, sync)
++
++  const tick = () => {
++    const ctx = sync()
++    if (!ctx || !bot.entity) return
++    // the item in use and its ticks (LivingEntity.getTicksUsingItem: counted while it lasts, from 0)
++    const session = reactive.itemUseSession
++    const using = session && (session.status === 'active' || session.status === 'awaitingCompletion')
++    if (using) {
++      useTicks = useSessionId === session.id ? useTicks + 1 : 0
++      useSessionId = session.id
++      ctx.usingHand = session.hand
++    } else {
++      useTicks = 0
++      useSessionId = undefined
++      ctx.usingHand = undefined
++    }
++    ctx.useTicks = useTicks
++    tickItemModelContext(ctx)
++    for (const listener of tickListeners) listener()
++  }
++  bot.on('physicsTick', tick)
++}
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 719b17d..ddd22b4 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -14,6 +14,7 @@ import { buildUseEffectBoundaries, getCrossedUseEffectBoundaries, getUseEffectDe
+ import { canUseItemAtHunger } from './useHungerGate'
+ import { watchSkyEnvironment } from './skyEnvironment'
+ import { watchLightmapInputs } from './lightmapInputs'
++import { watchItemModelContext } from './itemModelContext'
+ 
+ type UseEffectRecord = {
+   boundaries: Set<number>
+@@ -244,6 +245,7 @@ export class PlayerStateControllerMain {
+     this.reactive.perspective = options.defaultPerspective
+     this.onBotCreatedOrGameJoined()
+     watchLightmapInputs(this.reactive)
++    watchItemModelContext(this.reactive)
+     bot.on('death', () => this.resetUseSession())
+     bot.on('respawn', () => this.resetUseSession())
+     bot.on('kicked', () => this.resetUseSession())
+diff --git a/src/react/inventory/itemIconLook.test.ts b/src/react/inventory/itemIconLook.test.ts
+new file mode 100644
+index 0000000..150df4f
+--- /dev/null
++++ b/src/react/inventory/itemIconLook.test.ts
+@@ -0,0 +1,79 @@
++// An item's look beyond its model's name, as the game computes it: its glint, its tints' colours (a potion that looked like
++// water, undyed leather), and the item model properties that pick its model (a compass toward the spawn, a clock's face, a
++// loaded crossbow, a broken elytra) through mc-assets' item definitions (its patch: properties as functions of the node).
++import { test, expect } from 'vitest'
++import PrismarineRegistry from 'prismarine-registry'
++import { getItemDefinition } from 'mc-assets/dist/itemDefinitions'
++import { getLoadedItemDefinitionsStore } from 'mc-assets/dist/stores'
++import itemDefinitionsJson from 'mc-assets/dist/itemDefinitions.json'
++import { hasGlint, stackHasTintData, stackTintColor } from 'minecraft-renderer/src/lib/itemLook'
++import { createItemModelContext, getItemModelProperties, tickItemModelContext } from 'minecraft-renderer/src/lib/itemModelProperties'
++
++const registry: any = PrismarineRegistry('26.1')
++;(globalThis as any).loadedData = registry
++const POTION = { type: 'minecraft:potion', default: -13_083_194 }
++const DYE = { type: 'minecraft:dye', default: -6_265_536 }
++const stack = (name: string, components: Record<string, any> = {}) => ({
++  name,
++  components: Object.entries(components).map(([type, data]) => ({ type, data })),
++})
++
++test('glint and stack tints', () => {
++  // ItemStack.hasFoil: enchantments, the default-glint items (unless an override says no), never a plain item
++  expect(hasGlint(stack('diamond_sword', { enchantments: { enchantments: [{ id: 0, level: 1 }] } }))).toBe(true)
++  expect(hasGlint(stack('diamond_sword'))).toBe(false)
++  expect(hasGlint(stack('enchanted_book'))).toBe(true)
++  expect(hasGlint(stack('enchanted_book', { enchantment_glint_override: false }))).toBe(false)
++  expect(hasGlint(stack('stick', { enchantment_glint_override: true }))).toBe(true)
++
++  // PotionContents.getColorOr: Healing (instant_health), Turtle Master's weighted mean, a custom colour, water's default
++  expect(stackTintColor(POTION, stack('potion', { potion_contents: { potionId: 24, customEffects: [] } }))).toBe(0xff_f8_24_23)
++  expect(stackTintColor(POTION, stack('potion', { potion_contents: { potionId: 19, customEffects: [] } }))).toBe(0xff_8d_82_e6)
++  expect(stackTintColor(POTION, stack('potion', { potion_contents: { customColor: 0x12_34_56, customEffects: [] } }))).toBe(0xff_12_34_56)
++  expect(stackTintColor(POTION, stack('potion', { potion_contents: { potionId: 0, customEffects: [] } }))).toBe(-13_083_194 >>> 0)
++  expect(stackHasTintData([POTION], stack('potion'))).toBe(false)
++  // dyed_color (26.1: the colour; 1.20.5–1.21.4: { color }), undyed leather; a firework star's colours averaged
++  expect(stackTintColor(DYE, stack('leather_helmet', { dyed_color: 0x3c_44_aa }))).toBe(0xff_3c_44_aa)
++  expect(stackTintColor(DYE, stack('leather_helmet', { dyed_color: { color: 0x3c_44_aa, showTooltip: true } }))).toBe(0xff_3c_44_aa)
++  expect(stackTintColor(DYE, stack('leather_helmet'))).toBe(-6_265_536 >>> 0)
++  expect(stackTintColor({ type: 'minecraft:firework', default: -7_697_782 }, stack('firework_star', {
++    firework_explosion: { shape: 'star', colors: [0xff_00_00, 0x00_00_ff], fadeColors: [], hasTrail: false, hasTwinkle: false }
++  }))).toBe(0xff_7f_00_7f)
++})
++
++test('item model properties: compass, clock, crossbow, elytra', () => {
++  const store = getLoadedItemDefinitionsStore(itemDefinitionsJson)
++  const context = createItemModelContext()
++  Object.assign(context, {
++    dimension: 'minecraft:overworld',
++    position: { x: 0.5, y: 64, z: 0.5 },
++    spawn: { dimension: 'minecraft:overworld', x: 0, y: 64, z: -100 },
++    dayTime: 6000,
++  })
++  const model = (name: string, item = stack(name)) => getItemDefinition(store, {
++    name, version: '26.1', properties: { 'minecraft:display_context': 'gui', ...getItemModelProperties(context, item, { 'minecraft:display_context': 'gui' }) }
++  })?.model
++  const settle = (yaw: number) => {
++    context.yaw = yaw
++    for (let i = 0; i < 400; i++) tickItemModelContext(context, () => 0.5)
++  }
++  // facing north (the game's yaw 180) toward the spawn: the needle straight up; facing east (-90): pointing left
++  settle(180)
++  expect(model('compass')).toBe('minecraft:item/compass_16')
++  settle(-90)
++  expect(model('compass')).toBe('minecraft:item/compass_08')
++  // a lodestone compass whose lodestone is in another dimension spins (here held still by the fixed random)
++  expect(model('compass', stack('compass', {
++    lodestone_tracker: { globalPosition: { dimensionName: 'minecraft:the_nether', location: { x: 0, y: 0, z: 0 } }, tracked: true }
++  }))).toBe('minecraft:item/compass_00')
++  // noon and midnight
++  expect(model('clock')).toBe('minecraft:item/clock_00')
++  context.dayTime = 18_000
++  settle(-90)
++  expect(model('clock')).toBe('minecraft:item/clock_32')
++  // a crossbow loaded with a rocket; an elytra one use from breaking
++  const rocket = registry.itemsByName.firework_rocket.id
++  expect(model('crossbow', stack('crossbow', { charged_projectiles: { projectiles: [{ itemId: rocket, itemCount: 1 }] } }))).toBe('minecraft:item/crossbow_firework')
++  expect(model('elytra', stack('elytra', { damage: 431 }))).toBe('minecraft:item/elytra_broken')
++  expect(model('elytra', stack('elytra', { damage: 10 }))).toBe('minecraft:item/elytra')
++})
+diff --git a/src/react/inventory/itemIconLook.ts b/src/react/inventory/itemIconLook.ts
+new file mode 100644
+index 0000000..7be3daa
+--- /dev/null
++++ b/src/react/inventory/itemIconLook.ts
+@@ -0,0 +1,100 @@
++import type { BlockTextureRender } from 'minecraft-inventory/src/types'
++import glintItemPng from 'mc-assets/dist/other-textures/latest/misc/enchanted_glint_item.png'
++import { hasGlint, type LookItem } from 'minecraft-renderer/src/lib/itemLook'
++import { onItemModelTick } from '../../mineflayer/itemModelContext'
++
++/**
++ * (Orthros) What an inventory icon shows of its stack beyond its model's sprite: the enchantment glint (minecraft-inventory's
++ * ItemCanvas draws it from the texture given here) and, for an icon that changes while shown — a compass, a clock, a bow or
++ * a crossbow being drawn, a cast fishing rod —, its texture again at each game tick (ItemStack.liveTexture).
++ */
++
++// ---- the glint's texture, as the game adds it: the colour times Glint Strength (0.75), squared (blend SRC_COLOR, ONE)
++const GLINT_STRENGTH = 0.75
++let glintUrl: string | undefined
++
++const prepareGlint = async () => {
++  const image = new Image()
++  image.src = glintItemPng
++  await image.decode()
++  const canvas = document.createElement('canvas')
++  canvas.width = image.naturalWidth
++  canvas.height = image.naturalHeight
++  const ctx = canvas.getContext('2d')!
++  ctx.drawImage(image, 0, 0)
++  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
++  const { data } = pixels
++  for (let i = 0; i < data.length; i += 4) {
++    for (let c = 0; c < 3; c++) {
++      const value = (data[i + c] / 255) * GLINT_STRENGTH
++      data[i + c] = Math.round(value * value * 255)
++    }
++  }
++  ctx.putImageData(pixels, 0, 0)
++  glintUrl = canvas.toDataURL()
++}
++if (typeof document !== 'undefined') {
++  prepareGlint().catch(err => console.warn('[itemIconLook] glint texture:', err))
++}
++
++/** The glint's texture for an icon whose stack has one (ItemStack.hasFoil), else undefined. */
++export const itemGlintTexture = (item: LookItem) => (hasGlint(item) ? glintUrl : undefined)
++
++// ---- live icons
++/** The item model properties that change while an icon is shown (mc-assets' watchProperties of the model chosen). */
++const LIVE_PROPERTIES = new Set([
++  'minecraft:compass',
++  'minecraft:time',
++  'minecraft:context_dimension',
++  'minecraft:using_item',
++  'minecraft:use_duration',
++  'minecraft:use_cycle',
++  'minecraft:crossbow/pull',
++  'minecraft:fishing_rod/cast'
++])
++export const changesWhileShown = (watch: string[] | undefined) => !!watch?.some(property => LIVE_PROPERTIES.has(property))
++
++type ItemTextures = { texture?: string, blockTexture?: BlockTextureRender }
++type LiveTexture = NonNullable<import('minecraft-inventory/src/types').ItemStack['liveTexture']>
++
++const sameTextures = (a: ItemTextures, b: ItemTextures) => a.texture === b.texture
++  && JSON.stringify([a.blockTexture?.top, a.blockTexture?.left, a.blockTexture?.right]) === JSON.stringify([b.blockTexture?.top, b.blockTexture?.left, b.blockTexture?.right])
++
++const liveTextures = new WeakMap<object, LiveTexture>()
++
++/**
++ * An icon resolved again at each game tick while shown (one per stack object: the slot's item as the game client has it),
++ * its listeners told only when its texture changes.
++ */
++export const liveItemTexture = (stack: object, resolve: () => ItemTextures): LiveTexture => {
++  const existing = liveTextures.get(stack)
++  if (existing) return existing
++  let current = resolve()
++  const listeners = new Set<() => void>()
++  let stop: (() => void) | undefined
++  const refresh = () => {
++    const next = resolve()
++    if (sameTextures(next, current)) return
++    current = next
++    for (const listener of listeners) listener()
++  }
++  const live: LiveTexture = {
++    get: () => current,
++    subscribe (onChange) {
++      if (!stop) {
++        refresh()
++        stop = onItemModelTick(refresh)
++      }
++      listeners.add(onChange)
++      return () => {
++        listeners.delete(onChange)
++        if (!listeners.size) {
++          stop?.()
++          stop = undefined
++        }
++      }
++    },
++  }
++  liveTextures.set(stack, live)
++  return live
++}
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index 41a8b2c..b05fe4a 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -3,11 +3,14 @@ import { flat } from '@xmcl/text-component'
+ import PItem from 'prismarine-item'
+ import type { Item } from 'prismarine-item'
+ import { renderSlot } from 'minecraft-renderer/src/three/renderSlot'
+-import { getItemLoreLines, getItemModelName, getItemNameRaw, RenderItem } from '../../mineflayer/items'
++import { getItemModelResolved } from 'minecraft-renderer/src/lib/items'
++import { getItemDrawing, getItemModelLayers, hasTrimLayer } from 'minecraft-renderer/src/lib/itemIcon'
++import { getItemLoreLines, getItemNameRaw, RenderItem } from '../../mineflayer/items'
+ import { formatMessage } from '../../chatUtils'
+ import { inventoryBundledConfig } from './inventoryTexturesConfig'
+ import { options } from '../../optionsStorage'
+ import { getItemTooltipDetails } from './itemComponents'
++import { changesWhileShown, itemGlintTexture, liveItemTexture } from './itemIconLook'
+ 
+ // ----- Atlas sprite extraction (for item textures with resource pack support) -----
+ 
+@@ -95,22 +98,34 @@ export function resolveItemTextures (item: {
+   name: string
+   nbt?: any
+   components?: any[]
+-}): { texture?: string; blockTexture?: BlockTextureRender } {
++}): { texture?: string; blockTexture?: BlockTextureRender; live?: boolean } {
+   if (!appViewer?.resourcesManager?.currentResources) return {}
+   try {
+-    const modelName = getItemModelName(
+-      { name: item.name, nbt: item.nbt ?? null, components: item.components },
++    // (Orthros) the model as the game picks it for this stack and its holder (the item model properties: a compass, a
++    // clock, a loaded crossbow… — the stack object itself, so the held ones are known), its tints, whether it changes
++    const resources = appViewer.resourcesManager.currentResources
++    const { model: modelName, tints, watch } = getItemModelResolved(
++      item as any,
+       { 'minecraft:display_context': 'gui' },
+       appViewer.resourcesManager,
+       appViewer.playerState.reactive
+     )
++    // (Orthros) a stack whose colours are its own (a potion, dyed leather, a firework star) or an armour trim: its layers
++    const drawing = getItemDrawing(resources, modelName, tints, item)
++    // (an icon that changes while shown, or a trim whose palettes still load, is resolved again each tick)
++    const live = changesWhileShown(watch) || (!drawing && hasTrimLayer(getItemModelLayers(resources, modelName)))
++    if (drawing) {
++      const cacheKey = `drawing:${drawing.key}`
++      if (!spriteCache.has(cacheKey)) spriteCache.set(cacheKey, (drawing.canvas as HTMLCanvasElement).toDataURL())
++      return { texture: spriteCache.get(cacheKey), live }
++    }
+     const slotProps = renderSlot({ modelName, originalItemName: item.name }, appViewer.resourcesManager)
+     if (slotProps.blockData) {
+       const blockTexture = buildBlockTexture(slotProps.blockData as Record<string, { slice: number[] } | undefined>)
+-      if (blockTexture) return { blockTexture }
++      if (blockTexture) return { blockTexture, live }
+     } else if (slotProps.slice) {
+       const texture = extractSpriteDataUrl(slotProps.texture, slotProps.slice)
+-      if (texture) return { texture }
++      if (texture) return { texture, live }
+     }
+     return {}
+   } catch {
+@@ -127,6 +142,7 @@ export function enrichItemStack (item: ItemStack & { name?: string; nbt?: any; c
+   const resolved = resolveItemTextures({ name: item.name, nbt: item.nbt, components: (item as any).components })
+   if (resolved.texture !== undefined) item.texture = resolved.texture
+   if (resolved.blockTexture !== undefined) item.blockTexture = resolved.blockTexture
++  item.glint ??= itemGlintTexture(item as any)
+ }
+ 
+ /**
+@@ -143,6 +159,7 @@ export function enrichItemStackLazily (item: ItemStack & { name?: string; nbt?:
+   }
+   Object.defineProperty(item, 'texture', { get: () => resolve().texture, configurable: true, enumerable: true })
+   Object.defineProperty(item, 'blockTexture', { get: () => resolve().blockTexture, configurable: true, enumerable: true })
++  item.glint ??= itemGlintTexture(item as any)
+ }
+ 
+ // ----- Item mapper – enriches raw bot slots with textures and display info -----
+@@ -157,11 +174,9 @@ export function buildItemMapper (version: string) {
+       if (raw.nbt) (slot as any).nbt = raw.nbt
+       if (raw.components) (slot as any).components = raw.components
+ 
+-      const { texture, blockTexture } = resolveItemTextures({
+-        name: slot.name,
+-        nbt: (slot as any).nbt,
+-        components: raw.components,
+-      })
++      // (Orthros) the stack object as the game client has it (the held ones are known by it: a drawn bow, a cast rod)
++      const stack = (raw as any).name ? raw as typeof raw & { name: string } : { name: slot.name, nbt: (slot as any).nbt, components: raw.components }
++      const { texture, blockTexture, live } = resolveItemTextures(stack)
+ 
+       const nameRaw = getItemNameRaw(slot, appViewer.resourcesManager)
+       const displayName = nameRaw
+@@ -175,6 +190,9 @@ export function buildItemMapper (version: string) {
+         lore: getItemLoreLines(slot),
+         texture,
+         blockTexture,
++        // (Orthros) the enchantment glint, an icon that changes while shown (itemIconLook.ts)
++        glint: itemGlintTexture(stack as any),
++        liveTexture: live ? liveItemTexture(stack, () => resolveItemTextures(stack)) : undefined,
+         // (durability, enchantments, rarity… from the item's components as the bot has them — the server's enchantment
+         // registry —, its type's durability the default)
+         ...getItemTooltipDetails(raw as any, slot, {

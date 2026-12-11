@@ -4920,7 +4920,44 @@ no account of the game's publisher — single player (a signed-in player's priva
   an Efficiency V pickaxe digs stone in 100 ms (300 without, 7.5 s by hand with an Aqua Affinity helmet), a real dig in
   survival with both completes, the damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above (a book's curse
   given last listed first, a book's enchantments with `showInTooltip` false and an Unbreakable false left out). Not
-  done: the enchantment glint, the attribute modifiers' tooltip lines ("When in Main Hand: …").
+  done: the attribute modifiers' tooltip lines ("When in Main Hand: …").
+  Items' looks (`src-patches/0025-icon-glint-tints.patch`, 2026-12-11), one implementation for the inventory's icons
+  and the items drawn in the world, in minecraft-renderer's patch: the **enchantment glint** (`lib/itemLook.ts`
+  `hasGlint`: `ItemStack.hasFoil` — the `enchantment_glint_override` component, else a non-empty `enchantments`; the
+  default-glint items of the 26.1 server's item components report, unless the patch removes the override) drawn as the
+  game's glint pipeline (`three/glint.ts`): the same geometry again with `enchanted_glint_item.png` (worn armour:
+  `enchanted_glint_armor.png`), its coordinates moved by `TextureTransform.setupGlintTexturing` (one texture in x every
+  27.5 s and in y every 7.5 s at the default Glint Speed 0.5, turned 10°, scale 8 over item atlas coordinates — a 16-pixel sprite of a
+  1024-pixel atlas: 0.125 of it per item —, 0.16 over an armour texture), its colour times Glint Strength (0.75) added
+  squared (blend SRC_COLOR, ONE) only where the item is: on held, dropped and framed items and on
+  each layer of worn armour (one shader for the session, a mask per object); in the inventory, the hotbar and the
+  cursor, minecraft-inventory's `ItemCanvas` draws the same texture (squared and dimmed once by the client,
+  `src/react/inventory/itemIconLook.ts`) over the icon, masked by it, added (`mix-blend-mode: plus-lighter`), turned
+  and scrolling in phase with every other glint. **Per-stack tints** (`lib/itemLook.ts` `stackTintColor`, the item
+  model's tint sources: `potion_contents` — its custom colour, else its potion's and custom effects' colours weighted
+  by amplifier + 1, as `PotionContents.getColorOptional`, from the 26.1 registries' potion and mob effect ids and
+  `MobEffects`' colours —, `dyed_color`, `firework_explosion`, `map_color`, `custom_model_data`; the NBT before 1.20.5)
+  and armour trims (the paletted permutations the game makes at load: `trims/items/*_trim` with
+  `color_palettes/<material>`, from mc-assets' files): `lib/itemIcon.ts` draws the model's layers multiplied by their
+  tints — the inventory's icon when the stack's colours are its own (a healing potion red, dyed leather, a firework
+  star, a trim), every 3D item with more than one layer or a tint (a held potion is its bottle and its colour), worn
+  leather in its `dyed_color` (else the game's undyed #a06540). **Item model properties** (`lib/itemModelProperties.ts`,
+  read by mc-assets' item definitions through a patch: a property given as a function of the model node reading it):
+  the compass toward the level's spawn (`set_default_spawn_position`'s global position), a lodestone or the last death
+  location, spinning elsewhere, its needle wobbling as `CompassAngleState`; the clock from the sun's angle in the
+  overworld, spinning elsewhere (`Time`); `charge_type` and `crossbow/pull` (use ticks over 1.25 s less Quick
+  Charge's 0.25 s a level); `fishing_rod/cast` (the player's bobber); `broken`, `damaged`, `damage`, `count`,
+  `has_component`, `trim_material` (the server's `trim_material` registry), `block_state`, `custom_model_data`,
+  `local_time`, `main_hand`; `using_item` and `use_duration` by the stack's hand, so the hotbar's bow is drawn while
+  drawn, as the game's. The client mirrors what they read each tick (`src/mineflayer/itemModelContext.ts`, into the
+  renderer's player state, not tracked), and an icon whose model reads one that changes is drawn again when it changes
+  (`ItemStack.liveTexture`). Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (items given with
+  components): the glint on the enchanted sword and book only, moving (the potion's icon still), in the hotbar and the
+  inventory; the healing potion red, the leather cap blue, the firework star purple, the iron chestplate's gold trim;
+  the compass turning with the player, the clock from noon to midnight; the held sword's pixels moving with its glint;
+  the armour stand's blue cap; unit test `src/react/inventory/itemIconLook.test.ts`. Not done: the glint on elytras
+  and shields, an item frame's or a dropped compass pointing from its own place (they use the player's), the fog's fade
+  of the glint, the trims on worn armour.
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
