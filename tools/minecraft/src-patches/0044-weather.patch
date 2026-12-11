@@ -2843,10 +2843,10 @@ index 0000000..960cfd2
 +})
 diff --git a/src/mineflayer/weather.ts b/src/mineflayer/weather.ts
 new file mode 100644
-index 0000000..8a91781
+index 0000000..49f6b2a
 --- /dev/null
 +++ b/src/mineflayer/weather.ts
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,413 @@
 +import PrismarineBlock from 'prismarine-block'
 +import {
 +  JavaRandom,
@@ -2858,6 +2858,7 @@ index 0000000..8a91781
 +  rainParticleAttempts
 +} from 'minecraft-renderer/src/lib/weather'
 +import { biomePrecipitationAt, type ClimateBiome } from 'minecraft-renderer/src/lib/biomeClimate'
++import { Vec3 } from 'vec3'
 +import { miscUiState } from '../globalState'
 +import { options } from '../optionsStorage'
 +
@@ -3102,7 +3103,8 @@ index 0000000..8a91781
 + * its fluid (FluidState.getHeight: full under the same fluid, else its amount / 9); smoke on lava, magma and a lit campfire.
 + */
 +function splash (pos: { x: number, y: number, z: number }, u: number, v: number): { y: number, smoke: boolean } {
-+  const block: any = bot.world.getBlock(pos as any)
++  // (a Vec3: prismarine-world's getBlock floors it)
++  const block: any = bot.world.getBlock(new Vec3(pos.x, pos.y, pos.z))
 +  const name: string = block?.name ?? 'air'
 +  let top = 0
 +  for (const [x0, , z0, x1, y1, z1] of (block?.shapes ?? []) as number[][]) {
@@ -3110,7 +3112,7 @@ index 0000000..8a91781
 +  }
 +  const properties = block?.getProperties?.() ?? {}
 +  if (FLUID_NAMES.has(name)) {
-+    const above: any = bot.world.getBlock({ ...pos, y: pos.y + 1 } as any)
++    const above: any = bot.world.getBlock(new Vec3(pos.x, pos.y + 1, pos.z))
 +    const level = Number(properties.level) || 0
 +    top = Math.max(top, above?.name === name ? 1 : (level >= 8 ? 8 : 8 - level) / 9)
 +  }

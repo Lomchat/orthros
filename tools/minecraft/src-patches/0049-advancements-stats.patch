@@ -1324,10 +1324,10 @@ index 0000000..301fdd3
 +}
 diff --git a/src/react/Toasts.tsx b/src/react/Toasts.tsx
 new file mode 100644
-index 0000000..bfe6c15
+index 0000000..c56af76
 --- /dev/null
 +++ b/src/react/Toasts.tsx
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,239 @@
 +// The game's toasts (ToastManager, Toast, AdvancementToast): cards sliding in at the top right of the screen, over the
 +// game and its screens (none while the interface is hidden, F1). Five slots of 32 pixels; a toast waits for a free slot.
 +// Each slides in and out in 600 ms (the square of the time), with ui.toast.in and ui.toast.out (one such sound per
@@ -1409,8 +1409,9 @@ index 0000000..bfe6c15
 +
 +const playUiSound = (sound: string) => {
 +  try {
-+    // (a sound of the interface: not at a place in the world — botSoundSystem plays it as the client's own)
-+    (bot as any)?.emit('soundEffectHeard', sound, undefined, 1, 1)
++    // (a sound of the interface: not at a place in the world — botSoundSystem plays it as the client's own —, on the
++    // UI source: ToastManager, Toast$Visibility.playSound, SimpleSoundInstance.forUI)
++    (bot as any)?.emit('soundEffectHeard', sound, undefined, 1, 1, 'ui')
 +  } catch {}
 +}
 +

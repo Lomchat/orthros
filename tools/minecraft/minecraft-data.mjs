@@ -77,6 +77,15 @@ export const FIXES = {
     listed.true = 'bool';
     return protocol;
   },
+  // ServerboundSpectatorActionPacket (26.3): its entity is ByteBufCodecs.OPTIONAL_VAR_INT, one varint — 0 for none, else
+  // the id + 1 —, as 26.2's data has it (`optvarint`, a plain varint: its writer adds the 1); the data had an option
+  // (a boolean, then a varint), and the server's PacketDecoder disconnects on the byte left over
+  'spectator-action-optvarint': (protocol) => {
+    const entity = packetType(protocol, 'play', 'toServer', 'spectator_action')[1].find((f) => f.name === 'entityId');
+    if (!entity) throw new Error('spectator_action: no entityId');
+    entity.type = 'optvarint';
+    return protocol;
+  },
 };
 // (minecraft-data PR #1354: from 26.3 ClientboundAnimatePacket keeps wake up, critical hit and magic critical hit, as 0,
 // 1 and 2 — 2, 4 and 5 before —, the arm swings in ClientboundSwingAnimationPacket)

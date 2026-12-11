@@ -130,7 +130,7 @@ try {
   await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
   await frame.getByText('Dans ce navigateur').waitFor({ timeout: 30000 });
   await page.waitForTimeout(3000);
-  const listKept = !await creation.isVisible() && await frame.getByText('Tes mondes (Orthros)').isVisible();
+  const listKept = !await creation.isVisible() && await frame.getByText(/^(Tes|Vos) mondes \(Orthros\)$/).isVisible();
   await frame.getByText('Dans ce navigateur').click();
   await page.waitForTimeout(3000);
   const browserTabKept = await frame.getByText(/^(Select Saved World|Choix du monde)$/).isVisible();

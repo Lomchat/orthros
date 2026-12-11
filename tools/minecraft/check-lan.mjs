@@ -43,7 +43,7 @@ try {
   const host = await open(hostName, 'en-US');
   await host.frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
   await host.frame.getByText('World Type: default').click({ timeout: 60000 });
-  await host.frame.getByText('Create', { exact: true }).click();
+  await host.frame.getByText(/^Create( New World)?$/).click();
   await spawned(host);
   step('host in its world');
   await host.page.waitForTimeout(3000);

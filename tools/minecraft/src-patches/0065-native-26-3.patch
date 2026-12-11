@@ -7,7 +7,7 @@ index 2b427e3..c9cb63c 100644
        "prismarine-block": "github:zardoy/prismarine-block#next-era",
        "prismarine-world": "github:zardoy/prismarine-world#next-era",
 -      "minecraft-data": "3.117.0",
-+      "minecraft-data": "file:vendor/minecraft-data-3.117.0-orthros.1.tgz",
++      "minecraft-data": "file:vendor/minecraft-data-3.117.0-orthros.2.tgz",
        "prismarine-provider-anvil": "github:zardoy/prismarine-provider-anvil#everything",
        "prismarine-physics": "github:zardoy/prismarine-physics",
        "minecraft-protocol": "github:PrismarineJS/node-minecraft-protocol#master",
@@ -20,7 +20,7 @@ index 43e139f..eae7d2d 100644
    prismarine-block: github:zardoy/prismarine-block#next-era
    prismarine-world: github:zardoy/prismarine-world#next-era
 -  minecraft-data: 3.117.0
-+  minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++  minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
    prismarine-provider-anvil: github:zardoy/prismarine-provider-anvil#everything
    prismarine-physics: github:zardoy/prismarine-physics
    minecraft-protocol: github:PrismarineJS/node-minecraft-protocol#master
@@ -30,8 +30,8 @@ index 43e139f..eae7d2d 100644
        minecraft-data:
 -        specifier: 3.117.0
 -        version: 3.117.0
-+        specifier: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
-+        version: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++        specifier: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++        version: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        minecraft-inventory:
          specifier: ^0.1.47
          version: 0.1.47(@xmcl/text-component@2.1.3)(mc-assets@0.2.91)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -40,7 +40,7 @@ index 43e139f..eae7d2d 100644
        minecraft-renderer:
          specifier: ^0.1.157
 -        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@3.117.0)(react@18.3.1)(three@0.184.0)
-+        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz)(react@18.3.1)(three@0.184.0)
++        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(react@18.3.1)(three@0.184.0)
        mineflayer-item-map-downloader:
          specifier: github:zardoy/mineflayer-item-map-downloader
          version: https://codeload.github.com/zardoy/mineflayer-item-map-downloader/tar.gz/a8d210ecdcf78dd082fa149a96e1612cc9747824(patch_hash=a731ebbace2d8790c973ab3a5ba33494a6e9658533a9710dd8ba36f86db061ad)(encoding@0.1.13)
@@ -62,9 +62,9 @@ index 43e139f..eae7d2d 100644
  
 -  minecraft-data@3.117.0:
 -    resolution: {integrity: sha512-glKv0EEmVwKvJwdNAKAal2P7gi/nijU9rEMp8gJmqYYRVswS6hA0q9566lcGHH07Ocmpqw5bMRbARC25pR13gA==}
-+  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz:
-+    resolution: {integrity: sha512-bFLJ/hs6NNcGohQoVetmybYUlk6ECPns4V1fd6SVafjngchj1fmkf2Z5mmjzHb6JuBiM8CVd76jL8TWKa6L2LA==, tarball: file:vendor/minecraft-data-3.117.0-orthros.1.tgz}
-+    version: 3.117.0-orthros.1
++  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz:
++    resolution: {integrity: sha512-wj1NyIimNTtsmRy/z51evdxTC8PwVD/0bocoAf0OMt4jRQrTZoEcXWF3GYyC3+cRfxJYSFIOR4JeG65idTqALw==, tarball: file:vendor/minecraft-data-3.117.0-orthros.2.tgz}
++    version: 3.117.0-orthros.2
  
    minecraft-folder-path@1.2.0:
      resolution: {integrity: sha512-qaUSbKWoOsH9brn0JQuBhxNAzTDMwrOXorwuRxdJKKKDYvZhtml+6GVCUrY5HRiEsieBEjCUnhVpDuQiKsiFaw==}
@@ -98,7 +98,7 @@ index 43e139f..eae7d2d 100644
      dependencies:
        '@nxg-org/mineflayer-util-plugin': 1.9.4(vec3@0.1.10)
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        mineflayer: https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(encoding@0.1.13)
        prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
        prismarine-item: 1.18.0
@@ -108,8 +108,8 @@ index 43e139f..eae7d2d 100644
        long: 5.3.1
 -      mc-bridge: 0.1.3(minecraft-data@3.117.0)
 -      minecraft-data: 3.117.0
-+      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz)
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
        minecraft-worldgen: 0.1.7
        mkdirp: 2.1.6
@@ -118,7 +118,7 @@ index 43e139f..eae7d2d 100644
        flatmap: 0.0.3
        long: 5.3.1
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
        mkdirp: 2.1.6
        node-gzip: 1.1.2
@@ -127,7 +127,7 @@ index 43e139f..eae7d2d 100644
    diamond-square@https://codeload.github.com/zardoy/diamond-square/tar.gz/cfaad2d1d5909fdfa63c8cc7bc05fb5e87782d71:
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        prismarine-chunk: https://codeload.github.com/zardoy/prismarine-chunk/tar.gz/136e6db9bef0ef7bafc3a7cd37b17cce12d4c826
        prismarine-registry: 1.12.0
        random-seed: 0.3.0
@@ -136,10 +136,10 @@ index 43e139f..eae7d2d 100644
        zod: 3.24.2
  
 -  mc-bridge@0.1.3(minecraft-data@3.117.0):
-+  mc-bridge@0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz):
++  mc-bridge@0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz):
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
  
    mcraft-fun-mineflayer@0.1.23(encoding@0.1.13)(mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(encoding@0.1.13)):
      dependencies:
@@ -148,7 +148,7 @@ index 43e139f..eae7d2d 100644
    min-indent@1.0.1: {}
  
 -  minecraft-data@3.117.0: {}
-+  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz: {}
++  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz: {}
  
    minecraft-folder-path@1.2.0: {}
  
@@ -157,7 +157,7 @@ index 43e139f..eae7d2d 100644
        endian-toggle: 0.0.0
        lodash.merge: 4.6.2
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        minecraft-folder-path: 1.2.0
        node-fetch: 2.7.0(encoding@0.1.13)
        node-rsa: 0.4.2
@@ -166,7 +166,7 @@ index 43e139f..eae7d2d 100644
        - supports-color
  
 -  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@3.117.0)(react@18.3.1)(three@0.184.0):
-+  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz)(react@18.3.1)(three@0.184.0):
++  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(react@18.3.1)(three@0.184.0):
      dependencies:
        '@tweenjs/tween.js': 20.0.3
        '@types/events': 3.0.3
@@ -174,7 +174,7 @@ index 43e139f..eae7d2d 100644
        deepslate: 0.24.0
        events: 3.3.0
 -      mc-bridge: 0.1.3(minecraft-data@3.117.0)
-+      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz)
++      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)
        mineflayer-mouse: 0.1.28
        prismarine-chat: 1.13.0
        prismarine-nbt: 2.8.0
@@ -183,7 +183,7 @@ index 43e139f..eae7d2d 100644
        contro-max: 0.1.12(typescript@5.5.4)
        mc-assets: 0.2.91
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
      transitivePeerDependencies:
        - '@types/react'
        - react
@@ -192,11 +192,11 @@ index 43e139f..eae7d2d 100644
      dependencies:
        '@nxg-org/mineflayer-physics-util': https://codeload.github.com/zardoy/mineflayer-physics-utils/tar.gz/1e85cac18755db32c3f7e58af76bd200f0907048(vec3@0.1.10)
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
        mojangson: 2.0.4
 -      prismarine-biome: 1.3.0(minecraft-data@3.117.0)(prismarine-registry@1.11.0)
-+      prismarine-biome: 1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz)(prismarine-registry@1.11.0)
++      prismarine-biome: 1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(prismarine-registry@1.11.0)
        prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
        prismarine-chat: 1.11.0
        prismarine-chunk: https://codeload.github.com/zardoy/prismarine-chunk/tar.gz/136e6db9bef0ef7bafc3a7cd37b17cce12d4c826
@@ -205,10 +205,10 @@ index 43e139f..eae7d2d 100644
        - supports-color
  
 -  prismarine-biome@1.3.0(minecraft-data@3.117.0)(prismarine-registry@1.11.0):
-+  prismarine-biome@1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.1.tgz)(prismarine-registry@1.11.0):
++  prismarine-biome@1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(prismarine-registry@1.11.0):
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        prismarine-registry: 1.11.0
  
    prismarine-biome@1.4.0(prismarine-registry@1.12.0):
@@ -217,7 +217,7 @@ index 43e139f..eae7d2d 100644
    prismarine-block@https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad:
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        prismarine-biome: 1.4.0(prismarine-registry@1.12.0)
        prismarine-chat: 1.13.0
        prismarine-item: 1.18.0
@@ -244,7 +244,7 @@ index 43e139f..eae7d2d 100644
    prismarine-physics@https://codeload.github.com/zardoy/prismarine-physics/tar.gz/353e25b800149393f40539ec381218be44cbb03b:
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        prismarine-nbt: 2.8.0
        vec3: 0.1.10
  
@@ -253,7 +253,7 @@ index 43e139f..eae7d2d 100644
    prismarine-registry@1.11.0:
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
        prismarine-nbt: 2.8.0
      transitivePeerDependencies:
@@ -262,7 +262,7 @@ index 43e139f..eae7d2d 100644
    prismarine-registry@1.12.0:
      dependencies:
 -      minecraft-data: 3.117.0
-+      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.1.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
        prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
        prismarine-nbt: 2.8.0
      transitivePeerDependencies:
@@ -2198,7 +2198,7 @@ index 0000000..1a55736
 +export const playerActionId = (action: keyof typeof BEFORE_26_3) =>
 +  BEFORE_26_3[action] + (bot.supportFeature('playerActionHasChangeDestroyDirection' as any) ? 1 : 0)
 diff --git a/src/mineflayer/spectatorMenu.test.ts b/src/mineflayer/spectatorMenu.test.ts
-index c6baa8d..9683e63 100644
+index c6baa8d..d8f31db 100644
 --- a/src/mineflayer/spectatorMenu.test.ts
 +++ b/src/mineflayer/spectatorMenu.test.ts
 @@ -73,7 +73,7 @@ test('the spectator menu as vanilla: a key opens it, selects, uses; pages of 7 t
@@ -2214,16 +2214,16 @@ index c6baa8d..9683e63 100644
    bot.game.gameMode = 'survival'
    bot.attack({ id: 43 })
    expect(bot.attacked).toEqual([{ id: 43 }])
-+  // (26.2+: spectator_action)
++  // (26.2+: spectator_action, its entity an OPTIONAL_VAR_INT: the id + 1)
 +  const newer = makeBot({}, ['attackUsesOwnPacket'])
 +  newer.bot.version = '26.3'
 +  newer.bot.attack({ id: 45 })
-+  expect(newer.written).toEqual([['spectator_action', { entityId: 45 }]])
++  expect(newer.written).toEqual([['spectator_action', { entityId: 46 }]])
    // (before 26.1 the attack packet: those servers set the camera on it from a spectator)
    const old = makeBot({}, [])
    old.bot.attack({ id: 44 })
 diff --git a/src/mineflayer/spectatorMenu.ts b/src/mineflayer/spectatorMenu.ts
-index 81d400d..0db80bc 100644
+index 81d400d..394f6e3 100644
 --- a/src/mineflayer/spectatorMenu.ts
 +++ b/src/mineflayer/spectatorMenu.ts
 @@ -1,6 +1,7 @@
@@ -2234,18 +2234,21 @@ index 81d400d..0db80bc 100644
  import { installLocalServerSpectator } from './spectatorLocalServer'
  
  /**
-@@ -8,8 +9,8 @@ import { installLocalServerSpectator } from './spectatorLocalServer'
+@@ -8,9 +9,10 @@ import { installLocalServerSpectator } from './spectatorLocalServer'
   * TeleportToPlayerMenuCategory, TeleportToTeamMenuCategory): the spectator menu in place of the hotbar — a hotbar key or
   * the middle mouse button opens it, a hotbar key selects a slot and the same key again uses it, the wheel moves the
   * selection, the middle button uses the selected slot; it hides 5 s after the last selection (fading over the last 2 s:
 - * SpectatorHotbar.tsx) —, and a click on an entity, which views the game through it (26.1+: ServerboundSpectateEntityPacket;
 - * before, the attack packet, which those versions' servers take as that from a spectator). The sneak key gives the view back
-+ * SpectatorHotbar.tsx) —, and a click on an entity, which views the game through it (26.1: ServerboundSpectateEntityPacket,
-+ * 26.2+: ServerboundSpectatorActionPacket; before, the attack packet, which those versions' servers take as that from a spectator). The sneak key gives the view back
-  * (the server's, from the player's input). With the menu closed, the wheel sets the flying speed (spectatorFlySpeed.ts).
+- * (the server's, from the player's input). With the menu closed, the wheel sets the flying speed (spectatorFlySpeed.ts).
++ * SpectatorHotbar.tsx) —, and a click on an entity, which views the game through it (26.1:
++ * ServerboundSpectateEntityPacket, 26.2+: ServerboundSpectatorActionPacket; before, the attack packet, which those
++ * versions' servers take as that from a spectator). The sneak key gives the view back (the server's, from the player's
++ * input). With the menu closed, the wheel sets the flying speed (spectatorFlySpeed.ts).
   */
  
-@@ -267,11 +268,13 @@ export const spectatorMiddleClick = () => {
+ /** a text of the menu: the game's text of a key (in the player's language), a literal, or a text component */
+@@ -267,11 +269,15 @@ export const spectatorMiddleClick = () => {
  // ---------------------------------------------------------------- the bot
  const spectatorPlugin = (bot: Bot) => {
    // vanilla's click on an entity in spectator mode: 26.1's own packet (the server refuses an attack from a spectator,
@@ -2256,7 +2259,9 @@ index 81d400d..0db80bc 100644
    bot.attack = ((target: Entity, swing?: boolean) => {
      if (bot.game?.gameMode === 'spectator' && bot.supportFeature('attackUsesOwnPacket' as any)) {
 -      bot._client.write('spectate_entity', { entityId: target.id })
-+      if (bot.version && versionToNumber(bot.version) >= versionToNumber('26.2')) bot._client.write('spectator_action', { entityId: target.id })
++      // (spectator_action's entity is ByteBufCodecs.OPTIONAL_VAR_INT: 0 for none, else the id + 1 — minecraft-data's
++      // optvarint, a plain varint)
++      if (bot.version && versionToNumber(bot.version) >= versionToNumber('26.2')) bot._client.write('spectator_action', { entityId: target.id + 1 })
 +      else bot._client.write('spectate_entity', { entityId: target.id })
        return
      }

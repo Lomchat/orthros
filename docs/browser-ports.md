@@ -38,7 +38,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, entity models' and biome colours' jars — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips), `StatsRegistry.java` (the statistics' tables), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
-| `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.1.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
+| `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
 
 The engines stay out of Git like the games: the repository is public, the engine, wrapper and SDK-derived modules
 carry their own licenses (notices below), and the browser game modules were recovered from a deployed build whose
@@ -4667,12 +4667,14 @@ no account of the game's publisher — single player (a signed-in player's priva
     pull requests' commit (#1300, #1301, #1345, #1348: `lock.json` `minecraftData`, each file by its SHA-256), their
     `dataPaths` entries and the features 26.3 needs (`playerActionHasChangeDestroyDirection`, `swingUsesPunchPacket`,
     `teleportConfirmHasPosition`, and Orthros' `animateWithoutSwings`: #1354), the player list's action order and
-    `listed` field fixed (#1350, #1353), packed the same bytes every time (`3.117.0-orthros.1`, its SHA-256 in the
-    lock). `minecraft-data.mjs check <version> --reports <dir> --base-reports <dir>` compares it with the vanilla
-    server's reports (`minecraft-data.mjs reports <server jar> <dir>`: its data generator): every block and state, item,
-    entity, sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical
-    (2026-12-11). The client's `package.json` overrides minecraft-data with `file:vendor/<it>` (the lockfile's integrity
-    its sha512): `lib.sh mc_minecraft_data` puts it in the build tree's `vendor/` from `data/engines/src/` (where
+    `listed` field fixed (#1350, #1353), 26.3's `spectator_action` entity an `optvarint` as 26.2's (the game's
+    `OPTIONAL_VAR_INT`: 0 for none, else the id + 1; the data had an option, a boolean then a varint, and the server
+    disconnects on the byte left over), packed the same bytes every time (`3.117.0-orthros.2`, its SHA-256 in the lock).
+    `minecraft-data.mjs check <version> --reports <dir> --base-reports <dir>` compares it with the vanilla server's
+    reports (`minecraft-data.mjs reports <server jar> <dir>`: its data generator): every block and state, item, entity,
+    sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical (2026-12-11).
+    The client's `package.json` overrides minecraft-data with `file:vendor/<it>` (the lockfile's integrity its sha512):
+    `lib.sh mc_minecraft_data` puts it in the build tree's `vendor/` from `data/engines/src/` (where
     `install-engine.mjs` keeps it), else the builds' cache, else builds it. Its 26.2 and 26.3 add 0.3 MB to the client's
     version data (`mc-data.*.js`, 3.2 → 3.5 MB).
   - **Protocol** (the libraries' dependency patches, each read in the 26.3 server's classes): minecraft-protocol
@@ -4688,13 +4690,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     speeds; the bed's 26.2 bounce for a 26.2+ client.
   - **The other r5 packages on 26.3** (the integration's adaptation, in this patch; each version gate keeps 26.1 and
     older as they were): the attack's swing each tick of a dig is the punch (`continueAttack`), a spectator's click on
-    an entity `spectator_action` (from 26.2), the critical hits' particles at 26.3's animation ids (1 and 2), the
-    server's particles with their speed per axis and their spread (`randomizationType`), the on-ground flag of stepped
-    entity moves (a bee's wings), the advancements' positions (`x`, `y`), an explosion's sound only when its packet asks
-    for it (`playSound`), and the Statistics screen's ids (26.2's are 26.1's; 26.3 adds `sleep_in_straw_bed`). Not
-    adapted: the other tables generated from 26.1.2 (block sounds, pick items, compostables, item tooltips, the command
-    arguments' parsers) lack 26.3's new blocks, items and parsers, which take their defaults (upstream's sound guess then
-    stone's, the item's own name, no prediction, a word).
+    an entity `spectator_action` (from 26.2, with the entity's id + 1), the critical hits' particles at 26.3's animation
+    ids (1 and 2), the server's particles with their speed per axis and their spread (`randomizationType`), the
+    on-ground flag of stepped entity moves (a bee's wings), the advancements' positions (`x`, `y`), an explosion's sound
+    only when its packet asks for it (`playSound`), and the Statistics screen's ids (26.2's are 26.1's; 26.3 adds
+    `sleep_in_straw_bed`). Not adapted: the other tables generated from 26.1.2 (block sounds, pick items, compostables,
+    item tooltips, the command arguments' parsers) lack 26.3's new blocks, items and parsers, which take their defaults
+    (upstream's sound guess then stone's, the item's own name, no prediction, a word).
   - **Entity models** (`entity-models.mjs`: their layers from the 26.3 client jar; the renderer's patch): the sulfur
     cube as `SulfurCubeRenderer` draws it — its inner cube under the translucent outer one, the small model for a baby,
     its size, and the block it holds (its body slot) in place of the inner cube —, and the cushion in its colour
@@ -4963,19 +4965,20 @@ no account of the game's publisher — single player (a signed-in player's priva
   language (`spectatorMenu.*`); shown 3 s after the last selection, then fading out over 2 s while it slides down, as
   vanilla's. A player is teleported to with `spectate` (the menu stays open, as the game's). With the menu closed, the
   wheel sets the flying speed ("The player's movement"). A click on an entity views through it: 26.1 sends
-  `spectate_entity`, 26.2 and later `spectator_action` (the server refuses an attack from a spectator), older versions
-  the attack, which their servers take so; no swing. The sneak key gives the view back (the server's, from the input's
-  shift). The camera packet now follows an entity: the client read its own entity from `bot.player`, which mineflayer
-  leaves unset for the player itself since 1.19.3 (the handler threw). Space Squid (single player for guests) does the
-  server's side: a spectator hits nothing, a click views through the entity (the player kept within 16 blocks of it, its
-  chunks sent), sneaking, the entity gone or another game mode give the view back, `spectate` teleports. Unit tests:
-  `spectatorMenu.test.ts` (keys, pages, wheel, middle button, the `spectate`, `spectate_entity` and `spectator_action`
-  packets). Browser check of the dev build on a scratch vanilla 26.1.2 server with a second player in a team: the menu
-  opens, selects and teleports (0.5, -58, 0.5 → the player's 40.5, -60, 40.5), Close, middle button, wheel to Teleport
-  to Team Member and its team page, the wheel's flying speed with the menu closed (0.05 → 0.055), a click on a pig gives
-  the server's camera on it and sneaking gives it back; no request outside the site. Space Squid's side by a Node run of
-  the tree's Space Squid (camera on a pig without harm, back on sneaking, a hit again in survival). Not done: touch
-  screens and gamepads (vanilla has neither for it), a resource pack's spectator sprites (the bundled ones are drawn).
+  `spectate_entity`, 26.2 and later `spectator_action` with the entity's id + 1 (an `OPTIONAL_VAR_INT`, where 0 is none;
+  the server refuses an attack from a spectator), older versions the attack, which their servers take so; no swing. The
+  sneak key gives the view back (the server's, from the input's shift). The camera packet now follows an entity: the
+  client read its own entity from `bot.player`, which mineflayer leaves unset for the player itself since 1.19.3 (the
+  handler threw). Space Squid (single player for guests) does the server's side: a spectator hits nothing, a click views
+  through the entity (the player kept within 16 blocks of it, its chunks sent), sneaking, the entity gone or another
+  game mode give the view back, `spectate` teleports. Unit tests: `spectatorMenu.test.ts` (keys, pages, wheel, middle
+  button, the `spectate`, `spectate_entity` and `spectator_action` packets). Browser check of the dev build on a scratch
+  vanilla 26.1.2 server with a second player in a team: the menu opens, selects and teleports (0.5, -58, 0.5 → the
+  player's 40.5, -60, 40.5), Close, middle button, wheel to Teleport to Team Member and its team page, the wheel's
+  flying speed with the menu closed (0.05 → 0.055), a click on a pig gives the server's camera on it and sneaking gives
+  it back; no request outside the site. Space Squid's side by a Node run of the tree's Space Squid (camera on a pig
+  without harm, back on sneaking, a hit again in survival). Not done: touch screens and gamepads (vanilla has neither
+  for it), a resource pack's spectator sprites (the bundled ones are drawn).
 - **Sneak, sprint and Shift out of a vehicle** reach the server as the game sends them
   (`src-patches/0006-entity-action-ids.patch`: dependency patches of mineflayer and Space Squid, 2026-12-10). mineflayer
   wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers, which 1.21.6 renumbered: on 26.1
@@ -7126,7 +7129,7 @@ no account of the game's publisher — single player (a signed-in player's priva
     the manager), and its token to the same account; the name the client logs in with is checked as on any server.
   - **The client** (`src-patches/0012-sp-vanilla-server.patch`: `src/orthrosWorlds.ts`,
     `src/react/CreateServerWorld.tsx`, hooks in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`,
-    `PauseScreen`, `flyingSquidUtils`): Single player opens on the account's worlds (tab "Tes mondes (Orthros)", the
+    `PauseScreen`, `flyingSquidUtils`): Single player opens on the account's worlds (tab "Vos mondes (Orthros)", the
     browser's beside: "Dans ce navigateur"; whether the account has them is asked again while Orthros could not be
     reached); with no world on either side, the game's Create New World opens by itself as in the game — never while the
     browser keeps worlds, whose tab is the way to them and to playing here when Orthros cannot start a world (`full`,
