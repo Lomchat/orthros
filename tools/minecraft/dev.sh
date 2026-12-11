@@ -12,7 +12,8 @@
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES
-#   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
+#                                                 and the live release's vanilla-assets/ (the game's bitmap fonts)
+#   sh tools/minecraft/dev.sh stop <name>        the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
 #   sh tools/minecraft/dev.sh dep-patch <name> <package>[@<version>] [commit|drop]
@@ -130,6 +131,11 @@ case $cmd in
     # no network and an empty cache — the client stays in English, the server starts all the same)
     node "$root/tools/minecraft/lang.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
       echo "dev.sh: no game languages in this dev release (lang.mjs failed): the client stays in English" >&2
+    # (the game's bitmap fonts an install takes from the client jar — vanilla-assets/, each file checked by its SHA-256 —,
+    # copied from the live release's: without them the enchanting table's words and illager text are in the default font)
+    live=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["versions"][0]["minecraft"]["engine"])' "$data/games/minecraft/manifest.json")
+    if [ -d "$data/engines/$live/app/vanilla-assets" ]; then cp -r "$data/engines/$live/app/vanilla-assets" "$rel/app/"
+    else echo "dev.sh: no vanilla-assets in $live: the bitmap fonts drawn in the default font" >&2; fi
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
     # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)

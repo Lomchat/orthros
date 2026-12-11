@@ -4943,11 +4943,44 @@ no account of the game's publisher — single player (a signed-in player's priva
   `minecraft:illageralt`) are drawn from the game's own font files, which `install-engine.mjs` takes from the official
   client jar of 26.1 (`lock.json` `vanillaAssets`: the jar's SHA-1, each file's SHA-256; `--client-jar` for another jar
   with the same files: `build.sh` gives the one its worldgen step cached) into `app/vanilla-assets/`, served by Orthros
-  only; without them (a `dev.sh serve` build) that text is drawn in the default font. Container titles keep their
+  only (`dev.sh serve` copies the live release's into its dev release); without them that text is drawn in the default
+  font. Container titles keep their
   colours (minecraft-inventory patch: `§#rrggbb`, the title's #404040 for its uncoloured runs, no shadow), and getting
-  on a mount shows vanilla's hint in the action bar (`mount.onboard` with the sneak key). Not done: the enchanting
-  table's galactic words on its buttons, obfuscated and bold text on signs, team names side by side with their prefix
-  and suffix (mineflayer's structure kept), resource packs' lang and font files.
+  on a mount shows vanilla's hint in the action bar (`mount.onboard` with the sneak key). Not done: obfuscated and bold
+  text on signs, team names side by side with their prefix and suffix (mineflayer's structure kept), resource packs'
+  lang and font files.
+- **Stations** (2026-12-11): the enchanting table, the anvil and the brewing stand drawn and used as the game's screens
+  (`EnchantmentScreen`, `AnvilScreen`, `BrewingStandScreen` of the 26.3 client jar, the menus of the 26.1.2 server's,
+  read with javap), in minecraft-inventory's
+  patch (`EnchantmentOptions.tsx`, `EnchantingBook.tsx`, `AnvilInput.tsx`, `AnvilCost.tsx`, `registry/inventories.ts`,
+  the connector) and `src/react/inventory/containerScreens.tsx`. The connector gives the screens the player's level and
+  creative's infinite materials (updated on `experience` and `game`), and starts from the window's data the server sent
+  as it opened (`win.containerData`, kept from `open_window` on by `recordContainerData`: a brewing stand's fuel and an
+  enchanting table's seed are sent once, before a screen's connector exists — the fuel bar was empty on opening); a
+  client-side anvil cost never overrides the server's. **Enchanting table**: each row with a cost shows the game's
+  galactic words — `EnchantmentNames`' 62 words drawn with the game's random generator (java.util.Random's LCG) from the
+  menu's seed, in the galactic font (`minecraft:alt` of `vanilla-assets/`, through the provider's `renderFontText`;
+  `headByWidth` cuts them to 86 pixels less the cost's width) —, the cost at its lower right, dimmed when the player
+  lacks the row's lapis lazuli (1 to 3) or levels, never in creative, and only then refused; the tooltip is the game's
+  (`container.enchant.clue` with the enchantment's full name from the server's registry, grey — red for a curse —, then
+  outside creative an empty line and the level required in red, or the lapis lazuli, red when short, and the levels);
+  the book is the game's model (`BookModel`: covers, spine, pages, two turning pages; `GuiBookModelRenderer`'s pose and
+  `ENTITY_IN_UI` lighting) projected on a canvas at (14, 14), 24 × 17, opening while a row is offered and turning its
+  pages when the item changes (`tickBook`, interpolated between ticks). **Anvil**: the name field shows the first slot's
+  item's name whenever that item changes, keeps the focus (typing E or a digit never closes the screen nor swaps a slot),
+  50 characters, § and control characters left out; the name goes to the server as the game sends it — empty while it is
+  the item's own name on an item without a given name, only when it changed — so a repaired named sword keeps its name
+  and an unchanged one costs nothing; mineflayer's anvil helpers exist only for `bot.openAnvil`, so a player's anvil
+  never sent a name before (the connector now knows the window by its type); "Too Expensive!" in red from 40 levels
+  outside creative, the cost in red when the player has fewer levels, on the game's dark box, the red cross when an
+  input has no result; the texts the game's (`container.repair.cost`, `container.repair.expensive`: "Coût : %s",
+  "Trop cher !"). **Brewing stand**: the arrow and the rising bubbles only while a brew runs (`(int) (28 × (1 − left /
+  total))`, bubbles `[29, 24, 20, 16, 11, 6, 0][left / 2 % 7]`), the fuel bar at (60, 44) rounded up (26.2+'s totals used
+  when sent, else 400 and 20). Checked 2026-12-11 in a browser (`tools/with-browser-slot.sh`, the dev build) on a scratch
+  official 26.1.2 server: rows gated at levels 1 and 30, the words those of Java's generator for the seed, the tooltips
+  in French, creative, an enchantment taken; "Excalibur" pre-filled and focused, sent, kept on the repair ("Coût : 1"),
+  "Durandale 2" typed, "Trop cher !" with the cross; the brew's arrow and bubbles, none after it, the fuel bar on
+  reopening (24/24). Not done: the anvil's name in the client's single player (Space Squid has no `name_item`).
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the
