@@ -4923,8 +4923,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   done: the attribute modifiers' tooltip lines ("When in Main Hand: …").
   Items' looks (`src-patches/0025-icon-glint-tints.patch`, 2026-12-11), one implementation for the inventory's icons
   and the items drawn in the world, in minecraft-renderer's patch: the **enchantment glint** (`lib/itemLook.ts`
-  `hasGlint`: `ItemStack.hasFoil` — the `enchantment_glint_override` component, else a non-empty `enchantments`; the
-  default-glint items of the 26.1 server's item components report, unless the patch removes the override) drawn as the
+  `hasGlint`: `ItemStack.hasFoil` — the `enchantment_glint_override` component, else a lodestone compass
+  (`CompassItem.isFoil`) or a non-empty `enchantments`; the default-glint items of the 26.1 server's item components
+  report, unless the patch removes the override) drawn as the
   game's glint pipeline (`three/glint.ts`): the same geometry again with `enchanted_glint_item.png` (worn armour:
   `enchanted_glint_armor.png`), its coordinates moved by `TextureTransform.setupGlintTexturing` (one texture in x every
   27.5 s and in y every 7.5 s at the default Glint Speed 0.5, turned 10°, scale 8 over item atlas coordinates — a 16-pixel sprite of a
@@ -4950,14 +4951,27 @@ no account of the game's publisher — single player (a signed-in player's priva
   `has_component`, `trim_material` (the server's `trim_material` registry), `block_state`, `custom_model_data`,
   `local_time`, `main_hand`; `using_item` and `use_duration` by the stack's hand, so the hotbar's bow is drawn while
   drawn, as the game's. The client mirrors what they read each tick (`src/mineflayer/itemModelContext.ts`, into the
-  renderer's player state, not tracked), and an icon whose model reads one that changes is drawn again when it changes
-  (`ItemStack.liveTexture`). Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (items given with
+  renderer's player state, not tracked). The properties that change while an item is shown (`compass`, `time`,
+  `local_time`, `context_dimension`, `using_item`, `use_duration`, `crossbow/pull`, `fishing_rod/cast`:
+  `LIVE_ITEM_MODEL_PROPERTIES`) are followed wherever the item is drawn: an icon in the inventory, the hotbar or the
+  cursor is drawn again when its model changes (`ItemStack.liveTexture`); the first-person hand resolves its model again
+  each tick and changes its mesh without the swap animation (the held item's identity, which plays it, leaves these
+  properties out, as `ItemStack.matches` holds); items in frames, on the ground, in display entities and in other
+  entities' hands are resolved again each tick and their mesh takes the new model in place (`three/liveItems.ts`). A
+  compass another holder has points as `CompassAngleState` does from that holder (`ItemOwner`): from a frame's position
+  and visual yaw (its facing and the item's rotation, `ItemFrame.getVisualRotationYInDegrees`), from a dropped item's
+  spin, from another entity's yaw, without the local player's wobble; a spinning needle's phase from the holder's
+  entity id. Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (items given with
   components): the glint on the enchanted sword and book only, moving (the potion's icon still), in the hotbar and the
   inventory; the healing potion red, the leather cap blue, the firework star purple, the iron chestplate's gold trim;
   the compass turning with the player, the clock from noon to midnight; the held sword's pixels moving with its glint;
-  the armour stand's blue cap; unit test `src/react/inventory/itemIconLook.test.ts`. Not done: the glint on elytras
-  and shields, an item frame's or a dropped compass pointing from its own place (they use the player's), the fog's fade
-  of the glint, the trims on worn armour.
+  the armour stand's blue cap; then the compass held in first person changing its model as the player turns, with no
+  swap animation (also when the server sends its slot again), a framed compass pointing up to a spawn north of its
+  south-facing frame then right when the spawn moved east, a framed clock from noon to midnight, the lodestone compass's
+  glint; unit test `src/react/inventory/itemIconLook.test.ts` (with the lodestone compass's
+  glint, a held compass's identity whichever way it points, a framed compass from its frame). Not done: the glint on
+  elytras and shields, the fog's fade of the glint, the trims on worn armour, the trims of a 3D item drawn before the
+  trim palettes loaded (drawn without them until it is drawn again).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
