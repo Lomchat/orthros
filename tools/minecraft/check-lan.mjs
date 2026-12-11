@@ -1,0 +1,104 @@
+// Browser check of Open to LAN on a Minecraft port (docs/browser-ports.md, "Minecraft ports", "Open to LAN"), its browser
+// world kind: a host — a guest of the site, so the client's own single player — creates a flat world, opens it to LAN
+// from the Game Menu with the other players' game mode set to Creative and reads the code the chat gives; a second
+// player (another browser context, in French) finds the world in Multiplayer ("Monde en réseau local") and joins it; both
+// see each other, the guest in creative, with the name they chose; the world is not saved to the guest's servers list or
+// its history (its client storage, localStorage or cookies: SAVED false). The requests either page made outside the site are
+// listed (EXTERNAL: none expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
+// The site's guests must reach the version (a dev server, or the machine's own loopback port of a server with libraries).
+//   tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url http://127.0.0.1:8386
+import fs from 'node:fs';
+import { chromium } from 'playwright';
+
+const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const [name] = args;
+if (!name || name.startsWith('--')) { console.error('usage: check-lan.mjs <manifest> [--url u]'); process.exit(2); }
+const base = arg('--url') ?? 'http://127.0.0.1:8080', out = '/tmp/orthros-scratch/minecraft-check-lan';
+fs.mkdirSync(out, { recursive: true });
+const deadline = setTimeout(() => { console.log('RESULT fail: deadline'); process.exit(1); }, 540000);
+const listed = (await (await fetch(`${base}/api/manifests`)).json()).find((m) => m.name === name);
+if (!listed?.available || listed.runtime !== 'minecraft') throw new Error(`${name} is not an available Minecraft version`);
+const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+const external = new Map(), errors = [];
+const t0 = Date.now(), step = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)} s] ${m}`);
+try {
+  /** A player on the page: its name chosen, Play — the client's frame. */
+  const open = async (who, locale) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    page.on('request', (r) => { const u = new URL(r.url()); if (['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) && u.host !== new URL(base).host) external.set(u.origin, r.url()); });
+    page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`${who} console: ${m.text().slice(0, 300)}`); });
+    await page.goto(`${base}${listed.launchUrl}`);
+    await page.waitForSelector('#mcName');
+    await page.fill('#mcName', who);
+    await page.click('#play');
+    for (let i = 0; i < 120; i++) { const frame = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (frame) return { page, frame }; await page.waitForTimeout(500); }
+    throw new Error('no client frame');
+  };
+  // (in the world: its player there and the game loaded — the client hides the top screen once its loading ends)
+  const spawned = (p) => p.page.waitForFunction(() => { const w = document.getElementById('game')?.contentWindow; return !!w?.bot?.entity?.position && !!w.miscUiState?.gameLoaded; }, null, { timeout: 180000 });
+  const run = Math.random().toString(36).slice(2, 6), hostName = `LanHost${run}`, guestName = `LanGuest${run}`;
+
+  const host = await open(hostName, 'en-US');
+  await host.frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
+  await host.frame.getByText('World Type: default').click({ timeout: 60000 });
+  await host.frame.getByText('Create', { exact: true }).click();
+  await spawned(host);
+  step('host in its world');
+  await host.page.waitForTimeout(3000);
+  const lanButton = host.frame.getByText('Open to LAN', { exact: true });
+  for (let i = 0; i < 5 && !await lanButton.isVisible(); i++) {
+    await host.frame.evaluate(() => { if (window.activeModalStack.at(-1)?.reactType !== 'pause-screen') window.showModal({ reactType: 'pause-screen' }); });
+    await lanButton.waitFor({ timeout: 3000 }).catch(() => {});
+  }
+  await lanButton.click({ timeout: 10000 });
+  const mode = host.frame.getByText(/^Game Mode: /);
+  await mode.waitFor({ timeout: 10000 });
+  for (let i = 0; i < 4 && !/Creative/.test(await mode.textContent()); i++) await mode.click();
+  console.log('LAN SCREEN', JSON.stringify(await host.frame.locator('.screen-content').first().innerText()));
+  await host.page.screenshot({ path: `${out}/1-lan-screen.png` });
+  await host.frame.getByText('Start LAN World', { exact: true }).click();
+  await host.frame.getByText(/Local game hosted with the code/).first().waitFor({ state: 'attached', timeout: 20000 });
+  const line = await host.frame.evaluate(() => /Local game hosted with the code \S*/.exec(document.body.textContent)?.[0] ?? '');
+  const code = /\[([A-Z0-9]{6})\]/.exec(line)?.[1];
+  step(`CHAT "${line}"`);
+  await host.page.screenshot({ path: `${out}/2-host-chat.png` });
+
+  const guest = await open(guestName, 'fr-FR');
+  await guest.frame.locator('[data-test-id="servers-screen-button"]').click({ timeout: 90000 });
+  const row = guest.frame.locator('.server-row', { hasText: `${hostName} - ` }).first();
+  await row.waitFor({ timeout: 30000 });
+  console.log('LIST ROW', JSON.stringify(await row.innerText()));
+  await guest.page.screenshot({ path: `${out}/3-guest-list.png` });
+  await row.dblclick();
+  await spawned(guest);
+  step('guest in the host\'s world');
+  const state = (p) => p.page.evaluate(() => { const b = document.getElementById('game').contentWindow.bot; return { mode: b.game.gameMode, players: Object.keys(b.players) }; });
+  // (each in the other's player list: up to 20 s — a loaded machine's guest had none yet 3 s after spawning)
+  let g, h;
+  for (let i = 0; i < 20; i++) {
+    await guest.page.waitForTimeout(1000);
+    [g, h] = [await state(guest), await state(host)];
+    if (g.players.includes(hostName) && h.players.includes(guestName)) break;
+  }
+  console.log('GUEST', JSON.stringify(g), 'HOST', JSON.stringify(h));
+  // (the game saves no LAN world — its code lasts one session —: not in the client's servers list nor its history, in
+  // its localStorage or its cookies; any other entry naming the world is listed)
+  const naming = await guest.frame.evaluate((needle) => [
+    ...Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]),
+    ...document.cookie.split(';').map((c) => c.trim().split('=')).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]),
+  ].filter(([, v]) => String(v).toLowerCase().includes(needle)).map(([k, v]) => [k, String(v).slice(0, 200)]), `lan-${code?.toLowerCase()}`);
+  const saved = naming.some(([k]) => /(^|:)(serversList|serversHistory|serverConnectionHistory)$/.test(k));
+  console.log('SAVED', saved, JSON.stringify(naming));
+  await guest.page.screenshot({ path: `${out}/4-guest-joined.png` });
+  console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
+  if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
+  const ok = !!code && g.mode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && external.size === 0;
+  console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
+} catch (e) {
+  console.log(`RESULT fail: ${e.message}`);
+  for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await p.screenshot({ path: `${out}/fail-${i}.png` }).catch(() => {});
+  console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
+  if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
+} finally { clearTimeout(deadline); await browser.close(); }

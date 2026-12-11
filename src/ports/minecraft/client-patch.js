@@ -5,15 +5,19 @@
 //   for the version's servers in its multiplayer list, the client version the player chose on the Orthros page
 //   (?mcVersion=);
 // - a listed server's state, which the client asks of an outside service (api.mcstatus.io): answered from Orthros' own
-//   status of the version's servers (/api/minecraft/<manifest>/status); another server is told offline, nothing is
+//   status of the version's servers (/api/minecraft/<manifest>/status) and of its worlds opened to LAN (…/lan: the
+//   client's Open to LAN, through Orthros since its src-patch open-to-lan); another server is told offline, nothing is
 //   asked outside;
 // - a computer's touch screen: not shown when the computer has a mouse or a touchpad. The client's inventory library
 //   takes any touch capability (navigator.maxTouchPoints, ontouchstart, a coarse primary pointer) for a phone and then
 //   ignores the mouse: nothing could be clicked in the inventory on a laptop with a touch screen (the owner's, 2026-12-10;
 //   reproduced with a touch-capable context). A phone or a tablet — no fine pointer — keeps its touch;
-// - what leads outside, hidden: the main menu's links to its authors' sites, the join links (a link to their site, or
-//   a world shared through their relay); and the pause screen's buttons on its left (an item's tooltip is the game's,
-//   the item id only with its advanced tooltips: the item-tooltips-names source patch);
+// - what leads outside, hidden: the main menu's links to its authors' sites, a server's join link (a link to their
+//   site), the pause screen's join-link row (a world shared through their relay and Google's and Cloudflare's STUN —
+//   gone from the client since the open-to-lan src-patch, the rule kept for an older release this server may still
+//   serve: a manifest not yet switched, a rollback); and the pause screen's buttons on its left, the item id under a
+//   tooltip (the game shows it only with its advanced tooltips — a release built with the item-tooltips-names src-patch
+//   draws the game's own tooltip, the rule kept for the older releases the same way);
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
 //   at once). Releases built with the src-patch french-interface do both in the client itself — its interface in the
@@ -125,7 +129,8 @@
   style.textContent = `[class*="product-link"],
     [title^="Copy a link that opens this server"],
     [class*="row"]:has(> [title="Display QR for the Join Link"]),
-    div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button) { display: none !important; }
+    div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button),
+    [class^="typeId-"] { display: none !important; }
     div[class^="menu-"]:not([class^="menu-row"]) > :has([data-test-id="singleplayer-button"]) { order: -1; }
     :has(> [data-test-id="singleplayer-button"]) > button:disabled:not([data-test-id]) { display: none !important; }`;
   document.head.append(style);
@@ -168,6 +173,14 @@
     }
     return statuses.answer;
   };
+  let lanWorlds = null;
+  /** The worlds opened to LAN, asked again after 3 s. */
+  const lan = () => {
+    if (!lanWorlds || performance.now() - lanWorlds.at > 3000) {
+      lanWorlds = { at: performance.now(), answer: native(`/api/minecraft/${encodeURIComponent(version)}/lan`, { cache: 'no-store' }).then((r) => r.json()).catch(() => ({ worlds: [] })) };
+    }
+    return lanWorlds.answer;
+  };
   /** A server's state as the outside service gives it (the client's ServerResponse). */
   const asService = (s) => (!s?.online ? { online: false } : {
     online: true, version: { name_raw: s.version }, icon: s.favicon ?? undefined, motd: { raw: s.motd ?? '' },
@@ -177,6 +190,11 @@
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith('https://api.mcstatus.io/')) {
       const address = decodeURIComponent(url.split('/').pop() ?? '');
+      if (/^lan-[a-z0-9]{6}\./.test(address)) {
+        // (a world opened to LAN: as the game lists one — its host's "<player> - <world>", its version)
+        const world = ((await lan()).worlds ?? []).find((w) => w.address === address || w.address.replace(/:\d+$/, '') === address);
+        return json(world ? { online: true, version: { name_raw: world.version }, motd: { raw: world.motd } } : { online: false });
+      }
       const { servers } = await status();
       return json(asService(servers.find((s) => s.address === address || s.address.replace(/:\d+$/, '') === address)));
     }

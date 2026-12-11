@@ -6846,7 +6846,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     (`pause-when-empty-seconds=60`) and stops, saved (the console's `stop`), `idleSeconds` without a player, or a minute
     after its player's "Save and Quit to Title". Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
     `orthros-world.json` (name, settings, owner, last played), the server's files written at each start
-    (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`) and the game's own world folder `world/` —,
+    (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`, the ban lists `banned-players.json` and
+    `banned-ips.json` empty) and the game's own world folder `world/` —,
     `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups (`tools/backup.sh`). An account
     keeps `maxWorlds` worlds in `quotaMB`: no world created nor played (409 `quota`) once its worlds fill it, and a
     world played on past 1.5 × the quota (flights over new land) stopped, saved. The unit's `MemoryMax` must hold
@@ -6863,7 +6864,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     default, superflat, large biomes, amplified —, seed, structures, bonus chest — placed by the console's `place
     feature minecraft:bonus_chest` at the spawn once its player is there: the server keeps no chunk loaded before); no
     spawn protection, no kick for flying, command blocks working; commands ("Allow Commands") = the player an operator
-    of level 4 (`ops.json`), else not; the world's difficulty changed in game kept (asked of the console before a stop);
+    of level 4 (`ops.json`), else not — anyone made an operator otherwise (Open to LAN's guests, `/op`) gets the
+    server's `op-permission-level=2`, the game's gameplay commands, none of the dedicated server's own (`/ban`, `/op`,
+    `/whitelist`, `/stop`, `/transfer`: the game's LAN world has none of them); the world's difficulty changed in game
+    kept (asked of the console before a stop);
     the pause menu freezes the world's ticks (`tick freeze`, unfrozen when it closes or when nobody is in it), as single
     player pauses. The player is the account's Minecraft name of the page, the only one on the world's `whitelist.json`
     (its offline UUID); an account that changes its name keeps its inventory and progress: its files in `world/players/`
@@ -6910,6 +6914,65 @@ no account of the game's publisher — single player (a signed-in player's priva
     `node src/server/server.js --port 8341 --games-dir <g> --engines-dir <e> --accounts <a> --open` and an account
     registered there; stopped afterwards (SIGTERM: the worlds saved). 2026-12-11, the r4 candidate: passed (created and
     joined in 18 s, played again after its server stopped in 14 s, the player 1.8 high).
+- **Open to LAN** (`src-patches` open-to-lan: the client's `localServerMultiplayer.ts`, `react/OpenToLanScreen.tsx`,
+  `react/lanWorlds.ts`; `src/server/ports/minecraft-lan.js`; the manager's `lan` and `admit`, 2026-12-11): the game's
+  pause-menu button, beside Options… as in the game, for a world the player plays — a private world, or one of the
+  browser's own single player —, through Orthros instead of a local network. Its screen is the game's (its title,
+  "Settings for Other Players", Game Mode — Survival, Spectator, Creative, Adventure, from the world's own — and Allow
+  Commands — the world's own —, Start LAN World and Cancel; no port field), in the game's texts of the player's
+  language; the chat then says the game's line with a code where the game gives a port ("Partie locale hébergée avec
+  le code [K7Q2MX]", green, copied on a click, as the game's port), and `/publish [allowCommands] [gamemode] [port]`
+  does the same (the port taken and left). The version's "local network" is this site's players who may play it (D170
+  libraries, signed in where the version wants it): their Multiplayer lists the open worlds, refreshed every 3 s, as
+  the game's LAN worlds ("Monde en réseau local", the host's "<player> - <world>"; `GET
+  /api/minecraft/<manifest>/lan`; joined, one is not saved to the player's servers or their history, as the game saves
+  no LAN world: its code lasts one session), and Direct Connection takes the code alone. A guest joins through the gateway with
+  a name of their own, at `lan-<code>.<manifest>:443` or the code alone — `lan.dial` makes the connection once the
+  login's name is checked:
+  - a private world (`POST /api/minecraft/<manifest>/lan { world, gameMode, commands }`, its owner's): the manager makes
+    the chosen mode the server's default (a new guest starts in it) and gives it to each guest at each join — as the
+    game forces its LAN mode, a hardcore world aside —, with commands makes every player an operator, the owner too
+    (by a selector, no name looked up; of level 2, `op-permission-level`: a guest's `/ban` is an unknown command — the
+    owner of a world with commands keeps the level 4 of its `ops.json`), lets a guest in by writing
+    their name on the world's whitelist (`whitelist reload`), and no longer freezes the world in the owner's Game Menu.
+    Nothing stays: the whitelist and operators are written again at the next start, the ban lists emptied (no ban by a
+    guest or its owner outlives the session), the world's own default mode put
+    back before it stops. Its guests leave with their host: Save and Quit stops the world at once ("Serveur fermé"), and
+    a world whose owner has been away a minute is stopped. Checked on the game's server 26.1.2 (scratch, 2026-12-11):
+    `defaultgamemode creative` then a new guest logs in creative, `op @a[name=…,limit=1]` "Made … a server operator"
+    (offline UUIDs in ops.json), `whitelist reload` lets the written guest in and a third player is refused
+    (`multiplayer.disconnect.not_whitelisted`), `list` read as the manager reads it, `gamemode adventure <guest>`; with
+    `op-permission-level=2` and empty ban lists, the guest made an operator gets level 2 (`/gamemode creative` works, `/ban
+    <owner>` is `command.unknown.command`) while the owner's ops.json entry keeps 4;
+  - a world of the browser (Space Squid): the page holds a WebSocket to `/api/minecraft/<manifest>/lan/host?version=&
+    world=&gameMode=&commands=` (same origin, a player who may play the version with a name of theirs: the world is
+    listed under it); each guest's connection is a channel of it — binary messages `[channel id, u32 big-endian][the
+    game's bytes]`, text `{ type: 'hello', code }`, `{ type: 'open', id, name }`, `{ type: 'close', id }` — handed to the
+    local server as a connection of its own (as the client's own sharing did); guests get the chosen mode at each join
+    and are operators only with commands (Space Squid makes everybody one), and keep their name's case (Space Squid
+    lowercased a guest's: its `customGetUsername`, a second login of the same name still refused). Limits: one open
+    world a host (another closes the first), 64 on the server, 8 connections a world, 4 MB/s a world (bursts of 4 s;
+    the host's channel waits beyond), a guest that takes in less than its host sends dropped past 8 MB, a host that
+    stops answering pings for 90 s closed; the world closes with the page's channel.
+  Checked: `tests/minecraft-lan.test.js` (the version's players only, a name of their own, both kinds of world, one world
+  a host); in a browser (2026-12-11, dev server, SwiftShader, the script `tools/minecraft/check-lan.mjs` is made from:
+  `tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url <server>`):
+  a guest of the site creates a flat world, Game Menu > Open to LAN (the screen as above, Creative), Start LAN World:
+  "Local game hosted with the code [T9QDH3]" 9 s later; a second player, in French, sees "Monde en réseau local" /
+  "<host> - world" in Multiplayer and joins: in the world 14 s after the code was given (its page's load included), in
+  creative, each in the other's player list; no request outside the site. (That run showed the guest's name
+  lowercased: fixed since.) Again on the final build, twice (load ~30): the guest's name kept its case
+  ("LanGuest7h6c" in both lists), the code 5-7 s after the host was in its world (its screen included), the guest in
+  the world 12-15 s after the code (its page's load included); the world not in
+  the guest's servers list nor its history — only in the client's `lastConnectOptions`, its development reconnect
+  aid, which every join writes. The second run's guest had no player list yet 3 s after spawning: the check now waits
+  up to 20 s for both lists.
+  The client's own sharing is gone: its "Copy Join Link", QR and share buttons, `/share` and `/close`, the `?connectPeer=`
+  join links and their peer-to-peer join (Trystero over its authors' relay `wss://p2p.mcraft.fun`, with Google's and
+  Cloudflare's STUN servers) — nothing of it is in the bundle. Not done: a list of chosen players (any player of the
+  version may join, as anyone on a local network), the game's "Scanning for games on your local network" line under the
+  list, a private world's guests' own Orthros checks beyond the gateway's (the manager trusts the name the gateway
+  admitted).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and, for a
   server with `public`, the address a player types in the game itself (Java Edition), the player's name and the client's
@@ -6934,8 +6997,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   copy of the page's code) nor `gendata-ext.zip` ("Single player"). The patch changes what the client fetches, not its
   code: `config.json` gets this site as its proxy, the player's version for the servers and the page's language as its
   default ("Languages"); the state of a listed server, which the client asks of api.mcstatus.io, is answered from
-  Orthros' status (another server: offline); CSS hides what leads outside (the main menu's links to its authors' sites,
-  the join links — their site or their relay) and the pause screen's buttons on its left (the owner's wish). The owner's
+  Orthros' status (a world opened to LAN: from its list, "Open to LAN"; another server: offline); CSS hides what leads
+  outside (the main menu's links to its authors' sites, a server's join link to their site, and the pause screen's
+  join-link row — their relay: gone from the client since Open to LAN, the rule kept for an older release the server
+  may still serve, a manifest not yet switched or a rollback) and the pause screen's buttons on its left (the owner's
+  wish). The owner's
   layout: Singleplayer above Multiplayer (its "Connect to server", renamed) on the main menu, the game mode and the
   version on the world creation screen itself (its "More options…" opened at once; its fixed "Save Type" gone) — a
   MutationObserver relabels and opens them as the client draws those screens. And a computer's touch screen is not shown
@@ -6952,11 +7018,13 @@ no account of the game's publisher — single player (a signed-in player's priva
   any address of its own page the client gives `history.replaceState`/`pushState` (its own parameters left as they are).
   Without them the reloaded client had no name (a browser prompt at Join, and the gateway refuses another spelling) and
   its servers lost the chosen version. The name never goes to the client's localStorage `username`: its name field would
-  be editable. The `:443` in a server's address: a port other than the game's usual one, or the client asks an outside
-  DNS service for the name's service record.
+  be editable. The `:443` in a server's address: a port other than the game's usual one, for which the client looks up
+  the name's service record — since the open-to-lan src-patch its `src/shims/dns.js` answers "none" at once instead of
+  asking Google's DNS (then mcstatus.io): an address typed without a port, a LAN world's code, is joined as typed.
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version (nor its owner's running private
-  world) is refused: this server is nobody's proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP
+  world, nor a world open to LAN for a player of its version: "Open to LAN") is refused: this server is nobody's
+  proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP
   connection to that server on `127.0.0.1:<port>`, from a loopback address of its own (`127.65.0.0/16`: the server
   throttles connections per address). Same-origin pages only, 64 connections at once, a token used within 30 s. The
   client's direct WebSocket transport (`ip=wss://…`) is not used: v3.3.0 starts the login twice on that path

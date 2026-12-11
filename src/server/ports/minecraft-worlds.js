@@ -101,7 +101,10 @@ export const propertiesText = (entries) => Object.entries(entries).map(([k, v]) 
  * A world's server.properties: the dedicated server as close to the game's own single player as it goes — on
  * 127.0.0.1 only (the gateway is the way in), offline mode (Orthros checks the name), no spawn protection, no flight
  * kick, command blocks working, the world paused once nobody is in it, its console (RCON) on loopback for the manager —,
- * with the world's own settings (seed, type, mode, difficulty, structures). `cheats` is ops.json's, not a property.
+ * with the world's own settings (seed, type, mode, difficulty, structures). `cheats` is ops.json's, not a property:
+ * the owner's entry there is of level 4; a player made an operator otherwise (Open to LAN's guests, /op) gets
+ * `op-permission-level` 2, the game's gameplay commands — not the dedicated server's /ban, /op, /whitelist, /stop,
+ * /transfer, which the game's own LAN world never has.
  */
 export function serverProperties(world, { port, rconPort, rconPassword, viewDistance = 8, motd = world.name }) {
   return propertiesText({
@@ -111,7 +114,7 @@ export function serverProperties(world, { port, rconPort, rconPassword, viewDist
     'level-name': 'world', 'level-seed': world.seed ?? '', 'level-type': WORLD_TYPES[world.type] ?? WORLD_TYPES.normal, 'generate-structures': world.structures !== false,
     gamemode: world.gameMode === 'creative' ? 'creative' : 'survival', 'force-gamemode': false, hardcore: world.gameMode === 'hardcore',
     difficulty: world.gameMode === 'hardcore' ? 'hard' : world.difficulty ?? 'normal',
-    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 4, 'player-idle-timeout': 0,
+    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 2, 'player-idle-timeout': 0,
     'max-players': 8, 'white-list': true, 'enforce-whitelist': true, 'pause-when-empty-seconds': 60,
     'view-distance': viewDistance, 'simulation-distance': Math.min(viewDistance, 10), motd: motd.slice(0, 59),
   });
@@ -197,11 +200,15 @@ export function managerStream(port, where, res) {
  *   DELETE worlds/<id>             gone, files and all
  *   POST   worlds/<id>/play        its server started for the player's name (202, then GET until running), or
  *                                  503 { error: full | memory }, 409 { error: quota } (the account's disk)
- *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open
+ *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open — not while it
+ *                                  is open to LAN (the game pauses no world others play)
  *   POST   worlds/<id>/save { quit }      saved (save-all); quit: stopped a minute later unless joined again
  *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
  * Changes need the page's origin. `lookup(version, id, owner)`: the port of the owner's running world (the gateway's
- * question), or null. `handle(req, res, url)` answers or returns false.
+ * question), or null. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
+ * null when it cannot), `publish(version, id, owner, { gameMode, commands })` ([status, answer] of the manager's
+ * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: the
+ * world's port, or null; player null: the game's status request). `handle(req, res, url)` answers or returns false.
  */
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
@@ -265,5 +272,21 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       return status === 200 && out?.world?.state === 'running' && Number.isInteger(out.world.port) ? out.world.port : null;
     } catch { return null; }
   };
-  return { handle, lookup };
+  const control = (version) => getManifest(version)?.minecraft?.worlds?.control;
+  /** The owner's world `id` as the manager tells it, or null. */
+  const world = async (version, id, owner) => {
+    if (!control(version) || !owner || !WORLD_ID.test(id)) return null;
+    const [status, out] = await request(control(version), 'GET', null, `/worlds/${id}?owner=${encodeURIComponent(owner)}`);
+    return status === 200 ? out?.world ?? null : null;
+  };
+  const publish = async (version, id, owner, { gameMode, commands }) => {
+    if (!control(version) || !WORLD_ID.test(id)) return [404, { error: 'none' }];
+    return request(control(version), 'POST', { owner, gameMode, commands }, `/worlds/${id}/lan`);
+  };
+  const admit = async (version, id, owner, player) => {
+    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !PLAYER.test(player ?? ''))) return null;
+    const [status, out] = await request(control(version), 'POST', { owner, player }, `/worlds/${id}/admit`);
+    return status === 200 && Number.isInteger(out?.port) ? out.port : null;
+  };
+  return { handle, lookup, world, publish, admit };
 }

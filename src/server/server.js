@@ -65,6 +65,7 @@ import { leanPackages, withLeanPackage } from './ports/openmw-lean.js';
 import { re3EngineFiles, re3Installed, re3Modes, re3Module } from './ports/re3.js';
 import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH, soundPackFile } from './ports/minecraft.js';
 import { minecraftWorlds } from './ports/minecraft-worlds.js';
+import { minecraftLan } from './ports/minecraft-lan.js';
 import { mmoApi } from './mmo.js';
 import { SimLink } from './sim-link.js';
 import { programSourceId, ffKeyRegenerable, programRecipe } from '../gfx/program-id.js';
@@ -2042,7 +2043,9 @@ export function createServer(opts = {}) {
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   // (a signed-in player's private worlds, on the game's own server: their manager's routes, and the gateway's way to them)
   const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
-  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, worlds: mcWorlds, log: (m) => console.log(m) });
+  // (Open to LAN: a player's world opened to the version's other players — a private world, or one of the browser's own)
+  const mcLan = minecraftLan({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), worlds: mcWorlds, log: (m) => console.log(m) });
+  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, worlds: mcWorlds, lan: mcLan, log: (m) => console.log(m) });
   const openmw = openmwProxy({ getManifest, session: accountApi?.namedSession, ownsToken: accountApi?.ownsPortToken });
   const openmwAccounts = accountBridge({ accountsDir: opts.accountsDir, accountApi, getManifest });
   const server = http.createServer((req, res) => {
@@ -2061,7 +2064,7 @@ export function createServer(opts = {}) {
       if (openmwAccounts.handle(req, res, url) || openmw.handle(req, res, url) || mmo.handle(req, res, url)) return;
       // (the multiplayer rooms of a browser port, from its server manager)
       if (p.startsWith('/api/rooms/') && rooms.handle(req, res, url)) return;
-      if (p.startsWith('/api/minecraft/') && (minecraft.handle(req, res, url) || mcWorlds.handle(req, res, url))) return;
+      if (p.startsWith('/api/minecraft/') && (minecraft.handle(req, res, url) || mcWorlds.handle(req, res, url) || mcLan.handle(req, res, url))) return;
       if (p.startsWith(PROXY_PATH + '/') && mcGateway.http(req, res, url)) return;
       // (a map's picture for the lobby: the game's own overview, multiplayer.mapImage)
       { const m = /^\/api\/map-image\/([^/]+)\/([^/]+)$/.exec(p);
@@ -2650,10 +2653,11 @@ export function createServer(opts = {}) {
       return send(res, 500, String(e.stack || e));
     }
   });
-  // WebSockets: the virtual LAN of the Win32 games (/api/lan), the multiplayer relay of the ports (/api/udp/<manifest>)
-  // and the shared worlds (/api/mmo/<version>/ws) (on a server with accounts, multiplayer is for signed-in players)
+  // WebSockets: the virtual LAN of the Win32 games (/api/lan), the multiplayer relay of the ports (/api/udp/<manifest>),
+  // the Minecraft gateway and its LAN worlds' hosts (/api/minecraft/<manifest>/lan/host) and the shared worlds
+  // (/api/mmo/<version>/ws) (on a server with accounts, multiplayer is for signed-in players)
   const upgrades = [lanUpgrades(opts.lanLog ?? ((m) => console.log(m)), { identify }), udpRelay({ getManifest, accept: acceptWebSocket, identify, log: (m) => console.log(m) }),
-    mcGateway,
+    mcGateway, { handle: (req, socket, url) => mcLan.upgrade(req, socket, url) },
     { handle: (req, socket, url) => mmo.upgrade(req, socket, url) }];
   server.on('upgrade', (req, socket, head) => {
     let url; try { url = new URL(req.url, 'http://x'); } catch { socket.destroy(); return; }
