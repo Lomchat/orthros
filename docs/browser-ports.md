@@ -4815,6 +4815,40 @@ no account of the game's publisher — single player (a signed-in player's priva
   `/enchant` writes NBT, which 1.20.5+ items do not carry) on soul sand move at 0.1615 (0.1 + 0.0615); on FC2M2 (26.1
   through ViaVersion) the movement speed attribute under its id 22, sprint 0.13, no correction from the server, no
   "moved too quickly".
+- **The world border and what the player bumps into** (world-border-collisions, 2026-12-11: the client's
+  `src/worldBorder.ts` and `src/mineflayer/entityCollisions.ts`, the physics' `collide`/`noCollision`, the renderer's
+  `three/modules/worldBorder.ts`; read in the 26.3 jar: `WorldBorder` and its extents, `ClientLevel.tick`,
+  `Hud.extractVignette`, `WorldBorderRenderer`, `Entity.collide`/`collectColliders`/`push`, `CollisionGetter`,
+  `EntitySelector.pushableBy`, `LivingEntity.pushEntities`, `AbstractBoat`, `Shulker`, `HappyGhast`, the minecarts'
+  behaviours). The client ignored every border packet: it now keeps the border of its level as the game's client does
+  (`initialize_world_border` and the five update packets, the one `world_border` packet before 1.17; a new border at
+  login and each respawn, the server sending it again), its size moving on the client's own ticks from 1.21.11 (data
+  version 4657: not in a frozen world, `/tick step` excepted, at most 20 a second) or in real milliseconds before. It is
+  solid: while the player is inside and close to it (`isInsideCloseToBorder`), its shape — everything outside its
+  bounds rounded out to whole blocks — is a collider of the move, its step-ups and the free-space tests (sneaking at an
+  edge, poses). It is drawn as the game's wall (`forcefield.png` from mc-assets, half of it a block, scrolling every
+  3 s, added in blue when still, green growing, red shrinking, (1 − distance / render distance)⁴ opaque, 0.01 inside
+  the border, only within the render distance of a side). Near it the vignette turns red (`Hud.extractVignette`: within
+  the warning distance of the border or of where a moving one will be within the warning time) through the player
+  state's `borderWarning`, which the vignette draws only when it is on (Options' vignette, as the game's). Entities: the
+  player stands on and walks into boats and rafts, a living shulker (its box grown by its lid's peek, eased 0.05 a
+  tick) and an adult happy ghast it is above or that stays still, as `Level.getEntityCollisions` gives them to the
+  game's client (they also stop a sneaking player at their edge): it fell through them and the server pulled it back.
+  It is pushed as the game's client pushes its player — by each living entity whose box overlaps it (away from it, 0.05
+  at most a tick; not by armour stands, bats, parrots, vexes, the ender dragon or a spectator; not while it sleeps,
+  climbs or rides; the teams' collision rules) and by a boat it walks into below its bottom —; minecarts push only on
+  the server. Unit tests: `worldCollisions.test.ts` (falling onto a boat and sneaking to its edge, the border stopping
+  the player at its rounded edge, its lerp in ticks and in ms and its warning, pushes and a team that never collides).
+  Checked 2026-12-11 on a dev build against a scratch vanilla 26.1.2 server set over RCON (one guest, SwiftShader, the
+  vignette turned on): `/worldborder set 50` (x from −24.5 to 25.5) stops a player walking east at x = 25.7 (the shape
+  at 26) with no correction from the server, the wall drawn (0.51 opaque 5 blocks away with 2 chunks of render
+  distance, 1 at it), the warning 0.6 two blocks inside and 1 at it with red edges, the wall red and its status
+  shrinking during `/worldborder set 40 20s`; in
+  a frozen world (`/tick freeze`) a 10 s shrink holds the border at 60, and it moves on once unfrozen (56.4 after 2 s);
+  a player dropped onto a boat stands on it (y = boat + 0.5625, on the ground, no correction); six cows standing still
+  against it push it 0.75 block in 3 s. Not done: the camera's entity is always the player (spectating another entity
+  keeps the player's border warning), a baby's box is half its kind's (some kinds' babies are smaller), and the `scale`
+  attribute does not size other entities' boxes.
 - **Controls** are the game's (`src-patches/0019-controls-options.patch`, `src/vanillaInput.ts` with its tests): the
   mouse turns by Sensitivity's curve, (0.6·s + 0.2)³ · 8 · 0.15° a count (0-200 %, 100 % = 0.15°, the default — the
   client's linear scale turned 1.9 times faster at its default; a value a player had chosen is migrated at the same
