@@ -1,8 +1,8 @@
 diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
-index 756ae8f..1d33843 100644
+index 756ae8f..794de74 100644
 --- a/patches/minecraft-inventory.patch
 +++ b/patches/minecraft-inventory.patch
-@@ -1,16 +1,156 @@
+@@ -1,16 +1,157 @@
 +diff --git a/src/components/InventoryOverlay/InventoryOverlay.tsx b/src/components/InventoryOverlay/InventoryOverlay.tsx
 +index c291e9206207f5680543212640b8c2cbe7fb1f5d..9ffd1fc0d604f8db65b8920ae47626c2c45b3024 100644
 +--- a/src/components/InventoryOverlay/InventoryOverlay.tsx
@@ -91,7 +91,7 @@ index 756ae8f..1d33843 100644
         )}
   
 +diff --git a/src/components/InventoryWindow/InventoryWindow.tsx b/src/components/InventoryWindow/InventoryWindow.tsx
-+index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..ec51f86666ba8e3fdd05385281dd24a7c90a56e1 100644
++index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..ec1fb1ba16a73802e2edae70d5ab3589441514a4 100644
 +--- a/src/components/InventoryWindow/InventoryWindow.tsx
 ++++ b/src/components/InventoryWindow/InventoryWindow.tsx
 +@@ -28,8 +28,18 @@ interface InventoryWindowProps {
@@ -148,20 +148,21 @@ index 756ae8f..1d33843 100644
 +         {/* Render slots */}
 +         {def.slots.map((slotDef) => (
 +           <div
-+@@ -107,6 +123,9 @@ export function InventoryWindow({
++@@ -107,6 +123,10 @@ export function InventoryWindow({
 +               resultSlot={slotDef.resultSlot}
 +               label={slotDef.label}
 +               disableFocusSwap={isHotbar}
 ++              emptyIcons={typeof slotDef.emptyIcons === 'function' ? slotDef.emptyIcons(resolveItem) : slotDef.emptyIcons}
 ++              mayPlace={slotDef.acceptsItem}
 ++              maxStackSize={slotDef.maxStackSize}
+++              pickAll={def.pickAll !== 'never' && !(def.pickAll === 'notResult' && slotDef.resultSlot)}
 +             />
 +           </div>
 +         ))}
  diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
  index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4eb3f6058a 100644
  --- a/src/components/ItemCanvas/ItemCanvas.tsx
-@@ -46,11 +186,281 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4e
+@@ -46,11 +187,289 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4e
           const fillHeight = mcPx
           const fillBottom = 2 * mcPx
           return (
@@ -295,7 +296,7 @@ index 756ae8f..1d33843 100644
 +   position: fixed;
  diff --git a/src/components/Slot/Slot.tsx b/src/components/Slot/Slot.tsx
 -index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63a7da4675 100644
-+index 8a5e2305badd7964a539e6b056af50f457613469..b00cd7661c5acda058c49d204b46e8e823abdbe4 100644
++index 8a5e2305badd7964a539e6b056af50f457613469..ff6301b1e98e220e51c6982ac136cb8e7346c2e5 100644
  --- a/src/components/Slot/Slot.tsx
  +++ b/src/components/Slot/Slot.tsx
 -@@ -262,30 +262,7 @@ export function Slot({
@@ -308,7 +309,7 @@ index 756ae8f..1d33843 100644
 + import styles from './Slot.module.css'
 + 
 + /** Hotbar HUD long-press: first threshold drops one item; hold longer for whole stack. */
-+@@ -29,6 +31,12 @@ interface SlotProps {
++@@ -29,6 +31,14 @@ interface SlotProps {
 +   disableFocusSwap?: boolean
 +   /** Override default click behavior - when provided, calls this instead of sendAction */
 +   onClickOverride?: (button: 'left' | 'right' | 'middle', mode: 'normal' | 'shift' | 'double') => void
@@ -318,23 +319,26 @@ index 756ae8f..1d33843 100644
 ++  mayPlace?: (item: ItemStack) => boolean
 ++  /** The most the slot holds of any item (an armour slot: 1) */
 ++  maxStackSize?: number
+++  /** Whether a double click here gathers (the window's pickAll rule: the game's canTakeItemForPickAll); else it is an ordinary second click */
+++  pickAll?: boolean
 + }
 + 
 + export function Slot({
-+@@ -44,8 +52,12 @@ export function Slot({
++@@ -44,8 +54,13 @@ export function Slot({
 +   noBackground,
 +   disableFocusSwap = false,
 +   onClickOverride,
 ++  emptyIcons,
 ++  mayPlace,
 ++  maxStackSize,
+++  pickAll = true,
 + }: SlotProps) {
 +   const {
 ++    connector,
 +     heldItem,
 +     sendAction,
 +     isDragging,
-+@@ -130,18 +142,31 @@ export function Slot({
++@@ -130,18 +145,31 @@ export function Slot({
 +   const isFocused = !disableFocusSwap && focusedSlot === index
 +   const showPKeyNumber = !disableFocusSwap && pKeyActive && index >= 0 && index <= 99
 + 
@@ -369,7 +373,7 @@ index 756ae8f..1d33843 100644
 + 
 +   const handleMouseLeave = useCallback(() => {
 +     if (isMobile) return
-+@@ -156,18 +181,25 @@ export function Slot({
++@@ -156,18 +184,25 @@ export function Slot({
 +       dragEndedRef.current = false
 +       const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
 +       if (button === 'middle') {
@@ -398,36 +402,41 @@ index 756ae8f..1d33843 100644
 +   )
 + 
 +   const handleMouseUp = useCallback(
-+@@ -180,6 +212,11 @@ export function Slot({
-+         endDrag()
-+         return
-+       }
++@@ -176,8 +211,14 @@ export function Slot({
++       e.preventDefault()
++       e.stopPropagation()
++       const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
++-      if (isDragging && dragSlots.length > 1) {
++-        endDrag()
+++      // (a drag over one slot released on another: that one slot clicked — the game's mouseReleased)
+++      if (isDragging && (dragSlots.length > 1 || (dragSlots.length === 1 && dragSlots[0] !== index))) {
+++        endDrag(true)
+++        return
+++      }
 ++      // (the middle button never picks up nor places: its press picked, a middle drag over one slot does nothing)
 ++      if (button === 'middle' && !onClickOverride) {
 ++        if (isDragging) cancelDrag()
-++        return
-++      }
++         return
++       }
 + 
-+       // Suppress spurious mouseUp events that fire after a drag ends.
-+       // The browser can dispatch extra mouseUp events after endDrag resets isDragging;
-+@@ -240,7 +277,7 @@ export function Slot({
++@@ -240,7 +281,7 @@ export function Slot({
 +       }
 +       if (isDragging) endDrag()
 +     },
 +-    [isMobile, disabled, disableFocusSwap, isDragging, dragSlots.length, sendAction, index, endDrag, onClickOverride, resultSlot, heldItem, item, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, dragEndedRef],
-++    [isMobile, disabled, disableFocusSwap, isDragging, dragSlots.length, sendAction, index, endDrag, cancelDrag, onClickOverride, resultSlot, heldItem, item, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, dragEndedRef],
+++    [isMobile, disabled, disableFocusSwap, isDragging, dragSlots, sendAction, index, endDrag, cancelDrag, onClickOverride, resultSlot, heldItem, item, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, dragEndedRef],
 +   )
 + 
 +   const handleDoubleClick = useCallback(
-+@@ -251,41 +288,27 @@ export function Slot({
++@@ -251,41 +292,27 @@ export function Slot({
 +       if (disableFocusSwap && !onClickOverride) return
 +       if (onClickOverride) {
 +         onClickOverride('left', 'double')
-++      } else if (resultSlot) {
-++        // (the game gathers nothing from a result slot: its second click is an ordinary one — one more result taken, or
-++        // with Shift quick-moved again)
+++      } else if (!pickAll) {
+++        // (the game gathers nothing there — a crafting result, a villager's slots: canTakeItemForPickAll —, its second
+++        // click is an ordinary one: one more result taken, or with Shift quick-moved again)
 ++        const mode = e.shiftKey ? 'shift' : 'normal'
-++        if (!(heldItem && !item && mode === 'normal')) sendAction({ type: 'click', slotIndex: index, button: 'left', mode })
+++        if (!(resultSlot && heldItem && !item && mode === 'normal')) sendAction({ type: 'click', slotIndex: index, button: 'left', mode })
 +       } else {
 +-        sendAction({ type: 'click', slotIndex: index, button: 'left', mode: 'double' })
 ++        // (the game's second press with nothing on the cursor picks the slot's stack up — the first click had put the
@@ -438,18 +447,18 @@ index 756ae8f..1d33843 100644
 +       }
 +     },
 +-    [isMobile, disabled, disableFocusSwap, sendAction, index, onClickOverride, cancelDrag],
-++    [isMobile, disabled, disableFocusSwap, sendAction, index, onClickOverride, cancelDrag, resultSlot, heldItem, item],
+++    [isMobile, disabled, disableFocusSwap, sendAction, index, onClickOverride, cancelDrag, resultSlot, pickAll, heldItem, item],
 +   )
 + 
 +   const handleContextMenu = useCallback((e: React.MouseEvent) => {
       e.preventDefault()
     }, [])
   
-@@ -82,6 +492,63 @@ index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63
+@@ -82,6 +501,63 @@ index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63
   
     const handleTouchStart = useCallback(
       (e: React.TouchEvent) => {
-+@@ -481,7 +504,11 @@ export function Slot({
++@@ -481,7 +508,11 @@ export function Slot({
 +         />
 +       )}
 + 
@@ -462,7 +471,7 @@ index 756ae8f..1d33843 100644
 +         <div
 +           ref={labelRef}
 +           className={styles.emptyLabel}
-+@@ -532,23 +559,26 @@ export function Slot({
++@@ -532,23 +563,26 @@ export function Slot({
 +               style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none' }}
 +             />
 +           )}
@@ -509,12 +518,12 @@ index 756ae8f..1d33843 100644
  diff --git a/src/components/Text/MessageFormatted.tsx b/src/components/Text/MessageFormatted.tsx
  index 89bde3e804fd3681ee7bcee65fce9655387399ea..bca11b0fdbc0af3d32b0868676b2c3ab0aa124e2 100644
  --- a/src/components/Text/MessageFormatted.tsx
-@@ -321,11 +788,706 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+@@ -321,11 +797,754 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
   
     const fs = Math.round(8 * scale)
     const pad = Math.round(3 * scale)
 +diff --git a/src/connector/mineflayer.ts b/src/connector/mineflayer.ts
-+index 64b1e49c90f2e573040b430b4b1cb252eec40be3..b63262fba57f4289c1e06ebe8c04338cf4a4690d 100644
++index 64b1e49c90f2e573040b430b4b1cb252eec40be3..f5c8cd21a4dc5a7a31d88715f170a840e8c182c9 100644
 +--- a/src/connector/mineflayer.ts
 ++++ b/src/connector/mineflayer.ts
 +@@ -93,6 +93,35 @@ export interface MineflayerConnectorOptions {
@@ -577,26 +586,35 @@ index 756ae8f..1d33843 100644
 +       if (slot) {
 +         ItemClass = slot.constructor as any
 +         return ItemClass
-+@@ -231,6 +263,60 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -231,6 +263,73 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
 +     return null
 +   }
 + 
 ++  // (the stack last moved with Shift — the game's lastQuickMoved —, which a Shift double click moves all of)
 ++  let lastQuickMoved: string | null = null
 ++
+++  /** The registry's definition of a window (mineflayer's inventory: the player's). */
+++  function windowTypeOf(win: { type?: string }) {
+++    return getInventoryType(win === (bot.inventory as unknown) ? 'player' : win.type ?? '')
+++  }
+++
 ++  /** The slots of a window that are results (the registry's, and prismarine-windows' crafting result). */
 ++  function resultSlotsOf(win: { type?: string; craftingResultSlot?: number }): Set<number> {
-++    const type = win === (bot.inventory as unknown) ? 'player' : win.type ?? ''
-++    const slots = new Set(getInventoryType(type)?.slots.filter((s) => s.resultSlot).map((s) => s.index) ?? [])
+++    const slots = new Set(windowTypeOf(win)?.slots.filter((s) => s.resultSlot).map((s) => s.index) ?? [])
 ++    if (typeof win.craftingResultSlot === 'number' && win.craftingResultSlot >= 0) slots.add(win.craftingResultSlot)
 ++    return slots
 ++  }
 ++
+++  /** The windows whose result slot belongs to the same container as their inputs (the game's AbstractFurnaceMenu). */
+++  const RESULT_IN_CONTAINER = new Set(['furnace', 'blast_furnace', 'smoker'])
+++
 ++  /**
-++   * The part of a window a slot belongs to (the game's slot.container) for a Shift double click: in the inventory screen
-++   * its crafting grid or the inventory (armour and off-hand included), in a container's the container or the inventory.
+++   * The part of a window a slot belongs to (the game's slot.container) for a Shift double click: a result slot its own
+++   * (but a furnace's, the furnace's); in the inventory screen its crafting grid or the inventory (armour and off-hand
+++   * included), in a container's the container or the inventory.
 ++   */
-++  function quickMoveSection(win: { inventoryStart?: number }, slot: number): string {
+++  function quickMoveSection(win: { type?: string; inventoryStart?: number }, slot: number, results: Set<number>): string {
+++    if (results.has(slot) && !RESULT_IN_CONTAINER.has(windowTypeOf(win)?.name ?? '')) return 'result'
 ++    if (win === (bot.inventory as unknown)) return slot >= 1 && slot <= 4 ? 'crafting' : 'inventory'
 ++    return slot >= (win.inventoryStart ?? Infinity) ? 'inventory' : 'container'
 ++  }
@@ -611,7 +629,11 @@ index 756ae8f..1d33843 100644
 ++  function predictedClick(slot: number, mouseButton: number, mode: number) {
 ++    const win = (bot.currentWindow ?? bot.inventory) as any
 ++    const IC = getItemClass()
-++    if (!ext._client || !IC?.toNotch || !ext.supportFeature?.('stateIdUsed')) return bot.clickWindow(slot, mouseButton, mode)
+++    if (!ext._client || !IC?.toNotch || !ext.supportFeature?.('stateIdUsed')) {
+++      // (not awaited by a drag's packets: its failure reported here)
+++      bot.clickWindow(slot, mouseButton, mode).catch((err) => console.error('[minecraft-inventory] window click failed:', err))
+++      return
+++    }
 ++    let changed: number[] = []
 ++    try {
 ++      const creative = (bot as any).game?.gameMode === 'creative'
@@ -638,7 +660,18 @@ index 756ae8f..1d33843 100644
 +   const rawPacketListeners: Array<[string, (...args: any[]) => void]> = []
 +   if (ext._client?.on) {
 +     const trackState = (packet: any) => {
-+@@ -612,6 +698,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -563,8 +662,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++     
++     if (inventoryType === 'llama') {
++       // Llama inventory structure (per registry):
++-      // Slot 0: Carpet (saddle) - empty since we don't have entity data
++-      slots.push({ index: 0, item: null })
+++      // Slot 1: Carpet (the body slot; 0, the saddle, is not a llama's) - empty since we don't have entity data
+++      slots.push({ index: 1, item: null })
++       // Slots 2-16: Llama chest (5×3 grid = 15 slots) - empty since we don't have entity data
++       for (let i = 2; i <= 16; i++) {
++         slots.push({ index: i, item: null })
++@@ -612,6 +711,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
 +     getWindowState: buildWindowState,
 +     getPlayerState: buildPlayerState,
 +     openPlayerInventory,
@@ -646,7 +679,7 @@ index 756ae8f..1d33843 100644
 + 
 +     sendAction: async (action: InventoryAction) => {
 +       logActionEvent('connector.action.start', action)
-+@@ -784,32 +871,49 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -784,32 +884,55 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
 +         }
 +   
 +         if (action.type === 'click' && action.mode === 'double') {
@@ -667,15 +700,12 @@ index 756ae8f..1d33843 100644
 ++          // last move — as the game's client, whose own prediction may move a stack twice. Its second press, with
 ++          // nothing on the cursor, was a Shift click again, of what the slot still held)
 ++          const win = (bot.currentWindow ?? bot.inventory) as any
+++          const rule = windowTypeOf(win)?.pickAll
 ++          const results = resultSlotsOf(win)
-++          if (results.has(action.slotIndex)) return
-++          if (!win.selectedItem) {
-++            const item = win.slots[action.slotIndex]
-++            lastQuickMoved = item ? stackKeyOf(item) : null
-++            if (item) await bot.clickWindow(action.slotIndex, 0, 1)
-++          }
-++          if (!lastQuickMoved) {
-++            logActionEvent('connector.action.skipped', action, { reason: 'nothing_moved_with_shift' })
+++          // (where the window's canTakeItemForPickAll — registry pickAll — says no, a villager's or a crafting result,
+++          // the second click is an ordinary one: Slot sends that instead)
+++          if (rule === 'never' || (rule === 'notResult' && results.has(action.slotIndex))) {
+++            logActionEvent('connector.action.skipped', action, { reason: 'no_pick_all_here' })
 +             return
 +           }
 +-          const windowId = bot.currentWindow ? bot.currentWindow.id : 0
@@ -688,17 +718,26 @@ index 756ae8f..1d33843 100644
 +-            mode: 6,
 +-            changedSlots: [],
 +-            cursorItem: { present: false } as any,
-++          const section = quickMoveSection(win, action.slotIndex)
-++          for (let i = 0; i < win.slots.length; i++) {
-++            if ((bot.currentWindow ?? bot.inventory) !== win) break
-++            const item = win.slots[i]
-++            if (!item || results.has(i) || quickMoveSection(win, i) !== section || stackKeyOf(item) !== lastQuickMoved) continue
-++            logHelperIntent(action, 'bot.clickWindow', { slot: i, mouseButton: 0, mode: 1 })
-++            await bot.clickWindow(i, 0, 1)
+++          if (!win.selectedItem) {
+++            const item = win.slots[action.slotIndex]
+++            lastQuickMoved = item ? stackKeyOf(item) : null
+++            if (item) await bot.clickWindow(action.slotIndex, 0, 1)
 +           }
 +-          logPacketWrite('window_click', packet)
 +-          ext._client.write('window_click', packet)
 +-          dragStateId++
+++          if (!lastQuickMoved) {
+++            logActionEvent('connector.action.skipped', action, { reason: 'nothing_moved_with_shift' })
+++            return
+++          }
+++          const section = quickMoveSection(win, action.slotIndex, results)
+++          for (let i = 0; i < win.slots.length; i++) {
+++            if ((bot.currentWindow ?? bot.inventory) !== win) break
+++            const item = win.slots[i]
+++            if (!item || quickMoveSection(win, i, results) !== section || stackKeyOf(item) !== lastQuickMoved) continue
+++            logHelperIntent(action, 'bot.clickWindow', { slot: i, mouseButton: 0, mode: 1 })
+++            await bot.clickWindow(i, 0, 1)
+++          }
 ++          onSetSlot()
 +           logActionEvent('connector.action.success', action)
 +           return
@@ -714,7 +753,7 @@ index 756ae8f..1d33843 100644
 +           logHelperIntent(action, 'bot.clickWindow', {
 +             slot: action.slotIndex,
 +             mouseButton,
-+@@ -819,69 +923,22 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -819,69 +942,22 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
 +           onSetSlot()
 +           logActionEvent('connector.action.success', action)
 +         } else if (action.type === 'drag') {
@@ -813,7 +852,7 @@ index 756ae8f..1d33843 100644
 + 
 + export type ConnectorEvent =
 +diff --git a/src/context/InventoryContext.tsx b/src/context/InventoryContext.tsx
-+index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..d92ec73af4a0139fcb8f3a92a79200c273e4d211 100644
++index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..98687953b5d1f3720ca619662a0f88725e349c24 100644
 +--- a/src/context/InventoryContext.tsx
 ++++ b/src/context/InventoryContext.tsx
 +@@ -1,7 +1,8 @@
@@ -835,7 +874,7 @@ index 756ae8f..1d33843 100644
 + }
 + 
 + export interface InventoryContextValue {
-+@@ -25,13 +28,14 @@ export interface InventoryContextValue {
++@@ -25,14 +28,19 @@ export interface InventoryContextValue {
 +   sendAction: InventoryConnector['sendAction']
 +   isDragging: boolean
 +   dragSlots: number[]
@@ -847,13 +886,19 @@ index 756ae8f..1d33843 100644
 +   dragRemainder: number | null
 +-  startDrag: (slotIndex: number, button: 'left' | 'right') => void
 +-  addDragSlot: (slotIndex: number) => void
++-  endDrag: () => void
 ++  /** A drag from that slot (taken only if it takes the cursor's item, by the game's rules: `rule`); `middle`: creative. */
 ++  startDrag: (slotIndex: number, button: QuickCraftButton, rule?: QuickCraftSlotRule) => void
 ++  addDragSlot: (slotIndex: number, rule?: QuickCraftSlotRule) => void
-+   endDrag: () => void
+++  /**
+++   * The drag over: its QUICK_CRAFT sent over several slots. `away`: released off its one slot (on another, or outside any)
+++   * — the game's QUICK_CRAFT over one slot, an ordinary click of that slot with the drag's button (none for the middle).
+++   */
+++  endDrag: (away?: boolean) => void
 +   cancelDrag: () => void
 +   hoveredSlot: number | null
-+@@ -91,7 +95,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++   setHoveredSlot: (slot: number | null) => void
++@@ -91,7 +99,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
 +   const [hoveredSlot, setHoveredSlot] = useState<number | null>(null)
 +   const [isDragging, setIsDragging] = useState(false)
 +   const [dragSlots, setDragSlots] = useState<number[]>([])
@@ -862,7 +907,7 @@ index 756ae8f..1d33843 100644
 +   const [dragPreview, setDragPreview] = useState<Map<number, DragPreviewEntry>>(new Map())
 +   const [dragRemainder, setDragRemainder] = useState<number | null>(null)
 +   const [activeNumberKey, setActiveNumberKey] = useState<number | null>(null)
-+@@ -110,6 +114,10 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++@@ -110,6 +118,10 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
 +   windowStateRef.current = windowState
 +   const dragButtonRef = useRef(dragButton)
 +   dragButtonRef.current = dragButton
@@ -873,7 +918,7 @@ index 756ae8f..1d33843 100644
 + 
 +   // Set to true when endDrag fires; cleared on the next mouseDown in Slot.
 +   // Prevents spurious mouseUp events from sending unwanted clicks after a drag.
-+@@ -204,144 +212,86 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++@@ -204,144 +216,88 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
 +     [],
 +   )
 + 
@@ -970,7 +1015,8 @@ index 756ae8f..1d33843 100644
 ++    setDragRemainder(result.remainder)
 ++  }, [computeDragPreview])
 + 
-+   const endDrag = useCallback(() => {
++-  const endDrag = useCallback(() => {
+++  const endDrag = useCallback((away?: boolean) => {
 +     dragEndedRef.current = true
 +-    setDragSlots((slots) => {
 +-      const button = dragButtonRef.current
@@ -1077,12 +1123,14 @@ index 756ae8f..1d33843 100644
 +-    })
 ++      if (ws) setWindowState({ ...ws, slots: newSlots })
 ++      setHeldItemState(remainder > 0 ? { ...held, count: remainder } : null)
+++    } else if (away && slots.length === 1 && held && (button === 'left' || button === 'right')) {
+++      connectorRef.current?.sendAction({ type: 'click', slotIndex: slots[0], button, mode: 'normal' })
 ++    }
 ++    setDragSlots([])
 +     setIsDragging(false)
 +     setDragButton(null)
 +     setDragPreview(new Map())
-+@@ -349,6 +299,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++@@ -349,6 +305,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
 +   }, [])
 + 
 +   const cancelDrag = useCallback(() => {
@@ -1090,6 +1138,15 @@ index 756ae8f..1d33843 100644
 +     setIsDragging(false)
 +     setDragSlots([])
 +     setDragButton(null)
++@@ -363,7 +320,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++     if (!isDragging) return
++ 
++     const handleGlobalMouseUp = () => {
++-      endDrag()
+++      endDrag(true)
++     }
++     const handleBlur = () => {
++       cancelDrag()
 +diff --git a/src/generated/localTextures.ts b/src/generated/localTextures.ts
 +index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..a4c597728d3ce68f772986dc7003fd65d71b61e8 100644
 +--- a/src/generated/localTextures.ts
@@ -1218,7 +1275,7 @@ index 756ae8f..1d33843 100644
       setPKeyActive,
       focusedSlot,
       setFocusedSlot,
-@@ -339,7 +1501,7 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+@@ -339,7 +1558,7 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
     useEffect(() => {
       if (!enabled) return
   
@@ -1227,7 +1284,7 @@ index 756ae8f..1d33843 100644
         // Ignore when typing in inputs
         if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return
   
-@@ -388,19 +1550,279 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+@@ -388,19 +1607,294 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
           setActiveNumberKey(parseInt(e.code.replace('Digit', ''), 10) - 1)
         }
   
@@ -1250,7 +1307,7 @@ index 756ae8f..1d33843 100644
 ++  }, [enabled, hoveredSlot, heldItem, sendAction, setActiveNumberKey, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, setPKeyDigit])
 + }
 +diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
-+index 174f4eccb422d5ffcad64222d581213af48a1652..0df1c2127addf7b292e9a6272fcf413e3c07a10b 100644
++index 174f4eccb422d5ffcad64222d581213af48a1652..ef9d0fe89bc8af7a60666ca068b46df24b414a13 100644
 +--- a/src/registry/inventories.ts
 ++++ b/src/registry/inventories.ts
 +@@ -1,4 +1,4 @@
@@ -1310,12 +1367,13 @@ index 756ae8f..1d33843 100644
 + const makeInventoryDefinitions = <T extends string>(
 +   inv: Record<T, RawInventoryDefinition>,
 + ): Record<T, InventoryTypeDefinition> =>
-+@@ -101,20 +145,22 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -101,20 +145,23 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     backgroundHeight: 166,
 +     entityDisplay: { x: 26, y: 8, width: 49, height: 70 },
 +     entityPlaceholder: 'player',
 ++    // (its title, "Crafting", over the 2×2 grid: the game's InventoryScreen titleLabelX 97)
 ++    titleOffset: { x: 89, y: 0 },
+++    pickAll: 'notResult',
 +     slots: [
 +       // Result (0)
 +       { x: 154, y: 28, group: 'result', resultSlot: true },
@@ -1338,16 +1396,17 @@ index 756ae8f..1d33843 100644
 +     ],
 +   },
 + 
-+@@ -238,6 +284,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -238,6 +285,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     backgroundTexture: '1.21.11/textures/gui/container/crafting_table.png',
 +     backgroundWidth: 176,
 +     backgroundHeight: 166,
 ++    // (the game's CraftingScreen titleLabelX 29)
 ++    titleOffset: { x: 21, y: 0 },
+++    pickAll: 'notResult',
 +     slots: [
 +       { x: 124, y: 35, group: 'result', resultSlot: true },
 +       ...gridSlots(3, 3, 30, 17, 'crafting'),
-+@@ -396,11 +444,11 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -396,11 +446,11 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +       },
 +     ],
 +     slots: [
@@ -1363,7 +1422,7 @@ index 756ae8f..1d33843 100644
 +       ...playerInv(84),
 +     ],
 +   },
-+@@ -457,8 +505,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -457,8 +507,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +       bottomLevelClue: { dataSlot: 9, description: 'Bottom enchantment level clue (e.g. I)' },
 +     },
 +     slots: [
@@ -1374,7 +1433,7 @@ index 756ae8f..1d33843 100644
 +       ...playerInv(84),
 +     ],
 +   },
-+@@ -470,14 +518,15 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -470,14 +520,16 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     backgroundTexture: '1.21.11/textures/gui/container/smithing.png',
 +     backgroundWidth: 176,
 +     backgroundHeight: 166,
@@ -1385,6 +1444,7 @@ index 756ae8f..1d33843 100644
 ++      x: 36,
 ++      y: 9,
 +     },
+++    pickAll: 'notResult',
 +     slots: [
 +-      { x: 8, y: 48, group: 'template', label: 'Template' },
 +-      { x: 26, y: 48, group: 'input', label: 'Base' },
@@ -1395,7 +1455,15 @@ index 756ae8f..1d33843 100644
 +       { x: 98, y: 48, group: 'result', resultSlot: true },
 +       ...playerInv(84),
 +     ],
-+@@ -567,8 +616,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -493,6 +545,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++       x: 50,
++       y: 13,
++     },
+++    pickAll: 'notResult',
++     slots: [
++       { x: 27, y: 47, group: 'input', label: 'Base' },
++       { x: 76, y: 47, group: 'addition', label: 'Material' },
++@@ -567,8 +620,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     entityDisplay: { x: 26, y: 18, width: 52, height: 52 },
 +     entityPlaceholder: 'horse',
 +     slots: [
@@ -1406,7 +1474,7 @@ index 756ae8f..1d33843 100644
 +       ...playerInv(84),
 +     ],
 +   },
-+@@ -583,7 +632,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -583,7 +636,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     entityPlaceholder: 'horse',
 +     slots: [
 +       // Saddle (0); slot 1 (horse armor) is absent for donkeys — gap is intentional
@@ -1415,33 +1483,36 @@ index 756ae8f..1d33843 100644
 +       // Chest items start at index 2; explicit index jumps the counter over the gap
 +       ...gridSlots(5, 3, 80, 18, 'chest').map((s, i) => i === 0 ? { ...s, index: 2 } : s),
 +       ...playerInv(84),
-+@@ -599,7 +648,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -599,7 +652,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     entityDisplay: { x: 26, y: 18, width: 52, height: 52 },
 +     entityPlaceholder: 'llama',
 +     slots: [
 +-      { x: 8, y: 18, group: 'saddle', label: 'Carpet' },
-++      { x: 8, y: 18, group: 'saddle', label: 'Carpet', emptyIcons: [slotIcon('llama_armor')] },
+++      // (the game's HorseInventoryMenu: slot 0, the saddle, is not a llama's — its carpet is the body slot, 1)
+++      { x: 8, y: 36, index: 1, group: 'armor', label: 'Carpet', emptyIcons: [slotIcon('llama_armor')] },
 +       ...gridSlots(5, 3, 80, 18, 'chest').map((s, i) => i === 0 ? { ...s, index: 2 } : s),
 +       ...playerInv(84),
 +     ],
-+@@ -611,6 +660,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -611,6 +665,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     title: 'Villager',
 +     backgroundTexture: '1.14/textures/gui/container/villager2.png',
 +     backgroundWidth: 276,
 ++    inventoryLabelOffset: { x: 99 },
+++    pickAll: 'never',
 +     backgroundHeight: 166,
 +     slots: [
 +       { x: 136, y: 37, group: 'trade_input1' },
-+@@ -652,6 +702,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -652,6 +708,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     backgroundTexture: '1.21.11/textures/gui/container/cartography_table.png',
 +     backgroundWidth: 176,
 +     backgroundHeight: 166,
 ++    // (the game's CartographyTableScreen: the title 2 px higher)
 ++    titleOffset: { x: 0, y: -2 },
+++    pickAll: 'notResult',
 +     slots: [
 +       { x: 15, y: 15, group: 'input', label: 'Map' },
 +       { x: 15, y: 52, group: 'input', label: 'Paper/Map' },
-+@@ -666,10 +718,12 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -666,10 +725,12 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     backgroundTexture: '1.21.11/textures/gui/container/loom.png',
 +     backgroundWidth: 176,
 +     backgroundHeight: 166,
@@ -1457,16 +1528,17 @@ index 756ae8f..1d33843 100644
 +       { x: 143, y: 58, group: 'result', resultSlot: true },
 +       ...playerInv(84),
 +     ],
-+@@ -681,6 +735,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -681,6 +742,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
 +     backgroundTexture: '1.21.11/textures/gui/container/stonecutter.png',
 +     backgroundWidth: 176,
 +     backgroundHeight: 166,
 ++    // (the game's StonecutterScreen: the title 1 px higher)
 ++    titleOffset: { x: 0, y: -1 },
+++    pickAll: 'notResult',
 +     slots: [
 +       { x: 20, y: 33, group: 'input' },
 +       { x: 143, y: 33, group: 'result', resultSlot: true },
-+@@ -779,4 +835,34 @@ export const registryExtraTextures: string[] = [
++@@ -779,4 +843,34 @@ export const registryExtraTextures: string[] = [
 +   '1.21.11/textures/mob_effect/jump_boost.png',
 +   '1.21.11/textures/mob_effect/strength.png',
 +   '1.21.11/textures/mob_effect/regeneration.png',
@@ -1503,7 +1575,7 @@ index 756ae8f..1d33843 100644
 + ]
  diff --git a/src/types.ts b/src/types.ts
 -index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac749a4be7a 100644
-+index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..9c40a1c42b109a84d04e55404b5e4584b2571004 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..30a480f6d302d8bb66f2657160a490e4d3c51330 100644
  --- a/src/types.ts
  +++ b/src/types.ts
 -@@ -27,10 +27,25 @@ export interface ItemStack {
@@ -1511,7 +1583,7 @@ index 756ae8f..1d33843 100644
     metadata?: number
     nbt?: Record<string, unknown>
     displayName?: string
-@@ -424,6 +1846,153 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac7
+@@ -424,6 +1918,160 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac7
  +  extraLines?: Array<{ text: string; color?: string }>
  +  /** No tooltip at all (the game's tooltip_display hide_tooltip). */
  +  hideTooltip?: boolean
@@ -1560,7 +1632,7 @@ index 756ae8f..1d33843 100644
 + }
 + 
 + export interface ProgressBar {
-+@@ -180,6 +214,11 @@ export interface InventoryTypeDefinition {
++@@ -180,6 +214,18 @@ export interface InventoryTypeDefinition {
 +   playerInventoryOffset?: { x: number; y: number }
 +   /** Pixel offset applied to the title position relative to the default (6px top, 8px left). */
 +   titleOffset?: { x: number; y: number }
@@ -1569,6 +1641,13 @@ index 756ae8f..1d33843 100644
 ++   * place: 8px left, 94px above the bottom.
 ++   */
 ++  inventoryLabelOffset?: { x: number; y?: number }
+++  /**
+++   * The slots a double click gathers on (PICKUP_ALL; with Shift, every stack of the item last moved with Shift), as the
+++   * game's menu canTakeItemForPickAll: any slot by default; `notResult` none of its result slots (the inventory, the
+++   * crafting, stonecutter, cartography and smithing tables); `never` none (a villager's). Elsewhere the second click is
+++   * an ordinary one.
+++   */
+++  pickAll?: 'notResult' | 'never'
 +   properties?: Record<string, { dataSlot: number; description: string }>
 +   windowType?: number | string
 +   hasTitle?: boolean
@@ -1751,14 +1830,15 @@ index 1d2c2e8..ef7eb62 100644
          </ScaleProvider>
 diff --git a/src/react/inventory/inventoryClicks.test.ts b/src/react/inventory/inventoryClicks.test.ts
 new file mode 100644
-index 0000000..31807f6
+index 0000000..e73fc98
 --- /dev/null
 +++ b/src/react/inventory/inventoryClicks.test.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,123 @@
 +// Inventory clicks on a 1.20.5+ server (FC2M2 speaks 26.1): a drag, a click outside and a double click once wrote a
 +// bare `{ present: false }` cursor, which the protocol cannot write since item components — no packet ever left. They
 +// must leave as the game's client sends them, predicted by the game's rules (the cursor followed, or a thrown stack came
-+// back on it), a drag taking no more slots than items; and a Shift double click must move every stack of the item.
++// back on it), a drag taking no more slots than items; and a Shift double click must move every stack of the item (but
++// where the game's menu gathers nothing: a villager's).
 +import { EventEmitter } from 'events'
 +import { test, expect } from 'vitest'
 +import PrismarineRegistry from 'prismarine-registry'
@@ -1865,6 +1945,16 @@ index 0000000..31807f6
 +  chest.updateSlot(40, item('cobblestone', 10))
 +  clicks.length = 0
 +  await connector.sendAction({ type: 'click', slotIndex: 27, button: 'left', mode: 'shift-double' })
++  expect(clicks).toEqual([])
++
++  // a villager's screen never gathers (its menu's canTakeItemForPickAll): the cobblestone stays where it is
++  const merchant = windows.createWindow(2, 'minecraft:merchant', 'Villager', 3)
++  bot.currentWindow = merchant
++  for (const slot of [10, 12, 14]) merchant.updateSlot(slot, item('cobblestone', 10))
++  merchant.selectedItem = item('stone', 1)
++  await connector.sendAction({ type: 'click', slotIndex: 10, button: 'left', mode: 'shift' })
++  clicks.length = 0
++  await connector.sendAction({ type: 'click', slotIndex: 12, button: 'left', mode: 'shift-double' })
 +  expect(clicks).toEqual([])
 +})
 diff --git a/src/react/inventory/screenLook.ts b/src/react/inventory/screenLook.ts
