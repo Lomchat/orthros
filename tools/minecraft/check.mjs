@@ -17,7 +17,8 @@
 // files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
 // Each guest's terrain screen ("Chargement du terrain...", the client's levelLoad.ts): the time from its world's start
 // (the player's first position: the client's "bot spawned" log) to that screen closing, and why it closed (TERRAIN) —
-// the renderer's part of a join (first-terrain-meshing: 12.9 s at 85 KB/s before, the WASM mesher fetched only then).
+// the renderer's part of a join (0082-first-terrain-meshing.patch: 12.9 s at 85 KB/s before, the WASM mesher fetched
+// only then).
 // Its guests are not signed in: on a site whose libraries are invite-only (the live one) run it from the machine against
 // the server's own loopback port (--url http://127.0.0.1:8095 for orthros.service), a local request without
 // X-Forwarded-For reading every game; through the public front it would find the version in no library.

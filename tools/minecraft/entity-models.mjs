@@ -5,12 +5,12 @@
 // paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
 // of minecraft-renderer's patch, src-patches/0020-entity-models.patch; the elder guardian's for its curse,
 // 0032-death-and-game-events.patch; the mobs' variant and baby models, 0040-mob-variants.patch; 26.3's mobs,
-// 0065-native-26-3.patch; the keyframe-animated mobs, keyframe-animations; the mounts, their equipment layers, the
-// elytra's wings, the bogged and the parched, the mob-equipment-layers patch): each model's texture size and part tree,
+// 0065-native-26-3.patch; the keyframe-animated mobs, 0088-keyframe-animations.patch; the mounts, their equipment layers, the
+// elytra's wings, the bogged and the parched, 0089-mob-equipment-layers.patch): each model's texture size and part tree,
 // its cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
 // bakeJavaCube), which this script checks against the game's own baked polygons for every cube. Also the entity sizes
 // and eye heights the renderer attaches leads, fishing lines and beams by (entityDimensions below; the renderer's
-// tetherPoints.ts, leads-and-beams). And every keyframe animation of the client (AnimationDefinition: each class of
+// tetherPoints.ts, 0097-leads-and-beams.patch). And every keyframe animation of the client (AnimationDefinition: each class of
 // net.minecraft.client.animation.definitions, every field) as the renderer's vanillaAnimations.json, a file of its own:
 // the page loads it once the world shows (a chunk of its own, minecraft-renderer's loadVanillaAnimations), not with the
 // first download.

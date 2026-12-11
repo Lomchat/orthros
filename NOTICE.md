@@ -67,7 +67,7 @@ against the digests of `tools/minecraft/lock.json`, and keep it on the machine t
 | The bitmap fonts of text components (`font/alt.json`, `font/illageralt.json`, `font/include/space.json`, `textures/font/ascii_sga.png`, `textures/font/asciillager.png`); the win screen's texts (`texts/end.txt`, the End Poem by Julian Gough, which he dedicated to the public domain (CC0) in 2022; `texts/postcredits.txt`; `texts/credits.json`, the game's credits); the title screen's splash texts (`texts/splashes.txt`) and its edition logo (`textures/gui/title/edition.png`); the game's own pack icon (`pack.png`, the jar's root: the Default pack of the resource packs screen) | the 26.1 client jar, or 26.3's (`vanillaAssets`), `tools/minecraft/install-engine.mjs` with `vanilla-assets.mjs` | a client release's `app/vanilla-assets/` | served to its players |
 | The game's default font, made into TrueType fonts (glyph by glyph as the game draws it): its definitions (`font/default.json`, `font/include/default.json`, `font/include/space.json`) and bitmap sheets (`textures/font/ascii.png`, `accented.png`, `nonlatin_european.png`); GNU Unifont 17.0.01 as the game ships it (`font/include/unifont.json`, `font/unifont.zip`, `font/unifont_jp.zip`: © Roman Czyborra, Paul Hardy and the Unifont contributors, SIL Open Font License 1.1, or GPL-2.0-or-later with the GNU font embedding exception — the fonts made from it are a modified version under the same terms, its `LICENSE.txt` beside them) | the 26.1 or 26.3 client jar and the version's asset index and objects (`fonts`), `tools/minecraft/fonts.mjs` (install-engine.mjs, dev.sh serve) | a client release's `app/fonts/` | served to its players |
 | The title screen's panorama: the six faces `textures/gui/title/background/panorama_0.png` … `panorama_5.png` of 26.3, encoded as WebP | the version's asset index and objects (`panorama`), `tools/minecraft/panorama.mjs` (install-engine.mjs, dev.sh serve) | a client release's `app/vanilla-assets/minecraft/textures/gui/title/background/` | served to its players |
-| Entity models: model layers (the elder guardian's among them, for its curse; the mobs' variant and baby models and the babies' armour; 26.3's sulfur cube and cushion; the warden and its glowing layers, the frog, sniffer, bat and rabbit), every keyframe animation of the client, paintings' sizes | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json` and `generated/vanillaAnimations.json`, bundled into a client release (the animations a chunk of their own) | served to its players |
+| Entity models: model layers (the elder guardian's among them, for its curse; the mobs' variant and baby models and the babies' armour; 26.3's sulfur cube and cushion; the warden and its glowing layers, the frog, sniffer, bat and rabbit; the mounts' and their equipment layers', the elytra's, the bogged's and the parched's), every keyframe animation of the client, paintings' sizes, the entity types' sizes and eye heights | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json` and `generated/vanillaAnimations.json`, bundled into a client release (the animations a chunk of their own) | served to its players |
 | The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`server`), `tools/minecraft/install-server.mjs` | `data/engines/minecraft-server-26.3/` | run on the Orthros machine for the private worlds (`tools/minecraft/worlds.mjs`: each world's `eula.txt` accepting the EULA; a world of an older release upgraded by it, Optimize World by its `--forceUpgrade`); never served |
 | The dedicated server `server.jar` 26.1.2 and the libraries it bundles (closed source) | piston-data (`server.earlier`), `tools/minecraft/install-server.mjs --version 26.1.2` | `data/engines/minecraft-server-26.1.2/` | the private worlds' server until 2026-12-11; its own classes run on the Orthros machine to read the tables below; never served |
 | The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`client.creativeTabs.versions`, `client.useTables`), `tools/minecraft/official-server.mjs` (for `creative-tabs.mjs` and `use-tables.mjs`) | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | its own classes run on the Orthros machine to read the creative inventory's tabs and the use tables (below); never served |
@@ -88,7 +88,9 @@ about the game that let the client behave as it does, no file of the game:
 - the items' defaults shown in tooltips and their component counts, the potions' effects, the effects' categories and
   attribute modifiers, the attributes' sentiments, the dyes' firework colours and the renamed language keys
   (`lang/deprecated.json`), generated from the 26.1.2 server's reports and registries by
-  `tools/minecraft/item-tooltip-data.mjs` with `DumpItemTooltipData.java` (`0033-item-tooltips-names.patch`);
+  `tools/minecraft/item-tooltip-data.mjs` with `DumpItemTooltipData.java` (`0033-item-tooltips-names.patch`), and each
+  item's default combat components — a spear's attack range, kinetic and piercing weapon, swing, minimum attack charge
+  and use effects — read the same way (`0090-spears-and-default-components.patch`);
 - the blocks' sound types (each block's sound events, volume and pitch, and the block tags its steps read), generated
   from the 26.1.2 server jar by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
   `client.blockSounds` (`0028-gameplay-sounds.patch`);
@@ -96,19 +98,19 @@ about the game that let the client behave as it does, no file of the game:
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a
   hand opens them, the buckets' fluids and sounds, the blocks fire burns, the tags those rules read), read from the 26.3
   server's classes and vanilla data pack by `tools/minecraft/use-tables.mjs` with `DumpUseTables.java`, checked by
-  `lock.json` `client.useTables` (block-use-prediction: `src/mineflayer/useTables.json`);
+  `lock.json` `client.useTables` (`0084-block-use-prediction.patch`: `src/mineflayer/useTables.json`);
 - the level events' sounds, volumes and pitches (the 26.1 client's `LevelEventHandler`:
   `0041-level-events-explosions.patch`);
 - the sound events and blocks older versions named otherwise (1.13's, 1.16's, 1.17's and 1.21.6's renames, compared
   with those versions' `sounds.json`; 1.12's blocks as minecraft-data's `legacy.json` flattens them) and the 1.12 and
-  1.19.3 clients' hurt statuses and level event data (`older-versions-audio-text`: `src/sounds/olderVersions.ts`);
+  1.19.3 clients' hurt statuses and level event data (`0102-older-versions-audio-text.patch`: `src/sounds/olderVersions.ts`);
 - the particle engine's numbers: each particle type's sprite list (the 26.1 client's `particles/*.json`), the
   lifetimes, motions, sizes and colours of its particle classes, the ambient particles of the Nether's biomes
   (`0037-particles.patch`; the particle textures are mc-assets' atlas, as the client's dependency ships it); the blocks'
   and fluids' `animateTick` of the 26.3 client (chances, offsets, particle types, the flammable blocks of
   `FireBlock.bootStrap`, the `impermeable` tag, the leaves' falling particles per kind, the 26.3 poplar leaves' and
-  sulfur bubbles' providers, the block marker) and its `ClientLevel.tickWeatherEffects` Particles rule (the src-patch of
-  the particles-ambient-and-options package);
+  sulfur bubbles' providers, the block marker) and its `ClientLevel.tickWeatherEffects` Particles rule
+  (`0091-particles-ambient-and-options.patch`);
 - the statistics' tables (the custom statistics and their formatters, the blocks and items whose counterpart has another
   name), read from the 26.1.2 server by `tools/minecraft/StatsRegistry.java` (`0049-advancements-stats.patch`);
 - the creative inventory's tabs (each tab's place, name key and icon, its items in order with the data components the
@@ -140,13 +142,13 @@ about the game that let the client behave as it does, no file of the game:
   (`SimpleEquipmentLayer`, `WolfArmorLayer`, `LlamaDecorLayer`, `WingsLayer` and `ElytraModel`, `ItemInHandLayer`,
   `CustomHeadLayer`, `CopperGolemModel.translateToHand`), the horses', llamas', wolves' and striders' `setupAnim`
   (`AbstractEquineModel`, `EquineSaddleModel`, `LlamaModel`, `WolfModel`, `StriderModel`) with the horse's client
-  animations (`AbstractHorse.tick`), read in the 26.3 client (the mob-equipment-layers patch; its models are the game's
+  animations (`AbstractHorse.tick`), read in the 26.3 client (`0089-mob-equipment-layers.patch`; its models are the game's
   own, read at each build as above);
 - the banners' sway (`BannerRenderer`, `BannerFlagModel`), the banner and shield items' patterns
   (`BannerRenderer.submitPatterns`, `ShieldSpecialRenderer`) and the GUI's flat item lighting they are shown with
   (`Lighting`'s `ITEMS_FLAT` directions, `shaders/include/light.glsl`), the signs' glow outline distance
   (`AbstractSignRenderer.isOutlineVisible`) and the sign editors' pictures' places (`SignEditScreen`, `HangingSignEditScreen`),
-  read in the 26.3 client (the banners-shields-signs patch of wave 4; the pattern masks and the editors'
+  read in the 26.3 client (`0092-banners-shields-signs.patch`; the pattern masks and the editors'
   `textures/gui/signs` and `hanging_signs` pictures it draws are mc-assets', as the client's dependency ships them).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
