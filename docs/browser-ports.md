@@ -4581,7 +4581,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   client's minecraft-data with 26.2 and 26.3 (`mc_minecraft_data`, in the tree's `vendor/`: "26.2 and 26.3 natively");
   then in the container (`container.sh`) `deps` (the dependency patches declared), `install`, `sounds` (the sound map,
   `dist/sounds.js`, built by `tools/minecraft/sounds.mjs map` from the upstream map — its versions 1.9.4 to 1.21.4 kept,
-  their ids from ViaVersion's mappings — and the sound pack's version; without it the client plays no sound), `build`
+  their ids from ViaVersion's mappings, but those the manifest's older client versions replace with their own ("Older
+  client versions' sounds and names") — and the sound pack's version; without it the client plays no sound), `build`
   and `workers` (the renderer's worker bundles); then the output checked (`mc_check_dist`: the page, the sound map of
   the sound pack, the worker bundles; `install-engine.mjs` refuses a client without its sound map too). The install adds
   the game's sound pack when it is not installed yet ("The game's sounds"), the game's texts in other languages
@@ -8804,6 +8805,47 @@ no account of the game's publisher — single player (a signed-in player's priva
   the damage), a merged orb (`Count:4`) absorbed in four takes (four copies flying, the orb drawn until the server's
   removal), an item picked up in third person (its flight aimed at the player's model, 0.81 over its feet), a sprint in
   deep water (the physics' swimming set: strokes, no steps).
+- **Older client versions' sounds and names** (`src-patches/00NN-older-versions-audio-text.patch`, 2026-12-11): a
+  player who picks 1.21.4, 1.20.4, 1.16.5 or 1.12.2 hears and reads what that version had.
+  - *Sound maps*: `lock.json` `sounds.maps` gives each of them its own `sounds.json` (by its SHA-1; the installed
+    `minecraft-sounds-26.3` came before them, so a build takes them from Mojang through the builds' cache, as when no
+    pack is installed): the variants with their pitch and attenuation distance, which the upstream maps lack (1.21.4: 254
+    events differed, 220 by their pitch — bamboo steps, the allay, amethyst heard 48 blocks away), the goat horns' eight
+    sounds (1.20.4, 1.21.4), and for 1.12.2 the 135 events 1.13 renamed, which the upstream 1.12 map had not: silent
+    (wool and carpet steps, note blocks, discs, fireworks, endermen, iron golems, zombie pigmen…). Their ids are
+    minecraft-data's, checked by the build against the upstream map of the same minor version (ViaVersion's ids): ids
+    that disagree stop it. 1.16.5's are the upstream 1.16.2 map's (`sounds.mapIds`: minecraft-data 3.117.0's 1.16.5
+    sounds are 1.16's, without the piglin brute's seven events — 401 ids off). Each takes the place of the upstream map
+    of its minor version, under that one's key (`sounds.js`' 1.12 is 1.12.2's, 1.16.2 1.16.5's, 1.20.3 1.20.4's):
+    `sounds.js` 107 KB brotli against 101 (4.3 MB raw), loaded once the world shows. Every file they name is in the pack
+    (checked for each version: none missing).
+  - *Today's names on an older map* (`src/sounds/olderVersions.ts`): the client names the sounds it plays itself by
+    today's names; on an older version's map they are the version's — 1.13's renames (`block.wool` → `block.cloth`,
+    `block.note_block` → `block.note`, `entity.firework_rocket` → `entity.firework`, `music_disc` → `record`,
+    `entity.ender_dragon` → `entity.enderdragon`…), 1.16's (`entity.zombified_piglin` → `entity.zombie_pigman`, then
+    1.12's `entity.zombie_pig`), 1.17's and 1.21.6's (the lead's) —, checked against the real `sounds.json` of each
+    version: every 1.12.2 event renamed since is reached. An older name a server sends shows today's caption.
+  - *Blocks*: 1.12's blocks of another name (planks, log, wool, carpet, snow_layer… — 70, today's block of their state 0
+    in minecraft-data's `legacy.json`) and the later renames (grass_path, grass, chain) sound as today's block, for
+    steps, breaking, placing and the step tags; the groups an older version had instead (sponge, crops, nether wart,
+    vines, lily pad → grass; spawner → metal; soul sand → sand; nether wart block → wood) join the older groups.
+  - *Level events before 1.13*: 2001's data is the block's id + its metadata << 12 (Block.getStateId), not the client's
+    state id: a broken coloured wool threw in the listener, others played another block. 2006 sounds whatever its data.
+  - *The player's hurt*: 1.19.4 to 1.20.4 read the damage types from the registry codec (the login's `dimensionCodec`,
+    registry_data's `codec` from 1.20.2; ViaBackwards names its registries without their namespace): the drowning,
+    burning, freezing, berry bush and thorns sounds; before 1.19.4 the entity statuses 2, 33 (the thorns' hit, then the
+    hurt), 36, 37, 44 and 57, as LivingEntity.handleEntityEvent (no longer mineflayer's `entityHurt`).
+  - *Named sounds before 1.19.3* (mineflayer's dependency patch, `lib/plugins/sound.js`): mineflayer turned their dots
+    into underscores (`minecraft:block_note_harp`): `/playsound`, plugins' and ViaBackwards' named sounds were silent.
+  - *Enchantment names on 1.8-1.12*: French already, the game's language laid over the version's data giving today's
+    keys (`enchantment.minecraft.efficiency`, "Languages"); 1.12.2's own `fr_fr.lang` has the same 30 names and levels.
+  - Checked 2026-12-11 on a scratch Paper 26.3 with ViaVersion and ViaBackwards 5.12.3 (RCON; the sound map's
+    `getSoundUrl` logged in the page): 1.20.4, `/damage` drown, on_fire and thorns (the drowning and burning hurt
+    sounds, the thorns' hit), wool steps and a broken wool; 1.12.2, a broken red wool (`block.cloth.break`), a note
+    block by its 1.12 id (`note/harp2`), a 1.12 name sent by name (`entity.villager.trading`), a dispensed firework (1004:
+    `entity.firework.shoot`; its launch by its 1.12 id). ViaBackwards sends status 2 for every damage type to a client
+    before 1.19.4 (a vanilla 1.12.2 client hears the generic hurt too): statuses 33 to 57 come from an older server only,
+    not seen here; 1.12.2's steps not seen either (its player did not move in that run: not looked into).
 - **Level events, jukeboxes and explosions** (`src-patches/0041-level-events-explosions.patch`, 2026-12-11, the client's
   `src/sounds/levelEventSounds.ts` and `jukebox.ts`): the server's level events (`world_event`) sound as the game's
   client plays them — its `LevelEventHandler` of 26.1, read in the client jar, its sounds, volumes and random pitches
@@ -8944,8 +8986,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   in the third person behind the player, or in front looking back. The lines follow the camera at 20 updates a second.
   They are hidden with the rest of the HUD (F1), and `disabledUiParts` `subtitles` turns them off. Not done: the game's
   Notification Time (accessibility, the 3 s multiplier) and Text Background Opacity, which the client has not; older
-  versions' own subtitle keys for events 26.1 renamed (1.12.2's `entity.zombie_pigman.*` show nothing). Jukebox songs
-  have no subtitle in the game's `sounds.json` (the "Now Playing" line stands for it). Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with
+  versions' own subtitle keys (an event an older version named otherwise shows today's caption: "Older client
+  versions' sounds and names"). Jukebox songs have no subtitle in the game's `sounds.json` (the "Now Playing" line
+  stands for it). Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with
   sounds given to the client as the server's packets: "Grognement de zombie >" behind and to the right, "Cliquetis de
   squelette" with '<' behind and to the left, "Sifflement de Creeper" in front without an arrow. A sound played twice
   stays one line, and a sound played at master volume 0 is captioned ("Zombie blessé"). A bell 4 blocks to the right
