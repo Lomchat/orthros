@@ -4932,9 +4932,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   empty-slot icons and the chest grid sprite drawn on the window (`src/react/inventory/WindowLayers.tsx`, through a
   `renderLayer` property the minecraft-inventory patch adds to InventoryWindow and InventoryOverlay), the title the
   animal's name ("Âne"), and its panel the mount itself (`MountModelViewer.tsx`: a copy of the world renderer's mesh
-  sharing its geometries and materials, 17 GUI pixels a block, turned towards the mouse as
-  `renderEntityInInventoryFollowsMouse`; the library's picture when it has none). The inventory key while riding a
-  horse, donkey, mule, llama, camel, nautilus or a chest boat or raft asks the server (`entity_action`
+  sharing its geometries and textures, with materials of its own at their colour before the world's light — the game
+  draws it at full brightness, the world's are dark at night or under a roof —, 17 GUI pixels a block, turned towards
+  the mouse as `renderEntityInInventoryFollowsMouse`, drawn by one renderer for the session: three.js hangs a dispose
+  listener of each renderer on the world's shared geometries and textures, so a renderer per opening stayed reachable;
+  the library's picture when it has none). The inventory key while riding a horse,
+  donkey, mule, llama, camel, nautilus or a chest boat or raft asks the server (`entity_action`
   `open_inventory`, as the game's `isServerControlledInventory`) instead of opening the player's own. The lectern: its
   window (prismarine-windows patch: one slot, no player inventory — closing it used to copy 36 empty slots over the
   hotbar view; the HUD's hotbar reads the player's own inventory meanwhile, minecraft-inventory's connector) opens its book on the server's page (data slot 0) in the book screen (`src/react/LecternProvider.tsx`):
@@ -4949,13 +4952,18 @@ no account of the game's publisher — single player (a signed-in player's priva
   components, `writable_book_content`), NBT before — a written book never opened on 26.1, a book and quill opened empty
   and Done then wiped it —; the game's screens: one page of gui/book.png, "Page 1 sur 3" (`book.pageIndicator`), the
   page arrows (Page Up/Down), Done for a written book; Sign and Done for a book and quill (1024 characters and 14 lines a
-  page, 100 pages, the trailing empty ones dropped, `edit_book` sent only when changed, slot 40 for the off hand); the
-  sign screen's title (15 characters), "par <name>", the warning, Sign and Close and Cancel — all the game's texts in
-  the player's language. Unknown windows close with a console line only. Checked 2026-12-11 in a browser on a scratch
+  page, 100 pages, the trailing empty ones dropped, `edit_book` sent only when changed, slot 40 for the off hand; before
+  1.17.1 as each protocol sends it: 1.13-1.17 the whole item, with the hand up to 1.16.3 and the slot from 1.16.4,
+  up to 1.12 mineflayer's plugin channel, which the server writes into the main hand's book only — an off-hand book and
+  quill opens read-only there; the upstream sign call had the title and author swapped); the sign screen's title (15
+  characters), "par <name>", the warning, Sign and Close and Cancel — all the game's texts in the player's language.
+  Unknown windows close with a console line only. Checked 2026-12-11 in a browser on a scratch
   vanilla 26.1.2 server (the dev build, one slot): a chested donkey (E while riding, 53 slots), a strength-3 llama, a
   horse and a camel, E on foot; a lectern's next page and Take Book (the book in the inventory, the lectern empty); a
   crafter's slot off and on again (the block's `disabled_slots`); a book and quill edited, saved and reopened; a written
-  book's two pages; the player's inventory unchanged after each screen. Unit test `src/windowTypes.test.ts` (vitest:
+  book's two pages; the player's inventory unchanged after each screen; after the review's fixes, a horse's screen at
+  midnight under a stone roof (its preview in the texture's own colours, about 3.4 times brighter than the build before
+  them at night) and three openings drawn on one preview canvas. Unit test `src/windowTypes.test.ts` (vitest:
   the mount window shapes 26.1 to 1.20.4, the crafter's and lectern's ranges). Not done: the nautilus screen was not
   opened in a browser; mount windows of 1.8-1.13 (`EntityHorse` in open_window) keep the library's horse layout; a
   written book's `change_page` click events; the written book's name and author/generation tooltip lines (package
