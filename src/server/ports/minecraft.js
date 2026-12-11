@@ -43,6 +43,8 @@ export function minecraftProblem(m) {
       && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))
       && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public)))))
     return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w- ni lan-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
+  if (!m.servers.every((v) => v.resourcePacks === undefined || (Array.isArray(v.resourcePacks) && v.resourcePacks.length <= 8 && v.resourcePacks.every(isServerPack))))
+    return 'minecraft.servers[].resourcePacks : 8 packs au plus { url (http(s), celle que le serveur envoie), sha1 (40 chiffres hexadécimaux) }';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
     return 'minecraft.clientVersions : 1 à 12 versions du client (« 26.1 », « 1.21.4 »…), distinctes, la première par défaut';
   if (m.reserved !== undefined && (!Array.isArray(m.reserved) || m.reserved.length > 64 || !m.reserved.every((n) => typeof n === 'string' && NAME.test(n))))
@@ -50,6 +52,9 @@ export function minecraftProblem(m) {
   if (m.guests !== undefined && typeof m.guests !== 'boolean') return 'minecraft.guests doit être un booléen';
   return worldsProblem(m.worlds, m.servers);
 }
+
+/** A server's resource pack as the manifest declares it: the address its server sends, and its SHA-1. */
+const isServerPack = (p) => isObject(p) && typeof p.url === 'string' && p.url.length <= 2048 && /^https?:\/\/[^\s]+$/.test(p.url) && /^[0-9a-f]{40}$/.test(p.sha1 ?? '');
 
 /** The modes a version offers: the client's own single player, and its servers. */
 export const minecraftModes = () => ['solo', 'multiplayer'];
@@ -96,7 +101,9 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * its worlds open to LAN), so the multiplayer screen offers no Add Server and lists none of the player's own
  * (src-patches' ServersList.tsx; an older release ignores it). The game's
  * languages its release has (`supportedLanguages` of its own config.json, written at its install:
- * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js).
+ * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js). The
+ * resource packs the version's servers send, as this site keeps them (`serverResourcePacks`: `minecraftPacks`), the
+ * client's only source of a server's pack.
  */
 export function clientConfig(version, manifest, shipped = {}) {
   const mc = manifest.minecraft;
@@ -109,9 +116,82 @@ export function clientConfig(version, manifest, shipped = {}) {
     lockedServers: true, allowAutoConnect: false, pauseLinks: [], showModsButton: false, rightSideText: `Minecraft ${mc.clientVersions[0]}`, splashText: '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
+    ...(serverPacks(version, mc).length ? { serverResourcePacks: serverPacks(version, mc) } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
     forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: true },
   };
+}
+
+// ---------------------------------------------------------------- the servers' resource packs
+/** The game's largest server pack (its client's DownloadedPackSource: 250 MiB). */
+export const MAX_PACK_BYTES = 262144000;
+/** Where the client gets a server's pack this server keeps (`minecraftPacks`): this site, by the pack's SHA-1. */
+export const packPath = (version, sha1) => `/ports/minecraft/${encodeURIComponent(version)}/packs/${sha1}.zip`;
+/** The version's servers' declared packs, for the client (config.json serverResourcePacks: the address a server sends → this site's copy). */
+const serverPacks = (version, mc) => [...new Map(mc.servers.flatMap((v) => v.resourcePacks ?? []).map((p) => [p.sha1, { url: p.url, sha1: p.sha1, path: packPath(version, p.sha1) }])).values()];
+
+/**
+ * A version's servers' resource packs, served from this site — a player's browser asks no other —: a pack the manifest
+ * declares (servers[].resourcePacks: { url — the address its server sends (server.properties resource-pack) —, sha1 }) is
+ * fetched once from its address by this server, its SHA-1 checked, kept in `dir` as <sha1>.zip (or put there by hand),
+ * checked again once per process, then served for good (`packPath`). Nothing else: an undeclared hash is not found, and
+ * this server is nobody's proxy. `file(version, sha1)` gives the file, null when there is none to give (not declared, no
+ * `dir`); it throws when the download or the check fails.
+ */
+export function minecraftPacks({ getManifest, dir, fetchImpl = (...a) => fetch(...a), maxBytes = MAX_PACK_BYTES, timeoutMs = 120000 }) {
+  const jobs = new Map(), checked = new Set();
+  const sha1Of = async (file) => {
+    const hash = crypto.createHash('sha1');
+    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+    return hash.digest('hex');
+  };
+  const download = async (pack, target) => {
+    const res = await fetchImpl(pack.url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok || !res.body) throw new Error(`${pack.url}: HTTP ${res.status}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    const hash = crypto.createHash('sha1'), out = fs.createWriteStream(tmp);
+    let size = 0;
+    try {
+      for await (const chunk of res.body) {
+        size += chunk.length;
+        if (size > maxBytes) throw new Error(`${pack.url}: more than ${maxBytes} bytes`);
+        hash.update(chunk);
+        if (!out.write(chunk)) await new Promise((resolve) => out.once('drain', resolve));
+      }
+      await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
+      const got = hash.digest('hex');
+      if (got !== pack.sha1) throw new Error(`${pack.url}: SHA-1 ${got}, the manifest says ${pack.sha1}`);
+      fs.renameSync(tmp, target);
+    } catch (e) {
+      out.destroy();
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+  };
+  const fetchOnce = async (pack, target) => {
+    if (!fs.existsSync(target)) await download(pack, target);
+    else if (!checked.has(pack.sha1) && await sha1Of(target) !== pack.sha1) {
+      fs.rmSync(target, { force: true });
+      await download(pack, target);
+    }
+    checked.add(pack.sha1);
+  };
+  const file = async (version, sha1) => {
+    const man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
+    const pack = mc && /^[0-9a-f]{40}$/.test(sha1 ?? '') ? mc.servers.flatMap((v) => v.resourcePacks ?? []).find((p) => p.sha1 === sha1) : null;
+    if (!pack || !dir) return null;
+    const target = path.join(dir, `${sha1}.zip`);
+    if (checked.has(sha1) && fs.existsSync(target)) return target;
+    let job = jobs.get(sha1);
+    if (!job) {
+      job = fetchOnce(pack, target).finally(() => jobs.delete(sha1));
+      jobs.set(sha1, job);
+    }
+    await job;
+    return target;
+  };
+  return { file };
 }
 
 /**

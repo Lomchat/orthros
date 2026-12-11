@@ -63,7 +63,7 @@ import { openmwEngineFiles, openmwInstalled, openmwModes, openmwProxy, openmwWeb
 import { CONTENT_PREFIX, engineContent } from './engine-content.js';
 import { leanPackages, withLeanPackage } from './ports/openmw-lean.js';
 import { re3EngineFiles, re3Installed, re3Modes, re3Module } from './ports/re3.js';
-import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, nameRegistry, namesFile, PROXY_PATH, soundPackFile } from './ports/minecraft.js';
+import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, minecraftPacks, nameRegistry, namesFile, PROXY_PATH, soundPackFile } from './ports/minecraft.js';
 import { minecraftWorlds } from './ports/minecraft-worlds.js';
 import { minecraftLan } from './ports/minecraft-lan.js';
 import { mmoApi } from './mmo.js';
@@ -2041,6 +2041,8 @@ export function createServer(opts = {}) {
   // (the Minecraft ports: the names players chose — kept beside the accounts —, their server's state, their connections)
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
+  // (the resource packs the Minecraft servers send, kept and served by this site: opts.minecraftPacksDir)
+  const mcPacks = minecraftPacks({ getManifest, dir: opts.minecraftPacksDir ?? null, ...(opts.minecraftPacksFetch ? { fetchImpl: opts.minecraftPacksFetch } : {}) });
   // (a signed-in player's private worlds, on the game's own server: their manager's routes, and the gateway's way to them)
   const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
   // (Open to LAN: a player's world opened to the version's other players — a private world, or one of the browser's own)
@@ -2594,6 +2596,16 @@ export function createServer(opts = {}) {
         const f = soundPackFile(enginesDir, m[2], m[3]); if (!f) return send(res, 404, 'not found');
         return sendFile(req, res, f, 'audio/ogg', { 'Cache-Control': 'public, max-age=31536000, immutable' });
       }
+      // (a Minecraft server's resource pack the manifest declares, by its SHA-1: kept by this site — its address never
+      // changes —, the client's only source of it: minecraft.js minecraftPacks)
+      m = /^\/ports\/minecraft\/([^/]+)\/packs\/([0-9a-f]{40})\.zip$/.exec(p);
+      if (m) {
+        if (getManifest(m[1])?.runtime !== 'minecraft') return send(res, 404, 'no such port');
+        mcPacks.file(m[1], m[2])
+          .then((f) => (f ? sendFile(req, res, f, 'application/zip', { 'Cache-Control': 'public, max-age=31536000, immutable' }) : send(res, 404, 'not found')))
+          .catch((e) => { console.warn(`minecraft pack ${m[2]}: ${e.message}`); if (!res.headersSent) send(res, 502, 'pack unavailable'); else res.destroy(); });
+        return;
+      }
       m = /^\/ports\/([a-z0-9]+)\/([^/]+)\/$/.exec(p);
       if (m) { const man = getManifest(m[2]); if (!man || runtimeOf(man) !== m[1] || m[1] === 'win32') return send(res, 404, 'no such port'); return sendPage(req, res, `src/ports/${m[1]}/play.html`, pageBuild(req, url), channelCookie(url)); }
       // (an engine file by its content — engine-content.js: every release with those bytes shares its address —, or an
@@ -2730,7 +2742,10 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   const brCacheOptions = args.includes('--br-cache-frozen') ? { generate: false } : undefined;
   // (--builds <dir>: the frozen builds of the page's code, default <learn>/../builds — off without --learn, or with `off`)
   const buildsArg = arg('--builds'), buildsDir = buildsArg === 'off' ? null : buildsArg ?? (learnDir ? path.join(learnDir, '..', 'builds') : null);
-  const server = createServer({ prewarmSrc: true, buildsDir, coverDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
+  // (--minecraft-packs <dir>: the Minecraft servers' resource packs this site keeps, default <learn>/../minecraft-packs —
+  // off without --learn, or with `off`)
+  const mcPacksArg = arg('--minecraft-packs'), minecraftPacksDir = mcPacksArg === 'off' ? null : mcPacksArg ?? (learnDir ? path.join(learnDir, '..', 'minecraft-packs') : null);
+  const server = createServer({ prewarmSrc: true, buildsDir, coverDir, minecraftPacksDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
     // (--no-content-twins: files identical by content not looked for, /api/twins empty)
     contentTwins: !args.includes('--no-content-twins'),
     // (--admins <name,...>: the accounts of the administration, D170; --open: every game for everyone, no library)
