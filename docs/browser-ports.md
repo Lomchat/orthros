@@ -4937,7 +4937,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   horse, donkey, mule, llama, camel, nautilus or a chest boat or raft asks the server (`entity_action`
   `open_inventory`, as the game's `isServerControlledInventory`) instead of opening the player's own. The lectern: its
   window (prismarine-windows patch: one slot, no player inventory — closing it used to copy 36 empty slots over the
-  hotbar view) opens its book on the server's page (data slot 0) in the book screen (`src/react/LecternProvider.tsx`):
+  hotbar view; the HUD's hotbar reads the player's own inventory meanwhile, minecraft-inventory's connector) opens its book on the server's page (data slot 0) in the book screen (`src/react/LecternProvider.tsx`):
   the arrows ask the server (`container_button_click` 1 and 2), Take Book (3, only for a player who may build),
   Done and Esc close the window, the server's close hides it. The crafter: its window's ranges (prismarine-windows:
   inventory 9-44, the result shown at 45, which takes no click) and layout as CrafterMenu's; a click on an empty grid
