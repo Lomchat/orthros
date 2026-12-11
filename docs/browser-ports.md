@@ -4529,7 +4529,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   `0017-movement-physics.patch` (the player's movement), `0018-combat-feel.patch` (combat),
   `0019-controls-options.patch` (controls), `0020-entity-models.patch` (entity models), `0021-maps.patch` (maps),
   `0022-mesher-liquids-tints.patch` (liquids and block tints), `0023-player-skins.patch` (players' skins),
-  `0024-game-keys.patch` (the game's keys).
+  `0024-game-keys.patch` (the game's keys), `0025-animations-poses.patch` (animations and poses).
 - **Built from its sources** (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
@@ -5053,8 +5053,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   too; its simplified sleep (the night skipped at the click) opens no screen. Checked 2026-12-10 in a browser on a
   scratch Paper 26.3 server (ViaVersion, ViaBackwards, the client on 26.1): by day "Respawn point set" and the refusal
   in the action bar, a bow in the hand not drawn; at night the in-bed screen, a chat line sent with it staying open, the
-  fade, the morning closing it; Leave Bed with a line typed (the chat left open with it); Esc. Not done: the lying pose
-  and the camera at the bed.
+  fade, the morning closing it; Leave Bed with a line typed (the chat left open with it); Esc. The sleeper lies on the
+  bed ("Animations and poses"). Not done: the first-person camera at the bed.
 - **Death and game events** as the game shows them (client `src/react/DeathScreen*.tsx`, `src/gameEvents.ts`,
   `src/react/WinScreen.tsx`, `src/react/GameEventOverlays.tsx`, a mineflayer `game.js` change; 2026-12-11, read in the
   26.3 client's `DeathScreen`, `ConfirmScreen`, `WinScreen`, `ClientPacketListener`, `ScreenEffectRenderer` and
@@ -6107,6 +6107,68 @@ no account of the game's publisher — single player (a signed-in player's priva
     the eye heights not in the tethers' table (0.85 × the height), the below-name number format (1.20.3+) and
     `translate` parts in a prefix (the renderer's text drawing has no translations), the leash of a happy ghast's
     harness held taut, the rod's line while the hand swings.
+- **Animations and poses** (`src-patches/0025-animations-poses.patch`, 2026-12-11). The renderer's mobs were stiff
+  (two or four legs swinging, heads never turning, a killed mob gone at once) and players only walked, crouched and
+  swung. Now they move as the game's models' `setupAnim` and its renderers' `setupRotations` move them, read in the
+  game's 26.3 client (D099) and ported in the renderer's patch (`javaModelPose.ts`: the game's vocabulary, a part's
+  offset and Z-Y-X rotation; `mobAnimation.ts`, `entityPoses.ts`, `animations.js`), on the renderer's own models: its
+  OBJ models are the game's rendered frame (x to the right, y up, z backward), its Bedrock models the game's mirrored
+  (a part is the bone at the game's part's place); each part is moved from the pose its geometry was made in to the
+  game's, about the game's pivot (moved onto the renderer's older OBJ models where they differ).
+  - **Players** (others, and one's own in third person; `HumanoidModel`, `AvatarRenderer`): the walk from the distance
+    moved (the game's `WalkAnimationState`: it was a fixed swing), the head's pitch, crouching (the game's body tilt and
+    2-pixel drop), riding, the swing (`setupAttackAnimation`), the arms' poses from the held items and the use in
+    progress (the entity's living flags; one's own use session): bow, crossbow charging and held charged, shield,
+    trident, spear, spyglass, goat horn, brush, any held item; swimming and crawling (the swim amount over 11 ticks, the
+    body along the view under water, the strokes), elytra flight (the body along the view and turned toward the
+    movement, the wings spread by `ElytraAnimationState`), sleeping (laid on the bed by its facing — the client reads
+    the bed at `sleeping_pos`, `entityPoseEvents.ts` —, moved 1.52 toward its foot), riptide's spin; in a boat, the
+    body along the boat and the head turned from it toward the view (`Boat.clampRotation`'s 105°; one's own head stayed
+    straight); the cape follows the movement (`extractCapeState`). One's own off-hand item is on one's own entity (the
+    server sends a player none of its own equipment and the client copied only the armour and the held item:
+    `entityPoseEvents.ts` copies the off-hand slot), so a shield raised or a bow drawn in the off hand poses the arm,
+    and the item is drawn.
+  - **Mobs** (their models' `setupAnim`): the head toward its look on every mob whose model turns it (the head's turn
+    was baked once at spawn, radians read as degrees: no more); spiders on eight legs; zombies (and husks, drowned,
+    zombified piglins, zombie villagers) with their arms out, raised higher when aggressive, their swing; skeletons
+    aiming their bow while aggressive, fighting with their arms without one; an enderman's arms and legs, its block
+    (`CarriedBlockLayer`) and its open jaw while angry; the wings of chickens and parrots (flapping off the ground),
+    bats, phantoms, vexes and allays; a bee's wings beating and its legs hanging back unless it rests on the ground,
+    still (`BeeRenderer`) — the ground as each entity's last move says (its on-ground flag, which mineflayer keeps for
+    the player only: `entityPoseEvents.ts` keeps it on the entity), else its rise or fall —; squid and ghast tentacles; a blaze's rods turning; wolves' and cats' tails
+    and their sitting pose (tamable flag), parrots sitting; an iron golem's walk, attack (entity event 4) and flower
+    (11, 34); a sheep grazing (10); an unhappy villager shaking its head; fish tails; a creeper swelling (its size and
+    white flash, `CreeperRenderer`). A mob's swing (entity animation 0) made the player's own model swing: no more.
+  - **Death** (`LivingEntityRenderer.setupRotations`): a living entity that dies is kept (the client's `appViewer.ts`)
+    and tips over onto its side in 20 ticks (spiders, endermites and silverfish onto their back), red until the server
+    removes it — after 20 ticks in the game; 2 s at most —; one's own model too in third person, until respawning. The
+    poof as it goes is the particles'.
+  - **Hurt** (`LivingEntityRenderer.getOverlayCoords`): a hit shows the game's red overlay (`OverlayTexture`: the
+    texture 70 %, red 30 %) for `hurtTime`'s 10 ticks, then none, one's own model too in third person; a dying entity
+    keeps it. Both are a tint of the model's light (`entityLightController.setTint`: 1.3, 0.7, 0.7, exact on green and
+    blue). A hit drew the model pure red fading back over cloned materials, and left it red for good when the hits came
+    faster than the fade (a burning skeleton, a player in a wall).
+  - **Checked** 2026-12-11 against a scratch vanilla 26.1.2 server (offline, flat, RCON) in headless Chromium: player A
+    in the browser watching player B (a protocol client driven by the check: standing, sneaking, drawing a bow, raising
+    a shield in the off hand with a sword in the main hand, swimming under water, gliding with an elytra, asleep in a
+    bed, killed, respawned) and mobs (a cow and a spider killed: on their side and on its back, red; a pig hit: red,
+    back to its colours a second later; B hurt in a wall then not red while gliding and asleep; a skeleton aiming and
+    zombies with their arms out at night, an iron golem attacking a zombie, a sitting cat, an enderman with its block,
+    an ignited creeper swollen, a chicken, a sheep, a bat, a parrot, a phantom, a blaze), and its own model in third
+    person drawing a bow: each as above, no page error. Then, on the same server: its own model in a boat in third
+    person, the view turned 0.8 from the boat (the body along the boat, the head turned 0.8 with the view's pitch); a
+    shield put in its off hand (on its entity, drawn in its left hand); a bee on the ground with `OnGround` set (wings
+    and legs still) and a bee hovering still in the air (wings beating, legs back). Its cost in the page with 24 mobs
+    walking around (the shared server's loaded CPU): 0.9 ms a frame — the mobs' rigs 0.7, the roots 0.14, the players'
+    state 0.04 — of the entities' 1.5 ms. Not seen: crawling, riptide, the crossbow, trident, spear, spyglass, horn and
+    brush poses, one's own shield raised (a right click with a sword in the main hand uses the sword: mineflayer-mouse
+    takes any item that is not a block for usable, where the game falls back to the off hand), capes (no cape on the
+    server), the multi-threaded renderer (its worker bundle is built from the same sources). Not done: a
+    player's body turning behind its head (the renderer turns the whole model with the head), the game's keyframe
+    animations of the frog, warden, sniffer, goat and armadillo-era mobs the renderer draws with its own models,
+    illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking, foxes,
+    pandas and polar bears' own poses, hoglins' and ravagers' attacks, the dragon; the overlay also reddens held items
+    and armour, which the game draws without it.
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image

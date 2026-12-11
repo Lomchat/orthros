@@ -78,7 +78,7 @@ server's reports), the potions' effects, the mob effects' colours and the items 
 the block tags its steps read: `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, from the 26.1.2 server
 jar, `lock.json` `client.blockSounds`), the particle engine's numbers (each particle type's sprite list, from the 26.1
 client's `particles/*.json`; lifetimes, motions, sizes and colours of its particle classes; the ambient particles of
-the Nether's biomes), the dyes' sign text and pattern colours and the default font's character advances (read from the 26.3 client jar's glyph sheets, for the signs' line widths) — facts about the game that let the client behave as it does, no file of the game (the particle
+the Nether's biomes), the dyes' sign text and pattern colours and the default font's character advances (read from the 26.3 client jar's glyph sheets, for the signs' line widths), the models' poses and animations (the formulas and constants of their `setupAnim` and their renderers' `setupRotations`, read in the 26.3 client) — facts about the game that let the client behave as it does, no file of the game (the particle
 textures are mc-assets' atlas, as the client's dependency ships it).
 
 ## Files under other terms
