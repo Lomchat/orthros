@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4910,6 +4910,81 @@ no account of the game's publisher — single player (a signed-in player's priva
   in the off hand open the main hand's (`BookProvider.tsx`), a door's and a chest's prediction, a wall's connections
   (its post until the server's), the boat's busy hands, the item cooldowns' own groups beyond `use_cooldown` and the
   item's id.
+- **Using a block** — what a use does to the world, and its sound — is predicted as the game's client does it
+  (`src-patches/00NN-block-use-prediction.patch`, 2026-12-11; `src/mineflayer/blockUsePrediction.ts` and
+  `blockStatePrediction.ts`, called from the right click's loop in `useItemHands.ts`): `MultiPlayerGameMode`'s
+  `performUseItemOn` and `useItem` run the block's and the item's use on the client too, and play their sounds through
+  `level.playSound(player, …)`, which the server sends to everyone but that player — before, the player who opened a
+  door heard nothing and saw it open a round trip late. Now at once: doors (both halves) and trapdoors open and close
+  where a hand opens them (not iron), with their block set's sound (pitch 0.9 to 1); fence gates too, turned towards
+  where the player looks when opened; a button is pressed, with its click (a pressed one takes the click without a
+  swing); a lever shows its red spark (its state and click are the server's, sent to all, as in the game); a comparator
+  changes mode (its click, 0.3, pitch 0.55 or 0.5), a repeater its delay, a cake loses a bite or takes a candle, a lit
+  candle is put out by an empty hand, a shovel (`douses_campfires`) douses a campfire with its smoke; an axe strips,
+  scrapes or waxes off and a hoe tills and a shovel makes a path by the game's block transformers — a 26.3 server's own
+  `minecraft:block_transformer` registry (`registry_data`: its rules run on the client, `rule_based`, `copy_properties`,
+  the blocks, tags and offsets of its predicates, the faces it refuses; the item's `block_transformer` component, else
+  its default), with their sound and the client's own scrape and wax-off particles (level events 3005, 3004); honeycomb
+  waxes (3003; from 26.3 the event is its particles and the honeycomb plays its sound apart, `HoneycombItem.useOn`:
+  `levelEventSounds.ts` keeps 3003 silent there, and its guess at the player's own waxing is gone); flint and steel
+  lights a campfire, a candle or a candle cake, else sets fire where fire stays (`BaseFireBlock`: on a sturdy top or next
+  to what burns, its sides from it; soul fire on soul sand and soil; next to obsidian the server's: a portal may light),
+  with its sound — a fire charge the same, its sound the server's, to all —; a bucket takes a source, a waterlogged
+  block's water or powder snow (its sound at the player) and empties (the source placed; a waterloggable block's water
+  the server's, its sound only — not a double slab, nor a barrier outside creative, whose water goes to the clicked
+  face's neighbour, `LiquidBlockContainer.canPlaceLiquid`; seagrass and kelp take it with the sound only —; water
+  boiling away in the Nether); a powder snow bucket places with its own sound
+  (`SolidBucketItem`), seeds and the like with their block's (`gameplaySounds.ts`). The tables — the transformers for a
+  server that sends none (26.1, single player, older versions through Via), the rest for all — are the game's own, read
+  from the 26.3 server's classes and vanilla data pack by `node tools/minecraft/use-tables.mjs --out <file>`
+  (`DumpUseTables.java`; `official-server.mjs` fetches and checks the pinned server, shared with `creative-tabs.mjs`),
+  checked by `lock.json` `client.useTables` (`--check <file>`); they are a chunk of their own (`useTables.json`, 43 KB,
+  4.3 KB gzipped) fetched 3 s after the world shows — nothing more on the first join's way; a use before it is predicted
+  as before (no block, no sound). The predicted blocks are kept as the game keeps them (`BlockStatePredictionHandler`,
+  1.19+): a block the client changes for an action (a use, a placement, a dig's broken block — mineflayer's) keeps its
+  server state with that action's sequence; the server's updates of it only replace that state (mineflayer's
+  `block_change` and `multi_block_change` through `bot._blockStatePredictions`, its dependency patch) until the action's
+  acknowledgement (`block_changed_ack`), when the block takes the server's state if it differs — a use the server refused
+  (spawn protection, reach, a plugin) rolls back — and the player goes back where it stood if that block now holds it
+  (not after a teleport). As in the game, nothing else ends a prediction — no timer: an acknowledgement held up behind
+  chunks on a slow link, or by a stalled page, leaves the block as predicted until it comes. The bucket in the hand is
+  filled or emptied at once too (`ItemUtils.createFilledResult`; one of a stack: the stack less one; in creative it
+  stays), so a held click alternates as the server does. Space Squid (single player, a LAN world) now acknowledges every
+  action as the game's server does, once its block changes are sent (its dependency patch): `use_item_on` and
+  `use_item` — a door's two halves sent first, an item's use (a bucket's) awaited — and each dig's start, abort or
+  finish, refused or not (it acknowledged survival digs only: a creative dig's predicted air hid the server's later
+  updates of that block — water flowing in, a guest's block); a bucket's fill and empty sounds go to everyone but its
+  user, whose client plays them. Space Squid does only some of these uses, so in its worlds (`miscUiState.flyingSquid`)
+  only those are predicted — doors, trapdoors and fence gates opened (a gate not turned), flint and steel's fire, a
+  water or lava source taken or poured — and the others are left to the click as before (no sound, nothing shown and
+  then taken back). Its unit test: the store (an
+  acknowledgement ends its own actions only, with the server's last state; a block predicted twice keeps its first
+  server state; no move back after a teleport). Checked 2026-12-11 in a browser on a scratch vanilla 26.3 server (dev
+  server, RCON for the scene, two guests, B an operator): A opening an oak door, pressing a stone button, stripping an
+  oak log with an iron axe, filling a bucket at a water source — each shown before the server's update came (0.15 to
+  0.45 s before it in the headless page), its sound played by A's client (`block.wooden_door.open`,
+  `block.stone_button.click_on`, `item.axe.strip`, `item.bucket.fill`), none of them sent to A by the server, each sent
+  once to B; the log stripped with its axis kept; a door inside spawn protection opened at once, then closed again at
+  the acknowledgement. The water bucket emptied on the ground showed its water and sound at once, but the check's click
+  lasted two uses and the second, with the bucket still full on the client, played the emptying again where the server
+  filled the bucket — hence the hand's bucket now changed at once. Checked again in a browser the same day, the
+  scratch server behind a link of 85 KB/s each way with 50 ms of latency (a scratch TCP pacer in front of it, the dev
+  server's gateway joining through it; a normal world): as soon as the world showed, while its chunks streamed (21
+  before it showed, 43 more in the next 19 s), the server's answers were held 15 s and the guest placed a stone and broke
+  a block in creative — both stayed as predicted the whole time, their acknowledgements came 13.9 to 14.2 s after the
+  actions, no rollback and no move back (the 10 s timer this package first had would have undone both); then, in
+  survival on a stone platform, one click each: a water bucket on the floor — the water shown 1.1 s before the server's
+  update, `item.bucket.empty` played once by the client and not sent by the server, the hand's empty bucket at once and
+  kept — and on a double slab — the water at once on the slab's top neighbour, the same on the server, the slab kept.
+  Space Squid: `node tools/minecraft/squid-check.mjs <client tree>` checks a creative
+  dig, a door's `use_item_on` (its two halves) and a water bucket's `use_item` each acknowledged after its block changes,
+  and the bucket's sound not sent to its user. Not checked in a browser: Space Squid, a 26.1 server (the table's
+  transformers), the Nether's boiling water, fire. Not done: Space Squid performing the other uses (the transformers,
+  buttons, levers, comparators, repeaters, cakes, candles, campfires, waterlogging, the gate's turn); the
+  candles' smoke when put out, a lever's state (as in the game, the server's), the transformers' `update_from_neighbors`
+  (their properties copied, as the game's tables give them), the client-side states the game also predicts for sweet
+  berries and glow berries picked, a respawn anchor charged and redstone dust toggled, a seed's or a powder snow's block
+  shown before the server's (their sound is), the honeycomb's sound split assumed from 26.3 (no 26.2 jar read).
 - **Combat** plays as vanilla's client does (`src-patches/0018-combat-feel.patch`, 2026-12-10): the attack strength
   (`src/mineflayer/attackStrength.ts`, `combat.ts`: 20 / the `attack_speed` attribute the server syncs with the held
   item's modifiers — a sword 12.5 ticks —, restarted by an attack, a swing at air and another item in the hand; none
@@ -7682,8 +7757,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   ones (a wither spawning, a dragon dying, an end portal opening) two blocks from the camera towards the event; the
   doors' and gates' events of 1.19 and before for the older client versions. 2001 (a block broken) stays
   `botSoundSystem.ts`'s; the events' particles are the particles module's. Honeycomb: the server sends 3003 to everyone
-  but the player who waxes (whose client predicts it), so a block within reach turning into its `waxed_` form while the
-  player holds honeycomb, with no 3003 for it, plays the sound for that player. A jukebox's song (1010) is the server's
+  but the player who waxes, whose client plays it itself as it predicts the use ("Using a block"); from 26.3, 3003 is
+  the wax's particles only and the honeycomb's sound comes apart (silent here). A jukebox's song (1010) is the server's
   `jukebox_song` registry entry the event's data indexes (`registry_data`, kept from the configuration; before 1.21 the
   disc's item id): its sound event streams from its file as it downloads (the game streams discs; an `<audio>` element
   through the renderer's listener, panner and volume, `ThreeJsSound.playStreamingSound` of the renderer's patch — a disc

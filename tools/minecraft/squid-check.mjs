@@ -15,7 +15,8 @@
 // rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
 // stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
 // in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
-// none). It fails on a tree without Orthros' patch of
+// none); each dig and use acknowledged after its block changes (a creative dig, a door, a bucket) and a bucket's sound
+// not sent back to its user. It fails on a tree without Orthros' patch of
 // Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
@@ -330,6 +331,7 @@ async function main() {
   await stop();
   await survival();
   await worldSettings();
+  await acknowledgements();
 }
 
 /** Survival in a Normal world: hunger, food, potions, an explosion, death, rules, weather, time. */
@@ -524,6 +526,49 @@ async function worldSettings() {
   await serv.writeLevelDat();
   await stop();
   assert.equal(nbt.simplify(levelRaw()).Data.GameType, undefined, 'an older world\'s unknown mode is not saved as Survival');
+}
+
+/** Each dig and use acknowledged once its block changes are sent, as the game's server does (the client keeps the blocks
+ * it predicted, and the server's updates of them aside, until then: a missing acknowledgement hides them), and a bucket's
+ * sound not sent to the player who used it (its client plays it). */
+async function acknowledgements() {
+  const { serv, bot, player, stop } = await start(path.join(scratch, 'acks'), { gameMode: 1 });
+  const events = [];
+  bot._client.on('block_change', (p) => events.push(`block_change ${p.location.x},${p.location.y},${p.location.z}`));
+  bot._client.on('acknowledge_player_digging', (p) => events.push(`ack ${p.sequenceId}`));
+  bot._client.on('sound_effect', (p) => events.push(`sound ${p.sound?.data?.soundName ?? ''}`));
+  /** the action `sequence` acknowledged after a block change at each of `positions` */
+  const acknowledgedAfter = async (what, sequence, positions) => {
+    await until(`${what}: acknowledged`, () => events.includes(`ack ${sequence}`));
+    const ack = events.indexOf(`ack ${sequence}`);
+    for (const p of positions) assert.ok(events.indexOf(`block_change ${p.x},${p.y},${p.z}`) < ack && events.includes(`block_change ${p.x},${p.y},${p.z}`), `${what}: the change at ${p} before the acknowledgement (${events.join(', ')})`);
+  };
+  await sleep(300);
+  const feet = player.position.floored();
+  // (a creative dig: its START only)
+  const dug = feet.offset(2, -1, 0);
+  events.length = 0;
+  bot._client.write('block_dig', { status: 0, location: dug, face: 1, sequence: 11 });
+  await acknowledgedAfter('a creative dig', 11, [dug]);
+  assert.equal((await serv.overworld.getBlock(dug)).type, 0, 'a creative dig breaks the block');
+  // (a door: its two halves)
+  const door = feet.offset(-2, 0, 0);
+  const state = (half) => serv.PrismarineBlock.fromProperties(serv.mcData.blocksByName.oak_door.id, { facing: 'west', half, hinge: 'left', open: false, powered: false }, 0).stateId;
+  await serv.setBlock(serv.overworld, door, state('lower'));
+  await serv.setBlock(serv.overworld, door.offset(0, 1, 0), state('upper'));
+  await sleep(100);
+  events.length = 0;
+  bot._client.write('block_place', { location: door, direction: 4, hand: 0, cursorX: 0, cursorY: 0.5, cursorZ: 0.5, insideBlock: false, sequence: 12, worldBorderHit: false });
+  await acknowledgedAfter('a door opened', 12, [door, door.offset(0, 1, 0)]);
+  // (a water bucket poured at the feet, looking down)
+  player.inventory.updateSlot(36 + player.heldItemSlot, new serv.PrismarineItem(serv.mcData.itemsByName.water_bucket.id, 1));
+  await sleep(100);
+  events.length = 0;
+  bot._client.write('use_item', { hand: 0, sequence: 13, rotation: { x: 0, y: 90 } });
+  await acknowledgedAfter('a bucket poured', 13, [feet]);
+  assert.equal((await serv.overworld.getBlock(feet)).name, 'water', 'the water poured');
+  assert.ok(!events.some((e) => /^sound .*bucket/.test(e)), `the bucket's sound is not sent to its user (${events.join(', ')})`);
+  await stop();
 }
 
 // (the process ends with the check: an unsettled wait would otherwise end it silently with status 0)
