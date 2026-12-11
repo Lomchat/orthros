@@ -1,0 +1,769 @@
+diff --git a/src/controls.ts b/src/controls.ts
+index 351c1e4..44799bb 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -52,6 +52,7 @@ import {
+   closeGameModeSwitcher, copyLocation, copyRecreateCommand, debugFeedback, debugKeys, debugScreenHooks, debugScreenState, hasGameModePermission,
+   nextSwitcherMode, openGameModeSwitcher, requestGameMode, showOnlyReducedInfo, toggleDebugEntry, toggleSpectator
+ } from './debugScreen'
++import { socialInteractionsKey } from './socialInteractions'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
+ // (Orthros) a key bound beside the mouse's buttons when they were not bindings stays beside them; an empty key an older
+@@ -112,6 +113,8 @@ export const contro = new ControMax({
+       playersList: ['Tab', 'Left'],
+       // (the game's key.advancements)
+       advancements: ['KeyL'],
++      // (the game's key.socialInteractions: its Social Interactions screen)
++      socialInteractions: ['KeyP'],
+       debugOverlay: ['F3'],
+       debugOverlayHelpMenu: [null],
+       // client side
+@@ -940,6 +943,10 @@ contro.on('trigger', ({ command }) => {
+         chatInputValueGlobal.value = '/'
+         showModal({ reactType: 'chat' })
+         break
++      case 'general.socialInteractions':
++        // (not F3+P, a debug key: with the debug modifier held, whichever key the player bound it to)
++        if (!debugKeys.modifierDown) socialInteractionsKey()
++        break
+       case 'general.selectItem':
+         if (isSpectatingEntity() || isUngrabbedMousePress()) break
+         // (the key or mouse button bound to Pick Block: mineflayer/pickBlock.ts; Ctrl as the key events last left it)
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index b66122c..00142a2 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -73,6 +73,8 @@ export const defaultOptions = {
+   chatLineSpacing: 0,
+   chatDelay: 0,
+   onlyShowSecureChat: false,
++  // (the game's Chat Settings: Hide Matched Names — a hidden player's system messages found by their name, socialInteractions.ts)
++  hideMatchedNames: true,
+   messagesLimit: 100,
+   /** (Orthros: off — the game shows no toast while the farther chunks load; the world appears once the player's surroundings are drawn) */
+   displayLoadingMessages: false,
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 6ff71ce..e396053 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -495,6 +495,7 @@ const chatSettingsItems: OptionItem[] = [
+   gameOptionItem({ option: 'chatHeight', min: 20, max: 180, unit: 'px' }, ['options.chat.height.focused', 'Focused Height']),
+   gameOptionItem({ option: 'chatHeightUnfocused', min: 20, max: 180, unit: 'px' }, ['options.chat.height.unfocused', 'Unfocused Height']),
+   gameOptionItem({ option: 'autoRequestCompletions' }, ['options.autoSuggestCommands', 'Command Suggestions']),
++  gameOptionItem({ option: 'hideMatchedNames' }, ['options.hideMatchedNames', 'Hide Matched Names'], ['options.hideMatchedNames.tooltip', '3rd-party Servers may send chat messages in non-standard formats.\nWith this option on, hidden players will be matched based on chat sender names.']),
+   // (the game's Chat Settings option: the debug screen as with a server's reduced debug info, debugScreen.ts)
+   gameOptionItem({ option: 'reducedDebugInfo' }, ['options.reducedDebugInfo', 'Reduced Debug Info']),
+   gameOptionItem({ option: 'onlyShowSecureChat' }, ['options.onlyShowSecureChat', 'Only Show Secure Chat'], ['options.onlyShowSecureChat.tooltip', 'Only display messages from other players that can be verified to have been sent by that player, and have not been modified.']),
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index 4f42282..d65a141 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -13,6 +13,7 @@ import {
+   ChatDelayQueue, DELETED_MESSAGE, DELETE_AFTER_MS, chatAccepts, chatInputRestriction, chatMessageKind, chatRestrictedNotice, chatShows,
+   hiddenMessageSignature, showUnverifiedChatNotice, trackChatSignatures
+ } from '../chatDisplay'
++import { isChatMessageHidden } from '../socialInteractions'
+ import Chat, { Message } from './Chat'
+ import { useIsModalActive } from './utilsApp'
+ import { findServerPassword, getServerIndex, saveServerPassword } from './serversStorage'
+@@ -111,6 +112,9 @@ const ChatProviderBase = () => {
+       if (position === 'game_info') return // ignore action bar messages, they are handled by the TitleProvider
+       const kind = chatMessageKind(position, sender, verified, () => jsonMsg.toString())
+       const signature = kind.source === 'player' ? signaturesRef.current?.take() : undefined
++      // (the game's Social Interactions: a hidden player's chat is left out, socialInteractions.ts — its signature taken
++      // all the same, for the next message's)
++      if (isChatMessageHidden(jsonMsg, position, sender)) return
+       // (Only Show Secure Chat shows a message's signed content alone, as the game)
+       if (jsonMsg['unsigned'] && !options.onlyShowSecureChat) {
+         jsonMsg = jsonMsg['unsigned']
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index e37ad14..b682cf2 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -27,6 +27,7 @@ import { options } from '../optionsStorage'
+ import { joinVoiceChat, leaveVoiceChat } from '../voice/voiceChat'
+ import { openEmailBugReport, openGithubBugReport } from '../bugReport'
+ import { currentServerWorld, pauseServerWorld, tr } from '../orthrosWorlds'
++import { isMultiplayerServer, openSocialInteractions } from '../socialInteractions'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+ import Button from './Button'
+@@ -176,6 +177,8 @@ export default () => {
+   const { gameLoaded } = useSnapshot(miscUiState)
+   const serverWorld = gameLoaded ? currentServerWorld() : null
+   const pauseMenuOpen = activeModalStackSnap.some(m => m.reactType === 'pause-screen')
++  // (Minecraft#isMultiplayerServer, as singleplayer, wanOpened and the private world above)
++  const playerReporting = isMultiplayerServer()
+   useEffect(() => {
+     if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen)
+   }, [pauseMenuOpen, serverWorld])
+@@ -294,7 +297,11 @@ export default () => {
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'statistics' })}>{gameText('gui.stats', 'Statistics')}</Button>
+       </div>
+       <PauseLinkButtons />
+-      <Button className="button" style={{ width: '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
++      {/* (the game's row: Options... beside Player Reporting — its Social Interactions screen — in multiplayer) */}
++      <div className={styles.row}>
++        <Button className="button" style={{ width: playerReporting ? '98px' : '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
++        {playerReporting && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
++      </div>
+       {serverSupportsVoice && (
+         <Button
+           className="button"
+diff --git a/src/react/SocialInteractionsScreen.css b/src/react/SocialInteractionsScreen.css
+new file mode 100644
+index 0000000..f87bcd1
+--- /dev/null
++++ b/src/react/SocialInteractionsScreen.css
+@@ -0,0 +1,135 @@
++/* Social Interactions (SocialInteractionsScreen.tsx): vanilla's places and sizes, in the interface's pixels.
++   (class names: mcsi-*, nothing an ad or social-widget blocker list would hide) */
++.mcsi-root {
++  position: fixed;
++  inset: 0;
++  z-index: 12;
++  width: calc(100dvw / var(--guiScale, 1));
++  height: calc(100dvh / var(--guiScale, 1));
++  overflow: hidden;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  color: white;
++  image-rendering: pixelated;
++  user-select: none;
++}
++
++.mcsi-text {
++  position: absolute;
++  white-space: pre;
++  line-height: 9px;
++  text-shadow: 1px 1px 0 #3f3f3f;
++}
++
++.mcsi-center {
++  transform: translateX(-50%);
++}
++
++.mcsi-gray {
++  color: #aaaaaa;
++  text-shadow: 1px 1px 0 #2a2a2a;
++}
++
++/* the window: a nine-slice of 8 pixels (social_interactions/background) */
++.mcsi-panel {
++  position: absolute;
++  box-sizing: border-box;
++  border-style: solid;
++  border-width: 8px;
++  border-image-slice: 8 fill;
++  border-image-repeat: repeat;
++}
++
++/* the search box: an edit box, bordered (widget/text_field, its highlighted sprite when focused) */
++.mcsi-search {
++  position: absolute;
++  box-sizing: border-box;
++  margin: 0;
++  padding: 0 0 0 3px;
++  border-style: solid;
++  border-width: 1px;
++  border-image-slice: 1 fill;
++  background: none;
++  outline: none;
++  font: inherit;
++  color: white;
++  caret-color: white;
++  text-shadow: 1px 1px 0 #3f3f3f;
++}
++
++.mcsi-hint {
++  font-style: oblique 14deg;
++  pointer-events: none;
++}
++
++/* the list: its rows scrolled, its scroll bar vanilla's (widget/scroller_background, widget/scroller) */
++.mcsi-list {
++  position: absolute;
++  overflow-x: hidden;
++  overflow-y: auto;
++  scrollbar-width: none;
++}
++
++.mcsi-list::-webkit-scrollbar {
++  display: none;
++}
++
++.mcsi-row {
++  position: absolute;
++  left: 0;
++  width: 216px;
++  height: 32px;
++}
++
++.mcsi-face {
++  position: absolute;
++  left: 4px;
++  top: 4px;
++  width: 24px;
++  height: 24px;
++  background-size: 192px auto;
++  background-repeat: no-repeat;
++}
++
++.mcsi-face-shade {
++  position: absolute;
++  inset: 0;
++  background: rgba(0, 0, 0, 0.745);
++}
++
++.mcsi-status {
++  opacity: 0.549;
++  font-style: oblique 14deg;
++}
++
++.mcsi-image-button {
++  position: absolute;
++  width: 20px;
++  height: 20px;
++  padding: 0;
++  border: none;
++  outline: none;
++  background-color: transparent;
++  background-image: var(--mcsi-sprite);
++  background-size: 20px 20px;
++  cursor: pointer;
++}
++
++.mcsi-image-button:hover,
++.mcsi-image-button:focus-visible {
++  background-image: var(--mcsi-sprite-highlighted);
++}
++
++.mcsi-image-button.mcsi-inactive {
++  background-image: var(--mcsi-sprite-disabled);
++  cursor: default;
++}
++
++.mcsi-scrollbar {
++  position: absolute;
++  width: 6px;
++  box-sizing: border-box;
++  border-style: solid;
++  border-width: 1px;
++  border-image-slice: 1 fill;
++}
+diff --git a/src/react/SocialInteractionsScreen.tsx b/src/react/SocialInteractionsScreen.tsx
+new file mode 100644
+index 0000000..3346e73
+--- /dev/null
++++ b/src/react/SocialInteractionsScreen.tsx
+@@ -0,0 +1,372 @@
++// Vanilla's Social Interactions screen (26.1: SocialInteractionsScreen, SocialInteractionsPlayerList, PlayerEntry), opened
++// by its key (P) or the Game Menu's "Player Reporting": the server's players — the player first, those seen in the world
++// and gone since as "Offline" —, the All / Hidden / Blocked tabs, a search by name, and per player Hide in Chat / Show in
++// Chat and Report. The server plays in offline mode, as Orthros' do, and the client has no Microsoft account: nobody is
++// blocked (the Blocked tab stays empty, its "Manage with Microsoft account" button inactive) and the reporting service
++// is unavailable (Report greyed, with the game's tooltip), as in the game then. Its places and sizes are the game's, in
++// the interface's pixels (marginX, windowHeight, listEnd…); its texts the game's own, in the player's language.
++import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import backgroundPng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/background.png'
++import searchPng from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/search.png'
++import mutePng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/mute_button.png'
++import muteHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/mute_button_highlighted.png'
++import unmutePng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/unmute_button.png'
++import unmuteHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/unmute_button_highlighted.png'
++import reportPng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/report_button.png'
++import reportDisabledPng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/report_button_disabled.png'
++import reportHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/social_interactions/report_button_highlighted.png'
++import textFieldPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field.png'
++import textFieldHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png'
++import scrollerPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/scroller.png'
++import scrollerBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/scroller_background.png'
++import { hideCurrentModal, miscUiState } from '../globalState'
++import { lastConnectOptions } from '../appStatus'
++import { gameText } from '../gameLanguage'
++import { formatMessage } from '../chatUtils'
++import { contro } from '../controls'
++import { isPlayerHidden, normalizeUuid, playerSkinUrl, setPlayerHidden, socialState, type SocialPlayer } from '../socialInteractions'
++import { useIsModalActive } from './utilsApp'
++import { appStorage } from './appStorageProvider'
++import Button from './Button'
++import MessageFormatted from './MessageFormatted'
++import { TextHoverTooltip } from './TextHoverTooltip'
++import './SocialInteractionsScreen.css'
++
++type Page = 'all' | 'hidden' | 'blocked'
++type Entry = SocialPlayer & { removed: boolean, self: boolean }
++
++// the game's texts (its language file), vanilla's English when it has none
++const T = {
++  title: ['gui.socialInteractions.title', 'Social Interactions'],
++  tabAll: ['gui.socialInteractions.tab_all', 'All'],
++  tabHidden: ['gui.socialInteractions.tab_hidden', 'Hidden'],
++  tabBlocked: ['gui.socialInteractions.tab_blocked', 'Blocked'],
++  searchHint: ['gui.socialInteractions.search_hint', 'Search...'],
++  searchEmpty: ['gui.socialInteractions.search_empty', 'Couldn\'t find any players with that name'],
++  emptyHidden: ['gui.socialInteractions.empty_hidden', 'No players hidden in chat'],
++  emptyBlocked: ['gui.socialInteractions.empty_blocked', 'No blocked players in chat'],
++  blockingHint: ['gui.socialInteractions.blocking_hint', 'Manage with Microsoft account'],
++  serverSingle: ['gui.socialInteractions.server_label.single', '%s - %s player'],
++  serverMultiple: ['gui.socialInteractions.server_label.multiple', '%s - %s players'],
++  statusHidden: ['gui.socialInteractions.status_hidden', 'Hidden'],
++  statusOffline: ['gui.socialInteractions.status_offline', 'Offline'],
++  statusHiddenOffline: ['gui.socialInteractions.status_hidden_offline', 'Hidden - Offline'],
++  hide: ['gui.socialInteractions.hide', 'Hide in Chat'],
++  show: ['gui.socialInteractions.show', 'Show in Chat'],
++  report: ['gui.socialInteractions.report', 'Report'],
++  tooltipHide: ['gui.socialInteractions.tooltip.hide', 'Hide messages'],
++  tooltipShow: ['gui.socialInteractions.tooltip.show', 'Show messages'],
++  tooltipReportDisabled: ['gui.socialInteractions.tooltip.report.disabled', 'The reporting service is unavailable'],
++  done: ['gui.done', 'Done'],
++} as const
++const text = (entry: readonly [string, string]) => gameText(entry[0], entry[1])
++
++/** Java's String.format as the game's texts use it: %s in turn, %n$s by position, %% */
++const format = (template: string, ...args: Array<string | number>) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?([%s])/g, (_, index: string | undefined, kind: string) => (kind === '%' ? '%' : String(args[index ? Number(index) - 1 : next++] ?? '')))
++}
++
++/** The server's name as the server list names it (ServerData#name), else its address. */
++const serverName = () => {
++  const ip = lastConnectOptions.value?.server ?? ''
++  const listed = appStorage.serversList?.find(s => s.ip === ip)?.name ?? miscUiState.appConfig?.promoteServers?.find(s => s.ip === ip)?.name
++  return listed || ip
++}
++
++/** the players of the player list (ClientPacketListener#getOnlinePlayers), by UUID */
++const onlinePlayers = () => {
++  const players = new Map<string, SocialPlayer>()
++  for (const player of Object.values(bot?.players ?? {})) {
++    if (!player?.uuid) continue
++    const uuid = normalizeUuid(player.uuid)
++    players.set(uuid, { uuid, name: player.username ?? '', skinUrl: playerSkinUrl(player) })
++  }
++  return players
++}
++
++/** whether a row is the player's own (LocalPlayer#getUUID: its login's UUID; its name, as a last resort) */
++const isSelf = (player: SocialPlayer) => {
++  const uuid = (bot?._client as any)?.uuid ?? bot?.player?.uuid
++  return (!!uuid && normalizeUuid(uuid) === player.uuid) || player.name === bot?.username
++}
++
++/** SocialInteractionsPlayerList#sortPlayerEntries: the player, then the others (a version-2 UUID — a server's NPC — last), names starting with a letter, digit or _ first, then by name */
++const sortKey = (entry: Entry) => (entry.self ? 0 : entry.uuid[14] === '2' ? 4 : 3)
++const nameClass = (name: string) => (/^\w/.test(name) ? 0 : 1)
++const compareEntries = (a: Entry, b: Entry) => sortKey(a) - sortKey(b) || nameClass(a.name) - nameClass(b.name) ||
++  (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0)
++
++const matches = (name: string, filter: string) => !filter || name.toLowerCase().includes(filter)
++
++/** SocialInteractionsPlayerList#updatePlayerList for a page: All, the player list and the players seen gone since; Hidden, the hidden players online; Blocked, none */
++const buildEntries = (page: Page, filter: string): Entry[] => {
++  const online = onlinePlayers()
++  const entries = new Map<string, Entry>()
++  const ids = page === 'all' ? [...online.keys()] : page === 'hidden' ? socialState.hidden : []
++  for (const id of ids) {
++    const player = online.get(id)
++    if (player) entries.set(id, { ...player, removed: false, self: isSelf(player) })
++  }
++  if (page === 'all') {
++    for (const [id, player] of Object.entries(socialState.seen)) {
++      if (!entries.has(id)) entries.set(id, { ...player, removed: true, self: isSelf(player) })
++    }
++  }
++  return [...entries.values()].sort(compareEntries).filter(entry => matches(entry.name, filter))
++}
++
++/** A player joined or left with the screen open (onAddPlayer / onRemovePlayer): their row back online or "Offline", a new one at the end */
++const updateEntries = (entries: Entry[], page: Page, filter: string): Entry[] => {
++  const online = onlinePlayers()
++  const next = entries.map(entry => (entry.removed === !online.has(entry.uuid) ? entry : { ...entry, removed: !online.has(entry.uuid) }))
++  for (const [id, player] of online) {
++    if (next.some(entry => entry.uuid === id)) continue
++    if ((page === 'all' || isPlayerHidden(id)) && matches(player.name, filter)) next.push({ ...player, removed: false, self: isSelf(player) })
++  }
++  return next
++}
++
++/** a widget's tooltip, after the game's 500 ms of hover (Button#setTooltipDelay) */
++const useTooltip = () => {
++  const [hover, setHover] = useState<{ text: string, x: number, y: number, shown: boolean }>()
++  useEffect(() => {
++    if (!hover || hover.shown) return
++    const timer = setTimeout(() => setHover(h => h && { ...h, shown: true }), 500)
++    return () => clearTimeout(timer)
++  }, [hover?.text, hover?.shown])
++  const props = (tooltip: string) => ({
++    onPointerEnter: (e: React.PointerEvent) => setHover({ text: tooltip, x: e.clientX, y: e.clientY, shown: false }),
++    // (a button replaced under a still pointer — Hide by Show — gets no enter: its first move starts its delay)
++    onPointerMove: (e: React.PointerEvent) => setHover(h => (h?.text === tooltip ? { ...h, x: e.clientX, y: e.clientY } : { text: tooltip, x: e.clientX, y: e.clientY, shown: false })),
++    onPointerLeave: () => setHover(undefined),
++  })
++  const element = hover?.shown ? <TextHoverTooltip lines={[formatMessage({ text: hover.text })]} x={hover.x} y={hover.y} render={parts => <MessageFormatted parts={parts} />} /> : null
++  return { props, element, clear: () => setHover(undefined) }
++}
++
++const sprite = (url: string) => `url(${url})`
++
++const ImageButton = ({ x, y, sprites, disabled, onClick, label, tooltipProps }: {
++  x: number, y: number, sprites: [string, string, string?], disabled?: boolean, onClick?: () => void, label: string, tooltipProps: Record<string, any>
++}) => <button
++  type='button'
++  // (an inactive one keeps its tooltip: aria-disabled, not disabled, which takes the pointer's events away)
++  className={`mcsi-image-button${disabled ? ' mcsi-inactive' : ''}`}
++  aria-label={label}
++  aria-disabled={disabled}
++  tabIndex={disabled ? -1 : undefined}
++  style={{
++    left: x,
++    top: y,
++    '--mcsi-sprite': sprite(sprites[0]),
++    '--mcsi-sprite-highlighted': sprite(sprites[1]),
++    '--mcsi-sprite-disabled': sprite(sprites[2] ?? sprites[0]),
++  } as React.CSSProperties}
++  onClick={() => {
++    if (disabled) return
++    window.playSound?.('button_click.mp3')
++    onClick?.()
++  }}
++  {...tooltipProps}
++/>
++
++/** PlayerEntry: its 216 × 32 content box, face, name, status and buttons (none on the player's own row) */
++const PlayerRow = ({ entry, top, hidden, tooltip }: { entry: Entry, top: number, hidden: boolean, tooltip: ReturnType<typeof useTooltip> }) => {
++  const status = hidden && entry.removed ? T.statusHiddenOffline : hidden ? T.statusHidden : entry.removed ? T.statusOffline : null
++  // (the name centred, or with the status under it: getContentHeight 32, the font's 9 pixels)
++  const nameTop = status ? 7 : 11
++  return <div className='mcsi-row' style={{ top, background: status ? '#303030' : '#4a4a4a' }}>
++    <div className='mcsi-face' style={{ backgroundImage: sprite(entry.skinUrl), backgroundPosition: '-24px -24px' }}>
++      <div className='mcsi-face' style={{ left: 0, top: 0, backgroundImage: sprite(entry.skinUrl), backgroundPosition: '-120px -24px' }} />
++      {entry.removed && <div className='mcsi-face-shade' />}
++    </div>
++    <div className='mcsi-text' style={{ left: 32, top: nameTop }}>{entry.name}</div>
++    {status && <div className='mcsi-text mcsi-status' style={{ left: 32, top: nameTop + 12 }}>{text(status)}</div>}
++    {!entry.self && <>
++      {hidden
++        ? <ImageButton
++          x={168} y={6} sprites={[unmutePng, unmuteHighlightedPng]} label={text(T.show)} tooltipProps={tooltip.props(text(T.tooltipShow))}
++          onClick={() => {
++            tooltip.clear()
++            setPlayerHidden(entry.uuid, entry.name, false)
++          }} />
++        : <ImageButton
++          x={168} y={6} sprites={[mutePng, muteHighlightedPng]} label={text(T.hide)} tooltipProps={tooltip.props(text(T.tooltipHide))}
++          onClick={() => {
++            tooltip.clear()
++            setPlayerHidden(entry.uuid, entry.name, true)
++          }} />}
++      <ImageButton
++        x={192} y={6} sprites={[reportPng, reportHighlightedPng, reportDisabledPng]} disabled label={text(T.report)}
++        tooltipProps={tooltip.props(text(T.tooltipReportDisabled))} />
++    </>}
++  </div>
++}
++
++/** The list's scroll bar (AbstractScrollArea): beside the rows, its handle at least 32 pixels */
++const ScrollBar = ({ x, y, height, contentHeight, scrollTop, onScroll }: { x: number, y: number, height: number, contentHeight: number, scrollTop: number, onScroll: (top: number) => void }) => {
++  const maxScroll = Math.max(0, contentHeight - height)
++  const drag = useRef<{ startY: number, startScroll: number }>()
++  if (maxScroll <= 0) return null
++  const handleHeight = Math.min(Math.max(Math.floor(height * height / contentHeight), 32), height - 8)
++  const handleTop = Math.max(y, Math.floor(scrollTop * (height - handleHeight) / maxScroll) + y)
++  const perPixel = maxScroll / Math.max(1, height - handleHeight)
++  return <>
++    <div className='mcsi-scrollbar' style={{ left: x, top: y, height, borderImageSource: sprite(scrollerBackgroundPng) }} />
++    <div
++      className='mcsi-scrollbar' style={{ left: x, top: handleTop, height: handleHeight, borderImageSource: sprite(scrollerPng) }}
++      onPointerDown={(e) => {
++        e.currentTarget.setPointerCapture(e.pointerId)
++        drag.current = { startY: e.clientY, startScroll: scrollTop }
++      }}
++      onPointerMove={(e) => {
++        if (!drag.current) return
++        const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++        onScroll(drag.current.startScroll + (e.clientY - drag.current.startY) / scale * perPixel)
++      }}
++      onPointerUp={() => {
++        drag.current = undefined
++      }}
++    />
++  </>
++}
++
++const SocialInteractionsScreen = () => {
++  const root = useRef<HTMLDivElement>(null)
++  const list = useRef<HTMLDivElement>(null)
++  const search = useRef<HTMLInputElement>(null)
++  const [size, setSize] = useState<[number, number]>([0, 0])
++  const [page, setPage] = useState<Page>('all')
++  const [query, setQuery] = useState('')
++  const [focused, setFocused] = useState(false)
++  const [entries, setEntries] = useState<Entry[]>([])
++  const [scrollTop, setScrollTop] = useState(0)
++  const { hidden, playersChanged } = useSnapshot(socialState)
++  const tooltip = useTooltip()
++  const filter = query.toLowerCase()
++
++  useLayoutEffect(() => {
++    const element = root.current
++    if (!element) return
++    const measure = () => setSize([Math.floor(element.clientWidth), Math.floor(element.clientHeight)])
++    measure()
++    const observer = new ResizeObserver(measure)
++    observer.observe(element)
++    return () => observer.disconnect()
++  }, [])
++
++  // (the search box has the focus when the screen opens: setInitialFocus — not on a touch screen, its keyboard would cover it;
++  // the box is there once the screen is measured)
++  const measured = size[0] > 0
++  useEffect(() => {
++    if (measured && !miscUiState.currentTouch) search.current?.focus()
++  }, [measured])
++
++  // the screen's key closes it, unless typed in the search box (keyPressed); Escape is every screen's
++  useEffect(() => {
++    // (not the press that opened it: still on its way to the window when the screen mounts)
++    const openedAt = performance.now()
++    const onKey = (e: KeyboardEvent) => {
++      if (e.repeat || e.timeStamp <= openedAt || document.activeElement === search.current) return
++      const keys: Array<string | null> = (contro.userConfig as any)?.general?.socialInteractions?.keys ?? (contro.inputSchema.commands as any).general?.socialInteractions?.keys ?? []
++      if (keys.includes(e.code)) {
++        e.preventDefault()
++        hideCurrentModal()
++      }
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [])
++
++  useEffect(() => {
++    setEntries(buildEntries(page, filter))
++  }, [page, filter])
++
++  useEffect(() => {
++    setEntries(current => updateEntries(current, page, filter))
++  }, [playersChanged])
++
++  const [width, height] = size
++  const marginX = Math.floor((width - 238) / 2)
++  const windowHeight = Math.max(52, height - 128 - 16)
++  const listEnd = 80 + windowHeight - 8
++  const rowLeft = Math.floor(width / 2) - 110
++  const rowRight = rowLeft + 220
++  const tabWidth = Math.floor(220 / 3)
++  // (the list from y 88 to listEnd, its rows' content from 92: entries 2 below its top, content 2 inside them)
++  const listTop = 92
++  const listHeight = Math.max(0, listEnd - listTop)
++  const contentHeight = entries.length * 36
++
++  const onlineCount = Object.keys(bot?.players ?? {}).length
++  const serverLabel = format(text(onlineCount > 1 ? T.serverMultiple : T.serverSingle), serverName(), onlineCount)
++  const emptyText = entries.length ? null : query ? T.searchEmpty : page === 'hidden' ? T.emptyHidden : page === 'blocked' ? T.emptyBlocked : null
++
++  const tab = (id: Page, label: readonly [string, string], x: number) => <Button
++    className='button'
++    style={{ position: 'absolute', left: x, top: 45, width: `${tabWidth}px` }}
++    onClick={() => setPage(id)}
++  >
++    <span style={{ textDecoration: page === id ? 'underline' : undefined, textDecorationThickness: '1px' }}>{text(label)}</span>
++  </Button>
++
++  return <>
++    <div className='backdrop' />
++    <div ref={root} className='mcsi-root'>
++      {width > 0 && <>
++        <div className='mcsi-text mcsi-center' style={{ left: Math.floor(width / 2), top: 12 }}>{text(T.title)}</div>
++        <div className='mcsi-text' style={{ left: marginX + 8, top: 35 }}>{serverLabel}</div>
++        {tab('all', T.tabAll, rowLeft)}
++        {tab('hidden', T.tabHidden, Math.floor((rowLeft + rowRight - tabWidth) / 2) + 1)}
++        {tab('blocked', T.tabBlocked, rowRight - tabWidth + 1)}
++        <div className='mcsi-panel' style={{ left: marginX + 3, top: 64, width: 236, height: windowHeight + 16, borderImageSource: sprite(backgroundPng) }} />
++        <img src={searchPng} alt='' draggable={false} style={{ position: 'absolute', left: marginX + 13, top: 76, width: 12, height: 12 }} />
++        <input
++          ref={search}
++          className='mcsi-search'
++          style={{ left: marginX + 28, top: 74, width: 200, height: 15, borderImageSource: sprite(focused ? textFieldHighlightedPng : textFieldPng) }}
++          value={query}
++          maxLength={16}
++          spellCheck={false}
++          autoComplete='off'
++          aria-label={text(T.searchHint)}
++          onChange={(e) => setQuery(e.target.value)}
++          onFocus={() => setFocused(true)}
++          onBlur={() => setFocused(false)}
++        />
++        {!query && !focused && <div className='mcsi-text mcsi-gray mcsi-hint' style={{ left: marginX + 32, top: 77 }}>{text(T.searchHint)}</div>}
++        <div
++          ref={list}
++          className='mcsi-list'
++          style={{ left: rowLeft + 2, top: listTop, width: 216, height: listHeight }}
++          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
++        >
++          <div style={{ position: 'relative', height: contentHeight }}>
++            {entries.map((entry, i) => <PlayerRow key={entry.uuid} entry={entry} top={i * 36} hidden={hidden.includes(entry.uuid)} tooltip={tooltip} />)}
++          </div>
++        </div>
++        <ScrollBar
++          x={rowRight + 8} y={88} height={listEnd - 88} contentHeight={contentHeight + 4} scrollTop={scrollTop}
++          onScroll={(top) => {
++            if (list.current) list.current.scrollTop = top
++          }} />
++        {emptyText && <div className='mcsi-text mcsi-center mcsi-gray' style={{ left: Math.floor(width / 2), top: Math.floor((72 + listEnd) / 2) }}>{text(emptyText)}</div>}
++        {page === 'blocked' && <Button className='button' style={{ position: 'absolute', left: Math.floor(width / 2) - 100, top: 64 + windowHeight, width: '200px' }} disabled>
++          {text(T.blockingHint)}
++        </Button>}
++        <Button className='button' style={{ position: 'absolute', left: Math.floor(width / 2) - 100, top: height - 27, width: '200px' }} onClick={() => hideCurrentModal()}>
++          {text(T.done)}
++        </Button>
++      </>}
++    </div>
++    {tooltip.element}
++  </>
++}
++
++export default () => {
++  const isModalActive = useIsModalActive('social-interactions')
++  if (!isModalActive) return null
++  return <SocialInteractionsScreen />
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index ab1fa8a..41ea44d 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -31,6 +31,7 @@ import VisualEffectsPanel from './react/VisualEffectsPanel'
+ import MobileTopButtons from './react/MobileTopButtons'
+ import PauseScreen from './react/PauseScreen'
+ import AdvancementsStatsUi from './react/AdvancementsStatsUi'
++import SocialInteractionsScreen from './react/SocialInteractionsScreen'
+ import SoundMuffler from './react/SoundMuffler'
+ import NowPlayingToast from './react/NowPlayingToast'
+ import TouchControls from './react/TouchControls'
+@@ -205,6 +206,7 @@ const InGameUi = () => {
+         <CameraOverlays />
+         <PauseScreen />
+         <AdvancementsStatsUi />
++        <SocialInteractionsScreen />
+         <FullscreenTime />
+         <MineflayerPluginHud />
+         <MineflayerPluginConsole />
+diff --git a/src/socialInteractions.ts b/src/socialInteractions.ts
+new file mode 100644
+index 0000000..00a85c6
+--- /dev/null
++++ b/src/socialInteractions.ts
+@@ -0,0 +1,111 @@
++// Vanilla's Social Interactions (26.1: PlayerSocialManager, ChatListener, Minecraft#handleKeybinds): the players whose
++// chat the player hides — kept for the page's session, as the game keeps them for its run (in memory, never saved) —,
++// the names the player list has given this session (discoveredNamesToUUID: "Hide Matched Names" guesses a system
++// message's sender from them), and the players seen in the world on this connection (ClientPacketListener#seenPlayers:
++// the screen's All tab lists them, "Offline", once they left). The screen: react/SocialInteractionsScreen.tsx.
++import { proxy } from 'valtio'
++import { defaultSkinForUuid, profileTextureUrl } from 'minecraft-renderer/src/lib/utils/skins'
++import { miscUiState, showModal } from './globalState'
++import { options } from './optionsStorage'
++import { currentServerWorld } from './orthrosWorlds'
++import { displayClientChat } from './botUtils'
++
++/** A UUID as one form: lower case, with its dashes (the protocol's strings may differ in case or lack the dashes). */
++export const normalizeUuid = (uuid: unknown): string => {
++  const hex = String(uuid ?? '').toLowerCase().replaceAll('-', '')
++  if (!/^[\da-f]{32}$/.test(hex)) return String(uuid ?? '').toLowerCase()
++  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
++}
++
++export type SocialPlayer = { uuid: string, name: string, skinUrl: string }
++
++export const socialState = proxy({
++  /** the hidden players' UUIDs (PlayerSocialManager#hiddenPlayers) */
++  hidden: [] as string[],
++  /** the players whose entity this connection has seen, by UUID (ClientPacketListener#seenPlayers) */
++  seen: {} as Record<string, SocialPlayer>,
++  /** bumped when a player joins or leaves (the screen follows the list as the game's does: onAddPlayer, onRemovePlayer) */
++  playersChanged: 0,
++})
++
++/** name → UUID of every player the player list named this session (PlayerSocialManager#discoveredNamesToUUID) */
++const discoveredNames = new Map<string, string>()
++
++export const isPlayerHidden = (uuid: unknown) => socialState.hidden.includes(normalizeUuid(uuid))
++
++/** Hide or show a player's chat; the chat says so, as the game's buttons do (gui.socialInteractions.hidden_in_chat / shown_in_chat). */
++export const setPlayerHidden = (uuid: string, name: string, hidden: boolean) => {
++  const id = normalizeUuid(uuid)
++  if (hidden === socialState.hidden.includes(id)) return
++  socialState.hidden = hidden ? [...socialState.hidden, id] : socialState.hidden.filter(h => h !== id)
++  displayClientChat({
++    translate: hidden ? 'gui.socialInteractions.hidden_in_chat' : 'gui.socialInteractions.shown_in_chat',
++    fallback: `Chat messages from %s will be ${hidden ? 'hidden' : 'shown'}`,
++    with: [name],
++  })
++}
++
++/** A player's skin as the screen shows its face: the profile's own (through the configured proxy only), else its UUID's default skin. */
++export const playerSkinUrl = (player: { uuid?: string, skinData?: { url?: string } }) => profileTextureUrl(player.skinData?.url, miscUiState.appConfig?.skinTexturesProxy) ??
++  defaultSkinForUuid(player.uuid).url
++
++/** Minecraft#isMultiplayerServer: a server, or this browser's world opened to others; not single player (this browser's world, or an Orthros private world). */
++export const isMultiplayerServer = () => (!miscUiState.singleplayer && !currentServerWorld()) || miscUiState.wanOpened
++
++export const openSocialInteractions = () => showModal({ reactType: 'social-interactions' })
++
++/** The key (P): the screen, or in single player the game's line in the action bar. */
++export const socialInteractionsKey = () => {
++  if (!isMultiplayerServer()) {
++    bot.emit('actionBar' as any, { translate: 'multiplayer.socialInteractions.not_available', fallback: 'Social Interactions are only available in Multiplayer worlds' })
++    return
++  }
++  openSocialInteractions()
++}
++
++const plainText = (message: any): string => {
++  try {
++    return typeof message === 'string' ? message : typeof message?.toString === 'function' ? String(message.toString()) : ''
++  } catch {
++    return ''
++  }
++}
++
++/**
++ * Whether the chat leaves this message out (ChatListener, 26.1): a player's chat message from a hidden player
++ * (showMessageToPlayer: Minecraft#isBlocked of its sender); with Hide Matched Names (on by default), a system message
++ * whose text names a hidden player as the game writes a chat sender, the first "<name>" (handleSystemMessage,
++ * guessChatUUID). A disguised chat message (no sender) and the action bar always show, as in the game.
++ */
++export const isChatMessageHidden = (message: any, position: string | undefined, sender: unknown) => {
++  if (!socialState.hidden.length || position === 'game_info') return false
++  if (position === 'chat') return !!sender && isPlayerHidden(sender)
++  if (!options.hideMatchedNames) return false
++  const text = plainText(message)
++  const open = text.indexOf('<')
++  const close = open === -1 ? -1 : text.indexOf('>', open + 1)
++  if (close === -1) return false
++  const uuid = discoveredNames.get(text.slice(open + 1, close))
++  return !!uuid && isPlayerHidden(uuid)
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  // (a new connection: the players it sees are its own)
++  socialState.seen = {}
++  const changed = () => {
++    socialState.playersChanged++
++  }
++  bot.on('playerJoined', (player) => {
++    if (player?.username && player.uuid) discoveredNames.set(player.username, normalizeUuid(player.uuid))
++    changed()
++  })
++  bot.on('playerLeft', changed)
++  // (a player's entity added while the player list has them: seen, ClientPacketListener#handleAddEntity)
++  bot.on('entitySpawn', (entity) => {
++    if (entity?.type !== 'player' || !entity.uuid || entity === bot.entity) return
++    const uuid = normalizeUuid(entity.uuid)
++    const player = Object.values(bot.players).find(p => p?.uuid && normalizeUuid(p.uuid) === uuid)
++    if (!player) return
++    socialState.seen[uuid] = { uuid, name: player.username, skinUrl: playerSkinUrl(player) }
++  })
++})

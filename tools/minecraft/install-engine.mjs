@@ -14,20 +14,23 @@
 // The renderer's pinned sources (lock.json renderer: its worker build scripts, for a build that patches it) are kept
 // beside the client's, as data/engines/src/minecraft-renderer-<version>.tar.gz. Both archives (given, or downloaded) are
 // put in place before the release: a release in place always has them (a second run stops at "installed already").
+// So is the client's minecraft-data with the newer versions (lock.json minecraftData: made here from an open pull
+// request's data, build.sh gives it, --minecraft-data): data/engines/src/<its file>, where lib.sh takes it for the next builds.
 // The game's texts in other languages than its English (lock.json `languages`: Mojang's lang files, with ViaBackwards'
 // English texts of newer keys mapped back — lang.mjs) go in as app/lang/<locale>.json, listed in its config.json: the
 // servers' ViaBackwards jar given (--viabackwards-jar; build.sh gives it when it is on this machine), downloads kept in
 // --lang-cache (default lang.mjs LANG_CACHE) by their digests.
-// Mojang's files the client draws text with and does not carry (lock.json vanillaAssets: the bitmap fonts of text
-// components — minecraft:alt, the enchanting table's galactic alphabet, and minecraft:illageralt) are taken from the
-// game's official client jar into app/vanilla-assets/ (their paths under assets/), each checked by its SHA-256: from the
-// pinned jar (downloaded from Mojang, checked by its SHA-1), or from --client-jar (any client jar holding the same files).
+// Mojang's files the client reads and does not carry (lock.json vanillaAssets: the bitmap fonts of text components —
+// minecraft:alt, the enchanting table's galactic alphabet, and minecraft:illageralt —, the End Poem and the credits) are
+// taken from the game's official client jar into app/vanilla-assets/ (their paths under assets/), each checked by its
+// SHA-256 (vanilla-assets.mjs): from the pinned jar (downloaded from Mojang, checked by its SHA-1), or from --client-jar
+// (any client jar holding the same files, or a file the lock lists the digest of for it: 26.3's credits).
 // Players' browsers get them from this server only.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
 //     [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
 //   node tools/minecraft/install-engine.mjs --dist <dir> --id <release id> [--patches-dir <dir>] [--engines-dir <dir>]
-//     [--sources <tar.gz>] [--renderer-sources <tar.gz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
+//     [--sources <tar.gz>] [--renderer-sources <tar.gz>] [--minecraft-data <tgz>] [--viabackwards-jar <jar>] [--lang-cache <dir>]
 //     [--client-jar <client.jar>]                          (build.sh gives the archives and the jars it has)
 //
 // An installed release is left as it is (its id is new for a new release).
@@ -40,6 +43,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { install as installSounds } from './sounds.mjs';
 import { installLanguages, LANG_CACHE } from './lang.mjs';
+import { extractVanillaAssets } from './vanilla-assets.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -72,19 +76,12 @@ try {
     execFileSync('bsdtar', ['-xf', zip, '-C', out, lock.artifact.take], { stdio: 'inherit' });
     app = path.join(out, lock.artifact.take);
   }
-  // (a build of ours: Mojang's text assets from a client jar — read with bsdtar into a new, empty folder —, each file
-  // checked; the upstream build does not read them)
+  // (a build of ours: Mojang's text assets from a client jar, each file checked; the upstream build does not read them)
   const assets = lock.vanillaAssets;
   if (built) {
     const jar = fetched(arg('--client-jar'), assets.jar.source, 'client.jar');
     if (!arg('--client-jar') && sha1(jar) !== assets.jar.sha1) throw new Error(`${jar}: SHA-1 ${sha1(jar)}, the lock says ${assets.jar.sha1}`);
-    const fromJar = path.join(scratch, 'jar'); fs.mkdirSync(fromJar);
-    execFileSync('bsdtar', ['-xf', jar, '-C', fromJar, ...Object.keys(assets.files).map((f) => `assets/${f}`)], { stdio: 'inherit' });
-    for (const [f, want] of Object.entries(assets.files)) {
-      const from = path.join(fromJar, 'assets', f), to = path.join(app, 'vanilla-assets', f);
-      if (!fs.lstatSync(from).isFile() || sha256(from) !== want) throw new Error(`${jar}: assets/${f} is not the lock's (SHA-256 ${sha256(from)})`);
-      fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to);
-    }
+    extractVanillaAssets(jar, app, assets.files, scratch);
   }
   // (every file of the built client a plain file inside it: no link out)
   const files = [];
@@ -129,6 +126,8 @@ try {
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },
     { file: `minecraft-renderer-${lock.renderer.version}.tar.gz`, given: arg('--renderer-sources'), pin: lock.renderer.sources, what: `the renderer's sources at ${lock.renderer.commit}` },
+    // (no address to download it from: only when given)
+    ...(built && arg('--minecraft-data') ? [{ file: lock.minecraftData.output.file, given: arg('--minecraft-data'), pin: { sha256: lock.minecraftData.output.sha256, note: 'tools/minecraft/minecraft-data.mjs build' }, what: `the client's minecraft-data ${lock.minecraftData.output.version}` }] : []),
   ].filter((a) => !fs.existsSync(path.join(engines, 'src', a.file)));
   for (const a of archives) {
     a.tgz = fetched(a.given, a.pin.source, a.file);

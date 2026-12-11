@@ -1,0 +1,2936 @@
+diff --git a/src/builtinCommands.ts b/src/builtinCommands.ts
+index 5128fb1..8b382b6 100644
+--- a/src/builtinCommands.ts
++++ b/src/builtinCommands.ts
+@@ -113,8 +113,8 @@ export const commands: Array<{
+     }
+   },
+   {
++    // (single player only: on a server, /pos is the server's, as every command vanilla does not have)
+     command: ['/pos'],
+-    alwaysAvailable: true,
+     async invoke ([type]) {
+       let pos: { x: number, y: number, z: number } | undefined
+       if (type === 'block') {
+@@ -134,7 +134,6 @@ export const commands: Array<{
+   },
+   {
+     command: ['/mesherlog'],
+-    alwaysAvailable: true,
+     invoke () {
+       getThreeJsRendererMethods()?.downloadMesherLog()
+     }
+diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
+index f0d081a..4d0e5f0 100644
+--- a/src/react/Chat.tsx
++++ b/src/react/Chat.tsx
+@@ -14,6 +14,7 @@ import { withInjectableUi } from './extendableSystem'
+ import { useTypingIndicatorText } from './useTypingIndicatorText'
+ import { showAutoFillLoginModal } from './AutoFillLoginModal'
+ import { findServerPassword } from './serversStorage'
++import { ChatInputOverlay, CommandSuggestionsView, useCommandSuggestions } from './CommandSuggestions'
+ 
+ export type Message = {
+   parts: MessageFormatPart[],
+@@ -163,6 +164,8 @@ const ChatBase = ({
+   const commandHistoryPos = useRef(0)
+   const inputCurrentlyEnteredValue = useRef('')
+   const commandHistoryRef = useRef(sendHistoryRef.current.filter((msg: string) => msg.startsWith('/')))
++  // (vanilla's suggestions, usage and colours of the line; the server's answers when it sent no command tree)
++  const commandSuggestions = useCommandSuggestions(() => chatInput.current, () => onMainInputChange(), fetchCompletionItems && (async (completeValue, fullValue, explicit) => fetchCompletionItems(explicit ? 'explicit' : 'implicit', completeValue, fullValue)))
+ 
+   const { scrollToBottom, isAtBottom, wasAtBottom, currentlyAtBottom } = useScrollBehavior(chatMessages, { messages, opened })
+   const [rightNowAtBottom, setRightNowAtBottom] = useState(false)
+@@ -312,6 +315,8 @@ const ChatBase = ({
+     if (opened) {
+       updateInputValue(chatInputValueGlobal.value)
+       chatInputValueGlobal.value = ''
++      // (as vanilla's chat screen opens: no list until the line is edited)
++      commandSuggestions.reset()
+       chatHistoryPos.current = sendHistoryRef.current.length
+       commandHistoryPos.current = commandHistoryRef.current.length
+       if (!usingTouch) {
+@@ -375,6 +380,7 @@ const ChatBase = ({
+     const inputValue = chatInput.current.value
+     const match = /^\/(login|register|changepassword|unregister)( |$)/i.exec(inputValue)
+     setAutoFillHint(match ? (match[1].toLowerCase() as 'login' | 'register' | 'changepassword' | 'unregister') : null)
++    commandSuggestions.onEdited()
+ 
+     const lastWord = inputValue.slice(0, chatInput.current.selectionEnd ?? inputValue.length).split(' ').at(-1)!
+     const isCommand = inputValue.startsWith('/')
+@@ -385,32 +391,9 @@ const ChatBase = ({
+       return
+     }
+ 
+-    const completeValue = getCompleteValue()
+-    setCompletePadText(completeValue === '/' ? '' : completeValue)
+-    // not sure if enabling would be useful at all (maybe make as a setting in the future?)
+-    // setSpellCheckEnabled(!chatInput.current.value.startsWith('/'))
+-    if (completeRequestValue.current === completeValue) {
+-      updateFilteredCompleteItems(completionItemsSource)
+-      return
+-    }
+-
+-    if (completeValue.startsWith('/')) {
+-      void fetchCompletions(true)
+-    } else {
+-      resetCompletionItems()
+-    }
+-    completeRequestValue.current = completeValue
+-  }
+-
+-  const fetchCompletions = async (implicit: boolean, inputValue = chatInput.current.value, showList = true) => {
+-    const completeValue = getCompleteValue(inputValue)
+-    completeRequestValue.current = completeValue
+-    resetCompletionItems()
+-    const newItems = await fetchCompletionItems?.(implicit ? 'implicit' : 'explicit', completeValue, inputValue) ?? []
+-    // if (completeValue !== completeRequestValue.current) return
+-    if (!showList) return
+-    setCompletionItemsSource(newItems)
+-    updateFilteredCompleteItems(newItems)
++    // (this list is the @ pings' only: commands and names are CommandSuggestions')
++    completeRequestValue.current = ''
++    if (completionItems.length || completionItemsSource.length) resetCompletionItems()
+   }
+ 
+   const fetchPingCompletions = async (implicit: boolean, inputValue: string) => {
+@@ -447,19 +430,6 @@ const ChatBase = ({
+     setCompletionItems(newCompleteItems)
+   }
+ 
+-  const getDefaultCompleteValue = () => {
+-    const raw = chatInput.current.value
+-    return raw.slice(0, chatInput.current.selectionEnd ?? raw.length)
+-  }
+-
+-  const getCompleteValue = (value = getDefaultCompleteValue()) => {
+-    const valueParts = value.split(' ')
+-    const lastLength = valueParts.at(-1)!.length
+-    const completeValue = lastLength ? value.slice(0, -lastLength) : value
+-    if (valueParts.length === 1 && value.startsWith('/')) return '/'
+-    return completeValue
+-  }
+-
+   const handleSlashCommand = () => {
+     remountInput('/')
+   }
+@@ -632,6 +602,9 @@ const ChatBase = ({
+                     handleSlashCommand()
+                   } else if (completionItems.length > 0) {
+                     handleAcceptFirstCompletion()
++                  } else {
++                    // (as Tab: the list shown, then its selection filled in)
++                    commandSuggestions.keyDown({ code: 'Tab', shiftKey: false })
+                   }
+                 }}
+               />
+@@ -656,7 +629,7 @@ const ChatBase = ({
+                 ))}
+               </div>
+             </div>
+-          ) : null}
++          ) : <CommandSuggestionsView controller={commandSuggestions} getInput={() => chatInput.current} touch={usingTouch} opened={!!opened} />}
+           {/* Typing indicator - above input on desktop */}
+           {!usingTouch && typingIndicator}
+           <form onSubmit={async (e) => {
+@@ -705,6 +678,12 @@ const ChatBase = ({
+               onFocus={() => setIsInputFocused(true)}
+               onBlur={() => setIsInputFocused(false)}
+               onKeyDown={(e) => {
++                // (the suggestions' keys first: Tab, Up and Down in the list, Esc to hide it)
++                if (!completionItems.length && commandSuggestions.keyDown(e)) {
++                  e.preventDefault()
++                  e.stopPropagation()
++                  return
++                }
+                 if (e.code === 'ArrowUp') {
+                   if (e.altKey) {
+                     handleCommandArrowUp()
+@@ -720,25 +699,17 @@ const ChatBase = ({
+                     handleArrowDown()
+                   }
+                 }
++                // (a line from the history: no list until it is edited, as vanilla)
++                if (e.code === 'ArrowUp' || e.code === 'ArrowDown') commandSuggestions.setAllowSuggestions(false)
+                 if (e.code === 'Tab') {
+-                  if (completionItemsSource.length) {
+-                    if (completionItems.length) {
+-                      acceptComplete(completionItems[0])
+-                    }
+-                  } else {
+-                    void fetchCompletions(false)
++                  if (completionItems.length) {
++                    acceptComplete(completionItems[0])
+                   }
+                   e.preventDefault()
+                 }
+-                if (e.code === 'Space') {
+-                  resetCompletionItems()
+-                  const showList = chatInput.current.value.startsWith('/')
+-                  // alternative we could just simply use keyup, but only with keydown we can display suggestions popup as soon as possible
+-                  void fetchCompletions(true, getCompleteValue(getDefaultCompleteValue() + ' '), showList)
+-
+-                }
+               }}
+             />
++            <ChatInputOverlay controller={commandSuggestions} getInput={() => chatInput.current} />
+             {isIos && <input
+               value=''
+               type="text"
+diff --git a/src/react/CommandSuggestions.css b/src/react/CommandSuggestions.css
+new file mode 100644
+index 0000000..577b0f0
+--- /dev/null
++++ b/src/react/CommandSuggestions.css
+@@ -0,0 +1,103 @@
++/* vanilla's suggestions and usage lines (CommandSuggestions): 12 pixel lines on 0xD0000000, above the input (its
++   top given by CommandSuggestions.tsx) */
++.chat-suggestions {
++  position: absolute;
++  left: 0;
++  right: 0;
++  height: 0;
++  z-index: 2;
++  pointer-events: none;
++}
++
++.chat-suggestions-list,
++.chat-usage {
++  position: absolute;
++  bottom: 0;
++  padding-left: 1px;
++  background-color: rgba(0, 0, 0, 0.816);
++  white-space: pre;
++  color: white;
++  pointer-events: auto;
++}
++
++.chat-suggestions-below .chat-suggestions-list,
++.chat-suggestions-below .chat-usage {
++  bottom: auto;
++  top: 0;
++}
++
++/* (the first usage line is the one next to the input) */
++.chat-usage {
++  display: flex;
++  flex-direction: column-reverse;
++  pointer-events: none;
++}
++
++.chat-suggestions-below .chat-usage {
++  flex-direction: column;
++}
++
++.chat-suggestion,
++.chat-usage-line {
++  height: 12px;
++  line-height: 12px;
++  padding-right: 1px;
++}
++
++/* (touch screens: lines a finger can take, in the input's bigger font) */
++.chat-suggestions-below .chat-suggestion,
++.chat-suggestions-below .chat-usage-line {
++  height: auto;
++  line-height: normal;
++  padding-top: 3px;
++  padding-bottom: 3px;
++}
++
++.chat-suggestion {
++  color: #AAAAAA;
++  text-shadow: 1px 1px 0 #2A2A2A;
++  cursor: pointer;
++}
++
++.chat-suggestion-selected {
++  color: #FFFF00;
++  text-shadow: 1px 1px 0 #3F3F00;
++}
++
++/* more suggestions above or below: a dotted line */
++.chat-suggestions-more {
++  position: absolute;
++  left: 0;
++  right: 0;
++  height: 1px;
++  background: repeating-linear-gradient(to right, white 0 1px, transparent 1px 2px);
++}
++
++.chat-suggestions-more-above {
++  top: -1px;
++}
++
++.chat-suggestions-more-below {
++  bottom: -1px;
++}
++
++/* the input's text in colours, drawn over the input (whose own text is then transparent) */
++.chat-input-overlay {
++  position: absolute;
++  z-index: 1;
++  display: flex;
++  align-items: center;
++  overflow: hidden;
++  white-space: pre;
++  pointer-events: none;
++}
++
++#chatinput.chat-input-colored {
++  color: transparent;
++  caret-color: white;
++  text-shadow: none;
++}
++
++#chatinput.chat-input-colored::selection {
++  color: transparent;
++}
+diff --git a/src/react/CommandSuggestions.tsx b/src/react/CommandSuggestions.tsx
+new file mode 100644
+index 0000000..7c5e29f
+--- /dev/null
++++ b/src/react/CommandSuggestions.tsx
+@@ -0,0 +1,186 @@
++// What vanilla's chat screen draws around its input while a line is typed (CommandSuggestions.extractRenderState and
++// EditBox's formatter): the suggestions list above the input (the selected line yellow, the others grey, ten at most,
++// dotted where more are hidden, the selection's tooltip under the pointer), else the usage lines, and over the input the
++// command in its colours with the rest of the selected suggestion in dark grey after the cursor.
++import { CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
++import { subscribe } from 'valtio'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import MessageFormatted, { cssColor, getColorShadow } from './MessageFormatted'
++import { hoverTooltipLines, TextHoverTooltip } from './TextHoverTooltip'
++import { ARGUMENT_COLORS, GameText, TextRun, Tooltip } from './commandTree'
++import { CommandSuggestionsController, commandTreeState, Fallback, SUGGESTION_LINES, UsageLine } from './commandSuggestionsController'
++import './CommandSuggestions.css'
++
++/** the chat input's suggestions: one controller for the input, kept for the chat's life */
++export const useCommandSuggestions = (input: () => HTMLInputElement | null, onValueSet: () => void, fallback: Fallback | undefined) => {
++  const onValueSetRef = useRef(onValueSet)
++  onValueSetRef.current = onValueSet
++  const fallbackRef = useRef(fallback)
++  fallbackRef.current = fallback
++  const controller = useMemo(() => new CommandSuggestionsController(input, () => onValueSetRef.current(), () => fallbackRef.current), [])
++  useEffect(() => subscribe(commandTreeState, () => controller.onTreeChanged()), [])
++  return controller
++}
++
++const isGameText = (text: unknown): text is GameText => !!text && typeof text === 'object' && 'key' in text && 'fallback' in text
++
++/** a text of the game's language as a translatable component */
++const gameTextComponent = (text: GameText | string | number): any => {
++  if (!isGameText(text)) return String(text)
++  return { translate: text.key, fallback: text.fallback, with: (text.args ?? []).map(gameTextComponent) }
++}
++
++const tooltipComponent = (tooltip: Tooltip) => (isGameText(tooltip) ? gameTextComponent(tooltip) : tooltip)
++
++const plain = (parts: MessageFormatPart[]) => parts.map(part => part.text).join('')
++
++let canvas: CanvasRenderingContext2D | null | undefined
++/** a text's width in the input's font, in its pixels */
++const textWidth = (font: string, text: string) => {
++  canvas ??= document.createElement('canvas').getContext('2d')
++  if (!canvas) return text.length * 6
++  canvas.font = font
++  return canvas.measureText(text).width
++}
++
++/** where the input's text starts and ends, from the input's positioned parent (EditBox.getScreenX / getInnerWidth) */
++const inputBox = (input: HTMLInputElement) => {
++  const style = getComputedStyle(input)
++  const left = input.offsetLeft + input.clientLeft + Number.parseFloat(style.paddingLeft)
++  const inner = input.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
++  return { left, inner, font: style.font, top: input.offsetTop, height: input.offsetHeight }
++}
++
++const screenX = (input: HTMLInputElement, index: number) => {
++  const box = inputBox(input)
++  return box.left + textWidth(box.font, input.value.slice(0, index)) - input.scrollLeft
++}
++
++const clampX = (input: HTMLInputElement, x: number, width: number) => {
++  const box = inputBox(input)
++  return Math.min(Math.max(x, 0), Math.max(box.left + box.inner - width, 0))
++}
++
++/** the input element (a new one when the chat remounts its input) */
++const useInputElement = (getInput: () => HTMLInputElement | null) => {
++  const [input, setInput] = useState<HTMLInputElement | null>(null)
++  useLayoutEffect(() => {
++    const element = getInput()
++    if (element !== input) setInput(element)
++  })
++  return input
++}
++
++const RUN_COLORS = { literal: 'gray', unparsed: 'red' }
++
++const runStyle = (run: TextRun): CSSProperties => {
++  const color = cssColor(run.style === 'argument' ? ARGUMENT_COLORS[run.index ?? 0] : RUN_COLORS[run.style])
++  return { color, textShadow: `1px 1px 0 ${getColorShadow(color)}` }
++}
++
++const GHOST_COLOR = '#808080'
++
++/** the input's text drawn over it: the command's colours, and the suggestion's rest after the cursor */
++export const ChatInputOverlay = ({ controller, getInput }: { controller: CommandSuggestionsController, getInput: () => HTMLInputElement | null }) => {
++  const view = useSyncExternalStore(listener => controller.subscribe(listener), () => controller.view)
++  const input = useInputElement(getInput)
++  const [, rerender] = useState(0)
++  useEffect(() => {
++    if (!input) return
++    // (the text scrolled, or the cursor moved to or from the end)
++    const update = () => rerender(n => n + 1)
++    input.addEventListener('scroll', update)
++    input.addEventListener('select', update)
++    input.addEventListener('keyup', update)
++    input.addEventListener('mouseup', update)
++    return () => {
++      input.removeEventListener('scroll', update)
++      input.removeEventListener('select', update)
++      input.removeEventListener('keyup', update)
++      input.removeEventListener('mouseup', update)
++    }
++  }, [input])
++  const atEnd = !!input && input.selectionStart === input.value.length && input.selectionEnd === input.value.length
++  const ghost = atEnd ? view.ghost : undefined
++  const runs = view.runs && input && plain(view.runs.map(run => ({ text: run.text }))) === input.value ? view.runs : undefined
++  const active = !!input && (!!runs || !!ghost)
++  useLayoutEffect(() => {
++    input?.classList.toggle('chat-input-colored', active)
++  }, [input, active])
++  useEffect(() => () => input?.classList.remove('chat-input-colored'), [input])
++  if (!input || !active) return null
++  const box = inputBox(input)
++  return <div className='chat-input-overlay' style={{ left: box.left, top: box.top, width: box.inner, height: box.height, font: box.font }}>
++    <span style={{ transform: `translateX(${-input.scrollLeft}px)` }}>
++      {runs ? runs.map((run, i) => <span key={i} style={runStyle(run)}>{run.text}</span>) : <span>{input.value}</span>}
++      {ghost && <span style={{ color: GHOST_COLOR, textShadow: `1px 1px 0 ${getColorShadow(GHOST_COLOR)}` }}>{ghost}</span>}
++    </span>
++  </div>
++}
++
++const usageParts = (line: UsageLine): MessageFormatPart[] => {
++  if (typeof line.text === 'string') return [{ text: line.text, color: line.error ? 'white' : 'gray' }]
++  return formatMessage({ ...gameTextComponent(line.text), color: 'white' })
++}
++
++/** the list of suggestions, else the usage lines, above the input (below it on touch screens) */
++export const CommandSuggestionsView = ({ controller, getInput, touch, opened }: { controller: CommandSuggestionsController, getInput: () => HTMLInputElement | null, touch: boolean, opened: boolean }) => {
++  const view = useSyncExternalStore(listener => controller.subscribe(listener), () => controller.view)
++  const input = useInputElement(getInput)
++  const [pointer, setPointer] = useState<{ x: number, y: number }>()
++  const { list } = view
++  useEffect(() => {
++    if (!list || !opened) setPointer(undefined)
++  }, [!!list, opened])
++  const usage = useMemo(() => view.usage.map(usageParts), [view.usage])
++  if (!input || !opened) return null
++  const box = inputBox(input)
++  const { font } = box
++  // (a pixel above the input, or below it on touch screens, where the input is at the top)
++  const place: CSSProperties = { top: touch ? box.top + box.height + 1 : box.top - 1 }
++
++  if (list) {
++    const visible = list.items.slice(list.offset, list.offset + SUGGESTION_LINES)
++    const width = Math.max(...list.items.map(item => textWidth(font, item.text))) + 1
++    const left = clampX(input, screenX(input, list.start), width) - 1
++    const tooltip = pointer && list.items[list.current]?.tooltip
++    const tooltipLines = tooltip ? hoverTooltipLines({ action: 'show_text', value: tooltipComponent(tooltip) }) : undefined
++    return <div className={`chat-suggestions ${touch ? 'chat-suggestions-below' : ''}`} style={place}>
++      <div
++        className='chat-suggestions-list'
++        style={{ left, font }}
++        onMouseLeave={() => setPointer(undefined)}
++        onWheel={e => controller.scroll(Math.sign(e.deltaY))}
++      >
++        {list.offset > 0 && <div className='chat-suggestions-more chat-suggestions-more-above' />}
++        {visible.map((item, i) => (
++          <div
++            key={`${list.offset + i}:${item.text}`}
++            className={`chat-suggestion ${list.offset + i === list.current ? 'chat-suggestion-selected' : ''}`}
++            onMouseMove={e => {
++              setPointer({ x: e.clientX, y: e.clientY })
++              controller.hover(list.offset + i)
++            }}
++            onMouseDown={e => {
++              e.preventDefault()
++              controller.click(list.offset + i)
++            }}
++          >
++            {item.text}
++          </div>
++        ))}
++        {list.offset + SUGGESTION_LINES < list.items.length && <div className='chat-suggestions-more chat-suggestions-more-below' />}
++      </div>
++      {pointer && tooltipLines && <TextHoverTooltip lines={tooltipLines} x={pointer.x} y={pointer.y} render={parts => <MessageFormatted parts={parts} />} />}
++    </div>
++  }
++
++  if (!usage.length) return null
++  const width = Math.max(...usage.map(parts => textWidth(font, plain(parts))))
++  const left = clampX(input, screenX(input, view.usageStart), width)
++  return <div className={`chat-suggestions ${touch ? 'chat-suggestions-below' : ''}`} style={place}>
++    <div className='chat-usage' style={{ left: left - 1, font }}>
++      {usage.map((parts, i) => <div key={i} className='chat-usage-line'><MessageFormatted parts={parts} /></div>)}
++    </div>
++  </div>
++}
+diff --git a/src/react/commandSuggestionsController.ts b/src/react/commandSuggestionsController.ts
+new file mode 100644
+index 0000000..cfbc209
+--- /dev/null
++++ b/src/react/commandSuggestionsController.ts
+@@ -0,0 +1,568 @@
++// The chat screen's command line as vanilla's CommandSuggestions drives it, beside the input of Chat.tsx: what the
++// client knows from the server (its command tree, its custom chat completions, the player's permission level, the
++// online players), the suggestions list (Tab and Shift+Tab cycle and fill in, Up and Down move in it, Esc hides it),
++// the grey usage of the node under the cursor, the line that says why a command cannot be read, the colours of the
++// arguments and the rest of the selected suggestion after the cursor. In plain chat, Tab completes the online players'
++// names (and the server's chat completions), as vanilla.
++// A server without a command tree (Space Squid, before 1.13) keeps the server's answers for the word at the cursor.
++import { proxy } from 'valtio'
++import { options } from '../optionsStorage'
++import { getCursorEntity } from '../mineflayer/cursorEntity'
++import {
++  applySuggestion, CommandSyntaxError, CommandTree, emptySuggestions, errors, formatCommandText, GameText,
++  getParseException, PacketNode, ParseResults, Suggestion, Suggestions, SuggestionSource, SuggestionsBuilder,
++  suggestMatching, TextCoordinates, TextRun, Tooltip
++} from './commandTree'
++
++// --- What the client knows from the server ---
++
++const DEFAULT_LEVELS = ['minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end']
++
++const server = {
++  tree: undefined as CommandTree | undefined,
++  customCompletions: new Set<string>(),
++  permissionLevel: 0,
++  levels: DEFAULT_LEVELS,
++  nextTransaction: 0,
++  pending: undefined as undefined | { input: string, id: number, promise: Promise<Suggestions>, resolve: (s: Suggestions) => void },
++}
++
++/** a change of the command tree (the line is parsed again) */
++export const commandTreeState = proxy({ version: 0 })
++
++const effectId = (name: string) => {
++  const snake = name.replaceAll(/[A-Z]/g, letter => `_${letter.toLowerCase()}`).replace(/^_/, '')
++  return snake === 'bad_luck' ? 'unluck' : snake
++}
++
++const registryCache = new WeakMap<object, Map<string, string[] | undefined>>()
++
++/** a registry's ids as the client has them (minecraft-data of the version played) */
++const registryIds = (name: string): string[] | undefined => {
++  const data = (globalThis as any).loadedData
++  if (!data) return undefined
++  let cache = registryCache.get(data)
++  if (!cache) registryCache.set(data, cache = new Map())
++  if (cache.has(name)) return cache.get(name)
++  const ids = (list: any[] | undefined, id: (entry: any) => string | undefined = entry => entry.name) => list?.map(id).filter(Boolean).map(n => (n!.includes(':') ? n! : `minecraft:${n}`))
++  const byName: Record<string, () => string[] | undefined> = {
++    'minecraft:item': () => ids(data.itemsArray),
++    'minecraft:block': () => ids(data.blocksArray),
++    'minecraft:entity_type': () => ids(data.entitiesArray),
++    'minecraft:mob_effect': () => ids(data.effectsArray, entry => effectId(entry.name)),
++    'minecraft:enchantment': () => ids(data.enchantmentsArray),
++    'minecraft:particle_type': () => ids(data.particlesArray),
++    'minecraft:worldgen/biome': () => ids(data.biomesArray),
++    'minecraft:attribute': () => ids(data.attributesArray, entry => entry.resource ?? entry.name),
++    'minecraft:instrument': () => ids(data.instrumentsArray),
++    'minecraft:sound_event': () => ids(data.soundsArray ?? Object.values(data.sounds ?? {})),
++  }
++  const result = byName[name]?.()
++  cache.set(name, result?.length ? result : undefined)
++  return cache.get(name)
++}
++
++const blockProperties = (id: string) => {
++  const data = (globalThis as any).loadedData
++  const name = id.startsWith('minecraft:') ? id.slice('minecraft:'.length) : id
++  const block = data?.blocksByName?.[name]
++  if (!block?.states) return undefined
++  return block.states.map((state: any) => ({
++    name: state.name as string,
++    values: (state.values ?? (state.type === 'bool' ? ['true', 'false'] : Array.from({ length: state.num_values ?? 0 }, (_, i) => String(i)))).map(String) as string[],
++  }))
++}
++
++const formatCoordinate = (n: number) => n.toFixed(2)
++
++/** a tooltip of the server's suggestions: a text component (NBT since 1.20.3, JSON before) */
++const serverTooltip = (tooltip: unknown): Tooltip | undefined => {
++  if (tooltip === undefined || tooltip === null) return undefined
++  if (typeof tooltip === 'string') {
++    try {
++      return JSON.parse(tooltip)
++    } catch {
++      return tooltip
++    }
++  }
++  return tooltip as Tooltip
++}
++
++/** vanilla's ClientSuggestionProvider */
++export const suggestionSource: SuggestionSource = {
++  playerNames: () => Object.keys(bot?.players ?? {}),
++  customCompletions: () => [...server.customCompletions],
++  selectedEntities () {
++    try {
++      const uuid = getCursorEntity()?.uuid
++      return uuid ? [uuid] : []
++    } catch {
++      return []
++    }
++  },
++  allowSelectors: () => server.permissionLevel >= 2,
++  relevantCoordinates (): TextCoordinates[] {
++    try {
++      const position = bot.mouse.getCursorState().cursorBlock?.position
++      if (position) return [{ x: String(position.x), y: String(position.y), z: String(position.z) }]
++    } catch {}
++    return [{ x: '~', y: '~', z: '~' }]
++  },
++  absoluteCoordinates (): TextCoordinates[] {
++    try {
++      const block = bot.mouse.getCursorState().cursorBlock as any
++      const point = block?.intersect
++      if (point) return [{ x: formatCoordinate(point.x), y: formatCoordinate(point.y), z: formatCoordinate(point.z) }]
++    } catch {}
++    return [{ x: '~', y: '~', z: '~' }]
++  },
++  teams: () => Object.keys((bot as any)?.teams ?? {}),
++  levels: () => server.levels,
++  registry: registryIds,
++  blockProperties,
++  /** customSuggestion: the server's suggestions (tab_complete with its own transaction id; a new one replaces the last) */
++  async askServer (input: string) {
++    if (server.pending?.input === input) return server.pending.promise
++    server.pending?.resolve(emptySuggestions())
++    const id = ++server.nextTransaction
++    let resolve!: (s: Suggestions) => void
++    const promise = new Promise<Suggestions>(r => { resolve = r })
++    const pending = { input, id, promise, resolve }
++    server.pending = pending
++    setTimeout(() => {
++      if (server.pending === pending) server.pending = undefined
++      resolve(emptySuggestions())
++    }, 5000)
++    try {
++      (bot._client.write as (name: string, data: unknown) => void)('tab_complete', { transactionId: id, text: input })
++    } catch {
++      resolve(emptySuggestions())
++    }
++    return promise
++  },
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  server.tree = undefined
++  server.customCompletions = new Set()
++  server.permissionLevel = 0
++  server.levels = DEFAULT_LEVELS
++  server.pending = undefined
++  commandTreeState.version++
++  const client = bot._client as unknown as import('events').EventEmitter
++  client.on('declare_commands', (packet: { nodes: PacketNode[], rootIndex: number }) => {
++    try {
++      server.tree = new CommandTree(packet)
++    } catch (err) {
++      console.warn('command tree not read', err)
++      server.tree = undefined
++    }
++    commandTreeState.version++
++  })
++  // (vanilla's ClientSuggestionProvider.modifyCustomCompletions: add, remove, set)
++  client.on('chat_suggestions', (packet: { action: number, entries: string[] }) => {
++    switch (packet.action) {
++      case 0: {
++        for (const entry of packet.entries) server.customCompletions.add(entry)
++        break
++      }
++      case 1: {
++        for (const entry of packet.entries) server.customCompletions.delete(entry)
++        break
++      }
++      case 2: {
++        server.customCompletions = new Set(packet.entries)
++        break
++      }
++    }
++  })
++  client.on('tab_complete', (packet: { transactionId?: number, start?: number, length?: number, matches?: Array<{ match: string, tooltip?: unknown } | string> }) => {
++    const { pending } = server
++    if (!pending || packet.transactionId !== pending.id) return
++    server.pending = undefined
++    const start = packet.start ?? 0
++    const range = { start, end: start + (packet.length ?? 0) }
++    const list: Suggestion[] = (packet.matches ?? []).map(m => (typeof m === 'string' ? { range, text: m } : { range, text: m.match, tooltip: serverTooltip(m.tooltip) }))
++    pending.resolve(list.length ? { range, list } : emptySuggestions())
++  })
++  // (the player's permission level: entity events 24 to 28 for the player)
++  client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
++    if (packet.entityStatus >= 24 && packet.entityStatus <= 28 && packet.entityId === bot.entity?.id) server.permissionLevel = packet.entityStatus - 24
++  })
++  client.on('login', (packet: { worldNames?: string[] }) => {
++    if (packet.worldNames?.length) server.levels = packet.worldNames.map(n => (n.includes(':') ? n : `minecraft:${n}`))
++  })
++})
++
++export const hasCommandTree = () => !!server.tree
++
++// --- The chat screen's suggestions (CommandSuggestions, SuggestionsList) ---
++
++/** a line under the input: a usage in grey, or why the command cannot be read (white, as vanilla draws it) */
++export type UsageLine = { text: string | GameText, error: boolean }
++
++export type SuggestionsListView = {
++  items: Suggestion[]
++  current: number
++  offset: number
++  /** where the list starts in the input (the range replaced) */
++  start: number
++}
++
++export type SuggestionsView = {
++  list?: SuggestionsListView
++  usage: UsageLine[]
++  /** where the usage lines start in the input */
++  usageStart: number
++  /** the rest of the selected suggestion, drawn after the input's text when the cursor is at its end */
++  ghost?: string
++  /** the command's text in runs of colour */
++  runs?: TextRun[]
++}
++
++export const SUGGESTION_LINES = 10
++
++const lastWordIndex = (text: string) => {
++  let index = 0
++  for (const match of text.matchAll(/\s+/g)) index = match.index + match[0].length
++  return index
++}
++
++/** an error as vanilla's getExceptionMessage writes it: its message, then where the line stops being read */
++const errorLine = (error: CommandSyntaxError): UsageLine => {
++  const { context } = error
++  if (context === undefined) return { text: error.text, error: true }
++  return { text: { key: 'command.context.parse_error', fallback: '%s at position %s: %s', args: [error.text, error.cursor, context] }, error: true }
++}
++
++/** the server's answers for the line (explicit: asked by Tab, even with the requests on each edit off; nothing when declined) */
++export type Fallback = (completeValue: string, fullValue: string, explicit: boolean) => Promise<string[] | void> | undefined
++
++export class CommandSuggestionsController {
++  view: SuggestionsView = { usage: [], usageStart: 0 }
++  private parse: { text: string, results: ParseResults, tree: CommandTree } | undefined
++  private pending: Promise<Suggestions> | undefined
++  private pendingResult: Suggestions | undefined
++  private pendingId = 0
++  private list: (SuggestionsListView & { original: string, tabCycles: boolean }) | undefined
++  private allowSuggestions = false
++  private keepSuggestions = false
++  private readonly fallbackCache = new Map<string, Promise<string[]>>()
++  private readonly listeners = new Set<() => void>()
++
++  constructor (
++    private readonly getInput: () => HTMLInputElement | null,
++    /** the input's value set by the controller (Chat.tsx's onMainInputChange, which calls onEdited) */
++    private readonly onValueSet: () => void,
++    /** the server's answers when it sent no command tree (ChatProvider's fetchCompletionItems) */
++    private readonly fallback: () => Fallback | undefined,
++  ) {}
++
++  subscribe (listener: () => void) {
++    this.listeners.add(listener)
++    return () => { this.listeners.delete(listener) }
++  }
++
++  private notify () {
++    const { list } = this
++    this.view = {
++      ...this.view,
++      list: list && { items: list.items, current: list.current, offset: list.offset, start: list.start },
++      runs: this.parse ? formatCommandText(this.parse.results, this.parse.text) : undefined,
++    }
++    for (const listener of this.listeners) listener()
++  }
++
++  private get cursor () {
++    const input = this.getInput()
++    return input?.selectionEnd ?? input?.value.length ?? 0
++  }
++
++  /** the chat closed, or opened with a text (ChatScreen.init: no list until the player edits) */
++  reset () {
++    this.parse = undefined
++    this.pending = undefined
++    this.pendingResult = undefined
++    this.pendingId++
++    this.list = undefined
++    this.allowSuggestions = false
++    this.keepSuggestions = false
++    this.fallbackCache.clear()
++    this.view = { usage: [], usageStart: 0 }
++    this.updateCommandInfo()
++  }
++
++  /** ChatScreen.onEdited */
++  onEdited () {
++    this.allowSuggestions = true
++    this.updateCommandInfo()
++  }
++
++  /** the command tree changed: the line is read again */
++  onTreeChanged () {
++    this.parse = undefined
++    this.updateCommandInfo()
++  }
++
++  setAllowSuggestions (allow: boolean) {
++    this.allowSuggestions = allow
++    if (!allow) this.list = undefined
++    this.notify()
++  }
++
++  /** CommandSuggestions.updateCommandInfo */
++  updateCommandInfo () {
++    const input = this.getInput()
++    if (!input) return
++    const text = input.value
++    if (this.parse && this.parse.text !== text) this.parse = undefined
++    if (!this.keepSuggestions) {
++      this.view = { ...this.view, ghost: undefined }
++      this.list = undefined
++    }
++    this.view = { ...this.view, usage: [] }
++    const { cursor } = this
++    if (text.startsWith('/')) {
++      const { tree } = server
++      if (tree) this.parse ??= { text, results: tree.parse(text, suggestionSource), tree }
++      if (cursor >= 1 && (!this.list || !this.keepSuggestions)) {
++        const suggestions = this.parse
++          ? this.parse.tree.getCompletionSuggestions(this.parse.results, cursor, suggestionSource)
++          : this.fallbackSuggestions(text.slice(0, cursor))
++        this.request(suggestions, true)
++      }
++    } else if (text.trim()) {
++      // (plain chat: the online players' names and the server's completions, offered on Tab only)
++      const typed = text.slice(0, cursor)
++      const names = new Set([...suggestionSource.playerNames(), ...suggestionSource.customCompletions()])
++      this.pendingId++
++      this.pending = undefined
++      this.pendingResult = suggestMatching(names, new SuggestionsBuilder(typed, lastWordIndex(typed)))
++    } else {
++      this.pendingId++
++      this.pending = undefined
++      this.pendingResult = undefined
++    }
++    this.notify()
++  }
++
++  private request (promise: Promise<Suggestions>, command: boolean) {
++    const id = ++this.pendingId
++    this.pending = promise
++    this.pendingResult = undefined
++    promise.then(suggestions => {
++      if (id !== this.pendingId) return
++      this.pendingResult = suggestions
++      if (command) this.updateUsageInfo(suggestions)
++    }, () => {})
++  }
++
++  /** a server without a command tree: its answers for the line up to the word typed, filtered as vanilla filters */
++  private async fallbackSuggestions (typed: string, explicit = false): Promise<Suggestions> {
++    const fetch = this.fallback()
++    if (!fetch) return emptySuggestions()
++    const wordStart = lastWordIndex(typed)
++    const completeValue = wordStart === 0 ? '/' : typed.slice(0, wordStart)
++    let answer = this.fallbackCache.get(completeValue)
++    if (!answer) {
++      const asked = Promise.resolve(fetch(completeValue, typed, explicit)).catch(() => [])
++      const kept: Promise<string[]> = asked.then(items => items ?? [])
++      answer = kept
++      this.fallbackCache.set(completeValue, kept)
++      // (a request declined - the requests on each edit off - is not kept: Tab asks again)
++      void asked.then(items => {
++        if (!items && this.fallbackCache.get(completeValue) === kept) this.fallbackCache.delete(completeValue)
++      })
++    }
++    const items = (await answer).map(item => (typeof item === 'string' ? item : (item as { match: string }).match)).filter(Boolean)
++    // (the first word comes with its /, or without it)
++    const start = wordStart === 0 && !items.some(item => item.startsWith('/')) ? 1 : wordStart
++    return suggestMatching(items, new SuggestionsBuilder(typed, start))
++  }
++
++  /** CommandSuggestions.updateUsageInfo */
++  private updateUsageInfo (suggestions: Suggestions) {
++    const input = this.getInput()
++    if (!input) return
++    const usage: UsageLine[] = []
++    let usageStart = 0
++    let trailing = false
++    const parse = this.parse?.results
++    const tree = this.parse?.tree
++    const { cursor } = this
++    if (parse && tree) {
++      if (cursor === input.value.length) {
++        if (!suggestions.list.length && parse.exceptions.size) {
++          let literals = 0
++          for (const error of parse.exceptions.values()) {
++            if (error.type === errors.literalIncorrect.type) literals++
++            else usage.push(errorLine(error))
++          }
++          if (literals > 0) usage.push(errorLine(errors.unknownArgument.withContext(parse.reader)))
++        } else if (parse.reader.canRead()) {
++          trailing = true
++        }
++      }
++      try {
++        const context = parse.context.findSuggestionContext(cursor)
++        usageStart = context.startPos
++        if (!usage.length) {
++          const nodeUsage = [...tree.getSmartUsage(context.parent)]
++            .filter(([node]) => node.kind !== 'literal')
++            .map(([, text]): UsageLine => ({ text, error: false }))
++          if (!nodeUsage.length && trailing) {
++            const error = getParseException(parse)
++            if (error) usage.push(errorLine(error))
++          }
++          usage.push(...nodeUsage)
++        }
++      } catch {}
++    }
++    this.view = { ...this.view, usage, usageStart }
++    this.list = undefined
++    if (this.allowSuggestions && options.autoRequestCompletions) this.showSuggestions()
++    else this.notify()
++  }
++
++  /** CommandSuggestions.showSuggestions */
++  showSuggestions () {
++    const suggestions = this.pendingResult
++    const input = this.getInput()
++    if (!suggestions?.list.length || !input) {
++      this.notify()
++      return
++    }
++    this.list = {
++      items: this.sortSuggestions(suggestions),
++      current: 0,
++      offset: 0,
++      start: suggestions.range.start,
++      original: input.value,
++      tabCycles: false,
++    }
++    this.select(0)
++  }
++
++  /** CommandSuggestions.sortSuggestions: those starting with the word typed first */
++  private sortSuggestions (suggestions: Suggestions) {
++    const input = this.getInput()!
++    const typed = input.value.slice(0, this.cursor)
++    const word = typed.slice(lastWordIndex(typed)).toLowerCase()
++    const first: Suggestion[] = []
++    const others: Suggestion[] = []
++    for (const s of suggestions.list) {
++      if (s.text.startsWith(word) || s.text.startsWith(`minecraft:${word}`)) first.push(s)
++      else others.push(s)
++    }
++    return [...first, ...others]
++  }
++
++  /** SuggestionsList.select */
++  select (index: number) {
++    const { list } = this
++    const input = this.getInput()
++    if (!list || !input) return
++    const size = list.items.length
++    list.current = ((index % size) + size) % size
++    const applied = applySuggestion(list.items[list.current], list.original)
++    this.view = { ...this.view, ghost: applied.startsWith(input.value) ? applied.slice(input.value.length) || undefined : undefined }
++    this.notify()
++  }
++
++  /** SuggestionsList.cycle */
++  cycle (delta: number) {
++    const { list } = this
++    if (!list) return
++    this.select(list.current + delta)
++    const size = list.items.length
++    const max = Math.max(size - SUGGESTION_LINES, 0)
++    if (list.current < list.offset) list.offset = Math.min(Math.max(list.current, 0), max)
++    else if (list.current > list.offset + SUGGESTION_LINES - 1) list.offset = Math.min(Math.max(list.current + 1 - SUGGESTION_LINES, 0), max)
++    this.notify()
++  }
++
++  /** SuggestionsList.useSuggestion */
++  useSuggestion () {
++    const { list } = this
++    const input = this.getInput()
++    if (!list || !input) return
++    const suggestion = list.items[list.current]
++    this.keepSuggestions = true
++    input.value = applySuggestion(suggestion, list.original)
++    const position = suggestion.range.start + suggestion.text.length
++    input.setSelectionRange(position, position)
++    this.onValueSet()
++    this.select(list.current)
++    this.keepSuggestions = false
++    list.tabCycles = true
++  }
++
++  hide () {
++    this.list = undefined
++    this.view = { ...this.view, ghost: undefined }
++    this.notify()
++  }
++
++  /** the list scrolled by the wheel (SuggestionsList.mouseScrolled) */
++  scroll (lines: number) {
++    const { list } = this
++    if (!list) return
++    list.offset = Math.min(Math.max(list.offset + lines, 0), Math.max(list.items.length - SUGGESTION_LINES, 0))
++    this.notify()
++  }
++
++  /** a line of the list under the pointer (selected), clicked (filled in) */
++  hover (index: number) {
++    if (this.list && this.list.current !== index) this.select(index)
++  }
++
++  click (index: number) {
++    if (!this.list) return
++    this.list.current = index
++    this.useSuggestion()
++  }
++
++  /** CommandSuggestions.keyPressed: whether the key was the suggestions' */
++  keyDown (e: { code: string, shiftKey: boolean }) {
++    const { list } = this
++    if (list) {
++      if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
++        this.cycle(e.code === 'ArrowUp' ? -1 : 1)
++        list.tabCycles = false
++        return true
++      }
++      if (e.code === 'Tab') {
++        if (list.tabCycles) this.cycle(e.shiftKey ? -1 : 1)
++        this.useSuggestion()
++        return true
++      }
++      if (e.code === 'Escape') {
++        this.hide()
++        return true
++      }
++    }
++    if (e.code === 'Tab') {
++      if (!this.askFallback()) this.showSuggestions()
++      return true
++    }
++    return false
++  }
++
++  /** Tab with no list from a server without a command tree, its answers not asked on each edit (the Command
++   * Suggestions option off): it is asked now, the list shown with its answer */
++  private askFallback () {
++    const input = this.getInput()
++    if (!input?.value.startsWith('/') || server.tree || !this.fallback()) return false
++    if (options.autoRequestCompletions || this.pendingResult?.list.length) return false
++    const id = ++this.pendingId
++    const promise = this.fallbackSuggestions(input.value.slice(0, this.cursor), true)
++    this.pending = promise
++    this.pendingResult = undefined
++    promise.then(suggestions => {
++      if (id !== this.pendingId) return
++      this.pendingResult = suggestions
++      this.showSuggestions()
++    }, () => {})
++    return true
++  }
++}
+diff --git a/src/react/commandTree.test.ts b/src/react/commandTree.test.ts
+new file mode 100644
+index 0000000..51eacea
+--- /dev/null
++++ b/src/react/commandTree.test.ts
+@@ -0,0 +1,102 @@
++import { describe, expect, test } from 'vitest'
++import { CommandTree, emptySuggestions, formatCommandText, getParseException, PacketNode, SuggestionSource, suggestMatching, SuggestionsBuilder } from './commandTree'
++
++// a server's tree as declare_commands brings it: give, gamemode, teleport and its alias tp (a redirect)
++const node = (type: number, children: number[], extra?: PacketNode['extraNodeData'], more: { executable?: boolean, redirect?: number } = {}): PacketNode => ({
++  flags: { command_node_type: type, has_command: more.executable ? 1 : 0, has_redirect_node: more.redirect === undefined ? 0 : 1, has_custom_suggestions: 0 },
++  children,
++  redirectNode: more.redirect,
++  extraNodeData: extra,
++})
++const tree = new CommandTree({
++  rootIndex: 0,
++  nodes: [
++    node(0, [1, 5, 8, 10, 11]),
++    node(1, [2], { name: 'give' }),
++    node(2, [3], { name: 'targets', parser: 'minecraft:entity', properties: { onlyAllowPlayers: 1, onlyAllowEntities: 0 } }),
++    node(2, [4], { name: 'item', parser: 'minecraft:item_stack' }, { executable: true }),
++    node(2, [], { name: 'count', parser: 'brigadier:integer', properties: { min: 1 } }, { executable: true }),
++    node(1, [6], { name: 'gamemode' }),
++    node(2, [7], { name: 'gamemode', parser: 'minecraft:gamemode' }, { executable: true }),
++    node(2, [], { name: 'target', parser: 'minecraft:entity', properties: { onlyAllowPlayers: 1, onlyAllowEntities: 0 } }, { executable: true }),
++    node(1, [9], { name: 'teleport' }),
++    node(2, [], { name: 'destination', parser: 'minecraft:entity', properties: { onlyAllowPlayers: 0, onlyAllowEntities: 1 } }, { executable: true }),
++    node(1, [], { name: 'tp' }, { redirect: 8 }),
++    // (a plugin's command, as node-minecraft-protocol decodes it: the suggestion provider in extraNodeData)
++    node(1, [12], { name: 'home' }, { executable: true }),
++    {
++      flags: { command_node_type: 2, has_command: 1, has_redirect_node: 0, has_custom_suggestions: 1 },
++      children: [],
++      extraNodeData: { name: 'args', parser: 'brigadier:string', properties: 'GREEDY_PHRASE', suggestionType: 'minecraft:ask_server' },
++    },
++  ],
++})
++
++const source: SuggestionSource = {
++  playerNames: () => ['Steve', 'Alex_2'],
++  customCompletions: () => [],
++  selectedEntities: () => [],
++  allowSelectors: () => true,
++  relevantCoordinates: () => [{ x: '~', y: '~', z: '~' }],
++  absoluteCoordinates: () => [{ x: '~', y: '~', z: '~' }],
++  teams: () => [],
++  levels: () => [],
++  registry: name => (name === 'minecraft:item' ? ['minecraft:diamond', 'minecraft:diamond_sword', 'minecraft:stone'] : undefined),
++  blockProperties: () => undefined,
++  askServer: async () => emptySuggestions(),
++}
++
++describe('command tree (vanilla Brigadier on the client)', () => {
++  test('a whole command: every argument read, in its colour', () => {
++    const parse = tree.parse('/give @p diamond 64', source)
++    expect(parse.exceptions.size).toBe(0)
++    expect(parse.reader.canRead()).toBe(false)
++    expect(parse.context.command).toBe(true)
++    expect([...parse.context.arguments].map(([name, a]) => [name, a.range.start, a.range.end])).toEqual([['targets', 6, 8], ['item', 9, 16], ['count', 17, 19]])
++    expect(formatCommandText(parse, '/give @p diamond 64').map(run => `${run.style}${run.index ?? ''}:${run.text}`))
++      .toEqual(['literal:/give ', 'argument0:@p', 'literal: ', 'argument1:diamond', 'literal: ', 'argument2:64'])
++  })
++
++  test('an incomplete command: the usage of the node under the cursor', () => {
++    const parse = tree.parse('/give @p', source)
++    expect(parse.context.command).toBe(false)
++    const { parent, startPos } = parse.context.findSuggestionContext(8)
++    expect(startPos).toBe(6)
++    expect([...tree.getSmartUsage(parent).values()]).toEqual(['<targets> <item> [<count>]'])
++  })
++
++  test('the error that stops the line, where vanilla puts it', () => {
++    const bad = tree.parse('/give @p diamond abc', source)
++    const error = getParseException(bad)!
++    expect(error.text.key).toBe('parsing.int.expected')
++    expect(error.cursor).toBe(17)
++    expect(error.context).toBe('...p diamond <--[HERE]')
++    const unknown = getParseException(tree.parse('/foo', source))!
++    expect(unknown.text.key).toBe('command.unknown.command')
++    expect(unknown.context).toBe('/<--[HERE]')
++    // (more than one player where one is expected: at the start of the line)
++    const many = getParseException(tree.parse('/tp @e', source))!
++    expect([many.text.key, many.cursor]).toEqual(['argument.entity.toomany', 0])
++  })
++
++  test('suggestions: literals, a redirect, ids and names as vanilla matches them', async () => {
++    const at = async (line: string) => (await tree.getCompletionSuggestions(tree.parse(line, source), line.length, source)).list.map(s => s.text)
++    expect(await at('/gamemode cr')).toEqual(['creative'])
++    expect(await at('/tp St')).toEqual(['Steve'])
++    expect(await at('/give @p dia')).toEqual(['minecraft:diamond', 'minecraft:diamond_sword'])
++    expect(await at('/give @p diamond')).toEqual(['['])
++    // (an ask_server argument: the server asked for the line up to the cursor, its answer listed)
++    const asked: string[] = []
++    const askServer = async (input: string) => {
++      asked.push(input)
++      return { range: { start: 6, end: 8 }, list: [{ range: { start: 6, end: 8 }, text: 'base' }, { range: { start: 6, end: 8 }, text: 'bed' }] }
++    }
++    const withServer = { ...source, askServer }
++    const line = '/home ba'
++    const suggestions = await tree.getCompletionSuggestions(tree.parse(`${line} rest`, withServer), line.length, withServer)
++    expect(asked).toEqual([line])
++    expect(suggestions.list.map(s => s.text)).toEqual(['base', 'bed'])
++    // (plain chat: names from the start of a word, or of a part after _)
++    expect(suggestMatching(['Steve', 'Alex_2'], new SuggestionsBuilder('hi 2', 3)).list.map(s => s.text)).toEqual(['Alex_2'])
++  })
++})
+diff --git a/src/react/commandTree.ts b/src/react/commandTree.ts
+new file mode 100644
+index 0000000..668ab04
+--- /dev/null
++++ b/src/react/commandTree.ts
+@@ -0,0 +1,1768 @@
++// Vanilla's command line, client side: the server's command tree (declare_commands) parsed as the game's own
++// CommandDispatcher (Brigadier) parses it, for what the chat screen shows while a command is typed - the suggestions
++// (CommandDispatcher.getCompletionSuggestions), the usage of the node under the cursor (getSmartUsage), the error that
++// stops the parse and the colours of the arguments (CommandSuggestions).
++// Brigadier's own argument types are exact (bool, integer, long, float, double, string); the game's are read as
++// vanilla reads them where it matters for the line (coordinates, entity selectors, identifiers, block states, items),
++// the others leniently (a balanced SNBT value, a word). Suggestions are local where vanilla's client makes them
++// locally (literals, booleans, coordinates, selectors and online names, ids of the game's registries); for the rest,
++// as the game's client, the server is asked (tab_complete, CommandSuggestionsController's source).
++// StringReader, SuggestionsBuilder, Suggestions.create/merge, CommandDispatcher.parseNodes, getCompletionSuggestions and
++// getSmartUsage and CommandContextBuilder.findSuggestionContext are ported from Brigadier
++// (https://github.com/Mojang/brigadier), Copyright (c) Microsoft Corporation, under the MIT licence.
++
++export type StringRange = { start: number, end: number }
++
++/** a text of the game's language: its key, vanilla's en_us for a language lacking it, its arguments */
++export type GameText = { key: string, fallback: string, args?: Array<string | number | GameText> }
++
++/** a tooltip: a text of the game's language, or a text component as a server sends it (JSON or NBT) */
++export type Tooltip = GameText | Record<string, any> | string
++
++export class CommandSyntaxError extends Error {
++  constructor (readonly type: string, readonly text: GameText, readonly input?: string, readonly cursor = -1) {
++    super(text.fallback)
++    this.name = 'CommandSyntaxError'
++  }
++
++  /** Brigadier's context: the ten characters before the error, then <--[HERE] (never translated in Brigadier) */
++  get context (): string | undefined {
++    if (this.input === undefined || this.cursor < 0) return undefined
++    const cursor = Math.min(this.input.length, this.cursor)
++    return `${cursor > 10 ? '...' : ''}${this.input.slice(Math.max(0, cursor - 10), cursor)}<--[HERE]`
++  }
++}
++
++const exception = (key: string, fallback: string) => ({
++  type: key,
++  create: (...args: Array<string | number>) => new CommandSyntaxError(key, { key, fallback, args }),
++  withContext: (reader: StringReader, ...args: Array<string | number>) => new CommandSyntaxError(key, { key, fallback, args }, reader.string, reader.cursor),
++})
++
++// Brigadier's built-in exceptions with the game's keys (BrigadierExceptions)
++export const errors = {
++  floatLow: exception('argument.float.low', 'Float must not be less than %s: found %s'),
++  floatHigh: exception('argument.float.big', 'Float must not be more than %s: found %s'),
++  doubleLow: exception('argument.double.low', 'Double must not be less than %s: found %s'),
++  doubleHigh: exception('argument.double.big', 'Double must not be more than %s: found %s'),
++  integerLow: exception('argument.integer.low', 'Integer must not be less than %s: found %s'),
++  integerHigh: exception('argument.integer.big', 'Integer must not be more than %s: found %s'),
++  longLow: exception('argument.long.low', 'Long must not be less than %s: found %s'),
++  longHigh: exception('argument.long.big', 'Long must not be more than %s: found %s'),
++  literalIncorrect: exception('argument.literal.incorrect', 'Expected literal %s'),
++  expectedStartOfQuote: exception('parsing.quote.expected.start', 'Expected quote to start a string'),
++  expectedEndOfQuote: exception('parsing.quote.expected.end', 'Unclosed quoted string'),
++  invalidEscape: exception('parsing.quote.escape', 'Invalid escape sequence \'\\%s\' in quoted string'),
++  invalidBool: exception('parsing.bool.invalid', 'Invalid boolean: expected \'true\' or \'false\' but found \'%s\''),
++  invalidInt: exception('parsing.int.invalid', 'Invalid integer \'%s\''),
++  expectedInt: exception('parsing.int.expected', 'Expected integer'),
++  invalidLong: exception('parsing.long.invalid', 'Invalid long \'%s\''),
++  expectedLong: exception('parsing.long.expected', 'Expected long'),
++  invalidDouble: exception('parsing.double.invalid', 'Invalid double \'%s\''),
++  expectedDouble: exception('parsing.double.expected', 'Expected double'),
++  invalidFloat: exception('parsing.float.invalid', 'Invalid float \'%s\''),
++  expectedFloat: exception('parsing.float.expected', 'Expected float'),
++  expectedBool: exception('parsing.bool.expected', 'Expected boolean'),
++  expectedSymbol: exception('parsing.expected', 'Expected \'%s\''),
++  unknownCommand: exception('command.unknown.command', 'Unknown or incomplete command. See below for error'),
++  unknownArgument: exception('command.unknown.argument', 'Incorrect argument for command'),
++  expectedSeparator: exception('command.expected.separator', 'Expected whitespace to end one argument, but found trailing data'),
++  parseException: exception('command.exception', 'Could not parse command: %s'),
++  // the game's own argument types
++  invalidId: exception('argument.id.invalid', 'Invalid ID'),
++  posIncomplete3: exception('argument.pos3d.incomplete', 'Incomplete (expected 3 coordinates)'),
++  posIncomplete2: exception('argument.pos2d.incomplete', 'Incomplete (expected 2 coordinates)'),
++  posMixed: exception('argument.pos.mixed', 'Cannot mix world & local coordinates (everything must either use ^ or not)'),
++  posExpectedInt: exception('argument.pos.missing.int', 'Expected a block position'),
++  posExpectedDouble: exception('argument.pos.missing.double', 'Expected a coordinate'),
++  rotationIncomplete: exception('argument.rotation.incomplete', 'Incomplete (expected 2 coordinates)'),
++  angleIncomplete: exception('argument.angle.incomplete', 'Incomplete (expected 1 angle)'),
++  angleInvalid: exception('argument.angle.invalid', 'Invalid angle'),
++  invalidNameOrUuid: exception('argument.entity.invalid', 'Invalid name or UUID'),
++  selectorsNotAllowed: exception('argument.entity.selector.not_allowed', 'Selector not allowed'),
++  missingSelectorType: exception('argument.entity.selector.missing', 'Missing selector type'),
++  unknownSelectorType: exception('argument.entity.selector.unknown', 'Unknown selector type \'%s\''),
++  unknownOption: exception('argument.entity.options.unknown', 'Unknown option \'%s\''),
++  expectedOptionValue: exception('argument.entity.options.valueless', 'Expected value for option \'%s\''),
++  expectedEndOfOptions: exception('argument.entity.options.unterminated', 'Expected end of options'),
++  invalidSort: exception('argument.entity.options.sort.irreversible', 'Invalid or unknown sort type \'%s\''),
++  invalidGameModeOption: exception('argument.entity.options.mode.invalid', 'Invalid or unknown game mode \'%s\''),
++  invalidEntityType: exception('argument.entity.options.type.invalid', 'Invalid or unknown entity type \'%s\''),
++  limitTooSmall: exception('argument.entity.options.limit.toosmall', 'Limit must be at least 1'),
++  notSingleEntity: exception('argument.entity.toomany', 'Only one entity is allowed, but the provided selector allows more than one'),
++  notSinglePlayer: exception('argument.player.toomany', 'Only one player is allowed, but the provided selector allows more than one'),
++  onlyPlayersAllowed: exception('argument.player.entities', 'Only players may be affected by this command, but the provided selector includes entities'),
++  rangeEmpty: exception('argument.range.empty', 'Expected value or range of values'),
++  unknownBlock: exception('argument.block.id.invalid', 'Unknown block type \'%s\''),
++  unknownBlockProperty: exception('argument.block.property.unknown', 'Block %s does not have property \'%s\''),
++  duplicateBlockProperty: exception('argument.block.property.duplicate', 'Property \'%s\' can only be set once for block %s'),
++  invalidBlockPropertyValue: exception('argument.block.property.invalid', 'Block %s does not accept \'%s\' for %s property'),
++  expectedBlockPropertyValue: exception('argument.block.property.novalue', 'Expected value for property \'%s\' on block %s'),
++  unclosedBlockProperties: exception('argument.block.property.unclosed', 'Expected closing ] for block state properties'),
++  blockTagDisallowed: exception('argument.block.tag.disallowed', 'Tags aren\'t allowed here; only actual blocks are'),
++  unknownItem: exception('argument.item.id.invalid', 'Unknown item \'%s\''),
++  itemTagDisallowed: exception('argument.item.tag.disallowed', 'Tags aren\'t allowed here; only actual items are'),
++  unknownParticle: exception('particle.notFound', 'Unknown particle: %s'),
++  expectedCompound: exception('argument.nbt.expected.compound', 'Expected compound tag'),
++  expectedNbtValue: exception('argument.nbt.expected.value', 'Expected value'),
++  invalidGameMode: exception('argument.gamemode.invalid', 'Unknown game mode: %s'),
++  invalidColor: exception('argument.color.invalid', 'Unknown color \'%s\''),
++  invalidHexColor: exception('argument.hexcolor.invalid', 'Invalid hex color code \'%s\''),
++  invalidAnchor: exception('argument.anchor.invalid', 'Invalid entity anchor position %s'),
++  invalidOperation: exception('arguments.operation.invalid', 'Invalid operation'),
++  invalidSwizzle: exception('arguments.swizzle.invalid', 'Invalid swizzle: expected combination of \'x\', \'y\' and \'z\''),
++  invalidSlot: exception('argument.scoreboardDisplaySlot.invalid', 'Unknown display slot \'%s\''),
++  invalidTimeUnit: exception('argument.time.invalid_unit', 'Invalid unit'),
++  timeTooLow: exception('argument.time.tick_count_too_low', 'The tick count must not be less than %s: found %s'),
++  invalidUuid: exception('argument.uuid.invalid', 'Invalid UUID'),
++  invalidEnum: exception('argument.enum.invalid', 'Invalid value "%s"'),
++  unknownDimension: exception('argument.dimension.invalid', 'Unknown dimension \'%s\''),
++}
++
++/** Java's Float/Double.toString for the numbers an error quotes (1.0, not 1) */
++const javaDecimal = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n))
++
++// --- StringReader (Brigadier's) ---
++
++const isWhitespace = (c: string) => /\s/.test(c)
++
++export class StringReader {
++  constructor (readonly string: string, public cursor = 0) {}
++
++  static from (other: StringReader) { return new StringReader(other.string, other.cursor) }
++  canRead (length = 1) { return this.cursor + length <= this.string.length }
++  getRemainingLength () { return this.string.length - this.cursor }
++  getRemaining () { return this.string.slice(this.cursor) }
++  getRead () { return this.string.slice(0, this.cursor) }
++  peek (offset = 0) { return this.string.charAt(this.cursor + offset) }
++  read () { return this.string.charAt(this.cursor++) }
++  skip () { this.cursor++ }
++  skipWhitespace () { while (this.canRead() && isWhitespace(this.peek())) this.skip() }
++
++  static isAllowedNumber (c: string) { return (c >= '0' && c <= '9') || c === '.' || c === '-' }
++  static isQuotedStringStart (c: string) { return c === '"' || c === '\'' }
++  static isAllowedInUnquotedString (c: string) {
++    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_' || c === '-' || c === '.' || c === '+'
++  }
++
++  private readNumber () {
++    const start = this.cursor
++    while (this.canRead() && StringReader.isAllowedNumber(this.peek())) this.skip()
++    return { start, text: this.string.slice(start, this.cursor) }
++  }
++
++  readInt () {
++    const { start, text } = this.readNumber()
++    if (!text) throw errors.expectedInt.withContext(this)
++    if (!/^-?\d+$/.test(text) || Number(text) > 2_147_483_647 || Number(text) < -2_147_483_648) {
++      this.cursor = start
++      throw errors.invalidInt.withContext(this, text)
++    }
++    return Number(text)
++  }
++
++  readLong () {
++    const { start, text } = this.readNumber()
++    if (!text) throw errors.expectedLong.withContext(this)
++    if (!/^-?\d+$/.test(text) || BigInt(text) > 9_223_372_036_854_775_807n || BigInt(text) < -9_223_372_036_854_775_808n) {
++      this.cursor = start
++      throw errors.invalidLong.withContext(this, text)
++    }
++    return Number(text)
++  }
++
++  private readDecimal (expected: ReturnType<typeof exception>, invalid: ReturnType<typeof exception>) {
++    const { start, text } = this.readNumber()
++    if (!text) throw expected.withContext(this)
++    // (Java's parseDouble over the characters read: a sign, digits and one point)
++    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(text)) {
++      this.cursor = start
++      throw invalid.withContext(this, text)
++    }
++    return Number(text)
++  }
++
++  readDouble () { return this.readDecimal(errors.expectedDouble, errors.invalidDouble) }
++  readFloat () { return this.readDecimal(errors.expectedFloat, errors.invalidFloat) }
++
++  readUnquotedString () {
++    const start = this.cursor
++    while (this.canRead() && StringReader.isAllowedInUnquotedString(this.peek())) this.skip()
++    return this.string.slice(start, this.cursor)
++  }
++
++  readQuotedString () {
++    if (!this.canRead()) return ''
++    const next = this.peek()
++    if (!StringReader.isQuotedStringStart(next)) throw errors.expectedStartOfQuote.withContext(this)
++    this.skip()
++    return this.readStringUntil(next)
++  }
++
++  readStringUntil (terminator: string) {
++    let result = ''
++    let escaped = false
++    while (this.canRead()) {
++      const c = this.read()
++      if (escaped) {
++        if (c === terminator || c === '\\') {
++          result += c
++          escaped = false
++        } else {
++          this.cursor--
++          throw errors.invalidEscape.withContext(this, c)
++        }
++      } else if (c === '\\') {
++        escaped = true
++      } else if (c === terminator) {
++        return result
++      } else {
++        result += c
++      }
++    }
++    throw errors.expectedEndOfQuote.withContext(this)
++  }
++
++  readString () {
++    if (!this.canRead()) return ''
++    const next = this.peek()
++    if (StringReader.isQuotedStringStart(next)) {
++      this.skip()
++      return this.readStringUntil(next)
++    }
++    return this.readUnquotedString()
++  }
++
++  readBoolean () {
++    const start = this.cursor
++    const value = this.readString()
++    if (!value) throw errors.expectedBool.withContext(this)
++    if (value === 'true') return true
++    if (value === 'false') return false
++    this.cursor = start
++    throw errors.invalidBool.withContext(this, value)
++  }
++
++  expect (c: string) {
++    if (!this.canRead() || this.peek() !== c) throw errors.expectedSymbol.withContext(this, c)
++    this.skip()
++  }
++}
++
++// --- Suggestions (Brigadier's) ---
++
++export type Suggestion = { range: StringRange, text: string, tooltip?: Tooltip }
++export type Suggestions = { range: StringRange, list: Suggestion[] }
++
++export const emptySuggestions = (): Suggestions => ({ range: { start: 0, end: 0 }, list: [] })
++
++/** Java's String.compareToIgnoreCase */
++export const compareIgnoreCase = (a: string, b: string) => {
++  const n = Math.min(a.length, b.length)
++  for (let i = 0; i < n; i++) {
++    let x = a[i]
++    let y = b[i]
++    if (x === y) continue
++    x = x.toUpperCase().toLowerCase()
++    y = y.toUpperCase().toLowerCase()
++    if (x !== y) return x.codePointAt(0)! - y.codePointAt(0)!
++  }
++  return a.length - b.length
++}
++
++/** a suggestion over the input: the input with its range replaced (Suggestion.apply) */
++export const applySuggestion = (suggestion: Suggestion, input: string) => {
++  if (suggestion.range.start === 0 && suggestion.range.end === input.length) return suggestion.text
++  return input.slice(0, suggestion.range.start) + suggestion.text + input.slice(suggestion.range.end)
++}
++
++const expandSuggestion = (s: Suggestion, command: string, range: StringRange): Suggestion => {
++  if (s.range.start === range.start && s.range.end === range.end) return s
++  const text = command.slice(range.start, s.range.start) + s.text + command.slice(s.range.end, range.end)
++  return { range, text, tooltip: s.tooltip }
++}
++
++const sameTooltip = (a?: Tooltip, b?: Tooltip) => a === b || JSON.stringify(a) === JSON.stringify(b)
++
++/** Suggestions.create: one range over them all, each widened to it, without duplicates, sorted as Java sorts them */
++export const createSuggestions = (command: string, suggestions: Suggestion[]): Suggestions => {
++  if (!suggestions.length) return emptySuggestions()
++  let start = Number.MAX_SAFE_INTEGER
++  let end = Number.MIN_SAFE_INTEGER
++  for (const s of suggestions) {
++    start = Math.min(s.range.start, start)
++    end = Math.max(s.range.end, end)
++  }
++  const range = { start, end }
++  const unique: Suggestion[] = []
++  for (const s of suggestions) {
++    const expanded = expandSuggestion(s, command, range)
++    if (!unique.some(u => u.text === expanded.text && sameTooltip(u.tooltip, expanded.tooltip))) unique.push(expanded)
++  }
++  unique.sort((a, b) => compareIgnoreCase(a.text, b.text))
++  return { range, list: unique }
++}
++
++/** Suggestions.merge */
++export const mergeSuggestions = (command: string, input: Suggestions[]): Suggestions => {
++  const nonEmpty = input.filter(s => s.list.length)
++  if (!nonEmpty.length) return emptySuggestions()
++  if (input.length === 1) return input[0]
++  return createSuggestions(command, input.flatMap(s => s.list))
++}
++
++export class SuggestionsBuilder {
++  readonly remaining: string
++  readonly remainingLowerCase: string
++  readonly result: Suggestion[] = []
++
++  constructor (readonly input: string, readonly start: number, readonly inputLowerCase = input.toLowerCase()) {
++    this.remaining = input.slice(start)
++    this.remainingLowerCase = inputLowerCase.slice(start)
++  }
++
++  suggest (text: string, tooltip?: Tooltip) {
++    if (text === this.remaining) return this
++    this.result.push({ range: { start: this.start, end: this.input.length }, text, tooltip })
++    return this
++  }
++
++  add (other: SuggestionsBuilder) {
++    this.result.push(...other.result)
++    return this
++  }
++
++  createOffset (start: number) { return new SuggestionsBuilder(this.input, start, this.inputLowerCase) }
++  restart () { return this.createOffset(this.start) }
++  build () { return createSuggestions(this.input, this.result) }
++}
++
++/** SharedSuggestionProvider.matchesSubStr: the start of the candidate, or of a part of it after '.', '_' or '/' */
++export const matchesSubStr = (input: string, candidate: string) => {
++  let i = 0
++  while (!candidate.startsWith(input, i)) {
++    const next = /[._/]/.exec(candidate.slice(i))
++    if (!next) return false
++    i += next.index + 1
++  }
++  return true
++}
++
++/** SharedSuggestionProvider.suggest */
++export const suggestMatching = (candidates: Iterable<string>, builder: SuggestionsBuilder, tooltip?: (candidate: string) => Tooltip | undefined) => {
++  const remaining = builder.remaining.toLowerCase()
++  for (const candidate of candidates) {
++    if (matchesSubStr(remaining, candidate.toLowerCase())) builder.suggest(candidate, tooltip?.(candidate))
++  }
++  return builder.build()
++}
++
++const splitId = (id: string) => {
++  const colon = id.indexOf(':')
++  return colon < 0 ? ['minecraft', id] : [id.slice(0, colon), id.slice(colon + 1)]
++}
++
++/** SharedSuggestionProvider.suggestResource (filterResources): ids by namespace, or by path in minecraft: */
++export const suggestResource = (ids: Iterable<string>, builder: SuggestionsBuilder, prefix = '') => {
++  const remaining = builder.remaining.toLowerCase()
++  if (remaining.startsWith(prefix)) {
++    const rest = remaining.slice(prefix.length)
++    const hasColon = rest.includes(':')
++    for (const id of ids) {
++      const [namespace, path] = splitId(id)
++      const full = `${namespace}:${path}`
++      if (hasColon ? matchesSubStr(rest, full) : matchesSubStr(rest, namespace) || (namespace === 'minecraft' && matchesSubStr(rest, path))) {
++        builder.suggest(prefix + full)
++      }
++    }
++  } else if (prefix.startsWith(remaining)) {
++    // (what is typed is the start of the prefix: every id)
++    for (const id of ids) builder.suggest(prefix + id)
++  }
++  return builder.build()
++}
++
++// --- What the client knows: the bot side (commandSuggestions.ts) ---
++
++export type TextCoordinates = { x: string, y: string, z: string }
++
++export interface SuggestionSource {
++  /** the online players' names (tab list) */
++  playerNames (): string[]
++  /** the server's custom chat completions (chat_suggestions) */
++  customCompletions (): string[]
++  /** the UUID of the entity under the crosshair */
++  selectedEntities (): string[]
++  /** whether the player may use entity selectors (vanilla: permission level 2) */
++  allowSelectors (): boolean
++  /** the block under the crosshair (block positions), else ~ ~ ~ */
++  relevantCoordinates (): TextCoordinates[]
++  /** the point under the crosshair (positions), else ~ ~ ~ */
++  absoluteCoordinates (): TextCoordinates[]
++  teams (): string[]
++  levels (): string[]
++  /** a registry's ids (minecraft:stone), undefined when the client does not know it */
++  registry (name: string): string[] | undefined
++  /** a block's state properties */
++  blockProperties (id: string): Array<{ name: string, values: string[] }> | undefined
++  /** the server's suggestions for a command typed up to the cursor (vanilla's customSuggestion) */
++  askServer (input: string): Promise<Suggestions>
++}
++
++const registry = (source: SuggestionSource | undefined, name: string) => source?.registry(name)
++
++/** the context a parse runs in: what the client knows, when it is given (a test may leave it out) */
++type ParseEnv = { source?: SuggestionSource }
++
++/** the context suggestions are made in: the command typed up to the cursor */
++export type SuggestionContext = { input: string, source: SuggestionSource }
++
++type SuggestResult = Suggestions | Promise<Suggestions>
++
++export interface ArgumentType {
++  parse (reader: StringReader, env: ParseEnv): unknown
++  /** the argument's own suggestions; 'server' when vanilla's client would know more than this one does */
++  listSuggestions? (context: SuggestionContext, builder: SuggestionsBuilder): SuggestResult | 'server'
++}
++
++// --- The game's argument types ---
++
++const readIdentifier = (reader: StringReader) => {
++  const start = reader.cursor
++  while (reader.canRead() && /[\d_:/.a-z-]/.test(reader.peek())) reader.skip()
++  const text = reader.string.slice(start, reader.cursor)
++  const [namespace, path] = splitId(text)
++  if (path.includes(':') || !/^[\d_.a-z-]*$/.test(namespace)) {
++    reader.cursor = start
++    throw errors.invalidId.withContext(reader)
++  }
++  return `${namespace}:${path}`
++}
++
++const isKnownId = (ids: string[] | undefined, id: string) => !ids || ids.includes(id)
++
++/** a value of the game's SNBT read without building it: a compound, a list, a quoted string or an unquoted word */
++const skipTag = (reader: StringReader) => {
++  if (!reader.canRead()) throw errors.expectedNbtValue.withContext(reader)
++  const c = reader.peek()
++  if (c === '{' || c === '[') {
++    const stack: string[] = []
++    while (reader.canRead()) {
++      const ch = reader.peek()
++      if (StringReader.isQuotedStringStart(ch)) {
++        reader.readQuotedString()
++        continue
++      }
++      reader.skip()
++      if (ch === '{' || ch === '[') { stack.push(ch === '{' ? '}' : ']') } else if (ch === '}' || ch === ']') {
++        if (stack.pop() !== ch) throw errors.expectedNbtValue.withContext(reader)
++        if (!stack.length) return
++      }
++    }
++    throw errors.expectedSymbol.withContext(reader, stack.at(-1) ?? '}')
++  }
++  if (StringReader.isQuotedStringStart(c)) {
++    reader.readQuotedString()
++    return
++  }
++  const start = reader.cursor
++  reader.readUnquotedString()
++  if (reader.cursor === start) throw errors.expectedNbtValue.withContext(reader)
++}
++
++const skipCompound = (reader: StringReader) => {
++  if (!reader.canRead() || reader.peek() !== '{') throw errors.expectedCompound.withContext(reader)
++  skipTag(reader)
++}
++
++/** a word: everything to the next space (what a lenient type reads) */
++const readWord = (reader: StringReader) => {
++  const start = reader.cursor
++  while (reader.canRead() && reader.peek() !== ' ') reader.skip()
++  return reader.string.slice(start, reader.cursor)
++}
++
++/** a range of MinMaxBounds (3, 1..5, ..2.5) */
++const readRange = (reader: StringReader) => {
++  const start = reader.cursor
++  while (reader.canRead() && StringReader.isAllowedNumber(reader.peek())) reader.skip()
++  if (reader.cursor === start) throw errors.rangeEmpty.withContext(reader)
++}
++
++// Brigadier's types
++
++const numberRange = (props: any) => ({ min: props?.min as number | undefined, max: props?.max as number | undefined })
++
++const boolArgument: ArgumentType = {
++  parse: reader => reader.readBoolean(),
++  listSuggestions (_, builder) {
++    if ('true'.startsWith(builder.remainingLowerCase)) builder.suggest('true')
++    if ('false'.startsWith(builder.remainingLowerCase)) builder.suggest('false')
++    return builder.build()
++  },
++}
++
++const numericArgument = (read: (r: StringReader) => number, low: ReturnType<typeof exception>, high: ReturnType<typeof exception>, decimal: boolean) => (props: any): ArgumentType => {
++  const { min, max } = numberRange(props)
++  const show = (n: number) => (decimal ? javaDecimal(n) : String(n))
++  return {
++    parse (reader) {
++      const start = reader.cursor
++      const value = read(reader)
++      if (min !== undefined && value < min) {
++        reader.cursor = start
++        throw low.withContext(reader, show(min), show(value))
++      }
++      if (max !== undefined && value > max) {
++        reader.cursor = start
++        throw high.withContext(reader, show(max), show(value))
++      }
++      return value
++    },
++  }
++}
++
++const stringArgument = (props: any): ArgumentType => {
++  const mode = typeof props === 'number' ? ['SINGLE_WORD', 'QUOTABLE_PHRASE', 'GREEDY_PHRASE'][props] : props
++  return {
++    parse (reader) {
++      if (mode === 'GREEDY_PHRASE') {
++        const text = reader.getRemaining()
++        reader.cursor = reader.string.length
++        return text
++      }
++      if (mode === 'SINGLE_WORD') return reader.readUnquotedString()
++      return reader.readString()
++    },
++  }
++}
++
++// coordinates (WorldCoordinate, LocalCoordinates)
++
++const isRelative = (reader: StringReader) => {
++  if (reader.canRead() && reader.peek() === '~') {
++    reader.skip()
++    return true
++  }
++  return false
++}
++
++const worldCoordinateInt = (reader: StringReader) => {
++  if (reader.canRead() && reader.peek() === '^') throw errors.posMixed.withContext(reader)
++  if (!reader.canRead()) throw errors.posExpectedInt.withContext(reader)
++  if (isRelative(reader)) {
++    if (reader.canRead() && reader.peek() !== ' ') reader.readDouble()
++    return
++  }
++  reader.readInt()
++}
++
++const worldCoordinateDouble = (reader: StringReader) => {
++  if (reader.canRead() && reader.peek() === '^') throw errors.posMixed.withContext(reader)
++  if (!reader.canRead()) throw errors.posExpectedDouble.withContext(reader)
++  isRelative(reader)
++  if (reader.canRead() && reader.peek() !== ' ') reader.readDouble()
++}
++
++const localCoordinate = (reader: StringReader, start: number) => {
++  if (!reader.canRead()) throw errors.posExpectedDouble.withContext(reader)
++  if (reader.peek() !== '^') {
++    reader.cursor = start
++    throw errors.posMixed.withContext(reader)
++  }
++  reader.skip()
++  if (reader.canRead() && reader.peek() !== ' ') reader.readDouble()
++}
++
++const readCoordinates = (reader: StringReader, count: number, one: (r: StringReader) => void, incomplete: ReturnType<typeof exception>, allowLocal: boolean) => {
++  const start = reader.cursor
++  const local = allowLocal && reader.canRead() && reader.peek() === '^'
++  for (let i = 0; i < count; i++) {
++    if (i > 0) {
++      if (!reader.canRead() || reader.peek() !== ' ') {
++        reader.cursor = start
++        throw incomplete.withContext(reader)
++      }
++      reader.skip()
++    }
++    if (local) localCoordinate(reader, start)
++    else one(reader)
++  }
++}
++
++/** SharedSuggestionProvider.suggestCoordinates / suggest2DCoordinates */
++const suggestCoordinates = (builder: SuggestionsBuilder, coordinates: TextCoordinates[], dimensions: 2 | 3, valid: (text: string) => boolean) => {
++  const { remaining } = builder
++  const list: string[] = []
++  if (remaining) {
++    // (Java's split: no empty parts at the end)
++    const parts = remaining.split(' ')
++    while (parts.length > 1 && parts.at(-1) === '') parts.pop()
++    if (parts.length === 1) {
++      for (const c of coordinates) {
++        const full = dimensions === 3 ? `${parts[0]} ${c.y} ${c.z}` : `${parts[0]} ${c.z}`
++        if (valid(full)) {
++          if (dimensions === 3) list.push(`${parts[0]} ${c.y}`)
++          list.push(full)
++        }
++      }
++    } else if (parts.length === 2 && dimensions === 3) {
++      for (const c of coordinates) {
++        const full = `${parts[0]} ${parts[1]} ${c.z}`
++        if (valid(full)) list.push(full)
++      }
++    }
++  } else {
++    for (const c of coordinates) {
++      if (dimensions === 3) {
++        const full = `${c.x} ${c.y} ${c.z}`
++        if (valid(full)) list.push(c.x, `${c.x} ${c.y}`, full)
++      } else {
++        const full = `${c.x} ${c.z}`
++        if (valid(full)) list.push(c.x, full)
++      }
++    }
++  }
++  return suggestMatching(list, builder)
++}
++
++const validator = (type: ArgumentType, env: ParseEnv) => (text: string) => {
++  try {
++    type.parse(new StringReader(text), env)
++    return true
++  } catch {
++    return false
++  }
++}
++
++const coordinatesArgument = (count: 2 | 3, ints: boolean, allowLocal: boolean, incomplete: ReturnType<typeof exception>, absolute: boolean): ArgumentType => {
++  const type: ArgumentType = {
++    parse (reader) {
++      readCoordinates(reader, count, ints ? worldCoordinateInt : worldCoordinateDouble, incomplete, allowLocal)
++    },
++    listSuggestions (context, builder) {
++      const local = allowLocal && builder.remaining.startsWith('^')
++      const coordinates = local ? [{ x: '^', y: '^', z: '^' }] : absolute ? context.source.absoluteCoordinates() : context.source.relevantCoordinates()
++      return suggestCoordinates(builder, coordinates, count, validator(type, { source: context.source }))
++    },
++  }
++  return type
++}
++
++const rotationArgument: ArgumentType = {
++  parse (reader) {
++    const start = reader.cursor
++    if (!reader.canRead()) throw errors.rotationIncomplete.withContext(reader)
++    worldCoordinateDouble(reader)
++    if (!reader.canRead() || reader.peek() !== ' ') {
++      reader.cursor = start
++      throw errors.rotationIncomplete.withContext(reader)
++    }
++    reader.skip()
++    worldCoordinateDouble(reader)
++  },
++}
++
++const angleArgument: ArgumentType = {
++  parse (reader) {
++    if (!reader.canRead()) throw errors.angleIncomplete.withContext(reader)
++    isRelative(reader)
++    if (reader.canRead() && reader.peek() !== ' ') reader.readFloat()
++  },
++}
++
++// entity selectors (EntitySelectorParser, EntitySelectorOptions)
++
++type SelectorSuggest = (builder: SuggestionsBuilder, names: (b: SuggestionsBuilder) => void) => void
++
++const SELECTOR_TYPES: Array<[string, string, string]> = [
++  ['@p', 'argument.entity.selector.nearestPlayer', 'Nearest player'],
++  ['@a', 'argument.entity.selector.allPlayers', 'All players'],
++  ['@r', 'argument.entity.selector.randomPlayer', 'Random player'],
++  ['@s', 'argument.entity.selector.self', 'Current entity'],
++  ['@e', 'argument.entity.selector.allEntities', 'All entities'],
++  ['@n', 'argument.entity.selector.nearestEntity', 'Nearest entity'],
++]
++
++const GAME_MODES = ['survival', 'creative', 'adventure', 'spectator']
++const SORTS = ['nearest', 'furthest', 'random', 'arbitrary']
++
++const optionDescription = (name: string): GameText => {
++  const fallbacks = {
++    name: 'Entity name', distance: 'Distance to entity', level: 'Experience level', x: 'x position', y: 'y position', z: 'z position',
++    dx: 'Entities between x and x + dx', dy: 'Entities between y and y + dy', dz: 'Entities between z and z + dz',
++    x_rotation: 'Entity\'s x rotation', y_rotation: 'Entity\'s y rotation', limit: 'Maximum number of entities to return',
++    sort: 'Sort the entities', gamemode: 'Players with game mode', team: 'Entities on team', type: 'Entities of type',
++    tag: 'Entities with tag', nbt: 'Entities with NBT', scores: 'Entities with scores', advancements: 'Players with advancements',
++    predicate: 'Custom predicate',
++  }
++  return { key: `argument.entity.options.${name}.description`, fallback: fallbacks[name] ?? name }
++}
++
++const OPTION_NAMES = ['name', 'distance', 'level', 'x', 'y', 'z', 'dx', 'dy', 'dz', 'x_rotation', 'y_rotation', 'limit', 'sort', 'gamemode', 'team', 'type', 'tag', 'nbt', 'scores', 'advancements', 'predicate']
++// (the options that may be given again: negated, or several tags)
++const REPEATABLE_OPTIONS = new Set(['name', 'gamemode', 'team', 'type', 'tag', 'nbt', 'predicate'])
++
++export class EntitySelectorParser {
++  suggestions: SelectorSuggest
++  startPosition = 0
++  maxResults = 0
++  includesEntities = true
++  currentEntity = false
++  typeLimited = false
++  readonly used = new Set<string>()
++  readonly positive = new Set<string>()
++
++  constructor (readonly reader: StringReader, readonly allowSelectors: boolean, readonly source?: SuggestionSource) {
++    this.suggestions = this.suggestNameOrSelector
++  }
++
++  parse () {
++    this.startPosition = this.reader.cursor
++    this.suggestions = this.suggestNameOrSelector
++    if (this.reader.canRead() && this.reader.peek() === '@') {
++      if (!this.allowSelectors) throw errors.selectorsNotAllowed.withContext(this.reader)
++      this.reader.skip()
++      this.parseSelector()
++    } else {
++      this.parseNameOrUuid()
++    }
++  }
++
++  private parseNameOrUuid () {
++    const { reader } = this
++    if (reader.canRead()) this.suggestions = this.suggestName
++    const start = reader.cursor
++    const text = reader.readString()
++    if (/^[\da-f]{1,8}(?:-[\da-f]{1,4}){3}-[\da-f]{1,12}$/i.test(text)) {
++      this.includesEntities = true
++    } else {
++      if (!text || text.length > 16) {
++        reader.cursor = start
++        throw errors.invalidNameOrUuid.withContext(reader)
++      }
++      this.includesEntities = false
++    }
++    this.maxResults = 1
++  }
++
++  private parseSelector () {
++    const { reader } = this
++    this.suggestions = this.suggestSelector
++    if (!reader.canRead()) throw errors.missingSelectorType.withContext(reader)
++    const start = reader.cursor
++    const type = reader.read()
++    switch (type) {
++      case 'p': case 'r': this.maxResults = 1; this.includesEntities = false; this.typeLimited = true; break
++      case 'a': this.maxResults = Number.MAX_SAFE_INTEGER; this.includesEntities = false; this.typeLimited = true; break
++      case 's': this.maxResults = 1; this.includesEntities = true; this.currentEntity = true; break
++      case 'e': this.maxResults = Number.MAX_SAFE_INTEGER; this.includesEntities = true; break
++      case 'n': this.maxResults = 1; this.includesEntities = true; break
++      default:
++        reader.cursor = start
++        throw errors.unknownSelectorType.withContext(reader, `@${type}`)
++    }
++    this.suggestions = this.suggestOpenOptions
++    if (reader.canRead() && reader.peek() === '[') {
++      reader.skip()
++      this.suggestions = this.suggestOptionsKey
++      this.parseOptions()
++    }
++  }
++
++  private parseOptions () {
++    const { reader } = this
++    this.suggestions = this.suggestOptionsKey
++    reader.skipWhitespace()
++    while (reader.canRead() && reader.peek() !== ']') {
++      reader.skipWhitespace()
++      const start = reader.cursor
++      const name = reader.readString()
++      if (!OPTION_NAMES.includes(name)) {
++        reader.cursor = start
++        throw errors.unknownOption.withContext(reader, name)
++      }
++      reader.skipWhitespace()
++      if (!reader.canRead() || reader.peek() !== '=') {
++        reader.cursor = start
++        throw errors.expectedOptionValue.withContext(reader, name)
++      }
++      reader.skip()
++      reader.skipWhitespace()
++      this.suggestions = () => {}
++      this.parseOptionValue(name)
++      reader.skipWhitespace()
++      this.suggestions = this.suggestOptionsNextOrClose
++      if (!reader.canRead()) continue
++      if (reader.peek() === ',') {
++        reader.skip()
++        this.suggestions = this.suggestOptionsKey
++        continue
++      }
++      if (reader.peek() === ']') break
++      throw errors.expectedEndOfOptions.withContext(reader)
++    }
++    if (!reader.canRead()) throw errors.expectedEndOfOptions.withContext(reader)
++    reader.skip()
++    this.suggestions = () => {}
++  }
++
++  private inverted () {
++    const { reader } = this
++    reader.skipWhitespace()
++    if (reader.canRead() && reader.peek() === '!') {
++      reader.skip()
++      reader.skipWhitespace()
++      return true
++    }
++    return false
++  }
++
++  private parseOptionValue (name: string) {
++    const { reader } = this
++    this.used.add(name)
++    switch (name) {
++      case 'name': if (!this.inverted()) this.positive.add(name); reader.readString(); break
++      case 'distance': case 'level': case 'x_rotation': case 'y_rotation': readRange(reader); break
++      case 'x': case 'y': case 'z': case 'dx': case 'dy': case 'dz': reader.readDouble(); break
++      case 'limit': {
++        const start = reader.cursor
++        const limit = reader.readInt()
++        if (limit < 1) {
++          reader.cursor = start
++          throw errors.limitTooSmall.withContext(reader)
++        }
++        this.maxResults = limit
++        break
++      }
++      case 'sort': {
++        this.suggestions = builder => { suggestMatching(SORTS, builder) }
++        const start = reader.cursor
++        const sort = reader.readUnquotedString()
++        if (!SORTS.includes(sort)) {
++          reader.cursor = start
++          throw errors.invalidSort.withContext(reader, sort)
++        }
++        break
++      }
++      case 'gamemode': {
++        this.suggestions = builder => {
++          let typed = builder.remaining.toLowerCase()
++          let positive = !this.positive.has('gamemode')
++          let negative = true
++          if (typed) {
++            if (typed.startsWith('!')) {
++              positive = false
++              typed = typed.slice(1)
++            } else {
++              negative = false
++            }
++          }
++          for (const mode of GAME_MODES) {
++            if (!mode.startsWith(typed)) continue
++            if (negative) builder.suggest(`!${mode}`)
++            if (positive) builder.suggest(mode)
++          }
++        }
++        const start = reader.cursor
++        if (!this.inverted()) this.positive.add(name)
++        const mode = reader.readUnquotedString()
++        if (!GAME_MODES.includes(mode)) {
++          reader.cursor = start
++          throw errors.invalidGameModeOption.withContext(reader, mode)
++        }
++        break
++      }
++      case 'type': {
++        this.suggestions = builder => {
++          const ids = registry(this.source, 'minecraft:entity_type') ?? []
++          suggestResource(ids, builder, '!')
++          if (!this.typeLimited) suggestResource(ids, builder)
++        }
++        const start = reader.cursor
++        const inverted = this.inverted()
++        if (reader.canRead() && reader.peek() === '#') {
++          reader.skip()
++          readIdentifier(reader)
++        } else {
++          const id = readIdentifier(reader)
++          if (!isKnownId(registry(this.source, 'minecraft:entity_type'), id)) {
++            reader.cursor = start
++            throw errors.invalidEntityType.withContext(reader, id)
++          }
++          if (!inverted) {
++            this.typeLimited = true
++            if (id === 'minecraft:player') this.includesEntities = false
++          }
++        }
++        break
++      }
++      case 'team': case 'tag': if (!this.inverted() && name === 'team') this.positive.add(name); reader.readUnquotedString(); break
++      case 'nbt': this.inverted(); skipCompound(reader); break
++      case 'scores': case 'advancements': skipCompound(reader); break
++      case 'predicate': this.inverted(); readIdentifier(reader); break
++    }
++  }
++
++  private optionAvailable (name: string) {
++    if (name === 'limit' || name === 'sort') return !this.currentEntity && !this.used.has(name)
++    if (name === 'type') return !this.typeLimited
++    if (name === 'gamemode' || name === 'team' || name === 'name') return !this.positive.has(name)
++    return REPEATABLE_OPTIONS.has(name) || !this.used.has(name)
++  }
++
++  private readonly suggestNameOrSelector: SelectorSuggest = (builder, names) => {
++    names(builder)
++    if (this.allowSelectors) for (const [selector, key, fallback] of SELECTOR_TYPES) builder.suggest(selector, { key, fallback })
++  }
++
++  private readonly suggestName: SelectorSuggest = (builder, names) => {
++    const offset = builder.createOffset(this.startPosition)
++    names(offset)
++    builder.add(offset)
++  }
++
++  private readonly suggestSelector: SelectorSuggest = builder => {
++    const offset = builder.createOffset(builder.start - 1)
++    for (const [selector, key, fallback] of SELECTOR_TYPES) offset.suggest(selector, { key, fallback })
++    builder.add(offset)
++  }
++
++  private readonly suggestOpenOptions: SelectorSuggest = builder => {
++    builder.suggest('[')
++  }
++
++  private readonly suggestOptionsKey: SelectorSuggest = builder => {
++    const typed = builder.remaining.toLowerCase()
++    for (const name of OPTION_NAMES) {
++      if (this.optionAvailable(name) && name.startsWith(typed)) builder.suggest(`${name}=`, optionDescription(name))
++    }
++  }
++
++  private readonly suggestOptionsNextOrClose: SelectorSuggest = builder => {
++    builder.suggest(',')
++    builder.suggest(']')
++  }
++
++  /** the suggestions at the place the parse stopped (fillSuggestions) */
++  fillSuggestions (builder: SuggestionsBuilder, names: (b: SuggestionsBuilder) => void) {
++    const offset = builder.createOffset(this.reader.cursor)
++    this.suggestions(offset, names)
++    return offset.build()
++  }
++}
++
++const entityArgument = (props: any): ArgumentType => {
++  const flags = typeof props === 'number' ? props : (props?.onlyAllowEntities ? 1 : 0) | (props?.onlyAllowPlayers ? 2 : 0)
++  const single = !!(flags & 1)
++  const playersOnly = !!(flags & 2)
++  return {
++    parse (reader, env) {
++      const parser = new EntitySelectorParser(reader, env.source?.allowSelectors() ?? true, env.source)
++      parser.parse()
++      // (vanilla puts these errors at the start of the line)
++      if (single && parser.maxResults > 1) {
++        reader.cursor = 0
++        throw (playersOnly ? errors.notSinglePlayer : errors.notSingleEntity).withContext(reader)
++      }
++      if (playersOnly && parser.includesEntities && !parser.currentEntity) {
++        reader.cursor = 0
++        throw errors.onlyPlayersAllowed.withContext(reader)
++      }
++    },
++    listSuggestions (context, builder) {
++      const reader = new StringReader(builder.input, builder.start)
++      const parser = new EntitySelectorParser(reader, context.source.allowSelectors(), context.source)
++      try {
++        parser.parse()
++      } catch {}
++      return parser.fillSuggestions(builder, b => {
++        const names = context.source.playerNames()
++        suggestMatching(playersOnly ? names : [...names, ...context.source.selectedEntities()], b)
++      })
++    },
++  }
++}
++
++const gameProfileArgument: ArgumentType = {
++  parse (reader, env) {
++    if (reader.canRead() && reader.peek() === '@') {
++      const parser = new EntitySelectorParser(reader, env.source?.allowSelectors() ?? true, env.source)
++      parser.parse()
++      if (parser.includesEntities) throw errors.onlyPlayersAllowed.withContext(reader)
++      return
++    }
++    readWord(reader)
++  },
++  listSuggestions (context, builder) {
++    const reader = new StringReader(builder.input, builder.start)
++    const parser = new EntitySelectorParser(reader, context.source.allowSelectors(), context.source)
++    try {
++      parser.parse()
++    } catch {}
++    return parser.fillSuggestions(builder, b => { suggestMatching(context.source.playerNames(), b) })
++  },
++}
++
++const scoreHolderArgument: ArgumentType = {
++  parse (reader, env) {
++    if (reader.canRead() && reader.peek() === '@') {
++      new EntitySelectorParser(reader, env.source?.allowSelectors() ?? true, env.source).parse()
++      return
++    }
++    const start = reader.cursor
++    readWord(reader)
++    if (reader.cursor === start) throw errors.invalidNameOrUuid.withContext(reader)
++  },
++  listSuggestions: () => 'server',
++}
++
++// blocks and items (BlockStateParser, ItemParser)
++
++const blockStateArgument = (allowTags: boolean): ArgumentType => {
++  type State = { suggest: (builder: SuggestionsBuilder, source: SuggestionSource) => void, at: number }
++  const parse = (reader: StringReader, env: ParseEnv, state: State) => {
++    const start = reader.cursor
++    const blocks = registry(env.source, 'minecraft:block')
++    state.at = start
++    state.suggest = (builder, source) => {
++      suggestResource(registry(source, 'minecraft:block') ?? [], builder)
++    }
++    let properties: Array<{ name: string, values: string[] }> | undefined
++    let id: string
++    if (reader.canRead() && reader.peek() === '#') {
++      if (!allowTags) throw errors.blockTagDisallowed.withContext(reader)
++      reader.skip()
++      readIdentifier(reader)
++      state.suggest = () => {}
++    } else {
++      id = readIdentifier(reader)
++      if (!isKnownId(blocks, id)) {
++        reader.cursor = start
++        throw errors.unknownBlock.withContext(reader, id)
++      }
++      properties = env.source?.blockProperties(id)
++      state.at = reader.cursor
++      state.suggest = builder => {
++        if (builder.remaining === '' && properties?.length) builder.suggest('[')
++      }
++    }
++    if (reader.canRead() && reader.peek() === '[') {
++      reader.skip()
++      const set = new Set<string>()
++      const propertyNames = (builder: SuggestionsBuilder) => {
++        for (const p of properties ?? []) if (!set.has(p.name) && p.name.startsWith(builder.remaining.toLowerCase())) builder.suggest(`${p.name}=`)
++      }
++      state.at = reader.cursor
++      state.suggest = builder => {
++        if (!builder.remaining) builder.suggest(']')
++        propertyNames(builder)
++      }
++      reader.skipWhitespace()
++      while (reader.canRead() && reader.peek() !== ']') {
++        reader.skipWhitespace()
++        const nameStart = reader.cursor
++        state.at = nameStart
++        state.suggest = propertyNames
++        const name = reader.readString()
++        const property = properties?.find(p => p.name === name)
++        if (properties && !property) {
++          reader.cursor = nameStart
++          throw errors.unknownBlockProperty.withContext(reader, id!, name)
++        }
++        if (set.has(name)) {
++          reader.cursor = nameStart
++          throw errors.duplicateBlockProperty.withContext(reader, name, id!)
++        }
++        set.add(name)
++        reader.skipWhitespace()
++        state.at = reader.cursor
++        state.suggest = builder => { if (!builder.remaining) builder.suggest('=') }
++        if (!reader.canRead() || reader.peek() !== '=') throw errors.expectedBlockPropertyValue.withContext(reader, name, id!)
++        reader.skip()
++        reader.skipWhitespace()
++        const valueStart = reader.cursor
++        state.at = valueStart
++        state.suggest = builder => {
++          for (const value of property?.values ?? []) if (value.startsWith(builder.remaining.toLowerCase())) builder.suggest(value)
++        }
++        const value = reader.readString()
++        if (property && !property.values.includes(value)) {
++          reader.cursor = valueStart
++          throw errors.invalidBlockPropertyValue.withContext(reader, id!, value, name)
++        }
++        state.at = reader.cursor
++        state.suggest = builder => {
++          if (builder.remaining) return
++          builder.suggest(',')
++          builder.suggest(']')
++        }
++        if (reader.canRead()) {
++          if (reader.peek() === ',') {
++            reader.skip()
++            continue
++          }
++          if (reader.peek() !== ']') throw errors.unclosedBlockProperties.withContext(reader)
++          break
++        }
++      }
++      if (!reader.canRead()) throw errors.unclosedBlockProperties.withContext(reader)
++      reader.skip()
++      state.at = reader.cursor
++      state.suggest = () => {}
++    }
++    if (reader.canRead() && reader.peek() === '{') {
++      state.suggest = () => {}
++      skipTag(reader)
++    }
++  }
++  return {
++    parse: (reader, env) => parse(reader, env, { suggest () {}, at: reader.cursor }),
++    listSuggestions (context, builder) {
++      const state: State = { suggest () {}, at: builder.start }
++      const reader = new StringReader(builder.input, builder.start)
++      try {
++        parse(reader, { source: context.source }, state)
++      } catch {}
++      // (inside an NBT compound: the server knows it)
++      if (builder.remaining.includes('{')) return 'server'
++      const offset = builder.createOffset(state.at)
++      state.suggest(offset, context.source)
++      return offset.build()
++    },
++  }
++}
++
++const itemArgument = (allowTags: boolean): ArgumentType => ({
++  parse (reader, env) {
++    const start = reader.cursor
++    if (allowTags && reader.canRead() && reader.peek() === '*') {
++      reader.skip()
++    } else if (reader.canRead() && reader.peek() === '#') {
++      if (!allowTags) throw errors.itemTagDisallowed.withContext(reader)
++      reader.skip()
++      readIdentifier(reader)
++    } else {
++      const id = readIdentifier(reader)
++      if (!isKnownId(registry(env.source, 'minecraft:item'), id)) {
++        reader.cursor = start
++        throw errors.unknownItem.withContext(reader, id)
++      }
++    }
++    if (reader.canRead() && reader.peek() === '[') skipTag(reader)
++    if (reader.canRead() && reader.peek() === '{') skipTag(reader)
++  },
++  listSuggestions (context, builder) {
++    // (the components between brackets: the server knows them)
++    if (/[[{]/.test(builder.remaining)) return 'server'
++    const items = registry(context.source, 'minecraft:item') ?? []
++    const reader = new StringReader(builder.input, builder.start)
++    let id: string | undefined
++    try {
++      id = readIdentifier(reader)
++    } catch {}
++    // (an item typed whole: its components may follow; else the items that match - ItemParser's suggestions)
++    if (id && items.includes(id)) {
++      const offset = builder.createOffset(reader.cursor)
++      if (!offset.remaining) offset.suggest('[')
++      return offset.build()
++    }
++    return suggestResource(items, builder)
++  },
++})
++
++// resources (ResourceArgument, ResourceKeyArgument, ResourceOrTagArgument, ResourceOrIdArgument, …)
++
++const resourceArgument = (props: any, tags: boolean, validate: boolean): ArgumentType => {
++  const registryName = typeof props?.registry === 'string' ? props.registry : undefined
++  return {
++    parse (reader, env) {
++      const start = reader.cursor
++      if (tags && reader.canRead() && reader.peek() === '#') {
++        reader.skip()
++        readIdentifier(reader)
++        return
++      }
++      // (an inline value - a loot table, a dialog written out: the server reads it)
++      if (reader.canRead() && reader.peek() === '{') {
++        skipTag(reader)
++        return
++      }
++      const id = readIdentifier(reader)
++      if (validate && registryName && !isKnownId(registry(env.source, registryName), id)) {
++        reader.cursor = start
++        throw new CommandSyntaxError('argument.resource.not_found', { key: 'argument.resource.not_found', fallback: 'Can\'t find element \'%s\' of type \'%s\'', args: [id, registryName] }, reader.string, reader.cursor)
++      }
++    },
++    listSuggestions (context, builder) {
++      const ids = registryName ? registry(context.source, registryName) : undefined
++      if (!ids) return 'server'
++      return suggestResource(ids, builder)
++    },
++  }
++}
++
++const particleArgument: ArgumentType = {
++  parse (reader, env) {
++    const start = reader.cursor
++    const id = readIdentifier(reader)
++    if (!isKnownId(registry(env.source, 'minecraft:particle_type'), id)) {
++      reader.cursor = start
++      throw errors.unknownParticle.withContext(reader, id)
++    }
++    if (reader.canRead() && reader.peek() === '{') skipTag(reader)
++  },
++  listSuggestions (context, builder) {
++    if (builder.remaining.includes('{')) return 'server'
++    return suggestResource(registry(context.source, 'minecraft:particle_type') ?? [], builder)
++  },
++}
++
++const dimensionArgument: ArgumentType = {
++  parse: reader => readIdentifier(reader),
++  listSuggestions: (context, builder) => suggestResource(context.source.levels(), builder),
++}
++
++const enumArgument = (values: string[], invalid: ReturnType<typeof exception>): ArgumentType => ({
++  parse (reader) {
++    const start = reader.cursor
++    const value = reader.readUnquotedString()
++    if (!values.includes(value)) {
++      reader.cursor = start
++      throw invalid.withContext(reader, value)
++    }
++    return value
++  },
++  listSuggestions: (_, builder) => suggestMatching(values, builder),
++})
++
++const COLORS = ['black', 'dark_blue', 'dark_green', 'dark_aqua', 'dark_red', 'dark_purple', 'gold', 'gray', 'dark_gray', 'blue', 'green', 'aqua', 'red', 'light_purple', 'yellow', 'white', 'reset']
++const OPERATIONS = ['=', '+=', '-=', '*=', '/=', '%=', '<', '>', '><']
++const DISPLAY_SLOTS = ['list', 'sidebar', 'below_name', ...COLORS.filter(c => c !== 'reset').map(c => `sidebar.team.${c}`)]
++
++const operationArgument: ArgumentType = {
++  parse (reader) {
++    if (!reader.canRead()) throw errors.invalidOperation.withContext(reader)
++    const start = reader.cursor
++    const op = readWord(reader)
++    if (!OPERATIONS.includes(op)) {
++      reader.cursor = start
++      throw errors.invalidOperation.withContext(reader)
++    }
++  },
++  listSuggestions: (_, builder) => suggestMatching(OPERATIONS, builder),
++}
++
++const swizzleArgument: ArgumentType = {
++  parse (reader) {
++    const start = reader.cursor
++    const seen = new Set<string>()
++    while (reader.canRead() && reader.peek() !== ' ') {
++      const c = reader.read()
++      if (!'xyz'.includes(c) || seen.has(c)) {
++        reader.cursor = start
++        throw errors.invalidSwizzle.withContext(reader)
++      }
++      seen.add(c)
++    }
++    if (!seen.size) throw errors.invalidSwizzle.withContext(reader)
++  },
++}
++
++const timeArgument = (props: any): ArgumentType => {
++  const min = typeof props?.min === 'number' ? props.min : 0
++  return {
++    parse (reader) {
++      const value = reader.readFloat()
++      const unit = reader.readUnquotedString()
++      const factor = { '': 1, t: 1, s: 20, d: 24_000 }[unit]
++      if (factor === undefined) throw errors.invalidTimeUnit.withContext(reader)
++      const ticks = Math.round(value * factor)
++      if (ticks < min) throw errors.timeTooLow.withContext(reader, min, ticks)
++    },
++    listSuggestions (_, builder) {
++      const reader = new StringReader(builder.remaining)
++      try {
++        reader.readFloat()
++      } catch {
++        return builder.build()
++      }
++      return suggestMatching(['d', 's', 't'], builder.createOffset(builder.start + reader.cursor))
++    },
++  }
++}
++
++const hexColorArgument: ArgumentType = {
++  parse (reader) {
++    const start = reader.cursor
++    const text = reader.readUnquotedString()
++    if (!/^[\da-f]{6}$/i.test(text)) {
++      reader.cursor = start
++      throw errors.invalidHexColor.withContext(reader, text)
++    }
++  },
++}
++
++const uuidArgument: ArgumentType = {
++  parse (reader) {
++    const start = reader.cursor
++    const text = (/^[\da-f]{1,8}(?:-[\da-f]{1,4}){3}-[\da-f]{1,12}/i.exec(reader.getRemaining()))?.[0]
++    if (!text) throw errors.invalidUuid.withContext(reader)
++    reader.cursor = start + text.length
++  },
++}
++
++const greedyArgument: ArgumentType = {
++  parse (reader) { reader.cursor = reader.string.length },
++}
++
++const tagArgument = (compound: boolean): ArgumentType => ({
++  parse: reader => (compound ? skipCompound(reader) : skipTag(reader)),
++})
++
++/** an argument type this client does not read (a newer one, a mod's): a word, the server suggests */
++const wordArgument = (suggestOnServer: boolean): ArgumentType => ({
++  parse (reader) {
++    readWord(reader)
++  },
++  listSuggestions: suggestOnServer ? () => 'server' : undefined,
++})
++
++const nbtPathArgument: ArgumentType = {
++  parse (reader) {
++    const start = reader.cursor
++    let depth = 0
++    while (reader.canRead() && (depth > 0 || reader.peek() !== ' ')) {
++      const c = reader.peek()
++      if (StringReader.isQuotedStringStart(c)) {
++        reader.readQuotedString()
++        continue
++      }
++      if (c === '{' || c === '[') depth++
++      if (c === '}' || c === ']') depth--
++      reader.skip()
++    }
++    if (reader.cursor === start) throw new CommandSyntaxError('arguments.nbtpath.node.invalid', { key: 'arguments.nbtpath.node.invalid', fallback: 'Invalid NBT path element' }, reader.string, reader.cursor)
++  },
++}
++
++const SLOT_NAMES = [
++  'contents', 'container.*', 'hotbar.*', 'inventory.*', 'enderchest.*', 'villager.*', 'horse.*', 'weapon', 'weapon.*', 'weapon.mainhand', 'weapon.offhand',
++  'armor.*', 'armor.head', 'armor.chest', 'armor.legs', 'armor.feet', 'armor.body', 'saddle', 'horse.saddle', 'horse.chest', 'player.cursor', 'player.crafting.*',
++  ...Array.from({ length: 54 }, (_, i) => `container.${i}`), ...Array.from({ length: 9 }, (_, i) => `hotbar.${i}`),
++  ...Array.from({ length: 27 }, (_, i) => `inventory.${i}`), ...Array.from({ length: 27 }, (_, i) => `enderchest.${i}`),
++  ...Array.from({ length: 8 }, (_, i) => `villager.${i}`), ...Array.from({ length: 15 }, (_, i) => `horse.${i}`),
++  ...Array.from({ length: 4 }, (_, i) => `player.crafting.${i}`),
++]
++
++const slotArgument = (multiple: boolean): ArgumentType => ({
++  parse (reader) {
++    const start = reader.cursor
++    while (reader.canRead() && /[\w.*]/.test(reader.peek())) reader.skip()
++    if (reader.cursor === start) throw new CommandSyntaxError('slot.unknown', { key: 'slot.unknown', fallback: 'Unknown slot \'%s\'', args: [''] }, reader.string, reader.cursor)
++  },
++  listSuggestions: (_, builder) => suggestMatching(SLOT_NAMES.filter(s => multiple || !s.endsWith('*')), builder),
++})
++
++const ARGUMENT_TYPES: Record<string, (props: any) => ArgumentType> = {
++  'brigadier:bool': () => boolArgument,
++  'brigadier:integer': numericArgument(r => r.readInt(), errors.integerLow, errors.integerHigh, false),
++  'brigadier:long': numericArgument(r => r.readLong(), errors.longLow, errors.longHigh, false),
++  'brigadier:float': numericArgument(r => r.readFloat(), errors.floatLow, errors.floatHigh, true),
++  'brigadier:double': numericArgument(r => r.readDouble(), errors.doubleLow, errors.doubleHigh, true),
++  'brigadier:string': stringArgument,
++  'minecraft:entity': entityArgument,
++  'minecraft:game_profile': () => gameProfileArgument,
++  'minecraft:block_pos': () => coordinatesArgument(3, true, true, errors.posIncomplete3, false),
++  'minecraft:column_pos': () => coordinatesArgument(2, true, false, errors.posIncomplete2, false),
++  'minecraft:vec3': () => coordinatesArgument(3, false, true, errors.posIncomplete3, true),
++  'minecraft:vec2': () => coordinatesArgument(2, false, false, errors.posIncomplete2, true),
++  'minecraft:rotation': () => rotationArgument,
++  'minecraft:angle': () => angleArgument,
++  'minecraft:block_state': () => blockStateArgument(false),
++  'minecraft:block_predicate': () => blockStateArgument(true),
++  'minecraft:item_stack': () => itemArgument(false),
++  'minecraft:item_predicate': () => itemArgument(true),
++  'minecraft:color': () => enumArgument(COLORS, errors.invalidColor),
++  'minecraft:hex_color': () => hexColorArgument,
++  'minecraft:component': () => tagArgument(false),
++  'minecraft:style': () => tagArgument(false),
++  'minecraft:message': () => greedyArgument,
++  'minecraft:nbt': () => tagArgument(true),
++  'minecraft:nbt_compound_tag': () => tagArgument(true),
++  'minecraft:nbt_tag': () => tagArgument(false),
++  'minecraft:nbt_path': () => nbtPathArgument,
++  'minecraft:objective': () => wordArgument(true),
++  'minecraft:objective_criteria': () => wordArgument(true),
++  'minecraft:operation': () => operationArgument,
++  'minecraft:particle': () => particleArgument,
++  'minecraft:scoreboard_slot': () => enumArgument(DISPLAY_SLOTS, errors.invalidSlot),
++  'minecraft:score_holder': () => scoreHolderArgument,
++  'minecraft:swizzle': () => swizzleArgument,
++  'minecraft:team': () => ({ parse: reader => reader.readUnquotedString(), listSuggestions: (context, builder) => suggestMatching(context.source.teams(), builder) }),
++  'minecraft:item_slot': () => slotArgument(false),
++  'minecraft:item_slots': () => slotArgument(true),
++  'minecraft:resource_location': () => ({ parse: reader => readIdentifier(reader) }),
++  'minecraft:function': () => ({
++    parse (reader) {
++      if (reader.canRead() && reader.peek() === '#') reader.skip()
++      readIdentifier(reader)
++    },
++  }),
++  'minecraft:entity_anchor': () => enumArgument(['feet', 'eyes'], errors.invalidAnchor),
++  'minecraft:int_range': () => ({ parse: readRange }),
++  'minecraft:float_range': () => ({ parse: readRange }),
++  'minecraft:dimension': () => dimensionArgument,
++  'minecraft:gamemode': () => enumArgument(GAME_MODES, errors.invalidGameMode),
++  'minecraft:time': timeArgument,
++  'minecraft:resource_or_tag': props => resourceArgument(props, true, false),
++  'minecraft:resource_or_tag_key': props => resourceArgument(props, true, false),
++  'minecraft:resource': props => resourceArgument(props, false, true),
++  'minecraft:resource_key': props => resourceArgument(props, false, false),
++  'minecraft:resource_selector': () => wordArgument(true),
++  'minecraft:template_mirror': () => enumArgument(['none', 'front_back', 'left_right'], errors.invalidEnum),
++  'minecraft:template_rotation': () => enumArgument(['none', 'clockwise_90', '180', 'counterclockwise_90'], errors.invalidEnum),
++  'minecraft:heightmap': () => enumArgument(['world_surface', 'ocean_floor', 'motion_blocking', 'motion_blocking_no_leaves'], errors.invalidEnum),
++  'minecraft:loot_table': () => resourceArgument({ registry: 'minecraft:loot_table' }, false, false),
++  'minecraft:loot_predicate': () => resourceArgument({ registry: 'minecraft:predicate' }, false, false),
++  'minecraft:loot_modifier': () => resourceArgument({ registry: 'minecraft:item_modifier' }, false, false),
++  'minecraft:dialog': () => resourceArgument({ registry: 'minecraft:dialog' }, false, false),
++  'minecraft:uuid': () => uuidArgument,
++}
++
++export const argumentType = (parser: string, props: any): ArgumentType => {
++  const make = ARGUMENT_TYPES[parser]
++  return make ? make(props) : wordArgument(true)
++}
++
++// --- The tree (Brigadier's CommandNode, built from declare_commands) ---
++
++export type CommandNode = {
++  kind: 'root' | 'literal' | 'argument'
++  name: string
++  children: CommandNode[]
++  literals: Map<string, CommandNode>
++  arguments: CommandNode[]
++  executable: boolean
++  redirect?: CommandNode
++  parser?: string
++  type?: ArgumentType
++  /** a custom suggestion provider (minecraft:ask_server, …) */
++  suggestionType?: string
++}
++
++const usageText = (node: CommandNode) => (node.kind === 'argument' ? `<${node.name}>` : node.name)
++
++/** one node of declare_commands, as node-minecraft-protocol reads it (flags as a bit field, or a number on older versions;
++ * an argument's custom suggestion provider in extraNodeData, beside its parser) */
++export type PacketNode = {
++  flags: number | Record<string, number>
++  children: number[]
++  redirectNode?: number
++  extraNodeData?: { name?: string, parser?: string, properties?: any, suggestionType?: string }
++}
++
++const flag = (flags: PacketNode['flags'], name: string, bit: number, width = 1) => {
++  if (typeof flags === 'number') return (flags >> bit) & ((1 << width) - 1)
++  return Number(flags[name] ?? 0)
++}
++
++export class CommandTree {
++  readonly root: CommandNode
++
++  constructor (packet: { nodes: PacketNode[], rootIndex: number }) {
++    const nodes = packet.nodes.map((p): CommandNode => {
++      const type = flag(p.flags, 'command_node_type', 0, 2)
++      const kind = type === 1 ? 'literal' : type === 2 ? 'argument' : 'root'
++      const node: CommandNode = {
++        kind,
++        name: p.extraNodeData?.name ?? '',
++        children: [],
++        literals: new Map(),
++        arguments: [],
++        executable: !!flag(p.flags, 'has_command', 2),
++      }
++      if (kind === 'argument') {
++        node.parser = String(p.extraNodeData?.parser ?? '')
++        node.type = argumentType(node.parser, p.extraNodeData?.properties)
++        const suggestionType = p.extraNodeData?.suggestionType
++        if (flag(p.flags, 'has_custom_suggestions', 4) && suggestionType) node.suggestionType = suggestionType
++      }
++      return node
++    })
++    for (const [i, p] of packet.nodes.entries()) {
++      const node = nodes[i]
++      if (flag(p.flags, 'has_redirect_node', 3) && p.redirectNode !== undefined) node.redirect = nodes[p.redirectNode]
++      for (const index of p.children) {
++        const child = nodes[index]
++        if (!child || node.children.includes(child)) continue
++        node.children.push(child)
++        if (child.kind === 'literal') node.literals.set(child.name, child)
++        else node.arguments.push(child)
++      }
++    }
++    this.root = nodes[packet.rootIndex]
++  }
++
++  /** CommandNode.getRelevantNodes: the literal typed, else the arguments */
++  private relevantNodes (node: CommandNode, reader: StringReader) {
++    if (node.literals.size) {
++      const start = reader.cursor
++      while (reader.canRead() && reader.peek() !== ' ') reader.skip()
++      const text = reader.string.slice(start, reader.cursor)
++      reader.cursor = start
++      const literal = node.literals.get(text)
++      if (literal) return [literal]
++    }
++    return node.arguments
++  }
++
++  private parseNode (child: CommandNode, reader: StringReader, context: ContextBuilder, env: ParseEnv) {
++    const start = reader.cursor
++    if (child.kind === 'literal') {
++      const end = start + child.name.length
++      if (reader.canRead(child.name.length) && reader.string.slice(start, end) === child.name) {
++        reader.cursor = end
++        if (!reader.canRead() || reader.peek() === ' ') {
++          context.withNode(child, { start, end })
++          return
++        }
++        reader.cursor = start
++      }
++      throw errors.literalIncorrect.withContext(reader, child.name)
++    }
++    let result: unknown
++    try {
++      result = child.type!.parse(reader, env)
++    } catch (err) {
++      if (err instanceof CommandSyntaxError) throw err
++      throw errors.parseException.withContext(reader, String(err?.message ?? err))
++    }
++    const range = { start, end: reader.cursor }
++    context.withArgument(child.name, { range, result })
++    context.withNode(child, range)
++  }
++
++  /** CommandDispatcher.parseNodes */
++  private parseNodes (node: CommandNode, originalReader: StringReader, contextSoFar: ContextBuilder, env: ParseEnv): ParseResults {
++    let errorsMap: Map<CommandNode, CommandSyntaxError> | undefined
++    let potentials: ParseResults[] | undefined
++    const { cursor } = originalReader
++    for (const child of this.relevantNodes(node, originalReader)) {
++      const context = contextSoFar.copy()
++      const reader = StringReader.from(originalReader)
++      try {
++        this.parseNode(child, reader, context, env)
++        if (reader.canRead() && reader.peek() !== ' ') throw errors.expectedSeparator.withContext(reader)
++      } catch (err) {
++        if (!(err instanceof CommandSyntaxError)) throw err
++        errorsMap ??= new Map()
++        errorsMap.set(child, err)
++        reader.cursor = cursor
++        continue
++      }
++      context.command = child.executable
++      if (reader.canRead(child.redirect ? 1 : 2)) {
++        reader.skip()
++        if (child.redirect) {
++          const childContext = new ContextBuilder(child.redirect, reader.cursor)
++          const parse = this.parseNodes(child.redirect, reader, childContext, env)
++          context.withChild(parse.context)
++          return { context, reader: parse.reader, exceptions: parse.exceptions }
++        }
++        potentials ??= []
++        potentials.push(this.parseNodes(child, reader, context, env))
++      } else {
++        potentials ??= []
++        potentials.push({ context, reader, exceptions: new Map() })
++      }
++    }
++    if (potentials) {
++      if (potentials.length > 1) {
++        potentials.sort((a, b) => {
++          if (!a.reader.canRead() && b.reader.canRead()) return -1
++          if (a.reader.canRead() && !b.reader.canRead()) return 1
++          if (!a.exceptions.size && b.exceptions.size) return -1
++          if (a.exceptions.size && !b.exceptions.size) return 1
++          return 0
++        })
++      }
++      return potentials[0]
++    }
++    return { context: contextSoFar, reader: originalReader, exceptions: errorsMap ?? new Map() }
++  }
++
++  /** CommandDispatcher.parse: a command line (its / included), parsed from after the / */
++  parse (command: string, source?: SuggestionSource): ParseResults {
++    const reader = new StringReader(command)
++    if (reader.canRead() && reader.peek() === '/') reader.skip()
++    return this.parseNodes(this.root, reader, new ContextBuilder(this.root, reader.cursor), { source })
++  }
++
++  /** CommandDispatcher.getCompletionSuggestions */
++  async getCompletionSuggestions (parse: ParseResults, cursor: number, source: SuggestionSource): Promise<Suggestions> {
++    const { parent, startPos } = parse.context.findSuggestionContext(cursor)
++    const start = Math.min(startPos, cursor)
++    const fullInput = parse.reader.string
++    const truncated = fullInput.slice(0, cursor)
++    const truncatedLower = truncated.toLowerCase()
++    const context: SuggestionContext = { input: truncated, source }
++    const lists = await Promise.all(parent.children.map(async node => {
++      const builder = new SuggestionsBuilder(truncated, start, truncatedLower)
++      try {
++        return await this.nodeSuggestions(node, context, builder)
++      } catch {
++        return emptySuggestions()
++      }
++    }))
++    return mergeSuggestions(fullInput, lists)
++  }
++
++  private async nodeSuggestions (node: CommandNode, context: SuggestionContext, builder: SuggestionsBuilder): Promise<Suggestions> {
++    if (node.kind === 'literal') {
++      if (node.name.toLowerCase().startsWith(builder.remainingLowerCase)) builder.suggest(node.name)
++      return builder.build()
++    }
++    if (node.kind !== 'argument') return emptySuggestions()
++    // (a custom provider - ask_server, available_sounds, summonable_entities: the server's ids, not this client's)
++    if (node.suggestionType) return context.source.askServer(context.input)
++    const result = node.type?.listSuggestions?.(context, builder)
++    if (result === 'server') return context.source.askServer(context.input)
++    return result ?? emptySuggestions()
++  }
++
++  /** CommandDispatcher.getSmartUsage: each child's usage, as the game prints it under the input */
++  getSmartUsage (node: CommandNode): Map<CommandNode, string> {
++    const result = new Map<CommandNode, string>()
++    const optional = node.executable
++    for (const child of node.children) {
++      const usage = this.smartUsage(child, optional, false)
++      if (usage !== undefined) result.set(child, usage)
++    }
++    return result
++  }
++
++  private smartUsage (node: CommandNode, optional: boolean, deep: boolean): string | undefined {
++    const self = optional ? `[${usageText(node)}]` : usageText(node)
++    const childOptional = node.executable
++    const open = childOptional ? '[' : '('
++    const close = childOptional ? ']' : ')'
++    if (!deep) {
++      if (node.redirect) {
++        const redirect = node.redirect === this.root ? '...' : `-> ${usageText(node.redirect)}`
++        return `${self} ${redirect}`
++      }
++      const { children } = node
++      if (children.length === 1) {
++        const usage = this.smartUsage(children[0], childOptional, childOptional)
++        if (usage !== undefined) return `${self} ${usage}`
++      } else if (children.length > 1) {
++        const childUsage = new Set<string>()
++        for (const child of children) {
++          const usage = this.smartUsage(child, childOptional, true)
++          if (usage !== undefined) childUsage.add(usage)
++        }
++        if (childUsage.size === 1) {
++          const usage = [...childUsage][0]
++          return `${self} ${childOptional ? `[${usage}]` : usage}`
++        }
++        if (childUsage.size > 1) return `${self} ${open}${children.map(usageText).join('|')}${close}`
++      }
++    }
++    return self
++  }
++}
++
++type ParsedArgument = { range: StringRange, result: unknown }
++
++export class ContextBuilder {
++  range: StringRange
++  nodes: Array<{ node: CommandNode, range: StringRange }> = []
++  arguments = new Map<string, ParsedArgument>()
++  child?: ContextBuilder
++  command = false
++
++  constructor (readonly rootNode: CommandNode, start: number) {
++    this.range = { start, end: start }
++  }
++
++  copy () {
++    const copy = new ContextBuilder(this.rootNode, this.range.start)
++    copy.range = { ...this.range }
++    copy.nodes = [...this.nodes]
++    copy.arguments = new Map(this.arguments)
++    copy.child = this.child
++    copy.command = this.command
++    return copy
++  }
++
++  withNode (node: CommandNode, range: StringRange) {
++    this.nodes.push({ node, range })
++    this.range = { start: Math.min(this.range.start, range.start), end: Math.max(this.range.end, range.end) }
++  }
++
++  withArgument (name: string, argument: ParsedArgument) { this.arguments.set(name, argument) }
++  withChild (child: ContextBuilder) { this.child = child }
++
++  getLastChild (): ContextBuilder {
++    return this.child ? this.child.getLastChild() : this
++  }
++
++  /** CommandContextBuilder.findSuggestionContext: the node whose children may come at the cursor, and where */
++  findSuggestionContext (cursor: number): { parent: CommandNode, startPos: number } {
++    if (this.range.start > cursor) throw new Error('Can\'t find node before cursor')
++    if (this.range.end < cursor) {
++      if (this.child) return this.child.findSuggestionContext(cursor)
++      const last = this.nodes.at(-1)
++      if (last) return { parent: last.node, startPos: last.range.end + 1 }
++      return { parent: this.rootNode, startPos: this.range.start }
++    }
++    let prev = this.rootNode
++    for (const { node, range } of this.nodes) {
++      if (range.start <= cursor && cursor <= range.end) return { parent: prev, startPos: range.start }
++      prev = node
++    }
++    return { parent: prev, startPos: this.range.start }
++  }
++}
++
++export type ParseResults = { context: ContextBuilder, reader: StringReader, exceptions: Map<CommandNode, CommandSyntaxError> }
++
++/** Commands.getParseException: why the line stops being read */
++export const getParseException = (parse: ParseResults): CommandSyntaxError | undefined => {
++  if (!parse.reader.canRead()) return undefined
++  if (parse.exceptions.size === 1) return [...parse.exceptions.values()][0]
++  const { range } = parse.context
++  if (range.start === range.end) return errors.unknownCommand.withContext(parse.reader)
++  return errors.unknownArgument.withContext(parse.reader)
++}
++
++export type TextRun = { text: string, style: 'literal' | 'argument' | 'unparsed', index?: number }
++
++export const ARGUMENT_COLORS = ['aqua', 'yellow', 'green', 'light_purple', 'gold']
++
++/** CommandSuggestions.formatText: the line in runs - grey literals, the arguments in turn, red where the parse stopped */
++export const formatCommandText = (parse: ParseResults, text: string, offset = 0): TextRun[] => {
++  const runs: TextRun[] = []
++  let last = 0
++  let index = -1
++  for (const argument of parse.context.getLastChild().arguments.values()) {
++    if (++index >= ARGUMENT_COLORS.length) index = 0
++    const start = Math.max(argument.range.start - offset, 0)
++    if (start >= text.length) break
++    const end = Math.min(argument.range.end - offset, text.length)
++    if (end <= 0) continue
++    runs.push({ text: text.slice(last, start), style: 'literal' }, { text: text.slice(start, end), style: 'argument', index })
++    last = end
++  }
++  if (parse.reader.canRead()) {
++    const start = Math.max(parse.reader.cursor - offset, 0)
++    if (start < text.length) {
++      const end = Math.min(start + parse.reader.getRemainingLength(), text.length)
++      runs.push({ text: text.slice(last, start), style: 'literal' }, { text: text.slice(start, end), style: 'unparsed' })
++      last = end
++    }
++  }
++  runs.push({ text: text.slice(last), style: 'literal' })
++  return runs.filter(run => run.text)
++}

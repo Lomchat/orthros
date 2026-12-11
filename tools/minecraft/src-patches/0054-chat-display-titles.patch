@@ -1,0 +1,1427 @@
+diff --git a/src/chatDisplay.ts b/src/chatDisplay.ts
+new file mode 100644
+index 0000000..c05a8ca
+--- /dev/null
++++ b/src/chatDisplay.ts
+@@ -0,0 +1,236 @@
++// (Orthros) The game's chat, as vanilla 26.1 shows it (ChatListener, ChatComponent, GuiMessageTag, ChatAbilities):
++// - Chat Settings sent to the server in the client information (Chat: Shown / Commands Only / Hidden, Colors), so it
++//   leaves out what the player does not want; the client also keeps out what the setting hides (the in-browser single
++//   player ignores it): Commands Only drops the players' messages, Hidden all but the client's own;
++// - each line's source and trust tag: the grey bar at its left, its text on hover (unverified player messages — all of
++//   them on a server that cannot sign them, as FC2M2 —, server messages);
++// - Chat Delay: players' messages queued and shown one every so many seconds, the queue's line under the chat;
++// - the server's deletion of a signed message (hide_message): its line becomes the grey "deleted" marker, never before
++//   3 s on screen;
++// - the "Chat messages can't be verified" notice on joining a server that does not enforce secure chat.
++import { subscribeKey } from 'valtio/utils'
++import { options } from './optionsStorage'
++import { miscUiState } from './globalState'
++import { lastConnectOptions } from './appStatus'
++import { gameText } from './gameLanguage'
++import { currentServerWorld } from './orthrosWorlds'
++import { showNotification } from './react/NotificationProvider'
++
++/** where a chat line comes from (vanilla's GuiMessageSource) */
++export type ChatSource = 'player' | 'systemServer' | 'systemClient'
++/** a line's trust tag (vanilla's GuiMessageTag): its bar's colour and hover text */
++export type ChatTag = 'notSecure' | 'system' | 'systemSinglePlayer'
++
++export const CHAT_TAGS: Record<ChatTag, { color: string, key: string, english: string }> = {
++  notSecure: { color: '#D0D0D0', key: 'chat.tag.not_secure', english: 'Unverified message. Cannot be reported.' },
++  system: { color: '#D0D0D0', key: 'chat.tag.system', english: 'Server message. Cannot be reported.' },
++  systemSinglePlayer: { color: '#D0D0D0', key: 'chat.tag.system_single_player', english: 'Server message.' },
++}
++
++/** the client information's chat settings, as mineflayer takes them (createBot, bot.setSettings) */
++export const botChatSettings = () => ({
++  chat: ({ shown: 'enabled', commandsOnly: 'commandsOnly', hidden: 'disabled' } as const)[options.chatVisibility] ?? 'enabled',
++  colorsEnabled: !!options.chatColors,
++})
++
++/** the server told at once, as the game does when its Chat Settings change */
++const sendChatSettings = () => {
++  // (no bot before the game is loaded)
++  if (!miscUiState.gameLoaded || !bot?.setSettings) return
++  try {
++    bot.setSettings(botChatSettings())
++  } catch (err) {
++    console.warn('chat settings not sent:', err)
++  }
++}
++subscribeKey(options, 'chatVisibility', sendChatSettings)
++subscribeKey(options, 'chatColors', sendChatSettings)
++
++/** whether the chat shows lines from this source: the Chat setting as vanilla's ChatAbilities (the client's own always) */
++export const chatShows = (source: ChatSource | undefined) => {
++  if (!source || source === 'systemClient') return true
++  if (source === 'player') return options.chatVisibility === 'shown'
++  return options.chatVisibility !== 'hidden'
++}
++
++/** the restriction the Chat setting puts on what the player sends: undefined when allowed, else the game's text of it */
++export const chatInputRestriction = (text: string) => {
++  const visibility = options.chatVisibility
++  if (text.startsWith('/')) {
++    return visibility === 'hidden' ? gameText('chat_screen.commands_not_allowed', 'Sending commands is not allowed') : undefined
++  }
++  return visibility === 'shown' ? undefined : gameText('chat_screen.messages_not_allowed', 'Sending chat messages is not allowed')
++}
++
++/** the Chat setting restricts the chat: the open chat shows the game's red notice above its lines */
++export const chatRestrictedNotice = () => (options.chatVisibility === 'shown' ? undefined : gameText('chat_screen.restricted', 'Chat is restricted. Click this message for details.'))
++
++const uuidKey = (uuid: unknown) => String(uuid ?? '').replaceAll('-', '').toLowerCase()
++
++/** the player's own world (vanilla's local server): its own messages are trusted, no unverified-chat notice */
++const isOwnWorld = () => !!miscUiState.singleplayer || currentServerWorld() !== null
++
++/**
++ * The in-browser single player (Space Squid) sends the player's chat back as a server message, "<name> text" (its chat
++ * module): the player's own message there, which the game files as such, without a tag
++ */
++const isOwnSinglePlayerChat = (plainText: () => string) => !!miscUiState.singleplayer && plainText().startsWith(`<${bot.username}> `)
++
++/**
++ * A message of mineflayer's 'message' event: its source and trust tag, as vanilla's ChatListener files it — a player's
++ * (signed chat, 'chat'): unverified unless signed and checked, or the player's own in their own world; a disguised one
++ * (no sender: profileless chat) a server message that cannot be reported; the server's ('system') and the client's own
++ * (no position) a server message. No tags before signed chat (1.19).
++ */
++export const chatMessageKind = (position: string | undefined, sender: string | null | undefined, verified: boolean | undefined, plainText?: () => string): { source: ChatSource, tag?: ChatTag } => {
++  const trust = typeof bot !== 'undefined' && !!bot?.supportFeature?.('signedChat')
++  if (position === 'chat') {
++    if (!trust) return { source: 'player' }
++    if (!sender) return { source: 'player', tag: 'system' }
++    const own = uuidKey(sender) === uuidKey(bot._client?.uuid ?? bot.player?.uuid)
++    return { source: 'player', tag: verified || (own && isOwnWorld()) ? undefined : 'notSecure' }
++  }
++  if (position === 'system' && plainText && isOwnSinglePlayerChat(plainText)) return { source: 'player' }
++  return { source: position === 'system' ? 'systemServer' : 'systemClient', tag: trust ? 'systemSinglePlayer' : undefined }
++}
++
++/** whether a message is taken at all (vanilla drops it as it comes): the Chat setting, Only Show Secure Chat */
++export const chatAccepts = (kind: { source: ChatSource, tag?: ChatTag }) => chatShows(kind.source) && !(kind.tag === 'notSecure' && options.onlyShowSecureChat)
++
++/** the line that replaces a message the server deleted (vanilla's ChatComponent.DELETED_CHAT_MESSAGE) */
++export const DELETED_MESSAGE = { translate: 'chat.deleted_marker', fallback: 'This chat message has been deleted by the server.', color: 'gray', italic: true }
++/** a deleted message stays at least this long on screen (vanilla's TIME_BEFORE_MESSAGE_DELETION, 60 ticks) */
++export const DELETE_AFTER_MS = 3000
++
++/** a signature as the chat keeps it (hex) */
++const signatureKey = (signature: unknown) => (signature instanceof Uint8Array && signature.length
++  ? Array.from(signature, byte => byte.toString(16).padStart(2, '0')).join('')
++  : undefined)
++
++/**
++ * The signature of the player_chat packet being read, for its 'message' (mineflayer emits it in the same call): read
++ * first, before minecraft-protocol's own listener.
++ */
++export const trackChatSignatures = (client: any) => {
++  let pending: string | undefined
++  const onPacket = (packet: any) => {
++    pending = signatureKey(packet?.signature)
++  }
++  client.prependListener('player_chat', onPacket)
++  return {
++    /** the current player message's signature, once */
++    take () {
++      const signature = pending
++      pending = undefined
++      return signature
++    },
++    dispose () {
++      client.removeListener('player_chat', onPacket)
++    },
++  }
++}
++
++/** the signature a hide_message packet names: in full (id 0), else from minecraft-protocol's cache of signatures */
++export const hiddenMessageSignature = (client: any, packet: any) => signatureKey(packet?.signature) ??
++  (typeof packet?.id === 'number' && packet.id > 0 ? signatureKey(client?._signatureCache?.[packet.id - 1]) : undefined)
++
++type Queued = { accept: () => boolean, signature?: string }
++
++/**
++ * Chat Delay (vanilla's ChatListener): players' messages wait in a queue, one shown every Chat Delay seconds after the
++ * last one shown; none waits once it is back to 0. Server messages are never delayed.
++ */
++export class ChatDelayQueue {
++  private queue: Queued[] = []
++  private previous = 0
++  private timer: ReturnType<typeof setInterval> | undefined
++
++  constructor (private readonly onSize: (size: number) => void) {}
++
++  private get delay () {
++    return Math.max(0, Number(options.chatDelay) || 0) * 1000
++  }
++
++  /** a player's message: `accept` shows it (false: it was not shown) */
++  handle (accept: () => boolean, signature?: string) {
++    if (this.delay > 0) {
++      this.queue.push({ accept, signature })
++      this.changed()
++      return
++    }
++    if (accept()) this.previous = Date.now()
++  }
++
++  /** the next waiting message, now (a click on the queue's line) */
++  next () {
++    const next = this.queue.shift()
++    if (next?.accept()) this.previous = Date.now()
++    this.changed()
++  }
++
++  /** a deleted message taken out of the queue: true when it was waiting there */
++  remove (signature: string) {
++    const before = this.queue.length
++    this.queue = this.queue.filter(queued => queued.signature !== signature)
++    this.changed()
++    return this.queue.length !== before
++  }
++
++  dispose () {
++    clearInterval(this.timer)
++    this.timer = undefined
++    this.queue = []
++  }
++
++  // (each game tick)
++  private readonly tick = () => {
++    if (this.delay === 0) {
++      const waiting = this.queue
++      this.queue = []
++      for (const queued of waiting) queued.accept()
++      this.previous = 0
++    } else if (Date.now() >= this.previous + this.delay) {
++      while (this.queue.length) {
++        if (this.queue.shift()!.accept()) {
++          this.previous = Date.now()
++          break
++        }
++      }
++    }
++    this.changed()
++  }
++
++  private changed () {
++    if (this.queue.length && !this.timer) this.timer = setInterval(this.tick, 50)
++    if (!this.queue.length && this.timer) {
++      clearInterval(this.timer)
++      this.timer = undefined
++    }
++    this.onSize(this.queue.length)
++  }
++}
++
++// the server's enforcesSecureChat, from its login packet (read before the game's interface is up)
++const enforcesSecureChat = new WeakMap<object, boolean>()
++customEvents.on('mineflayerBotCreated', () => {
++  const created = bot
++  created._client.once('login', (packet: any) => {
++    enforcesSecureChat.set(created, !!packet?.enforcesSecureChat)
++  })
++})
++const noticeShown = new WeakSet<object>()
++
++/**
++ * Vanilla's toast on joining a server whose chat cannot be verified (ClientPacketListener.handleLogin): once a
++ * connection, on a server (not the player's own world, not a replay) that does not enforce secure chat.
++ */
++export const showUnverifiedChatNotice = () => {
++  if (typeof bot === 'undefined' || !bot || noticeShown.has(bot)) return
++  noticeShown.add(bot)
++  if (!bot.supportFeature?.('signedChat') || isOwnWorld() || lastConnectOptions.value?.worldStateFileContents) return
++  if (enforcesSecureChat.get(bot)) return
++  showNotification(
++    gameText('multiplayer.unsecureserver.toast.title', 'Chat messages can\'t be verified'),
++    gameText('multiplayer.unsecureserver.toast', 'Messages sent on this server may be modified and might not reflect the original message'),
++  )
++}
+diff --git a/src/chatUtils.ts b/src/chatUtils.ts
+index 8dbbb8a..2ddb250 100644
+--- a/src/chatUtils.ts
++++ b/src/chatUtils.ts
+@@ -235,7 +235,7 @@ const translationOf = (key: string, fallback: unknown, mcData: IndexedData | und
+  * by key, translations filled in the player's language (positional arguments, fallback), keybinds named after the
+  * player's keys, legacy § codes applied over the run's style (§r back to it).
+  */
+-export const formatMessage = (message: MessageInput | string | number | any[], mcData: IndexedData = global.loadedData) => {
++export const formatMessage = (message: MessageInput | string | number | any[], mcData: IndexedData = global.loadedData, { stripLegacyCodes = false } = {}) => {
+   const msglist: MessageFormatPart[] = []
+   let length = 0
+   let components = 0
+@@ -267,6 +267,8 @@ export const formatMessage = (message: MessageInput | string | number | any[], m
+ 
+   const emit = (text: string, style: Style) => {
+     if (length >= MAX_TEXT_LENGTH) return
++    // (the chat with Colors off: vanilla's ComponentRenderUtils drops the § codes, ChatFormatting.stripFormatting)
++    if (stripLegacyCodes) text = text.replaceAll(/§[\da-fk-or]/gi, '')
+     if (!text.includes('§')) {
+       push(text, style)
+       return
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 5da0920..7119e8e 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -55,12 +55,25 @@ export const defaultOptions = {
+   // Ctrl+B (Narrator Hotkey)
+   narrator: 'off' as 'off' | 'all' | 'chat' | 'system',
+   narratorHotkey: true,
++  // (Orthros) the game's Chat Settings (src/chatDisplay.ts): Chat (Shown, Commands Only, Hidden: sent to the server),
++  // Colors (the § codes of chat lines), Web Links and Prompt on Links, Chat Text Opacity (chatOpacity: 10-100 % of the
++  // text), Text Background Opacity, Chat Text Size (chatScale), Line Spacing (%), Chat Delay (seconds), Width, Focused
++  // Height (chatHeight) and Unfocused Height in GUI pixels, Only Show Secure Chat; 100 messages kept, as the game
++  chatVisibility: 'shown' as 'shown' | 'commandsOnly' | 'hidden',
++  chatColors: true,
++  chatLinks: true,
++  chatLinksPrompt: true,
+   chatWidth: 320,
+   chatHeight: 180,
++  chatHeightUnfocused: 90,
+   chatScale: 100,
+   chatOpacity: 100,
+   chatOpacityOpened: 100,
+-  messagesLimit: 200,
++  textBackgroundOpacity: 50,
++  chatLineSpacing: 0,
++  chatDelay: 0,
++  onlyShowSecureChat: false,
++  messagesLimit: 100,
+   /** (Orthros: off — the game shows no toast while the farther chunks load; the world appears once the player's surroundings are drawn) */
+   displayLoadingMessages: false,
+   /** Brightness (vanilla's gamma, 0-100 %, default 50 %): lifts the dark end of the lightmap (minecraft-renderer lib/lightmap.ts) */
+@@ -395,6 +408,19 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   darknessEffectScale: { text: 'Darkness Pulsing', min: 0, max: 100 },
+   narrator: { text: 'Narrator', possibleValues: [['off', 'OFF'], ['all', 'Narrates All'], ['chat', 'Narrates Chat'], ['system', 'Narrates System']] },
+   narratorHotkey: { text: 'Narrator Hotkey', tooltip: 'Allows the Narrator to be toggled on and off with \'Ctrl+B\'.' },
++  chatVisibility: { text: 'Chat', possibleValues: [['shown', 'Shown'], ['commandsOnly', 'Commands Only'], ['hidden', 'Hidden']] },
++  chatColors: { text: 'Colors' },
++  chatLinks: { text: 'Web Links' },
++  chatLinksPrompt: { text: 'Prompt on Links' },
++  chatOpacity: { text: 'Chat Text Opacity' },
++  textBackgroundOpacity: { text: 'Text Background Opacity' },
++  chatScale: { text: 'Chat Text Size' },
++  chatLineSpacing: { text: 'Line Spacing' },
++  chatDelay: { text: 'Chat Delay', min: 0, max: 6, unit: 's' },
++  chatWidth: { text: 'Width', min: 40, max: 320, unit: 'px' },
++  chatHeight: { text: 'Focused Height', min: 20, max: 180, unit: 'px' },
++  chatHeightUnfocused: { text: 'Unfocused Height', min: 20, max: 180, unit: 'px' },
++  onlyShowSecureChat: { text: 'Only Show Secure Chat' },
+   saveLoginPassword: {
+     possibleValues: ['prompt', 'always', 'never']
+   },
+diff --git a/src/index.ts b/src/index.ts
+index 55a8f59..c382a94 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -99,6 +99,7 @@ import { getEffectiveRenderDistance, getRequestedRenderDistance } from './utils'
+ import { appQueryParams, appQueryParamsArray } from './appParams'
+ import { playerState } from './mineflayer/playerState'
+ import { botSkinSettings } from './skinCustomization'
++import { botChatSettings } from './chatDisplay'
+ import { states } from 'minecraft-protocol'
+ import { initMotionTracking } from './react/uiMotion'
+ import { UserError } from './mineflayer/userError'
+@@ -878,6 +879,8 @@ export async function connect (connectOptions: ConnectOptions) {
+       viewDistance: renderDistance,
+       // (Skin Customization: the skin parts shown and the main hand, in the client information)
+       ...botSkinSettings(),
++      // (Chat Settings: Chat — Shown, Commands Only, Hidden — and Colors, in the client information)
++      ...botChatSettings(),
+       // (Orthros: a server's keep-alive missing for 45 s ends the connection, as a server ends a client that answers none
+       // for 30 s — "Timed out"; with the game's read timeout below. 240 s kept a dead connection on screen for 4 minutes)
+       checkTimeoutInterval: 45 * 1000,
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index f200ad5..cc1d84c 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -454,6 +454,50 @@ const narratorChoices = (): Array<[string, string]> => [
+   ['system', gameOptionText('options.narrator.system', 'Narrates System')],
+ ]
+ 
++// Chat Delay's text in the game is its whole slider, "Chat Delay: %s second(s)" ("Chat Delay: None" at 0): this screen's
++// row takes the part before the value as its label, the rest as the value
++const chatDelayTemplate = () => gameOptionText('options.chat.delay', 'Chat Delay: %s second(s)')
++const chatDelayLabel = () => chatDelayTemplate().replace(/\s*:?\s*%s.*$/, '')
++const chatDelayValue = () => {
++  const caption = options.chatDelay > 0
++    ? chatDelayTemplate().replace('%s', options.chatDelay.toFixed(1))
++    : gameOptionText('options.chat.delay_none', 'Chat Delay: None')
++  const label = chatDelayLabel()
++  return caption.startsWith(label) ? caption.slice(label.length).replace(/^\s*:?\s*/, '') : caption
++}
++
++// the game's Chat Settings, in its order (ChatOptionsScreen; src/chatDisplay.ts): Chat Text Opacity shows the text's alpha
++// (10 % at the slider's left), Chat Delay goes 0-6 s by tenths
++const chatSettingsItems: OptionItem[] = [
++  gameOptionItem({ option: 'chatVisibility' }, ['options.chat.visibility', 'Chat'], undefined, () => [
++    ['shown', gameOptionText('options.chat.visibility.full', 'Shown')],
++    ['commandsOnly', gameOptionText('options.chat.visibility.system', 'Commands Only')],
++    ['hidden', gameOptionText('options.chat.visibility.hidden', 'Hidden')],
++  ]),
++  gameOptionItem({ option: 'chatColors' }, ['options.chat.color', 'Colors']),
++  gameOptionItem({ option: 'chatLinks' }, ['options.chat.links', 'Web Links']),
++  gameOptionItem({ option: 'chatLinksPrompt' }, ['options.chat.links.prompt', 'Prompt on Links']),
++  gameOptionItem({ option: 'chatOpacity', min: 0, max: 100, valueText: (value) => `${Math.round(10 + 0.9 * value)}%` }, ['options.chat.opacity', 'Chat Text Opacity']),
++  gameOptionItem({ option: 'textBackgroundOpacity', min: 0, max: 100 }, ['options.accessibility.text_background_opacity', 'Text Background Opacity']),
++  gameOptionItem({ option: 'chatScale', min: 0, max: 100, valueText: (value) => (value <= 0 ? gameOptionText('options.off', 'OFF') : `${value}%`) }, ['options.chat.scale', 'Chat Text Size']),
++  gameOptionItem({ option: 'chatLineSpacing', min: 0, max: 100 }, ['options.chat.line_spacing', 'Line Spacing']),
++  {
++    option: 'chatDelay',
++    get text () { return chatDelayLabel() },
++    min: 0,
++    max: 60,
++    get valueOverride () { return Math.round(options.chatDelay * 10) },
++    valueText: chatDelayValue,
++    // (the row writes the slider's position, then this the seconds it stands for)
++    onChange (position) { options.chatDelay = position / 10 },
++  },
++  gameOptionItem({ option: 'chatWidth', min: 40, max: 320, unit: 'px' }, ['options.chat.width', 'Width']),
++  gameOptionItem({ option: 'chatHeight', min: 20, max: 180, unit: 'px' }, ['options.chat.height.focused', 'Focused Height']),
++  gameOptionItem({ option: 'chatHeightUnfocused', min: 20, max: 180, unit: 'px' }, ['options.chat.height.unfocused', 'Unfocused Height']),
++  gameOptionItem({ option: 'autoRequestCompletions' }, ['options.autoSuggestCommands', 'Command Suggestions']),
++  gameOptionItem({ option: 'onlyShowSecureChat' }, ['options.onlyShowSecureChat', 'Only Show Secure Chat'], ['options.onlyShowSecureChat.tooltip', 'Only display messages from other players that can be verified to have been sent by that player, and have not been modified.']),
++]
++
+ const holdOrToggle = (): Array<[string, string]> => [['hold', gameOptionText('options.key.hold', 'Hold')], ['toggle', gameOptionText('options.key.toggle', 'Toggle')]]
+ const holdToggleItem = (option: 'sneakMode' | 'sprintMode' | 'attackMode' | 'useMode', key: string, english: string) => gameOptionItem({ option, control: 'segmented' }, [key, english], undefined, holdOrToggle)
+ 
+@@ -640,10 +684,7 @@ export const settingsTabs: SettingsTab[] = [
+       gameOptionItem({ option: 'hideLightningFlashes' }, ['options.hideLightningFlashes', 'Hide Sky Flashes'], ['options.hideLightningFlashes.tooltip', 'Prevents Lightning Bolts or other environmental effects from making the sky flash. The sources of flashes themselves will still be visible.']),
+       { option: 'showHand', text: 'Show Hand' },
+       { section: 'Chat' },
+-      { option: 'chatWidth', max: 320, unit: 'px' },
+-      { option: 'chatHeight', max: 180, unit: 'px' },
+-      { option: 'chatOpacity' },
+-      { option: 'chatOpacityOpened' },
++      ...chatSettingsItems,
+       { option: 'chatAlwaysDisplayTypingIndicator', text: 'Always Show Typing' },
+       { section: 'Inventory & Containers', anchor: 'inventory' },
+       custom('Item List (JEI)', () => <JeiRow />, 'jei recipes'),
+diff --git a/src/react/Chat.css b/src/react/Chat.css
+index 6a0cb2e..9e5e270 100644
+--- a/src/react/Chat.css
++++ b/src/react/Chat.css
+@@ -232,17 +232,52 @@ input[type=text],
+   border-color: white;
+ }
+ 
++/* (Orthros) the game's chat line: 9 px high (Line Spacing adds to it), its background at Text Background Opacity, its
++   text and trust bar at Chat Text Opacity, runs of spaces and line breaks kept as the game draws them */
+ .chat-message {
++  position: relative;
+   padding-left: 4px;
+-  background-color: rgba(0, 0, 0, 0.5);
++  background-color: rgba(0, 0, 0, var(--chatBackgroundOpacity, 0.5));
+   list-style: none;
+   overflow-wrap: break-word;
++  white-space: pre-wrap;
++  line-height: var(--chatLineHeight, 9px);
+   opacity: 1;
+ }
+ 
++.chat-message > span {
++  opacity: var(--chatTextOpacity, 1);
++}
++
++/* the trust tag's bar (vanilla's GuiMessageTag indicator: 2 px at the line's left), its text on hover */
++.chat-message-tag {
++  position: absolute;
++  left: 0;
++  top: 0;
++  bottom: 0;
++  width: 2px;
++}
++
++/* the closed chat: the game's 90 px (Unfocused Height) */
++.chat-messages-wrapper:not(.chat-opened),
++.chat:not(.opened) {
++  max-height: var(--chatHeightUnfocused, 90px);
++}
++
++/* a closed chat's line fades as the game's: from 9 s after it came (its animation-delay, Chat.tsx), over 1 s, its
++   alpha (1 - t)², which this curve gives exactly */
+ .chat-message-fading {
+-  opacity: 0;
+-  transition: opacity 3s ease-in-out;
++  animation: chat-message-fade 1s cubic-bezier(0.333, 0.667, 0.667, 1) both;
++}
++
++@keyframes chat-message-fade {
++  from {
++    opacity: 1;
++  }
++
++  to {
++    opacity: 0;
++  }
+ }
+ 
+ .chat-message-faded {
+@@ -254,6 +289,42 @@ input[type=text],
+   opacity: 1 !important;
+   display: block !important;
+   transition: none !important;
++  animation: none !important;
++}
++
++/* the game's notice of a restricted chat (Chat: Commands Only or Hidden), in red above the lines */
++.chat-restricted-notice {
++  position: sticky;
++  top: 0;
++  z-index: 1;
++  padding-left: 2px;
++  background-color: rgba(0, 0, 0, var(--chatBackgroundOpacity, 0.5));
++  line-height: var(--chatLineHeight, 9px);
++  cursor: pointer;
++  pointer-events: auto;
++}
++
++/* the game's "[+N pending lines]" (Chat Delay) under the chat's lines, half as opaque as their text */
++.chat-pending-notice {
++  position: absolute;
++  top: 100%;
++  left: 0;
++  padding-left: 2px;
++  font-size: 10px;
++  line-height: 9px;
++  color: white;
++  text-shadow: 1px 1px 0 #3f3f3f;
++  font-family: mojangles, minecraft, monospace;
++  background-color: rgba(0, 0, 0, var(--chatBackgroundOpacity, 0.5));
++}
++
++.chat-pending-notice > span {
++  opacity: calc(var(--chatTextOpacity, 1) * 0.5);
++}
++
++.chat-opened .chat-pending-notice {
++  pointer-events: auto;
++  cursor: pointer;
+ }
+ 
+ .chat-message-part {}
+diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
+index a0bd102..f0d081a 100644
+--- a/src/react/Chat.tsx
++++ b/src/react/Chat.tsx
+@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
+ import { isStringAllowed, MessageFormatPart } from '../chatUtils'
+ import { lastConnectOptions } from '../appStatus'
+ import { runAuthFlow } from '../core/authModal'
++import { CHAT_TAGS, type ChatSource, type ChatTag } from '../chatDisplay'
+ import { MessagePart } from './MessageFormatted'
+ import './Chat.css'
+ import { isIos, reactKeyForMessage } from './utils'
+@@ -18,37 +19,51 @@ export type Message = {
+   parts: MessageFormatPart[],
+   id: number
+   timestamp?: number
++  /** (Orthros) the line's source (the Chat setting hides by it), its trust tag and signature: chatDisplay.ts */
++  source?: ChatSource
++  tag?: ChatTag
++  signature?: string
+ }
+ 
++// (Orthros) a line of the closed chat as the game's (ChatComponent's time-based alpha): fully shown for 9 s from when it
++// came, then gone over 1 s, its alpha (1 - t)² (Chat.css); the open chat shows them all
++const FADE_START_MS = 9000
++const FADE_END_MS = 10_000
++
+ const MessageLine = ({ message, currentPlayerName, chatOpened }: { message: Message, currentPlayerName?: string, chatOpened?: boolean }) => {
+-  const [fadeState, setFadeState] = useState<'visible' | 'fading' | 'faded'>('visible')
++  const [mountedAt] = useState(Date.now)
++  const age = () => Date.now() - (message.timestamp ?? mountedAt)
++  const [faded, setFaded] = useState(() => age() >= FADE_END_MS)
++  // (the fade's start, set each time the chat closes: a re-render leaves a running fade where it is)
++  const fadeDelay = useMemo(() => FADE_START_MS - age(), [chatOpened])
+ 
+   useEffect(() => {
+-    if (window.debugStopChatFade) return
+-    // Start fading after 5 seconds
+-    const fadeTimeout = setTimeout(() => {
+-      setFadeState('fading')
+-    }, 5000)
+-
+-    // Remove after fade animation (3s) completes
+-    const removeTimeout = setTimeout(() => {
+-      setFadeState('faded')
+-    }, 8000)
+-
+-    // Cleanup timeouts if component unmounts
+-    return () => {
+-      clearTimeout(fadeTimeout)
+-      clearTimeout(removeTimeout)
+-    }
+-  }, []) // Empty deps array since we only want this to run once when message is added
+-
++    if (chatOpened || window.debugStopChatFade) return
++    const left = FADE_END_MS - age()
++    setFaded(left <= 0)
++    if (left <= 0) return
++    const timeout = setTimeout(() => setFaded(true), left)
++    return () => clearTimeout(timeout)
++  }, [chatOpened])
++
++  const fades = !chatOpened && !window.debugStopChatFade
+   const classes = {
+     'chat-message': true,
+-    'chat-message-fading': !chatOpened && fadeState === 'fading',
+-    'chat-message-faded': !chatOpened && fadeState === 'faded'
++    'chat-message-fading': fades && !faded,
++    'chat-message-faded': fades && faded
+   }
+-
+-  return <li className={Object.entries(classes).filter(([, val]) => val).map(([name]) => name).join(' ')} data-time={message.timestamp ? new Date(message.timestamp).toLocaleString('en-US', { hour12: false }) : undefined}>
++  const tag = message.tag && CHAT_TAGS[message.tag]
++
++  return <li
++    className={Object.entries(classes).filter(([, val]) => val).map(([name]) => name).join(' ')}
++    style={fades && !faded ? { animationDelay: `${fadeDelay}ms` } : undefined}
++    data-time={message.timestamp ? new Date(message.timestamp).toLocaleString('en-US', { hour12: false }) : undefined}
++  >
++    {tag && <MessagePart
++      className='chat-message-tag'
++      style={{ backgroundColor: tag.color }}
++      part={{ text: '', hoverEvent: { action: 'show_text', value: { translate: tag.key, fallback: tag.english } } }}
++    />}
+     {message.parts.map((msg, i) => {
+       // Check if this is a text part that might contain a mention
+       if (typeof msg.text === 'string' && currentPlayerName) {
+@@ -93,6 +108,10 @@ type Props = {
+   currentPlayerName?: string
+   spellCheckEnabled?: boolean
+   onSpellCheckEnabledChange?: (enabled: boolean) => void
++  /** (Orthros) above the open chat's lines: the game's red notice of a restricted chat */
++  restrictedNotice?: React.ReactNode
++  /** (Orthros) under the lines: the game's line of messages waiting (Chat Delay) */
++  pendingNotice?: React.ReactNode
+ }
+ 
+ export const chatInputValueGlobal = proxy({
+@@ -116,7 +135,9 @@ const ChatBase = ({
+   getPingComplete,
+   currentPlayerName,
+   spellCheckEnabled = false,
+-  onSpellCheckEnabledChange
++  onSpellCheckEnabledChange,
++  restrictedNotice,
++  pendingNotice
+ }: Props) => {
+   const playerNameValidated = useMemo(() => {
+     if (!/^[\w\d_]+$/i.test(currentPlayerName ?? '')) return ''
+@@ -519,10 +540,12 @@ const ChatBase = ({
+               />
+             </div>
+           )}
++          {opened && restrictedNotice}
+           {messages.map((m) => (
+             <MessageLine key={reactKeyForMessage(m)} message={m} currentPlayerName={playerNameValidated} chatOpened={opened} />
+           ))}
+         </div> || undefined}
++        {pendingNotice}
+       </div>
+ 
+       <div className={`chat-wrapper chat-input-wrapper ${usingTouch ? 'input-mobile' : ''}`} hidden={!opened}>
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index c8e696f..729e3ea 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -3,12 +3,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import { formatMessage, isStringAllowed } from '../chatUtils'
+ import { getBuiltinCommandsList, tryHandleBuiltinCommand } from '../builtinCommands'
+-import { gameAdditionalState, hideCurrentModal, miscUiState } from '../globalState'
++import { gameAdditionalState, hideCurrentModal, miscUiState, openOptionsMenu } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { viewerVersionState } from '../viewerConnector'
+ import { lastConnectOptions } from '../appStatus'
+ import { createLoginPromptDebouncer, detectLoginPrompt, isLoginMonitorActive, monitorLoginAttempt, runAuthFlow } from '../core/authModal'
+ import { displayClientChat } from '../botUtils'
++import {
++  ChatDelayQueue, DELETED_MESSAGE, DELETE_AFTER_MS, chatAccepts, chatInputRestriction, chatMessageKind, chatRestrictedNotice, chatShows,
++  hiddenMessageSignature, showUnverifiedChatNotice, trackChatSignatures
++} from '../chatDisplay'
+ import Chat, { Message } from './Chat'
+ import { useIsModalActive } from './utilsApp'
+ import { findServerPassword, getServerIndex, saveServerPassword } from './serversStorage'
+@@ -16,6 +20,7 @@ import { showAutoFillLoginModal } from './AutoFillLoginModal'
+ import { showOptionsModal } from './SelectOption'
+ import { withInjectableUi } from './extendableSystem'
+ import { useTypingIndicatorText } from './useTypingIndicatorText'
++import MessageFormattedString from './MessageFormattedString'
+ 
+ const TypingIndicatorOverlay = () => {
+   const typingIndicatorText = useTypingIndicatorText()
+@@ -52,9 +57,7 @@ const ChatProviderBase = () => {
+   } = useSnapshot(miscUiState)
+   const {
+     chatSelect,
+-    messagesLimit,
+-    chatOpacity,
+-    chatOpacityOpened,
++    chatVisibility,
+     chatVanillaRestrictions,
+     debugChatScroll,
+     chatPingExtension,
+@@ -65,13 +68,51 @@ const ChatProviderBase = () => {
+   const { forwardChat } = useSnapshot(viewerVersionState)
+   const { viewerConnection } = useSnapshot(gameAdditionalState)
+ 
++  // (Orthros) the game's chat rules (chatDisplay.ts): Chat Delay's queue, signatures for deletions, the trust notice
++  const [pendingLines, setPendingLines] = useState(0)
++  const chatQueue = useMemo(() => new ChatDelayQueue(setPendingLines), [])
++  const messagesRef = useRef(messages)
++  messagesRef.current = messages
++  const signaturesRef = useRef<ReturnType<typeof trackChatSignatures>>()
++
++  useEffect(() => {
++    showUnverifiedChatNotice()
++    signaturesRef.current = trackChatSignatures(bot._client)
++    // (a signed message the server deletes: out of the queue, else its line becomes the deleted marker, never before 3 s)
++    const deleteMessage = (signature: string) => {
++      const message = messagesRef.current.find(m => m.signature === signature)
++      if (!message) return
++      const wait = (message.timestamp ?? 0) + DELETE_AFTER_MS - Date.now()
++      if (wait > 0) {
++        setTimeout(() => deleteMessage(signature), wait)
++        return
++      }
++      setMessages(m => m.map(line => (line.signature === signature ? { ...line, parts: formatMessage(DELETED_MESSAGE), source: 'systemServer', tag: 'system', signature: undefined } : line)))
++    }
++    const onHideMessage = (packet) => {
++      const signature = hiddenMessageSignature(bot._client, packet)
++      if (signature && !chatQueue.remove(signature)) deleteMessage(signature)
++    }
++    bot._client.on('hide_message', onHideMessage)
++    return () => {
++      bot._client.removeListener('hide_message', onHideMessage)
++      signaturesRef.current?.dispose()
++      chatQueue.dispose()
++    }
++  }, [])
++
+   useEffect(() => {
+-    bot.addListener('message', (jsonMsg, position) => {
++    // (mineflayer's message event: a player's sender UUID and whether its signature checked out, after the position)
++    bot.addListener('message', (jsonMsg, position, sender?: string | null, verified?: boolean) => {
+       if (position === 'game_info') return // ignore action bar messages, they are handled by the TitleProvider
+-      if (jsonMsg['unsigned']) {
++      const kind = chatMessageKind(position, sender, verified, () => jsonMsg.toString())
++      const signature = kind.source === 'player' ? signaturesRef.current?.take() : undefined
++      // (Only Show Secure Chat shows a message's signed content alone, as the game)
++      if (jsonMsg['unsigned'] && !options.onlyShowSecureChat) {
+         jsonMsg = jsonMsg['unsigned']
+       }
+-      const parts = formatMessage(jsonMsg)
++      // (Colors off: the § codes of chat lines dropped, as the game)
++      const parts = formatMessage(jsonMsg, undefined, { stripLegacyCodes: !options.chatColors })
+       const messageText = parts.map(part => part.text).join('')
+ 
+       // Auto-fill login/register prompt detection (issue #527)
+@@ -143,19 +184,34 @@ const ChatProviderBase = () => {
+         lastPingTime.current = 0
+       }
+ 
+-      setMessages(m => {
+-        lastMessageId.current++
+-        const newMessage: Message = {
+-          parts,
+-          id: lastMessageId.current,
+-          timestamp: Date.now()
+-        }
++      // (Orthros) a line the Chat setting (or Only Show Secure Chat) keeps out is dropped, as the game; a player's waits
++      // its turn while Chat Delay is set; it is timed from when it shows
++      const show = () => {
++        if (!chatAccepts(kind)) return false
++        const timestamp = Date.now()
++        setMessages(m => {
++          lastMessageId.current++
++          const newMessage: Message = {
++            parts,
++            id: lastMessageId.current,
++            timestamp,
++            ...kind,
++            signature
++          }
+ 
+-        return [...m, newMessage].slice(-messagesLimit)
+-      })
++          return [...m, newMessage].slice(-Math.max(1, options.messagesLimit))
++        })
++        return true
++      }
++      if (kind.source === 'player') chatQueue.handle(show, signature)
++      else show()
+     })
+   }, [])
+ 
++  const restricted = chatRestrictedNotice()
++  // (the lines the Chat setting shows now: changing it hides or shows again the ones already there, as the game)
++  const shownMessages = useMemo(() => messages.filter(m => chatShows(m.source)), [messages, chatVisibility])
++
+   const disabledReason = disconnectedCleanup ? 'You have been disconnected from the server on ' + new Date(disconnectedCleanup.date).toLocaleString() : undefined
+ 
+   return <>
+@@ -165,8 +221,18 @@ const ChatProviderBase = () => {
+       debugChatScroll={debugChatScroll}
+       allowSelection={chatSelect}
+       usingTouch={!!usingTouch}
+-      opacity={(isChatActive ? chatOpacityOpened : chatOpacity) / 100}
+-      messages={messages}
++      messages={shownMessages}
++      restrictedNotice={restricted && <div className='chat-restricted-notice' onClick={() => openOptionsMenu('interface')}>
++        <MessageFormattedString message={{ text: restricted, color: 'red' }} />
++      </div>}
++      pendingNotice={pendingLines > 0 && <div className='chat-pending-notice' onClick={() => chatQueue.next()}>
++        <span><MessageFormattedString message={{
++          translate: 'chat.queue',
++          fallback: '[+%s pending line(s)]',
++          with: [String(pendingLines)],
++          hover_event: { action: 'show_text', value: { translate: 'chat.queue.tooltip', fallback: 'Click to display next message' } }
++        }} /></span>
++      </div>}
+       opened={isChatActive}
+       placeholder={forwardChat || !viewerConnection ? undefined : 'Chat forwarding is not enabled in the plugin settings'}
+       inputDisabled={disabledReason}
+@@ -185,6 +251,12 @@ const ChatProviderBase = () => {
+           lastPingTime.current = Date.now()
+         }
+ 
++        // (Orthros) Commands Only lets no chat message out, Hidden no command either: the game sends nothing then
++        const restriction = chatInputRestriction(message)
++        if (restriction) {
++          displayClientChat({ text: restriction, color: 'red' })
++          return
++        }
+         const builtinHandled = tryHandleBuiltinCommand(message)
+         if (getServerIndex() !== undefined && (message.startsWith('/login') || message.startsWith('/register'))) {
+           const password = message.split(' ')[1]
+diff --git a/src/react/MessageFormatted.tsx b/src/react/MessageFormatted.tsx
+index aed68e0..19f6eee 100644
+--- a/src/react/MessageFormatted.tsx
++++ b/src/react/MessageFormatted.tsx
+@@ -2,6 +2,7 @@ import { ComponentProps, CSSProperties, MouseEvent, ReactNode, useEffect, useMem
+ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { isAllowedChatCharacter, MessageClickEvent, MessageFormatOptions, MessageFormatPart, translateText } from '../chatUtils'
+ import { lastConnectOptions } from '../appStatus'
++import { options } from '../optionsStorage'
+ import { runAuthFlow } from '../core/authModal'
+ import { chatInputValueGlobal } from './Chat'
+ import './MessageFormatted.css'
+@@ -75,9 +76,16 @@ const runCommand = async (value: string) => {
+   bot.chat(`/${command}`)
+ }
+ 
+-/** open_url: only http(s), after vanilla's confirmation (ConfirmLinkScreen: open, copy, or not) */
++/**
++ * open_url: only http(s), after vanilla's confirmation (ConfirmLinkScreen: open, copy, or not); nothing with the Chat
++ * Settings' Web Links off, at once with Prompt on Links off (Screen#clickUrlAction)
++ */
+ const openUrl = async (url: string) => {
+-  if (!/^https?:\/\//i.test(url)) return
++  if (!/^https?:\/\//i.test(url) || !options.chatLinks) return
++  if (!options.chatLinksPrompt) {
++    openURL(url)
++    return
++  }
+   const open = tr('gui.yes')
+   const copy = tr('chat.copy')
+   const answer = await showOptionsModal(tr('chat.link.confirm'), [open, copy], {
+diff --git a/src/react/Title.css b/src/react/Title.css
+index 026361c..b6cf7b9 100644
+--- a/src/react/Title.css
++++ b/src/react/Title.css
+@@ -6,37 +6,48 @@
+     white-space: nowrap;
+ }
+ 
++/* (Orthros) where vanilla draws them (26.1's Gui), in GUI pixels: the text's 10px is the game's size (a pixel of its font
++   a GUI pixel), and the font's box puts a capital's top 0.2em under the line's top (ascent 0.9em, descent 0.2em, capitals
++   0.7em high) - so each box starts that much above the text's top in the game */
++
++/* the title, four times the text's size, its top 40 above the centre */
+ .message-title {
+     position: fixed;
+-    top: 50%;
++    top: calc(50% - 48px);
+     left: 0;
+-    transform: translateY(calc(-100% - 5px));
+     right: 0;
+     color: white;
+     text-align: center;
+-    font-size: 2rem;
++    font-size: 40px;
++    line-height: 44px;
++    font-weight: normal;
+     margin: 0px;
+-    padding-bottom: 0px;
++    padding: 0px;
+ }
+ 
++/* the subtitle, twice the text's size, its top 10 below the centre */
+ .message-subtitle {
+     position: fixed;
+-    top: 50%;
++    top: calc(50% + 6px);
+     left: 0;
+-    transform: translateY(10px);
+     right: 0;
+     text-align: center;
+     color: white;
+-    font-size: 1rem;
++    font-size: 20px;
++    line-height: 22px;
++    font-weight: normal;
+     margin: 0px;
+     padding: 0px;
+ }
+ 
++/* the action bar, at the text's size, its top 72 above the screen's bottom */
+ .message-action-bar {
+     position: fixed;
+-    bottom: calc(var(--safe-area-inset-bottom)  + 60px);
++    bottom: calc(var(--hud-bottom-raw, 0px) / var(--guiScale, 1) + 63px);
+     left: 0;
+     right: 0;
+-    font-size: 0.7rem;
++    color: white;
++    font-size: 10px;
++    line-height: 11px;
+     text-align: center;
+ }
+diff --git a/src/react/Title.stories.tsx b/src/react/Title.stories.tsx
+index 5e30d7a..2a5ad6e 100644
+--- a/src/react/Title.stories.tsx
++++ b/src/react/Title.stories.tsx
+@@ -11,21 +11,21 @@ type Story = StoryObj<typeof Title>
+ 
+ export const Primary: Story = {
+   args: {
+-    openTitle: false,
+-    openActionBar: false,
+     title: {
+       text: 'New title',
+     },
+     subtitle: {
+       text: 'Subtitle'
+     },
+-    actionBar: {
++    overlay: {
+       text: 'Action bar text'
+     },
+-    transitionTimes: {
+-      fadeIn: 500,
+-      stay: 3500,
+-      fadeOut: 1000
+-    }
++    times: {
++      fadeIn: 10,
++      stay: 70,
++      fadeOut: 20
++    },
++    titleShownAt: 0,
++    overlayShownAt: 0
+   }
+ }
+diff --git a/src/react/Title.tsx b/src/react/Title.tsx
+index eca86f9..54bca47 100644
+--- a/src/react/Title.tsx
++++ b/src/react/Title.tsx
+@@ -1,85 +1,143 @@
+-import { useState, useEffect } from 'react'
+-import { motion, AnimatePresence } from 'framer-motion'
++import { useLayoutEffect, useRef, useState } from 'react'
+ import MessageFormattedString from './MessageFormattedString'
+ import './Title.css'
+ import { withInjectableUi } from './extendableSystem'
+ 
+-export type AnimationTimes = {
++/** a title's times, in game ticks (vanilla's Gui.setTimes) */
++export type TitleTimes = {
+   fadeIn: number,
+   stay: number,
+   fadeOut: number
+ }
+ 
++type Text = string | Record<string, any>
++
+ type TitleProps = {
+-  title: string | Record<string, any>,
+-  subtitle: string | Record<string, any>,
+-  actionBar: string | Record<string, any>,
+-  /** (Orthros) the action bar's colour now, when it cycles (a jukebox's "Now Playing") */
+-  actionBarColor?: string,
+-  transitionTimes: AnimationTimes,
+-  openTitle: boolean,
+-  openActionBar: boolean
++  /** the title on screen, null when none (the subtitle shows only with it) */
++  title: Text | null,
++  subtitle: Text | null,
++  times: TitleTimes,
++  /** when the title (re)started: performance.now() */
++  titleShownAt: number,
++  /** the action bar's message (vanilla's overlay message), null when none */
++  overlay: Text | null,
++  /** its colour cycling through the hues (vanilla's "Now Playing") */
++  overlayAnimate?: boolean,
++  overlayShownAt: number,
++  /** the title's time is over (its shownAt): it is gone, the subtitle with it */
++  onTitleEnd?: (shownAt: number) => void,
++  onOverlayEnd?: (shownAt: number) => void,
+ }
+ 
++const TICK_MS = 50
++/** the action bar: 60 ticks, the last 20 fading (Gui.setOverlayMessage, renderOverlayMessage) */
++const OVERLAY_MS = 60 * TICK_MS
++const OVERLAY_FADE_MS = 20 * TICK_MS
++
++/**
++ * The title's alpha `elapsed` ms after it started, as vanilla's Gui.renderTitle: rising linearly over fadeIn, then full,
++ * then falling linearly over fadeOut; undefined once its fadeIn + stay + fadeOut are over. A time of 0 is no fade.
++ */
++export const titleAlpha = (times: TitleTimes, elapsed: number) => {
++  const fadeIn = Math.max(0, times.fadeIn) * TICK_MS
++  const stay = Math.max(0, times.stay) * TICK_MS
++  const fadeOut = Math.max(0, times.fadeOut) * TICK_MS
++  const left = fadeIn + stay + fadeOut - elapsed
++  if (left <= 0) return undefined
++  let alpha = 1
++  if (left > fadeOut + stay) alpha = elapsed / fadeIn
++  if (left <= fadeOut) alpha = left / fadeOut
++  return Math.min(1, Math.max(0, alpha))
++}
++
++/** the action bar's alpha: full at once, then falling linearly over its last second; undefined once it is over */
++export const overlayAlpha = (elapsed: number) => {
++  const left = OVERLAY_MS - elapsed
++  if (left <= 0) return undefined
++  return Math.min(1, left / OVERLAY_FADE_MS)
++}
++
++/** the animated action bar's colour: vanilla's Mth.hsvToArgb(ticks left / 50, 0.7, 0.6) */
++export const overlayColor = (elapsed: number) => {
++  const hue = (OVERLAY_MS - elapsed) / TICK_MS / 50
++  const saturation = 0.7
++  const value = 0.6
++  const sector = Math.trunc(hue * 6) % 6
++  const f = hue * 6 - sector
++  const p = value * (1 - saturation)
++  const q = value * (1 - f * saturation)
++  const t = value * (1 - (1 - f) * saturation)
++  const [r, g, b] = [[value, t, p], [q, value, p], [p, value, t], [p, q, value], [t, p, value], [value, p, q]][Math.max(0, sector)]
++  const byte = (c: number) => Math.min(255, Math.max(0, Math.trunc(c * 255))).toString(16).padStart(2, '0')
++  return `#${byte(r)}${byte(g)}${byte(b)}`.toUpperCase()
++}
++
++/**
++ * Titles and the action bar as vanilla draws them (26.1's Gui): the title four times the text's size above the centre,
++ * the subtitle twice below it, the action bar at the text's size above the hotbar; their alpha follows the times every
++ * frame (no re-render), and each is gone when its time is over.
++ */
+ const TitleBase = ({
+   title,
+   subtitle,
+-  actionBar,
+-  actionBarColor,
+-  transitionTimes,
+-  openTitle = false,
+-  openActionBar = false
++  times,
++  titleShownAt,
++  overlay,
++  overlayAnimate = false,
++  overlayShownAt,
++  onTitleEnd,
++  onOverlayEnd,
+ }: TitleProps) => {
+-  const [mounted, setMounted] = useState(false)
+-
+-  const defaultFadeIn = 0.5
+-  const defaultFadeOut = 1
++  const titleBox = useRef<HTMLDivElement>(null)
++  const overlayBox = useRef<HTMLDivElement>(null)
++  const latest = useRef({ times, titleShownAt, overlayShownAt, overlayAnimate, onTitleEnd, onOverlayEnd })
++  latest.current = { times, titleShownAt, overlayShownAt, overlayAnimate, onTitleEnd, onOverlayEnd }
++  const showsTitle = title !== null
++  const showsOverlay = overlay !== null
++  // (the animated action bar's colour, the one its text without a colour of its own takes)
++  const [tint, setTint] = useState<string>()
+ 
+-  useEffect(() => {
+-    if (!mounted && (openTitle || openActionBar)) {
+-      setMounted(true)
++  useLayoutEffect(() => {
++    if (!showsTitle && !showsOverlay) return
++    let frame = 0
++    const draw = () => {
++      const now = performance.now()
++      const state = latest.current
++      if (showsTitle && titleBox.current) {
++        const alpha = titleAlpha(state.times, now - state.titleShownAt)
++        if (alpha === undefined) state.onTitleEnd?.(state.titleShownAt)
++        titleBox.current.style.opacity = String(alpha ?? 0)
++      }
++      if (showsOverlay && overlayBox.current) {
++        const elapsed = now - state.overlayShownAt
++        const alpha = overlayAlpha(elapsed)
++        if (alpha === undefined) state.onOverlayEnd?.(state.overlayShownAt)
++        overlayBox.current.style.opacity = String(alpha ?? 0)
++        setTint(state.overlayAnimate && alpha !== undefined ? overlayColor(elapsed) : undefined)
++      }
++      frame = requestAnimationFrame(draw)
+     }
+-  }, [openTitle, openActionBar])
++    draw()
++    return () => cancelAnimationFrame(frame)
++  }, [showsTitle, showsOverlay])
+ 
+   return (
+     <div className='title-container'>
+-      <AnimatePresence>
+-        {openTitle && (
+-          <motion.div
+-            initial={{ opacity: 0 }}
+-            animate={{ opacity: 1 }}
+-            exit={{ opacity: 0 }}
+-            transition={{
+-              duration: transitionTimes?.fadeIn ? transitionTimes.fadeIn / 1000 : defaultFadeIn,
+-              exit: { duration: transitionTimes?.fadeOut ? transitionTimes.fadeOut / 1000 : defaultFadeOut }
+-            }}
+-          >
+-            <h1 className='message-title'>
+-              <MessageFormattedString message={title} />
+-            </h1>
+-            <h4 className='message-subtitle'>
+-              <MessageFormattedString message={subtitle} />
+-            </h4>
+-          </motion.div>
+-        )}
+-      </AnimatePresence>
+-      <AnimatePresence>
+-        {openActionBar && (
+-          <motion.div
+-            initial={{ opacity: 0 }}
+-            animate={{ opacity: 1 }}
+-            exit={{ opacity: 0 }}
+-            transition={{
+-              duration: transitionTimes?.fadeIn ? transitionTimes.fadeIn / 1000 : defaultFadeIn,
+-              exit: { duration: transitionTimes?.fadeOut ? transitionTimes.fadeOut / 1000 : defaultFadeOut }
+-            }}
+-          >
+-            <div className='message-action-bar'>
+-              <MessageFormattedString message={actionBarColor && typeof actionBar === 'object' ? { ...actionBar, color: actionBarColor } : actionBar} />
+-            </div>
+-          </motion.div>
+-        )}
+-      </AnimatePresence>
++      {title !== null && (
++        <div ref={titleBox} style={{ opacity: 0 }}>
++          <h1 className='message-title'>
++            <MessageFormattedString message={title} />
++          </h1>
++          {subtitle !== null && <h4 className='message-subtitle'>
++            <MessageFormattedString message={subtitle} />
++          </h4>}
++        </div>
++      )}
++      {overlay !== null && (
++        <div ref={overlayBox} className='message-action-bar'>
++          <MessageFormattedString message={tint ? { text: '', color: tint, extra: [overlay] } : overlay} />
++        </div>
++      )}
+     </div>
+   )
+ }
+diff --git a/src/react/TitleProvider.tsx b/src/react/TitleProvider.tsx
+index a355ae3..474c063 100644
+--- a/src/react/TitleProvider.tsx
++++ b/src/react/TitleProvider.tsx
+@@ -1,21 +1,21 @@
+-import { useEffect, useMemo, useRef, useState } from 'react'
++import { useEffect, useState } from 'react'
+ import mojangson from 'mojangson'
+ import nbt from 'prismarine-nbt'
+ import type { ClientOnMap } from '../generatedServerPackets'
+-import { overlayMessageColor } from './overlayMessageColor'
+ import Title from './Title'
+-import type { AnimationTimes } from './Title'
++import type { TitleTimes } from './Title'
+ 
++type Text = string | Record<string, any>
+ 
+-const defaultText: Record<string, any> = { 'text': '' }
+-const defaultTimings: AnimationTimes = { fadeIn: 500, stay: 3500, fadeOut: 1000 }
++// (Orthros) titles and the action bar as vanilla's Gui (26.1): a title shows for fadeIn + stay + fadeOut from its title
++// packet (a subtitle alone waits for one, and goes with it); the times (10, 70 and 20 ticks by default) change only by
++// the server's times or a reset, a title on screen starting again; clearing the titles never touches the action bar.
++// The action bar (the action bar packet, an overlay system message) is its own: 3 s from each message, full at once,
++// its last second fading.
++const defaultTimes: TitleTimes = { fadeIn: 10, stay: 70, fadeOut: 20 }
+ 
+-const ticksToMs = (ticks: AnimationTimes) => {
+-  ticks.fadeIn *= 50
+-  ticks.stay *= 50
+-  ticks.fadeOut *= 50
+-  return ticks
+-}
++type TitleState = { title: Text | null, subtitle: Text | null, times: TitleTimes, shownAt: number }
++type OverlayState = { text: Text | null, animate: boolean, shownAt: number }
+ 
+ const getComponent = (input: string | any) => {
+   if (typeof input === 'string') {
+@@ -32,75 +32,67 @@ const getComponent = (input: string | any) => {
+ }
+ 
+ export default () => {
+-  const [title, setTitle] = useState<string | Record<string, any>>(defaultText)
+-  const [subtitle, setSubtitle] = useState<string | Record<string, any>>(defaultText)
+-  const [actionBar, setActionBar] = useState<string | Record<string, any>>(defaultText)
+-  const [animTimes, setAnimTimes] = useState<AnimationTimes>(defaultTimings)
+-  const [openTitle, setOpenTitle] = useState(false)
+-  const [openActionBar, setOpenActionBar] = useState(false)
+-  // (Orthros: a jukebox's "Now Playing" in cycling colours, as Gui draws it — for that message only, the next replaces it)
+-  const [colorCycle, setColorCycle] = useState<{ message: unknown, color: string }>()
+-  const colorTimer = useRef<ReturnType<typeof setInterval>>()
+-  const cycleActionBarColor = (message: unknown) => {
+-    clearInterval(colorTimer.current)
+-    setColorCycle(undefined)
+-    if (message === undefined) return
+-    const start = performance.now()
+-    const step = () => {
+-      // (the overlay's ticks left, 60 to 0)
+-      const t = 60 - (performance.now() - start) / 50
+-      if (t <= 0) return clearInterval(colorTimer.current)
+-      setColorCycle({ message, color: overlayMessageColor(t) })
++  const [titleState, setTitleState] = useState<TitleState>({ title: null, subtitle: null, times: defaultTimes, shownAt: 0 })
++  const [overlay, setOverlay] = useState<OverlayState>({ text: null, animate: false, shownAt: 0 })
++
++  useEffect(() => {
++    // (Gui.setTitle) shown from now: the packet's time, not the render's (an updater runs at the next render)
++    const setTitle = (title: Text) => {
++      const now = performance.now()
++      setTitleState(s => ({ ...s, title, shownAt: now }))
++    }
++    // (Gui.setSubtitle) shown with the title, now if one is on screen
++    const setSubtitle = (subtitle: Text) => setTitleState(s => ({ ...s, subtitle }))
++    // (Gui.setTimes) a negative time keeps the one before; a title on screen starts again with them
++    const setTimes = (fadeIn: number, stay: number, fadeOut: number) => {
++      const now = performance.now()
++      setTitleState(s => ({
++        ...s,
++        times: { fadeIn: fadeIn >= 0 ? fadeIn : s.times.fadeIn, stay: stay >= 0 ? stay : s.times.stay, fadeOut: fadeOut >= 0 ? fadeOut : s.times.fadeOut },
++        shownAt: s.title === null ? s.shownAt : now,
++      }))
++    }
++    // (Gui.clearTitles, resetTitleTimes) gone at once
++    const clearTitles = (reset: boolean) => setTitleState(s => ({ title: null, subtitle: null, times: reset ? defaultTimes : s.times, shownAt: 0 }))
++    // (Gui.setOverlayMessage) `animate`: its colour cycles (vanilla's "Now Playing")
++    const setOverlayMessage = (text: Text, animate = false) => setOverlay({ text, animate, shownAt: performance.now() })
++    // (each listener taken off when the titles go: a game's interface may be mounted again)
++    const listeners: Array<[any, string, (...args: any[]) => void]> = []
++    const on = (emitter: any, event: string, listener: (...args: any[]) => void) => {
++      emitter.on(event, listener)
++      listeners.push([emitter, event, listener])
+     }
+-    step()
+-    colorTimer.current = setInterval(step, 50)
+-  }
+-  useEffect(() => () => clearInterval(colorTimer.current), [])
+ 
+-  useMemo(() => {
+     // todo move to mineflayer
+-    bot._client.on('set_title_text', (packet) => {
++    on(bot._client, 'set_title_text', (packet) => {
+       setTitle(getComponent(packet.text))
+-      setOpenTitle(true)
+     })
+-    bot._client.on('set_title_subtitle', (packet) => {
++    on(bot._client, 'set_title_subtitle', (packet) => {
+       setSubtitle(getComponent(packet.text))
+     })
+-    bot._client.on('action_bar', (packet) => {
+-      setActionBar(getComponent(packet.text))
+-      setOpenActionBar(true)
++    on(bot._client, 'action_bar', (packet) => {
++      setOverlayMessage(getComponent(packet.text))
+     })
+-    bot._client.on('set_title_time', (packet) => {
+-      setAnimTimes(ticksToMs(packet))
++    on(bot._client, 'set_title_time', (packet) => {
++      setTimes(packet.fadeIn, packet.stay, packet.fadeOut)
+     })
+-    bot._client.on('clear_titles', (mes) => {
+-      setOpenTitle(false)
+-      setOpenActionBar(false)
+-      if (mes.reset) {
+-        setTitle(defaultText)
+-        setSubtitle(defaultText)
+-        setActionBar(defaultText)
+-        setAnimTimes(defaultTimings)
+-      }
++    on(bot._client, 'clear_titles', (mes) => {
++      clearTitles(!!mes.reset)
+     })
+ 
+-
+-    bot.on('actionBar', (packet, cycleColor?: boolean) => {
+-      setAnimTimes({ fadeIn: 0, stay: 2000, fadeOut: 1000 })
+-      setActionBar(packet)
+-      setOpenActionBar(true)
+-      cycleActionBarColor(cycleColor === true ? packet : undefined)
++    // (an overlay system message — mineflayer's second argument is null —; true there: the colour cycles, as the game's
++    // "Now Playing" of a jukebox)
++    on(bot, 'actionBar', (message: Text, animate?: unknown) => {
++      setOverlayMessage(message, animate === true)
+     })
+     // (vanilla's hint when the player gets on a mount, ClientPacketListener#handleSetEntityPassengersPacket: the key to
+     // get off in the action bar)
+-    bot.on('mount', () => {
+-      setAnimTimes({ fadeIn: 0, stay: 2000, fadeOut: 1000 })
+-      setActionBar({ translate: 'mount.onboard', with: [{ keybind: 'key.sneak' }] })
+-      setOpenActionBar(true)
++    on(bot, 'mount', () => {
++      setOverlayMessage({ translate: 'mount.onboard', with: [{ keybind: 'key.sneak' }] })
+     })
+ 
+     // before 1.17
+-    bot._client.on('title', (packet: ClientOnMap['title'] | string) => {
++    on(bot._client, 'title', (packet: ClientOnMap['title'] | string) => {
+       let mes: ClientOnMap['title']
+       if (typeof packet === 'string') {
+         mes = JSON.parse(packet)
+@@ -110,76 +102,39 @@ export default () => {
+       switch (mes.action) {
+         case 0:
+           setTitle(JSON.parse(mes.text))
+-          setOpenTitle(true)
+           break
+         case 1:
+           setSubtitle(JSON.parse(mes.text))
+           break
+         case 2:
+-          setActionBar(JSON.parse(mes.text))
+-          setOpenActionBar(true)
++          setOverlayMessage(JSON.parse(mes.text))
+           break
+         case 3:
+-          setAnimTimes(ticksToMs({ fadeIn: mes.fadeIn, stay: mes.stay, fadeOut: mes.fadeOut }))
++          setTimes(mes.fadeIn, mes.stay, mes.fadeOut)
+           break
+         case 4:
+-          setOpenTitle(false)
+-          setOpenActionBar(false)
++          clearTitles(false)
+           break
+         case 5:
+-          setOpenTitle(false)
+-          setOpenActionBar(false)
+-          setTitle(defaultText)
+-          setSubtitle(defaultText)
+-          setActionBar(defaultText)
+-          setAnimTimes(defaultTimings)
++          clearTitles(true)
+           break
+       }
+     })
+-  }, [])
+-
+-  useEffect(() => {
+-    const id = setTimeout(() => {
+-      setOpenTitle(false)
+-    }, animTimes.stay) // only initial stay time is used for title
+-
+     return () => {
+-      clearTimeout(id)
++      for (const [emitter, event, listener] of listeners) emitter.removeListener(event, listener)
+     }
+-  }, [title, subtitle])
+-
+-  useEffect(() => {
+-    let id: any = null
+-    if (!openTitle) {
+-      id = setTimeout(() => {
+-        setSubtitle(defaultText)
+-      }, animTimes.fadeOut)
+-    }
+-
+-    return () => {
+-      if (id) {
+-        clearTimeout(id)
+-      }
+-    }
+-  }, [openTitle])
+-
+-  useEffect(() => {
+-    const id = setTimeout(() => {
+-      setOpenActionBar(false)
+-    }, animTimes.stay)
+-
+-    return () => {
+-      clearTimeout(id)
+-    }
+-  }, [actionBar])
++  }, [])
+ 
+   return <Title
+-    title={title}
+-    subtitle={subtitle}
+-    actionBar={actionBar}
+-    actionBarColor={colorCycle?.message === actionBar ? colorCycle.color : undefined}
+-    transitionTimes={animTimes}
+-    openTitle={openTitle}
+-    openActionBar={openActionBar}
++    title={titleState.title}
++    subtitle={titleState.subtitle}
++    times={titleState.times}
++    titleShownAt={titleState.shownAt}
++    overlay={overlay.text}
++    overlayAnimate={overlay.animate}
++    overlayShownAt={overlay.shownAt}
++    // (Gui.tick: the title's time over, the title and subtitle are gone)
++    onTitleEnd={(shownAt) => setTitleState(s => (s.shownAt === shownAt && s.title !== null ? { ...s, title: null, subtitle: null } : s))}
++    onOverlayEnd={(shownAt) => setOverlay(s => (s.shownAt === shownAt && s.text !== null ? { ...s, text: null } : s))}
+   />
+ }
+diff --git a/src/react/overlayMessageColor.ts b/src/react/overlayMessageColor.ts
+deleted file mode 100644
+index 03d7ccc..0000000
+--- a/src/react/overlayMessageColor.ts
++++ /dev/null
+@@ -1,16 +0,0 @@
+-/**
+- * (Orthros) The colour of an animated overlay message (a jukebox's "Now Playing") t ticks before it goes, 60 to 0:
+- * Gui's Mth.hsvToArgb(t / 50, 0.7, 0.6), as #rrggbb
+- */
+-export const overlayMessageColor = (t: number) => {
+-  const hue = t / 50
+-  const saturation = 0.7
+-  const value = 0.6
+-  const sector = Math.trunc(hue * 6) % 6
+-  const f = hue * 6 - Math.trunc(hue * 6)
+-  const p = value * (1 - saturation)
+-  const q = value * (1 - f * saturation)
+-  const u = value * (1 - (1 - f) * saturation)
+-  const rgb = [[value, u, p], [q, value, p], [p, value, u], [p, q, value], [u, p, value], [value, p, q]][sector]
+-  return '#' + rgb.map(c => Math.min(255, Math.max(0, Math.trunc(c * 255))).toString(16).padStart(2, '0')).join('')
+-}
+diff --git a/src/watchOptions.ts b/src/watchOptions.ts
+index 7870911..fa0271b 100644
+--- a/src/watchOptions.ts
++++ b/src/watchOptions.ts
+@@ -21,6 +21,12 @@ watchValue(options, o => {
+   document.documentElement.style.setProperty('--chatScale', `${o.chatScale / 100}`)
+   document.documentElement.style.setProperty('--chatWidth', `${o.chatWidth}px`)
+   document.documentElement.style.setProperty('--chatHeight', `${o.chatHeight}px`)
++  // (the game's chat: Unfocused Height while it is closed, the text's alpha 10-100 % — Chat Text Opacity —, the
++  // lines' background — Text Background Opacity —, and 9 px lines grown by Line Spacing)
++  document.documentElement.style.setProperty('--chatHeightUnfocused', `${o.chatHeightUnfocused}px`)
++  document.documentElement.style.setProperty('--chatTextOpacity', `${0.1 + 0.9 * Math.min(1, Math.max(0, o.chatOpacity / 100))}`)
++  document.documentElement.style.setProperty('--chatBackgroundOpacity', `${Math.min(1, Math.max(0, o.textBackgroundOpacity / 100))}`)
++  document.documentElement.style.setProperty('--chatLineHeight', `${Math.floor(9 * (1 + Math.max(0, o.chatLineSpacing) / 100))}px`)
+   // gui scale is set in scaleInterface.ts
+ })
+ const updateTouch = (o) => {

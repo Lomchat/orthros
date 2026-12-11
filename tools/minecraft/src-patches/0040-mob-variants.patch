@@ -1,0 +1,2549 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index b4a00af..4434e14 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -2750,7 +2750,7 @@ index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a
+  const getLightSectionIndex = (y: number, minY = 0) => Math.floor((y - minY) / 16) + 1
+  
+ diff --git a/src/lighting/entity/entityLightController.test.ts b/src/lighting/entity/entityLightController.test.ts
+-index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd9686d77a 100644
++index b456e6fe16951615b516ac48d1fa8690c46bee33..0f55948a5a0af621c682fbb2e7d31b30f5ae1c73 100644
+ --- a/src/lighting/entity/entityLightController.test.ts
+ +++ b/src/lighting/entity/entityLightController.test.ts
+ @@ -1,23 +1,28 @@
+@@ -2801,7 +2801,15 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      },
+      setLightingEnabled: (value: boolean) => {
+        lightingEnabled = value
+-@@ -58,7 +64,7 @@ describe('resolveEntityLightOverride', () => {
++@@ -52,13 +58,14 @@ describe('resolveEntityLightOverride', () => {
++   it('fullbrights only reliably identified glow item frames', () => {
++     expect(resolveEntityLightOverride('glow_item_frame')).toBe('fullbright')
++     expect(resolveEntityLightOverride('item_frame')).toBe('normal')
++-    expect(resolveEntityLightOverride('blaze')).toBe('normal')
+++    expect(resolveEntityLightOverride('blaze')).toBe('glow')
+++    expect(resolveEntityLightOverride('zombie')).toBe('normal')
++   })
++ })
+  
+  describe('EntityLightController', () => {
+    it('multiplies immutable base tint and is idempotent', () => {
+@@ -2810,7 +2818,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      const material = new THREE.MeshLambertMaterial({ color: 0xb5_6d_51 })
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(), material)
+      const root = new THREE.Group()
+-@@ -66,17 +72,17 @@ describe('EntityLightController', () => {
++@@ -66,17 +73,17 @@ describe('EntityLightController', () => {
+      const base = material.color.clone()
+      controller.register(root, { eyeHeight: 1.62 })
+      controller.update(root, { x: 8, y: 64, z: 8 })
+@@ -2834,7 +2842,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(), shared)
+      const root = new THREE.Group()
+      root.add(mesh)
+-@@ -84,13 +90,12 @@ describe('EntityLightController', () => {
++@@ -84,13 +91,12 @@ describe('EntityLightController', () => {
+      controller.update(root, { x: 1, y: 64, z: 1 })
+      expect(shared.color.getHex()).toBe(0xff_00_00)
+      expect(mesh.material).not.toBe(shared)
+@@ -2850,7 +2858,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      const brightMat = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
+      const darkMat = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
+      const debugMat = new THREE.MeshBasicMaterial({ color: 0x00_ff_00 })
+-@@ -107,12 +112,12 @@ describe('EntityLightController', () => {
++@@ -107,12 +113,12 @@ describe('EntityLightController', () => {
+      sample = { block: 0, sky: 0 }
+      controller.update(dark, { x: 20, y: 64, z: 20 })
+      expect(brightMat.color.r).toBeCloseTo(1, 5)
+@@ -2865,7 +2873,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      const material = new THREE.MeshBasicMaterial({ color: 0xb5_6d_51 })
+      const base = material.color.clone()
+      const root = new THREE.Group()
+-@@ -127,10 +132,10 @@ describe('EntityLightController', () => {
++@@ -127,10 +133,10 @@ describe('EntityLightController', () => {
+  
+      setLightingEnabled(true)
+      controller.update(root, { x: 8, y: 64, z: 8 })
+@@ -2880,7 +2888,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+  
+      setLightingEnabled(false)
+      controller.update(root, { x: 8, y: 64, z: 8 })
+-@@ -139,15 +144,19 @@ describe('EntityLightController', () => {
++@@ -139,15 +145,19 @@ describe('EntityLightController', () => {
+      expect(material.color.b).toBeCloseTo(base.b, 5)
+    })
+  
+@@ -2904,7 +2912,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      setLightingEnabled(false)
+      controller.update(root, { x: 8, y: 64, z: 8 })
+      expect(material.color.r).toBeCloseTo(1, 5)
+-@@ -155,7 +164,7 @@ describe('EntityLightController', () => {
++@@ -155,7 +165,7 @@ describe('EntityLightController', () => {
+  
+    it('resamples a stationary root when the column revision changes', () => {
+      let sample = { block: 1, sky: 1 }
+@@ -2913,7 +2921,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+      const material = new THREE.MeshBasicMaterial({ color: 0xff_ff_ff })
+      const root = new THREE.Group()
+      root.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
+-@@ -167,7 +176,7 @@ describe('EntityLightController', () => {
++@@ -167,7 +177,7 @@ describe('EntityLightController', () => {
+      expect(material.color.r).toBeCloseTo(1, 5)
+      bumpColumn()
+      controller.update(root, { x: 8, y: 64, z: 8 })
+@@ -2922,7 +2930,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+    })
+  
+    it('does not resample when only a distant column revision changes', () => {
+-@@ -186,21 +195,21 @@ describe('EntityLightController', () => {
++@@ -186,21 +196,21 @@ describe('EntityLightController', () => {
+    })
+  
+    it('adopts an authored material retint after invalidation', () => {
+@@ -2949,18 +2957,23 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+    })
+  
+ diff --git a/src/lighting/entity/entityLightController.ts b/src/lighting/entity/entityLightController.ts
+-index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60425b59a1 100644
++index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..a86f2774c66640f7d2a7f76e2d8a1f5154a67301 100644
+ --- a/src/lighting/entity/entityLightController.ts
+ +++ b/src/lighting/entity/entityLightController.ts
+-@@ -1,6 +1,6 @@
++@@ -1,8 +1,10 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ -import { blockEntityBrightness, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from '../../lib/blockEntityLighting'
+ +import type { Lightmap } from '../../lib/lightmap'
+  
+- export type EntityLightOverride = 'normal' | 'fullbright'
++-export type EntityLightOverride = 'normal' | 'fullbright'
+++/** fullbright: white; glow: the lightmap at full block light and the sky light where it is (the game's
+++ * getBlockLightLevel 15: blazes, magma cubes, vexes, allays, glow squids) */
+++export type EntityLightOverride = 'normal' | 'fullbright' | 'glow'
++ 
++ export type EntityLightWorldPos = { x: number; y: number; z: number }
+  
+-@@ -14,8 +14,8 @@ export type EntityLightMeta = {
++@@ -14,8 +16,8 @@ export type EntityLightMeta = {
+  
+  export type EntityLightSampler = {
+    getLight: (x: number, y: number, z: number) => { block: number; sky: number }
+@@ -2971,7 +2984,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+    getColumnRevision: (chunkX: number, chunkZ: number) => number | undefined
+    getGlobalRevision: () => number
+    lightingEnabled: () => boolean
+-@@ -33,6 +33,8 @@ type ControlledMaterial = {
++@@ -33,6 +35,8 @@ type ControlledMaterial = {
+    base: THREE.Color
+  }
+  
+@@ -2980,7 +2993,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+  type TrackedRoot = {
+    meta: EntityLightMeta
+    override: EntityLightOverride
+-@@ -42,10 +44,10 @@ type TrackedRoot = {
++@@ -42,10 +46,10 @@ type TrackedRoot = {
+    lastProbe?: { x: number; y: number; z: number }
+    lastColumnRevision?: number
+    lastGlobalRevision?: number
+@@ -2994,7 +3007,20 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+  }
+  
+  const alignColumn = (coord: number) => Math.floor(coord / 16) * 16
+-@@ -112,36 +114,21 @@ const resolveBaseColor = (material: ColorBearingMaterial, flashing: boolean): TH
++@@ -64,8 +68,11 @@ export function entityProbeBlock(worldPos: EntityLightWorldPos, eyeHeight = 0):
++   }
++ }
++ 
+++const GLOWING_ENTITIES = new Set(['blaze', 'magma_cube', 'vex', 'allay', 'glow_squid'])
+++
++ export function resolveEntityLightOverride(name?: string): EntityLightOverride {
++-  return name === 'glow_item_frame' ? 'fullbright' : 'normal'
+++  if (name === 'glow_item_frame') return 'fullbright'
+++  return name && GLOWING_ENTITIES.has(name) ? 'glow' : 'normal'
++ }
++ 
++ type Rgb = { r: number; g: number; b: number }
++@@ -112,36 +119,21 @@ const resolveBaseColor = (material: ColorBearingMaterial, flashing: boolean): TH
+    return base
+  }
+  
+@@ -3018,19 +3044,19 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+    private readonly roots = new Map<THREE.Object3D, TrackedRoot>()
+ -  private skyLevel = 1
+ -  private lightmapParams: BlockLightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS }
+--
+++  private readonly light: LightColor = { r: 1, g: 1, b: 1 }
++ 
+ -  constructor(private readonly sampler: EntityLightSampler) {
+ -    this.skyLevel = sampler.getSkyLevel()
+ -    this.lightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS, ...sampler.getLightmapParams() }
+ -  }
+-+  private readonly light: LightColor = { r: 1, g: 1, b: 1 }
+++  constructor(private readonly sampler: EntityLightSampler) {}
+  
+ -  setSkyLevel(value: number) {
+ -    this.skyLevel = value
+ -    this.refreshAll()
+ -  }
+-+  constructor(private readonly sampler: EntityLightSampler) {}
+- 
++-
+ -  setLightmapParams(params: BlockLightmapParams) {
+ -    this.lightmapParams = { ...this.lightmapParams, ...params }
+ +  /** The lightmap changed: every tracked root takes its new colour at its last probe. */
+@@ -3038,7 +3064,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+      this.refreshAll()
+    }
+  
+-@@ -226,8 +213,7 @@ export class EntityLightController {
++@@ -226,8 +218,7 @@ export class EntityLightController {
+      const probe = entityProbeBlock(worldPos, resolveEntityEyeHeight(tracked.meta))
+      const columnRevision = this.sampler.getColumnRevision(alignColumn(probe.x), alignColumn(probe.z))
+      const globalRevision = this.sampler.getGlobalRevision()
+@@ -3048,7 +3074,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+  
+      const unchanged =
+        tracked.lastProbe &&
+-@@ -236,25 +222,23 @@ export class EntityLightController {
++@@ -236,25 +227,23 @@ export class EntityLightController {
+        tracked.lastProbe.z === probe.z &&
+        tracked.lastColumnRevision === columnRevision &&
+        tracked.lastGlobalRevision === globalRevision &&
+@@ -3080,7 +3106,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+      }
+    }
+  
+-@@ -264,28 +248,27 @@ export class EntityLightController {
++@@ -264,28 +253,27 @@ export class EntityLightController {
+          tracked.lastProbe = undefined
+          continue
+        }
+@@ -3117,11 +3143,11 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+ +    if (!lightingEnabled || tracked.override === 'fullbright' || !lightmap) return FULL_LIGHT
+      const sample = this.sampler.getLight(probe.x, probe.y, probe.z)
+ -    return blockEntityBrightness(sample.block, sample.sky, this.skyLevel, this.lightmapParams)
+-+    return lightmap.sample(sample.block, sample.sky, this.light)
+++    return lightmap.sample(tracked.override === 'glow' ? 15 : sample.block, sample.sky, this.light)
+    }
+  
+    private discoverMaterials(root: THREE.Object3D, tracked: TrackedRoot, sharedMaterials?: Set<THREE.Material>) {
+-@@ -298,7 +281,8 @@ export class EntityLightController {
++@@ -298,7 +286,8 @@ export class EntityLightController {
+        const list = Array.isArray(raw) ? raw : [raw]
+        let replacedArray = false
+        const nextList = list.map((material, index) => {
+@@ -4958,7 +4984,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171bf536e48 100644
++index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b2f188920 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -4986,11 +5012,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,9 +72,29 @@ import {
++@@ -60,9 +72,30 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+ +import { VanillaEntity, endCrystalY } from './entity/vanillaEntities'
+++import { animateMobLook, applyMobLook, mobModelKey, ownsMobEquipment } from './entity/mobLook'
+ +import {
+ +  ITEM_DISPLAY_CONTEXTS,
+ +  applyDisplayTransform,
+@@ -5017,7 +5044,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+  import { IndexedData } from 'minecraft-data'
+-@@ -83,6 +115,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +116,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -5027,7 +5054,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -319,8 +354,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +355,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -5038,7 +5065,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +397,13 @@ function getEntityMesh(
++@@ -362,24 +398,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -5070,7 +5097,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +416,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +417,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -5102,7 +5129,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +451,26 @@ export class Entities {
++@@ -402,10 +452,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -5130,7 +5157,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,7 +522,13 @@ export class Entities {
++@@ -457,7 +523,13 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -5145,7 +5172,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+  
+-@@ -477,13 +548,52 @@ export class Entities {
++@@ -477,13 +549,52 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -5199,16 +5226,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      this.currentSkinUrls = {}
+      this.playerVoiceStates = {}
+  
+-@@ -620,6 +730,8 @@ export class Entities {
++@@ -620,6 +731,9 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+ +      if (!isPlayerEntity) this.animateSpecialEntity(entity, legAnimation ? (limbAnimation ??= updateHorseHeadAnimationFrame(legAnimation, dt)) : undefined, dt)
+++      if (entity.userData.mobLookState) animateMobLook(entity, (performance.now() - (entity.userData.mobLookSince ??= performance.now())) / 50)
+ +
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -665,9 +777,113 @@ export class Entities {
++@@ -665,9 +779,114 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -5298,6 +5326,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+ +        headPitch: entity.userData._vanillaHeadPitch ?? 0,
+ +        meta: entity.userData.vanillaMeta ?? {},
+ +        equipment: entity.userData.vanillaEquipment ?? [],
+++        look: entity.userData.mobLook,
+ +        paddleLeft: paddles?.leftPhase,
+ +        paddleRight: paddles?.rightPhase
+ +      })
+@@ -5322,7 +5351,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -753,7 +969,8 @@ export class Entities {
++@@ -753,7 +972,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -5332,7 +5361,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      })
+    }
+  
+-@@ -889,7 +1106,8 @@ export class Entities {
++@@ -889,7 +1109,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -5342,7 +5371,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1151,7 @@ export class Entities {
++@@ -933,9 +1154,7 @@ export class Entities {
+        return
+      }
+  
+@@ -5353,7 +5382,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1207,23 @@ export class Entities {
++@@ -991,13 +1210,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -5379,7 +5408,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1274,8 @@ export class Entities {
++@@ -1048,6 +1277,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -5388,7 +5417,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1293,14 @@ export class Entities {
++@@ -1065,14 +1296,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -5406,7 +5435,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        return
+      }
+  
+-@@ -1091,7 +1319,7 @@ export class Entities {
++@@ -1091,7 +1322,7 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -5415,7 +5444,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      const playerObject =
+        entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : (this.getPlayerObject(entityPlayerId) ?? this.playerEntity?.playerObject)
+  
+-@@ -1139,6 +1367,8 @@ export class Entities {
++@@ -1139,6 +1370,8 @@ export class Entities {
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
+@@ -5424,7 +5453,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        return {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1393,15 @@ export class Entities {
++@@ -1163,9 +1396,15 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -5441,7 +5470,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1411,15 @@ export class Entities {
++@@ -1175,12 +1414,15 @@ export class Entities {
+        }
+        result.mesh.scale.set(SCALE, SCALE, SCALE)
+  
+@@ -5458,7 +5487,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      }
+    }
+  
+-@@ -1195,7 +1434,8 @@ export class Entities {
++@@ -1195,7 +1437,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -5468,7 +5497,20 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1259,7 +1499,9 @@ export class Entities {
++@@ -1203,6 +1446,12 @@ export class Entities {
++       if (!overrides.textures) overrides.textures = []
++       overrides.textures['background'] = 'block:glow_item_frame'
++     }
+++    // (a mob drawn with the game's model of its variant or of its baby, mobLook.ts: drawn again when that changes — it
+++    // grows up, its variant comes)
+++    const mobModel = entity.delete ? undefined : mobModelKey(entity, this.mcData)
+++    if (!entity.delete && this.entities[entity.id] && this.entities[entity.id].userData.mobModelKey !== mobModel) {
+++      this.update({ ...entity, delete: true }, {})
+++    }
++     // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
++     let e = this.entities[entity.id]
++     const justAdded = !e
++@@ -1259,7 +1508,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -5479,7 +5521,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,6 +1534,9 @@ export class Entities {
++@@ -1292,6 +1543,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -5489,7 +5531,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1315,7 +1560,8 @@ export class Entities {
++@@ -1308,14 +1562,15 @@ export class Entities {
++           applyPlayerNametagTransform(nametag, playerObject)
++         }
++       } else {
++-        mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, { ...overrides, customModel: entity['customModel'] })
+++        mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, { ...overrides, customModel: entity['customModel'], mobModel })
++       }
++       if (!mesh) return
++       mesh.name = 'mesh'
+        const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
+        if (boatMeshYawOffset != null) {
+          mesh.rotation.y = boatMeshYawOffset
+@@ -5499,7 +5549,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1338,7 +1584,15 @@ export class Entities {
++@@ -1335,10 +1590,19 @@ export class Entities {
++       e = group
++       e.name = 'entity'
++       e['realName'] = entity.name
+++      e.userData.mobModelKey = mobModel
+        this.entities[entity.id] = e
+  
+        if (isPlayerModel) {
+@@ -5516,7 +5570,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,7 +1603,14 @@ export class Entities {
++@@ -1349,7 +1613,14 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -5532,7 +5586,22 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1491,7 +1752,9 @@ export class Entities {
++@@ -1378,12 +1649,8 @@ export class Entities {
++       }
++     }
++     // ---
++-    // set baby size
++-    if (meta.baby) {
++-      e.scale.set(0.5, 0.5, 0.5)
++-    } else {
++-      e.scale.set(1, 1, 1)
++-    }
+++    // its size as a baby, its variant's textures and layers, its state (mobLook.ts)
+++    applyMobLook(this, e, mesh!, entity, this.mcData)
++     // entity specific meta
++     const textDisplayMeta = getSpecificEntityMetadata('text_display', entity, this.mcData)
++     const displayTextRaw = textDisplayMeta?.text || (meta.custom_name_visible && meta.custom_name)
++@@ -1491,7 +1758,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -5543,7 +5612,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1763,7 @@ export class Entities {
++@@ -1500,9 +1769,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -5554,7 +5623,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1777,8 @@ export class Entities {
++@@ -1516,8 +1783,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -5565,7 +5634,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +1786,12 @@ export class Entities {
++@@ -1525,10 +1792,12 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -5580,7 +5649,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1808,8 @@ export class Entities {
++@@ -1545,6 +1814,8 @@ export class Entities {
+        }
+      }
+  
+@@ -5589,7 +5658,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1825,132 @@ export class Entities {
++@@ -1560,6 +1831,132 @@ export class Entities {
+      }
+    }
+  
+@@ -5722,7 +5791,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +2002,15 @@ export class Entities {
++@@ -1611,6 +2008,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -5738,7 +5807,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2121,65 @@ export class Entities {
++@@ -1721,29 +2127,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -5815,7 +5884,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2187,13 @@ export class Entities {
++@@ -1751,12 +2193,13 @@ export class Entities {
+      })
+    }
+  
+@@ -5834,7 +5903,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2203,8 @@ export class Entities {
++@@ -1766,7 +2209,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -5844,7 +5913,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2214,11 @@ export class Entities {
++@@ -1776,10 +2220,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -5858,7 +5927,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2234,6 @@ export class Entities {
++@@ -1795,12 +2240,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -5871,7 +5940,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +2258,9 @@ export class Entities {
++@@ -1825,7 +2264,9 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -5882,7 +5951,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      })
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1988,11 +2423,22 @@ export class Entities {
++@@ -1988,11 +2429,24 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -5898,6 +5967,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+ +      if (!playerObject.elytra?.visible) playerObject.cape.visible = !!playerObject.cape.map && capeShown(playerObject)
+ +    }
+ +    if (!entity.equipment) return
+++    // (a humanoid baby drawn with the game's model: its armour and held items are its model's, mobLook.ts)
+++    if (ownsMobEquipment(entityMesh)) return
+  
+      const isPlayer = entity.type === 'player'
+ -    this.addItemModel(entityMesh, isPlayer ? 'right' : 'left', entity.equipment[0], isPlayer)
+@@ -5908,7 +5979,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2451,7 @@ export class Entities {
++@@ -2005,7 +2459,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -5917,7 +5988,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2514,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2522,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -5956,7 +6027,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
+-@@ -2131,19 +2564,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2131,19 +2572,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+      }
+    }
+    if (armorMaterial === 'leather' && !overlay) {
+@@ -5982,7 +6053,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+    const group = new THREE.Object3D()
+    group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+    group.add(mesh)
+-@@ -2158,3 +2588,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++@@ -2158,3 +2596,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+      }
+    }
+  }
+@@ -5991,7 +6062,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..96ada672cd487a214401bb29855b1171
+ +const lookItem = (item: any) =>
+ +  !item || item.name || typeof item.itemId !== 'number' ? item : { ...item, name: (globalThis as any).loadedData?.items?.[item.itemId]?.name }
+ diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
+-index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c340bedeb28 100644
++index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627621ae759 100644
+ --- a/src/three/entity/EntityMesh.ts
+ +++ b/src/three/entity/EntityMesh.ts
+ @@ -18,6 +18,8 @@ import { createAnimatedObject } from './gltfAnimationUtils'
+@@ -6003,7 +6074,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+  
+  interface ElemFace {
+    dir: [number, number, number]
+-@@ -420,6 +422,11 @@ const temporaryMappings: EntityMapping[] = [
++@@ -80,6 +82,8 @@ export type CustomModelPart = {
++ export type EntityCustomModel = CustomModelPart | { parts: CustomModelPart[] }
++ 
++ interface EntityOverrides {
+++  /** The game's model it is drawn with instead (mobModels.ts). */
+++  mobModel?: string
++   textures?: Record<string, string>
++   rotation?: Record<string, { x?: number; y?: number; z?: number }>
++   customModel?: EntityCustomModel
++@@ -420,6 +424,11 @@ const temporaryMappings: EntityMapping[] = [
+    { pattern: 'skeleton_horse', target: 'horse' },
+    { pattern: 'mule', target: 'horse' },
+    { pattern: 'ocelot', target: 'cat' },
+@@ -6015,7 +6095,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+    // Regex patterns
+    { pattern: /_minecraft$/, target: 'minecraft' },
+    { pattern: /_boat$/, target: 'boat' },
+-@@ -451,6 +458,36 @@ const scaleEntity: Record<string, number> = {
++@@ -451,6 +460,36 @@ const scaleEntity: Record<string, number> = {
+    arrow: 0.0025
+  }
+  
+@@ -6052,12 +6132,13 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+  const offsetEntity: Record<string, Vec3> = {
+    zombie: new Vec3(0, 1, 0),
+    husk: new Vec3(0, 1, 0),
+-@@ -602,9 +639,20 @@ export class EntityMesh {
++@@ -602,9 +641,21 @@ export class EntityMesh {
+        return
+      }
+  
+-+    // the game's own model, where the renderer has none (vanillaEntities.ts)
+-+    const vanilla = createVanillaEntity(originalType)
+++    // the game's own model, where the renderer has none (vanillaEntities.ts), or for a mob's variant or as a baby
+++    // (mobLook.ts mobModelKey)
+++    const vanilla = createVanillaEntity(overrides.mobModel ?? originalType)
+ +    if (vanilla) {
+ +      this.mesh = vanilla.object
+ +      debugFlags.type = 'vanilla'
+@@ -6073,7 +6154,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+          zombie_horse: `textures/${version}/entity/horse/horse_zombie.png`,
+          husk: huskPng,
+          skeleton_horse: `textures/${version}/entity/horse/horse_skeleton.png`,
+-@@ -649,6 +697,7 @@ export class EntityMesh {
++@@ -649,6 +700,7 @@ export class EntityMesh {
+          }
+        })
+        if (type === 'horse') createHorseHeadRig(obj)
+@@ -6081,7 +6162,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+        this.mesh = obj
+        debugFlags.type = 'obj'
+        return
+-@@ -669,8 +718,15 @@ export class EntityMesh {
++@@ -669,8 +721,15 @@ export class EntityMesh {
+      }
+  
+      this.mesh = new THREE.Object3D()
+@@ -6098,7 +6179,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+        if (!texture) continue
+        // console.log(JSON.stringify(jsonModel, null, 2))
+        const mesh = getMesh(
+-@@ -681,7 +737,7 @@ export class EntityMesh {
++@@ -681,7 +740,7 @@ export class EntityMesh {
+          debugFlags
+        )
+        mesh.name = `geometry_${name}`
+@@ -6223,6 +6304,1478 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..9614973b355c0a22ecdfaacade7d8ad3
+  }
+  
+  const RIDEABLE_MINECART_ENTITY_NAMES = new Set([
++diff --git a/src/three/entity/mobLook.ts b/src/three/entity/mobLook.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..a2def68ae767e28ddd12ea15366ea5e510fee65b
++--- /dev/null
+++++ b/src/three/entity/mobLook.ts
++@@ -0,0 +1,980 @@
+++//@ts-nocheck
+++// A mob's look as the game draws it from its metadata (the client's src/mobVariants.ts adds what the metadata alone does
+++// not say: its variant's entry of the server's registries, whether it is angry or turning into a zombie):
+++// - its model (mobModelKey): the game's own model for the farm animals' variants and every baby that has one in 26.1
+++//   (mobModels.ts) — drawn again when it grows up or its variant changes —, else the renderer's own;
+++// - its textures (resolveLook): the variant's (cats, wolves, cows, pigs, chickens, frogs, horses and their markings,
+++//   llamas and their carpets, villagers' biome, profession and level, foxes asleep, rabbits — Toast's too —, axolotls,
+++//   parrots, pandas by their genes, mooshrooms, bees, tropical fishes' shapes, patterns and colours), the dyed collars of
+++//   tamed cats and wolves, a sheep's wool (dyed, sheared, jeb_'s rainbow), composed into one texture (mobTextures.ts);
+++// - its layers: the eyes that glow in the dark (spiders, endermen, phantoms, the dragon), a charged creeper's and a
+++//   wither's armour swirling, a salmon's size, the mushrooms on a mooshroom's back;
+++// - a humanoid baby's equipment on its own model: its armour on its armour model set's layers, its items in its hands;
+++// - its state: shaking while it freezes or turns into another mob, upside down when named Dinnerbone or Grumm, the
+++//   arrows and stingers stuck in a player.
+++import * as THREE from 'three'
+++import nbt from 'prismarine-nbt'
+++import { getMesh } from './EntityMesh'
+++import entitiesJson from './entities.json'
+++import { ARMED_BABIES, ARMOR_PIECES, MOB_MODELS } from './mobModels'
+++import { VanillaModel } from './vanillaModel'
+++import { acquireMobTexture, createRecolorableTexture, DYE_COLORS, jebWoolColor, releaseMobTexture, sheepWoolColor, type TextureLayer } from './mobTextures'
+++
+++const DEG = Math.PI / 180
+++const T = (path: string) => `textures/entity/${path}.png`
+++/** A registry's asset id (entity/cat/cat_tabby) as a texture. */
+++const asset = (id: string | undefined) => (id ? `textures/${id.replace(/^minecraft:/, '')}.png` : undefined)
+++
+++/** The entity's metadata by the names of its version's keys. */
+++export function namedMeta(entity, mcData): Record<string, any> {
+++  const keys: string[] | undefined = mcData?.entitiesByName?.[entity.name]?.metadataKeys
+++  const meta: Record<string, any> = {}
+++  if (!keys || !entity.metadata) return meta
+++  for (const [i, key] of keys.entries()) {
+++    const value = entity.metadata[i]
+++    if (value !== undefined) meta[key] = value
+++  }
+++  return meta
+++}
+++
+++const intOf = (v: unknown, fallback = 0) => (typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : typeof v === 'boolean' ? (v ? 1 : 0) : fallback)
+++
+++/** A text component's plain text (a custom name: NBT, JSON or a string), formatting codes left out. */
+++export function plainText(value: unknown): string {
+++  if (value == null) return ''
+++  let v: any = value
+++  if (typeof v === 'object' && 'type' in v && 'value' in v) {
+++    try {
+++      v = nbt.simplify(v)
+++    } catch {}
+++  }
+++  if (typeof v === 'string') {
+++    const s = v.trim()
+++    if (s.startsWith('{') || s.startsWith('[') || s.startsWith('"')) {
+++      try {
+++        v = JSON.parse(s)
+++      } catch {}
+++    }
+++  }
+++  const flat = (c: any): string => {
+++    if (c == null) return ''
+++    if (typeof c === 'string' || typeof c === 'number') return String(c)
+++    if (Array.isArray(c)) return c.map(flat).join('')
+++    return `${c.text ?? c[''] ?? c.translate ?? ''}${Array.isArray(c.extra) ? c.extra.map(flat).join('') : ''}`
+++  }
+++  return flat(v).replace(/§./g, '')
+++}
+++
+++// The game's built-in variants, in their ids' order (metadata of type int)
+++const HORSE_COATS = ['white', 'creamy', 'chestnut', 'brown', 'black', 'gray', 'darkbrown']
+++const HORSE_MARKINGS = [undefined, 'white', 'whitefield', 'whitedots', 'blackdots']
+++const LLAMAS = ['creamy', 'white', 'brown', 'gray']
+++const AXOLOTLS = ['lucy', 'wild', 'gold', 'cyan', 'blue']
+++const PARROTS = ['red_blue', 'blue', 'green', 'yellow_blue', 'grey']
+++const RABBITS: Record<number, string> = { 0: 'brown', 1: 'white', 2: 'black', 3: 'white_splotched', 4: 'gold', 5: 'salt', 99: 'caerbannog' }
+++/** Panda.Gene: name, recessive. */
+++const PANDA_GENES: Array<[string, boolean]> = [
+++  ['normal', false],
+++  ['lazy', false],
+++  ['worried', false],
+++  ['playful', false],
+++  ['brown', true],
+++  ['weak', true],
+++  ['aggressive', false]
+++]
+++const VILLAGER_TYPES = ['desert', 'jungle', 'plains', 'savanna', 'snow', 'swamp', 'taiga']
+++const PROFESSIONS = ['none', 'armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher', 'leatherworker', 'librarian', 'mason', 'nitwit', 'shepherd', 'toolsmith', 'weaponsmith']
+++const LEVELS = ['stone', 'iron', 'gold', 'emerald', 'diamond']
+++/** Their hats (the textures' villager metadata section, the villager's only): full, partial, none. */
+++const TYPE_HATS: Record<string, string> = { desert: 'full', snow: 'full' }
+++const PROFESSION_HATS: Record<string, string> = { butcher: 'partial', farmer: 'full', fisherman: 'full', fletcher: 'full', librarian: 'full', shepherd: 'full' }
+++/** The head, its hat and nose in a villager's 64×64 texture: left out of its biome's layer under a profession's hat (the
+++ * game draws that layer with its model without a head, villager_no_hat). */
+++const VILLAGER_HEAD: Array<[number, number, number, number]> = [
+++  [0, 0, 64, 18],
+++  [30, 47, 34, 17]
+++]
+++
+++/** The eyes drawn over a mob at full brightness (EyesLayer and its kinds). */
+++const EYES: Record<string, string> = {
+++  spider: T('spider/spider_eyes'),
+++  cave_spider: T('spider/spider_eyes'),
+++  enderman: T('enderman/enderman_eyes'),
+++  phantom: T('phantom_eyes'),
+++  ender_dragon: T('enderdragon/dragon_eyes')
+++}
+++
+++/** The model a mob is drawn with: a model of mobModels.ts (its variant's, or its baby's), else the renderer's own. */
+++export function mobModelKey(entity, mcData): string | undefined {
+++  const { name } = entity
+++  if (!name || entity.customModel) return undefined
+++  const meta = namedMeta(entity, mcData)
+++  const baby = !!meta.baby
+++  const model = entity.mobLook?.variant?.model
+++  let key: string | undefined
+++  switch (name) {
+++    case 'cow':
+++      key = model === 'cold' ? 'cold_cow' : model === 'warm' ? 'warm_cow' : 'cow'
+++      break
+++    case 'pig':
+++      key = model === 'cold' && !baby ? 'cold_pig' : 'pig'
+++      break
+++    case 'chicken':
+++      key = model === 'cold' && !baby ? 'cold_chicken' : 'chicken'
+++      break
+++    case 'mooshroom':
+++    case 'sheep':
+++    case 'creeper':
+++      key = name
+++      break
+++    default:
+++      key = baby ? name : undefined
+++  }
+++  if (!key) return undefined
+++  if (baby && MOB_MODELS[`${key}_baby`]) return `${key}_baby`
+++  return MOB_MODELS[key] ? key : undefined
+++}
+++
+++type Look = {
+++  /** The main texture's layers. */
+++  base?: TextureLayer[]
+++  /** A sheep's wool: its texture, colour (or jeb_'s), shown unless sheared. */
+++  wool?: { url: string; tint: number; jeb: boolean; visible: boolean }
+++  /** A llama's carpet (its baby model's decor layer). */
+++  decor?: string
+++  /** The bedrock models' geometries left out (a tropical fish's other shape). */
+++  hide?: string[]
+++  /** The renderer's OBJ models' parts shown or not (a llama's or a donkey's chests). */
+++  parts?: Record<string, boolean>
+++  eyes?: string
+++  swirl?: boolean
+++  scale?: number
+++  mushrooms?: string
+++}
+++
+++const dye = (v: unknown) => DYE_COLORS[intOf(v)] ?? DYE_COLORS[0]
+++/** A collar's dye: red until the metadata says otherwise (a value equal to its default is not sent). */
+++const collar = (v: unknown) => DYE_COLORS[intOf(v, 14)] ?? DYE_COLORS[14]
+++
+++/** The look of a mob from its metadata, as its game's renderer chooses its textures and layers. */
+++export function resolveLook(name: string, meta: Record<string, any>, hint, babyModel: boolean, entity): Look | undefined {
+++  const b = babyModel ? '_baby' : ''
+++  const flags = intOf(meta.flags)
+++  const tame = (flags & 4) !== 0
+++  const customName = plainText(meta.custom_name)
+++  const v = hint?.variant
+++  switch (name) {
+++    case 'cat': {
+++      // (Cat.DEFAULT_VARIANT: black)
+++      const base = asset(babyModel ? v?.babyAsset : v?.asset) ?? T(`cat/cat_black${b}`)
+++      const layers: TextureLayer[] = [{ url: base }]
+++      if (tame) layers.push({ url: T(`cat/cat_collar${b}`), tint: collar(meta.collar_color) })
+++      return { base: layers }
+++    }
+++    case 'ocelot':
+++      return babyModel ? { base: [{ url: T('cat/ocelot_baby') }] } : undefined
+++    case 'wolf': {
+++      const assets = (babyModel ? v?.babyAssets : v?.assets) ?? (babyModel ? { wild: 'entity/wolf/wolf_baby', tame: 'entity/wolf/wolf_tame_baby', angry: 'entity/wolf/wolf_angry_baby' } : { wild: 'entity/wolf/wolf', tame: 'entity/wolf/wolf_tame', angry: 'entity/wolf/wolf_angry' })
+++      // (WolfVariant: tame, else angry, else wild; its collar while tame)
+++      const layers: TextureLayer[] = [{ url: asset(tame ? assets.tame : hint?.angry ? assets.angry : assets.wild) }]
+++      if (tame) layers.push({ url: T(`wolf/wolf_collar${b}`), tint: collar(meta.collar_color) })
+++      return { base: layers }
+++    }
+++    case 'cow':
+++    case 'pig':
+++    case 'chicken':
+++      return { base: [{ url: asset(babyModel ? v?.babyAsset : v?.asset) ?? T(`${name}/${name}_temperate${b}`) }] }
+++    case 'frog':
+++      return v?.asset ? { base: [{ url: asset(v.asset) }] } : undefined
+++    case 'mooshroom': {
+++      const type = meta.type === 'brown' || intOf(meta.type) === 1 ? 'brown' : 'red'
+++      // (MushroomCowMushroomLayer: an adult's mushrooms)
+++      return { base: [{ url: T(`cow/mooshroom_${type}${b}`) }], mushrooms: babyModel || meta.baby ? undefined : `${type}_mushroom` }
+++    }
+++    case 'sheep': {
+++      const wool = intOf(meta.wool)
+++      const color = wool & 0x0f
+++      const jeb = customName === 'jeb_'
+++      const layers: TextureLayer[] = [{ url: T(`sheep/sheep${b}`) }]
+++      // (SheepWoolUndercoatLayer: an adult's coloured undercoat, sheared or not)
+++      if (!babyModel && (jeb || color !== 0)) layers.push({ url: T('sheep/sheep_wool_undercoat'), tint: jeb ? 0xffffff : sheepWoolColor(color) })
+++      return { base: layers, wool: { url: T(`sheep/sheep_wool${b}`), tint: sheepWoolColor(color), jeb, visible: (wool & 0x10) === 0 } }
+++    }
+++    case 'horse': {
+++      const tv = intOf(meta.type_variant)
+++      const coat = HORSE_COATS[tv & 0xff] ?? 'white'
+++      const markings = HORSE_MARKINGS[(tv >> 8) & 0xff]
+++      const layers: TextureLayer[] = [{ url: T(`horse/horse_${coat}${b}`) }]
+++      if (markings) layers.push({ url: T(`horse/horse_markings_${markings}${b}`) })
+++      return { base: layers, parts: { Bag1: false, Bag2: false } }
+++    }
+++    case 'donkey':
+++    case 'mule':
+++      return babyModel ? { base: [{ url: T(`horse/${name}_baby`) }] } : { parts: { Bag1: !!meta.chest, Bag2: !!meta.chest } }
+++    case 'skeleton_horse':
+++    case 'zombie_horse':
+++      return babyModel ? { base: [{ url: T(`horse/horse_${name === 'skeleton_horse' ? 'skeleton' : 'zombie'}_baby`) }] } : undefined
+++    case 'llama':
+++    case 'trader_llama': {
+++      const variant = LLAMAS[intOf(meta.variant)] ?? 'creamy'
+++      const body = entity.equipment?.[6]?.name as string | undefined
+++      const carpet = /^(.+)_carpet$/.exec(body ?? '')?.[1]
+++      // (LlamaDecorLayer: its carpet's colour, else a trader llama's blanket)
+++      const decor = carpet ? T(`equipment/llama_body/${carpet}`) : name === 'trader_llama' ? T(`equipment/llama_body/trader_llama${b}`) : undefined
+++      const layers: TextureLayer[] = [{ url: T(`llama/llama_${variant}${b}`) }]
+++      if (babyModel) return { base: layers, decor }
+++      if (decor) layers.push({ url: decor })
+++      // (its chests while it carries them)
+++      return { base: layers, parts: { chest1: !!meta.chest, chest2: !!meta.chest } }
+++    }
+++    case 'villager':
+++    case 'zombie_villager': {
+++      const data = meta.villager_data ?? {}
+++      const type = VILLAGER_TYPES[intOf(data.villagerType ?? data.type, 2)] ?? 'plains'
+++      const profession = PROFESSIONS[intOf(data.villagerProfession ?? data.profession, 0)] ?? 'none'
+++      const level = LEVELS[Math.min(Math.max(intOf(data.level, 1), 1), 5) - 1]
+++      const dir = name === 'villager' ? 'villager' : 'zombie_villager'
+++      if (babyModel) return { base: [{ url: T(`${dir}/${dir}_baby`) }, { url: T(`${dir}/baby/${type}`) }] }
+++      // (VillagerProfessionLayer: its biome, its profession unless none, its level unless none or nitwit; the biome's
+++      // hat under the profession's — a zombie villager's biomes have no hat of their own)
+++      const typeHat = name === 'villager' ? (TYPE_HATS[type] ?? 'none') : 'none'
+++      const professionHat = PROFESSION_HATS[profession] ?? 'none'
+++      const typeHatVisible = professionHat === 'none' || (professionHat === 'partial' && typeHat !== 'full')
+++      const layers: TextureLayer[] = [{ url: T(`${dir}/${dir}`) }, { url: T(`${dir}/type/${type}`), clear: typeHatVisible ? undefined : VILLAGER_HEAD }]
+++      if (profession !== 'none') {
+++        layers.push({ url: T(`${dir}/profession/${profession}`) })
+++        if (profession !== 'nitwit') layers.push({ url: T(`${dir}/profession_level/${level}`) })
+++      }
+++      return { base: layers }
+++    }
+++    case 'fox': {
+++      const snow = intOf(meta.type) === 1 || meta.type === 'snow'
+++      const sleeping = (flags & 0x20) !== 0
+++      return { base: [{ url: T(`fox/fox${snow ? '_snow' : ''}${sleeping ? '_sleep' : ''}${b}`) }] }
+++    }
+++    case 'rabbit': {
+++      const toast = customName === 'Toast'
+++      const variant = toast ? 'toast' : (RABBITS[intOf(meta.type)] ?? 'brown')
+++      // (the renderer's rabbit is the game's older model: the older textures)
+++      return { base: [{ url: babyModel ? T(`rabbit/rabbit_${variant}_baby`) : T(`rabbit/${variant}`) }] }
+++    }
+++    case 'axolotl':
+++      return { base: [{ url: T(`axolotl/axolotl_${AXOLOTLS[intOf(meta.variant)] ?? 'lucy'}${b}`) }] }
+++    case 'parrot':
+++      return { base: [{ url: T(`parrot/parrot_${PARROTS[intOf(meta.variant)] ?? 'red_blue'}`) }] }
+++    case 'panda': {
+++      // (Panda.getVariant: a recessive main gene shows only when the hidden one is the same)
+++      const main = PANDA_GENES[intOf(meta.main_gene)] ?? PANDA_GENES[0]
+++      const gene = main[1] && intOf(meta.main_gene) !== intOf(meta.hidden_gene) ? 'normal' : main[0]
+++      if (babyModel) return { base: [{ url: T(gene === 'normal' ? 'panda/panda_baby' : `panda/${gene}_panda_baby`) }] }
+++      return { base: [{ url: T(gene === 'normal' ? 'panda/panda' : `panda/panda_${gene}`) }] }
+++    }
+++    case 'bee': {
+++      const nectar = (flags & 8) !== 0
+++      return { base: [{ url: T(`bee/bee${hint?.angry ? '_angry' : ''}${nectar ? '_nectar' : ''}${b}`) }] }
+++    }
+++    case 'strider': {
+++      const cold = !!meta.suffocating
+++      return { base: [{ url: T(`strider/strider${cold ? '_cold' : ''}${b}`) }] }
+++    }
+++    case 'tropical_fish': {
+++      // (TropicalFish.Pattern packed: its shape, its pattern, its body's and its pattern's dyes)
+++      const tv = intOf(meta.type_variant)
+++      const large = (tv & 0xff) === 1
+++      const shape = large ? 'b' : 'a'
+++      const pattern = ((tv >> 8) & 0xff) + 1
+++      return {
+++        base: [
+++          { url: T(`fish/tropical_${shape}`), tint: dye((tv >> 16) & 0xff) },
+++          { url: T(`fish/tropical_${shape}_pattern_${pattern}`), tint: dye((tv >> 24) & 0xff) }
+++        ],
+++        hide: [large ? 'geometry_typeA' : 'geometry_typeB']
+++      }
+++    }
+++    case 'salmon': {
+++      const t = meta.type
+++      const size = t === 'small' || t === 0 ? 0.5 : t === 'large' || t === 2 ? 1.5 : 1
+++      return { scale: size }
+++    }
+++    case 'creeper':
+++      return { swirl: !!meta.is_powered }
+++    case 'wither': {
+++      // (WitherBossRenderer: its invulnerable texture while it grows, blinking in its last four seconds; its armour from
+++      // half its health, WitherBoss.isPowered)
+++      const inv = intOf(meta.inv)
+++      const invulnerable = inv > 0 && (inv > 80 || Math.floor(inv / 5) % 2 !== 1)
+++      return { base: [{ url: T(invulnerable ? 'wither/wither_invulnerable' : 'wither/wither') }], swirl: typeof meta.health === 'number' && meta.health <= 150 }
+++    }
+++    default:
+++      break
+++  }
+++  if (babyModel) {
+++    // (a baby of its own model with one texture: its model's own, already on it)
+++    return undefined
+++  }
+++  return EYES[name] ? { eyes: EYES[name] } : undefined
+++}
+++
+++/** The materials a mob's main texture goes on, and whether that texture is flipped (the renderer's OBJ models). */
+++function mainTargets(mesh: THREE.Object3D): { materials: THREE.Material[]; flipY: boolean; vanilla?: VanillaModel } {
+++  const vanilla = mesh.userData.vanillaEntity?.model as VanillaModel | undefined
+++  if (vanilla) return { materials: vanilla.meshes[0] ? [vanilla.meshes[0].material] : [], flipY: false, vanilla }
+++  const bedrock = mesh.children.filter(c => c.name.startsWith('geometry_') && !c.name.startsWith('geometry_armor') && c.name !== 'geometry_wool') as THREE.Mesh[]
+++  if (bedrock.length) {
+++    const own = bedrock.find(c => c.name === 'geometry_default') ? bedrock.filter(c => c.name === 'geometry_default') : bedrock
+++    return { materials: own.map(c => c.material), flipY: false }
+++  }
+++  const materials = new Set<THREE.Material>()
+++  mesh.traverse(c => {
+++    if (c instanceof THREE.Mesh && c.name !== 'nametag' && !c.userData.mobLookPart && c.material && !Array.isArray(c.material)) materials.add(c.material)
+++  })
+++  return { materials: [...materials], flipY: true }
+++}
+++
+++type State = {
+++  lookKey?: string
+++  /** Each material's texture asked for (acquired). */
+++  textures: Map<THREE.Material, THREE.Texture>
+++  /** The one on its map (acquired too when it is another: released once the next is on). */
+++  shown: Map<THREE.Material, THREE.Texture>
+++  wool?: ReturnType<typeof createRecolorableTexture> & { material: THREE.Material }
+++  jeb?: boolean
+++  swirl?: THREE.Material[]
+++  shaking?: boolean
+++  upsideDown?: { height: number }
+++  baseY?: number
+++  arrows?: string
+++  airborneUntil?: number
+++  lastY?: number
+++  mushrooms?: string
+++  /** jeb_'s wool texture until the dyed one replacing it is on. */
+++  retiredWool?: THREE.Texture
+++  /** A humanoid baby's armour pieces and held items, by what decides their look. */
+++  armor?: Record<string, string>
+++  held?: Record<string, string>
+++}
+++
+++/**
+++ * The texture of these layers on these materials, each acquired once: put on its material once drawn, and the one it
+++ * replaces released only then — a frame drawn in between would upload a freed texture again —, else with the entity
+++ * (a composition that fails leaves the previous one on). `onShown`: once it is on.
+++ */
+++function setTexture(state: State, materials: THREE.Material[], layers: TextureLayer[], flipY: boolean, onShown?: () => void) {
+++  for (const material of materials) {
+++    const wanted = state.textures.get(material)
+++    const texture = acquireMobTexture(layers, flipY, ready => {
+++      if (state.textures.get(material) !== ready) return
+++      const shown = state.shown.get(material)
+++      if (shown !== ready) {
+++        material.map = ready
+++        material.needsUpdate = true
+++        state.shown.set(material, ready)
+++        if (shown) releaseMobTexture(shown)
+++      }
+++      onShown?.()
+++    })
+++    if (texture === wanted) {
+++      // (the same composition: one reference kept)
+++      releaseMobTexture(texture)
+++      continue
+++    }
+++    // (one asked for before and never shown: not needed any more)
+++    if (wanted && wanted !== state.shown.get(material)) releaseMobTexture(wanted)
+++    state.textures.set(material, texture)
+++  }
+++}
+++
+++/** A material's textures released (its map replaced or its mesh hidden first). */
+++function dropTexture(state: State, material: THREE.Material) {
+++  const wanted = state.textures.get(material)
+++  const shown = state.shown.get(material)
+++  state.textures.delete(material)
+++  state.shown.delete(material)
+++  if (shown && shown !== wanted) releaseMobTexture(shown)
+++  releaseMobTexture(wanted)
+++}
+++
+++function addEyes(mesh: THREE.Object3D, url: string) {
+++  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1 })
+++  // (EyesLayer: the eyes render type, light added at full brightness)
+++  material.userData.entityLightFullbright = true
+++  const obj = !mesh.children.some(c => c.name.startsWith('geometry_'))
+++  const texture = acquireMobTexture([{ url }], obj, ready => {
+++    material.map = ready
+++    material.needsUpdate = true
+++  })
+++  material.userData.mobTexture = texture
+++  const parts: THREE.Mesh[] = []
+++  mesh.traverse(c => {
+++    if (c instanceof THREE.Mesh && c.name !== 'nametag' && !c.userData.mobLookPart) parts.push(c)
+++  })
+++  for (const part of parts) {
+++    let eyes: THREE.Mesh
+++    if (part instanceof THREE.SkinnedMesh) {
+++      // (the same skinned geometry on the same skeleton, beside it)
+++      const skinned = new THREE.SkinnedMesh(part.geometry, material)
+++      skinned.bind(part.skeleton, part.bindMatrix)
+++      skinned.position.copy(part.position)
+++      skinned.quaternion.copy(part.quaternion)
+++      skinned.scale.copy(part.scale)
+++      part.parent?.add(skinned)
+++      eyes = skinned
+++    } else {
+++      eyes = new THREE.Mesh(part.geometry, material)
+++      part.add(eyes)
+++    }
+++    eyes.name = 'mob_eyes'
+++    eyes.userData.mobLookPart = true
+++    // (its geometry is its part's: freed with it)
+++    eyes.userData.sharedGeometry = true
+++  }
+++}
+++
+++const SWIRL = { creeper: (age: number) => age * 0.01, wither: (age: number) => Math.cos(age * 0.02) * 3 }
+++
+++/** The wither's armour: its model's geometry grown by half a pixel (WitherBossModel with CubeDeformation 0.5), drawn as
+++ * an energy swirl. */
+++function addWitherArmor(mesh: THREE.Object3D): THREE.Material | undefined {
+++  const json = entitiesJson.wither?.geometry?.armor
+++  if (!json) return undefined
+++  const grown = { ...json, bones: json.bones.map(bone => ({ ...bone, cubes: bone.cubes?.map(c => ({ ...c, inflate: (c.inflate ?? 0) + 0.5 })) })) }
+++  const armor = getMesh(undefined, T('wither/wither_armor'), grown)
+++  armor.name = 'mob_wither_armor'
+++  armor.userData.mobLookPart = true
+++  const old = armor.material as THREE.Material
+++  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0x808080 })
+++  material.userData.entityLightFullbright = true
+++  // (a texture of its own: its offset scrolls; both freed with the entity)
+++  material.userData.mobTexture = acquireMobTexture([{ url: T('wither/wither_armor') }], false, ready => {
+++    if (material.userData.disposed) return
+++    const own = ready.clone()
+++    own.needsUpdate = true
+++    own.wrapS = THREE.RepeatWrapping
+++    own.wrapT = THREE.RepeatWrapping
+++    material.userData.ownTexture = own
+++    material.map = own
+++    material.needsUpdate = true
+++  })
+++  armor.material = material
+++  old.dispose()
+++  mesh.add(armor)
+++  return material
+++}
+++
+++/** A mooshroom's mushrooms (MushroomCowMushroomLayer): two on its back, one on its head — blocks of its mushroom. */
+++function addMushrooms(ents, model: VanillaModel, block: string) {
+++  const stateId = ents.mcData?.blocksByName?.[block]?.defaultState
+++  if (stateId === undefined) return
+++  const make = () => {
+++    const made = ents.getItemMesh({ blockState: stateId }, { 'minecraft:display_context': 'fixed' })
+++    if (!made?.mesh) return undefined
+++    made.mesh.traverse(c => {
+++      // (a material of its own: the light controller colours it, and it is freed with the entity)
+++      if (c instanceof THREE.Mesh && c.material === ents.worldRenderer.material) c.material = c.material.clone()
+++    })
+++    const flip = new THREE.Object3D()
+++    flip.scale.set(-16, -16, 16)
+++    flip.add(made.mesh)
+++    return flip
+++  }
+++  const place = (parent: THREE.Object3D, steps: Array<['t', number, number, number] | ['y', number]>) => {
+++    const block = make()
+++    if (!block) return
+++    let node = new THREE.Object3D()
+++    node.name = 'mob_mushroom'
+++    node.userData.mobLookPart = true
+++    parent.add(node)
+++    for (const step of steps) {
+++      const next = new THREE.Object3D()
+++      if (step[0] === 't') next.position.set(step[1] * 16, step[2] * 16, step[3] * 16)
+++      else next.rotation.y = step[1] * DEG
+++      node.add(next)
+++      node = next
+++    }
+++    node.add(block)
+++  }
+++  place(model.object, [['t', 0.2, -0.35, 0.5], ['y', -48]])
+++  place(model.object, [['t', 0.2, -0.35, 0.5], ['y', 42], ['t', 0.1, 0, -0.6], ['y', -48]])
+++  const head = model.parts.get('head')?.[0]
+++  if (head) place(head, [['t', 0, -0.7, -0.2], ['y', -78]])
+++}
+++
+++/** The arrows (IN_CUBE) and bee stingers (ON_SURFACE) stuck in a player (StuckInBodyLayer): at places drawn from its id. */
+++let stuckGeometry: Record<string, THREE.BufferGeometry> = {}
+++function stuckModel(kind: 'arrow' | 'bee_stinger') {
+++  if (!stuckGeometry[kind]) {
+++    const model = new VanillaModel([{ model: kind }], 'plain')
+++    stuckGeometry[kind] = model.meshes[0].geometry
+++  }
+++  return stuckGeometry[kind]
+++}
+++
+++function seeded(seed: number) {
+++  let s = seed >>> 0 || 1
+++  return () => {
+++    s = (s + 0x6d2b79f5) >>> 0
+++    let t = s
+++    t = Math.imul(t ^ (t >>> 15), t | 1)
+++    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+++  }
+++}
+++
+++function placeStuck(e, arrows: number, stingers: number) {
+++  const skin = e.playerObject?.skin
+++  if (!skin) return
+++  const old: THREE.Object3D[] = []
+++  e.traverse(c => {
+++    if (c.name === 'mob_stuck') old.push(c)
+++  })
+++  const materials = new Set<THREE.Material>()
+++  for (const c of old) {
+++    c.removeFromParent()
+++    c.traverse(m => {
+++      if (m instanceof THREE.Mesh) materials.add(m.material)
+++    })
+++  }
+++  for (const material of materials) {
+++    releaseMobTexture(material.userData.mobTexture)
+++    material.dispose()
+++  }
+++  const parts = [skin.head, skin.body, skin.rightArm, skin.leftArm, skin.rightLeg, skin.leftLeg].map(p => p?.innerLayer).filter(Boolean)
+++  if (!parts.length) return
+++  const random = seeded(intOf(e.originalEntity?.id))
+++  const add = (kind: 'arrow' | 'bee_stinger', count: number) => {
+++    if (count <= 0) return
+++    const material = new THREE.MeshLambertMaterial({ transparent: true, alphaTest: 0.1, side: THREE.DoubleSide })
+++    material.userData.mobTexture = acquireMobTexture([{ url: kind === 'arrow' ? T('projectiles/arrow') : T('bee/bee_stinger') }], false, ready => {
+++      material.map = ready
+++      material.needsUpdate = true
+++    })
+++    for (let i = 0; i < count; i++) {
+++      const part = parts[Math.floor(random() * parts.length)]
+++      part.geometry.computeBoundingBox?.()
+++      const box = part.geometry.boundingBox?.clone()
+++      if (!box || !part.parent) continue
+++      // (the part's box in its parent's space: skinview's arms are unit boxes scaled, which would stretch the arrows)
+++      box.min.multiply(part.scale).add(part.position)
+++      box.max.multiply(part.scale).add(part.position)
+++      const f = [random(), random(), random()]
+++      if (kind === 'bee_stinger') {
+++        // (ON_SURFACE: one of its coordinates on a face)
+++        const axis = Math.floor(random() * 3)
+++        f[axis] = f[axis] > 0.5 ? 1 : 0
+++      }
+++      // (the game's model space in the part: y down, z towards its back)
+++      const holder = new THREE.Object3D()
+++      holder.name = 'mob_stuck'
+++      holder.userData.mobLookPart = true
+++      holder.rotation.x = Math.PI
+++      const center = new THREE.Vector3()
+++      box.getCenter(center)
+++      holder.position.copy(center)
+++      const size = new THREE.Vector3()
+++      box.getSize(size)
+++      const stuck = new THREE.Mesh(stuckModel(kind), material)
+++      stuck.userData.sharedGeometry = true
+++      stuck.position.set((f[0] - 0.5) * size.x, (f[1] - 0.5) * size.y, (f[2] - 0.5) * size.z)
+++      const dx = -(f[0] * 2 - 1)
+++      const dy = -(f[1] * 2 - 1)
+++      const dz = -(f[2] * 2 - 1)
+++      const yaw = Math.atan2(dx, dz)
+++      const pitch = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))
+++      stuck.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw - Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), pitch))
+++      holder.add(stuck)
+++      part.parent.add(holder)
+++    }
+++  }
+++  add('arrow', arrows)
+++  add('bee_stinger', stingers)
+++}
+++
+++/** Whether the game shakes it (LivingEntityRenderer.isShaking and its renderers'): freezing, or turning into another
+++ * mob — a zombie villager cured, a zombie or husk drowning, a skeleton freezing into a stray, a piglin or hoglin out of
+++ * the Nether. */
+++function isShaking(name: string, meta: Record<string, any>, hint) {
+++  if (intOf(meta.ticks_frozen) >= 140) return true
+++  if (name === 'zombie_villager' && meta.converting) return true
+++  if ((name === 'zombie' || name === 'husk' || name === 'zombie_villager') && meta.drowned_conversion) return true
+++  if (name === 'skeleton' && meta.stray_conversion) return true
+++  return !!hint?.converting
+++}
+++
+++/** Dinnerbone and Grumm (LivingEntityRenderer.isEntityUpsideDown): a mob of that custom name, a player of that name
+++ * showing its cape. */
+++function isUpsideDown(entity, meta: Record<string, any>) {
+++  const isPlayer = entity.name === 'player'
+++  const name = isPlayer ? entity.username : meta.custom_name ? plainText(meta.custom_name) : undefined
+++  if (name !== 'Dinnerbone' && name !== 'Grumm') return false
+++  return !isPlayer || (intOf(meta.player_mode_customisation) & 1) !== 0
+++}
+++
+++/** The look of an entity applied from its metadata (Entities.update, for every update of it): its scale as a baby, its
+++ * textures and layers when they changed, its state. */
+++export function applyMobLook(ents, e, mesh: THREE.Object3D, entity, mcData) {
+++  if (!mesh) return
+++  const meta = namedMeta(entity, mcData)
+++  const hint = entity.mobLook
+++  const name = entity.name
+++  const model = e.userData.mobModelKey as string | undefined
+++  const babyModel = !!model?.endsWith('_baby')
+++  const state: State = (e.userData.mobLookState ??= { textures: new Map(), shown: new Map() })
+++  if (!mesh.userData.mobLookCleanup) {
+++    mesh.userData.mobLookCleanup = true
+++    const previous = mesh['additionalCleanup']
+++    mesh['additionalCleanup'] = () => {
+++      previous?.()
+++      for (const material of [...state.textures.keys(), ...state.shown.keys()]) dropTexture(state, material)
+++      state.wool?.texture.dispose()
+++      state.retiredWool?.dispose()
+++      const materials = new Set<THREE.Material>()
+++      mesh.traverse(c => {
+++        // (a geometry shared with its part or with every stuck arrow: not freed with this mesh)
+++        if (c.userData.sharedGeometry && c instanceof THREE.Mesh) c.geometry = new THREE.BufferGeometry()
+++        if (c.material?.userData?.mobTexture) materials.add(c.material)
+++      })
+++      for (const material of materials) {
+++        releaseMobTexture(material.userData.mobTexture)
+++        material.userData.ownTexture?.dispose()
+++        material.userData.disposed = true
+++      }
+++    }
+++  }
+++
+++  // (a baby: its own model at its size, else the adult's at half size — the game's babies without a model of their own)
+++  const baby = !!meta.baby
+++  e.scale.setScalar(baby && !babyModel ? 0.5 : 1)
+++  const vanillaEntity = mesh.userData.vanillaEntity
+++  // (what its model's animation reads: whether it is angry here, whether it is off the ground each frame)
+++  const modelLook = (e.userData.mobLook ??= {})
+++  modelLook.angry = !!hint?.angry
+++
+++  const look = resolveLook(name, meta, hint, babyModel, entity)
+++  const lookKey = look ? JSON.stringify({ ...look, wool: look.wool && { ...look.wool, tint: look.wool.jeb ? 0 : look.wool.tint } }) : ''
+++  if (lookKey !== state.lookKey) {
+++    const first = state.lookKey === undefined
+++    state.lookKey = lookKey
+++    if (look) applyLook(ents, e, mesh, look, state, first, vanillaEntity?.model)
+++  }
+++  // (what is shown, again at each update: Entities.update shows the mesh's parts again unless the entity is invisible)
+++  if (look) applyVisibility(mesh, look, vanillaEntity?.model)
+++  // (a debug trace when the page asks for one: globalThis.mobLookTrace = new Map())
+++  globalThis.mobLookTrace?.set(entity.id, { name, model, look: lookKey, hint, baby: meta.baby })
+++
+++  state.shaking = isShaking(name, meta, hint)
+++  const upside = isUpsideDown(entity, meta)
+++  // (entity.height: its box's, a baby's own — src/mineflayer/entityDimensions.ts)
+++  state.upsideDown = upside ? { height: (entity.height ?? 1.8) + 0.1 } : undefined
+++  applyUpsideDown(e, mesh, state)
+++
+++  if (e.playerObject) {
+++    const arrows = `${intOf(meta.arrow_count)}:${intOf(meta.stinger_count)}`
+++    if (arrows !== state.arrows) {
+++      state.arrows = arrows
+++      placeStuck(e, intOf(meta.arrow_count), intOf(meta.stinger_count))
+++    }
+++  }
+++
+++  const armed = ARMED_BABIES[model ?? '']
+++  if (armed && vanillaEntity) {
+++    applyArmor(vanillaEntity.model, armed, entity.equipment, state)
+++    applyHeldItems(ents, vanillaEntity.model, entity.equipment, (intOf(meta.mob_flags) & 2) !== 0, state)
+++  }
+++}
+++
+++/** Whether Entities.update leaves its equipment to mobLook.ts (its armour and held items on the game's model of a
+++ * humanoid baby), rather than drawing the renderer's own on it. */
+++export const ownsMobEquipment = (e): boolean => !!ARMED_BABIES[e?.userData?.mobModelKey ?? '']
+++
+++/** The armour assets (EquipmentAssets) by the material in an armour item's name. */
+++const ARMOR_ASSETS: Record<string, string> = {
+++  leather: 'leather',
+++  chainmail: 'chainmail',
+++  iron: 'iron',
+++  golden: 'gold',
+++  diamond: 'diamond',
+++  netherite: 'netherite',
+++  copper: 'copper'
+++}
+++/** Leather's colour undyed (DyedItemColor.LEATHER_COLOR). */
+++const LEATHER = 0xa06540
+++
+++/** A dyed item's colour: its dyed_color component, else an older version's display.color. */
+++function dyedColor(item): number | undefined {
+++  const data = item?.components?.find?.(c => c?.type === 'dyed_color')?.data
+++  const value = typeof data === 'number' ? data : typeof data?.color === 'number' ? data.color : typeof data?.rgb === 'number' ? data.rgb : undefined
+++  if (value !== undefined) return value & 0xffffff
+++  const old = item?.nbt?.value?.display?.value?.color?.value
+++  return typeof old === 'number' ? old & 0xffffff : undefined
+++}
+++
+++/** A piece of armour as the game draws it on a baby (HumanoidArmorLayer: its equippable's asset if it is that slot's,
+++ * the asset's humanoid_baby layer — leather dyed, its overlay over it). */
+++function armorLayers(item, piece: string): TextureLayer[] | undefined {
+++  const name = item?.name as string | undefined
+++  if (!name) return undefined
+++  if (name === 'turtle_helmet') return piece === 'helmet' ? [{ url: T('equipment/humanoid_baby/turtle_scute') }] : undefined
+++  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots)$/.exec(name)
+++  const asset = m && m[2] === piece ? ARMOR_ASSETS[m[1]] : undefined
+++  if (!asset) return undefined
+++  const url = T(`equipment/humanoid_baby/${asset}`)
+++  return asset === 'leather' ? [{ url, tint: dyedColor(item) ?? LEATHER }, { url: T('equipment/humanoid_baby/leather_overlay') }] : [{ url }]
+++}
+++
+++/** A humanoid baby's armour on its armour model set's layers: each piece shown once its texture is on. */
+++function applyArmor(model: VanillaModel, prefix: string, equipment, state: State) {
+++  const armor = (state.armor ??= {})
+++  for (const [piece, slot] of ARMOR_PIECES) {
+++    const mesh = model.meshes.find(m => m.userData.vanillaLayer === `${prefix}_${piece}`)
+++    if (!mesh) continue
+++    const layers = armorLayers(equipment?.[slot], piece)
+++    const key = layers ? JSON.stringify(layers) : ''
+++    if (armor[piece] === key) continue
+++    armor[piece] = key
+++    const material = mesh.material as THREE.MeshLambertMaterial
+++    // (the game's armorCutoutNoCull: both sides drawn)
+++    material.side = THREE.DoubleSide
+++    mesh.visible = false
+++    if (!layers) {
+++      dropTexture(state, material)
+++      continue
+++    }
+++    setTexture(state, [material], layers, false, () => {
+++      if (armor[piece] === key) mesh.visible = true
+++    })
+++  }
+++}
+++
+++/** ItemInHandLayer.submitArmWithItem's offset after its turn, in pixels: a baby's (an adult's is (±1, 2, −10)). */
+++const HAND_OFFSET = [0, 1, -4.5]
+++/** From the hand's part (HumanoidModel.translateToHand): turned −90° about X, then 180° about Y. */
+++const HAND_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI))
+++/** The third-person display of the game's default item models (block/block, item/handheld, item/handheld_rod,
+++ * item/generated): rotation (degrees, XYZ), translation (pixels), scale. */
+++const HAND_DISPLAY: Record<string, { rotation: number[]; translation: number[]; scale: number }> = {
+++  block: { rotation: [75, 45, 0], translation: [0, 2.5, 0], scale: 0.375 },
+++  handheld: { rotation: [0, -90, 55], translation: [0, 4, 0.5], scale: 0.85 },
+++  handheld_rod: { rotation: [0, 90, 55], translation: [0, 4, 2.5], scale: 0.85 },
+++  generated: { rotation: [0, 0, 0], translation: [0, 3, 1], scale: 0.55 }
+++}
+++const HANDHELD = /_(sword|axe|pickaxe|shovel|hoe|spear)$|^(stick|bone|blaze_rod|breeze_rod|bamboo|mace|trident|debug_stick)$/
+++const HANDHELD_ROD = /^(fishing_rod|carrot_on_a_stick|warped_fungus_on_a_stick)$/
+++
+++const itemKey = (item): string => {
+++  if (!item?.name) return ''
+++  try {
+++    return `${item.name}|${JSON.stringify([item.components ?? null, item.nbt ?? null], (_k, v) => (typeof v === 'bigint' ? String(v) : v))}`
+++  } catch {
+++    return `${item.name}|${Math.random()}`
+++  }
+++}
+++
+++/** An item in a hand of the game's humanoid model, as ItemInHandLayer draws it: from the hand's part, its item model's
+++ * third-person display (mirrored in the left hand: ItemTransform's left-hand fix) — getItemMesh's third-person mesh is
+++ * that model 6 pixels a block. */
+++function holdItem(ents, model: VanillaModel, item, arm: 'right' | 'left'): THREE.Object3D | undefined {
+++  const part = model.parts.get(`${arm}_arm`)?.[0]
+++  if (!part) return undefined
+++  const made = ents.getItemMesh(item, { 'minecraft:display_context': 'thirdperson' })
+++  if (!made?.mesh) return undefined
+++  const side = arm === 'left' ? -1 : 1
+++  const display = HAND_DISPLAY[made.isBlock ? 'block' : HANDHELD.test(item.name) ? 'handheld' : HANDHELD_ROD.test(item.name) ? 'handheld_rod' : 'generated']
+++  const [x, y, z] = HAND_OFFSET
+++  const holder = new THREE.Object3D()
+++  holder.name = 'mob_held_item'
+++  holder.userData.mobLookPart = true
+++  holder.quaternion.copy(HAND_TURN)
+++  const inner = new THREE.Object3D()
+++  inner.position.set(side * (x + display.translation[0]), y + display.translation[1], z + display.translation[2])
+++  inner.rotation.set(display.rotation[0] * DEG, side * display.rotation[1] * DEG, side * display.rotation[2] * DEG, 'XYZ')
+++  inner.scale.setScalar((16 * display.scale) / 6)
+++  inner.add(made.mesh)
+++  holder.add(inner)
+++  // (its textures freed when it is replaced, or with the entity: Entities.update calls every part's cleanup)
+++  holder['additionalCleanup'] = () => made.cleanup?.()
+++  part.add(holder)
+++  return holder
+++}
+++
+++/** A humanoid baby's items in its hands: its main hand's in its right arm, unless it is left-handed (Mob's flags). */
+++function applyHeldItems(ents, model: VanillaModel, equipment, leftHanded: boolean, state: State) {
+++  const held = (state.held ??= {})
+++  const hands: Array<['right' | 'left', unknown]> = [
+++    [leftHanded ? 'left' : 'right', equipment?.[0]],
+++    [leftHanded ? 'right' : 'left', equipment?.[1]]
+++  ]
+++  for (const [arm, item] of hands) {
+++    const key = itemKey(item)
+++    if (held[arm] === key) continue
+++    held[arm] = key
+++    const part = model.parts.get(`${arm}_arm`)?.[0]
+++    for (const old of part?.children.filter(c => c.name === 'mob_held_item') ?? []) {
+++      old.removeFromParent()
+++      old['additionalCleanup']?.()
+++    }
+++    // (no mesh yet — the item's textures still loading —: again at the next update)
+++    if (key && !holdItem(ents, model, item, arm)) held[arm] = undefined
+++  }
+++}
+++
+++function applyLook(ents, e, mesh: THREE.Object3D, look: Look, state: State, first: boolean, model?: VanillaModel) {
+++  if (look.base) {
+++    const { materials, flipY } = mainTargets(mesh)
+++    setTexture(state, materials, look.base, flipY)
+++  }
+++  if (model) {
+++    const woolMesh = model.meshes.find(m => /_wool$/.test(m.userData.vanillaLayer))
+++    if (woolMesh && look.wool) {
+++      woolMesh.visible = look.wool.visible
+++      state.jeb = look.wool.jeb
+++      if (look.wool.jeb) {
+++        if (!state.wool) {
+++          state.wool = { ...createRecolorableTexture(look.wool.url, false), material: woolMesh.material }
+++          woolMesh.material.map = state.wool.texture
+++          woolMesh.material.needsUpdate = true
+++          dropTexture(state, woolMesh.material)
+++        }
+++      } else {
+++        // (jeb_'s texture freed once the dyed one is on, or with the entity)
+++        const jebTexture = state.wool?.texture
+++        if (jebTexture) state.retiredWool = jebTexture
+++        state.wool = undefined
+++        setTexture(state, [woolMesh.material], [{ url: look.wool.url, tint: look.wool.tint }], false, () => {
+++          if (!jebTexture || state.retiredWool !== jebTexture) return
+++          jebTexture.dispose()
+++          state.retiredWool = undefined
+++        })
+++      }
+++    }
+++    const decorMesh = model.meshes.find(m => m.userData.vanillaLayer === 'llama_baby_decor')
+++    if (decorMesh) {
+++      decorMesh.visible = !!look.decor
+++      if (look.decor) setTexture(state, [decorMesh.material], [{ url: look.decor }], false)
+++    }
+++    const swirl = model.meshes.find(m => m.userData.vanillaKind === 'swirl')
+++    if (swirl) state.swirl = look.swirl ? [swirl.material] : undefined
+++    if (look.mushrooms !== state.mushrooms) {
+++      state.mushrooms = look.mushrooms
+++      const old: THREE.Object3D[] = []
+++      model.object.traverse(c => {
+++        if (c.name === 'mob_mushroom') old.push(c)
+++      })
+++      for (const c of old) {
+++        c.removeFromParent()
+++        c.traverse(m => {
+++          if (m instanceof THREE.Mesh) {
+++            m.geometry.dispose()
+++            m.material.dispose()
+++          }
+++        })
+++      }
+++      if (look.mushrooms) addMushrooms(ents, model, look.mushrooms)
+++    }
+++  } else if (look.swirl !== undefined) {
+++    // (the wither's armour, made once)
+++    let armor = mesh.children.find(c => c.name === 'mob_wither_armor') as THREE.Mesh | undefined
+++    if (!armor && look.swirl) {
+++      addWitherArmor(mesh)
+++      armor = mesh.children.find(c => c.name === 'mob_wither_armor') as THREE.Mesh | undefined
+++    }
+++    state.swirl = look.swirl && armor ? [armor.material] : undefined
+++  }
+++  if (look.scale !== undefined) mesh.scale.setScalar(look.scale)
+++  if (first && look.eyes) addEyes(mesh, look.eyes)
+++}
+++
+++/** The parts a look shows or leaves out: the mesh's own parts only hidden (an invisible entity's stay hidden), the
+++ * game's models' layers shown or hidden. */
+++function applyVisibility(mesh: THREE.Object3D, look: Look, model?: VanillaModel) {
+++  const hidden = new Set(look.hide ?? [])
+++  if (look.swirl !== undefined && !model && !look.swirl) hidden.add('mob_wither_armor')
+++  for (const c of mesh.children) if (hidden.has(c.name)) c.visible = false
+++  if (look.parts) {
+++    mesh.traverse(c => {
+++      // (the mesh's own children: shown again by Entities.update at each update unless invisible)
+++      if (c.name in look.parts && c !== mesh) c.visible = c.parent === mesh ? c.visible && look.parts[c.name] : look.parts[c.name]
+++    })
+++  }
+++  if (model) {
+++    for (const m of model.meshes) {
+++      if (/_wool$/.test(m.userData.vanillaLayer) && look.wool) m.visible = look.wool.visible
+++      if (m.userData.vanillaLayer === 'llama_baby_decor') m.visible = !!look.decor
+++      if (m.userData.vanillaKind === 'swirl') m.visible = !!look.swirl
+++    }
+++  }
+++}
+++
+++/** The flip of Dinnerbone and Grumm: about the entity's own origin (the model's offset turned with it), lifted by its
+++ * height; its name tag kept upright where it was (uprightNameTags). */
+++function applyUpsideDown(e, mesh: THREE.Object3D, state: State) {
+++  const target = e.playerObject ?? mesh
+++  const base = (target.userData.mobLookBase ??= { x: target.position.x, y: target.position.y, z: target.rotation.z })
+++  const flipped = !!state.upsideDown
+++  if (!flipped && !target.userData.mobLookFlipped) return
+++  target.userData.mobLookFlipped = flipped
+++  if (flipped) {
+++    // (the lift in the target's parent's units: a player's model is in pixels under its 1/16 wrapper)
+++    let scale = 1
+++    for (let p = target.parent; p; p = p.parent) {
+++      scale *= p.scale.y || 1
+++      if (p === e) break
+++    }
+++    target.position.x = -base.x
+++    target.position.y = -base.y + state.upsideDown.height / scale
+++    target.rotation.z = base.z + Math.PI
+++  } else {
+++    target.position.x = base.x
+++    target.position.y = base.y
+++    target.rotation.z = base.z
+++  }
+++  uprightNameTags(target)
+++}
+++
+++/** A flipped mob's name tags where they were before the flip (Entities.update puts a new one in its mesh after each
+++ * update of it: set right at the next frame, before it is drawn). */
+++function uprightNameTags(target: THREE.Object3D) {
+++  const base = target.userData.mobLookBase
+++  const flipped = !!target.userData.mobLookFlipped
+++  for (const tag of target.children) {
+++    if (tag.name !== 'nametag') continue
+++    const own = (tag.userData.mobLookBase ??= tag.position.clone())
+++    if (flipped) {
+++      // (R(π)·(base + own − new position))
+++      tag.position.set(-(base.x + own.x - target.position.x), -(base.y + own.y - target.position.y), own.z)
+++    } else tag.position.copy(own)
+++  }
+++}
+++
+++/** A frame of the look: the armour's swirl scrolling, the shaking, jeb_'s wool, a flipped mob's name tag, whether it
+++ * is off the ground (Entities.render, for each entity). */
+++export function animateMobLook(e, ageTicks: number) {
+++  const state: State | undefined = e.userData.mobLookState
+++  if (!state) return
+++  if (e.userData.vanillaEntity) {
+++    // (a chicken's flapping, ChickenModel: off the ground while its height drawn changes — the client is not told
+++    // whether a mob is on the ground —, and for a moment after; read by its model's next frame)
+++    const y = e.userData._tweenTarget?.y ?? e.position.y
+++    const now = performance.now()
+++    if (state.lastY !== undefined && Math.abs(y - state.lastY) > 1e-3) state.airborneUntil = now + 250
+++    state.lastY = y
+++    const look = (e.userData.mobLook ??= {})
+++    look.airborne = (state.airborneUntil ?? 0) > now
+++  }
+++  if (state.swirl) {
+++    const x = e.originalEntity?.name === 'wither' ? SWIRL.wither(ageTicks) : SWIRL.creeper(ageTicks)
+++    for (const material of state.swirl) material.map?.offset.set(x % 1, (ageTicks * 0.01) % 1)
+++  }
+++  const mesh = e.children.find(c => c.name === 'mesh')
+++  if (mesh && state.upsideDown && !e.playerObject) uprightNameTags(mesh)
+++  if (mesh) {
+++    // (setupRotations: the body turned by cos(⌊age⌋ · 3.25) · π · 0.4 degrees)
+++    const shake = state.shaking ? Math.cos(Math.floor(ageTicks) * 3.25) * Math.PI * 0.4 * DEG : 0
+++    if (shake || mesh.userData.mobLookShake) {
+++      mesh.rotation.y += shake - (mesh.userData.mobLookShake ?? 0)
+++      mesh.userData.mobLookShake = shake
+++    }
+++  }
+++  if (state.jeb && state.wool) state.wool.recolor(jebWoolColor(ageTicks))
+++}
+++
+++export const _forTests = { resolveLook, mobModelKey, isShaking, isUpsideDown, plainText }
++diff --git a/src/three/entity/mobModels.ts b/src/three/entity/mobModels.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510c3f6c249
++--- /dev/null
+++++ b/src/three/entity/mobModels.ts
++@@ -0,0 +1,291 @@
+++//@ts-nocheck
+++// Mobs drawn with the game's own models (vanillaModel.ts) for their variants and as babies (mobLook.ts chooses which):
+++// the farm animals of 26.1, whose cold and warm variants have models of their own (the cows, the cold pig and chicken),
+++// the sheep with its wool, the creeper with its charge, and every mob's baby model of 26.1 — the game draws a baby with
+++// a model of its own at its own size, not the adult's at half size —, each animated as the game's model does
+++// (setupAnim: QuadrupedModel, ChickenModel, HumanoidModel and the zombies' arms, VillagerModel, their keyframe
+++// animations), the rarer ones by their parts' names (head, legs, wings, tentacles, tail); the humanoid babies with
+++// their armour model set's layers, which move with their parts.
+++import type { VanillaAnimState, VanillaSpec } from './vanillaEntities'
+++import { applyVanillaAnimation, applyVanillaWalk, type VanillaModel } from './vanillaModel'
+++
+++const DEG = Math.PI / 180
+++const { PI, cos, sin } = Math
+++const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+++const SADDLE = 7
+++
+++const each = (m: VanillaModel, name: string, fn: (pose: any) => void) => {
+++  for (const bone of m.parts.get(name) ?? []) fn(bone.userData.pose)
+++}
+++const setX = (m: VanillaModel, name: string, v: number) => each(m, name, p => (p.xRot = v))
+++const setY = (m: VanillaModel, name: string, v: number) => each(m, name, p => (p.yRot = v))
+++const setZ = (m: VanillaModel, name: string, v: number) => each(m, name, p => (p.zRot = v))
+++const addX = (m: VanillaModel, name: string, v: number) => each(m, name, p => (p.xRot += v))
+++const addZ = (m: VanillaModel, name: string, v: number) => each(m, name, p => (p.zRot += v))
+++const has = (m: VanillaModel, name: string) => m.parts.has(name)
+++
+++/** The head turned to where the entity looks (the game's head.xRot / yRot from the render state, in degrees). */
+++const lookHead = (m: VanillaModel, s: VanillaAnimState, part = 'head') => {
+++  setX(m, part, s.headPitch * DEG)
+++  setY(m, part, s.headYaw * DEG)
+++}
+++
+++/** QuadrupedModel.setupAnim: the head, the legs swinging in pairs. */
+++export function quadruped(m: VanillaModel, s: VanillaAnimState, amplitude = 1.4) {
+++  lookHead(m, s)
+++  const p = s.walkPos * 0.6662
+++  const w = s.walkSpeed * amplitude
+++  setX(m, 'right_hind_leg', cos(p) * w)
+++  setX(m, 'left_hind_leg', cos(p + PI) * w)
+++  setX(m, 'right_front_leg', cos(p + PI) * w)
+++  setX(m, 'left_front_leg', cos(p) * w)
+++}
+++
+++/** ChickenModel.setupAnim (AdultChickenModel's head): legs, and wings beating while it is off the ground (Chicken.aiStep's
+++ * flap and flapSpeed, kept on the model from tick to tick). */
+++function chicken(m: VanillaModel, s: VanillaAnimState) {
+++  if (has(m, 'head')) lookHead(m, s)
+++  const p = s.walkPos * 0.6662
+++  setX(m, 'right_leg', cos(p) * 1.4 * s.walkSpeed)
+++  setX(m, 'left_leg', cos(p + PI) * 1.4 * s.walkSpeed)
+++  const st = (m.object.userData.chickenFlap ??= { tick: Math.floor(s.ageTicks), flap: 0, flapSpeed: 0, flapping: 1 })
+++  const onGround = !s.look?.airborne
+++  while (st.tick < Math.floor(s.ageTicks)) {
+++    st.tick++
+++    st.flapSpeed = clamp(st.flapSpeed + (onGround ? -1 : 4) * 0.3, 0, 1)
+++    if (!onGround && st.flapping < 1) st.flapping = 1
+++    st.flapping *= 0.9
+++    st.flap += st.flapping * 2
+++  }
+++  const f = (sin(st.flap) + 1) * st.flapSpeed
+++  setZ(m, 'right_wing', f)
+++  setZ(m, 'left_wing', -f)
+++}
+++
+++/** AnimationUtils.bobModelPart: an arm's idle sway. */
+++const bob = (m: VanillaModel, name: string, ageTicks: number, direction: number) => {
+++  addZ(m, name, direction * (cos(ageTicks * 0.09) * 0.05 + 0.05))
+++  addX(m, name, direction * sin(ageTicks * 0.067) * 0.05)
+++}
+++
+++/** HumanoidModel.setupAnim (walking, its arms' sway); zombies: AnimationUtils.animateZombieArms (arms held out, higher
+++ * when it is aggressive: its mob flag). */
+++function humanoid(m: VanillaModel, s: VanillaAnimState, zombieArms: boolean) {
+++  lookHead(m, s)
+++  const p = s.walkPos * 0.6662
+++  const w = s.walkSpeed
+++  setX(m, 'right_arm', cos(p + PI) * 2 * w * 0.5)
+++  setX(m, 'left_arm', cos(p) * 2 * w * 0.5)
+++  setX(m, 'right_leg', cos(p) * 1.4 * w)
+++  setX(m, 'left_leg', cos(p + PI) * 1.4 * w)
+++  setY(m, 'right_leg', 0.005)
+++  setY(m, 'left_leg', -0.005)
+++  setZ(m, 'right_leg', 0.005)
+++  setZ(m, 'left_leg', -0.005)
+++  if (zombieArms) {
+++    const aggressive = ((s.meta.mob_flags ?? 0) & 4) !== 0
+++    setZ(m, 'right_arm', 0)
+++    setZ(m, 'left_arm', 0)
+++    setY(m, 'right_arm', -0.1)
+++    setY(m, 'left_arm', 0.1)
+++    const raised = -PI / (aggressive ? 1.5 : 2.25)
+++    setX(m, 'right_arm', raised)
+++    setX(m, 'left_arm', raised)
+++  }
+++  bob(m, 'right_arm', s.ageTicks, 1)
+++  bob(m, 'left_arm', s.ageTicks, -1)
+++}
+++
+++/** PiglinModel: a humanoid whose ears flap as it moves. */
+++function piglin(m: VanillaModel, s: VanillaAnimState, zombieArms: boolean) {
+++  humanoid(m, s, zombieArms)
+++  const f = s.ageTicks * 0.1 + s.walkPos * 0.5
+++  const g = 0.08 + s.walkSpeed * 0.4
+++  setZ(m, 'left_ear', -PI / 6 - cos(f * 1.2) * g)
+++  setZ(m, 'right_ear', PI / 6 + cos(f) * g)
+++}
+++
+++/** VillagerModel.setupAnim: the head (shaking while unhappy), the legs at half the swing. */
+++function villager(m: VanillaModel, s: VanillaAnimState) {
+++  lookHead(m, s)
+++  if ((s.meta.unhappy_counter ?? 0) > 0) {
+++    setZ(m, 'head', 0.3 * sin(0.45 * s.ageTicks))
+++    setX(m, 'head', 0.4)
+++  }
+++  const p = s.walkPos * 0.6662
+++  setX(m, 'right_leg', cos(p) * 1.4 * s.walkSpeed * 0.5)
+++  setX(m, 'left_leg', cos(p + PI) * 1.4 * s.walkSpeed * 0.5)
+++  setY(m, 'right_leg', 0)
+++  setY(m, 'left_leg', 0)
+++}
+++
+++/** The rarer babies: the head, the legs as a quadruped's or a biped's, wings, tentacles and a tail by their names. */
+++function generic(m: VanillaModel, s: VanillaAnimState) {
+++  if (has(m, 'head')) lookHead(m, s)
+++  else if (has(m, 'head_parts')) {
+++    setX(m, 'head_parts', PI / 6 + s.headPitch * DEG)
+++    setY(m, 'head_parts', clamp(s.headYaw, -20, 20) * DEG)
+++  }
+++  const p = s.walkPos * 0.6662
+++  const w = s.walkSpeed
+++  if (has(m, 'right_hind_leg')) {
+++    setX(m, 'right_hind_leg', cos(p) * 1.4 * w)
+++    setX(m, 'left_hind_leg', cos(p + PI) * 1.4 * w)
+++    setX(m, 'right_front_leg', cos(p + PI) * 1.4 * w)
+++    setX(m, 'left_front_leg', cos(p) * 1.4 * w)
+++  } else if (has(m, 'right_leg')) {
+++    setX(m, 'right_leg', cos(p) * 1.4 * w)
+++    setX(m, 'left_leg', cos(p + PI) * 1.4 * w)
+++  }
+++  if (has(m, 'right_wing')) {
+++    // (a bee's wings, beating all the time: BeeModel)
+++    const beat = cos(s.ageTicks * 2.1) * PI * 0.15
+++    setZ(m, 'right_wing', beat)
+++    setZ(m, 'left_wing', -beat)
+++  }
+++  for (let i = 0; i < 9; i++) {
+++    // (a squid's tentacles: SquidModel, its tentacle angle swaying)
+++    if (!has(m, `tentacle${i}`)) break
+++    setX(m, `tentacle${i}`, 0.2 * sin(s.ageTicks * 0.3 + i) + 0.4)
+++  }
+++  if (has(m, 'tail')) addY(m, 'tail', cos(p) * 1.4 * w * 0.5)
+++}
+++const addY = (m: VanillaModel, name: string, v: number) => each(m, name, p => (p.yRot += v))
+++
+++const spec = (layers: VanillaSpec['layers'], animate: VanillaSpec['animate'], update?: VanillaSpec['update']): VanillaSpec => ({
+++  frame: 'living',
+++  layers,
+++  animate,
+++  update
+++})
+++
+++/** The armour pieces of the game's baby armour model sets (HumanoidArmorLayer): their layer, by the equipment slot that
+++ * wears them (5 head … 2 feet). */
+++export const ARMOR_PIECES: Array<[piece: string, slot: number]> = [
+++  ['helmet', 5],
+++  ['chestplate', 4],
+++  ['leggings', 3],
+++  ['boots', 2]
+++]
+++/** The humanoid babies (HumanoidMobRenderer and its kin): drawn holding their items in their hands' parts
+++ * (ItemInHandLayer) and wearing their armour on their armour model set's layers, the layers' prefix here — zombie_baby's
+++ * for the zombie, husk, drowned and zombie villager, piglin_baby's for the piglins (mobLook.ts applyMobEquipment). */
+++export const ARMED_BABIES: Record<string, string> = {
+++  zombie_baby: 'zombie_baby',
+++  husk_baby: 'zombie_baby',
+++  drowned_baby: 'zombie_baby',
+++  zombie_villager_baby: 'zombie_baby',
+++  piglin_baby: 'piglin_baby',
+++  zombified_piglin_baby: 'piglin_baby'
+++}
+++/** A humanoid baby's layers: its own, then its armour's (hidden until it wears a piece; animated with its parts, which
+++ * share their names). */
+++const armed = (key: string, layers: VanillaSpec['layers']) => [...layers, ...ARMOR_PIECES.map(([piece]) => ({ model: `${ARMED_BABIES[key]}_${piece}` }))]
+++
+++/** The models by the name mobLook.ts gives (mobModelKey): an adult variant's model, or `<model>_baby`. */
+++export const MOB_MODELS: Record<string, VanillaSpec> = {
+++  // the farm animals' variants (CowModel, ColdCowModel, WarmCowModel; PigModel, ColdPigModel; Adult/ColdChickenModel)
+++  cow: spec([{ model: 'cow' }], (m, s) => quadruped(m, s)),
+++  cold_cow: spec([{ model: 'cold_cow' }], (m, s) => quadruped(m, s)),
+++  warm_cow: spec([{ model: 'warm_cow' }], (m, s) => quadruped(m, s)),
+++  mooshroom: spec([{ model: 'cow', name: 'mooshroom' }], (m, s) => quadruped(m, s)),
+++  pig: spec([{ model: 'pig' }, { model: 'pig_saddle' }], (m, s) => quadruped(m, s), (m, _meta, equipment) => {
+++    // (its saddle: the game's equipment layer of its saddle slot)
+++    m.setLayerVisible('pig_saddle', equipment?.[SADDLE]?.name === 'saddle')
+++  }),
+++  cold_pig: spec([{ model: 'cold_pig' }, { model: 'pig_saddle' }], (m, s) => quadruped(m, s), (m, _meta, equipment) => {
+++    m.setLayerVisible('pig_saddle', equipment?.[SADDLE]?.name === 'saddle')
+++  }),
+++  chicken: spec([{ model: 'chicken' }], chicken),
+++  cold_chicken: spec([{ model: 'cold_chicken' }], chicken),
+++  sheep: spec([{ model: 'sheep' }, { model: 'sheep_wool' }], (m, s) => quadruped(m, s)),
+++  creeper: spec([{ model: 'creeper' }, { model: 'creeper_armor', kind: 'swirl' }], (m, s) => quadruped(m, s)),
+++
+++  // babies (the game's Baby…Model: its adult's setupAnim)
+++  cow_baby: spec([{ model: 'cow_baby' }], (m, s) => quadruped(m, s)),
+++  cold_cow_baby: spec([{ model: 'cold_cow_baby' }], (m, s) => quadruped(m, s)),
+++  warm_cow_baby: spec([{ model: 'warm_cow_baby' }], (m, s) => quadruped(m, s)),
+++  mooshroom_baby: spec([{ model: 'mooshroom_baby' }], (m, s) => quadruped(m, s)),
+++  pig_baby: spec([{ model: 'pig_baby' }], (m, s) => quadruped(m, s)),
+++  sheep_baby: spec([{ model: 'sheep_baby' }, { model: 'sheep_baby_wool' }], (m, s) => quadruped(m, s)),
+++  chicken_baby: spec([{ model: 'chicken_baby' }], chicken),
+++  polar_bear_baby: spec([{ model: 'polar_bear_baby' }], (m, s) => quadruped(m, s)),
+++  panda_baby: spec([{ model: 'panda_baby' }], (m, s) => quadruped(m, s)),
+++  goat_baby: spec([{ model: 'goat_baby' }], (m, s) => quadruped(m, s)),
+++  turtle_baby: spec([{ model: 'turtle_baby' }], (m, s) => quadruped(m, s)),
+++  llama_baby: spec([{ model: 'llama_baby' }, { model: 'llama_baby_decor' }], (m, s) => quadruped(m, s)),
+++  trader_llama_baby: spec([{ model: 'llama_baby' }, { model: 'llama_baby_decor' }], (m, s) => quadruped(m, s)),
+++  hoglin_baby: spec([{ model: 'hoglin_baby' }], (m, s) => quadruped(m, s, 1.2)),
+++  zoglin_baby: spec([{ model: 'zoglin_baby' }], (m, s) => quadruped(m, s, 1.2)),
+++  cat_baby: spec([{ model: 'cat_baby' }], (m, s) => quadruped(m, s, 1)),
+++  ocelot_baby: spec([{ model: 'ocelot_baby' }], (m, s) => quadruped(m, s, 1)),
+++  wolf_baby: spec([{ model: 'wolf_baby' }], (m, s) => {
+++    quadruped(m, s)
+++    // (WolfModel: its tail wagging as it walks, still while angry)
+++    if (!s.look?.angry) setY(m, 'tail', cos(s.walkPos * 0.6662) * 1.4 * s.walkSpeed)
+++  }),
+++  horse_baby: spec([{ model: 'horse_baby' }], generic),
+++  donkey_baby: spec([{ model: 'donkey_baby' }], generic),
+++  mule_baby: spec([{ model: 'mule_baby' }], generic),
+++  skeleton_horse_baby: spec([{ model: 'skeleton_horse_baby' }], generic),
+++  zombie_horse_baby: spec([{ model: 'zombie_horse_baby' }], generic),
+++  fox_baby: spec([{ model: 'fox_baby' }], (m, s) => {
+++    lookHead(m, s)
+++    applyVanillaWalk(m, 'FoxBabyAnimation.FOX_BABY_WALK', s.walkPos, s.walkSpeed, 1, 2.5)
+++  }),
+++  rabbit_baby: spec([{ model: 'rabbit_baby' }], (m, s) => {
+++    lookHead(m, s)
+++    // (its hop, which the game starts at each jump: played while it moves)
+++    if (s.walkSpeed > 0.05) applyVanillaAnimation(m, 'BabyRabbitAnimation.HOP', s.ageTicks * 50)
+++  }),
+++  axolotl_baby: spec([{ model: 'axolotl_baby' }], (m, s) => {
+++    if (s.walkSpeed > 0.05) applyVanillaWalk(m, 'BabyAxolotlAnimation.AXOLOTL_WALK_FLOOR', s.walkPos, s.walkSpeed, 15, 30)
+++    else applyVanillaAnimation(m, 'BabyAxolotlAnimation.BABY_AXOLOTL_IDLE_FLOOR', s.ageTicks * 50)
+++  }),
+++  sniffer_baby: spec([{ model: 'sniffer_baby' }], (m, s) => {
+++    applyVanillaWalk(m, 'SnifferAnimation.SNIFFER_WALK', s.walkPos, s.walkSpeed, 9, 100)
+++  }),
+++  bee_baby: spec([{ model: 'bee_baby' }], generic),
+++  squid_baby: spec([{ model: 'squid_baby' }], generic),
+++  glow_squid_baby: spec([{ model: 'glow_squid_baby' }], generic),
+++  dolphin_baby: spec([{ model: 'dolphin_baby' }], generic),
+++  strider_baby: spec([{ model: 'strider_baby' }], generic),
+++  villager_baby: spec([{ model: 'villager_baby' }], villager),
+++  zombie_baby: spec(armed('zombie_baby', [{ model: 'zombie_baby' }]), (m, s) => humanoid(m, s, true)),
+++  husk_baby: spec(armed('husk_baby', [{ model: 'husk_baby' }]), (m, s) => humanoid(m, s, true)),
+++  drowned_baby: spec(armed('drowned_baby', [{ model: 'drowned_baby' }, { model: 'drowned_baby_outer' }]), (m, s) => humanoid(m, s, true)),
+++  zombie_villager_baby: spec(armed('zombie_villager_baby', [{ model: 'zombie_villager_baby' }]), (m, s) => humanoid(m, s, true)),
+++  piglin_baby: spec(armed('piglin_baby', [{ model: 'piglin_baby' }]), (m, s) => piglin(m, s, false)),
+++  zombified_piglin_baby: spec(armed('zombified_piglin_baby', [{ model: 'zombified_piglin_baby' }]), (m, s) => piglin(m, s, true)),
+++  // (the babies of the mobs vanillaEntities.ts draws: their adult's setupAnim, the baby's own keyframes)
+++  armadillo_baby: spec([{ model: 'armadillo_baby' }], (m, s) => {
+++    const hiding = s.meta.armadillo_state === 1 || s.meta.armadillo_state === 2 || s.meta.armadillo_state === 3
+++    m.setSkipDraw('body', hiding)
+++    m.setVisible('left_hind_leg', !hiding)
+++    m.setVisible('right_hind_leg', !hiding)
+++    m.setVisible('tail', !hiding)
+++    m.setVisible('cube', hiding)
+++    m.setRotation('head', clamp(s.headPitch, -22.5, 25) * DEG, clamp(s.headYaw, -32.5, 32.5) * DEG, 0)
+++    if (!hiding) applyVanillaWalk(m, 'BabyArmadilloAnimation.ARMADILLO_BABY_WALK', s.walkPos, s.walkSpeed, 16.5, 2.5)
+++  }),
+++  camel_baby: spec([{ model: 'camel_baby' }], (m, s) => {
+++    m.setRotation('head', clamp(s.headPitch, -25, 45) * DEG, clamp(s.headYaw, -30, 30) * DEG, 0)
+++    if (s.meta.pose === 10) applyVanillaAnimation(m, 'CamelBabyAnimation.CAMEL_BABY_SIT_POSE', 10_000)
+++    else applyVanillaWalk(m, 'CamelBabyAnimation.CAMEL_BABY_WALK', s.walkPos, s.walkSpeed, 2, 2.5)
+++  }),
+++  nautilus_baby: spec([{ model: 'nautilus_baby' }], (m, s) => {
+++    m.setRotation('body', clamp(s.headPitch, -10, 10) * DEG, clamp(s.headYaw, -10, 10) * DEG, 0)
+++  }),
+++  happy_ghast_baby: spec([{ model: 'happy_ghast_baby' }], (m, s) => {
+++    for (let i = 0; i < 9; i++) m.setRotation(`tentacle${i}`, 0.2 * sin(s.ageTicks * 0.3 + i) + 0.4, 0, 0)
+++  })
+++}
+++
+++/** The entities that have a baby model of their own: entity name → the model's name (mobModelKey). */
+++export const BABY_MODELS: Record<string, string> = Object.fromEntries(
+++  Object.keys(MOB_MODELS)
+++    .filter(k => k.endsWith('_baby'))
+++    .map(k => [k.slice(0, -'_baby'.length), k])
+++)
+++
+++
++diff --git a/src/three/entity/mobTextures.ts b/src/three/entity/mobTextures.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c2645b3a3654
++--- /dev/null
+++++ b/src/three/entity/mobTextures.ts
++@@ -0,0 +1,183 @@
+++//@ts-nocheck
+++// The textures of mobs drawn with layers of the same model (mobLook.ts): the game draws a cat's collar, a horse's
+++// markings, a villager's biome, profession and level, a tropical fish's pattern… as more copies of the model, each with
+++// its texture (coloured by a dye where it has one), cut out where transparent; here they are one texture, composed once
+++// for each combination (an OffscreenCanvas: the renderer's worker has no DOM), shared by every entity drawn with it and
+++// freed with the last.
+++import * as THREE from 'three'
+++import { loadImageFromUrl } from '../../lib/utils'
+++
+++/** The dyes' colours (DyeColor.getTextureDiffuseColor), by id: white, orange … black. */
+++export const DYE_COLORS = [
+++  0xf9fffe, 0xf9801d, 0xc74ebd, 0x3ab3da, 0xfed83d, 0x80c71f, 0xf38baa, 0x474f52, 0x9d9d97, 0x169c9c, 0x8932b8, 0x3c44aa, 0x835432,
+++  0x5e7c16, 0xb02e26, 0x1d1d21
+++]
+++export const DYE_NAMES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+++
+++/** A sheep's wool colour (ColorLerper.Type.SHEEP: white a light grey, the others three quarters of their dye). */
+++export const sheepWoolColor = (dye: number) => {
+++  if (dye === 0) return 0xe6e6e6
+++  const c = DYE_COLORS[dye] ?? DYE_COLORS[0]
+++  return (Math.floor(((c >> 16) & 0xff) * 0.75) << 16) | (Math.floor(((c >> 8) & 0xff) * 0.75) << 8) | Math.floor((c & 0xff) * 0.75)
+++}
+++
+++/** jeb_'s wool: every 25 ticks the next dye's, blended (ColorLerper.getLerpedColor, sRGB lerp). */
+++export const jebWoolColor = (ageTicks: number) => {
+++  const i = Math.floor(ageTicks / 25)
+++  const a = sheepWoolColor(i % 16)
+++  const b = sheepWoolColor((i + 1) % 16)
+++  const f = ((Math.floor(ageTicks) % 25) + (ageTicks - Math.floor(ageTicks))) / 25
+++  const lerp = (shift: number) => Math.round(((a >> shift) & 0xff) + (((b >> shift) & 0xff) - ((a >> shift) & 0xff)) * f)
+++  return (lerp(16) << 16) | (lerp(8) << 8) | lerp(0)
+++}
+++
+++/** One layer: an image of the client's textures/, coloured by `tint` (0xRRGGBB), without the pixels of `clear`
+++ * (rectangles x, y, w, h: a villager's biome hat under its profession's). */
+++export type TextureLayer = { url: string; tint?: number; clear?: Array<[number, number, number, number]> }
+++
+++type Entry = { texture: THREE.Texture; ready: Promise<THREE.Texture | undefined>; refs: number }
+++const composed = new Map<string, Entry>()
+++const images = new Map<string, Promise<ImageBitmap | undefined>>()
+++
+++const image = (url: string) => {
+++  let p = images.get(url)
+++  if (!p) {
+++    p = loadImageFromUrl(url).catch(() => undefined)
+++    images.set(url, p)
+++  }
+++  return p
+++}
+++
+++const keyOf = (layers: TextureLayer[], flipY: boolean) => JSON.stringify([flipY, layers])
+++
+++/** The layers drawn into one image as the game draws them: the first as it is (coloured), each next one over it where
+++ * it is not transparent (the game's cutout: alpha under 0.1 discarded), coloured. */
+++async function compose(layers: TextureLayer[]): Promise<OffscreenCanvas | undefined> {
+++  const bitmaps = await Promise.all(layers.map(l => image(l.url)))
+++  const first = bitmaps[0]
+++  if (!first) return undefined
+++  const { width, height } = first
+++  const canvas = new OffscreenCanvas(width, height)
+++  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+++  const scratch = new OffscreenCanvas(width, height)
+++  const sctx = scratch.getContext('2d', { willReadFrequently: true })!
+++  let out: ImageData | undefined
+++  for (const [i, layer] of layers.entries()) {
+++    const bitmap = bitmaps[i]
+++    if (!bitmap) continue
+++    sctx.clearRect(0, 0, width, height)
+++    // (a layer of another size — a baby's or an older texture — stretched over the first, as the game's UVs are
+++    // relative to the texture)
+++    sctx.drawImage(bitmap, 0, 0, width, height)
+++    const src = sctx.getImageData(0, 0, width, height)
+++    for (const [x, y, w, h] of layer.clear ?? []) {
+++      for (let yy = Math.max(0, y); yy < Math.min(height, y + h); yy++) {
+++        for (let xx = Math.max(0, x); xx < Math.min(width, x + w); xx++) src.data[(yy * width + xx) * 4 + 3] = 0
+++      }
+++    }
+++    const tr = layer.tint === undefined ? 1 : ((layer.tint >> 16) & 0xff) / 255
+++    const tg = layer.tint === undefined ? 1 : ((layer.tint >> 8) & 0xff) / 255
+++    const tb = layer.tint === undefined ? 1 : (layer.tint & 0xff) / 255
+++    if (!out) {
+++      out = src
+++      for (let p = 0; p < out.data.length; p += 4) {
+++        out.data[p] = Math.round(out.data[p] * tr)
+++        out.data[p + 1] = Math.round(out.data[p + 1] * tg)
+++        out.data[p + 2] = Math.round(out.data[p + 2] * tb)
+++      }
+++      continue
+++    }
+++    const d = out.data
+++    const s = src.data
+++    for (let p = 0; p < d.length; p += 4) {
+++      if (s[p + 3] < 26) continue
+++      d[p] = Math.round(s[p] * tr)
+++      d[p + 1] = Math.round(s[p + 1] * tg)
+++      d[p + 2] = Math.round(s[p + 2] * tb)
+++      d[p + 3] = 255
+++    }
+++  }
+++  if (!out) return undefined
+++  ctx.putImageData(out, 0, 0)
+++  return canvas
+++}
+++
+++/**
+++ * The composed texture of these layers, shared: `onReady` gets it once drawn (the material keeps its old texture until
+++ * then). Each acquire is released once (releaseMobTexture) — the last release frees it. flipY: the renderer's OBJ
+++ * models have their texture flipped, its other models not.
+++ */
+++export function acquireMobTexture(layers: TextureLayer[], flipY: boolean, onReady: (texture: THREE.Texture) => void): THREE.Texture {
+++  const key = keyOf(layers, flipY)
+++  let entry = composed.get(key)
+++  if (!entry) {
+++    const texture = new THREE.Texture()
+++    texture.magFilter = THREE.NearestFilter
+++    texture.minFilter = THREE.NearestFilter
+++    texture.wrapS = THREE.RepeatWrapping
+++    texture.wrapT = THREE.RepeatWrapping
+++    texture.flipY = flipY
+++    texture.userData.mobTextureKey = key
+++    const ready = compose(layers).then(canvas => {
+++      if (!canvas) return undefined
+++      texture.image = canvas
+++      texture.needsUpdate = true
+++      return texture
+++    })
+++    entry = { texture, ready, refs: 0 }
+++    composed.set(key, entry)
+++  }
+++  entry.refs++
+++  void entry.ready.then(t => {
+++    if (t) onReady(t)
+++  })
+++  return entry.texture
+++}
+++
+++export function releaseMobTexture(texture: THREE.Texture | undefined) {
+++  const key = texture?.userData?.mobTextureKey
+++  if (!key) return
+++  const entry = composed.get(key)
+++  if (!entry || entry.texture !== texture) return
+++  if (--entry.refs > 0) return
+++  composed.delete(key)
+++  texture.dispose()
+++}
+++
+++/** A texture of one entity's own, redrawn often (jeb_'s wool): one layer coloured, drawn again by `recolor`. */
+++export function createRecolorableTexture(url: string, flipY: boolean) {
+++  const texture = new THREE.Texture()
+++  texture.magFilter = THREE.NearestFilter
+++  texture.minFilter = THREE.NearestFilter
+++  texture.flipY = flipY
+++  let source: ImageData | undefined
+++  let canvas: OffscreenCanvas | undefined
+++  let pending: number | undefined
+++  const draw = (tint: number) => {
+++    if (!source || !canvas) {
+++      pending = tint
+++      return
+++    }
+++    const out = new ImageData(new Uint8ClampedArray(source.data), source.width, source.height)
+++    const tr = ((tint >> 16) & 0xff) / 255
+++    const tg = ((tint >> 8) & 0xff) / 255
+++    const tb = (tint & 0xff) / 255
+++    for (let p = 0; p < out.data.length; p += 4) {
+++      out.data[p] = Math.round(out.data[p] * tr)
+++      out.data[p + 1] = Math.round(out.data[p + 1] * tg)
+++      out.data[p + 2] = Math.round(out.data[p + 2] * tb)
+++    }
+++    canvas.getContext('2d')!.putImageData(out, 0, 0)
+++    texture.image = canvas
+++    texture.needsUpdate = true
+++  }
+++  void image(url).then(bitmap => {
+++    if (!bitmap) return
+++    canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+++    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+++    ctx.drawImage(bitmap, 0, 0)
+++    source = ctx.getImageData(0, 0, bitmap.width, bitmap.height)
+++    if (pending !== undefined) draw(pending)
+++  })
+++  return { texture, recolor: draw }
+++}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
+@@ -6695,16 +8248,17 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
+ +}
+ diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788fad43a33
++index 0000000000000000000000000000000000000000..c91e532de3281125754b94569c0584739108c0f2
+ --- /dev/null
+ +++ b/src/three/entity/vanillaEntities.ts
+-@@ -0,0 +1,267 @@
++@@ -0,0 +1,271 @@
+ +//@ts-nocheck
+ +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
+ +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
+ +import * as THREE from 'three'
+ +import { VanillaModel, applyVanillaAnimation, applyVanillaWalk, type VanillaFrame, type VanillaLayer } from './vanillaModel'
+ +import { getVanillaBoatPaddleAngles } from './boatPaddleAnimation'
+++import { MOB_MODELS } from './mobModels'
+ +
+ +const DEG = Math.PI / 180
+ +const clamp = THREE.MathUtils.clamp
+@@ -6726,9 +8280,11 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+ +  /** The boat's paddles' phases (rafts). */
+ +  paddleLeft?: number
+ +  paddleRight?: number
+++  /** What mobLook.ts keeps of the entity for its model (airborne, angry…). */
+++  look?: Record<string, any>
+ +}
+ +
+-+type VanillaSpec = {
+++export type VanillaSpec = {
+ +  frame: VanillaFrame
+ +  layers: VanillaLayer[]
+ +  /** Textures and layers from the metadata and the equipment (when they change). */
+@@ -6963,15 +8519,16 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+ +}
+ +
+ +export function createVanillaEntity(name: string): VanillaEntity | undefined {
+-+  const spec = VANILLA_ENTITIES[name]
+++  // (or a mob's variant or baby model: mobModels.ts)
+++  const spec = VANILLA_ENTITIES[name] ?? MOB_MODELS[name]
+ +  return spec ? new VanillaEntity(name, spec) : undefined
+ +}
+ diff --git a/src/three/entity/vanillaModel.ts b/src/three/entity/vanillaModel.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f0519c2fa
++index 0000000000000000000000000000000000000000..80fee9515403b18b2ced6353453019faf94723d8
+ --- /dev/null
+ +++ b/src/three/entity/vanillaModel.ts
+-@@ -0,0 +1,440 @@
++@@ -0,0 +1,444 @@
+ +//@ts-nocheck
+ +// Entity models as the game defines them (its model layers: parts with a pose, boxes with box UVs), read from the
+ +// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json — made at each build from the
+@@ -7088,8 +8645,10 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+ +}
+ +
+ +/** How a layer is drawn: solid (the entity's cutout material), eyes (the game's eyes render type: light added, at full
+-+ * brightness), wind (the game's breeze_wind render type: translucent, full brightness, its texture scrolling). */
+-+export type VanillaLayerKind = 'solid' | 'eyes' | 'wind'
+++ * brightness), wind (the game's breeze_wind render type: translucent, full brightness, its texture scrolling), swirl
+++ * (the game's energy_swirl: a charged creeper's or a wither's armour, light added at half its colour, its texture
+++ * scrolling — mobLook.ts scrolls it). */
+++export type VanillaLayerKind = 'solid' | 'eyes' | 'wind' | 'swirl'
+ +
+ +export type VanillaLayer = { model: string; texture?: string; kind?: VanillaLayerKind; name?: string }
+ +
+@@ -7100,8 +8659,10 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+ +    depthWrite: false,
+ +    side: THREE.DoubleSide,
+ +    forceSinglePass: true,
+-+    blending: kind === 'eyes' ? THREE.AdditiveBlending : THREE.NormalBlending
+++    blending: kind === 'wind' ? THREE.NormalBlending : THREE.AdditiveBlending
+ +  })
+++  // (EnergySwirlLayer: its colour 0xFF808080)
+++  if (kind === 'swirl') material.color.setRGB(0.5, 0.5, 0.5)
+ +  // (entityLightController leaves it as it is: the game draws these at full brightness)
+ +  material.userData.entityLightFullbright = true
+ +  return material
+@@ -7305,7 +8866,7 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+ +    mesh.bind(new THREE.Skeleton(bones))
+ +    mesh.userData.vanillaLayer = layer.model
+ +    mesh.userData.vanillaKind = kind
+-+    setLayerTexture(material as THREE.MeshLambertMaterial, layer.texture ?? model.texture, kind === 'wind')
+++    setLayerTexture(material as THREE.MeshLambertMaterial, layer.texture ?? model.texture, kind === 'wind' || kind === 'swirl')
+ +    this.object.add(mesh)
+ +    this.meshes.push(mesh)
+ +    return mesh
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 5b42853..925b5dd 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -15,6 +15,7 @@ import { options } from './optionsStorage'
+ import { watchOptionsAfterWorldViewInit } from './watchOptions'
+ import { updateLightRemeshBlockKey } from './mineflayer/updateLightRemeshKey'
+ import { buildEntityRenderHints } from './boatRenderHints'
++import { mobLookOf } from './mobVariants'
+ 
+ // do not import this. Use global appViewer instead (without window prefix).
+ export const appViewer = new AppViewer()
+@@ -151,6 +152,7 @@ const connectAppWorldViewToBot = () => {
+       team: bot.teamMap[e.username] || bot.teamMap[e.uuid],
+       renderHints,
+       ...e.name === 'painting' ? { paintingVariant: paintingVariantOf(e) } : {},
++      mobLook: mobLookOf(e),
+     })
+   }
+ 
+diff --git a/src/mobVariants.ts b/src/mobVariants.ts
+new file mode 100644
+index 0000000..592dfd3
+--- /dev/null
++++ b/src/mobVariants.ts
+@@ -0,0 +1,173 @@
++// What the renderer needs to draw a mob as the game does and cannot read from its metadata alone (minecraft-renderer's
++// entity/mobLook.ts): its variant's entry of the server's registries — the cat, wolf, frog, pig, cow and chicken
++// variants are synchronised registries since 1.21.5, sent while the client configures (registry_data), in their order:
++// the entity's variant metadata is an index into them; each entry's assets (asset_id, baby_asset_id, the wolf's wild,
++// tame and angry assets) and model (cold, warm) when the server sent them (it does: the client tells it it knows no
++// data pack), else the game's own naming of them —, whether a neutral mob is angry (its anger_end_time against the
++// world's time) and whether a piglin or hoglin is turning into a zombie (a dimension whose piglins_zombify is not
++// false: the server's dimension types as src/mineflayer/skyEnvironment.ts keeps them). appViewer.ts gives each entity it
++// sends to the renderer its `mobLook`.
++import * as nbt from 'prismarine-nbt'
++
++type VariantEntry = {
++  key: string
++  asset?: string
++  babyAsset?: string
++  model?: string
++  assets?: Record<string, string>
++  babyAssets?: Record<string, string>
++}
++
++export type MobLookHint = {
++  variant?: VariantEntry
++  angry?: boolean
++  converting?: boolean
++}
++
++const VARIANT_REGISTRIES = ['cat_variant', 'wolf_variant', 'frog_variant', 'pig_variant', 'cow_variant', 'chicken_variant'] as const
++/** The entity whose `variant` metadata indexes each registry. */
++const REGISTRY_OF: Record<string, string> = {
++  cat: 'cat_variant',
++  wolf: 'wolf_variant',
++  frog: 'frog_variant',
++  pig: 'pig_variant',
++  cow: 'cow_variant',
++  chicken: 'chicken_variant'
++}
++
++// The game's own entries (26.1's data/minecraft/<registry>/, which a registry sent without its data follows: keys in
++// alphabetical order, the order of the game's registry), used until the server sends its registries — or for a server
++// that sends none (the browser's single player)
++const VANILLA_KEYS: Record<string, string[]> = {
++  cat_variant: ['all_black', 'black', 'british_shorthair', 'calico', 'jellie', 'persian', 'ragdoll', 'red', 'siamese', 'tabby', 'white'],
++  wolf_variant: ['ashen', 'black', 'chestnut', 'pale', 'rusty', 'snowy', 'spotted', 'striped', 'woods'],
++  frog_variant: ['cold', 'temperate', 'warm'],
++  pig_variant: ['cold', 'temperate', 'warm'],
++  cow_variant: ['cold', 'temperate', 'warm'],
++  chicken_variant: ['cold', 'temperate', 'warm']
++}
++
++/** The variant a mob has until its metadata says otherwise (its synched data's default). */
++const DEFAULT_KEYS: Record<string, string> = {
++  cat_variant: 'black',
++  wolf_variant: 'pale',
++  frog_variant: 'temperate',
++  pig_variant: 'temperate',
++  cow_variant: 'temperate',
++  chicken_variant: 'temperate'
++}
++
++const strip = (id: unknown) => String(id ?? '').replace(/^minecraft:/, '')
++
++/** An entry as the game's own data has it: its textures from its key (data/minecraft/<registry>/<key>.json). */
++export function vanillaVariant (registry: string, key: string): VariantEntry {
++  const mob = registry.replace(/_variant$/, '')
++  switch (registry) {
++    case 'cat_variant':
++      return { key, asset: `entity/cat/cat_${key}`, babyAsset: `entity/cat/cat_${key}_baby` }
++    case 'wolf_variant': {
++      const base = key === 'pale' ? 'entity/wolf/wolf' : `entity/wolf/wolf_${key}`
++      return {
++        key,
++        assets: { wild: base, tame: `${base}_tame`, angry: `${base}_angry` },
++        babyAssets: { wild: `${base}_baby`, tame: `${base}_tame_baby`, angry: `${base}_angry_baby` }
++      }
++    }
++    case 'frog_variant':
++      return { key, asset: `entity/frog/frog_${key}` }
++    default:
++      return {
++        key,
++        asset: `entity/${mob}/${mob}_${key}`,
++        babyAsset: `entity/${mob}/${mob}_${key}_baby`,
++        // (the variants drawn with a model of their own: the cold and warm cows, the cold pig and chicken)
++        model: key === 'cold' || (key === 'warm' && mob === 'cow') ? key : undefined
++      }
++  }
++}
++
++/** A registry_data entry's variant: its assets and model as the server sent them, else the game's. */
++function variantFromEntry (registry: string, key: string, value: any): VariantEntry {
++  const own = vanillaVariant(registry, key)
++  if (!value) return own
++  const assets = (o: any) => (o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, strip(v)])) : undefined)
++  return {
++    key,
++    asset: value.asset_id ? strip(value.asset_id) : own.asset,
++    babyAsset: value.baby_asset_id ? strip(value.baby_asset_id) : own.babyAsset,
++    model: value.model ? strip(value.model) : (value.asset_id ? undefined : own.model),
++    assets: assets(value.assets) ?? own.assets,
++    babyAssets: assets(value.baby_assets) ?? own.babyAssets
++  }
++}
++
++const registries = new Map<string, VariantEntry[]>()
++
++customEvents.on('mineflayerBotCreated', () => {
++  registries.clear()
++  bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
++    const id = strip(packet.id)
++    if (!(VARIANT_REGISTRIES as readonly string[]).includes(id)) return
++    registries.set(id, (packet.entries ?? []).map(entry => {
++      const key = strip(entry.key)
++      return variantFromEntry(id, key, entry.value ? nbt.simplify(entry.value) : undefined)
++    }))
++  })
++})
++
++const metaIndex = (name: string, key: string) => bot.registry.entitiesByName[name]?.metadataKeys?.indexOf(key) ?? -1
++const metaOf = (e: any, name: string, key: string) => {
++  const i = metaIndex(name, key)
++  return i >= 0 ? e.metadata?.[i] : undefined
++}
++
++/** A long of the protocol (a BigInt, a number or [high, low]) as a number. */
++const longValue = (v: unknown): number | undefined => {
++  if (typeof v === 'bigint') return Number(v)
++  if (typeof v === 'number') return v
++  if (Array.isArray(v) && v.length === 2) return v[0] * 2 ** 32 + (v[1] >>> 0)
++  return undefined
++}
++
++/** Whether piglins stay piglins in the player's dimension: its type's piglins_zombify false (an older version's
++ * piglin_safe), the Nether's when the server sent no description of it. */
++const piglinSafe = (): boolean => {
++  const dimension = strip(bot.game?.dimension)
++  const type = (bot.game as { dimensionTypes?: Map<string, any> } | undefined)?.dimensionTypes?.get(dimension)
++  if (!type) return dimension === 'the_nether'
++  const zombify = type.attributes?.['minecraft:gameplay/piglins_zombify']
++  return zombify === false || zombify === 0 || type.piglin_safe === 1 || type.piglin_safe === true
++}
++
++/** The entity's `mobLook` for the renderer, or nothing for an entity it needs none for. */
++export function mobLookOf (e: any): MobLookHint | undefined {
++  const { name } = e
++  if (!name) return undefined
++  const hint: MobLookHint = {}
++  const registry = REGISTRY_OF[name]
++  if (registry) {
++    const id = metaOf(e, name, 'variant')
++    const list = registries.get(registry)
++    if (typeof id === 'number') {
++      hint.variant = list ? list[id] : (VANILLA_KEYS[registry][id] ? vanillaVariant(registry, VANILLA_KEYS[registry][id]) : undefined)
++    } else {
++      // (a value equal to its default is not sent: the game's default variant — Cat.DEFAULT_VARIANT black,
++      // WolfVariants.DEFAULT pale, the others temperate)
++      const key = DEFAULT_KEYS[registry]
++      hint.variant = list?.find(v => v.key === key) ?? vanillaVariant(registry, key)
++    }
++  }
++  if (name === 'wolf' || name === 'bee') {
++    // (NeutralMob.isAngry: its anger's end after the world's time)
++    const end = longValue(metaOf(e, name, 'anger_end_time'))
++    const now = typeof bot.time?.age === 'number' ? bot.time.age : undefined
++    hint.angry = end !== undefined && end > 0 && (now === undefined || end > now)
++  }
++  if (name === 'piglin' || name === 'piglin_brute' || name === 'hoglin') {
++    // (Piglin/Hoglin.isConverting: not immune, with its AI, where piglins turn into zombies)
++    const immune = !!metaOf(e, name, 'immune_to_zombification')
++    const noAi = ((metaOf(e, name, 'mob_flags') ?? 0) & 1) !== 0
++    hint.converting = !immune && !noAi && !piglinSafe()
++  }
++  return Object.keys(hint).length ? hint : undefined
++}

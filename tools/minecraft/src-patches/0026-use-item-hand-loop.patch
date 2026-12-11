@@ -1,0 +1,1362 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 6bcfa52..6b2652b 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -888,6 +888,26 @@ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..32135189aecd72bf7fc31a06f9bfd444
+          }
+      };
+  };
++diff --git a/dist/lib/modules/placeBlock.js b/dist/lib/modules/placeBlock.js
++index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..fc2f15c27f6a12cb2bd999cfe1b8d22676960155 100644
++--- a/dist/lib/modules/placeBlock.js
+++++ b/dist/lib/modules/placeBlock.js
++@@ -254,11 +254,12 @@ const player = function (player, serv, { version }) {
++         const stateId = serv.supportFeature('theFlattening') ? (blocks[id].minStateId + data) : (id << 4 | data);
++         player.setBlock(placedPosition, stateId);
++     });
++-    let lastItemUse = 0;
+++    // (a repeat dropped by hand: the client sends use_item for the main hand, then the off hand, in the same tick)
+++    const lastItemUse = [0, 0];
++     player._client.on('use_item', async ({ hand = 0, rotation }) => {
++-        if (Date.now() - lastItemUse < 15)
+++        if (Date.now() - lastItemUse[hand === 1 ? 1 : 0] < 15)
++             return;
++-        lastItemUse = Date.now();
+++        lastItemUse[hand === 1 ? 1 : 0] = Date.now();
++         // the click carries the look direction (1.21.2+): it can arrive before the look packet of the same tick, buckets / pearls aim with it
++         if (typeof rotation?.x === 'number' && typeof rotation?.y === 'number') {
++             const toByte = (f) => { let b = Math.floor((f % 360) * 256 / 360); if (b < -128)
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+ index ea8296e321214717226e9649dad33841ddd1de14..599c94e4bc0df3589d9ef0a0e399cc743d524c95 100644
+ --- a/dist/lib/modules/playerLogin.js
+diff --git a/src/mineflayer/blockPredicate.ts b/src/mineflayer/blockPredicate.ts
+index cdc62e4..f52e2a1 100644
+--- a/src/mineflayer/blockPredicate.ts
++++ b/src/mineflayer/blockPredicate.ts
+@@ -14,22 +14,38 @@ type BlockPredicate = {
+ }
+ 
+ const blockTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
++const itemTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
+ 
+ const tagKey = (name: string) => (name.startsWith('#') ? name.slice(1) : name).replace(/^minecraft:/, '')
+ 
+-/** Keeps the block tags of the server's 'tags' packets (mineflayer does not) */
++/** Keeps the block and item tags of the server's 'tags' packets (mineflayer does not) */
+ export function trackBlockTags (bot: Bot) {
+   const tags = new Map<string, Set<number>>()
++  const itemTags = new Map<string, Set<number>>()
+   blockTagsByBot.set(bot, tags)
++  itemTagsByBot.set(bot, itemTags)
+   bot._client.on('tags', (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
+     for (const registry of packet.tags ?? []) {
+-      if (tagKey(registry.tagType) !== 'block') continue
+-      tags.clear()
+-      for (const tag of registry.tags) tags.set(tagKey(tag.tagName), new Set(tag.entries))
++      const kept = { block: tags, item: itemTags }[tagKey(registry.tagType)]
++      if (!kept) continue
++      kept.clear()
++      for (const tag of registry.tags) kept.set(tagKey(tag.tagName), new Set(tag.entries))
+     }
+   })
+ }
+ 
++/** Whether the block is in a block tag the server sent (undefined: no such tag received) */
++export function blockHasTag (bot: Bot, tag: string, block: Block): boolean | undefined {
++  return blockTagsByBot.get(bot)?.get(tagKey(tag))?.has(block.type)
++}
++
++/** Whether the item is in an item tag the server sent (undefined: no such tag received) */
++export function itemHasTag (bot: Bot, tag: string, item: Item | null | undefined): boolean | undefined {
++  const entries = itemTagsByBot.get(bot)?.get(tagKey(tag))
++  if (!entries) return undefined
++  return !!item && entries.has(item.type)
++}
++
+ const propertyOrder = (bot: Bot, block: Block, name: string, value: string): number => {
+   const state = (bot.registry.blocks[block.type] as any)?.states?.find((s: { name: string }) => s.name === name)
+   if (state?.type === 'int') return Number(value)
+diff --git a/src/mineflayer/entityInteract.ts b/src/mineflayer/entityInteract.ts
+index f0ffeea..94a05d9 100644
+--- a/src/mineflayer/entityInteract.ts
++++ b/src/mineflayer/entityInteract.ts
+@@ -72,18 +72,3 @@ export function interactWithEntity (bot: Bot, entity: Entity, hand: 0 | 1 = 0) {
+   if (interactAtConsumes(bot, entity, hand)) return
+   bot._client.write('use_entity', { target: entity.id, mouse: 0, hand, sneaking })
+ }
+-
+-/**
+- * mineflayer-mouse's right click on an entity (MouseManager.activateEntity, which update() calls) with vanilla's
+- * packets: its own sends a fixed point (0.58, 0.58, 0.58) whatever was clicked, and on 26.1 a use_entity of the old
+- * shape that cannot be encoded. The arm swings as it did.
+- */
+-export function vanillaEntityInteraction (bot: Bot) {
+-  bot.mouse.activateEntity = (entity: Entity) => {
+-    bot.emit('botArmSwingStart', 'right')
+-    bot.emit('botArmSwingEnd', 'right')
+-    if (bot.supportFeature('armAnimationBeforeUse')) bot.swingArm('right')
+-    interactWithEntity(bot, entity, 0)
+-    if (!bot.supportFeature('armAnimationBeforeUse')) bot.swingArm('right')
+-  }
+-}
+diff --git a/src/mineflayer/placementPrediction.ts b/src/mineflayer/placementPrediction.ts
+new file mode 100644
+index 0000000..5a0e946
+--- /dev/null
++++ b/src/mineflayer/placementPrediction.ts
+@@ -0,0 +1,366 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import PrismarineBlock from 'prismarine-block'
++import { Vec3 } from 'vec3'
++import { blockHasTag } from './blockPredicate'
++
++/**
++ * The block a placement shows before the server's answer (mineflayer-mouse's blockPlacePredictionHandler): vanilla's
++ * BlockItem.getPlacementState — Block.getStateForPlacement from the click (BlockPlaceContext) — for the common families
++ * (stairs, slabs, logs, blocks facing the player or the clicked face, trapdoors, fence gates, buttons and levers, torches,
++ * signs, banners and heads on a wall or standing, beds' foot, lanterns), else no prediction (null: the server's block one
++ * round trip later, as vanilla shows it for a block it cannot predict either): a door (two blocks), a block that joins its
++ * neighbours (chests, fences, walls, panes, redstone), one that needs a support (plants, rails, carpets on nothing…), or a
++ * click where the plugin would put the block at the wrong position (a replaceable block clicked, a slab completed).
++ */
++
++export type Dir = 'down' | 'up' | 'north' | 'south' | 'west' | 'east'
++const VECTORS: Record<Dir, [number, number, number]> = {
++  down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0],
++}
++const OPPOSITE: Record<Dir, Dir> = { down: 'up', up: 'down', north: 'south', south: 'north', west: 'east', east: 'west' }
++const CLOCKWISE: Partial<Record<Dir, Dir>> = { north: 'east', east: 'south', south: 'west', west: 'north' }
++const COUNTER_CLOCKWISE: Partial<Record<Dir, Dir>> = { north: 'west', west: 'south', south: 'east', east: 'north' }
++/** mineflayer-mouse's face numbers (directionToVector) */
++export const FACES: Dir[] = ['down', 'up', 'north', 'south', 'west', 'east']
++const isHorizontal = (d: Dir) => d !== 'up' && d !== 'down'
++export const axisOf = (d: Dir) => (d === 'up' || d === 'down' ? 'y' : d === 'north' || d === 'south' ? 'z' : 'x')
++const offset = (pos: Vec3, d: Dir) => pos.offset(...VECTORS[d])
++
++/** The player's yaw and pitch in the game's degrees (Entity.getYRot: 0 south, 90 west; getXRot: positive looking down) */
++const playerRotation = (bot: Bot) => ({
++  yRot: 180 - bot.entity.yaw * 180 / Math.PI,
++  xRot: -bot.entity.pitch * 180 / Math.PI,
++})
++
++/** Direction.fromYRot: the player's horizontal direction (BlockPlaceContext.getHorizontalDirection) */
++export const horizontalDirection = (bot: Bot): Dir => {
++  return (['south', 'west', 'north', 'east'] as const)[Math.floor(playerRotation(bot).yRot / 90 + 0.5) & 3]
++}
++
++/** Direction.orderedByNearest: the six directions from the one the player looks along most (getNearestLookingDirections) */
++export const nearestLookingDirections = (bot: Bot): Dir[] => {
++  const { yRot, xRot } = playerRotation(bot)
++  const f = xRot * Math.PI / 180
++  const g = -yRot * Math.PI / 180
++  const h = Math.sin(f)
++  const i = Math.cos(f)
++  const j = Math.sin(g)
++  const k = Math.cos(g)
++  const east = j > 0
++  const up = h < 0
++  const south = k > 0
++  const l = east ? j : -j
++  const m = up ? -h : h
++  const n = south ? k : -k
++  const o = l * i
++  const p = n * i
++  const x: Dir = east ? 'east' : 'west'
++  const y: Dir = up ? 'up' : 'down'
++  const z: Dir = south ? 'south' : 'north'
++  const make = (a: Dir, b: Dir, c: Dir): Dir[] => [a, b, c, OPPOSITE[c], OPPOSITE[b], OPPOSITE[a]]
++  if (l > n) {
++    if (m > o) return make(y, x, z)
++    return p > m ? make(x, z, y) : make(x, y, z)
++  }
++  if (m > p) return make(y, z, x)
++  return o > m ? make(z, x, y) : make(z, y, x)
++}
++
++/** BlockPlaceContext.getNearestLookingDirections: the looking order, the clicked face's opposite moved first unless the
++ * clicked block is replaced (getNearestLookingDirection, singular, has no such move: pistons, observers…) */
++const lookingOrder = (ctx: Context): Dir[] => {
++  const order = nearestLookingDirections(ctx.bot)
++  if (ctx.replacingClicked) return order
++  const first = OPPOSITE[ctx.face]
++  return [first, ...order.filter(direction => direction !== first)]
++}
++
++const FALLBACK_REPLACEABLE = /^(air|cave_air|void_air|water|lava|short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|vine|glow_lichen|resin_clump|seagrass|tall_seagrass|fire|soul_fire|structure_void|light|hanging_roots|crimson_roots|warped_roots|nether_sprouts|bubble_column|leaf_litter|sculk_vein)$/
++
++/** BlockState.canBeReplaced for a placement (the replaceable block tag; a snow layer of one; air) */
++export const isReplaceable = (bot: Bot, block: Block | null | undefined) => {
++  if (!block) return true
++  if (block.name === 'snow') return Number(block.getProperties().layers) === 1
++  return blockHasTag(bot, 'replaceable', block) ?? FALLBACK_REPLACEABLE.test(block.name)
++}
++
++/** A full cube that gives any face a sturdy support (Block.isFaceSturdy, roughly: a solid full block) */
++const isSturdy = (block: Block | null | undefined) => {
++  const shapes = block?.shapes
++  return !!shapes && shapes.length === 1 && shapes[0].every((v, index) => v === (index < 3 ? 0 : 1))
++}
++
++const isWater = (block: Block | null | undefined) => block?.name === 'water' && Number(block.getProperties().level) === 0
++
++type Context = {
++  bot: Bot
++  /** where the block goes */
++  pos: Vec3
++  /** the clicked face (BlockHitResult.getDirection) */
++  face: Dir
++  /** the click's height within the placement position (clickLocation.y - clickedPos.y) */
++  clickY: number
++  /** the block clicked was replaced (BlockPlaceContext.replacingClickedOnBlock) */
++  replacingClicked: boolean
++}
++type State = Record<string, string | number | boolean>
++
++const blockAt = (ctx: Context, pos: Vec3) => ctx.bot.world.getBlock(pos) as Block | null
++const props = (block: Block | null | undefined): State => (block ? block.getProperties() as State : {})
++
++// ---------- Block.getStateForPlacement, by family ----------
++
++/** StairBlock.getStairsShape: the shape the neighbouring stairs give */
++const stairsShape = (ctx: Context, facing: Dir, half: string) => {
++  const stairs = (b: Block | null) => (b?.name.endsWith('_stairs') ? props(b) : null)
++  const canTakeShape = (face: Dir) => {
++    const other = stairs(blockAt(ctx, offset(ctx.pos, face)))
++    return !other || other.facing !== facing || other.half !== half
++  }
++  const front = stairs(blockAt(ctx, offset(ctx.pos, facing)))
++  if (front && front.half === half) {
++    const direction = front.facing as Dir
++    if (axisOf(direction) !== axisOf(facing) && canTakeShape(OPPOSITE[direction])) {
++      return direction === COUNTER_CLOCKWISE[facing] ? 'outer_left' : 'outer_right'
++    }
++  }
++  const back = stairs(blockAt(ctx, offset(ctx.pos, OPPOSITE[facing])))
++  if (back && back.half === half) {
++    const direction = back.facing as Dir
++    if (axisOf(direction) !== axisOf(facing) && canTakeShape(direction)) {
++      return direction === COUNTER_CLOCKWISE[facing] ? 'inner_left' : 'inner_right'
++    }
++  }
++  return 'straight'
++}
++
++/** half for stairs and the type of a single slab: top when the bottom face or a side's upper half is clicked */
++const clickedTop = (ctx: Context) => ctx.face !== 'up' && (ctx.face === 'down' || ctx.clickY > 0.5)
++
++/** Whether a neighbour holds the block up: a sturdy full cube yes; air or a replaceable block no; anything else (a fence, a
++ * chain, a slab, stairs: vanilla's own face and centre tests) unsure, and then no prediction */
++const support = (ctx: Context, block: Block | null | undefined, needsSturdy: boolean): 'yes' | 'no' | 'unsure' => {
++  if (!block || isReplaceable(ctx.bot, block)) return 'no'
++  if (!needsSturdy || isSturdy(block)) return 'yes'
++  return 'unsure'
++}
++
++/** WallTorchBlock / WallSignBlock / WallBannerBlock / WallSkullBlock / LadderBlock: facing away from the first wall, in the
++ * looking order, that holds it (undefined: none; null: unsure) */
++const wallFacing = (ctx: Context, needsSturdy: boolean): Dir | null | undefined => {
++  for (const direction of lookingOrder(ctx)) {
++    if (!isHorizontal(direction)) continue
++    // (the wall is at pos + direction; the block faces the opposite way)
++    const held = support(ctx, blockAt(ctx, offset(ctx.pos, direction)), needsSturdy)
++    if (held === 'yes') return OPPOSITE[direction]
++    if (held === 'unsure') return null
++  }
++  return undefined
++}
++
++/** StandingAndWallBlockItem.getPlacementState: standing on the floor, or the wall variant, in looking order (never hung).
++ * Held by a sturdy face (torches), by any block (signs, banners), or standing anywhere (heads: SkullBlock has no survival
++ * rule, WallSkullBlock wants a block that is not replaceable) */
++const standingOrWall = (ctx: Context, standing: () => State, wall: string, held: 'sturdy' | 'block' | 'head'): [string, State] | null => {
++  const needsSturdy = held === 'sturdy'
++  const facing = wallFacing(ctx, needsSturdy)
++  for (const direction of lookingOrder(ctx)) {
++    if (direction === 'up') continue
++    if (direction === 'down') {
++      const floor = held === 'head' ? 'yes' : support(ctx, blockAt(ctx, offset(ctx.pos, 'down')), needsSturdy)
++      if (floor === 'yes') return ['', standing()]
++      if (floor === 'unsure') return null
++      continue
++    }
++    if (facing === null) return null
++    if (facing) return [wall, { facing }]
++  }
++  return null
++}
++
++/** RotationSegment.convertToSegment: a sign's, banner's or head's 16 rotations */
++const rotationSegment = (degrees: number) => Math.floor(degrees / 22.5 + 0.5) & 15
++
++/** The state a family gives ('' as the block name: the item's own block; another name: its wall variant), undefined: no family */
++const familyState = (ctx: Context, name: string, state: State): [string, State] | null | undefined => {
++  const { bot } = ctx
++  const has = (property: string) => property in state
++  const horizontal = horizontalDirection(bot)
++  const looking = nearestLookingDirections(bot)[0]
++  const waterlogged: State = has('waterlogged') ? { waterlogged: isWater(blockAt(ctx, ctx.pos)) } : {}
++
++  if (name.endsWith('_stairs')) {
++    const half = clickedTop(ctx) ? 'top' : 'bottom'
++    return ['', { facing: horizontal, half, shape: stairsShape(ctx, horizontal, half), ...waterlogged }]
++  }
++  if (name.endsWith('_slab')) return ['', { type: clickedTop(ctx) ? 'top' : 'bottom', ...waterlogged }]
++  if (name.endsWith('_trapdoor')) {
++    if (!ctx.replacingClicked && isHorizontal(ctx.face)) {
++      return ['', { facing: ctx.face, half: ctx.clickY > 0.5 ? 'top' : 'bottom', ...waterlogged }]
++    }
++    return ['', { facing: OPPOSITE[horizontal], half: ctx.face === 'up' ? 'bottom' : 'top', ...waterlogged }]
++  }
++  if (name.endsWith('_fence_gate')) {
++    const wall = (d: Dir) => !!blockAt(ctx, offset(ctx.pos, d))?.name.endsWith('_wall')
++    const inWall = axisOf(horizontal) === 'z' ? wall('west') || wall('east') : wall('north') || wall('south')
++    return ['', { facing: horizontal, in_wall: inWall }]
++  }
++  if (name.endsWith('_bed')) {
++    // (the foot only, as vanilla's client: the head is the server's, BedBlock.setPlacedBy)
++    return isReplaceable(bot, blockAt(ctx, offset(ctx.pos, horizontal))) ? ['', { facing: horizontal, part: 'foot' }] : null
++  }
++  // FaceAttachedHorizontalDirectionalBlock: buttons, levers (on a sturdy face), the grindstone (anywhere)
++  if (has('face') && has('facing')) {
++    for (const direction of lookingOrder(ctx)) {
++      const next: State = direction === 'up' || direction === 'down'
++        ? { face: direction === 'up' ? 'ceiling' : 'floor', facing: horizontal }
++        : { face: 'wall', facing: OPPOSITE[direction] }
++      const held = name === 'grindstone' ? 'yes' : support(ctx, blockAt(ctx, offset(ctx.pos, direction)), true)
++      if (held === 'yes') return ['', next]
++      if (held === 'unsure') return null
++    }
++    return null
++  }
++  if (name === 'torch' || name === 'soul_torch' || name === 'redstone_torch' || name === 'copper_torch') {
++    const wall = name === 'torch' ? 'wall_torch' : name.replace(/_torch$/, '_wall_torch')
++    return standingOrWall(ctx, (): State => (has('lit') ? { lit: true } : {}), wall, 'sturdy')
++  }
++  if (name.endsWith('_sign') && !name.endsWith('_hanging_sign') && has('rotation')) {
++    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot + 180), ...waterlogged }), name.replace(/_sign$/, '_wall_sign'), 'block')
++  }
++  if (name.endsWith('_banner') && has('rotation')) {
++    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot + 180) }), name.replace(/_banner$/, '_wall_banner'), 'block')
++  }
++  if ((name.endsWith('_head') || name.endsWith('_skull')) && has('rotation')) {
++    const wall = name.replace(/_(head|skull)$/, '_wall_$1')
++    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot) }), wall, 'head')
++  }
++  if (name === 'lantern' || name === 'soul_lantern' || name.endsWith('copper_lantern')) {
++    for (const direction of lookingOrder(ctx)) {
++      if (isHorizontal(direction)) continue
++      const held = support(ctx, blockAt(ctx, offset(ctx.pos, direction)), true)
++      if (held === 'yes') return ['', { hanging: direction === 'up', ...waterlogged }]
++      if (held === 'unsure') return null
++    }
++    return null
++  }
++  if (name === 'ladder') {
++    const facing = wallFacing(ctx, true)
++    return facing ? ['', { facing, ...waterlogged }] : null
++  }
++  // FenceBlock / IronBarsBlock: joined to the same kind of fence, a gate across it, panes and bars, walls, a full face
++  if (name.endsWith('_fence') || /_pane$|_bars$/.test(name)) {
++    const fence = name.endsWith('_fence')
++    const wooden = name !== 'nether_brick_fence'
++    const connects = (d: Dir) => {
++      const neighbour = blockAt(ctx, offset(ctx.pos, d))
++      if (!neighbour) return false
++      if (fence && neighbour.name.endsWith('_fence')) return (neighbour.name !== 'nether_brick_fence') === wooden
++      if (fence && neighbour.name.endsWith('_fence_gate')) return axisOf(props(neighbour).facing as Dir) !== axisOf(d)
++      if (!fence && (/_pane$|_bars$/.test(neighbour.name) || neighbour.name.endsWith('_wall'))) return true
++      return isSturdy(neighbour) && !CONNECTION_EXCEPTIONS.test(neighbour.name)
++    }
++    return ['', { north: connects('north'), east: connects('east'), south: connects('south'), west: connects('west'), ...waterlogged }]
++  }
++  if (name === 'hopper') {
++    const facing = OPPOSITE[ctx.face]
++    return ['', { facing: axisOf(facing) === 'y' ? 'down' : facing, enabled: true }]
++  }
++  // facing from the look: pistons, dispensers, droppers and barrels face the player, observers away from it
++  if (/^(sticky_)?piston$|^(dispenser|dropper|barrel)$/.test(name)) return ['', { facing: OPPOSITE[looking] }]
++  if (name === 'observer') return ['', { facing: looking }]
++  // facing the clicked face: end rods (on an end rod facing the same way: the other way), lightning rods, amethyst
++  if (name === 'end_rod') {
++    const behind = blockAt(ctx, offset(ctx.pos, OPPOSITE[ctx.face]))
++    return ['', { facing: behind?.name === name && props(behind).facing === ctx.face ? OPPOSITE[ctx.face] : ctx.face }]
++  }
++  if (name.endsWith('lightning_rod') || /amethyst_(cluster|bud)$/.test(name)) return ['', { facing: ctx.face, ...waterlogged }]
++  if (name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil') return ['', { facing: CLOCKWISE[horizontal]! }]
++  // HorizontalDirectionalBlock facing the player: furnaces, workstations, pumpkins, glazed terracotta, hives…
++  if (has('facing') && Object.keys(state).every(key => ['facing', 'lit', 'waterlogged', 'has_book', 'powered', 'honey_level'].includes(key))
++    && !/_(door|wall_\w+|button|stairs)$|^(chest|trapped_chest|ender_chest|lectern|decorated_pot|campfire|soul_campfire|repeater|comparator)$/.test(name)) {
++    return ['', { facing: OPPOSITE[horizontal] }]
++  }
++  if (name === 'ender_chest' || name === 'lectern') return ['', { facing: OPPOSITE[horizontal], ...waterlogged }]
++  if (name === 'decorated_pot') return ['', { facing: horizontal, ...waterlogged }]
++  if (name === 'campfire' || name === 'soul_campfire') {
++    const water = isWater(blockAt(ctx, ctx.pos))
++    const hay = blockAt(ctx, offset(ctx.pos, 'down'))?.name === 'hay_block'
++    return ['', { facing: horizontal, waterlogged: water, lit: !water, signal_fire: hay }]
++  }
++  return undefined
++}
++
++/** Block.isExceptionForConnection: full blocks a fence or a pane does not join */
++const CONNECTION_EXCEPTIONS = /_leaves$|^(barrier|carved_pumpkin|jack_o_lantern|melon|pumpkin)$|shulker_box$/
++
++/** Properties that make a block depend on the click, the player or its neighbours, beside the ported families (walls,
++ * mushroom blocks and the like keep the plugin's default state until the server's) */
++const UNPREDICTED_PROPERTIES = ['facing', 'half', 'hinge', 'rotation', 'face', 'attachment', 'part', 'shape', 'orientation',
++  'hanging', 'vertical_direction', 'thickness', 'type', 'candles', 'pickles', 'eggs', 'layers', 'flower_amount', 'segment_amount']
++/** Blocks that need a support or a place the client does not check (beside those without a collision box) */
++const NEEDS_SUPPORT = /^(cactus|scaffolding|sugar_cane|bamboo|kelp|big_dripleaf|pointed_dripstone|chorus_flower|chorus_plant|frogspawn|lily_pad|snow|.*_carpet|moss_carpet|pale_moss_carpet|turtle_egg|sniffer_egg|sea_pickle|.*coral.*|.*_sapling|.*_propagule|azalea|flowering_azalea|spore_blossom|hanging_roots|tripwire_hook|tripwire|redstone_wire|.*rail)$/
++
++/**
++ * mineflayer-mouse's blockPlacePredictionHandler: `predicted` is the plugin's guess (the item's block at the position it
++ * computed, a few properties set from the clicked face); the context is the cursor's block (bot.mouse.cursorBlock: its face
++ * and hit point) and the player's look.
++ */
++export function predictPlacement (bot: Bot, predicted: Block): Block | null | undefined {
++  const cursor = (bot.mouse as any)?.cursorBlock as (Block & { face?: number, intersect?: Vec3 }) | null
++  if (!cursor || cursor.face === undefined || !cursor.intersect || !bot.entity) return null
++  if (bot.game.gameMode === 'spectator') return null
++  const face = FACES[cursor.face]
++  const clicked = bot.world.getBlock(cursor.position) as Block | null
++  const replacingClicked = isReplaceable(bot, clicked)
++  // (the plugin puts the block in the clicked block only when it has no shape: right for grass, wrong for a flower, a torch,
++  // a snow layer of one; the position must hold something replaceable)
++  const pos = replacingClicked ? cursor.position : offset(cursor.position, face)
++  if (!pos.equals(predicted.position)) return null
++  const target = bot.world.getBlock(pos) as Block | null
++  if (!replacingClicked && !isReplaceable(bot, target)) {
++    // (a slab completed: the other half of the same slab)
++    if (target?.name === predicted.name && predicted.name.endsWith('_slab') && props(target).type !== 'double') {
++      return withState(bot, predicted, '', { type: 'double', waterlogged: false })
++    }
++    return null
++  }
++  // (an item that places the same block onto a slab, candles, pickles, eggs: adds to the clicked one, at its position)
++  if (clicked?.name === predicted.name && !replacingClicked && /_slab$|candle$|^(sea_pickle|turtle_egg|pink_petals|wildflowers|leaf_litter)$/.test(predicted.name)) {
++    return null
++  }
++  const data = bot.registry.blocksByName[predicted.name] as any
++  if (!data) return null
++  const state = props(predicted)
++  const ctx: Context = { bot, pos, face, clickY: cursor.intersect.y - pos.y, replacingClicked }
++  const family = familyState(ctx, predicted.name, state)
++  if (family === null) return null
++  if (family === undefined) {
++    if (data.boundingBox === 'empty' || NEEDS_SUPPORT.test(predicted.name)) return null
++    if (UNPREDICTED_PROPERTIES.some(property => property in state)) return null
++    // (the plugin's own guess: its axis — RotatedPillarBlock: the clicked face's — is right, the rest is the default state)
++    return undefined
++  }
++  const [blockName, next] = family
++  return withState(bot, predicted, blockName, next)
++}
++
++/** The block (the item's own, or its wall variant) with its default state and these properties, at the predicted position */
++const withState = (bot: Bot, predicted: Block, blockName: string, next: State): Block | null => {
++  const name = blockName || predicted.name
++  const data = bot.registry.blocksByName[name] as any
++  if (!data) return null
++  const Block = PrismarineBlock(bot.version)
++  const defaults = Block.fromStateId(data.defaultState, 0).getProperties() as State
++  const values: State = {}
++  for (const property of data.states ?? []) {
++    const value = property.name in next ? next[property.name] : defaults[property.name]
++    // (a value the version's block does not have: no prediction)
++    if (property.type === 'enum' && !property.values?.includes(String(value))) return null
++    values[property.name] = value
++  }
++  const block = Block.fromProperties(data.id, values as Record<string, string | number>, 0)
++  block.position = predicted.position
++  return block
++}
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index 269720f..f5be684 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -1,5 +1,4 @@
+ import { createMouse } from 'mineflayer-mouse'
+-import { directionToVector } from 'mineflayer-mouse/dist/blockPlacePrediction'
+ import { getBlockInteractionRange, getBotEyePosition, getViewDirection } from 'mineflayer-mouse/dist/reach'
+ import { Bot } from 'mineflayer'
+ import { Block } from 'prismarine-block'
+@@ -14,9 +13,10 @@ import { isCypress } from '../../standaloneUtils'
+ import { playerState } from '../playerState'
+ import { playerSwingDurationMs } from '../attackStrength'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
+-import { vanillaEntityInteraction } from '../entityInteract'
+ import entityDimensions from '../entityDimensions'
+ import { itemAllowsBlock, trackBlockTags } from '../blockPredicate'
++import { vanillaUseItem } from '../useItemHands'
++import { predictPlacement } from '../placementPrediction'
+ 
+ /** Item.canDestroyBlock in creative: false for a tool component without can_destroy_blocks_in_creative (swords, the trident, the
+  * mace: the default components, which the server does not send, unless the stack's own components say otherwise) and the debug
+@@ -129,25 +129,17 @@ export default (bot: Bot) => {
+     preventVehicleInteraction: false,
+     // vanilla mines in the air too (5x slower, which bot.digTime already applies; instant blocks like fire stay instant)
+     allowInAirMining: true,
+-    // a bed is used as any block (use_item_on): the server sets the spawn point, refuses, puts to sleep or explodes it
+-    // (mineflayer-mouse's own handler called bot.sleep(), which sends nothing by day; the in-bed screen: BedTime.tsx).
+-    // The use is the whole click, as in the game, where a bed always consumes it: no item used, nothing in the off hand.
+-    blockInteractionHandlers: {
+-      bed: {
+-        test: (block) => block.name === 'bed' || block.name.endsWith('_bed'),
+-        handle (block, bot) {
+-          void bot.mouse.placeBlock(block, directionToVector[block['face']], block['intersect'].minus(block.position), false).catch(() => {})
+-        },
+-      },
+-    },
+-    // no placement prediction in spectator (the click still goes to the server: a spectator opens containers)
+-    blockPlacePredictionHandler: () => (bot.game.gameMode === 'spectator' ? null : undefined),
++    // (the right click is useItemHands.ts' — a bed is a block whose use takes the whole click: the server sets the spawn
++    // point, refuses, puts to sleep or explodes it; the in-bed screen: BedTime.tsx)
++    // the placed block's state as vanilla's (none in spectator: the click still goes to the server, a spectator opens containers)
++    blockPlacePredictionHandler: block => predictPlacement(bot, block),
+     // adventure: a placement predicted on a block the held item's can_place_on allows (the click goes to the server anyway)
+     adventurePlaceAllowed: (item, block) => itemAllowsBlock(bot, item, 'can_place_on', block),
+   }))
+-  // (mineflayer-mouse's methods replaced: activateEntity, then getCursorState and startUsingItem — none twice)
+-  vanillaEntityInteraction(bot)
++  // (mineflayer-mouse's methods replaced: getCursorState and startUsingItem, then the right click — updatePlaceInteract,
++  // activateEntity, update's repeat, startUsingItem and stopUsingItem wrapped — none twice)
+   vanillaTargeting(bot)
++  vanillaUseItem(bot, () => playerState.completeUse())
+ 
+   domListeners(bot)
+   cursorBlockDisplay(bot)
+diff --git a/src/mineflayer/useItemHands.test.ts b/src/mineflayer/useItemHands.test.ts
+new file mode 100644
+index 0000000..8a8c1d9
+--- /dev/null
++++ b/src/mineflayer/useItemHands.test.ts
+@@ -0,0 +1,164 @@
++import { EventEmitter } from 'node:events'
++import type { Bot } from 'mineflayer'
++import { describe, expect, test, vi } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import { MouseManager } from 'mineflayer-mouse/dist/mouse'
++import PrismarineBlock from 'prismarine-block'
++import { vanillaUseItem } from './useItemHands'
++import { predictPlacement } from './placementPrediction'
++
++// The right click's hand loop (useItemHands.ts) on mineflayer-mouse's own MouseManager, with a 26.1 registry: what is sent
++// for each hand, what is held, what repeats.
++
++type FakeItem = { name: string, type: number, count: number }
++const registry = minecraftData('26.1') as any
++const item = (name: string): FakeItem => ({ name, type: registry.itemsByName[name]?.id ?? 1, count: 1 })
++
++const block = (name: string, properties: Record<string, unknown> = {}) => ({
++  name,
++  position: new Vec3(0, 64, 2),
++  face: 2,
++  intersect: new Vec3(0.5, 64.5, 2),
++  shapes: [[0, 0, 0, 1, 1, 1]],
++  getProperties: () => properties,
++})
++
++const zombie = { id: 42, name: 'zombie', type: 'hostile', position: new Vec3(0, 64, 2), metadata: [], height: 1.95, width: 0.6 }
++
++function harness ({ main, off, gameMode = 'survival' }: { main?: string, off?: string, gameMode?: string }) {
++  const bot = new EventEmitter() as any
++  const written: Array<[string, any]> = []
++  bot._client = Object.assign(new EventEmitter(), { write: (name: string, data: any) => written.push([name, data]) })
++  bot.registry = registry
++  bot.version = '26.1'
++  bot.game = { gameMode }
++  bot.food = 20
++  bot.quickBarSlot = 0
++  bot.entity = { id: 7, position: new Vec3(0, 64, 0), yaw: 0, pitch: 0 }
++  bot.inventory = Object.assign(new EventEmitter(), { slots: Array.from({ length: 46 }, () => null) })
++  bot.heldItem = main ? item(main) : null
++  bot.inventory.slots[36] = bot.heldItem
++  bot.inventory.slots[45] = off ? item(off) : null
++  bot.supportFeature = (feature: string) => feature === 'blockPlaceHasInsideBlock' || feature === 'useEntityHasLocation'
++  bot.getControlState = () => false
++  bot.activateItem = vi.fn((offhand: boolean) => written.push(['use_item', { hand: offhand ? 1 : 0 }]))
++  bot.deactivateItem = vi.fn(() => written.push(['release', {}]))
++  bot.swingArm = vi.fn((arm: string) => written.push(['arm_animation', { hand: arm === 'left' ? 1 : 0 }]))
++  bot.world = { getBlock: () => null }
++  bot.digTime = () => 1000
++  bot.stopDigging = () => {}
++  bot._nextSequence = () => 1
++
++  const mouse = new MouseManager(bot as Bot) as any
++  bot.mouse = mouse
++  let target: { block?: any, entity?: any } = {}
++  mouse.getCursorState = () => ({ cursorBlock: target.block ?? null, cursorBlockDiggable: null, cursorChanged: false, cursorPositionChanged: false, entity: target.entity ?? null })
++  mouse.getCachedPick = () => ({ entity: target.entity ?? null, entityPos: target.entity?.position.offset(0, 1, 0) ?? null, block: target.block ?? null })
++  vanillaUseItem(bot as Bot)
++
++  const press = (aimed: { block?: any, entity?: any } = {}) => {
++    target = aimed
++    mouse.buttons[2] = true
++    mouse.update()
++  }
++  const release = () => {
++    mouse.buttons[2] = false
++    mouse.update()
++  }
++  const ticks = (count: number) => {
++    for (let i = 0; i < count; i++) bot.emit('physicsTick')
++  }
++  return { bot, mouse, written, press, release, ticks }
++}
++
++/** the packets sent, by name and hand */
++const sent = (written: Array<[string, any]>) => written.map(([name, data]) => `${name}${data.hand === undefined ? '' : `:${data.hand}`}`)
++
++describe('right click: vanilla hand loop', () => {
++  test('a sword in the main hand passes to the off hand shield, at the air, a block and a mob', () => {
++    const air = harness({ main: 'diamond_sword', off: 'shield' })
++    air.press()
++    expect(sent(air.written)).toEqual(['use_item:0', 'use_item:1'])
++    expect(air.mouse.itemBeingUsed).toMatchObject({ name: 'shield', isOffhand: true })
++
++    const stone = harness({ main: 'diamond_sword', off: 'shield' })
++    stone.press({ block: block('stone') })
++    expect(sent(stone.written)).toEqual(['block_place:0', 'use_item:0', 'block_place:1', 'use_item:1'])
++
++    const mob = harness({ main: 'diamond_sword', off: 'shield' })
++    mob.press({ entity: zombie })
++    expect(sent(mob.written)).toEqual(['use_entity:0', 'use_item:0', 'use_entity:1', 'use_item:1'])
++    expect(mob.mouse.itemBeingUsed?.isOffhand).toBe(true)
++  })
++
++  test('a block whose use takes the click: no item thrown, no off hand', () => {
++    // ender pearls on a chest: it opens (the hand swings), nothing is thrown
++    const chest = harness({ main: 'ender_pearl', off: 'shield' })
++    chest.press({ block: block('chest', { facing: 'north', type: 'single', waterlogged: false }) })
++    expect(sent(chest.written)).toEqual(['block_place:0', 'arm_animation:0'])
++    // an axe strips a log, the torch in the off hand is not placed
++    const log = harness({ main: 'iron_axe', off: 'torch' })
++    log.press({ block: block('oak_log', { axis: 'y' }) })
++    expect(sent(log.written)).toEqual(['block_place:0', 'arm_animation:0'])
++  })
++
++  test('a held snowball is thrown every 4 ticks in creative, and swings each time', () => {
++    const { written, press, ticks } = harness({ main: 'snowball', gameMode: 'creative' })
++    press()
++    ticks(11)
++    expect(sent(written)).toEqual(['use_item:0', 'arm_animation:0', 'use_item:0', 'arm_animation:0', 'use_item:0', 'arm_animation:0'])
++  })
++
++  test('a held use survives updates of the same item, ends on another slot or entity event 9, and the next one starts', () => {
++    const bow = harness({ main: 'bow' })
++    bow.bot.inventory.slots[9] = item('arrow')
++    bow.press()
++    // (the bow's durability changed, a pickup: the same item in the same slot)
++    bow.bot.heldItem = { ...item('bow'), durabilityUsed: 3 }
++    bow.bot.emit('heldItemChanged', bow.bot.heldItem)
++    expect(bow.mouse.itemBeingUsed?.name).toBe('bow')
++    expect(bow.bot.deactivateItem).not.toHaveBeenCalled()
++    // another slot: the draw ends without a release packet
++    bow.bot.quickBarSlot = 1
++    bow.bot.heldItem = item('stone')
++    bow.bot.emit('heldItemChanged', bow.bot.heldItem)
++    expect(bow.mouse.itemBeingUsed).toBeNull()
++    bow.release()
++    expect(bow.bot.deactivateItem).not.toHaveBeenCalled()
++
++    const meal = harness({ main: 'bread' })
++    meal.bot.food = 10
++    meal.press()
++    expect(meal.mouse.itemBeingUsed?.name).toBe('bread')
++    meal.ticks(32)
++    expect(sent(meal.written)).toEqual(['use_item:0'])
++    meal.bot._client.emit('entity_status', { entityId: 7, entityStatus: 9 })
++    meal.ticks(1)
++    expect(sent(meal.written)).toEqual(['use_item:0', 'use_item:0'])
++    meal.release()
++    expect(sent(meal.written)).toEqual(['use_item:0', 'use_item:0', 'release'])
++  })
++})
++
++describe('placement prediction', () => {
++  test('a torch clicked on the floor stands, though a wall is ahead (the clicked face first)', () => {
++    const Block = PrismarineBlock('26.1')
++    const at = (name: string, position: Vec3) => {
++      const placed = Block.fromStateId(registry.blocksByName[name].defaultState, 0)
++      placed.position = position
++      return placed
++    }
++    // facing north, 33 degrees down: the floor block 3 blocks ahead clicked on its top, a stone wall right behind its spot
++    const world = new Map([[new Vec3(0, 63, -3), 'stone'], [new Vec3(0, 64, -4), 'stone']].map(([pos, name]) => [String(pos), at(name as string, pos as Vec3)]))
++    const bot = {
++      registry,
++      version: '26.1',
++      game: { gameMode: 'survival' },
++      entity: { yaw: 0, pitch: -33 * Math.PI / 180 },
++      world: { getBlock: (pos: Vec3) => world.get(String(pos)) ?? at('air', pos) },
++      mouse: { cursorBlock: { ...at('stone', new Vec3(0, 63, -3)), face: 1, intersect: new Vec3(0.5, 64, -2.5) } },
++    } as any
++    expect(predictPlacement(bot, at('torch', new Vec3(0, 64, -3)))?.name).toBe('torch')
++  })
++})
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+new file mode 100644
+index 0000000..75e15fd
+--- /dev/null
++++ b/src/mineflayer/useItemHands.ts
+@@ -0,0 +1,658 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import type { Entity } from 'prismarine-entity'
++import type { Item } from 'prismarine-item'
++import PrismarineItem from 'prismarine-item'
++import { Vec3 } from 'vec3'
++import { botTryPlaceBlockPrediction, directionToVector } from 'mineflayer-mouse/dist/blockPlacePrediction'
++import { getBlockInteractionRange, getBotEyePosition, getViewDirection } from 'mineflayer-mouse/dist/reach'
++// (its Bot augmentation: bot.mouse and its events)
++import type {} from 'mineflayer-mouse'
++import { canEatFood } from './useHungerGate'
++import { interactWithEntity } from './entityInteract'
++import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
++import { axisOf, FACES, isReplaceable, type Dir } from './placementPrediction'
++
++/**
++ * The right click as vanilla's (Minecraft.startUseItem and MultiPlayerGameMode, 26.1): every 4 ticks while the button is
++ * held and no item is in use, for the main hand then the off hand — the entity targeted (use_entity), else the block
++ * targeted (use_item_on, always sent: the block's own use, then the item's on that block), else the item itself (use_item)
++ * — until something takes the click. The client cannot run the game's rules, so it predicts the result from the tables
++ * below (checked against the 26.1.2 classes); the server stays authoritative and the prediction only decides what else is
++ * sent: no item thrown, eaten or put on as a chest opens or a cow is fed, the off hand (a shield, food, a torch) tried when
++ * the main hand has no use, and the hand swung (arm_animation) only where the game swings it (InteractionResult.SUCCESS).
++ *
++ * Instant uses (a snowball, a pearl, armour, a bucket) end at once, so a held button throws again every 4 ticks (the
++ * server's cooldowns apply); uses that last (food, a bow, a shield, a spyglass) go on until the button is released, the
++ * server ends them (entity event 9: eaten) or the hand's item changes (another slot or another item: not its count).
++ */
++
++type Hand = 0 | 1
++/** An InteractionResult as the client sees it: success swings the hand (SwingSource.CLIENT); consume (CONSUME or
++ * SUCCESS_SERVER) does not; both end the click; fail ends a block's use (an item's: the other hand is tried); pass goes on */
++export type UseResult = 'success' | 'consume' | 'fail' | 'pass'
++/** An item's use: its result, and whether it lasts (Player.startUsingItem: released with the button) */
++export type ItemUse = { result: UseResult, lasts?: boolean }
++
++type MouseInternals = {
++  /** the plugin's use held (slot: the hand's slot when it started, set here) */
++  itemBeingUsed: { item: Item, isOffhand: boolean, name: string, slot?: number } | null
++  breakStartTime: number | undefined
++  rightClickDelay: number
++  buttons: boolean[]
++  lastButtons: boolean[]
++  tick: number
++  settings: Record<string, any>
++  cursorBlock: Block | null
++  update: () => void
++  startUsingItem: (item: Item, isOffhand: boolean) => void
++  stopUsingItem: () => void
++  updatePlaceInteract: (cursorBlock: Block | null) => void
++  activateEntity: (entity: Entity) => void
++  getCachedPick?: () => { entity: Entity | null }
++}
++
++type CursorBlock = Block & { face: number, intersect: Vec3 }
++
++const handItem = (bot: Bot, hand: Hand): Item | null => (hand === 0 ? bot.heldItem : bot.inventory.slots[45]) ?? null
++const handSlot = (bot: Bot, hand: Hand) => (hand === 0 ? bot.quickBarSlot : 45)
++const arm = (hand: Hand) => (hand === 1 ? 'left' : 'right')
++const component = (item: Item | null | undefined, name: string) => (item as any)?.componentMap?.get(name)?.data
++const creative = (bot: Bot) => bot.game.gameMode === 'creative'
++/** Abilities.mayBuild: not in adventure or spectator */
++const mayBuild = (bot: Bot) => bot.game.gameMode !== 'adventure' && bot.game.gameMode !== 'spectator'
++/** Player.isSecondaryUseActive */
++const sneaking = (bot: Bot) => bot.getControlState('sneak')
++const blockProps = (block: Block) => block.getProperties() as Record<string, string | number | boolean>
++
++/** The hand swings, seen by the player and sent to the others (LocalPlayer.swing) */
++function swing (bot: Bot, hand: Hand) {
++  bot.swingArm(arm(hand))
++  bot.emit('botArmSwingStart', arm(hand))
++  bot.emit('botArmSwingEnd', arm(hand))
++}
++
++// ---------- the item cooldowns (ItemCooldowns: an item on cooldown passes, its packet still sent) ----------
++
++const cooldownsByBot = new WeakMap<Bot, Map<string, number>>()
++
++/** The cooldown group of an item: its use_cooldown component's, else its own id */
++const cooldownGroup = (item: Item) => String(component(item, 'use_cooldown')?.cooldownGroup ?? item.name).replace(/^minecraft:/, '')
++
++const onCooldown = (bot: Bot, item: Item, tick: number) => (cooldownsByBot.get(bot)?.get(cooldownGroup(item)) ?? 0) > tick
++
++function trackCooldowns (bot: Bot, mouse: MouseInternals) {
++  const cooldowns = new Map<string, number>()
++  cooldownsByBot.set(bot, cooldowns)
++  bot._client.on('set_cooldown', (packet: { cooldownGroup?: string, itemID?: number, cooldownTicks: number }) => {
++    const group = packet.cooldownGroup ?? bot.registry.items[packet.itemID!]?.name
++    if (!group) return
++    const key = String(group).replace(/^minecraft:/, '')
++    if (packet.cooldownTicks > 0) cooldowns.set(key, mouse.tick + packet.cooldownTicks)
++    else cooldowns.delete(key)
++  })
++}
++
++// ---------- the fluids the item's own ray meets (Item.getPlayerPOVHitResult with a fluid mode) ----------
++
++const isFluidSource = (block: Block | null) => {
++  if (!block) return false
++  if (block.name === 'water' || block.name === 'lava') return Number(blockProps(block).level) === 0
++  return blockProps(block).waterlogged === true || /^(bubble_column|kelp|kelp_plant|seagrass|tall_seagrass)$/.test(block.name)
++}
++
++/** The first fluid block on the look within the block range, before the block targeted: source only (buckets, bottles,
++ * spawn eggs, lily pads) or any (boats) */
++function fluidOnRay (bot: Bot, sourceOnly: boolean, cursorBlock: CursorBlock | null): Block | null {
++  const eye = getBotEyePosition(bot)
++  const direction = getViewDirection(bot.entity).normalize()
++  const range = getBlockInteractionRange(bot)
++  const end = cursorBlock ? Math.min(range, eye.distanceTo(cursorBlock.intersect)) : range
++  let last = ''
++  for (let distance = 0; distance <= end; distance += 0.1) {
++    const pos = eye.plus(direction.scaled(distance)).floored()
++    const key = `${pos.x},${pos.y},${pos.z}`
++    if (key === last) continue
++    last = key
++    const block = bot.world.getBlock(pos) as Block | null
++    if (!block) continue
++    if (isFluidSource(block) || (!sourceOnly && /^(water|lava)$/.test(block.name))) return block
++  }
++  return null
++}
++
++// ---------- an item's own use (Item.use on the client) ----------
++
++const INSTANT_SUCCESS = /^(snowball|egg|blue_egg|brown_egg|ender_pearl|splash_potion|lingering_potion|experience_bottle|wind_charge|fishing_rod|writable_book|written_book|knowledge_book|map)$/
++const DRINKS = /^(potion|honey_bottle|milk_bucket|ominous_bottle)$/
++const ARMOUR_SLOTS: Array<[RegExp, number]> = [[/_helmet$/, 5], [/_chestplate$|^elytra$/, 6], [/_leggings$/, 7], [/_boots$/, 8]]
++const ARROWS = /^(arrow|spectral_arrow|tipped_arrow)$/
++
++const isFood = (bot: Bot, item: Item) => !!(bot.registry as any)?.foodsByName?.[item.name] || !!component(item, 'food')
++
++const hasAmmo = (bot: Bot, matches: RegExp) => bot.inventory.slots.some(slot => slot && matches.test(slot.name))
++
++/** Item.use as the client runs it, for the hand's item (vanilla's FAIL and PASS both go on to the other hand) */
++export function predictItemUse (bot: Bot, item: Item, cursorBlock: CursorBlock | null): ItemUse {
++  const { name } = item
++  if (INSTANT_SUCCESS.test(name)) return { result: 'success' }
++  if (name === 'bow') return creative(bot) || hasAmmo(bot, ARROWS) ? { result: 'consume', lasts: true } : { result: 'fail' }
++  if (name === 'crossbow') {
++    // (loaded: it shoots at once, CONSUME without a use; else it charges)
++    if (component(item, 'charged_projectiles')?.length || component(item, 'charged_projectiles')?.projectiles?.length) return { result: 'consume' }
++    return creative(bot) || hasAmmo(bot, /^(arrow|spectral_arrow|tipped_arrow|firework_rocket)$/) ? { result: 'consume', lasts: true } : { result: 'fail' }
++  }
++  if (name === 'trident') {
++    const left = (item as any).maxDurability ? (item as any).maxDurability - ((item as any).durabilityUsed ?? 0) : Infinity
++    return left > 1 ? { result: 'consume', lasts: true } : { result: 'fail' }
++  }
++  if (name === 'shield' || component(item, 'blocks_attacks') || name === 'spyglass' || name === 'goat_horn' || name.endsWith('_spear')) {
++    return { result: 'consume', lasts: true }
++  }
++  // (a bundle drops its content while held, and swings; an eye of ender is held, not thrown again — the server throws it
++  // and swings — unless an end portal frame is looked at)
++  if (name === 'bundle' || name.endsWith('_bundle')) return { result: 'success', lasts: true }
++  if (name === 'ender_eye') return cursorBlock?.name === 'end_portal_frame' ? { result: 'pass' } : { result: 'consume', lasts: true }
++  if (DRINKS.test(name) || isFood(bot, item) || component(item, 'consumable')) {
++    const eats = !DRINKS.test(name) && isFood(bot, item)
++    return !eats || canEatFood(name, bot.food ?? undefined, { isCreative: creative(bot), alwaysEdible: component(item, 'food')?.canAlwaysEat })
++      ? { result: 'consume', lasts: true }
++      : { result: 'fail' }
++  }
++  if (name === 'firework_rocket') return (bot.entity as any)?.elytraFlying ? { result: 'success' } : { result: 'pass' }
++  const armour = ARMOUR_SLOTS.find(([pattern]) => pattern.test(name))
++  if (armour) return bot.inventory.slots[armour[1]]?.name === name ? { result: 'fail' } : { result: 'success' }
++  // buckets: the block targeted (filled), a fluid source on the look (empty); bottles, spawn eggs, lily pads: a water source
++  if (name === 'bucket') return fluidOnRay(bot, true, cursorBlock) || cursorBlock?.name === 'powder_snow' ? { result: 'success' } : { result: 'pass' }
++  if (name.endsWith('_bucket') && name !== 'powder_snow_bucket') return cursorBlock || fluidOnRay(bot, false, cursorBlock) ? { result: 'success' } : { result: 'pass' }
++  if (name === 'glass_bottle') return fluidOnRay(bot, true, cursorBlock)?.name === 'water' ? { result: 'success' } : { result: 'pass' }
++  if (name.endsWith('_boat') || name.endsWith('_raft')) return cursorBlock || fluidOnRay(bot, false, cursorBlock) ? { result: 'success' } : { result: 'pass' }
++  if (name.endsWith('_spawn_egg') || name === 'lily_pad' || name === 'frogspawn') {
++    const fluid = fluidOnRay(bot, true, cursorBlock)
++    return fluid && (!/lily_pad|frogspawn/.test(name) || fluid.name === 'water') ? { result: 'success' } : { result: 'pass' }
++  }
++  return { result: 'pass' }
++}
++
++// ---------- a block's use (BlockBehaviour.useItemOn, then useWithoutItem for the main hand) ----------
++
++/** The items that place a block of another name (ItemNameBlockItem), and the support their crop or bush needs */
++const ITEM_BLOCKS: Record<string, string> = {
++  wheat_seeds: 'wheat', carrot: 'carrots', potato: 'potatoes', beetroot_seeds: 'beetroots', melon_seeds: 'melon_stem',
++  pumpkin_seeds: 'pumpkin_stem', torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop', sweet_berries: 'sweet_berry_bush',
++  glow_berries: 'cave_vines', cocoa_beans: 'cocoa', redstone: 'redstone_wire', string: 'tripwire', powder_snow_bucket: 'powder_snow',
++}
++const CROP_ITEMS = /^(wheat_seeds|carrot|potato|beetroot_seeds|melon_seeds|pumpkin_seeds|torchflower_seeds|pitcher_pod)$/
++/** placed on water by their use, not on a block (PlaceOnWaterBlockItem.useOn passes) */
++const ON_WATER = /^(lily_pad|frogspawn)$/
++
++export const placedBlockName = (bot: Bot, item: Item) => {
++  if (ON_WATER.test(item.name)) return undefined
++  const name = ITEM_BLOCKS[item.name] ?? item.name
++  return bot.registry?.blocksByName[name] ? name : undefined
++}
++
++/** The containers, workstations and switches whose use takes an empty hand's click (useWithoutItem: SUCCESS) */
++const OPENS = /^(.*chest|barrel|hopper|dispenser|dropper|crafter|.*shulker_box|furnace|smoker|blast_furnace|brewing_stand|beacon|crafting_table|cartography_table|smithing_table|loom|grindstone|stonecutter|enchanting_table|anvil|chipped_anvil|damaged_anvil|lever|.*_button|note_block|bell|.*_fence_gate|dragon_egg|decorated_pot|.*bed|flower_pot|potted_.*|lectern|chiseled_bookshelf)$/
++const GAME_MASTER = /^(command_block|chain_command_block|repeating_command_block|structure_block|jigsaw|test_block|test_instance_block|light)$/
++const CAMPFIRE_FOOD = /^(beef|porkchop|chicken|mutton|rabbit|cod|salmon|potato|kelp)$/
++/** SignApplicator: dyes, ink sacs, honeycomb */
++const DYES = /_dye$|^(ink_sac|glow_ink_sac|honeycomb)$/
++/** ComposterBlock.COMPOSTABLES (26.1.2, its bootStrap) */
++const COMPOSTABLES = new Set(('acacia_leaves acacia_sapling allium apple azalea azalea_leaves azure_bluet baked_potato beetroot '
++  + 'beetroot_seeds big_dripleaf birch_leaves birch_sapling blue_orchid bread brown_mushroom brown_mushroom_block bush cactus '
++  + 'cactus_flower cake carrot carved_pumpkin cherry_leaves cherry_sapling closed_eyeblossom cocoa_beans cookie cornflower '
++  + 'crimson_fungus crimson_roots dandelion dark_oak_leaves dark_oak_sapling dried_kelp dried_kelp_block fern firefly_bush '
++  + 'flowering_azalea flowering_azalea_leaves glow_berries glow_lichen hanging_roots hay_block jungle_leaves jungle_sapling kelp '
++  + 'large_fern leaf_litter lilac lily_of_the_valley lily_pad mangrove_leaves mangrove_propagule mangrove_roots melon melon_seeds '
++  + 'melon_slice moss_block moss_carpet mushroom_stem nether_sprouts nether_wart nether_wart_block oak_leaves oak_sapling '
++  + 'open_eyeblossom orange_tulip oxeye_daisy pale_hanging_moss pale_moss_block pale_moss_carpet pale_oak_leaves pale_oak_sapling '
++  + 'peony pink_petals pink_tulip pitcher_plant pitcher_pod poppy potato pumpkin pumpkin_pie pumpkin_seeds red_mushroom '
++  + 'red_mushroom_block red_tulip rose_bush sea_pickle seagrass short_dry_grass short_grass shroomlight small_dripleaf '
++  + 'spore_blossom spruce_leaves spruce_sapling sugar_cane sunflower sweet_berries tall_dry_grass tall_grass torchflower '
++  + 'torchflower_seeds twisting_vines vine warped_fungus warped_roots warped_wart_block weeping_vines wheat wheat_seeds '
++  + 'white_tulip wildflowers wither_rose').split(' '))
++
++/** useWithoutItem for the main hand (a block's own use; its swing: SUCCESS swings, CONSUME and SUCCESS_SERVER do not) */
++function blockUseWithoutItem (bot: Bot, block: Block): UseResult {
++  const { name } = block
++  const state = blockProps(block)
++  // (SUCCESS_SERVER: the server sleeps; a sign's use is its useItemOn's on the client)
++  if (name.endsWith('_bed')) return 'consume'
++  if (name === 'iron_door' || name === 'iron_trapdoor') return 'pass'
++  if (name.endsWith('_door') || name.endsWith('_trapdoor')) return 'success'
++  if (OPENS.test(name)) {
++    if (name === 'lectern' && !state.has_book) return 'consume'
++    if (name === 'flower_pot') return 'consume'
++    return 'success'
++  }
++  if (GAME_MASTER.test(name)) return creative(bot) ? (name === 'light' ? 'consume' : 'success') : 'pass'
++  if (/^(repeater|comparator|daylight_detector)$/.test(name)) return mayBuild(bot) ? 'success' : 'pass'
++  if (name === 'redstone_wire') {
++    const sides = ['north', 'south', 'east', 'west'].map(side => state[side])
++    const dotOrCross = sides.every(side => side === 'none') || sides.every(side => side !== 'none')
++    return mayBuild(bot) && dotOrCross ? 'success' : 'pass'
++  }
++  if (name === 'cake' || name.endsWith('candle_cake')) {
++    if (canEatFood('cake', bot.food ?? undefined, { isCreative: creative(bot) })) return 'success'
++    return name === 'cake' && !bot.heldItem ? 'consume' : 'pass'
++  }
++  if (name === 'composter') return Number(state.level) === 8 ? 'success' : 'pass'
++  if (name === 'jukebox') return state.has_record ? 'success' : 'pass'
++  if (name === 'respawn_anchor') return Number(state.charges) > 0 ? 'consume' : 'pass'
++  if (name === 'sweet_berry_bush') return Number(state.age) > 1 ? 'success' : 'pass'
++  if (name === 'cave_vines' || name === 'cave_vines_plant') return state.berries ? 'success' : 'pass'
++  return 'pass'
++}
++
++/** useItemOn: what a block does with this hand's item before its use without one (TRY_WITH_EMPTY_HAND: 'empty-hand') */
++function blockUseItemOn (bot: Bot, block: CursorBlock, item: Item | null): UseResult | 'empty-hand' {
++  const { name } = block
++  const state = blockProps(block)
++  const itemName = item?.name ?? ''
++  // (redstone ore lights up and takes the click, unless a block is placed against it)
++  if (name.endsWith('redstone_ore')) return item && placedBlockName(bot, item) ? 'pass' : 'success'
++  // SignBlock on the client takes every click, whatever the game mode: SUCCESS with a dye, an ink sac or honeycomb where
++  // the player may build or on a waxed sign, else CONSUME (the server edits, dyes, waxes or runs its commands); a hanging
++  // sign passes to a hanging sign item chained under it (ceiling: its bottom face; wall: a face across it)
++  if (name.endsWith('_sign')) {
++    const chains = itemName.endsWith('_hanging_sign') && (name.endsWith('_wall_hanging_sign')
++      ? axisOf(FACES[block.face]) !== axisOf(state.facing as Dir)
++      : name.endsWith('_hanging_sign') && block.face === 0)
++    if (chains) return 'pass'
++    return (DYES.test(itemName) && mayBuild(bot)) || (block as any).blockEntity?.is_waxed ? 'success' : 'consume'
++  }
++  // (a compostable item goes in until the composter is full)
++  if (name === 'composter' && Number(state.level) < 8 && item && COMPOSTABLES.has(itemName)) return 'success'
++  if (name.endsWith('cauldron')) {
++    const fills = /^(water_bucket|lava_bucket|powder_snow_bucket|potion)$/.test(itemName)
++    const takes = name === 'water_cauldron'
++      ? /^(bucket|glass_bottle|potion)$|^leather_|_banner$|shulker_box$|^wolf_armor$/.test(itemName)
++      : itemName === 'bucket' && name !== 'cauldron'
++    return fills || takes ? 'success' : 'empty-hand'
++  }
++  if ((name === 'beehive' || name === 'bee_nest') && Number(state.honey_level) === 5 && /^(shears|glass_bottle)$/.test(itemName)) return 'success'
++  if (name === 'pumpkin' && itemName === 'shears') return 'success'
++  if (name === 'tnt' && /^(flint_and_steel|fire_charge)$/.test(itemName)) return 'success'
++  if (name.endsWith('campfire') && CAMPFIRE_FOOD.test(itemName)) return 'consume'
++  if (name === 'cake' && itemName.endsWith('candle') && Number(state.bites) === 0) return 'success'
++  if ((name === 'candle' || name.endsWith('_candle')) && !item && mayBuild(bot) && state.lit) return 'success'
++  if (name.endsWith('candle_cake')) {
++    if (/^(flint_and_steel|fire_charge)$/.test(itemName)) return 'pass'
++    if (!item && state.lit) return 'success'
++  }
++  if (name === 'jukebox' && !state.has_record && itemName.startsWith('music_disc_')) return 'success'
++  if (name === 'lectern' && !state.has_book && /^(writable_book|written_book)$/.test(itemName)) return 'success'
++  if (name === 'chiseled_bookshelf' && item && (itemHasTag(bot, 'bookshelf_books', item) ?? itemName.endsWith('book'))) return 'success'
++  if (name === 'decorated_pot' && item) return 'success'
++  if (name === 'respawn_anchor' && itemName === 'glowstone' && Number(state.charges) < 4) return 'success'
++  if (name === 'vault' && item && state.vault_state === 'active') return 'consume'
++  if (name === 'note_block' && /_(head|skull)$/.test(itemName) && block.face === 1) return 'pass'
++  if (name === 'sweet_berry_bush' && itemName === 'bone_meal' && Number(state.age) !== 3) return 'pass'
++  if (name.endsWith('_shelf') && state.facing === ['down', 'up', 'north', 'south', 'west', 'east'][block.face]) return 'consume'
++  return 'empty-hand'
++}
++
++// ---------- an item's use on a block (Item.useOn) ----------
++
++const STRIPPABLE = /^(?!stripped_).*(_log|_wood|_stem|_hyphae)$|^bamboo_block$/
++const SCRAPABLE = /^(?!waxed_).*(exposed_|weathered_|oxidized_)|^waxed_/
++const WAXABLE = /^(?!waxed_)((?!.*(_ore$|^raw_copper|copper_torch$)).*copper.*|.*lightning_rod)$/
++const PATHABLE = /^(grass_block|dirt|podzol|coarse_dirt|mycelium|rooted_dirt)$/
++const TILLABLE = /^(grass_block|dirt_path|dirt|coarse_dirt)$/
++const BONEMEALABLE = /_sapling$|_propagule$|^(wheat|carrots|potatoes|beetroots|melon_stem|pumpkin_stem|torchflower_crop|pitcher_crop|grass_block|short_grass|fern|bamboo|bamboo_sapling|sweet_berry_bush|cocoa|kelp|kelp_plant|seagrass|sea_pickle|moss_block|pale_moss_block|azalea|flowering_azalea|brown_mushroom|red_mushroom|crimson_fungus|warped_fungus|crimson_nylium|warped_nylium|cave_vines|cave_vines_plant|glow_lichen|mangrove_leaves|big_dripleaf|big_dripleaf_stem|small_dripleaf|pink_petals|wildflowers|rooted_dirt|twisting_vines|twisting_vines_plant|weeping_vines|weeping_vines_plant|short_dry_grass|bush|firefly_bush|leaf_litter|dandelion|poppy|.*_tulip|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|sunflower|lilac|rose_bush|peony)$/
++const MINECARTS = /^(minecart|chest_minecart|furnace_minecart|hopper_minecart|tnt_minecart|command_block_minecart)$/
++
++/** Where a block item would go: the clicked block when it is replaceable, else the next one (BlockPlaceContext) */
++function placementPosition (bot: Bot, block: CursorBlock) {
++  if (isReplaceable(bot, block)) return block.position
++  return block.position.plus(directionToVector[block.face])
++}
++
++/** Whether a crop, a bush or vines would stay where the item puts them (CropBlock, BushBlock, CaveVines.canSurvive) */
++function plantSurvives (bot: Bot, itemName: string, block: CursorBlock) {
++  const pos = placementPosition(bot, block)
++  const below = bot.world.getBlock(pos.offset(0, -1, 0)) as Block | null
++  if (CROP_ITEMS.test(itemName)) return below?.name === 'farmland'
++  if (itemName === 'sweet_berries') return !!below && (below.name === 'farmland' || (blockHasTag(bot, 'dirt', below) ?? /dirt|grass_block|podzol|mycelium|moss_block|mud/.test(below.name)))
++  if (itemName === 'glow_berries') {
++    const above = bot.world.getBlock(pos.offset(0, 1, 0)) as Block | null
++    return !!above && (above.name.startsWith('cave_vines') || (above.boundingBox === 'block' && !isReplaceable(bot, above)))
++  }
++  return true
++}
++
++/** Item.useOn for this hand's item on the block (adventure: only where its can_place_on allows) */
++export function predictUseOn (bot: Bot, item: Item, hand: Hand, block: CursorBlock): UseResult | 'place' {
++  const { name } = item
++  const target = block.name
++  const { face } = block
++  if (bot.game.gameMode === 'adventure' && !itemAllowsBlock(bot, item, 'can_place_on', block)) return 'pass'
++  if (placedBlockName(bot, item)) {
++    if (!isReplaceable(bot, bot.world.getBlock(placementPosition(bot, block)) as Block | null)) return 'fail'
++    // (a crop item that cannot be planted there: FAIL, and a food then eaten — BlockItem.useOn's consumable fallback)
++    if (!plantSurvives(bot, name, block)) return isFood(bot, item) ? 'pass' : 'fail'
++    return 'place'
++  }
++  const above = bot.world.getBlock(block.position.offset(0, 1, 0)) as Block | null
++  const airAbove = !above || /^(air|cave_air|void_air)$/.test(above.name)
++  if (name.endsWith('_axe')) {
++    // (AxeItem.playerHasBlockingItemUseIntent: a shield in the off hand goes up instead)
++    if (hand === 0 && (bot.inventory.slots[45]?.name === 'shield' || component(bot.inventory.slots[45], 'blocks_attacks')) && !sneaking(bot)) return 'pass'
++    return STRIPPABLE.test(target) || SCRAPABLE.test(target) ? 'success' : 'pass'
++  }
++  if (name.endsWith('_shovel')) {
++    if (target.endsWith('campfire') && blockProps(block).lit) return 'success'
++    return face !== 0 && airAbove && PATHABLE.test(target) ? 'success' : 'pass'
++  }
++  if (name.endsWith('_hoe')) {
++    if (target === 'rooted_dirt') return 'success'
++    return face !== 0 && airAbove && TILLABLE.test(target) ? 'success' : 'pass'
++  }
++  if (name === 'shears') return /^(cave_vines|kelp|twisting_vines|weeping_vines)$/.test(target) ? 'success' : 'pass'
++  if (name === 'bone_meal') return BONEMEALABLE.test(target) ? 'success' : 'pass'
++  if (name === 'flint_and_steel' || name === 'fire_charge') return 'success'
++  if (name === 'honeycomb') return WAXABLE.test(target) ? 'success' : 'pass'
++  if (name.endsWith('_spawn_egg')) return 'success'
++  if (name === 'ender_eye') return target === 'end_portal_frame' && !blockProps(block).eye ? 'success' : 'pass'
++  if (name === 'end_crystal') return target === 'obsidian' || target === 'bedrock' ? 'success' : 'fail'
++  if (MINECARTS.test(name)) return target.endsWith('rail') ? 'success' : 'fail'
++  if (name === 'armor_stand') return face === 0 ? 'fail' : 'success'
++  if (name === 'item_frame' || name === 'glow_item_frame') return 'success'
++  if (name === 'painting') return face === 0 || face === 1 ? 'fail' : 'success'
++  // (a lead on a fence: PASS on the client, the server ties the mobs led — LeadItem.useOn)
++  if (name === 'firework_rocket') return (bot.entity as any)?.elytraFlying ? 'pass' : 'success'
++  if (name === 'brush') return 'consume'
++  if (name === 'compass') return target === 'lodestone' ? 'success' : 'pass'
++  if (name === 'filled_map') return target.endsWith('_banner') ? 'success' : 'pass'
++  if (name === 'debug_stick') return creative(bot) ? 'success' : 'fail'
++  return 'pass'
++}
++
++// ---------- an entity's use (Entity.interact, Mob.interact, then the item's interactLivingEntity) ----------
++
++const HORSES = /^(horse|donkey|mule|llama|trader_llama|skeleton_horse|zombie_horse|camel|camel_husk)$/
++const BUCKETABLE = /^(cod|salmon|pufferfish|tropical_fish|axolotl|tadpole)$/
++/** an animal's food tag when it is not named after the animal */
++const FOOD_TAGS: Record<string, string> = { mooshroom: 'cow_food', donkey: 'horse_food', mule: 'horse_food', trader_llama: 'llama_food' }
++/** foods by animal when the server sent no food tags (before 1.20.5) */
++const FALLBACK_FOODS: Record<string, RegExp> = {
++  cow: /^wheat$/, mooshroom: /^wheat$/, sheep: /^wheat$/, goat: /^wheat$/, pig: /^(carrot|potato|beetroot)$/, chicken: /_seeds$|^pitcher_pod$/,
++  rabbit: /^(dandelion|carrot|golden_carrot)$/, horse: /^(golden_apple|golden_carrot|wheat|sugar|apple|hay_block|bread)$/,
++  wolf: /^(beef|cooked_beef|porkchop|cooked_porkchop|chicken|cooked_chicken|mutton|cooked_mutton|rabbit|cooked_rabbit|rotten_flesh|bone)$/,
++  cat: /^(cod|salmon)$/, ocelot: /^(cod|salmon)$/, parrot: /_seeds$/, turtle: /^seagrass$/, panda: /^bamboo$/, fox: /berries$/,
++  llama: /^(wheat|hay_block)$/, bee: /^(dandelion|poppy|.*_tulip|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy)$/,
++}
++
++const entityMetadataKeys = (bot: Bot, entity: Entity): string[] => (bot.registry as any)?.entitiesByName?.[entity.name ?? '']?.metadataKeys ?? []
++
++const entityMeta = (bot: Bot, entity: Entity) => {
++  const keys = entityMetadataKeys(bot, entity)
++  return (key: string) => {
++    const index = keys.indexOf(key)
++    return index >= 0 ? (entity.metadata as any)?.[index] : undefined
++  }
++}
++
++const isAnimalFood = (bot: Bot, entityName: string, item: Item) => {
++  const tag = FOOD_TAGS[entityName] ?? `${entityName}_food`
++  return itemHasTag(bot, tag, item) ?? !!FALLBACK_FOODS[entityName]?.test(item.name)
++}
++
++const wearsSaddle = (entity: Entity) => (entity.equipment as Array<Item | null | undefined> | undefined)?.some(piece => piece?.name === 'saddle')
++
++/** The click on an entity with this hand's item, as the client's interact returns it (spectator: never called) */
++export function predictEntityUse (bot: Bot, entity: Entity, item: Item | null): UseResult {
++  const name = entity.name ?? ''
++  const itemName = item?.name ?? ''
++  const meta = entityMeta(bot, entity)
++  const baby = meta('baby') === true
++  // (a Mob: the classes with mob flags; not players, armour stands, mannequins, vehicles or frames)
++  const mob = entityMetadataKeys(bot, entity).includes('mob_flags')
++  if (name === 'player' || entity.type === 'player') return 'pass'
++  // Mob.checkAndHandleImportantInteractions: a name tag with a name, a spawn egg (a baby)
++  if (mob && itemName === 'name_tag' && item!.customName) return 'success'
++  if (mob && itemName.endsWith('_spawn_egg')) return 'consume'
++  // Entity.interact: a lead ties a mob or a boat (CONSUME on the client)
++  const leashable = mob || /_(boat|raft)$|^(boat|chest_boat)$/.test(name)
++  if (itemName === 'lead' && leashable) return 'consume'
++
++  if (name === 'armor_stand') return itemName === 'name_tag' ? 'pass' : 'consume'
++  if (name === 'item_frame' || name === 'glow_item_frame') {
++    const framed = meta('item')
++    return item || (framed && (framed.itemId ?? framed.present ?? framed.itemCount ?? framed.count)) ? 'success' : 'pass'
++  }
++  if (name === 'interaction') return 'consume'
++  if (name === 'leash_knot') return 'success'
++  if (/_(boat|raft)$|^(boat|chest_boat)$/.test(name)) {
++    if (!sneaking(bot)) return 'success'
++    return /chest_(boat|raft)$/.test(name) ? 'success' : 'pass'
++  }
++  if (name.endsWith('minecart')) {
++    if (name === 'minecart') return sneaking(bot) ? 'pass' : 'success'
++    if (/^(chest_minecart|hopper_minecart|furnace_minecart)$/.test(name)) return 'success'
++    if (name === 'command_block_minecart') return creative(bot) ? 'success' : 'pass'
++    return 'pass'
++  }
++  if (!mob) return 'pass'
++
++  if (/^(villager|wandering_trader)$/.test(name)) return 'success'
++  if (name === 'zombie_villager') return itemName === 'golden_apple' ? 'consume' : 'pass'
++  if (name === 'allay') return 'success'
++  if (name === 'iron_golem') return itemName === 'iron_ingot' ? 'success' : 'pass'
++  if (/^(snow_golem|bogged)$/.test(name)) return itemName === 'shears' ? 'success' : 'pass'
++  if (name === 'creeper') return (itemHasTag(bot, 'creeper_igniters', item) ?? /^(flint_and_steel|fire_charge)$/.test(itemName)) ? 'success' : 'pass'
++  if (name === 'piglin') return !baby && itemName === 'gold_ingot' ? 'success' : 'pass'
++  if (name === 'dolphin') return (itemHasTag(bot, 'fishes', item) ?? /^(cod|salmon|tropical_fish|pufferfish)$/.test(itemName)) ? 'success' : 'pass'
++  if (BUCKETABLE.test(name) && itemName === 'water_bucket') return 'success'
++  if (name === 'armadillo' && itemName === 'brush') return 'success'
++  if (/^(cow|mooshroom|goat)$/.test(name) && itemName === 'bucket' && !baby) return 'success'
++  if (name === 'mooshroom' && itemName === 'bowl' && !baby) return 'success'
++  if (/^(sheep|mooshroom)$/.test(name) && itemName === 'shears') return 'consume'
++  if (name === 'parrot' && itemName === 'cookie') return 'success'
++  if (itemName === 'golden_dandelion' && baby) return 'success'
++  if (HORSES.test(name) && !baby) return 'success'
++  if (/^(pig|strider)$/.test(name) && itemName === 'saddle' && !wearsSaddle(entity) && !baby) return 'success'
++  if (/^(pig|strider)$/.test(name) && wearsSaddle(entity) && !sneaking(bot) && !(item && isAnimalFood(bot, name, item))) return 'success'
++  // Animal.mobInteract: its food — a baby grows (SUCCESS), an adult breeds or is tamed (CONSUME on the client)
++  if (item && isAnimalFood(bot, name, item)) return baby ? 'success' : 'consume'
++  if (/^(wolf|cat|ocelot|parrot)$/.test(name) && item && (itemName === 'bone' || itemName.endsWith('_seeds'))) return 'consume'
++  // the item's interactLivingEntity: a dye on a sheep, a saddle, harness or body armour put on
++  if (name === 'sheep' && itemName.endsWith('_dye') && !baby) return 'success'
++  if (name === 'happy_ghast' && itemName.endsWith('_harness') && !baby) return 'success'
++  if (name === 'wolf' && itemName === 'wolf_armor') return 'success'
++  if (name === 'nautilus' && itemName === 'saddle') return 'success'
++  return 'pass'
++}
++
++// ---------- the packets ----------
++
++/** use_item_on for this hand (MultiPlayerGameMode.useItemOn), with no swing: the result decides it */
++function sendUseItemOn (bot: Bot, block: CursorBlock, hand: Hand) {
++  const delta = block.intersect.minus(block.position)
++  const location = block.position
++  const direction = block.face
++  if (bot.supportFeature('blockPlaceHasHeldItem')) {
++    if (hand === 1) return
++    const Item = PrismarineItem(bot.version)
++    bot._client.write('block_place', {
++      location, direction, heldItem: Item.toNotch(bot.heldItem as any),
++      cursorX: Math.floor(delta.x * 16), cursorY: Math.floor(delta.y * 16), cursorZ: Math.floor(delta.z * 16),
++    })
++  } else if (bot.supportFeature('blockPlaceHasHandAndIntCursor')) {
++    bot._client.write('block_place', {
++      location, direction, hand, cursorX: Math.floor(delta.x * 16), cursorY: Math.floor(delta.y * 16), cursorZ: Math.floor(delta.z * 16),
++    })
++  } else if (bot.supportFeature('blockPlaceHasHandAndFloatCursor')) {
++    bot._client.write('block_place', { location, direction, hand, cursorX: delta.x, cursorY: delta.y, cursorZ: delta.z })
++  } else if (bot.supportFeature('blockPlaceHasInsideBlock')) {
++    bot._client.write('block_place', {
++      location, direction, hand, cursorX: delta.x, cursorY: delta.y, cursorZ: delta.z,
++      insideBlock: false, sequence: (bot as any)._nextSequence?.() ?? 0, worldBorderHit: false,
++    })
++  }
++}
++
++// ---------- Minecraft.startUseItem ----------
++
++type Target = { entity: Entity } | { block: CursorBlock } | null
++
++/** A use of the hand's item: use_item sent (also on cooldown or when it passes), its prediction returned */
++function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: CursorBlock | null): UseResult {
++  const item = handItem(bot, hand)
++  if (!item) return 'pass'
++  const cooling = onCooldown(bot, item, mouse.tick)
++  const use = cooling ? { result: 'pass' as const } : predictItemUse(bot, item, cursorBlock)
++  const offhand = hand === 1
++  if (use.lasts && (use.result === 'consume' || use.result === 'success')) {
++    // (the plugin's: use_item, then the use held until the button is released)
++    mouse.startUsingItem(item, offhand)
++  } else {
++    bot.activateItem(offhand)
++    if (use.result === 'consume' || use.result === 'success') {
++      // (an instant use: started and ended for the screens — a book's editor — and the hand's pose, nothing held)
++      bot.emit('startUsingItem', item, handSlot(bot, hand), offhand, 0)
++      bot.emit('stopUsingItem', item, handSlot(bot, hand), offhand)
++    }
++  }
++  return use.result
++}
++
++export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
++  // (MultiPlayerGameMode.isDestroying: nothing while a block is being broken; a use in progress: none started)
++  if (mouse.breakStartTime !== undefined || mouse.itemBeingUsed) return
++  mouse.rightClickDelay = 0
++  const spectator = bot.game.gameMode === 'spectator'
++  const hands: Hand[] = bot.supportFeature('doesntHaveOffHandSlot') ? [0] : [0, 1]
++  for (const hand of hands) {
++    const item = handItem(bot, hand)
++    if (target && 'entity' in target) {
++      interactWithEntity(bot, target.entity, hand)
++      const result = spectator ? 'pass' : predictEntityUse(bot, target.entity, item)
++      if (result === 'success' || result === 'consume') {
++        if (result === 'success') swing(bot, hand)
++        return
++      }
++    } else if (target && 'block' in target) {
++      const { block } = target
++      sendUseItemOn(bot, block, hand)
++      // MultiPlayerGameMode.performUseItemOn: a spectator's click is taken (CONSUME)
++      if (spectator) return
++      let result: UseResult | 'place' = 'pass'
++      // (sneaking with something in a hand: the block's own use is skipped)
++      if (!(sneaking(bot) && (bot.heldItem || bot.inventory.slots[45]))) {
++        const onBlock = blockUseItemOn(bot, block, item)
++        result = onBlock === 'empty-hand' ? (hand === 0 ? blockUseWithoutItem(bot, block) : 'pass') : onBlock
++      }
++      if (result === 'pass' && item && !onCooldown(bot, item, mouse.tick)) result = predictUseOn(bot, item, hand, block)
++      if (result === 'place') {
++        // (the main hand's block shown at once: mineflayer-mouse's prediction, its state from placementPrediction.ts)
++        if (hand === 0) showPlacement(bot, mouse, block)
++        result = 'success'
++      }
++      if (result === 'success' || result === 'consume') {
++        if (result === 'success') swing(bot, hand)
++        if (item?.name === 'brush' && result === 'consume') startHeldUse(bot, mouse, item, hand)
++        return
++      }
++      if (result === 'fail') return
++    }
++    if (item && !spectator) {
++      const result = useItem(bot, mouse, hand, target && 'block' in target ? target.block : null)
++      if (result === 'success' || result === 'consume') {
++        if (result === 'success') swing(bot, hand)
++        return
++      }
++    }
++  }
++}
++
++/** A use started by a block (a brush brushing): held as the plugin holds one, with no use_item (the server started it) */
++function startHeldUse (bot: Bot, mouse: MouseInternals, item: Item, hand: Hand) {
++  mouse.itemBeingUsed = { item, isOffhand: hand === 1, name: item.name, slot: handSlot(bot, hand) }
++  bot.emit('startUsingItem', item, handSlot(bot, hand), hand === 1, -1)
++}
++
++function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock) {
++  const { settings } = mouse
++  const delta = block.intersect.minus(block.position)
++  const enabled = settings.blockPlacePrediction ?? true
++  const delay = settings.blockPlacePredictionDelay ?? 0
++  const handler = settings.blockPlacePredictionHandler ?? null
++  const checkEntities = settings.blockPlacePredictionCheckEntities ?? true
++  const adventure = settings.adventurePlaceAllowed ?? null
++  const placed = botTryPlaceBlockPrediction(bot, block, block.face, delta, enabled, delay, handler, checkEntities, adventure)
++  if (placed) bot.emit('mouseBlockPlaced', block, directionToVector[block.face], delta, false, true)
++}
++
++/**
++ * Replaces mineflayer-mouse's right click (updatePlaceInteract, activateEntity, its held-item listener) with the loop
++ * above. The plugin keeps calling it: on the press and every 4 ticks while held for a block or the air
++ * (updatePlaceInteract), on the press for an entity (activateEntity; the repeat is added here). `completeUse`: the
++ * player's use finished (its effects: a meal's burp and crumbs), called on entity event 9 before the use is stopped.
++ */
++export function vanillaUseItem (bot: Bot, completeUse?: () => void) {
++  const mouse = bot.mouse as unknown as MouseInternals
++  trackCooldowns(bot, mouse)
++
++  mouse.updatePlaceInteract = (cursorBlock: Block | null) => {
++    startUseItem(bot, mouse, cursorBlock ? { block: cursorBlock as CursorBlock } : null)
++  }
++  mouse.activateEntity = (entity: Entity) => startUseItem(bot, mouse, { entity })
++  const update = mouse.update.bind(mouse)
++  mouse.update = () => {
++    // (the plugin's entity branch uses only the press: vanilla repeats every 4 ticks whatever is targeted)
++    const repeat = mouse.buttons[2] && mouse.lastButtons[2] && mouse.rightClickDelay >= 4
++    update()
++    const entity = repeat ? mouse.getCachedPick?.().entity : null
++    if (entity && mouse.buttons[2]) startUseItem(bot, mouse, { entity })
++  }
++
++  // a use ends when the button is released (release_use_item: the bow shoots), when the server says it is done (entity
++  // event 9: eaten, drunk; the button still held starts the next), or when the hand's item changes — another slot, or
++  // another item, not its count or damage (a pickup, Mending, a shield's wear) — as LivingEntity.updatingUsingItem ends it,
++  // with no packet; the plugin's own held-item listener (any update of the main hand) no longer stops it
++  const startUsingItem = mouse.startUsingItem.bind(mouse)
++  mouse.startUsingItem = (item: Item, isOffhand: boolean) => {
++    startUsingItem(item, isOffhand)
++    if (mouse.itemBeingUsed) mouse.itemBeingUsed.slot = handSlot(bot, isOffhand ? 1 : 0)
++  }
++  const handChanged = () => {
++    const used = mouse.itemBeingUsed
++    if (!used) return false
++    const hand: Hand = used.isOffhand ? 1 : 0
++    return used.slot !== handSlot(bot, hand) || handItem(bot, hand)?.name !== used.name
++  }
++  const endWithoutRelease = () => {
++    const used = mouse.itemBeingUsed
++    if (!used) return
++    mouse.itemBeingUsed = null
++    bot.emit('stopUsingItem', used.item, used.isOffhand ? 45 : bot.quickBarSlot, used.isOffhand)
++  }
++  const stopUsingItem = mouse.stopUsingItem.bind(mouse)
++  mouse.stopUsingItem = () => {
++    // (the button still down: not a release, the plugin's held-item listener)
++    if (mouse.buttons[2] && mouse.itemBeingUsed) {
++      if (handChanged()) endWithoutRelease()
++      return
++    }
++    stopUsingItem()
++  }
++  const onHandUpdate = () => {
++    if (handChanged()) endWithoutRelease()
++  }
++  bot.on('heldItemChanged', onHandUpdate)
++  bot.inventory.on('updateSlot' as any, (slot: number) => {
++    if (slot === 45) onHandUpdate()
++  })
++  bot._client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
++    if (packet.entityId !== bot.entity?.id || packet.entityStatus !== 9 || !mouse.itemBeingUsed) return
++    // (LivingEntity.completeUsingItem: the use finished, then stopped — not stopped first, which would cancel the meal
++    // whose client ticks are behind the server's, and lose its finish)
++    completeUse?.()
++    endWithoutRelease()
++  })
++  // (a new player entity uses nothing)
++  bot.on('respawn', endWithoutRelease)
++  bot.on('death', endWithoutRelease)
++}

@@ -1,0 +1,966 @@
+diff --git a/src/builtinCommands.ts b/src/builtinCommands.ts
+index 8b382b6..6fec290 100644
+--- a/src/builtinCommands.ts
++++ b/src/builtinCommands.ts
+@@ -3,10 +3,10 @@ import { join } from 'path'
+ import JSZip from 'jszip'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { fsState, readLevelDat } from './loadSave'
+-import { closeWan, openToWanAndCopyJoinLink } from './localServerMultiplayer'
++import { LAN_GAME_MODES, LanGameMode, lanDefaults, startLanWorld } from './localServerMultiplayer'
+ import { copyFilesAsync, uniqueFileNameFromWorldName } from './browserfs'
+ import { saveServer } from './flyingSquidUtils'
+-import { setLoadingScreenStatus } from './appStatus'
++import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
+ import { displayClientChat } from './botUtils'
+ import { miscUiState } from './globalState'
+ 
+@@ -81,10 +81,25 @@ const writeText = (text) => {
+   displayClientChat(text)
+ }
+ 
++/**
++ * Orthros: the game's /publish [allowCommands] [gamemode] [port] (its integrated server's command): the world opened to
++ * LAN through Orthros, as its Open to LAN screen does — commands off and the world's game mode by default, the port
++ * taken and left (Orthros gives a code) —; its argument errors as the game words them. In a private world too.
++ */
++const publish = async ([commands, gameMode, port]: string[]) => {
++  const fail = (key: string, fallback: string, value: string) => displayClientChat({ translate: key, fallback, with: [value], color: 'red' })
++  if (commands !== undefined && commands !== 'true' && commands !== 'false') return fail('parsing.bool.invalid', "Invalid boolean, expected 'true' or 'false' but found '%s'", commands)
++  if (gameMode !== undefined && !LAN_GAME_MODES.includes(gameMode as LanGameMode)) return fail('argument.gamemode.invalid', 'Unknown game mode: %s', gameMode)
++  if (port !== undefined && !/^\d+$/.test(port)) return fail('parsing.int.invalid', "Invalid integer '%s'", port)
++  await startLanWorld({ commands: commands === 'true', gameMode: (gameMode as LanGameMode | undefined) ?? (await lanDefaults()).gameMode })
++}
++
+ export const commands: Array<{
+   command: string[],
+   alwaysAvailable?: boolean,
+   invoke (args: string[]): Promise<void> | void
++  /** (Orthros) available beside single player too */
++  available?: () => boolean
+   //@ts-format-ignore-region
+ }> = [
+   {
+@@ -92,18 +107,10 @@ export const commands: Array<{
+     invoke: exportLoadedWorld
+   },
+   {
+-    command: ['/publish', '/share'],
+-    async invoke () {
+-      const text = await openToWanAndCopyJoinLink(writeText)
+-      if (text) writeText(text)
+-    }
+-  },
+-  {
+-    command: ['/close'],
+-    invoke () {
+-      const text = closeWan()
+-      if (text) writeText(text)
+-    }
++    command: ['/publish'],
++    // (a private world on Orthros' server: its server has no /publish, as no dedicated server has)
++    available: () => !!miscUiState.gameLoaded && /^w-[\da-f]{12}\./.test(lastConnectOptions.value?.server ?? ''),
++    invoke: publish
+   },
+   {
+     command: ['/save'],
+@@ -141,12 +148,14 @@ export const commands: Array<{
+ ]
+ //@ts-format-ignore-endregion
+ 
+-export const getBuiltinCommandsList = () => commands.filter(command => command.alwaysAvailable || miscUiState.singleplayer).flatMap(command => command.command)
++const isAvailable = (command: typeof commands[number]) => command.alwaysAvailable || miscUiState.singleplayer || !!command.available?.()
++
++export const getBuiltinCommandsList = () => commands.filter(isAvailable).flatMap(command => command.command)
+ 
+ export const tryHandleBuiltinCommand = (message: string) => {
+   const [userCommand, ...args] = message.split(' ')
+ 
+-  for (const command of commands.filter(command => command.alwaysAvailable || miscUiState.singleplayer)) {
++  for (const command of commands.filter(isAvailable)) {
+     if (command.command.includes(userCommand)) {
+       void command.invoke(args) // ignoring for now
+       return true
+diff --git a/src/index.ts b/src/index.ts
+index 7ff7b4e..b4a21e2 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -73,7 +73,6 @@ import { startLocalServer, unsupportedLocalServerFeatures } from './createLocalS
+ import defaultServerOptions from './defaultLocalServerOptions'
+ 
+ import { onAppLoad, resourcepackReload, resourcePackState } from './resourcePack'
+-import { ConnectPeerOptions, connectToPeer } from './localServerMultiplayer'
+ import CustomChannelClient from './customClient'
+ import { registerServiceWorker } from './serviceWorker'
+ import { appStatusState, quickDevReconnect, returnToMenus } from './react/AppStatusProvider'
+@@ -776,9 +775,8 @@ export async function connect (connectOptions: ConnectOptions) {
+       })
+     }
+ 
+-    if (p2pMultiplayer) {
+-      clientDataStream = await connectToPeer(connectOptions.peerId!, connectOptions.peerOptions)
+-    }
++    // (Orthros: a friend's world is joined as a server, through Orthros — localServerMultiplayer.ts —, never peer to peer)
++    if (p2pMultiplayer) throw new UserError('Peer-to-peer joining is not available')
+     if (connectOptions.viewerWsConnect) {
+       const { version, time, requiresPass } = await getViewerVersionData(connectOptions.viewerWsConnect)
+       let password
+@@ -1454,27 +1452,8 @@ const maybeEnterGame = () => {
+     return waitForConfigFsLoad(openServerAction)
+   }
+ 
+-  if (appQueryParams.connectPeer) {
+-    // try to connect to peer
+-    const peerId = appQueryParams.connectPeer
+-    const peerOptions = {} as ConnectPeerOptions
+-    if (appQueryParams.server) {
+-      peerOptions.server = appQueryParams.server
+-    }
+-    const version = appQueryParams.peerVersion
+-    let username: string | null = options.guestUsername
+-    if (options.askGuestName) username = prompt('Enter your username to connect to peer', username)
+-    if (!username) return
+-    options.guestUsername = username
+-    void connect({
+-      username,
+-      botVersion: version || undefined,
+-      peerId,
+-      peerOptions
+-    })
+-    return
+-
+-  }
++  // (Orthros: no ?connectPeer= join link — the client's own sharing went through its authors' relay —: a world opened to
++  // LAN is joined from the multiplayer list, or with its code)
+ 
+   if (appQueryParams.viewerConnect) {
+     void connect({
+diff --git a/src/localServerMultiplayer.ts b/src/localServerMultiplayer.ts
+index b05bab5..de7da41 100644
+--- a/src/localServerMultiplayer.ts
++++ b/src/localServerMultiplayer.ts
+@@ -1,15 +1,29 @@
++// Orthros: the game's Open to LAN, through Orthros (its /api/minecraft/<manifest>/lan; docs/browser-ports.md, "Open to
++// LAN"). The world the player plays is opened to the version's other players on this site — its "local network" —, who
++// see it in their multiplayer list (the game's LAN worlds) or join it with its code (Direct Connection):
++// - a private world (Orthros' server of the game, orthrosWorlds.ts): Orthros is asked, and its server lets the guests in
++//   with the chosen game mode and commands;
++// - a world of this browser (the client's own single player, Space Squid): each guest's connection comes over one
++//   WebSocket to Orthros (a 4-byte channel id, big-endian, then the game's bytes) and is handed to the local server as a
++//   connection of its own; the guests get the chosen game mode at each join and commands only when allowed.
++// The world stays open until its host leaves it (as in the game: no "stop sharing"). Nothing goes to another site — the
++// client's own sharing went through its authors' relay (p2p.mcraft.fun) and Google's and Cloudflare's STUN servers.
+ import { Duplex } from 'stream'
+-import { joinRoom, getRelaySockets } from '@trystero-p2p/ws-relay'
+-import type { Room, TurnServerConfig } from '@trystero-p2p/ws-relay'
++import { subscribeKey } from 'valtio/utils'
+ import Client from 'minecraft-protocol/src/client'
+-import { setLoadingScreenStatus } from './appStatus'
+ import { miscUiState } from './globalState'
+-import { showNotification } from './react/NotificationProvider'
++import { fsState, readLevelDat } from './loadSave'
++import { displayClientChat } from './botUtils'
+ 
+-/** Trystero app id, rooms are namespaced by it so we never clash with other apps using the same relay */
+-const TRYSTERO_APP_ID = 'prismarine-web-client'
+-const DEFAULT_RELAY = 'wss://p2p.mcraft.fun'
+-const GUEST_CONNECT_TIMEOUT = 20_000
++export type LanGameMode = 'survival' | 'spectator' | 'creative' | 'adventure'
++/** The game modes the game's Open to LAN cycles through, in its order. */
++export const LAN_GAME_MODES: LanGameMode[] = ['survival', 'spectator', 'creative', 'adventure']
++const GAME_MODE_IDS: Record<LanGameMode, number> = { survival: 0, creative: 1, adventure: 2, spectator: 3 }
++export type LanSettings = { gameMode: LanGameMode, commands: boolean }
++
++/** The Orthros version (its manifest) whose client this page is: /ports/minecraft/<manifest>/app/… */
++const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
++const lanApi = `/api/minecraft/${encodeURIComponent(manifestId)}/lan`
+ 
+ class CustomDuplex extends Duplex {
+   constructor (options, public writeAction: (chunk: Buffer) => Promise<void> | void) {
+@@ -24,289 +38,209 @@ class CustomDuplex extends Duplex {
+   }
+ }
+ 
+-type RolePayload = { host: boolean }
+-
+-type HostSession = {
+-  room: Room
+-  roomId: string
+-  /** relay override that is baked into the join link */
+-  relayOverride?: string
+-}
+-
+-let hostSession: HostSession | undefined
+-
+-const normalizeRelayUrl = (url: string) => {
+-  url = url.trim()
+-  if (/^https?:\/\//.test(url)) return url.replace(/^http/, 'ws')
+-  if (!/^wss?:\/\//.test(url)) return `${location.protocol === 'http:' ? 'ws' : 'wss'}://${url}`
+-  return url
+-}
+-
+-const getRelayUrls = (override?: string) => {
+-  if (override) return [normalizeRelayUrl(override)]
+-  const { p2pRelayServer, p2pRelayServerFallback } = miscUiState.appConfig ?? {}
+-  const urls = [p2pRelayServer || DEFAULT_RELAY, p2pRelayServerFallback]
+-    .filter(Boolean)
+-    .map(url => normalizeRelayUrl(url!))
+-  return [...new Set(urls)]
+-}
++/** The world this page has opened: its code, and how to close it (a browser world's channel). */
++let hosting: { code: string, close?: () => void } | undefined
+ 
+-let turnCache: { servers: TurnServerConfig[], expiresAt: number } | undefined
++/** The code of the world this page opened to LAN, or null. */
++export const lanCode = () => hosting?.code ?? null
+ 
+ /**
+- * TURN fallback for peers that can't connect directly (restrictive NATs, VPNs doing their own NAT: STUN works
+- * but the connection hangs). Config list wins, otherwise short-lived credentials are fetched from the relay.
+- * Never blocks or fails the connection: without TURN we just fall back to Trystero's default STUN-only setup.
++ * The private world this session plays (orthrosWorlds.ts), or null. (orthrosWorlds imported lazily: a static import here —
++ * a module builtinCommands, and so index.ts, imports early — would change the order the app's modules start in.)
+  */
+-const getTurnConfig = async (relayUrls: string[]): Promise<TurnServerConfig[] | undefined> => {
+-  const configured = miscUiState.appConfig?.p2pTurnServers
+-  if (configured?.length) return configured
+-  if (turnCache && turnCache.expiresAt > Date.now()) return turnCache.servers
+-  try {
+-    const url = new URL(relayUrls[0].replace(/^ws/, 'http'))
+-    url.pathname = `${url.pathname.replace(/\/$/, '')}/turn-credentials`
+-    const res = await fetch(url, { signal: AbortSignal.timeout(3000) })
+-    if (!res.ok) return undefined
+-    const { iceServers } = await res.json() as { iceServers?: TurnServerConfig[] }
+-    if (!iceServers?.length) return undefined
+-    // credentials are valid for 1h, refresh a bit earlier
+-    turnCache = { servers: iceServers, expiresAt: Date.now() + 45 * 60_000 }
+-    return iceServers
+-  } catch (err) {
+-    console.warn('Failed to get TURN credentials, using STUN only', err)
+-    return undefined
+-  }
+-}
++const privateWorld = async () => import('./orthrosWorlds').then(({ currentServerWorld }) => currentServerWorld())
+ 
+-const joinP2pRoom = async (roomId: string, relayOverride?: string, onJoinError?: (error: string) => void) => {
+-  const urls = getRelayUrls(relayOverride)
+-  const room = joinRoom({
+-    appId: TRYSTERO_APP_ID,
+-    relayConfig: { urls },
+-    turnConfig: await getTurnConfig(urls),
+-  }, roomId, {
+-    onJoinError (info) {
+-      console.error('p2p handshake error', info)
+-      onJoinError?.(info.error)
++/** The settings the Open to LAN screen starts from, as the game's: the world's game mode and whether it allows commands. */
++export const lanDefaults = async (): Promise<LanSettings> => {
++  const world = await privateWorld()
++  if (world) {
++    try {
++      const out = await (await fetch(`/api/minecraft/${encodeURIComponent(manifestId)}/worlds/${world}`, { cache: 'no-store' })).json()
++      return { gameMode: out?.world?.gameMode === 'creative' ? 'creative' : 'survival', commands: !!out?.world?.cheats }
++    } catch {
++      return { gameMode: 'survival', commands: false }
+     }
+-  })
+-  return room
+-}
+-
+-/** Trystero doesn't expose relay connection failures, so we check sockets by hand */
+-const isRelayConnected = () => {
+-  const sockets = getRelaySockets() as Record<string, WebSocket | undefined>
+-  return Object.values(sockets).some(socket => socket?.readyState === WebSocket.OPEN)
+-}
+-
+-const waitForRelay = async (timeout: number) => {
+-  const start = Date.now()
+-  while (Date.now() - start < timeout) {
+-    if (isRelayConnected()) return true
+-    // eslint-disable-next-line no-await-in-loop
+-    await new Promise(resolve => {
+-      setTimeout(resolve, 200)
+-    })
+   }
+-  return false
++  // (Space Squid's world: its game mode; it keeps no commands setting — the game allows them in a creative world by default)
++  const id = (localServer as any)?.gameMode ?? 0
++  const gameMode = (Object.entries(GAME_MODE_IDS).find(([, n]) => n === id)?.[0] ?? 'survival') as LanGameMode
++  return { gameMode, commands: gameMode === 'creative' }
+ }
+ 
+-const makeRoomId = () => {
+-  const bytes = crypto.getRandomValues(new Uint8Array(12))
+-  return `mc-${[...bytes].map(b => b.toString(36).padStart(2, '0')).join('')}`
+-}
++const sleep = async (ms: number) => new Promise(resolve => { setTimeout(resolve, ms) })
+ 
+-const toBuffer = (data: unknown) => Buffer.from(data as ArrayBuffer)
+-// copy: Buffers are views into a shared pool and trystero expects a standalone buffer
+-const toWire = (chunk: Uint8Array) => new Uint8Array(chunk)
+-
+-export const getJoinLink = () => {
+-  if (!hostSession) return
+-  const url = new URL(window.location.href)
+-  url.search = ''
+-  url.searchParams.set('connectPeer', hostSession.roomId)
+-  url.searchParams.set('peerVersion', localServer!.options.version)
+-  if (hostSession.relayOverride) {
+-    url.searchParams.set('server', hostSession.relayOverride)
+-  }
+-  return url.toString()
+-}
+-
+-/** @returns whether link was copied to the clipboard automatically */
+-const copyJoinLink = async () => {
+-  miscUiState.wanOpened = true
+-  const joinLink = getJoinLink()!
+-  if (navigator.clipboard) {
+-    try {
+-      await navigator.clipboard.writeText(joinLink)
+-      return true
+-    } catch (err) {
+-      // happens when the link is ready later than user gesture is valid (relay connection takes a while)
+-      console.warn('Failed to copy join link automatically', err)
++/** This browser's world opened through a channel to Orthros: its code once Orthros has it. */
++const hostBrowserWorld = async (server: NonNullable<typeof localServer>, { gameMode, commands }: LanSettings) => {
++  const version = server.options.version as string
++  let world = fsState.inMemorySavePath.split('/').filter(Boolean).at(-1) || 'world'
++  try {
++    const levelName = (await readLevelDat(fsState.inMemorySavePath))?.levelDat?.LevelName
++    if (typeof levelName === 'string' && levelName.trim()) world = levelName.trim()
++  } catch { /* the folder's name */ }
++  const url = new URL(`${lanApi}/host`, location.href)
++  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
++  url.search = new URLSearchParams({ version, world: world.slice(0, 64), gameMode, commands: commands ? '1' : '0' }).toString()
++  const socket = new WebSocket(url)
++  socket.binaryType = 'arraybuffer'
++  const conns = new Map<number, { duplex: CustomDuplex, client: Client }>()
++
++  const send = async (id: number, chunk: Uint8Array) => {
++    if (socket.readyState !== WebSocket.OPEN) throw new Error('closed')
++    const frame = new Uint8Array(4 + chunk.length)
++    new DataView(frame.buffer).setUint32(0, id)
++    frame.set(chunk, 4)
++    socket.send(frame)
++    // (Orthros reading slower than the world sends — a guest's first chunks —: the world waits)
++    while (socket.bufferedAmount > 4 * 1024 * 1024 && socket.readyState === WebSocket.OPEN) {
++      // eslint-disable-next-line no-await-in-loop
++      await sleep(20)
+     }
+   }
+-  window.prompt('Copy to clipboard: Ctrl+C, Enter', joinLink)
+-  return false
+-}
+-
+-const openToWan = async (writeText: (text) => void, doCopy: boolean) => {
+-  const server = localServer!
+-  const roomId = makeRoomId()
+-  let handshakeError: string | undefined
+-  const room = await joinP2pRoom(roomId, undefined, (error) => {
+-    handshakeError = error
+-  })
+-  const session: HostSession = { room, roomId }
+-  hostSession = session
+-
+-  const roleAction = room.makeAction<RolePayload>('role')
+-  const dataAction = room.makeAction<Uint8Array>('mc')
+-  const connections = new Map<string, { serverDuplex: CustomDuplex, client: Client }>()
+-
+-  const acceptGuest = (peerId: string) => {
+-    if (connections.has(peerId)) return
+-    console.log('p2p guest connected', peerId)
+-    const serverDuplex = new CustomDuplex({}, async (data) => dataAction.send(toWire(data), { target: peerId }))
+-    const client = new Client(true, server.options.version, undefined)
+-    client.setSocket(serverDuplex)
+-    connections.set(peerId, { serverDuplex, client })
++  const drop = (id: number) => {
++    const conn = conns.get(id)
++    if (!conn) return
++    conns.delete(id)
++    conn.duplex.end()
++    conn.client.end('')
++  }
++  /** A guest's connection: a connection of the local server's own, as a client of a real one makes. */
++  const acceptGuest = (id: number) => {
++    if (conns.has(id)) return
++    const duplex = new CustomDuplex({}, async (chunk) => send(id, chunk))
++    const client = new Client(true, version, undefined)
++    client.setSocket(duplex)
++    conns.set(id, { duplex, client })
+     server._server.emit('connection', client)
+-
+-    // our side disconnect
+-    const endConnection = () => {
+-      serverDuplex.end()
+-    }
+-    serverDuplex.on('end', endConnection)
+-    serverDuplex.on('force-close', endConnection)
+     client.on('end', () => {
+-      connections.delete(peerId)
+-      endConnection()
++      if (!conns.delete(id)) return
++      duplex.end()
++      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'close', id }))
+     })
+   }
+-
+-  roleAction.onMessage = (role, { peerId }) => {
+-    if (!role.host) acceptGuest(peerId)
+-  }
+-  dataAction.onMessage = (data, { peerId }) => {
+-    connections.get(peerId)?.serverDuplex.push(toBuffer(data))
+-  }
+-  room.onPeerJoin = (peerId) => {
+-    // let the peer know who is the host (guests also see each other, they must not mix us up)
+-    void roleAction.send({ host: true }, { target: peerId })
+-  }
+-  room.onPeerLeave = (peerId) => {
+-    console.log('p2p guest left', peerId)
+-    const connection = connections.get(peerId)
+-    if (!connection) return
+-    connections.delete(peerId)
+-    connection.serverDuplex.end()
+-    connection.client.end()
+-  }
+-
+-  const relayConnected = await waitForRelay(6000)
+-  if (!relayConnected) {
+-    writeText(handshakeError ?? `Can't reach signaling server (${getRelayUrls().join(', ')})`)
+-    closeWan()
+-    return 'Failed to share world (signaling server timeout)'
+-  }
+-  const copied = doCopy ? await copyJoinLink() : undefined
+-  miscUiState.wanOpened = true
+-  const subMessage = copied ? 'Join link copied, send it to friends' : 'Send the join link to friends'
+-  showNotification('World is open for friends', subMessage)
+-  return copied ? 'Copied join link to clipboard' : 'World is open for friends'
++  // (the game's LAN settings: each guest's game mode at each join, commands for everybody or for the host only)
++  const host = (globalThis as any).bot?.username
++  const onNewPlayer = (player) => {
++    if (player.username === host) {
++      if (commands) player.op = true
++      return
++    }
++    player.op = commands
++    player.once('spawned', () => player.setGameMode?.(GAME_MODE_IDS[gameMode]))
++  }
++  server.on('newPlayer', onNewPlayer)
++  if (commands) for (const player of (server as any).players ?? []) if (player.username === host) player.op = true
++  // (a guest keeps the name they log in with, as the game keeps it — Space Squid lowercases it otherwise —; one already
++  // in the world is still refused by its own check, which compares lowercase names)
++  const squid = server as any
++  const ownName = squid.customGetUsername
++  squid.customGetUsername = (packet: { username: string }) => {
++    const lower = packet.username.toLowerCase()
++    return Object.values(squid._server.clients as Record<string, any>).some(c => c.username?.toLowerCase?.() === lower) ? lower : packet.username
++  }
++
++  const close = () => {
++    server.removeListener('newPlayer', onNewPlayer)
++    squid.customGetUsername = ownName
++    for (const id of [...conns.keys()]) drop(id)
++    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close()
++  }
++  const code = await new Promise<string>((resolve, reject) => {
++    socket.onmessage = (event) => {
++      if (typeof event.data === 'string') {
++        let message: any
++        try { message = JSON.parse(event.data) } catch { return }
++        if (message.type === 'hello') resolve(String(message.code))
++        else if (message.type === 'refused') reject(new Error(String(message.reason)))
++        else if (message.type === 'open') acceptGuest(Number(message.id))
++        else if (message.type === 'close') drop(Number(message.id))
++        return
++      }
++      const data = new Uint8Array(event.data as ArrayBuffer)
++      if (data.length < 4) return
++      conns.get(new DataView(data.buffer, data.byteOffset).getUint32(0))?.duplex.push(Buffer.from(data.subarray(4)))
++    }
++    socket.onclose = () => {
++      reject(new Error('offline'))
++      close()
++      // (Orthros gone, or the world closed there: no longer open)
++      if (hosting?.close === close) {
++        hosting = undefined
++        miscUiState.wanOpened = false
++      }
++    }
++  }).catch((err) => {
++    close()
++    throw err
++  })
++  return { code, close }
+ }
+ 
+-export const openToWanAndCopyJoinLink = async (writeText: (text) => void, doCopy = true) => {
+-  if (!localServer) return
+-  if (hostSession) {
+-    if (doCopy) await copyJoinLink()
+-    return 'Already shared, join link copied'
+-  }
+-  if (miscUiState.wanOpening) return 'Already opening, wait...'
++/**
++ * The world the player plays opened to LAN with the other players' settings: its code — `already` when it was open
++ * before (the game keeps the first settings) —, or an error (Orthros' reason: 'name', 'full', 'offline', 'signin'…).
++ */
++export const openToLan = async (settings: LanSettings): Promise<{ code: string, already?: boolean }> => {
++  if (hosting) return { code: hosting.code, already: true }
++  if (miscUiState.wanOpening) throw new Error('busy')
+   miscUiState.wanOpening = true
+   try {
+-    return await openToWan(writeText, doCopy)
+-  } catch (err) {
+-    closeWan()
+-    throw err
++    const world = await privateWorld()
++    if (world) {
++      const res = await fetch(lanApi, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ world, ...settings }) })
++      const out = await res.json().catch(() => ({}))
++      if (!res.ok || typeof out.code !== 'string') throw new Error(out.error ?? `HTTP ${res.status}`)
++      hosting = { code: out.code }
++    } else if (localServer && miscUiState.singleplayer) {
++      hosting = await hostBrowserWorld(localServer, settings)
++    } else {
++      throw new Error('none')
++    }
++    miscUiState.wanOpened = true
++    return { code: hosting.code }
+   } finally {
+     miscUiState.wanOpening = false
+   }
+ }
+ 
+-export const closeWan = () => {
+-  if (hostSession) {
+-    void hostSession.room.leave()
+-    hostSession = undefined
++/**
++ * The game's chat line once the world is open — its "Local game hosted on port [N]", the code in place of the port, green
++ * and copied on a click as the game's port is —, or the game's refusal when it was open already.
++ */
++export const lanMessage = (code: string, already = false) => {
++  // (the game's language in use: its table's own code, fra_FR)
++  const fr = /^fr/i.test(String((globalThis as any).loadedData?.language?.['language.code'] ?? ''))
++  const codeText = {
++    translate: 'chat.square_brackets',
++    fallback: '[%s]',
++    with: [{
++      text: code,
++      color: 'green',
++      insertion: code,
++      clickEvent: { action: 'copy_to_clipboard', value: code },
++      hoverEvent: { action: 'show_text', contents: { translate: 'chat.copy.click', fallback: 'Click to Copy to Clipboard' } },
++    }],
++  }
++  const text = already
++    ? fr ? 'La partie multijoueur est déjà hébergée avec le code %s' : 'Multiplayer game is already hosted with the code %s'
++    : fr ? 'Partie locale hébergée avec le code %s' : 'Local game hosted with the code %s'
++  return { translate: already ? 'orthros.publish.alreadyPublished' : 'orthros.publish.started', fallback: text, with: [codeText], ...(already ? { color: 'red' } : {}) }
++}
++
++/** The world opened with these settings, the game's chat line said — its failure's too (its "Unable to host local game"). */
++export const startLanWorld = async (settings: LanSettings) => {
++  try {
++    const { code, already } = await openToLan(settings)
++    displayClientChat(lanMessage(code, already))
++  } catch (err) {
++    console.warn('Open to LAN:', err)
++    displayClientChat({ translate: 'commands.publish.failed', fallback: 'Unable to host local game', color: 'red' })
+   }
+-  miscUiState.wanOpened = false
+-  return 'Sharing stopped'
+-}
+-
+-export type ConnectPeerOptions = {
+-  /** override signaling (relay) server */
+-  server?: string
+ }
+ 
+-export const connectToPeer = async (roomId: string, options: ConnectPeerOptions = {}) => {
+-  setLoadingScreenStatus('Connecting to signaling server')
+-  let handshakeError: string | undefined
+-  const room = await joinP2pRoom(roomId, options.server, (error) => {
+-    handshakeError = error
+-  })
+-  const roleAction = room.makeAction<RolePayload>('role')
+-  const dataAction = room.makeAction<Uint8Array>('mc')
+-
+-  let hostId: string | undefined
+-  const hostFound = new Promise<string>(resolve => {
+-    roleAction.onMessage = (role, { peerId }) => {
+-      if (role.host && !hostId) {
+-        hostId = peerId
+-        resolve(peerId)
+-      }
+-    }
+-  })
+-  room.onPeerJoin = (peerId) => {
+-    // announce ourselves as a guest, the host will accept us
+-    void roleAction.send({ host: false }, { target: peerId })
+-  }
+-
+-  const fail = async (message: string): Promise<never> => {
+-    await room.leave()
+-    throw new Error(message)
+-  }
+-
+-  if (!await waitForRelay(10_000)) {
+-    return fail(`Can't reach signaling server (${getRelayUrls(options.server).join(', ')})`)
+-  }
+-  setLoadingScreenStatus('Looking for the host')
+-  let timeoutId
+-  const timedOut = new Promise<undefined>(resolve => {
+-    timeoutId = setTimeout(resolve, GUEST_CONNECT_TIMEOUT)
+-  })
+-  const foundHost = await Promise.race([hostFound, timedOut])
+-  clearTimeout(timeoutId)
+-  if (!foundHost) {
+-    return fail(handshakeError
+-      ? `Failed to connect to the host: ${handshakeError}`
+-      : 'Host not found. Make sure the join link is valid and the game is still open (or connection is blocked by network, try disabling VPN)')
+-  }
+-
+-  const clientDuplex = new CustomDuplex({}, async (data) => dataAction.send(toWire(data), { target: foundHost }))
+-  dataAction.onMessage = (data, { peerId }) => {
+-    if (peerId !== foundHost) return
+-    clientDuplex.push(toBuffer(data))
+-  }
+-  room.onPeerLeave = (peerId) => {
+-    if (peerId !== foundHost) return
+-    console.log('connection closed')
+-    clientDuplex.end()
+-    void room.leave()
+-    bot.emit('end', 'Disconnected.')
+-  }
+-  clientDuplex.on('end', () => {
+-    void room.leave()
+-  })
+-
+-  return clientDuplex
+-}
++// (the session over — the world left, the page's state reset —: a browser world's channel closed with it)
++subscribeKey(miscUiState, 'wanOpened', (opened) => {
++  if (opened || !hosting) return
++  const { close } = hosting
++  hosting = undefined
++  close?.()
++})
+diff --git a/src/react/OpenToLanScreen.tsx b/src/react/OpenToLanScreen.tsx
+new file mode 100644
+index 0000000..710a486
+--- /dev/null
++++ b/src/react/OpenToLanScreen.tsx
+@@ -0,0 +1,62 @@
++// Orthros: the game's "Open to LAN" screen (its ShareToLanScreen), opened from the Game Menu: the other players' game
++// mode and commands — starting from the world's own, as the game's —, then Start LAN World or Cancel. The world is opened
++// through Orthros (localServerMultiplayer.ts); the game's chat line then gives its code where the game gives its port.
++// No port field: Orthros gives the world its address.
++import { useEffect, useState } from 'react'
++import { hideAllModals, hideCurrentModal } from '../globalState'
++import { gameText } from '../gameLanguage'
++import { LAN_GAME_MODES, LanGameMode, lanDefaults, startLanWorld } from '../localServerMultiplayer'
++import { useIsModalActive } from './utilsApp'
++import Screen from './Screen'
++import Button from './Button'
++
++const EN_MODES: Record<LanGameMode, string> = { survival: 'Survival', spectator: 'Spectator', creative: 'Creative', adventure: 'Adventure' }
++/** A setting's button text as the game's: "Game Mode: Survival" (its options.generic_value). */
++const valueText = (label: string, value: string) => gameText('options.generic_value', '%s: %s').replace('%s', label).replace('%s', value)
++
++export default () => {
++  const isActive = useIsModalActive('open-to-lan')
++  const [gameMode, setGameMode] = useState<LanGameMode>('survival')
++  const [commands, setCommands] = useState(false)
++  useEffect(() => {
++    if (!isActive) return
++    let cancelled = false
++    void lanDefaults().then(defaults => {
++      if (cancelled) return
++      setGameMode(defaults.gameMode)
++      setCommands(defaults.commands)
++    })
++    return () => { cancelled = true }
++  }, [isActive])
++
++  if (!isActive) return null
++  return <Screen title={gameText('lanServer.title', 'LAN World')}>
++    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 20 }}>
++      <span className='screen-title'>{gameText('lanServer.otherPlayers', 'Settings for Other Players')}</span>
++      <div style={{ display: 'flex', gap: 10 }}>
++        <Button
++          style={{ width: 150 }}
++          onClick={() => setGameMode(LAN_GAME_MODES[(LAN_GAME_MODES.indexOf(gameMode) + 1) % LAN_GAME_MODES.length])}
++        >
++          {valueText(gameText('selectWorld.gameMode', 'Game Mode'), gameText(`selectWorld.gameMode.${gameMode}`, EN_MODES[gameMode]))}
++        </Button>
++        <Button style={{ width: 150 }} onClick={() => setCommands(!commands)}>
++          {valueText(gameText('selectWorld.allowCommands', 'Allow Commands'), commands ? gameText('options.on', 'ON') : gameText('options.off', 'OFF'))}
++        </Button>
++      </div>
++    </div>
++    <div style={{ display: 'flex', gap: 10, position: 'fixed', bottom: 8, left: '50%', transform: 'translateX(-50%)' }}>
++      <Button
++        style={{ width: 150 }}
++        onClick={() => {
++          // (back to the game at once, as the game's: the chat says when the world is open)
++          hideAllModals()
++          void startLanWorld({ gameMode, commands })
++        }}
++      >
++        {gameText('lanServer.start', 'Start LAN World')}
++      </Button>
++      <Button style={{ width: 150 }} onClick={() => hideCurrentModal()}>{gameText('gui.cancel', 'Cancel')}</Button>
++    </div>
++  </Screen>
++}
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index b682cf2..2ac34bd 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -19,7 +19,6 @@ import { fsState } from '../loadSave'
+ import { disconnect } from '../flyingSquidUtils'
+ import { pointerLock } from '../utils'
+ import { setLoadingScreenStatus } from '../appStatus'
+-import { closeWan, openToWanAndCopyJoinLink, getJoinLink } from '../localServerMultiplayer'
+ import { collectFilesToCopy, fileExistsAsyncOptimized, mkdirRecursive, uniqueFileNameFromWorldName } from '../browserfs'
+ import { appQueryParams } from '../appParams'
+ import { downloadPacketsReplay, packetsRecordingState } from '../packetsReplay/packetsReplayLegacy'
+@@ -172,16 +171,18 @@ export default () => {
+   const { appConfig } = useSnapshot(miscUiState)
+   const { active: voiceActive, serverSupportsVoice, isJoining: voiceJoining } = useSnapshot(voiceChatStatus)
+   // Orthros: in a private world (Orthros' server, orthrosWorlds.ts) the game pauses while its menu is open — the
+-  // options opened from it included —, as single player does, and its quit button is the game's "Save and Quit to
+-  // Title" (disconnect saves it first); the world is the session's, while it is loaded
++  // options opened from it included —, as single player does — not once it is open to LAN, as the game's —, and its quit
++  // button is the game's "Save and Quit to Title" (disconnect saves it first); the world is the session's, while it is loaded
+   const { gameLoaded } = useSnapshot(miscUiState)
+   const serverWorld = gameLoaded ? currentServerWorld() : null
+   const pauseMenuOpen = activeModalStackSnap.some(m => m.reactType === 'pause-screen')
+   // (Minecraft#isMultiplayerServer, as singleplayer, wanOpened and the private world above)
+   const playerReporting = isMultiplayerServer()
++  // (this browser's world or a private world, not open to LAN yet: the game's Open to LAN in its place)
++  const lanShareable = (singleplayer || serverWorld) && !wanOpened
+   useEffect(() => {
+-    if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen)
+-  }, [pauseMenuOpen, serverWorld])
++    if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen && !wanOpened)
++  }, [pauseMenuOpen, serverWorld, wanOpened])
+ 
+   const handlePointerLockChange = (e?: Event) => {
+     if (!pointerLock.hasPointerLock && activeModalStack.length === 0) {
+@@ -203,34 +204,6 @@ export default () => {
+     hideModal({ reactType: 'pause-screen' })
+   }
+ 
+-  const clickWebShareButton = async () => {
+-    if (!wanOpened) return
+-    try {
+-      const url = getJoinLink()
+-      const shareData = { url }
+-      await navigator.share?.(shareData)
+-    } catch (err) {
+-      console.log(`Error: ${err}`)
+-    }
+-  }
+-
+-  const clickJoinLinkButton = async (qr = false) => {
+-    if (!qr && wanOpened) {
+-      closeWan()
+-      return
+-    }
+-    if (!wanOpened || !qr) {
+-      await openToWanAndCopyJoinLink((err) => {
+-        if (!miscUiState.wanOpening) return
+-        alert(`Something went wrong: ${err}`)
+-      }, !qr)
+-    }
+-    if (qr) {
+-      const joinLink = getJoinLink()
+-      miscUiState.currentDisplayQr = joinLink ?? null
+-    }
+-  }
+-
+   const openWorldActions = async () => {
+     if (fsStateSnap.inMemorySave || !singleplayer) {
+       return showOptionsModal('World actions...', [])
+@@ -297,10 +270,13 @@ export default () => {
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'statistics' })}>{gameText('gui.stats', 'Statistics')}</Button>
+       </div>
+       <PauseLinkButtons />
+-      {/* (the game's row: Options... beside Player Reporting — its Social Interactions screen — in multiplayer) */}
++      {/* (the game's row: Options... beside Open to LAN — through Orthros, OpenToLanScreen — until the world is open, else
++          beside Player Reporting — its Social Interactions screen — in multiplayer) */}
+       <div className={styles.row}>
+-        <Button className="button" style={{ width: playerReporting ? '98px' : '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
+-        {playerReporting && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
++        <Button className="button" style={{ width: lanShareable || playerReporting ? '98px' : '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
++        {lanShareable
++          ? <Button className="button" style={{ width: '98px' }} disabled={wanOpening} onClick={() => showModal({ reactType: 'open-to-lan' })}>{gameText('menu.shareToLan', 'Open to LAN')}</Button>
++          : playerReporting && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
+       </div>
+       {serverSupportsVoice && (
+         <Button
+@@ -312,29 +288,6 @@ export default () => {
+           {voiceJoining ? 'Joining…' : voiceActive ? 'Leave Voice Chat' : 'Join Voice Chat'}
+         </Button>
+       )}
+-      {singleplayer ? (
+-        <div className={styles.row}>
+-          <Button className="button" style={{ width: '170px' }} onClick={async () => clickJoinLinkButton()}>
+-            {wanOpening ? 'Opening, wait...' : wanOpened ? 'Stop Sharing' : 'Copy Join Link'}
+-          </Button>
+-          {(navigator.share as typeof navigator.share | undefined) ? (
+-            <Button
+-              title="Share Join Link"
+-              className="button"
+-              icon="pixelarticons:arrow-up"
+-              style={{ width: '20px' }}
+-              onClick={async () => clickWebShareButton()}
+-            />
+-          ) : null}
+-          <Button
+-            title='Display QR for the Join Link'
+-            className="button"
+-            icon="pixelarticons:dice"
+-            style={{ width: '20px' }}
+-            onClick={async () => clickJoinLinkButton(true)}
+-          />
+-        </div>
+-      ) : null}
+       {(noConnection || appConfig?.alwaysReconnectButton) && (
+         <div className={styles.row}>
+           <Button className="button" style={{ width: appConfig?.reportBugButtonWithReconnect ? '98px' : '204px' }} onClick={reconnectReload}>
+diff --git a/src/react/ServersListProvider.tsx b/src/react/ServersListProvider.tsx
+index f85fb85..87c864b 100644
+--- a/src/react/ServersListProvider.tsx
++++ b/src/react/ServersListProvider.tsx
+@@ -19,6 +19,7 @@ import { useCopyKeybinding } from './simpleHooks'
+ import { AuthenticatedAccount, setNewServersList } from './serversStorage'
+ import { appStorage, StoreServerItem } from './appStorageProvider'
+ import { showNotification } from './NotificationProvider'
++import { isLanAddress, useLanWorlds } from './lanWorlds'
+ 
+ const firstProtocolVersion = versionToNumber(supportedVersions[0])
+ const lastProtocolVersion = versionToNumber(supportedVersions.at(-1)!)
+@@ -115,6 +116,8 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+     return () => document.removeEventListener('keydown', handleKeyDown)
+   }, [selectedIndex, serversListProvided])
+ 
++  // (Orthros: the worlds opened to LAN on this site, after the servers, as the game lists its LAN worlds)
++  const lanWorlds = useLanWorlds(!hidden && !customServersList)
+   const serversListSorted: Array<StoreServerItem & { index: number }> = useMemo(() => [
+     ...serversListProvided,
+     ...(customServersList ? [] : (miscUiState.appConfig?.promoteServers ?? [])).map((server): StoreServerItem => ({
+@@ -123,8 +126,9 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+       versionOverride: server.version,
+       description: server.description,
+       isRecommended: true
+-    }))
+-  ].map((server, index) => ({ ...server, index })), [serversListProvided])
++    })),
++    ...lanWorlds
++  ].map((server, index) => ({ ...server, index })), [serversListProvided, lanWorlds])
+   // by lastJoined
+   // const serversListSorted = useMemo(() => {
+   //   return serversList.map((server, index) => ({ ...server, index })).sort((a, b) => (b.lastJoined ?? 0) - (a.lastJoined ?? 0))
+@@ -328,8 +332,9 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+       botVersion: overrides.versionOverride ?? /* legacy */ overrides['version'],
+       ignoreQs: true,
+       authenticatedAccount,
+-      saveServerToHistory: shouldSave,
++      saveServerToHistory: isLanAddress(ip) ? false : shouldSave,
+       onSuccessfulPlay () {
++        if (isLanAddress(ip)) return // (Orthros: a LAN world is not saved, lanWorlds.ts)
+         if (shouldSave !== false && !serversListProvided.some(s => s.ip === ip)) {
+           const newServersList: StoreServerItem[] = [
+             {
+diff --git a/src/react/lanWorlds.ts b/src/react/lanWorlds.ts
+new file mode 100644
+index 0000000..f516131
+--- /dev/null
++++ b/src/react/lanWorlds.ts
+@@ -0,0 +1,43 @@
++// Orthros: the worlds opened to LAN on this site (localServerMultiplayer.ts, Orthros' /api/minecraft/<manifest>/lan), as
++// the game's multiplayer screen lists the LAN worlds it hears on the local network: asked again every few seconds while
++// the list is shown, each one a server of the list — the game's "LAN World", its host's "<player> - <world>".
++import { useEffect, useMemo, useState } from 'react'
++import { gameText } from '../gameLanguage'
++import type { StoreServerItem } from './appStorageProvider'
++
++type LanWorld = { code: string, address: string, motd: string, host: string, version: string, own: boolean }
++
++const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
++
++/** A world opened to LAN (`lan-<code>.<manifest>`): never saved to the servers list or its history, as the game never
++ * saves its LAN worlds — its code lasts one session. */
++export const isLanAddress = (ip: string) => /^lan-[a-z0-9]{6}\./i.test(ip)
++
++/** The open LAN worlds of this version (not the player's own), asked every 3 s while `active`. */
++export const useLanWorlds = (active: boolean): StoreServerItem[] => {
++  const [worlds, setWorlds] = useState<LanWorld[]>([])
++  useEffect(() => {
++    if (!active || !manifestId) return
++    let stopped = false
++    let last = ''
++    const ask = async () => {
++      try {
++        const res = await fetch(`/api/minecraft/${encodeURIComponent(manifestId)}/lan`, { cache: 'no-store' })
++        const list = res.ok ? ((await res.json()).worlds as LanWorld[] ?? []).filter(w => !w.own) : []
++        // (a new list only when it changed: each one asks the servers' states again)
++        const key = JSON.stringify(list)
++        if (!stopped && key !== last) {
++          last = key
++          setWorlds(list)
++        }
++      } catch { /* kept */ }
++    }
++    void ask()
++    const timer = setInterval(ask, 3000)
++    return () => {
++      stopped = true
++      clearInterval(timer)
++    }
++  }, [active])
++  return useMemo(() => worlds.map(w => ({ ip: w.address, name: gameText('lanServer.title', 'LAN World'), versionOverride: w.version, description: w.motd, isRecommended: true })), [worlds])
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 41ea44d..86f0490 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -32,6 +32,7 @@ import MobileTopButtons from './react/MobileTopButtons'
+ import PauseScreen from './react/PauseScreen'
+ import AdvancementsStatsUi from './react/AdvancementsStatsUi'
+ import SocialInteractionsScreen from './react/SocialInteractionsScreen'
++import OpenToLanScreen from './react/OpenToLanScreen'
+ import SoundMuffler from './react/SoundMuffler'
+ import NowPlayingToast from './react/NowPlayingToast'
+ import TouchControls from './react/TouchControls'
+@@ -207,6 +208,7 @@ const InGameUi = () => {
+         <PauseScreen />
+         <AdvancementsStatsUi />
+         <SocialInteractionsScreen />
++        <OpenToLanScreen />
+         <FullscreenTime />
+         <MineflayerPluginHud />
+         <MineflayerPluginConsole />
+diff --git a/src/shims/dns.js b/src/shims/dns.js
+index 37d193a..a99a2a1 100644
+--- a/src/shims/dns.js
++++ b/src/shims/dns.js
+@@ -3,6 +3,16 @@
+ // Custom DNS resolver made by SiebeDW. Powered by google dns.
+ // Supported: SRV (not all errors support)
+ module.exports.resolveSrv = function (hostname, _callback) {
++  // Orthros: no SRV record asked of another site (Google's DNS, then mcstatus.io): the client joins through Orthros'
++  // gateway only, whose servers and worlds have none — an address typed without a port (a LAN world's code) is joined as
++  // it is (minecraft-protocol's tcp_dns then connects to the address itself). The client's own lookup below is kept only
++  // behind a switch Orthros never sets (globalThis.orthrosOutsideDns).
++  if (!globalThis.orthrosOutsideDns) {
++    const err = new Error('querySrv ENODATA')
++    err.code = 'ENODATA'
++    setTimeout(() => _callback(err), 0)
++    return
++  }
+   globalThis.setLoadingMessage?.(`Getting SRV using Google DNS`)
+ 
+   const callback = (err, result) => {

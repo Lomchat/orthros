@@ -1,0 +1,1597 @@
+diff --git a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+index e8f6d5d..9522730 100644
+--- a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
++++ b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+@@ -37,10 +37,27 @@ index 587dd23e74e4408db7464a9f1d99b39e1343969f..8ae760ae3e8e1d8a2b567233abd23857
+            }
+          }
+ diff --git a/src/physics/engines/botcraft.ts b/src/physics/engines/botcraft.ts
+-index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b64d2c580 100644
++index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec9547731deb741 100644
+ --- a/src/physics/engines/botcraft.ts
+ +++ b/src/physics/engines/botcraft.ts
+-@@ -29,6 +29,43 @@ type World = { getBlock: world.WorldSync["getBlock"]; getBlockStateId?: (pos: Ve
++@@ -25,10 +25,60 @@ type CheapEffectNames = keyof ReturnType<typeof getStatusEffectNamesForVersion>;
++ type CheapEnchantmentNames = keyof ReturnType<typeof getEnchantmentNamesForVersion>;
++ 
++ type Heading = { forward: number; strafe: number };
++-type World = { getBlock: world.WorldSync["getBlock"]; getBlockStateId?: (pos: Vec3) => number | undefined | null };
+++/** A box in world coordinates. */
+++type WorldBox = { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number };
+++/**
+++ * What a player collides with besides blocks, when the world tells (mineflayer's physics world, filled by the client):
+++ * the boxes of the entities it cannot pass through that touch `box` (Level.getEntityCollisions: boats, rafts, living
+++ * shulkers, an adult happy ghast under it), and the world border's shape when the entity standing at x, z is inside
+++ * and close to it for `box` (WorldBorder.isInsideCloseToBorder), else none.
+++ */
+++type WorldColliders = {
+++  getEntityCollisions?: (box: WorldBox) => WorldBox[];
+++  getBorderCollisions?: (x: number, z: number, box: WorldBox) => WorldBox[];
+++};
+++type World = { getBlock: world.WorldSync["getBlock"]; getBlockStateId?: (pos: Vec3) => number | undefined | null } & WorldColliders;
+  
+  const COLLISION_EPSILON = 1e-7;
+  
+@@ -50,9 +67,10 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+ +/**
+ + * What the collision shapes of some blocks depend on (vanilla's EntityCollisionContext): the bottom of the moving
+ + * entity (its y before the move), its descending (shift held), its fall and its powder-snow walking (leather boots).
+-+ * Scaffolding and powder snow change shape with it; without one, they keep the data's static shapes.
+++ * Scaffolding and powder snow change shape with it; without one, they keep the data's static shapes. Its x and z: where
+++ * the entity stands, which the world border's shape depends on (Entity.collectColliders).
+ + */
+-+export type CollisionContext = { bottom: number; descending: boolean; fallDistance: number; walkOnPowderSnow: boolean };
+++export type CollisionContext = { bottom: number; descending: boolean; fallDistance: number; walkOnPowderSnow: boolean; x?: number; z?: number };
+ +
+ +/** The attributes the player's physics reads, by their minecraft-data names. */
+ +const PHYSICS_ATTRIBUTES = [
+@@ -84,7 +102,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+  
+  function extractAttribute(ctx: IPhysics, genericName: string) {
+    const data = ctx.data.attributesByName[genericName] as any;
+-@@ -55,10 +92,26 @@ export class BotcraftPhysics implements IPhysics {
++@@ -55,10 +105,26 @@ export class BotcraftPhysics implements IPhysics {
+    public stepHeightAttribute: string;
+    public supportFeature: ReturnType<typeof makeSupportFeature>;
+    public blockSlipperiness: { [name: string]: number };
+@@ -111,7 +129,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+    protected berryBushId: number;
+    protected powderSnowId: number;
+    protected honeyblockId: number;
+-@@ -84,6 +137,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -84,6 +150,9 @@ export class BotcraftPhysics implements IPhysics {
+      this.jumpStrengthAttribute = extractAttribute(this, "jumpStrength");
+      this.waterMovementEfficiencyAttribute = extractAttribute(this, "waterMovementEfficiency");
+      this.stepHeightAttribute = extractAttribute(this, "stepHeight");
+@@ -121,7 +139,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+  
+      this.blockSlipperiness = {};
+      this.slimeBlockId = blocksByName.slime_block ? blocksByName.slime_block.id : blocksByName.slime.id;
+-@@ -99,6 +155,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -99,6 +168,7 @@ export class BotcraftPhysics implements IPhysics {
+  
+      this.bedId = blocksByName.bed?.id ?? blocksByName.white_bed?.id ?? -1;
+      this.soulsandId = blocksByName.soul_sand.id;
+@@ -129,7 +147,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      this.scaffoldId = blocksByName.scaffolding?.id ?? -1; // 1.14+
+      this.berryBushId = blocksByName.sweet_berry_bush?.id ?? -1; // 1.14+
+      this.powderSnowId = blocksByName.powder_snow?.id ?? -1;
+-@@ -117,6 +174,19 @@ export class BotcraftPhysics implements IPhysics {
++@@ -117,6 +187,19 @@ export class BotcraftPhysics implements IPhysics {
+      this.bubblecolumnId = blocksByName.bubble_column ? blocksByName.bubble_column.id : -1; // 1.13+
+      if (blocksByName.bubble_column) this.waterLike.add(this.bubblecolumnId);
+  
+@@ -149,7 +167,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      this.statusEffectNames = {} as any; // mmm, speed.
+      this.enchantmentNames = {} as any; //mmm, double speed.
+  
+-@@ -131,6 +201,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -131,6 +214,7 @@ export class BotcraftPhysics implements IPhysics {
+      const tmp1 = getEnchantmentNamesForVersion(this.supportFeature);
+      for (const key in tmp1) {
+        this.enchantmentNames[ind as CheapEnchantments] = tmp1[key as CheapEnchantmentNames];
+@@ -157,15 +175,13 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      }
+      Object.freeze(this.enchantmentNames);
+    }
+-@@ -151,10 +222,53 @@ export class BotcraftPhysics implements IPhysics {
++@@ -151,10 +235,53 @@ export class BotcraftPhysics implements IPhysics {
+     * Collision shapes per block state id. Shapes only depend on the state, while `world.getBlock` builds a whole block (properties,
+     * light, biome, block entity) for every cell of every simulated tick: that was most of the physics time on phones.
+     */
+ -  private readonly shapesByStateId = new Map<number, number[][]>();
+ +  private readonly shapesByStateId = new Map<number, ShapePoints[]>();
+- 
+--  getSurroundingBBs(queryBB: AABB, world: World, underlying = true): AABB[] {
+--    const surroundingBBs = [];
+++
+ +  /**
+ +   * The collision boxes of a block whose shape depends on the entity (vanilla's getCollisionShape with an
+ +   * EntityCollisionContext), or null for every other block. `isAbove(shapeTop)` is the context's isAbove: the entity's
+@@ -208,13 +224,15 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+ +    }
+ +    return null;
+ +  }
+-+
++ 
++-  getSurroundingBBs(queryBB: AABB, world: World, underlying = true): AABB[] {
++-    const surroundingBBs = [];
+ +  getSurroundingBBs(queryBB: AABB, world: World, underlying = true, collision?: CollisionContext): AABB[] {
+ +    const surroundingBBs: AABB[] = [];
+      const cursor = new Vec3(0, 0, 0);
+      const getStateId = world.getBlockStateId;
+      for (cursor.y = Math.floor(queryBB.minY) - Number(underlying); cursor.y <= Math.floor(queryBB.maxY); ++cursor.y) {
+-@@ -163,6 +277,13 @@ export class BotcraftPhysics implements IPhysics {
++@@ -163,6 +290,13 @@ export class BotcraftPhysics implements IPhysics {
+            if (getStateId) {
+              const stateId = getStateId.call(world, cursor);
+              if (stateId == null) continue;
+@@ -228,7 +246,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+              let shapes = this.shapesByStateId.get(stateId);
+              if (shapes === undefined) {
+                const block = world.getBlock(cursor) as Block | null;
+-@@ -178,7 +299,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -178,7 +312,8 @@ export class BotcraftPhysics implements IPhysics {
+            const block = world.getBlock(cursor) as Block | null;
+            if (block != null) {
+              const blockPos = block.position;
+@@ -238,7 +256,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+                const blockBB = new AABB(shape[0], shape[1], shape[2], shape[3], shape[4], shape[5]);
+                blockBB.translate(blockPos.x, blockPos.y, blockPos.z);
+                surroundingBBs.push(blockBB);
+-@@ -191,7 +313,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -191,7 +326,7 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    getWaterInBBs(bb: AABB, world: World) {
+@@ -247,7 +265,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      const cursor = new Vec3(0, 0, 0);
+      for (cursor.y = Math.floor(bb.minY); cursor.y <= Math.floor(bb.maxY); cursor.y++) {
+        for (cursor.z = Math.floor(bb.minZ); cursor.z <= Math.floor(bb.maxZ); cursor.z++) {
+-@@ -248,14 +370,40 @@ export class BotcraftPhysics implements IPhysics {
++@@ -248,17 +383,64 @@ export class BotcraftPhysics implements IPhysics {
+      return this.data.version["<"](ver);
+    }
+  
+@@ -276,9 +294,24 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+ +      descending: !!player.control.sneak,
+ +      fallDistance: player.fallDistance ?? 0,
+ +      walkOnPowderSnow: !!player.leatherBoots,
+++      x: player.pos.x,
+++      z: player.pos.z,
+ +    };
+ +  }
+ +
+++  /** Level.getEntityCollisions for the player: the boxes of the entities it cannot pass through that touch `box`. */
+++  private entityColliders(world: World, box: AABB): AABB[] {
+++    const boxes = world.getEntityCollisions?.(box);
+++    if (!boxes?.length) return [];
+++    return boxes.map((b) => new AABB(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ));
+++  }
+++
+++  /** The world border's shape (boxes outside it) when the entity of `collision` is inside and close to it for `box`. */
+++  private borderColliders(world: World, box: AABB, collision?: CollisionContext): AABB[] {
+++    if (!world.getBorderCollisions || collision?.x === undefined || collision.z === undefined) return [];
+++    return world.getBorderCollisions(collision.x, collision.z, box).map((b) => new AABB(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ));
+++  }
+++
+ +  private worldIsFree(world: World, bb: AABB, ignoreLiquid: boolean, collision?: CollisionContext) {
+ +    const bbs = ignoreLiquid
+ +      ? this.getSurroundingBBs(bb, world, false, collision)
+@@ -292,7 +325,16 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+          return false;
+        }
+      }
+-@@ -286,9 +434,21 @@ export class BotcraftPhysics implements IPhysics {
+++    // (CollisionGetter.noCollision: no entity to collide with there either — sneaking stops at a boat's edge —, nor the
+++    // world border's shape)
+++    if (this.entityColliders(world, bb).length > 0) return false;
+++    for (const borderBB of this.borderColliders(world, bb, collision)) {
+++      if (borderBB.intersects(bb)) return false;
+++    }
++     return true;
++   }
++ 
++@@ -286,9 +468,21 @@ export class BotcraftPhysics implements IPhysics {
+  
+      const playerFlag = ctx.entityType.type === "player";
+  
+@@ -314,7 +356,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      // updateSwimming moved into AiStep.
+  
+      // separation into a new function
+-@@ -305,8 +465,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -305,8 +499,9 @@ export class BotcraftPhysics implements IPhysics {
+     */
+    private updatePoses(ctx: EPhysicsCtx, world: World) {
+      const player = ctx.state as PlayerState;
+@@ -326,7 +368,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+        // update poses
+        let currentPose: PlayerPoses;
+        // player->GetDataSharedFlagsIdImpl(EntitySharedFlagsId::FallFlying)
+-@@ -330,12 +491,12 @@ export class BotcraftPhysics implements IPhysics {
++@@ -330,12 +525,12 @@ export class BotcraftPhysics implements IPhysics {
+          currentPose = PlayerPoses.STANDING;
+        }
+  
+@@ -343,7 +385,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+            player.pose = PlayerPoses.SNEAKING;
+          } else {
+            player.pose = PlayerPoses.SWIMMING;
+-@@ -346,21 +507,23 @@ export class BotcraftPhysics implements IPhysics {
++@@ -346,21 +541,23 @@ export class BotcraftPhysics implements IPhysics {
+  
+    private fluidPhysics(ctx: EPhysicsCtx, world: World, water: boolean) {
+      const player = ctx.state as PlayerState;
+@@ -370,7 +412,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+  
+      const push = new Vec3(0, 0, 0);
+      const blockPos = new Vec3(0, 0, 0);
+-@@ -380,10 +543,11 @@ export class BotcraftPhysics implements IPhysics {
++@@ -380,10 +577,11 @@ export class BotcraftPhysics implements IPhysics {
+  
+            let fluidHeight = 0.0;
+            const blockAbv = world.getBlock(blockPos.offset(0, 1, 0));
+@@ -384,7 +426,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+            }
+  
+            if (fluidHeight + blockPos.y < minAABB.y) {
+-@@ -416,6 +580,15 @@ export class BotcraftPhysics implements IPhysics {
++@@ -416,6 +614,15 @@ export class BotcraftPhysics implements IPhysics {
+        }
+      }
+  
+@@ -400,7 +442,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      if (push.norm() > 0.0) {
+        if (numPush > 0) {
+          push.scale(1.0 / numPush);
+-@@ -423,8 +596,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -423,8 +630,8 @@ export class BotcraftPhysics implements IPhysics {
+        if (water) {
+          push.scale(0.014);
+        } else {
+@@ -411,7 +453,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+        }
+      }
+      const pushNorm = push.norm();
+-@@ -440,7 +613,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -440,7 +647,9 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    getFlow(block: Block, world: World) {
+@@ -422,7 +464,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      const flow = new Vec3(0, 0, 0);
+      for (const [dx, dz] of [
+        [0, 1],
+-@@ -449,10 +624,10 @@ export class BotcraftPhysics implements IPhysics {
++@@ -449,10 +658,10 @@ export class BotcraftPhysics implements IPhysics {
+        [1, 0],
+      ]) {
+        const adjBlock = world.getBlock(block.position.offset(dx, 0, dz));
+@@ -435,7 +477,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+            if (adjLevel >= 0) {
+              const f = adjLevel - (curlevel - 8);
+              flow.x += dx * f;
+-@@ -488,12 +663,18 @@ export class BotcraftPhysics implements IPhysics {
++@@ -488,12 +697,18 @@ export class BotcraftPhysics implements IPhysics {
+      return flow.normalize();
+    }
+  
+@@ -457,7 +499,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      if (this.waterLike.has(block.type)) return 0;
+      if (block.getProperties().waterlogged) return 0;
+      if (block.type !== this.waterId) return -1;
+-@@ -554,6 +735,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -554,6 +769,8 @@ export class BotcraftPhysics implements IPhysics {
+      // player::AiStep
+      {
+        player.flyJumpTriggerTime = Math.max(0, player.flyJumpTriggerTime - 1);
+@@ -466,7 +508,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      }
+  
+      // livingEntity::AiStep
+-@@ -604,6 +787,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -604,6 +821,9 @@ export class BotcraftPhysics implements IPhysics {
+          /* player->SetDataSharedFlagsIdImpl(EntitySharedFlagsId::FallFlying, false); */ player.fallFlying = false;
+        }
+  
+@@ -476,7 +518,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+        player.onClimbable = this.isInClimbable(player, world);
+      } // !livingplayer::AiStep
+  
+-@@ -633,15 +819,16 @@ export class BotcraftPhysics implements IPhysics {
++@@ -633,15 +853,16 @@ export class BotcraftPhysics implements IPhysics {
+    private inputsToCrouch(ctx: EPhysicsCtx, heading: Heading, world: World) {
+      const player = ctx.state as PlayerState;
+      if (this.verGreaterThan("1.13.2")) {
+@@ -497,7 +539,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      } else {
+        player.crouching = !this.isSwimmingAndNotFlying(ctx, world) && player.prevControl.sneak;
+      }
+-@@ -653,11 +840,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -653,11 +874,8 @@ export class BotcraftPhysics implements IPhysics {
+  
+      // Handle post-1.21.3 sprinting conditions
+      if (this.verGreaterThan("1.21.3")) {
+@@ -510,7 +552,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+          this.setSprinting(ctx, false);
+        }
+      }
+-@@ -672,7 +856,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -672,7 +890,9 @@ export class BotcraftPhysics implements IPhysics {
+          sneakCoefficient = 0.3 + player.swiftSneak * 0.15;
+          sneakCoefficient = Math.min(Math.max(0.0, sneakCoefficient), 1.0);
+        } else {
+@@ -521,7 +563,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+        }
+        heading.forward *= sneakCoefficient;
+        heading.strafe *= sneakCoefficient;
+-@@ -819,23 +1005,14 @@ export class BotcraftPhysics implements IPhysics {
++@@ -819,23 +1039,14 @@ export class BotcraftPhysics implements IPhysics {
+     */
+    setSprinting(ctx: EPhysicsCtx, value: boolean) {
+      const player = ctx.state as PlayerState;
+@@ -547,7 +589,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      player.sprinting = value;
+    }
+  
+-@@ -891,18 +1068,36 @@ export class BotcraftPhysics implements IPhysics {
++@@ -891,18 +1102,36 @@ export class BotcraftPhysics implements IPhysics {
+      if (entity instanceof PlayerState) {
+        const player = entity as PlayerState;
+  
+@@ -590,7 +632,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+          const blockJumpFactor = this.getBlockJumpFactor(player, world, worldSettings);
+          const jumpBoost = Math.fround(0.1 * player.jumpBoost); // in mineflayer, level 1 is 1, not 0.
+  
+-@@ -918,7 +1113,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -918,7 +1147,7 @@ export class BotcraftPhysics implements IPhysics {
+              player.vel.z += offsetZ
+            }
+          } else {
+@@ -599,7 +641,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+            const jumpPower = Math.fround(value * Math.fround(blockJumpFactor) + jumpBoost);
+            if (jumpPower > 1e-5) {
+              player.vel.y = Math.max(jumpPower, player.vel.y);
+-@@ -959,10 +1154,83 @@ export class BotcraftPhysics implements IPhysics {
++@@ -959,10 +1188,83 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    private getBlockBelowAffectingMovement(entity: IEntityState, world: World) {
+@@ -687,7 +729,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      }
+    }
+  
+-@@ -973,57 +1241,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -973,57 +1275,41 @@ export class BotcraftPhysics implements IPhysics {
+     */
+   getMovementSpeedAttribute(entity: EPhysicsCtx) {
+      const isSprinting = entity.state instanceof PlayerState && entity.state.sprinting;
+@@ -775,7 +817,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+    }
+  
+    /**
+-@@ -1038,12 +1290,17 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1038,12 +1324,17 @@ export class BotcraftPhysics implements IPhysics {
+        const goingDown = player.vel.y <= 0.0;
+        const hasSlowFalling = player.slowFalling > 0;
+  
+@@ -794,7 +836,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+        }
+  
+        if (player.isInWater && !player.flying) {
+-@@ -1055,7 +1312,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1055,7 +1346,9 @@ export class BotcraftPhysics implements IPhysics {
+            const depthStrider = player.depthStrider;
+            depthStriderMult = Math.min(depthStrider, 3) / 3;
+          } else {
+@@ -805,7 +847,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+          }
+  
+          if (!player.onGround) {
+-@@ -1106,20 +1365,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1106,20 +1399,41 @@ export class BotcraftPhysics implements IPhysics {
+          const bb = player.getBB().expand(-1e-7, -1e-7, -1e-7);
+          bb.translate(0, 0.6000000238418579 - player.pos.y + initY, 0);
+          bb.translateVec(player.vel);
+@@ -851,7 +893,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+            player.vel.y = ctx.worldSettings.outOfLiquidImpulse;
+          }
+        }
+-@@ -1191,20 +1471,23 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1191,20 +1505,23 @@ export class BotcraftPhysics implements IPhysics {
+  
+          if (player.onClimbable) {
+            // LivingEntity::handleOnClimbable
+@@ -881,7 +923,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+            player.vel.y = 0.2;
+          }
+  
+-@@ -1249,34 +1532,40 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1249,34 +1566,40 @@ export class BotcraftPhysics implements IPhysics {
+  
+      let maxUpStep = ctx.stepHeight;
+      if (!this.verLessThan("1.20.5")) {
+@@ -941,52 +983,57 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+        }
+      }
+  
+-@@ -1289,7 +1578,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1287,9 +1610,11 @@ export class BotcraftPhysics implements IPhysics {
++       const playerAABB = player.getBB();
++       const fuck = playerAABB.clone();
+        const hDist = (vec: Vec3) => Math.sqrt(vec.x * vec.x + vec.z * vec.z);
+-       // const entityCollisions = world.getEntityCollisions(player, playerAABB.expand(movement));
++-      // const entityCollisions = world.getEntityCollisions(player, playerAABB.expand(movement));
+++      // (Level.getEntityCollisions(this, aabb.expandTowards(movement)): the boats, shulkers… in the way, for the move and
+++      // each of its step-up tries)
+++      const entityCollisions = this.entityColliders(world, playerAABB.expandTowards(movement));
+  
+ -      let newMovement = movement.norm() ** 2 === 0 ? movement : this.collideBoundingBox(world, playerAABB, movement);
+-+      let newMovement = movement.norm() ** 2 === 0 ? movement : this.collideBoundingBox(world, playerAABB, movement, [], collision);
+++      let newMovement = movement.norm() ** 2 === 0 ? movement : this.collideBoundingBox(world, playerAABB, movement, entityCollisions, collision);
+  
+  
+        const collisionX = Math.abs(movement.x - newMovement.x) > 1e-7;
+-@@ -1304,6 +1593,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1304,6 +1629,8 @@ export class BotcraftPhysics implements IPhysics {
+            world,
+            playerAABB,
+            new Vec3(movement.x, maxUpStep, movement.z),
+-+          [],
+++          entityCollisions,
+ +          collision,
+          );
+  
+          const expand = playerAABB.expandTowardsCoords(movement.x, 0, movement.z)
+-@@ -1311,6 +1602,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1311,6 +1638,8 @@ export class BotcraftPhysics implements IPhysics {
+            world,
+            expand,
+            new Vec3(0, maxUpStep, 0),
+-+          [],
+++          entityCollisions,
+ +          collision,
+          );
+  
+          if (stepOnlyMovement.y < maxUpStep) {
+-@@ -1319,6 +1612,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1319,6 +1648,8 @@ export class BotcraftPhysics implements IPhysics {
+  
+              playerAABB.move(stepOnlyMovement),
+              new Vec3(movement.x, 0, movement.z),
+-+            [],
+++            entityCollisions,
+ +            collision,
+            ).add(stepOnlyMovement);
+  
+            if (hDist(adjustedStepUp) > hDist(stepUpMovement)) {
+-@@ -1332,6 +1627,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1332,6 +1663,8 @@ export class BotcraftPhysics implements IPhysics {
+                world,
+                playerAABB.move(stepUpMovement),
+                new Vec3(0, -stepUpMovement.y + movement.y, 0),
+-+              [],
+++              entityCollisions,
+ +              collision,
+              )
+            );
+          }
+-@@ -1378,13 +1675,15 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1378,13 +1711,15 @@ export class BotcraftPhysics implements IPhysics {
+            player.pos.y + 1,
+            player.pos.z + halfWidth
+          );
+@@ -1004,7 +1051,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+          }
+  
+          if (!player.onGround && player.supportingBlockPos != null) {
+-@@ -1399,6 +1698,10 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1399,6 +1734,10 @@ export class BotcraftPhysics implements IPhysics {
+        }
+      }
+  
+@@ -1015,7 +1062,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      // update speeds
+      if (collisionX) {
+        player.vel.x = 0.0;
+-@@ -1407,22 +1710,22 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1407,22 +1746,22 @@ export class BotcraftPhysics implements IPhysics {
+        player.vel.z = 0.0;
+      }
+      if (collisionY) {
+@@ -1050,7 +1097,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+      // Vanilla refreshes water contact here, before travel applies friction, except in 1.21.4.
+      // https://github.com/GrimAnticheat/Grim/blob/2fe3b3e5ab9bd4ea692d712712645cf38209378b/common/src/main/java/ac/grim/grimac/predictionengine/movementtick/MovementTicker.java#L172-L184
+      if (!player.isInWater && this.data.version.minecraftVersion !== "1.21.4") this.fluidPhysics(ctx, world, true);
+-@@ -1432,28 +1735,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1432,28 +1771,41 @@ export class BotcraftPhysics implements IPhysics {
+        this.checkInsideBlocks(player, world, ctx.worldSettings);
+      }
+  
+@@ -1110,7 +1157,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+    }
+  
+    // localPlayer.java
+-@@ -1553,22 +1869,25 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1553,22 +1905,26 @@ export class BotcraftPhysics implements IPhysics {
+              player.stuckSpeedMultiplier = new Vec3(0.800000011920929, 0.75, 0.800000011920929); // magic number
+            } else if (this.powderSnowId === block.type) {
+              // PowderSnowBlock::entityInside
+@@ -1131,14 +1178,16 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+ +  collideBoundingBox(world: World, bb: AABB, movement: Vec3, colliders: AABB[] = [], collision?: CollisionContext): Vec3 {
+      const queryBB = bb.expandTowards(movement);
+  
+-     const combinedColliders = [...colliders];
++-    const combinedColliders = [...colliders];
+++    // (Entity.collectColliders: the entities' boxes, the world border's shape when the entity is inside and close to it, the blocks')
+++    const combinedColliders = [...colliders, ...this.borderColliders(world, queryBB, collision)];
+  
+ -    const blockCollisions = this.getSurroundingBBs(queryBB, world);
+ +    const blockCollisions = this.getSurroundingBBs(queryBB, world, true, collision);
+      for (const block of blockCollisions) {
+        combinedColliders.push(block);
+      }
+-@@ -1743,10 +2062,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1743,10 +2099,8 @@ export class BotcraftPhysics implements IPhysics {
+        inputStrength *= Math.fround(0.2);
+      }
+  
+@@ -1151,7 +1200,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b
+  
+      const inputVector = new Vec3(player.heading.strafe, 0, player.heading.forward);
+      const sqrNorm = inputVector.norm() ** 2;
+-@@ -1773,27 +2090,37 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1773,27 +2127,37 @@ export class BotcraftPhysics implements IPhysics {
+        return false;
+      }
+  
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index a3243c9..e65edcc 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -56,7 +56,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..3967ceb2f3f213875349760bfcb835d3
+    handRenderer: 'vanilla' as 'vanilla' | 'legacy',
+    renderEars: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..a7fbe74e8e1d077b7af2847ad15362107854ba6a 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..294f478b41848e1d1869afe1374a0877c5f163aa 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+ @@ -13,6 +13,8 @@ import type { UseItemSession } from '../playerState/types'
+@@ -68,7 +68,7 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..a7fbe74e8e1d077b7af2847ad1536210
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -36,7 +38,32 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -36,7 +38,33 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      username: '',
+      onlineMode: false,
+      cardinalLight: 'default',
+@@ -97,11 +97,12 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..a7fbe74e8e1d077b7af2847ad1536210
+ +    darkness: false,
+ +    nauseaIntensity: 0,
+ +    portalIntensity: 0,
+++    worldBorder: undefined,
+ +    borderWarning: 0,
+      shouldHideHand: false,
+      heldItemMain: undefined,
+      heldItemOff: undefined,
+-@@ -44,6 +71,7 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -44,6 +72,7 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      onFire: false,
+      fovMultiplier: 1,
+      cameraSpectatingEntity: undefined,
+@@ -5220,7 +5221,7 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e965581
+      //@ts-expect-error
+      block.biome = this.biomeCache[column.getBiome(locInChunk)] ?? this.biomeCache[1] ?? this.biomeCache[0]
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..0500726bc7f9024717aa7408b363a1f625ef3d65 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..bc279f9a18f3607894b70237e7e4337ebbd0f4e6 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -5242,7 +5243,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..0500726bc7f9024717aa7408b363a1f6
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -57,7 +62,40 @@ export const getInitialPlayerState = () =>
++@@ -57,7 +62,45 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+@@ -5277,13 +5278,18 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..0500726bc7f9024717aa7408b363a1f6
+ +    darkness: false,
+ +    nauseaIntensity: 0,
+ +    portalIntensity: 0,
+++    /**
+++     * The world border of the player's dimension as the frame shows it (the client's src/worldBorder.ts, a valtio ref
+++     * it updates before each frame): its bounds and whether it grows, shrinks or stays (three/modules/worldBorder.ts)
+++     */
+++    worldBorder: undefined as WorldBorderView | undefined,
+ +    /** the world border's warning factor, 0..1 (vanilla Hud.extractVignette): the vignette turns red (three/vignetteMath.ts) */
+ +    borderWarning: 0,
+ +    /** no first-person hand nor held item (vanilla: while looking through a spyglass) */
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+-@@ -67,6 +105,12 @@ export const getInitialPlayerState = () =>
++@@ -67,10 +110,19 @@ export const getInitialPlayerState = () =>
+      fovMultiplier: 1,
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+@@ -5296,7 +5302,14 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..0500726bc7f9024717aa7408b363a1f6
+  
+      team: undefined as Team | undefined
+    })
+-@@ -96,8 +140,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++ 
+++/** The world border's bounds (x and z) at the time of the frame, and its state (its colour). */
+++export type WorldBorderView = { minX: number; maxX: number; minZ: number; maxZ: number; status: 'stationary' | 'growing' | 'shrinking' }
+++
++ export const getPlayerStateUtils = (reactive: PlayerStateReactive) => ({
++   isSpectator() {
++     return reactive.gameMode === 'spectator'
++@@ -96,8 +148,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+@@ -18035,10 +18048,10 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..c0c47f75c2e8fcabb0045bf9640aacae
+    }
+  }
+ diff --git a/src/three/modules/index.ts b/src/three/modules/index.ts
+-index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..802e4bdc762f5e5b5812204b9eb694af6d363a80 100644
++index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..2e508d0d4280e7dabaa6f9c5acb80987f5040738 100644
+ --- a/src/three/modules/index.ts
+ +++ b/src/three/modules/index.ts
+-@@ -5,16 +5,20 @@ import { cloudsManifest } from './clouds'
++@@ -5,16 +5,22 @@ import { cloudsManifest } from './clouds'
+  import { rainManifest } from './rain'
+  import { starfieldManifest } from './starfield'
+  import { sunMoonManifest } from './sunMoon'
+@@ -18046,6 +18059,7 @@ index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..802e4bdc762f5e5b5812204b9eb694af
+  import { wavingGrassManifest } from './wavingGrass'
+  import { sunShadowsManifest } from './sunShadows'
+ +import { particlesManifest } from './particles'
+++import { worldBorderManifest } from './worldBorder'
+  
+  export const BUILTIN_MODULES = {
+    starfield: starfieldManifest,
+@@ -18058,7 +18072,8 @@ index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..802e4bdc762f5e5b5812204b9eb694af
+    wavingGrass: wavingGrassManifest,
+ -  sunShadows: sunShadowsManifest
+ +  sunShadows: sunShadowsManifest,
+-+  particles: particlesManifest
+++  particles: particlesManifest,
+++  worldBorder: worldBorderManifest
+  }
+ diff --git a/src/three/modules/particles.test.ts b/src/three/modules/particles.test.ts
+ new file mode 100644
+@@ -22416,6 +22431,206 @@ index 0000000000000000000000000000000000000000..7c1f3809225a12c0b2c85efce97c2696
+ +  controller: SunriseGlowModule,
+ +  enabledDefault: true
+ +}
++diff --git a/src/three/modules/worldBorder.ts b/src/three/modules/worldBorder.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..10a6220ffe225d4e1d55e3732f9871794d24c0d5
++--- /dev/null
+++++ b/src/three/modules/worldBorder.ts
++@@ -0,0 +1,194 @@
+++//@ts-nocheck
+++import * as THREE from 'three'
+++import forcefieldPng from 'mc-assets/dist/other-textures/latest/misc/forcefield.png'
+++import type { WorldRendererThree } from '../worldRendererThree'
+++import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
+++import { loadThreeJsTextureFromUrlSync } from '../threeJsUtils'
+++
+++/** BorderStatus colours: growing, shrinking, still. */
+++export const WORLD_BORDER_COLORS = { growing: 0x40_ff_80, shrinking: 0xff_30_30, stationary: 0x20_a0_ff } as const
+++
+++/** The forcefield scrolls through its texture once every 3 s (WorldBorderRenderer: Util.getMillis() % 3000). */
+++const SCROLL_MS = 3000
+++
+++/** Vanilla's frac: x - floor(x). */
+++const frac = (x: number) => x - Math.floor(x)
+++
+++/** The wall stands this much inside the border (26.x's WorldBorderRenderer): never in the plane of a block's face. */
+++const INSET = 0.01
+++
+++/**
+++ * Vanilla's world border wall (WorldBorderRenderer, 26.x): the sides of the border within the render distance of the
+++ * camera, unless the camera is that far outside it, drawn up and down to the far plane with the forcefield texture
+++ * (half of it a block, scrolling once every 3 s), blended additively (SRC_ALPHA, ONE) in the border's state colour (blue
+++ * still, green growing, red shrinking), more opaque as the camera gets near: (1 - distance / render distance)^4. The
+++ * border's bounds come from the client (playerState.worldBorder, src/worldBorder.ts), at the time of the frame.
+++ */
+++export class WorldBorderModule implements RendererModuleController {
+++  private mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+++  private readonly positions = new Float32Array(4 * 4 * 3)
+++  private readonly uvs = new Float32Array(4 * 4 * 2)
+++  private enabled = false
+++
+++  constructor(private readonly worldRenderer: WorldRendererThree) {}
+++
+++  enable(): void {
+++    this.enabled = true
+++  }
+++
+++  disable(): void {
+++    this.enabled = false
+++    if (this.mesh) this.mesh.visible = false
+++  }
+++
+++  render?: (deltaTime: number) => void = () => {
+++    this.update()
+++  }
+++
+++  dispose(): void {
+++    if (!this.mesh) return
+++    this.worldRenderer.sceneOrigin.removeAndUntrack(this.mesh)
+++    this.mesh.geometry.dispose()
+++    this.mesh.material.map?.dispose()
+++    this.mesh.material.dispose()
+++    this.mesh = undefined
+++  }
+++
+++  private create(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
+++    const { texture, promise } = loadThreeJsTextureFromUrlSync(forcefieldPng)
+++    void promise.catch(err => console.error('[world-border] texture failed to load', err))
+++    texture.colorSpace = THREE.SRGBColorSpace
+++    // (a MipmappedTexture in vanilla: sharp near, averaged far away)
+++    texture.magFilter = THREE.NearestFilter
+++    texture.minFilter = THREE.NearestMipmapLinearFilter
+++    texture.generateMipmaps = true
+++    texture.wrapS = THREE.RepeatWrapping
+++    texture.wrapT = THREE.RepeatWrapping
+++    // (v = 0 is the top row of the png, as in vanilla)
+++    texture.flipY = false
+++
+++    const geometry = new THREE.BufferGeometry()
+++    geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage))
+++    geometry.setAttribute('uv', new THREE.BufferAttribute(this.uvs, 2).setUsage(THREE.DynamicDrawUsage))
+++    const index: number[] = []
+++    for (let side = 0; side < 4; side++) {
+++      const base = side * 4
+++      index.push(base, base + 1, base + 2, base, base + 2, base + 3)
+++    }
+++    geometry.setIndex(index)
+++
+++    // RenderPipelines.WORLD_BORDER: additive (SRC_ALPHA, ONE) over the frame, its alpha kept; depth tested, not written,
+++    // biased towards the camera (-3, -3); both faces
+++    const material = new THREE.MeshBasicMaterial({
+++      map: texture,
+++      transparent: true,
+++      blending: THREE.CustomBlending,
+++      blendSrc: THREE.SrcAlphaFactor,
+++      blendDst: THREE.OneFactor,
+++      blendSrcAlpha: THREE.ZeroFactor,
+++      blendDstAlpha: THREE.OneFactor,
+++      depthTest: true,
+++      depthWrite: false,
+++      polygonOffset: true,
+++      polygonOffsetFactor: -3,
+++      polygonOffsetUnits: -3,
+++      side: THREE.DoubleSide,
+++      fog: false,
+++      toneMapped: false
+++    })
+++    const mesh = new THREE.Mesh(geometry, material)
+++    mesh.name = 'world-border'
+++    mesh.frustumCulled = false
+++    // after the translucent terrain and the name tags, as vanilla draws it with the weather
+++    mesh.renderOrder = 1001
+++    mesh.visible = false
+++    this.worldRenderer.sceneOrigin.addAndTrack(mesh)
+++    return mesh
+++  }
+++
+++  private update(): void {
+++    const border = this.worldRenderer.playerStateReactive?.worldBorder
+++    const renderDistance = this.worldRenderer.viewDistance * 16
+++    if (!this.enabled || !border || !(renderDistance > 0)) {
+++      if (this.mesh) this.mesh.visible = false
+++      return
+++    }
+++    const { minX, maxX, minZ, maxZ } = border
+++    const cam = this.worldRenderer.cameraWorldPos
+++    // drawn only while the camera is within the render distance of a side, and not that far outside
+++    const farInside = cam.x < maxX - renderDistance && cam.x > minX + renderDistance && cam.z < maxZ - renderDistance && cam.z > minZ + renderDistance
+++    const farOutside = cam.x < minX - renderDistance || cam.x > maxX + renderDistance || cam.z < minZ - renderDistance || cam.z > maxZ + renderDistance
+++    if (farInside || farOutside) {
+++      if (this.mesh) this.mesh.visible = false
+++      return
+++    }
+++    this.mesh ??= this.create()
+++    const mesh = this.mesh
+++    const distance = Math.min(cam.x - minX, maxX - cam.x, cam.z - minZ, maxZ - cam.z)
+++    mesh.material.opacity = Math.min(1, Math.max(0, (1 - distance / renderDistance) ** 4))
+++    mesh.material.color.setHex(WORLD_BORDER_COLORS[border.status] ?? WORLD_BORDER_COLORS.stationary)
+++
+++    // the wall's vertices around the camera (the mesh stands at its world position: small numbers)
+++    mesh.position.set(cam.x, cam.y, cam.z)
+++    const far = this.worldRenderer.camera.far
+++    const scroll = (Date.now() % SCROLL_MS) / SCROLL_MS
+++    const top = -frac(cam.y * 0.5)
+++    const bottom = top + far
+++    const p = this.positions
+++    const uv = this.uvs
+++    let quads = 0
+++    /** One side: along z at x = `at` (alongZ) or along x at z = `at`, from `from` to `to`; its u grows along it (sign 1) or back. */
+++    const side = (alongZ: boolean, at: number, from: number, to: number, sign: number) => {
+++      if (!(from < to)) return
+++      // (half a texture per block, from the even block at or before `from`; its first u at the end it starts from)
+++      const start = (Math.floor(from) & 1) * 0.5
+++      const end = start + (to - from) * 0.5
+++      const u0 = sign > 0 ? start : end
+++      const u1 = sign > 0 ? end : start
+++      const o = quads * 12
+++      const t = quads * 8
+++      const across = at - (alongZ ? cam.x : cam.z)
+++      const a = from - (alongZ ? cam.z : cam.x)
+++      const b = to - (alongZ ? cam.z : cam.x)
+++      const corners: Array<[number, number, number, number]> = [
+++        [a, -far, u0, bottom],
+++        [b, -far, u1, bottom],
+++        [b, far, u1, top],
+++        [a, far, u0, top]
+++      ]
+++      for (const [i, [along, y, u, v]] of corners.entries()) {
+++        p[o + i * 3] = alongZ ? across : along
+++        p[o + i * 3 + 1] = y
+++        p[o + i * 3 + 2] = alongZ ? along : across
+++        uv[t + i * 2] = scroll + u
+++        uv[t + i * 2 + 1] = scroll + v
+++      }
+++      quads++
+++    }
+++    const wallMinX = minX + INSET
+++    const wallMaxX = maxX - INSET
+++    const wallMinZ = minZ + INSET
+++    const wallMaxZ = maxZ - INSET
+++    const fromZ = Math.max(Math.floor(cam.z - renderDistance), wallMinZ)
+++    const toZ = Math.min(Math.ceil(cam.z + renderDistance), wallMaxZ)
+++    const fromX = Math.max(Math.floor(cam.x - renderDistance), wallMinX)
+++    const toX = Math.min(Math.ceil(cam.x + renderDistance), wallMaxX)
+++    if (maxZ - cam.z < renderDistance) side(false, wallMaxZ, fromX, toX, 1)
+++    if (cam.x - minX < renderDistance) side(true, wallMinX, fromZ, toZ, 1)
+++    if (cam.z - minZ < renderDistance) side(false, wallMinZ, fromX, toX, -1)
+++    if (maxX - cam.x < renderDistance) side(true, wallMaxX, fromZ, toZ, -1)
+++
+++    const geometry = mesh.geometry
+++    geometry.setDrawRange(0, quads * 6)
+++    geometry.attributes.position.needsUpdate = true
+++    geometry.attributes.uv.needsUpdate = true
+++    mesh.visible = quads > 0
+++  }
+++}
+++
+++export const worldBorderManifest: RendererModuleManifest = {
+++  id: 'worldBorder',
+++  controller: WorldBorderModule,
+++  enabledDefault: true,
+++  cannotBeDisabled: true
+++}
+ diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
+ index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307c683a96b 100644
+ --- a/src/three/postProcessing.ts
+diff --git a/src/index.ts b/src/index.ts
+index c382a94..7ff7b4e 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -14,6 +14,8 @@ import './displayRotation'
+ import './mineflayer/maps'
+ import './mineflayer/weather'
+ import './mineflayer/cameraShake'
++import './worldBorder'
++import './mineflayer/entityCollisions'
+ import './shims/patchShims'
+ import './mineflayer/java-tester/index'
+ import './external'
+diff --git a/src/mineflayer/entityCollisions.ts b/src/mineflayer/entityCollisions.ts
+new file mode 100644
+index 0000000..5f37ad1
+--- /dev/null
++++ b/src/mineflayer/entityCollisions.ts
+@@ -0,0 +1,240 @@
++// Orthros: the entities the local player bumps into and is pushed by, as vanilla's client has them.
++// - Collisions (Entity.collide, Level.getEntityCollisions with Entity.canCollideWith): boats and rafts
++//   (AbstractBoat.canBeCollidedWith), living shulkers (their box grows with their lid, Shulker.makeBoundingBox) and an
++//   adult happy ghast the player is above, or that stays still (HappyGhast.canBeCollidedWith): the player stands on
++//   them and walks into them instead of falling through and being pulled back by the server.
++// - Pushes: on the client only the local player is pushable (EntitySelector.pushableBy), by every other living entity
++//   whose box overlaps it (LivingEntity.aiStep's pushEntities: Entity.push) and by a boat it walks into
++//   (AbstractBoat.tick, AbstractBoat.push), as the teams' collision rules allow.
++import type { Bot } from 'mineflayer'
++import { states } from 'minecraft-protocol'
++
++type Box = { minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number }
++type EntityLike = {
++  id: number
++  name?: string
++  type?: string
++  username?: string
++  uuid?: string
++  position: { x: number, y: number, z: number }
++  width?: number
++  height?: number
++  metadata?: unknown[]
++  isValid?: boolean
++}
++/** What these read of mineflayer's bot (tests give a small one). */
++export type CollisionBot = Pick<Bot, 'entity' | 'entities' | 'registry'> & {
++  vehicle?: unknown
++  isSleeping?: boolean
++  health?: number
++  username?: string
++  game?: { gameMode?: string }
++  teamMap?: Record<string, { collisionRule?: unknown } | undefined>
++  players?: Record<string, { gamemode?: number } | undefined>
++}
++
++/** Direction (its 3D data value: down, up, north, south, west, east): its step, and its opposite. */
++const DIRECTION_STEPS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const
++const OPPOSITE_DIRECTION = [1, 0, 3, 2, 5, 4]
++/** The living entities' kinds in the version data (minecraft-data's entity types). */
++const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'animal', 'ambient', 'water_creature', 'passive', 'living'])
++/**
++ * Living entities that push no player: armour stands push only minecarts, bats nothing, parrots no player; vexes and
++ * the ender dragon move without physics (noPhysics).
++ */
++const NOT_PUSHING_PLAYERS = new Set(['armor_stand', 'bat', 'parrot', 'vex', 'ender_dragon'])
++/** A player's width and height in a pose (Pose: fall flying 1, sleeping 2, swimming 3, spin attack 4, crouching 5). */
++const PLAYER_POSE_SIZES: Record<number, [number, number]> = { 1: [0.6, 0.6], 2: [0.2, 0.2], 3: [0.6, 0.6], 4: [0.6, 0.6], 5: [0.6, 1.5] }
++/** Shulker.updatePeekAmount: its lid opens or closes by 0.05 a tick. */
++const PEEK_STEP_PER_MS = 0.05 / 50
++
++const isBoat = (name: string) => name.endsWith('boat') || name.endsWith('raft')
++
++const intersects = (a: Box, b: Box) => {
++  return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY && a.minZ < b.maxZ && a.maxZ > b.minZ
++}
++
++const inflate = (box: Box, x: number, y: number, z: number): Box => ({
++  minX: box.minX - x, minY: box.minY - y, minZ: box.minZ - z, maxX: box.maxX + x, maxY: box.maxY + y, maxZ: box.maxZ + z,
++})
++
++/** An entity's metadata value by its name in the version data (undefined when the data has no names). */
++const metadataOf = (bot: CollisionBot, entity: EntityLike, key: string): unknown => {
++  const keys: string[] | undefined = (bot.registry as any)?.entitiesByName?.[entity.name ?? '']?.metadataKeys
++  const index = keys?.indexOf(key) ?? -1
++  return index === -1 ? undefined : entity.metadata?.[index]
++}
++
++const isAlive = (bot: CollisionBot, entity: EntityLike) => {
++  if (entity.isValid === false) return false
++  const health = metadataOf(bot, entity, 'health')
++  return typeof health !== 'number' || health > 0
++}
++
++/** The entity's bounding box at its position: its width and height, a baby's halved, a player's by its pose. */
++export const entityBox = (bot: CollisionBot, entity: EntityLike): Box => {
++  let width = entity.width ?? 0
++  let height = entity.height ?? 0
++  if (entity.type === 'player') {
++    const pose = metadataOf(bot, entity, 'pose')
++    if (typeof pose === 'number' && PLAYER_POSE_SIZES[pose]) [width, height] = PLAYER_POSE_SIZES[pose]
++  } else if (metadataOf(bot, entity, 'baby') === true) {
++    width *= 0.5
++    height *= 0.5
++  }
++  const { x, y, z } = entity.position
++  return { minX: x - width / 2, minY: y, minZ: z - width / 2, maxX: x + width / 2, maxY: y + height, maxZ: z + width / 2 }
++}
++
++/** The lids' amounts (Shulker.currentPeekAmount), following the server's peek at vanilla's pace. */
++export const shulkerPeeks = () => {
++  const peeks = new Map<number, { amount: number, at: number }>()
++  return (bot: CollisionBot, entity: EntityLike, now: number): number => {
++    const raw = metadataOf(bot, entity, 'peek')
++    const target = typeof raw === 'number' ? Math.min(100, Math.max(0, raw)) / 100 : 0
++    const peek = peeks.get(entity.id)
++    if (!peek) {
++      peeks.set(entity.id, { amount: target, at: now })
++      return target
++    }
++    const step = (now - peek.at) * PEEK_STEP_PER_MS
++    peek.amount = target > peek.amount ? Math.min(target, peek.amount + step) : Math.max(target, peek.amount - step)
++    peek.at = now
++    if (peeks.size > 256) {
++      for (const id of peeks.keys()) if (!bot.entities[id]) peeks.delete(id)
++    }
++    return peek.amount
++  }
++}
++
++/**
++ * The box the local player collides with for this entity (canBeCollidedWith of the player), or none. `playerY`: the
++ * player's feet, before its move.
++ */
++export const collisionBoxOf = (bot: CollisionBot, entity: EntityLike, playerY: number, peekOf: (entity: EntityLike) => number): Box | undefined => {
++  const name = entity.name ?? ''
++  if (isBoat(name)) return entityBox(bot, entity)
++  if (name === 'shulker') {
++    if (!isAlive(bot, entity)) return undefined
++    const box = entityBox(bot, entity)
++    // Shulker.getPhysicalPeek: the lid's opening as the box's growth out of its attach face
++    const peek = 0.5 - Math.sin((0.5 + peekOf(entity)) * Math.PI) * 0.5
++    const face = metadataOf(bot, entity, 'attach_face')
++    const step = DIRECTION_STEPS[OPPOSITE_DIRECTION[typeof face === 'number' ? face : 0]!]!
++    if (step[0] > 0) box.maxX += peek; else if (step[0] < 0) box.minX -= peek
++    if (step[1] > 0) box.maxY += peek; else if (step[1] < 0) box.minY -= peek
++    if (step[2] > 0) box.maxZ += peek; else if (step[2] < 0) box.minZ -= peek
++    return box
++  }
++  if (name === 'happy_ghast') {
++    if (metadataOf(bot, entity, 'baby') === true || !isAlive(bot, entity)) return undefined
++    const box = entityBox(bot, entity)
++    return playerY >= box.maxY || metadataOf(bot, entity, 'stays_still') === true ? box : undefined
++  }
++  return undefined
++}
++
++/** Level.getEntityCollisions(player, box): the boxes of the entities the player cannot pass through touching it. */
++export const entityCollisions = (bot: CollisionBot, box: Box, peekOf: (entity: EntityLike) => number): Box[] => {
++  // (AABB.getSize: the mean of its sides; nothing for a box of no size)
++  if ((box.maxX - box.minX + box.maxY - box.minY + box.maxZ - box.minZ) / 3 < 1e-7) return []
++  const query = inflate(box, 1e-7, 1e-7, 1e-7)
++  const player = bot.entity
++  const boxes: Box[] = []
++  for (const entity of Object.values(bot.entities) as unknown as EntityLike[]) {
++    if (!entity || entity === (player as unknown) || !entity.name) continue
++    const collider = collisionBoxOf(bot, entity, player.position.y, peekOf)
++    if (collider && intersects(collider, query)) boxes.push(collider)
++  }
++  return boxes
++}
++
++const ruleOf = (team: { collisionRule?: unknown } | undefined) => {
++  return String(team?.collisionRule ?? 'always').replaceAll('_', '').toLowerCase()
++}
++
++/** EntitySelector.pushableBy(pusher), for the local player: the teams' collision rules. */
++const teamsLetPush = (bot: CollisionBot, pusher: EntityLike) => {
++  const pusherTeam = bot.teamMap?.[pusher.username ?? pusher.uuid ?? '']
++  const playerTeam = bot.teamMap?.[bot.username ?? '']
++  const pusherRule = ruleOf(pusherTeam)
++  const playerRule = ruleOf(playerTeam)
++  if (pusherRule === 'never' || playerRule === 'never') return false
++  const allied = pusherTeam !== undefined && pusherTeam === playerTeam
++  if ((pusherRule === 'pushownteam' || playerRule === 'pushownteam') && allied) return false
++  return (pusherRule !== 'pushotherteams' && playerRule !== 'pushotherteams') || allied
++}
++
++/**
++ * The speed the entities around give the local player this tick (x, z), as vanilla's client pushes it: each living
++ * entity overlapping it (Entity.push: away from it, 0.05 at most, less when far apart), each boat it walks into.
++ */
++export const entityPushes = (bot: CollisionBot): { x: number, z: number } => {
++  const push = { x: 0, z: 0 }
++  const player = bot.entity as typeof bot.entity & { onClimbable?: boolean }
++  // (LivingEntity.isPushable, and no physics nor pushes for a spectator)
++  if (!player || bot.vehicle || bot.game?.gameMode === 'spectator' || (bot.health ?? 20) <= 0 || player.onClimbable) return push
++  const half = (player.width ?? 0.6) / 2
++  const { x, y, z } = player.position
++  const box: Box = { minX: x - half, minY: y, minZ: z - half, maxX: x + half, maxY: y + (player.height ?? 1.8), maxZ: z + half }
++  for (const entity of Object.values(bot.entities) as unknown as EntityLike[]) {
++    if (!entity || entity === (player as unknown) || !entity.name || !entity.position) continue
++    // (no box reaches past 8 blocks from its entity but the ender dragon's, which pushes nobody)
++    if (Math.abs(entity.position.x - x) > 8 || Math.abs(entity.position.z - z) > 8) continue
++    const boat = isBoat(entity.name)
++    if (boat) {
++      const boatBox = entityBox(bot, entity)
++      // (AbstractBoat.tick: its box widened by 0.2, 0.01 lower; AbstractBoat.push: not a player standing on it)
++      if (!intersects(inflate(boatBox, 0.2, -0.01, 0.2), box) || box.minY > boatBox.minY) continue
++    } else {
++      if (!LIVING_TYPES.has(entity.type ?? '') || NOT_PUSHING_PLAYERS.has(entity.name)) continue
++      // (a spectator moves without physics)
++      if (entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3) continue
++      // (LivingEntity.push: a sleeping player is not pushed)
++      if (bot.isSleeping || !intersects(entityBox(bot, entity), box)) continue
++    }
++    if (!teamsLetPush(bot, entity)) continue
++    let dx = entity.position.x - x
++    let dz = entity.position.z - z
++    let distance = Math.max(Math.abs(dx), Math.abs(dz))
++    if (distance < 0.009_999_999_776_482_582) continue
++    distance = Math.sqrt(distance)
++    dx /= distance
++    dz /= distance
++    const scale = Math.min(1, 1 / distance) * 0.050_000_000_745_058_06
++    push.x -= dx * scale
++    push.z -= dz * scale
++  }
++  return push
++}
++
++/** Wires both into mineflayer: its physics world's entity collisions, the pushes after each physics tick. */
++export const watchEntityCollisions = (bot: typeof __type_bot) => {
++  const peeks = shulkerPeeks()
++  const now = () => performance.now()
++  const { physicsWorld } = bot as any
++  if (physicsWorld) {
++    physicsWorld.getEntityCollisions = (box: Box) => entityCollisions(bot, box, entity => peeks(bot, entity, now()))
++  }
++  // (after the player's move: other entities tick after it, their pushes go into its next move)
++  bot.on('physicsTick', () => {
++    const push = entityPushes(bot)
++    if (push.x === 0 && push.z === 0) return
++    bot.entity.velocity.x += push.x
++    bot.entity.velocity.z += push.z
++  })
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  // (once mineflayer's plugins are in: its physics world)
++  const created = bot
++  let watching = false
++  const start = () => {
++    if (watching) return
++    watching = true
++    watchEntityCollisions(created)
++  }
++  created.once('inject_allowed', start)
++  const state = created._client?.state
++  if (state && state !== states.HANDSHAKING) start()
++})
+diff --git a/src/mineflayer/worldCollisions.test.ts b/src/mineflayer/worldCollisions.test.ts
+new file mode 100644
+index 0000000..b2541c0
+--- /dev/null
++++ b/src/mineflayer/worldCollisions.test.ts
+@@ -0,0 +1,133 @@
++// Orthros: what the local player collides with besides blocks (the patched @nxg-org/mineflayer-physics-util with the
++// client's src/mineflayer/entityCollisions.ts and src/worldBorder.ts): standing on a boat, the world border, pushes.
++import { describe, expect, it, vi } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import prismarineBlock from 'prismarine-block'
++import { BotcraftPhysics } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines/botcraft'
++import { EPhysicsCtx } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/settings'
++import { ControlStateHandler } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/player'
++import { applyMdToNewEntity } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/util/physicsUtils'
++import { WorldBorder } from '../worldBorder'
++import { entityCollisions, entityPushes, type CollisionBot } from './entityCollisions'
++
++// (the modules wire themselves to the app's events when imported)
++vi.hoisted(() => {
++  (globalThis as Record<string, any>).customEvents ??= { on () {} }
++})
++
++const VERSION = '26.1'
++const GROUND = 64
++const mcData = minecraftData(VERSION)
++const Block = (prismarineBlock as any)(VERSION)
++EPhysicsCtx.loadData(mcData)
++
++/** Stone under GROUND, air above; the entities and the border as mineflayer's physics world has them from the client. */
++class TestWorld {
++  getEntityCollisions?: (box: any) => any[]
++  getBorderCollisions?: (x: number, z: number, box: any) => any[]
++
++  getBlockStateId (pos: Vec3) {
++    return Math.floor(pos.y) < GROUND ? mcData.blocksByName.stone.defaultState : mcData.blocksByName.air.defaultState
++  }
++
++  getBlock (pos: Vec3) {
++    const block = Block.fromStateId(this.getBlockStateId(pos), 0)
++    block.position = pos.floored()
++    return block
++  }
++}
++
++const player = (position: Vec3) => {
++  const bot: any = {
++    entity: { position: position.clone(), velocity: new Vec3(0, 0, 0), onGround: false, yaw: 0, pitch: 0, effects: [], attributes: {}, equipment: [], metadata: [] },
++    inventory: { slots: [] }, food: 20, game: { gameMode: 'survival', dimension: 'overworld' }, registry: mcData,
++    abilities: { flyingSpeed: 0.05, walkingSpeed: 0.1 },
++    getControlState: () => false, getEquipmentDestSlot: () => 6,
++  }
++  bot.entity = applyMdToNewEntity(EPhysicsCtx, mcData.entitiesByName.player, bot.entity)
++  const physics = new BotcraftPhysics(mcData)
++  const ctx = EPhysicsCtx.FROM_BOT(physics, bot)
++  const { state } = ctx
++  state.control = ControlStateHandler.DEFAULT()
++  const tick = (world: TestWorld, n = 1) => {
++    for (let i = 0; i < n; i++) physics.simulate(ctx, world as any)
++  }
++  return { state, tick }
++}
++
++/** A bot (as the collisions read it) with these entities, the local player at `position`. */
++const botWith = (position: { x: number, y: number, z: number }, entities: any[], extra: Partial<CollisionBot> = {}): CollisionBot => {
++  const me = { id: 0, name: 'player', type: 'player', position, width: 0.6, height: 1.8, velocity: new Vec3(0, 0, 0) }
++  const all: Record<number, any> = { 0: me }
++  for (const [i, entity] of entities.entries()) {
++    const data = mcData.entitiesByName[entity.name]
++    all[i + 1] = { id: i + 1, type: data.type, width: data.width, height: data.height, metadata: [], ...entity }
++  }
++  return { entity: me, entities: all, registry: mcData, username: 'me', game: { gameMode: 'survival' }, teamMap: {}, players: {}, ...extra } as any
++}
++
++describe('collisions besides blocks (26.1)', () => {
++  it('a player falls onto a boat and stands on it; sneaking, it stops at the edge', () => {
++    const world = new TestWorld()
++    const p = player(new Vec3(0.5, GROUND + 3, 0.5))
++    // (a block above the ground: stepping off it is a fall, which sneaking prevents — off a boat on the ground it is a step)
++    const top = GROUND + 1 + 0.5625
++    const boat = { name: 'oak_boat', position: new Vec3(0.5, GROUND + 1, 0.5) }
++    const bot = botWith(p.state.pos, [boat])
++    world.getEntityCollisions = box => entityCollisions(bot, box, () => 0)
++    p.tick(world, 30)
++    expect(p.state.pos.y).toBeCloseTo(top, 5) // on the boat, not through it to the ground
++    expect(p.state.onGround).toBe(true)
++    p.state.control.sneak = true
++    p.state.control.forward = true
++    p.tick(world, 40)
++    // (yaw 0 walks to -z: the boat ends at z = 0.5 - 0.6875; the player's box still on it)
++    expect(p.state.pos.y).toBeCloseTo(top, 5)
++    expect(p.state.pos.z).toBeGreaterThan(0.5 - 0.6875 - 0.3)
++  })
++
++  it('the world border stops the player at its rounded-out edge; its lerp runs in ticks from 1.21.11, in ms before', () => {
++    let now = 0
++    const border = new WorldBorder(true, () => now)
++    border.setCenter(0.5, 0)
++    border.setSize(10) // x from -4.5 to 5.5: solid from x = 6
++    const world = new TestWorld()
++    world.getBorderCollisions = (x, z, box) => (border.isInsideCloseToBorder(x, z, box) ? border.collisionBoxes() : [])
++    const p = player(new Vec3(3.5, GROUND, 0.5))
++    p.state.onGround = true
++    p.state.yaw = -Math.PI / 2 // facing +x
++    p.state.control.forward = true
++    p.tick(world, 40)
++    expect(p.state.pos.x).toBeCloseTo(6 - 0.3, 5)
++
++    border.lerpSizeBetween(10, 20, 200)
++    now = 100
++    expect(border.getSize()).toBeCloseTo(15)
++    expect(border.getStatus()).toBe('growing')
++    now = 200
++    expect(border.getStatus()).toBe('stationary')
++    // (the vignette: within the warning distance, 5 blocks; a border closing in counts the warning time's blocks)
++    expect(border.warningFactor(0.5 + 10 - 2.5, 0)).toBeCloseTo(0.5)
++    const legacy = new WorldBorder(false, () => now)
++    legacy.warningBlocks = 1
++    legacy.lerpSizeBetween(20, 10, 10_000) // 10 s, shrinking 1 block/s: its 15 s of warning reach the 5 blocks left
++    now = 5200
++    expect(legacy.getSize()).toBeCloseTo(15)
++    expect(legacy.warningFactor(7.5 - 2.5, 0)).toBeCloseTo(0.5)
++  })
++
++  it('pushes: away from an overlapping mob (0.05 at most), not by a team that never collides, not by a boat stood on', () => {
++    const at = { x: 0.5, y: GROUND, z: 0.5 }
++    const cow = { name: 'cow', uuid: 'cow-uuid', position: new Vec3(0.9, GROUND, 0.5) }
++    const push = entityPushes(botWith(at, [cow]))
++    // (0.4 apart: 0.4 / sqrt(0.4) = 0.632, × min(1, 1/sqrt(0.4)) = 1, × 0.05)
++    expect(push.x).toBeCloseTo(-0.05 * 0.4 / Math.sqrt(0.4), 6)
++    expect(push.z).toBeCloseTo(0, 9)
++    const never = { collisionRule: 'never' }
++    expect(entityPushes(botWith(at, [cow], { teamMap: { 'cow-uuid': never } })).x).toBe(0)
++    const boat = { name: 'oak_boat', position: new Vec3(0.5, GROUND - 0.5625, 1) }
++    expect(entityPushes(botWith(at, [boat])).z).toBe(0)
++    expect(entityPushes(botWith({ ...at, y: GROUND - 0.5625 }, [boat])).z).toBeLessThan(0)
++  })
++})
+diff --git a/src/worldBorder.ts b/src/worldBorder.ts
+new file mode 100644
+index 0000000..c737bca
+--- /dev/null
++++ b/src/worldBorder.ts
+@@ -0,0 +1,317 @@
++// Orthros: the world border as vanilla's client keeps it (ClientPacketListener's border packets into the level's
++// WorldBorder): solid for the local player's physics, drawn by the renderer (its forcefield wall), and its red warning
++// at the screen's edges (the vignette).
++import { ref } from 'valtio'
++import { states } from 'minecraft-protocol'
++import type { WorldBorderView } from 'minecraft-renderer/src/playerState/playerState'
++import { beforeRenderFrame } from './beforeRenderFrame'
++
++/** WorldBorder.MAX_SIZE: a new level's border, wider than the world. */
++export const WORLD_BORDER_MAX_SIZE = 59_999_968
++/** A new level's border: its absolute max size, warning distance and time (seconds before 1.21.11, ticks since). */
++const DEFAULT_ABSOLUTE_MAX_SIZE = 29_999_984
++const DEFAULT_WARNING_BLOCKS = 5
++const DEFAULT_WARNING_SECONDS = 15
++/** The data version of 1.21.11's WorldBorderWarningTimeFix: from it the server counts the border's times in ticks. */
++const BORDER_TICKS_DATA_VERSION = 4657
++
++export type WorldBorderStatus = WorldBorderView['status']
++type Box = { minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number }
++
++/** Far enough for the border's shape (Shapes.INFINITY): beyond any world. */
++const FAR = 1e9
++
++/**
++ * Vanilla's WorldBorder on the client: a centre and a size, still or moving (lerpSizeBetween), clamped to the absolute
++ * max size; its warning distance and time. `time()` is the border's clock: game ticks when the server counts in ticks
++ * (1.21.11+: the lerp time and the warning time of its packets are ticks), else milliseconds of real time (the lerp in
++ * ms, the warning time in seconds).
++ */
++export class WorldBorder {
++  centerX = 0
++  centerZ = 0
++  absoluteMaxSize = DEFAULT_ABSOLUTE_MAX_SIZE
++  warningBlocks = DEFAULT_WARNING_BLOCKS
++  /** As the server sends it: ticks (inTicks) or seconds */
++  warningTime: number
++  private from = WORLD_BORDER_MAX_SIZE
++  private to = WORLD_BORDER_MAX_SIZE
++  private start = 0
++  private duration = 0
++
++  constructor (readonly inTicks: boolean, private readonly time: () => number) {
++    this.warningTime = inTicks ? DEFAULT_WARNING_SECONDS * 20 : DEFAULT_WARNING_SECONDS
++  }
++
++  setCenter (x: number, z: number) {
++    this.centerX = x
++    this.centerZ = z
++  }
++
++  setSize (size: number) {
++    this.from = size
++    this.to = size
++    this.duration = 0
++  }
++
++  /** From `from` to `to` over `duration` (ticks or ms), starting now; at once when there is nothing to move. */
++  lerpSizeBetween (from: number, to: number, duration: number) {
++    if (from === to || Number.isNaN(duration) || duration <= 0) {
++      this.setSize(to)
++      return
++    }
++    this.from = from
++    this.to = to
++    this.start = this.time()
++    this.duration = duration
++  }
++
++  private progress (): number {
++    return this.duration > 0 ? (this.time() - this.start) / this.duration : 1
++  }
++
++  /** MovingBorderExtent until its time is over, then a StaticBorderExtent of its target. */
++  private moving (): boolean {
++    return this.duration > 0 && this.progress() < 1
++  }
++
++  getSize (): number {
++    const progress = this.progress()
++    return progress < 1 ? this.from + progress * (this.to - this.from) : this.to
++  }
++
++  getLerpTarget (): number {
++    return this.moving() ? this.to : this.getSize()
++  }
++
++  /** Blocks per tick (inTicks) or per millisecond; 0 when still. */
++  getLerpSpeed (): number {
++    return this.moving() ? Math.abs(this.from - this.to) / this.duration : 0
++  }
++
++  getStatus (): WorldBorderStatus {
++    if (!this.moving()) return 'stationary'
++    return this.to < this.from ? 'shrinking' : 'growing'
++  }
++
++  private clamp (value: number) {
++    return Math.min(this.absoluteMaxSize, Math.max(-this.absoluteMaxSize, value))
++  }
++
++  bounds (): { minX: number, maxX: number, minZ: number, maxZ: number } {
++    const half = this.getSize() / 2
++    return {
++      minX: this.clamp(this.centerX - half),
++      maxX: this.clamp(this.centerX + half),
++      minZ: this.clamp(this.centerZ - half),
++      maxZ: this.clamp(this.centerZ + half),
++    }
++  }
++
++  /** Negative outside the border. */
++  getDistanceToBorder (x: number, z: number): number {
++    const { minX, maxX, minZ, maxZ } = this.bounds()
++    return Math.min(x - minX, maxX - x, z - minZ, maxZ - z)
++  }
++
++  isWithinBounds (x: number, z: number, margin = 0): boolean {
++    const { minX, maxX, minZ, maxZ } = this.bounds()
++    return x >= minX - margin && x < maxX + margin && z >= minZ - margin && z < maxZ + margin
++  }
++
++  /** WorldBorder.isInsideCloseToBorder: an entity at x, z, moving within `box`, that the border's shape can stop. */
++  isInsideCloseToBorder (x: number, z: number, box: Box): boolean {
++    const margin = Math.max(Math.abs(box.maxX - box.minX), Math.abs(box.maxZ - box.minZ), 1)
++    return this.getDistanceToBorder(x, z) < margin * 2 && this.isWithinBounds(x, z, margin)
++  }
++
++  /** The border's collision shape: everything outside its bounds rounded out to whole blocks, as four boxes. */
++  collisionBoxes (): Box[] {
++    const b = this.bounds()
++    const minX = Math.floor(b.minX)
++    const minZ = Math.floor(b.minZ)
++    const maxX = Math.ceil(b.maxX)
++    const maxZ = Math.ceil(b.maxZ)
++    return [
++      { minX: -FAR, minY: -FAR, minZ: -FAR, maxX: minX, maxY: FAR, maxZ: FAR },
++      { minX: maxX, minY: -FAR, minZ: -FAR, maxX: FAR, maxY: FAR, maxZ: FAR },
++      { minX, minY: -FAR, minZ: -FAR, maxX, maxY: FAR, maxZ: minZ },
++      { minX, minY: -FAR, minZ: maxZ, maxX, maxY: FAR, maxZ: FAR },
++    ]
++  }
++
++  /**
++   * The vignette's warning at x, z, 0..1 (Hud.extractVignette; Gui.renderVignette before 26.1): within the warning
++   * distance of the border, or of where a moving border will be within the warning time, the vignette turns red.
++   */
++  warningFactor (x: number, z: number): number {
++    const distance = this.getDistanceToBorder(x, z)
++    const warningTime = this.inTicks ? this.warningTime : this.warningTime * 1000
++    const coming = Math.min(this.getLerpSpeed() * warningTime, Math.abs(this.getLerpTarget() - this.getSize()))
++    const reach = Math.max(this.warningBlocks, coming)
++    return distance < reach ? Math.min(1, Math.max(0, 1 - distance / reach)) : 0
++  }
++}
++
++/**
++ * The border's clock: the client's game ticks when the server counts in ticks — ClientLevel.tick moves the border only
++ * while its tick rate manager runs normally: not in a frozen world (`/tick freeze`) but for the steps of `/tick step`,
++ * at the server's rate when it is slower than 20 a second (Minecraft.getTickTargetMillis) —, or real milliseconds for
++ * the servers that count in them (Util.getMillis, whatever the tick rate).
++ */
++export const borderClock = (inTicks: boolean, now = () => performance.now()) => {
++  let msPerUnit = inTicks ? 50 : 1
++  let frozen = false
++  /** Ticks left to run in a frozen world (TickRateManager.frozenTicksToRun) */
++  let steps = 0
++  let units = 0
++  let at = now()
++  const time = () => {
++    const t = now()
++    let elapsed = (t - at) / msPerUnit
++    at = t
++    if (frozen) {
++      elapsed = Math.min(elapsed, steps)
++      steps -= elapsed
++    }
++    units += elapsed
++    return units
++  }
++  /** set_ticking_state (1.20.3+): the server's tick rate and whether its world is frozen */
++  const setTickingState = (tickRate: number, isFrozen: boolean) => {
++    if (!inTicks) return
++    time()
++    if (tickRate > 0) msPerUnit = Math.max(50, 1000 / tickRate)
++    frozen = isFrozen
++  }
++  /** step_tick: this many ticks to run in a frozen world */
++  const step = (ticks: number) => {
++    if (!inTicks) return
++    time()
++    steps = Math.max(0, ticks)
++  }
++  return { time, setTickingState, step }
++}
++
++/** A lerp time as the protocol library reads it: a number, a BigInt (varlong) or an older varlong's [high, low] pair. */
++const lerpTime = (value: unknown): number => {
++  if (typeof value === 'bigint') return Number(value)
++  if (Array.isArray(value)) return value[0] * 2 ** 32 + (value[1] >>> 0)
++  return Number(value)
++}
++
++/** The legacy border packet's actions (world_border, before 1.17). */
++const LEGACY_ACTIONS = ['set_size', 'lerp_size', 'set_center', 'initialize', 'set_warning_time', 'set_warning_blocks']
++
++/**
++ * The border of the bot's level, kept from the server's packets as ClientPacketListener does, a new one for each level
++ * (login, respawn: the server sends the border of the dimension again). Wired to the local player's physics (its
++ * collision shape, Entity.collectColliders) and published for the renderer.
++ */
++export const watchWorldBorder = (bot: typeof __type_bot) => {
++  const inTicks = ((bot.registry as any).version?.dataVersion ?? 0) >= BORDER_TICKS_DATA_VERSION
++  const clock = borderClock(inTicks)
++  let border = new WorldBorder(inTicks, clock.time)
++  const client = bot._client as any
++
++  client.on('login', () => {
++    border = new WorldBorder(inTicks, clock.time)
++  })
++  client.on('respawn', () => {
++    border = new WorldBorder(inTicks, clock.time)
++  })
++  client.on('set_ticking_state', (packet: { tick_rate: number, is_frozen: boolean }) => {
++    clock.setTickingState(Number(packet.tick_rate), !!packet.is_frozen)
++  })
++  client.on('step_tick', (packet: { tick_steps: number }) => {
++    clock.step(Number(packet.tick_steps))
++  })
++  client.on('initialize_world_border', (packet: any) => {
++    border.setCenter(packet.x, packet.z)
++    const speed = lerpTime(packet.speed)
++    if (speed > 0) border.lerpSizeBetween(packet.oldDiameter, packet.newDiameter, speed)
++    else border.setSize(packet.newDiameter)
++    border.absoluteMaxSize = packet.portalTeleportBoundary
++    border.warningBlocks = packet.warningBlocks
++    border.warningTime = packet.warningTime
++  })
++  client.on('world_border_center', (packet: any) => border.setCenter(packet.x, packet.z))
++  client.on('world_border_lerp_size', (packet: any) => border.lerpSizeBetween(packet.oldDiameter, packet.newDiameter, lerpTime(packet.speed)))
++  client.on('world_border_size', (packet: any) => border.setSize(packet.diameter))
++  client.on('world_border_warning_delay', (packet: any) => {
++    border.warningTime = packet.warningTime
++  })
++  client.on('world_border_warning_reach', (packet: any) => {
++    border.warningBlocks = packet.warningBlocks
++  })
++  // (before 1.17 one packet, its action a number; its "radius" fields are diameters)
++  client.on('world_border', (packet: any) => {
++    const action = typeof packet.action === 'number' ? LEGACY_ACTIONS[packet.action] : packet.action
++    switch (action) {
++      case 'set_size': border.setSize(packet.radius); break
++      case 'lerp_size': border.lerpSizeBetween(packet.old_radius, packet.new_radius, lerpTime(packet.speed)); break
++      case 'set_center': border.setCenter(packet.x, packet.z); break
++      case 'initialize':
++        border.setCenter(packet.x, packet.z)
++        if (lerpTime(packet.speed) > 0) border.lerpSizeBetween(packet.old_radius, packet.new_radius, lerpTime(packet.speed))
++        else border.setSize(packet.new_radius)
++        border.absoluteMaxSize = packet.portalBoundary
++        border.warningTime = packet.warning_time
++        border.warningBlocks = packet.warning_blocks
++        break
++      case 'set_warning_time': border.warningTime = packet.warning_time; break
++      case 'set_warning_blocks': border.warningBlocks = packet.warning_blocks; break
++    }
++  })
++
++  // the physics: the border's shape while the player is inside and close to it (mineflayer's physics world, read by
++  // the patched physics-util's collide and noCollision)
++  const { physicsWorld } = bot as any
++  if (physicsWorld) {
++    physicsWorld.getBorderCollisions = (x: number, z: number, box: Box) => {
++      return border.isInsideCloseToBorder(x, z, box) ? border.collisionBoxes() : []
++    }
++  }
++  Object.defineProperty(bot, 'worldBorder', { configurable: true, get: () => border })
++
++  // the frame: the wall's bounds and colour, the vignette's warning (from the camera's entity: the player)
++  const view: WorldBorderView = ref({ minX: 0, maxX: 0, minZ: 0, maxZ: 0, status: 'stationary' })
++  const publish = () => {
++    if (bot !== (window as any).bot || !bot.entity?.position) return
++    const reactive = appViewer.playerState?.reactive
++    if (!reactive) return
++    Object.assign(view, border.bounds())
++    view.status = border.getStatus()
++    if (reactive.worldBorder !== view) reactive.worldBorder = view
++    const { x, z } = bot.entity.position
++    const warning = border.warningFactor(x, z)
++    if (Math.abs(reactive.borderWarning - warning) > 1e-4 || (warning === 0 && reactive.borderWarning !== 0)) {
++      reactive.borderWarning = warning
++    }
++  }
++  beforeRenderFrame.push(publish)
++  bot.once('end', () => {
++    const index = beforeRenderFrame.indexOf(publish)
++    if (index !== -1) beforeRenderFrame.splice(index, 1)
++    // (no border, no warning left over for whatever the renderer draws next)
++    const reactive = appViewer.playerState?.reactive
++    if (reactive?.worldBorder === view) {
++      reactive.worldBorder = undefined
++      reactive.borderWarning = 0
++    }
++  })
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  // (once mineflayer's plugins are in — its registry, its physics world —, before the server's first play packet)
++  const created = bot
++  let watching = false
++  const start = () => {
++    if (watching) return
++    watching = true
++    watchWorldBorder(created)
++  }
++  created.once('inject_allowed', start)
++  const state = created._client?.state
++  if (state && state !== states.HANDSHAKING) start()
++})

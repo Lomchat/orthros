@@ -1,0 +1,1761 @@
+diff --git a/src/particles/index.ts b/src/particles/index.ts
+index 3d7f51a..0f46e91 100644
+--- a/src/particles/index.ts
++++ b/src/particles/index.ts
+@@ -226,13 +226,20 @@ export const packetParticle = (packet: any): { type: string, data?: any } | unde
+ 
+ const particleStatus = () => (options.particles === 'decreased' || options.particles === 'minimal' ? options.particles : 'all')
+ 
++/** the drips' landing sounds: the soundscape's (sounds/blockAmbientSounds.ts draws the same blocks' drips and plays them
++ * where they land), not played a second time for a drip particle that lands */
++const SOUNDSCAPE_DRIP_SOUNDS = new Set(['block.beehive.drip', 'block.pointed_dripstone.drip_water', 'block.pointed_dripstone.drip_lava'])
++
+ subscribeKey(miscUiState, 'gameLoaded', () => {
+   if (!miscUiState.gameLoaded || !bot) return
+   const world = createParticleWorld()
+   applyOptions = (methods) => methods.setParticleOptions({
+     status: particleStatus(),
+     world,
+-    sound: (name: string, x: number, y: number, z: number, volume: number, pitch: number) => playLocalSound(name, x, y, z, volume, pitch, name.startsWith('entity.firework_rocket.')),
++    sound (name: string, x: number, y: number, z: number, volume: number, pitch: number) {
++      if (SOUNDSCAPE_DRIP_SOUNDS.has(name)) return
++      playLocalSound(name, x, y, z, volume, pitch, name.startsWith('entity.firework_rocket.'))
++    },
+   })
+   appliedTo = undefined
+   particleRenderer()
+diff --git a/src/sounds/ambientSettings.test.ts b/src/sounds/ambientSettings.test.ts
+new file mode 100644
+index 0000000..33543db
+--- /dev/null
++++ b/src/sounds/ambientSettings.test.ts
+@@ -0,0 +1,42 @@
++import { describe, expect, it } from 'vitest'
++import { ambientSoundsOf, Moodiness, NO_AMBIENT_SOUNDS, parseAmbientSoundsAttribute } from './ambientSettings'
++
++const caveMood = { sound: 'ambient.cave', tickDelay: 6000, blockSearchExtent: 8, offset: 2 }
++
++describe('ambient sounds of a place', () => {
++  it('layers the biome, its dimension and the game defaults as vanilla does', () => {
++    // 26.x: a Nether biome's attribute (additions as one object, a sound as { sound_id })
++    const crimson = { name: 'crimson_forest', attributes: { 'minecraft:audio/ambient_sounds': {
++      loop: 'minecraft:ambient.crimson_forest.loop',
++      mood: { sound: { sound_id: 'minecraft:ambient.crimson_forest.mood' }, tick_delay: 6000, block_search_extent: 8, offset: 2 },
++      additions: { sound: 'minecraft:ambient.crimson_forest.additions', tick_chance: 0.0111 }
++    } } }
++    expect(ambientSoundsOf(crimson, 'the_nether', NO_AMBIENT_SOUNDS, false)).toEqual({
++      loop: 'ambient.crimson_forest.loop',
++      mood: { ...caveMood, sound: 'ambient.crimson_forest.mood' },
++      additions: [{ sound: 'ambient.crimson_forest.additions', tickChance: 0.0111 }]
++    })
++    // 26.x: an Overworld biome has none of its own: its dimension type's cave mood; a Nether one without: nothing
++    const overworld = parseAmbientSoundsAttribute({ mood: { sound: 'minecraft:ambient.cave', tick_delay: 6000, block_search_extent: 8, offset: 2 } })
++    expect(ambientSoundsOf({ name: 'plains', effects: { water_color: 1 } }, 'overworld', overworld, false)).toEqual({ loop: undefined, mood: caveMood, additions: [] })
++    expect(ambientSoundsOf({ name: 'custom', attributes: {} }, 'the_nether', NO_AMBIENT_SOUNDS, false)).toBe(NO_AMBIENT_SOUNDS)
++    // before 1.21.11: the biome's effects decide
++    expect(ambientSoundsOf({ name: 'plains', effects: { mood_sound: { sound: 'minecraft:ambient.cave', tick_delay: 6000, block_search_extent: 8, offset: 2 } } }, 'overworld', undefined, true))
++      .toEqual({ loop: undefined, mood: caveMood, additions: [] })
++    // no data from the server: the game's own values
++    expect(ambientSoundsOf({ name: 'basalt_deltas' }, 'the_nether', undefined, false).loop).toBe('ambient.basalt_deltas.loop')
++    expect(ambientSoundsOf({ name: 'desert' }, 'overworld', undefined, false).mood).toEqual(caveMood)
++  })
++
++  it('plays the mood sound only after 5 minutes of darkness', () => {
++    const run = (sky: number, block: number, ticks: number) => {
++      const mood = new Moodiness()
++      for (let tick = 1; tick <= ticks; tick++) if (mood.step(caveMood, sky, block)) return tick
++      return undefined
++    }
++    // (as the game's floats: the 6001st tick)
++    expect(run(0, 0, 10_000)).toBe(6001)
++    expect(run(15, 0, 20_000)).toBeUndefined()
++    expect(run(0, 1, 20_000)).toBeUndefined()
++  })
++})
+diff --git a/src/sounds/ambientSettings.ts b/src/sounds/ambientSettings.ts
+new file mode 100644
+index 0000000..ac941de
+--- /dev/null
++++ b/src/sounds/ambientSettings.ts
+@@ -0,0 +1,100 @@
++import type { Vec3 } from 'vec3'
++
++/**
++ * The ambient sound settings of a place (vanilla's AmbientSounds: a loop, a mood sound, additions) as servers give them,
++ * and vanilla's moodiness. Pure: ambientSounds.ts plays them.
++ */
++
++export type PlaySound = (key: string, position?: Vec3, volume?: number, pitch?: number) => unknown
++
++export interface MoodSettings { sound: string, tickDelay: number, blockSearchExtent: number, offset: number }
++export interface AdditionsSettings { sound: string, tickChance: number }
++export interface AmbientSoundSettings { loop?: string, mood?: MoodSettings, additions: AdditionsSettings[] }
++
++export const NO_AMBIENT_SOUNDS: AmbientSoundSettings = { additions: [] }
++/** vanilla's AmbientMoodSettings.LEGACY_CAVE_SETTINGS (the Overworld's and the End's) */
++const CAVE_MOOD: MoodSettings = { sound: 'ambient.cave', tickDelay: 6000, blockSearchExtent: 8, offset: 2 }
++const NETHER_BIOMES = new Set(['nether_wastes', 'soul_sand_valley', 'crimson_forest', 'warped_forest', 'basalt_deltas'])
++export const AMBIENT_SOUNDS_ATTRIBUTE = 'minecraft:audio/ambient_sounds'
++export const stripNamespace = (name: string) => name.replace(/^minecraft:/, '')
++/** a sound event as the data gives it: its name, or { sound_id, range } */
++const soundEventName = (event: unknown): string | undefined => {
++  if (typeof event === 'string') return stripNamespace(event)
++  const id = (event as any)?.sound_id
++  return typeof id === 'string' ? stripNamespace(id) : undefined
++}
++const parseMood = (mood: any): MoodSettings | undefined => {
++  const sound = soundEventName(mood?.sound)
++  if (!sound) return undefined
++  return {
++    sound,
++    tickDelay: Number(mood.tick_delay ?? CAVE_MOOD.tickDelay),
++    blockSearchExtent: Number(mood.block_search_extent ?? CAVE_MOOD.blockSearchExtent),
++    offset: Number(mood.offset ?? CAVE_MOOD.offset)
++  }
++}
++const parseAdditions = (additions: any): AdditionsSettings | undefined => {
++  const sound = soundEventName(additions?.sound)
++  return sound ? { sound, tickChance: Number(additions.tick_chance ?? 0) } : undefined
++}
++const isAdditions = (a: AdditionsSettings | undefined): a is AdditionsSettings => !!a
++
++/** 26.x: the audio/ambient_sounds environment attribute { loop, mood, additions (one, or a list) } */
++export const parseAmbientSoundsAttribute = (value: any): AmbientSoundSettings => ({
++  loop: soundEventName(value?.loop),
++  mood: value?.mood ? parseMood(value.mood) : undefined,
++  additions: (Array.isArray(value?.additions) ? value.additions : value?.additions ? [value.additions] : []).map(parseAdditions).filter(isAdditions)
++})
++
++/** before 1.21.11: the biome's effects { ambient_sound, mood_sound, additions_sound } */
++export const parseBiomeEffects = (effects: any): AmbientSoundSettings => ({
++  loop: soundEventName(effects?.ambient_sound),
++  mood: effects?.mood_sound ? parseMood(effects.mood_sound) : undefined,
++  additions: [parseAdditions(effects?.additions_sound)].filter(isAdditions)
++})
++
++/** The game's own values (26.1's data) for a server that sent no registry data the client can read */
++export const defaultAmbientSounds = (biomeName: string | undefined, dimension: string | undefined): AmbientSoundSettings => {
++  if (biomeName && NETHER_BIOMES.has(biomeName)) {
++    return {
++      loop: `ambient.${biomeName}.loop`,
++      mood: { ...CAVE_MOOD, sound: `ambient.${biomeName}.mood` },
++      additions: [{ sound: `ambient.${biomeName}.additions`, tickChance: 0.0111 }]
++    }
++  }
++  if (dimension === 'the_nether') return NO_AMBIENT_SOUNDS
++  return { mood: CAVE_MOOD, additions: [] }
++}
++
++/**
++ * A biome's ambient sounds, layered as the game does: the biome's own (26.x its attribute; before 1.21.11 its effects,
++ * which every biome has), else its dimension type's (26.x: the Overworld's and the End's cave mood, none in the Nether),
++ * else the game's values.
++ */
++export const ambientSoundsOf = (biome: any, dimension: string | undefined, dimensionSettings: AmbientSoundSettings | undefined, legacyEffects: boolean): AmbientSoundSettings => {
++  const attribute = biome?.attributes?.[AMBIENT_SOUNDS_ATTRIBUTE]
++  if (attribute) return parseAmbientSoundsAttribute(attribute)
++  if (legacyEffects && biome?.effects && typeof biome.effects === 'object') return parseBiomeEffects(biome.effects)
++  if (dimensionSettings) return dimensionSettings
++  return defaultAmbientSounds(typeof biome?.name === 'string' ? stripNamespace(biome.name) : undefined, dimension)
++}
++
++/**
++ * Vanilla's moodiness: each tick a block near the player's eyes is drawn; daylight on it lowers the mood, darkness raises
++ * it by 1/tick_delay (1 lit by block light holds it, more lowers it). At 1 the mood sound plays and it starts over.
++ */
++export class Moodiness {
++  value = 0
++
++  /** one tick, with the drawn block's sky and block light: true when the mood sound plays */
++  step (mood: MoodSettings, skyLight: number, blockLight: number): boolean {
++    if (skyLight > 0) this.value -= skyLight / 15 * 0.001
++    else this.value -= (blockLight - 1) / mood.tickDelay
++    if (this.value >= 1) {
++      this.value = 0
++      return true
++    }
++    this.value = Math.max(this.value, 0)
++    return false
++  }
++}
+diff --git a/src/sounds/ambientSounds.ts b/src/sounds/ambientSounds.ts
+new file mode 100644
+index 0000000..cb1f5b7
+--- /dev/null
++++ b/src/sounds/ambientSounds.ts
+@@ -0,0 +1,269 @@
++import * as nbt from 'prismarine-nbt'
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import type { SoundLoop, SoundLoops } from './soundLoops'
++import { AMBIENT_SOUNDS_ATTRIBUTE, ambientSoundsOf, Moodiness, NO_AMBIENT_SOUNDS, parseAmbientSoundsAttribute, stripNamespace, type AmbientSoundSettings, type PlaySound } from './ambientSettings'
++
++export type { PlaySound } from './ambientSettings'
++
++/**
++ * The game's ambient soundscape around the player, as vanilla's client plays it (LocalPlayer's ambient sound handlers):
++ * - the biome's ambience (BiomeAmbientSoundsHandler): its loop, faded in and out over 2 s when it changes (the Nether's
++ *   biomes), its additions drawn every tick, its mood sound — the cave sounds — after a while in the dark;
++ * - underwater (UnderwaterAmbientSoundHandler and its instances): the loop while the camera is in water, its rare
++ *   additions;
++ * - bubble columns (BubbleColumnAmbientSoundHandler): the sound of entering one.
++ * The biome's settings come from the server's registries (26.x: the audio/ambient_sounds environment attribute of the
++ * biome, else of the dimension type; before: the biome's effects), else from the game's own values.
++ */
++
++/** vanilla's loop cross-fade (LOOP_SOUND_CROSS_FADE_TIME, and the underwater loop's) */
++const FADE_TICKS = 40
++
++interface DimensionInfo { ambient?: AmbientSoundSettings, hasSkyLight?: boolean, attributes?: Record<string, any> }
++/** the dimension types the server described (26.x registry data, before the world: kept from the bot's creation) */
++const dimensionTypes = new Map<string, DimensionInfo>()
++
++customEvents.on('mineflayerBotCreated', () => {
++  dimensionTypes.clear()
++  ;(bot._client as any).on('registry_data', (packet: any) => {
++    if (typeof packet?.id !== 'string' || stripNamespace(packet.id) !== 'dimension_type' || !Array.isArray(packet.entries)) return
++    for (const entry of packet.entries) {
++      if (!entry?.value || typeof entry.key !== 'string') continue
++      try {
++        const element = nbt.simplify(entry.value)
++        const attributes = element?.attributes
++        dimensionTypes.set(stripNamespace(entry.key), {
++          // (a dimension type with attributes and none of these: no ambient sounds there)
++          ambient: attributes ? (attributes[AMBIENT_SOUNDS_ATTRIBUTE] ? parseAmbientSoundsAttribute(attributes[AMBIENT_SOUNDS_ATTRIBUTE]) : NO_AMBIENT_SOUNDS) : undefined,
++          hasSkyLight: typeof element?.has_skylight === 'number' || typeof element?.has_skylight === 'boolean' ? !!element.has_skylight : undefined,
++          attributes
++        })
++      } catch (err) {
++        console.warn('Dimension type not read for its ambient sounds:', entry.key, err)
++      }
++    }
++  })
++})
++
++/** What the server said of the dimension type the player is in (26.x), if anything */
++export const currentDimensionInfo = (): DimensionInfo | undefined => dimensionTypes.get(stripNamespace(bot.game?.dimension ?? ''))
++
++/** Whether the player's dimension has sky light (the Overworld's types: its data, else by name) */
++export const dimensionHasSkyLight = () => {
++  const known = currentDimensionInfo()?.hasSkyLight
++  if (known !== undefined) return known
++  const dimension = stripNamespace(bot.game?.dimension ?? 'overworld')
++  return dimension !== 'the_nether' && dimension !== 'the_end'
++}
++
++const randomInt = (bound: number) => Math.floor(Math.random() * bound)
++const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max)
++
++interface Fading { loop: SoundLoop, fade: number, direction: number }
++
++export class AmbientSounds {
++  private readonly mood = new Moodiness()
++  /** the biome loop now (null: none) — undefined: not looked at yet */
++  private previousLoop: string | null | undefined
++  private readonly biomeLoops = new Map<string, Fading>()
++  private readonly underwaterLoops: Fading[] = []
++  private readonly underwaterAdditions: SoundLoop[] = []
++  private wasInBubbleColumn = false
++  private firstTick = true
++  private readonly settingsCache = new Map<number, AmbientSoundSettings>()
++  private settingsFor: unknown
++  private settingsDimension = ''
++  private readonly legacyEffects: boolean
++
++  constructor (private readonly loops: SoundLoops, private readonly play: PlaySound, private readonly isBubbleColumn: (x: number, y: number, z: number) => boolean | undefined) {
++    this.legacyEffects = versionToNumber(bot.version) < versionToNumber('1.21.11')
++  }
++
++  get moodiness () {
++    return this.mood.value
++  }
++
++  /** Camera going under water: vanilla's underwater loop starts (a new one each time) */
++  enterWater () {
++    if (bot.game?.gameMode === 'spectator') return
++    this.underwaterLoops.push({ loop: this.loops.start('ambient.underwater.loop', { relative: true, category: 'ambient', volume: 0 }), fade: 0, direction: 1 })
++  }
++
++  /** A new player (respawn, another dimension): its handlers start over */
++  reset () {
++    for (const fading of [...this.biomeLoops.values(), ...this.underwaterLoops]) fading.loop.stop()
++    for (const sound of this.underwaterAdditions) sound.stop()
++    this.biomeLoops.clear()
++    this.underwaterLoops.length = 0
++    this.underwaterAdditions.length = 0
++    this.previousLoop = undefined
++    this.mood.value = 0
++    this.wasInBubbleColumn = false
++    this.firstTick = true
++    this.settingsCache.clear()
++  }
++
++  tick () {
++    const position = bot.entity?.position
++    if (!position) return
++    this.tickUnderwater()
++    this.tickBubbleColumn(position)
++    this.tickBiome(position)
++  }
++
++  private tickUnderwater () {
++    const underwater = !!appViewer.playerState.reactive.inWater
++    for (let i = this.underwaterLoops.length - 1; i >= 0; i--) {
++      const fading = this.underwaterLoops[i]
++      if (fading.fade < 0 || fading.loop.stopped) {
++        fading.loop.stop()
++        this.underwaterLoops.splice(i, 1)
++        continue
++      }
++      fading.fade = Math.min(fading.fade + (underwater ? 1 : -2), FADE_TICKS)
++      fading.loop.volume = clamp(fading.fade / FADE_TICKS, 0, 1)
++    }
++    // (its rare sounds stop as soon as the camera is out of the water)
++    for (let i = this.underwaterAdditions.length - 1; i >= 0; i--) {
++      const sound = this.underwaterAdditions[i]
++      if (!underwater || sound.stopped) {
++        sound.stop()
++        this.underwaterAdditions.splice(i, 1)
++      }
++    }
++    if (!underwater) return
++    const draw = Math.random()
++    const key = draw < 0.0001 ? 'ambient.underwater.loop.additions.ultra_rare'
++      : draw < 0.001 ? 'ambient.underwater.loop.additions.rare'
++        : draw < 0.01 ? 'ambient.underwater.loop.additions' : undefined
++    if (key) this.underwaterAdditions.push(this.loops.start(key, { relative: true, once: true, category: 'ambient' }))
++  }
++
++  private tickBubbleColumn (position: Vec3) {
++    // (the player's box, 0.4 shorter at each end)
++    const half = (bot.entity.width ?? 0.6) / 2 - 1e-6
++    const height = bot.entity.height ?? 1.8
++    const minY = Math.floor(position.y + 0.4 + 1e-6)
++    const maxY = Math.floor(position.y + height - 0.4 - 1e-6)
++    let drag: boolean | undefined
++    // (in the game's order: x first, then y, then z — the first column found decides)
++    for (let z = Math.floor(position.z - half); z <= Math.floor(position.z + half) && drag === undefined; z++) {
++      for (let y = minY; y <= maxY && drag === undefined; y++) {
++        for (let x = Math.floor(position.x - half); x <= Math.floor(position.x + half) && drag === undefined; x++) {
++          drag = this.isBubbleColumn(x, y, z)
++        }
++      }
++    }
++    if (drag === undefined) {
++      this.wasInBubbleColumn = false
++    } else {
++      if (!this.wasInBubbleColumn && !this.firstTick && bot.game?.gameMode !== 'spectator') {
++        this.play(drag ? 'block.bubble_column.whirlpool_inside' : 'block.bubble_column.upwards_inside', position.clone(), 1, 1)
++      }
++      this.wasInBubbleColumn = true
++    }
++    this.firstTick = false
++  }
++
++  private settingsAt (position: Vec3): AmbientSoundSettings {
++    const dimensionName = stripNamespace(bot.game?.dimension ?? '')
++    const dimension = dimensionTypes.get(dimensionName)
++    const biomes = bot.registry?.biomes
++    // (per biome id, for these registries in this dimension)
++    if (this.settingsFor !== biomes || this.settingsDimension !== dimensionName) {
++      this.settingsCache.clear()
++      this.settingsFor = biomes
++      this.settingsDimension = dimensionName
++    }
++    const biomeId: number = bot.world.getBiome(position) ?? 0
++    let settings = this.settingsCache.get(biomeId)
++    if (!settings) {
++      settings = ambientSoundsOf(biomes?.[biomeId], dimensionName, dimension?.ambient, this.legacyEffects)
++      this.settingsCache.set(biomeId, settings)
++    }
++    return settings
++  }
++
++  private tickBiome (position: Vec3) {
++    const settings = this.settingsAt(position)
++    const loopKey = settings.loop ?? null
++    if (loopKey !== this.previousLoop) {
++      this.previousLoop = loopKey
++      for (const fading of this.biomeLoops.values()) {
++        fading.fade = Math.min(fading.fade, FADE_TICKS)
++        fading.direction = -1
++      }
++      if (loopKey) {
++        let fading = this.biomeLoops.get(loopKey)
++        if (!fading || fading.loop.stopped) {
++          fading = { loop: this.loops.start(loopKey, { relative: true, category: 'ambient', volume: 0 }), fade: 0, direction: 1 }
++          this.biomeLoops.set(loopKey, fading)
++        }
++        fading.fade = Math.max(0, fading.fade)
++        fading.direction = 1
++      }
++    }
++    // (vanilla's LoopSoundInstance ticks)
++    for (const [key, fading] of this.biomeLoops) {
++      if (fading.loop.stopped || fading.fade < 0) {
++        fading.loop.stop()
++        this.biomeLoops.delete(key)
++        continue
++      }
++      fading.fade += fading.direction
++      fading.loop.volume = clamp(fading.fade / FADE_TICKS, 0, 1)
++    }
++
++    for (const additions of settings.additions) {
++      if (Math.random() < additions.tickChance) void this.play(additions.sound)
++    }
++
++    const { mood } = settings
++    if (!mood) return
++    const eyeY = position.y + (appViewer.playerState.reactive.eyeHeight ?? 1.62)
++    const span = mood.blockSearchExtent * 2 + 1
++    const x = Math.floor(position.x + randomInt(span) - mood.blockSearchExtent)
++    const y = Math.floor(eyeY + randomInt(span) - mood.blockSearchExtent)
++    const z = Math.floor(position.z + randomInt(span) - mood.blockSearchExtent)
++    const { sky, block } = lightAt(x, y, z)
++    if (!this.mood.step(mood, sky, block)) return
++    const dx = x + 0.5 - position.x
++    const dy = y + 0.5 - eyeY
++    const dz = z + 0.5 - position.z
++    const distance = Math.hypot(dx, dy, dz) || 1
++    const sourceDistance = distance + mood.offset
++    void this.play(mood.sound, new Vec3(
++      position.x + dx / distance * sourceDistance,
++      eyeY + dy / distance * sourceDistance,
++      position.z + dz / distance * sourceDistance
++    ))
++  }
++
++  /** The sounds' state, for the debug screen and checks */
++  debugInfo () {
++    return {
++      moodiness: this.mood.value,
++      biomeLoop: this.previousLoop ?? null,
++      biomeLoops: [...this.biomeLoops.entries()].map(([key, f]) => ({ key, fade: f.fade })),
++      underwaterLoops: this.underwaterLoops.map(f => f.fade)
++    }
++  }
++}
++
++/**
++ * The sky and block light of a block as the client knows it (above the world: the sky's, below: none): the renderer's
++ * light — its client light engine relights the blocks that change, as vanilla's client does (the server sends light
++ * only for the chunks at the edge of the view: mineflayer's copy of it goes stale where blocks changed) —, else the
++ * server's.
++ */
++const lightAt = (x: number, y: number, z: number) => {
++  const minY: number = (bot.game as any)?.minY ?? 0
++  const height: number = (bot.game as any)?.height ?? 256
++  if (y >= minY + height) return { sky: dimensionHasSkyLight() ? 15 : 0, block: 0 }
++  if (y < minY) return { sky: 0, block: 0 }
++  const rendered = (window as any).world?.rendererLightCache?.getRawLight?.(x, y, z)
++  if (rendered) return rendered as { sky: number, block: number }
++  const pos = new Vec3(x, y, z)
++  return { sky: bot.world.getSkyLight(pos) ?? 0, block: bot.world.getBlockLight(pos) ?? 0 }
++}
+diff --git a/src/sounds/blockAmbientSounds.ts b/src/sounds/blockAmbientSounds.ts
+new file mode 100644
+index 0000000..03e6e20
+--- /dev/null
++++ b/src/sounds/blockAmbientSounds.ts
+@@ -0,0 +1,541 @@
++import { Vec3 } from 'vec3'
++import type { PlaySound } from './ambientSounds'
++import { currentDimensionInfo } from './ambientSounds'
++
++/**
++ * The sounds blocks make by themselves near the player, as vanilla's client draws them (ClientLevel.animateTick): every
++ * tick 667 blocks within 16 and 667 within 32 (a triangular draw around the player), each one's animateTick — fire,
++ * lava, flowing water, portals, lit furnaces, campfires and candles, charged respawn anchors, bubble columns, the
++ * desert's sand and dry plants, firefly bushes at night, the pale garden's blocks, dried ghasts —, the drips of pointed
++ * dripstone and full beehives heard where they land, and the client-ticked block entities (trial spawners, vaults).
++ * A block's state is read from the chunk directly; a table per state id says which ones do anything, so the 1334
++ * draws a tick cost little.
++ */
++
++const SAMPLES_PER_TICK = 667
++
++const K_FIRE = 1
++const K_LAVA = 2
++const K_FLOWING_WATER = 3
++const K_PORTAL = 4
++const K_FURNACE = 5
++const K_BLAST_FURNACE = 6
++const K_SMOKER = 7
++const K_CAMPFIRE = 8
++const K_CANDLE = 9
++const K_CANDLE_CAKE = 10
++const K_RESPAWN_ANCHOR = 11
++const K_BUBBLE_UP = 12
++const K_BUBBLE_DOWN = 13
++const K_SAND = 14
++const K_DEAD_BUSH = 15
++const K_DRY_GRASS = 16
++const K_FIREFLY_BUSH = 17
++const K_EYEBLOSSOM = 18
++const K_HANGING_MOSS = 19
++const K_CREAKING_HEART = 20
++const K_DRIED_GHAST = 21
++const K_DRIED_GHAST_WATER = 22
++const K_STALACTITE_TIP = 23
++const K_FULL_BEEHIVE = 24
++
++// flags of a state (vanilla's checks and block tags around a block)
++const F_AIR = 1 // isAir(): air, cave air, void air
++const F_PLAIN_AIR = 1 << 1 // Blocks.AIR itself
++const F_SAND_TRIGGER = 1 << 2 // #triggers_ambient_desert_sand_block_sounds
++const F_DRY_VEGETATION_TRIGGER = 1 << 3 // #triggers_ambient_desert_dry_vegetation_block_sounds
++const F_RED_SAND_OR_TERRACOTTA = 1 << 4
++const F_PALE_OAK_LOG = 1 << 5 // #pale_oak_logs
++const F_PALE_OAK_LEAVES = 1 << 6
++const F_PALE_MOSS = 1 << 7
++const F_SOUL_GROUND = 1 << 8 // #triggers_ambient_dried_ghast_block_sounds
++const F_STALACTITE = 1 << 9 // pointed dripstone pointing down
++const F_MUD = 1 << 10
++const F_WATER = 1 << 11 // water as a fluid (waterlogged, water plants, bubble columns)
++const F_LAVA = 1 << 12
++const F_SOLID = 1 << 13 // a collision box (vanilla's blocksMotion, roughly)
++const F_LEAVES = 1 << 14
++
++/** the candles' flames (vanilla's CandleBlock offsets, per candle count) */
++const CANDLE_FLAMES: Array<Array<[number, number, number]>> = [
++  [],
++  [[8, 8, 8]],
++  [[6, 7, 8], [10, 8, 7]],
++  [[8, 5, 10], [6, 7, 8], [9, 8, 7]],
++  [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]
++].map(flames => flames.map(([x, y, z]) => [x / 16, y / 16, z / 16] as [number, number, number]))
++
++const TERRACOTTA = /^(\w+_)?terracotta$/
++const randomInt = (bound: number) => Math.floor(Math.random() * bound)
++
++/** Each state id of a block with its properties (before 1.13: id·16 + metadata, the metadata as `level`) */
++const forEachState = (block: any, callback: (stateId: number, props: Record<string, any>) => void) => {
++  if (block.minStateId === undefined || !Array.isArray(block.states)) {
++    for (let meta = 0; meta < 16; meta++) callback(block.id * 16 + meta, { level: meta })
++    return
++  }
++  for (let stateId = block.minStateId; stateId <= block.maxStateId; stateId++) {
++    let data = stateId - block.minStateId
++    const props: Record<string, any> = {}
++    for (let i = block.states.length - 1; i >= 0; i--) {
++      const prop = block.states[i]
++      const index = data % prop.num_values
++      data = Math.floor(data / prop.num_values)
++      props[prop.name] = prop.type === 'bool' ? index === 0 : prop.type === 'int' ? Number(prop.values?.[index] ?? index) : prop.values?.[index]
++    }
++    callback(stateId, props)
++  }
++}
++
++interface Scheduled { at: number, key: string, x: number, y: number, z: number, volume: number, pitch: number }
++
++export class BlockAmbientSounds {
++  private readonly kinds: Uint8Array
++  /** a state's number: candles, a fluid's level */
++  private readonly values: Uint8Array
++  private readonly flags: Uint16Array
++  private readonly bubbleColumnDrag = new Map<number, boolean>()
++  private readonly trialSpawners = new Map<number, { ominous: boolean, spawning: boolean }>()
++  private readonly vaults = new Map<number, boolean>()
++  // chunk columns read this tick (9×9 around the player)
++  private readonly columns: any[] = Array.from({ length: 81 })
++  private readonly columnTicks = new Int32Array(81).fill(-1)
++  private baseCx = 0
++  private baseCz = 0
++  private readonly pos = { x: 0, y: 0, z: 0 }
++  private minY = 0
++  private maxY = 256
++  private tickCount = 0
++  private readonly scheduled: Scheduled[] = []
++  private blockEntities: Array<{ x: number, y: number, z: number }> = []
++
++  constructor (private readonly play: PlaySound) {
++    const blocks: any[] = bot.registry.blocksArray ?? Object.values(bot.registry.blocks)
++    let maxState = 0
++    for (const block of blocks) {
++      maxState = Math.max(maxState, block.maxStateId ?? block.id * 16 + 15)
++    }
++    this.kinds = new Uint8Array(maxState + 1)
++    this.values = new Uint8Array(maxState + 1)
++    this.flags = new Uint16Array(maxState + 1)
++    for (const block of blocks) this.describe(block)
++  }
++
++  private describe (block: any) {
++    const { name } = block
++    let flags = 0
++    if (name === 'air' || name === 'cave_air' || name === 'void_air') flags |= F_AIR
++    if (name === 'air') flags |= F_PLAIN_AIR
++    if (name === 'sand' || name === 'red_sand') flags |= F_SAND_TRIGGER | F_DRY_VEGETATION_TRIGGER
++    if (TERRACOTTA.test(name) && !name.includes('glazed')) flags |= F_DRY_VEGETATION_TRIGGER | F_RED_SAND_OR_TERRACOTTA
++    if (name === 'red_sand') flags |= F_RED_SAND_OR_TERRACOTTA
++    if (['pale_oak_log', 'pale_oak_wood', 'stripped_pale_oak_log', 'stripped_pale_oak_wood'].includes(name)) flags |= F_PALE_OAK_LOG
++    if (name === 'pale_oak_leaves') flags |= F_PALE_OAK_LEAVES
++    if (name === 'pale_moss_block') flags |= F_PALE_MOSS
++    if (name === 'soul_sand' || name === 'soul_soil') flags |= F_SOUL_GROUND
++    if (name === 'mud') flags |= F_MUD
++    if (name.endsWith('leaves')) flags |= F_LEAVES
++    if (['water', 'flowing_water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'].includes(name)) flags |= F_WATER
++    if (name === 'lava' || name === 'flowing_lava') flags |= F_LAVA
++    if (block.boundingBox === 'block') flags |= F_SOLID
++
++    forEachState(block, (stateId, props) => {
++      let f = flags
++      if (props.waterlogged === true) f |= F_WATER
++      if (name === 'pointed_dripstone' && props.vertical_direction === 'down') f |= F_STALACTITE
++      this.flags[stateId] = f
++      const kind = this.kindOf(name, props)
++      if (kind) {
++        this.kinds[stateId] = kind
++        this.values[stateId] = kind === K_CANDLE ? Number(props.candles ?? 1) : Number(props.level ?? 0)
++      }
++      if (name === 'bubble_column') this.bubbleColumnDrag.set(stateId, props.drag === true)
++      if (name === 'trial_spawner') this.trialSpawners.set(stateId, { ominous: props.ominous === true, spawning: props.trial_spawner_state === 'waiting_for_players' || props.trial_spawner_state === 'active' })
++      if (name === 'vault') this.vaults.set(stateId, props.vault_state !== undefined && props.vault_state !== 'inactive')
++    })
++  }
++
++  private kindOf (name: string, props: Record<string, any>): number {
++    switch (name) {
++      case 'fire': case 'soul_fire': return K_FIRE
++      case 'lava': case 'flowing_lava': return K_LAVA
++      // (water that flows and does not fall: its level 1-7; a source — waterlogged blocks too — makes no sound)
++      case 'water': case 'flowing_water': return props.level >= 1 && props.level <= 7 ? K_FLOWING_WATER : 0
++      case 'nether_portal': case 'portal': return K_PORTAL
++      case 'furnace': return props.lit === true ? K_FURNACE : 0
++      case 'lit_furnace': return K_FURNACE
++      case 'blast_furnace': return props.lit === true ? K_BLAST_FURNACE : 0
++      case 'smoker': return props.lit === true ? K_SMOKER : 0
++      case 'campfire': case 'soul_campfire': return props.lit === true ? K_CAMPFIRE : 0
++      case 'respawn_anchor': return Number(props.charges) > 0 ? K_RESPAWN_ANCHOR : 0
++      case 'bubble_column': return props.drag === true ? K_BUBBLE_DOWN : K_BUBBLE_UP
++      case 'sand': case 'red_sand': return K_SAND
++      case 'dead_bush': return K_DEAD_BUSH
++      case 'short_dry_grass': case 'tall_dry_grass': return K_DRY_GRASS
++      case 'firefly_bush': return K_FIREFLY_BUSH
++      case 'open_eyeblossom': return K_EYEBLOSSOM
++      case 'pale_hanging_moss': return K_HANGING_MOSS
++      case 'creaking_heart': {
++        const state = props.creaking_heart_state ?? props.creaking
++        return state === 'uprooted' || state === 'disabled' ? 0 : K_CREAKING_HEART
++      }
++      case 'dried_ghast': return props.waterlogged === true ? K_DRIED_GHAST_WATER : K_DRIED_GHAST
++      case 'pointed_dripstone': return props.vertical_direction === 'down' && props.thickness === 'tip' && props.waterlogged !== true ? K_STALACTITE_TIP : 0
++      case 'beehive': case 'bee_nest': return Number(props.honey_level) >= 5 ? K_FULL_BEEHIVE : 0
++    }
++    if (name === 'candle' || name.endsWith('_candle')) return props.lit === true ? K_CANDLE : 0
++    if (name === 'candle_cake' || name.endsWith('_candle_cake')) return props.lit === true ? K_CANDLE_CAKE : 0
++    return 0
++  }
++
++  /** Whether a block holds water (a water block, a waterlogged one, water plants, bubble columns) */
++  isWaterAt (x: number, y: number, z: number) {
++    return this.has(x, y, z, F_WATER)
++  }
++
++  /** The bubble column at a block: its drag (whirlpool), or undefined for another block */
++  bubbleColumnAt (x: number, y: number, z: number): boolean | undefined {
++    return this.bubbleColumnDrag.get(this.stateAt(x, y, z))
++  }
++
++  tick () {
++    this.tickCount++
++    const position = bot.entity?.position
++    if (!position) return
++    this.minY = (bot.game as any)?.minY ?? 0
++    this.maxY = this.minY + ((bot.game as any)?.height ?? 256)
++    const px = Math.floor(position.x)
++    const py = Math.floor(position.y)
++    const pz = Math.floor(position.z)
++    this.baseCx = (px >> 4) - 4
++    this.baseCz = (pz >> 4) - 4
++    this.runScheduled()
++    for (let i = 0; i < SAMPLES_PER_TICK; i++) {
++      this.sample(px, py, pz, 16)
++      this.sample(px, py, pz, 32)
++    }
++    if (this.tickCount % 20 === 1) this.findBlockEntities(px, pz)
++    this.tickBlockEntities()
++  }
++
++  /** A block's state id (0 outside the world or its loaded chunks) */
++  stateAt (x: number, y: number, z: number): number {
++    if (y < this.minY || y >= this.maxY) return 0
++    const cx = (x >> 4) - this.baseCx
++    const cz = (z >> 4) - this.baseCz
++    let column
++    if (cx >= 0 && cx < 9 && cz >= 0 && cz < 9) {
++      const i = cx * 9 + cz
++      if (this.columnTicks[i] !== this.tickCount) {
++        this.columns[i] = bot.world.getColumn(x >> 4, z >> 4)
++        this.columnTicks[i] = this.tickCount
++      }
++      column = this.columns[i]
++    } else {
++      column = bot.world.getColumn(x >> 4, z >> 4)
++    }
++    if (!column) return 0
++    const { pos } = this
++    pos.x = x & 15
++    pos.y = y
++    pos.z = z & 15
++    return column.getBlockStateId(pos) ?? 0
++  }
++
++  private has (x: number, y: number, z: number, flag: number) {
++    return (this.flags[this.stateAt(x, y, z)] & flag) !== 0
++  }
++
++  private sample (px: number, py: number, pz: number, r: number) {
++    const x = px + randomInt(r) - randomInt(r)
++    const y = py + randomInt(r) - randomInt(r)
++    const z = pz + randomInt(r) - randomInt(r)
++    const state = this.stateAt(x, y, z)
++    const kind = this.kinds[state]
++    if (kind) this.animate(kind, state, x, y, z)
++  }
++
++  private sound (key: string, x: number, y: number, z: number, volume = 1, pitch = 1) {
++    void this.play(key, new Vec3(x, y, z), volume, pitch)
++  }
++
++  private animate (kind: number, state: number, x: number, y: number, z: number) {
++    const r = Math.random
++    switch (kind) {
++      case K_FIRE:
++        if (randomInt(24) === 0) this.sound('block.fire.ambient', x + 0.5, y + 0.5, z + 0.5, 1 + r(), r() * 0.7 + 0.3)
++        return
++      case K_LAVA:
++        if (!this.has(x, y + 1, z, F_AIR)) return
++        if (randomInt(100) === 0) this.sound('block.lava.pop', x + r(), y + 1, z + r(), 0.2 + r() * 0.2, 0.9 + r() * 0.15)
++        if (randomInt(200) === 0) this.sound('block.lava.ambient', x, y, z, 0.2 + r() * 0.2, 0.9 + r() * 0.15)
++        return
++      case K_FLOWING_WATER:
++        if (randomInt(64) === 0) this.sound('block.water.ambient', x + 0.5, y + 0.5, z + 0.5, r() * 0.25 + 0.75, r() + 0.5)
++        return
++      case K_PORTAL:
++        if (randomInt(100) === 0) this.sound('block.portal.ambient', x + 0.5, y + 0.5, z + 0.5, 0.5, r() * 0.4 + 0.8)
++        return
++      case K_FURNACE:
++        if (r() < 0.1) this.sound('block.furnace.fire_crackle', x + 0.5, y, z + 0.5)
++        return
++      case K_BLAST_FURNACE:
++        if (r() < 0.1) this.sound('block.blastfurnace.fire_crackle', x + 0.5, y, z + 0.5)
++        return
++      case K_SMOKER:
++        if (r() < 0.1) this.sound('block.smoker.smoke', x + 0.5, y, z + 0.5)
++        return
++      case K_CAMPFIRE:
++        if (randomInt(10) === 0) this.sound('block.campfire.crackle', x + 0.5, y + 0.5, z + 0.5, 0.5 + r(), r() * 0.7 + 0.6)
++        return
++      case K_CANDLE:
++      case K_CANDLE_CAKE: {
++        const flames = kind === K_CANDLE_CAKE ? [[0.5, 1, 0.5]] : CANDLE_FLAMES[this.values[state]] ?? []
++        for (const [fx, fy, fz] of flames) {
++          if (r() < 0.17) this.sound('block.candle.ambient', x + fx + 0.5, y + fy + 0.5, z + fz + 0.5, 1 + r(), r() * 0.7 + 0.3)
++        }
++        return
++      }
++      case K_RESPAWN_ANCHOR:
++        if (randomInt(100) === 0) this.sound('block.respawn_anchor.ambient', x + 0.5, y + 0.5, z + 0.5)
++        return
++      case K_BUBBLE_UP:
++      case K_BUBBLE_DOWN:
++        if (randomInt(200) === 0) this.sound(kind === K_BUBBLE_DOWN ? 'block.bubble_column.whirlpool_ambient' : 'block.bubble_column.upwards_ambient', x, y, z, 0.2 + r() * 0.2, 0.9 + r() * 0.15)
++        return
++      case K_SAND:
++        if (this.has(x, y + 1, z, F_PLAIN_AIR) && randomInt(2100) === 0 && this.desertAroundSand(x, y, z)) this.sound('block.sand.idle', x, y, z)
++        return
++      case K_DEAD_BUSH:
++        if (randomInt(130) !== 0) return
++        if (this.has(x, y - 1, z, F_RED_SAND_OR_TERRACOTTA) && randomInt(3) !== 0) return
++        if (this.dryVegetationGround(x, y - 1, z)) this.sound('block.deadbush.idle', x, y, z)
++        return
++      case K_DRY_GRASS:
++        // (heard at the player)
++        if (randomInt(200) === 0 && this.dryVegetationGround(x, y - 1, z)) {
++          const { position } = bot.entity
++          this.sound('block.dry_grass.ambient', position.x, position.y, position.z)
++        }
++        return
++      case K_FIREFLY_BUSH:
++        if (randomInt(30) === 0 && isOverworldNight() && this.openToSky(x, y, z)) this.sound('block.firefly_bush.idle', x + 0.5, y + 0.5, z + 0.5)
++        return
++      case K_EYEBLOSSOM:
++        if (randomInt(700) === 0 && this.has(x, y - 1, z, F_PALE_MOSS)) this.sound('block.eyeblossom.idle', x, y, z)
++        return
++      case K_HANGING_MOSS:
++        if (randomInt(500) === 0 && this.has(x, y + 1, z, F_PALE_OAK_LOG | F_PALE_OAK_LEAVES)) this.sound('block.pale_hanging_moss.idle', x, y, z)
++        return
++      case K_CREAKING_HEART:
++        if (isOverworldNight() && randomInt(16) === 0 && this.surroundedByPaleOakLogs(x, y, z)) this.sound('block.creaking_heart.idle', x, y, z)
++        return
++      case K_DRIED_GHAST:
++        if (randomInt(40) === 0 && this.has(x, y - 1, z, F_SOUL_GROUND)) this.sound('block.dried_ghast.ambient', x + 0.5, y + 0.5, z + 0.5)
++        return
++      case K_DRIED_GHAST_WATER:
++        if (randomInt(40) === 0) this.sound('block.dried_ghast.ambient_water', x + 0.5, y + 0.5, z + 0.5)
++        return
++      case K_STALACTITE_TIP:
++        this.dripFromStalactite(x, y, z)
++        return
++      case K_FULL_BEEHIVE:
++        this.dripHoney(x, y, z)
++    }
++  }
++
++  // vanilla's AmbientDesertBlockSoundsPlayer
++
++  private dryVegetationGround (x: number, y: number, z: number) {
++    return this.has(x, y, z, F_DRY_VEGETATION_TRIGGER) && this.has(x, y - 1, z, F_DRY_VEGETATION_TRIGGER)
++  }
++
++  /** sand among sand: 8 blocks away on all 4 sides, the surface (or a sand block open to the sky near the same height) is sand */
++  private desertAroundSand (x: number, y: number, z: number) {
++    let found = 0
++    let checked = 0
++    for (const [dx, dz] of [[0, -8], [0, 8], [-8, 0], [8, 0]]) {
++      if (this.columnHasDesertSand(x + dx, y, z + dz) && found++ >= 3) return true
++      checked++
++      if (4 - checked + found < 3) return false
++    }
++    return false
++  }
++
++  private columnHasDesertSand (x: number, y: number, z: number) {
++    const surface = this.surfaceY(x, z)
++    if (Math.abs(surface - y) <= 5) return this.has(x, surface + 1, z, F_AIR) && this.has(x, surface, z, F_SAND_TRIGGER)
++    let aboveIsAir = this.has(x, y + 6, z, F_AIR)
++    for (let i = 0, yy = y + 5; i < 10; i++, yy--) {
++      const state = this.stateAt(x, yy, z)
++      if (aboveIsAir && (this.flags[state] & F_SAND_TRIGGER)) return true
++      aboveIsAir = (this.flags[state] & F_AIR) !== 0
++    }
++    return false
++  }
++
++  /** the top block that is not air (vanilla's WORLD_SURFACE heightmap − 1) */
++  private surfaceY (x: number, z: number) {
++    for (let y = this.maxY - 1; y >= this.minY; y--) {
++      if (!this.has(x, y, z, F_AIR)) return y
++    }
++    return this.minY - 1
++  }
++
++  /** nothing that blocks motion above (leaves aside): vanilla's MOTION_BLOCKING_NO_LEAVES heightmap at or under the block */
++  private openToSky (x: number, y: number, z: number) {
++    for (let yy = y + 1; yy < this.maxY; yy++) {
++      const f = this.flags[this.stateAt(x, yy, z)]
++      if ((f & (F_SOLID | F_WATER | F_LAVA)) && !(f & F_LEAVES)) return false
++    }
++    return true
++  }
++
++  private surroundedByPaleOakLogs (x: number, y: number, z: number) {
++    return this.has(x + 1, y, z, F_PALE_OAK_LOG) && this.has(x - 1, y, z, F_PALE_OAK_LOG) &&
++      this.has(x, y + 1, z, F_PALE_OAK_LOG) && this.has(x, y - 1, z, F_PALE_OAK_LOG) &&
++      this.has(x, y, z + 1, F_PALE_OAK_LOG) && this.has(x, y, z - 1, F_PALE_OAK_LOG)
++  }
++
++  // drips: the drop hangs, falls, and is heard where it lands (vanilla's DripParticle), unless it falls into its own fluid
++
++  private dripFromStalactite (x: number, y: number, z: number) {
++    const draw = Math.random()
++    if (draw > 0.12) return
++    // (the fluid above the block the stalactite hangs from)
++    let rootY: number | undefined
++    for (let i = 1, yy = y + 1; i < 11; i++, yy++) {
++      if (!(this.flags[this.stateAt(x, yy, z)] & F_STALACTITE)) {
++        rootY = yy
++        break
++      }
++      if (yy >= this.maxY) return
++    }
++    if (rootY === undefined) return
++    const above = this.flags[this.stateAt(x, rootY + 1, z)]
++    const nether = isNether()
++    const fluid = (above & F_MUD) && !nether ? 'water' : above & F_LAVA ? 'lava' : above & F_WATER ? 'water' : undefined
++    if (!fluid && draw >= 0.02) return
++    const drip = fluid ?? (nether ? 'lava' : 'water')
++    const landing = this.fall(x + 0.5, y + 0.25, z + 0.5, 0.06, Math.floor(64 / (Math.random() * 0.8 + 0.2)), drip)
++    if (!landing) return
++    this.schedule(41 + landing.ticks, drip === 'lava' ? 'block.pointed_dripstone.drip_lava' : 'block.pointed_dripstone.drip_water', x + 0.5, landing.y, z + 0.5, 0.3 + Math.random() * 0.7)
++  }
++
++  private dripHoney (x: number, y: number, z: number) {
++    if (Math.random() < 0.3) return
++    // (from under a hive whose block below lets it drip: not a full block, no fluid)
++    const below = this.flags[this.stateAt(x, y - 1, z)]
++    if (below & (F_WATER | F_LAVA)) return
++    if (below & F_SOLID) {
++      const shapes = bot.world.getBlock(new Vec3(x, y - 1, z))?.shapes ?? []
++      if (shapes.length === 1 && shapes[0].every((v: number, i: number) => v === (i < 3 ? 0 : 1))) return
++    }
++    const dx = x + Math.random()
++    const dz = z + Math.random()
++    const landing = this.fall(dx, y - 0.05, dz, 0.01, Math.floor(64 / (Math.random() * 0.8 + 0.2)), undefined)
++    if (!landing) return
++    this.schedule(101 + landing.ticks, 'block.beehive.drip', dx, landing.y, dz, 0.3 + Math.random() * 0.7)
++  }
++
++  /** A drop falling from (x, y, z): the tick it lands and its height, or undefined (lost in its fluid, out of time) */
++  private fall (x: number, y: number, z: number, gravity: number, lifetime: number, fluid: 'water' | 'lava' | undefined) {
++    const bx = Math.floor(x)
++    const bz = Math.floor(z)
++    let yd = 0
++    for (let tick = 1; tick <= lifetime; tick++) {
++      yd -= gravity
++      const target = y + yd
++      for (let by = Math.floor(y); by >= Math.floor(target); by--) {
++        if (by < this.minY) return undefined
++        if (!(this.flags[this.stateAt(bx, by, bz)] & F_SOLID)) continue
++        const top = this.collisionTop(bx, by, bz, x - bx, z - bz)
++        if (top !== undefined && top <= y + 1e-7 && top >= target) return { ticks: tick, y: top }
++      }
++      y = target
++      yd *= 0.98
++      if (fluid && this.has(bx, Math.floor(y), bz, fluid === 'lava' ? F_LAVA : F_WATER)) return undefined
++    }
++    return undefined
++  }
++
++  /** the top of a block's collision boxes at a point of it (prismarine's shapes) */
++  private collisionTop (x: number, y: number, z: number, fx: number, fz: number) {
++    const block = bot.world.getBlock(new Vec3(x, y, z))
++    let top: number | undefined
++    for (const [x0, , z0, x1, y1, z1] of block?.shapes ?? []) {
++      if (fx >= x0 && fx <= x1 && fz >= z0 && fz <= z1) top = Math.max(top ?? -Infinity, y + y1)
++    }
++    return top
++  }
++
++  private schedule (ticks: number, key: string, x: number, y: number, z: number, volume: number) {
++    this.scheduled.push({ at: this.tickCount + ticks, key, x, y, z, volume, pitch: 1 })
++  }
++
++  private runScheduled () {
++    for (let i = this.scheduled.length - 1; i >= 0; i--) {
++      const s = this.scheduled[i]
++      if (s.at > this.tickCount) continue
++      this.scheduled.splice(i, 1)
++      this.sound(s.key, s.x, s.y, s.z, s.volume, s.pitch)
++    }
++  }
++
++  // block entities the client ticks itself (TrialSpawner and VaultBlockEntity.Client): those in the chunks around
++
++  private findBlockEntities (px: number, pz: number) {
++    const found = [] as Array<{ x: number, y: number, z: number }>
++    for (let cx = (px >> 4) - 2; cx <= (px >> 4) + 2; cx++) {
++      for (let cz = (pz >> 4) - 2; cz <= (pz >> 4) + 2; cz++) {
++        const column = bot.world.getColumn(cx, cz) as any
++        if (!column?.blockEntities) continue
++        for (const key of Object.keys(column.blockEntities)) {
++          const [x, y, z] = key.split(',').map(Number)
++          const state = this.stateAt(cx * 16 + x, y, cz * 16 + z)
++          if (this.trialSpawners.has(state) || this.vaults.has(state)) found.push({ x: cx * 16 + x, y, z: cz * 16 + z })
++        }
++      }
++    }
++    this.blockEntities = found
++  }
++
++  private tickBlockEntities () {
++    const r = Math.random
++    for (const { x, y, z } of this.blockEntities) {
++      const state = this.stateAt(x, y, z)
++      const spawner = this.trialSpawners.get(state)
++      if (spawner) {
++        if (spawner.spawning && r() <= 0.02) {
++          this.sound(spawner.ominous ? 'block.trial_spawner.ambient_ominous' : 'block.trial_spawner.ambient', x + 0.5, y + 0.5, z + 0.5, r() * 0.25 + 0.75, r() + 0.5)
++        }
++        continue
++      }
++      // (a vault shows its item, and hums, unless inactive)
++      if (this.vaults.get(state) && r() <= 0.02) this.sound('block.vault.ambient', x + 0.5, y + 0.5, z + 0.5, r() * 0.25 + 0.75, r() + 0.5)
++    }
++  }
++
++  reset () {
++    this.scheduled.length = 0
++    this.blockEntities = []
++  }
++}
++
++const dimensionName = () => (bot.game?.dimension ?? '').replace(/^minecraft:/, '')
++
++/** the Nether's drips are lava, its mud does not hold water (26.x: the dimension's attributes, else by name) */
++const isNether = () => {
++  const attributes = currentDimensionInfo()?.attributes
++  const particle = attributes?.['minecraft:visual/default_dripstone_particle']
++  if (particle) return String(particle.type ?? particle).includes('lava')
++  return dimensionName() === 'the_nether'
++}
++
++/** night in the Overworld (vanilla's day timeline: firefly bushes and creaking hearts from 12600 to 23400) */
++const isOverworldNight = () => {
++  const dimension = dimensionName()
++  if (dimension !== 'overworld' && dimension !== 'overworld_caves') return false
++  const time = bot.time?.timeOfDay
++  return typeof time === 'number' && time >= 12_600 && time < 23_401
++}
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 72efb01..d7a3b7c 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -14,6 +14,7 @@ import { registerGameplaySounds } from './gameplaySounds'
+ import { musicSystem } from './musicSystem'
+ import { loadEmbeddedSounds } from './embeddedSounds'
+ import { registerLevelEventSounds } from './levelEventSounds'
++import { startSoundscape } from './soundscape'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -260,6 +261,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   }
+ 
+   registerEvents()
++  // (the client's own ambient, block and entity sounds)
++  startSoundscape(soundMap, playGeneralSound)
+ 
+   // (the common sounds' files fetched ahead, a little after the world's first chunks, one at a time: their first play is
+   // not late on a slow link)
+diff --git a/src/sounds/entityLoopSounds.ts b/src/sounds/entityLoopSounds.ts
+new file mode 100644
+index 0000000..b33ab56
+--- /dev/null
++++ b/src/sounds/entityLoopSounds.ts
+@@ -0,0 +1,316 @@
++import type { SoundLoop, SoundLoops } from './soundLoops'
++
++/**
++ * The sounds that follow an entity while it moves, as vanilla's client plays them (its tickable sound instances): a
++ * minecart rolling (MinecartSoundInstance), the player riding one, or a happy ghast, or a nautilus
++ * (RidingMinecartSoundInstance, RidingEntitySoundInstance), bees buzzing — angry or not — (BeeFlyingSoundInstance,
++ * BeeAggressiveSoundInstance), the wind of the player's elytra (ElytraOnPlayerSoundInstance), a guardian's beam
++ * charging (GuardianAttackSoundInstance, entity event 21) and a sniffer digging (SnifferSoundInstance, entity event 63).
++ * An entity's speed is its movement over the last ticks (the server's updates come every few ticks).
++ */
++
++const SPEED_TICKS = 6
++
++type Kind = 'minecart' | 'bee' | 'guardian' | 'sniffer'
++
++interface Tracked {
++  entity: any
++  kind: Kind
++  loop?: SoundLoop
++  /** the minecart's pitch, that climbs while it rolls */
++  pitch: number
++  /** the bee's anger the loop plays */
++  angry?: boolean
++  /** the guardian's beam: its target and how long it has charged (vanilla's clientSideAttackTime) */
++  attackTarget?: number
++  attackTime?: number
++  hadTarget?: boolean
++  quietTicks?: number
++}
++
++interface Riding { vehicle: any, loops: Array<{ loop: SoundLoop, underwater: boolean, min: number, max: number, amplifier: number }> }
++
++const isMinecart = (name: string) => name === 'minecart' || name.endsWith('_minecart')
++
++/** the player's mounts' sounds (vanilla's LocalPlayer.startRiding): the one heard under water or not, volume range, amplifier */
++const RIDING_SOUNDS: Array<{ match: (name: string) => boolean, sounds: Array<{ key: string, underwater: boolean, max: number, amplifier: number }> }> = [
++  { match: isMinecart, sounds: [{ key: 'entity.minecart.inside.underwater', underwater: true, max: 0.75, amplifier: 1 }, { key: 'entity.minecart.inside', underwater: false, max: 0.75, amplifier: 1 }] },
++  { match: name => name === 'happy_ghast', sounds: [{ key: 'entity.happy_ghast.riding', underwater: false, max: 1, amplifier: 5 }] },
++  { match: name => name === 'nautilus' || name === 'zombie_nautilus', sounds: [{ key: 'entity.nautilus.riding', underwater: true, max: 1, amplifier: 5 }] }
++]
++
++const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max)
++const lerp = (t: number, a: number, b: number) => a + t * (b - a)
++const clampedLerp = (t: number, a: number, b: number) => (t < 0 ? a : t > 1 ? b : lerp(t, a, b))
++
++/** Entities' recent places: their speed over the last ticks */
++class Motion {
++  private readonly history = new Map<number, number[]>()
++  private readonly recorded = new Map<number, number>()
++  tick = 0
++
++  /** its place this tick (once a tick, whoever asks) */
++  record (entity: any) {
++    if (this.recorded.get(entity.id) === this.tick) return
++    this.recorded.set(entity.id, this.tick)
++    let positions = this.history.get(entity.id)
++    if (!positions) this.history.set(entity.id, positions = [])
++    positions.push(entity.position.x, entity.position.y, entity.position.z)
++    if (positions.length > (SPEED_TICKS + 1) * 3) positions.splice(0, 3)
++  }
++
++  /** blocks per tick: horizontal, or in all directions */
++  speed (entity: any, horizontal: boolean) {
++    const positions = this.history.get(entity.id)
++    if (!positions || positions.length < 6) return 0
++    const ticks = positions.length / 3 - 1
++    const dx = positions.at(-3)! - positions[0]
++    const dy = horizontal ? 0 : positions.at(-2)! - positions[1]
++    const dz = positions.at(-1)! - positions[2]
++    return Math.hypot(dx, dy, dz) / ticks
++  }
++
++  forget (id: number) {
++    this.history.delete(id)
++    this.recorded.delete(id)
++  }
++}
++
++export class EntityLoopSounds {
++  private readonly tracked = new Map<number, Tracked>()
++  private readonly motion = new Motion()
++  private riding: Riding | undefined
++  private elytra: { loop: SoundLoop, time: number } | undefined
++  private wasFlying = false
++  private readonly metadataIndexes = new Map<string, number>()
++
++  constructor (private readonly loops: SoundLoops, private readonly isUnderwaterAt: (x: number, y: number, z: number) => boolean) {
++    for (const entity of Object.values(bot.entities)) this.onSpawn(entity)
++  }
++
++  /** a metadata field's index for this kind of entity (the registry's names) */
++  private meta (entity: any, field: string) {
++    const key = `${entity.name}:${field}`
++    let index = this.metadataIndexes.get(key)
++    if (index === undefined) {
++      index = bot.registry.entitiesByName?.[entity.name]?.metadataKeys?.indexOf(field) ?? -1
++      this.metadataIndexes.set(key, index)
++    }
++    return index >= 0 ? entity.metadata?.[index] : undefined
++  }
++
++  private silent (entity: any) {
++    return this.meta(entity, 'silent') === true
++  }
++
++  onSpawn (entity: any) {
++    if (!entity?.name || entity === bot.entity || this.tracked.has(entity.id)) return
++    if (isMinecart(entity.name)) {
++      this.tracked.set(entity.id, { entity, kind: 'minecart', pitch: 0, loop: this.loops.start('entity.minecart.riding', { category: 'neutral', volume: 0 }) })
++    } else if (entity.name === 'bee') {
++      const angry = this.beeAngry(entity)
++      this.tracked.set(entity.id, { entity, kind: 'bee', pitch: 0, angry, loop: this.startBee(angry) })
++    }
++  }
++
++  onGone (entity: any) {
++    const tracked = this.tracked.get(entity?.id)
++    if (tracked?.entity === entity) this.untrack(entity.id)
++  }
++
++  private untrack (id: number) {
++    this.tracked.get(id)?.loop?.stop()
++    this.tracked.delete(id)
++    this.motion.forget(id)
++  }
++
++  /** entity events: 21 a guardian's beam starts charging, 63 a sniffer digs */
++  onStatus (entityId: number, status: number) {
++    const entity = bot.entities[entityId]
++    if (!entity) return
++    if (status === 21 && (entity.name === 'guardian' || entity.name === 'elder_guardian')) {
++      this.tracked.get(entityId)?.loop?.stop()
++      const target = Number(this.meta(entity, 'attack_target') ?? 0)
++      this.tracked.set(entityId, {
++        entity,
++        kind: 'guardian',
++        pitch: 0.7,
++        attackTarget: target,
++        attackTime: 0,
++        hadTarget: false,
++        quietTicks: 0,
++        // (heard at any distance, from where it is)
++        loop: this.loops.start('entity.guardian.attack', { attenuation: 'none', category: 'hostile' })
++      })
++    } else if (status === 63 && entity.name === 'sniffer') {
++      this.tracked.get(entityId)?.loop?.stop()
++      this.tracked.set(entityId, { entity, kind: 'sniffer', pitch: 1, loop: this.loops.start('entity.sniffer.digging', { once: true, category: 'neutral' }) })
++    }
++  }
++
++
++  private beeAngry (entity: any) {
++    const end = this.meta(entity, 'anger_end_time')
++    if (end !== undefined) {
++      const endTime = typeof end === 'bigint' ? Number(end) : Array.isArray(end) ? end[0] * 2 ** 32 + (end[1] >>> 0) : Number(end)
++      return endTime > 0 && endTime - Number(bot.time?.age ?? 0) > 0
++    }
++    return Number(this.meta(entity, 'remaining_anger_time') ?? this.meta(entity, 'anger_time') ?? 0) > 0
++  }
++
++  private startBee (angry: boolean) {
++    return this.loops.start(angry ? 'entity.bee.loop_aggressive' : 'entity.bee.loop', { category: 'neutral', volume: 0 })
++  }
++
++  tick () {
++    this.motion.tick++
++    for (const [id, tracked] of this.tracked) {
++      const { entity } = tracked
++      if (bot.entities[id] !== entity || entity.isValid === false || tracked.loop?.stopped) {
++        this.untrack(id)
++        continue
++      }
++      this.motion.record(entity)
++      const loop = tracked.loop!
++      loop.setPosition(entity.position)
++      if (this.silent(entity)) {
++        this.untrack(id)
++        continue
++      }
++      switch (tracked.kind) {
++        case 'minecart': {
++          const speed = this.motion.speed(entity, true)
++          if (speed >= 0.01) {
++            tracked.pitch = clamp(tracked.pitch + 0.0025, 0, 1)
++            loop.volume = lerp(clamp(speed, 0, 0.5), 0, 0.7)
++          } else {
++            tracked.pitch = 0
++            loop.volume = 0
++          }
++          loop.pitch = tracked.pitch
++          break
++        }
++        case 'bee': {
++          const angry = this.beeAngry(entity)
++          if (angry !== tracked.angry) {
++            // (the other loop takes over)
++            loop.stop()
++            tracked.angry = angry
++            tracked.loop = this.startBee(angry)
++            tracked.loop.setPosition(entity.position)
++            break
++          }
++          const speed = this.motion.speed(entity, true)
++          const baby = this.meta(entity, 'baby') === true
++          const minPitch = baby ? 1.1 : 0.7
++          const maxPitch = baby ? 1.5 : 1.1
++          if (speed >= 0.01) {
++            loop.pitch = lerp(clamp(speed, minPitch, maxPitch), minPitch, maxPitch)
++            loop.volume = lerp(clamp(speed, 0, 0.5), 0, 1.2)
++          } else {
++            loop.pitch = 0
++            loop.volume = 0
++          }
++          break
++        }
++        case 'guardian': {
++          const target = Number(this.meta(entity, 'attack_target') ?? 0)
++          const duration = entity.name === 'elder_guardian' ? 60 : 80
++          if (target !== tracked.attackTarget) {
++            tracked.attackTarget = target
++            tracked.attackTime = 0
++          }
++          if (target !== 0) {
++            tracked.hadTarget = true
++            if (tracked.attackTime! < duration) tracked.attackTime!++
++          }
++          const scale = tracked.attackTime! / duration
++          loop.volume = scale * scale
++          loop.pitch = 0.7 + 0.5 * scale
++          // (vanilla's goes on silently until the guardian is gone: ended once its beam is over)
++          tracked.quietTicks = target === 0 ? tracked.quietTicks! + 1 : 0
++          if ((tracked.hadTarget && target === 0) || tracked.quietTicks > 300) this.untrack(id)
++          break
++        }
++        case 'sniffer': {
++          // (DIGGING or SEARCHING)
++          const state = Number(this.meta(entity, 'state'))
++          if (state !== 4 && state !== 5) this.untrack(id)
++          break
++        }
++      }
++    }
++    this.tickRiding()
++    this.tickElytra()
++  }
++
++  private tickRiding () {
++    const { vehicle } = bot
++    if (this.riding && (this.riding.vehicle !== vehicle || bot.entities[this.riding.vehicle.id] !== this.riding.vehicle)) {
++      for (const { loop } of this.riding.loops) loop.stop()
++      this.riding = undefined
++    }
++    const name = vehicle?.name
++    if (!vehicle || !name) return
++    if (!this.riding) {
++      const sounds = RIDING_SOUNDS.find(ride => ride.match(name))?.sounds ?? []
++      this.riding = {
++        vehicle,
++        loops: sounds.map(({ key, underwater, max, amplifier }) => ({
++          loop: this.loops.start(key, { relative: true, category: name === 'zombie_nautilus' ? 'hostile' : 'neutral', volume: 0 }),
++          underwater,
++          min: 0,
++          max,
++          amplifier
++        }))
++      }
++    }
++    const minecart = isMinecart(name)
++    this.motion.record(vehicle)
++    // (a minecart's riding sound follows the player's head under water; the others, their mount's)
++    const underwater = minecart ? !!appViewer.playerState.reactive.inWater
++      : this.isUnderwaterAt(vehicle.position.x, vehicle.position.y + (vehicle.height ?? 1) * 0.85, vehicle.position.z)
++    const speed = this.motion.speed(vehicle, minecart)
++    for (const sound of this.riding.loops) {
++      const moving = sound.underwater === underwater && speed >= 0.01
++      sound.loop.volume = moving ? sound.amplifier * clampedLerp(speed, sound.min, sound.max) : sound.min
++    }
++  }
++
++  private tickElytra () {
++    // (the player's elytra opening: vanilla's synced flag turning on)
++    const flying = !!bot.entity?.elytraFlying
++    if (flying && !this.wasFlying && !this.elytra) {
++      this.elytra = { loop: this.loops.start('item.elytra.flying', { relative: true, category: 'players', volume: 0 }), time: 0 }
++    }
++    this.wasFlying = flying
++    const { elytra } = this
++    if (!elytra) return
++    elytra.time++
++    if (elytra.loop.stopped || (elytra.time > 20 && !bot.entity?.elytraFlying)) {
++      elytra.loop.stop()
++      this.elytra = undefined
++      return
++    }
++    const v = bot.entity.velocity
++    const speedSquared = v ? v.x * v.x + v.y * v.y + v.z * v.z : 0
++    let volume = speedSquared >= 1e-7 ? clamp(speedSquared / 4, 0, 1) : 0
++    if (elytra.time < 20) volume = 0
++    else if (elytra.time < 40) volume *= (elytra.time - 20) / 20
++    elytra.loop.volume = volume
++    elytra.loop.pitch = volume > 0.8 ? 1 + (volume - 0.8) : 1
++  }
++
++  /** A new player (respawn, another dimension): what was its own stops */
++  resetPlayer () {
++    if (this.riding) for (const { loop } of this.riding.loops) loop.stop()
++    this.riding = undefined
++    this.elytra?.loop.stop()
++    this.elytra = undefined
++  }
++
++  stopAll () {
++    for (const id of this.tracked.keys()) this.untrack(id)
++    this.resetPlayer()
++  }
++}
+diff --git a/src/sounds/soundLoops.ts b/src/sounds/soundLoops.ts
+new file mode 100644
+index 0000000..db9e39c
+--- /dev/null
++++ b/src/sounds/soundLoops.ts
+@@ -0,0 +1,307 @@
++import * as THREE from 'three'
++import { applyVanillaLinearPanner, setPannerPositionImmediate } from 'minecraft-renderer/src/three/positionalAudioAttenuation'
++import { soundFileUrl } from '../basicSounds'
++import { options } from '../optionsStorage'
++import { soundKeyOf, type SoundMap } from './soundsMap'
++
++/**
++ * The game's sounds that last and change while they play (vanilla's tickable sound instances: a biome's loop that fades,
++ * a minecart that rolls faster, a bee that buzzes where it flies…): the owner sets volume, pitch and place every tick,
++ * the sound follows. Played through the renderer's audio listener, as its one-shot sounds (attenuation, panning, the
++ * floating scene origin), their files from the same cache. A sound is a decoded buffer looped without a gap; its audio
++ * nodes exist only while it can be heard (in range, volume above 0): a bee farm or a minecart line far away costs
++ * nothing.
++ */
++export interface LoopOptions {
++  /** heard at the listener (vanilla's relative sounds, or one at the player) — no direction, no distance */
++  relative?: boolean
++  /** linear (default): it fades to nothing at max(start volume, 1) × the sound's attenuation distance; none: heard at any distance, from its direction */
++  attenuation?: 'linear' | 'none'
++  /** a sound that ends by itself (not looped): over once played, never started again */
++  once?: boolean
++  /** the game's sound category (vanilla's SoundSource: ambient, blocks, neutral, hostile, players), for the categories' volumes */
++  category?: string
++  /** the volume it starts at (vanilla's attenuation range is set from it) */
++  volume?: number
++}
++
++export class SoundLoop {
++  volume: number
++  pitch = 1
++  x = 0
++  y = 0
++  z = 0
++  stopped = false
++  readonly relative: boolean
++  readonly attenuation: 'linear' | 'none'
++  readonly once: boolean
++  readonly category: string
++
++  constructor (readonly key: string, opts: LoopOptions) {
++    this.relative = opts.relative ?? false
++    this.attenuation = opts.attenuation ?? 'linear'
++    this.once = opts.once ?? false
++    this.category = opts.category ?? 'master'
++    this.volume = opts.volume ?? 1
++  }
++
++  setPosition (pos: { x: number, y: number, z: number }) {
++    this.x = pos.x
++    this.y = pos.y
++    this.z = pos.z
++  }
++
++  stop () {
++    this.stopped = true
++  }
++}
++
++interface Variant { url: string, volume: number, pitch: number, attenuationDistance: number }
++
++interface Playing {
++  loop: SoundLoop
++  variant?: Variant
++  buffer?: AudioBuffer
++  audio?: THREE.Audio | THREE.PositionalAudio
++  maxDistance: number
++  /** a once-sound: started (it is not started again) */
++  started: boolean
++  requestedAt: number
++}
++
++/** a sound that ends by itself and whose file comes later than this is not played (as the game's other sounds) */
++const LATE_ONCE_MS = 1500
++/** a decoded file no sound uses is kept this long (a biome crossed back and forth is not decoded again) */
++const BUFFER_KEEP_MS = 30_000
++/** a sound in range plus this margin keeps its audio nodes (no restart on the edge of its range) */
++const RANGE_MARGIN = 4
++
++const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max)
++
++export class SoundLoops {
++  private readonly playing = new Set<Playing>()
++  private readonly buffers = new Map<string, { buffer: Promise<AudioBuffer | undefined>, users: number, release?: ReturnType<typeof setTimeout> }>()
++
++  constructor (private readonly soundMap: SoundMap) {}
++
++  /** A sound that lasts, at volume (options.volume) and place the owner keeps up to date; stop() ends it */
++  start (key: string, opts: LoopOptions = {}): SoundLoop {
++    const loop = new SoundLoop(soundKeyOf(key), opts)
++    if (options.mutedSounds.includes(loop.key)) {
++      loop.stopped = true
++      return loop
++    }
++    const entry: Playing = { loop, maxDistance: 0, started: false, requestedAt: Date.now() }
++    this.playing.add(entry)
++    void this.load(entry)
++    return loop
++  }
++
++  private async load (entry: Playing) {
++    const data = await this.soundMap.getSoundUrl(entry.loop.key)
++    if (!data || entry.loop.stopped) {
++      entry.loop.stopped = true
++      return
++    }
++    entry.variant = { url: data.url, volume: data.volume, pitch: data.pitch, attenuationDistance: data.attenuationDistance }
++    // (vanilla: the range is the start volume's — at least 1 — times the sound's distance)
++    entry.maxDistance = Math.max(entry.loop.volume * data.volume, 1) * data.attenuationDistance
++    const buffer = await this.useBuffer(data.url)
++    if (entry.loop.stopped) {
++      this.releaseBuffer(data.url)
++      return
++    }
++    if (!buffer) {
++      this.releaseBuffer(data.url)
++      entry.loop.stopped = true
++      return
++    }
++    entry.buffer = buffer
++  }
++
++  private async useBuffer (url: string) {
++    let cached = this.buffers.get(url)
++    if (!cached) {
++      const buffer = (async () => {
++        const context = listener()?.context
++        const blobUrl = await soundFileUrl(url)
++        if (!context || !blobUrl) return undefined
++        try {
++          const res = await window.fetch(blobUrl)
++          return await context.decodeAudioData(await res.arrayBuffer())
++        } catch (err) {
++          console.warn(`Failed to decode sound ${url}:`, err)
++          return undefined
++        }
++      })()
++      cached = { buffer, users: 0 }
++      this.buffers.set(url, cached)
++    }
++    cached.users++
++    if (cached.release) {
++      clearTimeout(cached.release)
++      cached.release = undefined
++    }
++    return cached.buffer
++  }
++
++  private releaseBuffer (url: string) {
++    const cached = this.buffers.get(url)
++    if (!cached) return
++    cached.users--
++    if (cached.users > 0) return
++    cached.release = setTimeout(() => {
++      if (this.buffers.get(url) === cached && cached.users <= 0) this.buffers.delete(url)
++    }, BUFFER_KEEP_MS)
++  }
++
++  /** Every sound brought to its owner's volume, pitch and place: called once a tick, after the owners' ticks */
++  update () {
++    const listenerNode = listener()
++    const camera = bot?.entity?.position
++    for (const entry of this.playing) {
++      const { loop } = entry
++      if (loop.stopped) {
++        this.end(entry)
++        continue
++      }
++      if (!entry.variant || !entry.buffer || !listenerNode) {
++        if (loop.once && Date.now() - entry.requestedAt > LATE_ONCE_MS) loop.stopped = true
++        continue
++      }
++      const gain = clamp(loop.volume * entry.variant.volume, 0, 1) * this.categoryVolume(loop.category)
++      const pitch = clamp(loop.pitch * entry.variant.pitch, 0.5, 2)
++      let audible = gain > 0
++      if (audible && !loop.relative && loop.attenuation === 'linear' && camera) {
++        const dx = loop.x - camera.x
++        const dy = loop.y - camera.y
++        const dz = loop.z - camera.z
++        const range = entry.maxDistance + RANGE_MARGIN
++        audible = dx * dx + dy * dy + dz * dz < range * range
++      }
++      if (loop.once) {
++        // (a sound that ends by itself plays out — or is cut by its owner —, its volume followed)
++        if (!entry.started) {
++          if (!audible && Date.now() - entry.requestedAt > LATE_ONCE_MS) {
++            loop.stopped = true
++            continue
++          }
++          if (!audible) continue
++          entry.started = true
++          this.play(entry, listenerNode, gain, pitch)
++        } else if (entry.audio) {
++          this.follow(entry, gain, pitch)
++        }
++        continue
++      }
++      if (!audible) {
++        // (out of range or silent: no audio node, its place in the loop kept)
++        if (entry.audio?.isPlaying) entry.audio.pause()
++        continue
++      }
++      if (entry.audio) {
++        this.follow(entry, gain, pitch)
++        if (!entry.audio.isPlaying) entry.audio.play()
++      } else {
++        this.play(entry, listenerNode, gain, pitch)
++      }
++    }
++  }
++
++  /** The volume of the sound's category, the master volume in (the category's own slider: music-mixer's) */
++  private categoryVolume (category: string) {
++    return Math.max(options.volume, 0) / 100
++  }
++
++  private play (entry: Playing, listenerNode: THREE.AudioListener, gain: number, pitch: number) {
++    const { loop } = entry
++    const audio = loop.relative ? new THREE.Audio(listenerNode) : new THREE.PositionalAudio(listenerNode)
++    audio.setBuffer(entry.buffer!)
++    audio.setLoop(!loop.once)
++    audio.gain.gain.value = gain
++    audio.setPlaybackRate(pitch)
++    if (audio instanceof THREE.PositionalAudio) {
++      if (loop.attenuation === 'none') {
++        // (heard at any distance, still from its direction)
++        audio.panner.distanceModel = 'linear'
++        audio.panner.rolloffFactor = 0
++      } else {
++        applyVanillaLinearPanner(audio.panner, entry.maxDistance)
++      }
++      const sceneOrigin = appViewer.backend?.soundSystem?.worldRenderer?.sceneOrigin
++      if (sceneOrigin) sceneOrigin.addAndTrack(audio)
++      else console.warn('Sound loop without a scene:', loop.key)
++      audio.position.set(loop.x, loop.y, loop.z)
++      audio.updateMatrixWorld(true)
++      const world = new THREE.Vector3()
++      audio.getWorldPosition(world)
++      setPannerPositionImmediate(audio.panner, listenerNode.context, world.x, world.y, world.z)
++    }
++    const ended = audio.onEnded.bind(audio)
++    audio.onEnded = () => {
++      ended()
++      if (loop.once) loop.stopped = true
++    }
++    entry.audio = audio
++    audio.play()
++  }
++
++  private follow (entry: Playing, gain: number, pitch: number) {
++    const { audio, loop } = entry
++    if (!audio) return
++    audio.setVolume(gain)
++    if (audio.playbackRate !== pitch) audio.setPlaybackRate(pitch)
++    if (audio instanceof THREE.PositionalAudio) audio.position.set(loop.x, loop.y, loop.z)
++  }
++
++  private end (entry: Playing) {
++    this.playing.delete(entry)
++    const { audio } = entry
++    if (audio) {
++      try {
++        if (audio.isPlaying) audio.stop()
++        if (audio.source) audio.disconnect()
++        // (its nodes out of the listener's graph: none left behind)
++        audio.gain.disconnect()
++        if (audio instanceof THREE.PositionalAudio) audio.panner.disconnect()
++      } catch {}
++      if (audio instanceof THREE.PositionalAudio) appViewer.backend?.soundSystem?.worldRenderer?.sceneOrigin?.removeAndUntrack(audio)
++      entry.audio = undefined
++    }
++    // (a sound still loading is released by load(), which sees it stopped)
++    if (entry.variant && entry.buffer) this.releaseBuffer(entry.variant.url)
++  }
++
++  /** The sounds playing now (key, place): what a subtitles overlay shows for them */
++  active () {
++    return [...this.playing].filter(p => p.audio?.isPlaying).map(p => ({ key: p.loop.key, relative: p.loop.relative, x: p.loop.x, y: p.loop.y, z: p.loop.z }))
++  }
++
++  /** The sounds of an event and/or a category stopped (the server's stop_sound): their owners do not start them again */
++  stopMatching (key?: string, category?: string) {
++    for (const entry of this.playing) {
++      if ((key === undefined || entry.loop.key === soundKeyOf(key)) && (category === undefined || entry.loop.category === category)) entry.loop.stopped = true
++    }
++  }
++
++  stopAll () {
++    for (const entry of this.playing) {
++      entry.loop.stopped = true
++      this.end(entry)
++    }
++  }
++
++  destroy () {
++    this.stopAll()
++    for (const cached of this.buffers.values()) if (cached.release) clearTimeout(cached.release)
++    this.buffers.clear()
++  }
++}
++
++/** The renderer's audio listener (its camera's ears), made if not yet */
++const listener = (): THREE.AudioListener | undefined => {
++  const soundSystem = appViewer?.backend?.soundSystem
++  if (!soundSystem?.initAudioListener) return undefined
++  soundSystem.initAudioListener()
++  return soundSystem.audioListener
++}
+diff --git a/src/sounds/soundscape.ts b/src/sounds/soundscape.ts
+new file mode 100644
+index 0000000..c2cece5
+--- /dev/null
++++ b/src/sounds/soundscape.ts
+@@ -0,0 +1,97 @@
++import { subscribeKey } from 'valtio/utils'
++import { watchUnloadForCleanup } from '../gameUnload'
++import type { SoundMap } from './soundsMap'
++import { SoundLoops } from './soundLoops'
++import { AmbientSounds, type PlaySound } from './ambientSounds'
++import { BlockAmbientSounds } from './blockAmbientSounds'
++import { EntityLoopSounds } from './entityLoopSounds'
++
++/**
++ * The client's own soundscape, ticked with the game (20 times a second): ambient sounds (biome loops, mood, underwater,
++ * bubble columns), blocks' idle sounds, entities' looping sounds. One-shot sounds go through the game's sound player
++ * (`play`: the server's sounds' path — muting, files, subtitles), lasting ones through SoundLoops.
++ * window.soundscape: its state and its cost (milliseconds of main thread per tick).
++ */
++export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
++  let loops: SoundLoops
++  let blocks: BlockAmbientSounds
++  let ambient: AmbientSounds
++  let entities: EntityLoopSounds
++  try {
++    loops = new SoundLoops(soundMap)
++    blocks = new BlockAmbientSounds(play)
++    ambient = new AmbientSounds(loops, play, (x, y, z) => blocks.bubbleColumnAt(x, y, z))
++    entities = new EntityLoopSounds(loops, (x, y, z) => blocks.isWaterAt(Math.floor(x), Math.floor(y), Math.floor(z)))
++  } catch (err) {
++    // (the game's other sounds play all the same)
++    console.warn('Soundscape not started:', err)
++    return
++  }
++  const stats = { ticks: 0, ms: 0, maxMs: 0, errors: 0 }
++  const reported = new Set<string>()
++  const guarded = (name: string, run: () => void) => {
++    try {
++      run()
++    } catch (err) {
++      stats.errors++
++      if (!reported.has(name)) {
++        reported.add(name)
++        console.warn(`Soundscape: ${name} failed`, err)
++      }
++    }
++  }
++
++  let dimension = bot.game?.dimension
++  const tick = () => {
++    if (!bot.entity?.position) return
++    const start = performance.now()
++    guarded('ambient', () => ambient.tick())
++    guarded('blocks', () => blocks.tick())
++    guarded('entities', () => entities.tick())
++    guarded('loops', () => loops.update())
++    const ms = performance.now() - start
++    stats.ticks++
++    stats.ms += ms
++    stats.maxMs = Math.max(stats.maxMs, ms)
++  }
++  // (a new player: after death, or in another dimension — mineflayer updated it first —, whose entities are others:
++  // mineflayer keeps the old ones, the game drops them; the new ones come next)
++  const onRespawn = () => {
++    ambient.reset()
++    blocks.reset()
++    entities.resetPlayer()
++    if (bot.game?.dimension !== dimension) entities.stopAll()
++    dimension = bot.game?.dimension
++  }
++  const onSpawn = (entity: any) => guarded('entities', () => entities.onSpawn(entity))
++  const onGone = (entity: any) => guarded('entities', () => entities.onGone(entity))
++  const onStatus = ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => guarded('entities', () => entities.onStatus(entityId, entityStatus))
++
++  bot.on('physicsTick', tick)
++  bot.on('respawn', onRespawn)
++  bot.on('entitySpawn', onSpawn)
++  bot.on('entityGone', onGone)
++  bot._client.on('entity_status', onStatus)
++  // (the camera going under water: vanilla's underwater loop, a new one each time)
++  const unsubscribeWater = subscribeKey(appViewer.playerState.reactive, 'inWater', () => {
++    if (appViewer.playerState.reactive.inWater) guarded('ambient', () => ambient.enterWater())
++  })
++
++  ;(window as any).soundscape = {
++    stats,
++    ambient: () => ambient.debugInfo(),
++    loops: () => loops.active(),
++    stop: (key?: string, category?: string) => loops.stopMatching(key, category)
++  }
++
++  watchUnloadForCleanup(() => {
++    bot.removeListener('physicsTick', tick)
++    bot.removeListener('respawn', onRespawn)
++    bot.removeListener('entitySpawn', onSpawn)
++    bot.removeListener('entityGone', onGone)
++    bot._client.removeListener('entity_status', onStatus)
++    unsubscribeWater()
++    entities.stopAll()
++    loops.destroy()
++  })
++}

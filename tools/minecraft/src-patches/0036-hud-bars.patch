@@ -1,0 +1,1538 @@
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 4c3a0cd..72eab6d 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -425,10 +425,24 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..b648ae25d048b3838d0b77452c52651c
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
+ diff --git a/lib/plugins/game.js b/lib/plugins/game.js
+-index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..9885105fa36a5b0572cbc7a4a2c3256f48e6845c 100644
++index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..3ec36f1e61c5985c2f89a18bdd0f76c9ea1bd283 100644
+ --- a/lib/plugins/game.js
+ +++ b/lib/plugins/game.js
+-@@ -101,9 +101,9 @@ function inject (bot, options) {
++@@ -29,7 +29,6 @@ function inject (bot, options) {
++ 
++   function handleRespawnPacketData (packet) {
++     bot.game.levelType = packet.levelType ?? (packet.isFlat ? 'flat' : 'default')
++-    bot.game.hardcore = packet.isHardcore ?? Boolean(packet.gameMode & 0b100)
++     // Either a respawn packet or a login packet. Depending on the packet it can be "gamemode" or "gameMode"
++     if (bot.supportFeature('spawnRespawnWorldDataField')) { // 1.20.5
++       bot.game.gameMode = packet.gamemode
++@@ -98,12 +97,15 @@ function inject (bot, options) {
++   })
++ 
++   bot._client.on('login', (packet) => {
+++    // The level's hardcore flag comes with the login only: isHardcore from 1.16 (beside the 1.20.5+ worldState), the
+++    // game mode's bit 3 before. A respawn keeps it, as the game's level data does (ClientPacketListener.handleRespawn).
+++    bot.game.hardcore = packet.isHardcore ?? Boolean(packet.gameMode & 0b1000)
+      handleRespawnPacketData(packet.worldState || packet)
+  
+      bot.game.maxPlayers = packet.maxPlayers
+@@ -441,7 +455,7 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..9885105fa36a5b0572cbc7a4a2c3256f
+      if (packet.viewDistance) {
+        bot.game.serverViewDistance = packet.viewDistance
+      }
+-@@ -124,16 +124,27 @@ function inject (bot, options) {
++@@ -124,16 +126,27 @@ function inject (bot, options) {
+    function writePerformRespawn () {
+      bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
+    }
+diff --git a/src/react/ArmorBar.css b/src/react/ArmorBar.css
+deleted file mode 100644
+index b695a52..0000000
+--- a/src/react/ArmorBar.css
++++ /dev/null
+@@ -1,30 +0,0 @@
+-.armor_container {
+-  position: fixed;
+-  display: flex;
+-  z-index: -2;
+-  flex-direction: row;
+-  left: calc(50% - 91px);
+-  bottom: calc(var(--safe-area-inset-bottom) + 16px);
+-  --offset: calc(-1 * 25px);
+-  --bg-x: calc(-1 * 16px);
+-  --bg-y: calc(-1 * 9px);
+-  image-rendering: pixelated;
+-}
+-
+-.armor {
+-  width: 9px;
+-  height: calc(9px);
+-  background-image: var(--gui-icons);
+-  background-size: 256px, 256px;
+-  background-position: var(--bg-x) var(--bg-y), var(--bg-x) var(--bg-y);
+-  margin-left: -1px;
+-}
+-
+-
+-.armor.full {
+-  background-position: calc(var(--offset) - 9px) var(--bg-y), var(--bg-x) var(--bg-y);
+-}
+-
+-.armor.half {
+-  background-position: var(--offset) var(--bg-y), var(--bg-x) var(--bg-y);
+-}
+diff --git a/src/react/ArmorBar.stories.tsx b/src/react/ArmorBar.stories.tsx
+index 2891bc0..7a5119e 100644
+--- a/src/react/ArmorBar.stories.tsx
++++ b/src/react/ArmorBar.stories.tsx
+@@ -1,7 +1,7 @@
+ import type { Meta, StoryObj } from '@storybook/react'
+-import icons from 'mc-assets/dist/other-textures/latest/gui/icons.png'
+ 
+ import ArmorBar from './ArmorBar'
++import { defaultHudBarsInput, layoutHudBars } from './hudBarsLayout'
+ 
+ 
+ const meta: Meta<typeof ArmorBar> = {
+@@ -13,6 +13,6 @@ type Story = StoryObj<typeof ArmorBar>
+ 
+ export const Primary: Story = {
+   args: {
+-    armorValue: 10
++    icons: layoutHudBars({ ...defaultHudBarsInput, armor: 11 }, 0).armor,
+   }
+ }
+diff --git a/src/react/ArmorBar.tsx b/src/react/ArmorBar.tsx
+index 4bb9781..d74159c 100644
+--- a/src/react/ArmorBar.tsx
++++ b/src/react/ArmorBar.tsx
+@@ -1,51 +1,18 @@
+-import { useRef, useState, useEffect, CSSProperties } from 'react'
+-import SharedHudVars from './SharedHudVars'
+-import './ArmorBar.css'
++import type { CSSProperties } from 'react'
++import HudIcons from './HudIcons'
++import type { HudIcon } from './hudBarsLayout'
+ import { withInjectableUi } from './extendableSystem'
+ 
+ 
+ export type ArmorBarProps = {
+-  armorValue: number,
++  /** the armour icons (hudBarsLayout.ts layoutHudBars): none without armour */
++  icons: readonly HudIcon[]
+   style?: CSSProperties
+ }
+ 
+ const ArmorBarBase = ({
+-  armorValue,
++  icons,
+   style
+-}: ArmorBarProps) => {
+-  const armorRef = useRef<HTMLDivElement>(null!)
+-
+-  useEffect(() => {
+-    const armorElement = armorRef.current
+-    const armors = armorElement.children
+-
+-    for (const armor of armors) {
+-      armor.classList.remove('full')
+-      armor.classList.remove('half')
+-    }
+-
+-    for (let i = 0; i < Math.ceil(armorValue / 2); i++) {
+-      if (i >= armors.length) break
+-
+-      if (armorValue % 2 !== 0 && Math.ceil(armorValue / 2) === i + 1) {
+-        armors[i].classList.add('half')
+-      } else {
+-        armors[i].classList.add('full')
+-      }
+-    }
+-  }, [armorValue])
+-
+-  return <SharedHudVars>
+-    <div style={style ?? {}} ref={armorRef} className='armor_container' >
+-      {
+-        Array.from({ length: 10 }, () => 0)
+-          .map((num, index) => <div
+-            key={`armor-${index}`}
+-            className='armor'
+-          />)
+-      }
+-    </div>
+-  </SharedHudVars>
+-}
++}: ArmorBarProps) => <HudIcons className='armor' icons={icons} style={style} />
+ 
+ export default withInjectableUi(ArmorBarBase, 'armorBar')
+diff --git a/src/react/BarsCommon.tsx b/src/react/BarsCommon.tsx
+deleted file mode 100644
+index 1ddc89c..0000000
+--- a/src/react/BarsCommon.tsx
++++ /dev/null
+@@ -1,26 +0,0 @@
+-const getEffectClass = (effect) => {
+-  switch (effect.id) {
+-    case 19:
+-      return 'poisoned'
+-    case 20:
+-      return 'withered'
+-    case 22:
+-      return 'absorption'
+-    default:
+-      return ''
+-  }
+-}
+-
+-export const barEffectAdded = (htmlElement, effect) => {
+-  const effectClass = getEffectClass(effect)
+-  if (effectClass) {
+-    htmlElement.classList.add(effectClass)
+-  }
+-}
+-
+-export const barEffectEnded = (htmlElement, effect) => {
+-  const effectClass = getEffectClass(effect)
+-  if (effectClass) {
+-    htmlElement.classList.remove(effectClass)
+-  }
+-}
+diff --git a/src/react/BreathBar.css b/src/react/BreathBar.css
+deleted file mode 100644
+index 18dd261..0000000
+--- a/src/react/BreathBar.css
++++ /dev/null
+@@ -1,31 +0,0 @@
+-.breathbar {
+-  position: fixed;
+-  display: flex;
+-  z-index: -1;
+-  flex-direction: row-reverse;
+-  left: calc(50% + 91px);
+-  transform: translate(-100%);
+-  bottom: calc(var(--safe-area-inset-bottom) + 16px);
+-  --offset: calc(-1 * 16px);
+-  --bg-x: calc(-1 * 16px);
+-  --bg-y: calc(-1 * 18px);
+-  image-rendering: pixelated;
+-}
+-
+-.breath {
+-  width: 9px;
+-  height: 9px;
+-  margin-left: -1px;
+-  background-position: 20px 20px;
+-  background-image: var(--gui-icons);
+-}
+-
+-.breath.full {
+-  background-size: 256px;
+-  background-position: var(--offset) var(--bg-y);
+-}
+-
+-.breath.half {
+-  background-size: 256px;
+-  background-position: calc(var(--offset) - 9px) var(--bg-y);
+-}
+diff --git a/src/react/BreathBar.stories.tsx b/src/react/BreathBar.stories.tsx
+index 26b83da..270f721 100644
+--- a/src/react/BreathBar.stories.tsx
++++ b/src/react/BreathBar.stories.tsx
+@@ -1,6 +1,7 @@
+ import type { Meta, StoryObj } from '@storybook/react'
+ 
+ import BreathBar from './BreathBar'
++import { defaultHudBarsInput, layoutHudBars } from './hudBarsLayout'
+ 
+ const meta: Meta<typeof BreathBar> = {
+   component: BreathBar
+@@ -11,6 +12,6 @@ type Story = StoryObj<typeof BreathBar>
+ 
+ export const Primary: Story = {
+   args: {
+-    oxygen: 20
++    icons: layoutHudBars({ ...defaultHudBarsInput, air: 152, eyeInWater: true }, 0).air,
+   }
+ }
+diff --git a/src/react/BreathBar.tsx b/src/react/BreathBar.tsx
+index 596baa8..a44afc8 100644
+--- a/src/react/BreathBar.tsx
++++ b/src/react/BreathBar.tsx
+@@ -1,52 +1,11 @@
+-import { useRef, useEffect } from 'react'
+-import SharedHudVars from './SharedHudVars'
+-import './BreathBar.css'
++import type { CSSProperties } from 'react'
++import HudIcons from './HudIcons'
++import type { HudIcon } from './hudBarsLayout'
+ 
+ export type BreathBarProps = {
+-  oxygen: number,
++  /** the air bubbles (hudBarsLayout.ts layoutHudBars): none while the bar is hidden */
++  icons: readonly HudIcon[]
++  style?: CSSProperties
+ }
+ 
+-export default ({
+-  oxygen,
+-}: BreathBarProps) => {
+-  const breathRef = useRef<HTMLDivElement | null>(null)
+-
+-  useEffect(() => {
+-    const breathbar = breathRef.current
+-    if (breathbar && oxygen < 20) {
+-      breathbar.style.display = 'flex'
+-      breathbar.classList.toggle('low', oxygen <= 5)
+-
+-      const breaths = breathbar.children
+-
+-      for (const breath of breaths) {
+-        breath.classList.remove('full')
+-        breath.classList.remove('half')
+-      }
+-
+-      for (let i = 0; i < Math.ceil(oxygen / 2); i++) {
+-        if (i >= breaths.length) break
+-
+-        if (oxygen % 2 !== 0 && Math.ceil(oxygen / 2) === i + 1) {
+-          breaths[i].classList.add('half')
+-        } else {
+-          breaths[i].classList.add('full')
+-        }
+-      }
+-    } else if (breathbar && oxygen >= 20) {
+-      breathbar.style.display = 'none'
+-    }
+-  }, [oxygen])
+-
+-  return <SharedHudVars>
+-    <div ref={breathRef} className='breathbar'>
+-      {
+-        Array.from({ length: 10 }, () => 0)
+-          .map((num, index) => <div
+-            key={`breath-${index}`}
+-            className='breath'
+-          />)
+-      }
+-    </div>
+-  </SharedHudVars>
+-}
++export default ({ icons, style }: BreathBarProps) => <HudIcons className='breathbar' icons={icons} style={style} />
+diff --git a/src/react/FoodBar.css b/src/react/FoodBar.css
+deleted file mode 100644
+index 60d73a1..0000000
+--- a/src/react/FoodBar.css
++++ /dev/null
+@@ -1,68 +0,0 @@
+-.foodbar {
+-  position: fixed;
+-  display: flex;
+-  z-index: -1;
+-  flex-direction: row-reverse;
+-  left: calc(50% + 91px);
+-  transform: translate(-100%);
+-  bottom: calc(var(--safe-area-inset-bottom) + 6px);
+-  --kind: 0;
+-  --lightened: 0;
+-  --offset: calc(-1 * (52px + (9px * (4 * var(--kind) + var(--lightened) * 2))));
+-  --bg-x: calc(-1 * (16px + 9px * var(--lightened)));
+-  --bg-y: calc(-1 * 27px);
+-  image-rendering: pixelated;
+-}
+-
+-.foodbar.poisoned {
+-  --kind: 1;
+-}
+-
+-.foodbar.withered {
+-  --kind: 2;
+-}
+-
+-.food {
+-  width: 9px;
+-  height: 9px;
+-  background-size: 256px, 256px;
+-  background-position: var(--bg-x) var(--bg-y), var(--bg-x) var(--bg-y);
+-  background-image: var(--gui-icons);
+-  margin-left: -1px;
+-}
+-
+-.food.full {
+-  background-position: var(--offset) var(--bg-y), var(--bg-x) var(--bg-y);
+-}
+-
+-.food.half {
+-  background-position: calc(var(--offset) - 9px) var(--bg-y), var(--bg-x) var(--bg-y);
+-}
+-
+-.foodbar.low .food {
+-  animation: lowHungerAnim 0.2s steps(2, end) infinite;
+-}
+-
+-.foodbar.low .food:nth-of-type(2n) {
+-  animation-direction: reverse;
+-}
+-
+-.foodbar.low .food:nth-of-type(3n) {
+-  animation-duration: 0.1s;
+-}
+-
+-.foodbar.updated {
+-  animation: updatedAnim 0.3s steps(2, end) 2;
+-}
+-
+-.creative {
+-  display: none;
+-}
+-
+-@keyframes lowHungerAnim {
+-  to { transform: translateY(1px); }
+-}
+-
+-@keyframes updatedAnim {
+-  to { --lightened: 1; }
+-}
+diff --git a/src/react/FoodBar.stories.tsx b/src/react/FoodBar.stories.tsx
+index cd39e80..0b15300 100644
+--- a/src/react/FoodBar.stories.tsx
++++ b/src/react/FoodBar.stories.tsx
+@@ -1,6 +1,7 @@
+ import type { Meta, StoryObj } from '@storybook/react'
+ 
+ import FoodBar from './FoodBar'
++import { defaultHudBarsInput, layoutHudBars } from './hudBarsLayout'
+ 
+ const meta: Meta<typeof FoodBar> = {
+   component: FoodBar
+@@ -11,9 +12,6 @@ type Story = StoryObj<typeof FoodBar>
+ 
+ export const Primary: Story = {
+   args: {
+-    gameMode: 'survival',
+-    food: 10,
+-    effectToAdd: 19,
+-    effectToRemove: 20,
++    icons: layoutHudBars({ ...defaultHudBarsInput, food: 11, hunger: true }, 0).food,
+   }
+ }
+diff --git a/src/react/FoodBar.tsx b/src/react/FoodBar.tsx
+index dbed050..31488ad 100644
+--- a/src/react/FoodBar.tsx
++++ b/src/react/FoodBar.tsx
+@@ -1,77 +1,11 @@
+-import { useRef, useState, useEffect } from 'react'
+-import SharedHudVars from './SharedHudVars'
+-import './FoodBar.css'
+-import { barEffectAdded, barEffectEnded } from './BarsCommon'
+-
++import type { CSSProperties } from 'react'
++import HudIcons from './HudIcons'
++import type { HudIcon } from './hudBarsLayout'
+ 
+ export type FoodBarProps = {
+-  gameMode?: string,
+-  food: number,
+-  effectToAdd?: number | null,
+-  effectToRemove?: number | null,
+-  resetEffects?: () => void,
+-  style?: React.CSSProperties
++  /** the food icons (hudBarsLayout.ts layoutHudBars) */
++  icons: readonly HudIcon[]
++  style?: CSSProperties
+ }
+ 
+-export default ({
+-  gameMode,
+-  food,
+-  effectToAdd,
+-  effectToRemove,
+-  resetEffects,
+-  style
+-}: FoodBarProps) => {
+-  const foodRef = useRef<HTMLDivElement | null>(null)
+-
+-  useEffect(() => {
+-    if (foodRef.current) {
+-      foodRef.current.classList.toggle('creative', gameMode === 'creative' || gameMode === 'spectator')
+-    }
+-  }, [gameMode])
+-
+-  useEffect(() => {
+-    const foodbar = foodRef.current
+-    if (foodbar) {
+-      foodbar.classList.toggle('low', food <= 5)
+-
+-      const foods = foodbar.children
+-
+-      for (const food of foods) {
+-        food.classList.remove('full')
+-        food.classList.remove('half')
+-      }
+-
+-      for (let i = 0; i < Math.ceil(food / 2); i++) {
+-        if (i >= foods.length) break
+-
+-        if (food % 2 !== 0 && Math.ceil(food / 2) === i + 1) {
+-          foods[i].classList.add('half')
+-        } else {
+-          foods[i].classList.add('full')
+-        }
+-      }
+-    }
+-  }, [food])
+-
+-  useEffect(() => {
+-    if (effectToAdd) {
+-      barEffectAdded(foodRef.current, effectToAdd)
+-    }
+-    if (effectToRemove) {
+-      barEffectEnded(foodRef.current, effectToRemove)
+-    }
+-    resetEffects?.()
+-  }, [effectToAdd, effectToRemove])
+-
+-  return <SharedHudVars>
+-    <div ref={foodRef} className='foodbar' style={style}>
+-      {
+-        Array.from({ length: 10 }, () => 0)
+-          .map((num, index) => <div
+-            key={`food-${index}`}
+-            className='food'
+-          />)
+-      }
+-    </div>
+-  </SharedHudVars>
+-}
++export default ({ icons, style }: FoodBarProps) => <HudIcons className='foodbar' icons={icons} style={style} />
+diff --git a/src/react/HealthBar.css b/src/react/HealthBar.css
+deleted file mode 100644
+index 8430054..0000000
+--- a/src/react/HealthBar.css
++++ /dev/null
+@@ -1,78 +0,0 @@
+-.health {
+-  position: fixed;
+-  display: flex;
+-  z-index: -2;
+-  flex-direction: row;
+-  left: calc(50% - 91px);
+-  bottom: calc(var(--safe-area-inset-bottom) + 6px);
+-  --hardcore: 0;
+-  --kind: 0;
+-  --lightened: 0;
+-  --offset: calc(-1 * (52px + (9px * (4 * var(--kind) + var(--lightened) * 2)) ));
+-  --bg-x: calc(-1 * (16px + 9px * var(--lightened)));
+-  --bg-y: calc(-1 * var(--hardcore) * 45px);
+-  image-rendering: pixelated;
+-}
+-
+-.health.creative {
+-  display: none;
+-}
+-
+-.health.hardcore {
+-  --hardcore: 1;
+-}
+-
+-.health.poisoned {
+-  --kind: 1;
+-}
+-
+-.health.withered {
+-  --kind: 2;
+-}
+-
+-.health.absorption {
+-  --kind: 3;
+-}
+-
+-.heart {
+-  width: 9px;
+-  height: calc(9px - var(--hardcore) * 0.2px);
+-  background-image: var(--gui-icons);
+-  background-size: 256px, 256px;
+-  background-position: var(--bg-x) var(--bg-y), var(--bg-x) var(--bg-y);
+-  margin-left: -1px;
+-}
+-
+-.heart.full {
+-  background-position: var(--offset) var(--bg-y), var(--bg-x) var(--bg-y);
+-}
+-
+-.heart.half {
+-  background-position: calc(var(--offset) - 9px) var(--bg-y), var(--bg-x) var(--bg-y);
+-}
+-
+-.health.low .heart {
+-  animation: lowHealthAnim 0.2s steps(2, end) infinite;
+-}
+-
+-.health.low .heart:nth-of-type(2n) {
+-  animation-direction: reverse;
+-}
+-
+-.health.low .heart:nth-of-type(3n) {
+-  animation-duration: 0.1s;
+-}
+-
+-.health.damaged {
+-  animation: damagedAnim 0.3s steps(2, end) 2;
+-}
+-
+-@keyframes lowHealthAnim {
+-  to {
+-    transform: translateY(1px);
+-  }
+-}
+-
+-@keyframes damagedAnim {
+-  to { --lightened: 1; }
+-}
+diff --git a/src/react/HealthBar.stories.tsx b/src/react/HealthBar.stories.tsx
+index 6f3ef28..904ca31 100644
+--- a/src/react/HealthBar.stories.tsx
++++ b/src/react/HealthBar.stories.tsx
+@@ -1,6 +1,7 @@
+ import type { Meta, StoryObj } from '@storybook/react'
+ 
+ import HealthBar from './HealthBar'
++import { defaultHudBarsInput, layoutHudBars } from './hudBarsLayout'
+ 
+ const meta: Meta<typeof HealthBar> = {
+   component: HealthBar
+@@ -11,11 +12,6 @@ type Story = StoryObj<typeof HealthBar>
+ 
+ export const Primary: Story = {
+   args: {
+-    gameMode: 'survival',
+-    isHardcore: true,
+-    damaged: false,
+-    healthValue: 10,
+-    effectToAdd: 19,
+-    effectToRemove: 20,
++    icons: layoutHudBars({ ...defaultHudBarsInput, hardcore: true, health: 11, maxHealth: 40, absorption: 6, heartType: 'poisoned' }, 0).hearts,
+   }
+ }
+diff --git a/src/react/HealthBar.tsx b/src/react/HealthBar.tsx
+index a47eb4f..9b8a35a 100644
+--- a/src/react/HealthBar.tsx
++++ b/src/react/HealthBar.tsx
+@@ -1,106 +1,12 @@
+-import { useRef, useEffect } from 'react'
+-import SharedHudVars from './SharedHudVars'
+-import './HealthBar.css'
+-import { barEffectAdded, barEffectEnded } from './BarsCommon'
+-
++import type { CSSProperties } from 'react'
++import HudIcons from './HudIcons'
++import type { HudIcon } from './hudBarsLayout'
+ 
+ export type HealthBarProps = {
+-  gameMode?: string,
+-  isHardcore: boolean,
+-  damaged: boolean,
+-  healthValue: number,
+-  effectToAdd?: number | null,
+-  effectToRemove?: number | null,
+-  resetEffects?: () => void
+-  style?: React.CSSProperties
++  /** the hearts (hudBarsLayout.ts layoutHudBars), or the ridden entity's */
++  icons: readonly HudIcon[]
++  className?: string
++  style?: CSSProperties
+ }
+ 
+-export default ({
+-  gameMode,
+-  isHardcore,
+-  damaged,
+-  healthValue,
+-  effectToAdd,
+-  effectToRemove,
+-  resetEffects,
+-  style
+-}: HealthBarProps) => {
+-  const healthRef = useRef<HTMLDivElement | null>(null)
+-
+-  useEffect(() => {
+-    if (healthRef.current) {
+-      healthRef.current.classList.toggle('creative', gameMode === 'creative' || gameMode === 'spectator')
+-    }
+-  }, [gameMode])
+-
+-  useEffect(() => {
+-    if (healthRef.current) {
+-      if (isHardcore) {
+-        healthRef.current.classList.add('hardcore')
+-      } else {
+-        healthRef.current.classList.remove('hardcore')
+-      }
+-    }
+-  }, [isHardcore])
+-
+-  useEffect(() => {
+-    if (healthRef.current) {
+-      if (damaged) {
+-        healthRef.current.classList.add('damaged')
+-        console.log('damage')
+-      } else {
+-        healthRef.current.classList.remove('damaged')
+-      }
+-    }
+-  }, [damaged])
+-
+-  useEffect(() => {
+-    if (healthRef.current) {
+-      if (healthValue <= 4) {
+-        healthRef.current.classList.add('low')
+-      } else {
+-        healthRef.current.classList.remove('low')
+-      }
+-
+-      const healthElement = healthRef.current
+-      const hearts = healthElement.children
+-
+-      for (const heart of hearts) {
+-        heart.classList.remove('full')
+-        heart.classList.remove('half')
+-      }
+-
+-      for (let i = 0; i < Math.ceil(healthValue / 2); i++) {
+-        if (i >= hearts.length) break
+-
+-        if (healthValue % 2 !== 0 && Math.ceil(healthValue / 2) === i + 1) {
+-          hearts[i].classList.add('half')
+-        } else {
+-          hearts[i].classList.add('full')
+-        }
+-      }
+-    }
+-  }, [healthValue])
+-
+-  useEffect(() => {
+-    if (effectToAdd) {
+-      barEffectAdded(healthRef.current, effectToAdd)
+-    }
+-    if (effectToRemove) {
+-      barEffectEnded(healthRef.current, effectToRemove)
+-    }
+-    resetEffects?.()
+-  }, [effectToAdd, effectToRemove])
+-
+-  return <SharedHudVars>
+-    <div ref={healthRef} className='health' style={style}>
+-      {
+-        Array.from({ length: 10 }, () => 0)
+-          .map((num, index) => <div
+-            key={`heart-${index}`}
+-            className='heart'
+-          />)
+-      }
+-    </div>
+-  </SharedHudVars>
+-}
++export default ({ icons, className = 'health', style }: HealthBarProps) => <HudIcons className={className} icons={icons} style={style} />
+diff --git a/src/react/HudBarsProvider.tsx b/src/react/HudBarsProvider.tsx
+index 42fa837..c016311 100644
+--- a/src/react/HudBarsProvider.tsx
++++ b/src/react/HudBarsProvider.tsx
+@@ -1,128 +1,36 @@
+-import { useRef, useState, useMemo } from 'react'
+-import { GameMode } from 'mineflayer'
++import { useEffect, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import { options } from '../optionsStorage'
+-import { armor } from './armorValues'
+ import HealthBar from './HealthBar'
+ import FoodBar from './FoodBar'
+ import ArmorBar from './ArmorBar'
+ import BreathBar from './BreathBar'
+-import './HealthBar.css'
++import { layoutHudBars } from './hudBarsLayout'
++import { guiTick, hudBarsState } from './hudBarsState'
++
++const TICK_MS = 50
+ 
+ export default () => {
+   const { disabledUiParts } = useSnapshot(options)
+-
+-  const [damaged, setDamaged] = useState(false)
+-  const [healthValue, setHealthValue] = useState(bot.health)
+-  const [food, setFood] = useState(bot.food)
+-  const [oxygen, setOxygen] = useState(bot.oxygenLevel)
+-  const [armorValue, setArmorValue] = useState(0)
+-  const [gameMode, setGameMode] = useState<GameMode | ''>(bot.game.gameMode)
+-  const [isHardcore, setIsHardcore] = useState(false)
+-  const [effectToAdd, setEffectToAdd] = useState<number | null>(null)
+-  const [effectToRemove, setEffectToRemove] = useState<number | null>(null)
+-  const hurtTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+-
+-  const getEffectClass = (effect) => {
+-    switch (effect) {
+-      case 19:
+-        return 'poisoned'
+-      case 20:
+-        return 'withered'
+-      case 22:
+-        return 'absorption'
+-      default:
+-        return ''
+-    }
+-  }
+-
+-  const onDamage = () => {
+-    setDamaged(prev => true)
+-    if (hurtTimeout.current) clearTimeout(hurtTimeout.current)
+-    hurtTimeout.current = setTimeout(() => {
+-      setDamaged(prev => false)
+-    }, 1000)
+-  }
+-
+-  const updateHealth = (hValue) => {
+-    setHealthValue(prev => hValue)
+-  }
+-
+-  useMemo(() => {
+-    bot.on('entityHurt', (entity) => {
+-      if (entity !== bot.entity) return
+-      onDamage()
+-    })
+-
+-    bot.on('game', () => {
+-      setGameMode(prev => bot.game.gameMode)
+-      setIsHardcore(prev => bot.game.hardcore)
+-    })
+-
+-    bot.on('entityEffect', (entity, effect) => {
+-      if (entity !== bot.entity) return
+-      setEffectToAdd(prev => effect.id)
+-    })
+-
+-    bot.on('entityEffectEnd', (entity, effect) => {
+-      if (entity !== bot.entity) return
+-      setEffectToRemove(prev => effect.id)
+-    })
+-
+-    bot.on('health', () => {
+-      if (bot.health < healthValue) onDamage()
+-      updateHealth(bot.health)
+-      setFood(prev => bot.food)
+-    })
+-
+-    bot.on('breath', () => {
+-      setOxygen(prev => bot.oxygenLevel)
+-    })
+-
+-    const upArmour = () => {
+-      const armorSlots = new Set([5, 6, 7, 8])
+-      let points = 0
+-      for (const slotIndex of armorSlots) {
+-        const item = bot.inventory.slots[slotIndex] ?? null
+-        if (!item) continue
+-        const armorName = item.name.split('_')
+-        points += armor[armorName[0]]?.[armorName[1]] ?? 0
+-      }
+-      setArmorValue(points)
+-    }
+-    bot.inventory.on('updateSlot', upArmour)
+-    upArmour()
+-  }, [])
++  const state = useSnapshot(hudBarsState)
++  // (the eyes in water: water.ts)
++  const { inWater } = useSnapshot(appViewer.playerState.reactive)
++  // drawn again only at the ticks where something moves (a blink, the regeneration wave, a shake)
++  const [timerTick, setTimerTick] = useState(0)
++  const tick = Math.max(guiTick(), timerTick)
++  const layout = layoutHudBars({ ...state, eyeInWater: !!inWater }, tick)
++  const { nextTick } = layout
++  useEffect(() => {
++    if (nextTick === undefined) return
++    const timer = setTimeout(() => setTimerTick(nextTick), Math.max(nextTick * TICK_MS - performance.now(), 0))
++    return () => clearTimeout(timer)
++  }, [nextTick])
+ 
+   return <div className='hud-bars-container'>
+-    {!disabledUiParts.includes('health-bar') && <HealthBar
+-      gameMode={gameMode}
+-      isHardcore={isHardcore}
+-      damaged={damaged}
+-      healthValue={healthValue}
+-      effectToAdd={effectToAdd}
+-      effectToRemove={effectToRemove}
+-      resetEffects={() => {
+-        setEffectToAdd(null)
+-        setEffectToRemove(null)
+-      }}
+-    />}
+-    {!disabledUiParts.includes('armor-bar') && <ArmorBar
+-      armorValue={armorValue}
+-      style={gameMode !== 'survival' && gameMode !== 'adventure' ? { display: 'none' } : { display: 'flex' }}
+-    />}
+-    {!disabledUiParts.includes('food-bar') && <FoodBar
+-      gameMode={gameMode}
+-      food={food}
+-      effectToAdd={effectToAdd}
+-      effectToRemove={effectToRemove}
+-      resetEffects={() => {
+-        setEffectToAdd(null)
+-        setEffectToRemove(null)
+-      }}
+-    />}
+-    {!disabledUiParts.includes('breath-bar') && <BreathBar
+-      oxygen={gameMode !== 'survival' && gameMode !== 'adventure' ? 0 : oxygen}
+-    />}
++    {!disabledUiParts.includes('health-bar') && <HealthBar icons={layout.hearts} />}
++    {!disabledUiParts.includes('health-bar') && <HealthBar className='vehicle-health' icons={layout.vehicle} />}
++    {!disabledUiParts.includes('armor-bar') && <ArmorBar icons={layout.armor} />}
++    {!disabledUiParts.includes('food-bar') && <FoodBar icons={layout.food} />}
++    {!disabledUiParts.includes('breath-bar') && <BreathBar icons={layout.air} />}
+   </div>
+ }
+diff --git a/src/react/HudIcons.css b/src/react/HudIcons.css
+new file mode 100644
+index 0000000..a7c1821
+--- /dev/null
++++ b/src/react/HudIcons.css
+@@ -0,0 +1,16 @@
++/* the player's bars (HudIcons.tsx): each 9×9 cell a stack of gui/sprites/hud sprites */
++.hud-bar-icon {
++  position: fixed;
++  z-index: -1;
++  width: 9px;
++  height: 9px;
++  background-size: 9px 9px;
++  background-repeat: no-repeat;
++  image-rendering: pixelated;
++  pointer-events: none;
++}
++
++.hud-bar-icons.health .hud-bar-icon,
++.hud-bar-icons.armor .hud-bar-icon {
++  z-index: -2;
++}
+diff --git a/src/react/HudIcons.tsx b/src/react/HudIcons.tsx
+new file mode 100644
+index 0000000..3d1cc8a
+--- /dev/null
++++ b/src/react/HudIcons.tsx
+@@ -0,0 +1,30 @@
++import type { CSSProperties } from 'react'
++import SharedHudVars from './SharedHudVars'
++import { hudSpriteVar, type HudIcon } from './hudBarsLayout'
++import './HudIcons.css'
++
++export type HudIconsProps = {
++  icons: readonly HudIcon[]
++  className?: string
++  style?: CSSProperties
++}
++
++/**
++ * A row of the player's bars (hudBarsLayout.ts): each icon at its place from the screen's centre and the hearts' first
++ * row, its sprites stacked (the last drawn on top)
++ */
++export default ({ icons, className, style }: HudIconsProps) => {
++  return <SharedHudVars>
++    {icons.length > 0 && <div className={`hud-bar-icons ${className ?? ''}`} style={style}>
++      {icons.map((icon, index) => <div
++        key={index}
++        className='hud-bar-icon'
++        style={{
++          left: `calc(50% + ${icon.x}px)`,
++          bottom: `calc(var(--safe-area-inset-bottom) + ${6 - icon.y}px)`,
++          backgroundImage: icon.sprites.map(sprite => `var(${hudSpriteVar(sprite)})`).reverse().join(', '),
++        }}
++      />)}
++    </div>}
++  </SharedHudVars>
++}
+diff --git a/src/react/armorValues.ts b/src/react/armorValues.ts
+index cf17edb..b4c1635 100644
+--- a/src/react/armorValues.ts
++++ b/src/react/armorValues.ts
+@@ -47,6 +47,12 @@ export const armor: { [material: string]: Armor } = {
+     'chestplate': 8,
+     'leggings': 6,
+     'boots': 3
++  },
++  'copper': {
++    'helmet': 2,
++    'chestplate': 4,
++    'leggings': 3,
++    'boots': 1
+   }
+ }
+ 
+diff --git a/src/react/hudBarsLayout.test.ts b/src/react/hudBarsLayout.test.ts
+new file mode 100644
+index 0000000..2fd5250
+--- /dev/null
++++ b/src/react/hudBarsLayout.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from 'vitest'
++import { bubblePopSound, defaultHudBarsInput, JavaRandom, layoutHudBars } from './hudBarsLayout'
++
++const sprites = (icons: Array<{ sprites: string[] }>) => icons.map(icon => icon.sprites.join('+'))
++
++describe('player bars as the game draws them (Gui.renderPlayerHealth)', () => {
++  it('shakes with java.util.Random seeded by the tick', () => {
++    // values from Java 25: new Random((long)(tick * 312871)), six nextInt(2) then six nextInt(3)
++    for (const [tick, expected] of [[0, '110110200222'], [7, '111001022012'], [9_999_999, '000001221200']] as const) {
++      const random = new JavaRandom(Math.imul(tick, 312_871))
++      const values = [...Array.from({ length: 6 }, () => random.nextInt(2)), ...Array.from({ length: 6 }, () => random.nextInt(3))]
++      expect(values.join('')).toBe(expected)
++    }
++  })
++
++  it('stacks max_health and absorption rows upward, armour above them, and blinks the hearts lost', () => {
++    // health boost: 40 max health, 4 absorption → 22 hearts in 3 rows 9 px apart
++    const boosted = layoutHudBars({ ...defaultHudBarsInput, maxHealth: 40, health: 40, displayHealth: 40, absorption: 4, armor: 5, hardcore: true }, 0)
++    expect(boosted.hearts).toHaveLength(22)
++    expect(boosted.hearts[0]).toEqual({ x: -83, y: -18, sprites: ['heart/container_hardcore', 'heart/absorbing_hardcore_full'] })
++    expect(boosted.hearts.at(-1)).toEqual({ x: -91, y: 0, sprites: ['heart/container_hardcore', 'heart/hardcore_full'] })
++    expect(boosted.armor[0].y).toBe(-28)
++    expect(sprites(boosted.armor).slice(1, 4)).toEqual(['armor_full', 'armor_half', 'armor_empty'])
++
++    // 20 → 13 under poison at tick 100: blinking (on at 17-15 ticks left), the 7 halves lost drawn white
++    const hurt = layoutHudBars({ ...defaultHudBarsInput, health: 13, displayHealth: 20, blinkUntil: 120, heartType: 'poisoned' }, 104)
++    expect(sprites(hurt.hearts).slice(2, 5)).toEqual([
++      'heart/container_blinking+heart/poisoned_full_blinking',
++      'heart/container_blinking+heart/poisoned_full_blinking+heart/poisoned_half',
++      'heart/container_blinking+heart/poisoned_full_blinking+heart/poisoned_full',
++    ])
++    expect(hurt.nextTick).toBe(105)
++    expect(layoutHudBars({ ...defaultHudBarsInput }, 104).nextTick).toBeUndefined()
++  })
++
++  it('pops air bubbles right to left, with empty ones after, and rising pops', () => {
++    const popping = layoutHudBars({ ...defaultHudBarsInput, air: 271, eyeInWater: true }, 0).air
++    expect(sprites(popping)).toEqual([...Array.from({ length: 9 }, () => 'air'), 'air_bursting'])
++    expect(popping[9].x).toBe(10)
++    // half the air: 5 full, the 6th gone, 4 empty
++    expect(sprites(layoutHudBars({ ...defaultHudBarsInput, air: 150, eyeInWater: true }, 0).air)).toEqual([...Array.from({ length: 5 }, () => 'air'), ...Array.from({ length: 4 }, () => 'air_empty')])
++    expect(layoutHudBars({ ...defaultHudBarsInput, air: 300 }, 0).air).toEqual([])
++    expect(bubblePopSound(6).volume).toBeCloseTo(0.9)
++    expect(bubblePopSound(6).pitch).toBeCloseTo(1.2)
++  })
++})
+diff --git a/src/react/hudBarsLayout.ts b/src/react/hudBarsLayout.ts
+new file mode 100644
+index 0000000..ea01c41
+--- /dev/null
++++ b/src/react/hudBarsLayout.ts
+@@ -0,0 +1,242 @@
++/**
++ * The vanilla client's player bars (Gui.renderPlayerHealth with renderArmor, renderHearts, renderFood, renderAirBubbles
++ * and renderVehicleHealth, 26.1), as the icons to draw this tick: 9×9 cells at (x, y) — x from the screen's centre, y
++ * from the hearts' first row, down positive as in the game — each a stack of gui/sprites/hud sprites (bottom first).
++ * Pure: the state comes in (hudBarsState.ts), and the next tick at which the picture can change goes out, so the HUD
++ * redraws only while something moves (a blink, the regeneration wave, a shake).
++ */
++
++export type HeartType = 'normal' | 'poisoned' | 'withered' | 'frozen'
++
++export type HudIcon = { x: number, y: number, sprites: string[] }
++
++export type HudBarsInput = {
++  gameMode: string
++  hardcore: boolean
++  /** the player's health (LivingEntity.getHealth) */
++  health: number
++  /** the health last settled (Gui.displayHealth: the health a second after its last change) */
++  displayHealth: number
++  /** the tick up to which the hearts blink (Gui.healthBlinkTime) */
++  blinkUntil: number
++  /** the max_health attribute with its modifiers */
++  maxHealth: number
++  absorption: number
++  heartType: HeartType
++  regeneration: boolean
++  food: number
++  saturation: number
++  hunger: boolean
++  /** the armor attribute (Player.getArmorValue) */
++  armor: number
++  /** air ticks (Entity.getAirSupply) and their maximum */
++  air: number
++  maxAir: number
++  eyeInWater: boolean
++  /** hearts of the living entity ridden (Gui.getVehicleMaxHearts), 0 without one */
++  vehicleMaxHearts: number
++  vehicleHealth: number
++}
++
++/** A player at full health, food and air, in survival */
++export const defaultHudBarsInput: Readonly<HudBarsInput> = {
++  gameMode: 'survival',
++  hardcore: false,
++  health: 20,
++  displayHealth: 20,
++  blinkUntil: 0,
++  maxHealth: 20,
++  absorption: 0,
++  heartType: 'normal',
++  regeneration: false,
++  food: 20,
++  saturation: 5,
++  hunger: false,
++  armor: 0,
++  air: 300,
++  maxAir: 300,
++  eyeInWater: false,
++  vehicleMaxHearts: 0,
++  vehicleHealth: 0,
++}
++
++export type HudBarsLayout = {
++  hearts: HudIcon[]
++  armor: HudIcon[]
++  food: HudIcon[]
++  vehicle: HudIcon[]
++  air: HudIcon[]
++  /** the next tick at which the bars can look different without a change of state, undefined: none */
++  nextTick: number | undefined
++}
++
++/** One sprite of gui/sprites/hud: its path there, without .png ('heart/full', 'food_empty_hunger') */
++const heartTypes = ['', 'poisoned', 'withered', 'absorbing', 'frozen'] as const
++export const HUD_SPRITES: readonly string[] = [
++  ...['', '_hardcore'].flatMap(hardcore => ['', '_blinking'].map(blinking => `heart/container${hardcore}${blinking}`)),
++  ...heartTypes.flatMap(type => ['', 'hardcore_'].flatMap(hardcore => ['full', 'half'].flatMap(half => ['', '_blinking']
++    .map(blinking => `heart/${type ? `${type}_` : ''}${hardcore}${half}${blinking}`)))),
++  'heart/vehicle_container', 'heart/vehicle_full', 'heart/vehicle_half',
++  'armor_empty', 'armor_half', 'armor_full',
++  'food_empty', 'food_half', 'food_full', 'food_empty_hunger', 'food_half_hunger', 'food_full_hunger',
++  'air', 'air_bursting', 'air_empty',
++]
++
++/** The CSS variable holding a sprite (resourcesSource.ts) */
++export const hudSpriteVar = (sprite: string) => `--hud-${sprite.replace('/', '-')}`
++
++/** Gui.HeartType.getSprite */
++const heartSprite = (type: HeartType | 'absorbing', hardcore: boolean, half: boolean, blinking: boolean) => {
++  return `heart/${type === 'normal' ? '' : `${type}_`}${hardcore ? 'hardcore_' : ''}${half ? 'half' : 'full'}${blinking ? '_blinking' : ''}`
++}
++const containerSprite = (hardcore: boolean, blinking: boolean) => `heart/container${hardcore ? '_hardcore' : ''}${blinking ? '_blinking' : ''}`
++
++const MULTIPLIER = 0x5_DE_EC_E6_6Dn
++const MASK = (1n << 48n) - 1n
++/** java.util.Random: the bars' shakes as the game draws them for a tick (Gui seeds its random with tickCount * 312871) */
++export class JavaRandom {
++  private seed: bigint
++
++  constructor (seed: number) {
++    this.seed = (BigInt(seed) ^ MULTIPLIER) & MASK
++  }
++
++  private next (bits: number) {
++    this.seed = (this.seed * MULTIPLIER + 0xBn) & MASK
++    return Number(BigInt.asIntN(32, this.seed >> BigInt(48 - bits)))
++  }
++
++  nextInt (bound: number) {
++    let r = this.next(31)
++    const m = bound - 1
++    if ((bound & m) === 0) return Number((BigInt(bound) * BigInt(r)) >> 31n)
++    // (Java's `u - r + m < 0` is an int overflow)
++    for (let u = r; u - (r = u % bound) + m > 0x7F_FF_FF_FF; u = this.next(31));
++    return r
++  }
++}
++
++/** Gui.getCurrentAirSupplyBubble */
++const airBubble = (air: number, maxAir: number, offset: number) => Math.ceil((air + offset) * 10 / maxAir)
++
++/**
++ * Gui.renderAirBubbles' counts: the full bubbles, the one popping (0: none) and the empty ones, for air ticks clamped to
++ * [0, maxAir]
++ */
++export const airBubbles = (air: number, maxAir: number, eyeInWater: boolean) => {
++  const full = airBubble(air, maxAir, -2)
++  const current = airBubble(air, maxAir, 0)
++  const empty = 10 - airBubble(air, maxAir, air !== 0 && eyeInWater ? 1 : 0)
++  return { full, popping: full !== current && eyeInWater ? current : 0, empty }
++}
++
++/** The sound of a bubble popping (Gui.playAirBubblePoppedSound), louder and higher as the empty ones add up */
++export const bubblePopSound = (empty: number) => ({
++  volume: 0.5 + 0.1 * Math.max(0, empty - 3 + 1),
++  pitch: 1 + 0.1 * Math.max(0, empty - 5 + 1),
++})
++
++/** Hearts a ridden entity shows (Gui.getVehicleMaxHearts) */
++export const vehicleMaxHearts = (maxHealth: number) => Math.min(Math.trunc(Math.trunc(maxHealth + 0.5) / 2), 30)
++
++const canHurtPlayer = (gameMode: string) => gameMode === 'survival' || gameMode === 'adventure'
++
++export const layoutHudBars = (s: HudBarsInput, tick: number): HudBarsLayout => {
++  const layout: HudBarsLayout = { hearts: [], armor: [], food: [], vehicle: [], air: [], nextTick: undefined }
++  const moving = () => {
++    layout.nextTick = tick + 1
++  }
++  if (s.gameMode !== 'spectator' && s.vehicleMaxHearts > 0) {
++    // renderVehicleHealth: in place of the food, rows of 10 going up
++    const health = Math.ceil(s.vehicleHealth)
++    let y = 0
++    for (let shown = 0, left = s.vehicleMaxHearts; left > 0; shown += 20, y -= 10) {
++      const row = Math.min(left, 10)
++      left -= row
++      for (let i = 0; i < row; i++) {
++        const sprites = ['heart/vehicle_container']
++        if (i * 2 + 1 + shown < health) sprites.push('heart/vehicle_full')
++        if (i * 2 + 1 + shown === health) sprites.push('heart/vehicle_half')
++        layout.vehicle.push({ x: 82 - i * 8, y, sprites })
++      }
++    }
++  }
++  if (!canHurtPlayer(s.gameMode)) return layout
++
++  const random = new JavaRandom(Math.imul(tick, 312_871))
++  const current = Math.ceil(s.health)
++  const highlight = s.blinkUntil > tick && Math.floor((s.blinkUntil - tick) / 3) % 2 === 1
++  if (s.blinkUntil > tick) moving()
++  const maxHealth = Math.max(s.maxHealth, s.displayHealth, current)
++  const absorption = Math.ceil(s.absorption)
++  const rows = Math.ceil((maxHealth + absorption) / 2 / 10)
++  const rowStep = Math.max(10 - (rows - 2), 3)
++  const regenerating = s.regeneration ? tick % Math.ceil(maxHealth + 5) : -1
++  if (s.regeneration) moving()
++
++  // renderArmor: above the hearts' last row
++  if (s.armor > 0) {
++    const y = -(rows - 1) * rowStep - 10
++    for (let i = 0; i < 10; i++) {
++      const value = i * 2 + 1
++      layout.armor.push({ x: -91 + i * 8, y, sprites: [value < s.armor ? 'armor_full' : value === s.armor ? 'armor_half' : 'armor_empty'] })
++    }
++  }
++
++  // renderHearts: from the last heart to the first, each over the next
++  const containers = Math.ceil(maxHealth / 2)
++  const absorbing = Math.ceil(absorption / 2)
++  const shaking = current + absorption <= 4
++  if (shaking) moving()
++  for (let i = containers + absorbing - 1; i >= 0; i--) {
++    let y = 0 - Math.floor(i / 10) * rowStep
++    if (shaking) y += random.nextInt(2)
++    if (i < containers && i === regenerating) y -= 2
++    const sprites = [containerSprite(s.hardcore, highlight)]
++    const halves = i * 2
++    if (i >= containers) {
++      const absorbed = halves - containers * 2
++      if (absorbed < absorption) sprites.push(heartSprite(s.heartType === 'withered' ? 'withered' : 'absorbing', s.hardcore, absorbed + 1 === absorption, false))
++    }
++    if (highlight && halves < s.displayHealth) sprites.push(heartSprite(s.heartType, s.hardcore, halves + 1 === s.displayHealth, true))
++    if (halves < current) sprites.push(heartSprite(s.heartType, s.hardcore, halves + 1 === current, false))
++    layout.hearts.push({ x: -91 + (i % 10) * 8, y, sprites })
++  }
++
++  // renderFood: right to left; without saturation it shakes once every food * 3 + 1 ticks
++  if (s.vehicleMaxHearts <= 0) {
++    const period = s.food * 3 + 1
++    const shakes = s.saturation <= 0 && tick % period === 0
++    if (s.saturation <= 0) {
++      const next = shakes ? tick + 1 : tick + period - tick % period
++      layout.nextTick = Math.min(layout.nextTick ?? next, next)
++    }
++    const kind = s.hunger ? '_hunger' : ''
++    for (let i = 0; i < 10; i++) {
++      const y = shakes ? random.nextInt(3) - 1 : 0
++      const sprites = [`food_empty${kind}`]
++      if (i * 2 + 1 < s.food) sprites.push(`food_full${kind}`)
++      if (i * 2 + 1 === s.food) sprites.push(`food_half${kind}`)
++      layout.food.push({ x: 82 - i * 8, y, sprites })
++    }
++  }
++
++  // renderAirBubbles: above the food, or above the ridden entity's hearts
++  const air = Math.min(Math.max(s.air, 0), s.maxAir)
++  if (s.eyeInWater || air < s.maxAir) {
++    const y = -10 - (Math.max(Math.ceil(s.vehicleMaxHearts / 10), 1) - 1) * 10
++    const { full, popping, empty } = airBubbles(air, s.maxAir, s.eyeInWater)
++    if (empty === 10) moving()
++    for (let i = 1; i <= 10; i++) {
++      const x = 91 - (i - 1) * 8 - 9
++      if (i <= full) {
++        layout.air.push({ x, y, sprites: ['air'] })
++      } else if (i === popping) {
++        layout.air.push({ x, y, sprites: ['air_bursting'] })
++      } else if (i > 10 - empty) {
++        layout.air.push({ x, y: y + (empty === 10 && tick % 2 === 0 ? random.nextInt(2) : 0), sprites: ['air_empty'] })
++      }
++    }
++  }
++  return layout
++}
+diff --git a/src/react/hudBarsState.ts b/src/react/hudBarsState.ts
+new file mode 100644
+index 0000000..0c64254
+--- /dev/null
++++ b/src/react/hudBarsState.ts
+@@ -0,0 +1,254 @@
++import { proxy } from 'valtio'
++import { attributeValue, findAttribute, type SyncedAttribute } from '../mineflayer/attackStrength'
++import { armor as armorPoints } from './armorValues'
++import { airBubbles, bubblePopSound, defaultHudBarsInput, type HudBarsInput, vehicleMaxHearts } from './hudBarsLayout'
++
++/**
++ * What the player's bars show (hudBarsLayout.ts), as the vanilla client keeps it: the health and its blink
++ * (LocalPlayer.hurtTo, Gui.healthBlinkTime and displayHealth), the max_health and armor attributes with their modifiers,
++ * absorption, freezing and air from the player's entity data, the effects by name (poison, wither, regeneration, hunger),
++ * the level's hardcore flag (bot.game.hardcore, the login packet's) and the ridden entity's hearts. Watched from the
++ * bot's creation, so a value sent before the HUD shows is not missed.
++ */
++
++const TICK_MS = 50
++/** The bars' clock: 20 ticks a second, as the game's Gui.tickCount */
++export const guiTick = () => Math.floor(performance.now() / TICK_MS)
++
++/** Entity.TOTAL_AIR_SUPPLY */
++const MAX_AIR = 300
++/** Entity.getTicksRequiredToFreeze */
++const TICKS_TO_FREEZE = 140
++/** Gui.displayHealth follows the health a second after its last change */
++const DISPLAY_HEALTH_MS = 1000
++/** ClientboundRespawnPacket's data kept: KEEP_ATTRIBUTES, KEEP_ENTITY_DATA (a boolean before 1.19.3's byte: all or none) */
++const KEEP_ATTRIBUTES = 1
++const KEEP_ENTITY_DATA = 2
++const keptData = (copyMetadata: unknown) => {
++  if (typeof copyMetadata === 'number') return copyMetadata
++  return copyMetadata ? KEEP_ATTRIBUTES | KEEP_ENTITY_DATA : 0
++}
++
++/** (the eyes in water are the renderer's player state: water.ts) */
++const initialState = (): Omit<HudBarsInput, 'eyeInWater'> => {
++  const { eyeInWater, ...state } = defaultHudBarsInput
++  return { ...state, gameMode: '', maxAir: MAX_AIR }
++}
++
++export const hudBarsState = proxy(initialState())
++
++const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
++
++const effectKey = (id: number) => (bot.registry.effects?.[id]?.name as string | undefined)?.replaceAll(/[\s_]/g, '').toLowerCase()
++
++/** An entity data field's index for an entity type (minecraft-data's metadataKeys; none before 1.17's data) */
++const metadataIndex = (entityName: string | undefined, key: string): number | undefined => {
++  const keys = entityName ? bot.registry.entitiesByName[entityName]?.metadataKeys : undefined
++  const index = keys?.indexOf(key) ?? -1
++  return index < 0 ? undefined : index
++}
++
++type EntityDataPacket = { entityId: number, metadata?: Array<{ key: number, value: unknown }> }
++type AttributesPacket = { entityId: number, properties: Array<{ key?: string, name?: string, value: number, modifiers?: SyncedAttribute['modifiers'] }> }
++
++const watchHudBars = () => {
++  /** LocalPlayer.flashOnSetHealth: the first health after a join or a respawn does not blink */
++  let healthSet = false
++  let lastHealth = 20
++  let settleTimer: ReturnType<typeof setTimeout> | undefined
++  /** Gui.lastBubblePopSoundPlayed */
++  let lastBubblePopped = 0
++
++  // The player as the game's LocalPlayer holds it, from the packets for its id: mineflayer keeps the dead player's
++  // entity data, effects and attribute modifiers on bot.entity across a respawn in the same dimension (and moves to a
++  // new entity on a world change), where the game makes a new player and keeps only what the respawn packet says
++  // (ClientPacketListener.handleRespawn); an entity data update holds only the fields that changed
++  let attributes: Record<string, SyncedAttribute> = {}
++  const effects = new Set<string | undefined>()
++  let frozen = false
++  const absorptionIndex = metadataIndex('player', 'player_absorption')
++  const frozenIndex = metadataIndex('player', 'ticks_frozen')
++  // (air_supply is the second field of every version's entity data)
++  const airIndex = metadataIndex('player', 'air_supply') ?? 1
++
++  const isOwnId = (id: number | undefined) => id !== undefined && id === bot.entity?.id
++  const canHurtPlayer = () => hudBarsState.gameMode === 'survival' || hudBarsState.gameMode === 'adventure'
++
++  const updateHealth = () => {
++    const health = bot.health ?? 20
++    hudBarsState.health = health
++    hudBarsState.food = bot.food ?? 20
++    hudBarsState.saturation = bot.foodSaturation ?? 5
++    const value = Math.ceil(health)
++    if (!healthSet) {
++      healthSet = true
++      lastHealth = value
++      hudBarsState.displayHealth = value
++      return
++    }
++    if (value === lastHealth) return
++    // Gui.renderPlayerHealth: 20 ticks of blinking for a loss, 10 for a gain
++    hudBarsState.blinkUntil = guiTick() + (value < lastHealth ? 20 : 10)
++    lastHealth = value
++    clearTimeout(settleTimer)
++    settleTimer = setTimeout(() => {
++      hudBarsState.displayHealth = lastHealth
++    }, DISPLAY_HEALTH_MS)
++  }
++
++  const updateHeartType = () => {
++    // Gui.HeartType.forPlayer
++    hudBarsState.heartType = effects.has('poison') ? 'poisoned' : effects.has('wither') ? 'withered' : frozen ? 'frozen' : 'normal'
++    hudBarsState.regeneration = effects.has('regeneration')
++    hudBarsState.hunger = effects.has('hunger')
++  }
++
++  const armorFromItems = () => {
++    // (a server that sends no attributes — single player in the browser —: the armour pieces' own points)
++    let points = 0
++    for (const slot of [5, 6, 7, 8]) {
++      const item = bot.inventory.slots[slot]
++      if (!item) continue
++      const [material, piece] = item.name.split('_')
++      points += armorPoints[material]?.[piece] ?? 0
++    }
++    return points
++  }
++
++  const updateAttributes = () => {
++    hudBarsState.maxHealth = clamp(attributeValue(findAttribute(attributes, 'max_health'), 20), 1, 1024)
++    const armor = findAttribute(attributes, 'armor')
++    // Player.getArmorValue
++    hudBarsState.armor = armor ? Math.floor(clamp(attributeValue(armor, 0), 0, 30)) : armorFromItems()
++  }
++
++  const updateAir = (air: number) => {
++    hudBarsState.air = air
++    // Gui.renderAirBubbles: a bubble's pop heard as it shows popping, the eyes in water
++    if (!appViewer.playerState.reactive.inWater) {
++      lastBubblePopped = 0
++      return
++    }
++    if (!canHurtPlayer()) return
++    const { popping, empty } = airBubbles(clamp(air, 0, MAX_AIR), MAX_AIR, true)
++    if (popping && popping !== lastBubblePopped) {
++      lastBubblePopped = popping
++      const { volume, pitch } = bubblePopSound(empty)
++      bot.emit('soundEffectHeard', 'ui.hud.bubble_pop', bot.entity.position.clone(), volume, pitch)
++    }
++  }
++
++  /** A new player (ClientPacketListener.handleLogin, handleRespawn): what the respawn packet does not keep is the default */
++  const newPlayer = (keep: number) => {
++    healthSet = false
++    // (the server sends the effects still active again: a change of dimension)
++    effects.clear()
++    if (!(keep & KEEP_ENTITY_DATA)) {
++      hudBarsState.absorption = 0
++      frozen = false
++      hudBarsState.air = MAX_AIR
++      lastBubblePopped = 0
++    }
++    // AttributeMap.assignBaseValues: the modifiers dropped (the server sends the ones the new player has)
++    if (!(keep & KEEP_ATTRIBUTES)) {
++      attributes = Object.fromEntries(Object.entries(attributes).map(([key, { value }]) => [key, { value, modifiers: [] }]))
++    }
++    updateHeartType()
++    updateAttributes()
++  }
++
++  const updateVehicle = () => {
++    const { vehicle } = bot
++    // Gui.getPlayerVehicleWithHealth: a living entity (one with health in its entity data)
++    const healthIndex = metadataIndex(vehicle?.name, 'health')
++    if (!vehicle || healthIndex === undefined) {
++      hudBarsState.vehicleMaxHearts = 0
++      return
++    }
++    const maxHealth = clamp(attributeValue(findAttribute(vehicle.attributes as Record<string, SyncedAttribute> | undefined, 'max_health'), 20), 1, 1024)
++    hudBarsState.vehicleMaxHearts = vehicleMaxHearts(maxHealth)
++    hudBarsState.vehicleHealth = Number(vehicle.metadata?.[healthIndex] ?? maxHealth)
++  }
++
++  // (a mistake here never reaches the packet handlers that emit these events)
++  const safe = <A extends unknown[]>(handler: (...args: A) => void) => (...args: A) => {
++    try {
++      handler(...args)
++    } catch (err) {
++      console.error('hud bars:', err)
++    }
++  }
++
++  bot._client.on('login', safe(() => {
++    attributes = {}
++    newPlayer(0)
++  }))
++  bot._client.on('respawn', safe((packet: object) => {
++    newPlayer(keptData('copyMetadata' in packet ? packet.copyMetadata : undefined))
++  }))
++  bot._client.on('entity_metadata', safe((packet: EntityDataPacket) => {
++    if (!isOwnId(packet.entityId)) return
++    for (const { key, value } of packet.metadata ?? []) {
++      if (key === absorptionIndex) hudBarsState.absorption = Math.max(Number(value), 0)
++      else if (key === frozenIndex) frozen = Number(value) >= TICKS_TO_FREEZE
++      else if (key === airIndex && typeof value === 'number' && value !== hudBarsState.air) updateAir(value)
++    }
++    updateHeartType()
++  }))
++  const onAttributes = safe((packet: AttributesPacket) => {
++    if (!isOwnId(packet.entityId)) return
++    for (const { key, name, value, modifiers } of packet.properties) attributes[key ?? name ?? ''] = { value, modifiers }
++    updateAttributes()
++  })
++  bot._client.on('entity_update_attributes', onAttributes)
++  // (1.8)
++  bot._client.on('update_attributes', onAttributes)
++  bot.on('entityEffect', safe((entity, effect) => {
++    if (!isOwnId(entity.id)) return
++    effects.add(effectKey(effect.id))
++    updateHeartType()
++  }))
++  bot.on('entityEffectEnd', safe((entity, effect) => {
++    if (!isOwnId(entity.id)) return
++    effects.delete(effectKey(effect.id))
++    updateHeartType()
++  }))
++  bot.on('game', safe(() => {
++    hudBarsState.gameMode = bot.game.gameMode
++    hudBarsState.hardcore = !!bot.game.hardcore
++  }))
++  bot.on('health', safe(updateHealth))
++  bot.on('entityUpdate', safe((entity) => {
++    if (bot.vehicle && entity.id === bot.vehicle.id) updateVehicle()
++  }))
++  bot.on('entityAttributes', safe((entity) => {
++    if (bot.vehicle && entity.id === bot.vehicle.id) updateVehicle()
++  }))
++  bot.on('mount', safe(updateVehicle))
++  bot.on('dismount', safe(updateVehicle))
++  bot.inventory.on('updateSlot', safe((slot: number) => {
++    if (slot >= 5 && slot <= 8) updateAttributes()
++  }))
++  bot.once('end', () => {
++    clearTimeout(settleTimer)
++  })
++}
++
++const onBotCreated = () => {
++  Object.assign(hudBarsState, initialState())
++  // (mineflayer's plugins — the inventory, the registry, its own packet listeners — come once the connection leaves the
++  // handshake: watched after them, so bot.game and bot.entity are the login's when a login is seen here. Never thrown
++  // into the bot's creation: that would stop the connection)
++  const start = () => {
++    try {
++      watchHudBars()
++    } catch (err) {
++      console.error('hud bars:', err)
++    }
++  }
++  if (bot.inventory) start()
++  else (bot as unknown as { once: (event: string, listener: () => void) => void }).once('inject_allowed', start)
++}
++
++// (none in Storybook)
++;(globalThis as { customEvents?: typeof customEvents }).customEvents?.on('mineflayerBotCreated', onBotCreated)
+diff --git a/src/resourcesSource.ts b/src/resourcesSource.ts
+index 019e7df..063c0c8 100644
+--- a/src/resourcesSource.ts
++++ b/src/resourcesSource.ts
+@@ -1,3 +1,5 @@
++import { HUD_SPRITES, hudSpriteVar } from './react/hudBarsLayout'
++
+ export const appReplacableResources: Array<{
+   path: string
+   name?: string
+@@ -22,4 +24,9 @@ export const appReplacableResources: Array<{
+     path: '../node_modules/mc-assets/dist/other-textures/latest/gui/bars.png',
+     cssVar: '--bars-gui-atlas',
+   },
++  // the player's bars (react/hudBarsLayout.ts): the game's gui/sprites/hud sprites, each replaceable by a resource pack
++  ...HUD_SPRITES.map(sprite => ({
++    path: `../node_modules/mc-assets/dist/other-textures/latest/gui/sprites/hud/${sprite}.png`,
++    cssVar: hudSpriteVar(sprite),
++  })),
+ ]

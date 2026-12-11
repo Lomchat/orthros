@@ -11,7 +11,8 @@
 // The servers run in offline mode (no account of the game's publisher): a name is anyone's to type, so this server
 // keeps who chose which (`nameRegistry`) and reads the name the client logs in with before anything reaches the game's
 // server: a name chosen by someone else is refused there. A signed-in player's private worlds (minecraft-worlds.js) are
-// joined the same way, at their own address, by their owner only. Nothing here names a server: engine release, servers,
+// joined the same way, at their own address, by their owner only; a world opened to LAN (minecraft-lan.js) by the
+// players of its version. Nothing here names a server: engine release, servers,
 // the client's versions and the reserved names come from the manifest.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -38,10 +39,10 @@ export function minecraftProblem(m) {
   // port on 127.0.0.1)
   if (!Array.isArray(m.servers) || !m.servers.length || m.servers.length > 16 || new Set(m.servers.map((v) => v?.id)).size !== m.servers.length
     // (`w-…`: a private world's address — minecraft-worlds.js)
-    || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && !v.id.startsWith('w-') && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
+    || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && !/^(w|lan)-/.test(v.id) && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
       && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))
       && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public)))))
-    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
+    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w- ni lan-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
     return 'minecraft.clientVersions : 1 à 12 versions du client (« 26.1 », « 1.21.4 »…), distinctes, la première par défaut';
   if (m.reserved !== undefined && (!Array.isArray(m.reserved) || m.reserved.length > 64 || !m.reserved.every((n) => typeof n === 'string' && NAME.test(n))))
@@ -88,7 +89,9 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * counter of its own (the Orthros header has one: the owner's wish), no notes panel beside the inventory, no
  * performance numbers sent to its authors' proxies, every mouse move turning the camera (the client's hidden
  * preciseMouseInput: without it a move under 4 ms after the last one was dropped, which the releases built with
- * Orthros' controls patch never do) (settings the client applies from its config only when forced). The game's
+ * Orthros' controls patch never do), the game's sign editor on every sign, always the plain one (the client's markdown
+ * editor for operators asked the server for its commands at each sign and wrote pre-1.20 Text1-4 with /data merge)
+ * (settings the client applies from its config only when forced). The game's
  * languages its release has (`supportedLanguages` of its own config.json, written at its install:
  * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js).
  */
@@ -101,8 +104,8 @@ export function clientConfig(version, manifest, shipped = {}) {
     allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
-    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true },
-    forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true },
+    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
+    forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: true },
   };
 }
 
@@ -198,8 +201,9 @@ export const packet = (id, ...fields) => { const body = Buffer.concat([varInt(id
 
 /**
  * The first packets of a connection, read from the bytes the client sent so far: { state: 1 (status) | 2 (login) |
- * 3 (transfer), name (login: the name it logs in with), bytes (what was read) }, null while incomplete, { error } when
- * they are not the game's opening (a handshake, then for a login the login start).
+ * 3 (transfer: a login the server asked for — the game's TRANSFER intention, then its login start as for a login), name
+ * (a login or a transfer: the name it logs in with), bytes (what was read) }, null while incomplete, { error } when they
+ * are not the game's opening (a handshake, then for a login or a transfer the login start).
  */
 export function openingOf(buf) {
   const frame = (at) => {
@@ -222,10 +226,10 @@ export function openingOf(buf) {
   const host = readString(hs.body, o, 255); if (!host) return { error: 'handshake' }; o += host[1];
   if (o + 2 > hs.body.length) return { error: 'handshake' }; o += 2;
   const state = readVarInt(hs.body, o); if (!state || ![1, 2, 3].includes(state[0])) return { error: 'handshake' };
-  if (state[0] !== 2) return { state: state[0], bytes: hs.end };
+  if (state[0] === 1) return { state: 1, bytes: hs.end };
   const login = frame(hs.end); if (!login || login.error) return login;
   const name = readString(login.body, 0, 16); if (!name) return { error: 'login' };
-  return { state: 2, name: name[0], bytes: login.end };
+  return { state: state[0], name: name[0], bytes: login.end };
 }
 
 /** The login's refusal the client shows: the game's disconnect packet of the login state, its reason in JSON text. */
@@ -319,21 +323,23 @@ export const PROXY_PATH = '/api/vm/net';
  * none is refused — this server is nobody's proxy), then a WebSocket on /api/vm/net/socket?token=<token> becomes a
  * TCP connection to that server on 127.0.0.1:<its port> — never another destination —, from a
  * loopback address of its own (127.65.0.0/16: the server limits connections per address). The client's opening is read
- * first: a status request passes; a login passes only with a name this player chose (nameRegistry), else the client is
- * told why and nothing reaches the server. Same-origin pages only, at most `maxClients` at once, a token used within
+ * first: a status request passes; a login — or a transfer's (the game's TRANSFER intention: a server sent the client to
+ * this one) — passes only with a name this player chose (nameRegistry), else the client is told why and nothing reaches
+ * the server. Same-origin pages only, at most `maxClients` at once, a token used within
  * 30 seconds or never. A private world's address (`w-<id>.<manifest>`, minecraft-worlds.js) is opened for its owner only
  * — a signed-in player, the world running: `worlds.lookup(version, id, owner)` gives its port —, the token kept for the
- * same account. `http(req, res, url)` answers the HTTP side, `handle(req, socket, url)` the WebSocket's (each false
- * for other paths); `accept(req, socket, onMessage, onClose, log, options)` completes a WebSocket handshake and returns a
- * peer (lan.js).
+ * same account. A world opened to LAN (`lan-<code>.<manifest>`, or its code alone: minecraft-lan.js `lan`) is opened to
+ * the players of its version, its connections made by `lan.dial` once the login's name is checked. `http(req, res, url)`
+ * answers the HTTP side, `handle(req, socket, url)` the WebSocket's (each false for other paths);
+ * `accept(req, socket, onMessage, onClose, log, options)` completes a WebSocket handshake and returns a peer (lan.js).
  */
-export function minecraftGateway({ getManifest, accept, registry, identify = () => undefined, worlds = null, maxClients = 64, log = () => {}, messages = {}, now = () => Date.now() }) {
+export function minecraftGateway({ getManifest, accept, registry, identify = () => undefined, worlds = null, lan = null, maxClients = 64, log = () => {}, messages = {}, now = () => Date.now() }) {
   const clients = new Set(), tokens = new Map();
   let serial = 0;
   // (what the client shows when it is refused, in the page's language)
   const SAY = {
-    en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.' },
-    fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.' },
+    en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!' },
+    fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !' },
   };
   const forbidden = (socket) => { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy()); return true; };
 
@@ -354,12 +360,15 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
         const port = owner ? await worlds.lookup(world.version, world.id, owner) : null;
         if (port) at = { version: world.version, mc: world.mc, server: { id: `w-${world.id}`, port } };
       }
+      // (a world opened to LAN: for the players of its version)
+      const room = !at && lan ? lan.at(host) : null;
+      if (room && lan.mayJoin(req, room)) at = { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}`, port: 25565 } };
       if (!at) { send(403, { code: 403, error: 'Destination not allowed' }); return; }
       if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
       const token = crypto.randomBytes(16).toString('hex');
-      tokens.set(token, { host, at: t, ...(owner ? { world: at, owner } : {}) });
+      tokens.set(token, { host, at: t, ...(owner ? { world: at, owner } : {}), ...(at.server.id.startsWith('lan-') ? { lan: at.server.id.slice(4) } : {}) });
       send(200, { token, remote: { address: '127.0.0.1', family: 'IPv4', port: at.server.port } });
     });
     return true;
@@ -375,16 +384,18 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     if (url.pathname !== `${PROXY_PATH}/socket`) return false;
     const key = url.searchParams.get('token') ?? '', granted = tokens.get(key); tokens.delete(key);
     const user = identify(req), fresh = granted && now() - granted.at <= 30000;
-    // (a private world's token: for the account it was given to only)
-    const at = !fresh ? null : granted.world ? (user && ownersOf(req, user).account === granted.owner ? granted.world : null) : serverAt(getManifest, granted.host);
+    // (a private world's token: for the account it was given to only; a LAN world's: while it is open)
+    const room = fresh && granted.lan ? lan?.room(granted.lan) : null;
+    const at = !fresh ? null : granted.world ? (user && ownersOf(req, user).account === granted.owner ? granted.world : null)
+      : granted.lan ? (room && lan.mayJoin(req, room) ? { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}` } } : null) : serverAt(getManifest, granted.host);
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
     const who = ownersOf(req, user), say = { ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages };
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
-    let opening = Buffer.alloc(0), tcp = null, peer = null, closed = false, refused = false;
+    let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };
-    const open = (first) => {
-      tcp = net.connect({ host: '127.0.0.1', port: server.port, localAddress: address });
+    const open = (first, link = net.connect({ host: '127.0.0.1', port: server.port, localAddress: address })) => {
+      tcp = link;
       tcp.setNoDelay(true);
       tcp.write(first); // (queued until connected, before anything the client sends next)
       tcp.on('connect', () => { if (closed) tcp.destroy(); });
@@ -399,13 +410,25 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     };
     peer = accept(req, socket, (msg, text) => {
       if (text) { if (String(msg).startsWith('ping:')) peer.send(`pong:${String(msg).slice(5)}`); return; }
+      if (queued) { queued.push(msg); return; }
       if (tcp) { if (!refused) tcp.write(msg); return; }
       opening = Buffer.concat([opening, msg]);
       const o = openingOf(opening);
       if (o === null) { if (opening.length > 4096) peer.close(); return; }
-      if (o.error || o.state === 3) { peer.close(); return; }
-      if (o.state === 2 && !registry.owns(version, o.name, who)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
-      open(opening); opening = null;
+      if (o.error) { peer.close(); return; }
+      // (a login, or a transfer — a login the server asked for, which it accepts only with accepts-transfers —: a name of
+      // this player's only)
+      if (o.state !== 1 && !registry.owns(version, o.name, who)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
+      if (!room) { open(opening); opening = null; return; }
+      // (a LAN world: its connection made first — the guest let in by the world's server, or a channel of its host's page —,
+      // what the client sends meanwhile kept)
+      queued = [opening]; opening = null;
+      lan.dial(room, o.state !== 1 ? o.name : null, address).then((link) => {
+        const first = Buffer.concat(queued); queued = null;
+        if (closed) { link.destroy(); return; }
+        if (o.state !== 1) log(`minecraft ${version}: ${o.name} joins the LAN world ${room.code} of ${room.host}`);
+        open(first, link);
+      }, (e) => { queued = null; tcp = {}; refuse(say[e.message] ?? say.offline); });
     }, () => { closed = true; clients.delete(peer); tcp?.destroy?.(); }, log, { maxMessage: 1024 * 1024 });
     if (!peer) return true;
     clients.add(peer);

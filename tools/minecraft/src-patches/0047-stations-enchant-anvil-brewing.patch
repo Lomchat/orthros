@@ -1,0 +1,1813 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index f587275..a274bdb 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -37,27 +37,307 @@ index c291e9206207f5680543212640b8c2cbe7fb1f5d..403f3899cdb3c3993a2cd5b8cd255803
+                )}
+              </div>
+ diff --git a/src/components/InventoryWindow/AnvilCost.tsx b/src/components/InventoryWindow/AnvilCost.tsx
+-index 0ae1b3c6eed6caf64bc76cadcee9808e5ced5067..707d835062e7f51516d696434d5228df43425bf3 100644
++index 0ae1b3c6eed6caf64bc76cadcee9808e5ced5067..08633bc049e5205ccd518709ca7ec5e507381fec 100644
+ --- a/src/components/InventoryWindow/AnvilCost.tsx
+ +++ b/src/components/InventoryWindow/AnvilCost.tsx
+-@@ -9,7 +9,7 @@ interface AnvilCostProps {
++@@ -1,45 +1,88 @@
++ import React from 'react'
++ import { useScale } from '../../context/ScaleContext'
+++import { useTextures } from '../../context/TextureContext'
++ import { useInventoryContext } from '../../context/InventoryContext'
+++import { vanillaTextStyle } from './vanillaText'
+  
++ interface AnvilCostProps {
++   properties: Record<string, number>
++   backgroundWidth: number
++ }
++ 
+++// (the game's colours: green, and red for a cost out of reach)
+++const COST_COLOR = '#80FF20'
+++const TOO_EXPENSIVE_COLOR = '#FF6060'
+++
+++/**
+++ * (Orthros) The anvil's labels and error mark as the game's AnvilScreen draws them (extractLabels, extractErrorIcon):
+++ * with a cost, "Too Expensive!" in red from 40 levels on (even without a result) unless the player has infinite
+++ * materials, else the cost when there is a result — red when the player cannot take it (fewer levels than the cost,
+++ * outside creative) —, on a dark box at the window's right; the red cross over the arrow when an input has no result.
+++ */
+  export function AnvilCost({ properties, backgroundWidth }: AnvilCostProps) {
+    const { scale } = useScale()
+ -  const { windowState } = useInventoryContext()
+-+  const { windowState, translateText: t } = useInventoryContext()
+++  const textures = useTextures()
+++  const { windowState, playerState, translateText: t } = useInventoryContext()
+  
+++  const itemIn = (index: number) => windowState?.slots.some((s) => s.index === index && s.item !== null) ?? false
+    const cost = properties.repairCost ?? 0
+-   const hasResult = windowState?.slots.some((s) => s.index === 2 && s.item !== null) ?? false
+-@@ -17,7 +17,7 @@ export function AnvilCost({ properties, backgroundWidth }: AnvilCostProps) {
+-   if (!hasResult) return null
+- 
+-   const tooExpensive = cost >= 40
++-  const hasResult = windowState?.slots.some((s) => s.index === 2 && s.item !== null) ?? false
++-  if (cost <= 0) return null
++-  if (!hasResult) return null
+++  const hasResult = itemIn(2)
+++  const infiniteMaterials = playerState?.infiniteMaterials ?? false
+++  const level = playerState?.experienceLevel
++ 
++-  const tooExpensive = cost >= 40
+ -  const label = tooExpensive ? 'Too Expensive!' : `Enchantment Cost: ${cost}`
+-+  const label = tooExpensive ? t('container.repair.expensive', 'Too Expensive!') : t('container.repair.cost', 'Enchantment Cost: %1$s', cost)
+-   const color = tooExpensive ? '#FF6060' : '#80FF20'
++-  const color = tooExpensive ? '#FF6060' : '#80FF20'
+++  let label: string | null = null
+++  let color = COST_COLOR
+++  if (cost > 0) {
+++    if (cost >= 40 && !infiniteMaterials) {
+++      label = t('container.repair.expensive', 'Too Expensive!')
+++      color = TOO_EXPENSIVE_COLOR
+++    } else if (hasResult) {
+++      label = t('container.repair.cost', 'Enchantment Cost: %1$s', cost)
+++      // (the result's Slot.mayPickup: infinite materials, or as many levels as the cost)
+++      if (!infiniteMaterials && level !== undefined && level < cost) color = TOO_EXPENSIVE_COLOR
+++    }
+++  }
+++  const showError = (itemIn(0) || itemIn(1)) && !hasResult
+  
+    return (
++-    <div
++-      style={{
++-        position: 'absolute',
++-        right: 8 * scale,
++-        top: 67 * scale,
++-        height: 12 * scale,
++-        display: 'flex',
++-        alignItems: 'center',
++-        justifyContent: 'flex-end',
++-        padding: `0 ${2 * scale}px`,
++-        background: 'rgba(0, 0, 0, 0.3)',
++-        fontSize: 7 * scale,
++-        fontFamily: "'Minecraftia', 'Minecraft', monospace",
++-        color,
++-        whiteSpace: 'nowrap',
++-        pointerEvents: 'none',
++-      }}
++-    >
++-      {label}
++-    </div>
+++    <>
+++      {showError && (
+++        <img
+++          className="mc-inv-anvil-error"
+++          src={textures.getGuiTextureUrl('1.21.11/textures/gui/sprites/container/anvil/error.png')}
+++          alt=""
+++          aria-hidden
+++          draggable={false}
+++          style={{
+++            position: 'absolute',
+++            left: 99 * scale,
+++            top: 45 * scale,
+++            width: 28 * scale,
+++            height: 21 * scale,
+++            imageRendering: 'pixelated',
+++            pointerEvents: 'none',
+++          }}
+++        />
+++      )}
+++      {label !== null && (
+++        // (the box from 2 pixels left of the text to 8 from the window's right edge, 67 to 79 down; the text at 69)
+++        <div
+++          className="mc-inv-anvil-cost"
+++          style={{
+++            position: 'absolute',
+++            left: (backgroundWidth - 8) * scale,
+++            top: 67 * scale,
+++            height: 12 * scale,
+++            transform: 'translateX(-100%)',
+++            boxSizing: 'border-box',
+++            padding: `${2 * scale}px ${2 * scale}px 0`,
+++            background: 'rgba(0, 0, 0, 0.31)',
+++            pointerEvents: 'none',
+++          }}
+++        >
+++          <div style={vanillaTextStyle(scale, color)}>{label}</div>
+++        </div>
+++      )}
+++    </>
++   )
++ }
++diff --git a/src/components/InventoryWindow/AnvilInput.tsx b/src/components/InventoryWindow/AnvilInput.tsx
++index de27bf540fae291aa42813411efee115d9a788fe..b0b103841c06d12d32b53ba1f48054542342b7eb 100644
++--- a/src/components/InventoryWindow/AnvilInput.tsx
+++++ b/src/components/InventoryWindow/AnvilInput.tsx
++@@ -1,11 +1,17 @@
++ import React, { useState, useCallback, useRef, useEffect } from 'react'
+++import type { ItemStack } from '../../types'
++ import { useFocusInputShortcut } from '../../hooks/useFocusInputShortcut'
+++import { useMobile } from '../../hooks/useMobile'
++ import { useScale } from '../../context/ScaleContext'
++ import { useTextures } from '../../context/TextureContext'
++ import { useInventoryContext } from '../../context/InventoryContext'
+++import { vanillaTextStyle } from './vanillaText'
++ 
++ const ANVIL_FOCUS_KEYS = ['KeyE'] as const
++ 
+++/** (Orthros) the game's AnvilMenu.MAX_NAME_LENGTH */
+++const MAX_NAME_LENGTH = 50
+++
++ interface AnvilInputProps {
++   x: number
++   y: number
++@@ -13,16 +19,45 @@ interface AnvilInputProps {
++   height: number
++ }
++ 
+++/** (Orthros) what the game lets one type in a name (StringUtil.filterText): no section sign, no control character */
+++const filterText = (text: string) => text.replace(/[\u0000-\u001f\u007f§]/g, '')
+++
+++/** (Orthros) the item's identity as the game compares it (ItemStack.matches: item, count, components) */
+++const itemKey = (item: ItemStack) => JSON.stringify([
+++  item.type,
+++  item.count,
+++  item.name,
+++  item.displayName,
+++  item.customName,
+++  item.durability,
+++  item.enchantments,
+++  item.nbt,
+++])
+++
+++/**
+++ * (Orthros) The anvil's name field as the game's AnvilScreen has it: whenever the first slot's item changes it shows
+++ * that item's name (its hover name: a given name, else the item's own), editable only with an item there, and keeps the
+++ * focus (EditBox.setCanLoseFocus(false): typing never closes the screen nor swaps slots); 50 characters at most. Each
+++ * change of the name goes to the server as the game sends it (onNameChanged): empty while it is the item's own name on
+++ * an item without a given name — so a repair keeps a given name, and an unchanged name costs nothing —, and only when it
+++ * differs from the last one sent (AnvilMenu.setItemName). An emptied slot clears the field and sends nothing.
+++ */
++ export function AnvilInput({ x, y, width, height }: AnvilInputProps) {
++   const { scale } = useScale()
++   const textures = useTextures()
++   const { sendAction, windowState } = useInventoryContext()
+++  const isMobile = useMobile()
++ 
++   const [text, setText] = useState('')
++   const [focused, setFocused] = useState(false)
++   const inputRef = useRef<HTMLInputElement>(null)
+++  /** the name the server has for this window (the menu's itemName: none until the first one is sent) */
+++  const sentRef = useRef<{ windowId: number | undefined; name: string | null }>({ windowId: undefined, name: null })
++ 
++-  const hasInputItem = windowState?.slots.some((s) => s.index === 0 && s.item !== null) ?? false
+++  const inputItem = windowState?.slots.find((s) => s.index === 0)?.item ?? null
+++  const hasInputItem = inputItem !== null
+++  const inputKey = inputItem ? itemKey(inputItem) : ''
+++  const hoverName = inputItem?.displayName ?? ''
++ 
++   useFocusInputShortcut(inputRef, ANVIL_FOCUS_KEYS, hasInputItem)
++ 
++@@ -32,20 +67,60 @@ export function AnvilInput({ x, y, width, height }: AnvilInputProps) {
++       : '1.21.11/textures/gui/sprites/container/anvil/text_field_disabled.png',
++   )
++ 
+++  /** the game's onNameChanged: the name the server is told, '' for the item's own */
+++  const nameChanged = useCallback(
+++    (value: string) => {
+++      if (!inputItem) return
+++      const name = !inputItem.customName && value === hoverName ? '' : value
+++      const windowId = windowState?.windowId
+++      if (sentRef.current.windowId !== windowId) sentRef.current = { windowId, name: null }
+++      if (name.length > MAX_NAME_LENGTH || name === sentRef.current.name) return
+++      sentRef.current.name = name
+++      sendAction({ type: 'rename', text: name })
+++    },
+++    [inputItem, hoverName, windowState?.windowId, sendAction],
+++  )
+++
+++  /** the field focused, its caret at the end (EditBox.setValue) — not on a touch screen, where a keyboard would pop up */
+++  const focusField = useCallback(() => {
+++    const input = inputRef.current
+++    if (!input || input.disabled || isMobile) return
+++    input.focus({ preventScroll: true })
+++    input.setSelectionRange(input.value.length, input.value.length)
+++  }, [isMobile])
+++
+++  // (the game's slotChanged for slot 0: the field shows the item's name — through the responder, as if typed — or empties)
++   useEffect(() => {
++-    if (!hasInputItem) {
++-      setText('')
+++    setText(hoverName)
+++    if (inputItem) {
+++      nameChanged(hoverName)
+++      requestAnimationFrame(focusField)
+++    } else {
++       setFocused(false)
++     }
++-  }, [hasInputItem])
+++    // eslint-disable-next-line react-hooks/exhaustive-deps
+++  }, [inputKey])
++ 
++   const handleChange = useCallback(
++     (e: React.ChangeEvent<HTMLInputElement>) => {
++-      const val = e.target.value
+++      const val = filterText(e.target.value).slice(0, MAX_NAME_LENGTH)
++       setText(val)
++-      sendAction({ type: 'rename', text: val })
+++      nameChanged(val)
+++    },
+++    [nameChanged],
+++  )
+++
+++  // (the focus kept: taken back when a click elsewhere in the screen took it — never from another text field)
+++  const handleBlur = useCallback(
+++    (e: React.FocusEvent<HTMLInputElement>) => {
+++      setFocused(false)
+++      const next = e.relatedTarget as HTMLElement | null
+++      if (next && (next.tagName === 'INPUT' || next.tagName === 'TEXTAREA' || next.isContentEditable)) return
+++      requestAnimationFrame(() => {
+++        if (!document.activeElement || document.activeElement === document.body) focusField()
+++      })
++     },
++-    [sendAction],
+++    [focusField],
++   )
++ 
++   return (
++@@ -74,31 +149,35 @@ export function AnvilInput({ x, y, width, height }: AnvilInputProps) {
++           pointerEvents: 'none',
++         }}
++       />
+++      {/* (the game's EditBox at +3,+4, 103 wide, its text white with a shadow: an input 1.1em high — the font's content
+++          area — has the text cell's top 0.2em under its own) */}
++       <input
++         ref={inputRef}
++         type="text"
++         value={text}
++         onChange={handleChange}
++         onFocus={() => setFocused(true)}
++-        onBlur={() => setFocused(false)}
+++        onBlur={handleBlur}
++         disabled={!hasInputItem}
++-        maxLength={35}
+++        maxLength={MAX_NAME_LENGTH}
++         placeholder=""
+++        spellCheck={false}
+++        autoComplete="off"
++         className="mc-inv-anvil-rename-input"
++         style={{
+++          ...vanillaTextStyle(scale, '#ffffff'),
++           position: 'absolute',
++-          left: 2 * scale,
++-          top: 1 * scale,
++-          width: (width - 4) * scale,
++-          height: (height - 2) * scale,
+++          left: 3 * scale,
+++          top: 2 * scale,
+++          width: 103 * scale,
+++          height: '1.1em',
+++          lineHeight: '1.1em',
++           border: 'none',
++           outline: 'none',
++           background: 'transparent',
++-          color: '#ffffff',
++-          fontFamily: "'Minecraftia', 'Minecraft', monospace",
++-          fontSize: 7 * scale,
++           padding: 0,
++-          lineHeight: 1,
+++          margin: 0,
+++          pointerEvents: 'auto',
++           caretColor: focused ? '#ffffff' : 'transparent',
++         }}
++       />
+ diff --git a/src/components/InventoryWindow/BeaconEffects.tsx b/src/components/InventoryWindow/BeaconEffects.tsx
+ index 3399f95091273b4bb64468f1e22707f22e1760ec..39e3eb9a58bd7f7c1d8a8876d385f960eb9e0349 100644
+ --- a/src/components/InventoryWindow/BeaconEffects.tsx
+@@ -123,64 +403,522 @@ index 3399f95091273b4bb64468f1e22707f22e1760ec..39e3eb9a58bd7f7c1d8a8876d385f960
+          style={{
+            position: 'absolute',
+            left: 190 * scale,
++diff --git a/src/components/InventoryWindow/EnchantingBook.tsx b/src/components/InventoryWindow/EnchantingBook.tsx
++new file mode 100644
++index 0000000000000000000000000000000000000000..fba3c9e9b392b1603c993a9cbb88202b65dbf95f
++--- /dev/null
+++++ b/src/components/InventoryWindow/EnchantingBook.tsx
++@@ -0,0 +1,212 @@
+++import React, { useEffect, useRef } from 'react'
+++import { useTextures } from '../../context/TextureContext'
+++
+++/**
+++ * (Orthros) The enchanting table screen's book, as the game draws it (EnchantmentScreen.extractBook → GuiBookModelRenderer,
+++ * BookModel): its model — two covers, the spine, two blocks of pages, two flipping pages — posed and lit as the game
+++ * poses and lights it, projected orthographically into the 24×17 pixels at (14, 14) of the window, on a canvas at the
+++ * screen's scale. It opens while a row offers an enchantment and closes otherwise (0.2 a tick); whenever the first slot's
+++ * item changes its pages flip toward a new random page (EnchantmentScreen.tickBook), drawn between ticks as the game
+++ * interpolates them.
+++ */
+++
+++const BOOK_TEXTURE = '1.21.11/textures/entity/enchanting_table_book.png'
+++// (the picture's place and size in the window, and the model's scale: 40 pixels a block)
+++const AREA = { x: 14, y: 14, width: 24, height: 17 }
+++const MODEL_SCALE = 40
+++const TICK_MS = 50
+++
+++// ---- 3×4 affine matrices (row-major), multiplied as the game's PoseStack does (each operation after the others)
+++type Mat = number[]
+++const mul = (a: Mat, b: Mat): Mat => {
+++  const r: Mat = []
+++  for (let i = 0; i < 3; i++) {
+++    for (let j = 0; j < 4; j++) {
+++      r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] + (j === 3 ? a[i * 4 + 3] : 0)
+++    }
+++  }
+++  return r
+++}
+++const IDENTITY: Mat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+++const translate = (m: Mat, x: number, y: number, z: number) => mul(m, [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z])
+++const scale3 = (m: Mat, x: number, y: number, z: number) => mul(m, [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0])
+++const rotateX = (m: Mat, a: number) => { const c = Math.cos(a), s = Math.sin(a); return mul(m, [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0]) }
+++const rotateY = (m: Mat, a: number) => { const c = Math.cos(a), s = Math.sin(a); return mul(m, [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0]) }
+++const point = (m: Mat, p: number[]) => [0, 1, 2].map((i) => m[i * 4] * p[0] + m[i * 4 + 1] * p[1] + m[i * 4 + 2] * p[2] + m[i * 4 + 3])
+++const direction = (m: Mat, v: number[]) => [0, 1, 2].map((i) => m[i * 4] * v[0] + m[i * 4 + 1] * v[1] + m[i * 4 + 2] * v[2])
+++const normalize = (v: number[]) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return v.map((c) => c / l) }
+++const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+++const degrees = (d: number) => (d * Math.PI) / 180
+++const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+++const frac = (v: number) => v - Math.floor(v)
+++
+++// the game's lights for entities in a screen (Lighting.ENTITY_IN_UI), and its shader's mix: 0.6 of both, 0.4 ambient
+++const LIGHT_0 = normalize([0.2, -1, 1])
+++const LIGHT_1 = normalize([-0.2, -1, 0])
+++
+++/** BookModel.createBodyLayer: each part's texture offset, box (x, y, z, width, height, depth in model pixels), offset */
+++type Part = { u: number; v: number; box: number[]; x?: number; y?: number; z?: number; yRot: number }
+++
+++/** A box's faces as ModelPart.Cube makes them: their corners, texture rectangle (u0 v0 u1 v1) and outward normal. */
+++function boxFaces(part: Part) {
+++  const [x, y, z, w, h, d] = part.box
+++  const [X, Y, Z] = [x + w, y + h, z + d]
+++  const c = [[x, y, z], [X, y, z], [X, Y, z], [x, Y, z], [x, y, Z], [X, y, Z], [X, Y, Z], [x, Y, Z]]
+++  const { u, v } = part
+++  const f4 = u, f5 = u + d, f6 = u + d + w, f7 = u + d + w + w, f8 = u + d + w + d, f9 = u + d + w + d + w
+++  const f10 = v, f11 = v + d, f12 = v + d + h
+++  return [
+++    { corners: [c[5], c[4], c[0], c[1]], uv: [f5, f10, f6, f11], normal: [0, -1, 0] },
+++    { corners: [c[2], c[3], c[7], c[6]], uv: [f6, f11, f7, f10], normal: [0, 1, 0] },
+++    { corners: [c[0], c[4], c[7], c[3]], uv: [f4, f11, f5, f12], normal: [-1, 0, 0] },
+++    { corners: [c[1], c[0], c[3], c[2]], uv: [f5, f11, f6, f12], normal: [0, 0, -1] },
+++    { corners: [c[5], c[1], c[2], c[6]], uv: [f6, f11, f8, f12], normal: [1, 0, 0] },
+++    { corners: [c[4], c[5], c[6], c[7]], uv: [f8, f11, f9, f12], normal: [0, 0, 1] },
+++  ]
+++}
+++
+++/** The book at `open` (0 to 1) and `flip` (its pages' turn), drawn into `ctx` at `pixel` canvas pixels a screen pixel. */
+++function drawBook(ctx: CanvasRenderingContext2D, image: HTMLImageElement, open: number, flip: number, pixel: number) {
+++  ctx.setTransform(1, 0, 0, 1, 0, 0)
+++  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+++  ctx.imageSmoothingEnabled = false
+++  // (PictureInPictureRenderer: the origin at the bottom middle, y down, z towards the viewer; then renderToTexture's pose)
+++  let m = translate(IDENTITY, AREA.width / 2, AREA.height, 0)
+++  m = scale3(m, MODEL_SCALE, MODEL_SCALE, -MODEL_SCALE)
+++  m = rotateY(m, Math.PI)
+++  m = rotateX(m, degrees(25))
+++  m = translate(m, (1 - open) * 0.2, (1 - open) * 0.1, (1 - open) * 0.25)
+++  m = rotateY(m, degrees(-(1 - open) * 90 - 90))
+++  m = rotateX(m, Math.PI)
+++  // (BookModel.State.forAnimation at time 0, then BookModel.setupAnim)
+++  const page1 = clamp(frac(flip + 0.25) * 1.6 - 0.3, 0, 1)
+++  const page2 = clamp(frac(flip + 0.75) * 1.6 - 0.3, 0, 1)
+++  const o = 1.25 * open
+++  const pagesX = Math.sin(o)
+++  const parts: Part[] = [
+++    { u: 0, v: 0, box: [-6, -5, -0.005, 6, 10, 0.005], z: -1, yRot: Math.PI + o },
+++    { u: 16, v: 0, box: [0, -5, -0.005, 6, 10, 0.005], z: 1, yRot: -o },
+++    { u: 12, v: 0, box: [-1, -5, 0, 2, 10, 0.005], yRot: Math.PI / 2 },
+++    { u: 0, v: 10, box: [0, -4, -0.99, 5, 8, 1], x: pagesX, yRot: o },
+++    { u: 12, v: 10, box: [0, -4, -0.01, 5, 8, 1], x: pagesX, yRot: -o },
+++    { u: 24, v: 10, box: [0, -4, 0, 5, 8, 0.005], x: pagesX, yRot: o - o * 2 * page1 },
+++    { u: 24, v: 10, box: [0, -4, 0, 5, 8, 0.005], x: pagesX, yRot: o - o * 2 * page2 },
+++  ]
+++  const faces: Array<{ p: number[][]; uv: number[]; light: number; depth: number }> = []
+++  for (const part of parts) {
+++    const pose = rotateY(translate(m, (part.x ?? 0) / 16, (part.y ?? 0) / 16, (part.z ?? 0) / 16), part.yRot)
+++    for (const face of boxFaces(part)) {
+++      const [u0, v0, u1, v1] = face.uv
+++      // (the faces 0.005 pixel thin are below a pixel: left out)
+++      if (Math.abs(u1 - u0) < 0.05 || Math.abs(v1 - v0) < 0.05) continue
+++      const normal = normalize(direction(pose, face.normal))
+++      // (the back faces culled: those turned away from the viewer)
+++      if (normal[2] <= 0) continue
+++      const p = face.corners.map((corner) => point(pose, corner.map((c) => c / 16)))
+++      const light = Math.min(1, (Math.max(0, dot(LIGHT_0, normal)) + Math.max(0, dot(LIGHT_1, normal))) * 0.6 + 0.4)
+++      faces.push({ p, uv: face.uv, light, depth: (p[0][2] + p[1][2] + p[2][2] + p[3][2]) / 4 })
+++    }
+++  }
+++  // (the farthest first: the game's depth test)
+++  faces.sort((a, b) => a.depth - b.depth)
+++  for (const { p, uv: [u0, v0, u1, v1], light } of faces) {
+++    // (ModelPart.Polygon: its corners 0, 1, 2 at (u1, v0), (u0, v0), (u0, v1) — the texture mapped affinely)
+++    const a = (p[0][0] - p[1][0]) / (u1 - u0), b = (p[0][1] - p[1][1]) / (u1 - u0)
+++    const c = (p[2][0] - p[1][0]) / (v1 - v0), d = (p[2][1] - p[1][1]) / (v1 - v0)
+++    const e = p[1][0] - a * u0 - c * v0, f = p[1][1] - b * u0 - d * v0
+++    ctx.setTransform(a * pixel, b * pixel, c * pixel, d * pixel, e * pixel, f * pixel)
+++    const sx = Math.min(u0, u1), sy = Math.min(v0, v1), sw = Math.abs(u1 - u0), sh = Math.abs(v1 - v0)
+++    ctx.drawImage(image, sx, sy, sw, sh, sx, sy, sw, sh)
+++    if (light < 1) {
+++      ctx.globalAlpha = 1 - light
+++      ctx.fillStyle = '#000'
+++      ctx.fillRect(sx, sy, sw, sh)
+++      ctx.globalAlpha = 1
+++    }
+++  }
+++}
+++
+++interface EnchantingBookProps {
+++  scale: number
+++  /** whether a row offers an enchantment (the book opens) */
+++  offered: boolean
+++  /** the first slot's item, as compared (ItemStack.matches): its change flips the pages */
+++  itemKey: string
+++}
+++
+++export function EnchantingBook({ scale, offered, itemKey }: EnchantingBookProps) {
+++  const textures = useTextures()
+++  const canvasRef = useRef<HTMLCanvasElement>(null)
+++  const inputs = useRef({ offered, itemKey })
+++  inputs.current = { offered, itemKey }
+++  const url = textures.getGuiTextureUrl(BOOK_TEXTURE)
+++
+++  useEffect(() => {
+++    const canvas = canvasRef.current
+++    if (!canvas || !url) return
+++    const ctx = canvas.getContext('2d')
+++    if (!ctx) return
+++    const image = new Image()
+++    let loaded = false
+++    image.onload = () => { loaded = true }
+++    image.src = url
+++    // (EnchantmentScreen's book state: last item, open, flip, their previous tick's values, the flip's target and speed)
+++    const st = { last: '', open: 0, oOpen: 0, flip: 0, oFlip: 0, flipT: 0, flipA: 0, tickAt: performance.now() }
+++    const random4 = () => Math.floor(Math.random() * 4)
+++    const tick = () => {
+++      const { offered, itemKey } = inputs.current
+++      if (itemKey !== st.last) {
+++        st.last = itemKey
+++        do st.flipT += random4() - random4()
+++        while (st.flip <= st.flipT + 1 && st.flip >= st.flipT - 1)
+++      }
+++      st.oFlip = st.flip
+++      st.oOpen = st.open
+++      st.open = clamp(st.open + (offered ? 0.2 : -0.2), 0, 1)
+++      const target = clamp((st.flipT - st.flip) * 0.4, -0.2, 0.2)
+++      st.flipA += (target - st.flipA) * 0.9
+++      st.flip += st.flipA
+++      st.tickAt = performance.now()
+++    }
+++    const timer = setInterval(tick, TICK_MS)
+++    let frame = 0
+++    let drawn = ''
+++    const render = () => {
+++      frame = requestAnimationFrame(render)
+++      if (!loaded) return
+++      const partial = clamp((performance.now() - st.tickAt) / TICK_MS, 0, 1)
+++      const open = st.oOpen + (st.open - st.oOpen) * partial
+++      const flip = st.oFlip + (st.flip - st.oFlip) * partial
+++      // (drawn again only when it moved)
+++      const key = `${open.toFixed(4)} ${flip.toFixed(4)} ${canvas.width}`
+++      if (key === drawn) return
+++      drawn = key
+++      drawBook(ctx, image, open, flip, canvas.width / AREA.width)
+++    }
+++    frame = requestAnimationFrame(render)
+++    return () => {
+++      clearInterval(timer)
+++      cancelAnimationFrame(frame)
+++    }
+++  }, [url])
+++
+++  const ratio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
+++  return (
+++    <canvas
+++      ref={canvasRef}
+++      className="mc-inv-enchanting-book"
+++      width={Math.round(AREA.width * scale * ratio)}
+++      height={Math.round(AREA.height * scale * ratio)}
+++      aria-hidden
+++      style={{
+++        position: 'absolute',
+++        left: AREA.x * scale,
+++        top: AREA.y * scale,
+++        width: AREA.width * scale,
+++        height: AREA.height * scale,
+++        imageRendering: 'pixelated',
+++        pointerEvents: 'none',
+++      }}
+++    />
+++  )
+++}
+ diff --git a/src/components/InventoryWindow/EnchantmentOptions.tsx b/src/components/InventoryWindow/EnchantmentOptions.tsx
+-index c3aeac1ba6de7eca59ece3ebbb6957e0300dd7f2..dae31b381034aaaf8727d6400b7e1dc24e11c5ae 100644
++index c3aeac1ba6de7eca59ece3ebbb6957e0300dd7f2..aac0175b06138332839fc523fc89c595cbef12d2 100644
+ --- a/src/components/InventoryWindow/EnchantmentOptions.tsx
+ +++ b/src/components/InventoryWindow/EnchantmentOptions.tsx
+-@@ -1,5 +1,6 @@
+- import React, { useState } from 'react'
+- import type { ItemStack } from '../../types'
+-+import type { TextResolver } from '../../utils/text'
+- import { useInventoryContext } from '../../context/InventoryContext'
+- import { useTextures } from '../../context/TextureContext'
+- import { useScale } from '../../context/ScaleContext'
+-@@ -97,20 +98,23 @@ function buildEnchantRowTooltipItem(opts: {
+-   slot: number
+-   requireLapis: boolean
+-   blockReason: string | null
+-+  t: TextResolver
+- }): ItemStack {
++@@ -7,8 +7,12 @@ import { useMobile } from '../../hooks/useMobile'
++ import { Tooltip } from '../Tooltip'
++ import {
++   getEnchantRowBlockReason,
+++  getLapisCountInSlot,
++   lapisCostForEnchantRow,
++ } from '../../utils/enchantTable'
+++import { enchantmentRowWords } from '../../utils/enchantmentNames'
+++import { digitsWidth, vanillaTextStyle } from './vanillaText'
+++import { EnchantingBook } from './EnchantingBook'
++ 
++ const ENCHANTMENT_NAMES: Record<number, string> = {
++   0: 'Protection',
++@@ -90,31 +94,23 @@ const OPTION_KEYS = [
++   { levelKey: 'bottomEnchantLevel', idKey: 'bottomEnchantId', clueKey: 'bottomLevelClue', slot: 2 },
++ ]
++ 
++-function buildEnchantRowTooltipItem(opts: {
++-  level: number
++-  name: string
++-  levelSuffix: string
++-  slot: number
++-  requireLapis: boolean
++-  blockReason: string | null
++-}): ItemStack {
+ -  const { level, name, levelSuffix, slot, requireLapis, blockReason } = opts
+-+  const { level, name, levelSuffix, slot, requireLapis, blockReason, t } = opts
+-   const lore: string[] = []
+-   if (level > 0) {
++-  const lore: string[] = []
++-  if (level > 0) {
+ -    lore.push(`Level cost: ${level}`)
+ -    if (requireLapis) lore.push(`Lapis: ${lapisCostForEnchantRow(slot)}`)
+-+    // (the game's lines: the clue as the title, then what the row takes — its lapis lazuli, its levels: 1 to 3 by row)
+-+    const cost = lapisCostForEnchantRow(slot)
+-+    if (requireLapis) lore.push(cost === 1 ? t('container.enchant.lapis.one', '1 Lapis Lazuli') : t('container.enchant.lapis.many', '%s Lapis Lazuli', cost))
+-+    lore.push(cost === 1 ? t('container.enchant.level.one', '1 Enchantment Level') : t('container.enchant.level.many', '%s Enchantment Levels', cost))
+-   } else {
++-  } else {
+ -    lore.push('No enchantment available')
+-+    lore.push(t('', 'No enchantment available'))
+-   }
++-  }
+ -  if (blockReason) lore.push(blockReason)
+-+  if (blockReason) lore.push(t('', blockReason))
+-   return {
+-     type: 0,
+-     count: 1,
++-  return {
++-    type: 0,
++-    count: 1,
+ -    displayName: level > 0 ? `${name}${levelSuffix}` : 'Enchant',
+-+    displayName: level > 0 ? t('container.enchant.clue', '%s . . . ?', `${name}${levelSuffix}`) : t('container.enchant', 'Enchant'),
+-     lore,
+-   }
+- }
+-@@ -123,7 +127,7 @@ export function EnchantmentOptions({
++-    lore,
++-  }
++-}
+++// (Orthros) the game's colours (EnchantmentScreen): the words, hovered, on a row the player cannot take (the words' at
+++// half), the cost, a cost out of reach; the tooltip's grey and red
+++const WORDS_COLOR = '#685E4A'
+++const WORDS_HOVERED_COLOR = '#FFFF80'
+++const WORDS_DISABLED_COLOR = '#342F25'
+++const COST_COLOR = '#80FF20'
+++const COST_DISABLED_COLOR = '#407F10'
+++const GRAY = '#AAAAAA'
+++const RED = '#FF5555'
++ 
+++/**
+++ * (Orthros) The enchanting table's three rows as the game's EnchantmentScreen draws them: a row with a cost shows its
+++ * level icon, galactic words (the game's own, from the menu's seed, in its galactic font) and the cost at its lower
+++ * right; it is dimmed when the player lacks the row's lapis lazuli or levels (never with infinite materials: creative),
+++ * highlighted under the pointer otherwise, and only then taken by a click. Its tooltip, when the server gave a clue:
+++ * "<enchantment> . . . ?" and, outside creative, either the level the row requires or its lapis lazuli and levels.
+++ */
++ export function EnchantmentOptions({
++   properties,
++   x,
++@@ -123,19 +119,29 @@ export function EnchantmentOptions({
+    lapisItem,
+    requireLapis: requireLapisProp,
+  }: EnchantmentOptionsProps) {
+ -  const { sendAction, resolveEnchantmentName } = useInventoryContext()
+-+  const { sendAction, resolveEnchantmentName, translateText: t } = useInventoryContext()
+++  const { sendAction, resolveEnchantmentName, translateText: t, playerState, renderFontText } = useInventoryContext()
+    const textures = useTextures()
+    const { scale } = useScale()
+    const isMobile = useMobile()
+-@@ -185,6 +189,7 @@ export function EnchantmentOptions({
+-           slot,
++   const [hoveredSlot, setHoveredSlot] = useState<number | null>(null)
++ 
++   const requireLapis = requireLapisProp ?? properties.requireLapis !== 0
+++  const infiniteMaterials = playerState?.infiniteMaterials ?? false
+++  const playerLevel = playerState?.experienceLevel
+++  const lapisCount = getLapisCountInSlot(lapisItem)
++ 
++-  const getName = (id: number): string => {
++-    if (id < 0) return '???'
++-    return resolveEnchantmentName?.(id) ?? ENCHANTMENT_NAMES[id] ?? `Enchant #${id}`
+++  /** the enchantment's full name (its level's numeral unless it has only one), as the game's clue shows it */
+++  const getName = (id: number, level: number): string | undefined => {
+++    if (id < 0) return undefined
+++    const resolved = resolveEnchantmentName?.(id, level)
+++    if (resolved !== undefined) return resolved
+++    const name = ENCHANTMENT_NAMES[id]
+++    return name && `${name} ${toRoman(level)}`
++   }
++ 
+++  const costs = OPTION_KEYS.map(({ levelKey }) => properties[levelKey] ?? 0)
+++  const words = enchantmentRowWords(properties.seed ?? 0, costs)
+++
++   const getSlotSprite = (disabled: boolean, hovered: boolean) => {
++     if (disabled) return textures.getGuiTextureUrl(`${SPRITE_BASE}/enchantment_slot_disabled.png`)
++     if (hovered) return textures.getGuiTextureUrl(`${SPRITE_BASE}/enchantment_slot_highlighted.png`)
++@@ -148,7 +154,46 @@ export function EnchantmentOptions({
++     return textures.getGuiTextureUrl(`${SPRITE_BASE}/level_${n}.png`)
++   }
++ 
+++  /** the row's tooltip (EnchantmentScreen.extractRenderState), null where the game shows none */
+++  const tooltipOf = (slot: number, cost: number, enchantId: number, levelClue: number): ItemStack | null => {
+++    if (cost <= 0 || levelClue < 0) return null
+++    const name = getName(enchantId, levelClue)
+++    if (name === undefined) return null
+++    const need = lapisCostForEnchantRow(slot)
+++    const lines: Array<{ text: string; color?: string }> = []
+++    if (!infiniteMaterials) {
+++      // (an empty line, then what the row asks)
+++      lines.push({ text: ' ' })
+++      if (playerLevel !== undefined && playerLevel < cost) {
+++        lines.push({ text: t('container.enchant.level.requirement', 'Level Requirement: %s', cost), color: RED })
+++      } else {
+++        lines.push({
+++          text: need === 1 ? t('container.enchant.lapis.one', '1 Lapis Lazuli') : t('container.enchant.lapis.many', '%s Lapis Lazuli', need),
+++          color: lapisCount >= need ? GRAY : RED,
+++        })
+++        lines.push({
+++          text: need === 1 ? t('container.enchant.level.one', '1 Enchantment Level') : t('container.enchant.level.many', '%s Enchantment Levels', need),
+++          color: GRAY,
+++        })
+++      }
+++    }
+++    return {
+++      type: 0,
+++      count: 1,
+++      // (the clue in white, the enchantment's name in grey — a curse's in red: its own §c)
+++      displayName: `§f${t('container.enchant.clue', '%s . . . ?', `§7${name}§f`)}`,
+++      extraLines: lines,
+++    }
+++  }
+++
+++  // (the book beside: open while a row offers an enchantment, its pages turned when the item changes)
+++  const bookItemKey = targetItem
+++    ? JSON.stringify([targetItem.type, targetItem.count, targetItem.displayName, targetItem.enchantments, targetItem.nbt])
+++    : ''
+++
++   return (
+++    <>
+++    <EnchantingBook scale={scale} offered={costs.some((cost) => cost !== 0)} itemKey={bookItemKey} />
++     <div
++       style={{
++         position: 'absolute',
++@@ -159,41 +204,36 @@ export function EnchantmentOptions({
++         gap: 0,
++       }}
++     >
++-      {OPTION_KEYS.map(({ levelKey, idKey, clueKey, slot }, i) => {
++-        const level = properties[levelKey] ?? 0
+++      {OPTION_KEYS.map(({ idKey, clueKey, slot }, i) => {
+++        const cost = costs[i]
++         const enchId = properties[idKey] ?? -1
++-        const levelClue = properties[clueKey] ?? 0
++-        const blockReason = getEnchantRowBlockReason({
++-          level,
+++        const levelClue = properties[clueKey] ?? -1
+++        const hovered = hoveredSlot === i
+++        // (drawn unavailable: no cost, or the player lacks the row's lapis lazuli or its cost in levels)
+++        const short = (requireLapis && lapisCount < slot + 1) || (playerLevel !== undefined && playerLevel < cost)
+++        const disabled = cost === 0 || (short && !infiniteMaterials)
+++        const canClick = !disabled && getEnchantRowBlockReason({
+++          level: cost,
++           rowIndex: slot,
++           targetItem,
++           lapisItem,
+            requireLapis,
+-           blockReason,
+-+          t,
+-         })
+-         const rowHighlighted = hovered && canClick
+-         // Vanilla colors
++-        })
++-        const unavailable = level <= 0
++-        const blocked = blockReason !== null
++-        const disabled = unavailable || blocked
++-        const canClick = !disabled
++-        const showContent = level > 0
++-        const hovered = hoveredSlot === i
++-        const name = getName(enchId)
++-        const levelSuffix = levelClue > 0 ? ` ${toRoman(levelClue)}` : ''
++-        const tooltipItem = buildEnchantRowTooltipItem({
++-          level,
++-          name,
++-          levelSuffix,
++-          slot,
++-          requireLapis,
++-          blockReason,
++-        })
++-        const rowHighlighted = hovered && canClick
++-        // Vanilla colors
++-        const nameColor = disabled ? '#342F25' : rowHighlighted ? '#FFFF80' : '#685E4A'
++-        const costColor = disabled ? '#407F10' : '#80FF20'
+++          playerLevel,
+++          infiniteMaterials,
+++        }) === null
+++        const rowHighlighted = hovered && !disabled
+++        const tooltipItem = hovered ? tooltipOf(slot, cost, enchId, levelClue) : null
+++        const costText = String(cost)
+++        // (the words cut to the room the cost leaves: 86 font pixels in all)
+++        const wordsWidth = 86 - digitsWidth(costText)
+++        const wordsColor = disabled ? WORDS_DISABLED_COLOR : rowHighlighted ? WORDS_HOVERED_COLOR : WORDS_COLOR
+++        const rowWords = words[i]
++ 
++         return (
++           <div
++             key={i}
+++            className={`mc-inv-enchant-row${disabled ? ' mc-inv-enchant-row-disabled' : ''}`}
+++            data-cost={cost}
++             onClick={() => canClick && sendAction({ type: 'enchant', enchantIndex: slot })}
++             onMouseEnter={() => setHoveredSlot(i)}
++             onMouseLeave={() => setHoveredSlot(null)}
++@@ -201,8 +241,7 @@ export function EnchantmentOptions({
++               position: 'relative',
++               width: 108 * scale,
++               height: 19 * scale,
++-              cursor: canClick ? 'pointer' : 'default',
++-              overflow: 'hidden',
+++              cursor: rowHighlighted ? 'pointer' : 'default',
++             }}
++           >
++             {/* Background sprite */}
++@@ -221,7 +260,7 @@ export function EnchantmentOptions({
++               }}
++             />
++             {/* Level icon (16×16 at +1,+1) */}
++-            {showContent && (
+++            {cost > 0 && (
++               <img
++                 src={getLevelSprite(i, disabled)}
++                 alt=""
++@@ -237,52 +276,34 @@ export function EnchantmentOptions({
++                 }}
++               />
++             )}
++-            {/* Enchantment name text (at +20, +2) */}
++-            {showContent && (
++-              <span
++-                style={{
++-                  position: 'absolute',
++-                  left: 20 * scale,
++-                  top: 2 * scale,
++-                  fontSize: 8 * scale,
++-                  fontFamily: "'Minecraft', monospace",
++-                  color: nameColor,
++-                  whiteSpace: 'nowrap',
++-                  overflow: 'hidden',
++-                  textOverflow: 'clip',
++-                  maxWidth: 70 * scale,
++-                  lineHeight: `${16 * scale}px`,
++-                  textShadow: 'none',
++-                }}
++-              >
++-                {`${name}${levelSuffix}`}
++-              </span>
+++            {/* The galactic words (at +20, +2, without shadow) */}
+++            {cost > 0 && rowWords !== undefined && (
+++              <div style={{ ...vanillaTextStyle(scale, wordsColor, false), position: 'absolute', left: 20 * scale, top: 2 * scale }}>
+++                {renderFontText
+++                  ? renderFontText(rowWords, { font: 'minecraft:alt', color: wordsColor, maxWidth: wordsWidth })
+++                  : <span style={{ display: 'inline-block', maxWidth: wordsWidth * scale, overflow: 'hidden' }}>{rowWords}</span>}
+++              </div>
++             )}
++-            {/* Cost number (right-aligned, vertically centered) */}
++-            {showContent && (
++-              <span
+++            {/* The cost (its right edge at +106, 7 pixels under the words, with its shadow) */}
+++            {cost > 0 && (
+++              <div
++                 style={{
+++                  ...vanillaTextStyle(scale, disabled ? COST_DISABLED_COLOR : COST_COLOR),
++                   position: 'absolute',
++-                  right: 2 * scale,
++-                  top: 0,
++-                  height: 19 * scale,
++-                  display: 'flex',
++-                  alignItems: 'center',
++-                  fontSize: 8 * scale,
++-                  fontFamily: "'Minecraft', monospace",
++-                  color: costColor,
++-                  textShadow: 'none',
+++                  left: (106 - digitsWidth(costText)) * scale,
+++                  top: 9 * scale,
++                 }}
++               >
++-                {level}
++-              </span>
+++                {costText}
+++              </div>
++             )}
++-            {hovered && !isMobile && (
+++            {tooltipItem && !isMobile && (
++               <Tooltip item={tooltipItem} visible />
++             )}
++           </div>
++         )
++       })}
++     </div>
+++    </>
++   )
++ }
+ diff --git a/src/components/InventoryWindow/HotbarExtras.tsx b/src/components/InventoryWindow/HotbarExtras.tsx
+ index ea5b9db3d1d3be520e09e8d4377e594de2033543..6824825c1743977e0101eab3cb32f330890e1b33 100644
+ --- a/src/components/InventoryWindow/HotbarExtras.tsx
+@@ -368,6 +1106,54 @@ index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..3ee8391a48636c07c3c548a7250c38c7
+        </InventoryBackground>
+      </div>
+    )
++diff --git a/src/components/InventoryWindow/ProgressBar.tsx b/src/components/InventoryWindow/ProgressBar.tsx
++index d2b1e5cb20dad7f299c4b6e0fbedec33b771a27d..adaeb50c9c0235cfe1ae940073e289a572fb6974 100644
++--- a/src/components/InventoryWindow/ProgressBar.tsx
+++++ b/src/components/InventoryWindow/ProgressBar.tsx
++@@ -16,8 +16,10 @@ export function ProgressBar({ definition, properties, backgroundTexture }: Progr
++   const value = definition.getValue(properties)
++   const max = definition.getMax(properties)
++   const ratio = max > 0 ? Math.min(1, Math.max(0, value / max)) : 0
+++  // (Orthros: a length the definition computes in pixels, as the game's screen does)
+++  const pixels = definition.getPixels?.(properties)
++ 
++-  if (ratio <= 0) return null
+++  if (pixels === undefined ? ratio <= 0 : !(pixels > 0)) return null
++ 
++   // Use standalone sprite image when available (mc-assets 1.20+ format),
++   // otherwise fall back to clipping from the background GUI texture.
++@@ -35,25 +37,27 @@ export function ProgressBar({ definition, properties, backgroundTexture }: Progr
++   let visibleH = h
++ 
++   // Round to whole pixels to avoid sub-pixel jitter (vanilla MC uses integer steps).
+++  const length = (size: number) => (pixels === undefined ? Math.floor(size * ratio) : Math.min(size, Math.floor(pixels)))
++   switch (direction) {
++     case 'right':
++-      visibleW = Math.floor(w * ratio)
+++      visibleW = length(w)
++       break
++     case 'left':
++-      visibleW = Math.floor(w * ratio)
+++      visibleW = length(w)
++       visibleX = w - visibleW
++       break
++     case 'down':
++-      visibleH = Math.floor(h * ratio)
+++      visibleH = length(h)
++       break
++     case 'up':
++-      visibleH = Math.floor(h * ratio)
+++      visibleH = length(h)
++       visibleY = h - visibleH
++       break
++   }
++ 
++   return (
++     <div
+++      className={`mc-inv-progress mc-inv-progress-${definition.id}`}
++       style={{
++         position: 'absolute',
++         left: (x + visibleX) * scale,
+ diff --git a/src/components/InventoryWindow/VillagerTradeList.tsx b/src/components/InventoryWindow/VillagerTradeList.tsx
+ index 95face0120cdbccb64cccab5c077b72a7db42374..962b8e6f6a62bfddc9e412ac16553e8b86625e59 100644
+ --- a/src/components/InventoryWindow/VillagerTradeList.tsx
+@@ -897,6 +1683,36 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..962b8e6f6a62bfddc9e412ac16553e8b
+      </div>
+    )
+  }
++diff --git a/src/components/InventoryWindow/vanillaText.ts b/src/components/InventoryWindow/vanillaText.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..dd0b3ceb2a3dd7475d73b6deb27d303e34d47e76
++--- /dev/null
+++++ b/src/components/InventoryWindow/vanillaText.ts
++@@ -0,0 +1,24 @@
+++import type React from 'react'
+++import { getColorShadow } from '../Text/MessageFormatted'
+++
+++/**
+++ * (Orthros) A line of text placed as the game's Font draws it in a screen: the box's top is the top of the font's
+++ * 9-pixel cell (a capital's top), one font pixel is `scale` CSS pixels. The client's font (mojangles, 'Minecraft') draws
+++ * one font pixel per 0.1em with its baseline 0.9em under its content's top and 0.2em above its bottom: a line box 0.7em
+++ * high puts the baseline 7 font pixels under the box's top, as the game's glyphs stand on their 8th row. The shadow, when
+++ * drawn, is the game's: a quarter of the colour, one font pixel down and right.
+++ */
+++export function vanillaTextStyle(scale: number, color: string, shadow = true): React.CSSProperties {
+++  return {
+++    fontFamily: "'Minecraft', monospace",
+++    fontSize: 10 * scale,
+++    lineHeight: '0.7em',
+++    color,
+++    whiteSpace: 'nowrap',
+++    textShadow: shadow ? `${scale}px ${scale}px 0 ${getColorShadow(color)}` : 'none',
+++    pointerEvents: 'none',
+++  }
+++}
+++
+++/** The width in font pixels of digits in the game's default font (each 5 pixels and its 1-pixel spacing). */
+++export const digitsWidth = (text: string) => text.length * 6
+ diff --git a/src/components/ItemCanvas/ItemCanvas.module.css b/src/components/ItemCanvas/ItemCanvas.module.css
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..5a9f4bb7d9a3d6d84d6c7da5461c2e1aeca1d182
+@@ -1934,10 +2750,20 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..1101a87448bb2a4cace1ccc5c5dc1f48
+    )
+  
+ diff --git a/src/connector/mineflayer.ts b/src/connector/mineflayer.ts
+-index 64b1e49c90f2e573040b430b4b1cb252eec40be3..f5f47bc703d3f02cf32c359fd6300d3c9f570a3e 100644
++index 64b1e49c90f2e573040b430b4b1cb252eec40be3..3203c7ebab5251b9e410fc81dd0d5183312a4b34 100644
+ --- a/src/connector/mineflayer.ts
+ +++ b/src/connector/mineflayer.ts
+-@@ -327,7 +327,9 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -190,6 +190,9 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++ 
++   // Track window properties (furnace progress, enchant levels, etc.)
++   const windowProperties: Record<string, number> = {}
+++  // (Orthros: the properties the server gave for the open window — a client-side guess never overrides those: the
+++  // server sends a property again only when its own value changes)
+++  const serverProperties = new Set<string>()
++   let currentWindowType: string | null = null
++ 
++   // Track stateId for raw packet sending (drag operations bypass bot.clickWindow)
++@@ -327,7 +330,9 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+      // When a container IS open in hotbarOnly mode, mineflayer doesn't update
+      // bot.inventory.slots in real time — read player slots from the container
+      // window instead (using inventoryStart offset).
+@@ -1948,7 +2774,88 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..f5f47bc703d3f02cf32c359fd6300d3c
+      const invStart: number | null = containerWin ? (containerWin as any).inventoryStart ?? null : null
+      const readSlot = (playerSlotIndex: number) => {
+        if (containerWin && invStart != null) {
+-@@ -639,6 +641,17 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -358,9 +363,13 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++ 
++   function buildPlayerState(): PlayerState {
++     const inv = bot.inventory.slots
+++    const anyBot = bot as any
++     return {
++       activeHotbarSlot: bot.quickBarSlot,
++       inventory: botSlotsToSlotStates(inv, convert),
+++      // (Orthros: what the enchanting table and the anvil ask of the player — creative's infinite materials)
+++      experienceLevel: anyBot.experience?.level,
+++      infiniteMaterials: anyBot.game?.gameMode === 'creative',
++     }
++   }
++ 
++@@ -422,7 +431,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++     const resolved = getInventoryType(currentWindowType)
++     if (resolved?.name !== 'anvil') return
++     const win = bot.currentWindow
++-    if (!win) return
+++    if (!win || serverProperties.has('repairCost')) return
++     const item1 = (win.slots[0] as RawSlot | null) ?? null
++     const item2 = (win.slots[1] as RawSlot | null) ?? null
++     try {
++@@ -457,6 +466,11 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++     emit({ type: 'playerUpdate', state: buildPlayerState() })
++   }
++ 
+++  // (Orthros: the player's level and game mode, which the enchanting table and the anvil read)
+++  const onPlayerStatus = () => {
+++    emit({ type: 'playerUpdate', state: buildPlayerState() })
+++  }
+++
++   // Mineflayer emits 'setSlot:${windowId}' (e.g. 'setSlot:0'), not plain 'setSlot'.
++   // Always listen on window 0 (player inventory) and dynamically track container windows.
++   // Also listen for 'heldItemChanged' to track active hotbar slot changes.
++@@ -472,7 +486,20 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++       bot.on(currentWindowItemsEvent as any, scheduleSlotUpdate)
++       // Reset properties and resolve window type for property mapping
++       for (const key of Object.keys(windowProperties)) delete windowProperties[key]
+++      serverProperties.clear()
++       currentWindowType = win.type ?? null
+++      // (Orthros: the window's data the server sent before this connector was made — once, when it opened: a brewing
+++      // stand's fuel, an enchanting table's seed —, kept by the integration as property → value in win.containerData)
+++      const slotMap = currentWindowType ? getDataSlotMap(currentWindowType) : null
+++      const containerData = (win as any).containerData as Record<number, number> | undefined
+++      if (slotMap && containerData) {
+++        for (const [property, value] of Object.entries(containerData)) {
+++          const propName = slotMap[Number(property)]
+++          if (!propName) continue
+++          windowProperties[propName] = value
+++          serverProperties.add(propName)
+++        }
+++      }
++       ;(win as any).on('updateSlot', scheduleSlotUpdate)
++     }
++     if (!hotbarOnly) onWindowOpen()
++@@ -493,6 +520,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++     }
++     currentWindowType = null
++     for (const key of Object.keys(windowProperties)) delete windowProperties[key]
+++    serverProperties.clear()
++     if (!hotbarOnly) onWindowClose()
++     // In hotbar mode, emit a windowUpdate after close so the hotbar
++     // re-syncs from bot.inventory (now freshly copied back by mineflayer)
++@@ -508,6 +536,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++     const propName = slotMap[packet.property]
++     if (propName) {
++       windowProperties[propName] = packet.value
+++      serverProperties.add(propName)
++       const state = buildWindowState()
++       if (state) emit({ type: 'windowUpdate', state })
++     }
++@@ -532,6 +561,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++   bot.on('setSlot:0' as any, onSetSlot)
++   bot.on('setWindowItems:0' as any, scheduleSlotUpdate)
++   bot.on('heldItemChanged' as any, onHeldItemChanged)
+++  bot.on('experience' as any, onPlayerStatus)
+++  bot.on('game' as any, onPlayerStatus)
++   if (!hotbarOnly && ext._client) {
++     ext._client.on?.('craft_progress_bar' as any, onCraftProgressBar as any)
++   }
++@@ -639,6 +670,17 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+            return
+          }
+    
+@@ -1966,8 +2873,44 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..f5f47bc703d3f02cf32c359fd6300d3c
+          const win = bot.currentWindow
+    
+          if (action.type === 'trade' && win) {
++@@ -688,12 +730,16 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++ 
++           const targetItem = convert(win.slots[0] as RawSlot | null)
++           const lapisItem = convert(win.slots[1] as RawSlot | null)
+++          // (Orthros: as the game's client checks a row before sending it — lapis lazuli and levels, unless creative)
+++          const player = buildPlayerState()
++           const enchantBlock = getEnchantRowBlockReason({
++             level: optionLevel,
++             rowIndex: choice,
++             targetItem,
++             lapisItem,
++             requireLapis: requireLapisForEnchant,
+++            playerLevel: player.experienceLevel,
+++            infiniteMaterials: player.infiniteMaterials,
++           })
++           if (enchantBlock) {
++             logActionEvent('connector.action.skipped', action, {
++@@ -730,7 +776,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++           return
++         }
++   
++-        if (action.type === 'rename' && win && isAnvilWindow(win) && ext._client) {
+++        // (Orthros: an anvil the player opened has no mineflayer helpers — only bot.openAnvil adds rename —: known by its type)
+++        if (action.type === 'rename' && win && (isAnvilWindow(win) || getInventoryType(win.type ?? '')?.name === 'anvil') && ext._client) {
++           // Send name_item packet directly — don't use mineflayer's win.rename()
++           // because it tries to transfer items from player inventory into anvil,
++           // which fails when the user already placed items via the UI.
++@@ -940,6 +987,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++         bot.off('setSlot:0' as any, onSetSlot)
++         bot.off('setWindowItems:0' as any, scheduleSlotUpdate)
++         bot.off('heldItemChanged' as any, onHeldItemChanged)
+++        bot.off('experience' as any, onPlayerStatus)
+++        bot.off('game' as any, onPlayerStatus)
++         if (ext._client?.off) {
++           if (!hotbarOnly) {
++             ext._client.off('craft_progress_bar' as any, onCraftProgressBar as any)
+ diff --git a/src/context/InventoryContext.tsx b/src/context/InventoryContext.tsx
+-index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efa1aad1393edf88f6eaca4911ad83365a09e5f9 100644
++index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efb890007e1cc4911f78d5cd8f3f32ef8117479c 100644
+ --- a/src/context/InventoryContext.tsx
+ +++ b/src/context/InventoryContext.tsx
+ @@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState, useCallb
+@@ -1978,16 +2921,36 @@ index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efa1aad1393edf88f6eaca4911ad8336
+  import {
+    createInventoryDebugSession,
+    getActionSlotIndexes,
+-@@ -60,6 +61,8 @@ export interface InventoryContextValue {
++@@ -59,9 +60,27 @@ export interface InventoryContextValue {
++   /** When true, empty slot labels (Head, Chest, Legs, etc.) are not rendered */
+    noPlaceholders: boolean
+    /** Optional resolver for enchantment ID → display name (version-aware) */
+-   resolveEnchantmentName?: (id: number) => string | undefined
++-  resolveEnchantmentName?: (id: number) => string | undefined
+++  resolveEnchantmentName?: EnchantmentNameResolver
+ +  /** The texts shown, in the player's language (the provider's `translateText`, else English) */
+ +  translateText: TextResolver
+++  /** (Orthros) text in one of the game's bitmap fonts, given by the app (else the default font) */
+++  renderFontText?: FontTextRenderer
+  }
+  
+++/**
+++ * An enchantment's name by its id (the server's registry id) — with a level, its full name as the game writes it
+++ * (Enchantment.getFullname: the level's numeral unless both it and the enchantment's maximum are 1), in the player's
+++ * language; `§c` first for a curse, whose name the game shows in red.
+++ */
+++export type EnchantmentNameResolver = (id: number, level?: number) => string | undefined
+++
+++/**
+++ * (Orthros) `text` in the game's bitmap font `font` (a font id: 'minecraft:alt', the enchanting table's galactic
+++ * alphabet), in `color`, cut as the game's StringSplitter.headByWidth cuts it to `maxWidth` font pixels when given.
+++ * Returns inline content drawn at 1 font pixel = 0.1em, its line box 0.7em high: the game's text cell top at its top.
+++ */
+++export type FontTextRenderer = (text: string, options: { font: string; color: string; maxWidth?: number }) => React.ReactNode
+++
+  const InventoryContext = createContext<InventoryContextValue | null>(null)
+-@@ -70,15 +73,22 @@ export function useInventoryContext(): InventoryContextValue {
++ 
++ export function useInventoryContext(): InventoryContextValue {
++@@ -70,15 +89,24 @@ export function useInventoryContext(): InventoryContextValue {
+    return ctx
+  }
+  
+@@ -2001,26 +2964,30 @@ index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efa1aad1393edf88f6eaca4911ad8336
+    children: React.ReactNode
+    noDragSpread?: boolean
+    noPlaceholders?: boolean
+-   resolveEnchantmentName?: (id: number) => string | undefined
++-  resolveEnchantmentName?: (id: number) => string | undefined
+++  resolveEnchantmentName?: EnchantmentNameResolver
+ +  /** The texts shown in the player's language: (game key, English, ...arguments) → text (utils/text.ts) */
+ +  translateText?: TextResolver
+++  /** (Orthros) text in the game's bitmap fonts (the enchanting table's galactic words) */
+++  renderFontText?: FontTextRenderer
+  }
+  
+ -export function InventoryProvider({ connector, children, noDragSpread = false, noPlaceholders = false, resolveEnchantmentName }: InventoryProviderProps) {
+-+export function InventoryProvider({ connector, children, noDragSpread = false, noPlaceholders = false, resolveEnchantmentName, translateText = englishText }: InventoryProviderProps) {
+++export function InventoryProvider({ connector, children, noDragSpread = false, noPlaceholders = false, resolveEnchantmentName, translateText = englishText, renderFontText }: InventoryProviderProps) {
+    const [windowState, setWindowState] = useState<InventoryWindowState | null>(
+      () => connector?.getWindowState() ?? null,
+    )
+-@@ -417,6 +427,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++@@ -417,6 +445,8 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
+      setPKeyDigit,
+      dragEndedRef,
+      resolveEnchantmentName,
+ +    translateText,
+++    renderFontText,
+    }
+  
+    valueRef.current = value
+ diff --git a/src/generated/localTextures.ts b/src/generated/localTextures.ts
+-index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a7c39a00b 100644
++index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..d99a26dd8fe13c7c2717157fdc81e05f943a8749 100644
+ --- a/src/generated/localTextures.ts
+ +++ b/src/generated/localTextures.ts
+ @@ -18,7 +18,18 @@ import _gui_container_hopper from 'mc-assets/dist/other-textures/latest/gui/cont
+@@ -2043,7 +3010,7 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a
+  import _gui_container_cartography_table from 'mc-assets/dist/other-textures/latest/gui/container/cartography_table.png'
+  import _gui_container_loom from 'mc-assets/dist/other-textures/latest/gui/container/loom.png'
+  import _gui_container_stonecutter from 'mc-assets/dist/other-textures/latest/gui/container/stonecutter.png'
+-@@ -26,6 +37,12 @@ import _gui_container_crafter from 'mc-assets/dist/other-textures/latest/gui/con
++@@ -26,7 +37,14 @@ import _gui_container_crafter from 'mc-assets/dist/other-textures/latest/gui/con
+  import _gui_container_creative_inventory_tab_items from 'mc-assets/dist/other-textures/latest/gui/container/creative_inventory/tab_items.png'
+  import _gui_widgets from 'mc-assets/dist/other-textures/1.15/gui/widgets.png'
+  import _gui_sprites_container_anvil_text_field from 'mc-assets/dist/other-textures/latest/gui/sprites/container/anvil/text_field.png'
+@@ -2054,9 +3021,27 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a
+ +import _gui_sprites_container_bundle_bundle_progressbar_fill from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/bundle_progressbar_fill.png'
+ +import _gui_sprites_container_bundle_bundle_progressbar_full from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/bundle_progressbar_full.png'
+  import _gui_sprites_container_anvil_text_field_disabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/anvil/text_field_disabled.png'
+++import _gui_sprites_container_anvil_error from 'mc-assets/dist/other-textures/latest/gui/sprites/container/anvil/error.png'
+  import _gui_sprites_container_furnace_lit_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/furnace/lit_progress.png'
+  import _gui_sprites_container_furnace_burn_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/furnace/burn_progress.png'
+-@@ -79,7 +96,18 @@ export const bundledTextureMap: Record<string, string | undefined> = {
++ import _gui_sprites_container_blast_furnace_lit_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/blast_furnace/lit_progress.png'
++@@ -35,6 +53,7 @@ import _gui_sprites_container_smoker_lit_progress from 'mc-assets/dist/other-tex
++ import _gui_sprites_container_smoker_burn_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/smoker/burn_progress.png'
++ import _gui_sprites_container_brewing_stand_brew_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/brewing_stand/brew_progress.png'
++ import _gui_sprites_container_brewing_stand_fuel_length from 'mc-assets/dist/other-textures/latest/gui/sprites/container/brewing_stand/fuel_length.png'
+++import _gui_sprites_container_brewing_stand_bubbles from 'mc-assets/dist/other-textures/latest/gui/sprites/container/brewing_stand/bubbles.png'
++ import _gui_sprites_container_enchanting_table_enchantment_slot from 'mc-assets/dist/other-textures/latest/gui/sprites/container/enchanting_table/enchantment_slot.png'
++ import _gui_sprites_container_enchanting_table_enchantment_slot_disabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/enchanting_table/enchantment_slot_disabled.png'
++ import _gui_sprites_container_enchanting_table_enchantment_slot_highlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/container/enchanting_table/enchantment_slot_highlighted.png'
++@@ -56,6 +75,7 @@ import _mob_effect_resistance from 'mc-assets/dist/other-textures/latest/mob_eff
++ import _mob_effect_jump_boost from 'mc-assets/dist/other-textures/latest/mob_effect/jump_boost.png'
++ import _mob_effect_strength from 'mc-assets/dist/other-textures/latest/mob_effect/strength.png'
++ import _mob_effect_regeneration from 'mc-assets/dist/other-textures/latest/mob_effect/regeneration.png'
+++import _entity_enchanting_table_book from 'mc-assets/dist/other-textures/latest/entity/enchanting_table_book.png'
++ 
++ /**
++  * Versioned texture path → bundled asset URL (or undefined for remote fallback).
++@@ -79,7 +99,18 @@ export const bundledTextureMap: Record<string, string | undefined> = {
+    '1.21.11/textures/gui/container/dispenser.png': _gui_container_dispenser,
+    '1.21.11/textures/gui/container/beacon.png': _gui_container_beacon,
+    '1.21.11/textures/gui/container/horse.png': _gui_container_horse,
+@@ -2076,7 +3061,7 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a
+    '1.21.11/textures/gui/container/cartography_table.png': _gui_container_cartography_table,
+    '1.21.11/textures/gui/container/loom.png': _gui_container_loom,
+    '1.21.11/textures/gui/container/stonecutter.png': _gui_container_stonecutter,
+-@@ -87,6 +115,12 @@ export const bundledTextureMap: Record<string, string | undefined> = {
++@@ -87,7 +118,14 @@ export const bundledTextureMap: Record<string, string | undefined> = {
+    '1.21.11/textures/gui/container/creative_inventory/tab_items.png': _gui_container_creative_inventory_tab_items,
+    '1.15/textures/gui/widgets.png': _gui_widgets,
+    '1.21.11/textures/gui/sprites/container/anvil/text_field.png': _gui_sprites_container_anvil_text_field,
+@@ -2087,9 +3072,27 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a
+ +  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_fill.png': _gui_sprites_container_bundle_bundle_progressbar_fill,
+ +  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_full.png': _gui_sprites_container_bundle_bundle_progressbar_full,
+    '1.21.11/textures/gui/sprites/container/anvil/text_field_disabled.png': _gui_sprites_container_anvil_text_field_disabled,
+++  '1.21.11/textures/gui/sprites/container/anvil/error.png': _gui_sprites_container_anvil_error,
+    '1.21.11/textures/gui/sprites/container/furnace/lit_progress.png': _gui_sprites_container_furnace_lit_progress,
+    '1.21.11/textures/gui/sprites/container/furnace/burn_progress.png': _gui_sprites_container_furnace_burn_progress,
+-@@ -141,7 +175,18 @@ export const allTexturePaths: readonly string[] = [
++   '1.21.11/textures/gui/sprites/container/blast_furnace/lit_progress.png': _gui_sprites_container_blast_furnace_lit_progress,
++@@ -96,6 +134,7 @@ export const bundledTextureMap: Record<string, string | undefined> = {
++   '1.21.11/textures/gui/sprites/container/smoker/burn_progress.png': _gui_sprites_container_smoker_burn_progress,
++   '1.21.11/textures/gui/sprites/container/brewing_stand/brew_progress.png': _gui_sprites_container_brewing_stand_brew_progress,
++   '1.21.11/textures/gui/sprites/container/brewing_stand/fuel_length.png': _gui_sprites_container_brewing_stand_fuel_length,
+++  '1.21.11/textures/gui/sprites/container/brewing_stand/bubbles.png': _gui_sprites_container_brewing_stand_bubbles,
++   '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot.png': _gui_sprites_container_enchanting_table_enchantment_slot,
++   '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot_disabled.png': _gui_sprites_container_enchanting_table_enchantment_slot_disabled,
++   '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot_highlighted.png': _gui_sprites_container_enchanting_table_enchantment_slot_highlighted,
++@@ -117,6 +156,7 @@ export const bundledTextureMap: Record<string, string | undefined> = {
++   '1.21.11/textures/mob_effect/jump_boost.png': _mob_effect_jump_boost,
++   '1.21.11/textures/mob_effect/strength.png': _mob_effect_strength,
++   '1.21.11/textures/mob_effect/regeneration.png': _mob_effect_regeneration,
+++  '1.21.11/textures/entity/enchanting_table_book.png': _entity_enchanting_table_book,
++ }
++ 
++ 
++@@ -141,7 +181,18 @@ export const allTexturePaths: readonly string[] = [
+    'gui/container/dispenser.png',
+    'gui/container/beacon.png',
+    'gui/container/horse.png',
+@@ -2109,7 +3112,7 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a
+    'gui/container/cartography_table.png',
+    'gui/container/loom.png',
+    'gui/container/stonecutter.png',
+-@@ -149,6 +194,12 @@ export const allTexturePaths: readonly string[] = [
++@@ -149,7 +200,14 @@ export const allTexturePaths: readonly string[] = [
+    'gui/container/creative_inventory/tab_items.png',
+    'gui/widgets.png',
+    'gui/sprites/container/anvil/text_field.png',
+@@ -2120,9 +3123,27 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5595d8043058e59818bf66345845149a
+ +  'gui/sprites/container/bundle/bundle_progressbar_fill.png',
+ +  'gui/sprites/container/bundle/bundle_progressbar_full.png',
+    'gui/sprites/container/anvil/text_field_disabled.png',
+++  'gui/sprites/container/anvil/error.png',
+    'gui/sprites/container/furnace/lit_progress.png',
+    'gui/sprites/container/furnace/burn_progress.png',
+-@@ -211,7 +262,7 @@ export const allContainerPaths: Record<string, string> = {
++   'gui/sprites/container/blast_furnace/lit_progress.png',
++@@ -158,6 +216,7 @@ export const allTexturePaths: readonly string[] = [
++   'gui/sprites/container/smoker/burn_progress.png',
++   'gui/sprites/container/brewing_stand/brew_progress.png',
++   'gui/sprites/container/brewing_stand/fuel_length.png',
+++  'gui/sprites/container/brewing_stand/bubbles.png',
++   'gui/sprites/container/enchanting_table/enchantment_slot.png',
++   'gui/sprites/container/enchanting_table/enchantment_slot_disabled.png',
++   'gui/sprites/container/enchanting_table/enchantment_slot_highlighted.png',
++@@ -179,6 +238,7 @@ export const allTexturePaths: readonly string[] = [
++   'mob_effect/jump_boost.png',
++   'mob_effect/strength.png',
++   'mob_effect/regeneration.png',
+++  'entity/enchanting_table_book.png',
++ ]
++ 
++ /**
++@@ -211,7 +271,7 @@ export const allContainerPaths: Record<string, string> = {
+    horse: 'gui/container/horse.png',
+    donkey: 'gui/container/horse.png',
+    llama: 'gui/container/horse.png',
+@@ -2217,19 +3238,20 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..72108ffd97f26a5c58b8564690b6db7a
+ +  }, [enabled, hoveredSlot, sendAction, setActiveNumberKey, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, setPKeyDigit, getSlot])
+  }
+ diff --git a/src/index.tsx b/src/index.tsx
+-index faed0827345d4f2446d64d81aa0ecbda2ed78e3b..732afd0a5853109c308cb660133a2283f19c9916 100644
++index faed0827345d4f2446d64d81aa0ecbda2ed78e3b..f969f4ac8434018cc4f91c76bec373424bfe76b6 100644
+ --- a/src/index.tsx
+ +++ b/src/index.tsx
+-@@ -2,7 +2,7 @@ export { InventoryGUI } from './InventoryGUI'
++@@ -2,7 +2,8 @@ export { InventoryGUI } from './InventoryGUI'
+  export type { InventoryGUIProps } from './InventoryGUI'
+  
+  // Contexts & Providers
+ -export { InventoryProvider, useInventoryContext } from './context/InventoryContext'
+ +export { InventoryProvider, useInventoryContext, useInventoryText } from './context/InventoryContext'
+++export type { EnchantmentNameResolver, FontTextRenderer } from './context/InventoryContext'
+  export { ScaleProvider, useScale } from './context/ScaleContext'
+  export { TextureProvider, useTextures, defaultTextureConfig } from './context/TextureContext'
+  
+-@@ -36,6 +36,8 @@ export { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
++@@ -36,6 +37,8 @@ export { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+  
+  // Utilities
+  export { isItemEqual, getMaxStackSize } from './utils/isItemEqual'
+@@ -2322,10 +3344,87 @@ index 0000000000000000000000000000000000000000..410a76cea6e111362adbea1135d9f1d9
+ +  return rows
+ +}
+ diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
+-index 174f4eccb422d5ffcad64222d581213af48a1652..14daee5d90e608a341dfe4301cf1964cc8937ce9 100644
++index 174f4eccb422d5ffcad64222d581213af48a1652..48e55aa5c706ca44f15ae532b7877faaffbb135e 100644
+ --- a/src/registry/inventories.ts
+ +++ b/src/registry/inventories.ts
+-@@ -609,13 +609,14 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -91,6 +91,28 @@ const makeInventoryDefinitions = <T extends string>(
++  * Canonical inventory GUIs. Optional `aliases` lists protocol / prismarine-windows
++  * names that map to each `name` (see {@link getInventoryType} in `./index.ts`).
++  */
+++// (Orthros) the brewing stand's bars as the game's BrewingStandScreen computes them (its data: the brew's remaining
+++// ticks, the fuel left; 26.2+ also their totals, 400 and 20 before)
+++const brewTotal = (p: Record<string, number>) => ((p.totalBrewTime ?? 0) > 0 ? p.totalBrewTime : 400)
+++/** the arrow: (int) (28 * (1 - remaining / total)) in floats, only while brewing */
+++function brewArrowLength(p: Record<string, number>): number {
+++  const remaining = p.brewTime ?? 0
+++  if (remaining <= 0) return 0
+++  const f = Math.fround
+++  return Math.trunc(f(28 * f(1 - f(remaining / brewTotal(p)))))
+++}
+++const BUBBLE_LENGTHS = [29, 24, 20, 16, 11, 6, 0]
+++/** the bubbles: a step every 2 ticks while brewing, rising from the bottom */
+++function brewBubblesLength(p: Record<string, number>): number {
+++  const remaining = p.brewTime ?? 0
+++  return remaining > 0 ? BUBBLE_LENGTHS[Math.floor(remaining / 2) % 7] : 0
+++}
+++/** the fuel bar: 18 pixels for a full blaze powder, rounded up */
+++function brewFuelLength(p: Record<string, number>): number {
+++  const total = (p.totalFuel ?? 0) > 0 ? p.totalFuel : 20
+++  return Math.min(18, Math.max(0, Math.ceil((18 * (p.fuelLevel ?? 0)) / total)))
+++}
+++
++ export const inventoryDefinitions = makeInventoryDefinitions({
++   player: {
++     name: 'player',
++@@ -374,7 +396,12 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     properties: {
++       brewTime: { dataSlot: 0, description: 'Brew time remaining (0-400)' },
++       fuelLevel: { dataSlot: 1, description: 'Fuel level (0-20)' },
+++      // (26.2+: the brew's and the fuel's totals, 400 and 20 before)
+++      totalBrewTime: { dataSlot: 2, description: 'Total brew time' },
+++      totalFuel: { dataSlot: 3, description: 'Fuel per blaze powder' },
++     },
+++    // (Orthros: as the game's BrewingStandScreen draws them — the arrow and the bubbles only while a brew runs, the fuel
+++    // bar under the fuel slot, rounded up)
++     progressBars: [
++       {
++         id: 'brew_arrow',
++@@ -382,17 +409,29 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++         direction: 'down',
++         textureX: 0, textureY: 0,
++         spriteTexture: '1.21.11/textures/gui/sprites/container/brewing_stand/brew_progress.png',
++-        getValue: (p) => 400 - (p.brewTime ?? 400),
++-        getMax: () => 400,
+++        getValue: (p) => brewArrowLength(p),
+++        getMax: () => 28,
+++        getPixels: (p) => brewArrowLength(p),
+++      },
+++      {
+++        id: 'bubbles',
+++        x: 63, y: 14, width: 12, height: 29,
+++        direction: 'up',
+++        textureX: 0, textureY: 0,
+++        spriteTexture: '1.21.11/textures/gui/sprites/container/brewing_stand/bubbles.png',
+++        getValue: (p) => brewBubblesLength(p),
+++        getMax: () => 29,
+++        getPixels: (p) => brewBubblesLength(p),
++       },
++       {
++         id: 'fuel',
++-        x: 18, y: 44, width: 18, height: 4,
+++        x: 60, y: 44, width: 18, height: 4,
++         direction: 'right',
++         textureX: 0, textureY: 0,
++         spriteTexture: '1.21.11/textures/gui/sprites/container/brewing_stand/fuel_length.png',
++-        getValue: (p) => p.fuelLevel ?? 0,
++-        getMax: () => 20,
+++        getValue: (p) => brewFuelLength(p),
+++        getMax: () => 18,
+++        getPixels: (p) => brewFuelLength(p),
++       },
++     ],
++     slots: [
++@@ -609,13 +648,14 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      name: 'villager',
+      aliases: ['merchant'],
+      title: 'Villager',
+@@ -2342,7 +3441,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..14daee5d90e608a341dfe4301cf1964c
+        ...gridSlots(9, 3, 108, 84, 'inventory'),
+        ...hotbarSlots(142, 108),
+      ],
+-@@ -742,6 +743,13 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -742,9 +782,18 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+   * Format: versioned mc-assets path, e.g. "1.21.11/textures/gui/sprites/container/anvil/text_field.png"
+   */
+  export const registryExtraTextures: string[] = [
+@@ -2356,6 +3455,26 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..14daee5d90e608a341dfe4301cf1964c
+    // Anvil rename input field sprites (used by AnvilInput component)
+    '1.21.11/textures/gui/sprites/container/anvil/text_field.png',
+    '1.21.11/textures/gui/sprites/container/anvil/text_field_disabled.png',
+++  // (Orthros) the anvil's error mark (inputs without a result)
+++  '1.21.11/textures/gui/sprites/container/anvil/error.png',
++   // Furnace / blast furnace / smoker progress bar sprites
++   '1.21.11/textures/gui/sprites/container/furnace/lit_progress.png',
++   '1.21.11/textures/gui/sprites/container/furnace/burn_progress.png',
++@@ -755,6 +804,7 @@ export const registryExtraTextures: string[] = [
++   // Brewing stand progress bar sprites
++   '1.21.11/textures/gui/sprites/container/brewing_stand/brew_progress.png',
++   '1.21.11/textures/gui/sprites/container/brewing_stand/fuel_length.png',
+++  '1.21.11/textures/gui/sprites/container/brewing_stand/bubbles.png',
++   // Enchanting table slot backgrounds & level icons
++   '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot.png',
++   '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot_disabled.png',
++@@ -779,4 +829,6 @@ export const registryExtraTextures: string[] = [
++   '1.21.11/textures/mob_effect/jump_boost.png',
++   '1.21.11/textures/mob_effect/strength.png',
++   '1.21.11/textures/mob_effect/regeneration.png',
+++  // (Orthros) the enchanting table's book (EnchantingBook)
+++  '1.21.11/textures/entity/enchanting_table_book.png',
++ ]
+ diff --git a/src/slotWheel.ts b/src/slotWheel.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..3690d25ed38e7d335a8ea9fd205a7be8f6731a25
+@@ -2379,7 +3498,7 @@ index 0000000000000000000000000000000000000000..3690d25ed38e7d335a8ea9fd205a7be8
+ +  return steps(e)
+ +}
+ diff --git a/src/types.ts b/src/types.ts
+-index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..ab4f026bf705a6eabbabaf3e7cbe6b272cfd4330 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..fbe25b7b089432a07fd151fa0311ba17bde425ed 100644
+ --- a/src/types.ts
+ +++ b/src/types.ts
+ @@ -27,10 +27,51 @@ export interface ItemStack {
+@@ -2465,7 +3584,30 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..ab4f026bf705a6eabbabaf3e7cbe6b27
+  
+  export interface InventoryWindowState {
+    windowId: number
+-@@ -232,6 +289,11 @@ export interface TradeOffer {
++@@ -107,6 +164,10 @@ export interface InventoryWindowState {
++ export interface PlayerState {
++   activeHotbarSlot: number
++   inventory: SlotState[]
+++  /** (Orthros) the player's experience level, which the enchanting table and the anvil ask of them */
+++  experienceLevel?: number
+++  /** (Orthros) the game's Player.hasInfiniteMaterials (creative): no level nor lapis lazuli asked */
+++  infiniteMaterials?: boolean
++ }
++ 
++ export interface TextureAtlas {
++@@ -155,6 +216,11 @@ export interface ProgressBar {
++   spriteTexture?: string
++   getValue: (props: Record<string, number>) => number
++   getMax: (props: Record<string, number>) => number
+++  /**
+++   * (Orthros) the drawn length in the sprite's pixels, as the game's screen computes it (its own rounding), instead of
+++   * value / max of the length.
+++   */
+++  getPixels?: (props: Record<string, number>) => number
++ }
++ 
++ export interface EntityDisplayArea {
++@@ -232,6 +298,11 @@ export interface TradeOffer {
+    priceMultiplier: number
+    demand: number
+    specialPrice: number
+@@ -2477,7 +3619,7 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..ab4f026bf705a6eabbabaf3e7cbe6b27
+  }
+  
+  export interface VillagerWindowState extends InventoryWindowState {
+-@@ -241,6 +303,12 @@ export interface VillagerWindowState extends InventoryWindowState {
++@@ -241,6 +312,12 @@ export interface VillagerWindowState extends InventoryWindowState {
+    villagerXp: number
+    isRegularVillager: boolean
+    canRestock: boolean
+@@ -2490,6 +3632,112 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..ab4f026bf705a6eabbabaf3e7cbe6b27
+  }
+  
+  export interface EnchantingWindowState extends InventoryWindowState {
++diff --git a/src/utils/enchantTable.ts b/src/utils/enchantTable.ts
++index bfb3d5135de24f138e5fec4c39c3c64660c6f984..8cda719cece28b4e4aa98f13265a32102c5033ee 100644
++--- a/src/utils/enchantTable.ts
+++++ b/src/utils/enchantTable.ts
++@@ -18,21 +18,26 @@ export function getLapisCountInSlot(item: ItemStack | null | undefined): number
++   return item.count
++ }
++ 
++-/** Human-readable blocker when a row looks available from server props but cannot be used. */
+++/**
+++ * Why the game would not take a row (its client side, EnchantmentMenu.clickMenuButton), or null when it takes it: the
+++ * row's lapis lazuli (its number: 1 to 3), then an offered enchantment on an item, then the player's level (both the
+++ * row's number and its cost) — the lapis and the levels asked of no one with infinite materials (creative). An unknown
+++ * level (`playerLevel` undefined) is not checked.
+++ */
++ export function getEnchantRowBlockReason(opts: {
++   level: number
++   rowIndex: number
++   targetItem: ItemStack | null | undefined
++   lapisItem: ItemStack | null | undefined
++   requireLapis: boolean
+++  playerLevel?: number
+++  infiniteMaterials?: boolean
++ }): string | null {
++-  const { level, rowIndex, targetItem, lapisItem, requireLapis } = opts
++-  if (level <= 0) return null
++-  if (!targetItem) return 'Place an item to enchant'
++-  if (!requireLapis) return null
+++  const { level, rowIndex, targetItem, lapisItem, requireLapis, playerLevel, infiniteMaterials = false } = opts
++   const need = lapisCostForEnchantRow(rowIndex)
++-  const have = getLapisCountInSlot(lapisItem)
++-  if (have === 0) return 'Place Lapis Lazuli in the slot'
++-  if (have < need) return `Need ${need} Lapis Lazuli (${have} in slot)`
+++  if (requireLapis && !infiniteMaterials && getLapisCountInSlot(lapisItem) < need) return `Need ${need} Lapis Lazuli`
+++  if (level <= 0) return 'No enchantment offered'
+++  if (!targetItem) return 'Place an item to enchant'
+++  if (!infiniteMaterials && playerLevel !== undefined && (playerLevel < need || playerLevel < level)) return `Need level ${level}`
++   return null
++ }
++diff --git a/src/utils/enchantmentNames.ts b/src/utils/enchantmentNames.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..c87eefe4d5f03bd0d7f9170f915b8ce83bc64f5c
++--- /dev/null
+++++ b/src/utils/enchantmentNames.ts
++@@ -0,0 +1,61 @@
+++/**
+++ * (Orthros) The galactic words on the enchanting table's rows, as the game picks them (EnchantmentNames): its random
+++ * source seeded each frame with the menu's enchantment seed (data slot 3), then for each row that has a cost, in order,
+++ * 3 or 4 words of its list. The game then cuts them to the row's width in its galactic font (minecraft:alt), which the
+++ * font's renderer does (InventoryProvider `renderFontText`).
+++ */
+++const WORDS = [
+++  'the', 'elder', 'scrolls', 'klaatu', 'berata', 'niktu', 'xyzzy', 'bless', 'curse', 'light', 'darkness', 'fire', 'air',
+++  'earth', 'water', 'hot', 'dry', 'cold', 'wet', 'ignite', 'snuff', 'embiggen', 'twist', 'shorten', 'stretch', 'fiddle',
+++  'destroy', 'imbue', 'galvanize', 'enchant', 'free', 'limited', 'range', 'of', 'towards', 'inside', 'sphere', 'cube',
+++  'self', 'other', 'ball', 'mental', 'physical', 'grow', 'shrink', 'demon', 'elemental', 'spirit', 'animal', 'creature',
+++  'beast', 'humanoid', 'undead', 'fresh', 'stale', 'phnglui', 'mglwnafh', 'cthulhu', 'rlyeh', 'wgahnagl', 'fhtagn',
+++  'baguette',
+++]
+++
+++const MULTIPLIER = 0x5DEECE66Dn
+++const MASK = (1n << 48n) - 1n
+++
+++/** The game's LegacyRandomSource (java.util.Random's generator): setSeed, next(bits), nextInt(bound). */
+++export class LegacyRandom {
+++  private seed = 0n
+++
+++  constructor(seed: number | bigint) {
+++    this.setSeed(seed)
+++  }
+++
+++  setSeed(seed: number | bigint): void {
+++    this.seed = (BigInt(seed) ^ MULTIPLIER) & MASK
+++  }
+++
+++  next(bits: number): number {
+++    this.seed = (this.seed * MULTIPLIER + 0xBn) & MASK
+++    return Number(BigInt.asIntN(32, this.seed >> BigInt(48 - bits)))
+++  }
+++
+++  nextInt(bound: number): number {
+++    if ((bound & (bound - 1)) === 0) return Number((BigInt(bound) * BigInt(this.next(31))) >> 31n)
+++    let bits: number
+++    let value: number
+++    do {
+++      bits = this.next(31)
+++      value = bits % bound
+++    } while (((bits - value + (bound - 1)) | 0) < 0)
+++    return value
+++  }
+++}
+++
+++/**
+++ * The words of each row (undefined for a row without a cost, which draws none), from the menu's seed — a short sent as
+++ * a window property, widened as the game widens it — and the three rows' costs.
+++ */
+++export function enchantmentRowWords(seed: number, costs: readonly number[]): Array<string | undefined> {
+++  const random = new LegacyRandom(Math.trunc(seed) || 0)
+++  return costs.map((cost) => {
+++    if (cost === 0) return undefined
+++    const count = random.nextInt(2) + 3
+++    const words: string[] = []
+++    for (let i = 0; i < count; i++) words.push(WORDS[random.nextInt(WORDS.length)])
+++    return words.join(' ')
+++  })
+++}
+ diff --git a/src/utils/text.ts b/src/utils/text.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..8ab96da45c9891bda0b3d6a605ef48796728d788
+diff --git a/src/inventoryWindows.ts b/src/inventoryWindows.ts
+index c8eef92..d6792d8 100644
+--- a/src/inventoryWindows.ts
++++ b/src/inventoryWindows.ts
+@@ -55,6 +55,7 @@ export const onModalClose = (fn: () => void) => {
+ 
+ export const onGameLoad = () => {
+   PrismarineItem = PItem(bot.version)
++  // (also the windows' data the server sent before a screen's connector was made: windowData, win.containerData)
+   setupWindowTypes()
+ 
+   /** Maps mineflayer window type + inventoryStart to an exact key in the new library's registry */
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index c92bd2d..c168342 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -24,6 +24,7 @@ import { renderMountEntity, renderWindowLayer } from './WindowLayers'
+ import { InventoryEffects } from './InventoryEffects'
+ import { buildItemMapper, textureConfig, clearInventoryCaches, formatWindowTitle } from './sharedConnectorSetup'
+ import { uiKeyText } from '../../uiLanguage'
++import { enchantmentClueName, renderInventoryFontText } from './containerScreens'
+ 
+ export { clearInventoryCaches } from './sharedConnectorSetup'
+ 
+@@ -167,8 +168,9 @@ export const Inventory = () => {
+           <InventoryProvider
+             connector={windowConnector}
+             noPlaceholders={!inventoryPlaceholdersEnabled}
+-            resolveEnchantmentName={(id) => (globalThis as any).loadedData?.enchantments?.[id]?.displayName}
++            resolveEnchantmentName={enchantmentClueName}
+             translateText={uiKeyText}
++            renderFontText={renderInventoryFontText}
+           >
+             <InventoryOverlay
+               type={inventoryType}
+diff --git a/src/react/inventory/containerScreens.tsx b/src/react/inventory/containerScreens.tsx
+new file mode 100644
+index 0000000..c1b4b73
+--- /dev/null
++++ b/src/react/inventory/containerScreens.tsx
+@@ -0,0 +1,31 @@
++// What the container screens of the inventory library (minecraft-inventory, Orthros' patch of it) ask of the client to
++// be drawn as the game draws them: the enchanting table's galactic words in the game's galactic font (the client's bitmap
++// fonts, textGlyphs.tsx) and the enchantments' names as the server's registry has them. (Their texts in the player's
++// language: uiLanguage.ts uiKeyText; the windows' data the server sent before a screen's connector was made, which the
++// library's connector starts from: windowTypes.ts windowData, win.containerData.)
++import type { EnchantmentNameResolver, FontTextRenderer } from 'minecraft-inventory/src'
++import { BitmapText, bitmapFontFailed, headByWidth, useBitmapFont } from '../textGlyphs'
++import { enchantmentLine } from './itemComponents'
++
++const FontText = ({ text, font: id, color, maxWidth }: { text: string, font: string, color: string, maxWidth?: number }) => {
++  const font = useBitmapFont(id)
++  if (font) return <BitmapText text={maxWidth === undefined ? text : headByWidth(text, font, maxWidth)} font={font} color={color} />
++  // (the font not loaded yet: nothing for these few milliseconds; a font that cannot be loaded: the default one, clipped)
++  if (!bitmapFontFailed(id)) return null
++  return <span style={{ display: 'inline-block', overflow: 'hidden', maxWidth: maxWidth === undefined ? undefined : `${maxWidth / 10}em`, color }}>{text}</span>
++}
++
++/** Text in one of the game's bitmap fonts the release carries (minecraft:alt: the enchanting table's words). */
++export const renderInventoryFontText: FontTextRenderer = (text, options) => <FontText text={text} {...options} />
++
++/**
++ * An enchantment's name for the enchanting table's clue (Enchantment.getFullname with its level): by its id in the
++ * server's registry (bot.registry: registry_data, 1.21+), in the player's language, `§c` first for a curse. Unknown ids
++ * have none — the game shows no tooltip then.
++ */
++export const enchantmentClueName: EnchantmentNameResolver = (id, level = 1) => {
++  const registry = (globalThis as any).bot?.registry
++  if (!registry?.enchantments?.[id]) return undefined
++  const { text, curse } = enchantmentLine(registry, (globalThis as any).loadedData?.language, id, level)
++  return curse ? `§c${text}` : text
++}
+diff --git a/src/react/inventory/itemComponents.ts b/src/react/inventory/itemComponents.ts
+index b3eab4c..d3677e2 100644
+--- a/src/react/inventory/itemComponents.ts
++++ b/src/react/inventory/itemComponents.ts
+@@ -66,6 +66,25 @@ type RawItem = {
+ 
+ type EnchantmentLine = NonNullable<ItemStack['enchantments']>[number]
+ 
++/**
++ * An enchantment as the game names it (Enchantment.getFullname): its description, and the level unless both it and the
++ * maximum are 1, in `language`; a curse (shown in red). `idOrName`: its id in the registry (the server's once
++ * registry_data came, 1.21+), or its name.
++ */
++export const enchantmentLine = (registry: any, language: Record<string, string> | undefined, idOrName: number | string, level: number): EnchantmentLine => {
++  const enchantment = typeof idOrName === 'number'
++    ? registry?.enchantments?.[idOrName]
++    : registry?.enchantmentsByName?.[idOrName.replace(/^minecraft:/, '')]
++  const enchantmentName: string = enchantment?.name ?? String(idOrName).replace(/^minecraft:/, '')
++  const [namespace, path] = enchantmentName.includes(':') ? enchantmentName.split(':', 2) : ['minecraft', enchantmentName]
++  // (before 1.13 the language's keys were others: the version's English name)
++  let text = enchantment?.description === undefined
++    ? translateKey(language, `enchantment.${namespace}.${path}`, [], enchantment?.displayName ?? path)
++    : componentText(language, enchantment.description)
++  if (level !== 1 || (enchantment?.maxLevel ?? 1) !== 1) text += ` ${translateKey(language, `enchantment.level.${level}`)}`
++  return { name: enchantmentName, level, text, curse: !!enchantment?.curse || CURSES.has(enchantmentName) }
++}
++
+ /**
+  * The tooltip and slot fields of an item stack (minecraft-inventory's ItemStack) for an item as the bot holds it, given
+  * its type (prismarine-item's view of it): `maxDurability` its type's durability (the version's data), the default of
+@@ -119,21 +138,7 @@ export function getItemTooltipDetails (raw: RawItem, type: { name: string, maxDu
+   const unbreakable = withComponents ? components.has('unbreakable') : !!nbtData?.Unbreakable?.value
+ 
+   // ---- enchantments: stored ones (an enchanted book's), then the item's own, each list in the game's order
+-  const enchantmentOf = (idOrName: number | string) => (typeof idOrName === 'number'
+-    ? registry?.enchantments?.[idOrName]
+-    : registry?.enchantmentsByName?.[idOrName.replace(/^minecraft:/, '')])
+-  const line = (idOrName: number | string, level: number): EnchantmentLine => {
+-    const enchantment = enchantmentOf(idOrName)
+-    const enchantmentName: string = enchantment?.name ?? String(idOrName).replace(/^minecraft:/, '')
+-    const [namespace, path] = enchantmentName.includes(':') ? enchantmentName.split(':', 2) : ['minecraft', enchantmentName]
+-    // (Enchantment.getFullname: its description, and the level unless both it and the maximum are 1; before 1.13 the
+-    // language's keys were others: the version's English name)
+-    let text = enchantment?.description === undefined
+-      ? translateKey(language, `enchantment.${namespace}.${path}`, [], enchantment?.displayName ?? path)
+-      : componentText(language, enchantment.description)
+-    if (level !== 1 || (enchantment?.maxLevel ?? 1) !== 1) text += ` ${translateKey(language, `enchantment.level.${level}`)}`
+-    return { name: enchantmentName, level, text, curse: !!enchantment?.curse || CURSES.has(enchantmentName) }
+-  }
++  const line = (idOrName: number | string, level: number) => enchantmentLine(registry, language, idOrName, level)
+   // (the tooltip_order tag came with the data-driven enchantments, 1.21: before, the item's own order)
+   const tagOrder = !!registry?.version?.['>=']?.('1.21')
+   const inOrder = (lines: EnchantmentLine[]) => (tagOrder ? lines
+diff --git a/src/react/textGlyphs.tsx b/src/react/textGlyphs.tsx
+index 589f72f..494186c 100644
+--- a/src/react/textGlyphs.tsx
++++ b/src/react/textGlyphs.tsx
+@@ -243,6 +243,21 @@ const BitmapGlyphs = ({ glyphs, color, shadow, bold, underlined, strikethrough }
+ 
+ const glyphsOf = (text: string, font: BitmapFont) => [...text].map(char => font.glyphs.get(char.codePointAt(0)!) ?? MISSING)
+ 
++/** whether a bitmap font could not be loaded (then the default font stands in) */
++export const bitmapFontFailed = (id: string) => bitmapFonts.get(id) === null
++
++/** `text` cut as the game's StringSplitter.headByWidth cuts it: its characters as long as their advances fit in `maxWidth` font pixels */
++export const headByWidth = (text: string, font: BitmapFont, maxWidth: number) => {
++  let width = 0
++  let end = 0
++  for (const char of text) {
++    width += (font.glyphs.get(char.codePointAt(0)!) ?? MISSING).advance
++    if (width > maxWidth) break
++    end += char.length
++  }
++  return text.slice(0, end)
++}
++
+ const ObfuscatedBitmapText = ({ text, font, ...style }: BitmapTextProps) => {
+   useTick()
+   const glyphs = glyphsOf(text, font).map(glyph => (glyph.path ? pick(font.byAdvance.get(glyph.advance) ?? [glyph]) : glyph))
+diff --git a/src/windowTypes.ts b/src/windowTypes.ts
+index 5368f52..87dc7f2 100644
+--- a/src/windowTypes.ts
++++ b/src/windowTypes.ts
+@@ -16,10 +16,15 @@ import nbt from 'prismarine-nbt'
+ import nautilusBackground from 'mc-assets/dist/other-textures/latest/gui/container/nautilus.png'
+ 
+ // ---------------------------------------------------------------- data slots
+-/** A window's data slots (container_set_data), by index; the window emits 'orthrosData' at each change. */
++/**
++ * A window's data slots (container_set_data), by index, kept on it from the moment it opens; the window emits
++ * 'orthrosData' at each change. The inventory library's connector starts from them (win.containerData): the server sends
++ * each value once, then only its changes — a brewing stand's fuel, an enchanting table's seed came before its screen was
++ * drawn.
++ */
+ export const windowData = (win: any): Record<number, number> => {
+-  win.orthrosData ??= {}
+-  return win.orthrosData
++  win.containerData ??= {}
++  return win.containerData
+ }
+ 
+ // ---------------------------------------------------------------- mounts

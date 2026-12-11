@@ -137,8 +137,11 @@ test('server: a unit missed goes the dynamic way and is made; then served precom
     assert.equal(n.r.headers['x-orthros-unit'], 'raw', 'a unit known not to compress: raw, as good as a hit for the reader');
     assert.deepEqual(n.body, noise);
     assert.equal(server.brCache.stats().generated, 5);
-    // the file changed (same size, new mtime): its old units never served, the sweep removes them
-    const before = fs.readdirSync(brDir).flatMap((t) => fs.readdirSync(path.join(brDir, t)).map((k) => path.join(brDir, t, k)));
+    // the file changed (same size, new mtime): its old units never served, the sweep removes them (the units' folders
+    // only: the miss queue's wanted.json is written beside them 5 s after a miss — under load, during this test)
+    const units = () => fs.readdirSync(brDir, { withFileTypes: true }).filter((e) => e.isDirectory())
+      .flatMap((e) => fs.readdirSync(path.join(brDir, e.name)).map((k) => path.join(brDir, e.name, k)));
+    const before = units();
     const changed = Buffer.from(small); changed.write('CHANGED');
     fs.writeFileSync(path.join(dir, 'small.txt'), changed); fs.utimesSync(path.join(dir, 'small.txt'), new Date(), new Date(Date.now() + 5000));
     const c = await get(`${base}/gamez/g/small.txt?r=0-5000`, 'br');
@@ -146,7 +149,7 @@ test('server: a unit missed goes the dynamic way and is made; then served precom
     assert.equal((await stats()).brHits, 4, 'a miss');
     await server.brCache.drain();
     await server.brCache.sweep();
-    const after = fs.readdirSync(brDir).flatMap((t) => fs.readdirSync(path.join(brDir, t)).map((k) => path.join(brDir, t, k)));
+    const after = units();
     assert.equal(before.filter((d) => !after.includes(d)).length, 1, 'the old version of small.txt swept');
     assert.deepEqual(plain(await get(`${base}/gamez/g/small.txt?r=0-5000`, 'br')), changed);
     assert.equal((await stats()).brHits, 5, 'the new version made and served');

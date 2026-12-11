@@ -1,0 +1,2161 @@
+diff --git a/src/advancements.ts b/src/advancements.ts
+new file mode 100644
+index 0000000..66433be
+--- /dev/null
++++ b/src/advancements.ts
+@@ -0,0 +1,84 @@
++// The player's advancements and statistics in a session, from the server's packets (advancements,
++// select_advancement_tab, statistics), and what the game's screens send back: the tab the Advancements screen shows
++// (ServerboundSeenAdvancementsPacket: opened_tab, closed_screen) and the Statistics screen's request
++// (ServerboundClientCommandPacket REQUEST_STATS). The statistics are every reply's since the player joined, whoever
++// asked (the server sends only what changed since its last reply; mineflayer's creative.js asks too), as the game's
++// LocalPlayer keeps them. A newly done advancement is announced by a toast (react/Toasts.tsx).
++import { proxy } from 'valtio'
++import { activeModalStack, hideModal, isGameActive, showModal } from './globalState'
++import { pointerLock } from './utils'
++import { Advancement, AdvancementsTree, StatsCounter } from './advancementsTree'
++
++export const advancementsState = proxy({
++  /** changes with the advancements or their progress */
++  revision: 0,
++  /** the tab shown (its root advancement's id), as the screen or the server last chose it */
++  selectedTab: null as string | null,
++  /** changes with each statistics reply */
++  statsRevision: 0,
++})
++
++export const advancements = new AdvancementsTree()
++export const stats = new StatsCounter()
++
++/** what announces a newly done advancement (react/Toasts.tsx sets it) */
++export const advancementToast = { show (advancement: Advancement) {} }
++
++const itemNameOf = (id: number): string | undefined => (globalThis as any).loadedData?.items?.[id]?.name
++
++const write = (name: string, params: Record<string, unknown>) => {
++  try {
++    bot?._client?.write(name, params)
++  } catch (err) {
++    console.warn(`advancements: ${name} not sent`, err)
++  }
++}
++
++/** the screen shows this tab (opened_tab); the server answers with select_advancement_tab */
++export const sendOpenedTab = (id: string) => write('advancement_tab', { action: 0, tabId: id })
++/** the Advancements screen closed (closed_screen) */
++export const sendClosedScreen = () => write('advancement_tab', { action: 1 })
++export const requestStats = () => write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 1 } : { actionId: 'request_stats' })
++
++/** the Advancements key (L) over the game: its screen */
++export const openAdvancementsScreen = () => {
++  if (!isGameActive(true)) return
++  showModal({ reactType: 'advancements' })
++  document.exitPointerLock?.()
++}
++
++/** a screen closed (its Done): back to the screen under it — the pause menu it was opened from —, else to the game, the mouse grabbed again */
++export const closeGameScreen = () => {
++  hideModal()
++  if (!activeModalStack.length) void pointerLock.requestPointerLock()
++}
++
++/** the Advancements key in a screen: the Advancements screen closes when it is the one shown (AdvancementsScreen#keyPressed) */
++export const closeAdvancementsScreenByKey = () => {
++  if (activeModalStack.at(-1)?.reactType === 'advancements') closeGameScreen()
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  advancements.nodes.clear()
++  advancements.progress.clear()
++  stats.values.clear()
++  advancementsState.selectedTab = null
++  advancementsState.revision++
++  advancementsState.statsRevision++
++
++  bot._client.on('advancements', (packet) => {
++    const toasts = advancements.update(packet, itemNameOf)
++    if (packet.reset) advancementsState.selectedTab = null
++    advancementsState.revision++
++    for (const advancement of toasts) advancementToast.show(advancement)
++  })
++  bot._client.on('select_advancement_tab', (packet) => {
++    const id: string | undefined = packet.id ?? undefined
++    // (an advancement the client does not know: no tab, as ClientAdvancements#get gives none)
++    advancementsState.selectedTab = id !== undefined && advancements.nodes.has(id) ? id : null
++  })
++  bot._client.on('statistics', (packet) => {
++    stats.apply(packet.entries ?? [])
++    advancementsState.statsRevision++
++  })
++})
+diff --git a/src/advancementsTree.test.ts b/src/advancementsTree.test.ts
+new file mode 100644
+index 0000000..04460ec
+--- /dev/null
++++ b/src/advancementsTree.test.ts
+@@ -0,0 +1,77 @@
++import { describe, expect, test } from 'vitest'
++import { AdvancementsTree, formatStat, StatsCounter } from './advancementsTree'
++
++const itemNameOf = (id: number) => ({ 1: 'stone', 2: 'oak_log' }[id])
++const entry = (key: string, parentId: string | undefined, showToast: boolean, requirements = [['a']]) => ({
++  key,
++  value: {
++    parentId,
++    displayData: {
++      title: { type: 'compound', value: { text: { type: 'string', value: key } } },
++      description: { type: 'string', value: 'desc' },
++      icon: { itemId: 2, itemCount: 1 },
++      frameType: 0,
++      flags: { hidden: 0, show_toast: showToast ? 1 : 0, has_background_texture: parentId ? 0 : 1 },
++      backgroundTexture: parentId ? undefined : 'minecraft:gui/advancements/backgrounds/stone',
++      xCord: 1,
++      yCord: 0.5,
++    },
++    requirements,
++  },
++})
++const obtained = (key: string, criteria: string[], missing: string[] = []) => ({
++  key,
++  value: [...criteria.map(c => ({ criterionIdentifier: c, criterionProgress: [0, 1] })), ...missing.map(c => ({ criterionIdentifier: c }))],
++})
++
++describe('advancements', () => {
++  test('a tree as the server builds it, toasts only for what an update completes', () => {
++    const tree = new AdvancementsTree()
++    // the login sync (reset): children before their parent, an orphan, a done advancement — no toast
++    expect(tree.update({
++      reset: true,
++      advancementMapping: [entry('story/mine_stone', 'story/root', true), entry('story/root', undefined, false), entry('lost/child', 'lost/root', true)],
++      progressMapping: [obtained('story/root', ['a'])],
++      showAdvancements: true,
++    }, itemNameOf)).toEqual([])
++    expect([...tree.nodes.keys()]).toEqual(['story/root', 'story/mine_stone'])
++    const root = tree.nodes.get('story/root')!
++    expect(root.display?.background).toBe('gui/advancements/backgrounds/stone')
++    expect(root.display?.icon).toEqual({ name: 'oak_log', components: undefined })
++    expect(root.display?.title).toEqual({ text: 'story/root' })
++    expect(tree.isDone('story/root')).toBe(true)
++    expect(tree.root('story/mine_stone')?.id).toBe('story/root')
++
++    // a criterion of two groups: progress, not done, no toast; then the other: done, toast
++    tree.update({ advancementMapping: [entry('story/two', 'story/root', true, [['x'], ['y']])] }, itemNameOf)
++    expect(tree.update({ progressMapping: [obtained('story/two', ['x'], ['y'])], showAdvancements: true }, itemNameOf)).toEqual([])
++    expect(tree.completed('story/two')).toEqual([1, 2])
++    expect(tree.update({ progressMapping: [obtained('story/two', ['x', 'y'])], showAdvancements: true }, itemNameOf).map(a => a.id)).toEqual(['story/two'])
++    // a silent update (showAdvancements false: a command's) and one without show_toast announce nothing
++    expect(tree.update({ progressMapping: [obtained('story/mine_stone', ['a'])], showAdvancements: false }, itemNameOf)).toEqual([])
++    expect(tree.update({ progressMapping: [obtained('story/root', ['a'])] }, itemNameOf)).toEqual([])
++
++    // removing the root removes what hangs from it
++    tree.update({ identifiers: ['story/root'] }, itemNameOf)
++    expect(tree.nodes.size).toBe(0)
++  })
++
++  test('statistics add up across replies and are formatted as the game formats them', () => {
++    const stats = new StatsCounter()
++    stats.apply([{ categoryId: 8, statisticId: 1, value: 72_000 }, { categoryId: 0, statisticId: 5, value: 3 }])
++    // (the server sends only what changed since its last reply)
++    stats.apply([{ categoryId: 0, statisticId: 5, value: 4 }])
++    expect(stats.get('custom', 1)).toBe(72_000)
++    expect(stats.get('mined', 5)).toBe(4)
++    expect(stats.get('crafted', 5)).toBe(0)
++
++    expect(formatStat('time', 72_000)).toBe('1.00 h')
++    expect(formatStat('time', 1)).toBe('0.05 s')
++    expect(formatStat('time', 200)).toBe('10.0 s')
++    expect(formatStat('distance', 40)).toBe('40 cm')
++    expect(formatStat('distance', 1234)).toBe('12.34 m')
++    expect(formatStat('distance', 123_456)).toBe('1.23 km')
++    expect(formatStat('divideByTen', 15)).toBe('1.50')
++    expect(formatStat('default', 12_345)).toBe('12,345')
++  })
++})
+diff --git a/src/advancementsTree.ts b/src/advancementsTree.ts
+new file mode 100644
+index 0000000..8ac70c8
+--- /dev/null
++++ b/src/advancementsTree.ts
+@@ -0,0 +1,218 @@
++// The player's advancements and statistics as the game's client keeps them (ClientAdvancements, AdvancementTree,
++// AdvancementProgress; LocalPlayer's StatsCounter; StatFormatter), from the server's packets — no bot, no screen here:
++// src/advancements.ts feeds them, the screens (react/AdvancementsScreen.tsx, react/StatisticsScreen.tsx) read them.
++import nbt from 'prismarine-nbt'
++import { CUSTOM_STATS, STAT_TYPES } from './statsRegistry'
++
++export type FrameType = 'task' | 'challenge' | 'goal'
++const FRAME_TYPES: FrameType[] = ['task', 'challenge', 'goal']
++
++export interface AdvancementDisplay {
++  /** text components (JSON form) */
++  title: unknown
++  description: unknown
++  /** the icon's item, by name (its components when the version has them) */
++  icon: { name: string, components?: unknown[] } | null
++  frame: FrameType
++  hidden: boolean
++  showToast: boolean
++  /** a root's background: the texture's path without its namespace, textures/ and .png (gui/advancements/backgrounds/stone) */
++  background?: string
++}
++
++export interface Advancement {
++  id: string
++  parent?: string
++  display?: AdvancementDisplay
++  /** its position in its tab, in the game's units (a widget is 28 × 27 of the screen's pixels) */
++  x: number
++  y: number
++  /** the criteria groups: done when each group has one of its criteria obtained */
++  requirements: string[][]
++}
++
++/** a text component as JSON: an NBT text (1.20.3+) simplified, a JSON text parsed (older versions) */
++export const textComponent = (raw: unknown): unknown => {
++  if (typeof raw === 'string') {
++    try {
++      return JSON.parse(raw) ?? raw
++    } catch {
++      return raw
++    }
++  }
++  if (raw && typeof raw === 'object' && 'type' in raw && 'value' in raw) return nbt.simplify(raw as any)
++  return raw
++}
++
++/** a texture's identifier as a path (gui/advancements/backgrounds/stone): 26.1 names the texture, older versions its file */
++export const texturePath = (identifier: string) => identifier.replace(/^minecraft:/, '').replace(/^textures\//, '').replace(/\.png$/, '')
++
++/** an item stack's item, as the packets of each version give it (26.1's template: itemId; older slots: itemId, or blockId) */
++export const stackItemName = (stack: any, itemNameOf: (id: number) => string | undefined) => {
++  if (!stack || stack.present === false) return null
++  const id = stack.itemId ?? stack.blockId
++  if (typeof id !== 'number' || id < 0) return null
++  const name = itemNameOf(id)
++  return name ? { name, components: stack.components } : null
++}
++
++export interface AdvancementsPacket {
++  reset?: boolean
++  advancementMapping?: Array<{ key: string, value: any }>
++  identifiers?: string[]
++  progressMapping?: Array<{ key: string, value: Array<{ criterionIdentifier: string, criterionProgress?: unknown }> }>
++  showAdvancements?: boolean
++}
++
++/** one entry of the packet's advancements as the client keeps it */
++export const readAdvancement = (key: string, value: any, itemNameOf: (id: number) => string | undefined): Advancement => {
++  const data = value?.displayData
++  const flags = data?.flags ?? {}
++  const display: AdvancementDisplay | undefined = data ? {
++    title: textComponent(data.title),
++    description: textComponent(data.description),
++    icon: stackItemName(data.icon, itemNameOf),
++    frame: FRAME_TYPES[data.frameType] ?? 'task',
++    hidden: !!flags.hidden,
++    showToast: !!flags.show_toast,
++    background: flags.has_background_texture && typeof data.backgroundTexture === 'string' ? texturePath(data.backgroundTexture) : undefined,
++  } : undefined
++  return {
++    id: key,
++    parent: value?.parentId ?? undefined,
++    display,
++    x: data?.xCord ?? 0,
++    y: data?.yCord ?? 0,
++    requirements: Array.isArray(value?.requirements) ? value.requirements : [],
++  }
++}
++
++/**
++ * The advancements the server told about (ClientAdvancements with its AdvancementTree): an advancement is in the tree
++ * once its parent is, in the order they came; removing one removes what hangs from it; each one's progress is the
++ * criteria obtained.
++ */
++export class AdvancementsTree {
++  readonly nodes = new Map<string, Advancement>()
++  readonly progress = new Map<string, Set<string>>()
++
++  /**
++   * a packet applied as ClientAdvancements#update applies it; returns the advancements a toast announces: done in an
++   * update that is not the first sync (reset) nor silent (showAdvancements false, 1.21.5+), with show_toast
++   */
++  update (packet: AdvancementsPacket, itemNameOf: (id: number) => string | undefined): Advancement[] {
++    if (packet.reset) {
++      this.nodes.clear()
++      this.progress.clear()
++    }
++    for (const id of packet.identifiers ?? []) this.remove(id)
++    let pending = (packet.advancementMapping ?? []).map(({ key, value }) => readAdvancement(key, value, itemNameOf))
++    // (AdvancementTree#addAll: each pass inserts those whose parent is there; what never finds its parent is dropped)
++    while (pending.length) {
++      const next = pending.filter(advancement => {
++        if (advancement.parent !== undefined && !this.nodes.has(advancement.parent)) return true
++        this.nodes.set(advancement.id, advancement)
++        return false
++      })
++      if (next.length === pending.length) break
++      pending = next
++    }
++    const toasts: Advancement[] = []
++    for (const { key, value } of packet.progressMapping ?? []) {
++      const advancement = this.nodes.get(key)
++      if (!advancement) continue
++      const obtained = new Set<string>()
++      for (const criterion of value ?? []) {
++        if (criterion.criterionProgress !== undefined && criterion.criterionProgress !== null) obtained.add(criterion.criterionIdentifier)
++      }
++      this.progress.set(key, obtained)
++      if (!packet.reset && packet.showAdvancements !== false && this.isDone(key) && advancement.display?.showToast) toasts.push(advancement)
++    }
++    return toasts
++  }
++
++  private remove (id: string) {
++    if (!this.nodes.has(id)) return
++    for (const child of [...this.nodes.values()].filter(node => node.parent === id)) this.remove(child.id)
++    this.nodes.delete(id)
++  }
++
++  /** each criteria group has one criterion obtained (AdvancementRequirements#test: none when there are no groups) */
++  isDone (id: string) {
++    const requirements = this.nodes.get(id)?.requirements
++    const obtained = this.progress.get(id)
++    if (!requirements?.length || !obtained) return false
++    return requirements.every(group => group.some(criterion => obtained.has(criterion)))
++  }
++
++  /** the groups done, of all (AdvancementProgress#countCompletedRequirements) */
++  completed (id: string): [number, number] {
++    const requirements = this.nodes.get(id)?.requirements ?? []
++    const obtained = this.progress.get(id)
++    const done = obtained ? requirements.filter(group => group.some(criterion => obtained.has(criterion))).length : 0
++    return [done, requirements.length]
++  }
++
++  /** the advancement at the top of its tree */
++  root (id: string) {
++    let node = this.nodes.get(id)
++    while (node?.parent !== undefined && this.nodes.has(node.parent)) node = this.nodes.get(node.parent)
++    return node
++  }
++}
++
++// ---- statistics
++
++/** the statistics the server sent since the player joined: it sends only those that changed since its last reply */
++export class StatsCounter {
++  readonly values = new Map<string, number>()
++
++  apply (entries: Array<{ categoryId?: number, statisticId?: number, value: number }>) {
++    for (const { categoryId, statisticId, value } of entries) {
++      if (typeof categoryId === 'number' && typeof statisticId === 'number') this.values.set(`${categoryId}:${statisticId}`, value)
++    }
++  }
++
++  get (type: string, id: number) {
++    const category = STAT_TYPES.indexOf(type)
++    return category === -1 ? 0 : this.values.get(`${category}:${id}`) ?? 0
++  }
++}
++
++/** the custom statistics of the version: their id is their place in the list; [] when the client does not know them */
++export const customStatsOf = (version: string | undefined) => (version === '26.1' ? CUSTOM_STATS : [])
++
++// (StatFormatter: Locale.US integers; DecimalFormat "########0.00", which rounds half to even)
++const decimal = (value: number) => {
++  const scaled = value * 100
++  const floor = Math.floor(scaled)
++  const diff = scaled - floor
++  const rounded = Math.abs(diff - 0.5) < 1e-9 ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(scaled)
++  return (rounded / 100).toFixed(2)
++}
++// (Java's Double#toString for the seconds: 12.0, 0.05)
++const javaDouble = (value: number) => (Number.isInteger(value) ? `${value}.0` : String(value))
++
++export const formatStat = (formatter: string, value: number) => {
++  switch (formatter) {
++    case 'divideByTen': return decimal(value * 0.1)
++    case 'distance': {
++      const meters = value / 100
++      const kilometers = meters / 1000
++      if (kilometers > 0.5) return `${decimal(kilometers)} km`
++      return meters > 0.5 ? `${decimal(meters)} m` : `${value} cm`
++    }
++    case 'time': {
++      const seconds = value / 20
++      const minutes = seconds / 60
++      const hours = minutes / 60
++      const days = hours / 24
++      const years = days / 365
++      if (years > 0.5) return `${decimal(years)} y`
++      if (days > 0.5) return `${decimal(days)} d`
++      if (hours > 0.5) return `${decimal(hours)} h`
++      return minutes > 0.5 ? `${decimal(minutes)} min` : `${javaDouble(seconds)} s`
++    }
++    default: return value.toLocaleString('en-US')
++  }
++}
+diff --git a/src/controls.ts b/src/controls.ts
+index 3db66be..acb34a7 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -44,6 +44,7 @@ import { emulateMouseClick } from './app/gamepadCursor'
+ import { isNextConsoleKeyboardTarget } from './loadDevConsole'
+ import { openRecipeEditor } from './core/recipeChannels'
+ import { displayClientChat } from './botUtils'
++import { closeAdvancementsScreenByKey, openAdvancementsScreen } from './advancements'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
+ subscribe(customKeymaps, () => {
+@@ -97,6 +98,8 @@ export const contro = new ControMax({
+       chat: ['KeyT', 'Right'],
+       command: ['Slash'],
+       playersList: ['Tab', 'Left'],
++      // (the game's key.advancements)
++      advancements: ['KeyL'],
+       debugOverlay: ['F3'],
+       debugOverlayHelpMenu: [null],
+       // client side
+@@ -695,6 +698,7 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+ // im still not sure, maybe need to refactor to handle in inventory instead
+ const alwaysPressedHandledCommand = (command: Command) => {
+   // triggered even outside of the game
++  if (command === 'general.advancements') closeAdvancementsScreenByKey()
+   if (command === 'general.inventory') {
+     if (activeModalStack.at(-1)?.reactType?.startsWith?.('player_win:')) { // todo?
+       hideCurrentModal()
+@@ -865,6 +869,9 @@ contro.on('trigger', ({ command }) => {
+       case 'general.chat':
+         showModal({ reactType: 'chat' })
+         break
++      case 'general.advancements':
++        openAdvancementsScreen()
++        break
+       case 'general.command':
+         chatInputValueGlobal.value = '/'
+         showModal({ reactType: 'chat' })
+diff --git a/src/keybindNames.ts b/src/keybindNames.ts
+index 12df82a..e385f87 100644
+--- a/src/keybindNames.ts
++++ b/src/keybindNames.ts
+@@ -26,7 +26,7 @@ const KEY_MAPPINGS: Record<string, { command?: string, key?: string | null }> =
+   'key.attack': { key: 'Mouse 0' },
+   'key.use': { key: 'Mouse 2' },
+   'key.pickItem': { key: 'Mouse 1' },
+-  'key.advancements': { key: 'KeyL' },
++  'key.advancements': { command: 'general.advancements' },
+   'key.socialInteractions': { key: 'KeyP' },
+   'key.saveToolbarActivator': { key: 'KeyC' },
+   'key.loadToolbarActivator': { key: 'KeyX' },
+diff --git a/src/react/AdvancementsScreen.tsx b/src/react/AdvancementsScreen.tsx
+new file mode 100644
+index 0000000..09c2ef8
+--- /dev/null
++++ b/src/react/AdvancementsScreen.tsx
+@@ -0,0 +1,461 @@
++// The game's Advancements screen (AdvancementsScreen, AdvancementTab, AdvancementTabType, AdvancementWidget of the 26.3
++// client), in the interface's pixels as the game lays it out: the 252 × 140 window in the middle of the screen, its
++// title, the tabs around it (up to 8 above, 8 below, 5 on each side; drawn when there are two or more), the selected
++// tab's tree over its tiled background — connectors (a black outline, then white), each advancement's frame (task,
++// goal, challenge; obtained or not) and icon —, dragged with the mouse or scrolled with the wheel, and the hovered
++// advancement's box: its title, its progress (n/m), its description in its frame's colour, the rest of the tab dimmed.
++// The screen opens on the first tab and tells the server which tab it shows (opened_tab) and when it closes
++// (closed_screen); the server may change the tab (select_advancement_tab). Hidden advancements show only once done.
++import { CSSProperties, Fragment, useEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { gameText } from '../gameLanguage'
++import { useAppScale } from '../scaleInterface'
++import { Advancement, AdvancementDisplay } from '../advancementsTree'
++import { advancements, advancementsState, closeGameScreen, sendClosedScreen, sendOpenedTab } from '../advancements'
++import Button from './Button'
++import MessageFormatted from './MessageFormatted'
++import { TextHoverTooltip } from './TextHoverTooltip'
++import { GuiItem } from './GuiItem'
++import { splitLines, textWidth } from './guiText'
++import { fill, GuiLine, NineSlice, sprite, useScreenSize } from './guiDraw'
++import { ADVANCEMENT_BACKGROUNDS, ADVANCEMENT_BOX, ADVANCEMENT_FRAMES, ADVANCEMENT_TABS, ADVANCEMENT_WINDOW } from './guiSprites'
++import { useIsModalActive } from './utilsApp'
++
++type Lines = MessageFormatPart[][]
++
++const WINDOW_WIDTH = 252
++const WINDOW_HEIGHT = 140
++const INSIDE_X = 9
++const INSIDE_Y = 18
++const INSIDE_WIDTH = 234
++const INSIDE_HEIGHT = 113
++
++const linesOf = (lines: Lines, x: number, y: number, color?: string) => lines.map((line, i) => <GuiLine key={i} parts={line} x={x} y={y + i * 9} color={color} />)
++
++/** the lines that best fill a width (AdvancementWidget#findOptimalLines) */
++const findOptimalLines = (parts: MessageFormatPart[], width: number) => {
++  let best: Lines = []
++  let bestDiff = Number.MAX_VALUE
++  for (const offset of [0, 10, -10, 25, -25]) {
++    const lines = splitLines(parts, width - offset)
++    const diff = Math.abs(Math.max(0, ...lines.map(textWidth)) - width)
++    if (diff <= 10) return lines
++    if (diff < bestDiff) {
++      bestDiff = diff
++      best = lines
++    }
++  }
++  return best
++}
++
++// ---- the tabs' layout
++
++interface Widget {
++  advancement: Advancement
++  display: AdvancementDisplay
++  x: number
++  y: number
++  title: Lines
++  /** the box's width when hovered */
++  width: number
++  description: Lines
++  parent?: Widget
++  children: Widget[]
++}
++
++const makeWidget = (advancement: Advancement): Widget | undefined => {
++  const { display } = advancement
++  if (!display) return undefined
++  const title = splitLines(formatMessage(display.title as any), 163)
++  const criteria = advancement.requirements.length
++  const progressWidth = criteria > 1 ? textWidth(formatMessage({ translate: 'advancements.progress', with: [criteria, criteria] })) + 8 : 0
++  let width = 29 + Math.max(Math.max(0, ...title.map(textWidth)), 80) + progressWidth
++  const description = findOptimalLines(formatMessage({ text: '', color: display.frame === 'challenge' ? 'dark_purple' : 'green', extra: [display.description as any] }), width)
++  for (const line of description) width = Math.max(width, textWidth(line))
++  return {
++    advancement, display, title, description, children: [], width: width + 3 + 5,
++    x: Math.floor(advancement.x * 28), y: Math.floor(advancement.y * 27),
++  }
++}
++
++/** the tab sides in order, as AdvancementTabType: size, how many, where the n-th is, where its icon is */
++const TAB_TYPES = [
++  { side: 'above', width: 28, height: 32, max: 8, x: (i: number) => 32 * i, y: () => -28, icon: [6, 9] },
++  { side: 'below', width: 28, height: 32, max: 8, x: (i: number) => 32 * i, y: () => 136, icon: [6, 6] },
++  { side: 'left', width: 32, height: 28, max: 5, x: () => -28, y: (i: number) => 28 * i, icon: [10, 5] },
++  { side: 'right', width: 32, height: 28, max: 5, x: () => 248, y: (i: number) => 28 * i, icon: [6, 5] },
++] as const
++
++interface Tab {
++  root: Widget
++  type: typeof TAB_TYPES[number]
++  index: number
++  background: string | null
++  widgets: Widget[]
++  minX: number
++  minY: number
++  maxX: number
++  maxY: number
++}
++
++/** the first ancestor with a display (AdvancementWidget#findFirstVisibleParent) */
++const firstVisibleParent = (advancement: Advancement) => {
++  let node: Advancement | undefined = advancement
++  do node = node.parent === undefined ? undefined : advancements.nodes.get(node.parent)
++  while (node && !node.display)
++  return node
++}
++
++/** the tabs, as AdvancementsScreen#onAdvancementsUpdated makes them: one per root with a display and a background */
++const buildTabs = (): Tab[] => {
++  const tabs: Tab[] = []
++  const tabOf = new Map<string, Tab>()
++  for (const advancement of advancements.nodes.values()) {
++    if (advancement.parent !== undefined || !advancement.display?.background) continue
++    let index = tabs.length
++    const type = TAB_TYPES.find(t => {
++      if (index < t.max) return true
++      index -= t.max
++      return false
++    })
++    const root = makeWidget(advancement)
++    if (!type || !root) continue
++    const tab: Tab = {
++      root, type, index, background: backgroundOf(advancement.display.background), widgets: [],
++      minX: Number.MAX_SAFE_INTEGER, minY: Number.MAX_SAFE_INTEGER, maxX: Number.MIN_SAFE_INTEGER, maxY: Number.MIN_SAFE_INTEGER,
++    }
++    tabs.push(tab)
++    tabOf.set(advancement.id, tab)
++  }
++  for (const tab of tabs) tab.widgets.push(tab.root)
++  for (const advancement of advancements.nodes.values()) {
++    if (advancement.parent === undefined) continue
++    const tab = tabOf.get(advancements.root(advancement.id)?.id ?? '')
++    const widget = tab && makeWidget(advancement)
++    if (widget) tab.widgets.push(widget)
++  }
++  for (const tab of tabs) {
++    const byId = new Map(tab.widgets.map(widget => [widget.advancement.id, widget]))
++    for (const widget of tab.widgets) {
++      const parent = byId.get(firstVisibleParent(widget.advancement)?.id ?? '')
++      if (parent && widget !== tab.root) {
++        widget.parent = parent
++        parent.children.push(widget)
++      }
++      tab.minX = Math.min(tab.minX, widget.x)
++      tab.maxX = Math.max(tab.maxX, widget.x + 28)
++      tab.minY = Math.min(tab.minY, widget.y)
++      tab.maxY = Math.max(tab.maxY, widget.y + 27)
++    }
++  }
++  return tabs
++}
++
++// the missing texture (16 × 16, magenta and black squares of 8): a background the client does not have
++const MISSING_TEXTURE = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#000"/><rect width="8" height="8" fill="#f800f8"/><rect x="8" y="8" width="8" height="8" fill="#f800f8"/></svg>')}")`
++
++/** a root's background: the game's own, else the missing texture (a data pack's texture is a resource pack's) */
++const backgroundOf = (path: string) => {
++  const match = /^gui\/advancements\/backgrounds\/([a-z_]+)$/.exec(path)
++  const url = match && ADVANCEMENT_BACKGROUNDS[match[1]]
++  return url ? `url(${url})` : null
++}
++
++// ---- progress, as the widget reads AdvancementProgress
++
++const progressOf = (advancement: Advancement) => {
++  const known = advancements.progress.has(advancement.id)
++  const [done, total] = advancements.completed(advancement.id)
++  return {
++    known,
++    done: advancements.isDone(advancement.id),
++    percent: known && total ? done / total : 0,
++    text: known && total > 1 ? formatMessage({ translate: 'advancements.progress', with: [done, total] }) : undefined,
++  }
++}
++
++const shown = (widget: Widget) => !widget.display.hidden || advancements.isDone(widget.advancement.id)
++
++/** the widgets of a tab from its root, each after its parent (the order they are drawn in) */
++const drawOrder = (root: Widget) => {
++  const order: Widget[] = []
++  const visit = (widget: Widget) => {
++    order.push(widget)
++    for (const child of widget.children) visit(child)
++  }
++  visit(root)
++  return order
++}
++
++// ---- pieces
++
++// (GuiGraphics: a horizontal line takes both ends, a vertical one neither)
++const hLine = (xa: number, xb: number, y: number, color: string) => fill(Math.min(xa, xb), y, Math.max(xa, xb) + 1, y + 1, color)
++const vLine = (x: number, ya: number, yb: number, color: string) => fill(x, Math.min(ya, yb) + 1, x + 1, Math.max(ya, yb), color)
++
++/** a widget's line to its parent (AdvancementWidget#extractConnectivity) */
++const connector = (widget: Widget, x: number, y: number, shadow: boolean) => {
++  const { parent } = widget
++  if (!parent) return null
++  const i = x + parent.x + 13
++  const j = x + parent.x + 26 + 4
++  const k = y + parent.y + 13
++  const l = x + widget.x + 13
++  const m = y + widget.y + 13
++  const color = shadow ? '#000000' : '#FFFFFF'
++  return shadow ? <>
++    {hLine(j, i, k - 1, color)}{hLine(j + 1, i, k, color)}{hLine(j, i, k + 1, color)}
++    {hLine(l, j - 1, m - 1, color)}{hLine(l, j - 1, m, color)}{hLine(l, j - 1, m + 1, color)}
++    {vLine(j - 1, m, k, color)}{vLine(j + 1, m, k, color)}
++  </> : <>
++    {hLine(j, i, k, color)}{hLine(l, j, m, color)}{vLine(j, m, k, color)}
++  </>
++}
++
++/** the hovered widget's box (AdvancementWidget#extractHover), in the tab's inside */
++const HoverBox = ({ widget, x, y, leftPos, screenWidth }: { widget: Widget, x: number, y: number, leftPos: number, screenWidth: number }) => {
++  const { title, description, width, display } = widget
++  const progress = progressOf(widget.advancement)
++  const titleHeight = 9 * title.length + 9 + 8
++  const titleY = y + widget.y + Math.trunc((26 - titleHeight) / 2)
++  const titleBottom = titleY + titleHeight
++  const descriptionHeight = description.length * 9
++  const descriptionBox = 6 + descriptionHeight
++  const left = leftPos + x + widget.x + width + 26 >= screenWidth
++  const progressWidth = progress.text ? textWidth(progress.text) : 0
++  const above = titleBottom + descriptionBox >= INSIDE_HEIGHT
++  let split = Math.floor(progress.percent * width)
++  let types: ['obtained' | 'unobtained', 'obtained' | 'unobtained', 'obtained' | 'unobtained']
++  if (progress.percent >= 1) {
++    split = Math.trunc(width / 2)
++    types = ['obtained', 'obtained', 'obtained']
++  } else if (split < 2) {
++    split = Math.trunc(width / 2)
++    types = ['unobtained', 'unobtained', 'unobtained']
++  } else if (split > width - 2) {
++    split = Math.trunc(width / 2)
++    types = ['obtained', 'obtained', 'unobtained']
++  } else {
++    types = ['obtained', 'unobtained', 'unobtained']
++  }
++  const rest = width - split
++  const boxX = left ? x + widget.x - width + 26 + 6 : x + widget.x
++  const boxHeight = titleHeight + descriptionBox
++  const textX = boxX + 5
++  return <>
++    {description.length > 0 && <NineSlice url={ADVANCEMENT_BOX.title} x={boxX} y={above ? titleBottom - boxHeight : titleY} width={width} height={boxHeight} />}
++    {types[0] === types[1] ? <NineSlice url={ADVANCEMENT_BOX[types[0]]} x={boxX} y={titleY} width={width} height={titleHeight} /> : <>
++      <div style={{ position: 'absolute', left: boxX, top: titleY, width: split, height: titleHeight, overflow: 'hidden' }}>
++        <NineSlice url={ADVANCEMENT_BOX[types[0]]} x={0} y={0} width={200} height={titleHeight} />
++      </div>
++      <div style={{ position: 'absolute', left: boxX + split, top: titleY, width: rest, height: titleHeight, overflow: 'hidden' }}>
++        <NineSlice url={ADVANCEMENT_BOX[types[1]]} x={rest - 200} y={0} width={200} height={titleHeight} />
++      </div>
++    </>}
++    {sprite(ADVANCEMENT_FRAMES[display.frame][types[2]], x + widget.x + 3, y + widget.y, 26, 26)}
++    {left ? <>
++      {linesOf(title, textX, titleY + 9)}
++      {progress.text && <GuiLine parts={progress.text} x={x + widget.x - progressWidth} y={titleY + 9} />}
++    </> : <>
++      {linesOf(title, x + widget.x + 32, titleY + 9)}
++      {progress.text && <GuiLine parts={progress.text} x={x + widget.x + width - progressWidth - 5} y={titleY + 9} />}
++    </>}
++    {linesOf(description, textX, above ? titleY - descriptionHeight + 1 : titleBottom, '#00FF00')}
++    {display.icon && <GuiItem item={display.icon} x={x + widget.x + 8} y={y + widget.y + 5} />}
++  </>
++}
++
++// ---- the screen
++
++interface TabView { scrollX: number, scrollY: number, centered: boolean }
++
++const AdvancementsScreenView = () => {
++  const { revision } = useSnapshot(advancementsState)
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  const tabs = useMemo(buildTabs, [revision])
++  const [selectedId, setSelectedId] = useState<string | null>(() => tabs[0]?.root.advancement.id ?? null)
++  const views = useRef(new Map<string, TabView>()).current
++  const pointer = useRef<{ x: number, y: number, clientX: number, clientY: number } | null>(null)
++  const drag = useRef<{ x: number, y: number, moved: boolean } | null>(null)
++  const [hovered, setHovered] = useState<Widget | null>(null)
++  const [fade, setFade] = useState(0)
++  const [, setTick] = useState(0)
++  const leftPos = Math.trunc((width - WINDOW_WIDTH) / 2)
++  const topPos = Math.trunc((height - WINDOW_HEIGHT) / 2)
++  const selected = tabs.find(tab => tab.root.advancement.id === selectedId) ?? null
++
++  const select = (id: string) => {
++    sendOpenedTab(id)
++    setSelectedId(id)
++  }
++
++  // the first tab when the screen opens; closed_screen when it closes
++  useEffect(() => {
++    if (selectedId) sendOpenedTab(selectedId)
++    const unsubscribe = subscribeKey(advancementsState, 'selectedTab', id => setSelectedId(id))
++    return () => {
++      unsubscribe()
++      sendClosedScreen()
++    }
++  }, [])
++  // (the advancements changed: the tab kept, else the first one, told to the server)
++  useEffect(() => {
++    if (selectedId && tabs.some(tab => tab.root.advancement.id === selectedId)) return
++    const first = tabs[0]?.root.advancement.id
++    if (first) select(first)
++    else setSelectedId(null)
++  }, [tabs])
++
++  const viewOf = (tab: Tab) => {
++    let view = views.get(tab.root.advancement.id)
++    if (!view) {
++      view = { scrollX: 0, scrollY: 0, centered: false }
++      views.set(tab.root.advancement.id, view)
++    }
++    if (!view.centered) {
++      view.scrollX = 117 - Math.trunc((tab.maxX + tab.minX) / 2)
++      view.scrollY = 56 - Math.trunc((tab.maxY + tab.minY) / 2)
++      view.centered = true
++    }
++    return view
++  }
++  const scroll = (dx: number, dy: number) => {
++    if (!selected) return
++    const view = viewOf(selected)
++    if (selected.maxX - selected.minX > INSIDE_WIDTH) view.scrollX = Math.min(Math.max(view.scrollX + dx, -(selected.maxX - INSIDE_WIDTH)), 0)
++    if (selected.maxY - selected.minY > INSIDE_HEIGHT) view.scrollY = Math.min(Math.max(view.scrollY + dy, -(selected.maxY - INSIDE_HEIGHT)), 0)
++    setTick(n => n + 1)
++  }
++
++  // the game's tick (20 a second): the widget under the mouse, and the dimming of the rest that follows it
++  const state = useRef({ selected, leftPos, topPos, hovered, fade })
++  state.current = { selected, leftPos, topPos, hovered, fade }
++  useEffect(() => {
++    const timer = setInterval(() => {
++      const { selected, leftPos, topPos, fade } = state.current
++      if (!selected) return
++      const view = viewOf(selected)
++      const x = Math.floor(view.scrollX)
++      const y = Math.floor(view.scrollY)
++      const mouseX = (pointer.current?.x ?? -1) - leftPos - INSIDE_X
++      const mouseY = (pointer.current?.y ?? -1) - topPos - INSIDE_Y
++      let found: Widget | null = null
++      if (mouseX > 0 && mouseX < INSIDE_WIDTH && mouseY > 0 && mouseY < INSIDE_HEIGHT) {
++        found = selected.widgets.find(widget => shown(widget) && mouseX >= x + widget.x && mouseX <= x + widget.x + 26 && mouseY >= y + widget.y && mouseY <= y + widget.y + 26) ?? null
++      }
++      const nextFade = found ? Math.min(Math.max(fade + 0.06, 0), 0.3) : Math.min(Math.max(fade - 0.12, 0), 1)
++      if (found !== state.current.hovered) setHovered(found)
++      if (nextFade !== fade) setFade(nextFade)
++    }, 50)
++    return () => clearInterval(timer)
++  }, [])
++
++  const tabAt = (x: number, y: number) => (tabs.length > 1 ? tabs.find(tab => {
++    const tx = leftPos + tab.type.x(tab.index)
++    const ty = topPos + tab.type.y(tab.index)
++    return x > tx && x < tx + tab.type.width && y > ty && y < ty + tab.type.height
++  }) : undefined)
++
++  const toGui = (e: React.PointerEvent | React.WheelEvent) => ({ x: e.clientX / scale, y: e.clientY / scale, clientX: e.clientX, clientY: e.clientY })
++  const onPointerDown = (e: React.PointerEvent) => {
++    if (e.button !== 0) return
++    const at = toGui(e)
++    const tab = tabAt(at.x, at.y)
++    if (tab) {
++      select(tab.root.advancement.id)
++      return
++    }
++    drag.current = { x: at.x, y: at.y, moved: false }
++    e.currentTarget.setPointerCapture?.(e.pointerId)
++  }
++  const onPointerMove = (e: React.PointerEvent) => {
++    const at = toGui(e)
++    pointer.current = at
++    if (drag.current) {
++      const dx = at.x - drag.current.x
++      const dy = at.y - drag.current.y
++      // (the first drag event only starts the scrolling, as AdvancementsScreen#mouseDragged)
++      if (drag.current.moved) scroll(dx, dy)
++      drag.current = { x: at.x, y: at.y, moved: true }
++    } else {
++      setTick(n => n + 1)
++    }
++  }
++  const onPointerUp = () => {
++    drag.current = null
++  }
++  const onWheel = (e: React.WheelEvent) => {
++    const notch = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 1 / 20 : 100
++    scroll(-e.deltaX / notch * 16, -e.deltaY / notch * 16)
++  }
++
++  const view = selected && viewOf(selected)
++  const x = view ? Math.floor(view.scrollX) : 0
++  const y = view ? Math.floor(view.scrollY) : 0
++  const order = selected ? drawOrder(selected.root) : []
++  const pointerAt = pointer.current
++  const hoveredTab = pointerAt && !drag.current ? tabAt(pointerAt.x, pointerAt.y) : undefined
++  let cursor: CSSProperties['cursor']
++  if (drag.current?.moved && selected) {
++    const horizontal = selected.maxX - selected.minX > INSIDE_WIDTH
++    const vertical = selected.maxY - selected.minY > INSIDE_HEIGHT
++    cursor = horizontal && vertical ? 'move' : horizontal ? 'ew-resize' : vertical ? 'ns-resize' : undefined
++  } else if (hoveredTab) {
++    cursor = 'pointer'
++  }
++
++  const tabSprite = (tab: Tab, isSelected: boolean) => {
++    const sprites = ADVANCEMENT_TABS[tab.type.side]
++    const place = tab.index === 0 ? sprites.first : tab.index === tab.type.max - 1 ? sprites.last : sprites.middle
++    return sprite(place[isSelected ? 1 : 0], leftPos + tab.type.x(tab.index), topPos + tab.type.y(tab.index), tab.type.width, tab.type.height)
++  }
++  const title = formatMessage(selected ? selected.root.display.title as any : { text: gameText('gui.advancements', 'Advancements') })
++  const screenTitle = formatMessage({ text: gameText('gui.advancements', 'Advancements') })
++
++  return <div className='mc-advancements-screen' style={{ cursor }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
++    <div className='mc-menu-blur' style={{ background: 'rgba(0, 0, 0, 0.25)' }} />
++    <GuiLine parts={screenTitle} x={Math.trunc((width - textWidth(screenTitle)) / 2)} y={12} />
++    {/* the tab's inside */}
++    <div style={{ position: 'absolute', left: leftPos + INSIDE_X, top: topPos + INSIDE_Y, width: INSIDE_WIDTH, height: INSIDE_HEIGHT, overflow: 'hidden', background: '#000000' }}>
++      {selected ? <>
++        <div style={{ position: 'absolute', inset: 0, background: `${selected.background ?? MISSING_TEXTURE} ${x}px ${y}px / 16px 16px repeat` }} />
++        {order.map(widget => <Fragment key={'s' + widget.advancement.id}>{connector(widget, x, y, true)}</Fragment>)}
++        {order.map(widget => <Fragment key={'w' + widget.advancement.id}>{connector(widget, x, y, false)}</Fragment>)}
++        {order.map(widget => {
++          if (!shown(widget)) return null
++          const { percent } = progressOf(widget.advancement)
++          return <div key={widget.advancement.id} data-advancement={widget.advancement.id}>
++            {sprite(ADVANCEMENT_FRAMES[widget.display.frame][percent >= 1 ? 'obtained' : 'unobtained'], x + widget.x + 3, y + widget.y, 26, 26)}
++            {widget.display.icon && <GuiItem item={widget.display.icon} x={x + widget.x + 8} y={y + widget.y + 5} />}
++          </div>
++        })}
++      </> : <>
++        <GuiLine parts={formatMessage({ text: gameText('advancements.empty', 'There doesn\'t seem to be anything here...') })} x={117 - Math.trunc(textWidth(formatMessage({ text: gameText('advancements.empty', 'There doesn\'t seem to be anything here...') })) / 2)} y={56 - 4} />
++        <GuiLine parts={formatMessage({ text: gameText('advancements.sad_label', ':(') })} x={117 - Math.trunc(textWidth(formatMessage({ text: gameText('advancements.sad_label', ':(') })) / 2)} y={INSIDE_HEIGHT - 9} />
++      </>}
++    </div>
++    {/* the window over it, the tabs, the title */}
++    <div style={{ position: 'absolute', left: leftPos, top: topPos, width: WINDOW_WIDTH, height: WINDOW_HEIGHT, background: `url(${ADVANCEMENT_WINDOW}) 0 0 / 256px 256px no-repeat` }} />
++    {tabs.length > 1 && tabs.map(tab => <Fragment key={tab.root.advancement.id}>{tabSprite(tab, tab === selected)}</Fragment>)}
++    {tabs.length > 1 && tabs.map(tab => tab.root.display.icon && <GuiItem key={tab.root.advancement.id} item={tab.root.display.icon} x={leftPos + tab.type.x(tab.index) + tab.type.icon[0]} y={topPos + tab.type.y(tab.index) + tab.type.icon[1]} />)}
++    <GuiLine parts={title} x={leftPos + 8} y={topPos + 6} color='#404040' shadow={false} />
++    {/* the hovered advancement, over the window */}
++    {selected && <div style={{ position: 'absolute', left: leftPos + INSIDE_X, top: topPos + INSIDE_Y, width: 0, height: 0 }}>
++      {fill(0, 0, INSIDE_WIDTH, INSIDE_HEIGHT, `rgba(0, 0, 0, ${Math.floor(fade * 255) / 255})`)}
++      {hovered && selected.widgets.includes(hovered) && <HoverBox widget={hovered} x={x} y={y} leftPos={leftPos} screenWidth={width} />}
++    </div>}
++    <div style={{ position: 'absolute', left: Math.trunc((width - 200) / 2), top: height - 27 }} onPointerDown={e => e.stopPropagation()}>
++      <Button style={{ width: 200 }} onClick={() => closeGameScreen()}>{gameText('gui.done', 'Done')}</Button>
++    </div>
++    {hoveredTab && pointerAt && <TextHoverTooltip lines={[formatMessage(hoveredTab.root.display.title as any)]} x={pointerAt.clientX} y={pointerAt.clientY} render={parts => <MessageFormatted parts={parts} />} />}
++  </div>
++}
++
++export default () => {
++  const isActive = useIsModalActive('advancements')
++  if (!isActive) return null
++  return <AdvancementsScreenView />
++}
+diff --git a/src/react/AdvancementsStatsUi.tsx b/src/react/AdvancementsStatsUi.tsx
+new file mode 100644
+index 0000000..573d0bc
+--- /dev/null
++++ b/src/react/AdvancementsStatsUi.tsx
+@@ -0,0 +1,10 @@
++// The game's Advancements and Statistics screens and its toasts, mounted with the game's interface (reactUi.tsx).
++import AdvancementsScreen from './AdvancementsScreen'
++import StatisticsScreen from './StatisticsScreen'
++import Toasts from './Toasts'
++
++export default () => <>
++  <AdvancementsScreen />
++  <StatisticsScreen />
++  <Toasts />
++</>
+diff --git a/src/react/GuiItem.tsx b/src/react/GuiItem.tsx
+new file mode 100644
+index 0000000..2e7fbdc
+--- /dev/null
++++ b/src/react/GuiItem.tsx
+@@ -0,0 +1,41 @@
++// An item drawn in a screen as the game's GuiGraphics#fakeItem draws it: its 16-pixel icon, without count or bar — a
++// block as the inventory draws it, from the client's own atlases (the inventory's resolveItemTextures).
++import { useEffect, useState } from 'react'
++import { renderBlockIcon } from 'minecraft-inventory/src/cache/blockRenderer'
++import { resolveItemTextures } from './inventory/sharedConnectorSetup'
++
++const icons = new Map<string, Promise<string | null>>()
++
++const iconOf = async (name: string, components?: unknown[]): Promise<string | null> => {
++  const key = components?.length ? `${name}:${JSON.stringify(components)}` : name
++  let icon = icons.get(key)
++  if (!icon) {
++    const { texture, blockTexture } = resolveItemTextures({ name, components: components as any[] | undefined })
++    if (typeof texture === 'string') {
++      icon = Promise.resolve(texture)
++    } else if (blockTexture) {
++      icon = renderBlockIcon(blockTexture.source, blockTexture.top.slice, blockTexture.left.slice, blockTexture.right.slice)
++        .catch(() => null)
++    } else {
++      // (the atlases not there yet: asked again next time)
++      return null
++    }
++    icons.set(key, icon)
++  }
++  return icon
++}
++
++export const GuiItem = ({ item, x, y }: { item: { name: string, components?: unknown[] }, x: number, y: number }) => {
++  const [src, setSrc] = useState<string | null>(null)
++  useEffect(() => {
++    let cancelled = false
++    void iconOf(item.name, item.components).then(url => {
++      if (!cancelled) setSrc(url)
++    })
++    return () => {
++      cancelled = true
++    }
++  }, [item.name, item.components])
++  if (!src) return null
++  return <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, imageRendering: 'pixelated', pointerEvents: 'none' }} />
++}
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 79f725a..2e2f250 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -285,6 +285,11 @@ export default () => {
+     )}
+     <div className={styles.pause_container}>
+       <Button className="button" style={{ width: '204px' }} onClick={onReturnPress}>{gameText('menu.returnToGame', 'Back to Game')}</Button>
++      {/* (the game's row under it: Advancements | Statistics, their screens over this menu) */}
++      <div className={styles.row}>
++        <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'advancements' })}>{gameText('gui.advancements', 'Advancements')}</Button>
++        <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'statistics' })}>{gameText('gui.stats', 'Statistics')}</Button>
++      </div>
+       <PauseLinkButtons />
+       <Button className="button" style={{ width: '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
+       {serverSupportsVoice && (
+diff --git a/src/react/StatisticsScreen.tsx b/src/react/StatisticsScreen.tsx
+new file mode 100644
+index 0000000..301fdd3
+--- /dev/null
++++ b/src/react/StatisticsScreen.tsx
+@@ -0,0 +1,323 @@
++// The game's Statistics screen (StatsScreen of the 26.3 client): a tab bar — General, Items, Mobs — over a list, Done
++// at the bottom. Opening it asks the server for the statistics (request_stats) and waits for its reply ("Retrieving
++// statistics...", the tabs other than General inactive); the lists are then made once, from every statistic received
++// since the player joined (src/advancements.ts), their values read as they come. General: every custom statistic,
++// sorted by its name in the player's language, formatted as the game formats it (time, distance, tenths). Items: the
++// items with a statistic, six columns — mined (a block's), broken, crafted, used, picked up, dropped — sorted by a click
++// on a column's header (down, up, none). Mobs: the creatures the player killed or was killed by. A tab with nothing is
++// inactive, "No statistics found." over it.
++import { useEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { gameText } from '../gameLanguage'
++import { useAppScale } from '../scaleInterface'
++import { customStatsOf, formatStat } from '../advancementsTree'
++import { ITEM_BLOCK, BLOCK_ITEM } from '../statsRegistry'
++import { advancementsState, closeGameScreen, requestStats, stats } from '../advancements'
++import Button from './Button'
++import MessageFormatted from './MessageFormatted'
++import { hoverTooltipLines, TextHoverTooltip } from './TextHoverTooltip'
++import { GuiItem } from './GuiItem'
++import { textWidth } from './guiText'
++import { fill, GuiLine, NineSlice, sprite, tiled, useScreenSize } from './guiDraw'
++import { MENU_SPRITES, STATISTICS_SPRITES } from './guiSprites'
++import { useIsModalActive } from './utilsApp'
++
++const ROW_WIDTH = 280
++const HEADER_HEIGHT = 24
++const FOOTER_HEIGHT = 33
++const GRAY = '#BABABA'
++const DARK_GRAY = '#808080'
++const ITEM_COLUMNS = ['mined', 'broken', 'crafted', 'used', 'picked_up', 'dropped'] as const
++type Column = typeof ITEM_COLUMNS[number]
++
++const text = (key: string, fallback: string, ...args: unknown[]): MessageFormatPart[] => formatMessage({ translate: key, fallback, with: args } as any)
++const plain = (value: string): MessageFormatPart[] => [{ text: value }]
++const data = () => (globalThis as any).loadedData
++
++// ---- the lists, as the screen makes them once the statistics came
++
++interface ItemRow { name: string, id: number, block: { name: string, id: number } | null }
++
++const blockOfItem = (name: string) => {
++  const blockName = name in ITEM_BLOCK ? ITEM_BLOCK[name] : name
++  const block = blockName ? data()?.blocksByName?.[blockName] : undefined
++  return block ? { name: block.name as string, id: block.id as number } : null
++}
++
++const itemOfBlock = (name: string) => {
++  const itemName = name in BLOCK_ITEM ? BLOCK_ITEM[name] : name
++  return itemName ? data()?.itemsByName?.[itemName] : undefined
++}
++
++const makeItemRows = (): ItemRow[] => {
++  const mcData = data()
++  if (!mcData) return []
++  const items = new Map<number, ItemRow>()
++  for (const item of mcData.itemsArray ?? []) {
++    if (ITEM_COLUMNS.slice(1).some(column => stats.get(column, item.id) > 0)) items.set(item.id, { name: item.name, id: item.id, block: blockOfItem(item.name) })
++  }
++  for (const block of mcData.blocksArray ?? []) {
++    if (stats.get('mined', block.id) <= 0) continue
++    const item = itemOfBlock(block.name)
++    if (item && item.name !== 'air' && !items.has(item.id)) items.set(item.id, { name: item.name, id: item.id, block: blockOfItem(item.name) })
++  }
++  return [...items.values()].sort((a, b) => a.id - b.id)
++}
++
++const makeMobRows = () => ((data()?.entitiesArray ?? []) as Array<{ id: number, name: string, displayName?: string }>)
++  .filter(entity => stats.get('killed', entity.id) > 0 || stats.get('killed_by', entity.id) > 0)
++  .sort((a, b) => a.id - b.id)
++
++const makeGeneralRows = () => {
++  const rows = customStatsOf(data()?.version?.minecraftVersion).map(([name, formatter], id) => ({
++    name, formatter, id, label: text(`stat.minecraft.${name}`, name),
++  }))
++  // (sorted by their names in the player's language, as Java compares strings)
++  const key = (row: typeof rows[number]) => row.label.map(part => part.text).join('')
++  return rows.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))
++}
++
++const columnValue = (row: ItemRow, column: Column) => {
++  if (column === 'mined') return row.block ? stats.get('mined', row.block.id) : -1
++  return stats.get(column, row.id)
++}
++
++// ---- a list with the game's scroll bar
++
++/** a scrolling list of rows of one height, centred, as AbstractSelectionList: the rows from 2 pixels below its top */
++const List = ({ width, top, bottom, rowHeight, count, children }: { width: number, top: number, bottom: number, rowHeight: number, count: number, children: (rowTop: number, index: number) => React.ReactNode }) => {
++  const [scroll, setScroll] = useState(0)
++  const height = bottom - top
++  const contentHeight = count * rowHeight + 4
++  const maxScroll = Math.max(0, contentHeight - height)
++  const scrolled = Math.min(Math.max(scroll, 0), maxScroll)
++  const rowLeft = Math.trunc(width / 2) - ROW_WIDTH / 2
++  const dragging = useRef<{ y: number, scroll: number } | null>(null)
++  const scrollerHeight = maxScroll > 0 ? Math.min(Math.max(Math.trunc(height * height / contentHeight), 32), height - 8) : 0
++  const scrollerY = maxScroll > 0 ? top + Math.trunc(scrolled * (height - scrollerHeight) / maxScroll) : top
++  const barX = rowLeft + ROW_WIDTH + 6 + 2
++  const rows: React.ReactNode[] = []
++  for (let i = 0; i < count; i++) {
++    const rowTop = top + 2 + i * rowHeight - scrolled
++    if (rowTop + rowHeight < top || rowTop > bottom) continue
++    rows.push(<div key={i}>{children(rowTop, i)}</div>)
++  }
++  return <div
++    style={{ position: 'absolute', inset: 0 }}
++    onWheel={e => setScroll(Math.min(Math.max(scrolled + Math.sign(e.deltaY) * rowHeight / 2 * Math.max(1, Math.round(Math.abs(e.deltaY) / 100)), 0), maxScroll))}
++    onPointerMove={e => {
++      if (!dragging.current) return
++      const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++      const dy = e.clientY / scale - dragging.current.y
++      setScroll(dragging.current.scroll + dy * Math.max(1, maxScroll / Math.max(1, height - scrollerHeight)))
++    }}
++    onPointerUp={() => { dragging.current = null }}
++  >
++    <div style={{ position: 'absolute', left: 0, right: 0, top, height, overflow: 'hidden' }}>
++      <div style={{ position: 'absolute', left: 0, top: -top }}>{rows}</div>
++    </div>
++    {maxScroll > 0 && <>
++      <NineSlice url={MENU_SPRITES.scrollerBackground} x={barX} y={top} width={6} height={height} border={[1, 1, 1, 1]} />
++      <div
++        style={{ position: 'absolute', left: barX, top: scrollerY, width: 6, height: scrollerHeight }}
++        onPointerDown={e => {
++          const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++          dragging.current = { y: e.clientY / scale, scroll: scrolled }
++          e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId)
++        }}
++      >
++        <NineSlice url={MENU_SPRITES.scroller} x={0} y={0} width={6} height={scrollerHeight} border={[1, 1, 1, 1]} />
++      </div>
++    </>}
++  </div>
++}
++
++// ---- the screen
++
++type Tooltip = { lines: MessageFormatPart[][], x: number, y: number }
++
++const LOADING_DOTS = ['O o o', 'o O o', 'o o O', 'o O o']
++
++const StatisticsScreenView = () => {
++  const { statsRevision } = useSnapshot(advancementsState)
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  const [openedAt] = useState(statsRevision)
++  const loaded = statsRevision !== openedAt
++  const [tab, setTab] = useState(0)
++  const [hoveredTab, setHoveredTab] = useState(-1)
++  const [tooltip, setTooltip] = useState<Tooltip | null>(null)
++  const [sort, setSort] = useState<{ column: Column | null, order: number }>({ column: null, order: 0 })
++  const [dots, setDots] = useState(0)
++
++  useEffect(() => {
++    requestStats()
++  }, [])
++  useEffect(() => {
++    if (loaded) return
++    const timer = setInterval(() => setDots(Math.floor(Date.now() / 300) % LOADING_DOTS.length), 100)
++    return () => clearInterval(timer)
++  }, [loaded])
++
++  // (made once, when the statistics came, as StatsScreen#onStatsUpdated)
++  const lists = useMemo(() => (loaded ? { general: makeGeneralRows(), items: makeItemRows(), mobs: makeMobRows() } : null), [loaded])
++  const active = [true, !!lists?.items.length, !!lists?.mobs.length]
++
++  const items = useMemo(() => {
++    if (!lists) return []
++    const rows = [...lists.items]
++    const { column, order } = sort
++    if (column) {
++      rows.sort((a, b) => {
++        const va = columnValue(a, column)
++        const vb = columnValue(b, column)
++        return va === vb ? order * (a.id - b.id) : order * (va < vb ? -1 : 1)
++      })
++    }
++    return rows
++  }, [lists, sort])
++
++  const sortBy = (column: Column) => {
++    setSort(({ column: current, order }) => {
++      if (current !== column) return { column, order: -1 }
++      if (order === -1) return { column, order: 1 }
++      return { column: null, order: 0 }
++    })
++  }
++
++  const showTooltip = (lines: MessageFormatPart[][] | undefined) => (e: React.PointerEvent) => setTooltip(lines?.length ? { lines, x: e.clientX, y: e.clientY } : null)
++  const hideTooltip = () => setTooltip(null)
++
++  // the tab bar (MenuTabBar): min(400, width) - 28 wide, its tabs alike, centred
++  const labels = [text('stat.generalButton', 'General'), text('stat.itemsButton', 'Items'), text('stat.mobsButton', 'Mobs')]
++  const tabWidth = Math.ceil((Math.min(400, width) - 28) / 3 / 2) * 2
++  const barX = Math.ceil(Math.trunc((width - tabWidth * 3) / 2) / 2) * 2
++  const listTop = HEADER_HEIGHT
++  const listBottom = height - FOOTER_HEIGHT
++  const rowLeft = Math.trunc(width / 2) - ROW_WIDTH / 2
++  const contentX = rowLeft + 2
++
++  let content: React.ReactNode
++  if (!lists) {
++    const middle = Math.trunc((listTop + listBottom) / 2)
++    const pending = text('multiplayer.downloadingStats', 'Retrieving statistics...')
++    content = <>
++      <GuiLine parts={pending} x={Math.trunc((width - textWidth(pending)) / 2)} y={middle - 9} />
++      <GuiLine parts={plain(LOADING_DOTS[dots])} x={Math.trunc((width - textWidth(plain(LOADING_DOTS[dots]))) / 2)} y={middle + 4} color={DARK_GRAY} />
++    </>
++  } else if (tab === 0) {
++    content = <List width={width} top={listTop} bottom={listBottom} rowHeight={14} count={lists.general.length}>
++      {(rowTop, i) => {
++        const row = lists.general[i]
++        const color = i % 2 === 0 ? '#FFFFFF' : GRAY
++        const value = plain(formatStat(row.formatter, stats.get('custom', row.id)))
++        return <>
++          <GuiLine parts={row.label} x={contentX + 2} y={rowTop + 3} color={color} />
++          <GuiLine parts={value} x={contentX + ROW_WIDTH - 4 - 4 - textWidth(value)} y={rowTop + 3} color={color} />
++        </>
++      }}
++    </List>
++  } else if (tab === 1) {
++    content = <List width={width} top={listTop} bottom={listBottom} rowHeight={22} count={items.length + 1}>
++      {(rowTop, i) => {
++        const y = rowTop + 2
++        if (i === 0) {
++          return ITEM_COLUMNS.map((column, c) => {
++            const x = contentX + 75 + 40 * c - 18
++            const tip = [formatMessage({ translate: `stat_type.minecraft.${column}` })]
++            return <div key={column}>
++              <div style={{ position: 'absolute', left: x, top: y + 1, width: 18, height: 18 }} onClick={() => sortBy(column)} onPointerEnter={showTooltip(tip)} onPointerMove={showTooltip(tip)} onPointerLeave={hideTooltip}>
++                {sprite(STATISTICS_SPRITES.header, 0, 0, 18, 18)}
++                {sprite(STATISTICS_SPRITES[column], 0, 0, 18, 18)}
++              </div>
++              {sort.column === column && sprite(sort.order === 1 ? STATISTICS_SPRITES.sortUp : STATISTICS_SPRITES.sortDown, x - 18, y + 1, 18, 18)}
++            </div>
++          })
++        }
++        const row = items[i - 1]
++        const color = i % 2 === 0 ? '#FFFFFF' : GRAY
++        const tip = hoverTooltipLines({ action: 'show_item', value: { id: row.name } })
++        return <>
++          <div style={{ position: 'absolute', left: contentX, top: y, width: 18, height: 18 }} onPointerEnter={showTooltip(tip)} onPointerMove={showTooltip(tip)} onPointerLeave={hideTooltip}>
++            {sprite(STATISTICS_SPRITES.slot, 0, 0, 18, 18)}
++            <GuiItem item={{ name: row.name }} x={1} y={1} />
++          </div>
++          {ITEM_COLUMNS.map((column, c) => {
++            const value = columnValue(row, column)
++            const parts = value < 0 ? text('stats.none', '-') : plain(formatStat('default', value))
++            return <GuiLine key={column} parts={parts} x={contentX + 75 + 40 * c - textWidth(parts)} y={y + 5} color={color} />
++          })}
++        </>
++      }}
++    </List>
++  } else {
++    content = <List width={width} top={listTop} bottom={listBottom} rowHeight={36} count={lists.mobs.length}>
++      {(rowTop, i) => {
++        const entity = lists.mobs[i]
++        const y = rowTop + 2
++        const name = { translate: `entity.minecraft.${entity.name}`, fallback: entity.displayName ?? entity.name }
++        const kills = stats.get('killed', entity.id)
++        const killedBy = stats.get('killed_by', entity.id)
++        return <>
++          <GuiLine parts={formatMessage(name)} x={contentX + 2} y={y + 1} />
++          <GuiLine parts={kills ? text('stat_type.minecraft.killed', 'You killed %s %s', kills, name) : text('stat_type.minecraft.killed.none', 'You have never killed %s', name)} x={contentX + 12} y={y + 10} color={kills ? GRAY : DARK_GRAY} />
++          <GuiLine parts={killedBy ? text('stat_type.minecraft.killed_by', '%s killed you %s time(s)', name, killedBy) : text('stat_type.minecraft.killed_by.none', 'You have never been killed by %s', name)} x={contentX + 12} y={y + 19} color={killedBy ? GRAY : DARK_GRAY} />
++        </>
++      }}
++    </List>
++  }
++
++  const footer = height - FOOTER_HEIGHT
++  return <div className='mc-statistics-screen' onPointerLeave={hideTooltip}>
++    <div className='mc-menu-blur' />
++    {tiled(MENU_SPRITES.tabHeaderBackground, 0, 0, width, HEADER_HEIGHT)}
++    {tiled(MENU_SPRITES.inworldMenuBackground, 0, HEADER_HEIGHT, width, height - HEADER_HEIGHT)}
++    {content}
++    {/* the tab bar: the header's separator each side of the tabs, then the tabs */}
++    {tiled(MENU_SPRITES.headerSeparator, 0, HEADER_HEIGHT - 2, barX, 2, 32, 2)}
++    {tiled(MENU_SPRITES.headerSeparator, barX + tabWidth * 3, HEADER_HEIGHT - 2, width - barX - tabWidth * 3, 2, 32, 2)}
++    {labels.map((label, i) => {
++      const x = barX + tabWidth * i
++      const selected = i === tab
++      const highlighted = i === hoveredTab && active[i]
++      const url = selected ? (highlighted ? MENU_SPRITES.tabSelectedHighlighted : MENU_SPRITES.tabSelected) : (highlighted ? MENU_SPRITES.tabHighlighted : MENU_SPRITES.tab)
++      const color = active[i] ? '#FFFFFF' : '#A0A0A0'
++      const labelWidth = textWidth(label)
++      const underline = Math.min(labelWidth, tabWidth - 4)
++      const tip = !active[i] && lists ? [text('gui.stats.none_found', 'No statistics found.')] : undefined
++      return <div
++        key={i}
++        style={{ position: 'absolute', left: x, top: 0, width: tabWidth, height: HEADER_HEIGHT }}
++        onClick={() => active[i] && setTab(i)}
++        onPointerEnter={e => {
++          setHoveredTab(i)
++          showTooltip(tip)(e)
++        }}
++        onPointerMove={showTooltip(tip)}
++        onPointerLeave={() => {
++          setHoveredTab(-1)
++          hideTooltip()
++        }}
++      >
++        <NineSlice url={url} x={0} y={0} width={tabWidth} height={HEADER_HEIGHT} border={[2, 2, 0, 2]} />
++        {selected && <>
++          {tiled(MENU_SPRITES.inworldMenuBackground, 2, 2, tabWidth - 4, HEADER_HEIGHT - 2)}
++          {fill(Math.trunc((tabWidth - underline) / 2), HEADER_HEIGHT - 2, Math.trunc((tabWidth - underline) / 2) + underline, HEADER_HEIGHT - 1, color)}
++        </>}
++        <GuiLine parts={label} x={Math.trunc((tabWidth - labelWidth) / 2)} y={selected ? 8 : 10} color={color} />
++      </div>
++    })}
++    {tiled(MENU_SPRITES.footerSeparator, 0, footer, width, 2, 32, 2)}
++    <div style={{ position: 'absolute', left: Math.trunc((width - 200) / 2), top: footer + 6 }}>
++      <Button style={{ width: 200 }} onClick={() => closeGameScreen()}>{gameText('gui.done', 'Done')}</Button>
++    </div>
++    {tooltip && <TextHoverTooltip lines={tooltip.lines} x={tooltip.x} y={tooltip.y} render={parts => <MessageFormatted parts={parts} />} />}
++  </div>
++}
++
++export default () => {
++  const isActive = useIsModalActive('statistics')
++  if (!isActive) return null
++  return <StatisticsScreenView />
++}
+diff --git a/src/react/Toasts.tsx b/src/react/Toasts.tsx
+new file mode 100644
+index 0000000..c56af76
+--- /dev/null
++++ b/src/react/Toasts.tsx
+@@ -0,0 +1,239 @@
++// The game's toasts (ToastManager, Toast, AdvancementToast): cards sliding in at the top right of the screen, over the
++// game and its screens (none while the interface is hidden, F1). Five slots of 32 pixels; a toast waits for a free slot.
++// Each slides in and out in 600 ms (the square of the time), with ui.toast.in and ui.toast.out (one such sound per
++// update); its own sound (a challenge's) plays once when it gets its slot. A toast says when it wants to leave from the
++// time it has been fully shown. Other kinds of toasts (the recipe book's, the tutorial's…) are added with addToast.
++import { ReactNode, useEffect, useReducer } from 'react'
++import { createPortal } from 'react-dom'
++import { useSnapshot } from 'valtio'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { miscUiState } from '../globalState'
++import { advancementToast } from '../advancements'
++import type { Advancement } from '../advancementsTree'
++import { gameText } from '../gameLanguage'
++import MessageFormatted from './MessageFormatted'
++import { GuiItem } from './GuiItem'
++import { splitLines } from './guiText'
++import { TOAST_ADVANCEMENT } from './guiSprites'
++import './guiScreens.css'
++
++export type ToastVisibility = 'show' | 'hide'
++
++export interface Toast {
++  /** a toast already there with the same kind and token is the one updated (Toast#getToken: the recipe and system toasts) */
++  kind?: string
++  token?: unknown
++  /** its size (160 × 32: one slot) */
++  width?: number
++  height?: number
++  /** the sound played when it gets its slot (Toast#getSoundEvent) */
++  sound?: string
++  /** whether it wants to be shown, after being fully shown for this long (Toast#update) */
++  wantedVisibility: (fullyVisibleMs: number) => ToastVisibility
++  /** what it shows, at that time */
++  render: (fullyVisibleMs: number) => ReactNode
++}
++
++const SLOTS = 5
++const SLIDE_MS = 600
++const SLOT_HEIGHT = 32
++
++let instances = 0
++
++class ToastInstance {
++  readonly id = ++instances
++  animationStart = -1
++  becameFullyVisible = 0
++  fullyVisibleMs = 0
++  visiblePortion = 0
++  visibility: ToastVisibility = 'hide'
++  finished = false
++
++  constructor (readonly toast: Toast, readonly slot: number, readonly slots: number) {}
++
++  update (now: number) {
++    if (this.animationStart === -1) {
++      this.animationStart = now
++      this.visibility = 'show'
++    }
++    if (this.visibility === 'show' && now - this.animationStart <= SLIDE_MS) this.becameFullyVisible = now
++    this.fullyVisibleMs = now - this.becameFullyVisible
++    const t = Math.min(Math.max((now - this.animationStart) / SLIDE_MS, 0), 1) ** 2
++    this.visiblePortion = this.visibility === 'hide' ? 1 - t : t
++    const wanted = this.toast.wantedVisibility(this.fullyVisibleMs)
++    if (wanted !== this.visibility) {
++      this.animationStart = now - Math.trunc((1 - this.visiblePortion) * SLIDE_MS)
++      this.visibility = wanted
++    }
++    this.finished = this.visibility === 'hide' && now - this.animationStart > SLIDE_MS
++  }
++}
++
++const queued: Toast[] = []
++const visible: ToastInstance[] = []
++const occupied = Array.from({ length: SLOTS }, () => false)
++const changeListeners = new Set<() => void>()
++const notify = () => {
++  for (const listener of changeListeners) listener()
++}
++
++const playUiSound = (sound: string) => {
++  try {
++    // (a sound of the interface: not at a place in the world — botSoundSystem plays it as the client's own —, on the
++    // UI source: ToastManager, Toast$Visibility.playSound, SimpleSoundInstance.forUI)
++    (bot as any)?.emit('soundEffectHeard', sound, undefined, 1, 1, 'ui')
++  } catch {}
++}
++
++const freeSlotsAt = (count: number) => {
++  for (let start = 0; start + count <= SLOTS; start++) {
++    let free = true
++    for (let i = start; i < start + count; i++) free &&= !occupied[i]
++    if (free) return start
++  }
++  return -1
++}
++
++/** ToastManager#update: what is shown moves on, what waits takes the slots set free */
++const update = (now: number) => {
++  let visibilitySoundPlayed = false
++  for (const instance of visible) {
++    const before = instance.visibility
++    instance.update(now)
++    if (instance.visibility !== before && !visibilitySoundPlayed) {
++      visibilitySoundPlayed = true
++      playUiSound(instance.visibility === 'show' ? 'ui.toast.in' : 'ui.toast.out')
++    }
++    if (instance.finished) {
++      for (let s = instance.slot; s < instance.slot + instance.slots; s++) occupied[s] = false
++    }
++  }
++  for (let i = visible.length - 1; i >= 0; i--) if (visible[i].finished) visible.splice(i, 1)
++  const played = new Set<string>()
++  for (let i = 0; i < queued.length; i++) {
++    const toast = queued[i]
++    const slots = Math.ceil((toast.height ?? SLOT_HEIGHT) / SLOT_HEIGHT)
++    const slot = freeSlotsAt(slots)
++    if (slot === -1) continue
++    queued.splice(i--, 1)
++    visible.push(new ToastInstance(toast, slot, slots))
++    for (let s = slot; s < slot + slots; s++) occupied[s] = true
++    if (toast.sound && !played.has(toast.sound)) {
++      played.add(toast.sound)
++      playUiSound(toast.sound)
++    }
++  }
++}
++
++export const addToast = (toast: Toast) => {
++  queued.push(toast)
++  notify()
++}
++
++/** the toast of this kind and token, shown or waiting (ToastManager#getToast) */
++export const getToast = (kind: string, token: unknown) => {
++  return visible.find(instance => instance.toast.kind === kind && instance.toast.token === token)?.toast
++    ?? queued.find(toast => toast.kind === kind && toast.token === token)
++}
++
++export const clearToasts = () => {
++  queued.length = 0
++  visible.length = 0
++  occupied.fill(false)
++  notify()
++}
++
++// ---- AdvancementToast
++
++const ADVANCEMENT_DISPLAY_MS = 5000
++const HEADER_KEYS = {
++  task: ['advancements.toast.task', 'Advancement Made!'],
++  goal: ['advancements.toast.goal', 'Goal Reached!'],
++  challenge: ['advancements.toast.challenge', 'Challenge Complete!'],
++} as const
++
++/** text drawn as the game draws it in a toast: its colour where the text sets none, no shadow */
++const ToastText = ({ parts, x, y, color, alpha = 1 }: { parts: MessageFormatPart[], x: number, y: number, color: string, alpha?: number }) => (
++  <div className='mc-gui-text' style={{ position: 'absolute', left: x, top: y, color, opacity: alpha }}>
++    <MessageFormatted parts={parts.map(part => ({ ...part, color: part.color ?? color }))} formatOptions={{ doShadow: false }} />
++  </div>
++)
++
++const AdvancementToastContent = ({ advancement, fullyVisibleMs }: { advancement: Advancement, fullyVisibleMs: number }) => {
++  const { display } = advancement
++  if (!display) return null
++  const [key, fallback] = HEADER_KEYS[display.frame]
++  const header = formatMessage({ text: gameText(key, fallback) })
++  const lines = splitLines(formatMessage(display.title as any), 125)
++  const color = display.frame === 'challenge' ? '#FF88FF' : '#FFFF00'
++  let text: ReactNode
++  if (lines.length === 1) {
++    text = <>
++      <ToastText parts={header} x={30} y={7} color={color} />
++      <ToastText parts={lines[0]} x={30} y={18} color='#FFFFFF' />
++    </>
++  } else if (fullyVisibleMs < 1500) {
++    const alpha = Math.floor(Math.min(Math.max((1500 - fullyVisibleMs) / 300, 0), 1) * 255) / 255
++    text = <ToastText parts={header} x={30} y={11} color={color} alpha={alpha} />
++  } else {
++    const alpha = Math.floor(Math.min(Math.max((fullyVisibleMs - 1500) / 300, 0), 1) * 252) / 255
++    const top = 16 - Math.trunc(lines.length * 9 / 2)
++    text = lines.map((line, i) => <ToastText key={i} parts={line} x={30} y={top + i * 9} color='#FFFFFF' alpha={alpha} />)
++  }
++  return <div style={{ position: 'relative', width: 160, height: 32, background: `url(${TOAST_ADVANCEMENT}) 0 0 / 160px 32px` }}>
++    {text}
++    {display.icon && <GuiItem item={display.icon} x={8} y={8} />}
++  </div>
++}
++
++export const addAdvancementToast = (advancement: Advancement) => {
++  addToast({
++    kind: 'advancement',
++    sound: advancement.display?.frame === 'challenge' ? 'ui.toast.challenge_complete' : undefined,
++    wantedVisibility: ms => (advancement.display && ms < ADVANCEMENT_DISPLAY_MS ? 'show' : 'hide'),
++    render: ms => <AdvancementToastContent advancement={advancement} fullyVisibleMs={ms} />,
++  })
++}
++
++advancementToast.show = addAdvancementToast
++// (a new session starts without the last one's toasts)
++customEvents.on('mineflayerBotCreated', clearToasts)
++
++// ---- the stack on screen
++
++export default () => {
++  const { showUI, gameLoaded } = useSnapshot(miscUiState)
++  const [, rerender] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => {
++    changeListeners.add(rerender)
++    return () => {
++      changeListeners.delete(rerender)
++    }
++  }, [])
++  useEffect(() => {
++    if (!gameLoaded) clearToasts()
++  }, [gameLoaded])
++  const hasToasts = queued.length > 0 || visible.length > 0
++  useEffect(() => {
++    if (!hasToasts) return
++    let frame = requestAnimationFrame(function step () {
++      update(performance.now())
++      rerender()
++      if (queued.length || visible.length) frame = requestAnimationFrame(step)
++    })
++    return () => cancelAnimationFrame(frame)
++  }, [hasToasts])
++
++  if (!showUI || !visible.length) return null
++  return createPortal(
++    <div className='overlay-top-scaled mc-toasts'>
++      {visible.map(instance => {
++        const width = instance.toast.width ?? 160
++        return <div key={instance.id} style={{ position: 'absolute', right: 0, top: instance.slot * SLOT_HEIGHT, width, transform: `translateX(${(1 - instance.visiblePortion) * width}px)` }}>
++          {instance.toast.render(instance.fullyVisibleMs)}
++        </div>
++      })}
++    </div>,
++    document.body
++  )
++}
+diff --git a/src/react/guiDraw.tsx b/src/react/guiDraw.tsx
+new file mode 100644
+index 0000000..80a2e4c
+--- /dev/null
++++ b/src/react/guiDraw.tsx
+@@ -0,0 +1,50 @@
++// Drawing as the game's GuiGraphics draws, in the interface's pixels (absolutely placed in the screen): text in the
++// game's font, sprites (stretched, or nine_slice: the corners kept, the edges and the middle tiled) and filled rects.
++import { CSSProperties, useEffect, useState } from 'react'
++import type { MessageFormatPart } from '../chatUtils'
++import MessageFormatted from './MessageFormatted'
++import './guiScreens.css'
++
++/** a line of text at (x, y); color where the text sets none (the colour the game passes), with or without its shadow */
++export const GuiLine = ({ parts, x, y, color = '#FFFFFF', shadow = true, style }: { parts: MessageFormatPart[], x: number, y: number, color?: string, shadow?: boolean, style?: CSSProperties }) => (
++  <div className='mc-gui-text' style={{ position: 'absolute', left: x, top: y, ...style }}>
++    <MessageFormatted parts={parts.map(part => ({ ...part, color: part.color ?? color }))} formatOptions={{ doShadow: shadow }} />
++  </div>
++)
++
++/** a sprite stretched to its place (GuiGraphics#blitSprite of a sprite without scaling) */
++export const sprite = (url: string, x: number, y: number, width: number, height: number, extra?: CSSProperties) => (
++  <div style={{ position: 'absolute', left: x, top: y, width, height, background: `url(${url}) 0 0 / ${width}px ${height}px no-repeat`, ...extra }} />
++)
++
++/** a nine_slice sprite: border is its mcmeta's (top right bottom left, in its pixels) */
++export const NineSlice = ({ url, x, y, width, height, border = [10, 10, 10, 10] }: { url: string, x: number, y: number, width: number, height: number, border?: [number, number, number, number] }) => (
++  <div
++    className='mc-nine-slice-box'
++    style={{
++      left: x, top: y, width, height, borderImageSource: `url(${url})`,
++      borderImageSlice: `${border.join(' ')} fill`, borderImageWidth: border.map(b => `${b}px`).join(' '), borderWidth: border.map(b => `${b}px`).join(' '),
++    }}
++  />
++)
++
++/** GuiGraphics#fill */
++export const fill = (x1: number, y1: number, x2: number, y2: number, color: string) => (
++  <div style={{ position: 'absolute', left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), background: color }} />
++)
++
++/** a texture (of tileWidth × tileHeight) tiled over a rect, its tiles from the rect's corner */
++export const tiled = (url: string, x: number, y: number, width: number, height: number, tileWidth = 16, tileHeight = tileWidth) => (
++  <div style={{ position: 'absolute', left: x, top: y, width: Math.max(0, width), height: Math.max(0, height), background: `url(${url}) 0 0 / ${tileWidth}px ${tileHeight}px repeat` }} />
++)
++
++/** the screen's size in the interface's pixels (the game's scaled width and height, whole pixels) */
++export const useScreenSize = (scale: number) => {
++  const [size, setSize] = useState(() => [window.innerWidth, window.innerHeight])
++  useEffect(() => {
++    const onResize = () => setSize([window.innerWidth, window.innerHeight])
++    window.addEventListener('resize', onResize)
++    return () => window.removeEventListener('resize', onResize)
++  }, [])
++  return [Math.floor(size[0] / scale), Math.floor(size[1] / scale)]
++}
+diff --git a/src/react/guiScreens.css b/src/react/guiScreens.css
+new file mode 100644
+index 0000000..5fcdbb0
+--- /dev/null
++++ b/src/react/guiScreens.css
+@@ -0,0 +1,51 @@
++/* Text of the game's screens (Advancements, Statistics, toasts) in the game's font at its size: one pixel of the font is
++   one of the interface's (0.1em), lines 9 pixels apart, laid out by the screen itself (guiText.ts) */
++.mc-gui-text {
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  line-height: 9px;
++  height: 9px;
++  white-space: pre;
++  color: white;
++  pointer-events: none;
++}
++
++.mc-toasts {
++  overflow: hidden;
++}
++
++/* a sprite stretched as the game's nine_slice scaling: the corners kept, the edges and the middle tiled */
++.mc-nine-slice-box {
++  position: absolute;
++  box-sizing: border-box;
++  border-style: solid;
++  border-width: 10px;
++  border-image-slice: 10 fill;
++  border-image-width: 10px;
++  border-image-repeat: repeat;
++}
++
++.mc-advancements-screen, .mc-statistics-screen {
++  position: fixed;
++  inset: 0;
++  z-index: 12;
++  overflow: hidden;
++  user-select: none;
++}
++
++/* what is behind blurred, as the game's menus (Menu Background Blur 5) */
++.mc-menu-blur {
++  position: absolute;
++  inset: 0;
++  backdrop-filter: blur(5px);
++}
++
++.mc-statistics-list {
++  position: absolute;
++  left: 0;
++  right: 0;
++  overflow-x: hidden;
++  overflow-y: auto;
++  scrollbar-width: thin;
++  scrollbar-color: #c0c0c0 #000000;
++}
+diff --git a/src/react/guiSprites.ts b/src/react/guiSprites.ts
+new file mode 100644
+index 0000000..63ede18
+--- /dev/null
++++ b/src/react/guiSprites.ts
+@@ -0,0 +1,98 @@
++// The game's own pictures for the Advancements and Statistics screens and the toasts: Mojang's textures as the client's
++// mc-assets dependency carries them (identical to the 26.3 client's, checked file by file), bundled in the release —
++// never fetched from another site.
++import bgAdventure from 'mc-assets/dist/other-textures/latest/gui/advancements/backgrounds/adventure.png'
++import bgEnd from 'mc-assets/dist/other-textures/latest/gui/advancements/backgrounds/end.png'
++import bgHusbandry from 'mc-assets/dist/other-textures/latest/gui/advancements/backgrounds/husbandry.png'
++import bgNether from 'mc-assets/dist/other-textures/latest/gui/advancements/backgrounds/nether.png'
++import bgStone from 'mc-assets/dist/other-textures/latest/gui/advancements/backgrounds/stone.png'
++import boxObtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/box_obtained.png'
++import boxUnobtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/box_unobtained.png'
++import titleBox from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/title_box.png'
++import taskObtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/task_frame_obtained.png'
++import taskUnobtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/task_frame_unobtained.png'
++import challengeObtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/challenge_frame_obtained.png'
++import challengeUnobtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/challenge_frame_unobtained.png'
++import goalObtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/goal_frame_obtained.png'
++import goalUnobtained from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/goal_frame_unobtained.png'
++import tabAboveLeft from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_above_left.png'
++import tabAboveLeftSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_above_left_selected.png'
++import tabAboveMiddle from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_above_middle.png'
++import tabAboveMiddleSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_above_middle_selected.png'
++import tabAboveRight from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_above_right.png'
++import tabAboveRightSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_above_right_selected.png'
++import tabBelowLeft from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_below_left.png'
++import tabBelowLeftSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_below_left_selected.png'
++import tabBelowMiddle from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_below_middle.png'
++import tabBelowMiddleSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_below_middle_selected.png'
++import tabBelowRight from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_below_right.png'
++import tabBelowRightSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_below_right_selected.png'
++import tabLeftTop from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_left_top.png'
++import tabLeftTopSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_left_top_selected.png'
++import tabLeftMiddle from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_left_middle.png'
++import tabLeftMiddleSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_left_middle_selected.png'
++import tabLeftBottom from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_left_bottom.png'
++import tabLeftBottomSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_left_bottom_selected.png'
++import tabRightTop from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_right_top.png'
++import tabRightTopSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_right_top_selected.png'
++import tabRightMiddle from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_right_middle.png'
++import tabRightMiddleSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_right_middle_selected.png'
++import tabRightBottom from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_right_bottom.png'
++import tabRightBottomSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/advancements/tab_right_bottom_selected.png'
++import statBlockMined from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/block_mined.png'
++import statItemBroken from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/item_broken.png'
++import statItemCrafted from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/item_crafted.png'
++import statItemUsed from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/item_used.png'
++import statItemPickedUp from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/item_picked_up.png'
++import statItemDropped from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/item_dropped.png'
++import statHeader from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/header.png'
++import statSortUp from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/sort_up.png'
++import statSortDown from 'mc-assets/dist/other-textures/latest/gui/sprites/statistics/sort_down.png'
++import slot from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot.png'
++import tab from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab.png'
++import tabHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_highlighted.png'
++import tabSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_selected.png'
++import tabSelectedHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_selected_highlighted.png'
++import tabHeaderBackground from 'mc-assets/dist/other-textures/latest/gui/tab_header_background.png'
++import headerSeparator from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparator from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import inworldMenuBackground from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_background.png'
++import scroller from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/scroller.png'
++import scrollerBackground from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/scroller_background.png'
++
++export { default as ADVANCEMENT_WINDOW } from 'mc-assets/dist/other-textures/latest/gui/advancements/window.png'
++
++/** the backgrounds of the game's own tabs, by the texture a root advancement names (gui/advancements/backgrounds/<name>) */
++export const ADVANCEMENT_BACKGROUNDS: Record<string, string> = {
++  adventure: bgAdventure, end: bgEnd, husbandry: bgHusbandry, nether: bgNether, stone: bgStone,
++}
++
++export const ADVANCEMENT_BOX = { obtained: boxObtained, unobtained: boxUnobtained, title: titleBox }
++
++export const ADVANCEMENT_FRAMES = {
++  task: { obtained: taskObtained, unobtained: taskUnobtained },
++  challenge: { obtained: challengeObtained, unobtained: challengeUnobtained },
++  goal: { obtained: goalObtained, unobtained: goalUnobtained },
++}
++
++/** a tab's sprite by its side (AdvancementTabType) and place among the side's tabs: first, middle, last */
++export const ADVANCEMENT_TABS = {
++  above: { first: [tabAboveLeft, tabAboveLeftSelected], middle: [tabAboveMiddle, tabAboveMiddleSelected], last: [tabAboveRight, tabAboveRightSelected] },
++  below: { first: [tabBelowLeft, tabBelowLeftSelected], middle: [tabBelowMiddle, tabBelowMiddleSelected], last: [tabBelowRight, tabBelowRightSelected] },
++  left: { first: [tabLeftTop, tabLeftTopSelected], middle: [tabLeftMiddle, tabLeftMiddleSelected], last: [tabLeftBottom, tabLeftBottomSelected] },
++  right: { first: [tabRightTop, tabRightTopSelected], middle: [tabRightMiddle, tabRightMiddleSelected], last: [tabRightBottom, tabRightBottomSelected] },
++}
++
++export { default as TOAST_ADVANCEMENT } from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/advancement.png'
++
++export const STATISTICS_SPRITES = {
++  mined: statBlockMined, broken: statItemBroken, crafted: statItemCrafted, used: statItemUsed,
++  picked_up: statItemPickedUp, dropped: statItemDropped,
++  header: statHeader, sortUp: statSortUp, sortDown: statSortDown, slot,
++}
++
++/** the tab bar's buttons (MenuTabBar: widget/tab*), the menus' backgrounds and separators, a list's scroll bar */
++export const MENU_SPRITES = {
++  tab, tabHighlighted, tabSelected, tabSelectedHighlighted,
++  tabHeaderBackground, headerSeparator, footerSeparator, inworldMenuBackground, scroller, scrollerBackground,
++}
+diff --git a/src/react/guiText.ts b/src/react/guiText.ts
+new file mode 100644
+index 0000000..6328f8d
+--- /dev/null
++++ b/src/react/guiText.ts
+@@ -0,0 +1,83 @@
++// Text laid out as the game's screens lay it out: widths in the game's font (Font#width: each character's advance —
++// 'A' 6 pixels —, one more when bold) and lines cut as StringSplitter#splitLines cuts them (at the last space before the
++// limit, else before the character that passes it; a line break always). The font is the interface's (Mojangles, the
++// game's default font, inlined in the client's styles): one of its pixels is 0.1em.
++import type { MessageFormatPart } from '../chatUtils'
++
++const advances = new Map<string, number>()
++let context: CanvasRenderingContext2D | null | undefined
++
++/** a character's advance in the game's font, in the interface's pixels */
++export const charAdvance = (char: string, bold = false) => {
++  let advance = advances.get(char)
++  if (advance === undefined) {
++    context ??= typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
++    if (!context) return 6 + (bold ? 1 : 0)
++    context.font = '100px mojangles'
++    advance = Math.round(context.measureText(char).width / 10)
++    // (kept once the font is there: measured before, it is another font's)
++    if (document.fonts?.check('10px mojangles')) advances.set(char, advance)
++  }
++  return advance + (bold ? 1 : 0)
++}
++
++/** the width of runs of text, as Font#width */
++export const textWidth = (parts: readonly MessageFormatPart[]) => {
++  let width = 0
++  for (const part of parts) for (const char of part.text) width += charAdvance(char, part.bold)
++  return width
++}
++
++/** runs of text cut into lines no wider than maxWidth (StringSplitter#splitLines) */
++export const splitLines = (parts: readonly MessageFormatPart[], maxWidth: number): MessageFormatPart[][] => {
++  const chars: Array<{ char: string, part: MessageFormatPart }> = []
++  for (const part of parts) for (const char of part.text) chars.push({ char, part })
++  const lines: MessageFormatPart[][] = []
++  let start = 0
++  while (start < chars.length) {
++    let width = 0
++    let lastSpace = -1
++    let hadWidth = false
++    let end = chars.length
++    let skip = 0
++    for (let i = start; i < chars.length; i++) {
++      const { char, part } = chars[i]
++      if (char === '\n') {
++        end = i
++        skip = 1
++        break
++      }
++      if (char === ' ') lastSpace = i
++      const advance = charAdvance(char, part.bold)
++      width += advance
++      if (hadWidth && width > maxWidth) {
++        if (lastSpace === -1) {
++          end = i
++        } else {
++          end = lastSpace
++          skip = 1
++        }
++        break
++      }
++      hadWidth ||= advance !== 0
++    }
++    lines.push(regroup(chars.slice(start, end)))
++    start = end + skip
++  }
++  return lines
++}
++
++/** characters back into runs, a run per part they came from */
++const regroup = (chars: Array<{ char: string, part: MessageFormatPart }>) => {
++  const runs: MessageFormatPart[] = []
++  let last: { part: MessageFormatPart, run: MessageFormatPart } | undefined
++  for (const { char, part } of chars) {
++    if (last?.part === part) {
++      last.run.text += char
++    } else {
++      last = { part, run: { ...part, text: char } }
++      runs.push(last.run)
++    }
++  }
++  return runs
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 7fcac51..ab1fa8a 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -30,6 +30,7 @@ import DebugOverlay from './react/DebugOverlay'
+ import VisualEffectsPanel from './react/VisualEffectsPanel'
+ import MobileTopButtons from './react/MobileTopButtons'
+ import PauseScreen from './react/PauseScreen'
++import AdvancementsStatsUi from './react/AdvancementsStatsUi'
+ import SoundMuffler from './react/SoundMuffler'
+ import NowPlayingToast from './react/NowPlayingToast'
+ import TouchControls from './react/TouchControls'
+@@ -203,6 +204,7 @@ const InGameUi = () => {
+         <GameEventOverlays />
+         <CameraOverlays />
+         <PauseScreen />
++        <AdvancementsStatsUi />
+         <FullscreenTime />
+         <MineflayerPluginHud />
+         <MineflayerPluginConsole />
+diff --git a/src/statsRegistry.ts b/src/statsRegistry.ts
+new file mode 100644
+index 0000000..9029ee3
+--- /dev/null
++++ b/src/statsRegistry.ts
+@@ -0,0 +1,260 @@
++// Generated by Orthros' tools/minecraft/StatsRegistry.java from Mojang's server 26.1.2: do not edit.
++/** the custom statistics in their registry order (their id on the wire) and their formatter */
++export const CUSTOM_STATS: Array<[string, 'default' | 'divideByTen' | 'distance' | 'time']> = [
++  ['leave_game', 'default'],
++  ['play_time', 'time'],
++  ['total_world_time', 'time'],
++  ['time_since_death', 'time'],
++  ['time_since_rest', 'time'],
++  ['sneak_time', 'time'],
++  ['walk_one_cm', 'distance'],
++  ['crouch_one_cm', 'distance'],
++  ['sprint_one_cm', 'distance'],
++  ['walk_on_water_one_cm', 'distance'],
++  ['fall_one_cm', 'distance'],
++  ['climb_one_cm', 'distance'],
++  ['fly_one_cm', 'distance'],
++  ['walk_under_water_one_cm', 'distance'],
++  ['minecart_one_cm', 'distance'],
++  ['boat_one_cm', 'distance'],
++  ['pig_one_cm', 'distance'],
++  ['happy_ghast_one_cm', 'distance'],
++  ['horse_one_cm', 'distance'],
++  ['aviate_one_cm', 'distance'],
++  ['swim_one_cm', 'distance'],
++  ['strider_one_cm', 'distance'],
++  ['nautilus_one_cm', 'distance'],
++  ['jump', 'default'],
++  ['drop', 'default'],
++  ['damage_dealt', 'divideByTen'],
++  ['damage_dealt_absorbed', 'divideByTen'],
++  ['damage_dealt_resisted', 'divideByTen'],
++  ['damage_taken', 'divideByTen'],
++  ['damage_blocked_by_shield', 'divideByTen'],
++  ['damage_absorbed', 'divideByTen'],
++  ['damage_resisted', 'divideByTen'],
++  ['deaths', 'default'],
++  ['mob_kills', 'default'],
++  ['animals_bred', 'default'],
++  ['player_kills', 'default'],
++  ['fish_caught', 'default'],
++  ['talked_to_villager', 'default'],
++  ['traded_with_villager', 'default'],
++  ['eat_cake_slice', 'default'],
++  ['fill_cauldron', 'default'],
++  ['use_cauldron', 'default'],
++  ['clean_armor', 'default'],
++  ['clean_banner', 'default'],
++  ['clean_shulker_box', 'default'],
++  ['interact_with_brewingstand', 'default'],
++  ['interact_with_beacon', 'default'],
++  ['inspect_dropper', 'default'],
++  ['inspect_hopper', 'default'],
++  ['inspect_dispenser', 'default'],
++  ['play_noteblock', 'default'],
++  ['tune_noteblock', 'default'],
++  ['pot_flower', 'default'],
++  ['trigger_trapped_chest', 'default'],
++  ['open_enderchest', 'default'],
++  ['enchant_item', 'default'],
++  ['play_record', 'default'],
++  ['interact_with_furnace', 'default'],
++  ['interact_with_crafting_table', 'default'],
++  ['open_chest', 'default'],
++  ['sleep_in_bed', 'default'],
++  ['open_shulker_box', 'default'],
++  ['open_barrel', 'default'],
++  ['interact_with_blast_furnace', 'default'],
++  ['interact_with_smoker', 'default'],
++  ['interact_with_lectern', 'default'],
++  ['interact_with_campfire', 'default'],
++  ['interact_with_cartography_table', 'default'],
++  ['interact_with_loom', 'default'],
++  ['interact_with_stonecutter', 'default'],
++  ['bell_ring', 'default'],
++  ['raid_trigger', 'default'],
++  ['raid_win', 'default'],
++  ['interact_with_anvil', 'default'],
++  ['interact_with_grindstone', 'default'],
++  ['target_hit', 'default'],
++  ['interact_with_smithing_table', 'default'],
++]
++/** the statistic types in their registry order (a statistics entry's category) */
++export const STAT_TYPES = ['mined', 'crafted', 'used', 'broken', 'picked_up', 'dropped', 'killed', 'killed_by', 'custom']
++/** a block whose item (Block#asItem) has another name; null: none (air) — any other block's is its namesake */
++export const BLOCK_ITEM: Record<string, string | null> = {
++  water: null,
++  lava: null,
++  tall_seagrass: null,
++  piston_head: null,
++  moving_piston: null,
++  wall_torch: 'torch',
++  fire: null,
++  soul_fire: null,
++  redstone_wire: 'redstone',
++  wheat: 'wheat_seeds',
++  oak_wall_sign: 'oak_sign',
++  spruce_wall_sign: 'spruce_sign',
++  birch_wall_sign: 'birch_sign',
++  acacia_wall_sign: 'acacia_sign',
++  cherry_wall_sign: 'cherry_sign',
++  jungle_wall_sign: 'jungle_sign',
++  dark_oak_wall_sign: 'dark_oak_sign',
++  pale_oak_wall_sign: 'pale_oak_sign',
++  mangrove_wall_sign: 'mangrove_sign',
++  bamboo_wall_sign: 'bamboo_sign',
++  oak_wall_hanging_sign: 'oak_hanging_sign',
++  spruce_wall_hanging_sign: 'spruce_hanging_sign',
++  birch_wall_hanging_sign: 'birch_hanging_sign',
++  acacia_wall_hanging_sign: 'acacia_hanging_sign',
++  cherry_wall_hanging_sign: 'cherry_hanging_sign',
++  jungle_wall_hanging_sign: 'jungle_hanging_sign',
++  dark_oak_wall_hanging_sign: 'dark_oak_hanging_sign',
++  pale_oak_wall_hanging_sign: 'pale_oak_hanging_sign',
++  mangrove_wall_hanging_sign: 'mangrove_hanging_sign',
++  crimson_wall_hanging_sign: 'crimson_hanging_sign',
++  warped_wall_hanging_sign: 'warped_hanging_sign',
++  bamboo_wall_hanging_sign: 'bamboo_hanging_sign',
++  redstone_wall_torch: 'redstone_torch',
++  soul_wall_torch: 'soul_torch',
++  copper_wall_torch: 'copper_torch',
++  nether_portal: null,
++  attached_pumpkin_stem: null,
++  attached_melon_stem: null,
++  pumpkin_stem: 'pumpkin_seeds',
++  melon_stem: 'melon_seeds',
++  water_cauldron: 'cauldron',
++  lava_cauldron: 'cauldron',
++  powder_snow_cauldron: 'cauldron',
++  end_portal: null,
++  cocoa: 'cocoa_beans',
++  tripwire: 'string',
++  potted_torchflower: null,
++  potted_oak_sapling: null,
++  potted_spruce_sapling: null,
++  potted_birch_sapling: null,
++  potted_jungle_sapling: null,
++  potted_acacia_sapling: null,
++  potted_cherry_sapling: null,
++  potted_dark_oak_sapling: null,
++  potted_pale_oak_sapling: null,
++  potted_mangrove_propagule: null,
++  potted_fern: null,
++  potted_dandelion: null,
++  potted_golden_dandelion: null,
++  potted_poppy: null,
++  potted_blue_orchid: null,
++  potted_allium: null,
++  potted_azure_bluet: null,
++  potted_red_tulip: null,
++  potted_orange_tulip: null,
++  potted_white_tulip: null,
++  potted_pink_tulip: null,
++  potted_oxeye_daisy: null,
++  potted_cornflower: null,
++  potted_lily_of_the_valley: null,
++  potted_wither_rose: null,
++  potted_red_mushroom: null,
++  potted_brown_mushroom: null,
++  potted_dead_bush: null,
++  potted_cactus: null,
++  carrots: 'carrot',
++  potatoes: 'potato',
++  skeleton_wall_skull: 'skeleton_skull',
++  wither_skeleton_wall_skull: 'wither_skeleton_skull',
++  zombie_wall_head: 'zombie_head',
++  player_wall_head: 'player_head',
++  creeper_wall_head: 'creeper_head',
++  dragon_wall_head: 'dragon_head',
++  piglin_wall_head: 'piglin_head',
++  white_wall_banner: 'white_banner',
++  orange_wall_banner: 'orange_banner',
++  magenta_wall_banner: 'magenta_banner',
++  light_blue_wall_banner: 'light_blue_banner',
++  yellow_wall_banner: 'yellow_banner',
++  lime_wall_banner: 'lime_banner',
++  pink_wall_banner: 'pink_banner',
++  gray_wall_banner: 'gray_banner',
++  light_gray_wall_banner: 'light_gray_banner',
++  cyan_wall_banner: 'cyan_banner',
++  purple_wall_banner: 'purple_banner',
++  blue_wall_banner: 'blue_banner',
++  brown_wall_banner: 'brown_banner',
++  green_wall_banner: 'green_banner',
++  red_wall_banner: 'red_banner',
++  black_wall_banner: 'black_banner',
++  torchflower_crop: 'torchflower_seeds',
++  pitcher_crop: 'pitcher_pod',
++  beetroots: 'beetroot_seeds',
++  end_gateway: null,
++  frosted_ice: null,
++  kelp_plant: null,
++  dead_tube_coral_wall_fan: 'dead_tube_coral_fan',
++  dead_brain_coral_wall_fan: 'dead_brain_coral_fan',
++  dead_bubble_coral_wall_fan: 'dead_bubble_coral_fan',
++  dead_fire_coral_wall_fan: 'dead_fire_coral_fan',
++  dead_horn_coral_wall_fan: 'dead_horn_coral_fan',
++  tube_coral_wall_fan: 'tube_coral_fan',
++  brain_coral_wall_fan: 'brain_coral_fan',
++  bubble_coral_wall_fan: 'bubble_coral_fan',
++  fire_coral_wall_fan: 'fire_coral_fan',
++  horn_coral_wall_fan: 'horn_coral_fan',
++  bamboo_sapling: null,
++  potted_bamboo: null,
++  void_air: null,
++  cave_air: null,
++  bubble_column: null,
++  sweet_berry_bush: 'sweet_berries',
++  weeping_vines_plant: null,
++  twisting_vines_plant: null,
++  crimson_wall_sign: 'crimson_sign',
++  warped_wall_sign: 'warped_sign',
++  potted_crimson_fungus: null,
++  potted_warped_fungus: null,
++  potted_crimson_roots: null,
++  potted_warped_roots: null,
++  candle_cake: null,
++  white_candle_cake: null,
++  orange_candle_cake: null,
++  magenta_candle_cake: null,
++  light_blue_candle_cake: null,
++  yellow_candle_cake: null,
++  lime_candle_cake: null,
++  pink_candle_cake: null,
++  gray_candle_cake: null,
++  light_gray_candle_cake: null,
++  cyan_candle_cake: null,
++  purple_candle_cake: null,
++  blue_candle_cake: null,
++  brown_candle_cake: null,
++  green_candle_cake: null,
++  red_candle_cake: null,
++  black_candle_cake: null,
++  powder_snow: 'powder_snow_bucket',
++  cave_vines: 'glow_berries',
++  cave_vines_plant: null,
++  big_dripleaf_stem: 'big_dripleaf',
++  potted_azalea_bush: null,
++  potted_flowering_azalea_bush: null,
++  potted_open_eyeblossom: null,
++  potted_closed_eyeblossom: null,
++}
++/** an item whose block (BlockItem#getBlock) has another name, or that names a block without being its item (null) */
++export const ITEM_BLOCK: Record<string, string | null> = {
++  air: null,
++  redstone: 'redstone_wire',
++  string: 'tripwire',
++  wheat_seeds: 'wheat',
++  wheat: null,
++  powder_snow_bucket: 'powder_snow',
++  cocoa_beans: 'cocoa',
++  pumpkin_seeds: 'pumpkin_stem',
++  melon_seeds: 'melon_stem',
++  carrot: 'carrots',
++  potato: 'potatoes',
++  torchflower_seeds: 'torchflower_crop',
++  pitcher_pod: 'pitcher_crop',
++  beetroot_seeds: 'beetroots',
++  sweet_berries: 'sweet_berry_bush',
++  glow_berries: 'cave_vines',
++}

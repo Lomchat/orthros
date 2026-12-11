@@ -3,7 +3,7 @@
 // files as the game does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { olderFiles, soundsScript, versionMap } from '../tools/minecraft/sounds.mjs';
+import { olderFiles, soundsScript, subtitlesOf, versionMap } from '../tools/minecraft/sounds.mjs';
 
 test('the sound map: protocol ids from minecraft-data whichever its first id, events named by others resolved as the game does', () => {
   const events = {
@@ -30,11 +30,21 @@ test('the sound map: protocol ids from minecraft-data whichever its first id, ev
   // (an older version's own files: those the newest has not)
   const latest = { 'minecraft/sounds/step/stone1.ogg': {}, 'minecraft/sounds.json': {} };
   assert.deepEqual(olderFiles(latest, { 'minecraft/sounds/step/stone1.ogg': {}, 'minecraft/sounds/music/game/calm1.ogg': {}, 'minecraft/lang/fr_fr.json': {} }), ['music/game/calm1']);
-  // (the script: the upstream versions kept, the pack's added, older files oldest first, the pack's address from the page's)
+  // (the script: the upstream versions kept, the pack's added and the other versions' of the pack — each with its own ids:
+  // a version's sounds are numbered by its own registry —, older files oldest first, the pack's address from the page's)
   const window = {}, location = { pathname: '/ports/minecraft/minecraft-survie/app/minecraft-web-client-x/index.html' };
-  const pack = { id: 'minecraft-sounds-26.1', version: '26.1', older: { '1.21.4': { files: ['a'] }, '1.12.2': { files: ['b'] } } };
-  new Function('window', 'location', soundsScript({ upstream: { allSoundsMap: { '1.8': {}, '1.21.4': { '0;x': '1;y;1' } } }, pack, events, registry: [{ id: 1, name: 'block.stone.step' }] }))(window, location);
-  assert.deepEqual(Object.keys(window.allSoundsMap), ['1.8', '1.21.4', '26.1']);
-  assert.deepEqual(Object.keys(window.allSoundsVersionedMap), ['1.12.2', '1.21.4']);
-  assert.deepEqual(window.allSoundsMeta, { format: 'ogg', baseUrl: '/ports/minecraft/minecraft-survie/sounds/minecraft-sounds-26.1/' });
+  const pack = { id: 'minecraft-sounds-26.3', version: '26.3', older: { '1.21.4': { files: ['a'] }, '1.12.2': { files: ['b'] }, '26.1': { files: [] } } };
+  const maps = [{ version: '26.1', events, registry: [{ id: 1, name: 'block.stone.step' }] }];
+  new Function('window', 'location', soundsScript({ upstream: { allSoundsMap: { '1.8': {}, '1.21.4': { '0;x': '1;y;1' } } }, pack, events, registry: [{ id: 0, name: 'music.game' }, { id: 1, name: 'block.stone.step' }], maps }))(window, location);
+  assert.deepEqual(Object.keys(window.allSoundsMap), ['1.8', '1.21.4', '26.1', '26.3']);
+  // (registry ids first, then the events the registry does not name, in name order)
+  assert.deepEqual(Object.keys(window.allSoundsMap['26.1']), ['0;block.stone.step', ';block.note_block.imitate.zombie', ';entity.chicken_picky.step', ';entity.zombie.ambient', ';music.creative', ';music.game']);
+  assert.equal(Object.keys(window.allSoundsMap['26.3']).find((k) => k.endsWith(';block.stone.step')), '1;block.stone.step');
+  assert.deepEqual(Object.keys(window.allSoundsVersionedMap), ['1.12.2', '1.21.4', '26.1']);
+  assert.deepEqual(window.allSoundsMeta, { format: 'ogg', baseUrl: '/ports/minecraft/minecraft-survie/sounds/minecraft-sounds-26.3/' });
+  // (the closed captions: each event's own subtitle key, without its `subtitles.` — '' for `subtitles.<event>`, which the
+  // client's soundsMap.ts subtitleOf reads back)
+  assert.deepEqual(subtitlesOf({ ...events, 'block.stone.step': { subtitle: 'subtitles.block.generic.footsteps' }, 'entity.zombie.ambient': { subtitle: 'subtitles.entity.zombie.ambient' } }),
+    { 'block.stone.step': 'block.generic.footsteps', 'entity.zombie.ambient': '' });
+  assert.match(soundsScript({ upstream: { allSoundsMap: {} }, pack, events, registry: [{ id: 1, name: 'block.stone.step' }] }), /^window\.allSoundsSubtitles = \{\};$/m);
 });

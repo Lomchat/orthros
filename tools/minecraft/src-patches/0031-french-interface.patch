@@ -1,0 +1,2084 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 8fe09bc..c96cc5a 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -1,3 +1,148 @@
++diff --git a/src/components/InventoryWindow/AnvilCost.tsx b/src/components/InventoryWindow/AnvilCost.tsx
++index 0ae1b3c6eed6caf64bc76cadcee9808e5ced5067..707d835062e7f51516d696434d5228df43425bf3 100644
++--- a/src/components/InventoryWindow/AnvilCost.tsx
+++++ b/src/components/InventoryWindow/AnvilCost.tsx
++@@ -9,7 +9,7 @@ interface AnvilCostProps {
++ 
++ export function AnvilCost({ properties, backgroundWidth }: AnvilCostProps) {
++   const { scale } = useScale()
++-  const { windowState } = useInventoryContext()
+++  const { windowState, translateText: t } = useInventoryContext()
++ 
++   const cost = properties.repairCost ?? 0
++   const hasResult = windowState?.slots.some((s) => s.index === 2 && s.item !== null) ?? false
++@@ -17,7 +17,7 @@ export function AnvilCost({ properties, backgroundWidth }: AnvilCostProps) {
++   if (!hasResult) return null
++ 
++   const tooExpensive = cost >= 40
++-  const label = tooExpensive ? 'Too Expensive!' : `Enchantment Cost: ${cost}`
+++  const label = tooExpensive ? t('container.repair.expensive', 'Too Expensive!') : t('container.repair.cost', 'Enchantment Cost: %1$s', cost)
++   const color = tooExpensive ? '#FF6060' : '#80FF20'
++ 
++   return (
++diff --git a/src/components/InventoryWindow/BeaconEffects.tsx b/src/components/InventoryWindow/BeaconEffects.tsx
++index 3399f95091273b4bb64468f1e22707f22e1760ec..39e3eb9a58bd7f7c1d8a8876d385f960eb9e0349 100644
++--- a/src/components/InventoryWindow/BeaconEffects.tsx
+++++ b/src/components/InventoryWindow/BeaconEffects.tsx
++@@ -58,7 +58,12 @@ interface BeaconEffectsProps {
++ }
++ 
++ export function BeaconEffects({ properties }: BeaconEffectsProps) {
++-  const { sendAction, getSlot } = useInventoryContext()
+++  const { sendAction, getSlot, translateText: t } = useInventoryContext()
+++  /** an effect's name in the player's language (the game's key: effect.minecraft.<id>, its sprite's name) */
+++  const effectName = (effect: number) => {
+++    const info = EFFECT_INFO[effect]
+++    return info ? t(`effect.minecraft.${info.sprite}`, info.name) : undefined
+++  }
++   const textures = useTextures()
++   const { scale } = useScale()
++ 
++@@ -132,7 +137,7 @@ export function BeaconEffects({ properties }: BeaconEffectsProps) {
++   ) => {
++     const hovered = hoveredButton === key && !disabled
++     const info = EFFECT_INFO[effect]
++-    const title = tooltip ?? info?.name
+++    const title = tooltip ?? effectName(effect)
++ 
++     return (
++       <div
++@@ -205,8 +210,8 @@ export function BeaconEffects({ properties }: BeaconEffectsProps) {
++   return (
++     <>
++       {/* Labels */}
++-      <span style={labelStyle(62)}>Primary Power</span>
++-      <span style={labelStyle(169)}>Secondary Power</span>
+++      <span style={labelStyle(62)}>{t('block.minecraft.beacon.primary', 'Primary Power')}</span>
+++      <span style={labelStyle(169)}>{t('block.minecraft.beacon.secondary', 'Secondary Power')}</span>
++ 
++       {/* Payment item indicators (decorative icons showing valid payment items) */}
++       {PAYMENT_ITEMS.map(({ src, x }) => (
++@@ -257,7 +262,7 @@ export function BeaconEffects({ properties }: BeaconEffectsProps) {
++         selectedSecondary === selectedPrimary,
++         false,
++         'secondary-upgrade',
++-        `${EFFECT_INFO[selectedPrimary]?.name ?? 'Effect'} II`,
+++        `${effectName(selectedPrimary) ?? 'Effect'} II`,
++       )}
++ 
++       {/* Confirm button */}
++@@ -265,7 +270,7 @@ export function BeaconEffects({ properties }: BeaconEffectsProps) {
++         onClick={handleConfirm}
++         onMouseEnter={() => setHoveredButton('confirm')}
++         onMouseLeave={() => setHoveredButton(null)}
++-        title="Done"
+++        title={t('gui.done', 'Done')}
++         style={{
++           position: 'absolute',
++           left: 164 * scale,
++@@ -308,7 +313,7 @@ export function BeaconEffects({ properties }: BeaconEffectsProps) {
++         onClick={handleCancel}
++         onMouseEnter={() => setHoveredButton('cancel')}
++         onMouseLeave={() => setHoveredButton(null)}
++-        title="Cancel"
+++        title={t('gui.cancel', 'Cancel')}
++         style={{
++           position: 'absolute',
++           left: 190 * scale,
++diff --git a/src/components/InventoryWindow/EnchantmentOptions.tsx b/src/components/InventoryWindow/EnchantmentOptions.tsx
++index c3aeac1ba6de7eca59ece3ebbb6957e0300dd7f2..dae31b381034aaaf8727d6400b7e1dc24e11c5ae 100644
++--- a/src/components/InventoryWindow/EnchantmentOptions.tsx
+++++ b/src/components/InventoryWindow/EnchantmentOptions.tsx
++@@ -1,5 +1,6 @@
++ import React, { useState } from 'react'
++ import type { ItemStack } from '../../types'
+++import type { TextResolver } from '../../utils/text'
++ import { useInventoryContext } from '../../context/InventoryContext'
++ import { useTextures } from '../../context/TextureContext'
++ import { useScale } from '../../context/ScaleContext'
++@@ -97,20 +98,23 @@ function buildEnchantRowTooltipItem(opts: {
++   slot: number
++   requireLapis: boolean
++   blockReason: string | null
+++  t: TextResolver
++ }): ItemStack {
++-  const { level, name, levelSuffix, slot, requireLapis, blockReason } = opts
+++  const { level, name, levelSuffix, slot, requireLapis, blockReason, t } = opts
++   const lore: string[] = []
++   if (level > 0) {
++-    lore.push(`Level cost: ${level}`)
++-    if (requireLapis) lore.push(`Lapis: ${lapisCostForEnchantRow(slot)}`)
+++    // (the game's lines: the clue as the title, then what the row takes — its lapis lazuli, its levels: 1 to 3 by row)
+++    const cost = lapisCostForEnchantRow(slot)
+++    if (requireLapis) lore.push(cost === 1 ? t('container.enchant.lapis.one', '1 Lapis Lazuli') : t('container.enchant.lapis.many', '%s Lapis Lazuli', cost))
+++    lore.push(cost === 1 ? t('container.enchant.level.one', '1 Enchantment Level') : t('container.enchant.level.many', '%s Enchantment Levels', cost))
++   } else {
++-    lore.push('No enchantment available')
+++    lore.push(t('', 'No enchantment available'))
++   }
++-  if (blockReason) lore.push(blockReason)
+++  if (blockReason) lore.push(t('', blockReason))
++   return {
++     type: 0,
++     count: 1,
++-    displayName: level > 0 ? `${name}${levelSuffix}` : 'Enchant',
+++    displayName: level > 0 ? t('container.enchant.clue', '%s . . . ?', `${name}${levelSuffix}`) : t('container.enchant', 'Enchant'),
++     lore,
++   }
++ }
++@@ -123,7 +127,7 @@ export function EnchantmentOptions({
++   lapisItem,
++   requireLapis: requireLapisProp,
++ }: EnchantmentOptionsProps) {
++-  const { sendAction, resolveEnchantmentName } = useInventoryContext()
+++  const { sendAction, resolveEnchantmentName, translateText: t } = useInventoryContext()
++   const textures = useTextures()
++   const { scale } = useScale()
++   const isMobile = useMobile()
++@@ -185,6 +189,7 @@ export function EnchantmentOptions({
++           slot,
++           requireLapis,
++           blockReason,
+++          t,
++         })
++         const rowHighlighted = hovered && canClick
++         // Vanilla colors
+ diff --git a/src/components/InventoryWindow/InventoryBackground.tsx b/src/components/InventoryWindow/InventoryBackground.tsx
+ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..f7464bfc3c2226dcfcbf097bc66a8fccc727bf39 100644
+ --- a/src/components/InventoryWindow/InventoryBackground.tsx
+@@ -22,10 +167,27 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..f7464bfc3c2226dcfcbf097bc66a8fcc
+        )}
+  
+ diff --git a/src/components/InventoryWindow/InventoryWindow.tsx b/src/components/InventoryWindow/InventoryWindow.tsx
+-index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..8011d5923906a26a2e15ee30bbca3f90df1af795 100644
++index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..d9e05b4dd8e839093eb73d41c5f7136bba28119a 100644
+ --- a/src/components/InventoryWindow/InventoryWindow.tsx
+ +++ b/src/components/InventoryWindow/InventoryWindow.tsx
+-@@ -71,8 +71,9 @@ export function InventoryWindow({
++@@ -4,6 +4,7 @@ import { getInventoryType } from '../../registry'
++ import { useInventoryContext } from '../../context/InventoryContext'
++ import { useScale } from '../../context/ScaleContext'
++ import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts'
+++import { DEFAULT_TITLE_KEYS } from '../../utils/text'
++ import { Slot } from '../Slot'
++ import { InventoryBackground } from './InventoryBackground'
++ import { ProgressBar } from './ProgressBar'
++@@ -43,7 +44,7 @@ export function InventoryWindow({
++   renderEntity,
++ }: InventoryWindowProps) {
++   const def = getInventoryType(type)
++-  const { windowState, getSlot } = useInventoryContext()
+++  const { windowState, getSlot, translateText } = useInventoryContext()
++   const { scale, slotSize, contentSize } = useScale()
++   // borderPx removed from slot positioning: registry coords already point to the item area
++   const borderPx = 0
++@@ -71,8 +72,11 @@ export function InventoryWindow({
+    // Player inventory: don't show title (it's just the player's own inventory)
+    // Beacon: vanilla overrides renderLabels to show "Primary/Secondary Power" instead of title
+    const isBeacon = def?.name === 'beacon'
+@@ -33,16 +195,18 @@ index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..8011d5923906a26a2e15ee30bbca3f90
+ -  const isVillager = type === 'villager'
+ +  // Villager: vanilla's MerchantScreen centres its title over the right part, with the trader's level (VillagerTradeList)
+ +  const isVillager = def?.name === 'villager'
+-+  const effectiveTitle = (type === 'player' || isBeacon || isVillager) ? undefined : (title ?? windowState?.title ?? def.title)
+++  // (a server's title as it is — the game's texts already —, the default one in the player's language)
+++  const windowTitle = title ?? windowState?.title ?? (def.title && translateText(DEFAULT_TITLE_KEYS[def.title] ?? '', def.title))
+++  const effectiveTitle = (type === 'player' || isBeacon || isVillager) ? undefined : windowTitle
+    const isEnchanting = def?.name === 'enchanting_table'
+    const isAnvil = def?.name === 'anvil'
+  
+-@@ -132,7 +133,7 @@ export function InventoryWindow({
++@@ -132,7 +136,7 @@ export function InventoryWindow({
+          ))}
+  
+          {/* Villager trades */}
+ -        {isVillager && <VillagerTradeList />}
+-+        {isVillager && <VillagerTradeList title={title ?? windowState?.title ?? def.title} />}
+++        {isVillager && <VillagerTradeList title={windowTitle} />}
+  
+          {/* Enchanting options */}
+          {isEnchanting && (
+@@ -610,6 +774,90 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4e
+          const fillHeight = mcPx
+          const fillBottom = 2 * mcPx
+          return (
++diff --git a/src/components/JEI/JEI.tsx b/src/components/JEI/JEI.tsx
++index 943e98ddb47a8f9ad72ff7d1a2bfdbd6bd5f274a..4bb684acb415d1b226e4d0840914a4d5073f33b7 100644
++--- a/src/components/JEI/JEI.tsx
+++++ b/src/components/JEI/JEI.tsx
++@@ -78,7 +78,7 @@ export function JEI({
++   style,
++ }: JEIProps) {
++   const { scale, contentSize } = useScale()
++-  const { hoveredSlot } = useInventoryContext()
+++  const { hoveredSlot, translateText: t } = useInventoryContext()
++   const [search, setSearch] = useState('')
++   const [page, setPage] = useState(0)
++   const [showAllItems, setShowAllItems] = useState(false)
++@@ -278,7 +278,7 @@ export function JEI({
++           type="text"
++           value={search}
++           onChange={handleSearchChange}
++-          placeholder="Search items…"
+++          placeholder={t('gui.recipebook.search_hint', 'Search...')}
++           className={styles.searchInput}
++           style={{
++             width: '100%',
++@@ -308,7 +308,7 @@ export function JEI({
++             className={styles.pageBtn}
++             onClick={() => setPage((p) => (p > 0 ? p - 1 : Math.max(0, totalPages - 1)))}
++             style={{ fontSize: 6 * scale, padding: `${scale}px ${2 * scale}px` }}
++-            title="Previous page"
+++            title={t('book.page_button.previous', 'Previous Page')}
++           >
++             ◀
++           </button>
++@@ -319,7 +319,7 @@ export function JEI({
++             className={styles.pageBtn}
++             onClick={() => setPage((p) => (p < totalPages - 1 ? p + 1 : 0))}
++             style={{ fontSize: 6 * scale, padding: `${scale}px ${2 * scale}px` }}
++-            title="Next page"
+++            title={t('book.page_button.next', 'Next Page')}
++           >
++             ▶
++           </button>
++@@ -327,7 +327,7 @@ export function JEI({
++             className={[styles.pageBtn, showFavorites ? styles.pageBtnActive : ''].join(' ')}
++             onClick={() => { setShowFavorites((v) => !v); setPage(0) }}
++             style={{ fontSize: 6 * scale, padding: `${scale}px ${2 * scale}px` }}
++-            title={showFavorites ? 'Show all items' : 'Show favorites (F to toggle)'}
+++            title={showFavorites ? t('', 'Show all items') : t('', 'Show favorites (F to toggle)')}
++           >
++             <StarIcon size={Math.max(1, Math.round(6 * scale))} />
++           </button>
++diff --git a/src/components/RecipeGuide/RecipeInventoryView.tsx b/src/components/RecipeGuide/RecipeInventoryView.tsx
++index ab6f8ad8ba471971c8ec2ce50cf7bc10a8f2b23d..b084a6394d3a58c483330548a3e156cd1afe35b6 100644
++--- a/src/components/RecipeGuide/RecipeInventoryView.tsx
+++++ b/src/components/RecipeGuide/RecipeInventoryView.tsx
++@@ -4,6 +4,7 @@ import { ItemCanvas } from '../ItemCanvas'
++ import { Tooltip } from '../Tooltip'
++ import { useScale } from '../../context/ScaleContext'
++ import { useTextures } from '../../context/TextureContext'
+++import { useInventoryText } from '../../context/InventoryContext'
++ import { getInventoryType } from '../../registry'
++ 
++ function isTypingTarget(target: EventTarget | null): boolean {
++@@ -98,6 +99,7 @@ export function RecipeInventoryView({
++   onPushFrame,
++ }: RecipeInventoryViewProps) {
++   const { scale, contentSize } = useScale()
+++  const t = useInventoryText()
++   // Registry coords already point to item area — no border offset needed
++   const borderPx = 0
++   const frame = navStack[navStack.length - 1]
++@@ -235,12 +237,12 @@ export function RecipeInventoryView({
++         }}
++       >
++         <NavBtn scale={scale} onClick={onBack}>
++-          {isMultiFrame ? '◀ Back' : '✕ Close'}
+++          {isMultiFrame ? `◀ ${t('gui.back', 'Back')}` : `✕ ${t('mco.selectServer.close', 'Close')}`}
++         </NavBtn>
++ 
++         {/* Mode label */}
++         <span style={{ color: '#505050', flex: 1 }}>
++-          {frame.mode === 'recipes' ? 'Recipes for' : 'Usages of'}{' '}
+++          {frame.mode === 'recipes' ? t('', 'Recipes for') : t('', 'Usages of')}{' '}
++           <span style={{ color: '#205090' }}>{frame.item.displayName}</span>
++           {navStack.length > 1 && (
++             <span style={{ color: '#aaa', marginLeft: 4 * scale }}>
+ diff --git a/src/components/Slot/Slot.tsx b/src/components/Slot/Slot.tsx
+ index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63a7da4675 100644
+ --- a/src/components/Slot/Slot.tsx
+@@ -885,6 +1133,59 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+  
+    const fs = Math.round(8 * scale)
+    const pad = Math.round(3 * scale)
++diff --git a/src/context/InventoryContext.tsx b/src/context/InventoryContext.tsx
++index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efa1aad1393edf88f6eaca4911ad83365a09e5f9 100644
++--- a/src/context/InventoryContext.tsx
+++++ b/src/context/InventoryContext.tsx
++@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState, useCallb
++ import type { InventoryWindowState, PlayerState, ItemStack, SlotState } from '../types'
++ import type { InventoryConnector } from '../connector/types'
++ import { isItemEqual, getMaxStackSize } from '../utils/isItemEqual'
+++import { englishText, type TextResolver } from '../utils/text'
++ import {
++   createInventoryDebugSession,
++   getActionSlotIndexes,
++@@ -60,6 +61,8 @@ export interface InventoryContextValue {
++   noPlaceholders: boolean
++   /** Optional resolver for enchantment ID → display name (version-aware) */
++   resolveEnchantmentName?: (id: number) => string | undefined
+++  /** The texts shown, in the player's language (the provider's `translateText`, else English) */
+++  translateText: TextResolver
++ }
++ 
++ const InventoryContext = createContext<InventoryContextValue | null>(null)
++@@ -70,15 +73,22 @@ export function useInventoryContext(): InventoryContextValue {
++   return ctx
++ }
++ 
+++/** The provider's texts in the player's language, English outside a provider (utils/text.ts). */
+++export function useInventoryText(): TextResolver {
+++  return useContext(InventoryContext)?.translateText ?? englishText
+++}
+++
++ interface InventoryProviderProps {
++   connector: InventoryConnector | null
++   children: React.ReactNode
++   noDragSpread?: boolean
++   noPlaceholders?: boolean
++   resolveEnchantmentName?: (id: number) => string | undefined
+++  /** The texts shown in the player's language: (game key, English, ...arguments) → text (utils/text.ts) */
+++  translateText?: TextResolver
++ }
++ 
++-export function InventoryProvider({ connector, children, noDragSpread = false, noPlaceholders = false, resolveEnchantmentName }: InventoryProviderProps) {
+++export function InventoryProvider({ connector, children, noDragSpread = false, noPlaceholders = false, resolveEnchantmentName, translateText = englishText }: InventoryProviderProps) {
++   const [windowState, setWindowState] = useState<InventoryWindowState | null>(
++     () => connector?.getWindowState() ?? null,
++   )
++@@ -417,6 +427,7 @@ export function InventoryProvider({ connector, children, noDragSpread = false, n
++     setPKeyDigit,
++     dragEndedRef,
++     resolveEnchantmentName,
+++    translateText,
++   }
++ 
++   valueRef.current = value
+ diff --git a/src/generated/localTextures.ts b/src/generated/localTextures.ts
+ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5ed87d74f06f3064564f5ac2c268bbc829955cdf 100644
+ --- a/src/generated/localTextures.ts
+@@ -1033,6 +1334,28 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+        // Q to drop
+        if (e.code === 'KeyQ') {
+          if (hoveredSlot !== null) {
++diff --git a/src/index.tsx b/src/index.tsx
++index faed0827345d4f2446d64d81aa0ecbda2ed78e3b..732afd0a5853109c308cb660133a2283f19c9916 100644
++--- a/src/index.tsx
+++++ b/src/index.tsx
++@@ -2,7 +2,7 @@ export { InventoryGUI } from './InventoryGUI'
++ export type { InventoryGUIProps } from './InventoryGUI'
++ 
++ // Contexts & Providers
++-export { InventoryProvider, useInventoryContext } from './context/InventoryContext'
+++export { InventoryProvider, useInventoryContext, useInventoryText } from './context/InventoryContext'
++ export { ScaleProvider, useScale } from './context/ScaleContext'
++ export { TextureProvider, useTextures, defaultTextureConfig } from './context/TextureContext'
++ 
++@@ -36,6 +36,8 @@ export { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
++ 
++ // Utilities
++ export { isItemEqual, getMaxStackSize } from './utils/isItemEqual'
+++export { formatText, englishText } from './utils/text'
+++export type { TextResolver } from './utils/text'
++ export {
++   getInventoryDebugApi,
++   logInventoryDebug,
+ diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
+ index 174f4eccb422d5ffcad64222d581213af48a1652..36a93f49dc1adae83ce57a666db2e1b441d81df7 100644
+ --- a/src/registry/inventories.ts
+@@ -1110,3 +1433,58 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..dd38df0d5cfd2f14edd703ce772236b5
+  }
+  
+  export interface EnchantingWindowState extends InventoryWindowState {
++diff --git a/src/utils/text.ts b/src/utils/text.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..8ab96da45c9891bda0b3d6a605ef48796728d788
++--- /dev/null
+++++ b/src/utils/text.ts
++@@ -0,0 +1,49 @@
+++/**
+++ * A text the inventory shows, in the player's language: the game's language-file key of the same text ('' when the game
+++ * has none: a text of this library's own), its English, and its arguments (%s in turn, %1$s by position). The app gives
+++ * the resolver (InventoryProvider `translateText`); without one the English is shown.
+++ */
+++export type TextResolver = (key: string, english: string, ...args: Array<string | number>) => string
+++
+++/** `template` with `args` in place, as the game formats its texts (Java's String.format): %s, %1$s, %d, %% a percent sign. */
+++export function formatText(template: string, args: ReadonlyArray<string | number> = []): string {
+++  let next = 0
+++  return template.replace(/%(?:(\d+)\$)?([%sd])/g, (_, position: string | undefined, kind: string) => {
+++    if (kind === '%') return '%'
+++    const value = args[position ? Number(position) - 1 : next++]
+++    return value === undefined ? '' : String(value)
+++  })
+++}
+++
+++/** The texts in English, their arguments in place: what is shown without an app's resolver. */
+++export const englishText: TextResolver = (_key, english, ...args) => formatText(english, args)
+++
+++/** The game's keys of the windows' default titles (registry/inventories.ts), shown when the server gives a window none. */
+++export const DEFAULT_TITLE_KEYS: Record<string, string> = {
+++  Inventory: 'container.inventory',
+++  Chest: 'container.chest',
+++  'Large Chest': 'container.chestDouble',
+++  Crafting: 'container.crafting',
+++  Furnace: 'container.furnace',
+++  'Blast Furnace': 'container.blast_furnace',
+++  Smoker: 'container.smoker',
+++  'Brewing Stand': 'container.brewing',
+++  'Repair & Name': 'container.repair',
+++  'Repair & Disenchant': 'container.grindstone_title',
+++  Enchant: 'container.enchant',
+++  'Upgrade Gear': 'container.upgrade',
+++  'Item Hopper': 'container.hopper',
+++  Dispenser: 'container.dispenser',
+++  Dropper: 'container.dropper',
+++  'Shulker Box': 'container.shulkerBox',
+++  Barrel: 'container.barrel',
+++  'Cartography Table': 'container.cartography_table',
+++  Loom: 'container.loom',
+++  Stonecutter: 'container.stonecutter',
+++  Crafter: 'container.crafter',
+++  'Creative Inventory': 'container.creative',
+++  Horse: 'entity.minecraft.horse',
+++  Donkey: 'entity.minecraft.donkey',
+++  Llama: 'entity.minecraft.llama',
+++  Villager: 'entity.minecraft.villager',
+++}
+diff --git a/src/gameLanguage.ts b/src/gameLanguage.ts
+index d800cad..e6e94fd 100644
+--- a/src/gameLanguage.ts
++++ b/src/gameLanguage.ts
+@@ -12,8 +12,7 @@ import { subscribeKey } from 'valtio/utils'
+ import { miscUiState } from './globalState'
+ import { getAppLanguage, options } from './optionsStorage'
+ import { onDataRestored } from './shims/minecraftData'
+-
+-type Texts = Record<string, string>
++import { current, gameLanguageState, type Texts } from './gameLanguageState'
+ 
+ /** The region of a bare language, as the game names its files (fr → fr_fr, en → en_us). */
+ const MAIN_REGION: Record<string, string> = { en: 'us', ja: 'jp', ko: 'kr', zh: 'cn', pt: 'br', uk: 'ua', sv: 'se', cs: 'cz', da: 'dk', el: 'gr', he: 'il', hi: 'in', ar: 'sa', fa: 'ir', nb: 'no', nn: 'no', et: 'ee', vi: 'vn', ms: 'my', ga: 'ie', cy: 'gb', ca: 'es', gl: 'es', eu: 'es', sl: 'si' }
+@@ -74,11 +73,8 @@ const fetchTexts = async (locale: string) => {
+   return texts
+ }
+ 
+-/** The language in use: its locale and its texts (null: the client's English). */
+-const current = { locale: 'en_us', texts: null as Texts | null }
+-
+-/** A text of the game in the player's language (the built-in English, else `fallback`). */
+-export const gameText = (key: string, fallback: string) => (globalThis as any).loadedData?.language?.[key] ?? current.texts?.[key] ?? fallback
++// (the language in use — its locale and texts, gameText —: gameLanguageState.ts)
++export { gameLanguageState, gameText } from './gameLanguageState'
+ 
+ // ---------------------------------------------------------------- a version's data in that language
+ type DataParts = { language?: Texts, items?: any[], blocks?: any[], entities?: any[], effects?: any[], enchantments?: any[], biomes?: any[] }
+@@ -159,12 +155,15 @@ const applyGameLanguage = async () => {
+     const named = item && bot.registry?.items?.[item.type]
+     if (named?.displayName) item.displayName = named.displayName
+   }
++  gameLanguageState.locale = current.locale
+   if (bot?.settings && typeof bot.setSettings === 'function' && bot.settings.locale !== gameLocale()) bot.setSettings({ locale: gameLocale() })
+ }
+ 
+ /** `applyGameLanguage`, which never rejects: a language that cannot be had leaves the game in English, never stops it. */
+ export const loadGameLanguage = () => applyGameLanguage().catch(err => {
+   console.warn('Game language not applied, English kept:', err)
++}).finally(() => {
++  if (miscUiState.appConfig) gameLanguageState.settled = true
+ })
+ 
+ subscribeKey(options, 'language', () => { void loadGameLanguage() })
+diff --git a/src/gameLanguageChoice.ts b/src/gameLanguageChoice.ts
+new file mode 100644
+index 0000000..5d32cd5
+--- /dev/null
++++ b/src/gameLanguageChoice.ts
+@@ -0,0 +1,17 @@
++// Orthros: the game's Language screen — from the title screen's globe button and the settings' Language row —: the
++// languages the release has (config supportedLanguages), each by its own name as the game lists it ("Français (France)"),
++// the one in use marked; the choice applies at once, the interface and the game's texts with it (gameLanguage.ts).
++import { gameLocale, shippedLanguages } from './gameLanguage'
++import { options } from './optionsStorage'
++import { showOptionsModal } from './react/SelectOption'
++import { uiText } from './uiLanguage'
++
++export const chooseGameLanguage = async () => {
++  const languages = shippedLanguages()
++  if (languages.length === 0) return
++  const names = languages.map(([, name]) => name)
++  const inUse = languages.findIndex(([code]) => code === gameLocale())
++  const picked = await showOptionsModal(uiText('options.language.title', 'Language'), names, { hoveredOptionIndex: inUse })
++  const choice = languages.find(([, name]) => name === picked)
++  if (choice) options.language = choice[0]
++}
+diff --git a/src/gameLanguageState.ts b/src/gameLanguageState.ts
+new file mode 100644
+index 0000000..3f8652d
+--- /dev/null
++++ b/src/gameLanguageState.ts
+@@ -0,0 +1,18 @@
++// Orthros: the game's language in use (gameLanguage.ts loads and applies it), alone in a module of its own without
++// dependencies — so that what every screen imports (the interface's language layer, uiLanguage.ts, through Button) can read
++// it without pulling the language's loading, and what that imports, into a cycle.
++import { proxy } from 'valtio'
++
++export type Texts = Record<string, string>
++
++/** The language in use: its locale and its texts (null: the client's English). */
++export const current = { locale: 'en_us', texts: null as Texts | null }
++
++/**
++ * The language in use for what follows it as it changes — the client's interface (uiLanguage.ts) —: its locale, and
++ * whether the first choice of it is made (`settled`: the page's configuration read and its texts loaded, or not had).
++ */
++export const gameLanguageState = proxy({ locale: 'en_us', settled: false })
++
++/** A text of the game in the player's language (the built-in English, else `fallback`). */
++export const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? current.texts?.[key] ?? fallback
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index a17b9ca..452404d 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -31,7 +31,8 @@ import { ActionRow, ChoicePicker, OptionRow, Segmented, SettingRow, SettingsView
+ import Slider from './react/Slider'
+ import FlatButton from './react/ui/FlatButton'
+ import schemeStyles from './react/settings/settings.module.css'
+-import { gameLanguageName } from './gameLanguage'
++import { gameLanguageName, gameText } from './gameLanguage'
++import { chooseGameLanguage } from './gameLanguageChoice'
+ 
+ // Settings screen layout: tabs, each a list of sections and rows.
+ // An option row only names the option: its label, description, choices and limits come from `optionsMeta` (defaultOptions.ts / the renderer),
+@@ -187,11 +188,7 @@ const LanguageRow = () => {
+   return <ActionRow
+     label={`Language: ${languageName}`}
+     buttonLabel='Change...'
+-    onClick={async () => {
+-      const newLang = await showOptionsModal('Set Language', (appConfig.supportedLanguages ?? []) as string[])
+-      if (!newLang) return
+-      options.language = newLang.split(' - ')[0]
+-    }}
++    onClick={chooseGameLanguage}
+   />
+ }
+ 
+@@ -394,13 +391,12 @@ const TouchLayoutRow = () => {
+   />
+ }
+ 
+-// (Orthros) the game's options on this screen (its Controls and Mouse Settings…), under the game's names, their language
+-// file's keys beside them: in English, as the whole of this screen — the client's own, not the game's —, whose labels its
+-// rows hand to translate(), the language layer (a later translation then takes the screen as a whole, not a few rows of
+-// it in the player's language among English ones); a row's texts are getters, read at each render
++// (Orthros) the game's options on this screen (its Controls and Mouse Settings…), under the game's names, in the player's
++// language from the game's language file (the rest of the screen through translate(): uiLanguage.ts); a row's texts are
++// getters, read at each render
+ 
+-/** a text of the game: its language file's key (for that layer), its English */
+-const gameOptionText = (_key: string, english: string): string => english
++/** a text of the game: its language file's key, its English */
++const gameOptionText = (key: string, english: string): string => gameText(key, english)
+ 
+ /** an option's row whose label (and tooltip, choices) are the game's texts */
+ const gameOptionItem = (item: OptionItem, text: [key: string, english: string], tooltip?: [key: string, english: string], choices?: () => Array<[string, string]>): OptionItem => {
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index a601d55..32030eb 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -4,7 +4,7 @@
+ // any server, through Orthros' gateway (the page's proxy), at its own address — open to its owner only. Without an
+ // account (a guest), or when Orthros cannot run one now, the client's own single player in this browser stays.
+ import { proxy } from 'valtio'
+-import { getAppLanguage } from './optionsStorage'
++import { formatText, translateUi, uiText } from './uiLanguage'
+ import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
+ import { getConnectProxy, getCurrentUsername } from './react/ServersList'
+ import type { ConnectOptions } from './connect'
+@@ -38,7 +38,7 @@ export const serverWorldsState = proxy({
+   clientVersion: '',
+ })
+ 
+-// the game's own texts (its en_us and fr_fr of the same version) where it has them, Orthros' own otherwise
++// the texts of these screens, in English: the game's own (its en_us) where it has them, Orthros' own otherwise
+ const EN = {
+   tabServer: 'Your worlds (Orthros)', tabBrowser: 'In this browser', group: 'Minecraft %s · kept with your Orthros account',
+   create: 'Create New World', worldName: 'World Name', newWorld: 'New World', gameMode: 'Game Mode', survival: 'Survival', hardcore: 'Hardcore', creative: 'Creative',
+@@ -56,28 +56,28 @@ const EN = {
+   'error.many': 'Your account keeps as many worlds as it may: delete one first.', 'error.quota': 'Your worlds fill the space of your account: delete one first.',
+   'error.name': 'Choose your name on the Orthros page first.', 'error.worldName': 'This world name cannot be used: at most 64 characters, no control characters.', 'error.wait': 'Too many tries: wait a moment.', 'error.signin': 'Sign in to Orthros to keep your worlds there.',
+ }
+-const FR: typeof EN = {
+-  tabServer: 'Tes mondes (Orthros)', tabBrowser: 'Dans ce navigateur', group: 'Minecraft %s · gardés avec ton compte Orthros',
+-  create: 'Créer un nouveau monde', worldName: 'Nom du monde', newWorld: 'Nouveau monde', gameMode: 'Mode de jeu', survival: 'Survie', hardcore: 'Hardcore', creative: 'Créatif',
+-  survivalInfo: 'Explorez un monde mystérieux où vous pouvez construire, collecter, fabriquer et combattre des monstres.',
+-  hardcoreInfo: 'Identique au mode Survie, mais verrouillé sur la difficulté "Difficile". Vous ne pouvez pas réapparaître si vous mourez.',
+-  creativeInfo: 'Créez, construisez et explorez sans limites. Vous pouvez voler, avoir des ressources illimitées et vous ne recevez pas de dégâts.',
+-  difficulty: 'Difficulté', peaceful: 'Paisible', easy: 'Facile', normal: 'Normale', hard: 'Difficile', allowCommands: 'Commandes', allowCommandsInfo: 'Des commandes telles que /gamemode ou /experience.',
+-  on: 'Oui', off: 'Non', mapType: 'Type', 'type.normal': 'Par défaut', 'type.flat': 'Monde plat', 'type.large_biomes': 'Biomes vastes', 'type.amplified': 'Amplifié',
+-  seed: 'Graine pour la génération du monde', seedInfo: 'Laisser vide pour une génération aléatoire', structures: 'Structures', bonusChest: 'Coffre bonus', cancel: 'Annuler',
+-  deleteQuestion: 'Voulez-vous vraiment supprimer ce monde ?', deleteWarning: '"%s" sera perdu pour toujours ! (Très longtemps !)', rename: 'Nom du monde',
+-  'mode.survival': 'Mode Survie', 'mode.hardcore': 'Mode Hardcore', 'mode.creative': 'Mode Créatif', version: 'Version :',
+-  returnToMenu: 'Sauvegarder et quitter la partie', savingLevel: 'Sauvegarde du monde...', preparing: "Préparation de la zone d'apparition : %s %%", connecting: 'Connexion au serveur...',
+-  'error.full': 'Trop de mondes sont en cours de jeu sur Orthros : réessaie dans quelques minutes, ou joue dans ce navigateur.',
+-  'error.memory': 'Le serveur d’Orthros manque de mémoire en ce moment : réessaie dans quelques minutes, ou joue dans ce navigateur.',
+-  'error.start': 'Le serveur du monde n’a pas pu démarrer.', 'error.offline': 'Les mondes d’Orthros sont injoignables en ce moment : joue dans ce navigateur en attendant.',
+-  'error.many': 'Ton compte garde déjà autant de mondes qu’il peut : supprimes-en un d’abord.', 'error.quota': 'Tes mondes remplissent la place de ton compte : supprimes-en un d’abord.',
+-  'error.name': 'Choisis d’abord ton pseudo sur la page d’Orthros.', 'error.worldName': 'Ce nom de monde ne convient pas : 64 caractères au plus, sans caractère de contrôle.', 'error.wait': 'Trop d’essais : attends un instant.', 'error.signin': 'Connecte-toi à Orthros pour y garder tes mondes.',
++/**
++ * The game's key of each text of these screens the game has: shown, as the rest of the interface, in the player's
++ * language through its language layer (uiLanguage.ts: the game's own fr_fr). The others are Orthros' own (the tabs, the
++ * group, the refusals), translated there too (uiLanguageTexts.ts ORTHROS_TEXTS).
++ */
++const GAME_KEYS: Partial<Record<keyof typeof EN, string>> = {
++  create: 'selectWorld.create', worldName: 'selectWorld.enterName', newWorld: 'selectWorld.newWorld', gameMode: 'selectWorld.gameMode',
++  survival: 'selectWorld.gameMode.survival', hardcore: 'selectWorld.gameMode.hardcore', creative: 'selectWorld.gameMode.creative',
++  survivalInfo: 'selectWorld.gameMode.survival.info', hardcoreInfo: 'selectWorld.gameMode.hardcore.info', creativeInfo: 'selectWorld.gameMode.creative.info',
++  difficulty: 'options.difficulty', peaceful: 'options.difficulty.peaceful', easy: 'options.difficulty.easy', normal: 'options.difficulty.normal', hard: 'options.difficulty.hard',
++  allowCommands: 'selectWorld.allowCommands', allowCommandsInfo: 'selectWorld.allowCommands.info', on: 'options.on', off: 'options.off',
++  mapType: 'selectWorld.mapType', 'type.normal': 'generator.minecraft.normal', 'type.flat': 'generator.minecraft.flat',
++  'type.large_biomes': 'generator.minecraft.large_biomes', 'type.amplified': 'generator.minecraft.amplified',
++  seed: 'selectWorld.enterSeed', seedInfo: 'selectWorld.seedInfo', structures: 'selectWorld.mapFeatures', bonusChest: 'selectWorld.bonusItems', cancel: 'gui.cancel',
++  deleteQuestion: 'selectWorld.deleteQuestion', deleteWarning: 'selectWorld.deleteWarning', rename: 'selectWorld.enterName',
++  'mode.survival': 'gameMode.survival', 'mode.hardcore': 'gameMode.hardcore', 'mode.creative': 'gameMode.creative', version: 'selectWorld.version',
++  returnToMenu: 'menu.returnToMenu', savingLevel: 'menu.savingLevel', preparing: 'menu.preparingSpawn', connecting: 'connect.connecting',
+ }
+-/** A text of these screens in the player's language (the client's own setting), formatted as the game's (Java's String.format): `%s` is `arg`, `%%` a percent sign. */
++/** A text of these screens in the player's language, formatted as the game's (Java's String.format): `%s` is `arg`, `%%` a percent sign. */
+ export const tr = (key: keyof typeof EN, arg?: string | number) => {
+-  const text = (/^fr/i.test(getAppLanguage() ?? '') ? FR : EN)[key]
+-  return text.replace(/%([%s])/g, (_, c: string) => (c === '%' ? '%' : String(arg ?? '')))
++  const game = GAME_KEYS[key]
++  return game ? uiText(game, EN[key], arg) : formatText(translateUi(EN[key]), [arg])
+ }
+ /** What a refusal means for the player. */
+ export const errorText = (error: string | undefined) => (error && `error.${error}` in EN ? tr(`error.${error}` as keyof typeof EN) : `${tr('error.start')} (${error ?? '?'})`)
+diff --git a/src/react/AddServerOrConnect.tsx b/src/react/AddServerOrConnect.tsx
+index c8e4f78..45892a4 100644
+--- a/src/react/AddServerOrConnect.tsx
++++ b/src/react/AddServerOrConnect.tsx
+@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
+ import { appQueryParams } from '../appParams'
+ import { fetchServerStatus, isServerValid } from '../api/mcStatusApi'
+ import { parseServerAddress } from '../parseServerAddress'
++import { uiText } from '../uiLanguage'
+ import FlatButton from './ui/FlatButton'
+ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
+@@ -181,7 +182,7 @@ const AddServerOrConnectBase = ({ onBack, onConfirm, title = 'Add a Server', ini
+           <TextInput
+             value={noAccountSelected ? usernameOverride : ''}
+             disabled={!noAccountSelected || (lockConnect && qsParamUsername !== null)}
+-            placeholder={placeholders?.usernameOverride ? `${translate('Default')}: ${placeholders.usernameOverride}` : ''}
++            placeholder={placeholders?.usernameOverride ? uiText('options.generic_value', '%s: %s', translate('Default'), placeholders.usernameOverride) : ''}
+             onChange={({ target: { value } }) => setUsernameOverride(value)}
+             invalid={!!usernameProblem}
+           />
+@@ -215,7 +216,7 @@ const AddServerOrConnectBase = ({ onBack, onConfirm, title = 'Add a Server', ini
+             <TextInput
+               value={proxyOverride}
+               disabled={lockConnect && (qsParamProxy !== null || !!placeholders?.proxyOverride) || isWebsocket}
+-              placeholder={placeholders?.proxyOverride ? `${translate('Default')}: ${placeholders.proxyOverride.replace(/^https?:\/\//, '')}` : ''}
++              placeholder={placeholders?.proxyOverride ? uiText('options.generic_value', '%s: %s', translate('Default'), placeholders.proxyOverride.replace(/^https?:\/\//, '')) : ''}
+               onChange={({ target: { value } }) => setProxyOverride(value)}
+             />
+           </Field>
+diff --git a/src/react/AppStatus.tsx b/src/react/AppStatus.tsx
+index 7916d4e..4b8f53d 100644
+--- a/src/react/AppStatus.tsx
++++ b/src/react/AppStatus.tsx
+@@ -77,7 +77,7 @@ const AppStatusBase = ({
+                 ...(vanilla && isError ? { color: '#a0a0a0' } : {}),
+               }}
+             >
+-              {progress ? progress.label || status : status}
++              {progress ? translate(progress.label) || status : status}
+             </span>
+             <div style={{ display: 'inline-flex', gap: '1px', }} hidden={hideDots || isError || !!progress}>
+               {
+@@ -112,7 +112,7 @@ const AppStatusBase = ({
+                 {stalledSeconds !== undefined && <div className={styles.progressStall}>
+                   <span>No progress for {stalledSeconds} s</span>
+                   {/* reloads and joins again with the same connection options */}
+-                  <Button style={{ width: 70 }} onClick={() => (onReconnect ? onReconnect() : window.location.reload())}>Reconnect</Button>
++                  <Button style={{ minWidth: 70, width: 'auto' }} onClick={() => (onReconnect ? onReconnect() : window.location.reload())}>Reconnect</Button>
+                 </div>}
+               </div>}
+             </div>}
+diff --git a/src/react/Book.tsx b/src/react/Book.tsx
+index 0c53a22..b146f2e 100644
+--- a/src/react/Book.tsx
++++ b/src/react/Book.tsx
+@@ -6,6 +6,7 @@ import titleIcon from './book_icons/title.webp'
+ import styles from './Book.module.css'
+ import Button from './Button'
+ import MessageFormattedString from './MessageFormattedString'
++import { uiText } from '../uiLanguage'
+ 
+ export interface BookProps {
+   textPages: string[]
+@@ -279,7 +280,7 @@ const Book: React.FC<BookProps> = ({ textPages, editable, onSign, onEdit, onClos
+         >
+           {editable ? (
+             <div className={`${styles.titleContent}`} >
+-              <MessageFormattedString message="Enter Book Title: " />
++              <MessageFormattedString message={`${uiText('book.editTitle', 'Enter Book Title:')} `} />
+               <form onSubmit={(e) => {
+                 e.preventDefault()
+                 handleSign()
+@@ -292,15 +293,15 @@ const Book: React.FC<BookProps> = ({ textPages, editable, onSign, onEdit, onClos
+                 {/* for some reason this is needed to make Enter work on android chrome */}
+                 <button type='submit' style={{ visibility: 'hidden', height: 0, width: 0 }} />
+               </form>
+-              <MessageFormattedString message={`by ${author}`} />
++              <MessageFormattedString message={uiText('book.byAuthor', 'by %1$s', author)} />
+               <br />
+-              <MessageFormattedString message="Note! When you sign the book, it will no longer be editable." />
++              <MessageFormattedString message={uiText('book.finalizeWarning', 'Note! When you sign the book, it will no longer be editable.')} />
+             </div>
+           ) : (
+             <div className={`${styles.titleContent}`} >
+-              <MessageFormattedString message="Book Name Here" />
++              <MessageFormattedString message={translate('Book Name Here')} />
+               <br />
+-              <MessageFormattedString message="by: Author" />
++              <MessageFormattedString message={translate('by: Author')} />
+             </div>
+           )}
+         </div>
+diff --git a/src/react/Button.tsx b/src/react/Button.tsx
+index bc23342..ae4cad9 100644
+--- a/src/react/Button.tsx
++++ b/src/react/Button.tsx
+@@ -1,5 +1,6 @@
+ import classNames from 'classnames'
+-import { createContext, FC, Ref, useContext, useEffect, useRef } from 'react'
++import { createContext, FC, Ref, useContext, useLayoutEffect, useRef } from 'react'
++import { translateTextNodes, useUiLanguage } from '../uiLanguage'
+ import buttonCss from './button.module.css'
+ import SharedHudVars from './SharedHudVars'
+ import PixelartIcon from './PixelartIcon'
+@@ -32,23 +33,13 @@ const ButtonBase = (({ label, icon, children, inScreen, rootRef, type = 'button'
+   } as React.CSSProperties
+ 
+   const buttonRef = useRef<any>(null)
++  const uiLanguage = useUiLanguage()
+ 
+-  useEffect(() => {
+-    // replace all text childs with translated text
+-    // traverse dom
+-    const traverse = (node: HTMLElement) => {
+-      for (const child of node.childNodes) {
+-        if (child.nodeType === Node.TEXT_NODE) {
+-          if (child.textContent) {
+-            child.textContent = translate(child.textContent)
+-          }
+-        } else {
+-          traverse(child as HTMLElement)
+-        }
+-      }
+-    }
+-    traverse(buttonRef.current)
+-  }, [label, children, postLabel])
++  // (Orthros: its texts in the player's language before it is painted — no English shown first —, again when the language
++  // changes; a name it shows as it is, noTranslate, left alone: uiLanguage.ts)
++  useLayoutEffect(() => {
++    if (!noTranslate) translateTextNodes(buttonRef.current)
++  }, [label, children, postLabel, uiLanguage, noTranslate])
+ 
+   args.title = translate(args.title)
+ 
+diff --git a/src/react/CreateWorld.tsx b/src/react/CreateWorld.tsx
+index ed141eb..7d5b679 100644
+--- a/src/react/CreateWorld.tsx
++++ b/src/react/CreateWorld.tsx
+@@ -11,10 +11,19 @@ import SelectGameVersion from './SelectGameVersion'
+ import styles from './createWorld.module.css'
+ import { InputOption, showInputsModal, showOptionsModal } from './SelectOption'
+ import { withInjectableUi } from './extendableSystem'
++import { uiText } from '../uiLanguage'
+ 
+ // const worldTypes = ['default', 'flat', 'largeBiomes', 'amplified', 'customized', 'buffet', 'debug_all_block_states']
+ const worldTypes = ['default', 'flat', 'empty', 'nether', 'all_the_blocks']
+ const gameModes = ['survival', 'creative'/* , 'adventure', 'spectator' */]
++/** (Orthros) a world type's name: the game's where it has the type (Default, Superflat), else the client's in the player's language */
++const worldTypeName = (type: string) => ({
++  default: uiText('generator.minecraft.normal', 'Default'),
++  flat: uiText('generator.minecraft.flat', 'Superflat'),
++  empty: translate('Empty'),
++  nether: translate('Nether'),
++  all_the_blocks: translate('All the Blocks'),
++}[type] ?? type)
+ 
+ const JAVA_LONG_MIN = -0x80_00_00_00_00_00_00_00n
+ const JAVA_LONG_MAX = 0x7f_ff_ff_ff_ff_ff_ff_ffn
+@@ -92,15 +101,15 @@ const SeedField = ({ seed }: { seed: string }) => {
+         onChange={({ target: { value } }) => {
+           creatingWorldState.seed = value
+         }}
+-        placeholder='Seed (empty = random)'
++        placeholder={translate('Seed (empty = random)')}
+         spellCheck={false}
+         validateInput={() => (hashedButLooksNumeric ? { outline: '1px solid #e6c84c' } : undefined)}
+       />
+       {/* what the typed seed becomes (Java Edition parse): a word, or a number out of range, is hashed */}
+       {preview.kind !== 'empty' && (
+         <div className='muted' style={{ fontSize: 8, textAlign: 'center', lineHeight: 1.3, maxWidth: 280 }}>
+-          {preview.kind === 'numeric' && <>Java seed <span style={{ color: '#c6ffc6' }}>{preview.value}</span></>}
+-          {preview.kind === 'hashed' && <>Hashed → <span style={{ color: hashedButLooksNumeric ? '#ffe08a' : '#c6ffc6' }}>{preview.value}</span>{hashedButLooksNumeric && <> ({preview.why})</>}</>}
++          {preview.kind === 'numeric' && <>{translate('Java seed')} <span style={{ color: '#c6ffc6' }}>{preview.value}</span></>}
++          {preview.kind === 'hashed' && <>{translate('Hashed →')} <span style={{ color: hashedButLooksNumeric ? '#ffe08a' : '#c6ffc6' }}>{preview.value}</span>{hashedButLooksNumeric && <> ({translate(preview.why)})</>}</>}
+         </div>
+       )}
+     </div>
+@@ -137,7 +146,9 @@ const CreateWorldBase = ({ cancelClick, createClick, customizeClick, versions, d
+   existingWorldNames?: () => Promise<string[]>
+ }) => {
+   const [quota, setQuota] = useState('')
+-  const [moreOptions, setMoreOptions] = useState(false)
++  // (Orthros, the owner's layout: the game mode on this screen itself — its "More options..." always open, without the
++  // toggle, nor the fixed "Save Type: Java")
++  const moreOptions = true
+ 
+   const { title, type, version, gameMode, plugins, seed } = useSnapshot(creatingWorldState)
+   useEffect(() => {
+@@ -167,16 +178,15 @@ const CreateWorldBase = ({ cancelClick, createClick, customizeClick, versions, d
+         onChange={({ target: { value } }) => {
+           creatingWorldState.title = value
+         }}
+-        placeholder='World name'
++        placeholder={translate('World name')}
+       />
+       <button type='submit' style={{ visibility: 'hidden' }} />
+     </form>
+     <SeedField seed={seed} />
+-    <Button onClick={() => setMoreOptions(open => !open)}>{moreOptions ? 'Fewer options' : 'More options...'}</Button>
+     {moreOptions && (
+       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+-          <span className='muted' style={{ fontSize: 9 }}>Version</span>
++          <span className='muted' style={{ fontSize: 9 }}>{translate('Version')}</span>
+           <SelectGameVersion
+             versions={versions.map((obj) => { return { value: obj.version, label: obj.label } })}
+             selected={{ value: version || defaultVersion, label: version || defaultVersion }}
+@@ -194,10 +204,7 @@ const CreateWorldBase = ({ cancelClick, createClick, customizeClick, versions, d
+               creatingWorldState.gameMode = gameModes[index === gameModes.length - 1 ? 0 : index + 1]
+             }}
+           >
+-            Game Mode: {gameMode}
+-          </Button>
+-          <Button disabled>
+-            Save Type: Java
++            {uiText('options.generic_value', '%s: %s', uiText('selectWorld.gameMode', 'Game Mode'), uiText(`selectWorld.gameMode.${gameMode}`, gameMode))}
+           </Button>
+         </div>
+         {type === 'default' && <DatapackField />}
+@@ -208,7 +215,7 @@ const CreateWorldBase = ({ cancelClick, createClick, customizeClick, versions, d
+         const index = worldTypes.indexOf(type)
+         creatingWorldState.type = worldTypes[index === worldTypes.length - 1 ? 0 : index + 1]
+       }}
+-      >World Type: {type}
++      >{uiText('options.generic_value', '%s: %s', uiText('selectWorld.mapType', 'World Type'), worldTypeName(type))}
+       </Button>
+       {/* <Button onClick={() => customizeClick()} disabled>
+         Customize
+@@ -248,12 +255,12 @@ const CreateWorldBase = ({ cancelClick, createClick, customizeClick, versions, d
+       </Button>
+       <Button disabled={!title} onClick={createClick}>
+         <b>
+-          Create
++          {uiText('selectWorld.create', 'Create')}
+         </b>
+       </Button>
+     </div>
+-    <div className='muted' style={{ fontSize: 9 }}>Note: save important worlds in folders on your hard drive!</div>
+-    <div className='muted' style={{ fontSize: 9 }}>{quota}</div>
++    <div className='muted' style={{ fontSize: 9 }}>{translate('Note: save important worlds in folders on your hard drive!')}</div>
++    <div className='muted' style={{ fontSize: 9 }}>{translate(quota)}</div>
+   </Screen>
+ }
+ 
+diff --git a/src/react/MainMenu.tsx b/src/react/MainMenu.tsx
+index 616f16c..7d0968a 100644
+--- a/src/react/MainMenu.tsx
++++ b/src/react/MainMenu.tsx
+@@ -1,7 +1,10 @@
+ import React, { useEffect, useMemo } from 'react'
+ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { useSnapshot } from 'valtio'
++import languageIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/language.png'
+ import { haveDirectoryPicker } from '../utils'
++import { uiText } from '../uiLanguage'
++import { chooseGameLanguage } from '../gameLanguageChoice'
+ import { ConnectOptions } from '../connect'
+ import { miscUiState } from '../globalState'
+ import {
+@@ -160,7 +163,8 @@ const MainMenuBase = ({
+           {...connectToServerLongPress}
+           data-test-id='servers-screen-button'
+         >
+-          Connect to server
++          {/* (Orthros: the game's Multiplayer, in the player's language — uiLanguage.ts) */}
++          {uiText('menu.multiplayer', 'Multiplayer')}
+         </ButtonWithTooltip>
+         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+           <ButtonWithTooltip
+@@ -174,7 +178,7 @@ const MainMenuBase = ({
+               offset: -40
+             }}
+           >
+-            Singleplayer
++            {uiText('menu.singleplayer', 'Singleplayer')}
+           </ButtonWithTooltip>
+ 
+           <ButtonWithTooltip
+@@ -195,11 +199,23 @@ const MainMenuBase = ({
+             }}
+           />
+         </div>
+-        <Button
+-          onClick={optionsAction}
+-        >
+-          Options
+-        </Button>
++        {/* (Orthros: the game's Options... with its language button, the globe on its left, when the release has languages) */}
++        <div style={{ position: 'relative' }}>
++          {appConfig?.displayLanguageSelector && <Button
++            data-test-id='language-button'
++            title={uiText('options.language.title', 'Language')}
++            style={{ position: 'absolute', left: -24, width: 20 }}
++            onClick={() => { void chooseGameLanguage() }}
++          >
++            <img src={languageIcon} alt='' style={{ width: 15, height: 15, imageRendering: 'pixelated', verticalAlign: 'middle' }} />
++          </Button>}
++          <Button
++            data-test-id='options-button'
++            onClick={optionsAction}
++          >
++            {uiText('menu.options', 'Options...')}
++          </Button>
++        </div>
+         <div className={styles['menu-row']}>
+           <PauseLinkButtons />
+         </div>
+@@ -208,7 +224,7 @@ const MainMenuBase = ({
+ 
+       <div className={styles['bottom-info']}>
+         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+-          <span style={{ fontSize: 10, color: 'gray' }} title={versionTooltip || undefined} {...versionLongPress}>{builtAgo ?? versionText}</span>
++          <span style={{ fontSize: 10, color: 'gray' }} title={versionTooltip || undefined} {...versionLongPress}>{translate(builtAgo ?? versionText)}</span>
+           <span
+             title={`${versionTitle} (click to reload)`}
+             onClick={onVersionStatusClick}
+@@ -226,7 +242,7 @@ const MainMenuBase = ({
+               Prismarine Web Client
+             </span>
+ 
+-            {appConfig?.rightSideText} {versionStatus}
++            {appConfig?.rightSideText} {translate(versionStatus)}
+           </span>
+         </div>
+         <span className={styles['product-description']}>
+diff --git a/src/react/MainMenuRenderApp.tsx b/src/react/MainMenuRenderApp.tsx
+index cb3620c..e26c547 100644
+--- a/src/react/MainMenuRenderApp.tsx
++++ b/src/react/MainMenuRenderApp.tsx
+@@ -9,6 +9,7 @@ import { openFilePicker, copyFilesAsync, mkdirRecursive, removeFileRecursiveAsyn
+ import { pickWorldDirectory } from '../worldDrop/droppedWorld'
+ 
+ import { hadModsActivated } from '../clientMods'
++import { gameLanguageState } from '../gameLanguageState'
+ import MainMenu from './MainMenu'
+ import { withInjectableUi } from './extendableSystem'
+ import { knownNoLocalWorlds } from './SingleplayerProvider'
+@@ -80,8 +81,10 @@ const MainMenuRenderAppBase = () => {
+   const haveModals = useSnapshot(activeModalStack).length
+   const { gameLoaded, fsReady, appConfig, singleplayerAvailable } = useSnapshot(miscUiState)
+   const { state: hadModsActivatedState } = useSnapshot(hadModsActivated)
++  // (Orthros: shown once the player's language is known — uiLanguage.ts —, never in English first)
++  const { settled: languageSettled } = useSnapshot(gameLanguageState)
+ 
+-  const noDisplay = haveModals || gameLoaded || !fsReady || !hadModsActivatedState
++  const noDisplay = haveModals || gameLoaded || !fsReady || !hadModsActivatedState || !languageSettled
+ 
+   useEffect(() => {
+     if (noDisplay && fsReady) disableAnimation = true
+diff --git a/src/react/Screen.tsx b/src/react/Screen.tsx
+index 0ccd0fb..f698943 100644
+--- a/src/react/Screen.tsx
++++ b/src/react/Screen.tsx
+@@ -22,7 +22,8 @@ const ScreenBase = ({ title, children, backdrop = true, style, className = '', t
+       {backdrop === 'dirt' ? <ScreenDirtBg /> : backdrop ? <div className="backdrop" /> : null}
+       <div className={`fullscreen ${className}`} style={{ ...style }}>
+         <div className="screen-content" style={{ ...contentStyle, ...(titleMarginTop === undefined ? {} : { marginTop: titleMarginTop }) }}>
+-          <div className={`screen-title ${titleSelectable ? 'text-select' : ''}`}>{title}</div>
++          {/* (Orthros: a title given as text in the player's language — uiLanguage.ts) */}
++          <div className={`screen-title ${titleSelectable ? 'text-select' : ''}`}>{typeof title === 'string' ? translate(title) : title}</div>
+           {children}
+         </div>
+       </div>
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index 437d2d0..69ea14d 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -217,7 +217,7 @@ const ProxyButton = () => {
+     }}
+   >
+     <PixelartIcon iconName='cellular-signal-3' />
+-    <span className={styles.footerChipLabel}>{translate('Proxy')}:</span>
++    <span className={styles.footerChipLabel}>{translate('Proxy:')}</span>
+     <span className={styles.footerChipValue}>{current}</span>
+     {currentPing && <span className={styles.footerChipPing}>{currentPing}</span>}
+   </button>
+diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
+index 92edb3c..2d945e0 100644
+--- a/src/react/Singleplayer.tsx
++++ b/src/react/Singleplayer.tsx
+@@ -15,6 +15,7 @@ import { useIsSmallWidth } from './simpleHooks'
+ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
+ import { ScreenDirtBg } from './Screen'
++import { useUiLanguage } from '../uiLanguage'
+ 
+ export interface WorldProps {
+   name: string
+@@ -43,16 +44,18 @@ const GroupHeader = ({ name, count, expanded, onToggle }: { name: string, count:
+   >
+     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#bcbcbc' }}>
+       <span>{expanded ? '▼' : '▶'}</span>
+-      <span>{name}</span>
++      <span>{translate(name)}</span>
+       <span>({count})</span>
+     </div>
+   </div>
+ }
+ 
+ const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus, onInteraction, iconSrc, formattedTextOverride, worldNameRight, worldNameRightGrayed, afterTitleUi, elemRef, offline }: WorldProps & { ref?: React.Ref<HTMLDivElement> }) => {
++  const uiLanguage = useUiLanguage()
+   const timeRelativeFormatted = useMemo(() => {
+     if (!lastPlayed) return ''
+-    const formatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
++    // (Orthros: in the player's language — fr_fr: "il y a 3 jours")
++    const formatter = new Intl.RelativeTimeFormat(uiLanguage.replace('_', '-'), { numeric: 'auto' })
+     const diff = Date.now() - lastPlayed
+     const minutes = Math.floor(diff / 1000 / 60)
+     const hours = Math.floor(minutes / 60)
+@@ -62,7 +65,7 @@ const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus,
+     if (days > 0) return formatter.format(-days, 'day')
+     if (hours > 0) return formatter.format(-hours, 'hour')
+     return formatter.format(-minutes, 'minute')
+-  }, [lastPlayed])
++  }, [lastPlayed, uiLanguage])
+   const sizeFormatted = useMemo(() => {
+     if (!size) return ''
+     return filesize(size)
+@@ -91,7 +94,7 @@ const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus,
+           {offline ? (
+             <span style={{ color: 'red', display: 'flex', alignItems: 'center', gap: 4 }}>
+               <PixelartIcon iconName="signal-off" width={12} />
+-              Offline
++              {translate('Offline')}
+             </span>
+           ) : worldNameRight?.startsWith('ws') ? (
+             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+@@ -221,7 +224,7 @@ const SingleplayerBase = ({
+   return <div ref={containerRef} hidden={hidden}>
+     <ScreenDirtBg />
+     <div className={classNames('fullscreen', styles.root)}>
+-      <span className={classNames('screen-title', styles.title)}>{serversLayout ? 'Join Java Servers' : 'Select Saved World'}</span>
++      <span className={classNames('screen-title', styles.title)}>{translate(serversLayout ? 'Join Java Servers' : 'Select Saved World')}</span>
+       {searchRowChildrenOverride || <div style={{ display: 'flex', flexDirection: 'column' }}>
+         <Input autoFocus value={search} onChange={({ target: { value } }) => setSearch(value)} />
+       </div>}
+@@ -246,8 +249,8 @@ const SingleplayerBase = ({
+               // overflow: 'auto',
+             }}
+             >
+-              <span style={{ fontSize: 9, marginRight: 3 }}>Actions: </span> {Object.entries(providerActions).map(([label, action]) => (
+-                typeof action === 'function' ? <Button key={label} onClick={action} style={{ width: 100 }}>{label}</Button> : <Fragment key={label}>{action}</Fragment>
++              <span style={{ fontSize: 9, marginRight: 3 }}>{translate('Actions:')} </span> {Object.entries(providerActions).map(([label, action]) => (
++                typeof action === 'function' ? <Button key={label} onClick={action} style={{ minWidth: 100, width: 'auto' }}>{label}</Button> : <Fragment key={label}>{action}</Fragment>
+               ))}
+             </div>
+           }
+@@ -296,7 +299,7 @@ const SingleplayerBase = ({
+               : <div style={{
+                 fontSize: 10,
+                 color: error ? 'red' : 'lightgray',
+-              }}>{error || 'Loading (check #dev console if loading too long)...'}
++              }}>{error || translate('Loading (check #dev console if loading too long)...')}
+               </div>
+           }
+           {
+@@ -307,7 +310,7 @@ const SingleplayerBase = ({
+               textAlign: 'center',
+             }}
+             >
+-              {warning} {warningAction && <a onClick={warningAction}>{warningActionLabel}</a>}
++              {translate(warning)} {warningAction && <a onClick={warningAction}>{translate(warningActionLabel)}</a>}
+             </div>
+           }
+         </div>
+diff --git a/src/react/Slider.tsx b/src/react/Slider.tsx
+index b7e0709..09d5064 100644
+--- a/src/react/Slider.tsx
++++ b/src/react/Slider.tsx
+@@ -44,6 +44,8 @@ const SliderBase: React.FC<Props> = ({
+   label = translate(label)
+   disabledReason = translate(disabledReason)
+   valueDisplay = typeof valueDisplay === 'string' ? translate(valueDisplay) : valueDisplay
++  // (Orthros: its unit too — " blocks")
++  unit = translate(unit)
+ 
+   const [value, setValue] = useState(valueProp)
+   const getRatio = (v = value) => Math.max(Math.min((v - min) / (max - min), 1), 0)
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index cb814e5..5d636b2 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -20,6 +20,7 @@ import { useUsingTouch } from '../utilsApp'
+ import { PlayerModelViewer } from './PlayerModelViewer'
+ import { withMerchantTrades } from './merchant'
+ import { buildItemMapper, textureConfig, clearInventoryCaches, formatWindowTitle } from './sharedConnectorSetup'
++import { uiKeyText } from '../../uiLanguage'
+ 
+ export { clearInventoryCaches } from './sharedConnectorSetup'
+ 
+@@ -162,6 +163,7 @@ export const Inventory = () => {
+             connector={connector}
+             noPlaceholders={!inventoryPlaceholdersEnabled}
+             resolveEnchantmentName={(id) => (globalThis as any).loadedData?.enchantments?.[id]?.displayName}
++            translateText={uiKeyText}
+           >
+             <InventoryOverlay
+               type={inventoryType}
+diff --git a/src/react/serversList.module.css b/src/react/serversList.module.css
+index a61dd71..f5e6117 100644
+--- a/src/react/serversList.module.css
++++ b/src/react/serversList.module.css
+@@ -208,7 +208,8 @@
+ 
+ .connectButton {
+   flex-shrink: 0;
+-  width: 56px;
++  /* (at least as wide as before, wider for a longer label: French "Rejoindre") */
++  min-width: 56px;
+ }
+ 
+ .quickHint {
+@@ -397,7 +398,7 @@
+ 
+ .joinButton {
+   flex-shrink: 0;
+-  width: 44px;
++  min-width: 44px;
+ }
+ 
+ .serverActions {
+diff --git a/src/react/settings/SettingsControls.tsx b/src/react/settings/SettingsControls.tsx
+index 796cf45..b418fd8 100644
+--- a/src/react/settings/SettingsControls.tsx
++++ b/src/react/settings/SettingsControls.tsx
+@@ -188,7 +188,7 @@ export const SettingRow = ({ label, description, changed, onReset, cost, disable
+   >
+     <div className={styles.rowLabel}>
+       <span className={styles.rowLabelText} id={labelId}>{translate(label)}</span>
+-      {cost && <span className={`${styles.cost} ${styles[`cost_${cost.level}`]}`} title={cost.note}>{RENDERER_PERFORMANCE_LEVEL_LABELS[cost.level] ?? cost.level}</span>}
++      {cost && <span className={`${styles.cost} ${styles[`cost_${cost.level}`]}`} title={translate(cost.note)}>{translate(RENDERER_PERFORMANCE_LEVEL_LABELS[cost.level] ?? cost.level)}</span>}
+       {pendingReload && <button
+         type='button'
+         className={styles.pending}
+@@ -321,12 +321,13 @@ export const OptionRow = ({ item }: { item: OptionItem }) => {
+   const perfLevel = RENDERER_OPTIONS_META[item.option]?.performance ? rendererOptionPerformanceLevel(item.option as any, value) : undefined
+   const cost = perfLevel ? { level: perfLevel, note: RENDERER_OPTIONS_META[item.option]!.performance!.note } : undefined
+   const choices = useMemo(() => normalizeChoices(item.possibleValues ?? meta?.possibleValues), [item.option])
+-  const description = disabledReason ? `${getItemDescription(item) ?? ''}${getItemDescription(item) ? '\n' : ''}${translate(disabledReason)}` : getItemDescription(item)
++  const description = disabledReason ? `${translate(getItemDescription(item)) ?? ''}${getItemDescription(item) ? '\n' : ''}${translate(disabledReason)}` : getItemDescription(item)
+ 
+   let control: React.ReactNode
++  // (the choices' length as shown, in the player's language: "Toujours" does not fit where "Always" did)
+   const control_ = item.control ?? (
+     typeof value === 'boolean' && choices.length === 0 ? 'switch'
+-      : choices.length > 0 ? (choices.length <= 3 && choices.reduce((sum, [, label]) => sum + label.length, 0) <= 16 ? 'segmented' : 'picker')
++      : choices.length > 0 ? (choices.length <= 3 && choices.reduce((sum, [, label]) => sum + translate(label).length, 0) <= 16 ? 'segmented' : 'picker')
+         : typeof value === 'number' ? 'slider'
+           : 'picker'
+   )
+diff --git a/src/react/settings/SettingsScreen.tsx b/src/react/settings/SettingsScreen.tsx
+index db71392..05aeb00 100644
+--- a/src/react/settings/SettingsScreen.tsx
++++ b/src/react/settings/SettingsScreen.tsx
+@@ -47,8 +47,10 @@ const isAvailable = (item: SettingsItem) => !isCustomItem(item) || !item.availab
+ 
+ const searchText = (item: SettingsItem) => {
+   if (isSectionItem(item)) return ''
+-  if (isCustomItem(item)) return `${item.text} ${item.keywords ?? ''}`
+-  return `${getItemText(item)} ${getItemDescription(item) ?? ''} ${item.option} ${JSON.stringify(item.possibleValues ?? optionsMeta[item.option]?.possibleValues ?? '')}`
++  // (Orthros: found by what it shows in the player's language too — uiLanguage.ts)
++  if (isCustomItem(item)) return `${item.text} ${translate(item.text)} ${item.keywords ?? ''}`
++  const description = getItemDescription(item)
++  return `${getItemText(item)} ${translate(getItemText(item))} ${description ?? ''} ${translate(description) ?? ''} ${item.option} ${JSON.stringify(item.possibleValues ?? optionsMeta[item.option]?.possibleValues ?? '')}`
+ }
+ 
+ /** each setting key with the row the tabs define for it (first definition wins) */
+@@ -71,8 +73,9 @@ const allKeys = () => Object.keys(options).sort((a, b) => a.localeCompare(b))
+ 
+ const matchesSearch = (item: SettingsItem, words: string[]) => {
+   if (!isAvailable(item)) return false
+-  const text = searchText(item).toLowerCase()
+-  return text !== '' && words.every(word => text.includes(word))
++  // (accents aside: "luminosite" finds "Luminosité")
++  const text = searchText(item).toLowerCase().normalize('NFD').replaceAll(/\p{Diacritic}/gu, '')
++  return text !== '' && words.every(word => text.includes(word.normalize('NFD').replaceAll(/\p{Diacritic}/gu, '')))
+ }
+ 
+ interface Props {
+@@ -305,7 +308,7 @@ const SettingsScreenBase = ({ group = 'main', onClose, active = true }: Props) =
+               {info
+                 ? <>
+                   <span className={styles.infoTitle}>{info.label}</span>
+-                  {info.cost && <span className={styles.infoCost}> · {info.cost.note}</span>}
++                  {info.cost && <span className={styles.infoCost}> · {translate(info.cost.note)}</span>}
+                   {info.description && <span className={styles.infoText}>{info.description}</span>}
+                 </>
+                 : <span className={styles.infoHint}>{translate(isMobile() ? 'Tap a setting to see what it does.' : 'Point at a setting to see what it does. Type to search.')}</span>}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 7579f45..6257731 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -84,6 +84,7 @@ import { isPlayground, urlParams } from './playgroundIntegration'
+ import { withInjectableUi } from './react/extendableSystem'
+ import { hadReactUiRegistered } from './clientMods'
+ import { Inventory } from './react/inventory/Inventory'
++import { useUiLanguage } from './uiLanguage'
+ 
+ const isFirefox = ua.getBrowser().name === 'Firefox'
+ if (isFirefox) {
+@@ -232,6 +233,8 @@ const WidgetDisplay = ({ name, Component }) => {
+ 
+ const AppBase = () => {
+   const scale = useAppScale()
++  // (Orthros: the whole interface drawn again in another language — uiLanguage.ts —, nothing of it mounted again)
++  useUiLanguage()
+   return (
+     <UIProvider scale={scale}>
+       <div>
+diff --git a/src/uiLanguage.test.ts b/src/uiLanguage.test.ts
+new file mode 100644
+index 0000000..7bb5326
+--- /dev/null
++++ b/src/uiLanguage.test.ts
+@@ -0,0 +1,37 @@
++// Orthros: the interface's language layer (uiLanguage.ts) — a wrong rule there garbles every screen at once.
++import { expect, test } from 'vitest'
++import { current, gameLanguageState } from './gameLanguageState'
++import { formatText, translateUi, uiKeyText } from './uiLanguage'
++
++test('the client\'s texts in French: the game\'s where it has them, Orthros\' otherwise, English kept in English', () => {
++  // (in English nothing changes, the game's keys included)
++  expect(translateUi('Singleplayer')).toBe('Singleplayer')
++  current.locale = 'fr_fr'
++  current.texts = { 'menu.singleplayer': 'Solo', 'options.generic_value': '%s : %s', 'options.on': 'Oui', 'disconnect.lost': 'Connexion perdue', 'container.repair.cost': 'Coût : %1$s' }
++  gameLanguageState.locale = 'fr_fr'
++  try {
++    // (a game's text, its spaces kept; a text of the client's own; anything else as it is)
++    expect(translateUi(' Singleplayer ')).toBe(' Solo ')
++    expect(translateUi('Search settings')).toBe('Rechercher un réglage')
++    expect(translateUi('play.example.net')).toBe('play.example.net')
++    // (a known label and its value, a label alone with its colon; an unknown label left whole)
++    expect(translateUi('Resource Pack: On')).toBe('Pack de ressources : Oui')
++    expect(translateUi('Actions:')).toBe('Actions :')
++    // (a label whose French is the same word is known all the same: the French colon)
++    expect(translateUi('Proxy: 127.0.0.1:8080')).toBe('Proxy : 127.0.0.1:8080')
++    expect(translateUi('Proxy:')).toBe('Proxy :')
++    expect(translateUi('Kick reason: $& banned')).toBe('Kick reason: $& banned')
++    // (a status with a server's reason: the game's title, the reason as it came — $ patterns not read as such)
++    expect(translateUi('The Minecraft server kicked you. Kick reason: $1 is banned')).toBe('Connexion perdue\n$1 is banned')
++    // (once in French, a text stays as it is: a button translated twice shows the same)
++    expect(translateUi(translateUi('Search settings'))).toBe('Rechercher un réglage')
++    // (the inventory's texts: by key with arguments, by the client's English without one)
++    expect(uiKeyText('container.repair.cost', 'Enchantment Cost: %1$s', 7)).toBe('Coût : 7')
++    expect(uiKeyText('', 'Place an item to enchant')).toBe('Placez un objet à enchanter')
++  } finally {
++    current.locale = 'en_us'
++    current.texts = null
++    gameLanguageState.locale = 'en_us'
++  }
++  expect(formatText('%2$s %% %1$s %s', ['a', 'b'])).toBe('b % a a')
++})
+diff --git a/src/uiLanguage.ts b/src/uiLanguage.ts
+new file mode 100644
+index 0000000..8a4fa86
+--- /dev/null
++++ b/src/uiLanguage.ts
+@@ -0,0 +1,98 @@
++// Orthros: the client's own interface in the player's language — its screens, buttons, settings and messages, whose
++// texts are English in its sources and handed to the language layer the client provides for them (window.translateText:
++// translate(), its Button, Slider, SelectOption, Notification and loading screen call it). Each text is shown:
++// - as the game's own text where Minecraft: Java Edition has one for the same button or label (Singleplayer →
++//   menu.singleplayer, Done → gui.done, Render Distance → options.renderDistance: uiLanguageTexts.ts GAME_TEXTS), in the
++//   game's language gameLanguage.ts loaded (Mojang's fr_fr) — the game's words and spelling;
++// - otherwise, a text only this client has (its settings screen, its server list), as Orthros' translation of it into the
++//   player's language when Orthros has one (uiLanguageTexts.ts ORTHROS_TEXTS: French);
++// - a text made of parts (a status with a server's reason, a label and its value) by the rules of uiLanguageTexts.ts.
++// In English the client's texts stay as they are (the few places that show the game's text whatever the language call
++// uiText with its key: the title screen, the world creation, books).
++// The interface is drawn again when the language changes (gameLanguageState: reactUi.tsx, Button), and its first
++// screen waits for the language to be known (MainMenuRenderApp), so that no English shows before it.
++import { useSnapshot } from 'valtio'
++import { gameLanguageState, gameText } from './gameLanguageState'
++import { GAME_TEXTS, ORTHROS_TEXTS, TEXT_RULES, type TextRuleTools } from './uiLanguageTexts'
++
++/** `template` with `args` in place, as the game formats its texts (Java's String.format): %s in turn, %1$s by position, %% a percent sign. */
++export const formatText = (template: string, args: readonly unknown[] = []) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?([%sd])/g, (_, position: string | undefined, kind: string) => {
++    if (kind === '%') return '%'
++    const value = args[position ? Number(position) - 1 : next++]
++    return value === undefined || value === null ? '' : String(value)
++  })
++}
++
++/** The game's text `key` in the player's language, `args` in place (`english`: the game's English text of it, used when no table has it). */
++export const uiText = (key: string, english: string, ...args: unknown[]) => formatText(gameText(key, english), args)
++
++/**
++ * A text by the game's key when it has one, else by the client's English (`key` ''), `args` in place: what the inventory
++ * library asks for its texts (its InventoryProvider's translateText).
++ */
++export const uiKeyText = (key: string, english: string, ...args: unknown[]) => (key ? uiText(key, english, ...args) : formatText(translateUi(english), args))
++
++/** Orthros' own texts in the player's language, none in English (or a language Orthros has none of). */
++const ownTexts = (): Record<string, string> | undefined => ORTHROS_TEXTS[gameLanguageState.locale.split('_')[0]]
++
++const tools: TextRuleTools = {
++  text: uiText,
++  ui: (text: string) => translateUi(text),
++  known: (text: string) => GAME_TEXTS[text] !== undefined || ownTexts()?.[text] !== undefined,
++  get own () { return ownTexts() !== undefined },
++}
++
++/**
++ * A whole text (no surrounding spaces) in the player's language, undefined when it stays as it is — any text in English:
++ * the client's English stays the client's (its layout is made for it).
++ */
++const translateWhole = (text: string): string | undefined => {
++  if (gameLanguageState.locale === 'en_us') return undefined
++  const game = GAME_TEXTS[text]
++  if (game !== undefined) return uiText(game, text)
++  const own = ownTexts()?.[text]
++  if (own !== undefined) return own
++  for (const [pattern, rule] of TEXT_RULES) {
++    const match = pattern.exec(text)
++    if (!match) continue
++    const shown = rule(match, tools)
++    if (shown !== undefined) return shown
++  }
++  return undefined
++}
++
++/** A text of the client's interface in the player's language (the client's window.translateText); anything else as it is. */
++export const translateUi = <T>(text: T): T => {
++  if (typeof text !== 'string') return text
++  const whole = text.trim()
++  if (!whole || whole.length > 400) return text
++  const shown = translateWhole(whole)
++  return (shown === undefined || shown === whole ? text : text.replace(whole, () => shown)) as T
++}
++Object.assign(globalThis, { translateText: translateUi })
++
++/** The interface's language (a locale): a component calling it is drawn again when it changes. */
++export const useUiLanguage = () => useSnapshot(gameLanguageState).locale
++
++const shownTexts = new WeakMap<Text, { source: string, shown: string }>()
++/**
++ * The texts under `root` (a button's) in the player's language, each from its own English — kept beside it, so that a
++ * change of language translates it again, and a text React changed since is taken as the new one.
++ */
++export const translateTextNodes = (root: Node | null | undefined) => {
++  if (!root) return
++  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
++  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
++    const known = shownTexts.get(node)
++    const source = known && node.data === known.shown ? known.source : node.data
++    const shown = translateUi(source)
++    shownTexts.set(node, { source, shown })
++    if (node.data !== shown) node.data = shown
++  }
++}
++
++// (the first screen shown at the latest 5 s after the page, the language known or not — a page whose configuration
++// never came, a stalled request: the client's English rather than nothing)
++setTimeout(() => { gameLanguageState.settled = true }, 5000)
+diff --git a/src/uiLanguageTexts.ts b/src/uiLanguageTexts.ts
+new file mode 100644
+index 0000000..223b98a
+--- /dev/null
++++ b/src/uiLanguageTexts.ts
+@@ -0,0 +1,669 @@
++// Orthros: the texts of the client's interface in other languages than its English (uiLanguage.ts reads them).
++// GAME_TEXTS: a text of the client that is a text of the game (the same button, label or title in Minecraft: Java Edition)
++// → the game's key, shown in the game's language from its own language file. ORTHROS_TEXTS: Orthros' translations of the
++// texts only this client has (its settings screen, server list, world creation, messages), by language — French, written
++// as the game's French writes (vous, a space before : ! ?, the game's words for its things). TEXT_RULES: texts made of
++// parts. A text in none of them stays in English.
++// Kept in English on purpose: the texts client-patch.js finds elements by (the server list's and the pause screen's join
++// links, by their titles: "Copy a link that opens this server…", "Display QR for the Join Link") — hidden, never read.
++
++/**
++ * What a rule has to put a text together: the game's texts, the interface's, whether a text is one of the tables' (also
++ * when its translation is the same word: Proxy, Version, Audio), whether Orthros has texts in this language.
++ */
++export type TextRuleTools = {
++  text: (key: string, english: string, ...args: unknown[]) => string
++  ui: (text: string) => string
++  known: (text: string) => boolean
++  own: boolean
++}
++
++/** The client's English → the game's key of the same text. */
++export const GAME_TEXTS: Record<string, string> = {
++  // the title screen, the pause screen, everywhere
++  Singleplayer: 'menu.singleplayer',
++  Multiplayer: 'menu.multiplayer',
++  'Connect to server': 'menu.multiplayer',
++  'Join Java Servers': 'multiplayer.title',
++  'Play Multiplayer': 'multiplayer.title',
++  'Options...': 'menu.options',
++  'Back to Game': 'menu.returnToGame',
++  'Game Menu': 'menu.game',
++  'Game Paused': 'menu.paused',
++  'Save and Quit to Title': 'menu.returnToMenu',
++  Disconnect: 'menu.disconnect',
++  'Open to LAN': 'menu.shareToLan',
++  Advancements: 'gui.advancements',
++  Statistics: 'gui.stats',
++  'Report Bugs': 'menu.reportBugs',
++  'Give Feedback': 'menu.sendFeedback',
++  'Player Reporting': 'menu.playerReporting',
++  'Quit Game': 'menu.quit',
++  Done: 'gui.done',
++  Cancel: 'gui.cancel',
++  Back: 'gui.back',
++  Yes: 'gui.yes',
++  No: 'gui.no',
++  OK: 'gui.ok',
++  Ok: 'gui.ok',
++  Continue: 'gui.continue',
++  Proceed: 'gui.proceed',
++  Close: 'mco.selectServer.close',
++  'Back to Title Screen': 'gui.toTitle',
++  'Back to Server List': 'gui.toMenu',
++  'Title Screen': 'deathScreen.titleScreen',
++  Respawn: 'deathScreen.respawn',
++  'You Died!': 'deathScreen.title',
++  Settings: 'options.title',
++  Language: 'options.language.title',
++  'Language...': 'options.language',
++  // the server list
++  Join: 'selectServer.select',
++  Connect: 'selectServer.select',
++  'Join Server': 'selectServer.select',
++  'Direct Connection': 'selectServer.direct',
++  'Add Server': 'selectServer.add',
++  Refresh: 'selectServer.refresh',
++  Remove: 'selectServer.delete',
++  Delete: 'selectWorld.delete',
++  Edit: 'selectWorld.edit',
++  'Add a Server': 'manageServer.add.title',
++  'Edit Server': 'manageServer.edit.title',
++  'Edit Server Info': 'manageServer.edit.title',
++  'Server Name': 'addServer.enterName',
++  Address: 'addServer.enterIp',
++  'Server Address': 'addServer.enterIp',
++  Online: 'multiplayer.status.online',
++  'Pinging...': 'multiplayer.status.pinging',
++  "Can't connect to server": 'multiplayer.status.cannot_connect',
++  // worlds
++  'Select Saved World': 'selectWorld.title',
++  'Select World': 'selectWorld.title',
++  'Load World': 'selectWorld.select',
++  'Play Selected World': 'selectWorld.select',
++  'Create New World': 'selectWorld.create',
++  'Create world': 'selectWorld.create',
++  'Create World': 'selectWorld.create',
++  'World name': 'selectWorld.enterName',
++  'World Name': 'selectWorld.enterName',
++  'Game Mode': 'selectWorld.gameMode',
++  'World Type': 'selectWorld.mapType',
++  'Are you sure you want to delete this world?': 'selectWorld.deleteQuestion',
++  'Loading (check #dev console if loading too long)...': 'selectWorld.loading_list',
++  'Saving world': 'menu.savingLevel',
++  'Saving chunks': 'menu.savingChunks',
++  // loading and leaving
++  'Connecting to the server': 'connect.connecting',
++  'Connecting to server': 'connect.connecting',
++  'Connecting to the server...': 'connect.connecting',
++  'Logging in': 'connect.authorizing',
++  'Joining the world': 'connect.joining',
++  'Loading chunks': 'multiplayer.downloadingTerrain',
++  'Loading terrain...': 'multiplayer.downloadingTerrain',
++  'Downloading server resource pack': 'multiplayer.applyingPack',
++  'Connection Lost': 'disconnect.lost',
++  'Timed out': 'disconnect.timeout',
++  'End of stream': 'disconnect.endOfStream',
++  // the settings: the game's options of the same name
++  'Render Distance': 'options.renderDistance',
++  'Field of View': 'options.fov',
++  FOV: 'options.fov',
++  Sensitivity: 'options.sensitivity',
++  'GUI Scale': 'options.guiScale',
++  'Master Volume': 'soundCategory.master',
++  'Auto Jump': 'options.autoJump',
++  'Auto-Jump': 'options.autoJump',
++  Graphics: 'options.graphics',
++  Controls: 'controls.title',
++  Keybindings: 'controls.keybinds.title',
++  'Key Binds': 'controls.keybinds.title',
++  'Skin Customization': 'options.skinCustomisation.title',
++  'Main Hand': 'options.mainHand',
++  Left: 'options.mainHand.left',
++  Right: 'options.mainHand.right',
++  'Frame Limit': 'options.framerateLimit',
++  'Max Framerate': 'options.framerateLimit',
++  Unlimited: 'options.framerateLimit.max',
++  Brightness: 'options.gamma',
++  Moody: 'options.gamma.min',
++  Bright: 'options.gamma.max',
++  Clouds: 'options.renderClouds',
++  'View Bobbing': 'options.viewBobbing',
++  'Damage Tilt': 'options.damageTiltStrength',
++  'The amount of camera shake caused by being hurt.': 'options.damageTiltStrength.tooltip',
++  'FOV Effects': 'options.fovEffectScale',
++  'Attack Indicator': 'options.attackIndicator',
++  Crosshair: 'options.attack.crosshair',
++  Hotbar: 'options.attack.hotbar',
++  'Chat Width': 'options.chat.width',
++  'Chat Opacity': 'options.chat.opacity',
++  'Raw Input': 'options.rawMouseInput',
++  'Invert Mouse X': 'options.invertMouseX',
++  'Invert Mouse Y': 'options.invertMouseY',
++  'Scroll Sensitivity': 'options.mouseWheelSensitivity',
++  'Discrete Scrolling': 'options.discrete_mouse_scroll',
++  Hold: 'options.key.hold',
++  Toggle: 'options.key.toggle',
++  'Sprint Window': 'options.sprintWindow',
++  Fullscreen: 'options.fullscreen',
++  'Server Resource Packs': 'manageServer.resourcePack',
++  Prompt: 'manageServer.resourcePack.prompt',
++  ON: 'options.on',
++  OFF: 'options.off',
++  'Music & Sounds': 'options.sounds.title',
++  'Closed Captions': 'options.showSubtitles',
++  // the inventory, books and signs
++  Inventory: 'container.inventory',
++  Sign: 'book.signButton',
++  'Sign and Save': 'book.finalizeButton',
++  'Sign and Close': 'book.finalizeButton',
++  'Enter Book Title:': 'book.editTitle',
++  'Note! When you sign the book, it will no longer be editable.': 'book.finalizeWarning',
++  'Edit Sign Message': 'sign.edit',
++  'Copy to Clipboard': 'chat.copy',
++}
++
++/** Orthros' translations of the client's own texts, by language. */
++export const ORTHROS_TEXTS: Record<string, Record<string, string>> = {
++  fr: {
++    // ------------------------------------------------ title screen, everywhere
++    Credits: 'Crédits',
++    '(offline)': '(hors ligne)',
++    '(reloading)': '(rechargement)',
++    '(force reloading, wait)': '(rechargement forcé, patientez)',
++    'Minecraft Open Source JS Edition': 'Minecraft Open Source JS Edition',
++    'Click to capture mouse': 'Cliquez pour capturer la souris',
++    Previous: 'Précédent',
++    Next: 'Suivant',
++    Apply: 'Appliquer',
++    Enable: 'Activer',
++    Disable: 'Désactiver',
++    Uninstall: 'Désinstaller',
++    Confirm: 'Confirmer',
++    Save: 'Enregistrer',
++    Add: 'Ajouter',
++    Export: 'Exporter',
++    Import: 'Importer',
++    Open: 'Ouvrir',
++    'Open...': 'Ouvrir...',
++    'Edit...': 'Modifier...',
++    'Change...': 'Changer...',
++    'Manage...': 'Gérer...',
++    'Install...': 'Installer...',
++    'Show...': 'Afficher...',
++    'Setup...': 'Configurer...',
++    'Reset...': 'Réinitialiser...',
++    'Remove...': 'Supprimer...',
++    Reload: 'Recharger',
++    Reconnect: 'Se reconnecter',
++    Auto: 'Auto',
++    Always: 'Toujours',
++    Never: 'Jamais',
++    Default: 'Par défaut',
++    None: 'Aucun',
++    none: 'aucun',
++    On: 'Oui',
++    Off: 'Non',
++    NO: 'Non',
++    Classic: 'Classique',
++    Modern: 'Moderne',
++    Buttons: 'Boutons',
++    Basic: 'Basique',
++    Advanced: 'Avancé',
++    Smooth: 'Fluide',
++    Soft: 'Douces',
++    Maximum: 'Maximum',
++    Blue: 'Bleu',
++    Local: 'Local',
++    Cookies: 'Cookies',
++    Offline: 'Hors ligne',
++    'Offline or not found': 'Hors ligne ou introuvable',
++    'Checking...': 'Vérification...',
++    Proxy: 'Proxy',
++    Proxies: 'Proxys',
++    Username: 'Pseudo',
++    Version: 'Version',
++    Account: 'Compte',
++    Microsoft: 'Microsoft',
++    // ------------------------------------------------ the server list
++    'Your Servers': 'Vos serveurs',
++    Featured: 'En vedette',
++    'Provided Servers': 'Serveurs proposés',
++    'Servers you join or add appear here.': 'Les serveurs que vous rejoignez ou ajoutez apparaissent ici.',
++    'Loading servers...': 'Chargement des serveurs...',
++    'Server address, e.g. play.example.net': 'Adresse du serveur, par ex. play.exemple.net',
++    'A version after the address picks it: play.example.net:1.20.4': "Une version après l'adresse la choisit : play.exemple.net:1.20.4",
++    'Add the server to your list after joining': "Ajouter le serveur à votre liste après l'avoir rejoint",
++    'Copy Join Link': 'Copier le lien',
++    'Shift+↑↓ to reorder': 'Maj+↑↓ pour réordonner',
++    'Auto-select (fastest)': 'Automatique (le plus rapide)',
++    'Manage proxies...': 'Gérer les proxys...',
++    'Connection proxy': 'Proxy de connexion',
++    'Proxy: the server that connects you to Java servers from the browser. Websocket (ws://) servers do not need one.': "Proxy : le serveur qui vous connecte aux serveurs Java depuis le navigateur. Les serveurs WebSocket (ws://) n'en ont pas besoin.",
++    'Pings the proxies and uses the fastest one': 'Teste les proxys et utilise le plus rapide',
++    'Add your own proxy or remove one': 'Ajouter votre propre proxy ou en retirer un',
++    'Microsoft accounts': 'Comptes Microsoft',
++    'Signed in Microsoft accounts': 'Comptes Microsoft connectés',
++    'Name used on offline (cracked) servers. Servers with Microsoft login use your account name.': 'Nom utilisé sur les serveurs hors ligne. Les serveurs avec connexion Microsoft utilisent le nom de votre compte.',
++    'No Microsoft accounts signed in. You sign in when joining a server that needs it, or with Account in the Advanced options of a server.': "Aucun compte Microsoft connecté. Vous vous connectez en rejoignant un serveur qui le demande, ou avec Compte dans les options avancées d'un serveur.",
++    'Failed to copy the join link': 'Impossible de copier le lien',
++    'Enter username': 'Entrez votre pseudo',
++    'Websocket server: connects directly, no proxy needed': 'Serveur WebSocket : connexion directe, sans proxy',
++    'Java server address. Add :port if it is not 25565': "Adresse d'un serveur Java. Ajoutez :port s'il n'est pas 25565",
++    'Defaults to the address': "Par défaut, l'adresse",
++    'The Microsoft account name is used': 'Le nom du compte Microsoft est utilisé',
++    'version, proxy, account': 'version, proxy, compte',
++    'Not a supported version, the closest one is used': "Version non prise en charge : la plus proche est utilisée",
++    'Empty: detected from the server': 'Vide : détectée auprès du serveur',
++    'Auto-detect': 'Détection automatique',
++    'Not needed for websocket servers': 'Inutile pour les serveurs WebSocket',
++    'Offline (username only)': 'Hors ligne (pseudo seulement)',
++    'Sign in with Microsoft...': 'Se connecter avec Microsoft...',
++    'Proxy URL': 'Adresse du proxy',
++    'Add Proxy': 'Ajouter un proxy',
++    'No proxies added': 'Aucun proxy ajouté',
++    'Auto-select picks the fastest working proxy from this list when connecting': 'Le choix automatique prend le proxy le plus rapide de cette liste à la connexion',
++    // ------------------------------------------------ worlds
++    'IndexedDB Memory Worlds': 'Mondes de ce navigateur',
++    'Actions:': 'Actions :',
++    'Remove broken worlds': 'Supprimer les mondes endommagés',
++    'Select export type': "Type d'exportation",
++    'Select folder (recommended)': 'Choisir un dossier (recommandé)',
++    'Download ZIP file': 'Télécharger un fichier ZIP',
++    'Are you sure you want to delete current world': 'Voulez-vous vraiment supprimer ce monde ?',
++    'Seed (empty = random)': 'Graine (vide : aléatoire)',
++    'Java seed': 'Graine Java',
++    'Hashed →': 'Hachée →',
++    'outside a Java long (±2⁶³−1), so Java hashes it like a word': "hors d'un long Java (±2⁶³−1) : Java la hache comme un mot",
++    'word seed → Java String.hashCode()': 'graine en mots → String.hashCode() de Java',
++    'Java does not trim: leading/trailing spaces make this a word seed': 'Java ne retire pas les espaces : au début ou à la fin, ils en font une graine en mots',
++    'commas/spaces are not digits, so this is hashed (not the number)': "virgules et espaces ne sont pas des chiffres : elle est hachée (ce n'est pas le nombre)",
++    'a leading + is not a Java long, so this is hashed': "un + au début n'est pas un long Java : elle est hachée",
++    'decimals / scientific notation are hashed, not parsed as a number': 'décimales et notation scientifique sont hachées, pas lues comme un nombre',
++    'Additional worldgen datapack': 'Datapack de génération supplémentaire',
++    'Use Mods (': 'Mods (',
++    'Select server plugins from mods to install:': 'Plugins de serveur à installer, parmi les mods :',
++    'Note: save important worlds in folders on your hard drive!': 'Remarque : gardez vos mondes importants dans des dossiers de votre disque !',
++    // (the private worlds on Orthros' server: orthrosWorlds.ts — the game's own texts by their keys there)
++    'Your worlds (Orthros)': 'Vos mondes (Orthros)',
++    'In this browser': 'Dans ce navigateur',
++    'Minecraft %s · kept with your Orthros account': 'Minecraft %s · gardés avec votre compte Orthros',
++    'Too many worlds are being played on Orthros right now: try again in a few minutes, or play in this browser.': 'Trop de mondes sont en cours de jeu sur Orthros : réessayez dans quelques minutes, ou jouez dans ce navigateur.',
++    "Orthros' server is short of memory right now: try again in a few minutes, or play in this browser.": "Le serveur d'Orthros manque de mémoire en ce moment : réessayez dans quelques minutes, ou jouez dans ce navigateur.",
++    "The world's server could not start.": "Le serveur du monde n'a pas pu démarrer.",
++    "Orthros' worlds cannot be reached right now: play in this browser meanwhile.": "Les mondes d'Orthros sont injoignables en ce moment : jouez dans ce navigateur en attendant.",
++    'Your account keeps as many worlds as it may: delete one first.': "Votre compte garde déjà autant de mondes qu'il peut : supprimez-en un d'abord.",
++    'Your worlds fill the space of your account: delete one first.': "Vos mondes remplissent la place de votre compte : supprimez-en un d'abord.",
++    'Choose your name on the Orthros page first.': "Choisissez d'abord votre pseudo sur la page d'Orthros.",
++    'This world name cannot be used: at most 64 characters, no control characters.': 'Ce nom de monde ne convient pas : 64 caractères au plus, sans caractère de contrôle.',
++    'Too many tries: wait a moment.': "Trop d'essais : attendez un instant.",
++    'Sign in to Orthros to keep your worlds there.': 'Connectez-vous à Orthros pour y garder vos mondes.',
++    'Customize world': 'Personnaliser le monde',
++    'Empty': 'Vide',
++    'Nether': 'Nether',
++    'All the Blocks': 'Tous les blocs',
++    // ------------------------------------------------ loading screens, messages
++    'Starting local server': 'Démarrage du serveur local',
++    'Downloading world generator': 'Téléchargement du générateur de monde',
++    'Preparing world generator': 'Préparation du générateur de monde',
++    'Warming up world generator': 'Mise en route du générateur de monde',
++    'Generating spawn terrain': "Génération de la zone d'apparition",
++    'Starting renderer': "Démarrage de l'affichage",
++    'Loading game data': 'Chargement des données du jeu',
++    'Finding the best proxy': 'Recherche du meilleur proxy',
++    'Selecting best proxy...': 'Recherche du meilleur proxy...',
++    'Checking the server': 'Interrogation du serveur',
++    'Preparing textures': 'Préparation des textures',
++    'Signing in': 'Connexion au compte',
++    'Receiving server data': 'Réception des données du serveur',
++    'Installing server resource pack': 'Installation du pack de ressources du serveur',
++    'Reading resource pack blockstates and models': 'Lecture des états de blocs et des modèles du pack de ressources',
++    'Generating atlas textures': 'Génération des textures',
++    'Authentication successful. Logging in to server': 'Authentification réussie. Connexion au serveur',
++    'Reset App (recommended)': "Réinitialiser l'application (recommandé)",
++    'Use VPN bypass proxy': 'Utiliser le proxy de contournement VPN',
++    Authenticate: "S'authentifier",
++    'Connection with proxy server lost': 'Connexion au proxy perdue',
++    'Failed to load app config.json': 'Impossible de charger config.json',
++    'Uninstalling texturepack': 'Désinstallation du pack de ressources',
++    'Copying files': 'Copie des fichiers',
++    'Resource pack installed & enabled': 'Pack de ressources installé et activé',
++    'Reloading textures...': 'Rechargement des textures...',
++    'World is open for friends': 'Le monde est ouvert à vos amis',
++    'Suggestion': 'Suggestion',
++    'Save the world to keep your progress!': 'Sauvegardez le monde pour garder votre progression !',
++    'Load it to keep your progress!': 'Chargez-le pour garder votre progression !',
++    'Saving to the world folder': 'Sauvegarde dans le dossier du monde',
++    'On an interval, on /save and when you leave': 'Régulièrement, à /save et quand vous quittez',
++    'Opening, wait...': 'Ouverture, patientez...',
++    'Stop Sharing': 'Arrêter le partage',
++    'Join Voice Chat': 'Rejoindre le chat vocal',
++    'Leave Voice Chat': 'Quitter le chat vocal',
++    'Joining…': 'Connexion…',
++    'Voice Chat': 'Chat vocal',
++    // (beside Reconnect in a half-width button of the pause screen: "Signaler un problème" is wider than it)
++    'Report Problem': 'Signaler un bug',
++    'Report client issue': 'Signaler un problème du client',
++    // ------------------------------------------------ the inventory library's own texts (minecraft-inventory)
++    'No enchantment available': 'Aucun enchantement disponible',
++    'Place an item to enchant': 'Placez un objet à enchanter',
++    'Place Lapis Lazuli in the slot': 'Placez du lapis-lazuli dans la case',
++    'Show all items': 'Afficher tous les objets',
++    'Show favorites (F to toggle)': 'Afficher les favoris (F pour basculer)',
++    'Recipes for': 'Recettes de',
++    'Usages of': 'Utilisations de',
++    Book: 'Livre',
++    'Book Name Here': 'Titre du livre',
++    'by: Author': 'par : auteur',
++    // ------------------------------------------------ settings: its frame
++    Quick: 'Rapide',
++    Content: 'Contenu',
++    Interface: 'Interface',
++    Audio: 'Audio',
++    VR: 'VR',
++    Other: 'Autres',
++    'Reset Changed Settings': 'Réinitialiser les réglages modifiés',
++    'Pick which of these go back to their defaults.': 'Choisissez ceux qui reviennent à leur valeur par défaut.',
++    'Clear search': 'Effacer la recherche',
++    'Nothing found': 'Aucun résultat',
++    'All settings are at their defaults': 'Tous les réglages sont à leur valeur par défaut',
++    'Hide advanced settings': 'Masquer les réglages avancés',
++    'Show advanced settings': 'Afficher les réglages avancés',
++    'Back to the tabs': 'Retour aux onglets',
++    'Close all and return to the game': 'Tout fermer et reprendre la partie',
++    'Changed settings': 'Réglages modifiés',
++    'Filter keybindings': 'Filtrer les touches',
++    'Search settings': 'Rechercher un réglage',
++    'Settings sections': 'Sections des réglages',
++    'Tap a setting to see what it does.': 'Touchez un réglage pour voir à quoi il sert.',
++    'Point at a setting to see what it does. Type to search.': 'Pointez un réglage pour voir à quoi il sert. Tapez pour rechercher.',
++    'Applies after reloading the page. Click to reload now': 'Appliqué après le rechargement de la page. Cliquez pour recharger maintenant',
++    'Changed. Click to reset to default': 'Modifié. Cliquez pour revenir à la valeur par défaut',
++    'Reset to default': 'Valeur par défaut',
++    'Changed from default': 'Modifié',
++    'Locked by the server or the page link': 'Bloqué par le serveur ou le lien de la page',
++    'Cannot be changed during the game': 'Ne peut pas être changé pendant la partie',
++    'Use right stick left/right to change value': 'Stick droit gauche/droite pour changer la valeur',
++    'This setting requires a reload to take effect': 'Ce réglage demande un rechargement pour prendre effet',
++    'Select value': 'Choisir la valeur',
++    'Apply with': 'Appliquer avec',
++    'Reload chunks': 'Recharger les chunks',
++    'Reconnect immediately (reload page)': 'Se reconnecter tout de suite (recharger la page)',
++    'Apply later without reload': 'Appliquer plus tard sans recharger',
++    Free: 'Gratuit',
++    Light: 'Léger',
++    Moderate: 'Modéré',
++    Heavy: 'Lourd',
++    // (what the graphics options cost: the renderer's notes)
++    'Plants move in the vertex shader.': 'Les plantes bougent dans le shader des sommets.',
++    'Normal +0.3 ms GPU, soft +3 ms (16 lookups per pixel instead of 4). The shadow map is redrawn about 5 times a second.': 'Normales +0,3 ms pour la carte graphique, douces +3 ms (16 lectures par pixel au lieu de 4). La carte des ombres est redessinée environ 5 fois par seconde.',
++    'One full-screen pass: +0.3 ms at 1080p, about +3 ms at 4K. Slightly softens textures.': "Une passe sur tout l'écran : +0,3 ms en 1080p, environ +3 ms en 4K. Rend les textures un peu plus floues.",
++    'About 8 extra passes: +0.5 ms at 1080p, about +4 ms at 4K.': 'Environ 8 passes en plus : +0,5 ms en 1080p, environ +4 ms en 4K.',
++    'A few shader operations per block pixel.': 'Quelques opérations de shader par pixel de bloc.',
++    'Free while the sun is off screen, up to +2 ms with the sun in view.': "Gratuit tant que le soleil est hors de l'écran, jusqu'à +2 ms avec le soleil en vue.",
++    'Darkens the screen edges.': "Assombrit les bords de l'écran.",
++    '+0.2 ms while turning at 1080p, about +3 ms at 4K. Free while standing still.': "+0,2 ms en tournant en 1080p, environ +3 ms en 4K. Gratuit à l'arrêt.",
++    'Farther is blurrier, and soft shadows get much slower with it (128 blocks: +12 ms).': 'Plus loin est plus flou, et les ombres douces deviennent bien plus lentes (128 blocs : +12 ms).',
++    'Done in the block shaders, like the chunk fade.': 'Fait dans les shaders des blocs, comme le fondu des chunks.',
++    'One texture read per vertex while on.': 'Une lecture de texture par sommet quand il est actif.',
++    'GPU work grows with the pixel count.': 'Le travail de la carte graphique croît avec le nombre de pixels.',
++    'Only changes how block faces are shaded.': "Change seulement l'ombrage des faces des blocs.",
++    // (the visual presets)
++    'All visual effects off, vanilla face shading': 'Tous les effets visuels désactivés, ombrage des faces vanilla',
++    'As vanilla: no added effects, vanilla face shading and vignette': 'Comme le jeu : aucun effet ajouté, ombrage des faces et vignette vanilla',
++    'Cheap effects for this GPU: waving grass (shadows and colour grading cost too much here)': "Effets légers pour cette carte graphique : herbe ondulante (les ombres et l'étalonnage des couleurs coûtent trop ici)",
++    'Cheap effects: waving grass, warm colours, sun shadows': 'Effets légers : herbe ondulante, couleurs chaudes, ombres du soleil',
++    'Everything on for desktop GPUs (soft shadows, FXAA, bloom, god rays), no motion blur or vignette': "Tout activé pour les cartes graphiques d'ordinateur (ombres douces, FXAA, halo, rayons de soleil), sans flou de mouvement ni vignette",
++    // ------------------------------------------------ settings: Quick
++    'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.': "Jusqu'où le monde est chargé autour de vous, en chunks. Les serveurs peuvent la limiter ; plus loin coûte de la mémoire et du temps de chargement.",
++    'How wide you see. Higher shows more around you, lower looks zoomed in.': 'La largeur de votre vue. Plus grand montre plus autour de vous, plus petit semble zoomé.',
++    'Size of the whole interface. Applies when you release the slider.': "Taille de toute l'interface. Appliquée quand vous relâchez le curseur.",
++    'Music Volume': 'Volume de la musique',
++    Music: 'Musique',
++    'Visual Preset': 'Préréglage visuel',
++    'Custom: the effects below were changed by hand. Pick a preset to set them all at once.': "Personnalisé : les effets ci-dessous ont été changés à la main. Choisissez un préréglage pour tous les régler d'un coup.",
++    Vanilla: 'Vanilla',
++    Extra: 'Extra',
++    'Debug Overlay': 'Écran de débogage',
++    'Frame rate and renderer numbers in the corner.': "Images par seconde et chiffres de l'affichage dans un coin.",
++    'Jump up one block without pressing jump.': "Monter d'un bloc sans appuyer sur Sauter.",
++    'Touch Movement': 'Déplacement tactile',
++    'Touch Interaction': 'Interaction tactile',
++    'Keyboard and gamepad buttons for every action.': 'Les touches du clavier et de la manette pour chaque action.',
++    'Auto Fullscreen': 'Plein écran automatique',
++    'Go fullscreen when you click into the game, and leave it when the pause menu opens. Separate switches are in Controls > Advanced.': "Passer en plein écran quand vous cliquez dans le jeu, et en sortir quand le menu de pause s'ouvre. Les réglages séparés sont dans Contrôles > Avancé.",
++    // ------------------------------------------------ settings: Content
++    'Resource Packs & Mods': 'Packs de ressources et mods',
++    'Resource Pack': 'Pack de ressources',
++    'Server pack': 'Pack du serveur',
++    'Install a .zip resource pack, or turn off / remove the installed one.': 'Installer un pack de ressources .zip, ou désactiver / retirer celui installé.',
++    'Client Mods': 'Mods du client',
++    'Mods change the interface, add features or connect to custom servers.': "Les mods changent l'interface, ajoutent des fonctions ou se connectent à des serveurs particuliers.",
++    // ------------------------------------------------ settings: Graphics
++    'Graphics powered by': 'Graphismes par',
++    Quality: 'Qualité',
++    'Caps the frame rate to save battery. Press the lock to read your screen refresh rate first; the rightmost value is VSync.': "Limite les images par seconde pour économiser la batterie. Appuyez d'abord sur le cadenas pour lire la fréquence de votre écran ; la valeur la plus à droite est la synchro verticale.",
++    'Press the lock button first': "Appuyez d'abord sur le cadenas",
++    'Read the screen refresh rate': "Lire la fréquence de l'écran",
++    'Background FPS Limit': 'FPS en arrière-plan',
++    'Background FPS limit': 'FPS en arrière-plan',
++    'Frame rate while the tab is not focused. "No" keeps the full rate.': "Images par seconde quand l'onglet n'est pas au premier plan. « Non » garde toute la cadence.",
++    'Mesher pipeline': 'Construction des chunks',
++    'Browser technology for processing world geometry before render. WASM is the fastest; if you see a dead tab icon, reloads, or other errors, switch to Legacy JS.': "Technique du navigateur qui prépare la géométrie du monde avant l'affichage. WASM est la plus rapide ; si l'onglet plante, se recharge ou montre d'autres erreurs, passez à Legacy JS.",
++    Effects: 'Effets',
++    'Detected Device': 'Appareil détecté',
++    'Low-end': 'Bas de gamme',
++    'Live Tuning (F7)': 'Réglage en direct (F7)',
++    'A small panel over the game to tune the effects while you look at the world.': 'Un petit panneau sur le jeu pour régler les effets en regardant le monde.',
++    'In game only': 'En jeu seulement',
++    World: 'Monde',
++    'Animated blocks': 'Blocs animés',
++    'Animated block textures such as water, lava, fire and portals. Basic switches frames, smooth also blends them like vanilla. Off keeps the first frame of each.': "Textures animées des blocs comme l'eau, la lave, le feu et les portails. Basique change d'image, Fluide les fond aussi comme le jeu. Non garde la première image de chacune.",
++    'Chunk fade': 'Fondu des chunks',
++    'New chunks fade in, like vanilla. 0 shows them at once. Chunks near you never fade.': "Les nouveaux chunks apparaissent en fondu, comme dans le jeu. 0 les montre d'un coup. Les chunks proches de vous n'ont jamais de fondu.",
++    Starfield: "Champ d'étoiles",
++    'Render entities': 'Afficher les entités',
++    'Deadmau5 Ears': 'Oreilles de Deadmau5',
++    'Render ears for all players whose skin has them. Turn it off if some skins show ears that should not be there (skins made for other games draw that part of the texture wrong).': "Afficher les oreilles de tous les joueurs dont le skin en a. Désactivez-le si certains skins montrent des oreilles qui ne devraient pas être là (les skins faits pour d'autres jeux dessinent mal cette partie de la texture).",
++    Menu: 'Menu',
++    'Menu Background': 'Arrière-plan du menu',
++    'Waving grass': 'Herbe ondulante',
++    'Grass, flowers, crops and leaves sway in the wind.': "L'herbe, les fleurs, les cultures et les feuilles ondulent au vent.",
++    'Sun shadows': 'Ombres du soleil',
++    'Shadows cast by blocks in daylight. Soft uses a wider, smoother filter (more GPU work).': 'Ombres projetées par les blocs à la lumière du jour. Douces utilise un filtre plus large et plus lisse (plus de travail pour la carte graphique).',
++    Antialiasing: 'Anticrénelage',
++    'Smooths jagged block edges (FXAA). Slightly softens textures.': 'Adoucit les bords crénelés des blocs (FXAA). Rend les textures un peu plus floues.',
++    Bloom: 'Halo lumineux',
++    'Glow around light emitting blocks (torches, lava, glowstone...). Several extra passes.': 'Halo autour des blocs lumineux (torches, lave, pierre lumineuse...). Plusieurs passes en plus.',
++    'Color grading': 'Étalonnage des couleurs',
++    'Film-like tone curve and colour look for world blocks (done in the block shaders, no extra cost).': 'Courbe de tons et couleurs façon film pour les blocs du monde (fait dans les shaders des blocs, sans coût en plus).',
++    Warm: 'Chaud',
++    Cinematic: 'Cinéma',
++    Vivid: 'Vif',
++    'God rays': 'Rayons de soleil',
++    'Light shafts from the sun through gaps in terrain and clouds.': 'Rais de lumière du soleil à travers les trous du terrain et des nuages.',
++    Vignette: 'Vignette',
++    'Darkens the screen edges in dark places like vanilla does: none in daylight, full strength in caves and at night.': "Assombrit les bords de l'écran dans les endroits sombres comme le jeu : aucune en plein jour, au maximum dans les grottes et la nuit.",
++    'Motion blur': 'Flou de mouvement',
++    'Blur when the camera moves or turns.': 'Flou quand la caméra bouge ou tourne.',
++    'Shadow distance': 'Distance des ombres',
++    blocks: 'blocs',
++    'Blocks around you that receive sun shadows. Larger distances make shadows blurrier.': 'Les blocs autour de vous qui reçoivent les ombres du soleil. Plus loin, les ombres sont plus floues.',
++    'Vanilla shading': 'Ombrage vanilla',
++    'On: Minecraft-style face shading. Off: higher-contrast client shading.': 'Oui : ombrage des faces comme Minecraft. Non : ombrage du client, plus contrasté.',
++    Performance: 'Performances',
++    'World Performance': 'Performances du monde',
++    'World performance': 'Performances du monde',
++    'Background workers for chunk geometry. Recreates mesher workers and reloads chunks.': 'Tâches de fond pour la géométrie des chunks. Les recrée et recharge les chunks.',
++    'Low Energy': 'Économie',
++    'Smart Cull': 'Élimination intelligente',
++    'Skip drawing blocks and entities in sections the camera cannot see into. Big GPU saving underground and in dense worlds.': 'Ne pas dessiner les blocs et entités des sections invisibles pour la caméra. Grosse économie pour la carte graphique sous terre et dans les mondes denses.',
++    'Keep Chunks Distance': 'Distance de conservation des chunks',
++    'Additional distance to keep the chunks loading before unloading them by marking them as too far': 'Distance en plus avant de décharger les chunks trop éloignés',
++    'Graphics Backend': "Moteur d'affichage",
++    'Change Renderer (Builtin Graphics Backends)': "Changer le moteur d'affichage",
++    'Three.js (stable)': 'Three.js (stable)',
++    Lighting: 'Éclairage',
++    'Day Cycle': 'Cycle jour/nuit',
++    'Lighting in newer versions': 'Éclairage des versions récentes',
++    'Block and sky lighting for 1.13+. Off renders the world fullbright.': 'Éclairage des blocs et du ciel à partir de 1.13. Non affiche le monde en pleine lumière.',
++    'Client lighting (1.17+)': 'Éclairage par le client (1.17+)',
++    'Computes block and sky light in the browser, so placed and broken blocks light up at once and sun shadows read correctly. Off uses the light the server sends.': "Calcule la lumière des blocs et du ciel dans le navigateur : les blocs posés et cassés s'éclairent tout de suite et les ombres du soleil sont justes. Non utilise la lumière envoyée par le serveur.",
++    Debug: 'Débogage',
++    'No Block Entity Textures': 'Sans textures des entités de bloc',
++    'Disables rendering of textures for block entities like signs, banners, heads, and maps': "Désactive les textures des entités de bloc comme les pancartes, bannières, têtes et cartes",
++    'Performance Debug': 'Débogage des performances',
++    'Screenshot Buffer (F2)': "Tampon de capture d'écran (F2)",
++    'Keeps the last frame so F2 can save a screenshot. Turning it off saves some GPU work, mostly on older GPUs and phones, but F2 then does nothing. Applies after a reload.': "Garde la dernière image pour que F2 puisse faire une capture d'écran. Le désactiver économise un peu la carte graphique, surtout sur les anciennes et les téléphones, mais F2 ne fait alors plus rien. Appliqué après un rechargement.",
++    'Disable VSync': 'Désactiver la synchro verticale',
++    'How to unlock the frame rate above your screen refresh rate in the browser.': "Comment débloquer les images par seconde au-delà de la fréquence de l'écran dans le navigateur.",
++    'Open Guide': 'Ouvrir le guide',
++    // ------------------------------------------------ settings: Interface
++    Display: 'Affichage',
++    'Block Highlight Color': 'Couleur du contour des blocs',
++    Minimap: 'Minicarte',
++    'First Person': 'Première personne',
++    'The camera sways while walking.': 'La caméra se balance pendant la marche.',
++    'Show Hand': 'Afficher la main',
++    Chat: 'Tchat',
++    'Chat Height': 'Hauteur du tchat',
++    'Chat Opacity Opened': 'Opacité du tchat ouvert',
++    'Always Show Typing': 'Toujours montrer la saisie',
++    'Inventory & Containers': 'Inventaire et conteneurs',
++    'Item List (JEI)': "Liste d'objets (JEI)",
++    'Slot Hints': 'Indications des cases',
++    'Show placeholder hints in empty inventory slots when supported.': "Montrer des indications dans les cases vides de l'inventaire quand c'est possible.",
++    HUD: 'HUD',
++    Titles: 'Titres',
++    'Big title texts servers show in the middle of the screen.': "Les grands titres que les serveurs affichent au milieu de l'écran.",
++    Scoreboard: 'Tableau des scores',
++    'Boss Bars': 'Barres de boss',
++    'Potion effects with their time left.': 'Les effets de potion avec leur temps restant.',
++    'Game Indicators': 'Indicateurs du jeu',
++    'Network, recording and other status icons.': "Icônes du réseau, de l'enregistrement et autres états.",
++    'Chat Details': 'Détails du tchat',
++    'Text Select': 'Sélection du texte',
++    'Chat Ping Extension': 'Mentions dans le tchat',
++    'Loading Messages': 'Messages de chargement',
++    Signs: 'Pancartes',
++    'Sign Editor': 'Éditeur de pancartes',
++    'WYSIWYG Editor': 'Éditeur visuel',
++    'Inventory / Containers GUI': 'Inventaire et conteneurs',
++    'Player Preview': 'Aperçu du joueur',
++    'Show the rotating player model in the survival inventory when supported.': "Montrer le joueur qui tourne dans l'inventaire de survie quand c'est possible.",
++    'Side Notes Panel': 'Panneau de notes',
++    'Show extra note slots in container UIs where supported.': "Montrer des cases de notes en plus dans les conteneurs quand c'est possible.",
++    'Try Unknown Containers': 'Essayer les conteneurs inconnus',
++    'If the server opens a container type the client does not implement yet, show a generic chest-style UI instead of failing.': "Si le serveur ouvre un type de conteneur que le client ne connaît pas encore, montrer une interface de coffre générique au lieu d'échouer.",
++    'Recipe and item list beside the inventory, chests and crafting.': "Liste des recettes et des objets à côté de l'inventaire, des coffres et de la fabrication.",
++    // ------------------------------------------------ settings: Controls
++    'Keyboard & Mouse': 'Clavier et souris',
++    'Mouse movement without the acceleration of the system (Minecraft does the same). Supported by Chrome and other Chromium browsers.': "Mouvement de la souris sans l'accélération du système (comme dans Minecraft). Pris en charge par Chrome et les autres navigateurs Chromium.",
++    'Your browser does not support pointer lock.': 'Votre navigateur ne permet pas de capturer la souris.',
++    Movement: 'Déplacement',
++    'Auto Parkour': 'Parkour automatique',
++    'Also jump over gaps automatically.': 'Sauter aussi par-dessus les trous automatiquement.',
++    Touch: 'Tactile',
++    'Movement Controls': 'Contrôles du déplacement',
++    'Interaction Controls': "Contrôles d'interaction",
++    'Touch Buttons Layout': 'Disposition des boutons tactiles',
++    'Move and resize the touch buttons on screen.': "Déplacer et redimensionner les boutons tactiles à l'écran.",
++    'Always Show Touch Controls': 'Toujours montrer les contrôles tactiles',
++    'Never Show Touch Controls': 'Ne jamais montrer les contrôles tactiles',
++    'Never show touch controls, even if your device has a touchscreen. Useful for touch laptops used with mouse and keyboard.': 'Ne jamais montrer les contrôles tactiles, même si votre appareil a un écran tactile. Utile pour les portables tactiles utilisés avec souris et clavier.',
++    'Auto Landscape Rotation': 'Rotation automatique en paysage',
++    'On portrait screens, automatically rotate the game to landscape layout (same as the rotate button).': 'Sur les écrans en portrait, faire pivoter le jeu en paysage automatiquement (comme le bouton de rotation).',
++    'Auto Full Screen': 'Plein écran automatique',
++    'Auto Fullscreen allows you to use Ctrl+W and Escape having to wait/click on screen again.': "Le plein écran automatique permet d'utiliser Ctrl+W et Échap sans devoir attendre ou recliquer sur l'écran.",
++    "Your browser doesn't support keyboard lock API": 'Votre navigateur ne permet pas de verrouiller le clavier',
++    'Auto Exit Fullscreen': 'Quitter le plein écran automatiquement',
++    'Exit fullscreen on escape (pause menu open). But note you can always do it with F11.': "Quitter le plein écran avec Échap (à l'ouverture du menu de pause). F11 le fait toujours aussi.",
++    'Classic Touch Buttons': 'Boutons tactiles classiques',
++    'Touch Buttons Size': 'Taille des boutons tactiles',
++    'Touch Buttons Opacity': 'Opacité des boutons tactiles',
++    'Touch Buttons Position': 'Position des boutons tactiles',
++    // ------------------------------------------------ settings: Audio
++    Volume: 'Volume',
++    'Sound Muffler': 'Sourdine des sons',
++    'Mute or quiet down single sounds that annoy you.': 'Couper ou baisser les sons qui vous gênent.',
++    'Join voice chat when a server offers it.': 'Rejoindre le chat vocal quand un serveur le propose.',
++    // ------------------------------------------------ settings: Advanced
++    'Server Connection': 'Connexion aux serveurs',
++    'Save Login Passwords': 'Enregistrer les mots de passe',
++    'Controls whether to save login passwords for servers in this browser memory.': 'Enregistrer ou non les mots de passe des serveurs dans la mémoire de ce navigateur.',
++    'Default Version': 'Version par défaut',
++    'For servers without a version set: the version the client offers when it asks the server which one to use. Servers that support several versions answer with this one.': "Pour les serveurs sans version choisie : la version que le client propose quand il demande au serveur laquelle utiliser. Les serveurs qui en acceptent plusieurs répondent avec celle-ci.",
++    'Stay Connected In Background': 'Rester connecté en arrière-plan',
++    'Browsers slow down the timers of background tabs, and servers then kick you for not responding. This plays a silent sound while connected, so the browser keeps the tab running at full speed.': "Les navigateurs ralentissent les onglets en arrière-plan, et les serveurs vous expulsent alors faute de réponse. Ceci joue un son silencieux pendant la connexion, pour que le navigateur garde l'onglet à pleine vitesse.",
++    'Prevent Device Sleep': "Empêcher la mise en veille",
++    'Send Performance Data': 'Envoyer les données de performances',
++    'Sends frame rate, stutters, loading times, and your device and graphics settings to servers that ask for it, to find and fix slow spots. Also off when your browser sends Do Not Track. Applies from the next connection.': "Envoie les images par seconde, les saccades, les temps de chargement, votre appareil et vos réglages graphiques aux serveurs qui les demandent, pour trouver et corriger les lenteurs. Désactivé aussi quand votre navigateur envoie Do Not Track. Appliqué dès la prochaine connexion.",
++    Data: 'Données',
++    'Export Data': 'Exporter les données',
++    'Settings, keybindings, servers and accounts as a file.': 'Réglages, touches, serveurs et comptes dans un fichier.',
++    'Import Data': 'Importer des données',
++    'Load a file made with Export.': 'Charger un fichier fait avec Exporter.',
++    Storage: 'Stockage',
++    'Where settings, servers and accounts are kept. Applies after a reload.': 'Où sont gardés les réglages, serveurs et comptes. Appliqué après un rechargement.',
++    'Reset Settings': 'Réinitialiser les réglages',
++    'Pick which changed settings go back to their defaults.': 'Choisissez les réglages modifiés qui reviennent à leur valeur par défaut.',
++    'Remove All Data': 'Supprimer toutes les données',
++    'Deletes settings, keybindings, servers, username, accounts and proxies from this browser.': 'Supprime de ce navigateur les réglages, touches, serveurs, pseudo, comptes et proxys.',
++    Developer: 'Développement',
++    'All Settings': 'Tous les réglages',
++    'Every setting by its key, also the ones without a row in these tabs.': "Chaque réglage par sa clé, y compris ceux qui n'ont pas de ligne dans ces onglets.",
++    'Play in VR from the browser of your headset (WebXR).': 'Jouer en VR depuis le navigateur de votre casque (WebXR).',
++    'VR support': 'Prise en charge de la VR',
++    'Only offers VR: shows a button to enter it when a headset is available. It does not switch VR on by itself.': "Propose seulement la VR : un bouton pour y entrer quand un casque est disponible. Elle ne s'active pas toute seule.",
++  },
++}
++
++/** "3h ago" in French: "il y a 3 h" (no number: "just now"). */
++const frenchAgo = (count: string | undefined, unit: string | undefined) => (count ? `il y a ${count} ${{ m: 'min', h: 'h', d: 'j' }[unit ?? 'm']}` : "à l'instant")
++
++/** A known label (a text of the tables) followed by its value — "Resource Pack: On" —, both in the player's language. */
++const labelled = (label: string, value: string, t: TextRuleTools) => {
++  const shownLabel = t.ui(label)
++  if (shownLabel === label && !t.known(label)) return undefined
++  return t.text('options.generic_value', '%s: %s', shownLabel, t.ui(value))
++}
++
++/** Texts made of parts: [the whole text, what it becomes] — the game's texts with their arguments, Orthros' in French. */
++export const TEXT_RULES: Array<[RegExp, (match: RegExpExecArray, t: TextRuleTools) => string | undefined]> = [
++  // the loading screen's statuses of the client's (index.ts): the game's "Connection Lost", its reason below
++  [/^The Minecraft server kicked you\. Kick reason: ([\S\s]*)$/, (m, t) => t.text('disconnect.lost', 'Connection Lost') + (m[1].trim() ? `\n${m[1]}` : '')],
++  [/^You have been disconnected from the server\. End reason:\n([\S\s]*)$/, (m, t) => `${t.text('disconnect.lost', 'Connection Lost')}\n${t.ui(m[1])}`],
++  [/^Preparing spawn area: (\d+)%$/, (m, t) => t.text('menu.preparingSpawn', 'Preparing spawn area: %s%%', m[1])],
++  [/^Downloading (.+?)(\.\.\.)?$/, (m, t) => (t.own ? `Téléchargement : ${m[1]}${m[2] ?? ''}` : undefined)],
++  [/^Starting loading world (.+)$/, (m, t) => (t.own ? `Chargement du monde ${m[1]}` : undefined)],
++  [/^Removing broken world (.+)$/, (m, t) => (t.own ? `Suppression du monde endommagé ${m[1]}` : undefined)],
++  [/^Some worlds are broken: (.+)$/, (m, t) => (t.own ? `Des mondes sont endommagés : ${m[1]}` : undefined)],
++  [/^Storage usage: (.+)$/, (m, t) => (t.own ? `Stockage utilisé : ${m[1]}` : undefined)],
++  [/^World saved to (.+)$/, (m, t) => (t.own ? `Monde sauvegardé dans ${m[1]}` : undefined)],
++  [/^Remove (.+) from your servers\?$/, (m, t) => (t.own ? `Retirer ${m[1]} de vos serveurs ?` : undefined)],
++  [/^Resource Pack (.+)$/, (m, t) => (t.own && !m[1].includes(':') ? `Pack de ressources ${m[1]}` : undefined)],
++  [/^Client Mods: (\d+) on$/, (m, t) => (t.own ? `Mods du client : ${m[1]} actif${m[1] === '1' ? '' : 's'}` : undefined)],
++  [/^(\d+) update\(s\) available$/, (m, t) => (t.own ? `${m[1]} mise${m[1] === '1' ? '' : 's'} à jour disponible${m[1] === '1' ? '' : 's'}` : undefined)],
++  [/^Off while "(.+)" is (on|off|.+)$/, (m, t) => (t.own ? `Inactif tant que « ${t.ui(m[1])} » est ${m[2] === 'on' ? 'activé' : m[2] === 'off' ? 'désactivé' : `sur ${t.ui(m[2])}`}` : undefined)],
++  // (the title screen's corner: when this build was made, whether it is the latest)
++  [/^built (just now|(\d+)([dhm]) ago)$/, (m, t) => (t.own ? `compilé ${frenchAgo(m[2], m[3])}` : undefined)],
++  [/^(.+) \((just now|(\d+)([dhm]) ago)\)$/, (m, t) => (t.own ? `${m[1]} (${frenchAgo(m[3], m[4])})` : undefined)],
++  [/^\((latest|new version available)(, Downloaded)?\)$/, (m, t) => (t.own ? `(${m[1] === 'latest' ? 'à jour' : 'nouvelle version disponible'}${m[2] ? ', téléchargée' : ''})` : undefined)],
++  [/^Need (\d+) Lapis Lazuli \((\d+) in slot\)$/, (m, t) => (t.own ? `Il faut ${m[1]} lapis-lazuli (${m[2]} dans la case)` : undefined)],
++  [/^Latest \((.+)\)$/, (m, t) => (t.own ? `La plus récente (${m[1]})` : undefined)],
++  [/^Auto \((.+)\)$/, (m, t) => (t.own ? `Auto (${m[1]})` : undefined)],
++  [/^Draws the world: (.+)$/, (m, t) => (t.own ? `Dessine le monde : ${m[1]}` : undefined)],
++  [/^Recipe and item list beside the inventory, chests and crafting\. Now: only in some game modes \(set in the all settings editor\)\.$/, (m, t) => (t.own ? "Liste des recettes et des objets à côté de l'inventaire, des coffres et de la fabrication. Pour l'instant : seulement dans certains modes de jeu (réglable dans l'éditeur de tous les réglages)." : undefined)],
++  // (the device row: the GPU's name, then what the preset does with it)
++  [/^(.*)\. (A low-end GPU: the Default preset starts with sun shadows and colour grading off, they cost too much frame rate here\.|Default preset with all its effects: sun shadows and warm colour grading\.)$/, (m, t) => {
++    if (!t.own) return undefined
++    const gpu = m[1] === 'The browser does not tell which GPU this is' ? "Le navigateur ne dit pas de quelle carte graphique il s'agit" : m[1]
++    return `${gpu}. ${m[2].startsWith('A low-end') ? "Carte graphique bas de gamme : le préréglage par défaut commence sans ombres du soleil ni étalonnage des couleurs, qui coûtent trop d'images par seconde ici." : 'Préréglage par défaut avec tous ses effets : ombres du soleil et couleurs chaudes.'}`
++  }],
++  // a label ending with a colon, a known label and its value
++  [/^([^:\n]+?) ?:$/, (m, t) => {
++    const label = t.ui(m[1])
++    return label === m[1] && !t.known(m[1]) ? undefined : `${label}${t.own ? ' :' : ':'}`
++  }],
++  [/^([^:\n]{2,40}): ([^\n]+)$/, (m, t) => labelled(m[1], m[2], t)],
++]

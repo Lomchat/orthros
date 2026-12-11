@@ -1,0 +1,2348 @@
+diff --git a/package.json b/package.json
+index 2b427e3..c9cb63c 100644
+--- a/package.json
++++ b/package.json
+@@ -202,7 +202,7 @@
+       "diamond-square": "github:zardoy/diamond-square",
+       "prismarine-block": "github:zardoy/prismarine-block#next-era",
+       "prismarine-world": "github:zardoy/prismarine-world#next-era",
+-      "minecraft-data": "3.117.0",
++      "minecraft-data": "file:vendor/minecraft-data-3.117.0-orthros.2.tgz",
+       "prismarine-provider-anvil": "github:zardoy/prismarine-provider-anvil#everything",
+       "prismarine-physics": "github:zardoy/prismarine-physics",
+       "minecraft-protocol": "github:PrismarineJS/node-minecraft-protocol#master",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 43e139f..eae7d2d 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -14,7 +14,7 @@ overrides:
+   diamond-square: github:zardoy/diamond-square
+   prismarine-block: github:zardoy/prismarine-block#next-era
+   prismarine-world: github:zardoy/prismarine-world#next-era
+-  minecraft-data: 3.117.0
++  minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+   prismarine-provider-anvil: github:zardoy/prismarine-provider-anvil#everything
+   prismarine-physics: github:zardoy/prismarine-physics
+   minecraft-protocol: github:PrismarineJS/node-minecraft-protocol#master
+@@ -153,8 +153,8 @@ importers:
+         specifier: ^0.1.23
+         version: 0.1.23(encoding@0.1.13)(mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(encoding@0.1.13))
+       minecraft-data:
+-        specifier: 3.117.0
+-        version: 3.117.0
++        specifier: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++        version: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       minecraft-inventory:
+         specifier: ^0.1.47
+         version: 0.1.47(@xmcl/text-component@2.1.3)(mc-assets@0.2.91)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+@@ -163,7 +163,7 @@ importers:
+         version: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
+       minecraft-renderer:
+         specifier: ^0.1.157
+-        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@3.117.0)(react@18.3.1)(three@0.184.0)
++        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(react@18.3.1)(three@0.184.0)
+       mineflayer-item-map-downloader:
+         specifier: github:zardoy/mineflayer-item-map-downloader
+         version: https://codeload.github.com/zardoy/mineflayer-item-map-downloader/tar.gz/a8d210ecdcf78dd082fa149a96e1612cc9747824(patch_hash=a731ebbace2d8790c973ab3a5ba33494a6e9658533a9710dd8ba36f86db061ad)(encoding@0.1.13)
+@@ -5588,9 +5588,10 @@ packages:
+ 
+   mc-bridge@0.1.3:
+     resolution: {integrity: sha512-H9jPt2xEU77itC27dSz3qazHYqN9qVsv4HgMPozg7RqQ1uwgXmEa+ojKIlDtXf/TLJsG6Kv4EbzGa8a1Wh72uA==}
++    version: 0.1.3
+     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+     peerDependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: ^3.95.0
+ 
+   mcraft-fun-mineflayer@0.1.23:
+     resolution: {integrity: sha512-qmI1rQQ0Ro5zJdi99rClWLF+mS9JZffgNX2vyWWesS3Hsk3Xblp/8swYTJKHSaFpNgzkVfXV92fEIrBqeH6iKA==}
+@@ -5780,8 +5781,9 @@ packages:
+     resolution: {integrity: sha512-I9jwMn07Sy/IwOj3zVkVik2JTvgpaykDZEigL6Rx6N9LbMywwUSMtxET+7lVoDLLd3O3IXwJwvuuns8UB/HeAg==}
+     engines: {node: '>=4'}
+ 
+-  minecraft-data@3.117.0:
+-    resolution: {integrity: sha512-glKv0EEmVwKvJwdNAKAal2P7gi/nijU9rEMp8gJmqYYRVswS6hA0q9566lcGHH07Ocmpqw5bMRbARC25pR13gA==}
++  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz:
++    resolution: {integrity: sha512-wj1NyIimNTtsmRy/z51evdxTC8PwVD/0bocoAf0OMt4jRQrTZoEcXWF3GYyC3+cRfxJYSFIOR4JeG65idTqALw==, tarball: file:vendor/minecraft-data-3.117.0-orthros.2.tgz}
++    version: 3.117.0-orthros.2
+ 
+   minecraft-folder-path@1.2.0:
+     resolution: {integrity: sha512-qaUSbKWoOsH9brn0JQuBhxNAzTDMwrOXorwuRxdJKKKDYvZhtml+6GVCUrY5HRiEsieBEjCUnhVpDuQiKsiFaw==}
+@@ -5805,11 +5807,12 @@ packages:
+ 
+   minecraft-renderer@0.1.157:
+     resolution: {integrity: sha512-QNcwdWOoSxgicFb+V+W+H3LxFhha6XxUqjzO5/EXJyuqK0R6vL/FtesaSA5B7J/HXUR9tRHf09u9Y8+Zyafr4A==}
++    version: 0.1.157
+     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+     peerDependencies:
+       contro-max: '*'
+       mc-assets: '>=0.2.91'
+-      minecraft-data: 3.117.0
++      minecraft-data: '>=3.0.0'
+       three: 0.184.0
+     peerDependenciesMeta:
+       contro-max:
+@@ -6390,8 +6393,9 @@ packages:
+ 
+   prismarine-biome@1.3.0:
+     resolution: {integrity: sha512-GY6nZxq93mTErT7jD7jt8YS1aPrOakbJHh39seYsJFXvueIOdHAmW16kYQVrTVMW5MlWLQVxV/EquRwOgr4MnQ==}
++    version: 1.3.0
+     peerDependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: ^3.0.0
+       prismarine-registry: ^1.1.0
+ 
+   prismarine-biome@1.4.0:
+@@ -9678,7 +9682,7 @@ snapshots:
+   '@nxg-org/mineflayer-trajectories@1.2.0(encoding@0.1.13)':
+     dependencies:
+       '@nxg-org/mineflayer-util-plugin': 1.9.4(vec3@0.1.10)
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       mineflayer: https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(encoding@0.1.13)
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
+       prismarine-item: 1.18.0
+@@ -11452,8 +11456,8 @@ snapshots:
+       exit-hook: 2.2.1
+       flatmap: 0.0.3
+       long: 5.3.1
+-      mc-bridge: 0.1.3(minecraft-data@3.117.0)
+-      minecraft-data: 3.117.0
++      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
+       minecraft-worldgen: 0.1.7
+       mkdirp: 2.1.6
+@@ -11491,7 +11495,7 @@ snapshots:
+       exit-hook: 2.2.1
+       flatmap: 0.0.3
+       long: 5.3.1
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
+       mkdirp: 2.1.6
+       node-gzip: 1.1.2
+@@ -12496,7 +12500,7 @@ snapshots:
+ 
+   diamond-square@https://codeload.github.com/zardoy/diamond-square/tar.gz/cfaad2d1d5909fdfa63c8cc7bc05fb5e87782d71:
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       prismarine-chunk: https://codeload.github.com/zardoy/prismarine-chunk/tar.gz/136e6db9bef0ef7bafc3a7cd37b17cce12d4c826
+       prismarine-registry: 1.12.0
+       random-seed: 0.3.0
+@@ -14347,9 +14351,9 @@ snapshots:
+       maxrects-packer: '@zardoy/maxrects-packer@2.7.4'
+       zod: 3.24.2
+ 
+-  mc-bridge@0.1.3(minecraft-data@3.117.0):
++  mc-bridge@0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz):
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+ 
+   mcraft-fun-mineflayer@0.1.23(encoding@0.1.13)(mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(encoding@0.1.13)):
+     dependencies:
+@@ -14633,7 +14637,7 @@ snapshots:
+ 
+   min-indent@1.0.1: {}
+ 
+-  minecraft-data@3.117.0: {}
++  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz: {}
+ 
+   minecraft-folder-path@1.2.0: {}
+ 
+@@ -14654,7 +14658,7 @@ snapshots:
+       debug: 4.4.0
+       endian-toggle: 0.0.0
+       lodash.merge: 4.6.2
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       minecraft-folder-path: 1.2.0
+       node-fetch: 2.7.0(encoding@0.1.13)
+       node-rsa: 0.4.2
+@@ -14670,14 +14674,14 @@ snapshots:
+       - encoding
+       - supports-color
+ 
+-  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@3.117.0)(react@18.3.1)(three@0.184.0):
++  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(react@18.3.1)(three@0.184.0):
+     dependencies:
+       '@tweenjs/tween.js': 20.0.3
+       '@types/events': 3.0.3
+       '@xmcl/text-component': 2.1.3
+       deepslate: 0.24.0
+       events: 3.3.0
+-      mc-bridge: 0.1.3(minecraft-data@3.117.0)
++      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)
+       mineflayer-mouse: 0.1.28
+       prismarine-chat: 1.13.0
+       prismarine-nbt: 2.8.0
+@@ -14694,7 +14698,7 @@ snapshots:
+     optionalDependencies:
+       contro-max: 0.1.12(typescript@5.5.4)
+       mc-assets: 0.2.91
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+     transitivePeerDependencies:
+       - '@types/react'
+       - react
+@@ -14725,10 +14729,10 @@ snapshots:
+   mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(encoding@0.1.13):
+     dependencies:
+       '@nxg-org/mineflayer-physics-util': https://codeload.github.com/zardoy/mineflayer-physics-utils/tar.gz/1e85cac18755db32c3f7e58af76bd200f0907048(vec3@0.1.10)
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
+       mojangson: 2.0.4
+-      prismarine-biome: 1.3.0(minecraft-data@3.117.0)(prismarine-registry@1.11.0)
++      prismarine-biome: 1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(prismarine-registry@1.11.0)
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
+       prismarine-chat: 1.11.0
+       prismarine-chunk: https://codeload.github.com/zardoy/prismarine-chunk/tar.gz/136e6db9bef0ef7bafc3a7cd37b17cce12d4c826
+@@ -15322,9 +15326,9 @@ snapshots:
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  prismarine-biome@1.3.0(minecraft-data@3.117.0)(prismarine-registry@1.11.0):
++  prismarine-biome@1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(prismarine-registry@1.11.0):
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       prismarine-registry: 1.11.0
+ 
+   prismarine-biome@1.4.0(prismarine-registry@1.12.0):
+@@ -15333,7 +15337,7 @@ snapshots:
+ 
+   prismarine-block@https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad:
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       prismarine-biome: 1.4.0(prismarine-registry@1.12.0)
+       prismarine-chat: 1.13.0
+       prismarine-item: 1.18.0
+@@ -15347,8 +15351,6 @@ snapshots:
+       mojangson: 2.0.4
+       prismarine-nbt: 2.8.0
+       prismarine-registry: 1.12.0
+-    transitivePeerDependencies:
+-      - supports-color
+ 
+   prismarine-chat@1.13.0:
+     dependencies:
+@@ -15385,6 +15387,8 @@ snapshots:
+     dependencies:
+       prismarine-nbt: 2.8.0
+       prismarine-registry: 1.12.0
++    transitivePeerDependencies:
++      - supports-color
+ 
+   prismarine-nbt@2.7.0:
+     dependencies:
+@@ -15396,7 +15400,7 @@ snapshots:
+ 
+   prismarine-physics@https://codeload.github.com/zardoy/prismarine-physics/tar.gz/353e25b800149393f40539ec381218be44cbb03b:
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       prismarine-nbt: 2.8.0
+       vec3: 0.1.10
+ 
+@@ -15424,7 +15428,7 @@ snapshots:
+ 
+   prismarine-registry@1.11.0:
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
+       prismarine-nbt: 2.8.0
+     transitivePeerDependencies:
+@@ -15432,7 +15436,7 @@ snapshots:
+ 
+   prismarine-registry@1.12.0:
+     dependencies:
+-      minecraft-data: 3.117.0
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad
+       prismarine-nbt: 2.8.0
+     transitivePeerDependencies:
+diff --git a/patches/minecraft-protocol@1.68.0.patch b/patches/minecraft-protocol@1.68.0.patch
+index 453a59d..8160d2d 100644
+--- a/patches/minecraft-protocol@1.68.0.patch
++++ b/patches/minecraft-protocol@1.68.0.patch
+@@ -229,3 +229,172 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+      this.serializer.write({ name, params })
+    }
+  
++diff --git a/src/datatypes/compiler-minecraft.js b/src/datatypes/compiler-minecraft.js
++index e74e8d7fa06903fa027b7e019b504cc5b540b235..108146156b01b53ce9b5303ea6eb3ee4b8df61e6 100644
++--- a/src/datatypes/compiler-minecraft.js
+++++ b/src/datatypes/compiler-minecraft.js
++@@ -71,7 +71,8 @@ if (n !== 0) {
++   }
++     `.trim())
++     }],
++-    lpVec3: ['native', minecraft.lpVec3[0]]
+++    lpVec3: ['native', minecraft.lpVec3[0]],
+++    entityDelta: ['native', minecraft.entityDelta[0]]
++   },
++   Write: {
++     varlong: ['native', minecraft.varlong[1]],
++@@ -137,7 +138,8 @@ if (${baseName} != null) {
++ return offset
++     `.trim())
++     }],
++-    lpVec3: ['native', minecraft.lpVec3[1]]
+++    lpVec3: ['native', minecraft.lpVec3[1]],
+++    entityDelta: ['native', minecraft.entityDelta[1]]
++   },
++   SizeOf: {
++     varlong: ['native', minecraft.varlong[2]],
++@@ -197,6 +199,7 @@ if (${baseName} != null) {
++ return size
++       `.trim())
++     }],
++-    lpVec3: ['native', minecraft.lpVec3[2]]
+++    lpVec3: ['native', minecraft.lpVec3[2]],
+++    entityDelta: ['native', minecraft.entityDelta[2]]
++   }
++ }
++diff --git a/src/datatypes/lpVec3.js b/src/datatypes/lpVec3.js
++index 006679381d13cb7ebf4c3cf6251e2609c2fe4d1d..56370bc3663dc734d836ad1bf48b7f0b715778a1 100644
++--- a/src/datatypes/lpVec3.js
+++++ b/src/datatypes/lpVec3.js
++@@ -35,7 +35,8 @@ function readLpVec3 (buffer, offset) {
++ 
++   if ((a & 4) === 4) {
++     const { value: varIntVal, size: varIntSize } = readVarInt(buffer, offset + 6)
++-    scale = (varIntVal * 4) + scale
+++    // vanilla masks the var-int to unsigned, scale >> 2 goes up to 2^32 - 1
+++    scale = ((varIntVal >>> 0) * 4) + scale
++     size += varIntSize
++   }
++ 
++diff --git a/src/datatypes/minecraft.js b/src/datatypes/minecraft.js
++index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..be114c7a90031db001c9d8ade02ebf5b2ef08bc9 100644
++--- a/src/datatypes/minecraft.js
+++++ b/src/datatypes/minecraft.js
++@@ -13,10 +13,105 @@ module.exports = {
++   restBuffer: [readRestBuffer, writeRestBuffer, sizeOfRestBuffer],
++   entityMetadataLoop: [readEntityMetadata, writeEntityMetadata, sizeOfEntityMetadata],
++   topBitSetTerminatedArray: [readTopBitSetTerminatedArray, writeTopBitSetTerminatedArray, sizeOfTopBitSetTerminatedArray],
++-  lpVec3: [readLpVec3, writeLpVec3, sizeOfLpVec3]
+++  lpVec3: [readLpVec3, writeLpVec3, sizeOfLpVec3],
+++  entityDelta: [readEntityDelta, writeEntityDelta, sizeOfEntityDelta]
++ }
++ const PartialReadError = require('protodef').utils.PartialReadError
++ 
+++// 26.3+ ClientboundMoveEntityPacket ("rel_entity_move" / "entity_move_look") delta encoding.
+++//
+++// Mojang replaced the old flat 3x-i16 delta with VecDelta, a packed `properties` varint
+++// (bit 0 = onGround, remaining bits = stepCount) followed by either:
+++//  - stepCount <= 0: the old flat format, 3x i16 (dX, dY, dZ) -- the common case when the
+++//    entity moved every tick, which is why this bug only shows up with several entities/ticks
+++//    skipped at once.
+++//  - stepCount > 0: `stepCount` DeltaStep entries, each read in wire order as
+++//    {ticks: varint, dX: i16, dY: i16, dZ: i16} -- these are chained deltas for smoother
+++//    client-side interpolation (each step's delta is relative to the position produced by
+++//    applying the previous step, not to the original base).
+++//
+++// Confirmed by decompiling VecDelta.read()/write() and ClientboundMoveEntityPacket's
+++// packProperties/unpackProperties/unpackStepCount in the real 26.3 server jar.
+++//
+++// Parsed shape (uniform regardless of wire variant so downstream code never has to branch):
+++//   { onGround: boolean, steps: [{ dX, dY, dZ, ticks }, ...] }
+++// For the flat/Linear wire format this is always a single-element array with ticks: 0.
+++function readEntityDelta (buffer, offset) {
+++  let cursor = offset
+++  const props = readVarInt(buffer, cursor)
+++  cursor += props.size
+++  const onGround = (props.value & 1) !== 0
+++  const stepCount = props.value >>> 1
+++
+++  const steps = []
+++  if (stepCount <= 0) {
+++    if (cursor + 6 > buffer.length) throw new PartialReadError('Unexpected buffer end while reading entityDelta (linear)')
+++    steps.push({
+++      dX: buffer.readInt16BE(cursor),
+++      dY: buffer.readInt16BE(cursor + 2),
+++      dZ: buffer.readInt16BE(cursor + 4),
+++      ticks: 0
+++    })
+++    cursor += 6
+++  } else {
+++    for (let i = 0; i < stepCount; i++) {
+++      const ticksResult = readVarInt(buffer, cursor)
+++      cursor += ticksResult.size
+++      if (cursor + 6 > buffer.length) throw new PartialReadError('Unexpected buffer end while reading entityDelta (stepped)')
+++      steps.push({
+++        dX: buffer.readInt16BE(cursor),
+++        dY: buffer.readInt16BE(cursor + 2),
+++        dZ: buffer.readInt16BE(cursor + 4),
+++        ticks: ticksResult.value
+++      })
+++      cursor += 6
+++    }
+++  }
+++
+++  return { value: { onGround, steps }, size: cursor - offset }
+++}
+++
+++function writeEntityDelta (value, buffer, offset) {
+++  const { onGround, steps } = value
+++  const useLinear = steps.length === 1 && steps[0].ticks === 0
+++  const stepCount = useLinear ? 0 : steps.length
+++  const properties = (onGround ? 1 : 0) | (stepCount << 1)
+++
+++  offset = writeVarInt(properties, buffer, offset)
+++  if (useLinear) {
+++    buffer.writeInt16BE(steps[0].dX, offset)
+++    buffer.writeInt16BE(steps[0].dY, offset + 2)
+++    buffer.writeInt16BE(steps[0].dZ, offset + 4)
+++    offset += 6
+++  } else {
+++    for (const step of steps) {
+++      offset = writeVarInt(step.ticks, buffer, offset)
+++      buffer.writeInt16BE(step.dX, offset)
+++      buffer.writeInt16BE(step.dY, offset + 2)
+++      buffer.writeInt16BE(step.dZ, offset + 4)
+++      offset += 6
+++    }
+++  }
+++  return offset
+++}
+++
+++function sizeOfEntityDelta (value) {
+++  const { onGround, steps } = value
+++  const useLinear = steps.length === 1 && steps[0].ticks === 0
+++  const stepCount = useLinear ? 0 : steps.length
+++  const properties = (onGround ? 1 : 0) | (stepCount << 1)
+++
+++  let size = sizeOfVarInt(properties)
+++  if (useLinear) {
+++    size += 6
+++  } else {
+++    for (const step of steps) {
+++      size += sizeOfVarInt(step.ticks) + 6
+++    }
+++  }
+++  return size
+++}
+++
++ function readVarLong (buffer, offset) {
++   return readVarInt(buffer, offset)
++ }
++diff --git a/src/version.js b/src/version.js
++index 3aff3da9243fc5a52a9a58bf9c756eacdaf78ed3..ce2a4fdd2b258ef1935b7fd7db2275bc01756903 100644
++--- a/src/version.js
+++++ b/src/version.js
++@@ -2,5 +2,5 @@
++ 
++ module.exports = {
++   defaultVersion: '26.1',
++-  supportedVersions: ['1.7', '1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1']
+++  supportedVersions: ['1.7', '1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3']
++ }
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index e65edcc..235e72d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -7334,7 +7334,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+      this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
+      group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00a8c2526d 100644
++index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f582cb54d 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -7364,11 +7364,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,13 +72,58 @@ import {
++@@ -60,13 +72,59 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+ +import { VanillaEntity, endCrystalY } from './entity/vanillaEntities'
+++import { sulfurCubeBlockPlacement, sulfurCubeContent, sulfurCubeSize } from './entity/vanillaEntities'
+ +import { animateMobLook, applyMobLook, mobModelKey, ownsMobEquipment } from './entity/mobLook'
+ +import {
+ +  ITEM_DISPLAY_CONTEXTS,
+@@ -7424,7 +7425,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +140,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +141,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -7434,7 +7435,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -202,6 +262,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +263,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -7444,7 +7445,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +272,7 @@ function getUsernameTexture(
++@@ -209,6 +273,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -7452,7 +7453,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,7 +281,8 @@ function getUsernameTexture(
++@@ -217,7 +282,8 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -7462,7 +7463,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    let textWidth = 0
+    for (const line of plainLines) {
+      const width = measureCtx.measureText(line).width + padding * 2
+-@@ -236,7 +301,7 @@ function getUsernameTexture(
++@@ -236,7 +302,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -7471,7 +7472,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +330,45 @@ function getUsernameTexture(
++@@ -265,17 +331,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -7520,7 +7521,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +412,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +413,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -7572,7 +7573,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +496,13 @@ function getEntityMesh(
++@@ -362,24 +497,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -7604,7 +7605,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +515,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +516,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -7636,7 +7637,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +550,26 @@ export class Entities {
++@@ -402,10 +551,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -7664,7 +7665,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +621,25 @@ export class Entities {
++@@ -457,9 +622,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -7691,7 +7692,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +657,57 @@ export class Entities {
++@@ -477,15 +658,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -7750,7 +7751,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -509,16 +731,39 @@ export class Entities {
++@@ -509,16 +732,39 @@ export class Entities {
+      this.worldRenderer.resourcesManager.on('assetsInventoryReady', () => this.reloadEntities())
+    }
+  
+@@ -7797,7 +7798,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,7 +806,11 @@ export class Entities {
++@@ -561,7 +807,11 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -7810,7 +7811,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+      this.clock.update(performance.now())
+      const dt = Math.min(this.clock.getDelta(), 1 / 30)
+-@@ -585,8 +834,13 @@ export class Entities {
++@@ -585,8 +835,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -7824,7 +7825,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +853,6 @@ export class Entities {
++@@ -599,7 +854,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -7832,7 +7833,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +873,13 @@ export class Entities {
++@@ -620,7 +874,13 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -7847,7 +7848,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -665,7 +924,269 @@ export class Entities {
++@@ -665,7 +925,269 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -8117,7 +8118,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1222,40 @@ export class Entities {
++@@ -701,41 +1223,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -8185,7 +8186,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1273,8 @@ export class Entities {
++@@ -753,7 +1274,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -8195,7 +8196,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      })
+    }
+  
+-@@ -863,13 +1384,8 @@ export class Entities {
++@@ -863,13 +1385,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -8211,7 +8212,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1405,8 @@ export class Entities {
++@@ -889,7 +1406,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -8221,7 +8222,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1450,7 @@ export class Entities {
++@@ -933,9 +1451,7 @@ export class Entities {
+        return
+      }
+  
+@@ -8232,7 +8233,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1506,23 @@ export class Entities {
++@@ -991,13 +1507,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -8258,7 +8259,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1573,8 @@ export class Entities {
++@@ -1048,6 +1574,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -8267,7 +8268,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1592,14 @@ export class Entities {
++@@ -1065,14 +1593,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -8285,7 +8286,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+        return
+      }
+  
+-@@ -1091,11 +1618,26 @@ export class Entities {
++@@ -1091,11 +1619,26 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -8316,7 +8317,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1139,6 +1681,8 @@ export class Entities {
++@@ -1139,6 +1682,8 @@ export class Entities {
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
+@@ -8325,7 +8326,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+        return {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1707,15 @@ export class Entities {
++@@ -1163,9 +1708,15 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -8342,7 +8343,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1725,15 @@ export class Entities {
++@@ -1175,12 +1726,15 @@ export class Entities {
+        }
+        result.mesh.scale.set(SCALE, SCALE, SCALE)
+  
+@@ -8359,7 +8360,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      }
+    }
+  
+-@@ -1195,7 +1748,8 @@ export class Entities {
++@@ -1195,7 +1749,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -8369,7 +8370,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1757,12 @@ export class Entities {
++@@ -1203,6 +1758,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -8382,7 +8383,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1798,14 @@ export class Entities {
++@@ -1238,8 +1799,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -8399,7 +8400,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1825,9 @@ export class Entities {
++@@ -1259,7 +1826,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -8410,7 +8411,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,53 +1860,51 @@ export class Entities {
++@@ -1292,53 +1861,51 @@ export class Entities {
+              }
+            }
+          }
+@@ -8483,7 +8484,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1915,35 @@ export class Entities {
++@@ -1349,16 +1916,35 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -8520,7 +8521,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1954,23 @@ export class Entities {
++@@ -1369,24 +1955,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -8545,7 +8546,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+ -    } else {
+ -      e.scale.set(1, 1, 1)
+ -    }
+-+    // its size as a baby, its variant's textures and layers, its state (mobLook.ts)
+++    // its size as a baby (a sulfur cube's baby has a model and a size of its own: vanillaEntities.ts), its variant's
+++    // textures and layers, its state (mobLook.ts)
+ +    applyMobLook(this, e, mesh!, entity, this.mcData)
+      // entity specific meta
+      const textDisplayMeta = getSpecificEntityMetadata('text_display', entity, this.mcData)
+@@ -8556,7 +8558,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +1987,7 @@ export class Entities {
++@@ -1403,6 +1989,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -8564,7 +8566,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2076,9 @@ export class Entities {
++@@ -1491,7 +2078,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -8575,7 +8577,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2087,7 @@ export class Entities {
++@@ -1500,9 +2089,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -8586,7 +8588,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2101,8 @@ export class Entities {
++@@ -1516,8 +2103,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -8597,7 +8599,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +2110,12 @@ export class Entities {
++@@ -1525,10 +2112,12 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -8612,7 +8614,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +2132,9 @@ export class Entities {
++@@ -1545,6 +2134,9 @@ export class Entities {
+        }
+      }
+  
+@@ -8622,7 +8624,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2150,132 @@ export class Entities {
++@@ -1560,6 +2152,156 @@ export class Entities {
+      }
+    }
+  
+@@ -8743,6 +8745,30 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+ +      }
+ +    }
+ +
+++    if (entity.name === 'sulfur_cube') {
+++      // (SulfurCubeInnerLayer: the block it holds — the block item in its body slot, its default state —, in place of its
+++      // inner cube: turned over, a block wide inside an adult, half that inside a baby)
+++      const name = sulfurCubeContent(entity.equipment ?? [])
+++      const stateId: number | undefined = name ? this.mcData?.blocksByName?.[name]?.defaultState : undefined
+++      const baby = !!meta.baby
+++      const size = sulfurCubeSize(meta)
+++      if (changed('_sulfurCubeBlockKey', [stateId ?? null, size, baby])) {
+++        let object: THREE.Object3D | undefined
+++        const made = stateId === undefined ? undefined : this.getItemMesh({ blockState: stateId }, { 'minecraft:display_context': 'ground' })
+++        if (made) {
+++          const { centreY, edge } = sulfurCubeBlockPlacement(size, baby)
+++          object = made.mesh
+++          // (getItemMesh's ground context draws a block centred, at half its size)
+++          object.scale.setScalar(edge * 2)
+++          object.position.set(0, centreY, 0)
+++          object.rotation.set(0, Math.PI, 0)
+++          object['additionalCleanup'] = () => made.cleanup?.()
+++        }
+++        replace('sulfur_cube_block', object)
+++        this.invalidateEntityLight(e)
+++      }
+++    }
+++
+ +    if (entity.name === 'end_crystal') {
+ +      const target = meta.beam_target
+ +      if (changed('_crystalBeamKey', target ?? null)) {
+@@ -8755,7 +8781,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2321,35 @@ export class Entities {
++@@ -1605,12 +2347,35 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -8791,7 +8817,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2460,67 @@ export class Entities {
++@@ -1721,29 +2486,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -8870,7 +8896,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2528,424 @@ export class Entities {
++@@ -1751,12 +2554,424 @@ export class Entities {
+      })
+    }
+  
+@@ -9300,7 +9326,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2955,8 @@ export class Entities {
++@@ -1766,7 +2981,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -9310,7 +9336,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2966,11 @@ export class Entities {
++@@ -1776,10 +2992,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -9324,7 +9350,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2986,6 @@ export class Entities {
++@@ -1795,12 +3012,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -9337,7 +9363,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +3010,9 @@ export class Entities {
++@@ -1825,7 +3036,9 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -9348,7 +9374,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      })
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1914,33 +3101,16 @@ export class Entities {
++@@ -1914,33 +3127,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -9391,7 +9417,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,11 +3158,24 @@ export class Entities {
++@@ -1988,11 +3184,24 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -9419,7 +9445,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +3188,7 @@ export class Entities {
++@@ -2005,7 +3214,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -9428,7 +9454,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +3251,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +3277,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -9467,7 +9493,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
+-@@ -2131,19 +3301,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2131,19 +3327,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+      }
+    }
+    if (armorMaterial === 'leather' && !overlay) {
+@@ -9493,7 +9519,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00
+    const group = new THREE.Object3D()
+    group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+    group.add(mesh)
+-@@ -2158,3 +3325,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++@@ -2158,3 +3351,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+      }
+    }
+  }
+@@ -13282,10 +13308,10 @@ index 0000000000000000000000000000000000000000..9e735c7d2dea515cea373469a6650ebb
+ +}
+ diff --git a/src/three/entity/mobLook.ts b/src/three/entity/mobLook.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..a2def68ae767e28ddd12ea15366ea5e510fee65b
++index 0000000000000000000000000000000000000000..e71fa47e5a117832611fdfbf599c3d3802aba768
+ --- /dev/null
+ +++ b/src/three/entity/mobLook.ts
+-@@ -0,0 +1,980 @@
++@@ -0,0 +1,981 @@
+ +//@ts-nocheck
+ +// A mob's look as the game draws it from its metadata (the client's src/mobVariants.ts adds what the metadata alone does
+ +// not say: its variant's entry of the server's registries, whether it is angry or turning into a zombie):
+@@ -13929,9 +13955,10 @@ index 0000000000000000000000000000000000000000..a2def68ae767e28ddd12ea15366ea5e5
+ +    }
+ +  }
+ +
+-+  // (a baby: its own model at its size, else the adult's at half size — the game's babies without a model of their own)
+++  // (a baby: its own model at its size, else the adult's at half size — the game's babies without a model of their own;
+++  // a sulfur cube's baby has a model and a size of its own: vanillaEntities.ts)
+ +  const baby = !!meta.baby
+-+  e.scale.setScalar(baby && !babyModel ? 0.5 : 1)
+++  e.scale.setScalar(baby && !babyModel && name !== 'sulfur_cube' ? 0.5 : 1)
+ +  const vanillaEntity = mesh.userData.vanillaEntity
+ +  // (what its model's animation reads: whether it is angry here, whether it is off the ground each frame)
+ +  const modelLook = (e.userData.mobLook ??= {})
+@@ -15474,10 +15501,10 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
+ +}
+ diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..c91e532de3281125754b94569c0584739108c0f2
++index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d5223d8d3
+ --- /dev/null
+ +++ b/src/three/entity/vanillaEntities.ts
+-@@ -0,0 +1,271 @@
++@@ -0,0 +1,328 @@
+ +//@ts-nocheck
+ +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
+ +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
+@@ -15594,6 +15621,36 @@ index 0000000000000000000000000000000000000000..c91e532de3281125754b94569c058473
+ +  }
+ +})
+ +
+++/** The dye colours by id (DyeColor): a cushion's colour metadata. */
+++const DYE_COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+++
+++/** The block a sulfur cube holds: the block item in its body slot (SulfurCubeRenderer: a head is worn instead), or none. */
+++export const sulfurCubeContent = (equipment: VanillaAnimState['equipment'] | undefined) => {
+++  const name = equipment?.[BODY]?.name
+++  return name && !/(_head|_skull)$/.test(name) ? name : undefined
+++}
+++
+++/**
+++ * Where SulfurCubeRenderer puts its model, in the living frame: its scale (downscaleSlightly, then the size —
+++ * applySizeAndSquish, the squish left out —, then 0.5 for an adult) and its lift (0.98 for an adult, 1.24 for a baby, less
+++ * 1/16), between the frame's flip and its translate(0, -1.501, 0): `k` the parts' scale, `y` the model's origin.
+++ */
+++export function sulfurCubeTransform(size: number, baby: boolean) {
+++  const scale = 0.999 * size * (baby ? 1 : 0.5)
+++  const lift = 0.999 * (size * (baby ? 1 : 0.5) * ((baby ? 1.24 : 0.98) - 1 / 16) + 0.001)
+++  return { k: scale, y: 1.501 * scale - lift }
+++}
+++
+++/** A sulfur cube's size (AbstractCubeMob.getSize: its metadata, 1 by default). */
+++export const sulfurCubeSize = (meta: Record<string, any>) => Math.max(1, Number(meta.size ?? 1) || 1)
+++
+++/** The held block's centre and edge (SulfurCubeInnerLayer: turned over, half size for a baby, translate(-0.5, -0.518, -0.5)). */
+++export function sulfurCubeBlockPlacement(size: number, baby: boolean) {
+++  const { k, y } = sulfurCubeTransform(size, baby)
+++  const half = baby ? 0.5 : 1
+++  return { centreY: y - k * (0.018 * half), edge: k * half }
+++}
+++
+ +export const VANILLA_ENTITIES: Record<string, VanillaSpec> = {
+ +  camel: camel('textures/entity/camel/camel.png', 'camel_saddle'),
+ +  camel_husk: camel('textures/entity/camel/camel_husk.png', 'camel_husk_saddle'),
+@@ -15702,7 +15759,34 @@ index 0000000000000000000000000000000000000000..c91e532de3281125754b94569c058473
+ +    }
+ +  },
+ +  bamboo_raft: { frame: 'boat', layers: [{ model: 'raft' }], animate: raftPaddles },
+-+  bamboo_chest_raft: { frame: 'boat', layers: [{ model: 'chest_raft' }], animate: raftPaddles }
+++  bamboo_chest_raft: { frame: 'boat', layers: [{ model: 'chest_raft' }], animate: raftPaddles },
+++  sulfur_cube: {
+++    frame: 'living',
+++    // (the inner cube before the translucent outer one: the game's inner layer is submitted at order -1)
+++    layers: [{ model: 'sulfur_cube_inner' }, { model: 'sulfur_cube', kind: 'translucent' }, { model: 'sulfur_cube_small_inner' }, { model: 'sulfur_cube_small', kind: 'translucent' }],
+++    update(model, meta, equipment) {
+++      // (SulfurCubeRenderer: the small model for a baby; SulfurCubeInnerLayer: the inner cube unless it holds a block —
+++      // entities.ts draws that one — or wears a head)
+++      const baby = !!meta.baby
+++      const empty = !equipment?.[BODY]?.name
+++      model.setLayerVisible('sulfur_cube', !baby)
+++      model.setLayerVisible('sulfur_cube_small', baby)
+++      model.setLayerVisible('sulfur_cube_inner', !baby && empty)
+++      model.setLayerVisible('sulfur_cube_small_inner', baby && empty)
+++      // (its size: 2 for an adult, 1 for a baby — the metadata's default, then not sent)
+++      const { k, y } = sulfurCubeTransform(sulfurCubeSize(meta), baby)
+++      model.object.scale.setScalar(k / 16)
+++      model.object.position.set(0, y, 0)
+++    }
+++  },
+++  cushion: {
+++    frame: 'cushion',
+++    layers: [{ model: 'cushion' }],
+++    update(model, meta) {
+++      // (CushionRenderer: its colour's texture)
+++      model.setTexture('cushion', `textures/entity/cushion/${DYE_COLORS[meta.color ?? 0] ?? 'white'}_cushion.png`)
+++    }
+++  }
+ +}
+ +
+ +/** An entity drawn with the game's model: `object` is its mesh for the renderer, `model` the game's parts. */
+@@ -15751,10 +15835,10 @@ index 0000000000000000000000000000000000000000..c91e532de3281125754b94569c058473
+ +}
+ diff --git a/src/three/entity/vanillaModel.ts b/src/three/entity/vanillaModel.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..80fee9515403b18b2ced6353453019faf94723d8
++index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc14f3ac806
+ --- /dev/null
+ +++ b/src/three/entity/vanillaModel.ts
+-@@ -0,0 +1,444 @@
++@@ -0,0 +1,451 @@
+ +//@ts-nocheck
+ +// Entity models as the game defines them (its model layers: parts with a pose, boxes with box UVs), read from the
+ +// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json — made at each build from the
+@@ -15853,8 +15937,9 @@ index 0000000000000000000000000000000000000000..80fee9515403b18b2ced6353453019fa
+ + * boat     AbstractBoatRenderer: translate(0, 0.375, 0), scale(-1, -1, 1), rotate Y 90°
+ + * crystal  EndCrystalRenderer: scale(2), translate(0, -0.5, 0)
+ + * plain    the model as it is (WindChargeRenderer)
+++ * cushion  CushionRenderer: rotate X 180°, translate(0, -0.25, 0)
+ + */
+-+export type VanillaFrame = 'living' | 'boat' | 'crystal' | 'plain'
+++export type VanillaFrame = 'living' | 'boat' | 'crystal' | 'plain' | 'cushion'
+ +
+ +function applyFrame(object: THREE.Object3D, frame: VanillaFrame) {
+ +  object.scale.setScalar(1 / 16)
+@@ -15867,19 +15952,25 @@ index 0000000000000000000000000000000000000000..80fee9515403b18b2ced6353453019fa
+ +  } else if (frame === 'crystal') {
+ +    object.scale.setScalar(2 / 16)
+ +    object.position.set(0, -1, 0)
+++  } else if (frame === 'cushion') {
+++    object.position.set(0, 0.25, 0)
+++    object.rotation.set(Math.PI, 0, 0)
+ +  }
+ +}
+ +
+ +/** How a layer is drawn: solid (the entity's cutout material), eyes (the game's eyes render type: light added, at full
+ + * brightness), wind (the game's breeze_wind render type: translucent, full brightness, its texture scrolling), swirl
+ + * (the game's energy_swirl: a charged creeper's or a wither's armour, light added at half its colour, its texture
+-+ * scrolling — mobLook.ts scrolls it). */
+-+export type VanillaLayerKind = 'solid' | 'eyes' | 'wind' | 'swirl'
+++ * scrolling — mobLook.ts scrolls it), translucent (the game's entity_translucent: blended, lit as the entity, both
+++ * sides, over the layers before it). */
+++export type VanillaLayerKind = 'solid' | 'eyes' | 'wind' | 'swirl' | 'translucent'
+ +
+ +export type VanillaLayer = { model: string; texture?: string; kind?: VanillaLayerKind; name?: string }
+ +
+ +function createLayerMaterial(kind: VanillaLayerKind): THREE.Material {
+ +  if (kind === 'solid') return createEntityMaterial()
+++  // (no depth written: the layers drawn before it — a sulfur cube's inner cube — show through it)
+++  if (kind === 'translucent') return new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, alphaTest: 0.01, side: THREE.DoubleSide, forceSinglePass: true })
+ +  const material = new THREE.MeshBasicMaterial({
+ +    transparent: true,
+ +    depthWrite: false,
+@@ -18135,10 +18226,10 @@ index 0000000000000000000000000000000000000000..a325e09e6bdb3796bfd23341433d638f
+ +})
+ diff --git a/src/three/modules/particles.ts b/src/three/modules/particles.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e29541d54115773ec740890f64097646226376e9
++index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f5601958184e46
+ --- /dev/null
+ +++ b/src/three/modules/particles.ts
+-@@ -0,0 +1,3124 @@
++@@ -0,0 +1,3161 @@
+ +//@ts-nocheck
+ +/**
+ + * The game's particle engine (net.minecraft.client.particle in Java Edition 26.1): every particle type the server or the
+@@ -20855,14 +20946,51 @@ index 0000000000000000000000000000000000000000..e29541d54115773ec740890f64097646
+ +  }
+ +
+ +  /** the server's particles packet (ClientPacketListener.handleParticleEvent) */
+-+  spawnPacket(packet: { type: string; data?: ParticleData; x: number; y: number; z: number; offsetX: number; offsetY: number; offsetZ: number; speed: number; count: number; longDistance?: boolean; alwaysShow?: boolean }) {
+++  spawnPacket(packet: {
+++    type: string
+++    data?: ParticleData
+++    x: number
+++    y: number
+++    z: number
+++    offsetX: number
+++    offsetY: number
+++    offsetZ: number
+++    speed: number
+++    count: number
+++    longDistance?: boolean
+++    alwaysShow?: boolean
+++    /** 26.2+: a maximum speed per axis (before: `speed` for the three) */
+++    xMaxSpeed?: number
+++    yMaxSpeed?: number
+++    zMaxSpeed?: number
+++    /** 26.2+: how the particles are spread (ClientboundLevelParticlesPacket.RandomizationType; before: 'default') */
+++    randomizationType?: 'default' | 'alternative' | 'alternative_with_speed'
+++  }) {
+ +    const { type, data, x, y, z, offsetX, offsetY, offsetZ, speed, count } = packet
+++    const xSpeed = packet.xMaxSpeed ?? speed
+++    const ySpeed = packet.yMaxSpeed ?? speed
+++    const zSpeed = packet.zMaxSpeed ?? speed
+ +    if (count === 0) {
+-+      this.addParticle(type, x, y, z, speed * offsetX, speed * offsetY, speed * offsetZ, data, packet.longDistance, packet.alwaysShow)
+++      this.addParticle(type, x, y, z, xSpeed * offsetX, ySpeed * offsetY, zSpeed * offsetZ, data, packet.longDistance, packet.alwaysShow)
+++      return
+++    }
+++    const mode = packet.randomizationType
+++    if (mode === 'alternative' || mode === 'alternative_with_speed') {
+++      // (26.3 handleParticleEvent: spread over [0, offset) on each axis, at the maximum speed or a random part of it)
+++      for (let i = 0; i < count; i++) {
+++        const px = rand() * offsetX
+++        const py = rand() * offsetY
+++        const pz = rand() * offsetZ
+++        const k = mode === 'alternative_with_speed'
+++        const xd = k ? xSpeed * rand() : xSpeed
+++        const yd = k ? ySpeed * rand() : ySpeed
+++        const zd = k ? zSpeed * rand() : zSpeed
+++        this.addParticle(type, x + px, y + py, z + pz, xd, yd, zd, data, packet.longDistance, packet.alwaysShow)
+++      }
+ +      return
+ +    }
+ +    for (let i = 0; i < count; i++) {
+-+      this.addParticle(type, x + gauss() * offsetX, y + gauss() * offsetY, z + gauss() * offsetZ, gauss() * speed, gauss() * speed, gauss() * speed, data, packet.longDistance, packet.alwaysShow)
+++      this.addParticle(type, x + gauss() * offsetX, y + gauss() * offsetY, z + gauss() * offsetZ, gauss() * xSpeed, gauss() * ySpeed, gauss() * zSpeed, data, packet.longDistance, packet.alwaysShow)
+ +    }
+ +  }
+ +
+diff --git a/patches/mineflayer-mouse.patch b/patches/mineflayer-mouse.patch
+index 4e1290f..3880844 100644
+--- a/patches/mineflayer-mouse.patch
++++ b/patches/mineflayer-mouse.patch
+@@ -356,7 +356,7 @@ index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..c3397131869e7f28afe7e337f6d03655
+          'startDigging': (block: Block) => void;
+          'goingToSleep': (block: Block) => void;
+ diff --git a/dist/mouse.js b/dist/mouse.js
+-index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..6e6b2db428af70ab7f36291fddbdd22d6bca9238 100644
++index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103d583f220 100644
+ --- a/dist/mouse.js
+ +++ b/dist/mouse.js
+ @@ -8,7 +8,7 @@ exports.inject = inject;
+@@ -507,16 +507,19 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..6e6b2db428af70ab7f36291fddbdd22d
+          const justStartingNewBreak = !this.lastButtons[0];
+          // Allow resume when stopped and still on a diggable block (e.g. server restored block at same position)
+          const stoppedWithBlock = this.breakStartTime === undefined && !!cursorBlockDiggable;
+-@@ -582,11 +611,27 @@ class MouseManager {
++@@ -582,11 +611,31 @@ class MouseManager {
+                  this.startBreaking(cursorBlockDiggable);
+              }
+          }
+ -        else if (performance.now() - this.lastSwing > 200) {
++-            this.bot.swingArm('right');
+ +        else if (cursorBlock && !cursorBlock.diggable && this.bot.game.gameMode !== 'adventure' && this.bot.game.gameMode !== 'spectator') {
+ +            // a block that does not break (bedrock, barrier in survival): vanilla's continueDestroyBlock goes on and
+ +            // swings the arm every tick, until the button is released or the cursor leaves the block (stopDiggingCompletely)
+ +            if (justStartingNewBreak || this.lastSwingTick !== this.tick) {
+-+                this.bot.swingArm('right');
+++                // (the attack button's swing: from 26.3 the punch packet, mineflayer's attackSwing)
+++                if (this.bot.attackSwing) this.bot.attackSwing('right');
+++                else this.bot.swingArm('right');
+ +                this.bot.emit('botArmSwingStart', 'right');
+ +                this.lastSwingTick = this.tick;
+ +            }
+@@ -525,7 +528,9 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..6e6b2db428af70ab7f36291fddbdd22d
+ +            // vanilla: one swing per press at air, at a breakable block out of mineflayer's dig reach (canDigBlock; a
+ +            // MISS for vanilla's shorter block reach too) — a miss: the attack strength restarts, then 10 ticks of miss
+ +            // delay outside creative — and at a block the mode may not break (adventure, spectator: startDestroyBlock refused)
+-             this.bot.swingArm('right');
+++            // (the attack button's swing: from 26.3 the punch packet, mineflayer's attackSwing)
+++            if (this.bot.attackSwing) this.bot.attackSwing('right');
+++            else this.bot.swingArm('right');
+              this.bot.emit('botArmSwingStart', 'right');
+              this.bot.emit('botArmSwingEnd', 'right');
+ -            this.lastSwing = performance.now();
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 512a68e..8ddfa7f 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -52,11 +52,57 @@ index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..66dc6347ebebf01ad196a91122bca34a
+  }
+  
+  export type LevelType =
++diff --git a/lib/particle.js b/lib/particle.js
++index 36a72d80f91491ff4f95a4142392bffb3d952e3b..974d67f70ec0fbc771f798c2985a8adef89976b0 100644
++--- a/lib/particle.js
+++++ b/lib/particle.js
++@@ -22,7 +22,7 @@ function loader (registry) {
++           new Vec3(packet.x, packet.y, packet.z),
++           new Vec3(packet.offsetX, packet.offsetY, packet.offsetZ),
++           packet.amount,
++-          packet.velocityOffset,
+++          packet.velocityOffset ?? packet.xMaxSpeed,
++           packet.longDistance
++         )
++       } else {
++diff --git a/lib/playerActionIds.js b/lib/playerActionIds.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..a0e3b3d0d4e53763b39225d5b84e6d724b5cf6f9
++--- /dev/null
+++++ b/lib/playerActionIds.js
++@@ -0,0 +1,19 @@
+++// The ids of ServerboundPlayerActionPacket.Action (block_dig's status): START_DESTROY_BLOCK, ABORT_DESTROY_BLOCK,
+++// STOP_DESTROY_BLOCK, DROP_ALL_ITEMS, DROP_ITEM, RELEASE_USE_ITEM, SWAP_ITEM_WITH_OFFHAND, STAB; 26.3 inserted
+++// CHANGE_DESTROY_DIRECTION at 1, every later one shifted by one (minecraft-data feature playerActionHasChangeDestroyDirection)
+++module.exports = { getPlayerActionIds }
+++
+++function getPlayerActionIds (bot) {
+++  const shift = bot.supportFeature('playerActionHasChangeDestroyDirection') ? 1 : 0
+++  return {
+++    start: 0,
+++    changeDirection: shift ? 1 : undefined,
+++    abort: 1 + shift,
+++    finish: 2 + shift,
+++    dropAll: 3 + shift,
+++    drop: 4 + shift,
+++    releaseUseItem: 5 + shift,
+++    swapWithOffhand: 6 + shift,
+++    stab: 7 + shift
+++  }
+++}
+ diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
+-index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067f35e9d7a 100644
++index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2bfff419d 100644
+ --- a/lib/plugins/digging.js
+ +++ b/lib/plugins/digging.js
+-@@ -15,7 +15,11 @@ function inject (bot) {
++@@ -2,6 +2,7 @@ const { performance } = require('perf_hooks')
++ const { createDoneTask, createTask } = require('../promise_utils')
++ const BlockFaces = require('prismarine-world').iterators.BlockFace
++ const { Vec3 } = require('vec3')
+++const { getPlayerActionIds } = require('../playerActionIds')
++ 
++ module.exports = inject
++ 
++@@ -15,7 +16,11 @@ function inject (bot) {
+    bot.targetDigFace = null
+    bot.lastDigTime = null
+  
+@@ -69,7 +115,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+      if (block === null || block === undefined) {
+        throw new Error('dig was called with an undefined or null block')
+      }
+-@@ -24,7 +28,8 @@ function inject (bot) {
++@@ -24,7 +29,8 @@ function inject (bot) {
+        digFace = 'auto'
+      }
+  
+@@ -79,7 +125,13 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+      if (waitTime === Infinity) {
+        throw new Error(`dig time for ${block?.name ?? block} is Infinity`)
+      }
+-@@ -133,20 +138,24 @@ function inject (bot) {
++@@ -128,27 +134,31 @@ function inject (bot) {
++ 
++     diggingTask = createTask()
++     bot._client.write('block_dig', {
++-      status: 0, // start digging
+++      status: getPlayerActionIds(bot).start, // start digging
++       location: block.position,
+        face: bot.targetDigFace, // default face is 1 (top)
+        sequence: bot._nextSequence()
+      })
+@@ -87,19 +139,19 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+ +    if (!manual) waitTimeout = setTimeout(finishDigging, waitTime)
+      bot.targetDigBlock = block
+ -    bot.swingArm()
+--
+--    swingInterval = setInterval(() => {
+ +    bot.finishDigging = finishDigging
+ +    if (!manual) {
+-       bot.swingArm()
+--    }, 350)
+++      bot.attackSwing()
+  
+--    function finishDigging () {
++-    swingInterval = setInterval(() => {
++-      bot.swingArm()
++-    }, 350)
+ +      swingInterval = setInterval(() => {
+-+        bot.swingArm()
+++        bot.attackSwing()
+ +      }, 350)
+ +    }
+-+
++ 
++-    function finishDigging () {
+ +    function finishDigging (sendFinish = true) {
+        clearInterval(swingInterval)
+        clearTimeout(waitTimeout)
+@@ -109,17 +161,23 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+ +      bot.finishDigging = noFinish
+ +      if (bot.targetDigBlock && sendFinish) {
+          bot._client.write('block_dig', {
+-           status: 2, // finish digging
++-          status: 2, // finish digging
+++          status: getPlayerActionIds(bot).finish, // finish digging
+            location: bot.targetDigBlock.position,
+-@@ -177,6 +186,7 @@ function inject (bot) {
++           face: bot.targetDigFace, // always the same as the start face
++           sequence: bot._nextSequence()
++@@ -177,8 +187,9 @@ function inject (bot) {
+        clearTimeout(waitTimeout)
+        swingInterval = null
+        waitTimeout = null
+ +      bot.finishDigging = noFinish
+        bot._client.write('block_dig', {
+-         status: 1, // cancel digging
++-        status: 1, // cancel digging
+++        status: getPlayerActionIds(bot).abort, // cancel digging
+          location: bot.targetDigBlock.position,
+-@@ -202,6 +212,7 @@ function inject (bot) {
++         face: cancellationDiggingFace,
++         sequence: 0
++@@ -202,6 +213,7 @@ function inject (bot) {
+        clearTimeout(waitTimeout)
+        swingInterval = null
+        waitTimeout = null
+@@ -127,7 +185,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+        bot.targetDigBlock = null
+        bot.targetDigFace = null
+        bot.lastDigTime = performance.now()
+-@@ -212,10 +223,10 @@ function inject (bot) {
++@@ -212,10 +224,10 @@ function inject (bot) {
+      await diggingTask.promise
+    }
+  
+@@ -140,7 +198,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+        bot.stopDigging()
+      } catch (_) {}
+    })
+-@@ -228,7 +239,9 @@ function inject (bot) {
++@@ -228,7 +240,9 @@ function inject (bot) {
+      )
+    }
+  
+@@ -151,7 +209,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+      let type = null
+      let enchantments = []
+  
+-@@ -236,35 +249,62 @@ function inject (bot) {
++@@ -236,35 +250,62 @@ function inject (bot) {
+      const currentlyHeldItem = bot.heldItem
+      if (currentlyHeldItem) {
+        type = currentlyHeldItem.type
+@@ -222,10 +280,24 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c2da599cc 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f03a38e4f 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+-@@ -124,6 +124,26 @@ function inject (bot) {
++@@ -28,6 +28,13 @@ const animationEvents = {
++   5: 'entityMagicCriticalEffect'
++ }
++ 
+++// (ClientboundAnimatePacket from 26.3)
+++const animationEvents26_3 = {
+++  0: 'entityWake',
+++  1: 'entityCriticalEffect',
+++  2: 'entityMagicCriticalEffect'
+++}
+++
++ const entityStatusEvents = {
++   2: 'entityHurt',
++   3: 'entityDead',
++@@ -124,6 +131,26 @@ function inject (bot) {
+      bot.entities = {}
+    })
+  
+@@ -252,17 +324,34 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+    bot._client.on('entity_equipment', (packet) => {
+      // entity equipment
+      const entity = fetchEntity(packet.entityId)
+-@@ -158,7 +178,8 @@ function inject (bot) {
++@@ -158,10 +185,25 @@ function inject (bot) {
+    bot._client.on('animation', (packet) => {
+      // animation
+      const entity = fetchEntity(packet.entityId)
+ -    const eventName = animationEvents[packet.animation]
+-+    // (Orthros) since 1.9, 3 is the off hand's swing (1.8: eating)
+-+    const eventName = packet.animation === 3 && bot.registry.version['>=']('1.9') ? 'entitySwingOffHand' : animationEvents[packet.animation]
+++    let eventName
+++    if (bot.supportFeature('animateWithoutSwings')) {
+++      eventName = animationEvents26_3[packet.animation]
+++    } else {
+++      // (Orthros) since 1.9, 3 is the off hand's swing (1.8: eating)
+++      eventName = packet.animation === 3 && bot.registry.version['>=']('1.9') ? 'entitySwingOffHand' : animationEvents[packet.animation]
+++    }
+      if (eventName) bot.emit(eventName, entity)
+    })
+  
+-@@ -434,7 +455,6 @@ function inject (bot) {
+++  // 26.3: an entity's swing (ClientboundSwingAnimationPacket: its hand, the animation — whack or stab — and its duration).
+++  // (Orthros) the off hand's is entitySwingOffHand, as the animate packet's 3 before 26.3 (above)
+++  bot._client.on('swing_animation', (packet) => {
+++    const entity = fetchEntity(packet.entityId)
+++    if (packet.animationType === 0) return // (NONE)
+++    const offHand = packet.hand === 1
+++    bot.emit(offHand ? 'entitySwingOffHand' : 'entitySwingArm', entity, offHand ? 'left' : 'right', { type: packet.animationType === 2 ? 'stab' : 'whack', duration: packet.duration })
+++  })
+++
++   bot.on('entityCrouch', (entity) => {
++     entity.eyeHeight = CROUCH_EYEHEIGHT
++     entity.height = CROUCH_HEIGHT
++@@ -434,7 +476,6 @@ function inject (bot) {
+    bot._client.on('entity_velocity', (packet) => {
+      // entity velocity
+      const entity = fetchEntity(packet.entityId)
+@@ -270,7 +359,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+      let notchVel
+      // bot.supportFeature('entityVelocityIsLpVec3') is broken for version 1.8.8
+      if (packet.velocity != null) {
+-@@ -443,7 +463,8 @@ function inject (bot) {
++@@ -443,7 +484,8 @@ function inject (bot) {
+        notchVel = new Vec3(packet.velocityX, packet.velocityY, packet.velocityZ)
+      }
+      updateEntityVelocity(entity, conv.fromNotchVelocity(notchVel))
+@@ -280,7 +369,37 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+        bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
+      }
+    })
+-@@ -498,7 +519,24 @@ function inject (bot) {
++@@ -462,11 +504,19 @@ function inject (bot) {
++     })
++   })
++ 
+++  // (26.3: the move's steps applied in order, as one flat delta: { dX, dY, dZ, onGround } of their sum)
+++  function flatMove (packet) {
+++    if (!packet.move) return packet
+++    const out = { ...packet, dX: 0, dY: 0, dZ: 0, onGround: packet.move.onGround }
+++    for (const step of packet.move.steps) { out.dX += step.dX; out.dY += step.dY; out.dZ += step.dZ }
+++    return out
+++  }
+++
++   bot._client.on('rel_entity_move', (packet) => {
++     // entity relative move
++     const entity = fetchEntity(packet.entityId)
++     if (isLocallyControlledVehicle(entity)) return
++-    updateEntityRelativeMove(entity, packet)
+++    updateEntityRelativeMove(entity, flatMove(packet))
++     bot.emit('entityVelocity', entity)
++     bot.emit('entityMoved', entity)
++   })
++@@ -486,7 +536,7 @@ function inject (bot) {
++     // entity look and relative move
++     const entity = fetchEntity(packet.entityId)
++     if (isLocallyControlledVehicle(entity)) return
++-    updateEntityRelativeMove(entity, packet)
+++    updateEntityRelativeMove(entity, flatMove(packet))
++     if (packet.yaw != null && packet.pitch != null) {
++       entity.yaw = conv.fromNotchianYawByte(packet.yaw)
++       entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
++@@ -498,7 +548,24 @@ function inject (bot) {
+    bot._client.on('entity_teleport', (packet) => {
+      // entity teleport
+      const entity = fetchEntity(packet.entityId)
+@@ -306,7 +425,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+      if (bot.supportFeature('fixedPointPosition')) {
+        entity.position.set(packet.x / 32, packet.y / 32, packet.z / 32)
+      }
+-@@ -514,32 +552,24 @@ function inject (bot) {
++@@ -514,32 +581,24 @@ function inject (bot) {
+      const vehicle = bot.vehicle
+      if (!vehicle) return
+  
+@@ -356,16 +475,27 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+        })
+        bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
+        bot.emit('entityMoved', vehicle)
+-@@ -555,6 +585,8 @@ function inject (bot) {
++@@ -555,8 +614,17 @@ function inject (bot) {
+    // 1.21.3 - merges the packets above
+    bot._client.on('sync_entity_position', (packet) => {
+      const entity = fetchEntity(packet.entityId)
++-    entity.position.set(packet.x, packet.y, packet.z)
++-    updateEntityVelocity(entity, new Vec3(packet.dx, packet.dy, packet.dz))
+ +    // (ClientPacketListener.handleEntityPositionSync: not for the vehicle the client drives, whose position is its own)
+ +    if (isLocallyControlledVehicle(entity)) return
+-     entity.position.set(packet.x, packet.y, packet.z)
+-     updateEntityVelocity(entity, new Vec3(packet.dx, packet.dy, packet.dz))
+++    if (packet.positionType === 'stepped') {
+++      // (26.3: absolute positions, the last one where the entity ends)
+++      const last = packet.steps[packet.steps.length - 1]
+++      if (last) entity.position.set(last.x, last.y, last.z)
+++    } else {
+++      entity.position.set(packet.x, packet.y, packet.z)
+++    }
+++    // (26.3 sends no velocity here)
+++    if (packet.positionType === undefined) updateEntityVelocity(entity, new Vec3(packet.dx, packet.dy, packet.dz))
+      entity.yaw = conv.fromDegreesToYaw(packet.yaw)
+-@@ -578,7 +610,9 @@ function inject (bot) {
++     entity.pitch = conv.fromDegreesToPitch(packet.pitch)
++     bot.emit('entityMoved', entity)
++@@ -578,7 +646,9 @@ function inject (bot) {
+        applyFishingBobberRetractImpulse(entity)
+      }
+  
+@@ -376,7 +506,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+  
+      if (eventName === 'entityHandSwap' && entity.equipment) {
+        [entity.equipment[0], entity.equipment[1]] = [entity.equipment[1], entity.equipment[0]]
+-@@ -597,6 +631,14 @@ function inject (bot) {
++@@ -597,6 +667,14 @@ function inject (bot) {
+    bot._client.on('attach_entity', (packet) => {
+      // attach entity
+      const entity = fetchEntity(packet.entityId)
+@@ -391,7 +521,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+      if (packet.vehicleId === -1) {
+        const vehicle = entity.vehicle
+        delete entity.vehicle
+-@@ -985,6 +1027,8 @@ function inject (bot) {
++@@ -985,6 +1063,8 @@ function inject (bot) {
+  
+    // attaching to a vehicle
+    bot._client.on('attach_entity', (packet) => {
+@@ -400,7 +530,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+      const passenger = fetchEntity(packet.entityId)
+      const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
+  
+-@@ -1035,24 +1079,11 @@ function inject (bot) {
++@@ -1035,24 +1115,11 @@ function inject (bot) {
+      bot.emit('mount')
+    }
+  
+@@ -429,7 +559,45 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c
+    }
+  
+    function resolvePassengerEntity (passengerId) {
+-@@ -1241,15 +1272,34 @@ function inject (bot) {
++@@ -1131,6 +1198,12 @@ function inject (bot) {
++   })
++ 
++   bot.swingArm = swingArm
+++  // the attack button's swing (Minecraft.startAttack / continueAttack): a swing packet of the main hand, the punch
+++  // packet from 26.3
+++  bot.attackSwing = (arm = 'right') => {
+++    if (bot.supportFeature('swingUsesPunchPacket')) bot._client.write('punch', {})
+++    else swingArm(arm)
+++  }
++   bot.attack = attack
++   bot.mount = mount
++   bot.dismount = dismount
++@@ -1154,6 +1227,8 @@ function inject (bot) {
++   })
++ 
++   function swingArm (arm = 'right', showHand = true) {
+++    // (26.3: LocalPlayer.swing sends nothing, the swing is the client's own — and the server's, which animates it)
+++    if (bot.supportFeature('swingUsesPunchPacket')) return
++     const hand = arm === 'right' ? 0 : 1
++     const packet = {}
++     if (showHand) packet.hand = hand
++@@ -1169,13 +1244,13 @@ function inject (bot) {
++     // arm animation comes before the use_entity packet on 1.8
++     if (bot.supportFeature('armAnimationBeforeUse')) {
++       if (swing) {
++-        swingArm()
+++        bot.attackSwing()
++       }
++       useEntity(target, 1)
++     } else {
++       useEntity(target, 1)
++       if (swing) {
++-        swingArm()
+++        bot.attackSwing()
++       }
++     }
++   }
++@@ -1241,15 +1316,34 @@ function inject (bot) {
+      }
+    }
+  
+@@ -530,7 +698,7 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..3ec36f1e61c5985c2f89a18bdd0f76c9
+        bot.game.gameMode = parseGameMode(packet.gameMode)
+        bot.emit('game')
+ diff --git a/lib/plugins/inventory.js b/lib/plugins/inventory.js
+-index deecd08e8be85bd0de50ce0ec4da108cfacdedae..739568db72d6a3e3b495a09cb674e3fd516aa196 100644
++index deecd08e8be85bd0de50ce0ec4da108cfacdedae..fd2ca6f9f4372b7f0af3c97faf7274adcf6ae448 100644
+ --- a/lib/plugins/inventory.js
+ +++ b/lib/plugins/inventory.js
+ @@ -96,14 +96,24 @@ function inject (bot, { hideErrors }) {
+@@ -563,6 +731,15 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..739568db72d6a3e3b495a09cb674e3fd
+    async function consume () {
+      if (!eatingTask.done) {
+        eatingTask.cancel(new Error('Consuming cancelled due to calling bot.consume() again'))
++@@ -148,7 +158,7 @@ function inject (bot, { hideErrors }) {
++ 
++   function deactivateItem () {
++     const body = {
++-      status: 5,
+++      status: require('../playerActionIds').getPlayerActionIds(bot).releaseUseItem,
++       location: new Vec3(0, 0, 0),
++       face: 5
++     }
+ @@ -493,7 +503,9 @@ function inject (bot, { hideErrors }) {
+        if (slot >= 0 && slot <= 9) {
+          await once(bot.currentWindow, 'updateSlot:0')
+@@ -575,7 +752,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..739568db72d6a3e3b495a09cb674e3fd
+        if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
+          toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+-index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cfb76ebbd6 100644
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa75abf7f39 100644
+ --- a/lib/plugins/physics.js
+ +++ b/lib/plugins/physics.js
+ @@ -34,8 +34,10 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
+@@ -1154,7 +1331,17 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+    bot.on('entityMoved', (entity) => {
+      if (bot.vehicle !== entity) return
+      if (!isServerAuthoritativeMinecart(entity)) return
+-@@ -1068,17 +1272,11 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1055,7 +1259,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++   function tickPhysics (now) {
++     if (bot._client.state !== 'play') return // do nothing outside of the play state (e.g. server transfer configuration phase)
++-    flushReplies()
+++    // (26.3: a teleport answered in this tick was the tick's position packet)
+++    const answeredTeleport = flushReplies() && bot.supportFeature('teleportConfirmHasPosition')
++     const timestep = physicsTimestep
++     const onVehicle = bot.vehicle && bot.entity.vehicle
++     const boatController = onVehicle && isBoatController()
++@@ -1068,17 +1273,11 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        destroyHorseContext()
+      }
+  
+@@ -1176,7 +1363,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+      }
+  
+      if (bot.blockAt(bot.entity.position) == null) return
+-@@ -1119,7 +1317,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1119,7 +1318,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+              if (boatCtx.state.worldReady) {
+                boatCtx.state.applyToEntity(bot.vehicle)
+                boatTickPacketsReady = true
+@@ -1187,7 +1374,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+              }
+            }
+  
+-@@ -1134,6 +1334,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1134,6 +1335,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+            syncEntityWithVehicle()
+            clampPassengerYawRelativeToBoat()
+@@ -1196,7 +1383,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+          }
+        } else if (horseController) {
+          if (ensureHorseContext()) {
+-@@ -1145,11 +1347,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1145,11 +1348,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+              if (horseCtx.state.worldReady) {
+                horseCtx.state.applyToEntity(bot.vehicle)
+                horseTickPacketsReady = true
+@@ -1215,13 +1402,15 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+          }
+        } else if (!onVehicle) {
+          ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
+-@@ -1175,7 +1382,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1175,7 +1383,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        bot.emit('entityPhysicsTick')
+      }
+  
+ -    if (shouldUsePhysics) updatePosition(now)
+-+    if (shouldUsePhysics) {
+++    if (shouldUsePhysics && !answeredTeleport) {
+ +      updatePosition(now)
+++    } else if (shouldUsePhysics) {
+++      // (its tick_end below all the same)
+ +    } else if (bot.vehicle && bot.supportFeature('newPlayerInputPacket') && !bot.inConfigurationPhase) {
+ +      // A passenger whose vehicle moves without local physics (a horse, a pig, a boat's back seat…): no updatePosition,
+ +      // but vanilla's LocalPlayer#tick still sends its input each tick it changes — its shift is how the server lets the
+@@ -1231,7 +1420,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+  
+      // move this afterward to sync inputs.
+      if (bot.physicsEnabled && shouldUsePhysics) {
+-@@ -1298,6 +1512,34 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1298,6 +1515,34 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
+    }
+  
+@@ -1266,7 +1455,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+    function isEntityRemoved () {
+      if (bot.isAlive === true) deadTicks = 0
+      if (bot.isAlive === false && deadTicks <= 20) deadTicks++
+-@@ -1324,43 +1566,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1324,43 +1569,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      // elytra entity_action not to trail behind a movement packet.
+      tryStartPendingElytraFly(isJumpRisingEdge)
+  
+@@ -1324,7 +1513,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+  
+      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
+      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
+-@@ -1377,7 +1601,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1377,7 +1604,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
+  
+@@ -1332,7 +1521,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+      const onBoat = bot.vehicle?.name === 'boat'
+      const boatController = onVehicle && isBoatController()
+      const horseController = onVehicle && isHorseController()
+-@@ -1419,11 +1642,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1419,11 +1645,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          if (horseTickPacketsReady) {
+            sendControlledHorsePackets()
+          }
+@@ -1350,7 +1539,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+      }
+  
+      if (lookUpdated) {
+-@@ -1699,13 +1927,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1699,13 +1930,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    }
+  
+    bot.setControlState = (control, state) => {
+@@ -1371,7 +1560,52 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+      if (control === 'jump' && isElytraTakeoffControlActive()) return
+      if (controlState[control] === state) return
+  
+-@@ -1994,7 +2228,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1832,8 +2069,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++   function flushReplies () {
++     clearTimeout(replyTimer)
++     replyTimer = null
++-    if (bot._client.state !== 'play') return
++-    while (pendingReplies.length) pendingReplies.shift()()
+++    if (bot._client.state !== 'play') return false
+++    let answeredTeleport = false
+++    while (pendingReplies.length) {
+++      const reply = pendingReplies.shift()
+++      reply()
+++      answeredTeleport ||= reply.teleport === true
+++    }
+++    return answeredTeleport
++   }
++ 
++   bot._replyOnNextTick = (reply) => {
++@@ -1918,10 +2161,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
++     const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
++     reply.teleport = true
+++    if (bot.supportFeature('teleportConfirmHasPosition')) {
+++      for (let i = pendingReplies.length - 1; i >= 0; i--) if (pendingReplies[i].teleport) pendingReplies.splice(i, 1)
+++    }
++     bot._replyOnNextTick(reply)
++   })
++ 
++   function answerTeleport (teleportId, pos, yaw, pitch, { entityYaw, entityPitch, reapplyPostDismountOffset }) {
+++    if (bot.supportFeature('teleportConfirmHasPosition')) {
+++      if (bot._client.state !== 'play' || bot.inConfigurationPhase) return
+++      bot._client.write('teleport_confirm', { teleportId, x: pos.x, y: pos.y, z: pos.z, yRot: yaw, xRot: pitch })
+++      // (what the next position packet is compared with, as if this one had been sent)
+++      const oldPos = new Vec3(lastSent.x, lastSent.y, lastSent.z)
+++      Object.assign(lastSent, { x: pos.x, y: pos.y, z: pos.z, yaw, pitch, onGround: false, flags: { onGround: false, hasHorizontalCollision: false } })
+++      respawnTimer = 0
+++      shouldUsePhysics = true
+++      lastSentYaw = entityYaw
+++      lastSentPitch = entityPitch
+++      bot.emit('move', oldPos)
+++      bot.emit('forcedMove')
+++      return
+++    }
++     if (bot.supportFeature('teleportUsesOwnPacket')) {
++       bot._client.write('teleport_confirm', { teleportId })
++     }
++@@ -1994,7 +2254,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      respawnReply = null
+    }
+    bot.on('mount', () => {
+@@ -1382,7 +1616,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+        isBoatController() ||
+        isHorseController() ||
+        needsLegacyBoatPackets() ||
+-@@ -2113,8 +2350,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2113,8 +2376,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    bot._horsePhysics = {
+      getCtx () { return horseCtx },
+@@ -1460,3 +1694,13 @@ index 57872d758da5084fdaca25a1a5146d8ce79df007..6b8b132087c49af1d03c4c9cfd71cd58
+            packet.nameTagVisibility,
+            packet.collisionRule,
+            packet.formatting,
++diff --git a/lib/version.js b/lib/version.js
++index 7cfaa698f8a54284fea833dec5f8c7e5df6ae9c6..f4054dd0674465e563706c14cbf0a481b1731b2c 100644
++--- a/lib/version.js
+++++ b/lib/version.js
++@@ -1,4 +1,4 @@
++-const testedVersions = ['1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1']
+++const testedVersions = ['1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3']
++ module.exports = {
++ 
++   testedVersions,
+diff --git a/patches/prismarine-chunk@1.41.0.patch b/patches/prismarine-chunk@1.41.0.patch
+new file mode 100644
+index 0000000..ce5246d
+--- /dev/null
++++ b/patches/prismarine-chunk@1.41.0.patch
+@@ -0,0 +1,90 @@
++diff --git a/src/index.js b/src/index.js
++index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..30340d5a5bd8fcda2a2c9c4a4a94fdf81895f8e7 100644
++--- a/src/index.js
+++++ b/src/index.js
++@@ -18,7 +18,9 @@ const chunkImplementations = {
++     1.19: () => require('./pc/1.18/chunk'),
++     '1.20': () => require('./pc/1.18/chunk'),
++     1.21: () => require('./pc/1.18/chunk'),
++-    26.1: () => require('./pc/1.18/chunk')
+++    26.1: () => require('./pc/1.18/chunk'),
+++    26.2: () => require('./pc/1.18/chunk'),
+++    26.3: () => require('./pc/1.18/chunk')
++   },
++   bedrock: {
++     0.14: () => require('./bedrock/0.14/chunk'),
++diff --git a/src/pc/1.18/ChunkColumn.js b/src/pc/1.18/ChunkColumn.js
++index a7672ea87982c9c2d918b5f75e118b377cbc0058..be4ab0345fb1fddaf3e31f138f38e428edfe432b 100644
++--- a/src/pc/1.18/ChunkColumn.js
+++++ b/src/pc/1.18/ChunkColumn.js
++@@ -13,6 +13,9 @@ module.exports = (Block, mcData) => {
++   // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
++   const noSizePrefix = mcData.version['>=']('1.21.5')
++   const hasFluidCount = mcData.version['>=']('26.1')
+++  // 26.3+ (protocol 777): the light masks of map_chunk and update_light are byte arrays (ByteBufCodecs.BIT_SET: a varint
+++  // count of bytes, java.util.BitSet.valueOf(byte[])), no longer arrays of longs
+++  const lightMasksAreByteArrays = mcData.version['>=']('26.3')
++   const ChunkSection = require('../common/PaletteChunkSection')(Block)
++   return class ChunkColumn extends CommonChunkColumn {
++     static get section () { return ChunkSection }
++@@ -286,8 +289,8 @@ module.exports = (Block, mcData) => {
++     loadParsedLight(skyLight, blockLight, skyLightMask, blockLightMask, emptySkyLightMask, emptyBlockLightMask) {
++       function readSection(sections, data, lightMask, pLightMask, emptyMask, pEmptyMask) {
++         let currentSectionIndex = 0;
++-        const incomingLightMask = BitArray.fromLongArray(pLightMask, 1);
++-        const incomingEmptyMask = BitArray.fromLongArray(pEmptyMask, 1);
+++        const incomingLightMask = lightMasksAreByteArrays ? BitArray.fromByteArray(pLightMask, 1) : BitArray.fromLongArray(pLightMask, 1);
+++        const incomingEmptyMask = lightMasksAreByteArrays ? BitArray.fromByteArray(pEmptyMask, 1) : BitArray.fromLongArray(pEmptyMask, 1);
++ 
++         for (let y = 0; y < sections.length; y++) {
++           const isEmpty = incomingEmptyMask.get(y);
++@@ -479,10 +482,10 @@ module.exports = (Block, mcData) => {
++       return {
++         skyLight,
++         blockLight,
++-        skyLightMask: this.skyLightMask.toLongArray(),
++-        blockLightMask: this.blockLightMask.toLongArray(),
++-        emptySkyLightMask: this.emptySkyLightMask.toLongArray(),
++-        emptyBlockLightMask: this.emptyBlockLightMask.toLongArray()
+++        skyLightMask: lightMasksAreByteArrays ? this.skyLightMask.toByteArray() : this.skyLightMask.toLongArray(),
+++        blockLightMask: lightMasksAreByteArrays ? this.blockLightMask.toByteArray() : this.blockLightMask.toLongArray(),
+++        emptySkyLightMask: lightMasksAreByteArrays ? this.emptySkyLightMask.toByteArray() : this.emptySkyLightMask.toLongArray(),
+++        emptyBlockLightMask: lightMasksAreByteArrays ? this.emptyBlockLightMask.toByteArray() : this.emptyBlockLightMask.toLongArray()
++       }
++     }
++ 
++diff --git a/src/pc/common/BitArrayNoSpan.js b/src/pc/common/BitArrayNoSpan.js
++index 8d40c9d302db32fb4521e9d87b137825133b533a..b23b47c3edc9ce036e85f46032145d0d3e514b0b 100644
++--- a/src/pc/common/BitArrayNoSpan.js
+++++ b/src/pc/common/BitArrayNoSpan.js
++@@ -62,6 +62,30 @@ class BitArray {
++     return array
++   }
++ 
+++  // java.util.BitSet.toByteArray(): bit i in bit (i % 8) of byte i / 8, trailing zero bytes dropped (26.3+ light masks)
+++  toByteArray () {
+++    const bytes = []
+++    for (let i = 0; i < this.capacity; i++) {
+++      if (!bytes[i >> 3]) bytes[i >> 3] = 0
+++      if (this.get(i)) bytes[i >> 3] |= 1 << (i & 7)
+++    }
+++    let end = bytes.length
+++    while (end > 0 && !bytes[end - 1]) end--
+++    return Buffer.from(bytes.slice(0, end))
+++  }
+++
+++  // java.util.BitSet.valueOf(byte[]) (26.3+ light masks: a Buffer or an array of bytes)
+++  static fromByteArray (bytes, bitsPerValue) {
+++    const bitArray = new BitArray({
+++      capacity: Math.floor(8 / bitsPerValue) * bytes.length,
+++      bitsPerValue
+++    })
+++    for (let i = 0; i < bytes.length; i++) {
+++      for (let b = 0; b < 8; b++) if ((bytes[i] >> b) & 1) bitArray.set(i * 8 + b, 1)
+++    }
+++    return bitArray
+++  }
+++
++   static fromLongArray (array, bitsPerValue) {
++     const bitArray = new BitArray({
++       capacity: Math.floor(64 / bitsPerValue) * array.length,
+diff --git a/src/advancementsTree.test.ts b/src/advancementsTree.test.ts
+index 04460ec..e070d46 100644
+--- a/src/advancementsTree.test.ts
++++ b/src/advancementsTree.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from 'vitest'
+-import { AdvancementsTree, formatStat, StatsCounter } from './advancementsTree'
++import { AdvancementsTree, customStatsOf, formatStat, StatsCounter } from './advancementsTree'
+ 
+ const itemNameOf = (id: number) => ({ 1: 'stone', 2: 'oak_log' }[id])
+ const entry = (key: string, parentId: string | undefined, showToast: boolean, requirements = [['a']]) => ({
+@@ -74,4 +74,16 @@ describe('advancements', () => {
+     expect(formatStat('divideByTen', 15)).toBe('1.50')
+     expect(formatStat('default', 12_345)).toBe('12,345')
+   })
++
++  test('26.3: the display named x and y, the custom statistics with sleep_in_straw_bed after sleep_in_bed', () => {
++    const tree = new AdvancementsTree()
++    const root = entry('story/root', undefined, false)
++    const displayData = { ...root.value.displayData, xCord: undefined, yCord: undefined, x: 2, y: 1.5 }
++    tree.update({ reset: true, advancementMapping: [{ key: root.key, value: { ...root.value, displayData } }] }, itemNameOf)
++    expect([tree.nodes.get('story/root')!.x, tree.nodes.get('story/root')!.y]).toEqual([2, 1.5])
++    const names = (version: string) => customStatsOf(version).map(([name]) => name)
++    expect(names('26.2')).toEqual(names('26.1'))
++    expect(names('26.3')).toHaveLength(78)
++    expect(names('26.3').indexOf('sleep_in_straw_bed')).toBe(names('26.1').indexOf('sleep_in_bed') + 1)
++  })
+ })
+diff --git a/src/advancementsTree.ts b/src/advancementsTree.ts
+index 8ac70c8..d019a6b 100644
+--- a/src/advancementsTree.ts
++++ b/src/advancementsTree.ts
+@@ -81,8 +81,9 @@ export const readAdvancement = (key: string, value: any, itemNameOf: (id: number
+     id: key,
+     parent: value?.parentId ?? undefined,
+     display,
+-    x: data?.xCord ?? 0,
+-    y: data?.yCord ?? 0,
++    // (26.3's packet names them x and y)
++    x: data?.xCord ?? data?.x ?? 0,
++    y: data?.yCord ?? data?.y ?? 0,
+     requirements: Array.isArray(value?.requirements) ? value.requirements : [],
+   }
+ }
+@@ -179,8 +180,22 @@ export class StatsCounter {
+   }
+ }
+ 
++/** 26.3's custom statistics: 26.1's (26.2's are the same) with sleep_in_straw_bed after sleep_in_bed (tools/minecraft/
++ * StatsRegistry.java on Mojang's 26.3 server; its other tables add BLOCK_ITEM_26_3's blocks only) */
++const CUSTOM_STATS_26_3 = CUSTOM_STATS.flatMap((stat): typeof CUSTOM_STATS => (stat[0] === 'sleep_in_bed' ? [stat, ['sleep_in_straw_bed', 'default']] : [stat]))
++
+ /** the custom statistics of the version: their id is their place in the list; [] when the client does not know them */
+-export const customStatsOf = (version: string | undefined) => (version === '26.1' ? CUSTOM_STATS : [])
++export const customStatsOf = (version: string | undefined) => {
++  if (version === '26.1' || version === '26.2') return CUSTOM_STATS
++  return version === '26.3' ? CUSTOM_STATS_26_3 : []
++}
++
++/** 26.3's blocks whose item has another name, beside statsRegistry's BLOCK_ITEM (26.1's) */
++export const BLOCK_ITEM_26_3: Record<string, string | null> = {
++  poplar_wall_sign: 'poplar_sign',
++  poplar_wall_hanging_sign: 'poplar_hanging_sign',
++  potted_poplar_sapling: null,
++}
+ 
+ // (StatFormatter: Locale.US integers; DecimalFormat "########0.00", which rounds half to even)
+ const decimal = (value: number) => {
+diff --git a/src/controls.ts b/src/controls.ts
+index 4c29ebe..1d116e8 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -1,6 +1,7 @@
+ //@ts-check
+ 
+ import { Vec3 } from 'vec3'
++import { playerActionId } from './mineflayer/playerActionIds'
+ import { proxy, subscribe } from 'valtio'
+ 
+ import { ControMax } from 'contro-max/build/controMax'
+@@ -424,7 +425,7 @@ const dropSelected = (wholeStack: boolean) => {
+   if (!bot || isSpectatingEntity() || bot.game?.gameMode === 'spectator') return
+   // protocol 1.9+
+   bot._client.write('block_dig', {
+-    'status': wholeStack ? 3 : 4,
++    'status': playerActionId(wholeStack ? 'dropAll' : 'drop'),
+     'location': {
+       'x': 0,
+       'z': 0,
+@@ -894,7 +895,7 @@ contro.on('trigger', ({ command }) => {
+       case 'general.swapHands': {
+         if (isSpectatingEntity()) break
+         bot._client.write('block_dig', {
+-          'status': 6,
++          'status': playerActionId('swapWithOffhand'),
+           'location': {
+             'x': 0,
+             'z': 0,
+diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
+index 344e7f0..d218fff 100644
+--- a/src/entityPoseEvents.ts
++++ b/src/entityPoseEvents.ts
+@@ -53,9 +53,11 @@ const MOVE_PACKETS = ['rel_entity_move', 'entity_move_look', 'entity_look', 'syn
+  */
+ function trackOnGround () {
+   for (const name of MOVE_PACKETS) {
+-    bot._client.prependListener(name, (packet: { entityId: number, onGround?: boolean }) => {
++    bot._client.prependListener(name, (packet: { entityId: number, onGround?: boolean, move?: { onGround?: boolean } }) => {
+       const e = bot.entities[packet.entityId]
+-      if (e && e !== bot.entity && typeof packet.onGround === 'boolean') e.onGround = packet.onGround
++      // (26.3's rel_entity_move and entity_move_look carry it in their move: VecDelta's properties)
++      const onGround = packet.move?.onGround ?? packet.onGround
++      if (e && e !== bot.entity && typeof onGround === 'boolean') e.onGround = onGround
+     })
+   }
+ }
+diff --git a/src/mineflayer/blockBreaking.ts b/src/mineflayer/blockBreaking.ts
+index 4102418..cee53f1 100644
+--- a/src/mineflayer/blockBreaking.ts
++++ b/src/mineflayer/blockBreaking.ts
+@@ -142,10 +142,13 @@ export function vanillaBlockBreaking (bot: Bot) {
+ 
+   const isDestroying = () => mouse.breakStartTime !== undefined && !!bot.targetDigBlock
+ 
+-  // the arm swings each tick of the attack (continueAttack: LocalPlayer.swing, its packet), held on screen until the attack
+-  // stops (mineflayer-mouse's lastSwingTick: its end at a release, at air, at an entity)
++  // the arm swings each tick of the attack (continueAttack: LocalPlayer.swing, its packet — from 26.3 the punch packet,
++  // mineflayer's attackSwing), held on screen until the attack stops (mineflayer-mouse's lastSwingTick: its end at a
++  // release, at air, at an entity)
+   const swing = () => {
+-    bot.swingArm('right')
++    const swinging = bot as unknown as { attackSwing?: (arm: 'right') => void }
++    if (swinging.attackSwing) swinging.attackSwing('right')
++    else bot.swingArm('right')
+     mouse.lastSwingTick = mouse.tick
+   }
+ 
+diff --git a/src/mineflayer/newerServerPhysics.ts b/src/mineflayer/newerServerPhysics.ts
+index 7c3e5ad..8d53af2 100644
+--- a/src/mineflayer/newerServerPhysics.ts
++++ b/src/mineflayer/newerServerPhysics.ts
+@@ -8,13 +8,18 @@ import { versionToNumber } from '../supportedVersions.mjs'
+  * answers it from Orthros' own status of the version's servers, nothing is asked outside.
+  */
+ export const followServerGamePhysics = (bot: { physicsSettings?: { bedBounce?: number }, version?: string, once (event: string, listener: () => void): unknown }, server: string) => {
++  const apply = () => {
++    if (bot.physicsSettings) bot.physicsSettings.bedBounce = 0.75
++  }
++  // (a client of 26.2 or newer: its own version's)
++  if (bot.version && versionToNumber(bot.version) >= versionToNumber('26.2')) {
++    apply()
++    bot.once('spawn', apply)
++    return
++  }
+   void fetchServerStatus(server).then(status => {
+     const version = /\d+\.\d+(?:\.\d+)?/.exec(status?.raw.version?.name_raw ?? '')?.[0]
+     if (!version || versionToNumber(version) < versionToNumber('26.2')) return
+-    if (bot.version && versionToNumber(bot.version) >= versionToNumber('26.2')) return
+-    const apply = () => {
+-      if (bot.physicsSettings) bot.physicsSettings.bedBounce = 0.75
+-    }
+     apply()
+     bot.once('spawn', apply)
+   }).catch(() => { /* no status: the protocol's own physics */ })
+diff --git a/src/mineflayer/playerActionIds.ts b/src/mineflayer/playerActionIds.ts
+new file mode 100644
+index 0000000..1a55736
+--- /dev/null
++++ b/src/mineflayer/playerActionIds.ts
+@@ -0,0 +1,10 @@
++/**
++ * The ids of the game's player actions (ServerboundPlayerActionPacket.Action, the `block_dig` packet's status) the client
++ * sends itself: START_DESTROY_BLOCK, ABORT_DESTROY_BLOCK, STOP_DESTROY_BLOCK, DROP_ALL_ITEMS, DROP_ITEM, RELEASE_USE_ITEM,
++ * SWAP_ITEM_WITH_OFFHAND, STAB — 26.3 inserted CHANGE_DESTROY_DIRECTION at 1, every later one shifted by one (minecraft-data
++ * feature playerActionHasChangeDestroyDirection; mineflayer's own in its lib/playerActionIds.js).
++ */
++const BEFORE_26_3 = { dropAll: 3, drop: 4, releaseUseItem: 5, swapWithOffhand: 6, stab: 7 }
++
++export const playerActionId = (action: keyof typeof BEFORE_26_3) =>
++  BEFORE_26_3[action] + (bot.supportFeature('playerActionHasChangeDestroyDirection' as any) ? 1 : 0)
+diff --git a/src/mineflayer/spectatorMenu.test.ts b/src/mineflayer/spectatorMenu.test.ts
+index c6baa8d..d8f31db 100644
+--- a/src/mineflayer/spectatorMenu.test.ts
++++ b/src/mineflayer/spectatorMenu.test.ts
+@@ -73,7 +73,7 @@ test('the spectator menu as vanilla: a key opens it, selects, uses; pages of 7 t
+   expect(menu.currentSpectatorMenu()).toBe(null)
+ })
+ 
+-test('a click on an entity in spectator mode: 26.1 spectate_entity, no attack; the attack otherwise', () => {
++test('a click on an entity in spectator mode: 26.1 spectate_entity, 26.2+ spectator_action, no attack; the attack otherwise', () => {
+   const { bot, written } = makeBot({}, ['attackUsesOwnPacket'])
+   bot.attack({ id: 42 })
+   expect(written).toEqual([['spectate_entity', { entityId: 42 }]])
+@@ -81,6 +81,11 @@ test('a click on an entity in spectator mode: 26.1 spectate_entity, no attack; t
+   bot.game.gameMode = 'survival'
+   bot.attack({ id: 43 })
+   expect(bot.attacked).toEqual([{ id: 43 }])
++  // (26.2+: spectator_action, its entity an OPTIONAL_VAR_INT: the id + 1)
++  const newer = makeBot({}, ['attackUsesOwnPacket'])
++  newer.bot.version = '26.3'
++  newer.bot.attack({ id: 45 })
++  expect(newer.written).toEqual([['spectator_action', { entityId: 46 }]])
+   // (before 26.1 the attack packet: those servers set the camera on it from a spectator)
+   const old = makeBot({}, [])
+   old.bot.attack({ id: 44 })
+diff --git a/src/mineflayer/spectatorMenu.ts b/src/mineflayer/spectatorMenu.ts
+index 81d400d..394f6e3 100644
+--- a/src/mineflayer/spectatorMenu.ts
++++ b/src/mineflayer/spectatorMenu.ts
+@@ -1,6 +1,7 @@
+ import type { Bot, Player } from 'mineflayer'
+ import type { Entity } from 'prismarine-entity'
+ import { proxy } from 'valtio'
++import { versionToNumber } from '../supportedVersions.mjs'
+ import { installLocalServerSpectator } from './spectatorLocalServer'
+ 
+ /**
+@@ -8,9 +9,10 @@ import { installLocalServerSpectator } from './spectatorLocalServer'
+  * TeleportToPlayerMenuCategory, TeleportToTeamMenuCategory): the spectator menu in place of the hotbar — a hotbar key or
+  * the middle mouse button opens it, a hotbar key selects a slot and the same key again uses it, the wheel moves the
+  * selection, the middle button uses the selected slot; it hides 5 s after the last selection (fading over the last 2 s:
+- * SpectatorHotbar.tsx) —, and a click on an entity, which views the game through it (26.1+: ServerboundSpectateEntityPacket;
+- * before, the attack packet, which those versions' servers take as that from a spectator). The sneak key gives the view back
+- * (the server's, from the player's input). With the menu closed, the wheel sets the flying speed (spectatorFlySpeed.ts).
++ * SpectatorHotbar.tsx) —, and a click on an entity, which views the game through it (26.1:
++ * ServerboundSpectateEntityPacket, 26.2+: ServerboundSpectatorActionPacket; before, the attack packet, which those
++ * versions' servers take as that from a spectator). The sneak key gives the view back (the server's, from the player's
++ * input). With the menu closed, the wheel sets the flying speed (spectatorFlySpeed.ts).
+  */
+ 
+ /** a text of the menu: the game's text of a key (in the player's language), a literal, or a text component */
+@@ -267,11 +269,15 @@ export const spectatorMiddleClick = () => {
+ // ---------------------------------------------------------------- the bot
+ const spectatorPlugin = (bot: Bot) => {
+   // vanilla's click on an entity in spectator mode: 26.1's own packet (the server refuses an attack from a spectator,
+-  // ServerGamePacketListenerImpl.handleAttack, and sets the camera on spectate_entity); no swing, no attack on the client
++  // ServerGamePacketListenerImpl.handleAttack, and sets the camera on spectate_entity; from 26.2 spectator_action, its
++  // entity optional: MultiPlayerGameMode.spectate, handleSpectatorAction); no swing, no attack on the client
+   const attack = bot.attack as (target: Entity, swing?: boolean) => void
+   bot.attack = ((target: Entity, swing?: boolean) => {
+     if (bot.game?.gameMode === 'spectator' && bot.supportFeature('attackUsesOwnPacket' as any)) {
+-      bot._client.write('spectate_entity', { entityId: target.id })
++      // (spectator_action's entity is ByteBufCodecs.OPTIONAL_VAR_INT: 0 for none, else the id + 1 — minecraft-data's
++      // optvarint, a plain varint)
++      if (bot.version && versionToNumber(bot.version) >= versionToNumber('26.2')) bot._client.write('spectator_action', { entityId: target.id + 1 })
++      else bot._client.write('spectate_entity', { entityId: target.id })
+       return
+     }
+     attack(target, swing)
+diff --git a/src/particles/events.ts b/src/particles/events.ts
+index c8bb369..25286a3 100644
+--- a/src/particles/events.ts
++++ b/src/particles/events.ts
+@@ -561,13 +561,15 @@ const entityTick = () => {
+ }
+ 
+ export const registerParticleEvents = () => {
+-  // critical hits (ClientPacketListener.handleAnimate 4 and 5: a tracking emitter of 3 ticks)
++  // critical hits (ClientPacketListener.handleAnimate 4 and 5 — from 26.3, without the swings, 1 and 2: a tracking emitter
++  // of 3 ticks)
+   bot._client.on('animation', (packet: any) => {
+-    if (packet.animation !== 4 && packet.animation !== 5) return
++    const [crit, magicCrit] = bot.supportFeature('animateWithoutSwings' as any) ? [1, 2] : [4, 5]
++    if (packet.animation !== crit && packet.animation !== magicCrit) return
+     const e = bot.entities[packet.entityId] as AnyEntity | undefined
+     if (!e?.position) return
+     flushParticles()
+-    particleRenderer()?.particleTrackingEmitter({ id: e.id, x: e.position.x, y: e.position.y, z: e.position.z, width: width(e), height: height(e) }, packet.animation === 4 ? 'crit' : 'enchanted_hit', 3)
++    particleRenderer()?.particleTrackingEmitter({ id: e.id, x: e.position.x, y: e.position.y, z: e.position.z, width: width(e), height: height(e) }, packet.animation === crit ? 'crit' : 'enchanted_hit', 3)
+   })
+ 
+   bot._client.on('entity_status', (packet: any) => {
+diff --git a/src/particles/index.ts b/src/particles/index.ts
+index adc6c46..b6e636a 100644
+--- a/src/particles/index.ts
++++ b/src/particles/index.ts
+@@ -279,6 +279,11 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+       count: packet.amount ?? packet.particles ?? 0,
+       longDistance: !!packet.longDistance,
+       alwaysShow: !!packet.alwaysShow,
++      // (26.3: a maximum speed per axis in place of the one speed, and how the particles are spread)
++      xMaxSpeed: packet.xMaxSpeed,
++      yMaxSpeed: packet.yMaxSpeed,
++      zMaxSpeed: packet.zMaxSpeed,
++      randomizationType: packet.randomizationType,
+     })
+   })
+ 
+diff --git a/src/react/StatisticsScreen.tsx b/src/react/StatisticsScreen.tsx
+index 301fdd3..267ccea 100644
+--- a/src/react/StatisticsScreen.tsx
++++ b/src/react/StatisticsScreen.tsx
+@@ -11,7 +11,7 @@ import { useSnapshot } from 'valtio'
+ import { formatMessage, MessageFormatPart } from '../chatUtils'
+ import { gameText } from '../gameLanguage'
+ import { useAppScale } from '../scaleInterface'
+-import { customStatsOf, formatStat } from '../advancementsTree'
++import { BLOCK_ITEM_26_3, customStatsOf, formatStat } from '../advancementsTree'
+ import { ITEM_BLOCK, BLOCK_ITEM } from '../statsRegistry'
+ import { advancementsState, closeGameScreen, requestStats, stats } from '../advancements'
+ import Button from './Button'
+@@ -46,7 +46,8 @@ const blockOfItem = (name: string) => {
+ }
+ 
+ const itemOfBlock = (name: string) => {
+-  const itemName = name in BLOCK_ITEM ? BLOCK_ITEM[name] : name
++  // (26.3's blocks too: the poplar signs, the potted poplar sapling)
++  const itemName = name in BLOCK_ITEM ? BLOCK_ITEM[name] : name in BLOCK_ITEM_26_3 ? BLOCK_ITEM_26_3[name] : name
+   return itemName ? data()?.itemsByName?.[itemName] : undefined
+ }
+ 
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+index a4fc5cd..6ff7575 100644
+--- a/src/sounds/levelEventSounds.ts
++++ b/src/sounds/levelEventSounds.ts
+@@ -234,10 +234,11 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+   })
+ 
+   // (an explosion: its packet's sound — 1.20.3+; before, and when this client cannot name it, the generic one —, volume 4,
+-  // pitch (1 + (random − random) × 0.2) × 0.7, at its centre; 26.1's packet has `center`, older ones x, y, z)
++  // pitch (1 + (random − random) × 0.2) × 0.7, at its centre; 26.1's packet has `center`, older ones x, y, z; 26.3's says
++  // whether to play it at all: playSound, ClientPacketListener.handleExplosion)
+   bot._client.on('explosion', (packet: any) => {
+     const center = packet.center ?? packet
+-    if (typeof center?.x !== 'number') return
++    if (typeof center?.x !== 'number' || packet.playSound === false) return
+     const named = packet.sound ? soundOf(packet)?.key : undefined
+     const sound = named && !/^https?:/.test(named) ? named : 'entity.generic.explode'
+     void play(sound, new Vec3(center.x, center.y, center.z), 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, 'block')

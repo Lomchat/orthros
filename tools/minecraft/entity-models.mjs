@@ -3,9 +3,11 @@
 // from the game's own client jar: its model layers and keyframe animations (DumpModelLayers.java, by reflection — the
 // jar and its libraries fetched from Mojang's servers, each checked by its SHA-1, lock.json client.entityModels) and its
 // paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
-// of minecraft-renderer's patch, src-patches/0020-entity-models.patch): each model's texture size and part tree, its
-// cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
-// bakeJavaCube), which this script checks against the game's own baked polygons for every cube.
+// of minecraft-renderer's patch, src-patches/0020-entity-models.patch; the elder guardian's for its curse,
+// 0032-death-and-game-events.patch; the mobs' variant and baby models, 0040-mob-variants.patch; 26.3's mobs,
+// 0065-native-26-3.patch): each model's texture size and part tree, its cubes as the game defines them; the renderer
+// bakes them the way the game does (bakeCube below, the same code as its bakeJavaCube), which this script checks
+// against the game's own baked polygons for every cube.
 // Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
 // jar is in Git): its output for the locked version, the same bytes at each run, is checked against lock.json
 // client.entityModels.output.sha256 — the renderer's patch is written against it. For another version of the game:
@@ -55,13 +57,98 @@ export const MODELS = {
   end_crystal: { layer: 'end_crystal#main', texture: 'textures/entity/end_crystal/end_crystal.png' },
   boat_chest: { layer: 'chest_boat/oak#main', texture: 'textures/entity/chest_boat/oak.png', only: ['chest_bottom', 'chest_lid', 'chest_lock'] },
   raft: { layer: 'boat/bamboo#main', texture: 'textures/entity/boat/bamboo.png' },
-  chest_raft: { layer: 'chest_boat/bamboo#main', texture: 'textures/entity/chest_boat/bamboo.png' }
+  chest_raft: { layer: 'chest_boat/bamboo#main', texture: 'textures/entity/chest_boat/bamboo.png' },
+  // (the elder guardian's curse: the model the game sweeps past the camera, ElderGuardianParticle — the client's
+  // gameEvents/ElderGuardianOverlay; the mob itself is still the renderer's own model)
+  elder_guardian: { layer: 'elder_guardian#main', texture: 'textures/entity/guardian/guardian_elder.png' },
+  // (mob variants and babies, minecraft-renderer's mobModels.ts: the farm animals whose variants have models of their
+  // own — the cold and warm cows, the cold pig and chicken —, the sheep with its wool, the creeper with its charge, the
+  // arrows and stingers stuck in players, and every mob's baby model; the texture of each is its variant's, chosen by
+  // the renderer)
+  cow: { layer: 'cow#main', texture: 'textures/entity/cow/cow_temperate.png' },
+  cold_cow: { layer: 'cold_cow#main', texture: 'textures/entity/cow/cow_cold.png' },
+  warm_cow: { layer: 'warm_cow#main', texture: 'textures/entity/cow/cow_warm.png' },
+  pig: { layer: 'pig#main', texture: 'textures/entity/pig/pig_temperate.png' },
+  cold_pig: { layer: 'cold_pig#main', texture: 'textures/entity/pig/pig_cold.png' },
+  pig_saddle: { layer: 'pig#saddle', texture: 'textures/entity/equipment/pig_saddle/saddle.png' },
+  chicken: { layer: 'chicken#main', texture: 'textures/entity/chicken/chicken_temperate.png' },
+  cold_chicken: { layer: 'cold_chicken#main', texture: 'textures/entity/chicken/chicken_cold.png' },
+  sheep: { layer: 'sheep#main', texture: 'textures/entity/sheep/sheep.png' },
+  sheep_wool: { layer: 'sheep#wool', texture: 'textures/entity/sheep/sheep_wool.png' },
+  creeper: { layer: 'creeper#main', texture: 'textures/entity/creeper/creeper.png' },
+  creeper_armor: { layer: 'creeper#armor', texture: 'textures/entity/creeper/creeper_armor.png' },
+  arrow: { layer: 'arrow#main', texture: 'textures/entity/projectiles/arrow.png' },
+  bee_stinger: { layer: 'bee_stinger#main', texture: 'textures/entity/bee/bee_stinger.png' },
+  armadillo_baby: { layer: 'armadillo_baby#main', texture: 'textures/entity/armadillo/armadillo_baby.png' },
+  axolotl_baby: { layer: 'axolotl_baby#main', texture: 'textures/entity/axolotl/axolotl_lucy_baby.png' },
+  bee_baby: { layer: 'bee_baby#main', texture: 'textures/entity/bee/bee_baby.png' },
+  camel_baby: { layer: 'camel_baby#main', texture: 'textures/entity/camel/camel_baby.png' },
+  cat_baby: { layer: 'cat_baby#main', texture: 'textures/entity/cat/cat_tabby_baby.png' },
+  chicken_baby: { layer: 'chicken_baby#main', texture: 'textures/entity/chicken/chicken_temperate_baby.png' },
+  cow_baby: { layer: 'cow_baby#main', texture: 'textures/entity/cow/cow_temperate_baby.png' },
+  cold_cow_baby: { layer: 'cold_cow_baby#main', texture: 'textures/entity/cow/cow_cold_baby.png' },
+  warm_cow_baby: { layer: 'warm_cow_baby#main', texture: 'textures/entity/cow/cow_warm_baby.png' },
+  dolphin_baby: { layer: 'dolphin_baby#main', texture: 'textures/entity/dolphin/dolphin_baby.png' },
+  donkey_baby: { layer: 'donkey_baby#main', texture: 'textures/entity/horse/donkey_baby.png' },
+  mule_baby: { layer: 'mule_baby#main', texture: 'textures/entity/horse/mule_baby.png' },
+  drowned_baby: { layer: 'drowned_baby#main', texture: 'textures/entity/zombie/drowned_baby.png' },
+  drowned_baby_outer: { layer: 'drowned_baby#outer', texture: 'textures/entity/zombie/drowned_outer_layer_baby.png' },
+  fox_baby: { layer: 'fox_baby#main', texture: 'textures/entity/fox/fox_baby.png' },
+  glow_squid_baby: { layer: 'glow_squid_baby#main', texture: 'textures/entity/squid/glow_squid_baby.png' },
+  squid_baby: { layer: 'squid_baby#main', texture: 'textures/entity/squid/squid_baby.png' },
+  goat_baby: { layer: 'goat_baby#main', texture: 'textures/entity/goat/goat_baby.png' },
+  happy_ghast_baby: { layer: 'happy_ghast_baby#main', texture: 'textures/entity/ghast/happy_ghast_baby.png' },
+  hoglin_baby: { layer: 'hoglin_baby#main', texture: 'textures/entity/hoglin/hoglin_baby.png' },
+  zoglin_baby: { layer: 'zoglin_baby#main', texture: 'textures/entity/hoglin/zoglin_baby.png' },
+  horse_baby: { layer: 'horse_baby#main', texture: 'textures/entity/horse/horse_brown_baby.png' },
+  skeleton_horse_baby: { layer: 'skeleton_horse_baby#main', texture: 'textures/entity/horse/horse_skeleton_baby.png' },
+  zombie_horse_baby: { layer: 'zombie_horse_baby#main', texture: 'textures/entity/horse/horse_zombie_baby.png' },
+  husk_baby: { layer: 'husk_baby#main', texture: 'textures/entity/zombie/husk_baby.png' },
+  llama_baby: { layer: 'llama_baby#main', texture: 'textures/entity/llama/llama_creamy_baby.png' },
+  llama_baby_decor: { layer: 'llama_baby#decor', texture: 'textures/entity/equipment/llama_body/trader_llama_baby.png' },
+  mooshroom_baby: { layer: 'mooshroom_baby#main', texture: 'textures/entity/cow/mooshroom_red_baby.png' },
+  nautilus_baby: { layer: 'nautilus_baby#main', texture: 'textures/entity/nautilus/nautilus_baby.png' },
+  ocelot_baby: { layer: 'ocelot_baby#main', texture: 'textures/entity/cat/ocelot_baby.png' },
+  panda_baby: { layer: 'panda_baby#main', texture: 'textures/entity/panda/panda_baby.png' },
+  pig_baby: { layer: 'pig_baby#main', texture: 'textures/entity/pig/pig_temperate_baby.png' },
+  piglin_baby: { layer: 'piglin_baby#main', texture: 'textures/entity/piglin/piglin_baby.png' },
+  zombified_piglin_baby: { layer: 'zombified_piglin_baby#main', texture: 'textures/entity/piglin/zombified_piglin_baby.png' },
+  polar_bear_baby: { layer: 'polar_bear_baby#main', texture: 'textures/entity/bear/polarbear_baby.png' },
+  rabbit_baby: { layer: 'rabbit_baby#main', texture: 'textures/entity/rabbit/rabbit_brown_baby.png' },
+  sheep_baby: { layer: 'sheep_baby#main', texture: 'textures/entity/sheep/sheep_baby.png' },
+  sheep_baby_wool: { layer: 'sheep_baby#wool', texture: 'textures/entity/sheep/sheep_wool_baby.png' },
+  sniffer_baby: { layer: 'sniffer_baby#main', texture: 'textures/entity/sniffer/snifflet.png' },
+  strider_baby: { layer: 'strider_baby#main', texture: 'textures/entity/strider/strider_baby.png' },
+  turtle_baby: { layer: 'turtle_baby#main', texture: 'textures/entity/turtle/turtle_baby.png' },
+  villager_baby: { layer: 'villager_baby#main', texture: 'textures/entity/villager/villager_baby.png' },
+  wolf_baby: { layer: 'wolf_baby#main', texture: 'textures/entity/wolf/wolf_baby.png' },
+  zombie_baby: { layer: 'zombie_baby#main', texture: 'textures/entity/zombie/zombie_baby.png' },
+  zombie_villager_baby: { layer: 'zombie_villager_baby#main', texture: 'textures/entity/zombie_villager/zombie_villager_baby.png' },
+  // (the armour the humanoid babies wear, HumanoidArmorLayer's baby model set: one for the zombie, husk, drowned and
+  // zombie villager — their layers are the same —, one for the piglins; drawn with the armour's humanoid_baby texture)
+  zombie_baby_helmet: { layer: 'zombie_baby#helmet', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  zombie_baby_chestplate: { layer: 'zombie_baby#chestplate', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  zombie_baby_leggings: { layer: 'zombie_baby#leggings', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  zombie_baby_boots: { layer: 'zombie_baby#boots', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_helmet: { layer: 'piglin_baby#helmet', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_chestplate: { layer: 'piglin_baby#chestplate', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_leggings: { layer: 'piglin_baby#leggings', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  piglin_baby_boots: { layer: 'piglin_baby#boots', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  sulfur_cube: { layer: 'sulfur_cube#main', texture: 'textures/entity/sulfur_cube/sulfur_cube_outer.png' },
+  sulfur_cube_inner: { layer: 'sulfur_cube#inner', texture: 'textures/entity/sulfur_cube/sulfur_cube_inner.png' },
+  sulfur_cube_small: { layer: 'sulfur_cube_small#main', texture: 'textures/entity/sulfur_cube/sulfur_cube_outer_small.png' },
+  sulfur_cube_small_inner: { layer: 'sulfur_cube_small#inner', texture: 'textures/entity/sulfur_cube/sulfur_cube_inner_small.png' },
+  cushion: { layer: 'cushion#main', texture: 'textures/entity/cushion/white_cushion.png' }
 }
 
 // The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above
 // play all along — walking, swimming, the breeze's idle —, not those an event of the server starts.
 export const ANIMATIONS = ['ArmadilloAnimation.ARMADILLO_WALK', 'BreezeAnimation.IDLE', 'CamelAnimation.CAMEL_WALK',
   'CamelAnimation.CAMEL_SIT_POSE', 'CopperGolemAnimation.COPPER_GOLEM_WALK', 'CreakingAnimation.CREAKING_WALK',
+  'BabyArmadilloAnimation.ARMADILLO_BABY_WALK', 'CamelBabyAnimation.CAMEL_BABY_WALK', 'CamelBabyAnimation.CAMEL_BABY_SIT_POSE',
+  'FoxBabyAnimation.FOX_BABY_WALK', 'BabyRabbitAnimation.HOP', 'BabyAxolotlAnimation.BABY_AXOLOTL_SWIM',
+  'BabyAxolotlAnimation.AXOLOTL_WALK_FLOOR', 'BabyAxolotlAnimation.IDLE_UNDERWATER', 'BabyAxolotlAnimation.BABY_AXOLOTL_IDLE_FLOOR',
+  'SnifferAnimation.SNIFFER_WALK',
   'NautilusAnimation.SWIMMING']
 
 async function fetchChecked(url, sha1, file) {

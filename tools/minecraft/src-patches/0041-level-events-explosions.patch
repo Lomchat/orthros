@@ -1,0 +1,672 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 4434e14..117c47c 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -151,6 +151,24 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d
+    }
+  }
+  
++diff --git a/src/graphicsBackend/types.ts b/src/graphicsBackend/types.ts
++index a66eebab8cf0576c63d750b3e1a724792946d918..1d1a50c969b662a5fa11b6f081c77c88b5e03614 100644
++--- a/src/graphicsBackend/types.ts
+++++ b/src/graphicsBackend/types.ts
++@@ -29,6 +29,13 @@ export interface SoundSystem {
++     timeout?: number,
++     attenuationDistance?: number
++   ) => void
+++  /** (Orthros) a long sound streamed from its file (a music disc), positioned like playSound's; its handle stops it */
+++  playStreamingSound?: (
+++    position: { x: number; y: number; z: number },
+++    path: string,
+++    volume?: number,
+++    attenuationDistance?: number
+++  ) => { stop: () => void }
++   destroy: () => void
++ }
++ 
+ diff --git a/src/lib/blockEntityLightRegistry.test.ts b/src/lib/blockEntityLightRegistry.test.ts
+ index 70f25878dba953b84e7046a6f52c3843b6c19a1b..897a7fae588b593f8efc9de9e59393deacff720f 100644
+ --- a/src/lib/blockEntityLightRegistry.test.ts
+@@ -15636,7 +15654,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+    }
+  }
+ diff --git a/src/three/threeJsSound.ts b/src/three/threeJsSound.ts
+-index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..86b377f87eae207ae5468c9352631947accfb737 100644
++index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..70643ee879c9b0a36aad4b9c68f8b99b184ea70e 100644
+ --- a/src/three/threeJsSound.ts
+ +++ b/src/three/threeJsSound.ts
+ @@ -51,8 +51,10 @@ export class ThreeJsSound implements SoundSystem {
+@@ -15652,6 +15670,67 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..86b377f87eae207ae5468c9352631947
+          this.activeSounds.delete(sound)
+          this.soundVolumes.delete(sound)
+          return
++@@ -79,7 +81,60 @@ export class ThreeJsSound implements SoundSystem {
++     })
++   }
++ 
+++  /**
+++   * (Orthros) A long sound played as its file downloads — a music disc, which the game streams (sounds.json "stream"):
+++   * an <audio> element through the same listener, panner and volume as playSound's sounds. Its handle stops it; it stops
+++   * by itself at its end, on stopAll and so on a world switch.
+++   */
+++  playStreamingSound(
+++    position: { x: number; y: number; z: number },
+++    path: string,
+++    volume = 1,
+++    attenuationDistance = DEFAULT_ATTENUATION_DISTANCE
+++  ): { stop: () => void } {
+++    this.initAudioListener()
+++    const element = document.createElement('audio')
+++    element.preload = 'auto'
+++    element.src = path
+++    const sound = new THREE.PositionalAudio(this.audioListener!)
+++    sound.setMediaElementSource(element)
+++    const { individualGain, maxDistance } = computePositionalAudioParams(volume, attenuationDistance)
+++    applyVanillaLinearPanner(sound.panner, maxDistance)
+++    sound.setVolume(individualGain * this.baseVolume)
+++    this.activeSounds.add(sound)
+++    this.soundVolumes.set(sound, individualGain)
+++    this.worldRenderer.sceneOrigin.addAndTrack(sound)
+++    sound.position.set(position.x, position.y, position.z)
+++    sound.updateMatrixWorld(true)
+++    sound.matrixWorld.decompose(_pannerPosition, _pannerQuaternion, _pannerScale)
+++    setPannerPositionImmediate(sound.panner, this.audioListener!.context, _pannerPosition.x, _pannerPosition.y, _pannerPosition.z)
+++    let stopped = false
+++    const stop = () => {
+++      if (stopped) return
+++      stopped = true
+++      this.streams.delete(stop)
+++      element.onended = null
+++      element.onerror = null
+++      element.pause()
+++      element.removeAttribute('src')
+++      element.load()
+++      sound.disconnect()
+++      this.worldRenderer.sceneOrigin.removeAndUntrack(sound)
+++      this.activeSounds.delete(sound)
+++      this.soundVolumes.delete(sound)
+++    }
+++    this.streams.add(stop)
+++    element.onended = stop
+++    element.onerror = stop
+++    void element.play().catch(stop)
+++    return { stop }
+++  }
+++
+++  /** (Orthros) the streamed sounds' stops (an <audio> element has no stop of THREE.Audio's) */
+++  private readonly streams = new Set<() => void>()
+++
++   stopAll() {
+++    for (const stop of [...this.streams]) stop()
++     for (const sound of this.activeSounds) {
++       if (!sound) continue
++       sound.stop()
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
+ --- a/src/three/world/cursorBlock.ts
+diff --git a/src/react/Title.tsx b/src/react/Title.tsx
+index 3c22243..eca86f9 100644
+--- a/src/react/Title.tsx
++++ b/src/react/Title.tsx
+@@ -14,6 +14,8 @@ type TitleProps = {
+   title: string | Record<string, any>,
+   subtitle: string | Record<string, any>,
+   actionBar: string | Record<string, any>,
++  /** (Orthros) the action bar's colour now, when it cycles (a jukebox's "Now Playing") */
++  actionBarColor?: string,
+   transitionTimes: AnimationTimes,
+   openTitle: boolean,
+   openActionBar: boolean
+@@ -23,6 +25,7 @@ const TitleBase = ({
+   title,
+   subtitle,
+   actionBar,
++  actionBarColor,
+   transitionTimes,
+   openTitle = false,
+   openActionBar = false
+@@ -72,7 +75,7 @@ const TitleBase = ({
+             }}
+           >
+             <div className='message-action-bar'>
+-              <MessageFormattedString message={actionBar} />
++              <MessageFormattedString message={actionBarColor && typeof actionBar === 'object' ? { ...actionBar, color: actionBarColor } : actionBar} />
+             </div>
+           </motion.div>
+         )}
+diff --git a/src/react/TitleProvider.tsx b/src/react/TitleProvider.tsx
+index 40edee9..a355ae3 100644
+--- a/src/react/TitleProvider.tsx
++++ b/src/react/TitleProvider.tsx
+@@ -1,7 +1,8 @@
+-import { useEffect, useMemo, useState } from 'react'
++import { useEffect, useMemo, useRef, useState } from 'react'
+ import mojangson from 'mojangson'
+ import nbt from 'prismarine-nbt'
+ import type { ClientOnMap } from '../generatedServerPackets'
++import { overlayMessageColor } from './overlayMessageColor'
+ import Title from './Title'
+ import type { AnimationTimes } from './Title'
+ 
+@@ -37,6 +38,24 @@ export default () => {
+   const [animTimes, setAnimTimes] = useState<AnimationTimes>(defaultTimings)
+   const [openTitle, setOpenTitle] = useState(false)
+   const [openActionBar, setOpenActionBar] = useState(false)
++  // (Orthros: a jukebox's "Now Playing" in cycling colours, as Gui draws it — for that message only, the next replaces it)
++  const [colorCycle, setColorCycle] = useState<{ message: unknown, color: string }>()
++  const colorTimer = useRef<ReturnType<typeof setInterval>>()
++  const cycleActionBarColor = (message: unknown) => {
++    clearInterval(colorTimer.current)
++    setColorCycle(undefined)
++    if (message === undefined) return
++    const start = performance.now()
++    const step = () => {
++      // (the overlay's ticks left, 60 to 0)
++      const t = 60 - (performance.now() - start) / 50
++      if (t <= 0) return clearInterval(colorTimer.current)
++      setColorCycle({ message, color: overlayMessageColor(t) })
++    }
++    step()
++    colorTimer.current = setInterval(step, 50)
++  }
++  useEffect(() => () => clearInterval(colorTimer.current), [])
+ 
+   useMemo(() => {
+     // todo move to mineflayer
+@@ -66,10 +85,11 @@ export default () => {
+     })
+ 
+ 
+-    bot.on('actionBar', (packet) => {
++    bot.on('actionBar', (packet, cycleColor?: boolean) => {
+       setAnimTimes({ fadeIn: 0, stay: 2000, fadeOut: 1000 })
+       setActionBar(packet)
+       setOpenActionBar(true)
++      cycleActionBarColor(cycleColor === true ? packet : undefined)
+     })
+     // (vanilla's hint when the player gets on a mount, ClientPacketListener#handleSetEntityPassengersPacket: the key to
+     // get off in the action bar)
+@@ -157,6 +177,7 @@ export default () => {
+     title={title}
+     subtitle={subtitle}
+     actionBar={actionBar}
++    actionBarColor={colorCycle?.message === actionBar ? colorCycle.color : undefined}
+     transitionTimes={animTimes}
+     openTitle={openTitle}
+     openActionBar={openActionBar}
+diff --git a/src/react/overlayMessageColor.ts b/src/react/overlayMessageColor.ts
+new file mode 100644
+index 0000000..03d7ccc
+--- /dev/null
++++ b/src/react/overlayMessageColor.ts
+@@ -0,0 +1,16 @@
++/**
++ * (Orthros) The colour of an animated overlay message (a jukebox's "Now Playing") t ticks before it goes, 60 to 0:
++ * Gui's Mth.hsvToArgb(t / 50, 0.7, 0.6), as #rrggbb
++ */
++export const overlayMessageColor = (t: number) => {
++  const hue = t / 50
++  const saturation = 0.7
++  const value = 0.6
++  const sector = Math.trunc(hue * 6) % 6
++  const f = hue * 6 - Math.trunc(hue * 6)
++  const p = value * (1 - saturation)
++  const q = value * (1 - f * saturation)
++  const u = value * (1 - (1 - f) * saturation)
++  const rgb = [[value, u, p], [q, value, p], [p, value, u], [p, q, value], [u, p, value], [value, p, q]][sector]
++  return '#' + rgb.map(c => Math.min(255, Math.max(0, Math.trunc(c * 255))).toString(16).padStart(2, '0')).join('')
++}
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index a414181..72efb01 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -13,6 +13,7 @@ import { isWaterBlock, UNDERWATER_ENTER_SOUND, UNDERWATER_EXIT_SOUND, WaterSound
+ import { registerGameplaySounds } from './gameplaySounds'
+ import { musicSystem } from './musicSystem'
+ import { loadEmbeddedSounds } from './embeddedSounds'
++import { registerLevelEventSounds } from './levelEventSounds'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -228,34 +229,9 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+         const block = loadedData.blocksByStateId[data]
+         await playBlockBreak(block.name, position)
+       }
+-      // these produce glass break sound
+-      if (effectId === 2002 || effectId === 2003 || effectId === 2007) {
+-        await playHardcodedSound('block.glass.break', position, 1, 1)
+-      }
+-      if (effectId === 1004) {
+-        // firework shoot
+-        await playHardcodedSound('entity.firework_rocket.launch', position, 1, 1)
+-      }
+-      if (effectId === 1006 || effectId === 1007 || effectId === 1014) {
+-        // wooden door open/close
+-        await playHardcodedSound('block.wooden_door.open', position, 1, 1)
+-      }
+-      if (effectId === 1002) {
+-        // dispenser shoot
+-        await playHardcodedSound('block.dispenser.dispense', position, 1, 1)
+-      }
+-      if (effectId === 1024) {
+-        // wither shoot
+-        await playHardcodedSound('entity.wither.shoot', position, 1, 1)
+-      }
+-      if (effectId === 1031) {
+-        // anvil land
+-        await playHardcodedSound('block.anvil.land', position, 1, 1)
+-      }
+-      if (effectId === 1010) {
+-        console.log('play record', data)
+-      }
+     })
++    // (Orthros: the other level events' sounds, jukeboxes and explosions)
++    registerLevelEventSounds(playHardcodedSound, soundMap!, packetSound)
+ 
+     // the block that is dug comes with the event: the block under the cursor ray is not it for thin blocks like snow layers (they were silent)
+     let diggingBlock: Block | null = null
+diff --git a/src/sounds/jukebox.ts b/src/sounds/jukebox.ts
+new file mode 100644
+index 0000000..60ee9b8
+--- /dev/null
++++ b/src/sounds/jukebox.ts
+@@ -0,0 +1,110 @@
++import * as nbt from 'prismarine-nbt'
++import type { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { options } from '../optionsStorage'
++import { watchUnloadForCleanup } from '../gameUnload'
++import { soundKeyOf, type SoundMap } from './soundsMap'
++
++// (Orthros) Jukeboxes, as the game's client plays them (LevelEventHandler.playJukeboxSong / stopJukeboxSong): level
++// event 1010 starts a song at a jukebox — the one already playing there stopped —, shows "Now Playing: <song>" over the
++// hotbar in cycling colours (Gui.setNowPlaying); 1011 stops it. The song streams from its file at the block's centre,
++// volume 4 (heard up to 64 blocks, SimpleSoundInstance.forJukeboxSong), as the game streams discs.
++
++export interface JukeboxSong {
++  /** its sound event, without minecraft: */
++  sound: string
++  /** its description, a text component ("C418 - cat") */
++  description: unknown
++}
++
++/**
++ * A song of the server's jukebox_song registry: its entry's sound_event (a name, or { sound_id, range }) and
++ * description when the server sent them, else the game's own for that key (music_disc.<key>,
++ * jukebox_song.<namespace>.<key>)
++ */
++export const jukeboxSongOf = (key: string, value?: { sound_event?: unknown, description?: unknown }): JukeboxSong => {
++  const [namespace, path] = key.includes(':') ? key.split(':', 2) : ['minecraft', key]
++  const event = value?.sound_event as string | { sound_id?: string } | undefined
++  const sound = typeof event === 'string' ? event : event?.sound_id ?? `music_disc.${path}`
++  return { sound: soundKeyOf(sound), description: value?.description ?? { translate: `jukebox_song.${namespace}.${path}` } }
++}
++
++/** Before 1.21 the event's data is the disc's item id (music_disc_cat, record_cat in 1.12); another item stops */
++export const legacyJukeboxSong = (itemName: string | undefined): JukeboxSong | undefined => {
++  const key = /^(?:music_disc_|record_)(.+)$/.exec(itemName ?? '')?.[1]
++  return key ? jukeboxSongOf(key) : undefined
++}
++
++/** the server's jukebox_song registry (1.21+), in its order: the event's data is an index into it */
++let registrySongs: JukeboxSong[] | undefined
++
++customEvents.on('mineflayerBotCreated', () => {
++  registrySongs = undefined
++  // (sent while the client configures, before the world: the client tells the server it knows no data pack, so each
++  // entry comes with its data)
++  bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
++    if (String(packet.id).replace(/^minecraft:/, '') !== 'jukebox_song') return
++    registrySongs = (packet.entries ?? []).map(entry => jukeboxSongOf(String(entry.key), entry.value ? nbt.simplify(entry.value) : undefined))
++  })
++})
++
++/** The jukeboxes of the world now loaded: playing (1010) and stopping (1011) their songs */
++export const createJukeboxes = (soundMap: SoundMap) => {
++  const playing = new Map<string, { stop?: () => void, stopped?: boolean }>()
++  const keyOf = (pos: Vec3) => `${pos.x},${pos.y},${pos.z}`
++
++  const stop = (pos: Vec3) => {
++    const song = playing.get(keyOf(pos))
++    if (!song) return
++    song.stopped = true
++    song.stop?.()
++    playing.delete(keyOf(pos))
++  }
++
++  const play = async (song: JukeboxSong, pos: Vec3) => {
++    stop(pos)
++    ;(bot as any).emit('actionBar', { translate: 'record.nowPlaying', with: [song.description] }, true)
++    if (!options.volume || options.mutedSounds.includes(song.sound)) return
++    const entry: { stop?: () => void, stopped?: boolean } = {}
++    playing.set(keyOf(pos), entry)
++    const sound = await soundMap.getSoundUrl(song.sound, 4)
++    if (!sound || entry.stopped) return
++    const handle = appViewer.backend?.soundSystem?.playStreamingSound?.(pos.offset(0.5, 0.5, 0.5), sound.url, sound.volume, sound.attenuationDistance)
++    entry.stop = () => handle?.stop()
++  }
++
++  // (a jukebox that is no longer there — its 1011 missed — leaves no song behind)
++  const onBlockUpdate = (oldBlock: { name?: string } | null, newBlock: { name?: string, position: Vec3 } | null) => {
++    if (newBlock && newBlock.name !== 'jukebox' && playing.has(keyOf(newBlock.position))) stop(newBlock.position)
++  }
++  bot.on('blockUpdate', onBlockUpdate as any)
++  watchUnloadForCleanup(() => {
++    bot.removeListener('blockUpdate', onBlockUpdate as any)
++    for (const song of playing.values()) {
++      song.stopped = true
++      song.stop?.()
++    }
++    playing.clear()
++  })
++
++  return {
++    /** level event 1010: from 1.21 its data is the song's index in the registry; before, the disc's item id (else a stop) */
++    onPlay (data: number, pos: Vec3) {
++      if (versionToNumber(bot.version) >= versionToNumber('1.21')) {
++        const song = registrySongs?.[data]
++        if (song) void play(song, pos)
++        return
++      }
++      const song = legacyJukeboxSong(bot.registry.items[data]?.name)
++      if (song) {
++        void play(song, pos)
++      } else {
++        stop(pos)
++      }
++    },
++    /** level event 1011 (1.21+) */
++    onStop (pos: Vec3) {
++      stop(pos)
++    }
++  }
++}
+diff --git a/src/sounds/levelEventSounds.test.ts b/src/sounds/levelEventSounds.test.ts
+new file mode 100644
+index 0000000..b239a73
+--- /dev/null
++++ b/src/sounds/levelEventSounds.test.ts
+@@ -0,0 +1,50 @@
++import { describe, expect, it, vi } from 'vitest'
++
++// (jukebox.ts listens for the bot's creation when loaded)
++vi.hoisted(() => {
++  (globalThis as any).customEvents = { on () {} }
++})
++vi.mock('../optionsStorage', () => ({ options: {} }))
++vi.mock('../gameUnload', () => ({ watchUnloadForCleanup () {} }))
++vi.mock('../basicSounds', () => ({ stopAllSounds () {} }))
++vi.mock('./musicSystem', () => ({ musicSystem: {} }))
++
++const { levelEventSound } = await import('./levelEventSounds')
++const { jukeboxSongOf, legacyJukeboxSong } = await import('./jukebox')
++
++describe('level event sounds (the game client\'s LevelEventHandler)', () => {
++  it('plays each event\'s sound, volume and pitch, and none for the events that have none', () => {
++    const random = () => 0
++    const sound = (event: number, data = 0, legacy = false) => levelEventSound(event, data, { random, legacy, blockOfState: () => 'suspicious_gravel' })
++    expect(sound(1000)).toMatchObject({ sound: 'block.dispenser.dispense', volume: 1, pitch: 1 })
++    expect(sound(1001)).toMatchObject({ sound: 'block.dispenser.fail', pitch: 1.2 })
++    expect(sound(1004)).toMatchObject({ sound: 'entity.firework_rocket.shoot', pitch: 1.2 })
++    expect(sound(1009, 0)).toMatchObject({ sound: 'block.fire.extinguish', volume: 0.5, pitch: 2.6 })
++    expect(sound(1009, 1)).toMatchObject({ sound: 'entity.generic.extinguish_fire', volume: 0.7, pitch: 1.6 })
++    expect(sound(1009, 2)).toBeUndefined()
++    expect(sound(1030)).toMatchObject({ sound: 'block.anvil.use', volume: 1, pitch: 0.9 })
++    expect(sound(1031)).toMatchObject({ sound: 'block.anvil.land', volume: 0.3 })
++    expect(sound(1032)).toMatchObject({ sound: 'block.portal.travel', volume: 0.25, pitch: 0.8, local: true })
++    expect(sound(1500, 0)?.sound).toBe('block.composter.fill')
++    expect(sound(1500, 1)?.sound).toBe('block.composter.fill_success')
++    expect(sound(2007)).toMatchObject({ sound: 'entity.splash_potion.break', volume: 1 })
++    expect(sound(3008)?.sound).toBe('item.brush.brushing.gravel.complete')
++    expect(sound(3012)).toMatchObject({ sound: 'block.trial_spawner.spawn_mob', distanceDelay: true })
++    // (none: the eye of ender's death, a block broken — botSoundSystem's —, the jukebox's)
++    for (const event of [2003, 2001, 1010, 1011, 1006, 1003]) expect(sound(event)).toBeUndefined()
++    // (1.19 and before: doors were level events — 1011 an iron door closing, not a jukebox stopping)
++    expect(sound(1011, 0, true)).toMatchObject({ sound: 'block.iron_door.close', pitch: 0.9 })
++    expect(sound(1006, 0, true)?.sound).toBe('block.wooden_door.open')
++  })
++
++  it('finds a jukebox\'s song: the registry\'s entry, else the game\'s own; before 1.21 the disc item\'s', () => {
++    expect(jukeboxSongOf('minecraft:cat', { sound_event: 'minecraft:music_disc.cat', description: { translate: 'jukebox_song.minecraft.cat' } }))
++      .toEqual({ sound: 'music_disc.cat', description: { translate: 'jukebox_song.minecraft.cat' } })
++    expect(jukeboxSongOf('minecraft:tears')).toEqual({ sound: 'music_disc.tears', description: { translate: 'jukebox_song.minecraft.tears' } })
++    expect(jukeboxSongOf('pack:song', { sound_event: { sound_id: 'minecraft:music_disc.far', range: 64 } }))
++      .toEqual({ sound: 'music_disc.far', description: { translate: 'jukebox_song.pack.song' } })
++    expect(legacyJukeboxSong('music_disc_pigstep')?.sound).toBe('music_disc.pigstep')
++    expect(legacyJukeboxSong('record_11')?.sound).toBe('music_disc.11')
++    expect(legacyJukeboxSong('air')).toBeUndefined()
++  })
++})
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+new file mode 100644
+index 0000000..4ebd8cd
+--- /dev/null
++++ b/src/sounds/levelEventSounds.ts
+@@ -0,0 +1,227 @@
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { createJukeboxes } from './jukebox'
++import type { SoundMap } from './soundsMap'
++
++// (Orthros) The sounds of the server's level events (world_event) and explosions, as the game's client plays them:
++// LevelEventHandler.levelEvent / globalLevelEvent and ClientPacketListener.handleExplosion of Minecraft 26.1 (its client
++// read, its numbers copied). Their particles are the particles module's; 2001 (a block broken) is botSoundSystem's.
++
++/** A level event's sound: where — the block's centre unless `local` (heard as the player's own, no position) — and how */
++export interface LevelEventSound {
++  sound: string
++  volume: number
++  pitch: number
++  local?: boolean
++  /** the height in the block (0.5: its centre) */
++  y?: number
++  /** ClientLevel.playLocalSound's distanceDelay: farther than 10 blocks, heard distance / 40 seconds later */
++  distanceDelay?: boolean
++}
++
++export interface LevelEventContext {
++  /** the game's random float, [0, 1) */
++  random?: () => number
++  /** the version's door, trapdoor and gate events (1005-1008, 1011-1014, 1036, 1037: sounds from 1.20 on) and 1003 */
++  legacy?: boolean
++  /** the block of a block state id (3008: the brushed block's) */
++  blockOfState?: (stateId: number) => string | undefined
++  /** whether the block at the event is waterlogged (3007: a waterlogged shrieker is silent) */
++  waterlogged?: () => boolean
++}
++
++/** The sound of level event `event` (data `data`), or undefined: none (or not a sound of this table: 1010, 1011, 2001) */
++export const levelEventSound = (event: number, data: number, context: LevelEventContext = {}): LevelEventSound | undefined => {
++  const random = context.random ?? Math.random
++  /** (random − random) × 0.2 + 1 */
++  const around = () => (random() - random()) * 0.2 + 1
++  /** random × 0.1 + 0.9 */
++  const slight = () => random() * 0.1 + 0.9
++  const at = (sound: string, volume: number, pitch: number, distanceDelay = false): LevelEventSound => ({ sound, volume, pitch, distanceDelay })
++  if (context.legacy) {
++    // (LevelRenderer.levelEvent of 1.19 and before: doors, trapdoors and gates were level events)
++    const legacy: Record<number, string> = {
++      1005: 'block.iron_door.open',
++      1006: 'block.wooden_door.open',
++      1007: 'block.wooden_trapdoor.open',
++      1008: 'block.fence_gate.open',
++      1011: 'block.iron_door.close',
++      1012: 'block.wooden_door.close',
++      1013: 'block.wooden_trapdoor.close',
++      1014: 'block.fence_gate.close',
++      1036: 'block.iron_trapdoor.close',
++      1037: 'block.iron_trapdoor.open'
++    }
++    if (legacy[event]) return at(legacy[event], 1, slight())
++    if (event === 1003) return at('entity.ender_eye.launch', 1, 1.2)
++  }
++  switch (event) {
++    case 1000: return at('block.dispenser.dispense', 1, 1)
++    case 1001: return at('block.dispenser.fail', 1, 1.2)
++    case 1002: return at('block.dispenser.launch', 1, 1.2)
++    case 1004: return at('entity.firework_rocket.shoot', 1, 1.2)
++    case 1009:
++      if (data === 0) return at('block.fire.extinguish', 0.5, 2.6 + (random() - random()) * 0.8)
++      if (data === 1) return at('entity.generic.extinguish_fire', 0.7, 1.6 + (random() - random()) * 0.4)
++      return undefined
++    case 1015: return at('entity.ghast.warn', 10, around())
++    case 1016: return at('entity.ghast.shoot', 10, around())
++    case 1017: return at('entity.ender_dragon.shoot', 10, around())
++    case 1018: return at('entity.blaze.shoot', 2, around())
++    case 1019: return at('entity.zombie.attack_wooden_door', 2, around())
++    case 1020: return at('entity.zombie.attack_iron_door', 2, around())
++    case 1021: return at('entity.zombie.break_wooden_door', 2, around())
++    case 1022: return at('entity.wither.break_block', 2, around())
++    case 1024: return at('entity.wither.shoot', 2, around())
++    case 1025: return at('entity.bat.takeoff', 0.05, around())
++    case 1026: return at('entity.zombie.infect', 2, around())
++    case 1027: return at('entity.zombie_villager.converted', 2, around())
++    case 1029: return at('block.anvil.destroy', 1, slight())
++    case 1030: return at('block.anvil.use', 1, slight())
++    case 1031: return at('block.anvil.land', 0.3, slight())
++    // (SimpleSoundInstance.forLocalAmbience: the player's own, volume 0.25)
++    case 1032: return { sound: 'block.portal.travel', volume: 0.25, pitch: random() * 0.4 + 0.8, local: true }
++    case 1033: return at('block.chorus_flower.grow', 1, 1)
++    case 1034: return at('block.chorus_flower.death', 1, 1)
++    case 1035: return at('block.brewing_stand.brew', 1, 1)
++    case 1039: return at('entity.phantom.bite', 0.3, slight())
++    case 1040: return at('entity.zombie.converted_to_drowned', 2, around())
++    case 1041: return at('entity.husk.converted_to_zombie', 2, around())
++    case 1042: return at('block.grindstone.use', 1, slight())
++    case 1043: return at('item.book.page_turn', 1, slight())
++    case 1044: return at('block.smithing_table.use', 1, slight())
++    case 1045: return at('block.pointed_dripstone.land', 2, slight())
++    case 1046: return at('block.pointed_dripstone.drip_lava_into_cauldron', 2, slight())
++    case 1047: return at('block.pointed_dripstone.drip_water_into_cauldron', 2, slight())
++    case 1048: return at('entity.skeleton.converted_to_stray', 2, around())
++    case 1049: return at('block.crafter.craft', 1, 1)
++    case 1050: return at('block.crafter.fail', 1, 1)
++    case 1051: return at('entity.wind_charge.throw', 0.5, 0.4 / (random() * 0.4 + 0.8))
++    // (ComposterBlock.handleFill: data > 0, the level went up)
++    case 1500: return at(data > 0 ? 'block.composter.fill_success' : 'block.composter.fill', 1, 1)
++    case 1501: return at('block.lava.extinguish', 0.5, 2.6 + (random() - random()) * 0.8)
++    case 1502: return at('block.redstone_torch.burnout', 0.5, 2.6 + (random() - random()) * 0.8)
++    case 1503: return at('block.end_portal_frame.fill', 1, 1)
++    case 1505: return at('item.bone_meal.use', 1, 1)
++    case 2002:
++    case 2007: return at('entity.splash_potion.break', 1, slight())
++    case 2006: return data === 1 ? at('entity.dragon_fireball.explode', 1, slight()) : undefined
++    case 3000: return at('block.end_gateway.spawn', 10, around() * 0.7)
++    case 3001: return at('entity.ender_dragon.growl', 64, 0.8 + random() * 0.3)
++    case 3003: return at('item.honeycomb.wax_on', 1, 1)
++    case 3006: {
++      // (sculk charge: data >> 6 its charge, a chance to be heard growing with it; 0, the charge popping)
++      const count = data >> 6
++      if (count <= 0) return at('block.sculk.charge', 1, 1)
++      if (random() >= 0.3 + count * 0.1) return undefined
++      return at('block.sculk.charge', 0.15 + 0.02 * count * count * random(), 0.4 + 0.3 * count * random())
++    }
++    case 3007:
++      if (context.waterlogged?.()) return undefined
++      return { ...at('block.sculk_shrieker.shriek', 2, 0.6 + random() * 0.4), y: 0.5 }
++    case 3008: {
++      const block = context.blockOfState?.(data)
++      const sound = block === 'suspicious_sand' ? 'item.brush.brushing.sand.complete' : block === 'suspicious_gravel' ? 'item.brush.brushing.gravel.complete' : undefined
++      return sound ? at(sound, 1, 1) : undefined
++    }
++    case 3012: return at('block.trial_spawner.spawn_mob', 1, around(), true)
++    case 3013:
++    case 3019: return at('block.trial_spawner.detect_player', 1, around(), true)
++    case 3014: return at('block.trial_spawner.eject_item', 1, around(), true)
++    case 3015: return at('block.vault.activate', 1, around(), true)
++    case 3016: return at('block.vault.deactivate', 1, around(), true)
++    case 3018: return at('block.cobweb.place', 1, around(), true)
++    case 3020: return at('block.trial_spawner.ominous_activate', data === 0 ? 0.3 : 1, around(), true)
++    case 3021: return at('block.trial_spawner.spawn_item', 1, around(), true)
++    default: return undefined
++  }
++}
++
++/** The sounds of the global level events (a wither, a dragon dying, an end portal), heard by every player of the server */
++export const globalLevelEventSound = (event: number): { sound: string, volume: number } | undefined => {
++  if (event === 1023) return { sound: 'entity.wither.spawn', volume: 1 }
++  if (event === 1038) return { sound: 'block.end_portal.spawn', volume: 1 }
++  if (event === 1028) return { sound: 'entity.ender_dragon.death', volume: 5 }
++  return undefined
++}
++
++/** plays a sound (botSoundSystem's playGeneralSound): no position, the player's own */
++type PlaySound = (sound: string, position?: Vec3, volume?: number, pitch?: number) => Promise<void>
++
++/** Where the player hears from: the camera, else the eyes */
++const listenerPosition = (): Vec3 | undefined => {
++  const camera = appViewer.backend?.soundSystem?.worldRenderer?.cameraWorldPos as { x: number, y: number, z: number } | undefined
++  if (camera && (camera.x || camera.y || camera.z)) return new Vec3(camera.x, camera.y, camera.z)
++  return bot.entity?.position.offset(0, appViewer.playerState.reactive.eyeHeight ?? 1.62, 0)
++}
++
++/**
++ * The level events' and explosions' sounds of the world now loaded. `soundOf`: the sound a packet's holder names (its
++ * key; undefined when this client cannot name it).
++ */
++export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, soundOf: (packet: any) => { key: string } | undefined) => {
++  const jukeboxes = createJukeboxes(soundMap)
++  const legacy = versionToNumber(bot.version) < versionToNumber('1.20')
++
++  // (honeycomb: the game's server sends its 3003 to everyone but the player who waxes — whose client plays it as it
++  // predicts the use —; a block within this player's reach turning into its waxed form while it holds honeycomb, with no
++  // 3003 for it, is its own waxing)
++  const waxedByOthers = new Map<string, number>()
++  bot.on('blockUpdate', (oldBlock, newBlock) => {
++    if (!oldBlock || !newBlock || newBlock.name !== `waxed_${oldBlock.name}` || !bot.entity) return
++    if (![bot.heldItem, bot.inventory.slots[45]].some(item => item?.name === 'honeycomb')) return
++    if (bot.entity.position.distanceTo(newBlock.position) > 6) return
++    const at = newBlock.position.clone()
++    setTimeout(() => {
++      if (Date.now() - (waxedByOthers.get(String(at)) ?? 0) > 1000) void play('item.honeycomb.wax_on', at.offset(0.5, 0.5, 0.5), 1, 1)
++    }, 100)
++  })
++
++  bot._client.on('world_event', ({ effectId, location, data, global }: { effectId: number, location: { x: number, y: number, z: number }, data: number, global: boolean }) => {
++    const block = new Vec3(location.x, location.y, location.z)
++    const center = block.offset(0.5, 0.5, 0.5)
++    if (global) {
++      // (ClientLevel.globalLevelEvent: two blocks from the camera towards the event, as loud from anywhere)
++      const sound = globalLevelEventSound(effectId)
++      const listener = listenerPosition()
++      if (!sound || !listener) return
++      const towards = center.minus(listener)
++      const length = towards.norm()
++      void play(sound.sound, length > 1e-4 ? listener.plus(towards.scaled(2 / length)) : listener, sound.volume, 1)
++      return
++    }
++    if (effectId === 1010) return jukeboxes.onPlay(data, block)
++    if (effectId === 1011 && !legacy) return jukeboxes.onStop(block)
++    if (effectId === 3003) waxedByOthers.set(String(block), Date.now())
++    const sound = levelEventSound(effectId, data, {
++      legacy,
++      blockOfState: stateId => loadedData.blocksByStateId[stateId]?.name,
++      waterlogged: () => (bot.world.getBlock(block) as any)?.getProperties?.().waterlogged === true
++    })
++    if (!sound) return
++    if (sound.local) {
++      void play(sound.sound, undefined, sound.volume, sound.pitch)
++      return
++    }
++    const position = block.offset(0.5, sound.y ?? 0.5, 0.5)
++    const listener = sound.distanceDelay ? listenerPosition() : undefined
++    const distance = listener ? listener.distanceTo(position) : 0
++    if (distance > 10) {
++      setTimeout(() => {
++        void play(sound.sound, position, sound.volume, sound.pitch)
++      }, Math.trunc(distance / 40 * 20) * 50)
++    } else {
++      void play(sound.sound, position, sound.volume, sound.pitch)
++    }
++  })
++
++  // (an explosion: its packet's sound — 1.20.3+; before, and when this client cannot name it, the generic one —, volume 4,
++  // pitch (1 + (random − random) × 0.2) × 0.7, at its centre; 26.1's packet has `center`, older ones x, y, z)
++  bot._client.on('explosion', (packet: any) => {
++    const center = packet.center ?? packet
++    if (typeof center?.x !== 'number') return
++    const named = packet.sound ? soundOf(packet)?.key : undefined
++    const sound = named && !/^https?:/.test(named) ? named : 'entity.generic.explode'
++    void play(sound, new Vec3(center.x, center.y, center.z), 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7)
++  })
++}

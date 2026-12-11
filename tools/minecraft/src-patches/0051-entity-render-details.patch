@@ -1,0 +1,3538 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 283399d..df5d904 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,5 +1,5 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..6a0f4eb4abe6dfae6dd167714fa340e161a1a70d 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dbd1efe6b5e39bcde45dbd17a53c72340ba15706 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -76,9 +76,21 @@ export const defaultWorldRendererConfig = {
+@@ -24,7 +24,13 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..6a0f4eb4abe6dfae6dd167714fa340e1
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -109,9 +121,15 @@ export const defaultWorldRendererConfig = {
++@@ -105,13 +117,21 @@ export const defaultWorldRendererConfig = {
++   /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
++   cloudHeight: 192,
++   renderEntities: true,
+++  /** vanilla's Entity Shadows: the round shadow under each entity (entity/entityShadows.ts) */
+++  entityShadows: true,
++   extraBlockRenderers: true,
+    foreground: true,
+    fov: 75,
+    volume: 1,
+@@ -41,7 +47,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..6a0f4eb4abe6dfae6dd167714fa340e1
+    handRenderer: 'vanilla' as 'vanilla' | 'legacy',
+    renderEars: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..48b6c48cf1f4aeab882c095a4df7283f58474a2d 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..a7fbe74e8e1d077b7af2847ad15362107854ba6a 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+ @@ -13,6 +13,8 @@ import type { UseItemSession } from '../playerState/types'
+@@ -86,6 +92,14 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..48b6c48cf1f4aeab882c095a4df7283f
+      shouldHideHand: false,
+      heldItemMain: undefined,
+      heldItemOff: undefined,
++@@ -44,6 +71,7 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++     onFire: false,
++     fovMultiplier: 1,
++     cameraSpectatingEntity: undefined,
+++    lookingAtEntityId: undefined,
++     team: undefined
++   })
++ 
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.test.ts b/src/graphicsBackend/rendererDefaultOptions.test.ts
+ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436dcff1312 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.test.ts
+@@ -101,7 +115,7 @@ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436
+        if (typeof value === 'number') continue
+        expect(value === false || value === 'off', `${key}=${String(value)}`).toBe(true)
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.ts b/src/graphicsBackend/rendererDefaultOptions.ts
+-index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..4b6e8ac51bb1148a92ef5e64fc94562ee799d502 100644
++index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81dae59df645 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.ts
+ +++ b/src/graphicsBackend/rendererDefaultOptions.ts
+ @@ -62,7 +62,8 @@ export function rendererShaderCubeDebugModeToValue(mode: RendererShaderCubeDebug
+@@ -114,7 +128,16 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..4b6e8ac51bb1148a92ef5e64fc94562e
+  
+  /** Default values for options owned by minecraft-renderer (spread into app `defaultOptions`). */
+  export const RENDERER_DEFAULT_OPTIONS = {
+-@@ -125,7 +126,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
++@@ -100,6 +101,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
++   rendererShaderCubeDebugMode: 'off' as RendererShaderCubeDebugMode,
++   showChunkBorders: false as boolean,
++   renderEntities: true as boolean,
+++  /** vanilla's Entity Shadows (Options > Video): the round shadow under each entity */
+++  entityShadows: true as boolean,
++   renderDebug: 'basic' as 'none' | 'basic' | 'advanced',
++   frameLimit: GPU_DEFAULTS.frameLimit,
++   /** canvas pixel ratio: auto = at most 2x and lowered while the GPU can't keep up (phones report 3x) */
++@@ -125,7 +128,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
+    gpuPreference: 'default' as RendererGpuPreference,
+    /** WebGL preserveDrawingBuffer: keeps the last frame readable so a screenshot (F2) can copy it; off saves GPU work (memory and a copy per frame on tiled GPUs) */
+    preserveDrawingBuffer: true as boolean,
+@@ -124,7 +147,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..4b6e8ac51bb1148a92ef5e64fc94562e
+  } as const
+  
+  export type RendererDefaultOptionKey = keyof typeof RENDERER_DEFAULT_OPTIONS
+-@@ -152,13 +154,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
++@@ -152,13 +156,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
+  export type RendererVisualProfileId = 'vanilla' | 'default' | 'maximum'
+  
+  /**
+@@ -141,7 +164,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..4b6e8ac51bb1148a92ef5e64fc94562e
+      options: {
+        wavingGrass: false,
+        colorGrading: 'off',
+-@@ -168,12 +171,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
++@@ -168,12 +173,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
+        antialiasing: 'off',
+        bloom: false,
+        godRays: false,
+@@ -157,8 +180,26 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..4b6e8ac51bb1148a92ef5e64fc94562e
+      description:
+        GPU_DEFAULTS.sunShadows === 'off'
+          ? 'Cheap effects for this GPU: waving grass (shadows and colour grading cost too much here)'
++@@ -466,6 +472,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++   renderEntities: {
++     text: 'Render entities'
++   },
+++  entityShadows: {
+++    text: 'Entity Shadows'
+++  },
++   renderDebug: {
++     possibleValues: ['advanced', 'basic', 'none']
++   },
++@@ -600,6 +609,7 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
++       'disableBlockEntityTextures',
++       'showChunkBorders',
++       'renderEntities',
+++      'entityShadows',
++       'smoothLighting',
++       'vanillaLook',
++       'newVersionsLighting',
+ diff --git a/src/graphicsBackend/rendererOptionsSync.ts b/src/graphicsBackend/rendererOptionsSync.ts
+-index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d34dc0618 100644
++index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..3e80fc33e72ee0876d8caf4daffc6e2f5e4576b8 100644
+ --- a/src/graphicsBackend/rendererOptionsSync.ts
+ +++ b/src/graphicsBackend/rendererOptionsSync.ts
+ @@ -117,7 +117,8 @@ function applyFpsLimit(appViewer: AppViewer, o: RendererStorageOptions, windowFo
+@@ -171,6 +212,14 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d
+    }
+  }
+  
++@@ -157,6 +158,7 @@ export function applyRendererOptions(appViewer: AppViewer, o: RendererStorageOpt
++   cfg.smartCull = o.rendererSmartCull
++   applyMesherWorkersPreset(appViewer, o, wasmActive)
++   cfg.renderEntities = o.renderEntities
+++  cfg.entityShadows = o.entityShadows
++   cfg.enableEntityLighting = o.entityLighting
++   cfg.enableClientLight = clientLightUrlOverride() ?? o.clientLighting
++   cfg.animatedTextures = o.animatedTextures
+ diff --git a/src/graphicsBackend/types.ts b/src/graphicsBackend/types.ts
+ index a66eebab8cf0576c63d750b3e1a724792946d918..08b5bc25eefd94dbc22b491aa6e25f2f541cf94c 100644
+ --- a/src/graphicsBackend/types.ts
+@@ -5138,7 +5187,7 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e965581
+      //@ts-expect-error
+      block.biome = this.biomeCache[column.getBiome(locInChunk)] ?? this.biomeCache[1] ?? this.biomeCache[0]
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..5a86551840b5ac685f44109be29eb109609b330c 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..0500726bc7f9024717aa7408b363a1f625ef3d65 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -5201,18 +5250,20 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..5a86551840b5ac685f44109be29eb109
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+-@@ -68,6 +106,10 @@ export const getInitialPlayerState = () =>
++@@ -67,6 +105,12 @@ export const getInitialPlayerState = () =>
++     fovMultiplier: 1,
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+- 
+++    /** the entity under the crosshair (the game's crosshairPickEntity): its custom name is shown (entityRenderDetails) */
+++    lookingAtEntityId: undefined as number | undefined,
+++
+ +    /** (Orthros) what item models read of the player and its level (lib/itemModelProperties.ts), updated every tick by the
+ +     * client without notifying (a ref: not tracked) */
+ +    itemModelContext: ref(createItemModelContext()) as ItemModelContext,
+-+
++ 
+      team: undefined as Team | undefined
+    })
+- 
+-@@ -96,8 +138,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++@@ -96,8 +140,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+@@ -6402,6 +6453,192 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..ad9ce9f1bcf522de64e32d5585b82a9f
+ +  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
+    return group
+  }
++diff --git a/src/three/cameraCollisionBlockCache.ts b/src/three/cameraCollisionBlockCache.ts
++index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1a7f46234 100644
++--- a/src/three/cameraCollisionBlockCache.ts
+++++ b/src/three/cameraCollisionBlockCache.ts
++@@ -1,6 +1,6 @@
++ //@ts-nocheck
++ import { fillSectionStates, parseColumn } from '../lib/columnSectionStates'
++-import { getCameraCollisionSolidityTable, isStateIdSolidForCameraCollision } from './cameraCollisionSolidity'
+++import { getCameraCollisionSolidityTable, getFullBlockTable, isStateIdSolidForCameraCollision } from './cameraCollisionSolidity'
++ 
++ /** 16³ blocks per section; 1 bit per block. */
++ const WORDS_PER_SECTION = 128
++@@ -38,24 +38,31 @@ const isBitsetEmpty = (bits: SectionBitset) => {
++ /**
++  * Sparse 1-bit-per-block solidity cache for third-person voxel DDA.
++  * Allocates a 512-byte section bitset only when it contains ≥1 solid block.
+++ * Also the full collision blocks the entity shadows lie on (isFullBlock): kept as the blocks where that differs from the
+++ * solid bit (leaves, glass, slabs, stairs…), a bitset only for the sections that have one.
++  */
++ export class CameraCollisionBlockCache {
++   private readonly sections = new Map<string, SectionBitset>()
+++  private readonly fullDiffSections = new Map<string, SectionBitset>()
++   private readonly scratchStates = new Uint16Array(4096)
++   private version: string
++   private solidityTable: Uint8Array
+++  private fullTable: Uint8Array
++   private worldMinY = 0
++   private worldMaxY = 256
++ 
++   constructor(version: string) {
++     this.version = version
++     this.solidityTable = getCameraCollisionSolidityTable(version)
+++    this.fullTable = getFullBlockTable(version)
++   }
++ 
++   setVersion(version: string) {
++     this.version = version
++     this.solidityTable = getCameraCollisionSolidityTable(version)
+++    this.fullTable = getFullBlockTable(version)
++     this.sections.clear()
+++    this.fullDiffSections.clear()
++   }
++ 
++   setWorldBounds(minY: number, worldHeight: number) {
++@@ -63,10 +70,12 @@ export class CameraCollisionBlockCache {
++     this.worldMinY = minY
++     this.worldMaxY = worldHeight
++     this.sections.clear()
+++    this.fullDiffSections.clear()
++   }
++ 
++   clear() {
++     this.sections.clear()
+++    this.fullDiffSections.clear()
++   }
++ 
++   /** Allocated 16³ section bitsets (512 bytes each). */
++@@ -75,13 +84,14 @@ export class CameraCollisionBlockCache {
++   }
++ 
++   getAllocatedBytes(): number {
++-    return this.sections.size * CAMERA_COLLISION_BYTES_PER_SECTION
+++    return (this.sections.size + this.fullDiffSections.size) * CAMERA_COLLISION_BYTES_PER_SECTION
++   }
++ 
++   removeColumn(chunkX: number, chunkZ: number) {
++     const syStart = alignSection(this.worldMinY)
++     for (let sy = syStart; sy < this.worldMaxY; sy += 16) {
++       this.sections.delete(sectionKey(chunkX, sy, chunkZ))
+++      this.fullDiffSections.delete(sectionKey(chunkX, sy, chunkZ))
++     }
++   }
++ 
++@@ -91,15 +101,23 @@ export class CameraCollisionBlockCache {
++     const sx = alignSection(chunkX)
++     const sz = alignSection(chunkZ)
++     const table = this.solidityTable
+++    const fullTable = this.fullTable
++     const states = this.scratchStates
++     for (let sy = alignSection(this.worldMinY); sy < this.worldMaxY; sy += 16) {
++       const key = sectionKey(sx, sy, sz)
++       states.fill(0)
++       let bits: SectionBitset | undefined
+++      let diff: SectionBitset | undefined
++       if (fillSectionStates(column, sy, states)) {
++         for (let i = 0; i < 4096; i++) {
++           const stateId = states[i]!
++-          if (stateId === 0 || table[stateId] !== 1) continue
+++          if (stateId === 0) continue
+++          const solid = table[stateId] === 1
+++          if (solid !== (fullTable[stateId] === 1)) {
+++            diff ??= new Uint32Array(WORDS_PER_SECTION)
+++            diff[i >>> 5]! |= 1 << (i & 31)
+++          }
+++          if (!solid) continue
++           bits ??= new Uint32Array(WORDS_PER_SECTION)
++           // the state index is x + z * 16 + y * 256, the same order as the bitset
++           bits[i >>> 5]! |= 1 << (i & 31)
++@@ -107,6 +125,8 @@ export class CameraCollisionBlockCache {
++       }
++       if (bits) this.sections.set(key, bits)
++       else this.sections.delete(key)
+++      if (diff) this.fullDiffSections.set(key, diff)
+++      else this.fullDiffSections.delete(key)
++     }
++   }
++ 
++@@ -119,6 +139,18 @@ export class CameraCollisionBlockCache {
++     const key = sectionKey(sx, sy, sz)
++     const idx = blockBitIndex(localCoord(x), y - sy, localCoord(z))
++     const solid = isStateIdSolidForCameraCollision(stateId, this.solidityTable)
+++    const full = stateId > 0 && this.fullTable[stateId] === 1
+++    let diff = this.fullDiffSections.get(key)
+++    if (solid !== full) {
+++      if (!diff) {
+++        diff = new Uint32Array(WORDS_PER_SECTION)
+++        this.fullDiffSections.set(key, diff)
+++      }
+++      setBit(diff, idx, true)
+++    } else if (diff) {
+++      setBit(diff, idx, false)
+++      if (isBitsetEmpty(diff)) this.fullDiffSections.delete(key)
+++    }
++ 
++     if (solid) {
++       let bits = this.sections.get(key)
++@@ -136,6 +168,17 @@ export class CameraCollisionBlockCache {
++     if (isBitsetEmpty(bits)) this.sections.delete(key)
++   }
++ 
+++  /** A full collision block that is drawn (the ground an entity's shadow lies on: EntityRenderer.extractShadowPiece). */
+++  isFullBlock(x: number, y: number, z: number): boolean {
+++    if (y < this.worldMinY || y >= this.worldMaxY) return false
+++    const key = sectionKey(alignSection(x), alignSection(y), alignSection(z))
+++    const idx = blockBitIndex(localCoord(x), y - alignSection(y), localCoord(z))
+++    const bits = this.sections.get(key)
+++    const solid = !!bits && getBit(bits, idx)
+++    const diff = this.fullDiffSections.get(key)
+++    return diff && getBit(diff, idx) ? !solid : solid
+++  }
+++
++   isSolidBlock(x: number, y: number, z: number): boolean {
++     if (y < this.worldMinY || y >= this.worldMaxY) return false
++ 
++diff --git a/src/three/cameraCollisionSolidity.ts b/src/three/cameraCollisionSolidity.ts
++index 40ee525340612506eaf85016700f82878497f4f4..7455358fad959955c9b39849c19458833064d7b4 100644
++--- a/src/three/cameraCollisionSolidity.ts
+++++ b/src/three/cameraCollisionSolidity.ts
++@@ -45,6 +45,37 @@ export function getCameraCollisionSolidityTable(version: string): Uint8Array {
++   return table
++ }
++ 
+++const fullBlockCache = new Map<string, Uint8Array>()
+++
+++/**
+++ * 1 = a full collision block that is drawn (BlockState.isCollisionShapeFullBlock, RenderShape not INVISIBLE): what an
+++ * entity's shadow lies on (EntityRenderer.extractShadowPiece) — stone, grass, glass, leaves; not slabs, stairs, farmland,
+++ * soul sand, nor a barrier.
+++ */
+++export function getFullBlockTable(version: string): Uint8Array {
+++  const cached = fullBlockCache.get(version)
+++  if (cached) return cached
+++  const mcData = MinecraftData(version)
+++  const Block = PrismarineBlockLoader(version)
+++  const invisibleNames = new Set(mcData.blocksArray.filter(b => moreBlockDataGeneratedJson.invisibleBlocks[b.name]).map(b => b.name))
+++  let maxStateId = 0
+++  const ids = Object.keys((mcData as { blocksByStateId: Record<string, unknown> }).blocksByStateId)
+++  for (const idStr of ids) maxStateId = Math.max(maxStateId, Number(idStr))
+++  const table = new Uint8Array(maxStateId + 1)
+++  for (const idStr of ids) {
+++    const stateId = Number(idStr)
+++    if (!stateId) continue
+++    const block = (Block as { fromStateId: (id: number, y: number) => { name: string; shapes?: number[][] } | null }).fromStateId(stateId, 0)
+++    if (!block || invisibleNames.has(block.name) || block.name === 'barrier' || block.name === 'light') continue
+++    const shapes = block.shapes
+++    if (!shapes || shapes.length !== 1) continue
+++    const [x0, y0, z0, x1, y1, z1] = shapes[0]!
+++    if (x0 <= 0 && y0 <= 0 && z0 <= 0 && x1 >= 1 && y1 >= 1 && z1 >= 1) table[stateId] = 1
+++  }
+++  fullBlockCache.set(version, table)
+++  return table
+++}
+++
++ export function isStateIdSolidForCameraCollision(stateId: number, solidityTable: Uint8Array): boolean {
++   return stateId > 0 && stateId < solidityTable.length && solidityTable[stateId] === 1
++ }
+ diff --git a/src/three/cameraEnvironment.ts b/src/three/cameraEnvironment.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..787c7c5ab2be6798339f9a432a23f8170f187db5
+@@ -7051,7 +7288,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+      this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
+      group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c3696b600b5 100644
++index b821d1897a4c4709676891643f85684014e4ff02..edc253a5efebef04a699eecd49fef7fbce0d5c21 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -7081,7 +7318,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,9 +72,31 @@ import {
++@@ -60,13 +72,55 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -7114,7 +7351,31 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+  import { IndexedData } from 'minecraft-data'
+-@@ -83,6 +117,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++ import { ItemSpecificContextProperties } from '../playerState/types'
+++import {
+++  NAMETAG_BACKGROUND,
+++  NAMETAG_CENTER_ABOVE,
+++  NAMETAG_THROUGH_TEXT_ALPHA,
+++  createTwoPassNameTag,
+++  setNameTagPasses,
+++  shouldShowNameTag,
+++  teamColor,
+++  teamFormattedName,
+++  teamSeesFriendlyInvisibles,
+++  type NameTagRuleInput
+++} from './entity/nameTags'
+++import { setEntityBodyVisibility } from './entity/entityInvisibility'
+++import { FIRE_IMMUNE_ENTITIES, faceFlames, setEntityFlames } from './entity/entityFlames'
+++import { EntityShadows, entityShadowOf, type ShadowCaster } from './entity/entityShadows'
+++import { EntityTethers, type TetherEntity, type TetherFrame } from './entity/entityTethers'
+++import { animateItemLook, buildItemCluster, renderedItemCopies, type ItemLook } from './entity/itemEntityLook'
+++import type { GlowingEntity } from './entityOutline'
+++import { lightBrightness, rawLightAtEyes } from './vignetteMath'
+++import { calculateSkyLightSimple } from '../lib/skyLight'
++ 
++ export type EntityModelOverridePart = {
++   modelPath: string | ArrayBuffer
++@@ -83,6 +137,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -7124,7 +7385,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -202,6 +239,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +259,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -7134,7 +7395,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +249,7 @@ function getUsernameTexture(
++@@ -209,6 +269,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -7142,7 +7403,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,7 +258,8 @@ function getUsernameTexture(
++@@ -217,7 +278,8 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -7152,7 +7413,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+    let textWidth = 0
+    for (const line of plainLines) {
+      const width = measureCtx.measureText(line).width + padding * 2
+-@@ -236,7 +278,7 @@ function getUsernameTexture(
++@@ -236,7 +298,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -7161,7 +7422,29 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -273,7 +315,7 @@ const addNametag = (entity, options: { fontFamily: string }, mesh, version: stri
++@@ -265,17 +327,45 @@ function getUsernameTexture(
++ 
++ globalThis.getUsernameTexture = getUsernameTexture
++ 
+++/** A name tag removed, its textures and materials freed. */
+++const disposeNameTag = (tag: THREE.Object3D) => {
+++  tag.removeFromParent()
+++  tag.traverse(c => {
+++    const material = (c as THREE.Sprite).material as THREE.SpriteMaterial | undefined
+++    if (!material) return
+++    material.map?.dispose()
+++    material.dispose()
+++    ;(c as THREE.Mesh).geometry?.dispose?.()
+++  })
+++}
+++
++ const addNametag = (entity, options: { fontFamily: string }, mesh, version: string) => {
++-  for (const c of mesh.children) {
+++  for (const c of [...mesh.children]) {
++     if (c.name === 'nametag') {
++-      c.removeFromParent()
+++      disposeNameTag(c)
++     }
+    }
+    if (entity.username === undefined || entity.username === null) return
+  
+@@ -7169,8 +7452,26 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+ +  const plainUsername = componentPlainText(entity.username, PrismarineChatLoader(version), nameJsonStrings(version))
+    if (plainUsername.startsWith('EMPTY')) return
+  
+++  if (!entity.nameTagFixed && !entity.nameTagSingle) {
+++    // (an entity's name: the game's two passes — see-through, then with the depth test —, the below-name line under it)
+++    const passes = (text: unknown) => {
+++      const through = getUsernameTexture({ ...entity, username: text, nameTagBackgroundColor: NAMETAG_BACKGROUND, nameTagTextOpacity: NAMETAG_THROUGH_TEXT_ALPHA }, options, version)
+++      const normal = getUsernameTexture({ ...entity, username: text, nameTagBackgroundColor: 'rgba(0, 0, 0, 0)', nameTagTextOpacity: 255 }, options, version)
+++      return through && normal ? { through, normal } : undefined
+++    }
+++    const name = passes(entity.username)
+++    if (!name) return
+++    const score = entity.scoreText ? passes(entity.scoreText) : undefined
+++    const group = createTwoPassNameTag(name, score)
+++    group.position.y = (entity.height ?? 0) + NAMETAG_CENTER_ABOVE
+++    mesh.add(group)
+++    return group
+++  }
+++
+    const canvas = getUsernameTexture(entity, options, version)
+-@@ -319,8 +361,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++   if (!canvas) return
++   const tex = new THREE.Texture(canvas)
++@@ -319,8 +409,43 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -7178,10 +7479,45 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+ -const nametags = {}
+ +/** Entities drawn from their metadata rather than a model (updateEntityFromMetadata), or as lightning. */
+ +const SPECIAL_ENTITIES = new Set(['painting', 'block_display', 'item_display', 'ominous_item_spawner', 'lightning_bolt'])
+++
+++/** minecraft-data's types of the living entities (a mob's name tag rule: LivingEntityRenderer and MobRenderer). */
+++const LIVING_ENTITY_TYPES = new Set(['living', 'mob', 'hostile', 'animal', 'water_creature', 'ambient', 'passive', 'player'])
+++
+++/** What the entity details read once a frame: the camera (world), the local player's state. */
+++type DetailsFrame = {
+++  camera: { x: number; y: number; z: number }
+++  localSpectator: boolean
+++  hudHidden: boolean
+++  lookingAt: number | undefined
+++  localTeam: Team | undefined
+++  /** the entity a spectator sees from */
+++  spectatedId: number | undefined
+++}
+++
+++const SHADOW_OF_PLAYER = { radius: 0.5, strength: 1 }
+++/** (scratch: a name tag's model transform, updateNameTag) */
+++const NAME_TAG_MODEL = new THREE.Matrix4()
+++const WHITE_LIGHT = { r: 1, g: 1, b: 1 }
+++
+++/** A player's height in its pose (Avatar's dimensions): crouching 1.5, swimming, gliding or riptiding 0.6, asleep 0.2. */
+++function playerPoseHeight(pose: unknown, crouching: boolean): number {
+++  const p = typeof pose === 'string' ? pose.toLowerCase() : pose
+++  if (p === 5 || p === 'crouching' || (p === undefined && crouching)) return 1.5
+++  if (p === 1 || p === 3 || p === 4 || p === 'fall_flying' || p === 'swimming' || p === 'spin_attack') return 0.6
+++  if (p === 2 || p === 7 || p === 'sleeping' || p === 'dying') return 0.2
+++  return 1.8
+++}
+++
+++/** An item that does not burn (its damage_resistant component, netherite; before 1.20.5 the netherite items by name). */
+++function itemResistsFire(item: any): boolean {
+++  if (!item) return false
+++  if (Array.isArray(item.components) && item.components.some((c: any) => c?.type === 'damage_resistant' || c?.type === 'fire_resistant')) return true
+++  return false
+++}
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +404,13 @@ function getEntityMesh(
++@@ -362,24 +487,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -7213,7 +7549,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +423,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +506,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -7245,7 +7581,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +458,26 @@ export class Entities {
++@@ -402,10 +541,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -7273,7 +7609,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,7 +529,13 @@ export class Entities {
++@@ -457,7 +612,13 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -7288,7 +7624,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+  
+-@@ -477,13 +555,52 @@ export class Entities {
++@@ -477,15 +638,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -7341,8 +7677,26 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+ +    this.pickups = []
+      this.currentSkinUrls = {}
+      this.playerVoiceStates = {}
+++    this.shadows?.hide()
+++    this.tethers?.dispose()
+++    this.tethers = undefined
++ 
++     // Clean up player entity
++     if (this.playerEntity) {
++@@ -561,7 +764,11 @@ export class Entities {
++ 
++   render() {
++     this.syncSceneAttachment()
++-    if (!this.isRenderingAllowed()) return
+++    if (this.tethers) this.tethers.group.visible = this.currentlyRendering
+++    if (!this.isRenderingAllowed()) {
+++      this.shadows?.hide()
+++      return
+++    }
+  
+-@@ -620,6 +737,9 @@ export class Entities {
++     this.clock.update(performance.now())
++     const dt = Math.min(this.clock.getDelta(), 1 / 30)
++@@ -620,6 +827,9 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -7352,15 +7706,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -665,9 +785,114 @@ export class Entities {
++@@ -665,7 +875,113 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+ +    this.animatePickups()
+ +    this.liveItems.tick()
+      this.applyEntityLights()
+-   }
+- 
+++    this.renderDetails()
+++  }
+++
+ +  /**
+ +   * (Orthros) An entity a player or a mob picks up (the game's take_item_entity packet): no longer drawn as that entity
+ +   * id's, but flying to its collector — the collector's feet plus `targetHeight` (half its eye height: vanilla aims at the
+@@ -7462,12 +7817,10 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+ +    if (orientation?.userData.billboard) faceCamera(orientation, this.worldRenderer.camera)
+ +    const spinning = entity.userData._spinning as THREE.Object3D | undefined
+ +    if (spinning) spinning.rotation.y += dt
+-+  }
+-+
++   }
++ 
+    private applyRemoteBoatPassengerRotations() {
+-     processRemoteBoatPassengerRotations({
+-       entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -753,7 +978,8 @@ export class Entities {
++@@ -753,7 +1069,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -7477,7 +7830,23 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      })
+    }
+  
+-@@ -889,7 +1115,8 @@ export class Entities {
++@@ -863,13 +1180,8 @@ export class Entities {
++     }
++ 
++     const e = this.entities[entityId]
++-    const playerObject = e?.playerObject
++-    if (!e || !playerObject) return
++-    const mesh = e.children.find(c => c.name === 'mesh')
++-    if (!mesh) return
++-
++-    const nametag = addNametag({ username, voiceState: state }, this.entitiesOptions, mesh, this.worldRenderer.version)
++-    applyPlayerNametagTransform(nametag, playerObject)
+++    if (!e?.playerObject) return
+++    this.refreshNameTag(e, e.userData._latest ?? e.originalEntity)
++   }
++ 
++   uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
++@@ -889,7 +1201,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -7487,7 +7856,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1160,7 @@ export class Entities {
++@@ -933,9 +1246,7 @@ export class Entities {
+        return
+      }
+  
+@@ -7498,7 +7867,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1216,23 @@ export class Entities {
++@@ -991,13 +1302,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -7524,7 +7893,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1283,8 @@ export class Entities {
++@@ -1048,6 +1369,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -7533,7 +7902,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1302,14 @@ export class Entities {
++@@ -1065,14 +1388,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -7551,7 +7920,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        return
+      }
+  
+-@@ -1091,7 +1328,7 @@ export class Entities {
++@@ -1091,7 +1414,7 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -7560,7 +7929,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      const playerObject =
+        entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : (this.getPlayerObject(entityPlayerId) ?? this.playerEntity?.playerObject)
+  
+-@@ -1139,6 +1376,8 @@ export class Entities {
++@@ -1139,6 +1462,8 @@ export class Entities {
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
+@@ -7569,7 +7938,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        return {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1402,15 @@ export class Entities {
++@@ -1163,9 +1488,15 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -7586,7 +7955,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1420,15 @@ export class Entities {
++@@ -1175,12 +1506,15 @@ export class Entities {
+        }
+        result.mesh.scale.set(SCALE, SCALE, SCALE)
+  
+@@ -7603,7 +7972,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      }
+    }
+  
+-@@ -1195,7 +1443,8 @@ export class Entities {
++@@ -1195,7 +1529,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -7613,7 +7982,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1452,12 @@ export class Entities {
++@@ -1203,6 +1538,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -7626,7 +7995,24 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1259,7 +1514,9 @@ export class Entities {
++@@ -1238,8 +1579,14 @@ export class Entities {
++ 
++       const group = new THREE.Group() as unknown as SceneEntity
++       group.originalEntity = entity
++-      if (
++-        entity.name === 'item' ||
+++      if (entity.name === 'item') {
+++        // (a dropped item: its stack's copies, bobbing and turning — itemEntityLook.ts)
+++        const holder = new THREE.Group()
+++        if (this.updateDroppedItem(holder, group, entity)) {
+++          mesh = holder
+++          group.additionalCleanup = () => (group.userData._itemLook as { cleanup?: () => void } | undefined)?.cleanup?.()
+++        }
+++      } else if (
++         entity.name === 'tnt' ||
++         entity.name === 'falling_block' ||
++         entity.name === 'snowball' ||
++@@ -1259,7 +1606,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -7637,7 +8023,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,6 +1549,9 @@ export class Entities {
++@@ -1292,30 +1641,25 @@ export class Entities {
+              }
+            }
+          }
+@@ -7647,9 +8033,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1308,14 +1568,15 @@ export class Entities {
+-           applyPlayerNametagTransform(nametag, playerObject)
+-         }
++         group.playerObject = playerObject
++         mesh = wrapper
++-
++-        if (entity.username) {
++-          const nametag = addNametag(
++-            { ...entity, voiceState: this.playerVoiceStates[entity.id] },
++-            { fontFamily: 'mojangles' },
++-            wrapper,
++-            this.worldRenderer.version
++-          )
++-          applyPlayerNametagTransform(nametag, playerObject)
++-        }
+++        // (its name tag: refreshNameTag below, with its team)
+        } else {
+ -        mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, { ...overrides, customModel: entity['customModel'] })
+ +        mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, { ...overrides, customModel: entity['customModel'], mobModel })
+@@ -7665,7 +8061,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1335,10 +1596,19 @@ export class Entities {
++@@ -1335,10 +1679,19 @@ export class Entities {
+        e = group
+        e.name = 'entity'
+        e['realName'] = entity.name
+@@ -7686,7 +8082,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,13 +1619,22 @@ export class Entities {
++@@ -1349,16 +1702,27 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -7710,9 +8106,26 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+        if (entity.renderHints) {
+          e.originalEntity.renderHints = entity.renderHints
+        }
+-@@ -1378,12 +1657,8 @@ export class Entities {
+-       }
+++      // (stacks merged on the ground: the copies follow the count)
+++      if (entity.name === 'item' && mesh) this.updateDroppedItem(mesh, e, entity)
+      }
++ 
++     this.applyEntityRenderHints(e, entity)
++@@ -1369,24 +1733,17 @@ export class Entities {
++     const meta = getGeneralEntitiesMetadata(entity, this.mcData)
++ 
++     const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
++-    const isInvisible =
++-      ((meta0 ?? 0) as unknown as number) & 0x20 ||
++-      (this.worldRenderer.playerStateReactive.cameraSpectatingEntity === entity.id && this.worldRenderer.playerStateUtils.isSpectator())
++-    for (const child of mesh!.children ?? []) {
++-      if (child.name !== 'nametag') {
++-        child.visible = !isInvisible
++-      }
++-    }
+++    // (invisibility, flames, glowing outline, shadow: entityRenderDetails)
+++    e.userData._latest = entity
+++    this.applyEntityFlags(e, mesh!, entity, Number(meta0 ?? 0), meta.baby === true)
+      // ---
+ -    // set baby size
+ -    if (meta.baby) {
+@@ -7724,8 +8137,22 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+ +    applyMobLook(this, e, mesh!, entity, this.mcData)
+      // entity specific meta
+      const textDisplayMeta = getSpecificEntityMetadata('text_display', entity, this.mcData)
+-     const displayTextRaw = textDisplayMeta?.text || (meta.custom_name_visible && meta.custom_name)
+-@@ -1491,7 +1766,9 @@ export class Entities {
++-    const displayTextRaw = textDisplayMeta?.text || (meta.custom_name_visible && meta.custom_name)
+++    // (a text display's text here; every other name tag — players', custom names — is refreshNameTag's)
+++    const displayTextRaw = textDisplayMeta?.text
+++    if (!textDisplayMeta) this.refreshNameTag(e, entity)
++     if (entity.name !== 'player' && displayTextRaw) {
++       const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
++       const nameTagBackgroundColor =
++@@ -1403,6 +1760,7 @@ export class Entities {
++           nameTagBackgroundColor,
++           nameTagTextOpacity,
++           nameTagFixed,
+++          nameTagSingle: true,
++           nameTagScale: textDisplayMeta?.scale,
++           nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
++           nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
++@@ -1491,7 +1849,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -7736,7 +8163,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1777,7 @@ export class Entities {
++@@ -1500,9 +1860,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -7747,7 +8174,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1791,8 @@ export class Entities {
++@@ -1516,8 +1874,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -7758,7 +8185,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +1800,12 @@ export class Entities {
++@@ -1525,10 +1883,12 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -7773,7 +8200,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1822,8 @@ export class Entities {
++@@ -1545,6 +1905,8 @@ export class Entities {
+        }
+      }
+  
+@@ -7782,7 +8209,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1839,132 @@ export class Entities {
++@@ -1560,6 +1922,132 @@ export class Entities {
+      }
+    }
+  
+@@ -7915,7 +8342,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +2016,15 @@ export class Entities {
++@@ -1611,6 +2099,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -7931,7 +8358,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2135,65 @@ export class Entities {
++@@ -1721,29 +2218,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -7988,6 +8415,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+ +  }
+ +
+    updateNameTagVisibility(entity: SceneEntity) {
+++    // (an entity's name tag is shown or hidden each frame: updateNameTag; this is a text display's)
+++    if (entity.userData._nameTag) return
+      const playerTeam = this.worldRenderer.playerStateReactive.team
+      const entityTeam = entity.originalEntity.team
+      const nameTagVisibility = entityTeam?.nameTagVisibility || 'always'
+@@ -8008,26 +8437,436 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2201,13 @@ export class Entities {
++@@ -1751,12 +2286,423 @@ export class Entities {
+      })
+    }
+  
++-  addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
++-    const imageData = this.cachedMapsImages?.[mapNumber]
++-    let texture: THREE.Texture | null = null
++-    if (imageData) {
++-      texture = this.loadMap(imageData)
+ +  /** Every entity's name tag shown or hidden again (the interface hidden or shown again, F1). */
+ +  updateAllNameTagsVisibility() {
+ +    for (const entity of Object.values(this.entities)) this.updateNameTagVisibility(entity)
+ +  }
+ +
+-   addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
+--    const imageData = this.cachedMapsImages?.[mapNumber]
+--    let texture: THREE.Texture | null = null
+--    if (imageData) {
+--      texture = this.loadMap(imageData)
+--    }
+++  // ---------------------------------------------------------------- the game's entity details (entityRenderDetails)
+++
+++  /**
+++   * An entity's name tag (not a text display's text) made again when what it shows changes: a player's name, a custom name,
+++   * in its team's colours with its prefix and suffix, a player's below-name score line (`belowNameDisplay`, from the client),
+++   * its voice chat glyph. Whether it is shown is decided each frame (updateNameTag).
+++   */
+++  refreshNameTag(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+++    const mesh = e.children.find(c => c.name === 'mesh')
+++    if (!mesh) return
+++    const isPlayer = entity.name === 'player'
+++    let name: unknown
+++    let hasCustomName = false
+++    if (isPlayer) {
+++      name = entity.username
+++    } else {
+++      const raw = getGeneralEntitiesMetadata(entity, this.mcData).custom_name
+++      if (raw !== undefined && raw !== null && raw !== '') {
+++        try {
+++          name = typeof raw === 'string' ? mojangson.simplify(mojangson.parse(raw)) : nbt.simplify(raw)
+++        } catch {
+++          name = String(raw)
+++        }
+++        hasCustomName = name !== undefined && name !== null && name !== ''
+++      }
+++    }
+++    e.userData._hasCustomName = hasCustomName
+++    const component = name === undefined || name === null || name === '' ? undefined : teamFormattedName(entity.team, name)
+++    const scoreText = isPlayer ? (entity as { belowNameDisplay?: unknown }).belowNameDisplay : undefined
+++    const voiceState = isPlayer ? this.playerVoiceStates[entity.id] : undefined
+++    let key = ''
+++    try {
+++      key = component === undefined ? '' : JSON.stringify([component, scoreText ?? null, voiceState ?? null], (_k, v) => (typeof v === 'bigint' ? String(v) : v))
+++    } catch {
+++      key = String(Math.random())
+++    }
+++    if (e.userData._nameTagKey === key) return
+++    e.userData._nameTagKey = key
+++    const old = e.userData._nameTag as THREE.Object3D | undefined
+++    if (old) disposeNameTag(old)
+++    e.userData._nameTag = undefined
+++    if (component === undefined) return
+++    const tag = addNametag({ username: component, scoreText, voiceState, height: 0 }, this.entitiesOptions, mesh, this.worldRenderer.version)
+++    if (!tag) return
+++    tag.visible = false
+++    e.userData._nameTag = tag
+++    this.invalidateEntityLight(e)
+++  }
+++
+++  /** The name tag of `e` this frame: shown or not (shouldShowNameTag), its passes, its height (a player's pose), its size. */
+++  private updateNameTag(e: SceneEntity, latest: SceneEntity['originalEntity'], frame: DetailsFrame) {
+++    const tag = e.userData._nameTag as THREE.Object3D | undefined
+++    if (!tag) return
+++    const world = this.worldRenderer.sceneOrigin.getWorldPosition(e)
+++    if (!world || !e.visible) {
+++      tag.visible = false
+++      return
+++    }
+++    const flags = Number(e.userData._flags ?? 0)
+++    const name = latest.name
+++    const meta = getGeneralEntitiesMetadata(latest, this.mcData)
+++    const type = this.mcData?.entitiesByName?.[name]?.type
+++    const kind: NameTagRuleInput['kind'] =
+++      name === 'player' ? 'player' : name === 'armor_stand' ? 'armor_stand' : LIVING_ENTITY_TYPES.has(type) ? 'living' : 'other'
+++    const dx = world.x - frame.camera.x
+++    const dy = world.y - frame.camera.y
+++    const dz = world.z - frame.camera.z
+++    const distanceSq = dx * dx + dy * dy + dz * dz
+++    const crouching = (flags & 0x02) !== 0
+++    const spectated = frame.spectatedId === latest.id
+++    const shown =
+++      !spectated &&
+++      shouldShowNameTag({
+++        kind,
+++        distanceSq,
+++        discrete: crouching,
+++        invisible: (flags & 0x20) !== 0,
+++        hasCustomName: e.userData._hasCustomName === true,
+++        customNameVisible: meta.custom_name_visible === true,
+++        lookedAt: frame.lookingAt === latest.id,
+++        isVehicle: (latest.passengers?.length ?? 0) > 0,
+++        hudHidden: frame.hudHidden,
+++        localSpectator: frame.localSpectator,
+++        team: latest.team,
+++        localTeam: frame.localTeam
+++      })
+++    tag.visible = shown
+++    if (!shown) return
+++    setNameTagPasses(tag, crouching, distanceSq < 100)
+++    // (the tag's centre 0.4 over the entity's height — a player's as its pose has it —, its size the game's whatever the
+++    // entity's scale or its model's)
+++    const scale = e.scale.y || 1
+++    const parent = tag.parent
+++    const parentScale = parent?.scale.y || 1
+++    const height = name === 'player' ? playerPoseHeight(meta.pose, crouching) : (latest.height ?? 0)
+++    const above = (height * scale + NAMETAG_CENTER_ABOVE) / scale
+++    if (parent && parent.parent === e && parent.userData.mobLookFlipped) {
+++      // (a model drawn upside down — Dinnerbone, Grumm: mobLook.ts —: the tag over the entity all the same, the model's
+++      // transform undone; this per-frame place supersedes uprightNameTags')
+++      tag.position.set(0, above, 0).applyMatrix4(NAME_TAG_MODEL.compose(parent.position, parent.quaternion, parent.scale).invert())
+++    } else {
+++      tag.position.set(0, above / parentScale, 0)
+++    }
+++    tag.scale.setScalar(1 / (scale * parentScale))
+++  }
+++
+++  /** What an entity's shared flags (and team) change in its look: invisibility, flames, glowing, its shadow. */
+++  private applyEntityFlags(e: SceneEntity, mesh: THREE.Object3D, entity: SceneEntity['originalEntity'], flags: number, baby: boolean) {
+++    e.userData._flags = flags
+++    const state = this.worldRenderer.playerStateReactive
+++    const localSpectator = this.worldRenderer.playerStateUtils.isSpectator()
+++    const spectated = state.cameraSpectatingEntity === entity.id && localSpectator
+++    const invisible = (flags & 0x20) !== 0
+++    // (the entity a spectator sees from: nothing of it is drawn, its armour neither)
+++    for (const child of mesh.children ?? []) {
+++      if (child.name !== 'nametag') child.visible = !spectated
+++    }
+++    for (const child of e.children) {
+++      if (child.name.startsWith('geometry_armor_')) child.visible = !spectated
+++    }
+++    if (!spectated) {
+++      const team = entity.team
+++      const allied = !!team && !!state.team && team.team === state.team.team
+++      const translucent = localSpectator || (allied && teamSeesFriendlyInvisibles(team))
+++      setEntityBodyVisibility(mesh, invisible ? (translucent ? 'translucent' : 'hidden') : 'visible', e.playerObject, this.entityLightSharedMaterials())
+++    }
+++    const name = entity.name
+++    // (Entity.displayFireAnimation: on fire, not fire immune — nor an item that resists fire, netherite)
+++    const fireproofItem = name === 'item' && itemResistsFire(metadataAsArray(entity.metadata)?.find((m: any) => typeof m === 'object' && m?.itemCount))
+++    e.userData._burning = (flags & 0x01) !== 0 && !FIRE_IMMUNE_ENTITIES.has(name) && !fireproofItem && !spectated
+++    if (!e.userData._burning) setEntityFlames(e, false, entity, undefined, null)
+++    e.userData._glowing = (flags & 0x40) !== 0
+++    e.userData._shadow = invisible || spectated ? undefined : entityShadowOf(name, getGeneralEntitiesMetadata(entity, this.mcData), baby)
+++  }
+++
+++  /** A dropped item's copies (its stack) in `holder`, made again when the item or its number of copies changes. */
+++  private updateDroppedItem(holder: THREE.Object3D, e: SceneEntity, entity: SceneEntity['originalEntity']): boolean {
+++    const item = metadataAsArray(entity.metadata)?.find((m: any) => typeof m === 'object' && m?.itemCount) as any
+++    if (!item) return false
+++    const count = Number(item.itemCount ?? 1)
+++    const key = `${equipmentItemKey(item, this.worldRenderer.resourcesManager.currentResources)}|${renderedItemCopies(count)}`
+++    const previous = e.userData._itemLook as (ItemLook & { cleanup?: () => void }) | undefined
+++    if (previous?.key === key) return true
+++    const object = this.getItemMesh(item, {
+++      'minecraft:display_context': 'ground',
+++      // (Orthros) its holder: a compass on the ground points from it, turned as its stack spins (three/liveItems.ts)
+++      'orthros:owner': this.liveItems.droppedItemOwner(e, entity.id, () => (e.userData._itemLook as ItemLook | undefined)?.spin)
+++    })
+++    if (!object) return !!previous
+++    // (as before: the item at its ground size — a block a quarter, an item half a block)
+++    object.mesh.scale.set(0.5, 0.5, 0.5)
+++    const damage = Number(item.components?.find?.((c: any) => c?.type === 'damage')?.data ?? item.nbt?.value?.Damage?.value ?? 0) || 0
+++    const { spin, baseY } = buildItemCluster(object, count, (item.itemId ?? item.blockId ?? 0) + damage)
+++    if (previous) {
+++      previous.spin.removeFromParent()
+++      previous.cleanup?.()
+++    }
+++    holder.add(spin)
+++    e.userData._itemLook = {
+++      spin,
+++      baseY,
+++      bobOffs: previous?.bobOffs ?? Math.random() * Math.PI * 2,
+++      since: previous?.since ?? performance.now(),
+++      key,
+++      cleanup: object.cleanup
+++    }
+++    this.invalidateEntityLight(e)
+++    return true
+++  }
+++
+++  shadows?: EntityShadows
+++  tethers?: EntityTethers
+++  private readonly glowing: GlowingEntity[] = []
+++
+++  /** The glowing entities of this frame and their outline colour (the team's, white without one): entityOutline.ts. */
+++  glowingEntities(): GlowingEntity[] {
+++    const list = this.glowing
+++    list.length = 0
+++    if (!this.currentlyRendering) return list
+++    for (const e of [...Object.values(this.entities), this.playerEntity]) {
+++      if (!e?.visible || !e.userData._glowing) continue
+++      // (the local player's team is the player state's: its model's data is the bot's own entity, without one)
+++      const team = e === this.playerEntity ? this.worldRenderer.playerStateReactive.team : ((e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity']).team
+++      list.push({ root: e, color: teamColor(team) })
+++    }
+++    return list
+++  }
+++
+++  /** The local player's model (third person) as its own flags want it: invisible, burning, glowing. */
+++  private applyLocalPlayerFlags(frame: DetailsFrame) {
+++    const entity = this.playerEntity
+++    if (!entity) return
+++    const raw = metadataAsArray(entity.originalEntity.metadata)?.[0] ?? (entity.originalEntity.metadata as { 0?: unknown } | undefined)?.[0]
+++    const flags = Number(raw ?? 0)
+++    const mesh = entity.children[0]
+++    if (entity.userData._flags !== flags && mesh) {
+++      entity.userData._flags = flags
+++      setEntityBodyVisibility(mesh, (flags & 0x20) !== 0 ? 'hidden' : 'visible', entity.playerObject, this.entityLightSharedMaterials())
++     }
+++    entity.userData._glowing = (flags & 0x40) !== 0
+++    entity.userData._burning = !!this.worldRenderer.playerStateReactive.onFire
+++    entity.userData._shadow = (flags & 0x20) !== 0 ? undefined : SHADOW_OF_PLAYER
+++  }
+++
+++  /**
+++   * Each frame, after the entities have moved: name tags, flames turned to the camera, dropped items bobbing, the shadows
+++   * under the entities, and the lines and beams between them.
+++   */
+++  private renderDetails() {
+++    const wr = this.worldRenderer
+++    const now = performance.now()
+++    const camera = wr.camera
+++    const cameraScene = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)
+++    const cameraWorld = { x: wr.sceneOrigin.toWorldX(cameraScene.x), y: wr.sceneOrigin.toWorldY(cameraScene.y), z: wr.sceneOrigin.toWorldZ(cameraScene.z) }
+++    const direction = camera.getWorldDirection(new THREE.Vector3())
+++    const cameraYaw = Math.atan2(-direction.x, -direction.z)
+++    const state = wr.playerStateReactive
+++    const localSpectator = wr.playerStateUtils.isSpectator()
+++    const frame: DetailsFrame = {
+++      camera: cameraWorld,
+++      localSpectator,
+++      hudHidden: !!wr.displayOptions.inWorldRenderingConfig.hideGui,
+++      lookingAt: state.lookingAtEntityId,
+++      localTeam: state.team,
+++      spectatedId: localSpectator ? state.cameraSpectatingEntity : undefined
+++    }
+++    const atlas = wr.resourcesManager.currentResources?.blocksAtlasJson
+++    const atlasTexture = wr.material.map
+++    this.applyLocalPlayerFlags(frame)
+++
+++    const casters: ShadowCaster[] = []
+++    const all = this.playerEntity ? [...Object.values(this.entities), this.playerEntity] : Object.values(this.entities)
+++    for (const e of all) {
+++      const latest = (e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity']
+++      if (e !== this.playerEntity) this.updateNameTag(e, latest, frame)
+++      if (e.userData._burning) {
+++        setEntityFlames(e, e.visible, { width: latest.width ?? 0.6, height: latest.height ?? 1.8 }, atlas, atlasTexture)
+++        faceFlames(e, cameraYaw)
+++      }
+++      const look = e.userData._itemLook as ItemLook | undefined
+++      if (look && e.visible) animateItemLook(look, now)
+++      const shadow = e.userData._shadow as { radius: number; strength: number } | undefined
+++      if (shadow && shadow.radius > 0 && e.visible) {
+++        const world = wr.sceneOrigin.getWorldPosition(e)
+++        if (world) casters.push({ x: world.x, y: world.y, z: world.z, radius: shadow.radius, strength: shadow.strength })
+++      }
+++    }
+++
+++    if (wr.worldRendererConfig.entityShadows !== false && casters.length > 0) {
+++      this.shadows ??= new EntityShadows(wr.scene)
+++      this.shadows.update(casters, cameraWorld, this.shadowWorld())
+++    } else {
+++      this.shadows?.hide()
+++    }
+++    this.updateTethers(now)
+++  }
+++
+++  /** The blocks and light the shadows lie on (the renderer's full-block bits and light data). */
+++  private shadowWorld() {
+++    const wr = this.worldRenderer
+++    const cfg = wr.worldRendererConfig
+++    const dimension = String(wr.playerStateReactive.dimension ?? '')
+++    const hasSun = cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
+++    const skyLevel = hasSun ? calculateSkyLightSimple(wr.timeOfTheDay) : 15
+++    // (Lightmap.getBrightness: the dimension's ambient light — the Nether's 0.1 — lifts the curve)
+++    const ambient = dimension.endsWith('nether') || cfg.cardinalLight === 'nether' ? 0.1 : 0
+++    const lighting = cfg.enableLighting !== false
+++    const origin = wr.sceneOrigin
+++    return {
+++      isFullBlock: (x: number, y: number, z: number) => wr.cameraCollisionBlockCache.isFullBlock(x, y, z),
+++      brightness: (x: number, y: number, z: number) => {
+++        let raw = 15
+++        if (lighting) {
+++          const light = wr.rendererLightCache.getRawLight(x, y, z)
+++          raw = light ? (rawLightAtEyes(light.block, light.sky, skyLevel) ?? 15) : 15
+++        }
+++        if (raw <= 3) return undefined
+++        const b = lightBrightness(raw)
+++        return ambient ? ambient + (1 - ambient) * b : b
+++      },
+++      toSceneX: (x: number) => origin.toSceneX(x),
+++      toSceneY: (y: number) => origin.toSceneY(y),
+++      toSceneZ: (z: number) => origin.toSceneZ(z)
+++    }
+++  }
+++
+++  /** Fishing lines, leads, guardian beams, the dragon's healing beam (entityTethers.ts), from the entities that have one. */
+++  private updateTethers(now: number) {
+++    const wr = this.worldRenderer
+++    const keys: Record<string, string[] | undefined> = {}
+++    const metaOf = (latest: SceneEntity['originalEntity']) => {
+++      const names = (keys[latest.name] ??= this.mcData?.entitiesByName?.[latest.name]?.metadataKeys)
+++      const meta: Record<string, any> = {}
+++      if (names && latest.metadata) for (const [i, key] of names.entries()) if (latest.metadata[i] !== undefined) meta[key] = latest.metadata[i]
+++      return meta
+++    }
+++    const toTether = (e: SceneEntity): TetherEntity | undefined => {
+++      const latest = (e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity'] & { leashHolderId?: number | null; objectData?: number }
+++      const world = wr.sceneOrigin.getWorldPosition(e)
+++      if (!world) return undefined
+++      const flags = Number(e.userData._flags ?? 0)
+++      const settings = e.playerObject ? this.playerModelSettings(latest, e === this.playerEntity) : undefined
+++      return {
+++        id: latest.id,
+++        name: latest.name,
+++        pos: world,
+++        yaw: e.rotation.y,
+++        width: latest.width ?? 0.6,
+++        height: latest.height ?? 1.8,
+++        crouching: (flags & 0x02) !== 0,
+++        meta: metaOf(latest),
+++        leftHanded: settings?.leftHanded,
+++        mainHandItem: e === this.playerEntity ? this.worldRenderer.playerStateReactive.heldItemMain?.name : latest.equipment?.[0]?.name,
+++        objectData: latest.objectData,
+++        leashHolderId: latest.leashHolderId,
+++        object: e
+++      }
+++    }
+++    // (the entities a line or a beam starts from, then those they end at)
+++    const wanted = new Set<number>()
+++    const involved: SceneEntity[] = []
+++    for (const e of Object.values(this.entities)) {
+++      const latest = (e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity'] & { leashHolderId?: number | null; objectData?: number }
+++      const name = latest.name
+++      if (name === 'fishing_bobber') {
+++        if (latest.objectData !== undefined) wanted.add(latest.objectData)
+++      } else if (latest.leashHolderId !== undefined && latest.leashHolderId !== null) {
+++        wanted.add(latest.leashHolderId)
+++      } else if (name === 'guardian' || name === 'elder_guardian') {
+++        const target = Number(getGeneralEntitiesMetadata(latest, this.mcData).attack_target ?? 0)
+++        if (target) wanted.add(target)
+++      } else if (name !== 'ender_dragon' && name !== 'end_crystal') {
+++        continue
+++      }
+++      involved.push(e)
+++    }
+++    if (involved.length === 0) {
+++      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+++      return
+++    }
+++    this.tethers ??= new EntityTethers(wr.scene)
+++    const entities = new Map<number, TetherEntity>()
+++    for (const e of involved) {
+++      const t = toTether(e)
+++      if (t) entities.set(t.id, t)
+++    }
+++    for (const id of wanted) {
+++      const e = this.entities[id]
+++      if (!e || entities.has(id)) continue
+++      const t = toTether(e)
+++      if (t) entities.set(id, t)
+++    }
+++    let local: TetherFrame['local']
+++    const localPlayer = this.playerEntity
+++    if (localPlayer && wanted.has(localPlayer.originalEntity.id)) {
+++      const t = toTether(localPlayer)
+++      const eye = wr.cameraWorldPos
+++      const eyeHeight = this.worldRenderer.playerStateReactive.eyeHeight || 1.62
+++      const feet = { x: eye.x, y: eye.y - eyeHeight, z: eye.z }
+++      const firstPerson = !wr.playerStateUtils.isThirdPerson()
+++      if (t) local = { ...t, pos: feet, yaw: wr.cameraShake.getBaseRotation().yaw, crouching: !!this.worldRenderer.playerStateReactive.sneaking, firstPerson, rodTip: firstPerson ? this.firstPersonRodTip() : undefined }
+++    }
+++    this.tethers.update({
+++      entities,
+++      local,
+++      camera: wr.camera,
+++      eye: wr.cameraWorldPos,
+++      now,
+++      toScene: p => new THREE.Vector3(wr.sceneOrigin.toSceneX(p.x), wr.sceneOrigin.toSceneY(p.y), wr.sceneOrigin.toSceneZ(p.z)),
+++      light: (x, y, z) => {
+++        const lightmap = wr.lightmap
+++        if (!lightmap || wr.worldRendererConfig.enableLighting === false) return WHITE_LIGHT
+++        const sample = wr.rendererLightCache.getLight(x, y, z)
+++        return lightmap.sample(sample.block, sample.sky, { r: 1, g: 1, b: 1 })
+++      }
+++    })
+++  }
+++
+++  /**
+++   * Where the tip of the fishing rod held in first person is seen, in the world: the top corner of its item model in the hand's
+++   * scene (as last drawn), seen through the hand's camera, then the same point of the screen as far from the eyes.
+++   */
+++  private firstPersonRodTip(): { x: number; y: number; z: number } | undefined {
+++    const wr = this.worldRenderer
+++    const held = [wr.holdingBlock, wr.holdingBlockLeft].find(h => (h as any)?.lastHeldItem?.name === 'fishing_rod' && h?.holdingBlock) as any
+++    const handCamera = held?.camera as THREE.PerspectiveCamera | undefined
+++    if (!held || !handCamera) return undefined
+++    let mesh: THREE.Mesh | undefined
+++    held.holdingBlock.traverse((c: THREE.Object3D) => {
+++      if (!mesh && (c as THREE.Mesh).isMesh && (c as THREE.Mesh).geometry) mesh = c as THREE.Mesh
+++    })
+++    if (!mesh) return undefined
+++    const geometry = mesh.geometry
+++    if (!geometry.boundingBox) geometry.computeBoundingBox()
+++    const box = geometry.boundingBox!
+++    const tip = new THREE.Vector3(box.max.x, box.max.y, (box.min.z + box.max.z) / 2).applyMatrix4(mesh.matrixWorld).applyMatrix4(handCamera.matrixWorldInverse)
+++    const distance = tip.length()
+++    if (!(distance > 0) || tip.z >= 0) return undefined
+++    const ndc = tip.applyMatrix4(handCamera.projectionMatrix)
+++    const camera = wr.camera
+++    const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)
+++    const point = new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(camera).sub(eye).normalize().multiplyScalar(distance).add(eye)
+++    return { x: wr.sceneOrigin.toWorldX(point.x), y: wr.sceneOrigin.toWorldY(point.y), z: wr.sceneOrigin.toWorldZ(point.z) }
+++  }
+++
+++  private emptyTetherFrame(now: number): TetherFrame {
+++    const wr = this.worldRenderer
+++    return { entities: new Map(), camera: wr.camera, eye: wr.cameraWorldPos, now, toScene: () => new THREE.Vector3(), light: () => WHITE_LIGHT }
+++  }
+++
+++  addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
+ +    const texture = this.getMapTexture(mapNumber, true)
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2217,8 @@ export class Entities {
++@@ -1766,7 +2712,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -8037,7 +8876,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2228,11 @@ export class Entities {
++@@ -1776,10 +2723,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -8051,7 +8890,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2248,6 @@ export class Entities {
++@@ -1795,12 +2743,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -8064,7 +8903,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +2272,9 @@ export class Entities {
++@@ -1825,7 +2767,9 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -8075,7 +8914,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      })
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1988,11 +2437,24 @@ export class Entities {
++@@ -1988,11 +2932,24 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -8103,7 +8942,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2467,7 @@ export class Entities {
++@@ -2005,7 +2962,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -8112,7 +8951,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2530,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +3025,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -8151,7 +8990,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
+-@@ -2131,19 +2580,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2131,19 +3075,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+      }
+    }
+    if (armorMaterial === 'leather' && !overlay) {
+@@ -8177,7 +9016,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c36
+    const group = new THREE.Object3D()
+    group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+    group.add(mesh)
+-@@ -2158,3 +2604,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++@@ -2158,3 +3099,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+      }
+    }
+  }
+@@ -8386,6 +9225,1045 @@ index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..1c14735ab4c3835de6976a6e4e755dcc
+      }
+    }
+  }
++diff --git a/src/three/entity/entityFlames.ts b/src/three/entity/entityFlames.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..f2de69a99515d3574807bee3f4ecc147c4b77a0f
++--- /dev/null
+++++ b/src/three/entity/entityFlames.ts
++@@ -0,0 +1,146 @@
+++//@ts-nocheck
+++// A burning entity's flames as the game draws them (FlameFeatureRenderer): layers of the blocks atlas' fire_0 and fire_1
+++// quads, 1.4 × the entity's width wide and tall, from its feet up until its height is covered, each 0.45 higher, 10 % narrower
+++// and a little farther from the camera than the one under it, in front of the entity, turned to the camera about the
+++// vertical, drawn at full block light.
+++// The atlas animates fire_0 and fire_1 itself (blockAnimations.ts): the flames flicker with the fire blocks.
+++import * as THREE from 'three'
+++
+++/** EntityType.fireImmune(): these never show flames (Entity.displayFireAnimation). */
+++export const FIRE_IMMUNE_ENTITIES = new Set([
+++  'area_effect_cloud',
+++  'blaze',
+++  'end_crystal',
+++  'ender_dragon',
+++  'ghast',
+++  'magma_cube',
+++  'shulker',
+++  'strider',
+++  'tnt',
+++  'vex',
+++  'warden',
+++  'wither',
+++  'wither_skeleton',
+++  'zoglin',
+++  'zombified_piglin'
+++])
+++
+++type AtlasJson = { suSv?: number; width?: number; textures: Record<string, { u: number; v: number; su?: number; sv?: number }> }
+++
+++const geometries = new WeakMap<object, Map<string, THREE.BufferGeometry>>()
+++
+++/** The flame layers of an entity `width` × `height`, in units of the scaled frame (the vanilla geometry, then scaled). */
+++export function createFlameGeometry(width: number, height: number, atlas: AtlasJson): THREE.BufferGeometry | undefined {
+++  const tile = (name: string) => {
+++    const t = atlas.textures[name]
+++    if (!t) return undefined
+++    const su = t.su ?? atlas.suSv ?? 1 / 64
+++    const sv = t.sv ?? atlas.suSv ?? 1 / 64
+++    return { u0: t.u, v0: t.v, u1: t.u + su, v1: t.v + sv }
+++  }
+++  const fire0 = tile('fire_0')
+++  const fire1 = tile('fire_1') ?? fire0
+++  if (!fire0 || !(width > 0) || !(height > 0)) return undefined
+++  const f = width * 1.4
+++  const positions: number[] = []
+++  const uvs: number[] = []
+++  const indices: number[] = []
+++  let half = 0.5
+++  let i = height / f
+++  let j = 0
+++  // (the frame's z: towards the camera; the first layer 0.3 in front of the entity's centre, less for tall ones)
+++  let k = 0.3 - Math.trunc(i) * 0.02
+++  for (let l = 0; i > 0; l++) {
+++    const sprite = l % 2 === 0 ? fire0 : fire1!
+++    let { u0, u1 } = sprite
+++    const { v0, v1 } = sprite
+++    if (Math.trunc(l / 2) % 2 === 0) [u0, u1] = [u1, u0]
+++    const first = positions.length / 3
+++    // (the game's frame, turned with the camera about the vertical: x to its right, z towards it; the quads face it)
+++    const quad = [
+++      [-half, -j, k, u1, v1],
+++      [half, -j, k, u0, v1],
+++      [half, 1.4 - j, k, u0, v0],
+++      [-half, 1.4 - j, k, u1, v0]
+++    ]
+++    for (const [x, y, z, u, v] of quad) {
+++      positions.push(x * f, y * f, z * f)
+++      uvs.push(u, v)
+++    }
+++    indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
+++    i -= 0.45
+++    j -= 0.45
+++    half *= 0.9
+++    k -= 0.03
+++  }
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+++  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+++  geometry.setIndex(indices)
+++  geometry.computeBoundingSphere()
+++  return geometry
+++}
+++
+++/** One geometry per size and atlas layout, shared by every burning entity of that size. */
+++function flameGeometry(width: number, height: number, atlas: AtlasJson) {
+++  let bySize = geometries.get(atlas)
+++  if (!bySize) {
+++    bySize = new Map()
+++    geometries.set(atlas, bySize)
+++  }
+++  const key = `${width}x${height}`
+++  if (!bySize.has(key)) bySize.set(key, createFlameGeometry(width, height, atlas)!)
+++  return bySize.get(key)
+++}
+++
+++let sharedMaterial: THREE.MeshBasicMaterial | undefined
+++/** The flames' material: the blocks atlas, alpha cutout, both faces, full bright (no entity light, no fog of its own kind). */
+++function flameMaterial(atlasTexture: THREE.Texture | null) {
+++  if (!sharedMaterial) {
+++    sharedMaterial = new THREE.MeshBasicMaterial({ alphaTest: 0.1, side: THREE.DoubleSide })
+++    sharedMaterial.userData.entityLightFullbright = true
+++  }
+++  if (sharedMaterial.map !== atlasTexture) {
+++    sharedMaterial.map = atlasTexture
+++    sharedMaterial.needsUpdate = true
+++  }
+++  return sharedMaterial
+++}
+++
+++/**
+++ * The flames of `root` (an entity's scene group) shown or hidden; made the first time they are shown (a child named
+++ * 'entity_fire'). Call `faceFlames` each frame while shown.
+++ */
+++export function setEntityFlames(
+++  root: THREE.Object3D,
+++  burning: boolean,
+++  size: { width: number; height: number },
+++  atlas: AtlasJson | undefined,
+++  atlasTexture: THREE.Texture | null
+++) {
+++  let flames = root.children.find(c => c.name === 'entity_fire') as THREE.Mesh | undefined
+++  if (!burning || !atlas || !atlasTexture) {
+++    if (flames) flames.visible = false
+++    return
+++  }
+++  const geometry = flameGeometry(size.width, size.height, atlas)
+++  if (!geometry) return
+++  if (!flames) {
+++    flames = new THREE.Mesh(geometry, flameMaterial(atlasTexture))
+++    flames.name = 'entity_fire'
+++    flames.renderOrder = 1
+++    root.add(flames)
+++  } else if (flames.geometry !== geometry) {
+++    flames.geometry = geometry
+++  }
+++  flameMaterial(atlasTexture)
+++  flames.visible = true
+++}
+++
+++/** Turns the flames of `root` to the camera about the vertical (the camera's yaw in the world, `cameraYaw`). */
+++export function faceFlames(root: THREE.Object3D, cameraYaw: number) {
+++  const flames = root.children.find(c => c.name === 'entity_fire')
+++  if (!flames?.visible) return
+++  // (the root is turned by its own yaw; a player's model wrapper is not the root)
+++  flames.rotation.y = cameraYaw - root.rotation.y
+++}
++diff --git a/src/three/entity/entityInvisibility.ts b/src/three/entity/entityInvisibility.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..db0e05cdb499a88fae33eabe2f8ec1102a8fd1ec
++--- /dev/null
+++++ b/src/three/entity/entityInvisibility.ts
++@@ -0,0 +1,58 @@
+++//@ts-nocheck
+++// An invisible entity as the game draws it (LivingEntityRenderer: bodyVisible false): its body not drawn — or, to a spectator
+++// or a team mate that sees friendly invisibles, drawn translucent (alpha 0.15) —, its armour, held items, elytra and name tag
+++// drawn all the same; its cape and ears hidden with the body. Only the body's own materials change (their `visible`, opacity):
+++// the objects stay visible, so what hangs from the body's bones (held items, the item groups of the hands) is still drawn,
+++// and the glowing outline can still draw the body's shape.
+++import * as THREE from 'three'
+++
+++export type BodyVisibility = 'visible' | 'hidden' | 'translucent'
+++
+++/** The game's translucent body for an invisible entity seen by a spectator: 0x26FFFFFF. */
+++const TRANSLUCENT_ALPHA = 0x26 / 255
+++
+++/** Subtrees that are not the body: held items, name tags, flames, item frames' items, a minecart's block. */
+++const NOT_BODY = new Set(['custom_item_left', 'custom_item_right', 'nametag', 'entity_fire', 'minecart_block', 'item', 'debug'])
+++
+++type Original = { transparent: boolean; opacity: number; depthWrite: boolean }
+++
+++function setMaterial(material: THREE.Material, visibility: BodyVisibility, shared: Set<THREE.Material> | undefined) {
+++  if (shared?.has(material)) return
+++  const ud = material.userData as { _bodyOriginal?: Original }
+++  if (visibility === 'visible' && !ud._bodyOriginal) {
+++    if (!material.visible) material.visible = true
+++    return
+++  }
+++  ud._bodyOriginal ??= { transparent: material.transparent, opacity: material.opacity, depthWrite: material.depthWrite }
+++  const original = ud._bodyOriginal
+++  material.visible = visibility !== 'hidden'
+++  const translucent = visibility === 'translucent'
+++  material.transparent = translucent || original.transparent
+++  material.opacity = translucent ? original.opacity * TRANSLUCENT_ALPHA : original.opacity
+++  material.depthWrite = translucent ? false : original.depthWrite
+++  if (visibility === 'visible') delete ud._bodyOriginal
+++}
+++
+++/**
+++ * The body of `mesh` (an entity's model) shown, hidden or translucent. `playerObject`: a player model, whose cape and ears go
+++ * with the body and whose elytra stays. `shared`: materials never touched (the world's block material).
+++ */
+++export function setEntityBodyVisibility(
+++  mesh: THREE.Object3D,
+++  visibility: BodyVisibility,
+++  playerObject?: { cape?: THREE.Object3D; ears?: THREE.Object3D; elytra?: THREE.Object3D },
+++  shared?: Set<THREE.Material>
+++) {
+++  // (walked again at each update of the entity: parts of a model that loads later, a new skin, get the same state)
+++  const keep = new Set<THREE.Object3D>()
+++  if (playerObject?.elytra) keep.add(playerObject.elytra)
+++  const walk = (object: THREE.Object3D) => {
+++    if (NOT_BODY.has(object.name) || object.name.startsWith('geometry_armor_') || keep.has(object)) return
+++    const raw = (object as THREE.Mesh).material
+++    if (raw && ((object as THREE.Mesh).isMesh || (object as THREE.Mesh).isSkinnedMesh)) {
+++      for (const material of Array.isArray(raw) ? raw : [raw]) setMaterial(material, visibility, shared)
+++    }
+++    for (const child of object.children) walk(child)
+++  }
+++  walk(mesh)
+++}
++diff --git a/src/three/entity/entityShadows.ts b/src/three/entity/entityShadows.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..62c835533aa41124944f6542d5ba5142a139febf
++--- /dev/null
+++++ b/src/three/entity/entityShadows.ts
++@@ -0,0 +1,295 @@
+++//@ts-nocheck
+++// Entity shadows as the game draws them (Options > Video > Entity Shadows; EntityRenderer.extractShadow, ShadowFeatureRenderer):
+++// a round dark spot (misc/shadow.png: a black disc) under each entity, of its renderer's radius, laid on the top faces of the
+++// full blocks under it (down to `min(strength / 0.5 - 1, radius)` below its feet), fainter the farther the block is under the
+++// entity, the farther the entity is from the camera (none past 16 blocks) and the darker the spot is, none where the light is
+++// 3 or less; none for an invisible entity. All the shadows of a frame are one mesh rebuilt each frame.
+++import * as THREE from 'three'
+++
+++/** The renderers' shadow radius (their constructors: MobRenderer's third argument, shadowRadius), by entity name. */
+++const SHADOW_RADIUS: Record<string, number> = {
+++  allay: 0.4,
+++  armadillo: 0.4,
+++  axolotl: 0.5,
+++  bat: 0.25,
+++  bee: 0.4,
+++  blaze: 0.5,
+++  bogged: 0.5,
+++  breeze: 0.5,
+++  camel: 0.7,
+++  camel_husk: 0.7,
+++  cat: 0.4,
+++  cave_spider: 0.56,
+++  chicken: 0.3,
+++  cod: 0.3,
+++  copper_golem: 0.5,
+++  cow: 0.7,
+++  creaking: 0.6,
+++  creeper: 0.5,
+++  dolphin: 0.7,
+++  donkey: 0.75,
+++  drowned: 0.5,
+++  elder_guardian: 1.2,
+++  end_crystal: 0.5,
+++  ender_dragon: 0.5,
+++  enderman: 0.5,
+++  endermite: 0.3,
+++  evoker: 0.5,
+++  experience_orb: 0.15,
+++  falling_block: 0.5,
+++  fox: 0.4,
+++  frog: 0.3,
+++  ghast: 1.5,
+++  giant: 3,
+++  glow_squid: 0.7,
+++  goat: 0.7,
+++  guardian: 0.5,
+++  happy_ghast: 2,
+++  hoglin: 0.7,
+++  horse: 0.75,
+++  husk: 0.5,
+++  illusioner: 0.5,
+++  iron_golem: 0.7,
+++  item: 0.15,
+++  llama: 0.7,
+++  mannequin: 0.5,
+++  mooshroom: 0.7,
+++  mule: 0.75,
+++  nautilus: 0.7,
+++  ocelot: 0.4,
+++  panda: 0.9,
+++  parched: 0.5,
+++  parrot: 0.3,
+++  phantom: 0.75,
+++  pig: 0.7,
+++  piglin: 0.5,
+++  piglin_brute: 0.5,
+++  pillager: 0.5,
+++  player: 0.5,
+++  polar_bear: 0.9,
+++  pufferfish: 0.2,
+++  rabbit: 0.3,
+++  ravager: 1.1,
+++  salmon: 0.4,
+++  sheep: 0.7,
+++  silverfish: 0.3,
+++  skeleton: 0.5,
+++  skeleton_horse: 0.75,
+++  sniffer: 1.1,
+++  snow_golem: 0.5,
+++  spider: 0.8,
+++  squid: 0.7,
+++  stray: 0.5,
+++  strider: 0.5,
+++  tadpole: 0.14,
+++  tnt: 0.5,
+++  trader_llama: 0.7,
+++  tropical_fish: 0.15,
+++  turtle: 0.7,
+++  vex: 0.3,
+++  villager: 0.5,
+++  vindicator: 0.5,
+++  wandering_trader: 0.5,
+++  warden: 0.9,
+++  witch: 0.5,
+++  wither: 1,
+++  wither_skeleton: 0.5,
+++  wolf: 0.5,
+++  zoglin: 0.7,
+++  zombie: 0.5,
+++  zombie_horse: 0.75,
+++  zombie_nautilus: 0.7,
+++  zombie_villager: 0.5,
+++  zombified_piglin: 0.5
+++}
+++
+++/** The renderers whose shadow is not full (ItemEntityRenderer, ExperienceOrbRenderer: shadowStrength 0.75). */
+++const SHADOW_STRENGTH: Record<string, number> = { item: 0.75, experience_orb: 0.75 }
+++
+++/** The cube mobs' radius by their size (AbstractCubeMobRenderer.getShadowRadius: 0.25 × size). */
+++const CUBE_MOBS = new Set(['slime', 'magma_cube', 'sulfur_cube'])
+++
+++/** An entity's shadow radius and strength as its renderer has them; radius 0: no shadow. */
+++export function entityShadowOf(name: string, meta: Record<string, any>, baby: boolean): { radius: number; strength: number } {
+++  let radius: number
+++  let strength = SHADOW_STRENGTH[name] ?? 1
+++  if (CUBE_MOBS.has(name)) {
+++    radius = 0.25 * Math.max(1, Number(meta.slime_size ?? meta.size ?? 1) || 1)
+++  } else if (name === 'block_display' || name === 'item_display' || name === 'text_display') {
+++    // (DisplayRenderer: the display's own shadow_radius and shadow_strength)
+++    radius = Number(meta.shadow_radius ?? 0) || 0
+++    strength = Number(meta.shadow_strength ?? 1)
+++  } else if (/(^|_)(boat|raft)$/.test(name) || /(^|_)chest_(boat|raft)$/.test(name)) {
+++    radius = 0.8
+++  } else if (name === 'minecart' || name.endsWith('_minecart')) {
+++    radius = 0.7
+++  } else {
+++    radius = SHADOW_RADIUS[name] ?? 0
+++  }
+++  // (MobRenderer: a baby's shadow scaled by its age scale)
+++  if (baby) radius *= 0.5
+++  return { radius: Math.min(radius, 32), strength }
+++}
+++
+++/** misc/shadow.png drawn here: a black disc of radius 31 in 64 pixels, its edge smoothed (no file fetched). */
+++function createShadowTexture(): THREE.Texture {
+++  const size = 64
+++  const canvas = typeof OffscreenCanvas === 'undefined' ? Object.assign(document.createElement('canvas'), { width: size, height: size }) : new OffscreenCanvas(size, size)
+++  const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D
+++  ctx.fillStyle = '#000'
+++  ctx.beginPath()
+++  ctx.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2)
+++  ctx.fill()
+++  const texture = new THREE.CanvasTexture(canvas as any)
+++  texture.wrapS = THREE.ClampToEdgeWrapping
+++  texture.wrapT = THREE.ClampToEdgeWrapping
+++  texture.minFilter = THREE.LinearFilter
+++  texture.magFilter = THREE.LinearFilter
+++  texture.generateMipmaps = false
+++  return texture
+++}
+++
+++export type ShadowCaster = {
+++  /** world position of the entity's feet (interpolated) */
+++  x: number
+++  y: number
+++  z: number
+++  radius: number
+++  strength: number
+++}
+++
+++export type ShadowWorld = {
+++  /** the block below is a full collision block that is drawn (RenderShape not INVISIBLE, isCollisionShapeFullBlock) */
+++  isFullBlock: (x: number, y: number, z: number) => boolean
+++  /** Lightmap.getBrightness of the light at a block (its max of block light and darkened sky light): 0..1, undefined below 4 */
+++  brightness: (x: number, y: number, z: number) => number | undefined
+++  toSceneX: (x: number) => number
+++  toSceneY: (y: number) => number
+++  toSceneZ: (z: number) => number
+++}
+++
+++/** One quad per block top under a shadow: x0,z0,x1,z1 (world), y (world), u0,v0,u1,v1, alpha. */
+++export function shadowPieces(caster: ShadowCaster, camera: { x: number; y: number; z: number }, world: ShadowWorld, out: number[][] = []): number[][] {
+++  const r = caster.radius
+++  if (!(r > 0)) return out
+++  const dx = caster.x - camera.x
+++  const dy = caster.y - camera.y
+++  const dz = caster.z - camera.z
+++  const strength = (1 - (dx * dx + dy * dy + dz * dz) / 256) * caster.strength
+++  if (!(strength > 0)) return out
+++  const x0 = Math.floor(caster.x - r)
+++  const x1 = Math.floor(caster.x + r)
+++  const z0 = Math.floor(caster.z - r)
+++  const z1 = Math.floor(caster.z + r)
+++  const y0 = Math.floor(caster.y - Math.min(strength / 0.5 - 1, r))
+++  const y1 = Math.floor(caster.y)
+++  for (let z = z0; z <= z1; z++) {
+++    for (let x = x0; x <= x1; x++) {
+++      for (let y = y0; y <= y1; y++) {
+++        // (the block at y is the air the shadow lies in, the one under it the ground)
+++        if (!world.isFullBlock(x, y - 1, z)) continue
+++        const brightness = world.brightness(x, y, z)
+++        if (brightness === undefined) continue
+++        const alpha = Math.min(1, Math.max(0, (strength - (caster.y - y) * 0.5) * 0.5 * brightness))
+++        if (!(alpha > 0)) continue
+++        // (the ground's top face, its texture coordinates those of the square of side 2r around the entity: u = -dx / 2r + 0.5)
+++        const u0 = -(x - caster.x) / 2 / r + 0.5
+++        const u1 = -(x + 1 - caster.x) / 2 / r + 0.5
+++        const v0 = -(z - caster.z) / 2 / r + 0.5
+++        const v1 = -(z + 1 - caster.z) / 2 / r + 0.5
+++        out.push([x, z, x + 1, z + 1, y, u0, v0, u1, v1, alpha])
+++      }
+++    }
+++  }
+++  return out
+++}
+++
+++/** All the entity shadows of a frame, one mesh in the scene. */
+++export class EntityShadows {
+++  readonly mesh: THREE.Mesh
+++  private positions = new Float32Array(0)
+++  private uvs = new Float32Array(0)
+++  private colors = new Float32Array(0)
+++  private pieces: number[][] = []
+++
+++  constructor(scene: THREE.Object3D) {
+++    const geometry = new THREE.BufferGeometry()
+++    const material = new THREE.MeshBasicMaterial({
+++      map: createShadowTexture(),
+++      transparent: true,
+++      depthWrite: false,
+++      vertexColors: true,
+++      polygonOffset: true,
+++      polygonOffsetFactor: -1,
+++      polygonOffsetUnits: -1
+++    })
+++    // (black: the vertex colours carry only the alpha — white × alpha in the game, the texture black)
+++    this.mesh = new THREE.Mesh(geometry, material)
+++    this.mesh.name = 'entity_shadows'
+++    this.mesh.frustumCulled = false
+++    this.mesh.matrixAutoUpdate = false
+++    this.mesh.renderOrder = -1
+++    this.mesh.visible = false
+++    scene.add(this.mesh)
+++  }
+++
+++  update(casters: ShadowCaster[], camera: { x: number; y: number; z: number }, world: ShadowWorld) {
+++    const pieces = this.pieces
+++    pieces.length = 0
+++    for (const caster of casters) shadowPieces(caster, camera, world, pieces)
+++    if (pieces.length === 0) {
+++      this.mesh.visible = false
+++      return
+++    }
+++    const count = pieces.length * 6
+++    if (this.positions.length < count * 3) {
+++      const capacity = Math.max(count, 256) * 2
+++      this.positions = new Float32Array(capacity * 3)
+++      this.uvs = new Float32Array(capacity * 2)
+++      this.colors = new Float32Array(capacity * 4)
+++      const geometry = this.mesh.geometry
+++      geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage))
+++      geometry.setAttribute('uv', new THREE.BufferAttribute(this.uvs, 2).setUsage(THREE.DynamicDrawUsage))
+++      geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 4).setUsage(THREE.DynamicDrawUsage))
+++    }
+++    let p = 0
+++    let t = 0
+++    let c = 0
+++    const vertex = (x: number, y: number, z: number, u: number, v: number, alpha: number) => {
+++      this.positions[p++] = world.toSceneX(x)
+++      this.positions[p++] = world.toSceneY(y)
+++      this.positions[p++] = world.toSceneZ(z)
+++      this.uvs[t++] = u
+++      this.uvs[t++] = v
+++      this.colors[c++] = 1
+++      this.colors[c++] = 1
+++      this.colors[c++] = 1
+++      this.colors[c++] = alpha
+++    }
+++    for (const [x0, z0, x1, z1, y, u0, v0, u1, v1, alpha] of pieces) {
+++      // (two triangles facing up)
+++      vertex(x0, y, z0, u0, v0, alpha)
+++      vertex(x0, y, z1, u0, v1, alpha)
+++      vertex(x1, y, z1, u1, v1, alpha)
+++      vertex(x0, y, z0, u0, v0, alpha)
+++      vertex(x1, y, z1, u1, v1, alpha)
+++      vertex(x1, y, z0, u1, v0, alpha)
+++    }
+++    const geometry = this.mesh.geometry
+++    for (const name of ['position', 'uv', 'color']) geometry.getAttribute(name).needsUpdate = true
+++    geometry.setDrawRange(0, count)
+++    this.mesh.visible = true
+++  }
+++
+++  hide() {
+++    this.mesh.visible = false
+++  }
+++
+++  dispose() {
+++    this.mesh.removeFromParent()
+++    this.mesh.geometry.dispose()
+++    const material = this.mesh.material as THREE.MeshBasicMaterial
+++    material.map?.dispose()
+++    material.dispose()
+++  }
+++}
++diff --git a/src/three/entity/entityTethers.ts b/src/three/entity/entityTethers.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a36ab85f9
++--- /dev/null
+++++ b/src/three/entity/entityTethers.ts
++@@ -0,0 +1,516 @@
+++//@ts-nocheck
+++// What the game draws between two entities: a fishing line from the rod's hand to its bobber (FishingHookRenderer), a lead
+++// from a leashed mob to who holds it — a player's hand, a fence's knot, another mob — (LeashFeatureRenderer), a guardian's
+++// beam to its target while it charges (GuardianRenderer), and the ender dragon's healing beam from the nearest end crystal
+++// (EnderDragonRenderer, EnderDragon.checkCrystals; a crystal's own beam to its beam_target is drawn by entities.ts). Each frame,
+++// after the entities are moved, every line and beam is rebuilt from their positions (world coordinates, then the scene's).
+++import * as THREE from 'three'
+++import { loadTexture } from '../threeJsUtils'
+++import { createCrystalBeam, updateCrystalBeam } from './specialEntities'
+++import { endCrystalY } from './vanillaEntities'
+++
+++type Vec = { x: number; y: number; z: number }
+++
+++/** An entity as the tethers see it: where it is (world, interpolated), how it is turned, its size and metadata by name. */
+++export type TetherEntity = {
+++  id: number
+++  name: string
+++  pos: Vec
+++  /** the scene group's yaw (three.js: the model faces -z turned by it) */
+++  yaw: number
+++  width: number
+++  height: number
+++  /** sneaking (shared flags 0x02) */
+++  crouching: boolean
+++  meta: Record<string, any>
+++  /** a player's main arm is the left one */
+++  leftHanded?: boolean
+++  /** the item in its main hand */
+++  mainHandItem?: string
+++  objectData?: number
+++  leashHolderId?: number | null
+++  object: THREE.Object3D
+++}
+++
+++export type TetherFrame = {
+++  entities: Map<number, TetherEntity>
+++  /** the local player (its id, feet, yaw and the like), seen in first person or not; in first person, where the tip of the
+++   * rod it holds is seen (world), when known */
+++  local?: TetherEntity & { firstPerson: boolean; rodTip?: Vec }
+++  camera: THREE.PerspectiveCamera
+++  /** the local player's eyes (world) */
+++  eye: Vec
+++  now: number
+++  toScene: (p: Vec) => THREE.Vector3
+++  /** the lightmap's colour at a block (white without light data) */
+++  light: (x: number, y: number, z: number) => { r: number; g: number; b: number }
+++}
+++
+++/** The game's eye heights where they are not 0.85 × the height (EntityType.Builder.eyeHeight). */
+++const EYE_HEIGHT: Record<string, number> = {
+++  player: 1.62,
+++  mannequin: 1.62,
+++  guardian: 0.425,
+++  elder_guardian: 0.99875,
+++  armor_stand: 1.7775,
+++  cat: 0.35,
+++  ocelot: 0.35,
+++  fox: 0.4,
+++  wolf: 0.68,
+++  axolotl: 0.2751,
+++  armadillo: 0.26,
+++  salmon: 0.26,
+++  tropical_fish: 0.26,
+++  cod: 0.195,
+++  pufferfish: 0.455,
+++  spider: 0.65,
+++  cave_spider: 0.45,
+++  bee: 0.3,
+++  allay: 0.36,
+++  chicken: 0.644,
+++  cow: 1.3,
+++  pig: 0.765,
+++  sheep: 1.235,
+++  goat: 1.105,
+++  horse: 1.52,
+++  donkey: 1.425,
+++  mule: 1.52,
+++  llama: 1.7765,
+++  trader_llama: 1.7765,
+++  camel: 2.275,
+++  sniffer: 1.05,
+++  frog: 0.425,
+++  rabbit: 0.425,
+++  parrot: 0.54,
+++  happy_ghast: 2.6
+++}
+++export const eyeHeightOf = (name: string, height: number) => EYE_HEIGHT[name] ?? height * 0.85
+++
+++/** A point of an entity's frame (x right, y up, z backwards — the model faces -z) in the world. */
+++const fromLocal = (e: { pos: Vec; yaw: number }, x: number, y: number, z: number): Vec => {
+++  const c = Math.cos(e.yaw)
+++  const s = Math.sin(e.yaw)
+++  return { x: e.pos.x + c * x + s * z, y: e.pos.y + y, z: e.pos.z - s * x + c * z }
+++}
+++
+++/** The arm holding the rod: the main arm when the rod is in the main hand, else the other (FishingHookRenderer.getHoldingArm). */
+++const rodSide = (e: TetherEntity) => (e.leftHanded ? -1 : 1) * (e.mainHandItem && e.mainHandItem !== 'fishing_rod' ? -1 : 1)
+++
+++/** FishingHookRenderer.getPlayerHandPos: the rod's tip as the line starts from it. */
+++function rodHand(owner: TetherEntity, frame: TetherFrame, firstPerson: boolean): Vec {
+++  const side = rodSide(owner)
+++  // (the client draws its held items its own way: the line from the tip of the rod as it is drawn)
+++  if (firstPerson && frame.local?.rodTip) return frame.local.rodTip
+++  if (firstPerson) {
+++    // (the camera's near plane point (side × 0.525, -0.1), scaled by 960 / fov, from the eyes)
+++    const camera = frame.camera
+++    const e = camera.matrixWorld.elements
+++    const right = new THREE.Vector3(e[0], e[1], e[2]).normalize()
+++    const up = new THREE.Vector3(e[4], e[5], e[6]).normalize()
+++    const forward = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize()
+++    const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * 0.05
+++    const halfWidth = halfHeight * camera.aspect
+++    const scale = 960 / camera.fov
+++    const v = forward
+++      .multiplyScalar(0.05)
+++      .addScaledVector(up, halfHeight * -0.1)
+++      .addScaledVector(right, halfWidth * side * 0.525)
+++      .multiplyScalar(scale)
+++    return { x: frame.eye.x + v.x, y: frame.eye.y + v.y, z: frame.eye.z + v.z }
+++  }
+++  const eye = eyeHeightOf(owner.name, owner.height)
+++  return fromLocal(owner, side * 0.35, eye - 0.45 + (owner.crouching ? -0.1875 : 0), -0.8)
+++}
+++
+++/** Entity.getRopeHoldPosition: a player's hand (Player), a knot's centre, else 0.7 of its eye height. */
+++function ropeHold(holder: TetherEntity): Vec {
+++  if (holder.name === 'player' || holder.name === 'mannequin') {
+++    const side = holder.leftHanded ? -1 : 1
+++    const height = holder.crouching ? 1.5 : holder.height
+++    return fromLocal(holder, side * 0.22, height - 1, holder.crouching ? 0.2 : -0.07)
+++  }
+++  if (holder.name === 'leash_knot') return { x: holder.pos.x, y: holder.pos.y + 0.2, z: holder.pos.z }
+++  return { x: holder.pos.x, y: holder.pos.y + eyeHeightOf(holder.name, holder.height) * 0.7, z: holder.pos.z }
+++}
+++
+++/** Leashable.getLeashOffset: the eyes' height, 0.4 of the width ahead. */
+++const leashStart = (e: TetherEntity): Vec => fromLocal(e, 0, eyeHeightOf(e.name, e.height), -e.width * 0.4)
+++
+++/** The guardian's attack duration (Guardian.getAttackDuration: 80 ticks, 60 for an elder). */
+++const attackDuration = (name: string) => (name === 'elder_guardian' ? 60 : 80)
+++
+++class DynamicMesh<T extends THREE.Mesh | THREE.LineSegments> {
+++  positions = new Float32Array(0)
+++  colors = new Float32Array(0)
+++  uvs?: Float32Array
+++  indices?: Uint32Array
+++  constructor(
+++    readonly object: T,
+++    private withUv = false,
+++    private indexed = false
+++  ) {
+++    object.frustumCulled = false
+++    object.matrixAutoUpdate = false
+++  }
+++  reserve(vertices: number, indices = 0) {
+++    const geometry = this.object.geometry
+++    if (this.positions.length < vertices * 3) {
+++      const capacity = Math.max(vertices, 64) * 2
+++      this.positions = new Float32Array(capacity * 3)
+++      this.colors = new Float32Array(capacity * 3)
+++      geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage))
+++      geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage))
+++      if (this.withUv) {
+++        this.uvs = new Float32Array(capacity * 2)
+++        geometry.setAttribute('uv', new THREE.BufferAttribute(this.uvs, 2).setUsage(THREE.DynamicDrawUsage))
+++      }
+++    }
+++    if (this.indexed && (this.indices?.length ?? 0) < indices) {
+++      this.indices = new Uint32Array(Math.max(indices, 128) * 2)
+++      geometry.setIndex(new THREE.BufferAttribute(this.indices, 1).setUsage(THREE.DynamicDrawUsage))
+++    }
+++  }
+++  commit(vertices: number, indices?: number) {
+++    const geometry = this.object.geometry
+++    if (vertices === 0) {
+++      this.object.visible = false
+++      return
+++    }
+++    for (const name of ['position', 'color', 'uv']) {
+++      const attribute = geometry.getAttribute(name)
+++      if (attribute) attribute.needsUpdate = true
+++    }
+++    if (geometry.index) geometry.index.needsUpdate = true
+++    geometry.setDrawRange(0, indices ?? vertices)
+++    this.object.visible = true
+++  }
+++}
+++
+++export class EntityTethers {
+++  readonly group = new THREE.Group()
+++  private lines: DynamicMesh<THREE.LineSegments>
+++  private leads: DynamicMesh<THREE.Mesh>
+++  private guardianBeams = new Map<number, { mesh: THREE.Mesh; target: number; since: number }>()
+++  private dragonBeams = new Map<number, { beam: THREE.Mesh; crystal?: number; pickedAt: number }>()
+++  private beamTexture?: THREE.Texture
+++  private beamMaterial?: THREE.MeshBasicMaterial
+++
+++  constructor(scene: THREE.Object3D) {
+++    this.group.name = 'entity_tethers'
+++    this.group.matrixAutoUpdate = false
+++    this.lines = new DynamicMesh(new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x00_00_00 })))
+++    this.leads = new DynamicMesh(
+++      new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+++      false,
+++      true
+++    )
+++    this.lines.object.name = 'fishing_lines'
+++    this.leads.object.name = 'leads'
+++    this.lines.object.visible = false
+++    this.leads.object.visible = false
+++    this.group.add(this.lines.object, this.leads.object)
+++    scene.add(this.group)
+++  }
+++
+++  update(frame: TetherFrame) {
+++    this.updateFishingLines(frame)
+++    this.updateLeads(frame)
+++    this.updateGuardianBeams(frame)
+++    this.updateDragonBeams(frame)
+++  }
+++
+++  /** an entity by id: another's, or the local player */
+++  private entity(frame: TetherFrame, id: number | null | undefined): TetherEntity | undefined {
+++    if (id === undefined || id === null) return undefined
+++    if (frame.local && frame.local.id === id) return frame.local
+++    return frame.entities.get(id)
+++  }
+++
+++  private updateFishingLines(frame: TetherFrame) {
+++    const bobbers = [...frame.entities.values()].filter(e => e.name === 'fishing_bobber' && e.object.visible !== false)
+++    const segments = 16
+++    this.lines.reserve(bobbers.length * segments * 2)
+++    let n = 0
+++    const positions = this.lines.positions
+++    const colors = this.lines.colors
+++    const push = (p: Vec) => {
+++      const s = frame.toScene(p)
+++      positions[n * 3] = s.x
+++      positions[n * 3 + 1] = s.y
+++      positions[n * 3 + 2] = s.z
+++      colors[n * 3] = 0
+++      colors[n * 3 + 1] = 0
+++      colors[n * 3 + 2] = 0
+++      n++
+++    }
+++    for (const bobber of bobbers) {
+++      const owner = this.entity(frame, bobber.objectData)
+++      if (!owner || (owner.name !== 'player' && owner.name !== 'mannequin')) continue
+++      const isLocal = frame.local !== undefined && owner === frame.local
+++      const hand = rodHand(owner, frame, isLocal && frame.local!.firstPerson)
+++      // (from 0.25 above the bobber; the line sags: y × (t² + t) / 2)
+++      const origin = { x: bobber.pos.x, y: bobber.pos.y + 0.25, z: bobber.pos.z }
+++      const d = { x: hand.x - origin.x, y: hand.y - origin.y, z: hand.z - origin.z }
+++      const at = (t: number) => ({ x: origin.x + d.x * t, y: origin.y + (d.y * (t * t + t)) / 2, z: origin.z + d.z * t })
+++      for (let k = 0; k < segments; k++) {
+++        push(at(k / segments))
+++        push(at((k + 1) / segments))
+++      }
+++    }
+++    this.lines.commit(n)
+++  }
+++
+++  private updateLeads(frame: TetherFrame) {
+++    const leashed = [...frame.entities.values()].filter(e => e.leashHolderId !== undefined && e.leashHolderId !== null)
+++    // (two strips of 25 vertex pairs each, one triangle strip in the game)
+++    const perLead = 100
+++    this.leads.reserve(leashed.length * perLead, leashed.length * (perLead - 2) * 3)
+++    let v = 0
+++    let idx = 0
+++    const positions = this.leads.positions
+++    const colors = this.leads.colors
+++    const indices = this.leads.indices!
+++    for (const e of leashed) {
+++      const holder = this.entity(frame, e.leashHolderId)
+++      if (!holder) continue
+++      const start = leashStart(e)
+++      const end = holder === frame.local && frame.local.firstPerson ? ropeHoldFirstPerson(frame) : ropeHold(holder)
+++      const f = end.x - start.x
+++      const g = end.y - start.y
+++      const h = end.z - start.z
+++      const horizontal = Math.hypot(f, h) || 1e-4
+++      const half = (0.05 / 2) / horizontal
+++      const dx = h * half
+++      const dz = f * half
+++      const lightStart = frame.light(Math.floor(start.x), Math.floor(e.pos.y + eyeHeightOf(e.name, e.height)), Math.floor(start.z))
+++      const lightEnd = frame.light(Math.floor(end.x), Math.floor(end.y), Math.floor(end.z))
+++      const first = v
+++      const pair = (index: number, yOffset: number, reverse: boolean) => {
+++        const t = index / 24
+++        const shade = index % 2 === (reverse ? 1 : 0) ? 0.7 : 1
+++        // (slack: the rope hangs, lowest near its lower end)
+++        const y = g > 0 ? g * t * t : g - g * (1 - t) * (1 - t)
+++        const lr = lightStart.r + (lightEnd.r - lightStart.r) * t
+++        const lg = lightStart.g + (lightEnd.g - lightStart.g) * t
+++        const lb = lightStart.b + (lightEnd.b - lightStart.b) * t
+++        for (const [ox, oy, oz] of [
+++          [-dx, yOffset, dz],
+++          [dx, 0.05 - yOffset, -dz]
+++        ]) {
+++          const s = frame.toScene({ x: start.x + f * t + ox, y: start.y + y + oy, z: start.z + h * t + oz })
+++          positions[v * 3] = s.x
+++          positions[v * 3 + 1] = s.y
+++          positions[v * 3 + 2] = s.z
+++          colors[v * 3] = 0.5 * shade * lr
+++          colors[v * 3 + 1] = 0.4 * shade * lg
+++          colors[v * 3 + 2] = 0.3 * shade * lb
+++          v++
+++        }
+++      }
+++      for (let l = 0; l <= 24; l++) pair(l, 0.05, false)
+++      for (let l = 24; l >= 0; l--) pair(l, 0, true)
+++      for (let i = first; i < v - 2; i++) {
+++        indices[idx++] = i
+++        indices[idx++] = i + 1
+++        indices[idx++] = i + 2
+++      }
+++    }
+++    this.leads.commit(v, idx)
+++  }
+++
+++  private beamMat() {
+++    if (!this.beamMaterial) {
+++      // (the game's entity_cutout_no_cull of guardian_beam.png: clear pixels left out, both faces, full bright)
+++      this.beamMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.1 })
+++      this.beamMaterial.userData.entityLightFullbright = true
+++      void loadTexture('textures/entity/guardian_beam.png', texture => {
+++        texture.magFilter = THREE.NearestFilter
+++        texture.minFilter = THREE.NearestFilter
+++        texture.flipY = false
+++        texture.wrapS = THREE.RepeatWrapping
+++        texture.wrapT = THREE.RepeatWrapping
+++        this.beamTexture = texture
+++        this.beamMaterial!.map = texture
+++        this.beamMaterial!.needsUpdate = true
+++      })
+++    }
+++    return this.beamMaterial
+++  }
+++
+++  private updateGuardianBeams(frame: TetherFrame) {
+++    const seen = new Set<number>()
+++    for (const guardian of frame.entities.values()) {
+++      if (guardian.name !== 'guardian' && guardian.name !== 'elder_guardian') continue
+++      const targetId = Number(guardian.meta.attack_target ?? 0)
+++      const target = targetId ? this.entity(frame, targetId) : undefined
+++      let beam = this.guardianBeams.get(guardian.id)
+++      if (!target || guardian.object.visible === false) {
+++        if (beam) beam.mesh.visible = false
+++        if (beam && !targetId) beam.target = 0
+++        if (beam) seen.add(guardian.id)
+++        continue
+++      }
+++      seen.add(guardian.id)
+++      if (!beam) {
+++        const geometry = new THREE.BufferGeometry()
+++        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3).setUsage(THREE.DynamicDrawUsage))
+++        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12 * 3), 3).setUsage(THREE.DynamicDrawUsage))
+++        geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(12 * 2), 2).setUsage(THREE.DynamicDrawUsage))
+++        geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11])
+++        const mesh = new THREE.Mesh(geometry, this.beamMat())
+++        mesh.frustumCulled = false
+++        mesh.matrixAutoUpdate = false
+++        mesh.name = 'guardian_beam'
+++        this.group.add(mesh)
+++        beam = { mesh, target: 0, since: frame.now }
+++        this.guardianBeams.set(guardian.id, beam)
+++      }
+++      // (Guardian.onSyncedDataUpdated: a new target starts the client's attack time again)
+++      if (beam.target !== targetId) {
+++        beam.target = targetId
+++        beam.since = frame.now
+++      }
+++      this.buildGuardianBeam(beam.mesh, guardian, target, (frame.now - beam.since) / 50, frame)
+++    }
+++    for (const [id, beam] of this.guardianBeams) {
+++      if (seen.has(id)) continue
+++      beam.mesh.removeFromParent()
+++      beam.mesh.geometry.dispose()
+++      this.guardianBeams.delete(id)
+++    }
+++  }
+++
+++  /** GuardianRenderer's beam: two crossed quads from the guardian's eyes to the target's middle, and an end cap. */
+++  private buildGuardianBeam(mesh: THREE.Mesh, guardian: TetherEntity, target: TetherEntity, ticks: number, frame: TetherFrame) {
+++    const duration = attackDuration(guardian.name)
+++    const attackTime = Math.min(ticks, duration)
+++    const scale = attackTime / duration
+++    const g = attackTime
+++    const h = (g * 0.5) % 1
+++    const eyeY = eyeHeightOf(guardian.name, guardian.height)
+++    const from = { x: guardian.pos.x, y: guardian.pos.y + eyeY, z: guardian.pos.z }
+++    const targetHeight = target === frame.local ? 1.8 : target.height
+++    const to = { x: target.pos.x, y: target.pos.y + targetHeight * 0.5, z: target.pos.z }
+++    const dir = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z)
+++    const length = dir.length() + 1
+++    dir.normalize()
+++    const k = Math.acos(THREE.MathUtils.clamp(dir.y, -1, 1))
+++    const l = Math.atan2(dir.z, dir.x)
+++    const basis = new THREE.Matrix4().makeRotationY(Math.PI / 2 - l).multiply(new THREE.Matrix4().makeRotationX(k))
+++    const n = g * 0.05 * -1.5
+++    const o = scale * scale
+++    const red = (64 + Math.trunc(o * 191)) / 255
+++    const green = (32 + Math.trunc(o * 191)) / 255
+++    const blue = (128 - Math.trunc(o * 64)) / 255
+++    const ring = (angle: number, radius: number) => [Math.cos(n + angle) * radius, Math.sin(n + angle) * radius]
+++    const [u, vv] = ring((Math.PI * 3) / 4, 0.282)
+++    const [w, x] = ring(Math.PI / 4, 0.282)
+++    const [y, z] = ring((Math.PI * 5) / 4, 0.282)
+++    const [aa, ab] = ring((Math.PI * 7) / 4, 0.282)
+++    const [ac, ad] = ring(Math.PI, 0.2)
+++    const [ae, af] = ring(0, 0.2)
+++    const [ag, ah] = ring(Math.PI / 2, 0.2)
+++    const [ai, aj] = ring((Math.PI * 3) / 2, 0.2)
+++    const an = -1 + h
+++    const ao = length * 2.5 + an
+++    // (the cap's texture flickers between two rows every tick)
+++    const ap = Math.floor(frame.now / 50) % 2 === 0 ? 0.5 : 0
+++    const vertices = [
+++      [ac, length, ad, 0.4999, ao],
+++      [ac, 0, ad, 0.4999, an],
+++      [ae, 0, af, 0, an],
+++      [ae, length, af, 0, ao],
+++      [ag, length, ah, 0.4999, ao],
+++      [ag, 0, ah, 0.4999, an],
+++      [ai, 0, aj, 0, an],
+++      [ai, length, aj, 0, ao],
+++      [u, length, vv, 0.5, ap + 0.5],
+++      [w, length, x, 1, ap + 0.5],
+++      [aa, length, ab, 1, ap],
+++      [y, length, z, 0.5, ap]
+++    ]
+++    const geometry = mesh.geometry
+++    const positions = geometry.getAttribute('position') as THREE.BufferAttribute
+++    const colors = geometry.getAttribute('color') as THREE.BufferAttribute
+++    const uvs = geometry.getAttribute('uv') as THREE.BufferAttribute
+++    const p = new THREE.Vector3()
+++    vertices.forEach(([vx, vy, vz, tu, tv], index) => {
+++      p.set(vx, vy, vz).applyMatrix4(basis)
+++      const s = frame.toScene({ x: from.x + p.x, y: from.y + p.y, z: from.z + p.z })
+++      positions.setXYZ(index, s.x, s.y, s.z)
+++      colors.setXYZ(index, red, green, blue)
+++      uvs.setXY(index, tu, tv)
+++    })
+++    positions.needsUpdate = true
+++    colors.needsUpdate = true
+++    uvs.needsUpdate = true
+++    mesh.visible = true
+++  }
+++
+++  private updateDragonBeams(frame: TetherFrame) {
+++    const seen = new Set<number>()
+++    const crystals = [...frame.entities.values()].filter(e => e.name === 'end_crystal')
+++    for (const dragon of frame.entities.values()) {
+++      if (dragon.name !== 'ender_dragon') continue
+++      seen.add(dragon.id)
+++      let state = this.dragonBeams.get(dragon.id)
+++      if (!state) {
+++        const beam = createCrystalBeam()
+++        beam.frustumCulled = false
+++        beam.name = 'dragon_beam'
+++        this.group.add(beam)
+++        state = { beam, pickedAt: -Infinity }
+++        this.dragonBeams.set(dragon.id, state)
+++      }
+++      // (EnderDragon.checkCrystals: about every 10 ticks the nearest crystal within 32 blocks of its box, 16 × 8)
+++      const current = state.crystal !== undefined ? frame.entities.get(state.crystal) : undefined
+++      if (!current || frame.now - state.pickedAt >= 500) {
+++        state.pickedAt = frame.now
+++        let best: TetherEntity | undefined
+++        let bestDistance = Infinity
+++        for (const crystal of crystals) {
+++          const dx = Math.max(0, Math.abs(crystal.pos.x - dragon.pos.x) - 8)
+++          const dy = Math.max(0, Math.max(dragon.pos.y - crystal.pos.y, crystal.pos.y - (dragon.pos.y + 8)))
+++          const dz = Math.max(0, Math.abs(crystal.pos.z - dragon.pos.z) - 8)
+++          if (dx > 32 || dy > 32 || dz > 32) continue
+++          const distance = (crystal.pos.x - dragon.pos.x) ** 2 + (crystal.pos.y - dragon.pos.y) ** 2 + (crystal.pos.z - dragon.pos.z) ** 2
+++          if (distance < bestDistance) {
+++            bestDistance = distance
+++            best = crystal
+++          }
+++        }
+++        state.crystal = best?.id
+++      }
+++      const crystal = state.crystal !== undefined ? frame.entities.get(state.crystal) : undefined
+++      if (!crystal || dragon.object.visible === false) {
+++        state.beam.visible = false
+++        continue
+++      }
+++      // (EnderDragonRenderer: from the dragon to the crystal's position raised by EndCrystalRenderer.getY, its bob)
+++      const ageTicks = frame.now / 50
+++      const from = frame.toScene(dragon.pos)
+++      const to = frame.toScene({ x: crystal.pos.x, y: crystal.pos.y + endCrystalY(ageTicks), z: crystal.pos.z })
+++      updateCrystalBeam(state.beam, from, to, ageTicks)
+++      state.beam.updateMatrix()
+++      state.beam.visible = true
+++    }
+++    for (const [id, state] of this.dragonBeams) {
+++      if (seen.has(id)) continue
+++      state.beam.removeFromParent()
+++      state.beam.geometry.dispose()
+++      this.dragonBeams.delete(id)
+++    }
+++  }
+++
+++  dispose() {
+++    this.group.removeFromParent()
+++    this.group.traverse(c => (c as THREE.Mesh).geometry?.dispose())
+++    this.guardianBeams.clear()
+++    this.dragonBeams.clear()
+++  }
+++}
+++
+++/** The local player's rope hand seen in first person: as the game, its Player.getRopeHoldPosition from its feet (no camera point). */
+++function ropeHoldFirstPerson(frame: TetherFrame): Vec {
+++  return ropeHold(frame.local!)
+++}
+ diff --git a/src/three/entity/interpolationPolicy.ts b/src/three/entity/interpolationPolicy.ts
+ index b12976c11ed54c88dbc564a8843dd20b90fa1559..9614973b355c0a22ecdfaacade7d8ad331159496 100644
+ --- a/src/three/entity/interpolationPolicy.ts
+@@ -8428,6 +10306,108 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..9614973b355c0a22ecdfaacade7d8ad3
+  }
+  
+  const RIDEABLE_MINECART_ENTITY_NAMES = new Set([
++diff --git a/src/three/entity/itemEntityLook.ts b/src/three/entity/itemEntityLook.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..7e0bf0e399771a5e388b8d80cf0ebd9af142935b
++--- /dev/null
+++++ b/src/three/entity/itemEntityLook.ts
++@@ -0,0 +1,96 @@
+++//@ts-nocheck
+++// A dropped item as the game draws it (ItemEntityRenderer, ItemClusterRenderState): bobbing (sin(age / 10 + bobOffs) × 0.1 + 0.1
+++// above its lowest point resting 1/16 over the ground) and turning (age / 20 + bobOffs radians), bobOffs random per item; a
+++// stack drawn as 1 to 5 copies (1, 2-16, 17-32, 33-48, 49+), placed by the same random sequence as the game's (java.util.Random
+++// seeded with the item's id plus its damage): a block or 3D model's copies scattered ±0.15 on each axis, a flat item's stacked
+++// 1.5 × its depth apart along its face's normal, scattered ±0.075 across it.
+++import * as THREE from 'three'
+++
+++/** ItemEntityRenderer.getRenderedAmount */
+++export function renderedItemCopies(count: number): number {
+++  if (count > 48) return 5
+++  if (count > 32) return 4
+++  if (count > 16) return 3
+++  if (count > 1) return 2
+++  return count > 0 ? 1 : 0
+++}
+++
+++/** java.util.Random's nextFloat sequence from a seed (LegacyRandomSource) */
+++export function javaRandomFloats(seed: number, n: number): number[] {
+++  const MULT = 0x5_de_ec_e6_6dn
+++  const MASK = (1n << 48n) - 1n
+++  let state = (BigInt(seed) ^ MULT) & MASK
+++  const out: number[] = []
+++  for (let i = 0; i < n; i++) {
+++    state = (state * MULT + 0xbn) & MASK
+++    out.push(Number(state >> 24n) / (1 << 24))
+++  }
+++  return out
+++}
+++
+++/** The copies' offsets (in the item's spinning frame, block units of its model): the game's renderMultipleFromCount. */
+++export function itemCopyOffsets(copies: number, seed: number, flat: boolean, depth: number): Array<[number, number, number]> {
+++  const offsets: Array<[number, number, number]> = []
+++  if (copies <= 0) return offsets
+++  if (!flat) {
+++    const r = javaRandomFloats(seed, (copies - 1) * 3)
+++    offsets.push([0, 0, 0])
+++    for (let j = 1; j < copies; j++) {
+++      offsets.push([(r[(j - 1) * 3]! * 2 - 1) * 0.15, (r[(j - 1) * 3 + 1]! * 2 - 1) * 0.15, (r[(j - 1) * 3 + 2]! * 2 - 1) * 0.15])
+++    }
+++    return offsets
+++  }
+++  const step = depth * 1.5
+++  const r = javaRandomFloats(seed, (copies - 1) * 2)
+++  let z = -(step * (copies - 1)) / 2
+++  offsets.push([0, 0, z])
+++  z += step
+++  for (let j = 1; j < copies; j++) {
+++    offsets.push([(r[(j - 1) * 2]! * 2 - 1) * 0.15 * 0.5, (r[(j - 1) * 2 + 1]! * 2 - 1) * 0.15 * 0.5, z])
+++    z += step
+++  }
+++  return offsets
+++}
+++
+++export type ItemLook = {
+++  /** the group turned and bobbed */
+++  spin: THREE.Object3D
+++  /** its height so that the lowest point of the copies rests 1/16 over the ground */
+++  baseY: number
+++  bobOffs: number
+++  since: number
+++  /** what it was built from: rebuilt when this changes (a merge of stacks) */
+++  key: string
+++}
+++
+++/**
+++ * The copies of `made` (an item mesh, as getItemMesh makes it, already scaled) for a stack of `count`, in a group to spin.
+++ * Copies share the geometry and materials of `made` (disposed by its cleanup only).
+++ */
+++export function buildItemCluster(made: { mesh: THREE.Object3D; isBlock: boolean }, count: number, seed: number): { spin: THREE.Object3D; baseY: number } {
+++  const spin = new THREE.Group()
+++  spin.name = 'item_spin'
+++  // (the model's box as drawn on the ground — its display transform applied —, in blocks: the offsets are in blocks too)
+++  const box = new THREE.Box3().setFromObject(made.mesh)
+++  const size = box.getSize(new THREE.Vector3())
+++  // (the game's test: a model at most 1/16 block deep is flat)
+++  const flat = !made.isBlock && size.z <= 0.0625
+++  const copies = Math.max(1, renderedItemCopies(count))
+++  const offsets = itemCopyOffsets(copies, seed, flat, flat ? size.z : 0)
+++  let minY = Infinity
+++  offsets.forEach(([x, y, z], index) => {
+++    const copy = index === 0 ? made.mesh : made.mesh.clone()
+++    copy.position.add(new THREE.Vector3(x, y, z))
+++    spin.add(copy)
+++    minY = Math.min(minY, box.min.y + y)
+++  })
+++  if (!Number.isFinite(minY)) minY = 0
+++  return { spin, baseY: -minY + 0.0625 }
+++}
+++
+++/** The look of a dropped item at this frame: its bob and turn (ItemEntityRenderer.submit, ItemEntity.getSpin). */
+++export function animateItemLook(look: ItemLook, now: number) {
+++  const age = (now - look.since) / 50
+++  look.spin.position.y = look.baseY + Math.sin(age / 10 + look.bobOffs) * 0.1 + 0.1
+++  look.spin.rotation.y = age / 20 + look.bobOffs
+++}
+ diff --git a/src/three/entity/mobLook.ts b/src/three/entity/mobLook.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..a2def68ae767e28ddd12ea15366ea5e510fee65b
+@@ -9900,6 +11880,223 @@ index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c264
+ +  })
+ +  return { texture, recolor: draw }
+ +}
++diff --git a/src/three/entity/nameTags.ts b/src/three/entity/nameTags.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..ba736356620fc5adde633e6d78451365a0d90817
++--- /dev/null
+++++ b/src/three/entity/nameTags.ts
++@@ -0,0 +1,211 @@
+++//@ts-nocheck
+++// Entity name tags as the game draws them (EntityRenderer.submitNameDisplay, LivingEntityRenderer.shouldShowName): two passes —
+++// one seen through blocks (the text at 0x20 alpha over the 25 % black background), one with the depth test (the text opaque) —,
+++// a single dimmed pass behind blocks while the entity sneaks (isDiscrete), the team's prefix, colour and suffix, the below-name
+++// score line, and who shows a name: players, mobs whose custom name is always shown or that are under the crosshair, armour
+++// stands whose custom name is shown; never past 64 blocks (32 sneaking), never an invisible entity's (but to a spectator or
+++// a team mate that sees friendly invisibles).
+++import * as THREE from 'three'
+++import { createNameTagSpriteMaterial } from './entityMaterials'
+++
+++/** The game's NAMETAG_SCALE (0.025 a font pixel), the canvas drawing a font pixel 4.8 pixels wide (48 px mojangles: 10 units). */
+++export const NAMETAG_UNITS_PER_CANVAS_PIXEL = 0.025 / 4.8
+++/** The tag's centre above its attachment point: the text's top at +0.5, its background 10 font pixels high from 1 above it. */
+++export const NAMETAG_CENTER_ABOVE = 0.5 + 0.025 - 0.125
+++/** The score line under a player's name: the name raised by a line (9 × 1.15 font pixels). */
+++export const NAMETAG_SCORE_LINE = 9 * 1.15 * 0.025
+++/** The game's text colours behind the tags: the see-through pass's text (0x20FFFFFF), its background (getBackgroundOpacity 0.25). */
+++export const NAMETAG_THROUGH_TEXT_ALPHA = 0x20
+++export const NAMETAG_BACKGROUND = 'rgba(0, 0, 0, 0.25)'
+++
+++export type NameTagCanvases = { through: OffscreenCanvas | HTMLCanvasElement; normal: OffscreenCanvas | HTMLCanvasElement }
+++
+++const spriteOf = (canvas: OffscreenCanvas | HTMLCanvasElement, name: string, renderOrder: number) => {
+++  const texture = new THREE.Texture(canvas as any)
+++  texture.needsUpdate = true
+++  const material = createNameTagSpriteMaterial(texture)
+++  material.depthWrite = false
+++  const sprite = new THREE.Sprite(material)
+++  sprite.name = name
+++  sprite.renderOrder = renderOrder
+++  sprite.scale.set(canvas.width * NAMETAG_UNITS_PER_CANVAS_PIXEL, canvas.height * NAMETAG_UNITS_PER_CANVAS_PIXEL, 1)
+++  return sprite
+++}
+++
+++/**
+++ * A name tag's two passes in a group named 'nametag' (its scale 1 in world units; place it at its centre): the see-through
+++ * one drawn first without the depth test, the normal one over it. `score`: the below-name line, under the name.
+++ */
+++export function createTwoPassNameTag(name: NameTagCanvases, score?: NameTagCanvases): THREE.Group {
+++  const group = new THREE.Group()
+++  group.name = 'nametag'
+++  group.userData.twoPass = true
+++  const add = (canvases: NameTagCanvases, prefix: string, y: number) => {
+++    const through = spriteOf(canvases.through, `${prefix}_through`, 1000)
+++    through.material.depthTest = false
+++    const normal = spriteOf(canvases.normal, `${prefix}_normal`, 1001)
+++    through.position.y = y
+++    normal.position.y = y
+++    group.add(through, normal)
+++  }
+++  add(name, 'name', score ? NAMETAG_SCORE_LINE : 0)
+++  if (score) add(score, 'score', 0)
+++  return group
+++}
+++
+++/**
+++ * A two-pass tag as the entity's state wants it: sneaking (discrete), one pass with the depth test, the dimmed text over its
+++ * background; else the see-through pass and the opaque text over it. `scoreShown`: its below-name line (within 10 blocks).
+++ */
+++export function setNameTagPasses(group: THREE.Object3D, discrete: boolean, scoreShown: boolean) {
+++  if (!group.userData.twoPass) return
+++  const hasScore = group.children.some(c => c.name === 'score_through')
+++  for (const child of group.children) {
+++    const isScore = child.name.startsWith('score_')
+++    const lineShown = !isScore || scoreShown
+++    if (child.name.endsWith('_through')) {
+++      child.visible = lineShown
+++      const material = (child as THREE.Sprite).material
+++      if (material.depthTest !== discrete) material.depthTest = discrete
+++    } else {
+++      child.visible = lineShown && !discrete
+++    }
+++    // (the name on the score's line when that line is not drawn)
+++    if (!isScore && hasScore) child.position.y = scoreShown ? NAMETAG_SCORE_LINE : 0
+++  }
+++}
+++
+++export type TeamLike = {
+++  team?: string
+++  color?: string
+++  nameTagVisibility?: string
+++  friendlyFire?: number | { _value?: number } | boolean
+++  prefix?: unknown
+++  suffix?: unknown
+++}
+++
+++/** The team's name tag visibility, whatever the protocol's spelling (hideForOtherTeams before 1.21.5, hide_for_other_teams since). */
+++export function teamNameTagVisibility(team: TeamLike | undefined): 'always' | 'never' | 'hideForOtherTeams' | 'hideForOwnTeam' {
+++  const raw = String(team?.nameTagVisibility ?? 'always').replace(/_/g, '').toLowerCase()
+++  if (raw === 'never') return 'never'
+++  if (raw === 'hideforotherteams') return 'hideForOtherTeams'
+++  if (raw === 'hideforownteam') return 'hideForOwnTeam'
+++  return 'always'
+++}
+++
+++/** The team's flags (friendly fire 0x01, see friendly invisibles 0x02): a number, or the 1.21.5+ bit flags object. */
+++const teamFlags = (team: TeamLike | undefined): number => {
+++  const raw = team?.friendlyFire
+++  if (typeof raw === 'number') return raw
+++  if (raw && typeof raw === 'object') return Number((raw as any)._value ?? 0) | ((raw as any).see_friendly_invisible ? 2 : 0)
+++  return 0
+++}
+++export const teamSeesFriendlyInvisibles = (team: TeamLike | undefined) => (teamFlags(team) & 0x02) !== 0
+++
+++/** A chat component of the team's prefix or suffix as mineflayer keeps it (a prismarine-chat message, or its JSON). */
+++function componentOf(value: unknown): unknown {
+++  if (value === undefined || value === null) return undefined
+++  if (typeof value === 'string') return value ? { text: value } : undefined
+++  const message = value as { json?: unknown; extra?: unknown[]; toString?: () => string }
+++  if (message.json && typeof message.json === 'object') {
+++    // (prismarine-chat's ChatMessage: its JSON with the parts appended to the instance)
+++    return Array.isArray(message.extra) && message.extra.length ? { ...(message.json as object), extra: message.extra.map(componentOf) } : message.json
+++  }
+++  return value
+++}
+++
+++const isEmptyComponent = (component: unknown) => {
+++  if (component === undefined) return true
+++  if (typeof component === 'object' && component) {
+++    const c = component as { text?: unknown; extra?: unknown[]; translate?: unknown }
+++    return (c.text === undefined || c.text === '') && !c.translate && (!Array.isArray(c.extra) || c.extra.length === 0)
+++  }
+++  return false
+++}
+++
+++/**
+++ * The name as the game shows it in a team (PlayerTeam.formatNameForTeam): prefix, name, suffix, all in the team's colour
+++ * unless it is reset (each part keeps its own colour). Without a team: the name.
+++ */
+++export function teamFormattedName(team: TeamLike | undefined, name: unknown): unknown {
+++  if (!team) return name
+++  const parts = [componentOf(team.prefix), typeof name === 'string' ? { text: name } : name, componentOf(team.suffix)].filter(part => !isEmptyComponent(part))
+++  const color = team.color && team.color !== 'reset' ? team.color : undefined
+++  return { text: '', ...(color ? { color } : {}), extra: parts }
+++}
+++
+++/** The 16 chat colours (ChatFormatting), for a team's glowing outline. */
+++export const CHAT_COLORS: Record<string, number> = {
+++  black: 0x00_00_00,
+++  dark_blue: 0x00_00_aa,
+++  dark_green: 0x00_aa_00,
+++  dark_aqua: 0x00_aa_aa,
+++  dark_red: 0xaa_00_00,
+++  dark_purple: 0xaa_00_aa,
+++  gold: 0xff_aa_00,
+++  gray: 0xaa_aa_aa,
+++  dark_gray: 0x55_55_55,
+++  blue: 0x55_55_ff,
+++  green: 0x55_ff_55,
+++  aqua: 0x55_ff_ff,
+++  red: 0xff_55_55,
+++  light_purple: 0xff_55_ff,
+++  yellow: 0xff_ff_55,
+++  white: 0xff_ff_ff
+++}
+++
+++/** Entity.getTeamColor: the team's colour, white without a team or with a reset colour. */
+++export const teamColor = (team: TeamLike | undefined) => CHAT_COLORS[team?.color ?? ''] ?? 0xff_ff_ff
+++
+++export type NameTagRuleInput = {
+++  /** player (a player's name always), armor_stand (its custom name when shown, nothing else), living (a mob), other */
+++  kind: 'player' | 'armor_stand' | 'living' | 'other'
+++  distanceSq: number
+++  /** sneaking (isDiscrete) */
+++  discrete: boolean
+++  invisible: boolean
+++  hasCustomName: boolean
+++  customNameVisible: boolean
+++  /** under the crosshair (crosshairPickEntity) */
+++  lookedAt: boolean
+++  /** it has passengers (isVehicle) */
+++  isVehicle: boolean
+++  /** the interface hidden (F1) */
+++  hudHidden: boolean
+++  localSpectator: boolean
+++  team?: TeamLike
+++  localTeam?: TeamLike
+++}
+++
+++/** Whether the game shows an entity's name tag (EntityRenderer.extractNameTags and the renderers' shouldShowName). */
+++export function shouldShowNameTag(s: NameTagRuleInput): boolean {
+++  if (s.distanceSq >= 64 * 64) return false
+++  if (s.kind === 'armor_stand') return s.customNameVisible
+++  if (s.kind === 'other') return s.customNameVisible || (s.hasCustomName && s.lookedAt)
+++  // (LivingEntityRenderer)
+++  if (s.discrete && s.distanceSq >= 32 * 32) return false
+++  const allied = !!s.team && !!s.localTeam && s.team.team === s.localTeam.team
+++  // (isInvisibleTo: never to a spectator, nor to a team mate whose team sees friendly invisibles)
+++  const seen = !s.invisible || s.localSpectator || (allied && teamSeesFriendlyInvisibles(s.team))
+++  let shown: boolean
+++  if (s.team) {
+++    switch (teamNameTagVisibility(s.team)) {
+++      case 'never':
+++        shown = false
+++        break
+++      case 'hideForOtherTeams':
+++        shown = !s.localTeam ? seen : allied && (teamSeesFriendlyInvisibles(s.team) || seen)
+++        break
+++      case 'hideForOwnTeam':
+++        shown = !s.localTeam ? seen : !allied && seen
+++        break
+++      default:
+++        shown = seen
+++    }
+++  } else {
+++    shown = !s.hudHidden && seen && !s.isVehicle
+++  }
+++  if (!shown) return false
+++  // (a player's name always; a mob's custom name when always shown or under the crosshair)
+++  return s.kind === 'player' || s.customNameVisible || (s.hasCustomName && s.lookedAt)
+++}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a41be2697
+@@ -11118,6 +13315,181 @@ index 0000000000000000000000000000000000000000..80fee9515403b18b2ced6353453019fa
+ +    return this.parts.get(name)?.[0]?.userData.pose
+ +  }
+ +}
++diff --git a/src/three/entityOutline.ts b/src/three/entityOutline.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..0f15a69931fa9c6079e76db52c99ac012562f4ce
++--- /dev/null
+++++ b/src/three/entityOutline.ts
++@@ -0,0 +1,169 @@
+++//@ts-nocheck
+++// The glowing outline (the Glowing effect, a spectral arrow's hit; the game's entity_outline post effect): the glowing entities'
+++// shapes drawn flat in their team's colour into a mask without the depth test, then a band about two pixels wide on each side
+++// of their silhouettes' edges laid over the frame — seen through blocks, before the hand. Nothing is done in a frame where no
+++// entity glows.
+++import * as THREE from 'three'
+++import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
+++
+++/** A layer no other object uses: the glowing meshes are drawn alone through it. */
+++const OUTLINE_LAYER = 30
+++
+++/** Subtrees not drawn into the outline: name tags, flames, debug boxes. */
+++const NOT_OUTLINED = new Set(['nametag', 'entity_fire', 'debug'])
+++
+++const OUTLINE_VERTEX = /* glsl */ `
+++out vec2 vUv;
+++void main() {
+++  vUv = uv;
+++  gl_Position = vec4(position.xy, 0.0, 1.0);
+++}
+++`
+++
+++// (the game: entity_sobel marks the pixels whose coverage differs from a neighbour's, then a box blur of radius 2 each way
+++// spreads that edge, its colour the covered pixels'; here the same band in one pass: a pixel within 2 of a pixel of the other
+++// side of the edge takes the colour of the covered ones around it, fading over the last pixel)
+++const OUTLINE_FRAGMENT = /* glsl */ `
+++precision highp float;
+++uniform sampler2D tMask;
+++uniform vec2 texel;
+++in vec2 vUv;
+++out vec4 outColor;
+++void main() {
+++  float inside = step(0.5, texture(tMask, vUv).a);
+++  vec3 color = vec3(0.0);
+++  float covered = 0.0;
+++  float edge = 0.0;
+++  for (int dy = -2; dy <= 2; dy++) {
+++    for (int dx = -2; dx <= 2; dx++) {
+++      vec4 s = texture(tMask, vUv + vec2(float(dx), float(dy)) * texel);
+++      float sIn = step(0.5, s.a);
+++      if (sIn > 0.5) {
+++        color += s.rgb;
+++        covered += 1.0;
+++      }
+++      if (sIn != inside) edge = max(edge, clamp(3.0 - length(vec2(float(dx), float(dy))), 0.0, 1.0));
+++    }
+++  }
+++  if (edge <= 0.0 || covered <= 0.0) discard;
+++  outColor = vec4(color / covered, edge);
+++}
+++`
+++
+++export type GlowingEntity = { root: THREE.Object3D; color: number }
+++
+++export class EntityOutline {
+++  private mask?: THREE.WebGLRenderTarget
+++  private quad?: FullScreenQuad
+++  private material?: THREE.ShaderMaterial
+++  private glowMaterials = new WeakMap<THREE.Material, THREE.MeshBasicMaterial>()
+++  private readonly size = new THREE.Vector2()
+++  private readonly clearColor = new THREE.Color()
+++
+++  /** The outline of `glowing` over the frame being drawn (the renderer's current target). Free when `glowing` is empty. */
+++  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, glowing: GlowingEntity[]) {
+++    if (glowing.length === 0 || renderer.xr?.isPresenting) return
+++    renderer.getDrawingBufferSize(this.size)
+++    if (this.size.x === 0 || this.size.y === 0) return
+++    if (!this.mask) {
+++      this.mask = new THREE.WebGLRenderTarget(this.size.x, this.size.y, { depthBuffer: false, generateMipmaps: false })
+++      this.material = new THREE.ShaderMaterial({
+++        name: 'entityOutline',
+++        vertexShader: OUTLINE_VERTEX,
+++        fragmentShader: OUTLINE_FRAGMENT,
+++        glslVersion: THREE.GLSL3,
+++        uniforms: { tMask: { value: this.mask.texture }, texel: { value: new THREE.Vector2() } },
+++        transparent: true,
+++        depthTest: false,
+++        depthWrite: false
+++      })
+++      this.quad = new FullScreenQuad(this.material)
+++    } else if (this.mask.width !== this.size.x || this.mask.height !== this.size.y) {
+++      this.mask.setSize(this.size.x, this.size.y)
+++    }
+++    this.material!.uniforms.texel.value.set(1 / this.size.x, 1 / this.size.y)
+++
+++    // (the glowing meshes in their team's colour, on the outline layer alone)
+++    const swapped: Array<[THREE.Mesh, THREE.Material | THREE.Material[]]> = []
+++    for (const { root, color } of glowing) {
+++      const walk = (object: THREE.Object3D) => {
+++        if (!object.visible || NOT_OUTLINED.has(object.name)) return
+++        const mesh = object as THREE.Mesh
+++        if ((mesh.isMesh || mesh.isSkinnedMesh) && mesh.material) {
+++          swapped.push([mesh, mesh.material])
+++          mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => this.glowMaterial(m, color)) : this.glowMaterial(mesh.material, color)
+++          mesh.layers.enable(OUTLINE_LAYER)
+++        }
+++        for (const child of object.children) walk(child)
+++      }
+++      walk(root)
+++    }
+++    if (swapped.length === 0) return
+++
+++    const previousTarget = renderer.getRenderTarget()
+++    const previousAutoClear = renderer.autoClear
+++    renderer.getClearColor(this.clearColor)
+++    const previousClearAlpha = renderer.getClearAlpha()
+++    const previousLayers = camera.layers.mask
+++    const previousBackground = scene.background
+++    const previousMatrixUpdate = scene.matrixWorldAutoUpdate
+++    const previousInfoReset = renderer.info.autoReset
+++    renderer.info.autoReset = false
+++    renderer.autoClear = false
+++    try {
+++      try {
+++        scene.background = null
+++        // (the matrices are those of the frame just drawn)
+++        scene.matrixWorldAutoUpdate = false
+++        camera.layers.set(OUTLINE_LAYER)
+++        renderer.setRenderTarget(this.mask!)
+++        renderer.setClearColor(0x00_00_00, 0)
+++        renderer.clear(true, false, false)
+++        renderer.render(scene, camera)
+++      } finally {
+++        camera.layers.mask = previousLayers
+++        scene.background = previousBackground
+++        scene.matrixWorldAutoUpdate = previousMatrixUpdate
+++        for (const [mesh, material] of swapped) {
+++          mesh.material = material
+++          mesh.layers.disable(OUTLINE_LAYER)
+++        }
+++        renderer.setClearColor(this.clearColor, previousClearAlpha)
+++        renderer.setRenderTarget(previousTarget)
+++      }
+++      // (the band over the frame: drawn on what is there, nothing cleared)
+++      this.quad!.render(renderer)
+++    } finally {
+++      renderer.autoClear = previousAutoClear
+++      renderer.info.autoReset = previousInfoReset
+++    }
+++  }
+++
+++  /** A flat colour copy of a material: its texture's clear pixels left out, both faces, no depth test, no fog or light. */
+++  private glowMaterial(material: THREE.Material, color: number) {
+++    let glow = this.glowMaterials.get(material)
+++    const map = (material as THREE.MeshBasicMaterial).map ?? null
+++    if (!glow) {
+++      glow = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, fog: false, alphaTest: 0.1, transparent: false })
+++      // (only the texture's alpha is read: the colour is the team's, flat)
+++      glow.onBeforeCompile = shader => {
+++        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n\tdiffuseColor.a *= texture2D( map, vMapUv ).a;\n#endif')
+++      }
+++      glow.customProgramCacheKey = () => 'entityOutlineMask'
+++      this.glowMaterials.set(material, glow)
+++    }
+++    if (glow.map !== map) {
+++      glow.map = map
+++      glow.needsUpdate = true
+++    }
+++    glow.color.setHex(color)
+++    return glow
+++  }
+++
+++  dispose() {
+++    this.mask?.dispose()
+++    this.material?.dispose()
+++    this.quad?.dispose()
+++    this.mask = undefined
+++  }
+++}
+ diff --git a/src/three/glint.ts b/src/three/glint.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a87b3cd938
+@@ -12462,10 +14834,10 @@ index e83c2b2538e2bb1691a0f39594dd8b579e33983e..77f21445e2601ecd1e5c04b033c97f8e
+        const material = new THREE.MeshStandardMaterial({
+ diff --git a/src/three/liveItems.ts b/src/three/liveItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..abdc51b85dccc395afe3175be9e988566b7de1ea
++index 0000000000000000000000000000000000000000..5199581b9be76248f44ba873cb1d18dc3ed7371a
+ --- /dev/null
+ +++ b/src/three/liveItems.ts
+-@@ -0,0 +1,127 @@
++@@ -0,0 +1,134 @@
+ +//@ts-nocheck
+ +// (Orthros) The items drawn in the world whose model reads a property that changes while they are shown — a compass's
+ +// needle, a clock's face, a crossbow being loaded… (lib/itemModelProperties.ts LIVE_ITEM_MODEL_PROPERTIES) —: in item
+@@ -12537,10 +14909,17 @@ index 0000000000000000000000000000000000000000..abdc51b85dccc395afe3175be9e98856
+ +        next.cleanup?.()
+ +        continue
+ +      }
+-+      mesh.geometry = nextMesh.geometry
+-+      mesh.material = nextMesh.material
+-+      for (const child of mesh.children) {
+-+        if (child.userData.glintOverlay) (child as THREE.Mesh).geometry = nextMesh.geometry
+++      // (its copies beside it, sharing its model — a dropped stack's, entity/itemEntityLook.ts buildItemCluster —, too)
+++      const copies = (mesh.parent?.children ?? []).filter(
+++        c => c === mesh || ((c as THREE.Mesh).isMesh && (c as THREE.Mesh).geometry === mesh.geometry && (c as THREE.Mesh).material === mesh.material)
+++      ) as THREE.Mesh[]
+++      if (!copies.includes(mesh)) copies.push(mesh)
+++      for (const copy of copies) {
+++        copy.geometry = nextMesh.geometry
+++        copy.material = nextMesh.material
+++        for (const child of copy.children) {
+++          if (child.userData.glintOverlay) (child as THREE.Mesh).geometry = nextMesh.geometry
+++        }
+ +      }
+ +      live.cleanup?.()
+ +      live.cleanup = next.cleanup
+@@ -19245,10 +21624,18 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43b5240055 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e6093146e 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+-@@ -42,7 +42,9 @@ import { Fountain } from './threeJsParticles'
++@@ -9,6 +9,7 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
++ import { AnimatedBlockTextures, createAnimatedBlockTextures } from './blockAnimations'
++ import { BlockEffects } from './blockEffects'
++ import { needsBlockEmission, POST_EFFECTS_OFF, PostProcessing, type PostEffectSettings, type PostFrameInfo } from './postProcessing'
+++import { EntityOutline } from './entityOutline'
++ import { sunDirectionFromTime, sunShadowStrength } from './sunShadowMath'
++ import { rawLightAtEyes } from './vignetteMath'
++ import { sectionPos } from '../lib/simpleUtils'
++@@ -42,7 +43,9 @@ import { Fountain } from './threeJsParticles'
+  import { WaypointsRenderer } from './waypoints'
+  import { FireworksRenderer } from './fireworksRenderer'
+  import { CinimaticScriptRunner, CinimaticScript } from './cinimaticScript'
+@@ -19259,7 +21646,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,6 +52,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,6 +53,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+@@ -19269,7 +21656,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+  import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
+  import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
+  import { BUILTIN_MODULES } from './modules/index'
+-@@ -121,6 +126,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -121,6 +127,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -19288,8 +21675,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -132,6 +149,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -130,8 +148,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++   readonly blockEffects = new BlockEffects()
++   /** Screen-space effects (FXAA, bloom, grading...), no-op while all are off */
+    readonly postProcessing = new PostProcessing()
+++  /** The glowing entities' outline, over the world before the hand (entityOutline.ts): nothing while none glows */
+++  readonly entityOutline = new EntityOutline()
+    private readonly postEffectSettings: PostEffectSettings = { ...POST_EFFECTS_OFF }
+    private postFrameInfo?: PostFrameInfo
+ +  /** the Nether portal's and Nausea's warp of the projection (cameraEnvironment.ts) */
+@@ -19297,7 +21688,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+    cursorBlock: CursorBlock
+    onRender: Array<(deltaTime: number) => void> = []
+    private lastRenderTime = 0
+-@@ -193,6 +212,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -193,6 +215,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -19306,7 +21697,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +265,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +268,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -19316,7 +21707,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +274,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +277,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -19336,7 +21727,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +550,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +553,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -19344,7 +21735,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+      })
+    }
+  
+-@@ -597,6 +613,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +616,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -19357,7 +21748,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -657,6 +679,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +682,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -19367,7 +21758,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +759,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +762,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -19380,7 +21771,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +848,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +851,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -19389,7 +21780,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +857,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +860,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -19465,7 +21856,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1533,27 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1536,27 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -19494,7 +21885,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1616,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1619,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -19502,7 +21893,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1630,36 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1633,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -19522,6 +21913,8 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+      } else {
+        this.renderer.render(this.scene, cam)
+      }
+++    // (the glowing entities' outline with the world's projection: warped with it)
+++    this.entityOutline.render(this.renderer, this.scene, cam, this.entities.glowingEntities())
+ +    if (distorted) this.screenDistortion.restore(this.camera)
+  
+      if (
+@@ -19539,7 +21932,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,11 +1723,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1728,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -19554,7 +21947,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43
+      }
+      return info
+    }
+-@@ -1803,6 +1903,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1798,11 +1903,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.disposeModules()
++     this.blockEffects.dispose()
++     this.postProcessing.dispose()
+++    this.entityOutline.dispose()
++     this.shaderWarmup.dispose()
++     this.fireworksLegacy.destroy()
+      super.destroy()
+      this.skyboxRenderer.dispose()
+      this.fireworks.dispose()
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 0240f9d..512a68e 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -222,7 +222,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..3e2e1a3ee503fad04dfaeaab8a795c06a30c2224 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..232b7a042a23c8cca9786cd304aeb83c2da599cc 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -124,6 +124,26 @@ function inject (bot) {
+@@ -376,7 +376,31 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..3e2e1a3ee503fad04dfaeaab8a795c06
+  
+      if (eventName === 'entityHandSwap' && entity.equipment) {
+        [entity.equipment[0], entity.equipment[1]] = [entity.equipment[1], entity.equipment[0]]
+-@@ -1035,24 +1069,11 @@ function inject (bot) {
++@@ -597,6 +631,14 @@ function inject (bot) {
++   bot._client.on('attach_entity', (packet) => {
++     // attach entity
++     const entity = fetchEntity(packet.entityId)
+++    // (Orthros) a lead: the packet's only use since 1.9 (riding is set_passengers), one of two before (its leash field) —
+++    // the holder's id kept (entity.leashHolderId, null once let go), never the leashed mob made a passenger of its holder
+++    if (packet.leash === undefined || packet.leash) {
+++      entity.leashHolderId = packet.vehicleId === -1 ? null : packet.vehicleId
+++      bot.emit('entityLeash', entity, entity.leashHolderId)
+++      bot.emit('entityUpdate', entity)
+++      return
+++    }
++     if (packet.vehicleId === -1) {
++       const vehicle = entity.vehicle
++       delete entity.vehicle
++@@ -985,6 +1027,8 @@ function inject (bot) {
++ 
++   // attaching to a vehicle
++   bot._client.on('attach_entity', (packet) => {
+++    // (Orthros) a lead, not riding: above
+++    if (packet.leash === undefined || packet.leash) return
++     const passenger = fetchEntity(packet.entityId)
++     const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
++ 
++@@ -1035,24 +1079,11 @@ function inject (bot) {
+      bot.emit('mount')
+    }
+  
+@@ -405,7 +429,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..3e2e1a3ee503fad04dfaeaab8a795c06
+    }
+  
+    function resolvePassengerEntity (passengerId) {
+-@@ -1241,15 +1262,34 @@ function inject (bot) {
++@@ -1241,15 +1272,34 @@ function inject (bot) {
+      }
+    }
+  
+@@ -1398,3 +1422,41 @@ index 09cb64b8d3a413c0bbe6fbe53d193ed6075106e7..7a758ed0d9e92316b8bfb92896a29f10
+    bot._client.on('game_state_change', (packet) => {
+      const reason = states[packet.reason] ?? packet.reason
+      if (reason === 'start_raining') {
++diff --git a/lib/plugins/team.js b/lib/plugins/team.js
++index 57872d758da5084fdaca25a1a5146d8ce79df007..6b8b132087c49af1d03c4c9cfd71cd58f5198272 100644
++--- a/lib/plugins/team.js
+++++ b/lib/plugins/team.js
++@@ -3,6 +3,15 @@ module.exports = inject
++ // TODO: apply this to all versions and rename scoreboard_team -> teams in minecraft-data
++ const TEAM_MODES = ['add', 'remove', 'change', 'join', 'leave']
++ 
+++// (Orthros) the team's flags (friendly fire 0x01, see friendly invisibles 0x02): friendlyFire before 1.21.5, the bit flags
+++// field `flags` since (an object with its _value)
+++function teamFlags (packet) {
+++  if (packet.friendlyFire !== undefined) return packet.friendlyFire
+++  const flags = packet.flags
+++  if (flags && typeof flags === 'object') return flags._value ?? ((flags.friendly_fire ? 1 : 0) | (flags.see_friendly_invisible ? 2 : 0))
+++  return flags
+++}
+++
++ function inject (bot) {
++   const Team = require('../team')(bot.registry)
++   const teams = {}
++@@ -18,7 +27,7 @@ function inject (bot) {
++         team = new Team(
++           teamName,
++           packet.name,
++-          packet.friendlyFire,
+++          teamFlags(packet),
++           packet.nameTagVisibility,
++           packet.collisionRule,
++           packet.formatting,
++@@ -46,7 +55,7 @@ function inject (bot) {
++         if (!team) break
++         team.update(
++           packet.name,
++-          packet.friendlyFire,
+++          teamFlags(packet),
++           packet.nameTagVisibility,
++           packet.collisionRule,
++           packet.formatting,
+diff --git a/src/entities.ts b/src/entities.ts
+index b693c8d..967aa50 100644
+--- a/src/entities.ts
++++ b/src/entities.ts
+@@ -13,6 +13,7 @@ import { gameAdditionalState, miscUiState } from './globalState'
+ import { applySkinCustomization, ownDefaultSkinUrl, ownUuid } from './skinCustomization'
+ import { EntityStatus } from './mineflayer/entityStatus'
+ import { playerSwingDurationMs } from './mineflayer/attackStrength'
++import './entityRenderDetails'
+ import {
+   applyEntityMovementAnimation,
+   clearLocalPlayerAnimationCache,
+diff --git a/src/entityNameTags.test.ts b/src/entityNameTags.test.ts
+new file mode 100644
+index 0000000..7e42891
+--- /dev/null
++++ b/src/entityNameTags.test.ts
+@@ -0,0 +1,46 @@
++import { expect, test } from 'vitest'
++import { shouldShowNameTag, type NameTagRuleInput } from 'minecraft-renderer/src/three/entity/nameTags'
++
++// (who sees a name tag decides what a team game hides: the game's LivingEntityRenderer.shouldShowName, with 26.1's
++// snake_case visibility names — the renderer once hid every name of a hide_for_own_team team)
++test('name tags follow the game: teams, invisibility, sneaking, custom names', () => {
++  const base: NameTagRuleInput = {
++    kind: 'player',
++    distanceSq: 100,
++    discrete: false,
++    invisible: false,
++    hasCustomName: false,
++    customNameVisible: false,
++    lookedAt: false,
++    isVehicle: false,
++    hudHidden: false,
++    localSpectator: false,
++  }
++  const red = { team: 'red', nameTagVisibility: 'hide_for_other_teams', friendlyFire: { _value: 0 } }
++  const blue = { team: 'blue', nameTagVisibility: 'always' }
++  expect(shouldShowNameTag(base)).toBe(true)
++  expect(shouldShowNameTag({ ...base, distanceSq: 64 * 64 })).toBe(false)
++  // (sneaking: no farther than 32 blocks)
++  expect(shouldShowNameTag({ ...base, discrete: true, distanceSq: 31 * 31 })).toBe(true)
++  expect(shouldShowNameTag({ ...base, discrete: true, distanceSq: 33 * 33 })).toBe(false)
++  // (teams: a team mate's name, not an enemy's; own-team hiding the other way round)
++  expect(shouldShowNameTag({ ...base, team: red, localTeam: red })).toBe(true)
++  expect(shouldShowNameTag({ ...base, team: red, localTeam: blue })).toBe(false)
++  expect(shouldShowNameTag({ ...base, team: { ...red, nameTagVisibility: 'hide_for_own_team' }, localTeam: blue })).toBe(true)
++  expect(shouldShowNameTag({ ...base, team: { ...red, nameTagVisibility: 'hideForOwnTeam' }, localTeam: { team: 'red' } })).toBe(false)
++  expect(shouldShowNameTag({ ...base, team: { ...red, nameTagVisibility: 'never' } })).toBe(false)
++  // (invisible: hidden, but to a spectator, or to a team mate whose team sees friendly invisibles)
++  expect(shouldShowNameTag({ ...base, invisible: true })).toBe(false)
++  expect(shouldShowNameTag({ ...base, invisible: true, localSpectator: true })).toBe(true)
++  const seeing = { team: 'red', nameTagVisibility: 'always', friendlyFire: { _value: 2 } }
++  expect(shouldShowNameTag({ ...base, invisible: true, team: seeing, localTeam: seeing })).toBe(true)
++  // (F1 hides a player's name outside a team)
++  expect(shouldShowNameTag({ ...base, hudHidden: true })).toBe(false)
++  // (a mob: its custom name when always shown or under the crosshair; an armour stand's only when shown)
++  const mob = { ...base, kind: 'living' as const, hasCustomName: true }
++  expect(shouldShowNameTag(mob)).toBe(false)
++  expect(shouldShowNameTag({ ...mob, lookedAt: true })).toBe(true)
++  expect(shouldShowNameTag({ ...mob, customNameVisible: true, invisible: true })).toBe(false)
++  expect(shouldShowNameTag({ ...base, kind: 'armor_stand', hasCustomName: true, lookedAt: true })).toBe(false)
++  expect(shouldShowNameTag({ ...base, kind: 'armor_stand', customNameVisible: true, invisible: true })).toBe(true)
++})
+diff --git a/src/entityRenderDetails.ts b/src/entityRenderDetails.ts
+new file mode 100644
+index 0000000..19cdd36
+--- /dev/null
++++ b/src/entityRenderDetails.ts
+@@ -0,0 +1,76 @@
++// (Orthros) The client's part of the entity details the renderer draws as the game does (minecraft-renderer's
++// three/entities.ts and three/entity/nameTags.ts): the entity under the crosshair, whose custom name the game shows
++// (EntityRenderDispatcher.crosshairPickEntity), and each player's below-name line (Player.belowNameDisplay: their score in
++// the objective shown below names, 0 without one, then the objective's name), kept on the player's entity
++// (`belowNameDisplay`) and sent again as it changes.
++import * as nbt from 'prismarine-nbt'
++import { getCursorEntity } from './mineflayer/cursorEntity'
++
++/** The objective's display name as a chat component (mineflayer keeps the text of a JSON title, or the NBT component). */
++const objectiveTitle = (title: unknown): unknown => {
++  if (title === undefined || title === null) return ''
++  if (typeof title === 'string') return { text: title }
++  try {
++    return nbt.simplify(title as any)
++  } catch {
++    return { text: String(title) }
++  }
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  // (the entity under the crosshair, from the mouse plugin's per-tick raycast)
++  let lookingAt: number | undefined
++  bot.on('physicsTick', () => {
++    const id = getCursorEntity()?.id
++    if (id === lookingAt) return
++    lookingAt = id
++    appViewer.playerState.reactive.lookingAtEntityId = id
++  })
++
++  const belowName = (username: string | undefined): unknown => {
++    const objective = (bot.scoreboard as any)?.belowName
++    if (!objective || !username) return undefined
++    const score = objective.itemsMap?.[username]?.value ?? 0
++    return { text: '', extra: [{ text: String(score) }, { text: ' ' }, objectiveTitle(objective.title)] }
++  }
++
++  const refresh = (entity: any) => {
++    if (!entity || entity.type !== 'player' || entity === bot.entity) return
++    const next = belowName(entity.username)
++    const key = next === undefined ? '' : JSON.stringify(next)
++    if ((entity._belowNameKey ?? '') === key) return
++    entity._belowNameKey = key
++    entity.belowNameDisplay = next
++    bot.emit('entityUpdate', entity)
++  }
++  const refreshAll = () => {
++    for (const entity of Object.values(bot.entities)) refresh(entity)
++  }
++  const isBelowName = (scoreboard: unknown) => scoreboard && scoreboard === (bot.scoreboard as any)?.belowName
++
++  bot.on('entitySpawn', refresh)
++  bot.on('scoreUpdated', (scoreboard: any, item: any) => {
++    if (isBelowName(scoreboard)) refresh(bot.players[item?.name]?.entity)
++  })
++  bot.on('scoreRemoved', (scoreboard: any, item: any) => {
++    if (isBelowName(scoreboard)) refresh(bot.players[item?.name]?.entity)
++  })
++  bot.on('scoreboardTitleChanged', (scoreboard: any) => {
++    if (isBelowName(scoreboard)) refreshAll()
++  })
++  // (the position changes after this event: read it once it is done)
++  bot.on('scoreboardPosition', () => queueMicrotask(refreshAll))
++  bot.on('scoreboardDeleted', () => queueMicrotask(refreshAll))
++
++  // (a team's members drawn again as they join or leave it, or as it goes: their names take its prefix, suffix and colour)
++  const refreshMembers = (members: string[] | undefined) => {
++    if (!members?.length) return
++    for (const entity of Object.values(bot.entities)) {
++      if (entity === bot.entity) continue
++      if ((entity.username && members.includes(entity.username)) || (entity.uuid && members.includes(entity.uuid))) bot.emit('entityUpdate', entity)
++    }
++  }
++  bot.on('teamMemberAdded', (_team: unknown, members: string[]) => refreshMembers(members))
++  bot.on('teamMemberRemoved', (_team: unknown, members: string[]) => refreshMembers(members))
++  bot.on('teamRemoved', (team: { members?: string[] }) => refreshMembers(team?.members))
++})
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 42442ed..86ebe47 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -586,6 +586,7 @@ export const settingsTabs: SettingsTab[] = [
+       { option: 'cloudsRendering' },
+       { option: 'starfieldRendering' },
+       { option: 'renderEntities' },
++      gameOptionItem({ option: 'entityShadows' }, ['options.entityShadows', 'Entity Shadows']),
+       { option: 'renderEars', text: 'Deadmau5 Ears', tooltip: 'Render ears for all players whose skin has them. Turn it off if some skins show ears that should not be there (skins made for other games draw that part of the texture wrong).' },
+       { section: 'Menu' },
+       { option: 'menuBackgroundMode', text: 'Menu Background' },

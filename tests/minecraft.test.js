@@ -16,7 +16,7 @@ const str = (t) => { const b = Buffer.from(t); return Buffer.concat([varInt(b.le
 /** The client's first bytes: a handshake (next state 2: login), then the login start with `name` (and a UUID). */
 const loginBytes = (name, state = 2) => Buffer.concat([
   packet(0, varInt(773), str('orthros.test'), Buffer.from([0x63, 0xdd]), varInt(state)),
-  ...(state === 2 ? [packet(0, str(name), Buffer.alloc(16, 7))] : [packet(0)]),
+  ...(state !== 1 ? [packet(0, str(name), Buffer.alloc(16, 7))] : [packet(0)]),
 ]);
 
 /** A games folder with one Minecraft version whose server is on `port`; its client release installed. */
@@ -109,6 +109,8 @@ test('names: one a player, theirs while they keep it — whatever the case —, 
   assert.equal(names.owns('v', 'Steve', { account: 'u:3', guest: null }), true);
   assert.deepEqual(openingOf(loginBytes('Steve').subarray(0, 10)), null); // (more to come)
   assert.deepEqual(openingOf(loginBytes('Steve')), { state: 2, name: 'Steve', bytes: loginBytes('Steve').length });
+  // (a transfer — a login the server asked for — names its player too)
+  assert.deepEqual(openingOf(loginBytes('Steve', 3)), { state: 3, name: 'Steve', bytes: loginBytes('Steve', 3).length });
   assert.ok(openingOf(Buffer.from([0xfe, 0x01, 0xfa])).error);
 });
 
@@ -140,6 +142,9 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
     const back = other.receive(); other.send(loginBytes('Steve'));
     const refusal = await back, len = readVarInt(refusal), id = readVarInt(refusal, len[1]);
     assert.equal(id[0], 0); assert.match(refusal.toString('utf8'), /Orthros/);
+    // (nor through a transfer's opening)
+    const transfer = await wsConnect(await ws(), base); const told = transfer.receive(); transfer.send(loginBytes('Steve', 3));
+    assert.match((await told).toString('utf8'), /Orthros/); transfer.close();
     // (a status request needs no name)
     const status = await wsConnect(await ws(), base); const echo = status.receive(); status.send(loginBytes('', 1)); assert.deepEqual(await echo, loginBytes('', 1)); status.close();
   } finally { other.close(); }

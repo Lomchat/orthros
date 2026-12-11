@@ -1,0 +1,3231 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 6bc90a4..a3243c9 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,8 +1,17 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dbd1efe6b5e39bcde45dbd17a53c72340ba15706 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..3967ceb2f3f213875349760bfcb835d30a957e1b 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+-@@ -76,9 +76,21 @@ export const defaultWorldRendererConfig = {
++@@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
++ 
++   // Debug settings
++   showChunkBorders: false,
+++  /** (Orthros) the game's entity hitboxes (F3 + B): white box, red eye height, blue view line (three/entityHitbox.ts) */
+++  showHitboxes: false,
++   /** Per-section meshing trace and remesh counters from the first mesh on (`getSectionsDebugState`); costs a checksum per mesh. */
++   debugSectionTrace: false,
++   enableDebugOverlay: false,
++@@ -76,9 +78,21 @@ export const defaultWorldRendererConfig = {
+    shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
+    /** Synced from player reactive state (dimension / nether) — consumed by mesher */
+    cardinalLight: 'default' as string,
+@@ -24,7 +33,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dbd1efe6b5e39bcde45dbd17a53c7234
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -105,13 +117,21 @@ export const defaultWorldRendererConfig = {
++@@ -105,13 +119,21 @@ export const defaultWorldRendererConfig = {
+    /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
+    cloudHeight: 192,
+    renderEntities: true,
+@@ -7312,7 +7321,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+      this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
+      group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b6ef510a8 100644
++index b821d1897a4c4709676891643f85684014e4ff02..290e25f64ff41d12e3792be880a28c00a8c2526d 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -7342,7 +7351,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,13 +72,57 @@ import {
++@@ -60,13 +72,58 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -7398,10 +7407,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+ +import type { GlowingEntity } from './entityOutline'
+ +import { lightBrightness, rawLightAtEyes } from './vignetteMath'
+ +import { calculateSkyLightSimple } from '../lib/skyLight'
+++import { createEntityHitbox, updateEntityHitbox } from './entityHitbox'
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +139,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +140,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -7411,7 +7421,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -202,6 +261,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +262,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -7421,7 +7431,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +271,7 @@ function getUsernameTexture(
++@@ -209,6 +272,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -7429,7 +7439,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,7 +280,8 @@ function getUsernameTexture(
++@@ -217,7 +281,8 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -7439,7 +7449,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    let textWidth = 0
+    for (const line of plainLines) {
+      const width = measureCtx.measureText(line).width + padding * 2
+-@@ -236,7 +300,7 @@ function getUsernameTexture(
++@@ -236,7 +301,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -7448,7 +7458,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +329,45 @@ function getUsernameTexture(
++@@ -265,17 +330,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -7497,7 +7507,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +411,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +412,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -7549,7 +7559,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +495,13 @@ function getEntityMesh(
++@@ -362,24 +496,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -7581,7 +7591,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +514,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +515,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -7613,7 +7623,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +549,26 @@ export class Entities {
++@@ -402,10 +550,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -7641,7 +7651,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +620,24 @@ export class Entities {
++@@ -457,9 +621,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -7653,6 +7663,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+ +        this.worldRenderer.onReactivePlayerStateUpdated(key, () => this.applyLocalPlayerSettings(key === 'playerSkin'), false)
+ +      )
+ +      this.applyLocalPlayerSettings(true)
+++      if (this.debugMode !== 'none') this.setDebugMode(this.debugMode, this.playerEntity)
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+ +    // (its pose metadata, as the server tells it, and held items: entityPoses.ts)
+@@ -7667,7 +7678,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +655,57 @@ export class Entities {
++@@ -477,15 +657,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -7726,7 +7737,54 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -561,7 +781,11 @@ export class Entities {
++@@ -509,16 +731,39 @@ export class Entities {
++     this.worldRenderer.resourcesManager.on('assetsInventoryReady', () => this.reloadEntities())
++   }
++ 
+++  /** (Orthros) 'basic': the game's hitboxes (F3 + B, entityHitbox.ts) on every entity, the local player's model included */
++   setDebugMode(mode: string, entity: THREE.Object3D | null = null) {
++     this.debugMode = mode
++-    for (const mesh of entity ? [entity] : Object.values(this.entities)) {
++-      const boxHelper = mesh.children.find(c => c.name === 'debug')!
++-      boxHelper.visible = false
++-      if (this.debugMode === 'basic') {
++-        boxHelper.visible = true
+++    const meshes = entity ? [entity] : [...Object.values(this.entities), ...(this.playerEntity ? [this.playerEntity] : [])]
+++    for (const mesh of meshes) {
+++      let hitbox = mesh.children.find(c => c.name === 'debug')
+++      if (!hitbox && this.debugMode === 'basic') {
+++        hitbox = createEntityHitbox()
+++        mesh.add(hitbox)
++       }
++-      // todo advanced
++-    }
+++      if (!hitbox) continue
+++      hitbox.visible = this.debugMode === 'basic'
+++      if (hitbox.visible) this.syncEntityHitbox(mesh as SceneEntity)
+++    }
+++  }
+++
+++  /** The hitbox of an entity sized for it now: its pose, its view, the parent's rotation undone (each frame while shown) */
+++  private syncEntityHitbox(entity: SceneEntity) {
+++    const hitbox = entity.children.find(c => c.name === 'debug')
+++    if (!hitbox || this.debugMode !== 'basic') return
+++    // (the game draws no hitbox for an invisible entity)
+++    hitbox.visible = !entity.userData._hitboxHidden
+++    if (!hitbox.visible) return
+++    const original = (entity.userData._hitboxEntity ?? entity.originalEntity ?? {}) as SceneEntity['originalEntity']
+++    // (the local player's model turns with the camera, applyLocalThirdPersonPlayerRotation: its view line too)
+++    const look = entity === this.playerEntity ? this.worldRenderer.cameraShake.getBaseRotation() : undefined
+++    updateEntityHitbox(
+++      hitbox,
+++      original,
+++      entity,
+++      look?.yaw ?? entity.userData._lookYaw ?? original.yaw ?? 0,
+++      look?.pitch ?? entity.userData._lookPitch ?? original.pitch ?? 0
+++    )
++   }
++ 
++   setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
++@@ -561,7 +806,11 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -7739,7 +7797,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+      this.clock.update(performance.now())
+      const dt = Math.min(this.clock.getDelta(), 1 / 30)
+-@@ -585,8 +809,13 @@ export class Entities {
++@@ -585,8 +834,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -7753,7 +7811,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +828,6 @@ export class Entities {
++@@ -599,7 +853,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -7761,7 +7819,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +848,13 @@ export class Entities {
++@@ -620,7 +873,13 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -7776,7 +7834,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -665,7 +899,264 @@ export class Entities {
++@@ -665,7 +924,269 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -7784,6 +7842,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+ +    this.liveItems.tick()
+      this.applyEntityLights()
+ +    this.renderDetails()
+++    // (the hitboxes once every entity is placed and turned for this frame: each undoes its group's rotation of the frame)
+++    if (this.debugMode === 'basic') {
+++      for (const entity of Object.values(this.entities)) this.syncEntityHitbox(entity)
+++      if (this.playerEntity) this.syncEntityHitbox(this.playerEntity)
+++    }
+ +  }
+ +
+ +  /**
+@@ -8041,7 +8104,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1192,40 @@ export class Entities {
++@@ -701,41 +1222,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -8109,7 +8172,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1243,8 @@ export class Entities {
++@@ -753,7 +1273,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -8119,7 +8182,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      })
+    }
+  
+-@@ -863,13 +1354,8 @@ export class Entities {
++@@ -863,13 +1384,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -8135,7 +8198,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1375,8 @@ export class Entities {
++@@ -889,7 +1405,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -8145,7 +8208,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1420,7 @@ export class Entities {
++@@ -933,9 +1450,7 @@ export class Entities {
+        return
+      }
+  
+@@ -8156,7 +8219,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1476,23 @@ export class Entities {
++@@ -991,13 +1506,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -8182,7 +8245,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1543,8 @@ export class Entities {
++@@ -1048,6 +1573,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -8191,7 +8254,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1562,14 @@ export class Entities {
++@@ -1065,14 +1592,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -8209,7 +8272,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+        return
+      }
+  
+-@@ -1091,11 +1588,26 @@ export class Entities {
++@@ -1091,11 +1618,26 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -8240,7 +8303,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1139,6 +1651,8 @@ export class Entities {
++@@ -1139,6 +1681,8 @@ export class Entities {
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
+@@ -8249,7 +8312,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+        return {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1677,15 @@ export class Entities {
++@@ -1163,9 +1707,15 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -8266,7 +8329,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1695,15 @@ export class Entities {
++@@ -1175,12 +1725,15 @@ export class Entities {
+        }
+        result.mesh.scale.set(SCALE, SCALE, SCALE)
+  
+@@ -8283,7 +8346,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      }
+    }
+  
+-@@ -1195,7 +1718,8 @@ export class Entities {
++@@ -1195,7 +1748,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -8293,7 +8356,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1727,12 @@ export class Entities {
++@@ -1203,6 +1757,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -8306,7 +8369,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1768,14 @@ export class Entities {
++@@ -1238,8 +1798,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -8323,7 +8386,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1795,9 @@ export class Entities {
++@@ -1259,7 +1825,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -8334,7 +8397,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,30 +1830,26 @@ export class Entities {
++@@ -1292,53 +1860,51 @@ export class Entities {
+              }
+            }
+          }
+@@ -8373,7 +8436,20 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1335,10 +1869,19 @@ export class Entities {
++       this.worldRenderer.sceneOrigin.track(group)
++       group.position.set(pos.x, pos.y, pos.z)
++ 
++-      // todo use width and height instead
++-      const boxHelper = new THREE.BoxHelper(
++-        mesh,
++-        entity.type === 'hostile' ? 0xff_00_00 : entity.type === 'mob' ? 0x00_ff_00 : entity.type === 'player' ? 0x00_00_ff : 0xff_a5_00
++-      )
++-      boxHelper.name = 'debug'
+++      // (its hitbox, F3 + B: made by setDebugMode below when shown)
++       group.add(mesh)
++-      group.add(boxHelper)
++-      boxHelper.visible = false
++ 
+        e = group
+        e.name = 'entity'
+        e['realName'] = entity.name
+@@ -8394,7 +8470,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1892,35 @@ export class Entities {
++@@ -1349,16 +1915,35 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -8431,21 +8507,24 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1931,17 @@ export class Entities {
++@@ -1369,24 +1954,23 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+--    const isInvisible =
+--      ((meta0 ?? 0) as unknown as number) & 0x20 ||
+--      (this.worldRenderer.playerStateReactive.cameraSpectatingEntity === entity.id && this.worldRenderer.playerStateUtils.isSpectator())
+++    // (invisibility, flames, glowing outline, shadow: entityRenderDetails)
+++    e.userData._latest = entity
+++    this.applyEntityFlags(e, mesh!, entity, Number(meta0 ?? 0), meta.baby === true)
++     const isInvisible =
++       ((meta0 ?? 0) as unknown as number) & 0x20 ||
++       (this.worldRenderer.playerStateReactive.cameraSpectatingEntity === entity.id && this.worldRenderer.playerStateUtils.isSpectator())
+ -    for (const child of mesh!.children ?? []) {
+ -      if (child.name !== 'nametag') {
+ -        child.visible = !isInvisible
+ -      }
+ -    }
+-+    // (invisibility, flames, glowing outline, shadow: entityRenderDetails)
+-+    e.userData._latest = entity
+-+    this.applyEntityFlags(e, mesh!, entity, Number(meta0 ?? 0), meta.baby === true)
+++    // (its hitbox, F3 + B: from this entity's latest data — its pose —, none while invisible)
+++    e.userData._hitboxEntity = entity
+++    e.userData._hitboxHidden = !!isInvisible
+      // ---
+ -    // set baby size
+ -    if (meta.baby) {
+@@ -8464,7 +8543,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +1958,7 @@ export class Entities {
++@@ -1403,6 +1987,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -8472,7 +8551,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2047,9 @@ export class Entities {
++@@ -1491,7 +2076,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -8483,7 +8562,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2058,7 @@ export class Entities {
++@@ -1500,9 +2087,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -8494,7 +8573,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2072,8 @@ export class Entities {
++@@ -1516,8 +2101,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -8505,7 +8584,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +2081,12 @@ export class Entities {
++@@ -1525,10 +2110,12 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -8520,7 +8599,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +2103,9 @@ export class Entities {
++@@ -1545,6 +2132,9 @@ export class Entities {
+        }
+      }
+  
+@@ -8530,7 +8609,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2121,132 @@ export class Entities {
++@@ -1560,6 +2150,132 @@ export class Entities {
+      }
+    }
+  
+@@ -8663,7 +8742,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +2298,25 @@ export class Entities {
++@@ -1605,12 +2321,35 @@ export class Entities {
++     const e = this.entities[entity.id]
++     if (!e) return
++     this.applyEntityRenderHints(e, entity)
+++    // (where its hitbox's view line points, F3 + B: its head's yaw and pitch)
+++    const look = overrides?.rotation?.head
+++    e.userData._lookYaw = typeof look?.y === 'number' && Number.isFinite(look.y) ? look.y : entity.yaw
+++    e.userData._lookPitch = typeof look?.x === 'number' && Number.isFinite(look.x) ? look.x : entity.pitch
++     if (e.userData[HORSE_HEAD_RIG_USER_DATA_KEY]) {
++       e.userData._horseHeadPitch = typeof entity.pitch === 'number' && Number.isFinite(entity.pitch) ? entity.pitch : 0
++       const headYaw = (entity as any).headYaw
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -8689,7 +8778,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2427,67 @@ export class Entities {
++@@ -1721,29 +2460,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -8768,7 +8857,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2495,424 @@ export class Entities {
++@@ -1751,12 +2528,424 @@ export class Entities {
+      })
+    }
+  
+@@ -8807,7 +8896,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+ +        }
+ +        hasCustomName = name !== undefined && name !== null && name !== ''
+ +      }
+-+    }
++     }
+ +    e.userData._hasCustomName = hasCustomName
+ +    const component = name === undefined || name === null || name === '' ? undefined : teamFormattedName(entity.team, name)
+ +    const scoreText = isPlayer ? (entity as { belowNameDisplay?: unknown }).belowNameDisplay : undefined
+@@ -8839,7 +8928,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+ +    if (!world || !e.visible) {
+ +      tag.visible = false
+ +      return
+-     }
+++    }
+ +    const flags = Number(e.userData._flags ?? 0)
+ +    const name = latest.name
+ +    const meta = getGeneralEntitiesMetadata(latest, this.mcData)
+@@ -9198,7 +9287,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2922,8 @@ export class Entities {
++@@ -1766,7 +2955,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -9208,7 +9297,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2933,11 @@ export class Entities {
++@@ -1776,10 +2966,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -9222,7 +9311,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2953,6 @@ export class Entities {
++@@ -1795,12 +2986,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -9235,7 +9324,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +2977,9 @@ export class Entities {
++@@ -1825,7 +3010,9 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -9246,7 +9335,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      })
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1914,33 +3068,16 @@ export class Entities {
++@@ -1914,33 +3101,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -9289,7 +9378,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,11 +3125,24 @@ export class Entities {
++@@ -1988,11 +3158,24 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -9317,7 +9406,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +3155,7 @@ export class Entities {
++@@ -2005,7 +3188,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -9326,7 +9415,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +3218,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +3251,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -9365,7 +9454,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
+-@@ -2131,19 +3268,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2131,19 +3301,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+      }
+    }
+    if (armorMaterial === 'leather' && !overlay) {
+@@ -9391,7 +9480,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..9b80bbf40055becc95956da31dddb11b
+    const group = new THREE.Object3D()
+    group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+    group.add(mesh)
+-@@ -2158,3 +3292,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++@@ -2158,3 +3325,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+      }
+    }
+  }
+@@ -16097,6 +16186,132 @@ index 0000000000000000000000000000000000000000..80fee9515403b18b2ced6353453019fa
+ +    return this.parts.get(name)?.[0]?.userData.pose
+ +  }
+ +}
++diff --git a/src/three/entityHitbox.ts b/src/three/entityHitbox.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..a28aad1a727fbc6f7c96eeb9af5e780824b89b9a
++--- /dev/null
+++++ b/src/three/entityHitbox.ts
++@@ -0,0 +1,120 @@
+++import * as THREE from 'three'
+++
+++/**
+++ * (Orthros) The game's entity hitboxes (F3 + B, the debug entry entity_hitboxes; EntityRenderDispatcher's hitbox
+++ * rendering): the entity's bounding box in white, a thin red box at its eye height, a blue line two blocks long from its
+++ * eyes along its view. The bounding box is axis-aligned whatever the entity's rotation: the object is a child of the
+++ * entity's group (its position, a baby's scale) whose rotation (yaw, an item frame's pitch) is undone each frame
+++ * (syncEntityHitbox).
+++ */
+++
+++/** The entity types whose eye height is not the game's default (0.85 × height): [eye height, height] (EntityType in 26.1) */
+++const EYE_HEIGHTS: Record<string, [number, number]> = {
+++  acacia_boat: [0.5625, 0.5625], acacia_chest_boat: [0.5625, 0.5625], allay: [0.36, 0.6], armadillo: [0.26, 0.65],
+++  armor_stand: [1.7775, 1.975], arrow: [0.13, 0.5], axolotl: [0.2751, 0.42], bamboo_chest_raft: [0.5625, 0.5625],
+++  bamboo_raft: [0.5625, 0.5625], bat: [0.45, 0.9], bee: [0.3, 0.6], birch_boat: [0.5625, 0.5625],
+++  birch_chest_boat: [0.5625, 0.5625], bogged: [1.74, 1.99], breeze: [1.3452, 1.77], breeze_wind_charge: [0, 0.3125],
+++  camel: [2.275, 2.375], camel_husk: [2.275, 2.375], cat: [0.35, 0.7], cave_spider: [0.45, 0.5],
+++  cherry_boat: [0.5625, 0.5625], cherry_chest_boat: [0.5625, 0.5625], chicken: [0.644, 0.7], cod: [0.195, 0.3],
+++  copper_golem: [0.8125, 0.98], cow: [1.3, 1.4], creaking: [2.3, 2.7], dark_oak_boat: [0.5625, 0.5625],
+++  dark_oak_chest_boat: [0.5625, 0.5625], dolphin: [0.3, 0.6], donkey: [1.425, 1.5], drowned: [1.74, 1.95],
+++  elder_guardian: [0.99875, 1.9975], enderman: [2.55, 2.9], endermite: [0.13, 0.3], fox: [0.4, 0.7], ghast: [2.6, 4],
+++  giant: [10.44, 12], glow_item_frame: [0, 0.5], glow_squid: [0.4, 0.8], guardian: [0.425, 0.85],
+++  happy_ghast: [2.6, 4], horse: [1.52, 1.6], husk: [1.74, 1.95], item_frame: [0, 0.5], jungle_boat: [0.5625, 0.5625],
+++  jungle_chest_boat: [0.5625, 0.5625], leash_knot: [0.0625, 0.5], llama: [1.7765, 1.87], magma_cube: [0.325, 0.52],
+++  mangrove_boat: [0.5625, 0.5625], mangrove_chest_boat: [0.5625, 0.5625], mannequin: [1.62, 1.8],
+++  mooshroom: [1.3, 1.4], mule: [1.52, 1.6], nautilus: [0.2751, 0.95], oak_boat: [0.5625, 0.5625],
+++  oak_chest_boat: [0.5625, 0.5625], pale_oak_boat: [0.5625, 0.5625], pale_oak_chest_boat: [0.5625, 0.5625],
+++  parched: [1.74, 1.99], parrot: [0.54, 0.9], phantom: [0.175, 0.5], piglin: [1.79, 1.95],
+++  piglin_brute: [1.79, 1.95], player: [1.62, 1.8], pufferfish: [0.455, 0.7], rabbit: [0.59, 0.6],
+++  salmon: [0.26, 0.4], sheep: [1.235, 1.3], shulker: [0.5, 1], silverfish: [0.13, 0.3], skeleton: [1.74, 1.99],
+++  skeleton_horse: [1.52, 1.6], slime: [0.325, 0.52], sniffer: [1.05, 1.75], snow_golem: [1.7, 1.9],
+++  spectral_arrow: [0.13, 0.5], spider: [0.65, 0.9], spruce_boat: [0.5625, 0.5625],
+++  spruce_chest_boat: [0.5625, 0.5625], squid: [0.4, 0.8], stray: [1.74, 1.99], tadpole: [0.195, 0.3],
+++  tnt: [0.15, 0.98], trader_llama: [1.7765, 1.87], trident: [0.13, 0.5], tropical_fish: [0.26, 0.4],
+++  vex: [0.51875, 0.8], villager: [1.62, 1.95], wandering_trader: [1.62, 1.95], wind_charge: [0, 0.3125],
+++  witch: [1.62, 1.95], wither_skeleton: [2.1, 2.4], wolf: [0.68, 0.85], zombie: [1.74, 1.95],
+++  zombie_horse: [1.52, 1.6], zombie_nautilus: [0.2751, 0.95], zombie_villager: [1.74, 1.95],
+++  zombified_piglin: [1.79, 1.95]
+++}
+++
+++/** A player's size and eye height in its pose (Player.POSES): [width, height, eye height], by the metadata's pose */
+++const PLAYER_POSES: Record<number, [number, number, number]> = {
+++  // fall flying, swimming, spin attack
+++  1: [0.6, 0.6, 0.4], 3: [0.6, 0.6, 0.4], 4: [0.6, 0.6, 0.4],
+++  // sleeping
+++  2: [0.2, 0.2, 0.2],
+++  // crouching
+++  5: [0.6, 1.5, 1.27],
+++  // dying
+++  7: [0.2, 0.2, 1.62]
+++}
+++
+++type HitboxEntity = { name?: string; width?: number; height?: number; metadata?: any }
+++
+++const poseOf = (entity: HitboxEntity): number | undefined => {
+++  const meta = entity.metadata
+++  // (the pose is entry 6 of every entity's metadata since 1.14)
+++  const value = Array.isArray(meta) ? meta[6] : meta?.[6]
+++  return typeof value === 'number' ? value : undefined
+++}
+++
+++/** The box's size and eye height of an entity as the game's EntityDimensions give them */
+++export const entityHitboxDimensions = (entity: HitboxEntity): { width: number; height: number; eyeHeight: number } => {
+++  const isPlayer = entity.name === 'player' || entity.name === 'mannequin'
+++  const posed = isPlayer ? PLAYER_POSES[poseOf(entity) ?? 0] : undefined
+++  if (posed) return { width: posed[0], height: posed[1], eyeHeight: posed[2] }
+++  const width = Number.isFinite(entity.width) ? entity.width! : isPlayer ? 0.6 : 0
+++  const height = Number.isFinite(entity.height) ? entity.height! : isPlayer ? 1.8 : 0
+++  const known = EYE_HEIGHTS[entity.name ?? '']
+++  // (a known type's eye height follows its height when that changes: a slime's size)
+++  const eyeHeight = known ? (known[1] > 0 ? known[0] * height / known[1] : known[0]) : height * 0.85
+++  return { width, height, eyeHeight }
+++}
+++
+++const lineMaterial = (color: number) => {
+++  const material = new THREE.LineBasicMaterial({ color, toneMapped: false })
+++  // (drawn as they are whatever the light: entityLightController leaves such materials alone)
+++  material.userData.entityLightFullbright = true
+++  return material
+++}
+++
+++const boxEdges = () => new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0))
+++
+++/** The hitbox object of an entity (named 'debug'), hidden; its parts sized by updateEntityHitbox */
+++export const createEntityHitbox = (): THREE.Group => {
+++  const group = new THREE.Group()
+++  group.name = 'debug'
+++  const box = new THREE.LineSegments(boxEdges(), lineMaterial(0xff_ff_ff))
+++  box.name = 'box'
+++  const eye = new THREE.LineSegments(boxEdges(), lineMaterial(0xff_00_00))
+++  eye.name = 'eye'
+++  const lookGeometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1)])
+++  const look = new THREE.Line(lookGeometry, lineMaterial(0x00_00_ff))
+++  look.name = 'look'
+++  group.add(box, eye, look)
+++  group.visible = false
+++  return group
+++}
+++
+++const lookDirection = new THREE.Vector3()
+++const lineAxis = new THREE.Vector3(0, 0, 1)
+++const parentRotation = new THREE.Quaternion()
+++
+++/**
+++ * Sizes the hitbox for the entity and points its view line (mineflayer's angles: yaw 0 looks to -Z, pitch up positive),
+++ * and undoes the parent's rotation so that the box stays aligned with the world's axes.
+++ */
+++export const updateEntityHitbox = (hitbox: THREE.Object3D, entity: HitboxEntity, parent: THREE.Object3D, lookYaw: number, lookPitch: number) => {
+++  const { width, height, eyeHeight } = entityHitboxDimensions(entity)
+++  hitbox.quaternion.copy(parentRotation.copy(parent.quaternion).invert())
+++  const [box, eye, look] = hitbox.children
+++  box.scale.set(width || 0.001, height || 0.001, width || 0.001)
+++  // (the game's eye box: 0.02 high around the eye height, the bounding box's width)
+++  eye.scale.set(width || 0.001, 0.02, width || 0.001)
+++  eye.position.set(0, eyeHeight - 0.01, 0)
+++  look.position.set(0, eyeHeight, 0)
+++  lookDirection.set(-Math.sin(lookYaw) * Math.cos(lookPitch), Math.sin(lookPitch), -Math.cos(lookYaw) * Math.cos(lookPitch))
+++  look.quaternion.setFromUnitVectors(lineAxis, lookDirection.normalize())
+++  look.scale.set(1, 1, 2)
+++}
+ diff --git a/src/three/entityOutline.ts b/src/three/entityOutline.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..0f15a69931fa9c6079e76db52c99ac012562f4ce
+@@ -24406,7 +24621,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e6093146e 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0e2bf0f80 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -9,6 +9,7 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
+@@ -24530,7 +24745,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -657,6 +682,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -627,6 +652,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.onReactiveConfigUpdated('showChunkBorders', value => {
++       this.updateShowChunksBorder(value)
++     })
+++    // (Orthros) the game's entity hitboxes, F3 + B
+++    this.onReactiveConfigUpdated('showHitboxes', value => {
+++      this.entities.setDebugMode(value ? 'basic' : 'none')
+++    })
++     this.onReactiveConfigUpdated('defaultSkybox', value => {
++       this.skyboxRenderer.updateDefaultSkybox(value)
++     })
++@@ -657,6 +686,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -24540,7 +24766,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +762,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +766,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -24553,7 +24779,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +851,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +855,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -24562,7 +24788,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +860,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +864,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -24638,7 +24864,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1536,27 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1540,27 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -24667,7 +24893,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1619,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1623,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -24675,7 +24901,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1633,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1637,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -24714,7 +24940,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,11 +1728,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1732,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -24729,7 +24955,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ef3b14355721a975332fa8157f98288e
+      }
+      return info
+    }
+-@@ -1798,11 +1903,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1798,11 +1907,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.disposeModules()
+      this.blockEffects.dispose()
+      this.postProcessing.dispose()
+diff --git a/src/cameraRotationControls.ts b/src/cameraRotationControls.ts
+index 7e1f15f..98ee025 100644
+--- a/src/cameraRotationControls.ts
++++ b/src/cameraRotationControls.ts
+@@ -9,6 +9,7 @@ import { updateMotion, initMotionTracking } from './react/uiMotion'
+ import { NON_MOUSE_LOOK_SCALE, sensitivityRadiansPerCount } from './vanillaInput'
+ import { isScopingFirstPerson } from './spyglassScope'
+ import { cinematicLook } from './cinematicCamera'
++import { handlePointerLockLoss } from './debugScreen'
+ 
+ export type CameraMoveEvent = {
+   movementX: number
+@@ -91,9 +92,11 @@ export const onControInit = () => {
+   })
+ }
+ 
+-function pointerLockChangeCallback () {
++function pointerLockChangeCallback (e?: Event) {
+   if (appViewer.rendererState.preventEscapeMenu) return
+   if (!pointerLock.hasPointerLock && activeModalStack.length === 0 && miscUiState.gameLoaded) {
++    // (F3 + Esc, Pause on Lost Focus: debugScreen.ts)
++    if (handlePointerLockLoss(e)) return
+     showModal({ reactType: 'pause-screen' })
+   }
+ }
+diff --git a/src/controls.ts b/src/controls.ts
+index 5e4cde6..9275974 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -25,7 +25,7 @@ import { showOptionsModal } from './react/SelectOption'
+ import widgets from './react/widgets'
+ import { pickBlock, pickKeyIncludeData } from './mineflayer/pickBlock'
+ import { gamepadUiCursorState } from './react/GamepadUiCursor'
+-import { completeResourcepackPackInstall, copyServerResourcePackToRegular, resourcePackState } from './resourcePack'
++import { completeResourcepackPackInstall, copyServerResourcePackToRegular, resourcepackReload, resourcePackState } from './resourcePack'
+ import { showNotification } from './react/NotificationProvider'
+ import { lastConnectOptions } from './appStatus'
+ import { onCameraMove, onControInit } from './cameraRotationControls'
+@@ -46,7 +46,11 @@ import { openRecipeEditor } from './core/recipeChannels'
+ import { displayClientChat } from './botUtils'
+ import { closeAdvancementsScreenByKey, openAdvancementsScreen } from './advancements'
+ import { dropEmptyKeys, migrateMouseBindings } from './keyMappings'
+-import { debugComboLabel, debugComboMatches, debugModifierDown, installMouseBindings, isUngrabbedMousePress, registerVanillaKeyActions } from './vanillaKeys'
++import { debugComboLabel, debugComboMatches, installMouseBindings, isUngrabbedMousePress, registerVanillaKeyActions } from './vanillaKeys'
++import {
++  closeGameModeSwitcher, copyLocation, copyRecreateCommand, debugFeedback, debugKeys, debugScreenHooks, debugScreenState, hasGameModePermission,
++  nextSwitcherMode, openGameModeSwitcher, requestGameMode, showOnlyReducedInfo, toggleDebugEntry, toggleSpectator
++} from './debugScreen'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
+ // (Orthros) a key bound beside the mouse's buttons when they were not bindings stays beside them; an empty key an older
+@@ -126,10 +130,18 @@ export const contro = new ControMax({
+     debug: {
+       modifier: ['F3'],
+       reloadChunk: ['KeyA'],
++      showHitboxes: ['KeyB'],
++      copyLocation: ['KeyC'],
++      clearChat: ['KeyD'],
+       showChunkBorders: ['KeyG'],
+       showAdvancedTooltips: ['KeyH'],
++      copyRecreateCommand: ['KeyI'],
++      spectate: ['KeyN'],
++      focusPause: ['KeyP'],
+       reloadResourcePacks: ['KeyT'],
++      dumpVersion: ['KeyV'],
+       switchGameMode: ['F4'],
++      debugOptions: ['F6'],
+     },
+     ui: {
+       toggleFullscreen: ['F11', undefined, { preventDefault: true }],
+@@ -371,6 +383,10 @@ const boundKeys = (command: Command): readonly string[] => {
+   return contro.userConfig?.[group]?.[name]?.keys ?? contro.inputSchema.commands[group]?.[name]?.keys ?? []
+ }
+ 
++/** The debug overlay's key is the debug modifier's (F3, by default): KeyboardHandler.keyPress then toggles the overlay at the
++ *  modifier's release, unless a debug key was used meanwhile */
++const overlayOnModifierKey = () => boundKeys('general.debugOverlay')[0] === boundKeys('debug.modifier')[0]
++
+ const modifierHeld = (e: KeyboardEvent, modifier: string) => ({ Control: e.ctrlKey, Shift: e.shiftKey, Alt: e.altKey, Meta: e.metaKey })[modifier] ?? false
+ 
+ /** Whether a key event is one of `keys`: a key's code (sided or not, as contro-max: Control for ControlLeft), or a
+@@ -656,9 +672,9 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+         gameAdditionalState.isZooming = pressed
+         break
+       case 'general.debugOverlay':
+-        if (pressed) {
+-          miscUiState.showDebugHud = !miscUiState.showDebugHud
+-        }
++        // (on a key of its own — not the debug modifier's, Options > Controls > Key Binds —: the overlay toggles at its press;
++        // on the modifier's key, as by default, when the modifier is let go of: 'debug.modifier' below — KeyboardHandler.keyPress)
++        if (pressed && !overlayOnModifierKey()) miscUiState.showDebugHud = !miscUiState.showDebugHud
+         break
+       case 'general.debugOverlayHelpMenu':
+         if (pressed) {
+@@ -717,6 +733,22 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+         // These are handled elsewhere
+         break
+     }
++  } else if (command === 'debug.modifier') {
++    // (the game's debug modifier, held: the debug keys; let go of: the overlay toggles — when it is on the overlay's key, as
++    // by default —, unless a debug key was used meanwhile; with the game mode switcher open, its mode is applied then —
++    // KeyboardHandler.keyPress, debugScreen.ts)
++    // (a press a screen took — contro-max's trigger is not run under one — toggles nothing at its release)
++    if (pressed) {
++      debugKeys.modifierDown = true
++      debugKeys.comboUsed = false
++    } else if (debugKeys.modifierDown) {
++      debugKeys.modifierDown = false
++      if (debugScreenState.switcher) {
++        closeGameModeSwitcher(true)
++      } else if (!debugKeys.comboUsed && overlayOnModifierKey()) {
++        miscUiState.showDebugHud = !miscUiState.showDebugHud
++      }
++    }
+   }
+ }
+ 
+@@ -948,40 +980,71 @@ contro.on('release', ({ command }) => {
+ 
+ // hard-coded keybindings
+ 
++/** F3 + A (and the reload a setting needs): the chunks meshed again */
++const reloadAllChunks = () => {
++  const wv = appViewer.worldView
++  if (!wv) return
++  void wv.reloadColumnGeometry()
++  // for (const child of viewer.scene.children) {
++  //   if (child.name === 'chunk') { // should not happen
++  //     viewer.scene.remove(child)
++  //     console.warn('forcefully removed chunk from scene')
++  //   }
++  // }
++  if (localServer) {
++    //@ts-expect-error not sure why it is private... maybe revisit api?
++    localServer.players[0].world.columns = {}
++  }
++  void reloadChunks()
++  if (appViewer.backend?.backendMethods && typeof appViewer.backend.backendMethods.reloadWorld === 'function') {
++    appViewer.backend.backendMethods.reloadWorld()
++  }
++}
++
++/** F3 + B, F3 + G: a debug drawing's entry toggled, said in the chat; not taken with reduced debug info (the key goes on) */
++const toggleDebugDrawing = (entry: string, onKey: string, offKey: string) => {
++  if (showOnlyReducedInfo()) return false
++  debugFeedback(toggleDebugEntry(entry) ? onKey : offKey)
++}
++
++/**
++ * The game's debug keys (F3 + key: KeyboardHandler.handleDebugKeys, 26.1's default bindings), then the client's own tools
++ * (no key: the F3 long press menu). An action returning false did not take the key: it reaches the game. The game's keys
++ * without an equivalent here (L profiling, S texture dump, 1-4 charts) are taken and do nothing, as they never reach the
++ * game there either.
++ */
+ export const f3Keybinds: Array<{
+   key?: string,
+-  action: () => void | Promise<void>,
+-  mobileTitle: string
++  action: (e?: KeyboardEvent) => void | boolean | Promise<void>,
++  mobileTitle?: string
+   enabled?: () => boolean
+ }> = [
+   {
+     key: 'KeyA',
+     action () {
+-      const wv = appViewer.worldView
+-      if (!wv) return
+-      void wv.reloadColumnGeometry()
+-      // for (const child of viewer.scene.children) {
+-      //   if (child.name === 'chunk') { // should not happen
+-      //     viewer.scene.remove(child)
+-      //     console.warn('forcefully removed chunk from scene')
+-      //   }
+-      // }
+-      if (localServer) {
+-        //@ts-expect-error not sure why it is private... maybe revisit api?
+-        localServer.players[0].world.columns = {}
+-      }
+-      void reloadChunks()
+-      if (appViewer.backend?.backendMethods && typeof appViewer.backend.backendMethods.reloadWorld === 'function') {
+-        appViewer.backend.backendMethods.reloadWorld()
+-      }
++      reloadAllChunks()
++      debugFeedback('debug.reload_chunks.message')
+     },
+     mobileTitle: 'Reload chunks',
+   },
+   {
+-    key: 'KeyG',
++    key: 'KeyB',
++    action: () => toggleDebugDrawing('entity_hitboxes', 'debug.show_hitboxes.on', 'debug.show_hitboxes.off'),
++    mobileTitle: 'Toggle hitboxes',
++  },
++  {
++    key: 'KeyC',
++    action: () => copyLocation(),
++  },
++  {
++    key: 'KeyD',
+     action () {
+-      options.showChunkBorders = !options.showChunkBorders
++      debugScreenState.chatCleared++
+     },
++  },
++  {
++    key: 'KeyG',
++    action: () => toggleDebugDrawing('chunk_borders', 'debug.chunk_boundaries.on', 'debug.chunk_boundaries.off'),
+     mobileTitle: 'Toggle chunk borders',
+   },
+   {
+@@ -989,17 +1052,84 @@ export const f3Keybinds: Array<{
+     key: 'KeyH',
+     action () {
+       options.advancedItemTooltips = !options.advancedItemTooltips
+-      displayClientChat({
+-        text: '',
+-        extra: [
+-          { translate: 'debug.prefix', color: 'yellow', bold: true },
+-          { text: ' ' },
+-          { translate: options.advancedItemTooltips ? 'debug.advanced_tooltips.on' : 'debug.advanced_tooltips.off' },
+-        ],
+-      })
++      debugFeedback(options.advancedItemTooltips ? 'debug.advanced_tooltips.on' : 'debug.advanced_tooltips.off')
+     },
+     mobileTitle: 'Advanced Tooltips',
+   },
++  {
++    // (the targeted block or entity as a command; Shift: the client's data rather than the server's)
++    key: 'KeyI',
++    action (e) {
++      copyRecreateCommand(!!e?.shiftKey)
++    },
++  },
++  {
++    key: 'KeyN',
++    action: () => toggleSpectator(),
++    mobileTitle: 'Toggle Spectator',
++  },
++  {
++    key: 'KeyP',
++    action () {
++      options.pauseOnLostFocus = !options.pauseOnLostFocus
++      debugFeedback(options.pauseOnLostFocus ? 'debug.pause_focus.on' : 'debug.pause_focus.off')
++    },
++  },
++  {
++    key: 'KeyT',
++    action () {
++      debugFeedback('debug.reload_resourcepacks.message')
++      void resourcepackReload().catch(err => console.warn('reloading the resource packs failed', err))
++    },
++    mobileTitle: 'Reload Textures'
++  },
++  {
++    // (the game's version, as the /version command prints it: what this client knows of it)
++    key: 'KeyV',
++    action () {
++      debugFeedback('debug.version.header')
++      const protocol = bot.registry.version?.version ?? bot.protocolVersion
++      for (const line of [
++        { translate: 'commands.version.id', with: [bot.version] },
++        { translate: 'commands.version.name', with: [bot.version] },
++        { translate: 'commands.version.series', with: ['main'] },
++        { translate: 'commands.version.protocol', with: [String(protocol), `0x${Number(protocol).toString(16)}`] },
++        { translate: bot.registry.version?.releaseType === 'snapshot' ? 'commands.version.stable.no' : 'commands.version.stable.yes' },
++      ]) displayClientChat(line)
++    },
++  },
++  ...['KeyL', 'KeyS', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].map(key => ({ key, action () {} })),
++  {
++    // (the game mode switcher: opens, then each press selects the next mode; F3's release applies it)
++    key: 'F4',
++    action () {
++      if (activeModalStack.length) return false
++      openGameModeSwitcher()
++    },
++  },
++  {
++    key: 'F6',
++    action () {
++      if (activeModalStack.at(-1)?.reactType === 'debug-options') {
++        hideModal({ reactType: 'debug-options' })
++      } else {
++        document.exitPointerLock?.()
++        showModal({ reactType: 'debug-options' })
++      }
++    },
++    mobileTitle: 'Debug Options',
++  },
++  {
++    // (a touch screen has no F3 to hold for the switcher: the next mode at once, with the game's permission check)
++    action () {
++      if (!hasGameModePermission()) {
++        debugFeedback('debug.gamemodes.error')
++        return
++      }
++      requestGameMode(nextSwitcherMode(bot.game.gameMode))
++    },
++    mobileTitle: 'Cycle Game Mode'
++  },
+   {
+     action () {
+       showModal({ reactType: 'chunks-debug' })
+@@ -1019,7 +1149,6 @@ export const f3Keybinds: Array<{
+     mobileTitle: 'Renderer Debug Menu',
+   },
+   {
+-    key: 'KeyY',
+     async action () {
+       // waypoints
+       const widgetNames = widgets.map(widget => widget.name)
+@@ -1030,53 +1159,6 @@ export const f3Keybinds: Array<{
+     mobileTitle: 'Open Widget'
+   },
+   {
+-    key: 'KeyT',
+-    async action () {
+-      // TODO!
+-      if (resourcePackState.resourcePackInstalled || gameAdditionalState.usingServerResourcePack) {
+-        showNotification('Reloading textures...')
+-        await completeResourcepackPackInstall('default', 'default', gameAdditionalState.usingServerResourcePack, createNotificationProgressReporter())
+-      }
+-    },
+-    mobileTitle: 'Reload Textures'
+-  },
+-  {
+-    key: 'F4',
+-    async action () {
+-      let nextGameMode: GameMode
+-      switch (bot.game.gameMode) {
+-        case 'creative': {
+-          nextGameMode = 'survival'
+-
+-          break
+-        }
+-        case 'survival': {
+-          nextGameMode = 'adventure'
+-
+-          break
+-        }
+-        case 'adventure': {
+-          nextGameMode = 'spectator'
+-
+-          break
+-        }
+-        case 'spectator': {
+-          nextGameMode = 'creative'
+-
+-          break
+-        }
+-      // No default
+-      }
+-      if (lastConnectOptions.value?.worldStateFileContents) {
+-        switchGameMode(nextGameMode)
+-      } else {
+-        bot.chat(`/gamemode ${nextGameMode}`)
+-      }
+-    },
+-    mobileTitle: 'Cycle Game Mode'
+-  },
+-  {
+-    key: 'KeyP',
+     async action () {
+       const { uuid, ping: playerPing, username } = bot.player
+       const proxyPing = await bot['pingProxy']()
+@@ -1094,26 +1176,40 @@ export const f3Keybinds: Array<{
+   }
+ ]
+ 
+-export const reloadChunksAction = () => {
+-  const action = f3Keybinds.find(f3Keybind => f3Keybind.key === 'KeyA')
+-  void action!.action()
+-}
++export const reloadChunksAction = reloadAllChunks
++
++debugScreenHooks.replayGameMode = mode => switchGameMode(mode)
+ 
++// (a key pressed while the debug modifier is held: the game's debug key it is, taken from the game — the overlay then
++// stays as it is when F3 is released —; any other key goes to the game as usual, and the overlay toggles on release)
+ document.addEventListener('keydown', (e) => {
+-  if (!isGameActive(false)) return
+-  // (Orthros) the game's Debug Modifier Key and debug keys, the player's own (vanillaKeys.ts)
+-  if (debugModifierDown(contro)) {
+-    const keybind = f3Keybinds.find((v) => v.key && debugComboMatches(contro, v.key, e))
+-    if (keybind && (keybind.enabled?.() ?? true)) {
+-      e.preventDefault() // F4 etc. have browser defaults (e.g. F4 focuses URL bar)
+-      void keybind.action()
+-      e.stopPropagation()
+-    }
+-  }
++  // (Orthros) the game's Debug Modifier Key and debug keys, the player's own (vanillaKeys.ts; debugKeys.modifierDown follows
++  // the modifier's binding: 'debug.modifier')
++  if (!isGameActive(false) || !debugKeys.modifierDown || isTextField(e) || eventMatchesKeys(e, [...boundKeys('general.debugOverlay'), ...boundKeys('debug.modifier')])) return
++  const keybind = f3Keybinds.find((v) => v.key && debugComboMatches(contro, v.key, e) && (v.enabled?.() ?? true))
++  if (!keybind) return
++  // (a held key's repeats: taken, not run again)
++  if (!e.repeat && keybind.action(e) === false) return
++  debugKeys.comboUsed = true
++  e.preventDefault() // F4 etc. have browser defaults (e.g. F4 focuses URL bar)
++  e.stopPropagation()
+ }, {
+   capture: true,
+ })
+ 
++// (the window losing focus while F3 is held: the switcher closes without a change, its release may never come — contro-max
++// lets go of held keys only when the page is hidden —: the modifier is let go of, as used (no toggle), and the key
++// released in contro-max, so that its next press is seen and no key is taken as a debug key meanwhile)
++window.addEventListener('blur', () => {
++  if (debugScreenState.switcher) closeGameModeSwitcher(false)
++  if (!debugKeys.modifierDown) return
++  debugKeys.comboUsed = true
++  debugKeys.modifierDown = false
++  for (const key of [...boundKeys('debug.modifier'), ...boundKeys('general.debugOverlay')]) {
++    if (key) contro.pressedKeyOrButtonChanged({ code: key.slice(key.lastIndexOf('+') + 1) as any }, false)
++  }
++})
++
+ const isFlying = () => (bot as any).physicsEngineCtx?.state?.flying ?? false
+ 
+ const startFlying = (sendAbilities = true) => {
+@@ -1324,6 +1420,8 @@ export function updateBinds (commands: any) {
+ }
+ 
+ export const onF3LongPress = async () => {
++  // (a long press is no tap: the debug overlay stays as it is)
++  debugKeys.comboUsed = true
+   const actions = f3Keybinds.filter(f3Keybind => {
+     return f3Keybind.mobileTitle && (f3Keybind.enabled?.() ?? true)
+   })
+diff --git a/src/core/perfStats/index.ts b/src/core/perfStats/index.ts
+index 86a2e84..c958c80 100644
+--- a/src/core/perfStats/index.ts
++++ b/src/core/perfStats/index.ts
+@@ -129,7 +129,7 @@ export const readSettings = (): Record<string, string | number | boolean> => {
+ 
+ export const currentPhase = (): Phase => {
+   if (document.visibilityState === 'hidden') return 0
+-  if (activeModalStack.some(modal => modal.reactType === 'pause-screen' || modal.reactType === 'empty')) return 0
++  if (activeModalStack.some(modal => modal.reactType === 'pause-screen' || modal.reactType === 'paused-without-menu' || modal.reactType === 'empty')) return 0
+   const worldState = appViewer?.rendererState?.world
+   if (!worldState || !bot?.entity) return 0
+   return worldState.allChunksLoaded ? 2 : 1
+diff --git a/src/debugScreen.ts b/src/debugScreen.ts
+new file mode 100644
+index 0000000..e425431
+--- /dev/null
++++ b/src/debugScreen.ts
+@@ -0,0 +1,463 @@
++// (Orthros) The game's debug screen and its keys (F3), as Minecraft: Java Edition 26.1 has them: which debug entries show
++// (the Default and Performance profiles, the player's own choices — F3 + F6 —, kept as the game keeps
++// debug-profile.json), reduced debug info (the server's login flag and entity statuses 22/23, the Reduced Debug Info
++// option), the player's permission level (entity statuses 24-28), the previous game mode (F3 + N, F3 + F4), the
++// [Debug]: lines in the chat, the commands F3 + C and F3 + I copy, pause on lost focus (F3 + P) and pause without menu
++// (F3 + Esc). controls.ts runs the keys, react/DebugOverlay.tsx draws the screen (debugScreenEntries.ts).
++
++import { proxy, useSnapshot } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import type { GameMode } from 'mineflayer'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { options } from './optionsStorage'
++import { activeModalStack, miscUiState, showModal } from './globalState'
++import { displayClientChat } from './botUtils'
++import { lastConnectOptions } from './appStatus'
++import {
++  DEBUG_ENTRIES, DEBUG_PROFILES, type DebugEntryStatus, type DebugProfile, fixed, namespaced, serializeBlockState, toGameRotation, toSnbt, toggledStatus
++} from './debugScreenFormat'
++
++const GAME_MODES: GameMode[] = ['survival', 'creative', 'adventure', 'spectator']
++
++/** A game mode from a packet: its name, or its id (-1 / 255: none) */
++export const gameModeOf = (value: unknown): GameMode | null => {
++  if (typeof value === 'string') return (GAME_MODES as string[]).includes(value) ? value as GameMode : null
++  if (typeof value === 'number') return GAME_MODES[value] ?? null
++  return null
++}
++
++export const debugScreenState = proxy<{
++  serverReducedDebugInfo: boolean, permissionLevel: number, previousGameMode: GameMode | null, switcher: GameMode | null, chatCleared: number
++}>({
++  /** reduced debug info as the server sets it: the login's flag, then entity statuses 22 (on) and 23 (off) */
++  serverReducedDebugInfo: false,
++  /** the player's permission level (entity statuses 24-28): 2 lets the game mode be changed */
++  permissionLevel: 0,
++  /** MultiPlayerGameMode's previous mode: F3 + N goes back to it, the switcher starts on it */
++  previousGameMode: null as GameMode | null,
++  /** the game mode switcher (F3 + F4) while it is open: the mode it selects */
++  switcher: null as GameMode | null,
++  /** bumped by F3 + D: the chat clears its messages (ChatComponent.clearMessages(false): the sent history is kept) */
++  chatCleared: 0,
++})
++
++/** The network and server figures of the tps entry (not reactive: read by the overlay as it draws) */
++export const debugNetStats = {
++  sent: 0,
++  received: 0,
++  /** Connection.getAverageSentPackets / getAverageReceivedPackets: lerp(0.75) each second */
++  averageSent: 0,
++  averageReceived: 0,
++  tickRate: 20,
++  frozen: false,
++  stepping: false,
++  /** the single player server's smoothed tick time (IntegratedServer.getCurrentSmoothedTickTime), ms */
++  localTickMs: 0,
++  simulationDistance: 0,
++}
++
++/** The tags the server sent (the tags packet, configuration and play): registry -> entry id -> tag names */
++const tagsByRegistry = new Map<string, Map<number, string[]>>()
++
++export const tagsOf = (registry: string, id: number | undefined): string[] => (id === undefined ? [] : tagsByRegistry.get(registry)?.get(id) ?? [])
++
++const storeTags = (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
++  for (const { tagType, tags } of packet.tags ?? []) {
++    const byId = new Map<number, string[]>()
++    for (const { tagName, entries } of tags) {
++      for (const id of entries) {
++        if (!byId.has(id)) byId.set(id, [])
++        byId.get(id)!.push(namespaced(tagName))
++      }
++    }
++    for (const names of byId.values()) names.sort()
++    tagsByRegistry.set(namespaced(tagType), byId)
++  }
++}
++
++// ----- the debug keys' state (controls.ts) -----
++
++export const debugKeys = {
++  /** the debug modifier (F3, or the key the player bound to it: controls.ts 'debug.modifier') is held */
++  modifierDown: false,
++  /** a debug key was handled while it was held: its release does not toggle the overlay (usedDebugKeyAsModifier) */
++  comboUsed: false,
++}
++
++// ----- entries and their statuses -----
++
++/** The statuses in force: the profile's, else the player's own */
++export const debugEntryStatuses = (): Record<string, DebugEntryStatus> => {
++  const profile = options.debugProfile as DebugProfile | null
++  if (profile) return DEBUG_PROFILES[profile] ?? DEBUG_PROFILES.default
++  return options.debugEntries ?? {}
++}
++
++export const getDebugEntryStatus = (id: string): DebugEntryStatus => debugEntryStatuses()[id] ?? 'never'
++
++/** DebugScreenEntryList.setStatus: the player's own statuses from then on (no profile) */
++export const setDebugEntryStatus = (id: string, status: DebugEntryStatus) => {
++  options.debugEntries = { ...debugEntryStatuses(), [id]: status }
++  options.debugProfile = null
++}
++
++export const loadDebugProfile = (profile: DebugProfile) => {
++  options.debugProfile = profile
++  options.debugEntries = {}
++}
++
++/** Minecraft.showOnlyReducedInfo: the server's reduced debug info or the player's option */
++export const showOnlyReducedInfo = () => !!options.reducedDebugInfo || debugScreenState.serverReducedDebugInfo
++
++export const isDebugEntryAllowed = (id: string) => !showOnlyReducedInfo() || !!DEBUG_ENTRIES[id]?.allowedInReducedInfo
++
++/** DebugScreenEntryList.isCurrentlyEnabled: always on, or in the overlay while it is open; and allowed */
++export const isDebugEntryShown = (id: string, overlayVisible = miscUiState.showDebugHud) => {
++  const status = getDebugEntryStatus(id)
++  if (status !== 'alwaysOn' && !(overlayVisible && status === 'inOverlay')) return false
++  return isDebugEntryAllowed(id)
++}
++
++/** (React) what decides the shown entries, watched: the profile, the player's statuses, reduced debug info */
++export const useDebugEntriesState = () => {
++  const { debugProfile, debugEntries, reducedDebugInfo } = useSnapshot(options)
++  const { serverReducedDebugInfo } = useSnapshot(debugScreenState)
++  return { debugProfile, debugEntries, reducedDebugInfo, serverReducedDebugInfo }
++}
++
++/** DebugScreenEntryList.toggleStatus (F3 + B, F3 + G): whether the entry is shown after */
++export const toggleDebugEntry = (id: string) => {
++  const [status, shown] = toggledStatus(debugEntryStatuses()[id], miscUiState.showDebugHud)
++  setDebugEntryStatus(id, status)
++  return shown
++}
++
++// ----- the [Debug]: lines in the chat -----
++
++/** KeyboardHandler.debugFeedbackTranslated: "[Debug]:" in bold yellow (red for a warning), the game's text after it */
++export const debugFeedback = (key: string, args?: unknown[], color: 'yellow' | 'red' = 'yellow') => {
++  displayClientChat({
++    text: '',
++    extra: [
++      { translate: 'debug.prefix', color, bold: true },
++      { text: ' ' },
++      args ? { translate: key, with: args } : { translate: key },
++    ],
++  })
++}
++
++// ----- permissions and game modes -----
++
++const isLocalSquid = () => miscUiState.singleplayer && !!(globalThis as any).localServer
++
++/** GameModeCommand.PERMISSION_CHECK: game master (level 2); single player in the browser: the server's op flag */
++export const hasGameModePermission = () => {
++  if (isLocalSquid()) return (globalThis as any).localServer?.players?.[0]?.op ?? true
++  return debugScreenState.permissionLevel >= 2
++}
++
++/** A replay's own game mode switch (packetsReplay, set by controls.ts) */
++export const debugScreenHooks = { replayGameMode: null as null | ((mode: GameMode) => void) }
++
++/** ServerboundChangeGameModePacket (1.21.6+); before it, and with the browser's single player server, /gamemode */
++export const requestGameMode = (mode: GameMode) => {
++  if (!bot) return
++  if (lastConnectOptions.value?.worldStateFileContents && debugScreenHooks.replayGameMode) {
++    debugScreenHooks.replayGameMode(mode)
++  } else if (!isLocalSquid() && versionToNumber(bot.version) >= versionToNumber('1.21.6')) {
++    bot._client.write('change_gamemode', { mode })
++  } else {
++    bot.chat(`/gamemode ${mode}`)
++  }
++}
++
++/** F3 + N: spectator, or back to the previous mode (creative when there is none) */
++export const toggleSpectator = () => {
++  if (!hasGameModePermission()) {
++    debugFeedback('debug.creative_spectator.error')
++  } else if (bot.game.gameMode === 'spectator') {
++    requestGameMode(debugScreenState.previousGameMode ?? 'creative')
++  } else {
++    requestGameMode('spectator')
++  }
++}
++
++/** GameModeSwitcherScreen's first selection: the previous mode, else survival from creative and creative otherwise */
++export const switcherDefaultMode = (): GameMode => debugScreenState.previousGameMode ?? (bot.game.gameMode === 'creative' ? 'survival' : 'creative')
++
++/** GameModeIcon.getNext: creative, survival, adventure, spectator, creative… */
++export const nextSwitcherMode = (mode: GameMode): GameMode => ({ creative: 'survival', survival: 'adventure', adventure: 'spectator', spectator: 'creative' } as const)[mode]
++
++/** F3 + F4: opens the switcher, or a further press selects the next mode */
++export const openGameModeSwitcher = () => {
++  if (debugScreenState.switcher) {
++    debugScreenState.switcher = nextSwitcherMode(debugScreenState.switcher)
++  } else if (hasGameModePermission()) {
++    debugScreenState.switcher = switcherDefaultMode()
++  } else {
++    debugFeedback('debug.gamemodes.error')
++  }
++}
++
++/** The debug modifier released with the switcher open: the selected mode applied (switchToHoveredGameMode), closed */
++export const closeGameModeSwitcher = (apply: boolean) => {
++  const selected = debugScreenState.switcher
++  debugScreenState.switcher = null
++  if (apply && selected && bot && selected !== bot.game.gameMode && hasGameModePermission()) requestGameMode(selected)
++}
++
++// ----- copied commands (F3 + C, F3 + I) -----
++
++const setClipboard = async (text: string) => {
++  try {
++    await navigator.clipboard.writeText(text)
++    return
++  } catch {}
++  // (without the asynchronous clipboard: a page in a frame without the permission)
++  const area = document.createElement('textarea')
++  area.value = text
++  area.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
++  document.body.append(area)
++  area.select()
++  try {
++    document.execCommand('copy')
++  } finally {
++    area.remove()
++  }
++}
++
++const dimensionName = () => namespaced(bot.game.dimension ?? 'overworld')
++
++/** F3 + C: /execute in <dimension> run tp @s x y z yRot xRot, to the clipboard */
++export const copyLocation = () => {
++  if (showOnlyReducedInfo()) return false
++  debugFeedback('debug.copy_location.message')
++  const { x, y, z } = bot.entity.position
++  const { yRot, xRot } = toGameRotation(bot.entity.yaw, bot.entity.pitch)
++  void setClipboard(`/execute in ${dimensionName()} run tp @s ${fixed(x, 2)} ${fixed(y, 2)} ${fixed(z, 2)} ${fixed(yRot, 2)} ${fixed(xRot, 2)}`)
++  return true
++}
++
++/** DebugQueryHandler: one query at a time, its answer matched by transaction id */
++const nbtQuery = { transactionId: 0, callback: null as null | ((nbt: any) => void) }
++
++const queryNbt = (packet: 'query_block_nbt' | 'query_entity_nbt', params: Record<string, unknown>, callback: (nbt: any) => void) => {
++  nbtQuery.transactionId++
++  nbtQuery.callback = callback
++  bot._client.write(packet, { transactionId: nbtQuery.transactionId, ...params })
++}
++
++const copyBlockCommand = (block: { name: string, position: { x: number, y: number, z: number }, getProperties: () => Record<string, unknown> }, nbt: any) => {
++  const state = serializeBlockState(block.name, block.getProperties()) + (nbt?.type === 'compound' ? toSnbt(nbt) : '')
++  const { x, y, z } = block.position
++  void setClipboard(`/setblock ${x} ${y} ${z} ${state}`)
++}
++
++const copyEntityCommand = (entity: { name?: string, position: { x: number, y: number, z: number } }, nbt: any) => {
++  const { x, y, z } = entity.position
++  let command = `/summon ${namespaced(entity.name ?? 'pig')} ${fixed(x, 2)} ${fixed(y, 2)} ${fixed(z, 2)}`
++  if (nbt?.type === 'compound') {
++    const { UUID: _uuid, Pos: _pos, ...rest } = nbt.value
++    command += ` ${toSnbt({ type: 'compound', value: rest })}`
++  }
++  void setClipboard(command)
++}
++
++/**
++ * F3 + I (KeyboardHandler.copyRecreateCommand): the targeted block as /setblock or the targeted entity as /summon. With
++ * the game master permission, the server's data of it (asked with a query; Shift: the client's own), else none.
++ */
++export const copyRecreateCommand = (shiftDown: boolean) => {
++  if (showOnlyReducedInfo()) return
++  const permission = hasGameModePermission()
++  // (the browser's single player server answers no query: the client's data there)
++  const askServer = permission && !shiftDown && !isLocalSquid()
++  const { block, entity } = bot.mouse.getCachedPick() as { block: any, entity: any }
++  if (block) {
++    if (askServer) {
++      queryNbt('query_block_nbt', { location: block.position }, nbt => {
++        copyBlockCommand(block, nbt)
++        debugFeedback('debug.inspect.server.block')
++      })
++      return
++    }
++    copyBlockCommand(block, permission && block.entity?.type === 'compound' ? block.entity : null)
++    debugFeedback('debug.inspect.client.block')
++  } else if (entity) {
++    if (askServer) {
++      queryNbt('query_entity_nbt', { entityId: entity.id }, nbt => {
++        copyEntityCommand(entity, nbt)
++        debugFeedback('debug.inspect.server.entity')
++      })
++      return
++    }
++    copyEntityCommand(entity, null)
++    debugFeedback('debug.inspect.client.entity')
++  }
++}
++
++// ----- pause on lost focus (F3 + P), pause without menu (F3 + Esc) -----
++
++let currentPrivateWorld: () => string | null = () => null
++
++/** Whether the game pauses there (Minecraft.pauseGame: single player not opened to the network; here a private world too) */
++const pausableWithoutMenu = () => (miscUiState.singleplayer && !miscUiState.wanOpened) || !!currentPrivateWorld()
++
++/**
++ * The mouse freed in game (the pointer lock lost: Esc, or the page losing focus): true when the pause menu must not
++ * open. F3 + Esc pauses without the menu where the game can pause (elsewhere the menu, as the game); with Pause on Lost
++ * Focus off, the page losing focus opens nothing (Esc still does: decided once the focus change is known).
++ */
++const decidePointerLockLoss = (): boolean => {
++  // (Esc closes the game mode switcher, a screen there, without a change: back to the game, as from any screen — no
++  // pause, F3 still held or not)
++  if (debugScreenState.switcher) {
++    closeGameModeSwitcher(false)
++    return true
++  }
++  if (debugKeys.modifierDown) {
++    debugKeys.comboUsed = true
++    if (!pausableWithoutMenu()) return false
++    showModal({ reactType: 'paused-without-menu' })
++    return true
++  }
++  if (options.pauseOnLostFocus) return false
++  setTimeout(() => {
++    if (!document.hasFocus() || activeModalStack.length || !miscUiState.gameLoaded || document.pointerLockElement) return
++    showModal({ reactType: 'pause-screen' })
++  }, 100)
++  return true
++}
++
++/** (the client has two listeners of the event, which both ask: one decision per event) */
++let lastPointerLockLoss: { event: Event | undefined, handled: boolean } = { event: undefined, handled: false }
++export const handlePointerLockLoss = (event?: Event): boolean => {
++  if (event && lastPointerLockLoss.event === event) return lastPointerLockLoss.handled
++  const handled = decidePointerLockLoss()
++  lastPointerLockLoss = { event, handled }
++  return handled
++}
++
++// ----- the renderer's debug drawings -----
++
++/** The entity hitboxes and chunk borders as their entries say (both hidden with reduced debug info, as the game) */
++const syncDebugRenderers = () => {
++  const cfg = (globalThis as any).appViewer?.inWorldRenderingConfig
++  if (cfg) cfg.showHitboxes = isDebugEntryShown('entity_hitboxes')
++  const chunkBorders = isDebugEntryShown('chunk_borders')
++  if (options.showChunkBorders !== chunkBorders) options.showChunkBorders = chunkBorders
++}
++subscribeKey(miscUiState, 'showDebugHud', syncDebugRenderers)
++subscribeKey(options, 'debugProfile', syncDebugRenderers)
++subscribeKey(options, 'debugEntries', syncDebugRenderers)
++subscribeKey(options, 'reducedDebugInfo', syncDebugRenderers)
++subscribeKey(debugScreenState, 'serverReducedDebugInfo', syncDebugRenderers)
++setTimeout(syncDebugRenderers)
++// (the renderer's own Chunk borders option, a row of its settings: the player's choice goes to the chunk_borders entry
++// as F3 + G does — the entry is what is kept and drawn —; put back as it was with reduced debug info)
++subscribeKey(options, 'showChunkBorders', value => {
++  if (value === isDebugEntryShown('chunk_borders')) return
++  if (isDebugEntryAllowed('chunk_borders')) toggleDebugEntry('chunk_borders')
++  syncDebugRenderers()
++})
++
++// ----- what the server says -----
++
++setInterval(() => {
++  // (Connection.tickSecond: Mth.lerp(0.75, count, average))
++  debugNetStats.averageSent = debugNetStats.sent + 0.75 * (debugNetStats.averageSent - debugNetStats.sent)
++  debugNetStats.averageReceived = debugNetStats.received + 0.75 * (debugNetStats.averageReceived - debugNetStats.received)
++  debugNetStats.sent = 0
++  debugNetStats.received = 0
++}, 1000)
++
++/** The browser's single player server's tick time, smoothed as IntegratedServer does (0.8 / 0.2) */
++const timeLocalServerTicks = () => {
++  const server = (globalThis as any).localServer
++  if (!server || server.__debugTickTimed) return
++  server.__debugTickTimed = true
++  const { emit } = server
++  server.emit = function (event: string, ...args: unknown[]) {
++    if (event !== 'tick') return emit.call(this, event, ...args)
++    const start = performance.now()
++    try {
++      return emit.call(this, event, ...args)
++    } finally {
++      debugNetStats.localTickMs = debugNetStats.localTickMs * 0.8 + (performance.now() - start) * 0.2
++    }
++  }
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  // (field by field: the client's Object.assign asserts the target's type, which would narrow these to the reset values)
++  debugScreenState.serverReducedDebugInfo = false
++  debugScreenState.permissionLevel = 0
++  debugScreenState.previousGameMode = null
++  debugScreenState.switcher = null
++  debugKeys.modifierDown = false
++  debugKeys.comboUsed = false
++  for (const key of ['sent', 'received', 'averageSent', 'averageReceived', 'localTickMs'] as const) debugNetStats[key] = 0
++  debugNetStats.tickRate = 20
++  debugNetStats.frozen = false
++  debugNetStats.stepping = false
++  tagsByRegistry.clear()
++  nbtQuery.callback = null
++  void import('./orthrosWorlds').then(m => { currentPrivateWorld = m.currentServerWorld }).catch(() => {})
++  let playerId: number | undefined
++  let localMode: GameMode | null = null
++  // (MultiPlayerGameMode.setLocalMode: the mode and the previous one from login and respawn, then each change)
++  const onSpawnInfo = (info: any) => {
++    localMode = gameModeOf(info?.gamemode ?? info?.gameMode)
++    // (a previous mode the same as the mode is none: the browser's single player server sends that, the game's never)
++    const previous = gameModeOf(info?.previousGamemode ?? info?.previousGameMode)
++    debugScreenState.previousGameMode = previous === localMode ? null : previous
++  }
++  // (packets the client's typings do not list)
++  const client = bot._client as any
++  client.on('login', (packet: any) => {
++    playerId = packet.entityId
++    debugScreenState.serverReducedDebugInfo = !!packet.reducedDebugInfo
++    debugNetStats.simulationDistance = packet.simulationDistance ?? 0
++    onSpawnInfo(packet.worldState ?? packet)
++    timeLocalServerTicks()
++  })
++  client.on('respawn', (packet: any) => onSpawnInfo(packet.worldState ?? packet))
++  client.on('game_state_change', ({ reason, gameMode }: any) => {
++    if (reason !== 3 && reason !== 'change_game_mode') return
++    const mode = gameModeOf(Math.round(gameMode))
++    if (mode && mode !== localMode) {
++      debugScreenState.previousGameMode = localMode
++      localMode = mode
++    }
++  })
++  client.on('entity_status', ({ entityId, entityStatus }: any) => {
++    if (entityId !== playerId) return
++    if (entityStatus === 22) debugScreenState.serverReducedDebugInfo = true
++    else if (entityStatus === 23) debugScreenState.serverReducedDebugInfo = false
++    else if (entityStatus >= 24 && entityStatus <= 28) debugScreenState.permissionLevel = entityStatus - 24
++  })
++  client.on('tags', storeTags)
++  client.on('set_ticking_state', (packet: any) => {
++    debugNetStats.tickRate = packet.tick_rate ?? packet.tickRate ?? 20
++    debugNetStats.frozen = !!(packet.is_frozen ?? packet.isFrozen)
++  })
++  client.on('step_tick', (packet: any) => {
++    debugNetStats.stepping = (packet.tick_steps ?? packet.tickSteps ?? 0) > 0
++  })
++  client.on('nbt_query_response', ({ transactionId, nbt }: any) => {
++    if (transactionId !== nbtQuery.transactionId || !nbtQuery.callback) return
++    const { callback } = nbtQuery
++    nbtQuery.callback = null
++    callback(nbt)
++  })
++  client.on('packet', () => {
++    debugNetStats.received++
++  })
++  // (the browser's single player server's client: its packets come by name)
++  client.on('packet_name', () => {
++    debugNetStats.received++
++  })
++  client.on('writePacket' as any, () => {
++    debugNetStats.sent++
++  })
++})
+diff --git a/src/debugScreenEntries.ts b/src/debugScreenEntries.ts
+new file mode 100644
+index 0000000..4a359d0
+--- /dev/null
++++ b/src/debugScreenEntries.ts
+@@ -0,0 +1,249 @@
++// (Orthros) What each debug entry of the game shows (DebugEntry* of Minecraft: Java Edition 26.1), read from this client's
++// game state: debugScreen.ts decides which are shown, debugScreenFormat.ts lays them out, react/DebugOverlay.tsx draws
++// them. An entry the client cannot know (a JVM, the integrated server's chunk) shows only what it can; one with nothing
++// true to show is not offered (DEBUG_ENTRIES).
++
++import { Vec3 } from 'vec3'
++import { getBotEyePosition, getViewDirection } from 'mineflayer-mouse/dist/reach'
++import { options } from './optionsStorage'
++import { miscUiState } from './globalState'
++import { gameText } from './gameLanguage'
++import { getCursorEntity } from './mineflayer/cursorEntity'
++import { debugNetStats, tagsOf } from './debugScreen'
++import {
++  type DebugEntryOutput, fixed, fluidStateOf, namespaced, positionLines, sectionRelativeLine, sortedProperties
++} from './debugScreenFormat'
++
++/** The fluid registry's ids (the game's registration order), for the fluid tags */
++const FLUID_IDS: Record<string, number> = {
++  'minecraft:empty': 0, 'minecraft:flowing_water': 1, 'minecraft:water': 2, 'minecraft:flowing_lava': 3, 'minecraft:lava': 4
++}
++
++/** Entity.pick's range for the targeted block and fluid (20 blocks, not the reach) */
++const PICK_RANGE = 20
++
++/** A property's value as the debug screen colours it: true green, false red */
++const propertyLine = ([name, value]: [string, unknown]) => `${name}: ${value === true ? '§a' : value === false ? '§c' : ''}${String(value)}`
++
++/** The voxels a ray crosses, in order (each with the distance where the ray enters it) */
++function *voxelsAlong (origin: Vec3, dir: Vec3, range: number) {
++  let x = Math.floor(origin.x)
++  let y = Math.floor(origin.y)
++  let z = Math.floor(origin.z)
++  const step = [Math.sign(dir.x), Math.sign(dir.y), Math.sign(dir.z)]
++  const delta = [Math.abs(1 / dir.x), Math.abs(1 / dir.y), Math.abs(1 / dir.z)]
++  const next = [
++    dir.x > 0 ? (x + 1 - origin.x) * delta[0] : dir.x < 0 ? (origin.x - x) * delta[0] : Infinity,
++    dir.y > 0 ? (y + 1 - origin.y) * delta[1] : dir.y < 0 ? (origin.y - y) * delta[1] : Infinity,
++    dir.z > 0 ? (z + 1 - origin.z) * delta[2] : dir.z < 0 ? (origin.z - z) * delta[2] : Infinity,
++  ]
++  let t = 0
++  while (t <= range) {
++    yield { x, y, z }
++    if (next[0] < next[1] && next[0] < next[2]) {
++      x += step[0]
++      t = next[0]
++      next[0] += delta[0]
++    } else if (next[1] < next[2]) {
++      y += step[1]
++      t = next[1]
++      next[1] += delta[1]
++    } else {
++      z += step[2]
++      t = next[2]
++      next[2] += delta[2]
++    }
++  }
++}
++
++/**
++ * The game's two picks of the debug screen (Entity.pick, 20 blocks): the block (outline shapes, fluids passed through)
++ * and the fluid (the first block holding one, or the block hit: minecraft:empty when dry).
++ */
++const pickTargets = () => {
++  const eye = getBotEyePosition(bot as any)
++  const dir = getViewDirection(bot.entity).normalize()
++  const block = bot.world.raycast(eye, dir, PICK_RANGE) as any
++  let fluid: { position: Vec3, block: any } | null = null
++  for (const { x, y, z } of voxelsAlong(eye, dir, PICK_RANGE)) {
++    const position = new Vec3(x, y, z)
++    const atBlock = block?.position.equals(position)
++    const here = atBlock ? block : bot.world.getBlock(position)
++    if (atBlock || fluidStateOf(here).name !== 'minecraft:empty') {
++      fluid = { position, block: here }
++      break
++    }
++  }
++  return { block, fluid }
++}
++
++const memoryInfo = () => (performance as any).memory as undefined | { usedJSHeapSize: number, totalJSHeapSize: number, jsHeapSizeLimit: number }
++
++/** DebugEntryMemory.AllocationRateCalculator: every 500 ms, the heap's growth per second, kept while a collection ran */
++const allocation = { time: 0, used: -1, rate: 0 }
++const allocationRate = (used: number) => {
++  const now = performance.now()
++  if (now - allocation.time < 500) return allocation.rate
++  if (allocation.time && used >= allocation.used) allocation.rate = Math.round((used - allocation.used) * 1000 / (now - allocation.time))
++  allocation.time = now
++  allocation.used = used
++  return allocation.rate
++}
++
++const mib = (bytes: number) => Math.floor(bytes / 1024 / 1024)
++const pad = (n: number, width: number, char = ' ') => String(n).padStart(width, char)
++
++/** The GPU as WebGL tells it (DebugEntrySystemSpecs' vendor, renderer and backend version), once per context */
++let gpuInfo: { gl: WebGL2RenderingContext, vendor: string, renderer: string, version: string } | undefined
++const getGpuInfo = () => {
++  const gl = (globalThis as any).renderer?.getContext?.() as WebGL2RenderingContext | undefined
++  if (!gl) return undefined
++  if (gpuInfo?.gl !== gl) {
++    const ext = gl.getExtension('WEBGL_debug_renderer_info')
++    gpuInfo = {
++      gl,
++      vendor: String(gl.getParameter(ext ? ext.UNMASKED_VENDOR_WEBGL : gl.VENDOR) ?? ''),
++      renderer: String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''),
++      version: String(gl.getParameter(gl.VERSION) ?? ''),
++    }
++  }
++  return gpuInfo
++}
++
++const position = () => bot.entity.position
++const blockPosition = () => position().floored()
++
++type EntryDisplay = (pick: () => ReturnType<typeof pickTargets>) => DebugEntryOutput | undefined
++
++/** Each entry's display (by the game's id), as DebugScreenEntry.display */
++export const DEBUG_ENTRY_DISPLAYS: Record<string, EntryDisplay> = {
++  fps () {
++    const fps = (globalThis as any).world?.lastFps ?? 0
++    // (FramerateLimitTracker's limit, "inf" when unlimited; the browser's frames always wait for the display: vsync)
++    const limit = options.frameLimit ? String(options.frameLimit) : 'inf'
++    return { priority: [`${fps} fps T: ${limit} vsync`] }
++  },
++  game_version: () => ({ priority: [`Minecraft ${bot.version} (${bot.version}/vanilla)`] }),
++  tps () {
++    const suffix = debugNetStats.stepping ? ' (frozen - stepping)' : debugNetStats.frozen ? ' (frozen)' : ''
++    const traffic = `${fixed(debugNetStats.averageSent, 0)} tx, ${fixed(debugNetStats.averageReceived, 0)} rx`
++    if (miscUiState.singleplayer && (globalThis as any).localServer) {
++      const msPerTick = fixed(1000 / (debugNetStats.tickRate || 20), 1)
++      return { lines: [`Integrated server @ ${fixed(debugNetStats.localTickMs, 1)}/${msPerTick} ms${suffix}, ${traffic}`] }
++    }
++    return { lines: [`"${bot.game.serverBrand ?? 'vanilla'}" server${suffix}, ${traffic}`] }
++  },
++  memory () {
++    const memory = memoryInfo()
++    if (!memory) return undefined
++    const { usedJSHeapSize: used, totalJSHeapSize: total, jsHeapSizeLimit: max } = memory
++    return {
++      groups: [['memory', [
++        `Mem: ${pad(Math.floor(used * 100 / max), 2)}% ${pad(mib(used), 3, '0')}/${pad(mib(max), 3, '0')}MiB`,
++        `Allocation rate: ${pad(mib(allocationRate(used)), 3, '0')}MiB/s`,
++        `Allocated: ${pad(Math.floor(total * 100 / max), 2)}% ${pad(mib(total), 3, '0')}MiB`,
++      ]]],
++    }
++  },
++  system_specs () {
++    // (no Java line: the game runs in the browser's JavaScript engine here)
++    const lines = [`CPU: ${navigator.hardwareConcurrency ?? '?'}x`]
++    const gpu = getGpuInfo()
++    if (gpu) lines.push(`Display: ${gpu.gl.drawingBufferWidth}x${gpu.gl.drawingBufferHeight} (${gpu.vendor})`, gpu.renderer, gpu.version)
++    return { groups: [['system', lines]] }
++  },
++  player_position () {
++    const { x, y, z } = position()
++    return { groups: [['position', positionLines(x, y, z, bot.entity.yaw, bot.entity.pitch, namespaced(bot.game.dimension ?? 'overworld'))]] }
++  },
++  player_section_position () {
++    const { x, y, z } = position()
++    return { groups: [['position', [sectionRelativeLine(x, y, z)]]] }
++  },
++  simple_performance_impactors () {
++    // (the client's clouds are the game's 3D ones; its biome blend is the game's default radius, 2; no texture filtering)
++    const clouds = (options as any).cloudsRendering === false ? '' : 'fancy-clouds '
++    return { lines: [`${clouds}B: 2`, `Filtering: ${gameText('options.textureFiltering.none', 'None')}`] }
++  },
++  light_levels () {
++    const pos = blockPosition()
++    const sky = bot.world.getSkyLight(pos) ?? 0
++    const block = bot.world.getBlockLight(pos) ?? 0
++    return { groups: [['light', [`Client Light: ${Math.max(sky, block)} (${sky} sky, ${block} block)`]]] }
++  },
++  biome () {
++    const id = bot.world.getBiome(blockPosition())
++    const name = (bot.registry.biomes as any)?.[id]?.name
++    return { lines: [`Biome: ${name ? namespaced(name) : `[unregistered ${id}]`}`] }
++  },
++  day_count: () => ({ lines: [`Day #${bot.time?.day ?? 0}`] }),
++  entity_render_stats () {
++    const { world } = (globalThis as any)
++    const visible = world?.entities?.entitiesRenderingCount ?? 0
++    return { lines: [`E: ${visible}/${Object.keys(bot.entities).length}, SD: ${debugNetStats.simulationDistance}`] }
++  },
++  looking_at_block_state (pick) {
++    const { block } = pick()
++    if (!block) return undefined
++    const { x, y, z } = block.position
++    return {
++      groups: [['looking_at_block', [
++        `§nTargeted Block: ${x}, ${y}, ${z}`,
++        namespaced(block.name),
++        ...sortedProperties(block.getProperties()).map(propertyLine),
++      ]]],
++    }
++  },
++  looking_at_block_tags (pick) {
++    const { block } = pick()
++    if (!block) return undefined
++    return { groups: [['looking_at_block', tagsOf('minecraft:block', block.type).map(tag => `#${tag}`)]] }
++  },
++  looking_at_fluid_state (pick) {
++    const { fluid } = pick()
++    if (!fluid) return undefined
++    const { x, y, z } = fluid.position
++    const state = fluidStateOf(fluid.block)
++    return {
++      groups: [['looking_at_fluid', [
++        `§nTargeted Fluid: ${x}, ${y}, ${z}`,
++        state.name,
++        ...sortedProperties(state.properties).map(propertyLine),
++      ]]],
++    }
++  },
++  looking_at_fluid_tags (pick) {
++    const { fluid } = pick()
++    if (!fluid) return undefined
++    return { groups: [['looking_at_fluid', tagsOf('minecraft:fluid', FLUID_IDS[fluidStateOf(fluid.block).name]).map(tag => `#${tag}`)]] }
++  },
++  looking_at_entity () {
++    const entity = getCursorEntity()
++    if (!entity) return undefined
++    return { groups: [['looking_at_entity', ['§nTargeted Entity', namespaced(entity.name ?? 'unknown')]]] }
++  },
++  looking_at_entity_tags () {
++    const entity = getCursorEntity()
++    if (!entity) return undefined
++    return { groups: [['looking_at_entity', tagsOf('minecraft:entity_type', (entity as any).entityType).map(tag => `#${tag}`)]] }
++  },
++}
++
++/** The outputs of the given entries, in the game's order (their ids sorted), the picks made once */
++export const debugEntryOutputs = (ids: string[]): DebugEntryOutput[] => {
++  let picked: ReturnType<typeof pickTargets> | undefined
++  const pick = () => {
++    picked ??= pickTargets()
++    return picked
++  }
++  const outputs: DebugEntryOutput[] = []
++  for (const id of [...ids].sort()) {
++    try {
++      const output = DEBUG_ENTRY_DISPLAYS[id]?.(pick)
++      if (output) outputs.push(output)
++    } catch (err) {
++      console.warn(`debug entry ${id}:`, err)
++    }
++  }
++  return outputs
++}
+diff --git a/src/debugScreenFormat.test.ts b/src/debugScreenFormat.test.ts
+new file mode 100644
+index 0000000..32c75b7
+--- /dev/null
++++ b/src/debugScreenFormat.test.ts
+@@ -0,0 +1,32 @@
++import { expect, test } from 'vitest'
++import { layoutDebugLines, positionLines, sectionRelativeLine, toggledStatus } from './debugScreenFormat'
++
++test('F3 at negative coordinates: the game\'s floored block, chunk, region and section-relative values', () => {
++  // (mineflayer yaw 0 looks north: the game's yRot 180)
++  const [xyz, block, chunk, facing, dimension] = positionLines(-0.5, 64, -17.25, 0, 0, 'minecraft:overworld')
++  expect(xyz).toBe('XYZ: -0.500 / 64.00000 / -17.250')
++  expect(block).toBe('Block: -1 64 -18')
++  expect(chunk).toBe('Chunk: -1 4 -2 [31 30 in r.-1.-1.mca]')
++  expect(facing).toBe('Facing: north (Towards negative Z) (-180.0 / 0.0)')
++  expect(dimension).toBe('minecraft:overworld FC: 0')
++  expect(sectionRelativeLine(-0.5, -1, -17.25)).toBe('Section-relative: 15 15 14')
++})
++
++test('the default profile\'s lines laid out as the game does, and F3 + B\'s toggle', () => {
++  const { left, right } = layoutDebugLines([
++    { priority: ['60 fps T: inf vsync'] },
++    { priority: ['Minecraft 26.1 (26.1/vanilla)'] },
++    { groups: [['memory', ['Mem']]] },
++    { groups: [['position', ['XYZ']]] },
++    { groups: [['position', ['Section-relative']]] },
++    { lines: ['fancy-clouds B: 2', 'Filtering: None'] },
++    { groups: [['system', ['CPU: 8x']]] },
++    { lines: ['"Paper" server, 3 tx, 40 rx'] },
++  ], ['To edit: press [F3+F6]'])
++  expect(left).toEqual(['60 fps T: inf vsync', '', 'fancy-clouds B: 2', 'Filtering: None', '', 'Mem', '', 'XYZ', 'Section-relative', '', '', 'To edit: press [F3+F6]'])
++  expect(right).toEqual(['Minecraft 26.1 (26.1/vanilla)', '', '"Paper" server, 3 tx, 40 rx', '', 'CPU: 8x', ''])
++  // (from the default profile's absence, the overlay closed: always on; open: in the overlay; on again: off)
++  expect(toggledStatus(undefined, false)).toEqual(['alwaysOn', true])
++  expect(toggledStatus('never', true)).toEqual(['inOverlay', true])
++  expect(toggledStatus('inOverlay', true)).toEqual(['never', false])
++})
+diff --git a/src/debugScreenFormat.ts b/src/debugScreenFormat.ts
+new file mode 100644
+index 0000000..0e53baf
+--- /dev/null
++++ b/src/debugScreenFormat.ts
+@@ -0,0 +1,227 @@
++// (Orthros) The game's debug screen (F3) as Minecraft: Java Edition 26.1 draws it, its pure part: the entries and their
++// profiles (DebugScreenEntries, DebugScreenEntryList), how their lines are laid out on the two sides
++// (DebugScreenOverlay), the position lines (DebugEntryPosition, DebugEntrySectionPosition), the fluid of a block state,
++// the commands F3 + I copies (BlockStateParser.serialize, CompoundTag's SNBT). debugScreen.ts runs them on the game.
++
++/** Where an entry shows (DebugScreenEntryStatus): always, while the debug overlay is open, never */
++export type DebugEntryStatus = 'alwaysOn' | 'inOverlay' | 'never'
++export type DebugProfile = 'default' | 'performance'
++
++/** The entries this client has (the game's ids), their category in the Debug Options screen, whether they show with
++ * reduced debug info (isAllowed) */
++export const DEBUG_ENTRIES: Record<string, { category: 'text' | 'renderer', allowedInReducedInfo?: boolean }> = {
++  '3d_crosshair': { category: 'renderer' },
++  biome: { category: 'text' },
++  chunk_borders: { category: 'renderer' },
++  day_count: { category: 'text' },
++  entity_hitboxes: { category: 'renderer' },
++  entity_render_stats: { category: 'text', allowedInReducedInfo: true },
++  fps: { category: 'text', allowedInReducedInfo: true },
++  game_version: { category: 'text', allowedInReducedInfo: true },
++  light_levels: { category: 'text' },
++  looking_at_block_state: { category: 'text' },
++  looking_at_block_tags: { category: 'text' },
++  looking_at_entity: { category: 'text' },
++  looking_at_entity_tags: { category: 'text' },
++  looking_at_fluid_state: { category: 'text' },
++  looking_at_fluid_tags: { category: 'text' },
++  memory: { category: 'text', allowedInReducedInfo: true },
++  player_position: { category: 'text' },
++  player_section_position: { category: 'text', allowedInReducedInfo: true },
++  simple_performance_impactors: { category: 'text', allowedInReducedInfo: true },
++  system_specs: { category: 'text', allowedInReducedInfo: true },
++  tps: { category: 'text', allowedInReducedInfo: true },
++}
++
++/** The game's profiles (DebugScreenEntries.PROFILES); an entry they leave out is never shown */
++export const DEBUG_PROFILES: Record<DebugProfile, Record<string, DebugEntryStatus>> = {
++  default: {
++    '3d_crosshair': 'inOverlay',
++    game_version: 'inOverlay',
++    tps: 'inOverlay',
++    fps: 'inOverlay',
++    memory: 'inOverlay',
++    system_specs: 'inOverlay',
++    player_position: 'inOverlay',
++    player_section_position: 'inOverlay',
++    simple_performance_impactors: 'inOverlay',
++  },
++  performance: {
++    tps: 'inOverlay',
++    fps: 'alwaysOn',
++    gpu_utilization: 'inOverlay',
++    memory: 'inOverlay',
++    simple_performance_impactors: 'inOverlay',
++  },
++}
++
++/** DebugScreenEntryList.toggleStatus (F3 + B, F3 + G): the entry's next status, and whether it is shown after */
++export const toggledStatus = (status: DebugEntryStatus | undefined, overlayVisible: boolean): [DebugEntryStatus, boolean] => {
++  if (status === 'alwaysOn') return ['never', false]
++  if (status === 'inOverlay') return overlayVisible ? ['never', false] : ['alwaysOn', true]
++  if (status === 'never') return [overlayVisible ? 'inOverlay' : 'alwaysOn', true]
++  return ['alwaysOn', true]
++}
++
++/** One entry's output (DebugScreenDisplayer): priority lines, regular lines, lines of a group (by its id) */
++export type DebugEntryOutput = { priority?: string[], lines?: string[], groups?: Array<[string, string[]]> }
++
++/**
++ * DebugScreenOverlay's layout of the enabled entries' lines (in the order of their ids): priority lines alternate
++ * between the sides, the regular lines are split in two halves, then the groups (the first half of them on the left),
++ * a blank line after each block. `overlayVisible` adds the charts and Debug Options hints at the bottom left.
++ */
++export const layoutDebugLines = (outputs: DebugEntryOutput[], footer: string[] | null): { left: string[], right: string[] } => {
++  const left: string[] = []
++  const right: string[] = []
++  const regular: string[] = []
++  const groups = new Map<string, string[]>()
++  for (const output of outputs) {
++    for (const line of output.priority ?? []) (left.length > right.length ? right : left).push(line)
++    regular.push(...output.lines ?? [])
++    for (const [id, lines] of output.groups ?? []) {
++      if (!groups.has(id)) groups.set(id, [])
++      groups.get(id)!.push(...lines)
++    }
++  }
++  if (left.length) left.push('')
++  if (right.length) right.push('')
++  if (regular.length) {
++    const half = Math.floor((regular.length + 1) / 2)
++    left.push(...regular.slice(0, half))
++    right.push(...regular.slice(half))
++    left.push('')
++    if (half < regular.length) right.push('')
++  }
++  const groupList = [...groups.values()]
++  const groupHalf = Math.floor((groupList.length + 1) / 2)
++  for (const [i, lines] of groupList.entries()) {
++    if (!lines.length) continue
++    const side = i < groupHalf ? left : right
++    side.push(...lines, '')
++  }
++  if (footer) left.push('', ...footer)
++  return { left, right }
++}
++
++const pad2 = (n: number) => String(n).padStart(2, '0')
++
++/** Mth.wrapDegrees */
++export const wrapDegrees = (degrees: number) => {
++  let wrapped = degrees % 360
++  if (wrapped >= 180) wrapped -= 360
++  if (wrapped < -180) wrapped += 360
++  return wrapped
++}
++
++/** mineflayer's yaw and pitch (radians; yaw 0 to -Z, counterclockwise; pitch up positive) as the game's yRot and xRot */
++export const toGameRotation = (yaw: number, pitch: number) => ({
++  yRot: (Math.PI - yaw) * 180 / Math.PI,
++  xRot: -pitch * 180 / Math.PI,
++})
++
++const FACING = [
++  ['south', 'Towards positive Z'],
++  ['west', 'Towards negative X'],
++  ['north', 'Towards negative Z'],
++  ['east', 'Towards positive X'],
++] as const
++
++/** Java's %.Nf (Locale.ROOT): toFixed rounds the exact decimal value as Java's HALF_UP does, -0.000 included */
++export const fixed = (value: number, digits: number) => value.toFixed(digits)
++
++/** DebugEntryPosition: XYZ, Block, Chunk (with its region file), Facing, the dimension and its forced chunks */
++export const positionLines = (x: number, y: number, z: number, yaw: number, pitch: number, dimension: string, forcedChunks = 0): string[] => {
++  const bx = Math.floor(x)
++  const by = Math.floor(y)
++  const bz = Math.floor(z)
++  const cx = bx >> 4
++  const cz = bz >> 4
++  const { yRot, xRot } = toGameRotation(yaw, pitch)
++  // (Entity.getDirection: Direction.fromYRot, the 2D data value floor(yRot / 90 + 0.5) & 3)
++  const [facing, towards] = FACING[Math.floor(yRot / 90 + 0.5) & 3]
++  return [
++    `XYZ: ${fixed(x, 3)} / ${fixed(y, 5)} / ${fixed(z, 3)}`,
++    `Block: ${bx} ${by} ${bz}`,
++    `Chunk: ${cx} ${by >> 4} ${cz} [${cx & 31} ${cz & 31} in r.${cx >> 5}.${cz >> 5}.mca]`,
++    `Facing: ${facing} (${towards}) (${fixed(wrapDegrees(yRot), 1)} / ${fixed(wrapDegrees(xRot), 1)})`,
++    `${dimension} FC: ${forcedChunks}`,
++  ]
++}
++
++/** DebugEntrySectionPosition: the block in its 16³ section (shown with reduced debug info too) */
++export const sectionRelativeLine = (x: number, y: number, z: number) => `Section-relative: ${pad2(Math.floor(x) & 15)} ${pad2(Math.floor(y) & 15)} ${pad2(Math.floor(z) & 15)}`
++
++/** A namespaced id: minecraft: added when it has none */
++export const namespaced = (id: string) => (id.includes(':') ? id : `minecraft:${id}`)
++
++/** A block state's properties in the game's order (StateDefinition sorts them by name) */
++export const sortedProperties = (properties: Record<string, unknown>) => Object.entries(properties).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
++
++/** BlockStateParser.serialize: minecraft:name[key=value,...] */
++export const serializeBlockState = (name: string, properties: Record<string, unknown>) => {
++  const props = sortedProperties(properties)
++  return namespaced(name) + (props.length ? `[${props.map(([k, v]) => `${k}=${String(v)}`).join(',')}]` : '')
++}
++
++/** The fluid of a block (FluidState): its id and properties, minecraft:empty when it has none */
++export const fluidStateOf = (block: { name: string, getProperties?: () => Record<string, unknown> } | null) => {
++  const empty = { name: 'minecraft:empty', properties: {} as Record<string, unknown> }
++  if (!block) return empty
++  const props = block.getProperties?.() ?? {}
++  if (block.name === 'water' || block.name === 'lava') {
++    // (LiquidBlock: level 0 the source, 1-7 flowing with 8 - level, 8-15 falling)
++    const level = Number(props.level ?? 0)
++    if (level === 0) return { name: `minecraft:${block.name}`, properties: { falling: false } }
++    return { name: `minecraft:flowing_${block.name}`, properties: { falling: level >= 8, level: level >= 8 ? 8 : 8 - level } }
++  }
++  if (props.waterlogged === true || props.waterlogged === 'true' || ['bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'].includes(block.name)) {
++    return { name: 'minecraft:water', properties: { falling: false } }
++  }
++  return empty
++}
++
++const SNBT_KEY = /^[A-Za-z._]+[\w.+-]*$/
++
++/** StringTag.quoteAndEscape: double quotes unless the text has some and no single quote */
++const quoteSnbt = (text: string) => {
++  const quote = text.includes('"') && !text.includes('\'') ? '\'' : '"'
++  return quote + text.replaceAll('\\', '\\\\').replaceAll(quote, `\\${quote}`) + quote
++}
++
++/** Java's Float/Double.toString for an SNBT number: always a decimal point */
++const javaDecimal = (value: number) => {
++  if (!Number.isFinite(value)) return String(value)
++  if (Number.isInteger(value) && Math.abs(value) < 1e7) return `${value}.0`
++  const text = String(value)
++  if (/e/i.test(text)) {
++    const [mantissa, exponent] = text.split(/e/i)
++    return `${mantissa.includes('.') ? mantissa : `${mantissa}.0`}E${Number(exponent)}`
++  }
++  return text
++}
++
++const longText = (value: any) => (Array.isArray(value) ? String((BigInt(value[0]) << 32n) | BigInt(value[1] >>> 0)) : String(value))
++
++/** A prismarine-nbt tag as the game's SNBT (CompoundTag.toString, StringTagVisitor): keys sorted, typed suffixes */
++export const toSnbt = (tag: { type: string, value: any }): string => {
++  const { type, value } = tag
++  switch (type) {
++    case 'byte': return `${value}b`
++    case 'short': return `${value}s`
++    case 'int': return String(value)
++    case 'long': return `${longText(value)}L`
++    case 'float': return `${javaDecimal(value)}f`
++    case 'double': return `${javaDecimal(value)}d`
++    case 'string': return quoteSnbt(value)
++    case 'byteArray': return `[B;${(value as number[]).map(v => `${v}B`).join(',')}]`
++    case 'intArray': return `[I;${(value as number[]).join(',')}]`
++    case 'longArray': return `[L;${(value as any[]).map(v => `${longText(v)}L`).join(',')}]`
++    case 'list': return `[${(value.value as any[] ?? []).map(v => toSnbt({ type: value.type, value: v })).join(',')}]`
++    case 'compound': {
++      const entries = Object.entries(value as Record<string, { type: string, value: any }>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
++      return `{${entries.map(([k, v]) => `${SNBT_KEY.test(k) && k !== 'true' && k !== 'false' ? k : quoteSnbt(k)}:${toSnbt(v)}`).join(',')}}`
++    }
++    default: return 'END'
++  }
++}
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 7119e8e..b66122c 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -171,6 +171,14 @@ export const defaultOptions = {
+   inventoryPlayerModel: true,
+   /** the game's advanced tooltips (F3+H, its options.txt name): a damaged item's durability and the item id */
+   advancedItemTooltips: false,
++  /** the game's debug screen profile (F3 + F6, its debug-profile.json): a named profile, or null for debugEntries */
++  debugProfile: 'default' as 'default' | 'performance' | null,
++  /** the player's own debug entry statuses (with no profile): entry id -> alwaysOn / inOverlay / never (debugScreen.ts) */
++  debugEntries: {} as Record<string, 'alwaysOn' | 'inOverlay' | 'never'>,
++  /** the game's Reduced Debug Info (Chat Settings): the debug screen as a server's reducedDebugInfo makes it */
++  reducedDebugInfo: false,
++  /** the game's Pause on Lost Focus (F3 + P): the pause menu opens when the page loses focus */
++  pauseOnLostFocus: true,
+   modsSupport: false,
+   modsAutoUpdate: 'check' as 'check' | 'never' | 'always',
+   modsUpdatePeriodCheck: 24, // hours
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index cc1d84c..6ff71ce 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -495,6 +495,8 @@ const chatSettingsItems: OptionItem[] = [
+   gameOptionItem({ option: 'chatHeight', min: 20, max: 180, unit: 'px' }, ['options.chat.height.focused', 'Focused Height']),
+   gameOptionItem({ option: 'chatHeightUnfocused', min: 20, max: 180, unit: 'px' }, ['options.chat.height.unfocused', 'Unfocused Height']),
+   gameOptionItem({ option: 'autoRequestCompletions' }, ['options.autoSuggestCommands', 'Command Suggestions']),
++  // (the game's Chat Settings option: the debug screen as with a server's reduced debug info, debugScreen.ts)
++  gameOptionItem({ option: 'reducedDebugInfo' }, ['options.reducedDebugInfo', 'Reduced Debug Info']),
+   gameOptionItem({ option: 'onlyShowSecureChat' }, ['options.onlyShowSecureChat', 'Only Show Secure Chat'], ['options.onlyShowSecureChat.tooltip', 'Only display messages from other players that can be verified to have been sent by that player, and have not been modified.']),
+ ]
+ 
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index 729e3ea..4f42282 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -21,6 +21,8 @@ import { showOptionsModal } from './SelectOption'
+ import { withInjectableUi } from './extendableSystem'
+ import { useTypingIndicatorText } from './useTypingIndicatorText'
+ import MessageFormattedString from './MessageFormattedString'
++import { subscribeKey } from 'valtio/utils'
++import { debugScreenState } from '../debugScreen'
+ 
+ const TypingIndicatorOverlay = () => {
+   const typingIndicatorText = useTypingIndicatorText()
+@@ -45,6 +47,8 @@ const TypingIndicatorOverlay = () => {
+ 
+ const ChatProviderBase = () => {
+   const [messages, setMessages] = useState([] as Message[])
++  // (F3 + D: the game's chat cleared, its sent history kept — debugScreen.ts)
++  useEffect(() => subscribeKey(debugScreenState, 'chatCleared', () => setMessages([])), [])
+   // (vanilla's in-bed screen is a chat screen: BedTime.tsx)
+   const isInBed = useIsModalActive('bed')
+   const isChatActive = useIsModalActive('chat') || isInBed
+diff --git a/src/react/Crosshair.tsx b/src/react/Crosshair.tsx
+index 6d8b0c0..504c9f5 100644
+--- a/src/react/Crosshair.tsx
++++ b/src/react/Crosshair.tsx
+@@ -7,6 +7,7 @@ import { useAppScale } from '../scaleInterface'
+ import { attackIndicatorState } from '../mineflayer/attackStrength'
+ import './Crosshair.css'
+ import SharedHudVars from './SharedHudVars'
++import { DebugCrosshair3d, useDebugCrosshair3d } from './DebugCrosshair3d'
+ 
+ /** The window in GUI pixels, rounded up as vanilla's Window.getGuiScaledWidth/Height do */
+ const useGuiSize = (scale: number) => {
+@@ -42,12 +43,16 @@ export default () => {
+   const { scale: strength, full, spectatorTarget } = useSnapshot(attackIndicatorState)
+   const scale = useAppScale()
+   const gui = useGuiSize(scale)
++  const debug3d = useDebugCrosshair3d()
+   // (the HUD shows: not hidden by F1, or under a screen; the portal leaves the parent that hides it)
+   if (inVrSession || !(showUI || hasModals)) return null
+ 
+   const portal = document.getElementById('ui-portals') ?? document.body
+   let crosshair: React.ReactNode = null
+-  if (perspective === 'first_person' && (gameMode !== 'spectator' || spectatorTarget)) {
++  // (the debug screen's 3D crosshair in its place, without the attack indicator: F3)
++  if (debug3d && perspective === 'first_person' && (gameMode !== 'spectator' || spectatorTarget)) {
++    crosshair = <DebugCrosshair3d scale={scale} />
++  } else if (perspective === 'first_person' && (gameMode !== 'spectator' || spectatorTarget)) {
+     const crossX = Math.floor((gui.width - 15) / 2)
+     const crossY = Math.floor((gui.height - 15) / 2)
+     const indicatorX = Math.floor(gui.width / 2) - 8
+diff --git a/src/react/DebugCrosshair3d.tsx b/src/react/DebugCrosshair3d.tsx
+new file mode 100644
+index 0000000..ed9b636
+--- /dev/null
++++ b/src/react/DebugCrosshair3d.tsx
+@@ -0,0 +1,67 @@
++import { useEffect, useRef } from 'react'
++import { useSnapshot } from 'valtio'
++import { miscUiState } from '../globalState'
++import { options } from '../optionsStorage'
++import { isDebugEntryShown, useDebugEntriesState } from '../debugScreen'
++import { toGameRotation } from '../debugScreenFormat'
++
++/** Whether the debug entry 3d_crosshair is on now (in the overlay by default: F3 open) */
++export const useDebugCrosshair3d = () => {
++  const { showDebugHud } = useSnapshot(miscUiState)
++  // (its status and reduced debug info)
++  useDebugEntriesState()
++  return isDebugEntryShown('3d_crosshair', showDebugHud)
++}
++
++/** DebugScreenOverlay's crosshair lines: X red, Y green, Z light blue, over black lines twice as wide */
++const AXES = [[1, 0, 0, '#ff0000'], [0, 1, 0, '#00ff00'], [0, 0, 1, '#7f7fff']] as const
++
++/**
++ * The game's 3D crosshair (DebugScreenOverlay.render3dCrosshair), in place of the crosshair while the debug screen shows it:
++ * the world's three axes from the screen's centre as the camera turns, 0.01 × the GUI scale long at a distance of 1 in the
++ * world's projection. Its lines follow the player's view each frame (not a React render).
++ */
++export const DebugCrosshair3d = ({ scale }: { scale: number }) => {
++  const svgRef = useRef<SVGSVGElement>(null)
++  useEffect(() => {
++    let frame = 0
++    const draw = () => {
++      frame = requestAnimationFrame(draw)
++      const svg = svgRef.current
++      if (!svg || !bot?.entity) return
++      const { yRot, xRot } = toGameRotation(bot.entity.yaw, bot.entity.pitch)
++      const yaw = yRot * Math.PI / 180
++      const pitch = xRot * Math.PI / 180
++      const fov = ((globalThis as any).world?.camera?.fov ?? options.fov ?? 70) * Math.PI / 180
++      const pixelsPerUnit = window.innerHeight / 2 / Math.tan(fov / 2)
++      const s = 0.01 * scale
++      const cx = window.innerWidth / 2
++      const cy = window.innerHeight / 2
++      const lines = svg.querySelectorAll('line')
++      for (const [i, [vx, vy, vz]] of AXES.entries()) {
++        // (the model view: translate(0, 0, -1), rotateX(xRot), rotateY(yRot), scale(-s, s, -s))
++        const x0 = -s * vx
++        const y0 = s * vy
++        const z0 = -s * vz
++        const x1 = x0 * Math.cos(yaw) + z0 * Math.sin(yaw)
++        const z1 = -x0 * Math.sin(yaw) + z0 * Math.cos(yaw)
++        const y2 = y0 * Math.cos(pitch) - z1 * Math.sin(pitch)
++        const z2 = y0 * Math.sin(pitch) + z1 * Math.cos(pitch) - 1
++        const sx = cx + x1 / -z2 * pixelsPerUnit
++        const sy = cy - y2 / -z2 * pixelsPerUnit
++        for (const line of [lines[i], lines[i + 3]]) {
++          line.setAttribute('x1', String(cx))
++          line.setAttribute('y1', String(cy))
++          line.setAttribute('x2', String(sx))
++          line.setAttribute('y2', String(sy))
++        }
++      }
++    }
++    draw()
++    return () => cancelAnimationFrame(frame)
++  }, [scale])
++  return <svg ref={svgRef} style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 7 }}>
++    {AXES.map((_, i) => <line key={`b${i}`} stroke='black' strokeWidth={4} strokeLinecap='square' />)}
++    {AXES.map((axis, i) => <line key={`c${i}`} stroke={axis[3]} strokeWidth={2} strokeLinecap='square' />)}
++  </svg>
++}
+diff --git a/src/react/DebugOptionsScreen.tsx b/src/react/DebugOptionsScreen.tsx
+new file mode 100644
+index 0000000..be13627
+--- /dev/null
++++ b/src/react/DebugOptionsScreen.tsx
+@@ -0,0 +1,86 @@
++import { useState } from 'react'
++import { hideModal } from '../globalState'
++import { options } from '../optionsStorage'
++import { gameText } from '../gameLanguage'
++import { DEBUG_ENTRIES, type DebugEntryStatus, type DebugProfile } from '../debugScreenFormat'
++import { debugEntryStatuses, isDebugEntryAllowed, loadDebugProfile, setDebugEntryStatus, useDebugEntriesState } from '../debugScreen'
++import Screen from './Screen'
++import Button from './Button'
++import Input from './Input'
++import { useIsModalActive } from './utilsApp'
++
++const STATUSES: Array<[DebugEntryStatus, string, string]> = [
++  ['alwaysOn', 'debug.entry.always', 'Always'],
++  ['inOverlay', 'debug.entry.overlay', 'In Overlay'],
++  ['never', 'options.off', 'OFF'],
++]
++
++const CATEGORIES: Array<['text' | 'renderer', string, string]> = [
++  ['text', 'debug.options.category.text', 'Debug Screen Text'],
++  ['renderer', 'debug.options.category.renderer', 'Debug Renderers'],
++]
++
++const PROFILES: Array<[DebugProfile, string, string]> = [
++  ['default', 'debug.options.profile.default', 'Default profile'],
++  ['performance', 'debug.options.profile.performance', 'Performance profile'],
++]
++
++/**
++ * The game's Debug Options screen (F3 + F6, DebugOptionsScreen): each debug entry of this client by its id, its status
++ * Always / In Overlay / OFF, the entries hidden by reduced debug info greyed out; a search field; the two profiles.
++ */
++export default () => {
++  const isModalActive = useIsModalActive('debug-options')
++  // (the statuses: a profile's or the player's own; reduced debug info: the server's or the option)
++  useDebugEntriesState()
++  const [search, setSearch] = useState('')
++  if (!isModalActive) return null
++  const statuses = debugEntryStatuses()
++  const query = search.trim().toLowerCase()
++  return <Screen title={gameText('debug.options.title', 'Debug Options')} backdrop>
++    <div style={{ color: '#df5050', fontSize: 10, textAlign: 'center', maxWidth: 320, marginBottom: 4 }}>
++      {gameText('debug.options.warning', 'These options are for testing purposes only. They may slow down your computer, crash the game, or eat your pet rock.')}
++    </div>
++    <Input
++      autoFocus
++      placeholder={gameText('debug.options.search', 'Search...')}
++      value={search}
++      onChange={e => setSearch(e.target.value)}
++      rootStyles={{ width: 200, marginBottom: 4 }}
++    />
++    <div style={{ maxHeight: 'calc(100vh / var(--guiScale) - 175px)', overflowY: 'auto', width: 330, display: 'flex', flexDirection: 'column', gap: 2 }}>
++      {CATEGORIES.map(([category, key, fallback]) => {
++        const ids = Object.keys(DEBUG_ENTRIES).filter(id => DEBUG_ENTRIES[id].category === category && id.includes(query)).sort()
++        if (!ids.length) return null
++        return <div key={category} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
++          <div style={{ color: 'white', fontSize: 10, textAlign: 'center', margin: '4px 0 2px' }}>{gameText(key, fallback)}</div>
++          {ids.map(id => {
++            const allowed = isDebugEntryAllowed(id)
++            const current = statuses[id] ?? 'never'
++            return <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 2 }} title={allowed ? undefined : gameText('debug.options.notAllowed.tooltip', 'Not visible when debug info is reduced')}>
++              <span style={{ flex: 1, fontSize: 10, color: allowed ? 'white' : '#a0a0a0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{id}</span>
++              {STATUSES.map(([status, labelKey, labelFallback]) => (
++                <Button
++                  key={status}
++                  noTranslate
++                  style={{ width: 60 }}
++                  disabled={!allowed || current === status}
++                  onClick={() => setDebugEntryStatus(id, status)}
++                >{gameText(labelKey, labelFallback)}
++                </Button>
++              ))}
++            </div>
++          })}
++        </div>
++      })}
++    </div>
++    <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
++      {PROFILES.map(([profile, key, fallback]) => (
++        <Button key={profile} noTranslate style={{ width: 120 }} disabled={options.debugProfile === profile} onClick={() => loadDebugProfile(profile)}>
++          {gameText(key, fallback)}
++        </Button>
++      ))}
++    </div>
++    <Button noTranslate style={{ width: 200, marginTop: 4 }} onClick={() => hideModal({ reactType: 'debug-options' })}>{gameText('gui.done', 'Done')}</Button>
++  </Screen>
++}
+diff --git a/src/react/DebugOverlay.module.css b/src/react/DebugOverlay.module.css
+index c20f39f..0a63d5a 100644
+--- a/src/react/DebugOverlay.module.css
++++ b/src/react/DebugOverlay.module.css
+@@ -1,4 +1,5 @@
+-
++/* (Orthros) the game's debug overlay: lines from (2, 2) of the GUI, 9 px apart, each on a 0x90505050 box one pixel
++   wider than its text, in 0xE0E0E0 without shadow; the right side's flush with the right edge */
+ .debug-left-side,
+ .debug-right-side {
+   padding-left: calc(env(safe-area-inset-left) / 2);
+@@ -11,33 +12,32 @@
+ }
+ 
+ .debug-left-side {
+-  top: 25px;
++  top: 1px;
+   left: 1px;
+ }
+ 
+ .debug-right-side {
+-  top: 25px;
++  top: 1px;
+   right: 1px;
+-  /* limit renderer long text width */
+-  width: 50%;
++  align-items: flex-end;
+ }
+ 
+ .debug-left-side p, .debug-right-side p {
+   display: block;
+-  color: white;
++  color: #e0e0e0;
+   font-size: 10px;
+   width: fit-content;
++  height: 9px;
+   line-height: 9px;
+   margin: 0;
+-  padding: 0;
+-  padding-bottom: 1px;
+-  background: rgba(110, 110, 110, 0.5);
++  padding: 0 1px;
++  white-space: pre;
++  background: rgba(80, 80, 80, 0.565);
+ }
+ 
+ .debug-right-side p {
+   margin-left: auto;
+   text-align: right;
+-  word-break: break-all;
+ }
+ 
+ .empty {
+diff --git a/src/react/DebugOverlay.tsx b/src/react/DebugOverlay.tsx
+index ed9e6b7..5b565f7 100644
+--- a/src/react/DebugOverlay.tsx
++++ b/src/react/DebugOverlay.tsx
+@@ -1,292 +1,139 @@
+ import { useEffect, useRef, useState } from 'react'
+-import type { Entity } from 'prismarine-entity'
+ import { useSnapshot } from 'valtio'
+-import type { Block } from 'prismarine-block'
+-import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+-import { BlockStateModelInfo } from 'minecraft-renderer/src/mesher-shared/shared'
+-import type { WorldRendererCommon } from 'minecraft-renderer/src/lib/worldrendererCommon'
+-import { formatLightingLine } from 'minecraft-renderer/src/lighting/lightingDebugInfo'
+ import { miscUiState } from '../globalState'
+-import { getFixedFilesize } from '../downloadAndOpenFile'
+ import { options } from '../optionsStorage'
+-import { getCursorEntity } from '../mineflayer/cursorEntity'
++import { gameText } from '../gameLanguage'
++import { isDebugEntryShown, useDebugEntriesState } from '../debugScreen'
++import { DEBUG_ENTRIES, layoutDebugLines } from '../debugScreenFormat'
++import { DEBUG_ENTRY_DISPLAYS, debugEntryOutputs } from '../debugScreenEntries'
++import { currentServerWorld, pauseServerWorld } from '../orthrosWorlds'
+ import styles from './DebugOverlay.module.css'
+ import { withInjectableUi } from './extendableSystem'
++import GameModeSwitcher from './GameModeSwitcher'
++import DebugOptionsScreen from './DebugOptionsScreen'
++import { useIsModalActive } from './utilsApp'
++
++/** The § formatting the debug lines use (underline, green and red values): a line as styled runs */
++const FORMATS: Record<string, React.CSSProperties> = {
++  n: { textDecoration: 'underline' },
++  a: { color: '#55ff55' },
++  c: { color: '#ff5555' },
++}
++const FormattedLine = ({ text }: { text: string }) => {
++  const runs: React.ReactNode[] = []
++  let style: React.CSSProperties = {}
++  for (const [i, part] of text.split(/(§[\da-fk-or])/).entries()) {
++    if (/^§[\da-fk-or]$/.test(part)) {
++      const code = part[1]
++      style = code === 'r' ? {} : { ...style, ...FORMATS[code] }
++    } else if (part) {
++      runs.push(<span key={i} style={style}>{part}</span>)
++    }
++  }
++  return <>{runs}</>
++}
+ 
++/**
++ * The game's debug overlay (F3, DebugScreenOverlay): the enabled debug entries' lines (debugScreen.ts decides which —
++ * the Default profile, F3 + F6 —, debugScreenEntries.ts makes them), laid out as the game does on the two sides, each
++ * line on its dark box; while the overlay is open, the charts and Debug Options hints at the bottom left. An entry
++ * set to Always shows without F3.
++ */
+ const DebugOverlayBase = () => {
+-  const received = useRef({ ...defaultPacketsCount })
+-  const sent = useRef({ ...defaultPacketsCount })
+-  const customEntries = useRef({} as any)
+-  const receivedTotal = useRef(0)
+-  const packetsCountByNamePerSec = useRef({
+-    received: {} as { [key: string]: number },
+-    sent: {} as { [key: string]: number }
+-  })
++  const ignoredPackets = useRef(new Set([] as any[]))
++  const packetsCountByNamePerSec = useRef({ received: {} as Record<string, number>, sent: {} as Record<string, number> })
++  const packetsCountByName = useRef({ received: {} as Record<string, number>, sent: {} as Record<string, number> })
+   window.packetsCountByNamePerSec = packetsCountByNamePerSec
+-  const packetsCountByNamePer10Sec = useRef({
+-    received: {} as { [key: string]: number },
+-    sent: {} as { [key: string]: number }
+-  })
+-  window.packetsCountByNamePer10Sec = packetsCountByNamePer10Sec
+-  const packetsCountByName = useRef({
+-    received: {} as { [key: string]: number },
+-    sent: {} as { [key: string]: number }
+-  })
+   window.packetsCountByName = packetsCountByName
+-  const ignoredPackets = useRef(new Set([] as any[]))
+-  const [packetsString, setPacketsString] = useState('')
+-  const { showDebugHud } = useSnapshot(miscUiState)
+-  const [pos, setPos] = useState<{ x: number, y: number, z: number }>({ x: 0, y: 0, z: 0 })
+-  const [lightLine, setLightLine] = useState('Light: -')
+-  const [biomeId, setBiomeId] = useState(0)
+-  const [day, setDay] = useState(0)
+-  const [timeOfDay, setTimeOfDay] = useState(0)
+-  const [dimension, setDimension] = useState('')
+-  const [cursorBlock, setCursorBlock] = useState<Block | null>(null)
+-  const [cursorEntity, setCursorEntity] = useState<Entity | null>(null)
+-  const [blockInfo, setBlockInfo] = useState<{ customBlockName?: string, modelInfo?: BlockStateModelInfo } | null>(null)
+-  const [clientTps, setClientTps] = useState(0)
+-  const [serverTps, setServerTps] = useState(null as null | { value: number, frozen: boolean })
+-  const minecraftYaw = useRef(0)
+-  const minecraftQuad = useRef(0)
+-  const rendererDevice = appViewer.rendererState.renderer ?? 'No render backend'
+-
+-  const quadsDescription = [
+-    'north (towards negative Z)',
+-    'east (towards positive X)',
+-    'south (towards positive Z)',
+-    'west (towards negative X)'
+-  ]
+-
+-  const viewDegToMinecraft = (yaw) => yaw % 360 - 180 * (yaw < 0 ? -1 : 1)
+-
+-  const shortenUuid = (uuid: string | undefined): string | undefined => {
+-    if (!uuid) return undefined
+-    // Format: 2383-*-3243 (first 4 chars, *, last 4 chars)
+-    const cleaned = uuid.replaceAll('-', '')
+-    if (cleaned.length < 8) return uuid
+-    return `${cleaned.slice(0, 4)}-*-${cleaned.slice(-4)}`
+-  }
+-
+-  const readPacket = (data, { name }, _buf, fullBuffer) => {
+-    if (fullBuffer) {
+-      const size = fullBuffer.byteLength
+-      receivedTotal.current += size
+-      received.current.size += size
+-    }
+-    received.current.count++
+-    managePackets('received', name, data)
+-  }
+-
+-  const managePackets = (type, name, data) => {
+-    packetsCountByName.current[type][name] ??= 0
+-    packetsCountByName.current[type][name]++
+-    packetsCountByNamePerSec.current[type][name] ??= 0
+-    packetsCountByNamePerSec.current[type][name]++
+-    packetsCountByNamePer10Sec.current[type][name] ??= 0
+-    packetsCountByNamePer10Sec.current[type][name]++
++  const { showDebugHud, currentTouch } = useSnapshot(miscUiState)
++  // (the entries' statuses and reduced debug info)
++  useDebugEntriesState()
++  const [, setRefresh] = useState(0)
++
++  // (the client's packet log in the console, Options > Debug: Log Not Frequent Packets)
++  const managePackets = (type: 'received' | 'sent', name: string, data) => {
++    packetsCountByName.current[type][name] = (packetsCountByName.current[type][name] ?? 0) + 1
++    packetsCountByNamePerSec.current[type][name] = (packetsCountByNamePerSec.current[type][name] ?? 0) + 1
+     if (options.debugLogNotFrequentPackets && !ignoredPackets.current.has(name) && !hardcodedListOfDebugPacketsToIgnore[type].includes(name)) {
+-      if (packetsCountByNamePerSec.current[type][name] > 5 || packetsCountByName.current[type][name] > 100) { // todo think of tracking the count within 10s
++      if (packetsCountByNamePerSec.current[type][name] > 5 || packetsCountByName.current[type][name] > 100) {
+         console.info(`[packet ${name} was ${type} too frequent] Ignoring...`)
+         ignoredPackets.current.add(name)
+       } else {
+-        console.info(`[packet ${type}] ${name}`, /* ${JSON.stringify(data, null, 2)}` */ data)
++        console.info(`[packet ${type}] ${name}`, data)
+       }
+     }
+   }
+ 
+   useEffect(() => {
+-    let lastTpsReset = 0
+-    let lastTps = 0
+-    let lastTickDate = 0
+-    const updateTps = (increment = false) => {
+-      if (Date.now() - lastTpsReset >= 1000) {
+-        setClientTps(lastTps)
+-        window.lastTpsArray ??= []
+-        window.lastTpsArray.push(lastTps)
+-        lastTps = 0
+-        lastTpsReset = Date.now()
+-      }
+-      if (increment) {
+-        lastTickDate = Date.now()
+-        lastTps++
+-      }
+-    }
+-
+-    let update = 0
+-    const packetsUpdateInterval = setInterval(() => {
+-      setPacketsString(`↓ ${received.current.count} (${(received.current.size / 1024).toFixed(2)} KB/s, ${getFixedFilesize(receivedTotal.current)}) ↑ ${sent.current.count}`)
+-      received.current = { ...defaultPacketsCount }
+-      sent.current = { ...defaultPacketsCount }
++    const perSecond = setInterval(() => {
+       packetsCountByNamePerSec.current.received = {}
+       packetsCountByNamePerSec.current.sent = {}
+-      if (update++ % 10 === 0) {
+-        packetsCountByNamePer10Sec.current.received = {}
+-        packetsCountByNamePer10Sec.current.sent = {}
+-      }
+-      updateTps(false)
+     }, 1000)
+-
+-    bot.on('physicsTick', () => {
+-      updateTps(true)
+-    })
+-    bot._client.on('packet', () => {
+-      updateTps(false)
+-    })
+-
+-    // the overlay is mounted all the time: skip the work while F3 is closed (it raycast the cursor and set ~9 states every 100 ms for every player)
+-    const freqUpdateInterval = setInterval(() => {
+-      if (!miscUiState.showDebugHud) return
+-      setPos({ ...bot.entity.position })
+-      // light and where it comes from (server, client engine, disabled), from the renderer's own light data
+-      const worldRenderer = window.world as WorldRendererCommon | undefined
+-      const { x, y, z } = bot.entity.position
+-      setLightLine(
+-        worldRenderer?.getLightingDebugInfo
+-          ? formatLightingLine(worldRenderer.getLightingDebugInfo(x, y, z))
+-          : `Light: ${bot.world.getBlockLight(bot.entity.position)} (${bot.world.getSkyLight(bot.entity.position)} sky)`
+-      )
+-      setBiomeId(bot.world.getBiome(bot.entity.position))
+-      setDimension(bot.game.dimension)
+-      setDay(bot.time.day)
+-      setTimeOfDay(bot.time.timeOfDay)
+-      // what the mouse plugin found on its last tick: no second raycast
+-      setCursorBlock(bot.mouse.cursorBlock)
+-      setCursorEntity(getCursorEntity())
++    // (the lines follow the game ten times a second while something shows: the overlay is mounted all the time)
++    const refresh = setInterval(() => {
++      if (Object.keys(DEBUG_ENTRIES).some(id => isDebugEntryShown(id))) setRefresh(n => n + 1)
+     }, 100)
+-
+-    const notFrequentUpdateInterval = setInterval(async () => {
+-      if (!miscUiState.showDebugHud) return
+-      const block = bot.mouse.cursorBlock
+-      if (!block) {
+-        setBlockInfo(null)
+-        return
+-      }
+-      const { customBlockName, modelInfo } = await getThreeJsRendererMethods()?.getBlockInfo(block.position, block.stateId) ?? {}
+-      setBlockInfo({ customBlockName, modelInfo })
+-    }, 300)
+-
+-    // @ts-expect-error
+-    bot._client.on('packet', readPacket)
+-    // @ts-expect-error
+-    bot._client.on('packet_name' as any, (name, data) => readPacket(data, { name })) // custom client
+-    bot._client.on('writePacket' as any, (name, data) => {
+-      sent.current.count++
+-      managePackets('sent', name, data)
+-    })
+-    bot._client.on('set_ticking_state' as any, (data) => {
+-      setServerTps({ value: data.tick_rate, frozen: data.is_frozen })
+-    })
+-
++    const onPacket = (data, { name }) => managePackets('received', name, data)
++    bot._client.on('packet', onPacket)
++    // (the browser's single player server's client: its packets come by name)
++    bot._client.on('packet_name' as any, (name, data) => managePackets('received', name, data))
++    bot._client.on('writePacket' as any, (name, data) => managePackets('sent', name, data))
+     return () => {
+-      clearInterval(packetsUpdateInterval)
+-      clearInterval(freqUpdateInterval)
+-      clearInterval(notFrequentUpdateInterval)
+-      console.log('Last physics tick before disconnect was', Date.now() - lastTickDate, 'ms ago')
++      clearInterval(perSecond)
++      clearInterval(refresh)
++      bot._client.removeListener('packet', onPacket)
+     }
+   }, [])
+ 
+-  useEffect(() => {
+-    minecraftYaw.current = viewDegToMinecraft(bot.entity.yaw * -180 / Math.PI)
+-    minecraftQuad.current = Math.floor(((minecraftYaw.current + 180) / 90 + 0.5) % 4)
+-  }, [bot.entity.yaw])
+-
+-  if (!showDebugHud) return null
++  const shown = Object.keys(DEBUG_ENTRIES).filter(id => isDebugEntryShown(id, showDebugHud))
++  let left: string[] = []
++  let right: string[] = []
++  if (shown.length) {
++    const modifier = 'F3'
++    const integrated = miscUiState.singleplayer && !!(globalThis as any).localServer
++    // (DebugScreenOverlay: the charts' keys and states — no chart is drawn here: all hidden —, the Debug Options key)
++    const footer = showDebugHud ? [
++      `Debug charts: [${modifier}+1] Profiler hidden; [${modifier}+2] ${integrated ? 'FPS + TPS' : 'FPS'} hidden;`,
++      `[${modifier}+3] ${integrated ? 'Ping' : 'Bandwidth + Ping'} hidden; [${modifier}+4] Lightmap hidden`,
++      `To edit: press [${modifier}+F6]`,
++    ] : null
++    ;({ left, right } = layoutDebugLines(debugEntryOutputs(shown.filter(id => DEBUG_ENTRY_DISPLAYS[id])), footer))
++  }
++  // (the touch screen's top buttons are over the top left corner)
++  const top = currentTouch ? 25 : 1
+ 
+   return <>
+-    <div className={`debug-left-side ${styles['debug-left-side']}`}>
+-      <p>Prismarine Web Client ({bot.version})</p>
+-      {appViewer.backend?.getDebugOverlay?.().entitiesString && <p>E: {appViewer.backend.getDebugOverlay().entitiesString}</p>}
+-      <p>{dimension}</p>
+-      <div className={styles.empty} />
+-      <p>XYZ: {pos.x.toFixed(3)} / {pos.y.toFixed(3)} / {pos.z.toFixed(3)}</p>
+-      <p>Chunk: {Math.floor(pos.x % 16)} ~ {Math.floor(pos.z % 16)} in {Math.floor(pos.x / 16)} ~ {Math.floor(pos.z / 16)}</p>
+-      <p>Section: {Math.floor(pos.x / 16) * 16}, {Math.floor(pos.y / 16) * 16}, {Math.floor(pos.z / 16) * 16}</p>
+-      <p>Packets: {packetsString}</p>
+-      <p>Client TPS: {clientTps} {serverTps ? `Server TPS: ${serverTps.value} ${serverTps.frozen ? '(frozen)' : ''}` : ''}</p>
+-      <p>Facing (viewer): {bot.entity.yaw.toFixed(3)} {bot.entity.pitch.toFixed(3)}</p>
+-      <p>Facing (minecraft): {quadsDescription[minecraftQuad.current]} ({minecraftYaw.current.toFixed(1)} {(bot.entity.pitch * -180 / Math.PI).toFixed(1)})</p>
+-      <p>{lightLine}</p>
+-
+-      <p>Biome: minecraft:{loadedData.biomesArray[biomeId]?.name ?? 'unknown biome'}</p>
+-      <p>Day: {day} Time: {timeOfDay}</p>
+-      <div className={styles.empty} />
+-      {Object.entries(appViewer.backend?.getDebugOverlay?.()['left'] ?? {}).map(([name, value]) => <p key={name}>{name}: {value}</p>)}
+-    </div>
+-
+-    <div className={`debug-right-side ${styles['debug-right-side']}`}>
+-      <p>Backend: {appViewer.backend?.displayName}</p>
+-      <p>minecraft-renderer npm v{process.env.MINECRAFT_RENDERER_VERSION}</p>
+-      <p>Renderer: {rendererDevice}</p>
+-      <div className={styles.empty} />
+-      {cursorBlock ? (<>
+-        <p>{cursorBlock.name}</p>
+-        {
+-          Object.entries(cursorBlock.getProperties()).map(([name, value], idx, arr) => {
+-            return <p key={name}>
+-              {name}: {
+-                typeof value === 'boolean' ? (
+-                  <span style={{ color: value ? 'lightgreen' : 'red' }}>{String(value)}</span>
+-                ) : value
+-              }
+-            </p>
+-          })
+-        }
+-      </>)
+-        : ''}
+-      {cursorBlock ? (
+-        <p>Looking at: {cursorBlock.position.x} {cursorBlock.position.y} {cursorBlock.position.z}</p>
+-      ) : ''}
+-      {cursorBlock?.blockEntity && <p>Block Entity Data:</p>}
+-      {cursorBlock?.blockEntity && (<>
+-        <div className={styles.empty} />
+-        {Object.entries(cursorBlock.blockEntity).map(([key, value]: [string, any]) => {
+-          const stringified = JSON.stringify(value)
+-          return (
+-            <p key={key}>
+-              {key}: {stringified.length}
+-            </p>
+-          )
+-        })}
+-      </>)}
+-      {cursorEntity ? (<>
+-        <div className={styles.empty} />
+-        <p>E: {cursorEntity.name}</p>
+-        {cursorEntity.displayName && <p>{cursorEntity.displayName}</p>}
+-        {cursorEntity.id !== undefined && <p>ID: {cursorEntity.id}</p>}
+-        {shortenUuid(cursorEntity.uuid) && <p>UUID: {shortenUuid(cursorEntity.uuid)}</p>}
+-        {cursorEntity.username && <p>Username: {cursorEntity.username}</p>}
+-        {cursorEntity.position && (
+-          <p>{cursorEntity.position.x.toFixed(2)} {cursorEntity.position.y.toFixed(2)} {cursorEntity.position.z.toFixed(2)}</p>
+-        )}
+-        {cursorEntity.yaw !== undefined && <p>Yaw: {cursorEntity.yaw.toFixed(1)}</p>}
+-        {cursorEntity.pitch !== undefined && <p>Pitch: {cursorEntity.pitch.toFixed(1)}</p>}
+-        {cursorEntity.type && <p>Type: {cursorEntity.type}</p>}
+-        {cursorEntity.health !== undefined && <p>Health: {cursorEntity.health.toFixed(1)}</p>}
+-      </>)
+-        : ''}
+-      <div className={styles.empty} />
+-      {blockInfo && (() => {
+-        const { customBlockName, modelInfo } = blockInfo
+-        return modelInfo && (
+-          <>
+-            {customBlockName && <p style={{ fontSize: 7, }}>Custom block: {customBlockName}</p>}
+-            {modelInfo.issues.map((issue, i) => (
+-              <p key={i} style={{ color: 'yellow', fontSize: 7, }}>{issue}</p>
+-            ))}
+-            {/* <p style={{ fontSize: 7, }}>Resolved models chain: {modelInfo.modelNames.join(' -> ')}</p> */}
+-            <p style={{ fontSize: 7, }}>Resolved model: {modelInfo.modelNames[0] ?? '-'}</p>
+-            <p style={{ fontSize: 7, whiteSpace: 'nowrap', maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+-              {modelInfo.conditions.join(', ')}
+-            </p>
+-          </>
+-        )
+-      })()}
+-      {Object.entries(appViewer.backend?.getDebugOverlay?.()?.['right'] ?? {}).map(([name, value]) => <p key={name}>{name}: {value}</p>)}
+-    </div>
++    {left.length > 0 && <div className={`debug-left-side ${styles['debug-left-side']}`} style={{ top }}>
++      {left.map((line, i) => (line ? <p key={i}><FormattedLine text={line} /></p> : <div key={i} className={styles.empty} />))}
++    </div>}
++    {right.length > 0 && <div className={`debug-right-side ${styles['debug-right-side']}`} style={{ top }}>
++      {right.map((line, i) => (line ? <p key={i}><FormattedLine text={line} /></p> : <div key={i} className={styles.empty} />))}
++    </div>}
++    <GameModeSwitcher />
++    <DebugOptionsScreen />
++    <PausedWithoutMenu />
+   </>
+ }
+ 
++/**
++ * The game paused without its menu (F3 + Esc: PauseScreen without its buttons, where the game can pause): "Game Paused"
++ * at the top, the world as it is; Esc goes back to the game. A private world is frozen meanwhile, as by the pause menu.
++ */
++const PausedWithoutMenu = () => {
++  const isModalActive = useIsModalActive('paused-without-menu')
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const serverWorld = gameLoaded ? currentServerWorld() : null
++  useEffect(() => {
++    if (!serverWorld || !isModalActive) return
++    pauseServerWorld(serverWorld, true)
++    return () => pauseServerWorld(serverWorld, false)
++  }, [isModalActive, serverWorld])
++  if (!isModalActive) return null
++  return <div style={{ position: 'absolute', left: 0, right: 0, top: 10, textAlign: 'center', color: 'white', textShadow: '1px 1px 0 #3f3f3f', fontSize: 10, lineHeight: '9px', pointerEvents: 'none' }}>
++    {gameText('menu.paused', 'Game Paused')}
++  </div>
++}
++
+ export default withInjectableUi(DebugOverlayBase, 'debugOverlay')
+ 
+ const hardcodedListOfDebugPacketsToIgnore = {
+@@ -334,8 +181,3 @@ const hardcodedListOfDebugPacketsToIgnore = {
+     'ping_request'
+   ]
+ }
+-
+-const defaultPacketsCount = {
+-  count: 0,
+-  size: 0
+-}
+diff --git a/src/react/GameModeSwitcher.tsx b/src/react/GameModeSwitcher.tsx
+new file mode 100644
+index 0000000..cee3845
+--- /dev/null
++++ b/src/react/GameModeSwitcher.tsx
+@@ -0,0 +1,75 @@
++import { useEffect, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import type { GameMode } from 'mineflayer'
++import { renderBlockIcon } from 'minecraft-inventory/src/cache/blockRenderer'
++import switcherTexture from 'mc-assets/dist/other-textures/latest/gui/container/gamemode_switcher.png'
++import slotSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/gamemode_switcher/slot.png'
++import selectionSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/gamemode_switcher/selection.png'
++import { debugScreenState } from '../debugScreen'
++import { gameText } from '../gameLanguage'
++import { resolveItemTextures } from './inventory/sharedConnectorSetup'
++
++/** GameModeSwitcherScreen.GameModeIcon: the modes in their order, their name and icon */
++const ICONS: Array<{ mode: GameMode, key: string, fallback: string, item: string }> = [
++  { mode: 'creative', key: 'gameMode.creative', fallback: 'Creative Mode', item: 'grass_block' },
++  { mode: 'survival', key: 'gameMode.survival', fallback: 'Survival Mode', item: 'iron_sword' },
++  { mode: 'adventure', key: 'gameMode.adventure', fallback: 'Adventure Mode', item: 'map' },
++  { mode: 'spectator', key: 'gameMode.spectator', fallback: 'Spectator Mode', item: 'ender_eye' },
++]
++
++/** An item's 16×16 icon as the inventory draws it (the client's textures: nothing fetched elsewhere) */
++const ItemIcon = ({ name }: { name: string }) => {
++  const [src, setSrc] = useState<string>()
++  useEffect(() => {
++    let cancelled = false
++    const { texture, blockTexture } = resolveItemTextures({ name })
++    if (texture) {
++      setSrc(texture)
++    } else if (blockTexture) {
++      void renderBlockIcon(blockTexture.source, blockTexture.top.slice, blockTexture.left.slice, blockTexture.right.slice)
++        .then(url => { if (!cancelled) setSrc(url) })
++        .catch(() => {})
++    }
++    return () => { cancelled = true }
++  }, [name])
++  return src ? <img src={src} alt='' style={{ position: 'absolute', left: 5, top: 5, width: 16, height: 16, imageRendering: 'pixelated' }} /> : null
++}
++
++const textShadow = '1px 1px 0 #3f3f3f'
++
++/**
++ * The game's game mode switcher (F3 + F4, GameModeSwitcherScreen): its panel centred, the selected mode's name above the
++ * four slots, "F4 Next" below; F4 selects the next mode and releasing F3 applies it (controls.ts, debugScreen.ts).
++ * Drawn in GUI pixels (#ui-root is scaled to the GUI).
++ */
++export default () => {
++  const { switcher } = useSnapshot(debugScreenState)
++  if (!switcher) return null
++  const selected = ICONS.find(icon => icon.mode === switcher) ?? ICONS[0]
++  const [before, after] = gameText('debug.gamemodes.select_next', '%s Next').split('%s')
++  const allSlotsWidth = ICONS.length * 31 - 5
++  return <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 20, fontSize: 10 }}>
++    <div style={{
++      position: 'absolute',
++      left: 'calc(50% - 62px)',
++      top: 'calc(50% - 58px)',
++      width: 125,
++      height: 75,
++      background: `url(${switcherTexture}) 0 0 / 128px 128px no-repeat`,
++      imageRendering: 'pixelated',
++    }} />
++    <div style={{ position: 'absolute', left: 0, right: 0, top: 'calc(50% - 51px)', textAlign: 'center', color: 'white', textShadow, lineHeight: '9px' }}>
++      {gameText(selected.key, selected.fallback)}
++    </div>
++    {ICONS.map((icon, i) => (
++      <div key={icon.mode} style={{ position: 'absolute', left: `calc(50% - ${Math.floor(allSlotsWidth / 2)}px + ${i * 31}px)`, top: 'calc(50% - 31px)', width: 26, height: 26 }}>
++        <img src={slotSprite} alt='' style={{ position: 'absolute', inset: 0, width: 26, height: 26, imageRendering: 'pixelated' }} />
++        <ItemIcon name={icon.item} />
++        {icon.mode === switcher && <img src={selectionSprite} alt='' style={{ position: 'absolute', inset: 0, width: 26, height: 26, imageRendering: 'pixelated' }} />}
++      </div>
++    ))}
++    <div style={{ position: 'absolute', left: 0, right: 0, top: 'calc(50% + 5px)', textAlign: 'center', color: 'white', textShadow, lineHeight: '9px' }}>
++      {before}<span style={{ color: '#55ffff' }}>F4</span>{after}
++    </div>
++  </div>
++}
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 2e2f250..e37ad14 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -38,6 +38,7 @@ import { appStatusState, reconnectReload } from './AppStatusProvider'
+ import PauseLinkButtons from './PauseLinkButtons'
+ import { pixelartIcons } from './PixelartIcon'
+ import { voiceChatStatus } from './VoiceMicrophone'
++import { handlePointerLockLoss } from '../debugScreen'
+ 
+ /** A text of the game's own (its language table: the player's language when the client has it), else `fallback`: vanilla's English. */
+ const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? fallback
+@@ -179,8 +180,10 @@ export default () => {
+     if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen)
+   }, [pauseMenuOpen, serverWorld])
+ 
+-  const handlePointerLockChange = () => {
++  const handlePointerLockChange = (e?: Event) => {
+     if (!pointerLock.hasPointerLock && activeModalStack.length === 0) {
++      // (F3 + Esc, Pause on Lost Focus: debugScreen.ts)
++      if (handlePointerLockLoss(e)) return
+       showModal({ reactType: 'pause-screen' })
+     }
+   }
+diff --git a/src/singleplayerPause.ts b/src/singleplayerPause.ts
+index 449dbb7..8a9ba21 100644
+--- a/src/singleplayerPause.ts
++++ b/src/singleplayerPause.ts
+@@ -1,5 +1,5 @@
+-// (Orthros) The game's pause in single player: while the Game Menu is open (its options screens too, stacked above it)
+-// in a world that is not opened to others, the local server stops — no tick: mobs, time, furnaces, the dragon; its
++// (Orthros) The game's pause in single player: while the Game Menu is open (its options screens too, stacked above it),
++// or the game is paused without it (F3 + Esc, debugScreen.ts), in a world that is not opened to others, the local server stops — no tick: mobs, time, furnaces, the dragon; its
+ // wall-clock deadlines moved on by the pause (serv.pause / serv.resume, Orthros' patch of @zardoy/flying-squid) — and so
+ // does the player's own physics; the world is saved as it pauses, as the game's integrated server does ("Saving and
+ // pausing game"). The inventory, the chat and the other screens do not pause, as in the game.
+@@ -23,7 +23,7 @@ export default () => {
+       return
+     }
+     const want = miscUiState.singleplayer && !miscUiState.wanOpened && !miscUiState.wanOpening &&
+-      activeModalStack.some(m => m.reactType === 'pause-screen')
++      activeModalStack.some(m => m.reactType === 'pause-screen' || m.reactType === 'paused-without-menu')
+     if (want === paused) return
+     paused = want
+     const player = (globalThis as any).bot
+diff --git a/src/vanillaKeys.ts b/src/vanillaKeys.ts
+index aae0f13..7c0c3fe 100644
+--- a/src/vanillaKeys.ts
++++ b/src/vanillaKeys.ts
+@@ -70,10 +70,18 @@ export const isUngrabbedMousePress = () => {
+ /** the client's F3 combinations (controls.ts f3Keybinds, by the key they had) that are the game's debug keys */
+ const DEBUG_COMBO_COMMANDS: Record<string, string> = {
+   KeyA: 'debug.reloadChunk',
++  KeyB: 'debug.showHitboxes',
++  KeyC: 'debug.copyLocation',
++  KeyD: 'debug.clearChat',
+   KeyG: 'debug.showChunkBorders',
+   KeyH: 'debug.showAdvancedTooltips',
++  KeyI: 'debug.copyRecreateCommand',
++  KeyN: 'debug.spectate',
++  KeyP: 'debug.focusPause',
+   KeyT: 'debug.reloadResourcePacks',
++  KeyV: 'debug.dumpVersion',
+   F4: 'debug.switchGameMode',
++  F6: 'debug.debugOptions',
+ }
+ 
+ /** the game's Debug Modifier Key held (F3 unless the player chose another) */
