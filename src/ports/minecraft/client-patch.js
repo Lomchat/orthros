@@ -16,7 +16,10 @@
 //   game shows it only with its advanced tooltips);
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
-//   at once);
+//   at once). Releases built with the src-patch french-interface do both in the client itself — its interface in the
+//   player's language (uiLanguage.ts), "Connect to server" shown as the game's Multiplayer, the world creation without
+//   its "More options…" —: the renaming and the opening below, which find their English texts, then find none (a French
+//   interface, a release without the toggle) and change nothing; they stay for the releases before it;
 // - its interface's scale at most the largest that fits the window, as the game's own automatic scale (320 × 240
 //   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window;
 // - Orthros' parameters of its address (?username=&mcVersion=&b=, play.js) kept across the client's own reloads of its
@@ -117,6 +120,7 @@
 
   // ---------------------------------------------------------------- what the player sees
   const style = document.createElement('style');
+  // (the join links' titles: English in every language — uiLanguageTexts.ts leaves them so, hidden, for these rules)
   style.textContent = `[class*="product-link"],
     [title^="Copy a link that opens this server"],
     [class*="row"]:has(> [title="Display QR for the Join Link"]),

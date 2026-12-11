@@ -2,8 +2,11 @@
 // on its page, each of --players guests (one browser context each: another device) chooses a name and plays — the web
 // client loads in the page's frame on its main menu, Multiplayer shows the version's first server, Join, and
 // the server then counts them online; a name reserved by the manifest (minecraft.reserved) is refused on the page. The
-// requests the client made outside the site are listed (EXTERNAL): it should need none. Evidence (screenshots) under
-// /tmp/orthros-scratch/minecraft-check-<manifest>/.
+// requests the client made outside the site are listed (EXTERNAL): it should need none. The guests' browsers are French
+// (fr-FR): when the release has the game's French (its config's supportedLanguages), the first guest's interface must
+// be in it (FRENCH, part of RESULT) — the title screen's buttons, its Options screen, the pause screen —, the game's own
+// texts where it has them (menu.singleplayer "Solo", menu.game "Menu du jeu"…: uiLanguage.ts). Evidence (screenshots)
+// under /tmp/orthros-scratch/minecraft-check-<manifest>/.
 // Start it through the browser slot guard:
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
 //     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
@@ -50,11 +53,28 @@ try {
     await page.click('#play');
     return page;
   };
+  /** The client's frame in the page. */
+  const clientFrame = async (page) => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); };
+  /** The texts of the client's interface the French check reads: the title screen's buttons and its Options screen. */
+  const french = {};
+  const menuTexts = async (page, frame) => {
+    const text = async (selector) => (await frame.locator(selector).first().textContent({ timeout: 30000 }))?.trim();
+    french.menu = [await text('[data-test-id="singleplayer-button"]'), await text('[data-test-id="servers-screen-button"]')];
+    await page.screenshot({ path: `${root}/menu.png` });
+    await frame.locator('[data-test-id="options-button"]').click({ timeout: 10000 });
+    await frame.locator('.settings-screen').first().waitFor({ timeout: 10000 });
+    french.options = (await frame.locator('.settings-screen').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12);
+    await page.screenshot({ path: `${root}/options.png` });
+    await frame.locator('body').press('Escape');
+    await frame.locator('[data-test-id="servers-screen-button"]').waitFor({ timeout: 10000 });
+  };
   /** From the client's main menu, its multiplayer list, then Join on the version's first server (the list's last Join). */
-  const join = async (page) => {
-    const frame = await (async () => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); })();
-    await frame.getByText('Multiplayer', { exact: true }).first().click({ timeout: 90000 });
-    await frame.getByText('Join', { exact: true }).last().click({ timeout: 30000 });
+  const join = async (page, readTexts) => {
+    const frame = await clientFrame(page);
+    await frame.locator('[data-test-id="servers-screen-button"]').first().waitFor({ timeout: 90000 });
+    if (readTexts) await menuTexts(page, frame);
+    await frame.locator('[data-test-id="servers-screen-button"]').first().click({ timeout: 30000 });
+    await frame.getByText(/^(Join|Rejoindre)$/).last().click({ timeout: 30000 });
   };
   // (a reserved name: refused on the page, nothing loaded)
   const reserved = manifest.minecraft.reserved?.[0];
@@ -68,7 +88,7 @@ try {
   const run = Math.random().toString(36).slice(2, 7), names = Array.from({ length: players }, (_, i) => `Check${run}${i + 1}`);
   const pages = [];
   for (const n of names) pages.push(await open(n));
-  await Promise.all(pages.map(join));
+  await Promise.all(pages.map((p, i) => join(p, i === 0)));
   // (each client joined: the server counts them; the client's player in its world — its own `bot`)
   // (the server's list of who is online: this run's names in it)
   const joined = async () => { const s = await status(); return names.filter((n) => s.players?.names?.includes(n)).length; };
@@ -78,6 +98,21 @@ try {
   const spawned = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.bot?.entity?.position, null, { timeout: 60000 }).then(() => true, () => false)));
   console.log(`SPAWNED ${spawned.filter(Boolean).length} / ${players} at ${at()} s`);
   await new Promise((r) => setTimeout(r, seconds * 1000));
+  // (the first guest's pause screen, then back to the game; whether its release has the game's French)
+  let frenchOk = true;
+  if (spawned[0]) {
+    const frame = await clientFrame(pages[0]);
+    const hasFrench = await frame.evaluate(() => (window.miscUiState?.appConfig?.supportedLanguages ?? []).some((l) => String(l).startsWith('fr_fr')));
+    await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
+    await frame.locator('.screen-title').first().waitFor({ timeout: 10000 });
+    french.pause = (await frame.locator('.screen-content').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4);
+    await pages[0].screenshot({ path: `${root}/pause.png` });
+    await frame.locator('body').press('Escape');
+    // (the game's French: Solo, Multijoueur; the settings' own texts — a tab, a row —; Menu du jeu, Reprendre la partie)
+    const has = (list, ...texts) => texts.every((t) => list?.includes(t));
+    frenchOk = !hasFrench || (has(french.menu, 'Solo', 'Multijoueur') && has(french.options, 'Rapide') && has(french.pause, 'Menu du jeu', 'Reprendre la partie'));
+    console.log(`FRENCH ${hasFrench ? (frenchOk ? 'ok' : 'FAIL') : 'not in this release'} ${JSON.stringify(french)}`);
+  }
   for (const [i, p] of pages.entries()) {
     const state = await p.evaluate(() => { const w = document.getElementById('game').contentWindow; return { pos: w.bot?.entity?.position && Object.values(w.bot.entity.position).map((v) => Math.round(v)), players: w.bot && Object.keys(w.bot.players ?? {}), version: w.bot?.version, fps: document.querySelector('#tbPerf .fps')?.textContent }; });
     console.log(`PLAYER ${names[i]} ${JSON.stringify(state)}`);
@@ -85,5 +120,5 @@ try {
   }
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  console.log(`RESULT ${online >= players && spawned.every(Boolean) ? 'ok' : 'fail'}`);
+  console.log(`RESULT ${online >= players && spawned.every(Boolean) && frenchOk ? 'ok' : 'fail'}`);
 } finally { clearTimeout(deadline); await browser.close(); }

@@ -4984,9 +4984,35 @@ no account of the game's publisher — single player (a signed-in player's priva
   and one `@font-face` has one name, so the 72 KB font is in the sheet twice — brotli sends it once, the sheet is 46 KB
   on the wire against 52.6 KB with Minecraftia, and the page parses 87 KB more): Minecraftia, its former face, has no é,
   è, É, À, Ê, Œ or ’, which then came from a system font in the middle of a word; Mojangles has every character of the
-  French file but four arrows. Left in English: the client's own screens the game's table does not name (its main menu,
-  its settings screen as a whole — its rows named after the game's options are vanilla's en_us texts with their keys,
-  for a later language layer that takes the screen at once, not a few rows of it —, the keybindings' names).
+  French file but four arrows.
+- **The interface's language** (src-patch french-interface, 2026-12-11): the client's own screens in the player's
+  language too — the title screen, the server list and its forms, the world list and creation, the settings screen
+  (tabs, rows, descriptions, choices, costs; its search finds a row by its French, accents aside), the pause screen,
+  loading and disconnection statuses, notifications, dialogs, books. The client hands each of its texts (English in its
+  sources) to its language layer (`window.translateText`, through `translate()`, its Button, Slider, SelectOption,
+  Notification and loading screen), which Orthros fills (`src/uiLanguage.ts`, its tables `src/uiLanguageTexts.ts`): a
+  text the game has for the same button or label is the game's, from the game's language file (`GAME_TEXTS`:
+  Singleplayer → `menu.singleplayer` "Solo", Done → `gui.done` "Terminé", Render Distance → `options.renderDistance`),
+  the game's spelling; a text only this client has is Orthros' translation (`ORTHROS_TEXTS.fr`, written as the game's
+  French writes: vous, a space before : ! ?, the game's words); texts made of parts (a server's kick reason under the
+  game's "Connexion perdue", "Pack de ressources : Oui", "Préparation de la zone d'apparition : 40 %") by rules. In
+  English the client's texts stay its own, but where the game's text is written in the source by its key (the title
+  screen's Singleplayer, Multiplayer and Options..., the world creation's Game Mode and World Type, books' labels:
+  `uiText(key, english)`). A language change redraws the interface at once (`gameLanguageState`, `gameLanguageState.ts`:
+  React's whole tree drawn again, nothing mounted again — the chat keeps its lines —; a Button translates its texts
+  before they are painted and again from their English at a change); the title screen waits for the player's language
+  to be known (at most 5 s), so no English shows first. The title screen has the game's language button (the globe
+  left of Options..., `icon/language` of the game's sprites) when the release has languages: the game's Language screen,
+  each language by its own name. The inventory library (minecraft-inventory, its patch) takes its texts from the
+  provider (`translateText`: a key and its English): the anvil's cost and "Trop cher !", the enchanting table's tooltip
+  as the game's (the clue, its lapis-lazuli and levels), the beacon's powers and effects, the default titles of windows
+  a server names none (`container.*`), the item list's search and the recipe view. Its "Inventaire" label is the
+  package inventory-fidelity's. Kept in English on purpose: the join links' titles client-patch.js hides by them.
+  The owner's layout of the world creation (the game mode on the screen itself, no "Save Type: Java") is in the source
+  now; client-patch.js's renaming and opening by English texts stay for the releases before, a no-op for these.
+  `tools/minecraft/check.mjs` (a French browser) checks the title screen, the Options screen and the pause screen in
+  French (FRENCH, part of RESULT). Left in English: the keybindings' names (the package keybinds-screen), the client's
+  developer rows (packet logging, debug), its mods page, Microsoft sign-in and VR screens.
 - **The interface**: what the client adds to the game's is gone (`src-patches/0015-strip-non-vanilla-ui.patch`,
   2026-12-10), its options kept for whoever wants them back: its status icons at the top left (chunks loading, files,
   errors, a weak connection: `disabledUiParts` `['indicators']` by default, Options > Game Indicators), the clock and
