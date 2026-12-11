@@ -4951,7 +4951,8 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **What a server says about itself** beyond its world, handled as the game's client does (2026-12-11, read in 26.1's
   ClientCommonPacketListenerImpl, DialogScreen and their kinds; the client's `src/serverIntegration.ts`,
   `src/serverDialogs.ts`, `src/react/ServerDialogScreen.tsx`, and minecraft-protocol's patch). **Cookies**
-  (`store_cookie`; `cookie_request` in the login, configuration and play states) kept for the connection and the one a
+  (`store_cookie`, 5 KiB at most as the game's codec reads them — more ends the connection with its "Network Protocol
+  Error"; `cookie_request` in the login, configuration and play states) kept for the connection and the one a
   transfer opens, nowhere else. **Transfers** (`/transfer`): to a server of the version only (its address, or its
   `public` name and port, from `status`), the page reloading to join it as the client's own Reconnect does (a second
   connection in the same page lost the in-game interface), with the game's TRANSFER intention and the cookies — the
@@ -4968,7 +4969,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   the game writes `custom_click_action` — a length-prefixed optional tag, not minecraft-data's definition, which a server
   reads as a broken packet), `can_close_with_escape`, `after_action` (the "Waiting for Server" screen) and `pause` (a
   private world paused), the warning button and its "Note about custom screens"; the pause menu's additions and the
-  Quick Actions key (G, `key.quickActions`); chat texts' `show_dialog` and `custom` click events. **The code of conduct**
+  Quick Actions key (G, `key.quickActions`); chat texts' `show_dialog` and `custom` click events. A server's screen goes
+  at the play phase's login and at each respawn, as the game's level loading screen replaces it; a dialog sent while
+  the world loads (on joining, the commonest use) is shown once the world is (the client's loading end puts away every
+  screen but its own); under a link's confirmation a dialog keeps its inputs' values. **The code of conduct**
   (configuration) is shown before joining — "Acknowledge" or "Disconnect", "Do not notify again for this Code of
   Conduct" kept per server address and text hash in this browser — instead of minecraft-protocol accepting it unseen.
   Not done: dialog item bodies' components beyond the item's own look, `custom_report_details` (nothing to show
