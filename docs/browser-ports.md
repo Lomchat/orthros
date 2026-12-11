@@ -4921,6 +4921,44 @@ no account of the game's publisher — single player (a signed-in player's priva
   survival with both completes, the damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above (a book's curse
   given last listed first, a book's enchantments with `showInTooltip` false and an Unbreakable false left out). Not
   done: the enchantment glint, the attribute modifiers' tooltip lines ("When in Main Hand: …").
+- **Trading** with a villager or a wandering trader as in the game (src-patch villager-trading, 2026-12-11; read in the
+  26.3 client jar's `MerchantScreen`, `MerchantMenu`, `MerchantContainer`, `MerchantResultSlot`, `MerchantOffer`,
+  `ClientSideMerchant` and `VillagerData`). The screen showed no offer: the server's trade list was read only by
+  mineflayer's `bot.openVillager`, which the client never calls, and the inventory library mounted its list for a
+  `villager` window only, never for the `merchant` the server opens. Now `src/react/inventory/merchant.ts` keeps the
+  list from the bot's creation on (it comes right after the window, before the screen is up: `trade_list`, before 1.14
+  mineflayer's plugin channels) for the open window, and gives it to the library's `VillagerTradeList` through the
+  connector's window state (`withMerchantTrades`, wrapped around the connector in `Inventory.tsx`):
+  `src/react/inventory/merchantOffers.ts` reads the offers (26.1's costs, item, count and components; an offer sent out
+  of stock gets all its uses), prices the first cost as the game (base + max(0, ⌊base × demand × multiplier⌋ in float
+  arithmetic) + the reputation's special price, between 1 and a stack), and counts the trades the client makes as the
+  game's client does — the server sends the list again only when the trader restocks: each result taken (click,
+  shift-click again while the payment lasts and it fits, number key onto an empty slot, Q, Ctrl+Q) adds a use to its
+  offer and its experience to the trader's (26.3's `MerchantResultSlot.onTake`). The title is the trader's with its
+  level for a villager ("Fermier - Novice", `merchant.title` / `merchant.level.N`), the list's label "Échanges"
+  (`merchant.trades`), the out-of-stock cross's tooltip `merchant.deprecated`, all the game's texts. An offer's button
+  sends `select_trade` only — the server moves the payment from the inventory into the slots and fills the result, which
+  is taken from its slot as any item (mineflayer's `bot.trade`, an automated trade that throws when items are missing,
+  is never used) —, with the click sound. Its dependency patches: minecraft-inventory's `VillagerTradeList` is the
+  game's screen (seven 88 × 20 buttons at 5, 18 — the game's nine-sliced button sprite, highlighted hovered or
+  focused — over a scroll bar at 94 with its scroller and its drag, the wheel anywhere on the screen but the side
+  panels, the price with the base count struck through when demand or reputation changed it, the arrow crossed out of
+  stock, the cross of the chosen offer out of stock, the experience bar with the part the offer in the slots would add,
+  none for a wandering trader or at level 5, the tooltips of the costs and the result by the mouse's place on the
+  button), its window the 1.20.2+ `villager.png` with the game's sprites (bundled from mc-assets, as the other
+  screens', a resource pack's replacing them) and its result slot at 220 (it was at 216), its background as high as the
+  window (a texture twice as wide as high was cut at 138 of 166 pixels); mineflayer's clicks on a merchant window wait
+  for its own trade helper only (they threw on every click on the trading slots, the trade unknown). Checked 2026-12-11
+  in a browser slot on a scratch copy of the official 26.1.2 server (a farmer with nine offers, one in demand and
+  discounted, one out of stock, and a wandering trader set up by RCON), in French: the title, the label, 7 of 9 offers,
+  "Blé" over the price, 20 struck and 22; a button: the 64 wheat in the slot, the emerald as result, the bar's light
+  part; a shift-click: two trades (2 emeralds, 20 wheat left), the offer out of stock and its cross; the wheel a row a
+  notch; closed, the villager levels up: "Fermier - Apprenti", 11 offers, the price back to 25 (the discount ends with
+  the trading); the wandering trader's screen without level nor bar; no error, nothing requested outside the site. A
+  unit test (vitest, `src/react/inventory/merchantOffers.test.ts`: a 26.1 trade list through the version's serializer
+  and reader, the prices, out of stock, a shift-click's trades). Not done: trading in the client's single player (Space
+  Squid has no villager trading), the client-side move of the payment before the server's (the game's `tryMoveItems`:
+  one round trip later here), and the screen's keyboard focus navigation (Tab, arrows).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
