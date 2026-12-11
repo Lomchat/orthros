@@ -11,7 +11,8 @@
 // and a poisonous one, a death (the death message, the inventory on the ground, nothing kept) and keep_inventory, the
 // rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
 // stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
-// in level.dat, read back over the client's defaults; its bonus chest). It fails on a tree without Orthros' patch of
+// in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
+// none). It fails on a tree without Orthros' patch of
 // Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
@@ -452,13 +453,23 @@ async function worldSettings() {
   assert.equal((await serv.containers.entityAt(serv.overworld, chest))?.LootTable?.value, 'minecraft:chests/spawn_bonus_chest');
   await serv.writeLevelDat();
   await stop();
-  const { gunzipSync } = await import('node:zlib'), nbt = req('prismarine-nbt');
-  const level = nbt.simplify(nbt.parseUncompressed(gunzipSync(fs.readFileSync(path.join(world, 'level.dat'))))).Data;
+  const { gunzipSync, gzipSync } = await import('node:zlib'), nbt = req('prismarine-nbt');
+  const levelFile = path.join(world, 'level.dat');
+  const levelRaw = () => nbt.parseUncompressed(gunzipSync(fs.readFileSync(levelFile)));
+  const level = nbt.simplify(levelRaw()).Data;
   assert.deepEqual([level.GameType, level.allowCommands, level.Difficulty, level.MapFeatures], [1, 0, 1, 1], 'level.dat: the world\'s mode, commands, difficulty, structures');
   // (loaded again as the client loads a saved world: its defaults — survival, everybody-op, Peaceful — under the world's own)
   ({ serv, bot, player, stop } = await start(world));
   assert.deepEqual([serv.gameMode, player.op, serv.difficulty], [1, false, 1], 'the world\'s settings read back');
   await stop();
+  // (a world saved before level.dat had its GameType, opened and saved again: still none — not the client's Survival)
+  const old = levelRaw();
+  delete old.value.Data.value.GameType;
+  fs.writeFileSync(levelFile, gzipSync(nbt.writeUncompressed(old)));
+  ({ serv, bot, player, stop } = await start(world));
+  await serv.writeLevelDat();
+  await stop();
+  assert.equal(nbt.simplify(levelRaw()).Data.GameType, undefined, 'an older world\'s unknown mode is not saved as Survival');
 }
 
 // (the process ends with the check: an unsettled wait would otherwise end it silently with status 0)
