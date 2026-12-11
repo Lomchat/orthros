@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The tables the web client's item tooltips and names need from the game itself (docs/browser-ports.md, "Minecraft
-// ports", "Item tooltips"), read from the official server Orthros installs for the private worlds (lock.json server:
-// data/engines/<id>/, its release.json class path), written as the client's src/react/inventory/itemTooltipData.ts
+// ports", "Item tooltips"), read from the official server Orthros installs for the private worlds (lock.json server, or
+// one of server.earlier: data/engines/<id>/, its release.json class path), written as the client's src/react/inventory/itemTooltipData.ts
 // (part of src-patches/0033-item-tooltips-names.patch):
 // - each item's default components that its tooltip shows (the game never sends an item's defaults): attribute
 //   modifiers (a sword's attack damage and speed, armour points…), a music disc's song, a rocket's flight duration, a
@@ -15,7 +15,8 @@
 //   smithing template's and a banner pattern's names, a shulker box's contents lines…).
 // Run once per game version the client speaks (the tables are that version's; nothing of them is fetched by players):
 //   node tools/minecraft/item-tooltip-data.mjs --out <client tree>/src/react/inventory/itemTooltipData.ts
-//     [--server-dir <data/engines/minecraft-server-…>] [--java <java 25+>]
+//     [--version <v>: the server of that version, 26.1.2 by default — the client's table's] [--server-dir
+//     <data/engines/minecraft-server-…>] [--java <java 25+>]
 // Its scratch (the reports) goes to /tmp/orthros-scratch/mcbuild/cache/item-tooltip-data/, removed at the end.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,7 +29,10 @@ const args = process.argv.slice(2)
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def }
 const lock = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8'))
 const dataDir = fs.existsSync(path.join(root, 'data/engines')) ? path.join(root, 'data') : '/srv/orthros/data'
-const serverDir = opt('--server-dir', path.join(dataDir, 'engines', lock.server.id))
+const version = opt('--version', '26.1.2')
+const pin = [lock.server, ...(lock.server.earlier ?? [])].find(s => s.version === version)
+if (!pin && !args.includes('--server-dir')) { console.error(`lock.json server: no release of ${version} (server, server.earlier)`); process.exit(2) }
+const serverDir = opt('--server-dir', path.join(dataDir, 'engines', pin?.id ?? ''))
 const out = opt('--out')
 if (!out) { console.error('usage: item-tooltip-data.mjs --out <file> [--server-dir <dir>] [--java <java>]'); process.exit(2) }
 const release = JSON.parse(fs.readFileSync(path.join(serverDir, 'release.json'), 'utf8'))

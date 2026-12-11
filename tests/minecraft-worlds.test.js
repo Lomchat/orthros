@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import zlib from 'node:zlib';
 import { acceptWebSocket } from '../src/server/lan.js';
 import { minecraftGateway, nameRegistry, packet, varInt } from '../src/server/ports/minecraft.js';
-import { admission, offlineUuid, runningFit, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
+import { admission, levelDatVersion, offlineUuid, runningFit, serverLogProgress, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
 import { freeSlot, idleFor } from '../src/server/ports/supervisor.js';
 import { wsConnect } from './ws-client.js';
 
@@ -36,6 +37,32 @@ test('a world\'s server: loopback only, its owner\'s name only, the game\'s sing
   assert.equal(freeSlot((p) => p === 25881, 25881, 25882), 25882); assert.equal(freeSlot(() => true, 25881, 25882), null);
   const w = { idleSince: 0 };
   assert.equal(idleFor(w, 0, 300, 1000), false); assert.equal(idleFor(w, 0, 300, 301001), true); assert.equal(idleFor(w, 1, 300, 302000), false); assert.equal(w.idleSince, 0);
+});
+
+// (a world's upgrade is one-way: its version, read in its level.dat, decides whether it is copied first)
+test('a world\'s version from its level.dat, and its server\'s upgrade and start read in its log', () => {
+  const nbtStr = (t) => { const b = Buffer.from(t), n = Buffer.alloc(2); n.writeUInt16BE(b.length); return Buffer.concat([n, b]); };
+  const int = (v) => { const b = Buffer.alloc(4); b.writeInt32BE(v); return b; };
+  const tag = (type, name, payload) => Buffer.concat([Buffer.from([type]), nbtStr(name), payload]);
+  const compound = (...tags) => Buffer.concat([...tags, Buffer.from([0])]);
+  // (as the 26.1.2 server writes it: other tags around Data's DataVersion and Version)
+  const nbt = tag(10, '', compound(tag(10, 'Data', compound(tag(4, 'LastPlayed', Buffer.alloc(8)), tag(9, 'ServerBrands', Buffer.concat([Buffer.from([8]), int(1), nbtStr('vanilla')])),
+    tag(10, 'spawn', compound(tag(11, 'pos', Buffer.concat([int(3), int(96), int(136), int(-32)])), tag(5, 'yaw', Buffer.alloc(4)))),
+    tag(10, 'Version', compound(tag(1, 'Snapshot', Buffer.from([0])), tag(3, 'Id', int(4790)), tag(8, 'Name', nbtStr('26.1.2')))), tag(3, 'DataVersion', int(4790))))));
+  assert.deepEqual(levelDatVersion(zlib.gzipSync(nbt)), { dataVersion: 4790, name: '26.1.2', lastPlayed: 0 });
+  assert.throws(() => levelDatVersion(zlib.gzipSync(nbt.subarray(0, nbt.length - 9))), /truncated/);
+  assert.equal(levelDatVersion(zlib.gzipSync(tag(10, '', compound(tag(10, 'Data', compound()))))), null);
+  // (the 26.3 server's own lines: its file fixer on a 26.1.2 world, then --forceUpgrade, then the world's start)
+  const log = (lines) => lines.map((l) => `[19:00:55] [main/INFO]: ${l}`).join('\n');
+  const upgrade = ['Starting upgrade for world "world"', 'Upgrading progress: 40%'];
+  assert.deepEqual(serverLogProgress(log(upgrade)), { stage: 'upgrade', progress: 40 });
+  const optimize = [...upgrade, 'Upgrade done for world "world"', 'Forcing world upgrade!', 'Counting chunks...', 'Upgrading all chunks...', '53% completed (441 / 821 chunks)...'];
+  assert.deepEqual(serverLogProgress(log(optimize)), { stage: 'optimize', progress: 53, optimize: { status: 'optimizeWorld.stage.upgrading.chunks', done: 441, total: 821, percent: 53, finished: false, failed: false } });
+  assert.deepEqual(serverLogProgress(log([...optimize, 'World optimization finished after 1 seconds', 'Preparing spawn area: 31%'])),
+    { stage: 'spawn', progress: 31, optimize: { status: 'optimizeWorld.stage.finished', done: 821, total: 821, percent: 100, finished: true, failed: false } });
+  // (an upgrader that failed — the server starts all the same —: never taken for a finished one)
+  assert.deepEqual(serverLogProgress(log([...optimize, 'Error upgrading world', 'Upgrading all chunks...', 'Preparing spawn area: 31%'])).optimize,
+    { status: 'optimizeWorld.stage.failed', done: 441, total: 821, percent: 53, finished: false, failed: true });
 });
 
 test('the gateway opens a private world to its owner only, running, and its token to the same account only', async (t) => {

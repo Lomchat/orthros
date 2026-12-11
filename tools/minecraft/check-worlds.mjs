@@ -5,8 +5,10 @@
 // plays it (its server started by the worlds' manager, joined through the gateway; the loading screen's "Preparing spawn
 // area" read), breaks a block and places one (a stone its commands give), saves and quits from the pause menu (the
 // game's "Save and Quit to Title"), then plays it again — with --restart once its server has stopped, the world read
-// back from its files — and finds both as it left them. Last, the world deleted and this browser said to keep worlds of
-// its own, Single player shows the list with its two tabs, not the creation, and the browser's tab stays a list. Evidence
+// back from its files — and finds both as it left them. Then Edit World's Optimize World (the game's question, "I Know
+// What I'm Doing!": no copy) runs to its end and brings the list back, the world in its server's version. Last, the world
+// deleted and this browser said to keep worlds of its own, Single player shows the list with its two tabs, not the
+// creation, and the browser's tab stays a list. Evidence
 // (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Its browser is French: the client's own
 // buttons are found by their English or their French (releases with 0031-french-interface.patch show the latter).
 // --net <KB/s>: the page's link slowed to that rate (and 100 ms) — a first visit on a slow connection: the bytes the page
@@ -145,11 +147,19 @@ try {
   });
   log(`dug ${JSON.stringify(dug)}`);
   await page.screenshot({ path: `${root}/dug.png` });
-  // (the pause menu: the world paused; its "Save and Quit to Title")
-  await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
-  await frame.getByText('Sauvegarder et quitter la partie').click({ timeout: 10000 });
-  await page.waitForTimeout(3000);
-  frame = await client();
+  // (the pause menu: the world paused; its "Save and Quit to Title" — asked again while the game closes it at once, as
+  // check-lan.mjs does)
+  const saveAndQuit = async () => {
+    const quit = frame.getByText('Sauvegarder et quitter la partie');
+    for (let i = 0; i < 5 && !await quit.isVisible(); i++) {
+      await frame.evaluate(() => { if (window.activeModalStack.at(-1)?.reactType !== 'pause-screen') window.showModal({ reactType: 'pause-screen' }); });
+      await quit.waitFor({ timeout: 3000 }).catch(() => {});
+    }
+    await quit.click({ timeout: 10000 });
+    await page.waitForTimeout(3000);
+    frame = await client();
+  };
+  await saveAndQuit();
   if (args.includes('--restart')) {
     // (its server stopped — a minute after the quit —: the world read back from its files at the next start)
     for (let i = 0; i < 120; i++) { const w = (await (await api(`/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`)).json()).world; if (w?.state === 'stopped') break; await page.waitForTimeout(1000); }
@@ -165,12 +175,27 @@ try {
   const [still, kept] = await frame.evaluate((ps) => ps.map((p) => window.bot.blockAt(new window.bot.entity.position.constructor(p[0], p[1], p[2]))?.name), [dug.at, dug.placed]);
   log(`now: the dug block ${still}, the placed one ${kept}`);
   await page.screenshot({ path: `${root}/again.png` });
+  await saveAndQuit();
+  // (Edit World → Optimize World, the game's question answered "I Know What I'm Doing!" — no copy —: its progress screen
+  // until its server has upgraded every chunk, then the list, as the game's; the world's version its server's)
+  await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
+  const row = frame.locator('div[tabindex="0"]', { hasText: `Vérification ${player}` }).first();
+  await row.click({ timeout: 30000 });
+  await frame.getByRole('button', { name: 'Modifier' }).click();
+  await frame.getByRole('button', { name: 'Optimiser le monde' }).click();
+  await frame.getByText('Effacer les données mises en cache').waitFor({ timeout: 10000 });
+  await page.screenshot({ path: `${root}/optimize-question.png` });
+  const optimizeAt = Date.now();
+  await frame.getByRole('button', { name: 'Je sais ce que je fais !' }).click();
+  await frame.getByText(/^Optimisation du monde "/).waitFor({ timeout: 30000 }).catch(() => {});
+  await page.screenshot({ path: `${root}/optimizing.png` });
+  await row.waitFor({ timeout: 180000 });
+  const optimized = (await (await api(`/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`)).json()).world;
+  const rowText = await row.innerText();
+  log(`optimized in ${((Date.now() - optimizeAt) / 1000).toFixed(1)} s: ${JSON.stringify(optimized?.optimize)}; ${JSON.stringify(rowText.split('\n').at(-1))}`);
+  await frame.getByRole('button', { name: 'Retour' }).click();
   // (no private world left, but worlds in this browser — its flag, as the client's own list sets it —: Single player
   // shows the list and its two tabs, not the creation; the browser's tab stays a list too)
-  await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
-  await frame.getByText('Sauvegarder et quitter la partie').click({ timeout: 10000 });
-  await page.waitForTimeout(3000);
-  frame = await client();
   const gone = await api(`/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`, { method: 'DELETE' });
   if (gone.ok()) worldId = null;
   await frame.evaluate(() => localStorage.setItem('hasLocalWorlds', '1'));
@@ -184,6 +209,7 @@ try {
   await page.screenshot({ path: `${root}/tabs.png` });
   log(`worlds in this browser only: ${listKept ? 'the list with its tabs' : 'NOT the list'}; its tab: ${browserTabKept ? 'a list' : 'NOT a list'}`);
   const ok = createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
+    && optimized?.optimize?.state === 'done' && rowText.includes(`Version : ${optimized.version}`)
     && first.drawn > 0 && second.drawn > 0 && first.mode === 'creative' && dug.now === 'air' && dug.placedNow === 'stone' && still === 'air' && kept === 'stone' && second.mode === 'creative'
     && (!thin || (thin.inWorld && !thin.end && !thin.kicked));
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);

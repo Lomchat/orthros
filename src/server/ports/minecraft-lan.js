@@ -114,7 +114,10 @@ export function minecraftLan({ getManifest, accept, registry, identify = () => u
       try { [status, out] = await worlds.publish(version, id, owner, { gameMode, commands }); } catch { send(503, { error: 'offline' }); return; }
       if (status !== 200 || !out?.world) { send(status === 200 ? 502 : status, out ?? { error: 'offline' }); return; }
       for (const r of rooms.values()) if (r.owner === owner) close(r, 'its host opened another world');
-      const room = { code: newCode(), version, kind: 'world', world: id, owner, host, motd: `${host} - ${out.world.name}`, clientVersion: mc.worlds.clientVersion, gameMode, commands, at: now(), checked: { at: now(), ok: true } };
+      // (its guests join with the version of the server that runs it, as its manager says — the manifest's only from a
+      // manager that does not say)
+      const clientVersion = CLIENT_VERSION.test(out.world.clientVersion ?? '') ? out.world.clientVersion : mc.worlds.clientVersion;
+      const room = { code: newCode(), version, kind: 'world', world: id, owner, host, motd: `${host} - ${out.world.name}`, clientVersion, gameMode, commands, at: now(), checked: { at: now(), ok: true } };
       rooms.set(room.code, room);
       log(`minecraft ${version}: LAN world ${room.code} opened by ${host} (private world ${id}, ${gameMode}${commands ? ', commands' : ''})`);
       send(200, view(room, who));

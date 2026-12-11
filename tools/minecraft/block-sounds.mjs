@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The game's block sound table the Minecraft client plays its own block sounds from (steps, breaking, placing, mining
 // hits, falls: their sound events, volume and pitch, and the block tags the game's step and fall sounds read), read
-// from the vanilla server of tools/minecraft/lock.json `server` (installed by install-server.mjs: Mojang's own jar,
+// from the vanilla server of its version (tools/minecraft/lock.json `server` or `server.earlier`, installed by
+// install-server.mjs [--version <v>]: Mojang's own jar,
 // its registries built by its own bootstrap) by DumpBlockSounds.java. Generated once per game version and kept in the
 // client's patch (src-patches/0028-gameplay-sounds.patch: src/sounds/blockSounds.json), checked by the SHA-256 of lock.json
 // `client.blockSounds` — no player's browser fetches anything, a build needs no jar.
@@ -43,11 +44,12 @@ if (arg('--check')) {
 } else {
   const out = path.resolve(arg('--out') ?? '');
   if (!arg('--out')) { console.error('usage: block-sounds.mjs --out <file> [--engines-dir <dir>] | --check <file>'); process.exit(2); }
-  if (lock.server.version !== want.version) throw new Error(`lock.json: the server is ${lock.server.version}, the table ${want.version}`);
+  const pin = [lock.server, ...(lock.server.earlier ?? [])].find((s) => s.version === want.version);
+  if (!pin) throw new Error(`lock.json: no server of ${want.version}, the table's version (server, server.earlier)`);
   // (a worktree has no data/: the live one's, read only)
   let engines = arg('--engines-dir') ?? path.join(ROOT, 'data/engines');
-  if (!arg('--engines-dir') && !fs.existsSync(path.join(engines, lock.server.id))) engines = '/srv/orthros/data/engines';
-  const server = path.join(engines, lock.server.id);
+  if (!arg('--engines-dir') && !fs.existsSync(path.join(engines, pin.id))) engines = '/srv/orthros/data/engines';
+  const server = path.join(engines, pin.id);
   const release = JSON.parse(fs.readFileSync(path.join(server, 'release.json'), 'utf8'));
   // (the game writes its log in its working folder: a scratch one)
   const work = fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : '/tmp', 'block-sounds-'));
