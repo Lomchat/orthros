@@ -126,6 +126,10 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
   // (a connection asked as the client asks its proxy: the version's server only)
   const connect = async (host, origin = base) => fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ host, port: 443 }) });
   for (const host of ['example.com', 'mc-survie', 'other.mc-survie']) assert.equal((await connect(host)).status, 403, host);
+  // (its reason, which the client shows alone on its disconnect screen — errorLoadingScreenHelpers.ts proxyRefusal —, in
+  // the page's language)
+  const refused = await fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: base, 'Accept-Language': 'fr-FR,fr;q=0.9', 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'example.com', port: 25565 }) });
+  assert.match((await refused.json()).error, /^Ce serveur n’est pas accessible depuis Orthros/);
   assert.equal((await connect('srv.mc-survie', 'http://elsewhere.example')).status, 403);
   const ws = async () => `${base}/api/vm/net/socket?token=${(await (await connect('srv.mc-survie')).json()).token}`;
   await assert.rejects(wsConnect(`${base}/api/vm/net/socket?token=0123`, base), /403/);

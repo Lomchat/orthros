@@ -88,7 +88,10 @@ try {
     await frame.locator('[data-test-id="servers-screen-button"]').first().waitFor({ timeout: 90000 });
     if (readTexts && (hasFrench = await frenchInterface(frame))) await menuTexts(page, frame);
     await frame.locator('[data-test-id="servers-screen-button"]').first().click({ timeout: 30000 });
-    await frame.getByText(/^(Join|Rejoindre)$/).last().click({ timeout: 30000 });
+    // (the first server selected — the game's multiplayer screen opens with none, src-patches' ServersList.tsx —, then its
+    // Join Server; a release before it had a Join on each row: the last one, the version's first server)
+    await frame.locator('.server-row').first().click({ timeout: 30000 });
+    await frame.getByText(/^(Join|Join Server|Rejoindre)$/).last().click({ timeout: 30000 });
   };
   // (a reserved name: refused on the page, nothing loaded)
   const reserved = manifest.minecraft.reserved?.[0];

@@ -91,7 +91,9 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * preciseMouseInput: without it a move under 4 ms after the last one was dropped, which the releases built with
  * Orthros' controls patch never do), the game's sign editor on every sign, always the plain one (the client's markdown
  * editor for operators asked the server for its commands at each sign and wrote pre-1.20 Text1-4 with /data merge)
- * (settings the client applies from its config only when forced). The game's
+ * (settings the client applies from its config only when forced). `lockedServers`: the gateway reaches no other server
+ * than the version's (and its worlds open to LAN), so the multiplayer screen offers no Add Server and lists none of the
+ * player's own (src-patches' ServersList.tsx; an older release ignores it). The game's
  * languages its release has (`supportedLanguages` of its own config.json, written at its install:
  * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js).
  */
@@ -101,7 +103,7 @@ export function clientConfig(version, manifest, shipped = {}) {
   return {
     version: 1, defaultProxy: '', defaultProxies: [], mapsProvider: '', skinTexturesProxy: '', p2pRelayServer: '',
     promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
-    allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
+    lockedServers: true, allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
@@ -237,10 +239,19 @@ export const loginRefusal = (text) => packet(0x00, string(JSON.stringify({ text 
 
 /** A text of the game's chat format (a string, or a component with its `extra`) as plain text with its § codes. */
 const chatText = (c) => (typeof c === 'string' ? c : !c || typeof c !== 'object' ? '' : `${c.text ?? ''}${(c.extra ?? []).map(chatText).join('')}`);
+/**
+ * A status's description (the message of the day) as the game's text component — its colours and styles, which the
+ * client's server list draws as the game does —, at most 4 KB of JSON; a larger one as its plain text (300 characters).
+ */
+const motdComponent = (c) => {
+  const json = JSON.stringify(c ?? '');
+  return json.length <= 4096 ? JSON.parse(json) : chatText(c).slice(0, 300);
+};
 
 /**
- * The server's state as its status answer says: { online, version, players: { online, max, names }, motd, favicon },
- * asked on 127.0.0.1:<port> (2 s at most).
+ * The server's state as its status answer says: { online, version, players: { online, max, names }, motd (plain text),
+ * description (the message of the day as its text component: motdComponent), favicon }, asked on 127.0.0.1:<port> (2 s
+ * at most).
  */
 export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) {
   return new Promise((resolve) => {
@@ -256,7 +267,7 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
         const body = buf.subarray(len[1], len[1] + len[0]), id = readVarInt(body), slen = readVarInt(body, id[1]);
         const s = JSON.parse(body.subarray(id[1] + slen[1], id[1] + slen[1] + slen[0]).toString('utf8'));
         end({ online: true, version: String(s.version?.name ?? ''), players: { online: Number(s.players?.online) || 0, max: Number(s.players?.max) || 0, names: (s.players?.sample ?? []).map((p) => String(p.name ?? '')).filter(Boolean).slice(0, 20) },
-          motd: chatText(s.description).slice(0, 300), favicon: typeof s.favicon === 'string' && s.favicon.startsWith('data:image/png;base64,') && s.favicon.length < 40000 ? s.favicon : null });
+          motd: chatText(s.description).slice(0, 300), description: motdComponent(s.description), favicon: typeof s.favicon === 'string' && s.favicon.startsWith('data:image/png;base64,') && s.favicon.length < 40000 ? s.favicon : null });
       } catch { end({ online: false }); }
     });
   });
@@ -265,9 +276,10 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
 // ---------------------------------------------------------------- the page's routes
 /**
  * /api/minecraft/<manifest>/…: `status` (GET: { servers: [{ id, name, address, public, online, version, players,
- * motd, favicon }] }, a few seconds old at most), `name` (GET: { name — this player's, or null —, account, guests }; POST
- * { name }: taken, the player's previous one freed — the page's origin only; a guest gets this browser's key as a
- * cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
+ * motd, description, favicon }] }, at most 5 s old — 1 s with `?fresh`, the server list's Refresh —; its Server-Timing
+ * `status;dur=` this server's own time, which the page takes off the round trip it measures: client-patch.js), `name`
+ * (GET: { name — this player's, or null —, account, guests }; POST { name }: taken, the player's previous one freed — the
+ * page's origin only; a guest gets this browser's key as a cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
  */
 export function minecraftApi({ getManifest, registry, identify = () => undefined, status = serverStatus, now = () => Date.now() }) {
   const cache = new Map(), recent = new Map();
@@ -278,11 +290,12 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
     const version = decodeURIComponent(m[1]), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
     if (!mc) { send(404, { error: 'none' }); return true; }
     if (m[2] === 'status') {
-      const c = cache.get(version), t = now();
-      if (c && t - c.at < 5000) { c.answer.then((s) => send(200, s)); return true; }
+      const c = cache.get(version), t = now(), started = performance.now();
+      const reply = (s) => send(200, s, { 'Server-Timing': `status;dur=${(performance.now() - started).toFixed(1)}` });
+      if (c && t - c.at < (url.searchParams.has('fresh') ? 1000 : 5000)) { c.answer.then(reply); return true; }
       const answer = Promise.all(mc.servers.map(async (v) => ({ id: v.id, name: v.name, address: serverAddress(version, v), public: v.public ?? null, ...await status(v.port) }))).then((servers) => ({ servers }));
       cache.set(version, { at: t, answer });
-      answer.then((s) => send(200, s));
+      answer.then(reply);
       return true;
     }
     const user = identify(req), who = ownersOf(req, user);
@@ -338,9 +351,13 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
   let serial = 0;
   // (what the client shows when it is refused, in the page's language)
   const SAY = {
-    en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!' },
-    fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !' },
+    en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!',
+      elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.' },
+    fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !',
+      elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.' },
   };
+  /** The texts in the language of the page that asks (its Accept-Language: French, else English). */
+  const sayTo = (req) => ({ ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages });
   const forbidden = (socket) => { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy()); return true; };
 
   const http = (req, res, url) => {
@@ -363,7 +380,8 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       // (a world opened to LAN: for the players of its version)
       const room = !at && lan ? lan.at(host) : null;
       if (room && lan.mayJoin(req, room)) at = { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}`, port: 25565 } };
-      if (!at) { send(403, { code: 403, error: 'Destination not allowed' }); return; }
+      // (another host: refused, in words the client shows as the reason the connection failed)
+      if (!at) { send(403, { code: 403, error: sayTo(req).elsewhere }); return; }
       if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
@@ -390,7 +408,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       : granted.lan ? (room && lan.mayJoin(req, room) ? { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}` } } : null) : serverAt(getManifest, granted.host);
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
-    const who = ownersOf(req, user), say = { ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages };
+    const who = ownersOf(req, user), say = sayTo(req);
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
     let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };
