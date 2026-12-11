@@ -6824,10 +6824,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   colours come from `bot.registry.biomes` (26.x attributes over the dimension's, `effects`, else vanilla's values by
   name and the sky from the biome's temperature — never minecraft-data's `color`, a map colour up to 1.21.1: servers
   before 1.16.2, the 1.12.2 client), sky and fog blended around the camera on the biome grid like the game's
-  CubicSampler (the world view's `biomeUpdate`: when the player moves by a block, and again when a column within one
-  chunk of him arrives — a join, a dimension change), the water fog changing over 5 s. Not done: the End's flashes;
-  the sun and moon are drawn after the terrain. Lava, powder snow and blindness fogs and the water vision are "Camera
-  overlays and effect fog"', rain and thunder "Weather"'. Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
+  GaussianSampler (26.x; CubicSampler before), the water fog changing over 5 s before 26.x. Not done: the End's flashes.
+  Lava, powder snow and blindness fogs and the water vision are "Camera overlays and effect fog"', rain and thunder
+  "Weather"'. Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
   dimension types arrive with their 26.x attributes (the Nether `skybox: none`, fog 10-96; the End `#181318`), the
   overworld's are read (sky #78a7ff, fog #c0d8ff); at render distance 8 the terrain fades into the sky at 115-128
   blocks; sunrise, sunset, night stars, rain and a pale garden's grey sky drawn as the game does (screenshots, the
@@ -6837,6 +6836,44 @@ no account of the game's publisher — single player (a signed-in player's priva
   when the columns around him arrived; a column next to the camera blends the biomes again, one three chunks away and a
   light update do not; with the eye below the horizon (forced) the dark disc covers the stars and the lower half of the
   sunrise glow.
+  Since wave 4 (sky-fog-leftovers, 2026-12-11; read in the 26.3 client's `EnvironmentAttributeSystem`,
+  `EnvironmentAttributeProbe`, `GaussianSampler`, `Timeline`, `KeyframeTrackSampler`, `EasingType`, the attribute
+  modifiers, `SkyRenderer`, `FogRenderer`, `terrain.vsh` / `terrain.fsh`):
+  - the biome colours are sampled at the camera every game tick, as `Camera.tick` does (the renderer's
+    `worldView/biomeSkySampler.ts`, a 50 ms timer of the world view): sub-block moves, a column arriving by any path
+    (the waiting spiral's too), a column leaving, `chunk_biomes` (`/fillbiome`) and a dimension change all show within a
+    tick; the 216 cells are read again only when the camera enters another cell or a column under them changes (its
+    object or its biome sections replaced), a tick otherwise only weighs them (7-15 µs); a cell whose column is not
+    loaded counts as plains, as the client's empty chunks; the renderer draws between the last two samples over a tick
+    (the probe's partial-tick lerp). On 26.x the water fog colour and the swamps' water fog distance are blended too,
+    without the 5 s fade (an attribute like the others);
+  - 26.x servers' environment attributes are evaluated as the client does (the renderer's `lib/environmentTimeline.ts`):
+    the dimension type's `minecraft:visual/*` attributes, the biomes' at the camera, then the keyframes of its timelines
+    — `timelines`, a tag of the `timeline` registry, resolved by the client's `src/mineflayer/skyEnvironment.ts` from
+    the registry data and the tags packet — at the time of day (eases: linear, constant, the named ones and
+    `cubic_bezier`, solved as `EasingType` does; modifiers override, multiply, add, subtract, minimum, maximum,
+    alpha_blend, blend_to_gray), then the weather's layers: sky colour, fog colour, sunrise and sunset colour, star
+    brightness, the sun's, moon's and stars' angles, cloud colour (its alpha the clouds' opacity), the fog distances
+    (`fog_start/end_distance`, `sky_fog_end_distance`, `cloud_fog_end_distance`, the water fog's), in place of the pre-26
+    formulas of the celestial angle (kept for servers before 26.x and for a timeline the client cannot resolve). The
+    weather layers follow `Level.canHaveWeather` (sky light, no ceiling, not the End);
+  - the sun and the moon are drawn in the sky pass (after the sky disc and the sunrise glow, before the stars and the
+    dark disc, which now covers them; the terrain drawn after them), in vanilla's pose and quads (Y −90°, X by their
+    angle, ±30 and ±20 blocks at 100, the moon's mirrored UVs), faded by the rain, with no fade at the horizon (vanilla
+    has none); the dark disc is not drawn with the eyes under water (`shouldRenderDarkDisc`);
+  - new sections fade in from the fog colour as `terrain.fsh` does (`mix(FogColor, color, chunkVisibility)`, the alpha
+    kept, in the terrain pass), every vertex within 16 blocks of the camera spared and the full effect from 32
+    (`terrain.vsh`), over Chunk Fade's time (0.75 s by default); before, the fading sections were see-through, drawn in a
+    blended pass after the terrain (that pass, `three/sectionFadePass.ts` and ChunkMeshManager's branch for it, is now
+    unused). The futuristic reveal keeps its look.
+  - checked 2026-12-11 in the browser on a scratch vanilla 26.3 server (`/fillbiome`, `/time set`, `/tp` steps by RCON),
+    the renderer's values against the server's `minecraft:day` timeline evaluated on its own by the check: sunset (tick
+    12548), night (18050), sunrise (23549) and noon within 0.2/255 for the sky colour and the sunrise glow, 0.02° for the
+    sun, 0 for the stars; the moon half a turn from the sun; a walk across a desert border (0.5-block steps) changed the
+    sky by at most 2.1/255 a frame; teleported far away and standing still, the sky followed the arriving columns (10
+    colours) to the blend recomputed from the client's world; a `/fillbiome` pale garden around the camera reached the
+    sky's target in 0.4 s (RCON and polling included); the lightmap at night 0.24 and `#7A7AFF`. The fade's look itself
+    was not caught on a screenshot (the new terrain had not arrived in the shot).
 - **Light** (`src-patches/0014-lightmap.patch`, 2026-12-10): the renderer's own lighting (one grey level, max(block, sky
   capped by the time of day) through a curve) is replaced by vanilla's lightmap, `lib/lightmap.ts` of its patch: the 16
   × 16 colour table (block light level by sky light level) that `core/lightmap.fsh` of the 26.1 client computes, with
@@ -6865,7 +6902,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   renderer's light cache, no longer lifted). A section without light data is now filled with sky 15 (the time of day is
   the lightmap's, no longer the meshers'). Not yet lit by it: signs' text and heads, a held map ("Maps"); the vignette
   keeps its own estimate of the eye's light. The Vanilla preset's lack of colour grading ("Default options") keeps the
-  renderer's 'warm' grade from tinting over it.
+  renderer's 'warm' grade from tinting over it. Since wave 4 (sky-fog-leftovers, 2026-12-11) a 26.x dimension's light
+  comes from its dimension type as the server sends it (`dimensionLightFromSky`): its `visual/ambient_light_color`,
+  `sky_light_color`, `sky_light_factor`, `block_light_tint`, `night_vision_color`, the light tracks of its own timelines
+  (the server's `minecraft:day`, no longer a copy of it in the renderer) and `Level.canHaveWeather` for the weather
+  layers, so a datapack dimension is no longer lit as the overworld; the presets by name stay for servers before 26.x.
 - **Weather** (`src-patches/0044-weather.patch`: the renderer's `lib/weather.ts`, `lib/biomeClimate.ts`,
   `modules/rain.ts`, the client's `src/mineflayer/weather.ts`, `src/sounds/weatherSounds.ts`; read in the 26.1 client's
   `WeatherEffectRenderer`, `WeatherAttributes`, `Biome`, `LightningBolt(Renderer)`, `ClientLevel`,
