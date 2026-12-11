@@ -3209,7 +3209,7 @@ index 8df6639..0bf63cc 100644
      sync()
    })
 diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
-index b3337d1..71395bb 100644
+index b3337d1..827c21e 100644
 --- a/src/mineflayer/playerState.ts
 +++ b/src/mineflayer/playerState.ts
 @@ -16,6 +16,7 @@ import { canUseItemAtHunger } from './useHungerGate'
@@ -3220,7 +3220,7 @@ index b3337d1..71395bb 100644
  
  type UseEffectRecord = {
    boundaries: Set<number>
-@@ -36,7 +37,7 @@ const DRINK_ITEM_NAMES: Record<string, true> = {
+@@ -36,18 +37,16 @@ const DRINK_ITEM_NAMES: Record<string, true> = {
    potion: true,
  }
  
@@ -3229,19 +3229,24 @@ index b3337d1..71395bb 100644
    let action: UseItemAction = 'NONE'
    let durationTicks = 0
    let particleEffect: UseItemParticleEffect = 'none'
-@@ -49,6 +50,11 @@ const getUseItemSnapshot = (name: string, item?: { componentMap?: Map<string, {
-     return { name, durationTicks: consumeTicks, action: drink ? 'DRINK' : 'EAT', particleEffect: drink ? 'drink' : 'food' }
-   }
- 
-+  // (Orthros) the item's own use animation (its consumable component, else its item's: useItemAction.ts) — the
-+  // trident, a spear, the spyglass, a goat horn, the brush, a bundle, a blocking item — and the crossbow's charge time
+-  // (Orthros) a stack's own consumable component (1.21.2+: the server sends it where it is not the item's default):
+-  // its animation and its time, Consumable.consumeTicks
+-  const consumable = item?.componentMap?.get?.('consumable')?.data
+-  const consumeTicks = Math.trunc(Math.fround(Number(consumable?.consume_seconds ?? consumable?.consumeSeconds) * 20))
+-  if (consumable && (consumable.animation === 'eat' || consumable.animation === 'drink') && consumeTicks > 0) {
+-    const drink = consumable.animation === 'drink'
+-    return { name, durationTicks: consumeTicks, action: drink ? 'DRINK' : 'EAT', particleEffect: drink ? 'drink' : 'food' }
+-  }
++  // (Orthros) the item's own use animation (its consumable component — 1.21.2+: the server sends it where it is not
++  // the item's default —, its animation and time, else its item's: useItemAction.ts) — a stack made edible or
++  // drinkable, the trident, a spear, the spyglass, a goat horn, the brush, a bundle, a blocking item — and the
++  // crossbow's charge time
 +  const own = useActionOf(item ?? { name })
 +  if (own) return { name, ...own }
-+
+ 
    switch (name) {
      case 'bow': {
-       action = 'BOW'
-@@ -519,7 +525,7 @@ export class PlayerStateControllerMain {
+@@ -519,7 +518,7 @@ export class PlayerStateControllerMain {
      const name = item?.name ?? heldItem?.name
      if (!name) return undefined
  
@@ -3252,10 +3257,10 @@ index b3337d1..71395bb 100644
      if (!canUseItemAtHunger(itemSnapshot.action, name, bot.food ?? undefined, {
 diff --git a/src/mineflayer/useItemAction.ts b/src/mineflayer/useItemAction.ts
 new file mode 100644
-index 0000000..86bb957
+index 0000000..0762f71
 --- /dev/null
 +++ b/src/mineflayer/useItemAction.ts
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,46 @@
 +import type { UseItemAction, UseItemParticleEffect } from 'minecraft-renderer/src/playerState/types'
 +import { crossbowChargeTicks, itemComponent, useAnimationOf } from 'minecraft-renderer/src/lib/itemUseAnimation'
 +
@@ -3287,8 +3292,9 @@ index 0000000..86bb957
 +    case 'EAT':
 +    case 'DRINK': {
 +      if (!consumable) return undefined
++      // (Consumable.consumeTicks: (int)(consumeSeconds * 20F), a float product truncated)
 +      const seconds = Number(consumable.consume_seconds ?? consumable.consumeSeconds ?? 1.6)
-+      return { action: animation, durationTicks: Math.max(0, Math.round(seconds * 20)), particleEffect: animation === 'EAT' ? 'food' : 'drink' }
++      return { action: animation, durationTicks: Math.max(0, Math.trunc(Math.fround(seconds * 20))), particleEffect: animation === 'EAT' ? 'food' : 'drink' }
 +    }
 +    case 'CROSSBOW':
 +      return { action: 'CROSSBOW', durationTicks: crossbowChargeTicks(enchantmentLevel(item, 'quick_charge')), particleEffect: 'none' }

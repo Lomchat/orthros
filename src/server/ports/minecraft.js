@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { worldAt, worldsProblem } from './minecraft-worlds.js';
@@ -150,21 +151,23 @@ export function minecraftPacks({ getManifest, dir, fetchImpl = (...a) => fetch(.
     if (!res.ok || !res.body) throw new Error(`${pack.url}: HTTP ${res.status}`);
     fs.mkdirSync(dir, { recursive: true });
     const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    const hash = crypto.createHash('sha1'), out = fs.createWriteStream(tmp);
+    const hash = crypto.createHash('sha1');
     let size = 0;
     try {
-      for await (const chunk of res.body) {
-        size += chunk.length;
-        if (size > maxBytes) throw new Error(`${pack.url}: more than ${maxBytes} bytes`);
-        hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((resolve) => out.once('drain', resolve));
-      }
-      await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
+      // (pipeline: a file that cannot be opened or written — a full disk, a folder not writable — fails this request
+      // only, never the process through an unhandled stream error)
+      await pipeline(res.body, async function* (body) {
+        for await (const chunk of body) {
+          size += chunk.length;
+          if (size > maxBytes) throw new Error(`${pack.url}: more than ${maxBytes} bytes`);
+          hash.update(chunk);
+          yield chunk;
+        }
+      }, fs.createWriteStream(tmp));
       const got = hash.digest('hex');
       if (got !== pack.sha1) throw new Error(`${pack.url}: SHA-1 ${got}, the manifest says ${pack.sha1}`);
       fs.renameSync(tmp, target);
     } catch (e) {
-      out.destroy();
       fs.rmSync(tmp, { force: true });
       throw e;
     }

@@ -8,7 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { loadGameCatalog } from '../src/server/game-catalog.js';
-import { clientPage, nameRegistry, openingOf, packet, readVarInt, varInt } from '../src/server/ports/minecraft.js';
+import { clientPage, minecraftPacks, nameRegistry, openingOf, packet, readVarInt, varInt } from '../src/server/ports/minecraft.js';
 import { createServer } from '../src/server/server.js';
 import { wsConnect } from './ws-client.js';
 
@@ -121,6 +121,9 @@ test('a server\'s resource pack: given by this site only — a declared one, its
   }
   assert.deepEqual(asked, [url, url]);
   assert.deepEqual(fs.readdirSync(dir), [`${sha1}.zip`]);
+  // (a pack file that cannot be written — its folder takes no new file —: that request fails, the process stays up)
+  const unwritable = minecraftPacks({ getManifest: () => ({ runtime: 'minecraft', minecraft: spec.versions[0].minecraft }), dir: '/proc/self', fetchImpl: async () => new Response(pack) });
+  await assert.rejects(unwritable.file('mc-survie', sha1), /ENOENT|EACCES|EROFS|EPERM/);
 });
 
 test('names: one a player, theirs while they keep it — whatever the case —, freed when they change; a reserved one only its own account\'s', () => {
