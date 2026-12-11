@@ -5255,9 +5255,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   `src/vanillaOptions.ts`, `src/react/clickSound.ts`; read in the 26.3 client jar — `OptionsScreen`, `OptionsSubScreen`,
   `OptionsList`, `VideoSettingsScreen`, `AccessibilityOptionsScreen`, `SoundOptionsScreen`, `ControlsScreen`,
   `MouseSettingsScreen`, `ChatOptionsScreen`, `SkinCustomizationScreen`, `OnlineOptionsScreen`, `Options`'s value
-  labels, `TitleScreen`): Options... (title screen, pause screen) opens Options — FOV and Online... in its header, its
-  pages' buttons two by two in a grid in the middle, Done — in place of the client's tabbed, searchable "Settings"
-  panel. Each page is the game's OptionsSubScreen: its title, a list (the game's darker background, header and footer
+  labels, `TitleScreen`): Options... (title screen, pause screen) opens Options — FOV and Online... in its 61-pixel
+  header, its pages' buttons two by two in a grid 30 GUI pixels under the header (higher when the window is too short
+  for it: `HeaderAndFooterLayout`), Done — in place of the client's tabbed, searchable "Settings" panel. Each page is
+  the game's OptionsSubScreen: its title, a list (the game's darker background, header and footer
   separators — their in-world variants in a world —, rows 25 GUI pixels apart, 150-pixel widgets two by two or a
   310-pixel one, headers, the game's scroll bar; the wheel scrolls half a row a notch), Done; Escape is Done. Its
   widgets are the game's: a stone button "Caption: Value" that goes to the next value on a click (Shift: the previous
@@ -5267,7 +5268,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`renderScrollingString`), the game's tooltip on hover (wrapped at 170 pixels). Only the rows whose feature the client
   has, in the game's order: Video Settings — Display (Max Framerate 10-260 fps by tens, 260 Unlimited, without the old
   slider's lock button; GUI Scale, Fullscreen — the Orthros page's —, Brightness), Quality & Performance (Render
-  Distance, Smooth Lighting — the chunks rebuilt, as the game's `allChanged` —, Clouds Fancy or OFF, Particles, Entity
+  Distance, Smooth Lighting — the chunks meshed again, as the game's `allChanged`, the loaded chunks kept (not F3 + A,
+  which also empties the in-browser single player's loaded columns) —, Clouds Fancy or OFF, Particles, Entity
   Shadows, Menu Background Blur, Weather Effect Radius), Preferences (Show Vignette, Attack Indicator, Chunk Fade); Music
   & Sounds (Master Volume, the ten other sources, Device, Closed Captions, Directional Audio, Music Frequency, Music
   Toast); Controls (Mouse Settings..., Key Binds..., Sneak, Sprint, Attack/Destroy, Use Item/Place Block, Auto-Jump,
@@ -5276,8 +5278,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   Controls..., Closed Captions, Menu Background Blur, Text Background Opacity, Chat Text Opacity, Line Spacing, Chat
   Delay, View Bobbing, Distortion Effects, FOV Effects and Darkness Pulsing — their sliders the value's square root, as
   the game's —, Damage Tilt, Hide Sky Flashes, Panorama Scroll Speed, Hide Splash Texts, Narrator Hotkey); Online
-  (Allow Server Listings: the client information's `allowsListing`, which mineflayer always sent true — the setting is
-  put on the bot before its login sends it). Left out, the browser doing it or the client having none: VSync, Reduce fps
+  (Allow Server Listings: the client information's `allowsListing`, which the client always sent true — now the
+  player's in the configuration phase's client information, minecraft-protocol's `clientSettings`, and in play's, put
+  in the bot's settings once mineflayer's plugins have loaded, before its login sends them). Left out, the browser
+  doing it or the client having none: VSync, Reduce fps
   when, Fullscreen Resolution, Exclusive Fullscreen, Graphics API, the graphics Preset, Biome Blend, Chunk Builder,
   Simulation Distance, Mipmap Levels, Entity Distance, Cloud Distance, See-Through Leaves, Improved Transparency, Texture
   Filtering, Show Autosave Indicator, High Contrast, Background for Chat Only, Notification Time, Glint Speed and
@@ -5301,7 +5305,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   Chat Settings, Accessibility Settings, Client Settings), every text the game's French; Clouds cycled Fancy, OFF,
   Fancy; GUI Scale Auto → 1 (the interface at 1) → 2 → Auto; Max Framerate dragged to 100 fps with the click on
   release, End → Unlimited; GUI Scale Auto 2 on 1280 × 676, 4 on 1920 × 1036; then on FC2M2 (a guest) the pause
-  screen's Options... opened the game's Options. No outside request, no page error.
+  screen's Options... opened the game's Options. No outside request, no page error. After the review (same day, one
+  browser): the grid's top 91 GUI pixels on a 338-pixel-high window, 87 on a 240-pixel one; Allow Server Listings OFF
+  sent false in both client informations on FC2M2 (configuration and play — play's had stayed true before); Smooth
+  Lighting OFF in game kept the 25 loaded chunks, meshed again and drawn; Auto-Jump's tooltip under Auto Parkour in
+  French.
 - **The debug screen** (F3) and its keys are 26.1's (`src-patches/0057-f3-debug.patch` and its minecraft-renderer
   change, 2026-12-11; read in the 26.1 client jar, which is not obfuscated: `KeyboardHandler`, `DebugScreenOverlay`,
   `DebugScreenEntries`, `GameModeSwitcherScreen`). The client's `src/debugScreen.ts` (state, keys' actions, packets),
