@@ -5086,8 +5086,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   after some 15 ticks: the charge falls back to 0.8 after its 10th tick, as the game's), Shift leaves the horse, no
   "moved wrongly", no page error; a wild camel (no Tame tag) walks with W (8.2 blocks) and dashes with a charged Space
   (14.7), its server position equal, the jump bar shown, no warning. The mount's hearts in the food bar's place are "The
-  player's bars"', its inventory key "Screens the inventory library lacked"'. Not done: boats' bubble columns, Space
-  Squid single player (no riding at all).
+  player's bars"', its inventory key "Screens the inventory library lacked"'. Boats' bubble columns: "Movement physics
+  leftovers". Not done: Space Squid single player (no riding at all).
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
   bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency patch),
   which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
@@ -5099,8 +5099,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   movement efficiency, step height, jump strength, gravity, scale), and without them (single player's server sends none)
   vanilla's defaults and effects. Restored as vanilla's: soul sand and honey slow down in 1.21+ (speed factor of the
   feet's block, else the one under, lerped by movement efficiency, 0 by default), the block under the feet taken 0.5
-  below the feet (ice under a slab is slippery), slime slows a walker, every bed bounces (only when falling; 0.75 of the
-  fall on a 26.2+ server — its status' version —, 0.66 before), the nether's lava pushes faster, lava's height by its
+  below the feet (ice under a slab is slippery), slime slows a walker, every bed bounces (only when falling; 0.66 of the
+  fall up to 26.1; 26.2's collisions: "Movement physics leftovers"), the nether's lava pushes faster, lava's height by its
   level; weeping, twisting and cave vines and an open trapdoor over a ladder facing its way are climbed; powder snow
   holds a player with leather boots (climbed with jump, gone down through when sneaking) and catches a fall (its shape
   after 2.5 blocks of fall, tracked, none while flying); scaffolding is entered from the side, climbed with jump, stood
@@ -5165,10 +5165,11 @@ no account of the game's publisher — single player (a signed-in player's priva
     `trident_spin_attack_strength`), first moving them 1.2 up when on the ground (with collisions, made by the physics:
     that tick's travel is the air's). It spins them for 20 ticks: the spin pose (0.6 high, eyes at 0.4) while the
     server's living flag 4 or the client's own spin says so (single player's server never sends the player its flags);
-    a wall ends the spin; touching a living entity ends it and bounces the player back by −0.2 (the server deals the
-    damage). The rain is `Level.isRainingAt`: the client's rain level over 0.2, nothing blocking motion above in the
-    column (the weather's heightmap, which also stands for `canSeeSky`), and the biome's precipitation rain
-    (`bot.isRainingAt`, `weather.ts`). The launch's sound and the spin's damage are the server's.
+    a wall ends the spin; touching a living entity — not a spectator — ends it and bounces the player back by −0.2 (the
+    server deals the damage). The rain is `Level.isRainingAt`: the client's rain level over 0.2, the sky seen from the
+    block (`canSeeSky`: its sky light 15, where the server sent the light of its section), nothing blocking motion above
+    in the column (the weather's heightmap), and the biome's precipitation rain (`bot.isRainingAt`, `weather.ts`). The
+    launch's sound and the spin's damage are the server's.
   - Tests: `movementPhysics.test.ts` (an item in use: 0.2 straight on, 0.2 × 0.98 × √2 diagonally, a spear at full
     speed; no sprint starts while using, one going on goes on) and `movementWhileUsing.test.ts`. Both fail on the
     former code. Browser check of the dev build on a scratch vanilla 26.1.2 server (the client on 26.1, RCON setting the
@@ -5184,11 +5185,67 @@ no account of the game's publisher — single player (a signed-in player's priva
     The Space Squid glide was checked without a browser (its `START_FALL_FLYING`, landing and fall).
   - Not done:
     - a rocket in single player (Space Squid spawns no rocket);
-    - several rockets' boosts adding up (one boost at a time);
     - the first-person trident raise (the renderer); in third person the spin is drawn from the server's flag
       ("Animations and poses"), so not in single player;
-    - a spectator touched by the spin (it ends it here);
     - the use durations of the goat horn's instruments (the server's entity event 9 ends that use).
+    Several rockets' boosts and the spectator touched by the spin: "Movement physics leftovers".
+- **Movement physics leftovers** (`src-patches/physics-leftovers` — its number given at integration —, 2026-12-11;
+  read in the 26.3 client jar with javap, and in 26.1's for what changed between them: `Entity.move`/`checkFallDamage`/
+  `restituteMovementAfterCollisions`/`checkFallDistanceAccumulation`/`handleOnInsideBubbleColumn`,
+  `LivingEntity.aiStep`/`travel`/`travelInAir`/`travelFallFlying`/`onClimbable`/`causeFallDamage`/`getAirDrag`,
+  `Block.fallOn`, `SlimeBlock`, `HoneyBlock`, `Blocks` (each block's bounce restitution and fall reduction),
+  `AbstractBoat`, `BubbleColumnBlock`, `FireworkRocketEntity`, `LocalPlayer.rideTick`/`isHandsBusy`, `Minecraft.startAttack`/
+  `startUseItem`, `Level.precipitationAt`, `ClientPacketListener.handleMovePlayer`/`handleExplosion`). In the physics'
+  and mineflayer's dependency patches unless said:
+  - *The fall* (`Entity.fallDistance`) as the game's client keeps it: a glide holds it at 1 block while not diving
+    faster than 0.5 a tick; Slow Falling and Levitation end it (1.20.5+; before, Slow Falling while going down); a move
+    of a block or more that crosses water or a block of `#fall_damage_resetting` (the climbable ones, a sweet berry
+    bush, a cobweb) ends it (1.21+, `ClipContext.Block.FALLDAMAGE_RESETTING`); in a bubble column (not at its top), a
+    honey block's slide, riding, a respawn end it; it grows by the move as a float; water reached by this tick's move
+    ends it first (`LivingEntity.checkFallDamage` refreshes the water before the fall and before the collisions'
+    velocities, vanilla's order). The fall the player lands with is the physics' `landingFallDistance`, and the
+    player's own fall sounds (`stepSounds.ts`, `gameplaySounds.ts`) now come from it, with every rule above; a straw bed
+    no longer halves a fall, a shelf mushroom does (26.3), and slime takes no fall at all in 26.3, sneaking or not
+    (`SlimeBlock.fallOn`). As the game's client: a teleport (`player_position`) does not end a fall
+    (`handleMovePlayer`), and the client never knows a wind charge's or a mace's impulse
+    (`setIgnoreFallDamageFromCurrentImpulse` is only called by `ServerPlayer.onExplosionHit` and `MaceItem` on the
+    server, which deals no fall damage for it: its fall sound is heard all the same, as in the game).
+  - *26.2's collisions* (`PhysicsWorldSettings.collisionRestitution`: a 26.2+ client, or a 26.1 client on a 26.2+
+    server, `newerServerPhysics.ts`): a vertical hit gives back the fall times the larger of the block's bounce
+    restitution (the 16 beds and the shelf mushroom 0.75, slime 1; not the straw bed) and the `bounciness` attribute,
+    less the gravity and the air's drag of the part of the tick after the hit (`(r × g − v) × lerp(r, 1, drag)`, r the
+    part of the move made); none when falling no faster than the gravity, sneaking, or onto a honey block
+    (`#suppresses_bounce`); a side hit sends the speed back times `bounciness`. The movement attributes
+    `air_drag_modifier` (the air's 0.91 across and 0.98 up and down) and `friction_modifier` (the block's friction)
+    move their drag away from 1 (`computeModifiedFriction`), and a friction of 0.6 or less gives the walking speed
+    itself. 26.1 and before keep their bounce (a bed 0.66, slime 1, `updateEntityMovementAfterFallOn`).
+  - *Gliding*: through vines, weeping, twisting and cave vines (`#can_glide_through`) a glide goes on; into anything
+    else climbable it ends, that tick's travel the air's (26.1+, `travelFallFlying`). Several rockets attached to the
+    glider each push it, one after the other (`bot.fireworkRocketCount`, mineflayer's `entities.js`), the boost lasting
+    as the longest-lived of them.
+  - *Boats and bubble columns*: a boat at the top of a column is not pushed by it (`AbstractBoat.onAboveBubbleColumn`;
+    the client pushed it as a player); in it (under water) it is pushed as any entity; the driver's client applies the
+    server's entity events 71 (dragged down by 0.7: the server lets its passengers off) and 72 (launched at 0.6) to the
+    boat it simulates (26.3; 26.1's server set its own boat's velocity). From 1.13 to 1.21 (before 26.1's
+    `EntityFluidInteraction`), eyes inside the box of the boat ridden are not in water unless the boat is under water
+    (`blockBreaking.ts` `isEyeInDryBoat`: the mining speed, and `water.ts`: water vision, the underwater overlay and
+    sounds, the air bar).
+  - *No hand free while paddling* (`src/mineflayer/plugins/handsBusy.ts`, `LocalPlayer.isHandsBusy`): driving a boat
+    with a movement key held, a press of Attack does nothing (holding it still mines, `continueAttack`), nor a use
+    (`useItemHands.ts`, `startUseItem`).
+  - Checked, nothing to change: `stop_riding_jump` (the game's client never sends it, nor does this one), Soul Speed
+    from the boots' `enchantments` component ("The player's movement").
+  - Tests: `movementPhysics.test.ts` (a ladder crossed in one fast tick ends a fall, a landing's fall; 26.3: a bed, a
+    red bed, slime, sneaking, stone, the `bounciness` attribute on stone and on honey). Browser check of the dev build
+    on a scratch vanilla 26.3 server (the client on 26.3, RCON setting the scene): a 10-block fall onto a white bed
+    bounced at 0.750455 block/tick, the 26.3 formula from the tick before to 1e-6, landing with a fall of 9.437, no
+    position correction; in a boat on land, a snowball's use while turning sent no `use_item` and one after; a boat at
+    the top of an upward bubble column got event 72 after the server's 60 ticks and rose 2.8 blocks, no correction;
+    two rockets on a glide counted 2, 1.7 block/tick. `check.mjs` on FC2M2 (Paper 26.3): joined, spawned, shown.
+  - Not done: the hands lowered while paddling (`FirstPersonHandsAndItems`, the renderer's); a boat's wobble over a
+    column (`getBubbleAngle`, the renderer's) and its splash there. Only the 26.1 and 26.3 jars were read: the fall's
+    rules for 1.20.5 to 1.21.11 (Slow Falling, the clip) follow those versions' code as known, not checked in their
+    jars; the glide's are left as they were before 26.1.
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
   client's `src/worldBorder.ts` and `src/mineflayer/entityCollisions.ts`, the physics' `collide`/`noCollision`, the
   renderer's `three/modules/worldBorder.ts`; read in the 26.3 jar: `WorldBorder` and its extents, `ClientLevel.tick`,
