@@ -21,10 +21,18 @@
 //     the tree's minecraft-data (checked against the vanilla 26.1 server's registries report: id − 1 is the protocol id
 //     for all 1902 sound events), their variants from the version's sounds.json, an event that names another (`type:
 //     event`) replaced by that event's variants as the game resolves it (its volume and pitch multiplied, the weights
-//     the named event's) —, the older versions' own files (allSoundsVersionedMap), the pack's address on this site
+//     the named event's, each variant marked with the entry it came through: the game draws that entry first, then a
+//     variant in the named event, with the same seeded random) —, each version of lock.json `sounds.maps` the same way
+//     from its own sounds.json (the older client versions sound as they did: 1.12.2's old names, block.cloth.step…, the
+//     variants' pitches and attenuation distances the upstream maps leave out; its ids minecraft-data's, or those of the
+//     upstream map `sounds.mapIds` names, checked against the upstream map of its minor version — a version whose ids
+//     disagree stops the build —, which it replaces, under that one's version: 1.12.2's map is the file's 1.12),
+//     the older versions' own files (allSoundsVersionedMap), the pack's address on this site
 //     (allSoundsMeta.baseUrl: /ports/minecraft/<manifest>/sounds/<id>/, src/server/ports/minecraft.js soundPackFile) and
 //     each event's subtitle (allSoundsSubtitles: the closed captions' language key, sounds.json `subtitle`).
-// A variant is written `volume;file;weight;attenuation distance[;pitch]` (the client's soundMapFormat.ts).
+// A variant is written `volume;file;weight;attenuation distance[;pitch[;via]]` (the client's soundMapFormat.ts): `via`, for
+// a variant of a named event, the index of the entry that names it in the event's list (`>` then the next ones when that
+// event names another), its pitch then written even when 1 ('').
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,18 +54,21 @@ const num = (x) => String(Math.round(x * 10000) / 10000);
 /**
  * A sound event's variants as the game picks them (SoundManager: an entry `type: event` stands for the named event — its
  * total weight in this one's draw, its own volume and pitch multiplied into the variant drawn there): [{ file, volume,
- * weight, attenuation, pitch }]; a file named `minecraft:x` is `x`. An event that names none it can resolve: [].
+ * weight, attenuation, pitch, via? }]; a file named `minecraft:x` is `x`; `via`, a named event's variant: the indexes of
+ * the entries it came through, this event's first (WeighedSoundEvents.getSound draws the entry, then the named event's
+ * variant with the same random: the client needs the grouping to draw as the game). An event that names none it can
+ * resolve: [].
  */
 export function variantsOf(events, name, seen = new Set()) {
   const event = events[name];
   if (!event || seen.has(name)) return [];
   seen.add(name);
   const out = [];
-  for (const raw of event.sounds ?? []) {
+  for (const [index, raw] of (event.sounds ?? []).entries()) {
     const s = typeof raw === 'string' ? { name: raw } : raw;
     const volume = s.volume ?? 1, pitch = s.pitch ?? 1;
     if (s.type === 'event') {
-      for (const v of variantsOf(events, String(s.name).replace(/^minecraft:/, ''), new Set(seen))) out.push({ ...v, volume: v.volume * volume, pitch: v.pitch * pitch });
+      for (const v of variantsOf(events, String(s.name).replace(/^minecraft:/, ''), new Set(seen))) out.push({ ...v, volume: v.volume * volume, pitch: v.pitch * pitch, via: [index, ...(v.via ?? [])] });
     } else {
       out.push({ file: String(s.name).replace(/^minecraft:/, ''), volume, weight: s.weight ?? 1, attenuation: s.attenuation_distance ?? 16, pitch });
     }
@@ -66,17 +77,17 @@ export function variantsOf(events, name, seen = new Set()) {
 }
 
 /** A variant as the client's map writes it. */
-export const packVariant = (v) => `${num(v.volume)};${v.file};${v.weight};${num(v.attenuation)}${v.pitch === 1 ? '' : `;${num(v.pitch)}`}`;
+export const packVariant = (v) => `${num(v.volume)};${v.file};${v.weight};${num(v.attenuation)}${v.via?.length ? `;${v.pitch === 1 ? '' : num(v.pitch)};${v.via.join('>')}` : v.pitch === 1 ? '' : `;${num(v.pitch)}`}`;
 
 /**
  * The client's map of a version: { '<protocol id>;<event>': '<variant>,<variant>…' } in registry order, then the events
  * the registry has not (sent by name only: `;<event>`); events without a sound left out. `registry`: minecraft-data's
  * sounds.json of the version ([{ id, name }]), whose ids start at 0 or 1 (its versions differ): the first is the
- * protocol's 0.
+ * protocol's 0; `sparse`: the protocol's ids of an upstream map (from 0, the events without a sound missing).
  */
-export function versionMap(events, registry) {
-  const ids = registry.map((s) => s.id).sort((a, b) => a - b), shift = ids[0];
-  if (!(shift === 0 || shift === 1) || ids.some((id, i) => id !== i + shift)) throw new Error('minecraft-data: the sound ids are not a registry (0 or 1, then one by one)');
+export function versionMap(events, registry, sparse = false) {
+  const ids = registry.map((s) => s.id).sort((a, b) => a - b), shift = sparse ? 0 : ids[0];
+  if (sparse ? ids.some((id, i) => !Number.isInteger(id) || id < 0 || id === ids[i - 1]) : !(shift === 0 || shift === 1) || ids.some((id, i) => id !== i + shift)) throw new Error(`${sparse ? 'the upstream map' : 'minecraft-data'}: the sound ids are not a registry (${sparse ? 'from 0, each once' : '0 or 1, then one by one'})`);
   const map = {}, named = new Set();
   for (const { id, name } of [...registry].sort((a, b) => a.id - b.id)) {
     named.add(name);
@@ -89,6 +100,29 @@ export function versionMap(events, registry) {
   }
   return map;
 }
+
+/** The upstream map of a version's minor version (1.20.4: 1.20.3's), the newest at or before it, or undefined. */
+const upstreamOfMinor = (maps, version) => {
+  const minor = (v) => String(v).split('.').slice(0, 2).join('.');
+  return Object.keys(maps).filter((v) => minor(v) === minor(version) && versionNumber(v) <= versionNumber(version) && Object.keys(maps[v]).length)
+    .sort((a, b) => versionNumber(b) - versionNumber(a))[0];
+};
+
+/**
+ * The events a version's map numbers otherwise than the upstream map of its minor version, whose ids are ViaVersion's
+ * mappings: ['<event> <upstream id>→<id>'], [] when they agree (minecraft-data's 1.16.5 sounds are 1.16's, without
+ * 1.16.2's piglin brute: every id after them one to seven off).
+ */
+export function idsDisagreeing(map, upstreamMap) {
+  const ids = new Map(Object.keys(upstreamMap).map((k) => k.split(';')).map(([id, name]) => [name, id]));
+  return Object.keys(map).map((k) => k.split(';')).filter(([id, name]) => id !== '' && ids.get(name) && ids.get(name) !== id).map(([id, name]) => `${name} ${ids.get(name)}→${id}`);
+}
+
+/** An upstream map's protocol ids as a sparse registry (versionMap's): [{ id, name }], the events it gives a sound only. */
+export const upstreamRegistry = (maps, version) => {
+  if (!maps[version]) throw new Error(`the upstream sound map has no version ${version}`);
+  return Object.keys(maps[version]).map((k) => k.split(';')).filter(([id]) => id !== '').map(([id, name]) => ({ id: Number(id), name }));
+};
 
 /** The sound files an older version's asset index has and the newest's has not: names under minecraft/sounds/, no .ogg. */
 export const olderFiles = (latest, older) => Object.keys(older).filter((p) => p.startsWith(SOUNDS) && p.endsWith('.ogg') && !latest[p])
@@ -111,12 +145,21 @@ export function subtitlesOf(events) {
 
 /**
  * The client's sounds.js: the upstream maps, the pack's version's, the other versions' of the pack (`maps`: [{ version,
- * events, registry }], each from its own sounds.json and minecraft-data — a version's sound ids are its own), the older
- * versions' files, the pack's address, subtitles.
+ * events, registry, sparse }], each from its own sounds.json and minecraft-data — a version's sound ids are its own —
+ * or an upstream map's ids, `sparse`; its ids checked against the upstream map of its minor version, which it replaces),
+ * the older versions' files, the pack's address, subtitles.
  */
 export function soundsScript({ upstream, pack, events, registry, maps: own = [] }) {
   const maps = { ...upstream.allSoundsMap };
-  for (const m of [...own].sort((a, b) => versionNumber(a.version) - versionNumber(b.version))) maps[m.version] = versionMap(m.events, m.registry);
+  for (const m of [...own].sort((a, b) => versionNumber(a.version) - versionNumber(b.version))) {
+    const map = versionMap(m.events, m.registry, m.sparse);
+    const line = upstreamOfMinor(upstream.allSoundsMap, m.version);
+    const off = line ? idsDisagreeing(map, upstream.allSoundsMap[line]) : [];
+    if (off.length) throw new Error(`${m.version}: ${off.length} sound ids differ from the upstream map's ${line} (ViaVersion's), e.g. ${off.slice(0, 3).join(', ')}: the version's ids are another registry's (lock.json sounds.mapIds)`);
+    // (under the version of the upstream map it replaces, the newest of its minor version at or before it: 1.12.2's is
+    // 1.12's — the versions between take it, their ids the same —, one map of each in the file)
+    maps[line ?? m.version] = map;
+  }
   maps[pack.version] = versionMap(events, registry);
   // (oldest first: the client takes the oldest version folder at or above its own that has the file)
   const versioned = Object.fromEntries(Object.entries(pack.older).sort(([a], [b]) => versionNumber(a) - versionNumber(b)).map(([v, o]) => [v, o.files]));
@@ -176,10 +219,12 @@ function packInfo(lock, idx) {
   for (const [v, want] of Object.entries(lock.maps ?? {})) {
     const own = idx[v]?.['minecraft/sounds.json'];
     if (!own || own.hash !== want) throw new Error(`${v}: minecraft/sounds.json ${own?.hash}, the lock says ${want}`);
-    maps[v] = { soundsJson: own.hash };
+    maps[v] = mapOf(lock, v, own.hash);
   }
   return { id: lock.id, version: lock.version, assetIndex: lock.versions[lock.version].assetIndex, soundsJson: json.hash, older, maps };
 }
+/** A version's map as pack.json gives it to `map`: its sounds.json, and the upstream map whose ids it takes (lock mapIds). */
+const mapOf = (lock, v, soundsJson) => ({ soundsJson, ...(lock.mapIds?.[v] ? { ids: lock.mapIds[v] } : {}) });
 /** A pack installed in one of `dirs` with the lock's contents, or null. */
 function installedPack(lock, dirs) {
   for (const d of dirs) {
@@ -201,7 +246,7 @@ async function meta(out, dirs, cache = CACHE) {
   const object = (hash) => cached(cache, OBJECTS + hash.slice(0, 2) + '/' + hash, hash);
   if (at) {
     const r = JSON.parse(fs.readFileSync(path.join(at, 'release.json'), 'utf8'));
-    pack = { id: r.id, version: r.version, assetIndex: r.assetIndex, soundsJson: r.soundsJson, older: r.older, maps: r.maps ?? {} };
+    pack = { id: r.id, version: r.version, assetIndex: r.assetIndex, soundsJson: r.soundsJson, older: r.older, maps: Object.fromEntries(Object.keys(lock.maps ?? {}).map((v) => [v, mapOf(lock, v, r.maps[v].soundsJson)])) };
     sounds = fs.readFileSync(path.join(at, 'minecraft/sounds.json'));
     for (const v of Object.keys(lock.maps ?? {})) own[v] = fs.readFileSync(path.join(at, v, 'minecraft/sounds.json'));
   } else {
@@ -279,12 +324,14 @@ function map(tree) {
     return { where, registry: JSON.parse(fs.readFileSync(path.join(md, where, 'sounds.json'), 'utf8')) };
   };
   const { where, registry } = registryOf(pack.version);
-  const maps = Object.keys(pack.maps ?? {}).map((version) => ({ version, events: JSON.parse(fs.readFileSync(path.join(g, `sound-pack/sounds-${version}.json`), 'utf8')), ...registryOf(version) }));
   const upstream = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(g, 'sounds-upstream.js'), 'utf8'), upstream);
+  // (a version's ids: minecraft-data's, else — lock mapIds — those of the upstream map named, ViaVersion's)
+  const maps = Object.entries(pack.maps ?? {}).map(([version, m]) => ({ version, events: JSON.parse(fs.readFileSync(path.join(g, `sound-pack/sounds-${version}.json`), 'utf8')),
+    ...(m.ids ? { where: `the upstream map ${m.ids}`, registry: upstreamRegistry(upstream.window.allSoundsMap, m.ids), sparse: true } : { ...registryOf(version), where: `minecraft-data ${registryOf(version).where}` }) }));
   const script = soundsScript({ upstream: upstream.window, pack, events, registry, maps });
   fs.writeFileSync(path.join(g, 'sounds.js'), script);
-  console.log(`sound map: ${[pack.version, ...maps.map((m) => m.version)].map((v) => { const m = v === pack.version ? { events, registry, where } : maps.find((x) => x.version === v); return `${v} (${Object.keys(versionMap(m.events, m.registry)).length} events, ids of minecraft-data ${m.where})`; }).join(', ')} and the upstream ones, files from ${pack.id}`);
+  console.log(`sound map: ${[pack.version, ...maps.map((m) => m.version)].map((v) => { const m = v === pack.version ? { events, registry, where: `minecraft-data ${where}` } : maps.find((x) => x.version === v); return `${v} (${Object.keys(versionMap(m.events, m.registry, m.sparse)).length} events, ids of ${m.where})`; }).join(', ')} and the upstream ones, files from ${pack.id}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

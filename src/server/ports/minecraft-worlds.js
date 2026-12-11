@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
+import zlib from 'node:zlib';
 import { managerRequest } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 
@@ -92,6 +93,111 @@ export function offlineUuid(name) {
   const h = b.toString('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
+
+/**
+ * A document of the game's Named Binary Tags (NBT: big-endian, uncompressed), its root compound as plain values —
+ * compounds objects, lists arrays, longs BigInts, byte arrays Buffers, int and long arrays arrays. A truncated or
+ * malformed one throws.
+ */
+export function readNbt(buf) {
+  let at = 0;
+  const take = (n) => { if (n < 0 || at + n > buf.length) throw new Error('nbt: truncated'); const from = at; at += n; return from; };
+  const str = () => { const n = buf.readUInt16BE(take(2)); return buf.toString('utf8', take(n), at); };
+  const payload = (type, depth) => {
+    if (depth > 512) throw new Error('nbt: too deep');
+    switch (type) {
+      case 1: return buf.readInt8(take(1));
+      case 2: return buf.readInt16BE(take(2));
+      case 3: return buf.readInt32BE(take(4));
+      case 4: return buf.readBigInt64BE(take(8));
+      case 5: return buf.readFloatBE(take(4));
+      case 6: return buf.readDoubleBE(take(8));
+      case 7: { const n = buf.readInt32BE(take(4)); return buf.subarray(take(n), at); }
+      case 8: return str();
+      case 9: { const t = buf.readUInt8(take(1)), n = buf.readInt32BE(take(4)), out = []; for (let i = 0; i < n; i++) out.push(payload(t, depth + 1)); return out; }
+      case 10: { const out = {}; for (let t = buf.readUInt8(take(1)); t !== 0; t = buf.readUInt8(take(1))) { const name = str(); out[name] = payload(t, depth + 1); } return out; }
+      case 11: { const n = buf.readInt32BE(take(4)), out = []; for (let i = 0; i < n; i++) out.push(buf.readInt32BE(take(4))); return out; }
+      case 12: { const n = buf.readInt32BE(take(4)), out = []; for (let i = 0; i < n; i++) out.push(buf.readBigInt64BE(take(8))); return out; }
+      default: throw new Error(`nbt: tag type ${type}`);
+    }
+  };
+  if (buf.readUInt8(take(1)) !== 10) throw new Error('nbt: the root is not a compound');
+  str();
+  return payload(10, 0);
+}
+
+/**
+ * The game's version of a world from its level.dat (gzipped NBT, as the game writes it): { dataVersion, name,
+ * lastPlayed } — its Data.DataVersion, the version a world's data is in (DataFixers upgrade anything older when they
+ * read it), Data.Version.Name, the release it was last played on (the game's world list shows it), and Data.LastPlayed
+ * (ms, written at each save: null without it) —, or null when it has none.
+ */
+export function levelDatVersion(gz) {
+  const data = readNbt(zlib.gunzipSync(gz)).Data;
+  if (!isObject(data) || !Number.isInteger(data.DataVersion)) return null;
+  return { dataVersion: data.DataVersion, name: typeof data.Version?.Name === 'string' ? data.Version.Name : null,
+    lastPlayed: typeof data.LastPlayed === 'bigint' ? Number(data.LastPlayed) : null };
+}
+
+/**
+ * The dedicated server's own status lines while it upgrades a world (--forceUpgrade: its log's `{}`, the WorldUpgrader
+ * status in the server's language, en_us) and the game's keys of them (OptimizeWorldScreen shows the same status, in
+ * the player's language).
+ */
+export const UPGRADE_STATUS = {
+  'Counting chunks...': 'optimizeWorld.stage.counting',
+  'Failed! :(': 'optimizeWorld.stage.failed',
+  'Finishing up...': 'optimizeWorld.stage.finished',
+  'Upgrading all chunks...': 'optimizeWorld.stage.upgrading.chunks',
+  'Upgrading all entities...': 'optimizeWorld.stage.upgrading.entities',
+  'Upgrading all points of interest...': 'optimizeWorld.stage.upgrading.poi',
+  'Finishing up upgrading chunks...': 'optimizeWorld.stage.finished.chunks',
+  'Finishing up upgrading entities...': 'optimizeWorld.stage.finished.entities',
+  'Finishing up upgrading points of interest...': 'optimizeWorld.stage.finished.poi',
+};
+
+/**
+ * Where a world's server is in its start, from its log (logs/latest.log of this start): { stage, progress, optimize }
+ * — stage 'upgrade' while the game's file fixer upgrades an older world's files (its "Upgrading progress: N%"),
+ * 'optimize' while --forceUpgrade upgrades every chunk (`optimize`: { status — the game's key —, done, total, percent,
+ * finished, failed }: its "N% completed (done / total chunks)..."; `finished` once the upgrader has logged its end, which
+ * it does only when it went through — its failure is "Error upgrading world", after which the server starts all the
+ * same —), 'spawn' while it prepares the spawn area ("Preparing spawn area: N%"), null before any of them; `progress`
+ * the stage's percentage.
+ */
+export function serverLogProgress(log) {
+  let stage = null, progress = 0, optimize;
+  for (const line of String(log).split('\n')) {
+    const text = /\]: (.*?)\r?$/.exec(line)?.[1];
+    if (text === undefined) continue;
+    let m;
+    if (/^Starting upgrade for world /.test(text)) { stage = 'upgrade'; progress = 0; }
+    else if (stage === 'upgrade' && (m = /^Upgrading progress: (\d+)%$/.exec(text))) progress = Number(m[1]);
+    else if (text === 'Forcing world upgrade!') { stage = 'optimize'; progress = 0; optimize = { status: 'optimizeWorld.stage.counting', done: 0, total: 0, percent: 0, finished: false, failed: false }; }
+    else if ((m = /^Preparing spawn area: (\d+)%$/.exec(text))) { stage = 'spawn'; progress = Number(m[1]); }
+    // (a failed upgrader's later lines change nothing)
+    else if (optimize?.failed) continue;
+    // (WorldUpgrader's thread died — its uncaught exception's handler: status FAILED, finished —; --forceUpgrade's loop
+    // leaves without logging that status)
+    else if (optimize && (text === 'Error upgrading world' || text === 'Failed! :(')) Object.assign(optimize, { failed: true, status: 'optimizeWorld.stage.failed' });
+    else if (stage === 'optimize' && Object.hasOwn(UPGRADE_STATUS, text)) optimize.status = UPGRADE_STATUS[text];
+    else if (stage === 'optimize' && (m = /^(\d+)% completed \((\d+) \/ (\d+) chunks\)\.\.\.$/.exec(text))) {
+      Object.assign(optimize, { percent: Number(m[1]), done: Number(m[2]), total: Number(m[3]) });
+      progress = optimize.percent;
+    } else if (optimize && /^World optimization finished after /.test(text)) {
+      // (every chunk gone through: its last count is not logged)
+      Object.assign(optimize, { finished: true, status: 'optimizeWorld.stage.finished', done: optimize.total, percent: 100 });
+      progress = 100;
+    }
+  }
+  return { stage, progress, ...(optimize ? { optimize } : {}) };
+}
+
+/** The game's name of a world's backup (LevelStorageAccess.makeWorldBackup): yyyy-MM-dd_HH-mm-ss_<folder>.zip, local time. */
+export const backupFileName = (folder, date = new Date()) => {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}_${folder}.zip`;
+};
 
 /** A Java .properties file: each value escaped as Properties.store does (backslashes, separators, non-ASCII as \uXXXX). */
 export const propertiesText = (entries) => Object.entries(entries).map(([k, v]) => `${k}=${String(v).replace(/[\\:=#!]/g, (c) => `\\${c}`).replace(/^ /, '\\ ')
@@ -203,6 +309,8 @@ export function managerStream(port, where, res) {
  *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open — not while it
  *                                  is open to LAN (the game pauses no world others play)
  *   POST   worlds/<id>/save { quit }      saved (save-all); quit: stopped a minute later unless joined again
+ *   POST   worlds/<id>/optimize { backup, eraseCache }   the game's Optimize World: every chunk upgraded to the
+ *                                  server's version (202, then GET: its `optimize` progress until it is stopped again)
  *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
  * Changes need the page's origin. `lookup(version, id, owner)`: the port of the owner's running world (the gateway's
  * question), or null. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
@@ -213,7 +321,7 @@ export function managerStream(port, where, res) {
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
   const handle = (req, res, url) => {
-    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/([0-9a-f]{12})(?:\/(play|pause|save|export))?)?$/.exec(url.pathname);
+    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize))?)?$/.exec(url.pathname);
     if (!m) return false;
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
     const version = decodeURIComponent(m[1]), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
@@ -230,7 +338,9 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       req.on('end', () => { let v = null; try { v = body ? JSON.parse(body) : {}; } catch { send(400, { error: 'json' }); return; } then(v); });
     };
     if (req.method === 'GET') {
-      if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: w.clientVersion } : out), () => send(503, { error: 'offline' }));
+      // (the version its worlds join with: the one of the server its manager runs — the manifest's only from a manager
+      // that does not say, while the manifest may already name the next one)
+      if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: out?.clientVersion ?? w.clientVersion } : out), () => send(503, { error: 'offline' }));
       else if (action === 'export') stream(w.control, `/worlds/${id}/export?${q}`, res).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); else res.destroy(); });
       else if (!action) ask('GET', `/worlds/${id}?${q}`);
       else send(405, { error: 'method' });
@@ -258,6 +368,8 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       const player = registry.mine(version, { account: owner, guest: null })[0];
       if (!player || !PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
       ask('POST', `/worlds/${id}/play`, { owner, player });
+    } else if (id && action === 'optimize' && req.method === 'POST') {
+      withBody(256, (body) => ask('POST', `/worlds/${id}/optimize`, { owner, backup: body?.backup === true, eraseCache: body?.eraseCache === true }));
     } else if (id && (action === 'pause' || action === 'save') && req.method === 'POST') {
       withBody(256, (body) => ask('POST', `/worlds/${id}/${action}`, { owner, paused: body?.paused === true, quit: body?.quit === true }));
     } else send(405, { error: 'method' });

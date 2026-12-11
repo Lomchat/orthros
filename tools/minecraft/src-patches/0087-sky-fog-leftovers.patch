@@ -1,0 +1,2972 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 2c7e29d..4ad001f 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -643,6 +643,618 @@ index c5a1765e9c871a909f9ba9e880523aa84336c6ee..746928af777dd83e312bd11cc4f13035
+ +  const c = lightmap.sample(meshedLight(blockLightNorm), meshedLight(skyLightNorm), sampled)
+ +  material.color.setRGB(c.r, c.g, c.b)
+  }
++diff --git a/src/lib/environmentTimeline.test.ts b/src/lib/environmentTimeline.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..32dc40d4e4664c67eba4bf8c492cc2193bb78b7a
++--- /dev/null
+++++ b/src/lib/environmentTimeline.test.ts
++@@ -0,0 +1,99 @@
+++//@ts-nocheck
+++import { describe, expect, it } from 'vitest'
+++import { applyTimelines, resolveDimensionTimelines } from './environmentTimeline'
+++import { dimensionLight, dimensionLightFromSky, lightmapEnvironment } from './lightmap'
+++import { resolveDimensionSky } from './skyEnvironment'
+++import { vanillaCelestialAngle } from './skyLight'
+++
+++// part of the minecraft:day timeline as a 26.3 server sends it (registry_data, NBT simplified), its tag in the server's tags packet
+++const DAY = {
+++  clock: 'minecraft:overworld',
+++  period_ticks: 24_000,
+++  tracks: {
+++    'minecraft:visual/sun_angle': {
+++      keyframes: [
+++        { ticks: 6000, value: 360 },
+++        { ticks: 6000, value: 0 }
+++      ],
+++      ease: { cubic_bezier: [0.362, 0.241, 0.638, 0.759] }
+++    },
+++    'minecraft:visual/sky_color': {
+++      keyframes: [
+++        { ticks: 133, value: '#ffffff' },
+++        { ticks: 11_867, value: '#ffffff' },
+++        { ticks: 13_670, value: '#000000' },
+++        { ticks: 22_330, value: '#000000' }
+++      ],
+++      modifier: 'multiply'
+++    },
+++    'minecraft:visual/sky_light_factor': {
+++      keyframes: [
+++        { ticks: 730, value: 1 },
+++        { ticks: 11_270, value: 1 },
+++        { ticks: 13_140, value: 0.24 },
+++        { ticks: 22_860, value: 0.24 }
+++      ],
+++      modifier: 'multiply'
+++    },
+++    'minecraft:visual/sky_light_color': {
+++      keyframes: [
+++        { ticks: 730, value: '#ffffff' },
+++        { ticks: 11_270, value: '#ffffff' },
+++        { ticks: 13_140, value: '#7a7aff' },
+++        { ticks: 22_860, value: '#7a7aff' }
+++      ],
+++      modifier: 'multiply'
+++    }
+++  }
+++}
+++const REGISTRY = [
+++  { key: 'minecraft:day', value: DAY },
+++  { key: 'minecraft:villager_schedule', value: { clock: 'minecraft:overworld', tracks: {} } }
+++]
+++const TAGS = new Map([
+++  ['universal', [1]],
+++  ['in_overworld', [1, 0]]
+++])
+++
+++describe('26.x environment timelines', () => {
+++  const tracks = resolveDimensionTimelines('#minecraft:in_overworld', REGISTRY, TAGS)
+++
+++  it('evaluates the day as the client does: sky colour, sun angle, and the light the lightmap was checked against', () => {
+++    expect(tracks.map(t => t.attribute)).toEqual(['visual/sun_angle', 'visual/sky_color', 'visual/sky_light_factor', 'visual/sky_light_color'])
+++    const sky = (ticks: number) => applyTimelines(tracks, 'visual/sky_color', [0.47, 0.65, 1], () => ticks)
+++    expect(sky(6000)).toEqual([0.47, 0.65, 1])
+++    expect(sky(18_000)).toEqual([0, 0, 0])
+++    // halfway between 11867 (white) and 13670 (black), and across the period (22330 → 133 + 24000)
+++    expect(sky(12_768.5)[2]).toBeCloseTo(0.5, 3)
+++    expect(sky(23_231.5)[2]).toBeCloseTo(0.5, 3)
+++    // the sun: overhead at noon, the bezier close to the old celestial angle (within 0.6°) through the day
+++    const sun = (ticks: number) => applyTimelines(tracks, 'visual/sun_angle', 0, () => ticks)
+++    expect(sun(6000)).toBe(0)
+++    for (let ticks = 0; ticks < 24_000; ticks += 250) {
+++      const turns = sun(ticks) / 360
+++      expect(Math.abs(turns - vanillaCelestialAngle(ticks)) * 360).toBeLessThan(0.6)
+++    }
+++    // the lightmap of the server's overworld (its attributes and timelines) is the built-in one at every time of day
+++    const overworld = resolveDimensionSky('overworld', { attributes: { 'minecraft:visual/ambient_light_color': '#0a0a0a' }, timelines: '#minecraft:in_overworld' }, { timelines: tracks })
+++    const fromServer = dimensionLightFromSky(overworld)
+++    for (const timeOfDay of [0, 3000, 11_500, 12_500, 13_000, 18_000, 23_000]) {
+++      const input = { timeOfDay, rainLevel: 0.5, thunderLevel: 0, skyFlash: false, endFlashIntensity: 0, bossFog: false }
+++      const a = lightmapEnvironment({ ...input, dimension: fromServer })
+++      const b = lightmapEnvironment({ ...input, dimension: dimensionLight('overworld') })
+++      expect(a.skyFactor).toBeCloseTo(b.skyFactor, 5)
+++      a.skyLightColor.forEach((v, i) => expect(v).toBeCloseTo(b.skyLightColor[i], 5))
+++      a.ambientColor.forEach((v, i) => expect(v).toBeCloseTo(b.ambientColor[i], 5))
+++    }
+++    // a datapack dimension: lit by its own attributes, no day, no weather under a ceiling
+++    const cave = dimensionLightFromSky(
+++      resolveDimensionSky('my:caves', { has_ceiling: 1, has_skylight: 1, attributes: { 'minecraft:visual/ambient_light_color': '#302821' }, timelines: [] }, { timelines: [] })
+++    )
+++    expect(cave).toMatchObject({ weather: false, endFlash: false, skyLightFactor: 1, tracks: [] })
+++    expect(cave.ambientColor[0]).toBeCloseTo(0x30 / 255, 5)
+++  })
+++
+++  it('keeps the formulas when a timeline is not known', () => {
+++    expect(resolveDimensionTimelines('#minecraft:in_somewhere', REGISTRY, TAGS)).toBeNull()
+++    expect(resolveDimensionTimelines(undefined, REGISTRY, TAGS)).toEqual([])
+++  })
+++})
++diff --git a/src/lib/environmentTimeline.ts b/src/lib/environmentTimeline.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..c919689589ab2716c311447263dc53dcb758fe01
++--- /dev/null
+++++ b/src/lib/environmentTimeline.ts
++@@ -0,0 +1,501 @@
+++//@ts-nocheck
+++/**
+++ * The environment attributes of Minecraft: Java Edition 26.x as the client evaluates them (net.minecraft.world.attribute,
+++ * net.minecraft.world.timeline, KeyframeTrackSampler, EasingType, the modifiers of AttributeModifier): an attribute starts from
+++ * its default, the dimension type's `attributes` modify it, then the biomes' (blended around the camera, worldView), then each
+++ * of the dimension's timelines (`timelines`: a tag or a list of the `timeline` registry the server sends) by its keyframes at
+++ * the time of its clock, then the weather (lib/weather.ts). Here: the parsing of those (server data, NBT simplified) into plain
+++ * data that crosses to the off-thread renderer, the keyframe sampling and the modifiers, for the visual attributes the sky,
+++ * the fog, the clouds and the lightmap read.
+++ */
+++
+++/** [r, g, b] (0..1) */
+++export type Rgb = [number, number, number]
+++/** [r, g, b, a] (0..1) */
+++export type Argb = [number, number, number, number]
+++
+++type ValueKind = 'float' | 'angle' | 'rgb' | 'argb' | 'moon_phase'
+++
+++/** EnvironmentAttributes: the type of each visual attribute (others are not read by the renderer) */
+++const ATTRIBUTE_KINDS: Record<string, ValueKind> = {
+++  'visual/fog_color': 'rgb',
+++  'visual/fog_start_distance': 'float',
+++  'visual/fog_end_distance': 'float',
+++  'visual/sky_fog_end_distance': 'float',
+++  'visual/cloud_fog_end_distance': 'float',
+++  'visual/water_fog_color': 'rgb',
+++  'visual/water_fog_start_distance': 'float',
+++  'visual/water_fog_end_distance': 'float',
+++  'visual/sky_color': 'rgb',
+++  'visual/sunrise_sunset_color': 'argb',
+++  'visual/cloud_color': 'argb',
+++  'visual/cloud_height': 'float',
+++  'visual/sun_angle': 'angle',
+++  'visual/moon_angle': 'angle',
+++  'visual/star_angle': 'angle',
+++  'visual/moon_phase': 'moon_phase',
+++  'visual/star_brightness': 'float',
+++  'visual/block_light_tint': 'rgb',
+++  'visual/sky_light_color': 'rgb',
+++  'visual/sky_light_factor': 'float',
+++  'visual/night_vision_color': 'rgb',
+++  'visual/ambient_light_color': 'rgb'
+++}
+++
+++/** EnvironmentAttributes' defaults */
+++export const ATTRIBUTE_DEFAULTS: Record<string, any> = {
+++  'visual/fog_color': [0, 0, 0],
+++  'visual/fog_start_distance': 0,
+++  'visual/fog_end_distance': 1024,
+++  'visual/sky_fog_end_distance': 512,
+++  'visual/cloud_fog_end_distance': 2048,
+++  'visual/water_fog_color': [5 / 255, 5 / 255, 51 / 255],
+++  'visual/water_fog_start_distance': -8,
+++  'visual/water_fog_end_distance': 96,
+++  'visual/sky_color': [0, 0, 0],
+++  'visual/sunrise_sunset_color': [0, 0, 0, 0],
+++  'visual/cloud_color': [0, 0, 0, 0],
+++  'visual/cloud_height': 192.33,
+++  'visual/sun_angle': 0,
+++  'visual/moon_angle': 0,
+++  'visual/star_angle': 0,
+++  'visual/moon_phase': 'full_moon',
+++  'visual/star_brightness': 0,
+++  'visual/block_light_tint': [1, 0xd8 / 255, 0x8c / 255],
+++  'visual/sky_light_color': [1, 1, 1],
+++  'visual/sky_light_factor': 1,
+++  'visual/night_vision_color': [0x99 / 255, 0x99 / 255, 0x99 / 255],
+++  'visual/ambient_light_color': [0, 0, 0]
+++}
+++
+++/** AttributeRange: the values an attribute is clamped to after its layers (sanitizeValue) */
+++const RANGES: Record<string, [number, number]> = {
+++  'visual/fog_end_distance': [0, Infinity],
+++  'visual/sky_fog_end_distance': [0, Infinity],
+++  'visual/cloud_fog_end_distance': [0, Infinity],
+++  'visual/water_fog_end_distance': [0, Infinity],
+++  'visual/star_brightness': [0, 1],
+++  'visual/sky_light_factor': [0, 1]
+++}
+++
+++export const attributeKind = (attribute: string): ValueKind | undefined => ATTRIBUTE_KINDS[attribute]
+++
+++/** 'minecraft:visual/sky_color' → 'visual/sky_color'; undefined for another namespace */
+++export function attributeId(key: unknown): string | undefined {
+++  if (typeof key !== 'string') return undefined
+++  const id = key.startsWith('minecraft:') ? key.slice('minecraft:'.length) : key.includes(':') ? undefined : key
+++  return id
+++}
+++
+++const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+++
+++function hexChannels(value: string): number[] | null {
+++  const hex = value.trim().replace(/^#/, '')
+++  if (!/^[\da-f]{6}([\da-f]{2})?$/i.test(hex)) return null
+++  const n = Number.parseInt(hex, 16)
+++  return hex.length === 8 ? [(n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff, (n >>> 24) & 0xff] : [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff, 0xff]
+++}
+++
+++/** ExtraCodecs.STRING_RGB_VEC3_COLOR / RGB_COLOR_CODEC: '#rrggbb', an int 0xRRGGBB or [r, g, b] floats */
+++export function parseRgb(value: any): Rgb | null {
+++  if (typeof value === 'string') {
+++    const c = hexChannels(value)
+++    return c ? [c[0]! / 255, c[1]! / 255, c[2]! / 255] : null
+++  }
+++  if (typeof value === 'number' && Number.isFinite(value)) return [((value >> 16) & 0xff) / 255, ((value >> 8) & 0xff) / 255, (value & 0xff) / 255]
+++  if (Array.isArray(value) && value.length >= 3 && value.every(v => typeof v === 'number')) return [value[0], value[1], value[2]]
+++  return null
+++}
+++
+++/** ExtraCodecs.STRING_ARGB_VEC4_COLOR / ARGB_COLOR_CODEC: '#aarrggbb' ('#rrggbb' opaque), an int 0xAARRGGBB or [r, g, b, a] floats */
+++export function parseArgb(value: any): Argb | null {
+++  if (typeof value === 'string') {
+++    const c = hexChannels(value)
+++    return c ? [c[0]! / 255, c[1]! / 255, c[2]! / 255, c[3]! / 255] : null
+++  }
+++  if (typeof value === 'number' && Number.isFinite(value)) {
+++    return [((value >> 16) & 0xff) / 255, ((value >> 8) & 0xff) / 255, (value & 0xff) / 255, ((value >>> 24) & 0xff) / 255]
+++  }
+++  if (Array.isArray(value) && value.length >= 4 && value.every(v => typeof v === 'number')) return [value[0], value[1], value[2], value[3]]
+++  return null
+++}
+++
+++const parseFloat_ = (value: any): number | null =>
+++  typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'bigint' ? Number(value) : null
+++
+++/** A value of an attribute of this kind (null when unreadable). */
+++function parseValue(kind: ValueKind, value: any): any {
+++  switch (kind) {
+++    case 'rgb':
+++      return parseRgb(value)
+++    case 'argb':
+++      return parseArgb(value)
+++    case 'moon_phase':
+++      return typeof value === 'string' ? value.replace(/^minecraft:/, '') : null
+++    default:
+++      return parseFloat_(value)
+++  }
+++}
+++
+++/**
+++ * A modifier's argument (AttributeModifier: its argumentCodec): blend_to_gray takes { brightness, factor }, a float's
+++ * alpha_blend { value, alpha }, a colour's alpha_blend an ARGB colour, the others a value of the attribute's kind (an RGB
+++ * colour for add / subtract / multiply of an ARGB colour but its multiply, which takes ARGB).
+++ */
+++function parseArgument(kind: ValueKind, modifier: string, value: any): any {
+++  if (modifier === 'blend_to_gray') {
+++    const brightness = parseFloat_(value?.brightness)
+++    const factor = parseFloat_(value?.factor)
+++    return brightness === null || factor === null ? null : { brightness, factor }
+++  }
+++  if (modifier === 'alpha_blend') {
+++    if (kind === 'float') {
+++      const v = parseFloat_(value?.value)
+++      const alpha = parseFloat_(value?.alpha)
+++      return v === null || alpha === null ? null : { value: v, alpha }
+++    }
+++    return parseArgb(value)
+++  }
+++  if (kind === 'argb' && (modifier === 'add' || modifier === 'subtract')) return parseRgb(value)
+++  return parseValue(kind, value)
+++}
+++
+++const lerp = (t: number, a: number, b: number) => a + (b - a) * t
+++
+++/** the keyframe lerp of an argument (its argumentKeyframeLerp): component-wise, steps for the moon phase */
+++function lerpArgument(t: number, a: any, b: any): any {
+++  if (typeof a === 'number') return lerp(t, a, b)
+++  if (Array.isArray(a)) return a.map((v: number, i: number) => lerp(t, v, b[i]))
+++  if (a && typeof a === 'object') {
+++    if ('brightness' in a) return { brightness: lerp(t, a.brightness, b.brightness), factor: lerp(t, a.factor, b.factor) }
+++    if ('alpha' in a) return { value: lerp(t, a.value, b.value), alpha: lerp(t, a.alpha, b.alpha) }
+++  }
+++  // not interpolated (moon phase): LerpFunction.ofStep(1)
+++  return t >= 1 ? b : a
+++}
+++
+++// ---------------------------------------------------------------- easing (EasingType, Ease)
+++
+++const square = (x: number) => x * x
+++const cube = (x: number) => x * x * x
+++const outBounce = (x: number) =>
+++  x < 0.363_636_37
+++    ? 7.5625 * square(x)
+++    : x < 0.727_272_75
+++      ? 7.5625 * square(x - 0.545_454_56) + 0.75
+++      : x < 0.909_090_909_090_909_1
+++        ? 7.5625 * square(x - 0.818_181_8) + 0.9375
+++        : 7.5625 * square(x - 0.954_545_44) + 0.984_375
+++
+++const EASINGS: Record<string, (x: number) => number> = {
+++  constant: () => 0,
+++  linear: x => x,
+++  in_back: x => square(x) * (2.701_58 * x - 1.701_58),
+++  in_bounce: x => 1 - outBounce(1 - x),
+++  in_circ: x => -Math.sqrt(1 - x * x) + 1,
+++  in_cubic: cube,
+++  in_elastic: x => (x === 0 ? 0 : x === 1 ? 1 : -(2 ** (10 * x - 10)) * Math.sin((x * 10 - 10.75) * 2.094_395_160_675_049)),
+++  in_expo: x => (x === 0 ? 0 : 2 ** (10 * x - 10)),
+++  in_quad: x => x * x,
+++  in_quart: x => square(square(x)),
+++  in_quint: x => square(square(x)) * x,
+++  in_sine: x => 1 - Math.cos(x * 1.570_796_4),
+++  in_out_back: x => {
+++    if (x < 0.5) return (4 * x * x * (7.189_819 * x - 2.594_909_4)) / 2
+++    const dt = 2 * x - 2
+++    return (dt * dt * (3.594_909_4 * dt + 2.594_909_4) + 2) / 2
+++  },
+++  in_out_bounce: x => (x < 0.5 ? (1 - outBounce(1 - 2 * x)) / 2 : (1 + outBounce(2 * x - 1)) / 2),
+++  in_out_circ: x => (x < 0.5 ? (1 - Math.sqrt(1 - (2 * x) ** 2)) / 2 : (Math.sqrt(1 - (-2 * x + 2) ** 2) + 1) / 2),
+++  in_out_cubic: x => (x < 0.5 ? 4 * cube(x) : 1 - (-2 * x + 2) ** 3 / 2),
+++  in_out_elastic: x => {
+++    if (x === 0) return 0
+++    if (x === 1) return 1
+++    const s = Math.sin((20 * x - 11.125) * 1.396_263_480_186_462_4)
+++    return x < 0.5 ? -(2 ** (20 * x - 10) * s) / 2 : (2 ** (-20 * x + 10) * s) / 2 + 1
+++  },
+++  in_out_expo: x => (x < 0.5 ? (x === 0 ? 0 : 2 ** (20 * x - 10) / 2) : x === 1 ? 1 : (2 - 2 ** (-20 * x + 10)) / 2),
+++  in_out_quad: x => (x < 0.5 ? 2 * square(x) : 1 - (-2 * x + 2) ** 2 / 2),
+++  in_out_quart: x => (x < 0.5 ? 8 * square(square(x)) : 1 - (-2 * x + 2) ** 4 / 2),
+++  in_out_quint: x => (x < 0.5 ? 16 * x * x * x * x * x : 1 - (-2 * x + 2) ** 5 / 2),
+++  in_out_sine: x => -(Math.cos(3.141_592_7 * x) - 1) / 2,
+++  out_back: x => 1 + 2.701_58 * cube(x - 1) + 1.701_58 * square(x - 1),
+++  out_bounce: outBounce,
+++  out_circ: x => Math.sqrt(1 - square(x - 1)),
+++  out_cubic: x => 1 - cube(1 - x),
+++  out_elastic: x => (x === 0 ? 0 : x === 1 ? 1 : 2 ** (-10 * x) * Math.sin((x * 10 - 0.75) * 2.094_395_160_675_049) + 1),
+++  out_expo: x => (x === 1 ? 1 : 1 - 2 ** (-10 * x)),
+++  out_quad: x => 1 - square(1 - x),
+++  out_quart: x => 1 - square(square(1 - x)),
+++  out_quint: x => 1 - (1 - x) ** 5,
+++  out_sine: x => Math.sin(x * 1.570_796_4)
+++}
+++
+++/** EasingType.CubicBezier: x solved by Newton's method (4 steps, each at most 0.25), then by bisection */
+++function cubicBezier([x1, y1, x2, y2]: [number, number, number, number]): (x: number) => number {
+++  const curve = (v1: number, v2: number) => [3 * v1 - 3 * v2 + 1, -6 * v1 + 3 * v2, 3 * v1] as const
+++  const [xa, xb, xc] = curve(x1, x2)
+++  const [ya, yb, yc] = curve(y1, y2)
+++  const sampleX = (t: number) => ((xa * t + xb) * t + xc) * t
+++  const gradientX = (t: number) => (3 * xa * t + 2 * xb) * t + xc
+++  return x => {
+++    let t = x
+++    let solved = false
+++    for (let i = 0; i < 4; i++) {
+++      const error = sampleX(t) - x
+++      if (Math.abs(error) < 1e-5) {
+++        solved = true
+++        break
+++      }
+++      const gradient = gradientX(t)
+++      if (gradient < 1e-5) break
+++      t -= Math.min(0.25, Math.max(-0.25, error / gradient))
+++    }
+++    if (!solved) {
+++      let t0 = 0
+++      let t1 = 1
+++      for (let i = 0; i < 64 && t0 < t1; i++) {
+++        const error = sampleX(t) - x
+++        if (Math.abs(error) < 1e-5) break
+++        if (error < 0) t0 = t
+++        else t1 = t
+++        t = (t1 + t0) / 2
+++      }
+++    }
+++    return ((ya * t + yb) * t + yc) * t
+++  }
+++}
+++
+++export type Easing = string | [number, number, number, number]
+++
+++function easingFunction(ease: Easing): (x: number) => number {
+++  if (Array.isArray(ease)) return cubicBezier(ease)
+++  return EASINGS[ease] ?? EASINGS.linear!
+++}
+++
+++// ---------------------------------------------------------------- timelines
+++
+++/** One attribute's track of a timeline, plain data (crosses to the off-thread renderer). */
+++export interface TimelineTrack {
+++  /** 'visual/sky_color' */
+++  attribute: string
+++  /** AttributeModifier.OperationId: 'override', 'multiply'... */
+++  modifier: string
+++  ease: Easing
+++  /** [ticks, argument], in order */
+++  keyframes: Array<[number, any]>
+++  /** the timeline's period_ticks, null when it does not loop */
+++  period: number | null
+++  /** the timeline's clock ('overworld'), null when it has none */
+++  clock: string | null
+++}
+++
+++function parseEase(value: any): Easing {
+++  if (typeof value === 'string') return value.replace(/^minecraft:/, '')
+++  const bezier = value?.cubic_bezier
+++  if (Array.isArray(bezier) && bezier.length === 4 && bezier.every((v: any) => typeof v === 'number')) {
+++    return bezier as [number, number, number, number]
+++  }
+++  return 'linear'
+++}
+++
+++/** The visual tracks of one timeline (its registry entry, NBT simplified), in the order of its `tracks`. */
+++export function parseTimeline(value: any): TimelineTrack[] {
+++  const tracks: TimelineTrack[] = []
+++  if (!value || typeof value !== 'object' || !value.tracks || typeof value.tracks !== 'object') return tracks
+++  const period = parseFloat_(value.period_ticks)
+++  const clock = typeof value.clock === 'string' ? value.clock.replace(/^minecraft:/, '') : null
+++  for (const [key, track] of Object.entries<any>(value.tracks)) {
+++    const attribute = attributeId(key)
+++    const kind = attribute && ATTRIBUTE_KINDS[attribute]
+++    if (!kind || !Array.isArray(track?.keyframes) || track.keyframes.length === 0) continue
+++    const modifier = typeof track.modifier === 'string' ? track.modifier.replace(/^minecraft:/, '') : 'override'
+++    const keyframes: Array<[number, any]> = []
+++    for (const keyframe of track.keyframes) {
+++      const ticks = parseFloat_(keyframe?.ticks)
+++      const argument = parseArgument(kind, modifier, keyframe?.value)
+++      if (ticks === null || argument === null) continue
+++      keyframes.push([ticks, argument])
+++    }
+++    if (keyframes.length === 0) continue
+++    tracks.push({ attribute, modifier, ease: parseEase(track.ease), keyframes, period: period && period > 0 ? period : null, clock })
+++  }
+++  return tracks
+++}
+++
+++/**
+++ * The timelines a dimension type names (`timelines`: '#tag', 'id', or a list of ids and tags) by the `timeline` registry
+++ * (keys in the server's order) and its tags (ids of that order): their visual tracks, in order. Null when one of them is
+++ * not known (the caller keeps the pre-26 formulas then).
+++ */
+++export function resolveDimensionTimelines(
+++  field: any,
+++  registry: ReadonlyArray<{ key: string; value: any }>,
+++  tags: ReadonlyMap<string, number[]>
+++): TimelineTrack[] | null {
+++  if (field === undefined || field === null) return []
+++  const names = Array.isArray(field) ? field : [field]
+++  const strip = (name: string) => name.replace(/^#/, '').replace(/^minecraft:/, '')
+++  const byKey = new Map(registry.map(entry => [strip(entry.key), entry.value]))
+++  const tracks: TimelineTrack[] = []
+++  for (const name of names) {
+++    if (typeof name !== 'string') return null
+++    let values: any[]
+++    if (name.startsWith('#')) {
+++      const ids = tags.get(strip(name))
+++      if (!ids) return null
+++      values = ids.map(id => registry[id]?.value)
+++    } else {
+++      values = [byKey.get(strip(name))]
+++    }
+++    for (const value of values) {
+++      if (!value) return null
+++      tracks.push(...parseTimeline(value))
+++    }
+++  }
+++  return tracks
+++}
+++
+++/** KeyframeTrackSampler.sample: the track's argument at `ticks` of its clock (eased between keyframes, looping by its period). */
+++export function sampleTrack(track: TimelineTrack, ticks: number): any {
+++  const keyframes = track.keyframes
+++  if (keyframes.length === 1) return keyframes[0]![1]
+++  const period = track.period
+++  const t = period ? ((ticks % period) + period) % period : ticks
+++  // the segments: (last - period → first), each keyframe to the next, (last → first + period) when it loops
+++  let fromTicks: number
+++  let fromValue: any
+++  let toTicks: number
+++  let toValue: any
+++  const first = keyframes[0]!
+++  const last = keyframes[keyframes.length - 1]!
+++  if (period && t < first[0]) {
+++    fromTicks = last[0] - period
+++    fromValue = last[1]
+++    toTicks = first[0]
+++    toValue = first[1]
+++  } else {
+++    let i = 0
+++    while (i < keyframes.length - 1 && !(t < keyframes[i + 1]![0])) i++
+++    if (i < keyframes.length - 1) {
+++      fromTicks = keyframes[i]![0]
+++      fromValue = keyframes[i]![1]
+++      toTicks = keyframes[i + 1]![0]
+++      toValue = keyframes[i + 1]![1]
+++    } else if (period) {
+++      fromTicks = last[0]
+++      fromValue = last[1]
+++      toTicks = first[0] + period
+++      toValue = first[1]
+++    } else {
+++      return last[1]
+++    }
+++  }
+++  if (t <= fromTicks) return fromValue
+++  if (t >= toTicks) return toValue
+++  const alpha = (t - fromTicks) / (toTicks - fromTicks)
+++  return lerpArgument(easingFunction(track.ease)(alpha), fromValue, toValue)
+++}
+++
+++const greyscale = (c: number[]) => c[0]! * 0.3 + c[1]! * 0.59 + c[2]! * 0.11
+++
+++/** AttributeModifier.apply for the visual attributes' kinds (ColorModifier, FloatModifier, override) */
+++export function applyModifier(kind: ValueKind, modifier: string, subject: any, argument: any): any {
+++  if (modifier === 'override' || subject === null || subject === undefined) return argument
+++  if (kind === 'float' || kind === 'angle') {
+++    switch (modifier) {
+++      case 'alpha_blend':
+++        return lerp(argument.alpha, subject, argument.value)
+++      case 'add':
+++        return subject + argument
+++      case 'subtract':
+++        return subject - argument
+++      case 'multiply':
+++        return subject * argument
+++      case 'minimum':
+++        return Math.min(subject, argument)
+++      case 'maximum':
+++        return Math.max(subject, argument)
+++      default:
+++        return subject
+++    }
+++  }
+++  if (kind === 'rgb' || kind === 'argb') {
+++    const s = subject as number[]
+++    switch (modifier) {
+++      case 'multiply':
+++        return s.map((v, i) => v * (argument[i] ?? 1))
+++      case 'add':
+++        return s.map((v, i) => (i < 3 ? Math.min(v + argument[i], 1) : v))
+++      case 'subtract':
+++        return s.map((v, i) => (i < 3 ? Math.max(v - argument[i], 0) : v))
+++      case 'blend_to_gray': {
+++        const grey = clamp01(greyscale(s) * argument.brightness)
+++        return s.map((v, i) => (i < 3 ? lerp(argument.factor, v, grey) : v))
+++      }
+++      case 'alpha_blend': {
+++        // ARGB.alphaBlend(destination, source): the source's alpha over the destination
+++        const a = argument[3]
+++        if (kind === 'rgb') return a === 0 ? s : s.map((v, i) => lerp(a, v, argument[i]))
+++        if (a === 1) return argument
+++        if (a === 0) return s
+++        const alpha = a + s[3]! * (1 - a)
+++        return [0, 1, 2].map(i => (argument[i] * a + s[i]! * (alpha - a)) / alpha).concat(alpha)
+++      }
+++      default:
+++        return s
+++    }
+++  }
+++  return argument
+++}
+++
+++/** A dimension or biome attribute map's entry: a value, or { modifier, argument } (EnvironmentAttributeMap.Entry). */
+++export function applyAttributeEntry(attribute: string, subject: any, entry: any): any {
+++  const kind = ATTRIBUTE_KINDS[attribute]
+++  if (!kind || entry === undefined || entry === null) return subject
+++  if (typeof entry === 'object' && !Array.isArray(entry) && 'argument' in entry) {
+++    const modifier = typeof entry.modifier === 'string' ? entry.modifier.replace(/^minecraft:/, '') : 'override'
+++    const argument = parseArgument(kind, modifier, entry.argument)
+++    return argument === null ? subject : applyModifier(kind, modifier, subject, argument)
+++  }
+++  const value = parseValue(kind, entry)
+++  return value === null ? subject : value
+++}
+++
+++/** The attribute's value from its default through the dimension's `attributes` (raw entries). */
+++export function dimensionAttribute(attributes: Record<string, any> | null | undefined, attribute: string): any {
+++  const base = ATTRIBUTE_DEFAULTS[attribute]
+++  return sanitize(attribute, applyAttributeEntry(attribute, cloneValue(base), attributes?.[`minecraft:${attribute}`] ?? attributes?.[attribute]))
+++}
+++
+++const cloneValue = (v: any) => (Array.isArray(v) ? [...v] : v)
+++
+++function sanitize(attribute: string, value: any): any {
+++  const range = RANGES[attribute]
+++  return range && typeof value === 'number' ? Math.min(range[1], Math.max(range[0], value)) : value
+++}
+++
+++/**
+++ * The timeline layers of one attribute on `subject` (the dimension's and the biomes' value): each track of the attribute, in the
+++ * dimension's timeline order, modifies it by its argument at `ticks`. `ticksOf(clock)` gives a clock's total ticks.
+++ */
+++export function applyTimelines(
+++  tracks: readonly TimelineTrack[] | null | undefined,
+++  attribute: string,
+++  subject: any,
+++  ticksOf: (clock: string | null) => number
+++): any {
+++  if (!tracks || tracks.length === 0) return subject
+++  const kind = ATTRIBUTE_KINDS[attribute]
+++  if (!kind) return subject
+++  let value = subject
+++  for (const track of tracks) {
+++    if (track.attribute !== attribute) continue
+++    value = applyModifier(kind, track.modifier, value, sampleTrack(track, ticksOf(track.clock)))
+++  }
+++  return sanitize(attribute, value)
+++}
+++
+++/** The tracks of these attributes only (a smaller list to evaluate each frame). */
+++export const tracksOf = (tracks: readonly TimelineTrack[] | null | undefined, attributes: readonly string[]) =>
+++  (tracks ?? []).filter(track => attributes.includes(track.attribute))
+ diff --git a/src/lib/itemDisplay.ts b/src/lib/itemDisplay.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..aff1af55904ebc54f81ba398f0e305eb5cc0f573
+@@ -1910,12 +2522,14 @@ index 0000000000000000000000000000000000000000..e8d7be74e51aacb9d3521b444c25a2b2
+ +})
+ diff --git a/src/lib/lightmap.ts b/src/lib/lightmap.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68c081c275
++index 0000000000000000000000000000000000000000..01ab57522f1f3ad4e3bfa869cb42a3568560542a
+ --- /dev/null
+ +++ b/src/lib/lightmap.ts
+-@@ -0,0 +1,548 @@
++@@ -0,0 +1,600 @@
+ +//@ts-nocheck
+ +import * as THREE from 'three'
+++import { type TimelineTrack, applyTimelines, dimensionAttribute, tracksOf } from './environmentTimeline'
+++import type { DimensionSky } from './skyEnvironment'
+ +
+ +/**
+ + * The vanilla lightmap of Minecraft: Java Edition 26.1 (`Lightmap`, `LightmapRenderStateExtractor`, shaders/core/lightmap.fsh of the
+@@ -1950,6 +2564,40 @@ index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68
+ +  weather: boolean
+ +  /** the End's sky flashes (ClientLevel.endFlashState) */
+ +  endFlash: boolean
+++  /**
+++   * 26.x: the light tracks of the dimension's own timelines (lib/environmentTimeline.ts), applied in place of `dayTimeline`'s
+++   * built-in day: what the server's dimension type says, a datapack dimension included
+++   */
+++  tracks?: TimelineTrack[]
+++}
+++
+++/** the attributes of the lightmap (LightmapRenderStateExtractor.extract) */
+++const LIGHT_ATTRIBUTES = [
+++  'visual/ambient_light_color',
+++  'visual/sky_light_color',
+++  'visual/sky_light_factor',
+++  'visual/block_light_tint',
+++  'visual/night_vision_color'
+++]
+++
+++/**
+++ * A dimension's light from its 26.x dimension type (lib/skyEnvironment.ts DimensionSky: its `attributes`, timelines and
+++ * Level.canHaveWeather), so a datapack dimension is lit as the server describes it, not as the overworld.
+++ */
+++export function dimensionLightFromSky(sky: DimensionSky): DimensionLight {
+++  const attributes = sky.visualAttributes
+++  return {
+++    ambientColor: dimensionAttribute(attributes, 'visual/ambient_light_color'),
+++    skyLightColor: dimensionAttribute(attributes, 'visual/sky_light_color'),
+++    skyLightFactor: dimensionAttribute(attributes, 'visual/sky_light_factor'),
+++    blockLightTint: dimensionAttribute(attributes, 'visual/block_light_tint'),
+++    nightVisionColor: dimensionAttribute(attributes, 'visual/night_vision_color'),
+++    dayTimeline: false,
+++    weather: sky.canHaveWeather,
+++    endFlash: sky.skybox === 'end',
+++    // (a plain copy: the player state's is a proxy, read every tick)
+++    tracks: JSON.parse(JSON.stringify(tracksOf(sky.timelines, LIGHT_ATTRIBUTES)))
+++  }
+ +}
+ +
+ +const BLOCK_LIGHT_TINT = rgb(0xff_d8_8c)
+@@ -2078,7 +2726,16 @@ index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68
+ +  const dim = input.dimension
+ +  let skyFactor = dim.skyLightFactor
+ +  let skyLightColor = dim.skyLightColor
+-+  if (dim.dayTimeline) {
+++  let { ambientColor, blockLightTint, nightVisionColor } = dim
+++  if (dim.tracks) {
+++    // the dimension's timelines, at the time of day (their clock: the overworld's in vanilla, the one the world renderer follows)
+++    const at = () => input.timeOfDay
+++    skyFactor = applyTimelines(dim.tracks, 'visual/sky_light_factor', skyFactor, at)
+++    skyLightColor = applyTimelines(dim.tracks, 'visual/sky_light_color', skyLightColor, at)
+++    ambientColor = applyTimelines(dim.tracks, 'visual/ambient_light_color', ambientColor, at)
+++    blockLightTint = applyTimelines(dim.tracks, 'visual/block_light_tint', blockLightTint, at)
+++    nightVisionColor = applyTimelines(dim.tracks, 'visual/night_vision_color', nightVisionColor, at)
+++  } else if (dim.dayTimeline) {
+ +    skyFactor *= sampleDay(DAY_SKY_LIGHT_FACTOR, input.timeOfDay, lerp)
+ +    const c = sampleDay(DAY_SKY_LIGHT_COLOR, input.timeOfDay, lerpRgb)
+ +    skyLightColor = [skyLightColor[0] * c[0], skyLightColor[1] * c[1], skyLightColor[2] * c[2]]
+@@ -2101,13 +2758,7 @@ index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68
+ +  if (dim.endFlash && input.endFlashIntensity > 0) {
+ +    skyFactor += input.bossFog ? input.endFlashIntensity / 3 : input.endFlashIntensity
+ +  }
+-+  return {
+-+    skyFactor,
+-+    skyLightColor,
+-+    ambientColor: dim.ambientColor,
+-+    blockLightTint: dim.blockLightTint,
+-+    nightVisionColor: dim.nightVisionColor
+-+  }
+++  return { skyFactor, skyLightColor, ambientColor, blockLightTint, nightVisionColor }
+ +}
+ +
+ +/** LightmapRenderState: what lightmap.fsh reads (its LightmapInfo uniform block). */
+@@ -2386,6 +3037,8 @@ index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68
+ +export type LightmapInputs = {
+ +  /** dimension type name (bot.game.dimension) */
+ +  dimension: string | undefined
+++  /** the dimension's sky (player state skyEnvironment): a 26.x dimension type's light attributes and timelines, when the server sent them */
+++  sky?: DimensionSky
+ +  timeOfDay: number
+ +  /** the day cycle option: off keeps the world at noon */
+ +  dayCycle: boolean
+@@ -2432,8 +3085,19 @@ index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68
+ +    this.lightmap.update(this.params(this.readInputs()))
+ +  }
+ +
+++  /** the light of the last 26.x dimension type seen, kept while it is the same */
+++  private skyLight: { sky: DimensionSky; light: DimensionLight } | undefined
+++
+++  /** 26.x: the server's dimension type (its attributes and timelines); before, the vanilla dimension of that name */
+++  private dimensionOf(inputs: LightmapInputs): DimensionLight {
+++    const sky = inputs.sky
+++    if (!sky?.attributes || !Array.isArray(sky.timelines)) return dimensionLight(inputs.dimension)
+++    if (this.skyLight?.sky !== sky) this.skyLight = { sky, light: dimensionLightFromSky(sky) }
+++    return this.skyLight.light
+++  }
+++
+ +  params(inputs: LightmapInputs): LightmapParams {
+-+    const dimension = dimensionLight(inputs.dimension)
+++    const dimension = this.dimensionOf(inputs)
+ +    const hideFlashes = inputs.hideLightningFlashes === true
+ +    const environment = lightmapEnvironment({
+ +      dimension,
+@@ -2504,13 +3168,15 @@ index 0000000000000000000000000000000000000000..c475fffe9adbee213fc1e26551d26569
+ +}
+ diff --git a/src/lib/skyEnvironment.test.ts b/src/lib/skyEnvironment.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..4bd76272e49efef44c6559979626e540dca751cc
++index 0000000000000000000000000000000000000000..c8260668fb7b9e918798cc6f2bec0f559a249a04
+ --- /dev/null
+ +++ b/src/lib/skyEnvironment.test.ts
+-@@ -0,0 +1,75 @@
++@@ -0,0 +1,113 @@
+ +//@ts-nocheck
+ +import { describe, expect, it } from 'vitest'
+-+import { blendBiomeColors, resolveBiomeSky, resolveDimensionSky } from './skyEnvironment'
+++import { Vec3 } from 'vec3'
+++import { BiomeSkySampler } from '../worldView/biomeSkySampler'
+++import { resolveBiomeSky, resolveDimensionSky } from './skyEnvironment'
+ +
+ +// what servers send, NBT simplified: 26.x attributes (the vanilla 26.3 data pack), 1.16-1.21.10 effects, the single player's codec
+ +describe('sky environment from the server registry', () => {
+@@ -2574,21 +3240,57 @@ index 0000000000000000000000000000000000000000..4bd76272e49efef44c6559979626e540
+ +    expect(resolveDimensionSky('overworld', undefined, { isFlat: true, minY: -64 })).toMatchObject({ horizonHeight: -64, voidDarknessRange: 1 })
+ +  })
+ +
+-+  it('blends the biome grid around the camera', () => {
+-+    const a = { sky: 0xff_00_00, fog: 0x00_00_00, waterFog: 0, waterFogEndScale: 1, precipitation: true }
+-+    const b = { sky: 0x00_00_ff, fog: 0xff_ff_ff, waterFog: 0, waterFogEndScale: 1, precipitation: true }
+-+    expect(blendBiomeColors(100, 64, 100, () => a)).toEqual({ sky: 0xff_00_00, fog: 0 })
+-+    // on the border (x = 0) half of the weight is each side's
+-+    const half = blendBiomeColors(0, 64, 0, qx => (qx < 0 ? a : b))
+-+    expect(half.sky).toBe(0x80_00_80)
+++  it('samples the biome grid at the camera every tick: a border, a column arriving and chunk_biomes without a move', () => {
+++    const dimension = resolveDimensionSky('overworld', { attributes: { 'minecraft:visual/fog_color': '#c0d8ff', 'minecraft:visual/sky_color': '#78a7ff' } })
+++    const biomes = [
+++      { name: 'plains', attributes: { 'minecraft:visual/sky_color': '#ff0000' } },
+++      { name: 'desert', attributes: { 'minecraft:visual/sky_color': '#0000ff', 'minecraft:visual/water_fog_color': '#ffffff' } }
+++    ]
+++    // columns: x < 0 plains, x >= 0 desert; the one at chunk 1 not there at first
+++    const columns = new Map<string, { biomes: number[] }>()
+++    for (let cx = -2; cx <= 0; cx++) for (let cz = -2; cz <= 1; cz++) columns.set(`${cx},${cz}`, { biomes: [cx < 0 ? 0 : 1] })
+++    const world = {
+++      getColumnAt: (pos: Vec3) => columns.get(`${Math.floor(pos.x / 16)},${Math.floor(pos.z / 16)}`),
+++      getBiome: (pos: Vec3) => columns.get(`${Math.floor(pos.x / 16)},${Math.floor(pos.z / 16)}`)!.biomes[0]
+++    }
+++    const sent: any[] = []
+++    const sampler = new BiomeSkySampler(
+++      { world: () => world, biomes: () => biomes, dimension: () => dimension, minY: () => -64, height: () => 384 },
+++      colors => sent.push(colors)
+++    )
+++    // on the border (x = 0), half of the weight each side's; the water fog blended too (26.x)
+++    sampler.setCamera(0, 64, 0)
+++    sampler.tick()
+++    expect(sent.at(-1)).toMatchObject({ sky: 0x80_00_80, waterFog: 0x82_82_99, spatialWater: true })
+++    // a sub-block move changes the blend
+++    sampler.setCamera(0.5, 64, 0)
+++    sampler.tick()
+++    expect(sent.at(-1).sky).not.toBe(0x80_00_80)
+++    // deep in the desert, the column at chunk 1 not loaded yet: it counts as plains
+++    sampler.setCamera(15, 64, 8)
+++    sampler.tick()
+++    const before = sent.at(-1).sky
+++    expect(before & 0xff_00_00).toBeGreaterThan(0)
+++    // it arrives (as desert): the colours change with no move
+++    columns.set('1,0', { biomes: [1] })
+++    sampler.tick()
+++    expect(sent.at(-1).sky).not.toBe(before)
+++    // chunk_biomes replaces the camera column's biomes (plains now): again with no move
+++    const count = sent.length
+++    columns.get('0,0')!.biomes = [0]
+++    sampler.tick()
+++    expect(sent.length).toBe(count + 1)
+++    // nothing changed: nothing sent
+++    sampler.tick()
+++    expect(sent.length).toBe(count + 1)
+ +  })
+ +})
+ diff --git a/src/lib/skyEnvironment.ts b/src/lib/skyEnvironment.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a5b4704f6
++index 0000000000000000000000000000000000000000..8f79d42e2bd313f0711d69da1695286c75c1ca67
+ --- /dev/null
+ +++ b/src/lib/skyEnvironment.ts
+-@@ -0,0 +1,307 @@
++@@ -0,0 +1,287 @@
+ +//@ts-nocheck
+ +/**
+ + * Sky, fog and water fog colours of the dimension and the biomes around the camera, as the vanilla client resolves them.
+@@ -2601,7 +3303,10 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ + * - servers before 1.16.2 (no registry: minecraft-data's static biomes) and entries without some of these fields: the vanilla
+ + *   values below, by biome and dimension name, the sky from the biome's temperature.
+ + * Everything here is plain data (structured-clone safe: it crosses to the off-thread renderer).
+++ * 26.x servers also send the dimension's timelines (lib/environmentTimeline.ts): the day's sky, fog, cloud and light colours,
+++ * the sun, moon and stars, keyframed over the clock.
+ + */
+++import type { TimelineTrack } from './environmentTimeline'
+ +
+ +export type SkyboxKind = 'overworld' | 'none' | 'end'
+ +
+@@ -2626,6 +3331,17 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ +  /** vanilla `voidDarknessOnsetRange`: the fog darkens over this many blocks under the bottom of the world (1 on a flat world) */
+ +  voidDarknessRange: number
+ +  minY: number
+++  /** dimension type `has_ceiling` */
+++  hasCeiling: boolean
+++  /** Level.canHaveWeather: sky light, no ceiling, not the End's level */
+++  canHaveWeather: boolean
+++  /** 26.x: the dimension type's `minecraft:visual/*` attributes as the server sent them (values or { modifier, argument }) */
+++  visualAttributes: Record<string, any> | null
+++  /**
+++   * 26.x: the visual tracks of the dimension's timelines, in order (lib/environmentTimeline.ts); [] when it has none, null when
+++   * the server gives none (before 26.x) or one could not be resolved: the pre-26 formulas of the time of day apply then
+++   */
+++  timelines: TimelineTrack[] | null
+ +}
+ +
+ +export interface BiomeSky {
+@@ -2706,7 +3422,11 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ + * The sky of a dimension type. `element` is its registry entry (NBT simplified: 26.x, or 1.16.2+ with `effects`); without one, the
+ + * vanilla dimension of that name.
+ + */
+-+export function resolveDimensionSky(name: string, element: any, world: { isFlat?: boolean; minY?: number } = {}): DimensionSky {
+++export function resolveDimensionSky(
+++  name: string,
+++  element: any,
+++  world: { isFlat?: boolean; minY?: number; levelName?: string; timelines?: TimelineTrack[] | null } = {}
+++): DimensionSky {
+ +  const dimName = stripNamespace(name) || 'overworld'
+ +  const minY = Number.isFinite(world.minY) ? world.minY! : (parseNumber(element?.min_y) ?? 0)
+ +  const byName: SkyboxKind = dimName === 'the_nether' ? 'none' : dimName === 'the_end' ? 'end' : 'overworld'
+@@ -2736,6 +3456,16 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ +
+ +  const hasSkyLightRaw = element?.has_skylight
+ +  const hasSkyLight = hasSkyLightRaw === undefined ? dimName !== 'the_nether' : hasSkyLightRaw === true || hasSkyLightRaw === 1
+++  const hasCeilingRaw = element?.has_ceiling
+++  const hasCeiling = hasCeilingRaw === undefined ? dimName === 'the_nether' || dimName === 'overworld_caves' : hasCeilingRaw === true || hasCeilingRaw === 1
+++  const levelName = stripNamespace(world.levelName) || dimName
+++  let visualAttributes: Record<string, any> | null = null
+++  if (attributes) {
+++    visualAttributes = {}
+++    for (const [key, value] of Object.entries(attributes)) {
+++      if (/^(minecraft:)?visual\//.test(key)) visualAttributes[key.replace(/^minecraft:/, '')] = value
+++    }
+++  }
+ +
+ +  return {
+ +    name: dimName,
+@@ -2750,7 +3480,11 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ +    fogEnd: parseNumber(visual(attributes, 'fog_end_distance')),
+ +    horizonHeight: world.isFlat ? minY : 63,
+ +    voidDarknessRange: world.isFlat ? 1 : 32,
+-+    minY
+++    minY,
+++    hasCeiling,
+++    canHaveWeather: hasSkyLight && !hasCeiling && levelName !== 'the_end',
+++    visualAttributes,
+++    timelines: attributes && world.timelines !== undefined ? world.timelines : null
+ +  }
+ +}
+ +
+@@ -2844,58 +3578,6 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ +  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)))
+ +  return (c((color >> 16) & 0xff) << 16) | (c((color >> 8) & 0xff) << 8) | c(color & 0xff)
+ +}
+-+
+-+/** Vanilla `CubicSampler.GAUSSIAN_SAMPLE_KERNEL` */
+-+const KERNEL = [0, 1, 4, 6, 4, 1, 0]
+-+
+-+/**
+-+ * Vanilla `CubicSampler.gaussianSampleVec3` over the biome grid (4-block cells) around a camera position: the sky and fog colours
+-+ * blend over ~10 blocks at a biome border. `sample(qx, qy, qz)` gives the cell's colours (cell = block >> 2).
+-+ */
+-+export function blendBiomeColors(
+-+  x: number,
+-+  y: number,
+-+  z: number,
+-+  sample: (qx: number, qy: number, qz: number) => BiomeSky
+-+): { sky: number; fog: number } {
+-+  const sx = (x - 2) * 0.25
+-+  const sy = (y - 2) * 0.25
+-+  const sz = (z - 2) * 0.25
+-+  const ix = Math.floor(sx)
+-+  const iy = Math.floor(sy)
+-+  const iz = Math.floor(sz)
+-+  const fx = sx - ix
+-+  const fy = sy - iy
+-+  const fz = sz - iz
+-+  let total = 0
+-+  let skyR = 0
+-+  let skyG = 0
+-+  let skyB = 0
+-+  let fogR = 0
+-+  let fogG = 0
+-+  let fogB = 0
+-+  for (let a = 0; a < 6; a++) {
+-+    const wx = KERNEL[a + 1]! + (KERNEL[a]! - KERNEL[a + 1]!) * fx
+-+    for (let b = 0; b < 6; b++) {
+-+      const wy = KERNEL[b + 1]! + (KERNEL[b]! - KERNEL[b + 1]!) * fy
+-+      for (let c = 0; c < 6; c++) {
+-+        const w = wx * wy * (KERNEL[c + 1]! + (KERNEL[c]! - KERNEL[c + 1]!) * fz)
+-+        if (w === 0) continue
+-+        const s = sample(ix - 2 + a, iy - 2 + b, iz - 2 + c)
+-+        total += w
+-+        skyR += ((s.sky >> 16) & 0xff) * w
+-+        skyG += ((s.sky >> 8) & 0xff) * w
+-+        skyB += (s.sky & 0xff) * w
+-+        fogR += ((s.fog >> 16) & 0xff) * w
+-+        fogG += ((s.fog >> 8) & 0xff) * w
+-+        fogB += (s.fog & 0xff) * w
+-+      }
+-+    }
+-+  }
+-+  const pack = (r: number, g: number, b: number) =>
+-+    (Math.round(r / total) << 16) | (Math.round(g / total) << 8) | Math.round(b / total)
+-+  return { sky: pack(skyR, skyG, skyB), fog: pack(fogR, fogG, fogB) }
+-+}
+ diff --git a/src/lib/specialItemSpec.ts b/src/lib/specialItemSpec.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..1295f3a0c09a6a4451da8cf89faaef6bed68db05
+@@ -7726,6 +8408,51 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..ad9ce9f1bcf522de64e32d5585b82a9f
+ +  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
+    return group
+  }
++diff --git a/src/three/blockEffects.ts b/src/three/blockEffects.ts
++index 8548ead95da964c8439567160f450f15e684c06a..e3c2c4bf7e8d332d21cd854a75e4b28797cb1c96 100644
++--- a/src/three/blockEffects.ts
+++++ b/src/three/blockEffects.ts
++@@ -246,21 +246,12 @@ export class BlockEffects {
++   }
++ 
++   /**
++-   * Seconds left of the section's plain fade (0 = drawn normally): mirrors the shader's `sectionFadeVisibility` (start time and
++-   * the camera's own column), so the fade pass gets exactly the sections the shader would fade. Not for the futuristic look.
+++   * Seconds left of the section's fade in the blended fade pass (ChunkMeshManager), 0 = drawn in the terrain pass. Always 0: the
+++   * vanilla look (SECTION_FADE_FOG) draws a fading section in the terrain pass, mixed from the fog colour like terrain.fsh, and the
+++   * futuristic look in place too, so no section leaves the terrain pass any more.
++    */
++-  sectionFadeRemaining(sectionKey: string, cameraWorldX: number, cameraWorldZ: number, nowMs = performance.now()): number {
++-    if (this.sectionFadeMode !== 'fade' || !this.sectionFade) return 0
++-    const start = this.sectionFade.startOf(sectionKey)
++-    if (start <= 0) return 0
++-    const remaining = start + this.uniforms.u_sectionFadeTime.value.y - this.sectionFade.now(nowMs)
++-    if (remaining <= 0) return 0
++-    const comma = sectionKey.indexOf(',')
++-    const x = Number(sectionKey.slice(0, comma))
++-    const z = Number(sectionKey.slice(sectionKey.lastIndexOf(',') + 1))
++-    // like the shader: the camera's own column (within 8 blocks of its centre) never fades
++-    if (Math.hypot(x + 8 - cameraWorldX, z + 8 - cameraWorldZ) <= 8) return 0
++-    return remaining
+++  sectionFadeRemaining(_sectionKey: string, _cameraWorldX: number, _cameraWorldZ: number, _nowMs = performance.now()): number {
+++    return 0
++   }
++ 
++   /** A section became visible (first mesh shown, or its chunk revealed): it fades in once per load. */
++@@ -315,9 +306,11 @@ export class BlockEffects {
++     set('SECTION_FADE', this.sectionFadeMode !== 'off')
++     // the edge reveal discards fragments: not on blended geometry (water, glass), which only fades
++     set('SECTION_FADE_SCIFI', this.sectionFadeMode === 'scifi' && kind !== 'legacyBlended')
+++    // vanilla's look (terrain.fsh): a fading section is drawn in the terrain pass, its colour mixed from the fog colour
++     const plainFade = this.sectionFadeMode === 'fade'
++-    set('SECTION_FADE_SET_ALPHA', plainFade && fadePass)
++-    set('SECTION_FADE_MUL_ALPHA', this.sectionFadeMode !== 'off' && kind === 'legacyBlended')
+++    set('SECTION_FADE_FOG', plainFade)
+++    set('SECTION_FADE_SET_ALPHA', false)
+++    set('SECTION_FADE_MUL_ALPHA', this.sectionFadeMode === 'scifi' && kind === 'legacyBlended')
++     material.defines = defines
++   }
++ }
+ diff --git a/src/three/blockEntityAnimations.ts b/src/three/blockEntityAnimations.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..fabcd5c9af83aee2be693bceb64096a3419e118f
+@@ -22303,38 +23030,48 @@ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..b3d7dd3f3194d7f4be5bbf66d1080980
+    if (blockName === 'grass_block') return [1, 1, 1]
+    if (blockName === 'redstone_wire') return [1, 1, 1]
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+-index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..c0c47f75c2e8fcabb0045bf9640aacaec1c42a8d 100644
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51e8e51a171fd330f7b7f4bed40493716175d7af 100644
+ --- a/src/three/modules/clouds.ts
+ +++ b/src/three/modules/clouds.ts
+-@@ -4,6 +4,7 @@ import cloudsPng from 'mc-assets/dist/other-textures/latest/environment/clouds.p
++@@ -3,7 +3,6 @@ import * as THREE from 'three'
++ import cloudsPng from 'mc-assets/dist/other-textures/latest/environment/clouds.png'
+  import type { WorldRendererThree } from '../worldRendererThree'
+  import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
+- import { vanillaCelestialAngle, vanillaDayBrightness } from '../../lib/skyLight'
+-+import { weatherCloudColor } from '../../lib/weather'
++-import { vanillaCelestialAngle, vanillaDayBrightness } from '../../lib/skyLight'
+  import { loadCloudCover } from '../cloudCover'
+  import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGeometry'
+  
+-@@ -100,7 +101,8 @@ export class CloudsModule implements RendererModuleController {
++@@ -77,11 +76,9 @@ export class CloudsModule implements RendererModuleController {
++   private builtCenterZ = 0
++   private enabled = false
++   private drift = 0
++-  private timeOfDay: number
++   private readonly linearColor = new THREE.Color()
++ 
++   constructor(private readonly worldRenderer: WorldRendererThree) {
++-    this.timeOfDay = worldRenderer.timeOfTheDay
++     this.group.name = 'clouds'
++   }
++ 
++@@ -100,11 +97,8 @@ export class CloudsModule implements RendererModuleController {
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+ -    return cfg.clouds && cfg.cardinalLight !== 'nether'
++-  }
++-
++-  updateTimeOfDay(time: number): void {
++-    this.timeOfDay = time
+ +    // no clouds in the Nether nor the End (vanilla: their dimensions have no cloud height)
+ +    return cfg.clouds && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
+    }
+  
+-   updateTimeOfDay(time: number): void {
+-@@ -218,18 +220,18 @@ export class CloudsModule implements RendererModuleController {
++   /** After the frame was drawn: advance the drift and re-centre the geometry if a cell boundary was crossed. */
++@@ -218,18 +212,18 @@ export class CloudsModule implements RendererModuleController {
+      )
+      this.group.updateMatrixWorld(true)
+  
+-+    // vanilla fogs the clouds out at the cloud fog end (cameraEnvironment.ts: in water, lava, powder snow, with Blindness,
+-+    // Darkness or a boss fog): when the slab is farther than it, none is left in view (alpha 0: both passes discard)
+-+    const cameraY = this.worldRenderer.cameraWorldPos?.y ?? sceneOrigin.y
+-+    const slabDistance = Math.max(0, bottom - cameraY, cameraY - (bottom + 4))
+-+    this.uniforms.opacity.value = (this.worldRenderer.skyboxRenderer?.cloudFogEnd ?? Infinity) <= slabDistance ? 0 : OPACITY
+-+
+-     const day = vanillaDayBrightness(vanillaCelestialAngle(this.timeOfDay))
++-    const day = vanillaDayBrightness(vanillaCelestialAngle(this.timeOfDay))
+ -    let r = day * 0.9 + 0.1
+ -    let g = day * 0.9 + 0.1
+ -    let b = day * 0.85 + 0.15
+@@ -22346,11 +23083,18 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..c0c47f75c2e8fcabb0045bf9640aacae
+ -      b = b * 0.05 + grey * 0.95
+ -    }
+ -    this.linearColor.setRGB(r, g, b, THREE.SRGBColorSpace)
+-+    const color = { r: day * 0.9 + 0.1, g: day * 0.9 + 0.1, b: day * 0.85 + 0.15 }
+-+    // CLOUD_COLOR's rain and thunder layers: toward grey, darker in a storm
+++    // vanilla fogs the clouds out at the cloud fog end (cameraEnvironment.ts: in water, lava, powder snow, with Blindness,
+++    // Darkness or a boss fog): when the slab is farther than it, none is left in view (alpha 0: both passes discard)
+++    const cameraY = this.worldRenderer.cameraWorldPos?.y ?? sceneOrigin.y
+++    const slabDistance = Math.max(0, bottom - cameraY, cameraY - (bottom + 4))
+++    // CLOUD_COLOR (skyboxRenderer.ts: 26.x the dimension's, its timelines' and the weather's; before, the daylight formula and the
+++    // weather), its alpha the opacity
+ +    const sky = this.worldRenderer.skyboxRenderer
+-+    weatherCloudColor(color, sky?.rainLevel ?? 0, sky?.thunderLevel ?? 0)
+-+    this.linearColor.setRGB(color.r, color.g, color.b, THREE.SRGBColorSpace)
+++    const color = sky?.cloudColor
+++    const opacity = color ? color.a : OPACITY
+++    this.uniforms.opacity.value = (sky?.cloudFogEnd ?? Infinity) <= slabDistance ? 0 : opacity
+++    if (color) this.linearColor.setRGB(color.r, color.g, color.b, THREE.SRGBColorSpace)
+++    else this.linearColor.setRGB(1, 1, 1)
+      this.uniforms.color.value.copy(this.linearColor)
+    }
+  }
+@@ -26265,7 +27009,7 @@ index 6175c18055bbca527c480a8683de3a06767b1803..cb792d1189d2cf676422ab7ad2b3b36f
+ +  enabledDefault: true
+  }
+ diff --git a/src/three/modules/starfield.ts b/src/three/modules/starfield.ts
+-index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac804b2e0a 100644
++index c09ebef228e788c3f475d56c3db4c971541b244c..602279e1b122982b57c79f97de15fdbde6d55302 100644
+ --- a/src/three/modules/starfield.ts
+ +++ b/src/three/modules/starfield.ts
+ @@ -2,56 +2,96 @@
+@@ -26527,8 +27271,8 @@ index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac
+ +    const pivot = this.pivot!
+ +    pivot.visible = true
+ +    pivot.position.copy(sky.skyGroup.position)
+-+    // vanilla's sky pose: Y by -90°, then X by the celestial angle
+-+    pivot.rotation.set(sky.celestialAngle * Math.PI * 2, -Math.PI / 2, 0, 'YXZ')
+++    // vanilla's sky pose: Y by -90°, then X by the stars' angle (26.x STAR_ANGLE; before, the celestial angle)
+++    pivot.rotation.set(sky.starAngle * Math.PI * 2, -Math.PI / 2, 0, 'YXZ')
+ +    const material = this.stars!.material
+ +    material.color.setScalar(brightness)
+ +    material.opacity = brightness
+@@ -26562,21 +27306,122 @@ index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac
+ +  enabledDefault: true
+  }
+ diff --git a/src/three/modules/sunMoon.ts b/src/three/modules/sunMoon.ts
+-index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..2e9859114b84c221fe8a2e3b0c73b8da5f08945b 100644
++index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..4850dc0e7282c68199bd1e10dbc650e6f79f4fe4 100644
+ --- a/src/three/modules/sunMoon.ts
+ +++ b/src/three/modules/sunMoon.ts
+-@@ -48,6 +48,10 @@ export class SunMoonModule implements RendererModuleController {
++@@ -4,14 +4,14 @@ import sunPng from 'mc-assets/dist/other-textures/latest/environment/sun.png'
++ import moonPhasesPng from 'mc-assets/dist/other-textures/latest/environment/moon_phases.png'
++ import type { WorldRendererThree } from '../worldRendererThree'
++ import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
++-import { vanillaCelestialAngle } from '../../lib/skyLight'
+++import { SKY_RENDER_ORDER } from '../skyboxRenderer'
++ import { loadThreeJsTextureFromUrlSync } from '../threeJsUtils'
++ 
++-// Vanilla geometry: sun quad ±30 and moon quad ±20, both 100 blocks from the camera.
++-const DISTANCE = 100
++-const SUN_SIZE = 60
++-const MOON_SIZE = 40
++-/** moon_phases.png is a 4×2 grid. */
+++/** vanilla SkyRenderer: the sun a quad of ±30, the moon of ±20, both 100 blocks up in the pose of their angle */
+++const HEIGHT = 100
+++const SUN_SIZE = 30
+++const MOON_SIZE = 20
+++/** moon_phases.png is a 4×2 grid, in MoonPhase order (full moon first) */
++ const MOON_COLS = 4
++ const MOON_ROWS = 2
++ 
++@@ -23,58 +23,88 @@ const loadPixelTexture = (url: string): THREE.Texture => {
++   tex.magFilter = THREE.NearestFilter
++   tex.minFilter = THREE.NearestFilter
++   tex.generateMipmaps = false
+++  // vanilla UV (0, 0) is the image's top left
+++  tex.flipY = false
++   return tex
++ }
++ 
+++/** vanilla's celestial quad: (±1, 0, ±1) × size at `HEIGHT`, the UVs given per corner (-x-z, +x-z, +x+z, -x+z) */
+++function celestialQuad(size: number): THREE.BufferGeometry {
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute(
+++    'position',
+++    new THREE.Float32BufferAttribute([-size, HEIGHT, -size, size, HEIGHT, -size, size, HEIGHT, size, -size, HEIGHT, size], 3)
+++  )
+++  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(8), 2))
+++  geometry.setIndex([0, 1, 2, 0, 2, 3])
+++  return geometry
+++}
+++
+++function setQuadUvs(geometry: THREE.BufferGeometry, uvs: number[]): void {
+++  const attribute = geometry.getAttribute('uv') as THREE.BufferAttribute
+++  ;(attribute.array as Float32Array).set(uvs)
+++  attribute.needsUpdate = true
+++}
+++
+++/** blended like vanilla's CELESTIAL pipeline: (SRC_ALPHA, ONE) over the sky, the frame's alpha kept */
++ const createBodyMaterial = (map: THREE.Texture) =>
++   new THREE.MeshBasicMaterial({
++     map,
++-    transparent: true,
++-    // Vanilla blends celestial bodies with (SRC_ALPHA, ONE): additive over the sky colour.
++-    blending: THREE.AdditiveBlending,
+++    // in the sky pass (opaque list, before the terrain): drawn over the sky disc and the glow, under the dark disc and the terrain
+++    transparent: false,
+++    blending: THREE.CustomBlending,
+++    blendSrc: THREE.SrcAlphaFactor,
+++    blendDst: THREE.OneFactor,
+++    blendSrcAlpha: THREE.ZeroFactor,
+++    blendDstAlpha: THREE.OneFactor,
++     depthWrite: false,
++-    // Terrain drawn in the opaque pass must still hide the sun/moon.
++-    depthTest: true,
+++    depthTest: false,
++     fog: false,
++-    side: THREE.DoubleSide,
++-    forceSinglePass: true
+++    side: THREE.DoubleSide
++   })
++ 
+++/**
+++ * vanilla `SkyRenderer.renderSunMoonAndStars`: in the sky pass, after the sky disc and the sunrise glow and before the stars and the
+++ * dark disc, the sun and the moon in the sky's pose (Y by -90°, then X by their angle: 26.x SUN_ANGLE / MOON_ANGLE, before the
+++ * celestial angle and half a turn more), faded by the rain (SkyRenderState.rainBrightness = 1 - rain level). The terrain drawn
+++ * after covers them; nothing else does (vanilla has no fade at the horizon).
+++ */
++ export class SunMoonModule implements RendererModuleController {
++-  private pivot?: THREE.Group
++-  private sun?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
++-  private moon?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
++-  private moonTexture?: THREE.Texture
+++  private sunPivot?: THREE.Group
+++  private moonPivot?: THREE.Group
+++  private sun?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+++  private moon?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+    private enabled = false
+-   private timeOfDay: number
++-  private timeOfDay: number
+    private moonPhase = 0
+-+  /** their opacity by their height, before the rain (applyTime) */
+-+  private sunOpacity = 1
+-+  private moonOpacity = 1
+-+  private rainBrightness = 1
+  
+-   constructor(private readonly worldRenderer: WorldRendererThree) {
+-     this.timeOfDay = worldRenderer.timeOfTheDay
+-@@ -69,7 +73,20 @@ export class SunMoonModule implements RendererModuleController {
++-  constructor(private readonly worldRenderer: WorldRendererThree) {
++-    this.timeOfDay = worldRenderer.timeOfTheDay
++-  }
+++  constructor(private readonly worldRenderer: WorldRendererThree) {}
++ 
++   enable(): void {
++     if (this.enabled) return
++     this.enabled = true
++-    if (!this.pivot) this.create()
++-    this.pivot!.visible = true
++-    this.applyTime()
+++    if (!this.sunPivot) this.create()
+++    this.update()
++   }
++ 
++   disable(): void {
++     if (!this.enabled) return
++     this.enabled = false
++-    if (this.pivot) this.pivot.visible = false
+++    if (this.sunPivot) this.sunPivot.visible = false
+++    if (this.moonPivot) this.moonPivot.visible = false
++   }
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+@@ -26585,34 +27430,125 @@ index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..2e9859114b84c221fe8a2e3b0c73b8da
+ +    return cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
+ +  }
+ +
+-+  /**
+-+   * After each frame: the sun and moon are drawn with the sky, not in lava or powder snow, nor with Blindness or Darkness;
+-+   * SkyRenderState.rainBrightness: they fade out with the rain level (1 - rain)
+-+   */
+ +  render?: (deltaTime: number) => void = () => {
+-+    if (this.pivot) this.pivot.visible = this.enabled && !this.worldRenderer.skyboxRenderer?.skyHidden
+-+    const rainBrightness = 1 - (this.worldRenderer.skyboxRenderer?.rainLevel ?? 0)
+-+    if (rainBrightness === this.rainBrightness) return
+-+    this.rainBrightness = rainBrightness
+-+    this.applyOpacity()
+++    this.update()
++   }
++ 
++-  updateTimeOfDay(time: number): void {
++-    this.timeOfDay = time
++-    if (this.enabled) this.applyTime()
+++  updateTimeOfDay(_time: number): void {
+++    if (this.enabled) this.update()
++   }
++ 
++   updateMoonPhase(phase: number): void {
++@@ -83,67 +113,69 @@ export class SunMoonModule implements RendererModuleController {
++   }
++ 
++   dispose(): void {
++-    if (!this.pivot) return
++-    this.worldRenderer.scene.remove(this.pivot)
+++    for (const pivot of [this.sunPivot, this.moonPivot]) if (pivot) this.worldRenderer.scene.remove(pivot)
++     for (const mesh of [this.sun, this.moon]) {
++       if (!mesh) continue
++       mesh.geometry.dispose()
++       mesh.material.map?.dispose()
++       mesh.material.dispose()
++     }
++-    this.pivot = undefined
+++    this.sunPivot = undefined
+++    this.moonPivot = undefined
++     this.sun = undefined
++     this.moon = undefined
++-    this.moonTexture = undefined
++   }
++ 
++   private create(): void {
++-    this.pivot = new THREE.Group()
++-    this.pivot.name = 'sun-moon'
++-
++-    const sunGeometry = new THREE.PlaneGeometry(SUN_SIZE, SUN_SIZE)
++-    sunGeometry.rotateX(Math.PI / 2)
+++    const sunGeometry = celestialQuad(SUN_SIZE)
+++    setQuadUvs(sunGeometry, [0, 0, 1, 0, 1, 1, 0, 1])
++     this.sun = new THREE.Mesh(sunGeometry, createBodyMaterial(loadPixelTexture(sunPng)))
++-    this.sun.position.set(0, DISTANCE, 0)
++-
++-    this.moonTexture = loadPixelTexture(moonPhasesPng)
++-    this.moonTexture.repeat.set(1 / MOON_COLS, 1 / MOON_ROWS)
++-    const moonGeometry = new THREE.PlaneGeometry(MOON_SIZE, MOON_SIZE)
++-    moonGeometry.rotateX(-Math.PI / 2)
++-    this.moon = new THREE.Mesh(moonGeometry, createBodyMaterial(this.moonTexture))
++-    this.moon.position.set(0, -DISTANCE, 0)
++-
++-    for (const mesh of [this.sun, this.moon]) {
+++    this.moon = new THREE.Mesh(celestialQuad(MOON_SIZE), createBodyMaterial(loadPixelTexture(moonPhasesPng)))
+++    this.sunPivot = new THREE.Group()
+++    this.sunPivot.name = 'sun'
+++    this.moonPivot = new THREE.Group()
+++    this.moonPivot.name = 'moon'
+++    // vanilla's sky pass: sky disc, sunrise glow (+2), sun, moon, stars (+3), dark disc (+4)
+++    this.sun.renderOrder = SKY_RENDER_ORDER + 2.25
+++    this.moon.renderOrder = SKY_RENDER_ORDER + 2.5
+++    for (const [pivot, mesh] of [
+++      [this.sunPivot, this.sun],
+++      [this.moonPivot, this.moon]
+++    ] as const) {
++       mesh.frustumCulled = false
++-      // Drawn before stars (-1) and clouds so both composite on top, like vanilla.
++-      mesh.renderOrder = -2
++-      this.pivot.add(mesh)
+++      pivot.add(mesh)
+++      this.worldRenderer.scene.add(pivot)
++     }
++-
++     this.applyMoonPhase()
++-    this.worldRenderer.scene.add(this.pivot)
++   }
++ 
+++  /** buildMoonPhases: the phase's cell of the grid, mirrored as vanilla maps it */
++   private applyMoonPhase(): void {
++-    if (!this.moonTexture) return
+++    if (!this.moon) return
++     const col = this.moonPhase % MOON_COLS
++-    const row = Math.floor(this.moonPhase / MOON_COLS)
++-    // flipY textures put row 0 (top of the png) at v = 1 - 1/rows.
++-    this.moonTexture.offset.set(col / MOON_COLS, 1 - (row + 1) / MOON_ROWS)
+++    const row = Math.floor(this.moonPhase / MOON_COLS) % MOON_ROWS
+++    const u0 = col / MOON_COLS
+++    const u1 = (col + 1) / MOON_COLS
+++    const v0 = row / MOON_ROWS
+++    const v1 = (row + 1) / MOON_ROWS
+++    setQuadUvs(this.moon.geometry, [u1, v1, u0, v1, u0, v0, u1, v0])
+    }
+  
+-   updateTimeOfDay(time: number): void {
+-@@ -142,8 +159,15 @@ export class SunMoonModule implements RendererModuleController {
+-     // There is no horizon occluder on the flat sky planes, so fade bodies out as they sink
+-     // below it instead of letting them shine through the void colour.
+-     const sunHeight = Math.cos(theta)
++-  private applyTime(): void {
++-    if (!this.pivot || !this.sun || !this.moon) return
++-    // Rotating +Y about Z by θ gives (-sinθ, cosθ, 0): sunrise in the east (+X),
++-    // overhead at noon, setting in the west (-X).
++-    const theta = vanillaCelestialAngle(this.timeOfDay) * Math.PI * 2
++-    this.pivot.rotation.z = theta
++-
++-    // There is no horizon occluder on the flat sky planes, so fade bodies out as they sink
++-    // below it instead of letting them shine through the void colour.
++-    const sunHeight = Math.cos(theta)
+ -    this.sun.material.opacity = THREE.MathUtils.smoothstep(sunHeight, -0.15, 0.02)
+ -    this.moon.material.opacity = THREE.MathUtils.smoothstep(-sunHeight, -0.15, 0.02)
+-+    this.sunOpacity = THREE.MathUtils.smoothstep(sunHeight, -0.15, 0.02)
+-+    this.moonOpacity = THREE.MathUtils.smoothstep(-sunHeight, -0.15, 0.02)
+-+    this.applyOpacity()
+-+  }
+-+
+-+  private applyOpacity(): void {
+-+    if (!this.sun || !this.moon) return
+-+    this.sun.material.opacity = this.sunOpacity * this.rainBrightness
+-+    this.moon.material.opacity = this.moonOpacity * this.rainBrightness
+++  private update(): void {
+++    if (!this.enabled || !this.sunPivot || !this.moonPivot || !this.sun || !this.moon) return
+++    const sky = this.worldRenderer.skyboxRenderer
+++    const visible = !!sky && sky.skyGroup.visible && !sky.skyHidden
+++    this.sunPivot.visible = visible
+++    this.moonPivot.visible = visible
+++    if (!visible) return
+++    // centred on the camera like the sky; Y by -90°, then X by the angle
+++    this.sunPivot.position.copy(sky.skyGroup.position)
+++    this.moonPivot.position.copy(sky.skyGroup.position)
+++    this.sunPivot.rotation.set(sky.sunAngle * Math.PI * 2, -Math.PI / 2, 0, 'YXZ')
+++    this.moonPivot.rotation.set(sky.moonAngle * Math.PI * 2, -Math.PI / 2, 0, 'YXZ')
+++    const rainBrightness = 1 - (sky.rainLevel ?? 0)
+++    this.sun.material.opacity = rainBrightness
+++    this.moon.material.opacity = rainBrightness
+    }
+  }
+  
+@@ -27144,7 +28080,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307
+      return final
+    }
+ diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
+-index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb3082a443 100644
++index f0ada5d58d5c914715acc583b224f6144dcee14d..fe0b81bd146e8806257eb080a70186dd15c0f7bc 100644
+ --- a/src/three/shaders/cubeBlockShader.ts
+ +++ b/src/three/shaders/cubeBlockShader.ts
+ @@ -1,13 +1,12 @@
+@@ -27204,7 +28140,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb
+  
+      // --- word2: texture index ---
+      v_texIndex = int(a_w2 & 0xFFFu);
+-@@ -249,6 +252,8 @@ ${faceUvGlsl}
++@@ -249,11 +252,13 @@ ${faceUvGlsl}
+  #endif
+      vec4 mvPosition = modelViewMatrix * vec4(relativePos, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
+@@ -27213,6 +28149,12 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb
+  #ifdef SUN_SHADOWS
+      writeSunShadowVaryings(relativePos, SHADOW_FACE_NORMAL[faceId]);
+  #endif
++ #ifdef SECTION_FADE
++-    v_sectionFade = sectionFadeVisibility(ivec3(sX, sY, sZ), relativePos.xz - (facePos + blockLocal).xz + 8.0);
+++    v_sectionFade = sectionFadeVisibility(ivec3(sX, sY, sZ), relativePos.xz - (facePos + blockLocal).xz + 8.0, length(mvPosition.xyz));
++ #ifdef SECTION_FADE_SCIFI
++     v_sectionFadeLocal = facePos + blockLocal;
++ #endif
+ @@ -265,8 +270,9 @@ ${faceUvGlsl}
+  #endif
+  
+@@ -27347,7 +28289,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb
+  
+  /** Section index units for render origin R (R is always a multiple of 16). */
+ diff --git a/src/three/shaders/legacyBlockShader.ts b/src/three/shaders/legacyBlockShader.ts
+-index fcd5d7948e687059af074cacb9424b11d3299b3a..82372436de1015780442b62d81d7de8bd693d1ef 100644
++index fcd5d7948e687059af074cacb9424b11d3299b3a..2f1d15b446fab8cd7f16c9cc5cf38d406c9c3f96 100644
+ --- a/src/three/shaders/legacyBlockShader.ts
+ +++ b/src/three/shaders/legacyBlockShader.ts
+ @@ -1,11 +1,12 @@
+@@ -27394,6 +28336,15 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..82372436de1015780442b62d81d7de8b
+  #ifdef SUN_SHADOWS
+  out vec3 v_legacyRelPos;
+  #endif
++@@ -79,7 +85,7 @@ void main() {
++     v_legacyRelPos = relativePos;
++ #endif
++ #ifdef SECTION_FADE
++-    v_sectionFade = sectionFadeVisibility(sectionFadeSectionOf(modelMatrix[3].xyz), relativePos.xz - position.xz);
+++    v_sectionFade = sectionFadeVisibility(sectionFadeSectionOf(modelMatrix[3].xyz), relativePos.xz - position.xz, length(mvPosition.xyz));
++ #ifdef SECTION_FADE_SCIFI
++     v_sectionFadeLocal = modelMatrix[3].xyz + position + u_sectionFadeOriginRem;
++ #endif
+ @@ -87,8 +93,10 @@ void main() {
+  
+      vColor = color;
+@@ -27504,6 +28455,15 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..82372436de1015780442b62d81d7de8b
+  #ifdef SUN_SHADOWS
+  out vec3 v_legacyRelPos;
+  #endif
++@@ -234,7 +247,7 @@ void main() {
++     v_legacyRelPos = relativePos;
++ #endif
++ #ifdef SECTION_FADE
++-    v_sectionFade = sectionFadeVisibility(sectionFadeSectionOf(a_origin), relativePos.xz - position.xz);
+++    v_sectionFade = sectionFadeVisibility(sectionFadeSectionOf(a_origin), relativePos.xz - position.xz, length(mvPosition.xyz));
++ #ifdef SECTION_FADE_SCIFI
++     v_sectionFadeLocal = a_origin + position + u_sectionFadeOriginRem;
++ #endif
+ @@ -242,8 +255,10 @@ void main() {
+  
+      vColor = color;
+@@ -27602,6 +28562,97 @@ index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3
+  #endif
+      outColor = vec4(color, 1.0);
+  }
++diff --git a/src/three/shaders/sectionFadeGlsl.ts b/src/three/shaders/sectionFadeGlsl.ts
++index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa305d9b254 100644
++--- a/src/three/shaders/sectionFadeGlsl.ts
+++++ b/src/three/shaders/sectionFadeGlsl.ts
++@@ -1,18 +1,17 @@
++ //@ts-nocheck
++ /**
++  * New sections fade in, like vanilla's "Chunk Fade" (Options.chunkSectionFadeInTime, default 0.75 s): every column records
++- * when it was first shown and the vertex shader reads that time. The opaque sections still fading are taken out of the terrain
++- * pass and drawn after it with blending (ChunkMeshManager's fade pass, SECTION_FADE_SET_ALPHA): a real see-through fade over
++- * whatever is behind. (An ordered dither looked like a dot grid on 1x displays. Vanilla mixes from the fog colour,
++- * `mix(FogColor, color, chunkVisibility)`; with our thinner fog that read as white chunks flashing.) Only the camera's own column is not faded (within 8 blocks, full effect from 16). Vanilla spares everything within
++- * 16 blocks and fades fully from 32 (terrain.vsh), but there chunks near the player already exist; here late chunks (generated or
++- * meshed after the ones around them) are often revealed close to the camera and popped in without any fade.
+++ * when it was first shown and the vertex shader reads that time. As vanilla's terrain.vsh / terrain.fsh (26.x) do, a fading
+++ * section is drawn in the terrain pass with its colour mixed from the fog colour, `mix(FogColor, color, chunkVisibility)` (alpha
+++ * kept), every vertex within 16 blocks of the camera spared, the full effect from 32 (SECTION_FADE_FOG): the new terrain comes
+++ * out of the fog.
++  *
++- * The futuristic reveal is the same timing with another look: cyan block edges first, then the blocks fade in.
+++ * The futuristic reveal is the same timing with another look: cyan block edges first, then the blocks fade in. Only the camera's
+++ * own column is spared there (within 8 blocks of its centre, full effect from 16), a column always at one stage.
++  *
++  * The start times live in a small ring texture (see sectionFade.ts): one float per section, 4 sections per RGBA texel
++  * along x. A section is addressed by its world section coordinates: x and z modulo SECTION_FADE_RING, y from the lowest
++- * section of the world. Defines: SECTION_FADE (on), SECTION_FADE_SCIFI (futuristic look).
+++ * section of the world. Defines: SECTION_FADE (on), SECTION_FADE_FOG (the vanilla look), SECTION_FADE_SCIFI (futuristic look).
++  */
++ 
++ /** sections along x and z kept in the texture (render distance up to 31 chunks fits) */
++@@ -20,7 +19,10 @@ export const SECTION_FADE_RING = 64
++ /** section rows along y (a 512-block world); sections above are not faded */
++ export const SECTION_FADE_Y = 32
++ 
++-/** Vertex chunk: `float sectionFadeVisibility(ivec3 section, vec2 columnCenterRel)`, 0 = just shown, 1 = fully visible. */
+++/**
+++ * Vertex chunk: `float sectionFadeVisibility(ivec3 section, vec2 columnCenterRel, float vertexDistance)`, 0 = just shown, 1 = fully
+++ * visible.
+++ */
++ export const SECTION_FADE_VERTEX_GLSL = /* glsl */ `
++ #ifdef SECTION_FADE
++ uniform highp sampler2D u_sectionFadeTex;
++@@ -38,11 +40,11 @@ out vec3 v_sectionFadeLocal;
++ #endif
++ 
++ /**
++- * @param columnCenterRel horizontal position of the column's centre relative to the camera. The whole column uses it, so a column is
++- *   always at one stage: with the per-vertex distance of vanilla, flying above terrain showed the near top of a column finished while
++- *   its farther lower sections were still fading (fog-coloured or edges only: blocks on air)
+++ * @param columnCenterRel horizontal position of the column's centre relative to the camera (the futuristic look: the whole column
+++ *   uses it, so a column is always at one stage, never edges only under a finished part: blocks on air)
+++ * @param vertexDistance the vertex's distance to the camera (the vanilla look: terrain.vsh's per-vertex length(pos))
++  */
++-float sectionFadeVisibility(ivec3 section, vec2 columnCenterRel) {
+++float sectionFadeVisibility(ivec3 section, vec2 columnCenterRel, float vertexDistance) {
++     int sy = section.y - u_sectionFadeMinY;
++     if (sy < 0 || sy >= ${SECTION_FADE_Y}) return 1.0;
++     int sx = section.x & ${SECTION_FADE_RING - 1};
++@@ -51,8 +53,13 @@ float sectionFadeVisibility(ivec3 section, vec2 columnCenterRel) {
++     float start = dot(texel, vec4(equal(ivec4(0, 1, 2, 3), ivec4(sx & 3))));
++     if (start <= 0.0) return 1.0;
++     float visibility = clamp((u_sectionFadeTime.x - start) / max(u_sectionFadeTime.y, 0.001), 0.0, 1.0);
+++#ifdef SECTION_FADE_FOG
+++    // terrain.vsh: fully visible within 16 blocks, the full effect from 32
+++    return mix(1.0, visibility, clamp((vertexDistance - 16.0) / 16.0, 0.0, 1.0));
+++#else
++     // the column the camera is in does not fade (no dissolving blocks around the player), see above
++     return mix(1.0, visibility, clamp((length(columnCenterRel) - 8.0) / 8.0, 0.0, 1.0));
+++#endif
++ }
++ 
++ /** section of legacy geometry from its origin relative to the render origin */
++@@ -62,7 +69,7 @@ ivec3 sectionFadeSectionOf(vec3 originRel) {
++ #endif
++ `
++ 
++-/** Fragment chunk: `applySectionFade(inout vec4 color)` (may discard in the futuristic look). */
+++/** Fragment chunk: `applySectionFade(inout vec4 color)` (may discard in the futuristic look; reads `fogColor`). */
++ export const SECTION_FADE_FRAGMENT_GLSL = /* glsl */ `
++ #ifdef SECTION_FADE
++ in float v_sectionFade;
++@@ -86,6 +93,9 @@ void applySectionFade(inout vec4 color) {
++     float solid = smoothstep(0.35, 1.0, t);
++     vec3 glow = SECTION_FADE_CYAN * (0.35 + 0.9 * line);
++     color.rgb = mix(glow, color.rgb, solid) + SECTION_FADE_CYAN * line * 0.6 * (1.0 - solid);
+++#elif defined(SECTION_FADE_FOG)
+++    // terrain.fsh: the colour from the fog's, the alpha kept (then the fog itself, applyFog)
+++    color.rgb = mix(fogColor, color.rgb, t);
++ #elif defined(SECTION_FADE_SET_ALPHA)
++     // fade pass (opaque geometry of the sections still fading, drawn after the terrain with blending): the block over what is
++     // behind it (sky, terrain), no colour of its own (fading from the fog colour like vanilla read as white chunks flashing)
+ diff --git a/src/three/shaders/tintPalette.ts b/src/three/shaders/tintPalette.ts
+ index a406f6dea07f4e82967742532b4c83904853acf2..4ef6fc859d7bc43d0618e56670f5d3811f21b0da 100644
+ --- a/src/three/shaders/tintPalette.ts
+@@ -27938,10 +28989,10 @@ index 8ec1af694d4f0c0eb826b55d4f1de8f3e9190cd5..bacdf6630515720e23d9188393368bae
+    })
+  })
+ diff --git a/src/three/skyboxRenderer.ts b/src/three/skyboxRenderer.ts
+-index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056e8a2aa04 100644
++index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..1bfbac5bd752a30108f5a85fec4bbec2d732f39c 100644
+ --- a/src/three/skyboxRenderer.ts
+ +++ b/src/three/skyboxRenderer.ts
+-@@ -1,29 +1,208 @@
++@@ -1,29 +1,241 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ +import endSkyPng from 'mc-assets/dist/other-textures/latest/environment/end_sky.png'
+@@ -27949,6 +29000,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -import { DEFAULT_WATER_FOG_COLOR, getWaterFogEnd, waterFogColorToRgb } from './waterFog'
+ +import { vanillaCelestialAngle } from '../lib/skyLight'
+ +import { type BiomeSky, type DimensionSky, defaultBiomeSky, resolveDimensionSky, skyColorFromTemperature } from '../lib/skyEnvironment'
+++import { type TimelineTrack, applyTimelines, dimensionAttribute } from '../lib/environmentTimeline'
+ +import { DEFAULT_WATER_FOG_COLOR, getWaterFogEnd } from './waterFog'
+ +import {
+ +  type CameraEffects,
+@@ -27968,6 +29020,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +  weatherDarkenSkyForFog,
+ +  weatherFogColor,
+ +  weatherLevels,
+++  weatherCloudColor,
+ +  weatherSkyColor,
+ +  weatherStarBrightness,
+ +  weatherSunriseColor
+@@ -27979,8 +29032,24 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+  
+ +/** Sky objects are drawn first, before the terrain (which then covers them), like vanilla's sky pass. */
+ +export const SKY_RENDER_ORDER = -1e9
+-+/** vanilla `WaterFogEnvironment`: the water fog colour changes over 5 s after the camera's biome changed */
+++/** vanilla `WaterFogEnvironment` before 26.x: the water fog colour changes over 5 s after the camera's biome changed */
+ +const WATER_FOG_BLEND_MS = 5000
+++/** a game tick: the biomes' colours are sampled once a tick and drawn between the last two samples (EnvironmentAttributeProbe) */
+++const TICK_MS = 50
+++/** vanilla's cloud opacity before 26.x (26.x: the alpha of the dimension's cloud colour) */
+++const LEGACY_CLOUD_ALPHA = 0.8
+++
+++type BiomeSample = { sky: [number, number, number]; fog: [number, number, number]; water: [number, number, number]; waterEnd: number }
+++const rgbOf = (c: number): [number, number, number] => [red(c), green(c), blue(c)]
+++const newSample = (biome: BiomeSky): BiomeSample => ({ sky: rgbOf(biome.sky), fog: rgbOf(biome.fog), water: rgbOf(biome.waterFog), waterEnd: biome.waterFogEndScale })
+++function copySample(to: BiomeSample, from: BiomeSample): void {
+++  for (const key of ['sky', 'fog', 'water'] as const) {
+++    to[key][0] = from[key][0]
+++    to[key][1] = from[key][1]
+++    to[key][2] = from[key][2]
+++  }
+++  to.waterEnd = from.waterEnd
+++}
+ +
+ +const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+ +const red = (c: number) => ((c >> 16) & 0xff) / 255
+@@ -28131,11 +29200,20 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +  cloudFogEnd = Infinity
+ +  private dimension: DimensionSky = resolveDimensionSky('overworld', undefined)
+ +  private biome: BiomeSky = defaultBiomeSky(this.dimension)
+-+  /** sky / fog colours of the biomes around the camera, blended (worldView) */
+-+  private biomeSkyColor = this.biome.sky
+-+  private biomeFogColor = this.biome.fog
+++  /**
+++   * the biomes' colours at the camera (worldView's sampler, once a game tick): drawn from the previous sample to the last one over
+++   * a tick, as vanilla's EnvironmentAttributeProbe lerps them by the partial tick
+++   */
+++  private readonly biomeFrom: BiomeSample = newSample(this.biome)
+++  private readonly biomeTo: BiomeSample = newSample(this.biome)
+++  private biomeSampledAt = -Infinity
+++  private readonly biomeNow: BiomeSample = newSample(this.biome)
+++  /** 26.x: the water fog colour and distance are blended around the camera like the others (no 5 s fade) */
+++  private spatialWater = false
+ +  /** the dimension those colours were worked out for */
+ +  private biomeDimension = this.dimension.name
+++  /** the shown dimension's attributes and timeline tracks (environmentOf) */
+++  private environment: { dim: DimensionSky; tracks: Map<string, TimelineTrack[]>; base: (id: string) => any } | null = null
+ +  private waterFogFrom = DEFAULT_WATER_FOG_COLOR
+ +  private waterFogTo = DEFAULT_WATER_FOG_COLOR
+ +  private waterFogChangedAt = -Infinity
+@@ -28148,6 +29226,12 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +
+ +  /** what the sky modules (stars, sunrise glow, sun and moon, clouds, weather) read each frame */
+ +  celestialAngle = 0
+++  /** the sun's, moon's and stars' angles, in turns (26.x: visual/sun_angle, moon_angle, star_angle; before: the celestial angle) */
+++  sunAngle = 0
+++  moonAngle = 0.5
+++  starAngle = 0
+++  /** CLOUD_COLOR (26.x: the dimension's, its timelines', the weather's; before: the daylight formula), 0..1 sRGB, its alpha the opacity */
+++  readonly cloudColor = { r: 1, g: 1, b: 1, a: LEGACY_CLOUD_ALPHA }
+ +  /** Level.getRainLevel, the client's level (the server's rain_level_change, 0.01 a tick) */
+ +  rainLevel = 0
+ +  /** Level.getThunderLevel: the thunder level times the rain level */
+@@ -28160,7 +29244,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+    /**
+     * One fog and one background colour, changed in place. A new THREE.Fog every frame made three.js look up the program of every
+     * material with fog (all chunk materials, entities) on every frame: it compares the fog by identity. ~20 % of the main thread on a
+-@@ -31,9 +210,9 @@ export class SkyboxRenderer {
++@@ -31,9 +243,9 @@ export class SkyboxRenderer {
+     */
+    private readonly fog = new THREE.Fog(0x00_00_00, 0, 1)
+    private readonly backgroundColor = new THREE.Color()
+@@ -28172,7 +29256,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+    debugGui: DebugGui
+  
+    constructor(
+-@@ -41,21 +220,13 @@ export class SkyboxRenderer {
++@@ -41,21 +253,13 @@ export class SkyboxRenderer {
+      public defaultSkybox: boolean,
+      public initialImage: string | null
+    ) {
+@@ -28199,7 +29283,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+      }
+      // this.debugGui.activate()
+    }
+-@@ -109,22 +280,47 @@ export class SkyboxRenderer {
++@@ -109,22 +313,50 @@ export class SkyboxRenderer {
+      }
+    }
+  
+@@ -28225,7 +29309,10 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +    this.lastUpdateAt = now
+ +    // vanilla AtmosphericFogEnvironment: the rain fog follows the rain where the camera sees the sky (sky light 8-15)
+ +    const skyExposure = clamp01((this.cameraSkyLight - 8) / 7)
+-+    const rainFogTarget = this.dimension.skybox === 'overworld' ? this.rainLevel * skyExposure * (this.biome.precipitation ? 1 : 0.5) : 0
+++    const dim = this.dimension
+++    // (26.x: Level.canHaveWeather; before: the overworld's sky)
+++    const canRain = dim.attributes && Array.isArray(dim.timelines) ? dim.canHaveWeather : dim.skybox === 'overworld'
+++    const rainFogTarget = canRain ? this.rainLevel * skyExposure * (this.biome.precipitation ? 1 : 0.5) : 0
+ +    this.rainFogMultiplier += (rainFogTarget - this.rainFogMultiplier) * Math.min(1, elapsed * 4)
+ +
+      if (this.mesh) {
+@@ -28257,7 +29344,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+    }
+  
+    // Update world time
+-@@ -132,27 +328,75 @@ export class SkyboxRenderer {
++@@ -132,27 +364,84 @@ export class SkyboxRenderer {
+      if (this.debugGui.visible) return
+      this.worldTime = timeOfDay
+      this.partialTicks = partialTicks
+@@ -28286,22 +29373,28 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -  updateTemperature(temperature: number) {
+ +  /** The dimension's sky (lib/skyEnvironment.ts), from its dimension type. */
+ +  setDimension(dimension: DimensionSky | undefined) {
+-+    const next = dimension ?? resolveDimensionSky('overworld', undefined)
+++    // (a plain copy: the player state's is a proxy, and its timelines are read every frame)
+++    const next: DimensionSky = dimension ? JSON.parse(JSON.stringify(dimension)) : resolveDimensionSky('overworld', undefined)
+ +    const changed = next.name !== this.dimension.name || next.skybox !== this.dimension.skybox
+ +    this.dimension = next
+ +    if (changed) {
+ +      // the world view may have sent the new dimension's biome colours already
+-+      if (this.biomeDimension !== next.name) this.updateBiomeColours({ ...defaultBiomeSky(next), dimension: next.name })
+++      if (this.biomeDimension !== next.name) this.updateBiomeColours({ ...defaultBiomeSky(next), dimension: next.name }, true)
+ +      this.rainFogMultiplier = 0
+ +    }
+ +    this.updateSkyColors()
+ +  }
+ +
+-+  /** Colours of the biomes around the camera (worldView's 'biomeUpdate', lib/skyEnvironment.ts). */
+-+  updateBiomeColours(biome: Partial<BiomeSky> & { dimension?: string }) {
+++  /**
+++   * Colours of the biomes around the camera (worldView's 'biomeUpdate', once a game tick when they change: biomeSkySampler.ts).
+++   * They are reached over a tick, from the colours drawn now; at once (`snap`) in a new dimension.
+++   */
+++  updateBiomeColours(biome: Partial<BiomeSky> & { dimension?: string; spatialWater?: boolean }, snap = false) {
+      if (this.debugGui.visible) return
+ -    this.temperature = temperature
+-+    this.biomeDimension = typeof biome.dimension === 'string' ? biome.dimension : this.dimension.name
+++    const dimension = typeof biome.dimension === 'string' ? biome.dimension : this.dimension.name
+++    snap ||= dimension !== this.biomeDimension || this.biomeSampledAt === -Infinity
+++    this.biomeDimension = dimension
+ +    const base = defaultBiomeSky(this.dimension)
+ +    const next: BiomeSky = {
+ +      sky: typeof biome.sky === 'number' ? biome.sky : base.sky,
+@@ -28311,10 +29404,13 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +      precipitation: typeof biome.precipitation === 'boolean' ? biome.precipitation : base.precipitation
+ +    }
+ +    this.biome = next
+-+    this.biomeSkyColor = next.sky
+-+    this.biomeFogColor = next.fog
+-+    // vanilla: the water fog fades from the colour shown now to the new biome's over 5 s
+-+    if (next.waterFog !== this.waterFogTo) {
+++    const now = performance.now()
+++    copySample(this.biomeFrom, snap ? newSample(next) : this.currentBiomeSample(now))
+++    copySample(this.biomeTo, newSample(next))
+++    this.biomeSampledAt = now
+++    this.spatialWater = biome.spatialWater === true
+++    // vanilla before 26.x: the water fog fades from the colour shown now to the camera biome's over 5 s
+++    if (!this.spatialWater && next.waterFog !== this.waterFogTo) {
+ +      const now = performance.now()
+ +      this.waterFogFrom = this.currentWaterFogColor(now)
+ +      this.waterFogTo = next.waterFog
+@@ -28340,7 +29436,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+      this.inWater = inWater
+      this.waterBreathing = waterBreathing
+      this.updateSkyColors()
+-@@ -165,234 +409,226 @@ export class SkyboxRenderer {
++@@ -165,234 +454,341 @@ export class SkyboxRenderer {
+      this.updateSkyColors()
+    }
+  
+@@ -28361,21 +29457,6 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -
+ -      this.skyMesh = new THREE.Mesh(geometry, material)
+ -      this.scene.add(this.skyMesh)
+--    }
+--
+--    {
+--      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
+--      geometry.rotateX(-Math.PI / 2)
+--      geometry.translate(0, -16, 0)
+--
+--      const material = new THREE.MeshBasicMaterial({
+--        color: 0xff_ff_ff,
+--        side: THREE.DoubleSide,
+--        depthTest: false
+--      })
+--
+--      this.voidMesh = new THREE.Mesh(geometry, material)
+--      this.scene.add(this.voidMesh)
+ +  private createVanillaSky() {
+ +    this.skyGroup.name = 'vanilla-sky'
+ +    this.skyDisc = new THREE.Mesh(buildSkyDisc(16), createSkyMaterial())
+@@ -28391,6 +29472,21 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +      this.skyGroup.add(mesh)
+      }
+ -
++-    {
++-      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
++-      geometry.rotateX(-Math.PI / 2)
++-      geometry.translate(0, -16, 0)
++-
++-      const material = new THREE.MeshBasicMaterial({
++-        color: 0xff_ff_ff,
++-        side: THREE.DoubleSide,
++-        depthTest: false
++-      })
++-
++-      this.voidMesh = new THREE.Mesh(geometry, material)
++-      this.scene.add(this.voidMesh)
++-    }
++-
+ +    this.scene.add(this.skyGroup)
+      this.updateSkyColors()
+    }
+@@ -28457,16 +29553,21 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -
+ -    if (angle < 0) {
+ -      angle++
+--    }
+++  /** The dimension's attribute values (read once) and its timelines' tracks by attribute, for the dimension shown. */
+++  private environmentOf(dim: DimensionSky): { tracks: Map<string, TimelineTrack[]>; base: (id: string) => any } {
+++    if (this.environment?.dim === dim) return this.environment
+++    const tracks = new Map<string, TimelineTrack[]>()
+++    for (const track of dim.timelines ?? []) {
+++      let list = tracks.get(track.attribute)
+++      if (!list) tracks.set(track.attribute, (list = []))
+++      list.push(track)
++     }
+ -    if (angle > 1) {
+ -      angle--
+-+  private currentWaterFogColor(now: number): number {
+-+    const t = clamp01((now - this.waterFogChangedAt) / WATER_FOG_BLEND_MS)
+-+    if (t >= 1) return this.waterFogTo
+-+    const lerp = (shift: number) => {
+-+      const a = (this.waterFogFrom >> shift) & 0xff
+-+      const b = (this.waterFogTo >> shift) & 0xff
+-+      return Math.round(a + (b - a) * t) << shift
+++    const values = new Map<string, any>()
+++    const base = (id: string) => {
+++      if (!values.has(id)) values.set(id, dimensionAttribute(dim.visualAttributes, id))
+++      return values.get(id)
+      }
+ -
+ -    angle = 1 - (Math.cos(angle * Math.PI) + 1) / 2
+@@ -28481,7 +29582,8 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -
+ -  private getTemperature(x: number, z: number): number {
+ -    return this.temperature
+-+    return lerp(16) | lerp(8) | lerp(0)
+++    this.environment = { dim, tracks, base }
+++    return this.environment
+    }
+  
+ -  private getSkyColorByTemp(temperature: number): number {
+@@ -28502,80 +29604,30 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -    const brightness = 1
+ -
+ -    return this.hsbToRgb(hue, saturation, brightness)
+--  }
+--
+++  /** The biomes' colours drawn at `now`: between the last two samples. */
+++  private currentBiomeSample(now: number, out: BiomeSample = this.biomeNow): BiomeSample {
+++    const t = clamp01((now - this.biomeSampledAt) / TICK_MS)
+++    const from = this.biomeFrom
+++    const to = this.biomeTo
+++    for (const key of ['sky', 'fog', 'water'] as const) {
+++      const a = from[key]
+++      const b = to[key]
+++      const o = out[key]
+++      o[0] = a[0] + (b[0] - a[0]) * t
+++      o[1] = a[1] + (b[1] - a[1]) * t
+++      o[2] = a[2] + (b[2] - a[2]) * t
+++    }
+++    out.waterEnd = from.waterEnd + (to.waterEnd - from.waterEnd) * t
+++    return out
++   }
++ 
+ -  private hsbToRgb(hue: number, saturation: number, brightness: number): number {
+ -    let r = 0
+ -    let g = 0
+ -    let b = 0
+ -    if (saturation === 0) {
+ -      r = g = b = Math.floor(brightness * 255 + 0.5)
+-+  private updateSkyColors() {
+-+    if (!this.skyDisc || !this.darkDisc) return
+-+
+-+    const dim = this.dimension
+-+    const renderDistance = this.viewDistance * 16
+-+    const angle = vanillaCelestialAngle(this.getSkyTime())
+-+    this.celestialAngle = angle
+-+    const cosAngle = Math.cos(angle * Math.PI * 2)
+-+    const dayBrightness = clamp01(cosAngle * 2 + 0.5)
+-+    const overworld = dim.skybox === 'overworld'
+-+    const rain = overworld ? this.rainLevel : 0
+-+    const thunder = overworld ? this.thunderLevel : 0
+-+
+-+    // SKY_COLOR: the biomes' sky colour by the daylight, then the rain and thunder layers (grey), then a lightning flash
+-+    const sky: Rgb = { r: red(this.biomeSkyColor) * dayBrightness, g: green(this.biomeSkyColor) * dayBrightness, b: blue(this.biomeSkyColor) * dayBrightness }
+-+    weatherSkyColor(sky, rain, thunder)
+-+    if (this.skyFlash && overworld) lightningFlashSkyColor(sky)
+-+    this.skyColor.setRGB(sky.r, sky.g, sky.b)
+-+
+-+    // the sunrise / sunset glow (overworld only)
+-+    const sunrise = this.sunrise
+-+    sunrise.visible = overworld && cosAngle >= -0.4 && cosAngle <= 0.4
+-+    if (sunrise.visible) {
+-+      const g = (cosAngle / 0.4) * 0.5 + 0.5
+-+      sunrise.r = g * 0.3 + 0.7
+-+      sunrise.g = g * g * 0.7 + 0.2
+-+      sunrise.b = 0.2
+-+      sunrise.a = (1 - (1 - Math.sin(g * Math.PI)) * 0.99) ** 2
+-+      sunrise.west = Math.sin(angle * Math.PI * 2) > 0
+-+      // SUNRISE_SUNSET_COLOR's rain and thunder layers darken its colour
+-+      weatherSunriseColor(sunrise, rain, thunder)
+-+    }
+-+    // STAR_BRIGHTNESS (getStarBrightness), to 0 in rain and storms
+-+    const starBase = clamp01(1 - (cosAngle * 2 + 0.25))
+-+    this.starBrightness = overworld ? weatherStarBrightness(starBase * starBase * 0.5, rain, thunder) : 0
+-+
+-+    let envStart: number
+-+    let envEnd: number
+-+    let skyEnd: number
+-+    let cloudEnd = Infinity
+-+    let fogR: number
+-+    let fogG: number
+-+    let fogB: number
+-+    // vanilla FogRenderer: the camera's fluid (lava, powder snow, water) or the atmosphere gives the colour
+-+    const effects = this.effects
+-+    const fluid = fogFluid(effects, this.inWater)
+-+    if (fluid === 'lava' || fluid === 'powder_snow') {
+-+      const color = fluid === 'lava' ? LAVA_FOG_COLOR : POWDER_SNOW_FOG_COLOR
+-+      fogR = red(color)
+-+      fogG = green(color)
+-+      fogB = blue(color)
+-+      // (their distances below)
+-+      envStart = 0
+-+      envEnd = 1
+-+      skyEnd = 1
+-+    } else if (fluid === 'water') {
+-+      // vanilla WaterFogEnvironment
+-+      const color = this.currentWaterFogColor(performance.now())
+-+      fogR = red(color)
+-+      fogG = green(color)
+-+      fogB = blue(color)
+-+      envStart = -8
+-+      envEnd = getWaterFogEnd(effects.waterVision) * this.biome.waterFogEndScale
+-+      skyEnd = envEnd
+-+      cloudEnd = envEnd
+-     } else {
++-    } else {
+ -      const h = (hue - Math.floor(hue)) * 6
+ -      const f = h - Math.floor(h)
+ -      const p = brightness * (1 - saturation)
+@@ -28612,34 +29664,20 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -          g = Math.floor(p * 255 + 0.5)
+ -          b = Math.floor(q * 255 + 0.5)
+ -          break
+-+      // AtmosphericFogEnvironment.getBaseColor: FOG_COLOR (the biomes' by the daylight, its rain and thunder layers)...
+-+      fogR = red(this.biomeFogColor)
+-+      fogG = green(this.biomeFogColor)
+-+      fogB = blue(this.biomeFogColor)
+-+      if (overworld) {
+-+        fogR *= dayBrightness * 0.94 + 0.06
+-+        fogG *= dayBrightness * 0.94 + 0.06
+-+        fogB *= dayBrightness * 0.91 + 0.09
+-+        const fog: Rgb = { r: fogR, g: fogG, b: fogB }
+-+        weatherFogColor(fog, rain, thunder)
+-+        fogR = fog.r
+-+        fogG = fog.g
+-+        fogB = fog.b
+-+        if (this.viewDistance >= 4 && sunrise.visible) {
+-+          // looking toward the sun at dawn and dusk tints the fog with the glow
+-+          const facing = Math.max(0, this.lookDirection.x * (sunrise.west ? -1 : 1)) * sunrise.a
+-+          if (facing > 0) {
+-+            fogR += (sunrise.r - fogR) * facing
+-+            fogG += (sunrise.g - fogG) * facing
+-+            fogB += (sunrise.b - fogB) * facing
+-+          }
+-+        }
+-       }
+--    }
++-      }
+++  private currentWaterFogColor(now: number): number {
+++    const t = clamp01((now - this.waterFogChangedAt) / WATER_FOG_BLEND_MS)
+++    if (t >= 1) return this.waterFogTo
+++    const lerp = (shift: number) => {
+++      const a = (this.waterFogFrom >> shift) & 0xff
+++      const b = (this.waterFogTo >> shift) & 0xff
+++      return Math.round(a + (b - a) * t) << shift
++     }
+ -    return 0xff_00_00_00 | (r << 16) | (g << 8) | Math.trunc(b)
+--  }
+--
+--  private updateSkyColors() {
+++    return lerp(16) | lerp(8) | lerp(0)
++   }
++ 
++   private updateSkyColors() {
+ -    if (!this.skyMesh || !this.voidMesh) return
+ -
+ -    // If default skybox is disabled, hide the skybox meshes
+@@ -28648,15 +29686,189 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ -      this.voidMesh.visible = false
+ -      if (this.mesh) {
+ -        this.mesh.visible = false
+-+      // ...blended toward SKY_COLOR darkened by the weather (applyWeatherDarken), more so the shorter the render distance
+++    if (!this.skyDisc || !this.darkDisc) return
+++
+++    const dim = this.dimension
+++    const renderDistance = this.viewDistance * 16
+++    const time = this.getSkyTime()
+++    const overworld = dim.skybox === 'overworld'
+++    const biome = this.currentBiomeSample(performance.now())
+++    // 26.x: the environment attributes (lib/environmentTimeline.ts) — the dimension's, the biomes' at the camera, the timelines'
+++    // keyframes at the time of day, then the weather's layers; before 26.x the formulas of the celestial angle
+++    const timelines = dim.attributes && Array.isArray(dim.timelines) ? dim.timelines : null
+++    const environment = this.environmentOf(dim)
+++    const attribute = (id: string, base?: any) =>
+++      applyTimelines(environment.tracks.get(id), id, base ?? environment.base(id), () => time)
+++    const weather = timelines ? dim.canHaveWeather : overworld
+++    const rain = weather ? this.rainLevel : 0
+++    const thunder = weather ? this.thunderLevel : 0
+++    const sunrise = this.sunrise
+++    const sky: Rgb = { r: 0, g: 0, b: 0 }
+++    const cloud = this.cloudColor
+++    let dayBrightness = 1
+++
+++    if (timelines) {
+++      // SKY_COLOR, SUN_ANGLE, MOON_ANGLE, STAR_ANGLE, SUNRISE_SUNSET_COLOR, STAR_BRIGHTNESS, CLOUD_COLOR
+++      const skyColor = attribute('visual/sky_color', biome.sky)
+++      sky.r = skyColor[0]
+++      sky.g = skyColor[1]
+++      sky.b = skyColor[2]
+++      this.sunAngle = attribute('visual/sun_angle') / 360
+++      this.moonAngle = attribute('visual/moon_angle') / 360
+++      this.starAngle = attribute('visual/star_angle') / 360
+++      this.celestialAngle = this.sunAngle
+++      const glow = attribute('visual/sunrise_sunset_color')
+++      sunrise.visible = overworld && glow[3] > 0.001
+++      if (sunrise.visible) {
+++        sunrise.r = glow[0]
+++        sunrise.g = glow[1]
+++        sunrise.b = glow[2]
+++        sunrise.a = glow[3]
+++        sunrise.west = Math.sin(this.sunAngle * Math.PI * 2) > 0
+++        weatherSunriseColor(sunrise, rain, thunder)
++       }
++-      return
+++      this.starBrightness = overworld ? weatherStarBrightness(attribute('visual/star_brightness'), rain, thunder) : 0
+++      const cloudColor = attribute('visual/cloud_color')
+++      cloud.r = cloudColor[0]
+++      cloud.g = cloudColor[1]
+++      cloud.b = cloudColor[2]
+++      cloud.a = cloudColor[3]
+++    } else {
+++      const angle = vanillaCelestialAngle(time)
+++      this.celestialAngle = angle
+++      this.sunAngle = angle
+++      this.moonAngle = angle + 0.5
+++      this.starAngle = angle
+++      const cosAngle = Math.cos(angle * Math.PI * 2)
+++      dayBrightness = clamp01(cosAngle * 2 + 0.5)
+++      // SKY_COLOR: the biomes' sky colour by the daylight
+++      sky.r = biome.sky[0] * dayBrightness
+++      sky.g = biome.sky[1] * dayBrightness
+++      sky.b = biome.sky[2] * dayBrightness
+++      // the sunrise / sunset glow (overworld only)
+++      sunrise.visible = overworld && cosAngle >= -0.4 && cosAngle <= 0.4
+++      if (sunrise.visible) {
+++        const g = (cosAngle / 0.4) * 0.5 + 0.5
+++        sunrise.r = g * 0.3 + 0.7
+++        sunrise.g = g * g * 0.7 + 0.2
+++        sunrise.b = 0.2
+++        sunrise.a = (1 - (1 - Math.sin(g * Math.PI)) * 0.99) ** 2
+++        sunrise.west = Math.sin(angle * Math.PI * 2) > 0
+++        // SUNRISE_SUNSET_COLOR's rain and thunder layers darken its colour
+++        weatherSunriseColor(sunrise, rain, thunder)
+++      }
+++      // STAR_BRIGHTNESS (getStarBrightness), to 0 in rain and storms
+++      const starBase = clamp01(1 - (cosAngle * 2 + 0.25))
+++      this.starBrightness = overworld ? weatherStarBrightness(starBase * starBase * 0.5, rain, thunder) : 0
+++      cloud.r = dayBrightness * 0.9 + 0.1
+++      cloud.g = dayBrightness * 0.9 + 0.1
+++      cloud.b = dayBrightness * 0.85 + 0.15
+++      cloud.a = LEGACY_CLOUD_ALPHA
++     }
++-
++-    // Show skybox meshes when default skybox is enabled
++-    this.skyMesh.visible = true
++-    this.voidMesh.visible = true
++-    if (this.mesh) {
++-      this.mesh.visible = true
+++    // the rain and thunder layers (grey), then a lightning flash
+++    weatherSkyColor(sky, rain, thunder)
+++    if (this.skyFlash && weather) lightningFlashSkyColor(sky)
+++    this.skyColor.setRGB(sky.r, sky.g, sky.b)
+++    // CLOUD_COLOR's rain and thunder layers: toward grey, darker in a storm
+++    weatherCloudColor(cloud, rain, thunder)
+++
+++    let envStart: number
+++    let envEnd: number
+++    let skyEnd: number
+++    let cloudEnd = Infinity
+++    let fogR: number
+++    let fogG: number
+++    let fogB: number
+++    // vanilla FogRenderer: the camera's fluid (lava, powder snow, water) or the atmosphere gives the colour
+++    const effects = this.effects
+++    const fluid = fogFluid(effects, this.inWater)
+++    if (fluid === 'lava' || fluid === 'powder_snow') {
+++      const color = fluid === 'lava' ? LAVA_FOG_COLOR : POWDER_SNOW_FOG_COLOR
+++      fogR = red(color)
+++      fogG = green(color)
+++      fogB = blue(color)
+++      // (their distances below)
+++      envStart = 0
+++      envEnd = 1
+++      skyEnd = 1
+++    } else if (fluid === 'water') {
+++      // vanilla WaterFogEnvironment: WATER_FOG_COLOR, the water fog distances × the water vision
+++      if (timelines) {
+++        const color = attribute('visual/water_fog_color', biome.water)
+++        fogR = color[0]
+++        fogG = color[1]
+++        fogB = color[2]
+++        envStart = attribute('visual/water_fog_start_distance')
+++        const end = dimensionAttribute(dim.visualAttributes, 'visual/water_fog_end_distance') * biome.waterEnd
+++        envEnd = attribute('visual/water_fog_end_distance', end) * Math.max(0.25, effects.waterVision)
+++      } else {
+++        const color = this.currentWaterFogColor(performance.now())
+++        fogR = red(color)
+++        fogG = green(color)
+++        fogB = blue(color)
+++        envStart = -8
+++        envEnd = getWaterFogEnd(effects.waterVision) * this.biome.waterFogEndScale
+++      }
+++      skyEnd = envEnd
+++      cloudEnd = envEnd
+++    } else {
+++      // AtmosphericFogEnvironment.getBaseColor: FOG_COLOR (the biomes', the day's, the rain and thunder layers)...
+++      if (timelines) {
+++        const fog = attribute('visual/fog_color', biome.fog)
+++        fogR = fog[0]
+++        fogG = fog[1]
+++        fogB = fog[2]
+++      } else {
+++        fogR = biome.fog[0]
+++        fogG = biome.fog[1]
+++        fogB = biome.fog[2]
+++        if (overworld) {
+++          fogR *= dayBrightness * 0.94 + 0.06
+++          fogG *= dayBrightness * 0.94 + 0.06
+++          fogB *= dayBrightness * 0.91 + 0.09
+++        }
+++      }
+++      if (weather) {
+++        const fog: Rgb = { r: fogR, g: fogG, b: fogB }
+++        weatherFogColor(fog, rain, thunder)
+++        fogR = fog.r
+++        fogG = fog.g
+++        fogB = fog.b
+++      }
+++      if (this.viewDistance >= 4 && sunrise.visible) {
+++        // looking toward the sun at dawn and dusk tints the fog with the glow
+++        const facing = Math.max(0, this.lookDirection.x * (sunrise.west ? -1 : 1)) * sunrise.a
+++        if (facing > 0) {
+++          fogR += (sunrise.r - fogR) * facing
+++          fogG += (sunrise.g - fogG) * facing
+++          fogB += (sunrise.b - fogB) * facing
+++        }
+++      }
+++      // ...blended toward SKY_COLOR darkened by the weather (applyWeatherDarken), more so the shorter the render distance (26.x:
+++      // or the sky fog end)
+ +      const skyForFog: Rgb = { r: sky.r, g: sky.g, b: sky.b }
+ +      weatherDarkenSkyForFog(skyForFog, rain, thunder)
+-+      const towardSky = 1 - (0.25 + (0.75 * this.viewDistance) / 32) ** 0.25
+++      const skyFogChunks = timelines ? Math.min(attribute('visual/sky_fog_end_distance') / 16, this.viewDistance) : this.viewDistance
+++      const towardSky = 1 - (0.25 + 0.75 * clamp01(skyFogChunks / 32)) ** 0.25
+ +      fogR += (skyForFog.r - fogR) * towardSky
+ +      fogG += (skyForFog.g - fogG) * towardSky
+ +      fogB += (skyForFog.b - fogB) * towardSky
+ +
+-+      if (dim.fogStart !== null && dim.fogEnd !== null) {
+++      if (timelines) {
+++        // AtmosphericFogEnvironment.setupFog: FOG_START / FOG_END_DISTANCE, closer in rain (the end never under 96 for it)
+++        envStart = attribute('visual/fog_start_distance') - 160 * this.rainFogMultiplier
+++        const fogEnd = attribute('visual/fog_end_distance')
+++        envEnd = Math.max(Math.min(96, fogEnd), fogEnd - 256 * this.rainFogMultiplier)
+++        skyEnd = Math.min(renderDistance, attribute('visual/sky_fog_end_distance'))
+++        cloudEnd = attribute('visual/cloud_fog_end_distance')
+++      } else if (dim.fogStart !== null && dim.fogEnd !== null) {
+ +        // 26.x dimension attributes (the Nether: 10..96)
+ +        envStart = dim.fogStart
+ +        envEnd = dim.fogEnd
+@@ -28678,15 +29890,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +        envEnd = Math.min(envEnd, 96)
+ +        skyEnd = envEnd
+ +        cloudEnd = envEnd
+-       }
+--      return
+--    }
+--
+--    // Show skybox meshes when default skybox is enabled
+--    this.skyMesh.visible = true
+--    this.voidMesh.visible = true
+--    if (this.mesh) {
+--      this.mesh.visible = true
+++      }
+      }
+ -
+ -    // Update fog brightness with smooth transition
+@@ -28761,7 +29965,8 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +    this.skyGroup.visible = this.defaultSkybox && !this.skyHidden
+ +    if (this.mesh) this.mesh.visible = this.defaultSkybox
+ +    this.skyDisc.visible = overworld
+-+    this.darkDisc.visible = overworld && this.cameraY - dim.horizonHeight < 0
+++    // (SkyRenderer.shouldRenderDarkDisc: below the horizon, not with the eyes under water)
+++    this.darkDisc.visible = overworld && this.cameraY - dim.horizonHeight < 0 && !this.inWater
+ +    if (dim.skybox === 'end' && this.defaultSkybox) this.ensureEndSky()
+ +    if (this.endSky) this.endSky.visible = dim.skybox === 'end'
+    }
+@@ -28778,7 +29983,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+      this.backgroundColor.copy(color)
+      if (this.scene.fog !== this.fog) this.scene.fog = this.fog
+      if (this.scene.background !== this.backgroundColor) this.scene.background = this.backgroundColor
+-@@ -407,15 +643,15 @@ export class SkyboxRenderer {
++@@ -407,15 +803,15 @@ export class SkyboxRenderer {
+        ;(this.mesh.material as THREE.Material).dispose()
+        this.scene.remove(this.mesh)
+      }
+@@ -29046,6 +30251,51 @@ index 0000000000000000000000000000000000000000..360716ee33eb42daa934a146aa97a18c
+ +  expect(projection.elements[0]).toBeCloseTo(1 / k)
+ +  expect(projection.elements[5]).toBeCloseTo(1)
+ +})
++diff --git a/src/three/tests/sectionFade.test.ts b/src/three/tests/sectionFade.test.ts
++index 09bcf1338a32512cf0f77b2c83019f78b9a0be66..5418556a240fb9e5f5436848caa45965627f9dca 100644
++--- a/src/three/tests/sectionFade.test.ts
+++++ b/src/three/tests/sectionFade.test.ts
++@@ -1,5 +1,6 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
+++import * as THREE from 'three'
++ import { SectionFade } from '../sectionFade'
++ import { BlockEffects } from '../blockEffects'
++ import { SECTION_FADE_RING, SECTION_FADE_Y } from '../shaders/sectionFadeGlsl'
++@@ -95,21 +96,23 @@ describe('section fade start times', () => {
++ })
++ 
++ describe('BlockEffects section fade switch', () => {
++-  it('reports the plain fade left for the fade pass: not in the camera column, not when done, not for the futuristic look', () => {
+++  it('fades in the terrain pass from the fog colour like vanilla (no section leaves it), water and glass too', () => {
++     const effects = new BlockEffects()
+++    const terrain = new THREE.ShaderMaterial()
+++    const water = new THREE.ShaderMaterial()
+++    effects.register(terrain, 'cube')
+++    effects.register(water, 'legacyBlended')
++     effects.setSectionFade('fade', 0.75)
++     const now = performance.now()
++     effects.sectionFade!.sectionShown('32,64,48', now)
++-    // camera 40 blocks away: fading for the whole duration
++-    expect(effects.sectionFadeRemaining('32,64,48', 0, 0, now)).toBeCloseTo(0.75, 2)
++-    expect(effects.sectionFadeRemaining('32,64,48', 0, 0, now + 500)).toBeCloseTo(0.25, 2)
++-    expect(effects.sectionFadeRemaining('32,64,48', 0, 0, now + 800)).toBe(0)
++-    // camera in that column (centre 40,56): drawn normally
++-    expect(effects.sectionFadeRemaining('32,64,48', 41, 57, now)).toBe(0)
++-    // a section never shown
++-    expect(effects.sectionFadeRemaining('96,64,48', 0, 0, now)).toBe(0)
++-    effects.setSectionFade('scifi', 1.4)
++     expect(effects.sectionFadeRemaining('32,64,48', 0, 0, now)).toBe(0)
+++    for (const material of [terrain, water]) {
+++      expect(Object.keys(material.defines).filter(name => name.startsWith('SECTION_FADE')).sort()).toEqual(['SECTION_FADE', 'SECTION_FADE_FOG'])
+++    }
+++    // the futuristic look keeps its edges (blended geometry fades by its alpha)
+++    effects.setSectionFade('scifi', 1.4)
+++    expect('SECTION_FADE_FOG' in terrain.defines).toBe(false)
+++    expect('SECTION_FADE_MUL_ALPHA' in water.defines).toBe(true)
++   })
++ 
++   it('only marks sections while on; 0 s turns it off', () => {
+ diff --git a/src/three/tests/signTextureCache.test.ts b/src/three/tests/signTextureCache.test.ts
+ index d551cde3a2cf0122dd5b867f29c270cd137b5dc0..b64d76d7f9690f758819b2843872ea20322c31ce 100644
+ --- a/src/three/tests/signTextureCache.test.ts
+@@ -29803,7 +31053,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed1bb7a934 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..365379b1d7190081928c61c927e0314086549713 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -9,6 +9,7 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
+@@ -29998,7 +31248,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +875,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +875,65 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -30017,6 +31267,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+ +    const fixedTime = state?.skyEnvironment?.fixedTime
+ +    return {
+ +      dimension: state?.dimension,
+++      sky: state?.skyEnvironment,
+ +      timeOfDay: typeof fixedTime === 'number' ? fixedTime : this.lightmapTime.get(performance.now()),
+ +      dayCycle: cfg?.dayCycle !== false,
+ +      rainLevel: state?.rainLevel ?? 0,
+@@ -30074,7 +31325,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1551,35 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1552,35 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -30111,7 +31362,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1642,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1643,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -30119,7 +31370,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1656,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1657,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -30158,7 +31409,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,11 +1751,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1752,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -30173,7 +31424,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+      }
+      return info
+    }
+-@@ -1644,43 +1772,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +1773,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -30217,7 +31468,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +1793,37 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1794,37 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -30255,7 +31506,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..ce7fab14689b8f19f516228cc202abed
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1794,15 +1910,20 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1794,15 +1911,20 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.pendingSectionUpdates.clear()
+      this.pendingSectionBufferStartTimes.clear()
+      this.chunkMeshManager.dispose()
+@@ -30860,6 +32111,215 @@ index 3532219b3afa4ce59ba9e1d070bba44b1ad6f437..2121f2318a3154faf048b4ca77ca95b2
+      if (!part) {
+        mixWord(state, 1)
+        continue
++diff --git a/src/worldView/biomeSkySampler.ts b/src/worldView/biomeSkySampler.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..b159fdb12d041a2f89ab535cd4f8d337219c2c15
++--- /dev/null
+++++ b/src/worldView/biomeSkySampler.ts
++@@ -0,0 +1,203 @@
+++//@ts-nocheck
+++import { Vec3 } from 'vec3'
+++import { type BiomeSky, type DimensionSky, defaultBiomeSky, resolveBiomeSky } from '../lib/skyEnvironment'
+++
+++/** vanilla GaussianSampler.GAUSSIAN_SAMPLE_KERNEL */
+++const KERNEL = [0, 1, 4, 6, 4, 1, 0]
+++const BREADTH = 6
+++
+++/** What the sampler reads from the world view (main thread): the world, the bot's registry and dimension. */
+++export interface BiomeSkySource {
+++  world(): { getBiome?(pos: Vec3): number; getColumnAt?(pos: Vec3): any }
+++  /** the biomes by the ids the chunks give (worldView.biomesByChunkIds) */
+++  biomes(): any
+++  dimension(): DimensionSky
+++  /** the world's lowest y and height (bot.game) */
+++  minY(): number
+++  height(): number
+++}
+++
+++/** The colours the renderer gets ('biomeUpdate'): the blend at the camera, the rest from the camera's biome. */
+++export type BiomeSkyColors = BiomeSky & {
+++  dimension: string
+++  /** 26.x: the water fog colour and distance are blended too (they are environment attributes), no 5 s fade */
+++  spatialWater: boolean
+++}
+++
+++/**
+++ * The biome colours around the camera, as the client samples them every game tick (26.x Camera.tick → EnvironmentAttributeProbe:
+++ * GaussianSampler over the 4×4×4-block biome cells at the camera; 1.21 and earlier: CubicSampler, the same 6×6×6 kernel). The
+++ * 216 cells are read again only when the camera enters another cell, a column under them changes (arrives, goes, its biomes
+++ * replaced by chunk_biomes) or the dimension or the registry does; otherwise a tick only weighs them again (sub-block moves).
+++ * A cell whose column is not loaded counts as plains, like the client's empty chunks.
+++ */
+++export class BiomeSkySampler {
+++  private readonly cells: Array<BiomeSky | undefined> = new Array(BREADTH * BREADTH * BREADTH)
+++  /** the base cell and the columns the cells were read from */
+++  private cellsKey = ''
+++  private readonly columns: any[] = []
+++  private readonly columnBiomes: any[] = []
+++  private readonly byId = new Map<number, BiomeSky>()
+++  private byIdFor: { dimension: DimensionSky; biomes: any } | undefined
+++  private plains: BiomeSky | undefined
+++  private lastKey = ''
+++  private readonly at = new Vec3(0, 0, 0)
+++  /** the camera (eyes), set on every position update */
+++  readonly camera = new Vec3(0, 0, 0)
+++  private hasCamera = false
+++
+++  constructor(
+++    private readonly source: BiomeSkySource,
+++    private readonly emit: (colors: BiomeSkyColors) => void
+++  ) {}
+++
+++  setCamera(x: number, y: number, z: number): void {
+++    this.camera.set(x, y, z)
+++    this.hasCamera = true
+++  }
+++
+++  /** Forget what was sent: the next sample is sent whatever it is (a renderer that started again). */
+++  reset(): void {
+++    this.lastKey = ''
+++    this.cellsKey = ''
+++  }
+++
+++  /** One game tick: sample at the camera, send the colours when they changed. */
+++  tick(): void {
+++    if (!this.hasCamera || !this.source.world().getBiome) return
+++    const biomes = this.source.biomes()
+++    if (!biomes) return
+++    const dimension = this.source.dimension()
+++    if (this.byIdFor?.dimension !== dimension || this.byIdFor?.biomes !== biomes) {
+++      this.byId.clear()
+++      this.byIdFor = { dimension, biomes }
+++      this.plains = undefined
+++      this.cellsKey = ''
+++    }
+++    const { x, y, z } = this.camera
+++    // GaussianSampler.sample(position × 0.25): the cells around (x/4 - 0.5, ...)
+++    const sx = x * 0.25 - 0.5
+++    const sy = y * 0.25 - 0.5
+++    const sz = z * 0.25 - 0.5
+++    const ix = Math.floor(sx)
+++    const iy = Math.floor(sy)
+++    const iz = Math.floor(sz)
+++    this.readCells(ix, iy, iz, dimension, biomes)
+++
+++    const fx = sx - ix
+++    const fy = sy - iy
+++    const fz = sz - iz
+++    let total = 0
+++    const sky = [0, 0, 0]
+++    const fog = [0, 0, 0]
+++    const water = [0, 0, 0]
+++    let waterEnd = 0
+++    for (let a = 0; a < BREADTH; a++) {
+++      const wx = KERNEL[a + 1]! + (KERNEL[a]! - KERNEL[a + 1]!) * fx
+++      if (wx === 0) continue
+++      for (let b = 0; b < BREADTH; b++) {
+++        const wy = KERNEL[b + 1]! + (KERNEL[b]! - KERNEL[b + 1]!) * fy
+++        if (wy === 0) continue
+++        for (let c = 0; c < BREADTH; c++) {
+++          const w = wx * wy * (KERNEL[c + 1]! + (KERNEL[c]! - KERNEL[c + 1]!) * fz)
+++          if (w === 0) continue
+++          const cell = this.cells[(a * BREADTH + b) * BREADTH + c]!
+++          total += w
+++          addColor(sky, cell.sky, w)
+++          addColor(fog, cell.fog, w)
+++          addColor(water, cell.waterFog, w)
+++          waterEnd += cell.waterFogEndScale * w
+++        }
+++      }
+++    }
+++    const center = this.cellAt(Math.floor(x), Math.floor(y), Math.floor(z), dimension, biomes)
+++    const spatialWater = dimension.attributes === true
+++    const colors: BiomeSkyColors = {
+++      ...center,
+++      sky: packColor(sky, total),
+++      fog: packColor(fog, total),
+++      // 1.21 and earlier: the camera's biome, faded over 5 s by the renderer
+++      waterFog: spatialWater ? packColor(water, total) : center.waterFog,
+++      waterFogEndScale: spatialWater ? Math.round((waterEnd / total) * 1e4) / 1e4 : center.waterFogEndScale,
+++      dimension: dimension.name,
+++      spatialWater
+++    }
+++    const key = `${dimension.name},${colors.sky},${colors.fog},${colors.waterFog},${colors.waterFogEndScale},${colors.precipitation}`
+++    if (key === this.lastKey) return
+++    this.lastKey = key
+++    this.emit(colors)
+++  }
+++
+++  /** The 6×6×6 cells from (ix - 2, iy - 2, iz - 2), read again when the base cell or a column under them changed. */
+++  private readCells(ix: number, iy: number, iz: number, dimension: DimensionSky, biomes: any): void {
+++    const world = this.source.world()
+++    // the columns under the cells: blocks (ix - 2) × 4 .. (ix + 3) × 4 + 3
+++    const cx0 = ((ix - 2) * 4) >> 4
+++    const cx1 = ((ix + 3) * 4 + 3) >> 4
+++    const cz0 = ((iz - 2) * 4) >> 4
+++    const cz1 = ((iz + 3) * 4 + 3) >> 4
+++    let changed = this.cellsKey !== `${ix},${iy},${iz}`
+++    let n = 0
+++    for (let cx = cx0; cx <= cx1; cx++) {
+++      for (let cz = cz0; cz <= cz1; cz++) {
+++        const column = world.getColumnAt ? world.getColumnAt(this.at.set(cx * 16, 0, cz * 16)) : undefined
+++        const columnBiomes = column?.biomes
+++        if (this.columns[n] !== column || this.columnBiomes[n] !== columnBiomes) changed = true
+++        this.columns[n] = column
+++        this.columnBiomes[n] = columnBiomes
+++        n++
+++      }
+++    }
+++    this.columns.length = n
+++    this.columnBiomes.length = n
+++    if (!changed) return
+++    this.cellsKey = `${ix},${iy},${iz}`
+++    for (let a = 0; a < BREADTH; a++) {
+++      for (let b = 0; b < BREADTH; b++) {
+++        for (let c = 0; c < BREADTH; c++) {
+++          this.cells[(a * BREADTH + b) * BREADTH + c] = this.cellAt((ix - 2 + a) * 4, (iy - 2 + b) * 4, (iz - 2 + c) * 4, dimension, biomes)
+++        }
+++      }
+++    }
+++  }
+++
+++  /** The colours of the biome of the cell holding block (x, y, z): its height clamped to the world, plains where nothing is loaded. */
+++  private cellAt(x: number, y: number, z: number, dimension: DimensionSky, biomes: any): BiomeSky {
+++    const world = this.source.world()
+++    const minY = this.source.minY()
+++    const maxY = minY + this.source.height() - 1
+++    this.at.set(x, Math.min(maxY, Math.max(minY, y)), z)
+++    if (world.getColumnAt && !world.getColumnAt(this.at)) return this.plainsSky(dimension, biomes)
+++    const id = world.getBiome!(this.at)
+++    if (typeof id !== 'number') return this.plainsSky(dimension, biomes)
+++    let sky = this.byId.get(id)
+++    if (!sky) {
+++      sky = biomes[id] ? resolveBiomeSky(biomes[id], dimension) : this.plainsSky(dimension, biomes)
+++      this.byId.set(id, sky)
+++    }
+++    return sky
+++  }
+++
+++  /** EmptyLevelChunk's biome: plains (the dimension's defaults when the registry has none) */
+++  private plainsSky(dimension: DimensionSky, biomes: any): BiomeSky {
+++    if (this.plains) return this.plains
+++    let plains: any
+++    for (const biome of Array.isArray(biomes) ? biomes : Object.values(biomes ?? {})) {
+++      if (biome && String(biome.name).replace(/^minecraft:/, '') === 'plains') {
+++        plains = biome
+++        break
+++      }
+++    }
+++    this.plains = plains ? resolveBiomeSky(plains, dimension) : defaultBiomeSky(dimension)
+++    return this.plains
+++  }
+++}
+++
+++function addColor(sum: number[], color: number, w: number): void {
+++  sum[0] += ((color >> 16) & 0xff) * w
+++  sum[1] += ((color >> 8) & 0xff) * w
+++  sum[2] += (color & 0xff) * w
+++}
+++
+++const packColor = (sum: number[], total: number) =>
+++  (Math.round(sum[0]! / total) << 16) | (Math.round(sum[1]! / total) << 8) | Math.round(sum[2]! / total)
+ diff --git a/src/worldView/columnLoadQueue.ts b/src/worldView/columnLoadQueue.ts
+ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e61342655 100644
+ --- a/src/worldView/columnLoadQueue.ts
+@@ -30943,10 +32403,10 @@ index b861522b143268cce00ce7eb36437723bc7ffada..14d60c37564849a7a4bcb41c1299a44a
+  }
+ diff --git a/src/worldView/worldView.biomeArrival.test.ts b/src/worldView/worldView.biomeArrival.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2353d2f98
++index 0000000000000000000000000000000000000000..bb8040d7db4b9745edce579438d81845fd679d89
+ --- /dev/null
+ +++ b/src/worldView/worldView.biomeArrival.test.ts
+-@@ -0,0 +1,51 @@
++@@ -0,0 +1,53 @@
+ +//@ts-nocheck
+ +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ +import { Vec3 } from 'vec3'
+@@ -30969,7 +32429,7 @@ index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2
+ +  return { view, bot, columns, skies }
+ +}
+ +
+-+describe('WorldView blends the biome colours again when the columns around the camera arrive', () => {
+++describe('WorldView samples the biome colours again when the columns around the camera arrive', () => {
+ +  beforeEach(() => {
+ +    vi.useFakeTimers()
+ +  })
+@@ -30992,7 +32452,9 @@ index 0000000000000000000000000000000000000000..2a44d828a96d268684912ba5e1a39fd2
+ +      delete view.waitingSpiralChunksLoad[key]
+ +      waited++
+ +    }
+-+    await vi.runAllTimersAsync()
+++    // (the biome colours are sampled every game tick: an interval, stopped by 'end')
+++    await vi.advanceTimersByTimeAsync(2000)
+++    view.emit('end')
+ +    expect(waited).toBe(9)
+ +    expect(view.loadedChunks['0,0']).toBeTruthy()
+ +    expect(skies.at(-1)?.toString(16)).toBe('b9b9b9')
+@@ -31045,10 +32507,10 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
+ +  })
+ +})
+ diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
+-index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bbf57e6b5c 100644
++index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..16021e3d6be3d73c0447fa568d8c6673661fb3c6 100644
+ --- a/src/worldView/worldView.ts
+ +++ b/src/worldView/worldView.ts
+-@@ -9,9 +9,12 @@
++@@ -9,9 +9,13 @@
+  import { EventEmitter } from 'events'
+  import { Vec3 } from 'vec3'
+  import TypedEmitter from 'typed-emitter'
+@@ -31058,11 +32520,12 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+  import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
+  import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
+ +import { isInViewDistance } from '../lib/spiral'
+-+import { type BiomeSky, type DimensionSky, blendBiomeColors, defaultBiomeSky, resolveBiomeSky, resolveDimensionSky } from '../lib/skyEnvironment'
+++import { resolveDimensionSky } from '../lib/skyEnvironment'
+++import { BiomeSkySampler } from './biomeSkySampler'
+  
+  /**
+   * Helper to calculate chunk position from absolute position.
+-@@ -172,6 +175,12 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -172,6 +176,12 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+    keepChunksDistance = 0
+    isPlayground = false
+    allowPositionUpdate = true
+@@ -31075,16 +32538,19 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+  
+    constructor(
+      public world: WorldProvider,
+-@@ -244,6 +253,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -244,6 +254,11 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+     */
+    async init(pos: Vec3, bot?: any): Promise<void> {
+      console.log('WorldView init')
+-+    // the biomes' sky and fog colours come from the bot's registry (main thread only)
+-+    if (bot?.registry) this.biomeColorsBot = bot
+++    // the biomes' sky and fog colours come from the bot's registry (main thread only), sampled every game tick
+++    if (bot?.registry) {
+++      this.biomeColorsBot = bot
+++      this.startBiomeTicks()
+++    }
+      this.updateViewDistance(this.viewDistance)
+      this.emit('chunkPosUpdate', { pos })
+  
+-@@ -257,11 +268,16 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -257,11 +272,16 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+      if (bot?.entity) {
+        this.emit('playerEntity', bot.entity)
+      }
+@@ -31101,16 +32567,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+      const [botX, botZ] = chunkPos(pos)
+      await this.recenter(botX, botZ)
+    }
+-@@ -280,6 +296,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+-    * in `columnQueue`, so columns appear nearest first and never in the order the server sends them.
+-    */
+-   columnArrived(pos: { x: number; z: number }): void {
+-+    // (every arrival path comes here, the client's waiting branch as well as `loadChunk`'s: the biome colours are blended again)
+-+    this.biomeColumnArrived(pos)
+-     const key = `${pos.x},${pos.z}`
+-     this.columnQueue.arrived(key, Date.now())
+-     if (this.loadedChunks[key]) {
+-@@ -365,9 +383,11 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -365,6 +385,7 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+     */
+    async loadChunk(pos: { x: number; z: number; y?: number }, isLightUpdate = false, reason = 'reload'): Promise<boolean> {
+      if (!this.loadedChunks[`${pos.x},${pos.z}`]) {
+@@ -31118,25 +32575,34 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+        this.columnArrived(pos)
+        return false
+      }
+-+    if (!isLightUpdate) this.biomeColumnArrived(pos)
+-     return this.emitColumn(pos, isLightUpdate, reason)
+-   }
+- 
+-@@ -582,22 +602,116 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -582,22 +603,94 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+    }
+  
+    lastBiomeId: number | null = null
+ +  /** the bot given to `init`: its registry and dimension (`bot.game.skyEnvironment`) give the biomes' colours */
+ +  biomeColorsBot: any
+-+  private lastBiomeColors = ''
+-+  private readonly biomeSkyById = new Map<number, BiomeSky>()
+-+  private biomeSkyFor: { dimension: DimensionSky; biomes: any } | undefined
+ +  /** `biomesByChunkIds`' table for chunks with minecraft-data's ids, kept while the registry and the version are the same */
+ +  private staticIdBiomes: { registry: any; version: string; byId: any[] } | undefined
+-+
+++  /** the biomes' sky, fog and water fog colours at the camera, every game tick (biomeSkySampler.ts) */
+++  private readonly biomeSky = new BiomeSkySampler(
+++    {
+++      world: () => this.world,
+++      biomes: () => this.biomesByChunkIds(this.biomeColorsBot),
+++      dimension: () => {
+++        const game = this.biomeColorsBot?.game
+++        return game?.skyEnvironment ?? resolveDimensionSky(game?.dimension ?? 'overworld', undefined, { minY: game?.minY })
+++      },
+++      minY: () => (Number.isFinite(this.biomeColorsBot?.game?.minY) ? this.biomeColorsBot.game.minY : 0),
+++      height: () => (Number.isFinite(this.biomeColorsBot?.game?.height) ? this.biomeColorsBot.game.height : 256)
+++    },
+++    colors => this.emit('biomeUpdate', { biome: colors })
+++  )
+++  private biomeTicker?: ReturnType<typeof setInterval>
++ 
+ +  /** vanilla's camera height above the feet, for the biome blend (vanilla samples around the camera) */
+ +  private static readonly EYE_HEIGHT = 1.62
+- 
+++
+++  /** The camera (the player's feet at `pos`) moved: its biome colours are sampled there from now on, and at once. */
+    updateBiome(pos: Vec3): void {
+      try {
+        if (!this.world.getBiome) return
+@@ -31147,8 +32613,8 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+ -        // This is a simplified version
+ -        this.emit('biomeReset')
+ +      const bot = this.biomeColorsBot
+-+      const biomes = this.biomesByChunkIds(bot)
+-+      if (!biomes) {
+++      this.biomeSky.setCamera(pos.x, pos.y + WorldView.EYE_HEIGHT, pos.z)
+++      if (!this.biomesByChunkIds(bot)) {
+ +        const biomeId = this.world.getBiome(pos)
+ +        if (biomeId !== this.lastBiomeId) {
+ +          this.lastBiomeId = biomeId
+@@ -31156,12 +32622,34 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+ +        }
+ +        return
+        }
+-+      this.emitBiomeColors(pos, bot, biomes)
+++      this.biomeSky.tick()
+      } catch (e) {
+        console.error('error updating biome', e)
+      }
+    }
+  
+++  /**
+++   * The biome colours are sampled at the camera every game tick, as the client does (Camera.tick): sub-block moves, columns
+++   * arriving or going, chunk_biomes and dimension changes all show within a tick. Stops with the world view ('end').
+++   */
+++  private startBiomeTicks(): void {
+++    if (this.biomeTicker) return
+++    const stop = () => {
+++      clearInterval(this.biomeTicker)
+++      this.biomeTicker = undefined
+++    }
+++    this.biomeTicker = setInterval(() => {
+++      // (also when the world view was dropped without its 'end': the bot's connection is over)
+++      if (this.biomeColorsBot?._client?.ended) return stop()
+++      try {
+++        if (this.biomesByChunkIds(this.biomeColorsBot)) this.biomeSky.tick()
+++      } catch (e) {
+++        console.error('error updating biome', e)
+++      }
+++    }, 50)
+++    this.once('end', stop)
+++  }
+++
+ +  /**
+ +   * The biomes by the ids the chunks give (`world.getBiome`): the server's registry when they are its ids. Else
+ +   * (`biomesByServerRegistry` false: flying-squid, whose chunks have minecraft-data's ids whatever registry it sends — its
+@@ -31180,72 +32668,24 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..0b2c387e3966f4d4e8a547908fc987bb
+ +      byId = []
+ +      for (const biome of statics) byId[biome.id] = byName[biome.name] ?? byName[`minecraft:${biome.name}`] ?? biome
+ +    }
+-+    // (kept: the colours' cache, biomeSkyFor, follows this table)
+++    // (kept: the colours' cache follows this table)
+ +    this.staticIdBiomes = { registry, version: bot.version, byId }
+ +    return byId
+ +  }
+-+
+-+  /**
+-+   * The sky, fog and water fog colours of the biomes around the camera (lib/skyEnvironment.ts): sky and fog blended over the biome
+-+   * grid like vanilla's CubicSampler, the rest from the camera's biome. Emitted when they change.
+-+   */
+-+  private emitBiomeColors(pos: Vec3, bot: any, biomes: any): void {
+-+    const dimension: DimensionSky =
+-+      bot.game?.skyEnvironment ?? resolveDimensionSky(bot.game?.dimension ?? 'overworld', undefined, { minY: bot.game?.minY })
+-+    if (this.biomeSkyFor?.dimension !== dimension || this.biomeSkyFor?.biomes !== biomes) {
+-+      this.biomeSkyById.clear()
+-+      this.biomeSkyFor = { dimension, biomes }
+-+    }
+-+    const minY = Number.isFinite(bot.game?.minY) ? bot.game.minY : 0
+-+    const maxY = minY + (Number.isFinite(bot.game?.height) ? bot.game.height : 256) - 1
+-+    const columns = new Map<string, boolean>()
+-+    const at = new Vec3(0, 0, 0)
+-+    const biomeAt = (x: number, y: number, z: number): BiomeSky | undefined => {
+-+      at.set(x, Math.min(maxY, Math.max(minY, y)), z)
+-+      if (this.world.getColumnAt) {
+-+        const key = `${x >> 4},${z >> 4}`
+-+        let loaded = columns.get(key)
+-+        if (loaded === undefined) {
+-+          loaded = !!this.world.getColumnAt(at)
+-+          columns.set(key, loaded)
+-+        }
+-+        if (!loaded) return undefined
+-+      }
+-+      const id = this.world.getBiome(at)
+-+      if (typeof id !== 'number') return undefined
+-+      let sky = this.biomeSkyById.get(id)
+-+      if (!sky) {
+-+        sky = resolveBiomeSky(biomes[id], dimension)
+-+        this.biomeSkyById.set(id, sky)
+-+      }
+-+      return sky
+-+    }
+-+    const eyeY = pos.y + WorldView.EYE_HEIGHT
+-+    const center = biomeAt(Math.floor(pos.x), Math.floor(eyeY), Math.floor(pos.z)) ?? defaultBiomeSky(dimension)
+-+    const blended = blendBiomeColors(pos.x, eyeY, pos.z, (qx, qy, qz) => biomeAt(qx * 4, qy * 4, qz * 4) ?? center)
+-+    const colors = { ...center, sky: blended.sky, fog: blended.fog, dimension: dimension.name }
+-+    const key = JSON.stringify(colors)
+-+    if (key === this.lastBiomeColors) return
+-+    this.lastBiomeColors = key
+-+    this.emit('biomeUpdate', { biome: colors })
+-+  }
+-+
+-+  /**
+-+   * A column's data arrived: the biome colours are blended again when it is the camera's column or a neighbour (vanilla's blend window
+-+   * reaches 14 blocks from the camera). Colours resolved before the columns around the camera came (a join, a dimension change: the
+-+   * dimension's defaults) would otherwise stay until the player moved by a block.
+-+   */
+-+  private biomeColumnArrived(pos: { x: number; z: number }): void {
+-+    const [cameraX, cameraZ] = chunkPos(this.lastPos)
+-+    const [x, z] = chunkPos(pos)
+-+    if (Math.abs(x - cameraX) > 1 || Math.abs(z - cameraZ) > 1) return
+-+    this.updateBiome(this.lastPos)
+-+  }
+ +
+    lastPosCheck: Vec3 | null = null
+  
+    /**
+-@@ -625,9 +739,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -605,6 +698,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++    */
++   async updatePosition(pos: Vec3, force = false): Promise<void> {
++     if (!this.allowPositionUpdate) return
+++    // (the biome colours follow sub-block moves: sampled at the camera every tick)
+++    this.biomeSky.setCamera(pos.x, pos.y + WorldView.EYE_HEIGHT, pos.z)
++     const posFloored = pos.floored()
++     if (!force && this.lastPosCheck && this.lastPosCheck.equals(posFloored)) return
++     this.lastPosCheck = posFloored
++@@ -625,9 +720,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
+          const [x, z] = coords.split(',').map(Number)
+          const p = new Vec3(x, 0, z)
+          const [chunkX, chunkZ] = chunkPos(p)
+diff --git a/src/mineflayer/skyEnvironment.ts b/src/mineflayer/skyEnvironment.ts
+index 59f5dc8..a0ef89a 100644
+--- a/src/mineflayer/skyEnvironment.ts
++++ b/src/mineflayer/skyEnvironment.ts
+@@ -1,5 +1,6 @@
+ import * as nbt from 'prismarine-nbt'
+ import { resolveDimensionSky } from 'minecraft-renderer/src/lib/skyEnvironment'
++import { resolveDimensionTimelines } from 'minecraft-renderer/src/lib/environmentTimeline'
+ import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
+ 
+ const stripNamespace = (name: string) => name.replace(/^minecraft:/, '')
+@@ -18,10 +19,17 @@ const simplifyNbt = (value: any) => {
+  * registry data (1.20.2+), the login's dimension codec (1.19-1.20.1) or the dimension NBT of login / respawn (1.16.2-1.18) —
+  * resolved on every 'game' event (join, respawn, dimension change), given to the renderer's player state and kept on
+  * `bot.game.skyEnvironment` for the world view (the biomes' colours depend on it). mineflayer keeps only min_y and height.
++ * 26.x: with the dimension type's timelines (its `timelines`, a tag of the `timeline` registry the server sends with its tags):
++ * the day's sky, fog, clouds, stars, sun and moon, and its light (lib/environmentTimeline.ts).
+  */
+ export const watchSkyEnvironment = (bot: any, reactive: PlayerStateReactive) => {
+   const dimensionTypes = new Map<string, any>()
++  /** the `timeline` registry in the server's order (tags give its ids) */
++  let timelines: Array<{ key: string, value: any }> = []
++  const timelineTags = new Map<string, number[]>()
+   let packetDimension: any
++  /** the level's key (minecraft:the_end: no weather there) */
++  let levelName: string | undefined
+ 
+   const loadCodec = (codec: any) => {
+     const simple = simplifyNbt(codec)
+@@ -38,29 +46,31 @@ export const watchSkyEnvironment = (bot: any, reactive: PlayerStateReactive) =>
+       loadCodec(packet.codec)
+       return
+     }
+-    if (typeof packet?.id !== 'string' || stripNamespace(packet.id) !== 'dimension_type' || !Array.isArray(packet.entries)) return
++    if (typeof packet?.id !== 'string' || !Array.isArray(packet.entries)) return
++    const id = stripNamespace(packet.id)
++    if (id === 'timeline') {
++      timelines = packet.entries.map((entry: any) => ({ key: String(entry?.key ?? ''), value: entry?.value ? simplifyNbt(entry.value) : undefined }))
++      return
++    }
++    if (id !== 'dimension_type') return
+     for (const entry of packet.entries) {
+       if (typeof entry?.key !== 'string' || !entry.value) continue
+       dimensionTypes.set(stripNamespace(entry.key), simplifyNbt(entry.value))
+     }
+   })
+ 
+-  // before mineflayer's game plugin reads the packet and emits 'game'
+-  const stash = (packet: any) => {
+-    if (packet?.dimensionCodec) loadCodec(packet.dimensionCodec)
+-    const dimension = (packet?.worldState ?? packet)?.dimension
+-    packetDimension = dimension && typeof dimension === 'object' ? simplifyNbt(dimension) : undefined
+-  }
+-  bot._client.prependListener('login', stash)
+-  bot._client.prependListener('respawn', stash)
+-
+   let published = ''
+   const publish = () => {
+     if (!bot.game) return
+     const name = bot.game.dimension ?? 'overworld'
+-    const sky = resolveDimensionSky(name, dimensionTypes.get(name) ?? packetDimension, {
++    const element = dimensionTypes.get(name) ?? packetDimension
++    // 26.x: the visual tracks of its timelines (none named: none; one not known: null, the renderer keeps the formulas then)
++    const tracks = element?.attributes ? resolveDimensionTimelines(element.timelines, timelines, timelineTags) : undefined
++    const sky = resolveDimensionSky(name, element, {
+       isFlat: bot.game.levelType === 'flat',
+       minY: bot.game.minY,
++      levelName,
++      timelines: tracks
+     })
+     bot.game.skyEnvironment = sky
+     // (the server's dimension types, NBT simplified, for whoever needs more of them)
+@@ -71,6 +81,31 @@ export const watchSkyEnvironment = (bot: any, reactive: PlayerStateReactive) =>
+     published = key
+     reactive.skyEnvironment = sky
+   }
++
++  // the timeline tags (#minecraft:in_overworld…): in the configuration phase, and again after a /reload
++  bot._client.on('tags', (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
++    let timelineTagsSent = false
++    for (const { tagType, tags } of packet?.tags ?? []) {
++      if (stripNamespace(String(tagType)) !== 'timeline' || !Array.isArray(tags)) continue
++      if (!timelineTagsSent) timelineTags.clear()
++      timelineTagsSent = true
++      for (const tag of tags) timelineTags.set(stripNamespace(String(tag.tagName)), tag.entries)
++    }
++    if (timelineTagsSent && bot.game?.dimension) publish()
++  })
++
++  // before mineflayer's game plugin reads the packet and emits 'game'
++  const stash = (packet: any) => {
++    if (packet?.dimensionCodec) loadCodec(packet.dimensionCodec)
++    const state = packet?.worldState ?? packet
++    const dimension = state?.dimension
++    packetDimension = dimension && typeof dimension === 'object' ? simplifyNbt(dimension) : undefined
++    const level = state?.name ?? state?.worldName
++    levelName = typeof level === 'string' ? stripNamespace(level) : undefined
++  }
++  bot._client.prependListener('login', stash)
++  bot._client.prependListener('respawn', stash)
++
+   bot.on('game', publish)
+   if (bot.game?.dimension) publish()
+ }

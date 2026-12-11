@@ -1,0 +1,471 @@
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 79f5371..a103dc4 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1861,6 +1861,29 @@ index 3ffb735be075d226cddf4b2003071d1142f8c8ee..cc8acf02b162659145a97d919984b186
+      setSettings({})
+    })
+  
++diff --git a/lib/plugins/sound.js b/lib/plugins/sound.js
++index 062e1d1a57584ec7d3c129e3e37c31a033bf5e36..9f6b1f1fd057a9db41276f1ccaee50d04ee3de16 100644
++--- a/lib/plugins/sound.js
+++++ b/lib/plugins/sound.js
++@@ -9,14 +9,10 @@ function inject (bot) {
++     const volume = packet.volume
++     const pitch = packet.pitch
++ 
++-    // In 1.8.8, sound names are in the format "note.harp" or "random.click"
++-    // We need to convert them to the format expected by the test
++-    const normalizedSoundName = bot.supportFeature('playsoundUsesResourceLocation')
++-      ? `minecraft:${soundName.replace(/\./g, '_')}`
++-      : soundName
++-
++-    // Emit both events for compatibility with tests
++-    bot.emit('soundEffectHeard', normalizedSoundName, pt, volume, pitch)
+++    // (Orthros) the sound's name as the server sent it ("minecraft:block.note.harp", "block.note.harp"; before 1.9
+++    // "note.harp"), as the game plays it: mineflayer turned its dots into underscores for its tests, a name no sound has
+++    // (a named sound before 1.19.3 — /playsound, a plugin's, ViaBackwards' — was silent)
+++    bot.emit('soundEffectHeard', soundName, pt, volume, pitch)
++     // Emit hardcodedSoundEffectHeard for compatibility (use 0, 'master' as dummy values)
++     bot.emit('hardcodedSoundEffectHeard', 0, 'master', pt, volume, pitch)
++   })
+ diff --git a/lib/plugins/team.js b/lib/plugins/team.js
+ index 57872d758da5084fdaca25a1a5146d8ce79df007..6b8b132087c49af1d03c4c9cfd71cd58f5198272 100644
+ --- a/lib/plugins/team.js
+diff --git a/src/react/inventory/itemComponents.ts b/src/react/inventory/itemComponents.ts
+index d3677e2..9733f12 100644
+--- a/src/react/inventory/itemComponents.ts
++++ b/src/react/inventory/itemComponents.ts
+@@ -77,7 +77,8 @@ export const enchantmentLine = (registry: any, language: Record<string, string>
+     : registry?.enchantmentsByName?.[idOrName.replace(/^minecraft:/, '')]
+   const enchantmentName: string = enchantment?.name ?? String(idOrName).replace(/^minecraft:/, '')
+   const [namespace, path] = enchantmentName.includes(':') ? enchantmentName.split(':', 2) : ['minecraft', enchantmentName]
+-  // (before 1.13 the language's keys were others: the version's English name)
++  // (before 1.13 the version's own keys were others — enchantment.digging —: today's key, which the game's language
++  // laid over the version's data has — 1.12.2's French names are today's —, else the version's English name)
+   let text = enchantment?.description === undefined
+     ? translateKey(language, `enchantment.${namespace}.${path}`, [], enchantment?.displayName ?? path)
+     : componentText(language, enchantment.description)
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index fb069d9..2f76a97 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -21,6 +21,7 @@ import { soundSubtitle } from './subtitles'
+ import { seededSoundRandom } from './soundRandom'
+ import { type EntityBoundSounds, entityIsSilent } from './entityBoundSounds'
+ import { registerEntityEventSounds } from './entityEventSounds'
++import { levelEventStateId } from './olderVersions'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -249,8 +250,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+       const position = disablePosVolume ? undefined : new Vec3(location.x, location.y, location.z)
+       if (effectId === 2001) {
+         // break event
+-        const block = loadedData.blocksByStateId[data]
+-        await playBlockBreak(block.name, position)
++        const block = loadedData.blocksByStateId[levelEventStateId(data, bot.version)]
++        if (block) await playBlockBreak(block.name, position)
+       }
+     })
+     // (Orthros: the other level events' sounds, jukeboxes and explosions)
+@@ -341,7 +342,7 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+   })
+   bot._client.on('world_event', ({ effectId, location, data, global: disablePosVolume }) => {
+     if (effectId === 2001 && !disablePosVolume) {
+-      const block = loadedData.blocksByStateId[data]
++      const block = loadedData.blocksByStateId[levelEventStateId(data, bot.version)]
+       if (block) {
+         const x = Math.floor(location.x)
+         const y = Math.floor(location.y)
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+index fa96f8a..55de114 100644
+--- a/src/sounds/gameplaySounds.ts
++++ b/src/sounds/gameplaySounds.ts
+@@ -7,6 +7,7 @@
+ // the nether portal's trigger is water.ts' (LocalPlayer.handlePortalTransitionEffect, with the portal's overlay).
+ // Registered by botSoundSystem.ts for each world.
+ import { Vec3 } from 'vec3'
++import * as nbt from 'prismarine-nbt'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { itemToBlockRemaps } from 'mineflayer-mouse/dist/itemBlocksStatic'
+@@ -16,6 +17,7 @@ import type { SoundMap } from './soundsMap'
+ import { isAirBlock, type BlockSoundCategory } from './blockSounds'
+ import { FallSoundTracker, StepSoundTracker, type BlockAt, type FallState, type MovementSound, type StepBlock } from './stepSounds'
+ import { entitySoundCategory, type SoundCategory } from './soundMixer'
++import { currentBlockName } from './olderVersions'
+ 
+ /** `category`: the sound's source, as the game plays it (its volume slider: soundMixer.ts); the player's own when left out */
+ type Play = (sound: string, position?: Vec3, volume?: number, pitch?: number, category?: SoundCategory) => Promise<void> | void
+@@ -43,15 +45,36 @@ const DAMAGE_EFFECTS: Record<string, string> = {
+   sweet_berry_bush: 'poking',
+   thorns: 'thorns',
+ }
++/**
++ * Before 1.19.4 the player's hurt came as an entity status (LivingEntity.handleEntityEvent): its damage effects — 33, the
++ * thorns' hit then the hurt sound
++ */
++const HURT_STATUSES: Record<number, string> = { 2: 'hurt', 33: 'thorns', 36: 'drowning', 37: 'burning', 44: 'poking', 57: 'freezing' }
+ /** game_state_change's reasons by number (before 1.20.5 a number, a name since) */
+ const GAME_EVENTS: Record<number, string> = { 6: 'play_arrow_hit_sound', 9: 'puffer_fish_sting', 10: 'guardian_elder_effect' }
+ 
+-/** The server's damage types (registry_data, 1.20.5+), in registry order: damage_event names them by index */
++/**
++ * The server's damage types by registry id, as damage_event names them: registry_data's entries from 1.20.5, in order;
++ * before, the whole registry codec's (the login's dimensionCodec from 1.19.4, registry_data's codec from 1.20.2), each
++ * entry with its id
++ */
+ let damageTypes: Array<{ name: string, effects?: string }> = []
+ customEvents.on('mineflayerBotCreated', () => {
+   damageTypes = []
+   const client = bot._client as unknown as import('events').EventEmitter
++  const fromCodec = (codec: any) => {
++    // (ViaBackwards' codec names its registries without their namespace)
++    const registry = codec?.value?.['minecraft:damage_type'] ?? codec?.value?.damage_type
++    const entries = registry && nbt.simplify(registry)?.value
++    if (!Array.isArray(entries)) return
++    damageTypes = []
++    for (const { name, id, element } of entries) {
++      if (Number.isInteger(id)) damageTypes[id] = { name: String(name).replace(/^minecraft:/, ''), effects: element?.effects }
++    }
++  }
++  client.on('login', (packet: any) => fromCodec(packet?.dimensionCodec))
+   client.on('registry_data', (packet: any) => {
++    if (packet?.codec) return fromCodec(packet.codec)
+     if (String(packet?.id ?? '').replace(/^minecraft:/, '') !== 'damage_type' || !Array.isArray(packet.entries)) return
+     damageTypes = packet.entries.map((entry: any) => ({
+       name: String(entry.key).replace(/^minecraft:/, ''),
+@@ -89,7 +112,12 @@ const EXPERIENCE_ORBS = new Set(['experience_orb', 'xp_orb', 'XPOrb'])
+ 
+ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+   const { random } = Math
+-  const blockAt: BlockAt = (x, y, z) => bot.world.getBlock(new Vec3(x, y, z)) as StepBlock | null
++  // (an older version's blocks by their names of today, the step and fall tags' and sound types': 1.12's carpet)
++  const blockAt: BlockAt = (x, y, z) => {
++    const block = bot.world.getBlock(new Vec3(x, y, z)) as StepBlock | null
++    const name = block && currentBlockName(block.name, bot.version)
++    return !block || name === block.name ? block : { name: name!, getProperties: () => block.getProperties?.() ?? {} }
++  }
+   /**
+    * A block's sound of a category, its sound type's volume and pitch turned into the played ones; `source`: the player's
+    * own (its steps, strokes and landings: PLAYERS), else BLOCKS (placing, mining hits)
+@@ -201,18 +229,24 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+   })
+ 
+   // the player hurt: its damage type's sound, pitch 1 ± 0.2 (from 1.19.4 the damage event, before the hurt status)
++  const hurtSound = (effects: string) => {
++    void play(HURT_SOUNDS[effects] ?? HURT_SOUNDS.hurt, bot.entity.position.clone(), 1, 1 + (random() - random()) * 0.2)
++  }
+   const ownHurt = (typeId?: number) => {
+     const type = typeId === undefined ? undefined : damageTypes[typeId]
+-    const effects = type?.effects ?? (type && DAMAGE_EFFECTS[type.name]) ?? 'hurt'
+-    void play(HURT_SOUNDS[effects] ?? HURT_SOUNDS.hurt, bot.entity.position.clone(), 1, 1 + (random() - random()) * 0.2)
++    hurtSound(type?.effects ?? (type && DAMAGE_EFFECTS[type.name]) ?? 'hurt')
+   }
+   if (versionToNumber(bot.version) >= versionToNumber('1.19.4')) {
+     bot._client.on('damage_event', (packet: { entityId: number, sourceTypeId: number }) => {
+       if (packet.entityId === bot.entity?.id) ownHurt(packet.sourceTypeId)
+     })
+   } else {
+-    bot.on('entityHurt', (entity) => {
+-      if (entity?.id === bot.entity?.id) ownHurt()
++    bot._client.on('entity_status', ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => {
++      const effects = HURT_STATUSES[entityStatus]
++      if (!effects || entityId !== bot.entity?.id) return
++      // (thorns: their hit, then the generic hurt)
++      hurtSound(effects)
++      if (effects === 'thorns') hurtSound('hurt')
+     })
+   }
+ 
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+index 5d9ccee..857b9b4 100644
+--- a/src/sounds/levelEventSounds.ts
++++ b/src/sounds/levelEventSounds.ts
+@@ -27,6 +27,8 @@ export interface LevelEventContext {
+   legacy?: boolean
+   /** 26.3 and later: 3003 (waxing) is its particles only, the honeycomb plays its sound apart (HoneycombItem.useOn) */
+   waxEventSilent?: boolean
++  /** before 1.13: 2006's sound whatever its data (RenderGlobal.playEvent; from 1.13, 1 but for a silent fireball) */
++  beforeFlattening?: boolean
+   /** the block of a block state id (3008: the brushed block's) */
+   blockOfState?: (stateId: number) => string | undefined
+   /** whether the block at the event is waterlogged (3007: a waterlogged shrieker is silent) */
+@@ -108,7 +110,7 @@ export const levelEventSound = (event: number, data: number, context: LevelEvent
+     case 1505: return at('item.bone_meal.use', 1, 1)
+     case 2002:
+     case 2007: return at('entity.splash_potion.break', 1, slight())
+-    case 2006: return data === 1 ? at('entity.dragon_fireball.explode', 1, slight()) : undefined
++    case 2006: return data === 1 || context.beforeFlattening ? at('entity.dragon_fireball.explode', 1, slight()) : undefined
+     case 3000: return at('block.end_gateway.spawn', 10, around() * 0.7)
+     case 3001: return at('entity.ender_dragon.growl', 64, 0.8 + random() * 0.3)
+     case 3003: return context.waxEventSilent ? undefined : at('item.honeycomb.wax_on', 1, 1)
+@@ -202,6 +204,7 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+     const sound = levelEventSound(effectId, data, {
+       legacy,
+       waxEventSilent,
++      beforeFlattening: versionToNumber(bot.version) < versionToNumber('1.13'),
+       blockOfState: stateId => loadedData.blocksByStateId[stateId]?.name,
+       waterlogged: () => (bot.world.getBlock(block) as any)?.getProperties?.().waterlogged === true
+     })
+diff --git a/src/sounds/olderVersions.ts b/src/sounds/olderVersions.ts
+new file mode 100644
+index 0000000..e16dfdc
+--- /dev/null
++++ b/src/sounds/olderVersions.ts
+@@ -0,0 +1,96 @@
++// (Orthros) What the game's older versions named otherwise, for a player who picks one of them in the version list: the
++// sound events renamed since (1.13's flattening: block.cloth.step, entity.firework.shoot, record.cat…; the zombified
++// piglin in 1.16; the lead in 1.21.6) and the blocks (1.12's planks, wool, log…). The client names the sounds it plays
++// itself — steps, level events, its own hurt — by today's names: on an older version's map (its own sounds.json,
++// soundsMap.ts) they are that version's names; a block of an older version sounds as its block of today.
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++
++/** [today's name, or prefix (ending with a dot), the older one] by the version that renamed them, newest first */
++const SOUND_RENAMES: Array<[since: string, renames: Array<[string, string]>]> = [
++  ['1.21.6', [['item.lead.untied', 'entity.leash_knot.break'], ['item.lead.tied', 'entity.leash_knot.place']]],
++  ['1.17', [['block.sweet_berry_bush.pick_berries', 'item.sweet_berries.pick_from_bush']]],
++  ['1.16', [['entity.zombified_piglin.', 'entity.zombie_pigman.'], ['entity.parrot.imitate.zombified_piglin', 'entity.parrot.imitate.zombie_pigman']]],
++  ['1.13', [
++    // (names first, then prefixes: entity.magma_cube.death_small before entity.magma_cube.)
++    ['entity.villager.trade', 'entity.villager.trading'],
++    ['entity.zombie.attack_wooden_door', 'entity.zombie.attack_door_wood'],
++    ['entity.zombie.break_wooden_door', 'entity.zombie.break_door_wood'],
++    ['entity.polar_bear.ambient_baby', 'entity.polar_bear.baby_ambient'],
++    ...['death', 'hurt', 'squish'].map(s => [`entity.magma_cube.${s}_small`, `entity.small_magmacube.${s}`] as [string, string]),
++    ...['death', 'hurt', 'jump', 'squish'].map(s => [`entity.slime.${s}_small`, `entity.small_slime.${s}`] as [string, string]),
++    ...([['ender_dragon', 'enderdragon'], ['evoker', 'evocation_illager'], ['illusioner', 'illusion_illager'], ['magma_cube', 'magmacube'], ['vindicator', 'vindication_illager']] as const)
++      .map(([now, old]) => [`entity.parrot.imitate.${now}`, `entity.parrot.imitate.${old}`] as [string, string]),
++    ...(`block.wool:block.cloth block.ender_chest:block.enderchest block.metal_pressure_plate:block.metal_pressureplate
++      block.stone_pressure_plate:block.stone_pressureplate block.wooden_pressure_plate:block.wood_pressureplate
++      block.wooden_button:block.wood_button block.note_block:block.note block.slime_block:block.slime block.lily_pad:block.waterlily
++      entity.armor_stand:entity.armorstand entity.fishing_bobber:entity.bobber entity.ender_dragon:entity.enderdragon
++      entity.dragon_fireball:entity.enderdragon_fireball entity.ender_eye:entity.endereye entity.enderman:entity.endermen
++      entity.ender_pearl:entity.enderpearl entity.evoker_fangs:entity.evocation_fangs entity.evoker:entity.evocation_illager
++      entity.firework_rocket:entity.firework entity.illusioner:entity.illusion_illager entity.iron_golem:entity.irongolem
++      entity.item_frame:entity.itemframe entity.leash_knot:entity.leashknot entity.lightning_bolt:entity.lightning
++      entity.lingering_potion:entity.lingeringpotion entity.magma_cube:entity.magmacube entity.snow_golem:entity.snowman
++      entity.vindicator:entity.vindication_illager entity.zombie_pigman:entity.zombie_pig music_disc:record`)
++      .split(/\s+/).filter(Boolean).map(pair => pair.split(':').map(part => `${part}.`) as [string, string]),
++  ]],
++]
++
++const renamed = (name: string, renames: Array<[string, string]>, back: boolean) => {
++  for (const [now, old] of renames) {
++    const [from, to] = back ? [old, now] : [now, old]
++    if (from.endsWith('.') ? name.startsWith(from) : name === from) return to + name.slice(from.length)
++  }
++  return name
++}
++
++/** A sound event of today as a version before the renames since then named it (a version from that one on: itself) */
++export const olderSoundName = (name: string, version: string) => {
++  const at = versionToNumber(version)
++  for (const [since, renames] of SOUND_RENAMES) {
++    if (at < versionToNumber(since)) name = renamed(name, renames, false)
++  }
++  return name
++}
++
++/** A version's sound event as it is named today (its caption's key is today's) */
++export const currentSoundName = (name: string, version: string) => {
++  const at = versionToNumber(version)
++  for (const [since, renames] of [...SOUND_RENAMES].reverse()) {
++    if (at < versionToNumber(since)) name = renamed(name, renames, true)
++  }
++  return name
++}
++
++// 1.12's blocks that are no block of today, as the flattening named their first state (minecraft-data's legacy.json
++// `<id>:0`; tallgrass, its grass)
++const BLOCKS_BEFORE_1_13 = new Map(`grass:grass_block planks:oak_planks sapling:oak_sapling flowing_water:water flowing_lava:lava
++  log:oak_log log2:acacia_log leaves:oak_leaves leaves2:acacia_leaves noteblock:note_block bed:red_bed golden_rail:powered_rail
++  web:cobweb tallgrass:short_grass deadbush:dead_bush wool:white_wool piston_extension:moving_piston yellow_flower:dandelion
++  red_flower:poppy double_stone_slab:stone_slab double_stone_slab2:red_sandstone_slab stone_slab2:red_sandstone_slab
++  brick_block:bricks mob_spawner:spawner lit_furnace:furnace standing_sign:oak_sign wall_sign:oak_wall_sign wooden_door:oak_door
++  wooden_pressure_plate:oak_pressure_plate lit_redstone_ore:redstone_ore unlit_redstone_torch:redstone_torch snow_layer:snow
++  reeds:sugar_cane fence:oak_fence portal:nether_portal lit_pumpkin:jack_o_lantern unpowered_repeater:repeater
++  powered_repeater:repeater stained_glass:white_stained_glass trapdoor:oak_trapdoor monster_egg:infested_stone
++  stonebrick:stone_bricks melon_block:melon fence_gate:oak_fence_gate waterlily:lily_pad nether_brick:nether_bricks
++  lit_redstone_lamp:redstone_lamp double_wooden_slab:oak_slab wooden_slab:oak_slab wooden_button:oak_button skull:skeleton_skull
++  unpowered_comparator:comparator powered_comparator:comparator quartz_ore:nether_quartz_ore stained_hardened_clay:white_terracotta
++  stained_glass_pane:white_stained_glass_pane slime:slime_block carpet:white_carpet hardened_clay:terracotta double_plant:sunflower
++  standing_banner:white_banner wall_banner:white_wall_banner daylight_detector_inverted:daylight_detector
++  purpur_double_slab:purpur_slab end_bricks:end_stone_bricks grass_path:dirt_path magma:magma_block
++  red_nether_brick:red_nether_bricks concrete:white_concrete concrete_powder:white_concrete_powder`
++  .split(/\s+/).filter(Boolean).map(pair => pair.split(':') as [string, string]))
++
++/**
++ * The block state id of a level event's data (2001, a block broken): before 1.13 the block's id + its metadata << 12
++ * (Block.getStateId), where the client's state ids are id << 4 | metadata
++ */
++export const levelEventStateId = (data: number, version: string) => (versionToNumber(version) < versionToNumber('1.13') ? ((data & 0xf_ff) << 4) | ((data >> 12) & 15) : data)
++
++/** [old name, today's, the version that renamed it] of the blocks renamed since the flattening */
++const BLOCK_RENAMES: Array<[string, string, string]> = [['grass_path', 'dirt_path', '1.17'], ['grass', 'short_grass', '1.20.3'], ['chain', 'iron_chain', '1.21.9']]
++
++/** A block of a version as today's game names it (its sound type's): the same name but for the blocks renamed since */
++export const currentBlockName = (name: string, version: string) => {
++  const at = versionToNumber(version)
++  if (at < versionToNumber('1.13')) return BLOCKS_BEFORE_1_13.get(name) ?? name
++  return BLOCK_RENAMES.find(([old, , since]) => old === name && at < versionToNumber(since))?.[1] ?? name
++}
+diff --git a/src/sounds/soundsMap.test.ts b/src/sounds/soundsMap.test.ts
+index c734f20..4ee0511 100644
+--- a/src/sounds/soundsMap.test.ts
++++ b/src/sounds/soundsMap.test.ts
+@@ -181,4 +181,19 @@ describe('SoundMap.blockSound', () => {
+     expect(older.blockSound('iron_block', 'step')?.key).toBe('block.metal.step')
+     expect(older.blockSound('sculk', 'step')?.key).toBe('block.stone.step')
+   })
++
++  it('plays today\'s names and blocks on 1.12.2\'s own map (sounds.js\' 1.12) as 1.12 named them (olderVersions.ts)', async () => {
++    const old = new SoundMap({
++      allSoundsMap: { '1.12': { '19;block.cloth.step': '1;step/cloth1;1;16', '86;block.wood.step': '1;step/wood1;1;16', '199;entity.enderdragon.growl': '1;mob/enderdragon/growl1;1;16', '535;record.cat': '1;records/cat;1;16', '400;entity.zombie_pig.angry': '1;mob/zombiepig/zpigangry1;1;16' } },
++      soundsLegacyMap: {},
++      soundsMeta: { format: 'ogg', baseUrl: '/sounds/pack/' },
++      subtitles: { 'block.wool.step': 'block.generic.footsteps' }
++    }, '1.12.2')
++    expect(old.blockSound('carpet', 'step')?.key).toBe('block.cloth.step')
++    expect(old.blockSound('planks', 'step')?.key).toBe('block.wood.step')
++    expect((await old.getSoundUrl('entity.ender_dragon.growl'))?.url).toBe('/sounds/pack/minecraft/sounds/mob/enderdragon/growl1.ogg')
++    expect(old.hasSound('music_disc.cat') && old.hasSound('entity.zombified_piglin.angry')).toBe(true)
++    // (a 1.12 server's name: its caption today's)
++    expect(old.subtitleOf('block.cloth.step')?.key).toBe('subtitles.block.generic.footsteps')
++  })
+ })
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index c2be52f..74ca22f 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -9,6 +9,7 @@ import { parseSoundMapVariant, type SoundEntry } from './soundMapFormat'
+ import { getEmbeddedSoundUrl } from './embeddedSounds'
+ import { blockSoundType, NO_SOUND, type BlockSoundCategory } from './blockSounds'
+ import { pickVariant, type SoundRandom, unseededSoundRandom } from './soundRandom'
++import { currentBlockName, currentSoundName, olderSoundName } from './olderVersions'
+ 
+ interface SoundMeta {
+   format: string
+@@ -210,9 +211,9 @@ export class SoundMap {
+     if (this.activeResourcePackSoundsJson && soundKey in this.activeResourcePackSoundsJson) {
+       const rpSound = this.activeResourcePackSoundsJson[soundKey]
+       // (Orthros) an entry that names no file a pack can hold — an address, no resource location — is none, as the game
+-      // drops it: the event's other entries; none left, nothing when it replaces the game's event, else the game's
+-      // (an entry drawn by its weight, as the game's: a file's own, an event's the total of that event's — the pack's, else
+-      // the game's)
++      // drops it: the event's other entries; none left, nothing when it replaces the game's event, else the game's. An
++      // entry drawn by its weight, as the game's: a file's own, an event's the total of that event's — the pack's, else
++      // the game's
+       const entriesOf = (event: ResourcePackSound | undefined) => {
+         const listed = event?.sounds
+         return (Array.isArray(listed) ? listed : [])
+@@ -225,7 +226,8 @@ export class SoundMap {
+       const eventWeight = (name: string, nesting = 0): number => {
+         const key = soundKeyOf(name)
+         const pack = this.activeResourcePackSoundsJson?.[key]
+-        if (!pack) return (this.soundsPerName[key] ?? []).reduce((sum, v) => sum + v.weight, 0)
++        // (the game's: this version's map's, under its name there — eventName)
++        if (!pack) return (this.soundsPerName[this.eventName(key)] ?? []).reduce((sum, v) => sum + v.weight, 0)
+         // (an event it names in turn weighs that one's total, as far as the sound itself is followed)
+         return nesting >= 8 ? 0 : entriesOf(pack).reduce((sum, entry) => sum + (entry.type === 'event' ? eventWeight(entry.name, nesting + 1) : fileWeight(entry)), 0)
+       }
+@@ -267,7 +269,7 @@ export class SoundMap {
+     }
+ 
+     // Fall back to vanilla sounds if no resource pack sound found
+-    const sounds = this.soundsPerName[soundKey]
++    const sounds = this.soundsPerName[this.eventName(soundKey)]
+     if (!sounds?.length) return undefined
+ 
+     // (WeighedSoundEvents.getSound: by the variants' weights — an event it names drawn first as one —; none weighs: silent)
+@@ -302,9 +304,19 @@ export class SoundMap {
+       this.soundData.soundsMeta.format
+   }
+ 
++  /**
++   * (Orthros) The event of this version's map a sound event of today plays: itself, else the name the version had for it
++   * (olderVersions.ts: on 1.12, block.cloth.step for block.wool.step)
++   */
++  private eventName (soundKey: string): string {
++    if (this.soundsPerName[soundKey] || !this.mapVersion) return soundKey
++    const older = olderSoundName(soundKey, this.mapVersion)
++    return this.soundsPerName[older] ? older : soundKey
++  }
++
+   /** whether this version's map has a sound event (with files to play) */
+   hasSound (soundName: string): boolean {
+-    return !!this.soundsPerName[soundKeyOf(soundName)]?.length
++    return !!this.soundsPerName[this.eventName(soundKeyOf(soundName))]?.length
+   }
+ 
+   /** the sound events of this version's map */
+@@ -315,7 +327,7 @@ export class SoundMap {
+   /** The addresses of every file a sound event may play (what a preload fetches); none for an inline sound pack */
+   getSoundFileUrls (soundName: string): string[] {
+     if (!this.soundData.soundsMeta.baseUrl) return []
+-    return [...new Set((this.soundsPerName[soundKeyOf(soundName)] ?? []).map(s => this.getFileUrl(s.file)))]
++    return [...new Set((this.soundsPerName[this.eventName(soundKeyOf(soundName))] ?? []).map(s => this.getFileUrl(s.file)))]
+   }
+ 
+   /**
+@@ -326,16 +338,18 @@ export class SoundMap {
+    */
+   subtitleOf (soundName: string): { key: string, attenuationDistance: number } | undefined {
+     const soundKey = soundKeyOf(soundName)
+-    const own = this.soundsPerName[soundKey]
++    const own = this.soundsPerName[this.eventName(soundKey)]
+     const pack = this.activeResourcePackSoundsJson?.[soundKey]
+     if (pack && (pack.replace || !own?.length)) {
+       const first = pack.sounds?.[0]
+       if (!first || !pack.subtitle) return undefined
+       return { key: pack.subtitle, attenuationDistance: (typeof first === 'string' ? undefined : first.attenuation_distance) ?? DEFAULT_ATTENUATION_DISTANCE }
+     }
+-    const subtitle = this.soundData.subtitles?.[soundKey]
++    // (an older version's name of an event — a 1.12 server's block.cloth.step —: the caption of the event today)
++    const current = this.mapVersion ? currentSoundName(soundKey, this.mapVersion) : soundKey
++    const subtitle = this.soundData.subtitles?.[current]
+     if (subtitle === undefined || !own?.length) return undefined
+-    return { key: `subtitles.${subtitle || soundKey}`, attenuationDistance: own[0].attenuationDistance }
++    return { key: `subtitles.${subtitle || current}`, attenuationDistance: own[0].attenuationDistance }
+   }
+ 
+   /** The oldest version folder at or above this version that has the file (the files a version had that newer ones changed or dropped) */
+@@ -356,14 +370,17 @@ export class SoundMap {
+    * whose map lacks the event (an older one) gets the event its old alias names, else the older group's, else stone's.
+    */
+   blockSound (blockName: string, category: BlockSoundCategory, properties?: Record<string, unknown>): { key: string, volume: number, pitch: number } | undefined {
++    // (an older version's block as today's: 1.12's planks, oak_planks; its event as the version names it, eventName)
++    blockName = currentBlockName(blockName, this.version)
+     const type = blockSoundType(blockName, properties)
+     const key = type?.[category]
+     if (key === NO_SOUND) return undefined
+     const volume = type?.volume ?? 1
+     const pitch = type?.pitch ?? 1
+-    if (key && this.soundsPerName[key]) return { key, volume, pitch }
+-    const older = key && !blockSoundAliases[blockName] ? olderSoundGroups[key.split('.')[1]] : undefined
+-    if (older && this.soundsPerName[`block.${older}.${category}`]) return { key: `block.${older}.${category}`, volume, pitch }
++    if (key && this.soundsPerName[this.eventName(key)]) return { key: this.eventName(key), volume, pitch }
++    const older = key ? olderSoundGroups[key.split('.')[1]] : undefined
++    const olderKey = older && this.eventName(`block.${older}.${category}`)
++    if (olderKey && this.soundsPerName[olderKey]) return { key: olderKey, volume, pitch }
+     return { key: this.getBlockSound(blockName, category, `block.stone.${category}`), volume, pitch }
+   }
+ 
+@@ -413,6 +430,16 @@ const olderSoundGroups: Record<string, string> = {
+   mud: 'gravel',
+   moss: 'grass',
+   moss_carpet: 'wool',
++  // (their own groups came with 1.16 to 1.20.5; before, the game's sound types of these blocks)
++  sponge: 'grass',
++  wet_sponge: 'grass',
++  spawner: 'metal',
++  crop: 'grass',
++  nether_wart: 'grass',
++  soul_sand: 'sand',
++  vine: 'grass',
++  big_dripleaf: 'grass',
++  wart_block: 'wood',
+ }
+ 
+ // Block name mappings for sound effects

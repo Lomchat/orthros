@@ -5,8 +5,13 @@
 // browser context, in French) finds the world in Multiplayer ("Monde en réseau local") and joins it; both see each other,
 // the guest in creative from its login on (its world shown before its first chunks have all come: the mode read then),
 // with the name they chose; the world is not saved to the guest's servers list or its history (its client storage,
-// localStorage or cookies: SAVED false). The requests either page made outside the site are listed (EXTERNAL: none
-// expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
+// localStorage or cookies: SAVED false); the world sends each player the chunks of their own render distance past the
+// first ones (VIEW: Space Squid's view of each — the client information of their configuration phase, the host's own
+// kept from its login, its in-memory connection made before the world's modules listen — equal to the render distance
+// each chose, the host 3 and the guest 4 — a software-rendered browser's default, 2, is the world's view-distance —,
+// and the guest's chunks, more than the first square of the world's). The requests either page made outside the site
+// are listed (EXTERNAL: none expected — no p2p.mcraft.fun, no dns.google). Screenshots in
+// /tmp/orthros-scratch/minecraft-check-lan/.
 // The site's guests must reach the version (a dev server, or the machine's own loopback port of a server with libraries).
 //   tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url http://127.0.0.1:8386
 import fs from 'node:fs';
@@ -25,7 +30,7 @@ const external = new Map(), errors = [];
 const t0 = Date.now(), step = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)} s] ${m}`);
 try {
   /** A player on the page: its name chosen, Play — the client's frame. */
-  const open = async (who, locale) => {
+  const open = async (who, locale, renderDistance) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale, reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.on('request', (r) => { const u = new URL(r.url()); if (['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) && u.host !== new URL(base).host) external.set(u.origin, r.url()); });
@@ -35,14 +40,21 @@ try {
     await page.waitForSelector('#mcName');
     await page.fill('#mcName', who);
     await page.click('#play');
-    for (let i = 0; i < 120; i++) { const frame = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (frame) return { page, frame }; await page.waitForTimeout(500); }
+    for (let i = 0; i < 120; i++) {
+      const frame = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url()));
+      if (!frame) { await page.waitForTimeout(500); continue; }
+      // (its render distance, before it joins: the client information its connection sends)
+      await frame.waitForFunction(() => !!window.options, null, { timeout: 90000 });
+      await frame.evaluate((n) => { window.options.renderDistance = n; }, renderDistance);
+      return { page, frame };
+    }
     throw new Error('no client frame');
   };
   // (in the world: its player there and the game loaded — the client hides the top screen once its loading ends)
   const spawned = (p) => p.page.waitForFunction(() => { const w = document.getElementById('game')?.contentWindow; return !!w?.bot?.entity?.position && !!w.miscUiState?.gameLoaded; }, null, { timeout: 180000 });
   const run = Math.random().toString(36).slice(2, 6), hostName = `LanHost${run}`, guestName = `LanGuest${run}`;
 
-  const host = await open(hostName, 'en-US');
+  const host = await open(hostName, 'en-US', 3);
   await host.frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
   // (the game's Create New World — at once, as the game opens it when there is no world —: World, World Type until
   // Superflat; a release before 0073 had the client's own screen, its World Type cycling to flat)
@@ -77,7 +89,7 @@ try {
   step(`CHAT "${line}"`);
   await host.page.screenshot({ path: `${out}/2-host-chat.png` });
 
-  const guest = await open(guestName, 'fr-FR');
+  const guest = await open(guestName, 'fr-FR', 4);
   await guest.frame.locator('[data-test-id="servers-screen-button"]').click({ timeout: 90000 });
   const row = guest.frame.locator('.server-row', { hasText: `${hostName} - ` }).first();
   await row.waitFor({ timeout: 30000 });
@@ -98,6 +110,24 @@ try {
     if (g.players.includes(hostName) && h.players.includes(guestName)) break;
   }
   console.log('GUEST', JSON.stringify(g), 'HOST', JSON.stringify(h));
+  // (the host's world sends each player the rest of their render distance after the first chunks: up to 30 s)
+  const views = () => host.page.evaluate(() => {
+    const server = document.getElementById('game').contentWindow.localServer;
+    const first = (2 * (server?.options?.['view-distance'] ?? 8) + 1) ** 2;
+    return { first, players: (server?.players ?? []).map((p) => ({ name: p.username, view: p.view, chunks: Object.keys(p.loadedChunks ?? {}).length })) };
+  });
+  let view;
+  for (let i = 0; i < 30; i++) {
+    view = await views();
+    const guestView = view.players.find((p) => p.name === guestName);
+    if (guestView && guestView.chunks > view.first) break;
+    await guest.page.waitForTimeout(1000);
+  }
+  const hostView = view.players.find((p) => p.name === hostName);
+  const guestView = view.players.find((p) => p.name === guestName);
+  const viewOk = view.players.length === 2 && hostView?.view === 3 && guestView?.view === 4
+    && guestView.chunks > view.first;
+  console.log('VIEW', JSON.stringify(view));
   // (the game saves no LAN world — its code lasts one session —: not in the client's servers list nor its history, in
   // its localStorage or its cookies; any other entry naming the world is listed)
   const naming = await guest.frame.evaluate((needle) => [
@@ -109,7 +139,7 @@ try {
   await guest.page.screenshot({ path: `${out}/4-guest-joined.png` });
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  const ok = !!code && g.mode === 'creative' && shownMode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && external.size === 0;
+  const ok = !!code && g.mode === 'creative' && shownMode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && viewOk && external.size === 0;
   console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
 } catch (e) {
   console.log(`RESULT fail: ${e.message}`);

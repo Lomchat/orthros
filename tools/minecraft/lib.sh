@@ -78,23 +78,29 @@ for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerBuildF
 }
 
 # The game's entity models the renderer's patch draws (lock.json entityModels) in <tree>/generated/vanillaModels.json,
-# which the client's bundler and renderer-workers.mjs put in place of the renderer's src/three/entity/vanillaModels.json:
+# and its keyframe animations in <tree>/generated/vanillaAnimations.json, which the client's bundler and
+# renderer-workers.mjs put in place of the renderer's src/three/entity/vanillaModels.json and vanillaAnimations.json:
 # read from the locked client jar by entity-models.mjs on this machine (Java 25; the jar, its version JSON and its
-# libraries fetched from Mojang's servers once, each checked by its SHA-1, and the output kept, in the builds' cache),
-# checked by its SHA-256 — nothing read from Mojang's jar is in Git.
+# libraries fetched from Mojang's servers once, each checked by its SHA-1, and the outputs kept, in the builds' cache),
+# each checked by its SHA-256 — nothing read from Mojang's jar is in Git.
 mc_entity_models() { # <tree>
   _mc_out=$1/$(mc_lock entityModels.output.file); _mc_want=$(mc_lock entityModels.output.sha256)
+  _mc_aout=$1/$(mc_lock entityModels.animations.file); _mc_awant=$(mc_lock entityModels.animations.sha256)
   _mc_c=$base/cache/mc-models/vanillaModels-$_mc_want.json
-  if [ ! -f "$_mc_c" ] || [ "$(mc_sha "$_mc_c")" != "$_mc_want" ]; then
+  _mc_ac=$base/cache/mc-models/vanillaAnimations-$_mc_awant.json
+  if [ ! -f "$_mc_c" ] || [ "$(mc_sha "$_mc_c")" != "$_mc_want" ] || [ ! -f "$_mc_ac" ] || [ "$(mc_sha "$_mc_ac")" != "$_mc_awant" ]; then
     mkdir -p "$(dirname "$_mc_c")"
-    node "$root/tools/minecraft/entity-models.mjs" --version "$(mc_lock entityModels.version)" --out "$_mc_c.part" ||
+    node "$root/tools/minecraft/entity-models.mjs" --version "$(mc_lock entityModels.version)" --out "$_mc_c.part" --animations-out "$_mc_ac.part" ||
       { echo "the entity models could not be read from the game's client jar (tools/minecraft/entity-models.mjs)" >&2; return 1; }
     [ "$(mc_sha "$_mc_c.part")" = "$_mc_want" ] ||
       { echo "entity-models.mjs wrote $(mc_sha "$_mc_c.part"), lock.json entityModels.output says $_mc_want" >&2; return 1; }
-    command mv -f "$_mc_c.part" "$_mc_c"
+    [ "$(mc_sha "$_mc_ac.part")" = "$_mc_awant" ] ||
+      { echo "entity-models.mjs wrote animations $(mc_sha "$_mc_ac.part"), lock.json entityModels.animations says $_mc_awant" >&2; return 1; }
+    command mv -f "$_mc_c.part" "$_mc_c"; command mv -f "$_mc_ac.part" "$_mc_ac"
   fi
-  mkdir -p "$(dirname "$_mc_out")"; command cp -f --remove-destination "$_mc_c" "$_mc_out"
-  echo "entity models: $(mc_lock entityModels.output.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
+  mkdir -p "$(dirname "$_mc_out")" "$(dirname "$_mc_aout")"
+  command cp -f --remove-destination "$_mc_c" "$_mc_out"; command cp -f --remove-destination "$_mc_ac" "$_mc_aout"
+  echo "entity models: $(mc_lock entityModels.output.file) and $(mc_lock entityModels.animations.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
 }
 
 # The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2, 26.3) in
@@ -143,11 +149,17 @@ mc_container() { # <tree> <step>...
 }
 
 # What a build must have made: the page, its sound map (with the sound pack's version, its files on this site), the
-# renderer's worker bundles.
+# renderer's worker bundles; and single player's server (Space Squid, its `createMCServer`) out of the scripts the page
+# loads first — a chunk of its own, loaded when single player opens (the client's src/localServerLoader.ts): ~0.33 MB on
+# the wire before the title screen, 4 s of an 85 KB/s link, that a static import of it would silently put back.
 mc_check_dist() { # <dist>
   for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
     [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
   done
   grep -qF "\"sounds/$(mc_lock sounds.id)/\"" "$1/sounds.js" && grep -qF "\"$(mc_lock sounds.version)\":{" "$1/sounds.js" ||
     { echo "$1/sounds.js is not the sound map of the sound pack (tools/minecraft/sounds.mjs map)" >&2; return 1; }
+  for _mc_f in $(grep -o '<script[^>]* src="[^"]*"' "$1/index.html" | sed 's/.* src="//; s/"$//; s/^\.\///' | grep '^static/js/'); do
+    ! grep -qF createMCServer "$1/$_mc_f" ||
+      { echo "$1/$_mc_f, loaded with the page, holds single player's server: it belongs in its chunk (localServerLoader.ts)" >&2; return 1; }
+  done
 }

@@ -1,0 +1,1728 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 4551042..b5fbecf 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -37,7 +37,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..3967ceb2f3f213875349760bfcb835d30a957e1b 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..b102aa6a9703ba842fc14983f3b8bf1df4d212f1 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -71,7 +71,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..3967ceb2f3f213875349760bfcb835d3
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -105,13 +119,21 @@ export const defaultWorldRendererConfig = {
++@@ -105,13 +119,22 @@ export const defaultWorldRendererConfig = {
+    /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
+    cloudHeight: 192,
+    renderEntities: true,
+@@ -79,7 +79,9 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..3967ceb2f3f213875349760bfcb835d3
+ +  entityShadows: true,
+    extraBlockRenderers: true,
+    foreground: true,
+-   fov: 75,
++-  fov: 75,
+++  /** (Orthros) the game's default Field of View until the player's option comes (Options.fov: 70) */
+++  fov: 70,
+    volume: 1,
+ +  /** each sound source's own volume, 0-1 (the game's mixer; a positional sound tagged with its source: ThreeJsSound) */
+ +  soundCategoryVolumes: {} as Record<string, number>,
+@@ -11544,7 +11546,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a4838e684e1b 100644
++index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa05597c1839dc 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -11654,7 +11656,21 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -202,6 +271,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -151,6 +220,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++ /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
++ export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
++ 
+++/**
+++ * (Orthros) The game's ticking the entities follow (Entities.setTickState): the client's tick length in ms (vanilla's
+++ * Minecraft.getTickTargetMillis: 50, more at a slower server tick rate), the level frozen (TickRateManager.runsNormally
+++ * false: /tick freeze, not while it steps) and the game paused (Minecraft.isPaused).
+++ */
+++export type EntityTickState = { msPerTick: number; frozen: boolean; paused: boolean }
+++
++ /**
++  * Draws a small speaker glyph centered at the origin of the current transform.
++  * `size` is the glyph's bounding box (both width and height).
++@@ -202,6 +278,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -11664,7 +11680,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +281,7 @@ function getUsernameTexture(
++@@ -209,6 +288,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -11672,7 +11688,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +290,12 @@ function getUsernameTexture(
++@@ -217,10 +297,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -11688,7 +11704,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +311,7 @@ function getUsernameTexture(
++@@ -236,7 +318,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -11697,7 +11713,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +340,45 @@ function getUsernameTexture(
++@@ -265,17 +347,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -11746,7 +11762,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +422,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +429,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -11798,7 +11814,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +506,13 @@ function getEntityMesh(
++@@ -362,24 +513,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -11830,7 +11846,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +525,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +532,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -11862,7 +11878,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +560,26 @@ export class Entities {
++@@ -402,10 +567,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -11887,10 +11903,61 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +  private pickupCopies = 0
+ +  /** (Orthros) the items whose model changes while shown (a compass, a clock…), resolved again each tick */
+ +  readonly liveItems = new LiveItems(this)
+++  /**
+++   * (Orthros) The game's ticking as the client has it (setTickState: vanilla's TickRateManager and Minecraft.isPaused): the
+++   * entities animate at the client's tick rate (msPerTick: Minecraft.getTickTargetMillis, 50 at 20 a second), and not at
+++   * all while frozen (/tick freeze: isEntityFrozen) or while the game is paused (single player's pause menu: no tick).
+++   */
+++  readonly tickState: EntityTickState = { msPerTick: 50, frozen: false, paused: false }
+++
+++  setTickState(state: Partial<EntityTickState>) {
+++    Object.assign(this.tickState, state)
+++  }
+++
+++  /**
+++   * TickRateManager.isEntityFrozen: while the level is frozen, an entity that is not a player and carries none (the local
+++   * player's vehicle among them, its passengers' too) neither moves nor animates; every one while the game is paused.
+++   */
+++  isEntityFrozen(entity: SceneEntity, isPlayerEntity = false): boolean {
+++    if (this.tickState.paused) return true
+++    if (!this.tickState.frozen || isPlayerEntity) return false
+++    const original = (entity.userData._latest ?? entity.originalEntity) as any
+++    if (original?.type === 'player' || original?.name === 'player' || entity.userData.renderHints?.localVehicle) return false
+++    const carriesPlayer = (e: any, depth = 0): boolean =>
+++      depth < 8 && (e?.passengers ?? []).some((p: any) => p?.type === 'player' || carriesPlayer(p, depth + 1))
+++    return !carriesPlayer(original)
+++  }
+++
+++  /** How fast an entity animates this frame: 1 at 20 ticks a second, slower at a slower tick rate, 0 frozen. */
+++  tickScale(entity: SceneEntity, isPlayerEntity = false): number {
+++    return this.isEntityFrozen(entity, isPlayerEntity) ? 0 : 50 / Math.max(50, this.tickState.msPerTick)
+++  }
+++
+++  /** The particles' and the level's pace (ParticleEngine.tick runs while the level runs normally and the game is not paused). */
+++  get levelTickScale(): number {
+++    return this.tickState.paused || this.tickState.frozen ? 0 : 50 / Math.max(50, this.tickState.msPerTick)
+++  }
+++
+++  /** the frame's time (performance.now() as render() began): what the entities' clocks read during a frame */
+++  private frameNow: number | undefined
+++
+++  /** An entity's own clock (ms, like performance.now()): it stops while the entity does not tick, goes slower at a slower rate. */
+++  entityNow(userData: Record<string, any>): number {
+++    return (this.frameNow ?? performance.now()) - (userData._tickLostMs ?? 0)
+++  }
+++
+++  /** A frozen entity's move and turn stay where they are (no interpolation step), and go on once it ticks again. */
+++  private holdTweens(entity: SceneEntity, hold: boolean) {
+++    for (const t of [entity.userData._posTween, entity.userData._rotTween] as Array<TWEEN.Tween<any> | undefined>) {
+++      if (!t) continue
+++      if (hold && t.isPlaying() && !t.isPaused()) t.pause()
+++      else if (!hold && t.isPaused()) t.resume()
+++    }
+++  }
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +631,25 @@ export class Entities {
++@@ -457,9 +689,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -11917,7 +11984,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +667,57 @@ export class Entities {
++@@ -477,15 +725,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -11976,7 +12043,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +737,46 @@ export class Entities {
++@@ -505,20 +795,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -12032,7 +12099,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,7 +819,11 @@ export class Entities {
++@@ -561,10 +877,16 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -12043,9 +12110,29 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +      return
+ +    }
+  
+-     this.clock.update(performance.now())
+-     const dt = Math.min(this.clock.getDelta(), 1 / 30)
+-@@ -585,8 +847,13 @@ export class Entities {
++-    this.clock.update(performance.now())
++-    const dt = Math.min(this.clock.getDelta(), 1 / 30)
+++    this.frameNow = performance.now()
+++    this.clock.update(this.frameNow)
+++    const wallDt = this.clock.getDelta()
+++    const frameDt = Math.min(wallDt, 1 / 30)
++     const botPos = this.worldRenderer.viewerChunkPosition
++     const VISIBLE_DISTANCE = 10 * 10
++ 
++@@ -572,6 +894,12 @@ export class Entities {
++       if (!entity) continue
++ 
++       const isPlayerEntity = entityIdRaw === 'player_entity'
+++      // (Orthros) its animations at the game's pace (tickScale): the time it does not tick is kept off its clock (entityNow)
+++      const scale = this.tickScale(entity, isPlayerEntity)
+++      const dt = frameDt * scale
+++      if (scale !== 1) entity.userData._tickLostMs = (entity.userData._tickLostMs ?? 0) + wallDt * 1000 * (1 - scale)
+++      entity.userData._tickScale = scale
+++      this.holdTweens(entity, scale === 0)
++ 
++       if (isPlayerEntity) {
++         const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
++@@ -585,8 +913,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -12059,7 +12146,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +866,6 @@ export class Entities {
++@@ -599,7 +932,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -12067,13 +12154,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +886,14 @@ export class Entities {
++@@ -620,7 +952,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+ -      if (!isPlayerEntity && playerObject) {
+ +      if (!isPlayerEntity) this.animateSpecialEntity(entity, legAnimation ? (limbAnimation ??= updateHorseHeadAnimationFrame(legAnimation, dt)) : undefined, dt)
+-+      if (entity.userData.mobLookState) animateMobLook(entity, (performance.now() - (entity.userData.mobLookSince ??= performance.now())) / 50)
+++      if (entity.userData.mobLookState) animateMobLook(entity, (this.entityNow(entity.userData) - (entity.userData.mobLookSince ??= this.entityNow(entity.userData))) / 50)
+ +      if (!isPlayerEntity) this.animateMobRig(entity, legAnimation ? (limbAnimation ??= updateHorseHeadAnimationFrame(legAnimation, dt)) : undefined)
+ +      this.applyRootPose(entity, isPlayerEntity)
+ +      poseWings(entity)
+@@ -12083,10 +12170,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -665,7 +938,269 @@ export class Entities {
++@@ -664,8 +1003,270 @@ export class Entities {
++     this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+-     this.updateBoatPaddleAnimations(dt)
++-    this.updateBoatPaddleAnimations(dt)
+++    this.updateBoatPaddleAnimations(this.tickState.paused ? 0 : frameDt * 50 / Math.max(50, this.tickState.msPerTick))
+ +    this.animatePickups()
+ +    this.liveItems.tick()
+      this.applyEntityLights()
+@@ -12167,7 +12256,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +  private animateSpecialEntity(entity: SceneEntity, walk: { limbSwing: number; limbSwingAmount: number } | undefined, dt: number) {
+ +    const vanilla = entity.userData.vanillaEntity as VanillaEntity | undefined
+ +    if (!vanilla && !entity.userData._displayOrientation && !entity.userData._spinning && !entity.userData._crystalBeamTarget) return
+-+    const ageTicks = (performance.now() - (entity.userData.vanillaSince ?? 0)) / 50
+++    const ageTicks = (this.entityNow(entity.userData) - (entity.userData.vanillaSince ?? 0)) / 50
+ +    const mesh = entity.children.find(c => c.name === 'mesh')
+ +    if (vanilla && entity.visible !== false) {
+ +      const paddles = mesh?.userData.boatPaddleAnimation as BoatPaddleAnimationState | undefined
+@@ -12206,7 +12295,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +    const anim = entity.playerObject?.animation as any
+ +    if (!anim?.javaState) return
+ +    const ud = entity.userData
+-+    const ageTicks = (performance.now() - (ud._since ?? 0)) / 50
+++    const ageTicks = (this.entityNow(ud) - (ud._since ?? 0)) / 50
+ +    if (isLocal) {
+ +      const state = this.worldRenderer.playerStateReactive
+ +      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -12244,7 +12333,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +    const ud = entity.userData
+ +    const living = ud._living
+ +    rig.animate({
+-+      ageTicks: (performance.now() - (ud._since ?? 0)) / 50,
+++      ageTicks: (this.entityNow(ud) - (ud._since ?? 0)) / 50,
+ +      walkPos: walk?.limbSwing ?? 0,
+ +      walkSpeed: walk?.limbSwingAmount ?? 0,
+ +      headYRot: ud._headYRot ?? 0,
+@@ -12265,7 +12354,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +    const name = isLocal ? 'player' : (entity['realName'] ?? entity.originalEntity?.name)
+ +    // (a mob standing as made, nothing to pose: most of them, most of the time)
+ +    const living = ud._living
+-+    const now = performance.now()
+++    const now = this.entityNow(ud)
+ +    // (the game's red overlay: hurt — its 10 ticks of hurtTime — or dying)
+ +    const red = ud._dyingSince !== undefined || (ud._hurtUntil !== undefined && now < ud._hurtUntil)
+ +    if (!entity.playerObject && !red && !ud._tint && name !== 'creeper' && living?.pose !== POSE.SLEEPING && !(living?.living & 0x04)) {
+@@ -12353,7 +12442,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1236,40 @@ export class Entities {
++@@ -701,41 +1302,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -12421,7 +12510,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1287,8 @@ export class Entities {
++@@ -753,7 +1353,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -12431,7 +12520,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      })
+    }
+  
+-@@ -771,72 +1306,12 @@ export class Entities {
++@@ -771,72 +1372,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -12509,7 +12598,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1338,8 @@ export class Entities {
++@@ -863,13 +1404,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -12525,7 +12614,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1359,8 @@ export class Entities {
++@@ -889,7 +1425,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -12535,7 +12624,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1404,7 @@ export class Entities {
++@@ -933,9 +1470,7 @@ export class Entities {
+        return
+      }
+  
+@@ -12546,7 +12635,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1422,12 @@ export class Entities {
++@@ -953,8 +1488,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -12561,7 +12650,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1464,23 @@ export class Entities {
++@@ -991,13 +1530,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -12587,7 +12676,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1523,24 @@ export class Entities {
++@@ -1040,14 +1589,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -12614,7 +12703,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1558,14 @@ export class Entities {
++@@ -1065,14 +1624,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -12632,7 +12721,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+        return
+      }
+  
+-@@ -1091,11 +1584,28 @@ export class Entities {
++@@ -1091,11 +1650,28 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -12665,7 +12754,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1120,7 +1630,21 @@ export class Entities {
++@@ -1120,7 +1696,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -12688,7 +12777,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1660,22 @@ export class Entities {
++@@ -1136,14 +1726,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -12713,7 +12802,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      }
+  
+      // Render proper 3D model for items
+-@@ -1163,9 +1695,17 @@ export class Entities {
++@@ -1163,9 +1761,17 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -12732,7 +12821,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1713,48 @@ export class Entities {
++@@ -1173,17 +1779,48 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -12784,7 +12873,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +1766,8 @@ export class Entities {
++@@ -1195,7 +1832,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -12794,7 +12883,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1775,12 @@ export class Entities {
++@@ -1203,6 +1841,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -12807,7 +12896,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1816,14 @@ export class Entities {
++@@ -1238,8 +1882,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -12824,7 +12913,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1843,9 @@ export class Entities {
++@@ -1259,7 +1909,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -12835,7 +12924,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,53 +1878,54 @@ export class Entities {
++@@ -1280,7 +1932,7 @@ export class Entities {
++               mesh.onBeforeRender = () => {
++                 itemTimer.update(performance.now())
++                 const delta = itemTimer.getDelta()
++-                mesh!.rotation.y += delta
+++                mesh!.rotation.y += delta * (group.userData._tickScale ?? 1)
++               }
++             }
++ 
++@@ -1292,53 +1944,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -12912,7 +13010,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1936,35 @@ export class Entities {
++@@ -1349,16 +2002,36 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -12922,6 +13020,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +        // (the game's model animates itself, from the same walk state: render())
+ +        e.userData.vanillaEntity = vanilla
+ +        e.userData.vanillaSince = vanilla.since
+++        vanilla.clock = () => this.entityNow(e.userData)
+ +        e.userData[LEG_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+ +      }
+ +      // (the game's model animations of a mob's own model: mobAnimation.ts; a player's walk from its moves)
+@@ -12949,7 +13048,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1975,24 @@ export class Entities {
++@@ -1369,24 +2042,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -12986,7 +13085,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +2009,7 @@ export class Entities {
++@@ -1403,6 +2076,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -12994,7 +13093,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2098,9 @@ export class Entities {
++@@ -1491,7 +2165,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -13005,7 +13104,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2109,7 @@ export class Entities {
++@@ -1500,9 +2176,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -13016,7 +13115,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2123,8 @@ export class Entities {
++@@ -1516,8 +2190,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -13027,7 +13126,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,26 +2132,32 @@ export class Entities {
++@@ -1525,26 +2199,32 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -13073,7 +13172,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2173,162 @@ export class Entities {
++@@ -1560,6 +2240,162 @@ export class Entities {
+      }
+    }
+  
+@@ -13236,7 +13335,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2374,37 @@ export class Entities {
++@@ -1605,12 +2441,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -13274,7 +13373,41 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2515,67 @@ export class Entities {
++@@ -1620,7 +2481,8 @@ export class Entities {
++         const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
++         e.position.set(worldPos.x, worldPos.y, worldPos.z)
++       } else {
++-        const ANIMATION_DURATION = getEntityTweenDurationMs(entity, justAdded)
+++        // (Orthros: over the game's ticks — longer at a slower tick rate —, held while the entity is frozen: holdTweens)
+++        const ANIMATION_DURATION = getEntityTweenDurationMs(entity, justAdded) * Math.max(50, this.tickState.msPerTick) / 50
++         // Initialize tween target from current world position
++         const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
++         if (!e.userData._tweenTarget) {
++@@ -1635,13 +2497,14 @@ export class Entities {
++             e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
++           })
++           .start()
+++        if (ANIMATION_DURATION > 0 && this.isEntityFrozen(e)) e.userData._posTween.pause()
++       }
++       const horseAnimation = (e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? e.userData[LEG_ANIMATION_USER_DATA_KEY]) as HorseHeadAnimationState | undefined
++       if (!headRotationOnly && horseAnimation && Number.isFinite(entity.position.x) && Number.isFinite(entity.position.z)) {
++         setHorseHeadAnimationPosition(horseAnimation, entity.position)
++       }
++     }
++-    const rotationTweenDuration = getEntityRotationTweenDurationMs(entity, justAdded)
+++    const rotationTweenDuration = getEntityRotationTweenDurationMs(entity, justAdded) * Math.max(50, this.tickState.msPerTick) / 50
++     /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
++     let targetYaw: number | undefined
++     if (e.playerObject && overrides?.rotation?.head) {
++@@ -1663,6 +2526,7 @@ export class Entities {
++         e.rotation.y = currentYaw + dy
++       } else {
++         e.userData._rotTween = new TWEEN.Tween(e.rotation).to({ y: currentYaw + dy }, rotationTweenDuration).start()
+++        if (this.isEntityFrozen(e)) e.userData._rotTween.pause()
++       }
++     }
++ 
++@@ -1721,29 +2585,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -13353,7 +13486,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2583,425 @@ export class Entities {
++@@ -1751,12 +2653,425 @@ export class Entities {
+      })
+    }
+  
+@@ -13392,7 +13525,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +        }
+ +        hasCustomName = name !== undefined && name !== null && name !== ''
+ +      }
+-     }
+++    }
+ +    e.userData._hasCustomName = hasCustomName
+ +    const component = name === undefined || name === null || name === '' ? undefined : teamFormattedName(entity.team, name)
+ +    const scoreText = isPlayer ? (entity as { belowNameDisplay?: unknown }).belowNameDisplay : undefined
+@@ -13531,7 +13664,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +      spin,
+ +      baseY,
+ +      bobOffs: previous?.bobOffs ?? Math.random() * Math.PI * 2,
+-+      since: previous?.since ?? performance.now(),
+++      since: previous?.since ?? this.entityNow(e.userData),
+ +      key,
+ +      cleanup: object.cleanup
+ +    }
+@@ -13609,7 +13742,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +        faceFlames(e, cameraYaw)
+ +      }
+ +      const look = e.userData._itemLook as ItemLook | undefined
+-+      if (look && e.visible) animateItemLook(look, now)
+++      if (look && e.visible) animateItemLook(look, this.entityNow(e.userData))
+ +      const shadow = e.userData._shadow as { radius: number; strength: number } | undefined
+ +      if (shadow && shadow.radius > 0 && e.visible) {
+ +        const world = wr.sceneOrigin.getWorldPosition(e)
+@@ -13704,7 +13837,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +        continue
+ +      }
+ +      involved.push(e)
+-+    }
++     }
+ +    if (involved.length === 0) {
+ +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+ +      return
+@@ -13784,7 +13917,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3011,8 @@ export class Entities {
++@@ -1766,7 +3081,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -13794,7 +13927,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3022,11 @@ export class Entities {
++@@ -1776,10 +3092,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -13808,7 +13941,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,19 +3042,21 @@ export class Entities {
++@@ -1795,19 +3112,21 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -13838,7 +13971,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3071,58 @@ export class Entities {
++@@ -1822,11 +3141,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -13899,7 +14032,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3210,16 @@ export class Entities {
++@@ -1914,33 +3280,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -13938,11 +14071,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+ +    const local = this.playerEntity && String(this.playerEntity.originalEntity?.id) === String(entityId) ? this.playerEntity : undefined
+ +    const entity = this.entities[entityId] ?? local
+ +    if (!entity) return
+-+    entity.userData._hurtUntil = performance.now() + HURT_OVERLAY_MS
+++    entity.userData._hurtUntil = this.entityNow(entity.userData) + HURT_OVERLAY_MS
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,27 +3267,107 @@ export class Entities {
++@@ -1988,27 +3337,107 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -14063,7 +14196,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a483
+    }
+  }
+  
+-@@ -2058,103 +3417,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3487,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -22071,10 +22204,10 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
+ +}
+ diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..8fde741b6dbd4381849fd6b165a4fc3a9a76e13d
++index 0000000000000000000000000000000000000000..e2f9810bf9de1c74cefbb1e1f183f3c5dbcfbdc2
+ --- /dev/null
+ +++ b/src/three/entity/vanillaEntities.ts
+-@@ -0,0 +1,417 @@
++@@ -0,0 +1,421 @@
+ +//@ts-nocheck
+ +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
+ +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
+@@ -22406,6 +22539,10 @@ index 0000000000000000000000000000000000000000..8fde741b6dbd4381849fd6b165a4fc3a
+ +  readonly model: VanillaModel
+ +  /** When it was made (performance.now()): its ticks are counted from there (entities.ts vanillaSince). */
+ +  readonly since = performance.now()
+++  /** (Orthros) Its entity's clock, once it is in the scene (entities.ts entityNow: stopped while it does not tick — /tick
+++   * freeze, the paused game —, slower at a slower tick rate), so that its events and metadata start its animations on the
+++   * same clock as its frames play them; performance.now() otherwise. */
+++  clock?: () => number
+ +  /** Its client entity's keyframe animation states (keyframeAnimations.ts). */
+ +  readonly animations = new EntityAnimations()
+ +  private metaKey?: string
+@@ -22454,7 +22591,7 @@ index 0000000000000000000000000000000000000000..8fde741b6dbd4381849fd6b165a4fc3a
+ +  }
+ +
+ +  /** Ticks since it was made, with the frame's fraction (the game's tickCount and partial tick). */
+-+  ageTicks(now = performance.now()) {
+++  ageTicks(now = this.clock?.() ?? performance.now()) {
+ +    return (now - this.since) / 50
+ +  }
+ +
+@@ -23480,7 +23617,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3bfc8a0602fe5cd59ddb9b8402f9de3211f89c42 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb4049305d052812 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
+@@ -23492,15 +23629,17 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3bfc8a0602fe5cd59ddb9b8402f9de32
+  import { DocumentRenderer, isWebWorker, ThreeRendererMainData } from './documentRenderer'
+  import { MenuBackgroundRenderer } from './menuBackground'
+  import type { MenuBackgroundOptions } from './menuBackground/types'
+-@@ -36,6 +38,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -36,6 +38,9 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+      getBlockInfo: worldRenderer.getBlockInfo.bind(worldRenderer),
+      playEntityAnimation: worldRenderer.entities.playAnimation.bind(worldRenderer.entities),
+      damageEntity: worldRenderer.entities.handleDamageEvent.bind(worldRenderer.entities),
+++    // (Orthros) the game's ticking the entities and particles follow: /tick rate, /tick freeze, the pause (EntityTickState)
+++    setTickState: worldRenderer.entities.setTickState.bind(worldRenderer.entities),
+ +    pickUpEntity: worldRenderer.entities.pickUpEntity.bind(worldRenderer.entities),
+      updatePlayerSkin: worldRenderer.entities.updatePlayerSkin.bind(worldRenderer.entities),
+      setPlayerVoiceState: worldRenderer.entities.setPlayerVoiceState.bind(worldRenderer.entities),
+      applyTemporaryPlayerSkinOverride: worldRenderer.entities.applyTemporaryPlayerSkinOverride.bind(worldRenderer.entities),
+-@@ -59,6 +62,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -59,6 +64,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+        delete worldRenderer.sectionsOffsetsAnimations[id]
+      },
+      shakeFromDamage: worldRenderer.cameraShake.shakeFromDamage.bind(worldRenderer.cameraShake),
+@@ -23508,7 +23647,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3bfc8a0602fe5cd59ddb9b8402f9de32
+      onPageInteraction: worldRenderer.media.onPageInteraction.bind(worldRenderer.media),
+      downloadMesherLog: worldRenderer.downloadMesherLog.bind(worldRenderer),
+      // Fireworks methods
+-@@ -74,18 +78,61 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -74,18 +80,61 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+      setSkyboxImage: worldRenderer.skyboxRenderer.setSkyboxImage.bind(worldRenderer.skyboxRenderer),
+      // Rain methods
+      setRain: worldRenderer.setRain.bind(worldRenderer),
+@@ -23570,7 +23709,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3bfc8a0602fe5cd59ddb9b8402f9de32
+      async loadGeometryExport(exportData: any) {
+        // Import dynamically to avoid circular dependencies
+        const { applyWorldGeometryExport } = await import('./worldGeometryExport')
+-@@ -336,6 +383,10 @@ export const createGraphicsBackendBase = () => {
++@@ -336,6 +385,10 @@ export const createGraphicsBackendBase = () => {
+      if (worldRenderer) {
+        worldRenderer.destroy()
+        worldRenderer = null
+@@ -25843,10 +25982,10 @@ index 0000000000000000000000000000000000000000..1c3862ed171ccecc179ad0b59f5eeffe
+ +})
+ diff --git a/src/three/modules/particles.ts b/src/three/modules/particles.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..3f71f05d35aaad43edb4fd89912e2f837fe4c7d1
++index 0000000000000000000000000000000000000000..b1ba61a0700deef1b7362b5f3fc9d383400bec03
+ --- /dev/null
+ +++ b/src/three/modules/particles.ts
+-@@ -0,0 +1,3250 @@
++@@ -0,0 +1,3253 @@
+ +//@ts-nocheck
+ +/**
+ + * The game's particle engine (net.minecraft.client.particle in Java Edition 26.1): every particle type the server or the
+@@ -28637,6 +28776,8 @@ index 0000000000000000000000000000000000000000..3f71f05d35aaad43edb4fd89912e2f83
+ +  }
+ +
+ +  add(p: Particle) {
+++    // (Orthros) while the level is frozen no tick takes them in: at most as many wait as can be shown
+++    if (this.toAdd.length >= MAX_PARTICLES) return
+ +    if (p.limit) {
+ +      const n = this.limits[p.limit] ?? 0
+ +      if (n >= (LIMITS[p.limit] ?? Infinity)) return
+@@ -29036,7 +29177,8 @@ index 0000000000000000000000000000000000000000..3f71f05d35aaad43edb4fd89912e2f83
+ +    // (the time that passed, not the frame's delta, which the renderer holds to 0.1 s: under 10 frames a second the
+ +    // particles would age slower than the game's ticks make them — the blocks' 20 a second —, more of them alive the
+ +    // slower the frames; as the game's timer, up to 10 ticks a frame)
+-+    this.accumulator += this.lastRender ? Math.max(0, start - this.lastRender) / 1000 : deltaTime
+++    // (Orthros) at the game's pace: none while the level is frozen or the game paused, slower at a slower tick rate
+++    this.accumulator += (this.lastRender ? Math.max(0, start - this.lastRender) / 1000 : deltaTime) * (this.worldRenderer.entities?.levelTickScale ?? 1)
+ +    this.lastRender = start
+ +    let ticks = 0
+ +    while (this.accumulator >= TICK && ticks < 10) {
+diff --git a/src/animateTick.ts b/src/animateTick.ts
+index cdab75f..043cbb0 100644
+--- a/src/animateTick.ts
++++ b/src/animateTick.ts
+@@ -4,6 +4,7 @@
+ // (particles/ambient.ts) and their sounds (sounds/blockAmbientSounds.ts) —, so the world is read once for both and a
+ // block's particles and sounds come from the same draw, as in the game. Blocks of chunks not loaded are not drawn.
+ // window.animateTick.stats: its cost, milliseconds of main thread per tick (the listeners' work included).
++import { gameTicks } from './gameClock'
+ 
+ /** a drawn block: its position and its state id */
+ export type AnimateTickListener = (x: number, y: number, z: number, stateId: number) => void
+@@ -31,7 +32,8 @@ const columnTicks = new Int32Array(GRID * GRID).fill(-1)
+ const local = { x: 0, y: 0, z: 0 }
+ 
+ const tick = () => {
+-  if (!listeners.length) return
++  // (Minecraft.tick: animateTick only while the level runs normally — not frozen by /tick freeze: gameClock.ts)
++  if (!listeners.length || !gameTicks.runsNormally) return
+   const position = bot?.entity?.position
+   if (!position) return
+   const start = performance.now()
+diff --git a/src/chatDisplay.ts b/src/chatDisplay.ts
+index 84fa2e7..be78cc5 100644
+--- a/src/chatDisplay.ts
++++ b/src/chatDisplay.ts
+@@ -15,6 +15,7 @@ import { lastConnectOptions } from './appStatus'
+ import { gameText } from './gameLanguage'
+ import { currentServerWorld } from './orthrosWorlds'
+ import { showNotification } from './react/NotificationProvider'
++import { gameTicks, unpausedClock } from './gameClock'
+ 
+ /** where a chat line comes from (vanilla's GuiMessageSource) */
+ export type ChatSource = 'player' | 'systemServer' | 'systemClient'
+@@ -138,7 +139,8 @@ type Queued = { accept: () => boolean, signature?: string }
+ 
+ /**
+  * Chat Delay (vanilla's ChatListener): players' messages wait in a queue, one shown every Chat Delay seconds after the
+- * last one shown; none waits once it is back to 0. Server messages are never delayed.
++ * last one shown; none waits once it is back to 0. Server messages are never delayed. The queue stands still while the
++ * game is paused (its time: gameClock.ts unpausedClock).
+  */
+ export class ChatDelayQueue {
+   private queue: Queued[] = []
+@@ -158,13 +160,13 @@ export class ChatDelayQueue {
+       this.changed()
+       return
+     }
+-    if (accept()) this.previous = Date.now()
++    if (accept()) this.previous = unpausedClock.now()
+   }
+ 
+   /** the next waiting message, now (a click on the queue's line) */
+   next () {
+     const next = this.queue.shift()
+-    if (next?.accept()) this.previous = Date.now()
++    if (next?.accept()) this.previous = unpausedClock.now()
+     this.changed()
+   }
+ 
+@@ -184,15 +186,16 @@ export class ChatDelayQueue {
+ 
+   // (each game tick)
+   private readonly tick = () => {
++    if (gameTicks.paused) return
+     if (this.delay === 0) {
+       const waiting = this.queue
+       this.queue = []
+       for (const queued of waiting) queued.accept()
+       this.previous = 0
+-    } else if (Date.now() >= this.previous + this.delay) {
++    } else if (unpausedClock.now() >= this.previous + this.delay) {
+       while (this.queue.length) {
+         if (this.queue.shift()!.accept()) {
+-          this.previous = Date.now()
++          this.previous = unpausedClock.now()
+           break
+         }
+       }
+diff --git a/src/gameClock.ts b/src/gameClock.ts
+new file mode 100644
+index 0000000..15ad7e2
+--- /dev/null
++++ b/src/gameClock.ts
+@@ -0,0 +1,185 @@
++// (Orthros) The game's clock on the client as vanilla's (26.x) keeps it, in one place for all that follows it:
++// - the level's TickRateManager (ClientLevel.tickRateManager: set_ticking_state, step_tick): the server's tick rate, the
++//   level frozen (/tick freeze), the ticks it steps (/tick step), and whether it runs normally, worked out at each client
++//   tick (TickRateManager.tick) — not frozen, or stepping;
++// - Minecraft.isPaused: paused where the game can pause — this browser's world or a private world, not open to LAN — while
++//   its pause menu is open (its options screens too) or the game is paused without it (F3 + Esc). This browser's world
++//   stops then (singleplayerPause.ts: the local server, the player's physics); a private world is frozen by Orthros (its
++//   server's tick freeze: set_ticking_state) and its player keeps ticking there, as the server counts;
++// - the client's tick (Minecraft.getTickTargetMillis: 50 ms, the server's tick when it runs normally and is slower — a
++//   faster rate leaves it at 50, a frozen level too) and the clocks that run with it, in ms (50 a tick at 20 per second):
++//   · clientClock: the interface's ticks (Gui.tick → Hud.tick: titles, the action bar, the chat lines' fade and deletion,
++//     the held item's name), stopped while the game is paused;
++//   · playerClock: the local player's ticks (its effects' countdown and blend), stopped only while this browser's world
++//     is paused;
++//   · unpausedClock: wall time less the pauses (ChatListener: Chat Delay);
++//   the player's physics tick (mineflayer's physicsIntervalMs), and the renderer's entities and particles
++//   (Entities.setTickState: frozen entities hold still, all animate at the client's tick rate).
++import { proxy, subscribe } from 'valtio'
++import { activeModalStack, miscUiState } from './globalState'
++import { currentServerWorld } from './orthrosWorlds'
++
++const TICK_MS = 50
++
++/** The client's TickRateManager and Minecraft.isPaused (read-only outside this module). */
++export const gameTicks = proxy({
++  /** the server's ticks per second (TickRateManager.tickrate: at least 1) */
++  tickRate: 20,
++  /** /tick freeze */
++  frozen: false,
++  /** the ticks a frozen level still runs (/tick step) */
++  frozenTicksToRun: 0,
++  /** TickRateManager.runsNormally: not frozen, or stepping */
++  runsNormally: true,
++  /** Minecraft.isPaused (this browser's world or a private world) */
++  paused: false,
++  /** this browser's world is stopped (its local server paused) */
++  worldPaused: false,
++})
++
++/** Minecraft.getTickTargetMillis(50): the client's tick, in ms. */
++export const tickTargetMillis = () => (gameTicks.runsNormally ? Math.max(TICK_MS, 1000 / gameTicks.tickRate) : TICK_MS)
++
++/**
++ * A clock running at a rate of wall time (Date.now(): 1 as fast, 0 stopped), in ms; its value at a past wall time kept
++ * (the last rate changes), so a moment noted in wall time (a chat line's timestamp) is read on it.
++ */
++export class GameClock {
++  private readonly segments: Array<{ wall: number, value: number, rate: number }>
++  private readonly listeners = new Set<() => void>()
++
++  constructor (wall = Date.now()) {
++    this.segments = [{ wall, value: wall, rate: 1 }]
++  }
++
++  get rate () {
++    return this.segments.at(-1)!.rate
++  }
++
++  /** the clock's value at a wall time (Date.now()) */
++  at (wall: number) {
++    let i = this.segments.length - 1
++    while (i > 0 && this.segments[i].wall > wall) i--
++    const s = this.segments[i]
++    return s.value + (wall - s.wall) * s.rate
++  }
++
++  now () {
++    return this.at(Date.now())
++  }
++
++  /** wall ms until the clock reaches `value` at its rate now (Infinity while it is stopped) */
++  wallUntil (value: number) {
++    const left = value - this.now()
++    if (left <= 0) return 0
++    return this.rate > 0 ? left / this.rate : Number.POSITIVE_INFINITY
++  }
++
++  setRate (rate: number, wall = Date.now()) {
++    if (rate === this.rate) return
++    this.segments.push({ wall, value: this.at(wall), rate })
++    if (this.segments.length > 64) this.segments.shift()
++    for (const listener of this.listeners) listener()
++  }
++
++  /** `listener` at each change of its rate; returns the unsubscribe */
++  onRate (listener: () => void) {
++    this.listeners.add(listener)
++    return () => {
++      this.listeners.delete(listener)
++    }
++  }
++}
++
++export const clientClock = new GameClock()
++export const playerClock = new GameClock()
++export const unpausedClock = new GameClock()
++
++/** An animation of the interface (Web Animations, its time in ms of 50 a tick) run on clientClock: held while paused. */
++export const followClientClock = (animation: Animation) => {
++  const follow = () => {
++    animation.playbackRate = clientClock.rate
++  }
++  follow()
++  return clientClock.onRate(follow)
++}
++
++/** TickRateManager.isEntityFrozen: the level does not run normally, and the entity is no player and carries none. */
++export const isEntityFrozen = (entity: { type?: string, passengers?: any[] } | undefined) => {
++  if (gameTicks.runsNormally || !entity || entity.type === 'player') return false
++  const carriesPlayer = (e: any, depth = 0): boolean => depth < 8 && (e?.passengers ?? []).some((p: any) => p?.type === 'player' || carriesPlayer(p, depth + 1))
++  return !carriesPlayer(entity)
++}
++
++/** The game's menus that pause it where it can pause (not open to LAN): its pause menu, F3 + Esc. */
++export const gamePauseWanted = () => !miscUiState.wanOpened && !miscUiState.wanOpening &&
++  activeModalStack.some(m => m.reactType === 'pause-screen' || m.reactType === 'paused-without-menu')
++
++// the clocks, the player's physics and the renderer follow the state (the page's appViewer: not imported, this module is
++// read by the interface's own modules)
++const appViewer = () => (globalThis as any).appViewer as typeof import('./appViewer').appViewer | undefined
++let pushed = ''
++const pushToRenderer = (always = false) => {
++  const state = { msPerTick: tickTargetMillis(), frozen: !gameTicks.runsNormally, paused: gameTicks.worldPaused }
++  const key = JSON.stringify(state)
++  if (!always && key === pushed) return
++  pushed = key
++  const methods = appViewer()?.backend?.backendMethods as { setTickState?: (state: object) => void } | undefined
++  methods?.setTickState?.(state)
++}
++// (each world shown has a renderer of its own: it gets the state once ready)
++let rendererReady: Promise<void> | undefined
++const watchRenderer = () => {
++  const worldReady = appViewer()?.worldReady
++  if (!worldReady || worldReady === rendererReady) return
++  rendererReady = worldReady
++  void worldReady.then(() => {
++    if (rendererReady === worldReady) pushToRenderer(true)
++  })
++}
++const applyTicks = () => {
++  const tick = tickTargetMillis()
++  const wall = Date.now()
++  clientClock.setRate(gameTicks.paused ? 0 : TICK_MS / tick, wall)
++  playerClock.setRate(gameTicks.worldPaused ? 0 : TICK_MS / tick, wall)
++  unpausedClock.setRate(gameTicks.paused ? 0 : 1, wall)
++  const physics = (globalThis as any).bot?.physics as { physicsIntervalMs?: number } | undefined
++  if (physics?.physicsIntervalMs !== undefined && physics.physicsIntervalMs !== tick) physics.physicsIntervalMs = tick
++  pushToRenderer()
++}
++subscribe(gameTicks, applyTicks)
++
++const updatePause = () => {
++  const ownWorld = miscUiState.singleplayer || (miscUiState.gameLoaded && !!currentServerWorld())
++  const paused = ownWorld && gamePauseWanted()
++  const worldPaused = paused && miscUiState.singleplayer
++  if (gameTicks.paused !== paused) gameTicks.paused = paused
++  if (gameTicks.worldPaused !== worldPaused) gameTicks.worldPaused = worldPaused
++}
++subscribe(activeModalStack, updatePause)
++subscribe(miscUiState, updatePause)
++
++customEvents.on('mineflayerBotCreated', () => {
++  Object.assign(gameTicks, { tickRate: 20, frozen: false, frozenTicksToRun: 0, runsNormally: true })
++  updatePause()
++  const client = bot._client as any
++  // (ClientPacketListener.handleTickingState / handleTickingStep; minecraft-data's fields are snake_case)
++  client.on('set_ticking_state', (packet: { tick_rate: number, is_frozen: boolean }) => {
++    gameTicks.tickRate = Math.max(1, Number(packet.tick_rate) || gameTicks.tickRate)
++    gameTicks.frozen = !!packet.is_frozen
++    gameTicks.runsNormally = !gameTicks.frozen || gameTicks.frozenTicksToRun > 0
++  })
++  client.on('step_tick', (packet: { tick_steps: number }) => {
++    gameTicks.frozenTicksToRun = Math.max(0, Number(packet.tick_steps) || 0)
++    gameTicks.runsNormally = !gameTicks.frozen || gameTicks.frozenTicksToRun > 0
++  })
++  // (Minecraft.tick: TickRateManager.tick each client tick the game is not paused; a new world's renderer gets the state)
++  bot.on('physicsTickBegin', () => {
++    watchRenderer()
++    if (gameTicks.paused) return
++    const runsNormally = !gameTicks.frozen || gameTicks.frozenTicksToRun > 0
++    if (gameTicks.runsNormally !== runsNormally) gameTicks.runsNormally = runsNormally
++    if (gameTicks.frozenTicksToRun > 0) gameTicks.frozenTicksToRun--
++  })
++  watchRenderer()
++})
+diff --git a/src/mineflayer/playerEffects.ts b/src/mineflayer/playerEffects.ts
+index 4b8756f..5ad021f 100644
+--- a/src/mineflayer/playerEffects.ts
++++ b/src/mineflayer/playerEffects.ts
+@@ -4,15 +4,18 @@
+ // Kept from the server's packets from the bot's creation on (entity_effect with its flags: ambient — a beacon's or a
+ // conduit's —, show icon; remove_entity_effect), cleared at each login and respawn packet as the game makes a new player
+ // then (the server sends again those it keeps), counted down tick by tick between the server's updates as the game's
+-// client does (at the local player's tick rate: the server's when it is slower than 20 per second; a frozen game does
+-// not stop the player's ticks). What the HUD (IndicatorEffects: Hud.extractEffects) and the inventory
+-// (inventory/InventoryEffects: EffectsInInventory) need of them is here, as 26.x does it: their order
+-// (MobEffectInstance.compareTo), the icon's blink in the last 10 s, the duration's text (MobEffectUtil.formatDuration)
+-// and the name with its level, in the player's language.
++// client does, on the local player's ticks (gameClock.ts playerClock: the server's rate when it is slower than 20 per
++// second; a frozen game does not stop the player's ticks, this browser's world paused does). What the HUD
++// (IndicatorEffects: Hud.extractEffects) and the inventory (inventory/InventoryEffects: EffectsInInventory) need of them
++// is here, as 26.x does it: their order (MobEffectInstance.compareTo), the icon's blink in the last 10 s, the duration's
++// text (MobEffectUtil.formatDuration) and the name with its level, in the player's language.
+ import { proxy } from 'valtio'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { gameText } from '../gameLanguageState'
+ import { images } from '../react/effectsImages'
++import { gameTicks, playerClock, tickTargetMillis } from '../gameClock'
++
++const TICK_MS = 50
+ 
+ export type EffectType = {
+   id: number,
+@@ -21,7 +24,7 @@ export type EffectType = {
+   image: string | null,
+   /** the amplifier (0: level I) */
+   level: number,
+-  /** the ticks it had left when received (-1: infinite), and when (Date.now()) */
++  /** the ticks it had left when received (-1: infinite), and when (on gameClock.ts playerClock) */
+   duration: number,
+   initialTime: number,
+   ambient: boolean,
+@@ -36,15 +39,6 @@ export const effectsState = proxy({
+   shownByScreen: false,
+ })
+ 
+-/** The server's tick rate and whether its game is frozen (set_ticking_state: the client level's TickRateManager). */
+-export const effectsClock = { tickRate: 20, frozen: false }
+-
+-/**
+- * Ticks per second the player's effects count down at: the local player's (Minecraft.getTickTargetMillis: the server's
+- * rate when it runs normally, at most 20; 20 when frozen, as TickRateManager.isEntityFrozen never freezes a player).
+- */
+-const countdownRate = () => (effectsClock.frozen ? 20 : Math.min(20, effectsClock.tickRate))
+-
+ /** MobEffect.getColor (26.x), the last key of their order. */
+ const EFFECT_COLORS: Record<string, number> = {
+   speed: 0x33_EB_FF, slowness: 0x8B_AF_E0, haste: 0xD9_C0_43, mining_fatigue: 0x4A_42_17, strength: 0xFF_C7_00,
+@@ -64,33 +58,10 @@ const gameName = (dataName: string) => {
+   return name === 'bad_luck' ? 'unluck' : name === 'good_luck' ? 'luck' : name
+ }
+ 
+-/** Ticks left at `now` (-1: infinite). */
++/** Ticks left at `now` (Date.now(); -1: infinite): the player's ticks since it was received (playerClock, 50 ms a tick). */
+ export const remainingTicks = (effect: EffectType, now = Date.now()) => {
+   if (effect.duration < 0) return -1
+-  return Math.max(0, effect.duration - Math.floor((now - effect.initialTime) * countdownRate() / 1000))
+-}
+-
+-/** The server's new tick rate: the ticks each running effect counted at the old rate kept (its countdown starts from now). */
+-const setClock = (tickRate: number, frozen: boolean, now = Date.now()) => {
+-  const before = countdownRate()
+-  const after = frozen ? 20 : Math.min(20, tickRate)
+-  if (after !== before) {
+-    for (const effect of effectsState.effects) {
+-      if (effect.duration < 0) continue
+-      const elapsed = (now - effect.initialTime) * before / 1000
+-      const ticks = Math.floor(elapsed)
+-      if (ticks >= effect.duration) {
+-        effect.duration = 0
+-        effect.initialTime = now
+-        continue
+-      }
+-      effect.duration -= ticks
+-      // (the part of a tick already gone, at the new rate)
+-      effect.initialTime = now - (elapsed - ticks) * 1000 / after
+-    }
+-  }
+-  effectsClock.tickRate = tickRate
+-  effectsClock.frozen = frozen
++  return Math.max(0, effect.duration - Math.floor((playerClock.at(now) - effect.initialTime) / TICK_MS))
+ }
+ 
+ /** MobEffectInstance.compareTo at `now` (natural order; the HUD draws them in reverse, from the right). */
+@@ -117,7 +88,7 @@ export const iconAlpha = (effect: EffectType, now = Date.now()) => {
+ 
+ /** When the HUD next changes (ms from `now`): a tick while an icon blinks, else when the next one starts to; Infinity. */
+ export const nextIconChange = (effects: readonly EffectType[], now = Date.now()) => {
+-  const msPerTick = 1000 / countdownRate()
++  const msPerTick = tickTargetMillis()
+   let wait = Number.POSITIVE_INFINITY
+   for (const effect of effects) {
+     if (effect.ambient || !effect.showIcon) continue
+@@ -134,7 +105,7 @@ export const effectDuration = (effect: EffectType, now = Date.now()) => {
+   const ticks = remainingTicks(effect, now)
+   if (ticks < 0) return gameText('effect.duration.infinite', '∞')
+   // (StringUtil.formatTickDuration, at the server's tick rate: TickRateManager.tickrate)
+-  const seconds = Math.floor(ticks / effectsClock.tickRate)
++  const seconds = Math.floor(ticks / gameTicks.tickRate)
+   const hours = Math.floor(seconds / 3600)
+   const mmss = `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
+   return hours > 0 ? `${pad(hours)}:${mmss}` : mmss
+@@ -163,7 +134,7 @@ const fromPacket = (packet: any): EffectType | null => {
+     image: images[name] ?? null,
+     level: packet.amplifier,
+     duration: packet.duration,
+-    initialTime: Date.now(),
++    initialTime: playerClock.now(),
+     ambient: Boolean(bits & 1),
+     showIcon: typeof raw !== 'number' || !iconBit || Boolean(bits & 4),
+     beneficial: data.type === 'good',
+@@ -219,7 +190,6 @@ const BLEND_DURATIONS: Record<string, { in: number, out: number, advance: number
+ }
+ /** update_mob_effect's flags: FLAG_BLEND */
+ const EFFECT_FLAG_BLEND = 8
+-const TICK_MS = 50
+ /** more ticks than any blend lasts (Nausea's 150 in) */
+ const MAX_BLEND_TICKS = 200
+ 
+@@ -287,12 +257,13 @@ export function playerEffects (): PlayerEffects {
+       effect.blend += Math.min(step, Math.max(-step, (out ? 0 : 1) - effect.blend))
+     }
+   }
+-  // (a clock of its own, not the physics tick: that one stops while the player rides a vehicle it does not steer, or is
+-  // dead. It catches up with the time a busy or hidden page made its timer late, as the game's client ticks do.)
+-  let last = performance.now()
++  // (on the player's ticks — gameClock.ts playerClock —, not the physics tick: that one stops while the player rides a
++  // vehicle it does not steer, or is dead. It catches up with the time a busy or hidden page made its timer late, as the
++  // game's client ticks do.)
++  let last = playerClock.now()
+   let late = 0
+   const interval = setInterval(() => {
+-    const now = performance.now()
++    const now = playerClock.now()
+     late += now - last
+     last = now
+     const due = Math.floor(late / TICK_MS)
+@@ -313,8 +284,6 @@ export function playerEffects (): PlayerEffects {
+ 
+ customEvents.on('mineflayerBotCreated', () => {
+   effectsState.effects.splice(0)
+-  effectsClock.tickRate = 20
+-  effectsClock.frozen = false
+   const owner = bot
+   const client = bot._client as any
+   client.on('entity_effect', (packet: any) => {
+@@ -351,8 +320,4 @@ customEvents.on('mineflayerBotCreated', () => {
+   }
+   client.on('respawn', newPlayer)
+   client.on('login', newPlayer)
+-  // (ClientPacketListener.handleTickingState; minecraft-data's fields are snake_case)
+-  client.on('set_ticking_state', (packet: { tick_rate: number, is_frozen: boolean }) => {
+-    setClock(packet.tick_rate > 0 ? packet.tick_rate : effectsClock.tickRate, Boolean(packet.is_frozen))
+-  })
+ })
+diff --git a/src/mineflayer/plugins/packetsPatcher.ts b/src/mineflayer/plugins/packetsPatcher.ts
+index 5e93ef6..732868b 100644
+--- a/src/mineflayer/plugins/packetsPatcher.ts
++++ b/src/mineflayer/plugins/packetsPatcher.ts
+@@ -41,7 +41,8 @@ const botInit = () => {
+     //   }
+     // }
+     if (name === 'settings') {
+-      data['viewDistance'] = Math.max(data['viewDistance'], 3)
++      // (Orthros: the game's smallest render distance, 2 — Options.renderDistance —, as the game sends it)
++      data['viewDistance'] = Math.max(data['viewDistance'], 2)
+     }
+     return clientWrite(name, data)
+   }
+diff --git a/src/mineflayer/plugins/serverState.ts b/src/mineflayer/plugins/serverState.ts
+index 047fffb..4541383 100644
+--- a/src/mineflayer/plugins/serverState.ts
++++ b/src/mineflayer/plugins/serverState.ts
+@@ -3,17 +3,14 @@
+  * - the server's view distance (login, update_view_distance): the render distance drawn is at most it (utils.ts
+  *   getEffectiveRenderDistance), as vanilla's Options.getEffectiveRenderDistance;
+  * - face_player (`/tp … facing`, `/rotate`…): the player turns to the point or entity, as LocalPlayer.lookAt;
+- * - chunk_biomes (`/fillbiome`): the columns' biomes replaced, and the columns drawn again with them;
+- * - set_ticking_state / step_tick (`/tick rate`, `/tick freeze`, `/tick step`): the player ticks at the server's rate when it is
+- *   slower than 20 per second, as Minecraft.getTickTargetMillis (a frozen world, or a faster rate, leaves the player at 20).
++ * - chunk_biomes (`/fillbiome`): the columns' biomes replaced, and the columns drawn again with them.
++ * (set_ticking_state / step_tick — `/tick rate`, `/tick freeze`, `/tick step` —: gameClock.ts, the player's tick included.)
+  */
+ import { SmartBuffer } from 'smart-buffer'
+ import { Vec3 } from 'vec3'
+ import { appViewer } from '../../appViewer'
+ import { applyServerViewDistance } from '../../utils'
+ 
+-const TICK_MS = 50
+-
+ /** Vanilla's yaw and pitch from `from` to `to`, in mineflayer's radians (Entity.lookAt). */
+ export const lookAngles = (from: Vec3, to: Vec3) => {
+   const delta = to.minus(from)
+@@ -68,28 +65,4 @@ export default () => {
+       appViewer.worldView?.queueLightRemesh(x * 16, z * 16)
+     }
+   })
+-
+-  // ---- the server's tick rate (it sends both packets when the player joins)
+-  let tickRate = 20
+-  let frozen = false
+-  let stepTicks = 0
+-  const applyTickRate = () => {
+-    const physics = bot.physics as { physicsIntervalMs?: number } | undefined
+-    if (!physics || physics.physicsIntervalMs === undefined) return
+-    const runsNormally = !frozen || stepTicks > 0
+-    const ms = runsNormally && tickRate > 0 ? Math.max(TICK_MS, 1000 / tickRate) : TICK_MS
+-    if (physics.physicsIntervalMs !== ms) physics.physicsIntervalMs = ms
+-  }
+-  bot._client.on('set_ticking_state' as any, ({ tick_rate, is_frozen }: { tick_rate: number, is_frozen: boolean }) => {
+-    tickRate = tick_rate
+-    frozen = is_frozen
+-    applyTickRate()
+-  })
+-  bot._client.on('step_tick' as any, ({ tick_steps }: { tick_steps: number }) => {
+-    stepTicks = tick_steps
+-    applyTickRate()
+-  })
+-  bot.on('physicsTick', () => {
+-    if (stepTicks > 0 && --stepTicks === 0) applyTickRate()
+-  })
+ }
+diff --git a/src/mineflayer/useItemSession.integration.test.ts b/src/mineflayer/useItemSession.integration.test.ts
+index 80e400d..f15cb89 100644
+--- a/src/mineflayer/useItemSession.integration.test.ts
++++ b/src/mineflayer/useItemSession.integration.test.ts
+@@ -11,9 +11,16 @@ import type { PlayerStateControllerMain as PlayerStateController } from './playe
+ import { buildUseEffectBoundaries, getCrossedUseEffectBoundaries } from './useItemEffects'
+ import { shouldSlowWhileUsing } from './movementWhileUsing'
+ 
+-vi.mock('../globalState', () => ({
+-  gameAdditionalState: { isFlying: false, isSneaking: false },
+-}))
++// (playerState.ts reads the light map's inputs, whose player effects count on gameClock.ts' clocks: its modules stood in for)
++vi.mock('../globalState', async () => {
++  const { proxy } = await import('valtio')
++  return {
++    gameAdditionalState: { isFlying: false, isSneaking: false },
++    miscUiState: proxy({ flyingSquid: false }),
++    activeModalStack: proxy([]),
++  }
++})
++vi.mock('../orthrosWorlds', () => ({ currentServerWorld: () => undefined }))
+ vi.mock('../optionsStorage', () => ({
+   options: { fov: 70 },
+ }))
+diff --git a/src/mineflayer/weather.test.ts b/src/mineflayer/weather.test.ts
+index 960cfd2..c0d1d77 100644
+--- a/src/mineflayer/weather.test.ts
++++ b/src/mineflayer/weather.test.ts
+@@ -7,7 +7,12 @@ vi.hoisted(() => {
+   g.customEvents = new EventEmitter()
+   g.window = { addEventListener () {} }
+ })
+-vi.mock('../globalState', () => ({ miscUiState: { flyingSquid: false } }))
++// (lightmapInputs.ts reads the player's effects, counted on gameClock.ts' clocks: its modules stood in for)
++vi.mock('../globalState', async () => {
++  const { proxy } = await import('valtio')
++  return { miscUiState: proxy({ flyingSquid: false }), activeModalStack: proxy([]) }
++})
++vi.mock('../orthrosWorlds', () => ({ currentServerWorld: () => undefined }))
+ vi.mock('../optionsStorage', () => ({ options: { weatherRadius: 10 } }))
+ 
+ // What a regression would break: the rain falling through roofs (the server's MOTION_BLOCKING heightmap read wrong), and
+diff --git a/src/particles/ambient.ts b/src/particles/ambient.ts
+index a937190..07543cd 100644
+--- a/src/particles/ambient.ts
++++ b/src/particles/ambient.ts
+@@ -12,6 +12,7 @@ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { resolveTintColor } from 'minecraft-renderer/src/three/modules/blockBreakParticles'
+ import { onAnimateTick } from '../animateTick'
++import { gameTicks } from '../gameClock'
+ import { currentDimensionInfo } from '../sounds/ambientSounds'
+ import type { SoundCategory } from '../sounds/soundMixer'
+ import { gauss } from './events'
+@@ -784,7 +785,9 @@ export const registerAmbientParticles = () => {
+   bot.on('blockUpdate', onBlockUpdate)
+ 
+   const tick = () => {
+-    if (!bot.entity?.position) return
++    // (Minecraft.tick: animateTick — the marker, the biome's ambient particles, the drawn blocks' own: ../animateTick.ts —
++    // and the block entities' ticks only while the level runs normally — not frozen by /tick freeze)
++    if (!bot.entity?.position || !gameTicks.runsNormally) return
+     updateMarker()
+     refreshAmbient()
+     for (const [key, pos] of campfires) {
+diff --git a/src/particles/events.ts b/src/particles/events.ts
+index 25286a3..89c5488 100644
+--- a/src/particles/events.ts
++++ b/src/particles/events.ts
+@@ -4,6 +4,7 @@
+ // tick (crit arrows, tipped arrows, rockets, effect swirls: LivingEntity.tickEffects).
+ import { Vec3 } from 'vec3'
+ import { options } from '../optionsStorage'
++import { isEntityFrozen } from '../gameClock'
+ import { addParticle, blockParticleData, decodeParticle, flushParticles, particleRenderer, playLocalSound, type FireworkExplosion, type ParticleData } from '.'
+ 
+ const rand = Math.random
+@@ -522,7 +523,8 @@ const entityTick = () => {
+     lastPos.set(e.id, now)
+     const motion = prev ? now.minus(prev) : new Vec3(0, 0, 0)
+     movement.set(e.id, motion)
+-    if ((e.position.x - camera.x) ** 2 + (e.position.z - camera.z) ** 2 > 64 * 64) continue
++    // (a frozen entity does not tick: TickRateManager.isEntityFrozen)
++    if (isEntityFrozen(e) || (e.position.x - camera.x) ** 2 + (e.position.z - camera.z) ** 2 > 64 * 64) continue
+     const name = entityName(e)
+     if (name === 'arrow' || name === 'spectral_arrow' || name === 'trident') {
+       const inGround = !!meta(e, 'in_ground') || (prev && motion.x === 0 && motion.y === 0 && motion.z === 0)
+diff --git a/src/react/Chat.css b/src/react/Chat.css
+index 9e5e270..daae039 100644
+--- a/src/react/Chat.css
++++ b/src/react/Chat.css
+@@ -264,22 +264,7 @@ input[type=text],
+   max-height: var(--chatHeightUnfocused, 90px);
+ }
+ 
+-/* a closed chat's line fades as the game's: from 9 s after it came (its animation-delay, Chat.tsx), over 1 s, its
+-   alpha (1 - t)², which this curve gives exactly */
+-.chat-message-fading {
+-  animation: chat-message-fade 1s cubic-bezier(0.333, 0.667, 0.667, 1) both;
+-}
+-
+-@keyframes chat-message-fade {
+-  from {
+-    opacity: 1;
+-  }
+-
+-  to {
+-    opacity: 0;
+-  }
+-}
+-
++/* (a closed chat's line fades as the game's: Chat.tsx, on the game's interface clock) */
+ .chat-message-faded {
+   display: none;
+ }
+diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
+index 4d0e5f0..3714a27 100644
+--- a/src/react/Chat.tsx
++++ b/src/react/Chat.tsx
+@@ -4,6 +4,7 @@ import { isStringAllowed, MessageFormatPart } from '../chatUtils'
+ import { lastConnectOptions } from '../appStatus'
+ import { runAuthFlow } from '../core/authModal'
+ import { CHAT_TAGS, type ChatSource, type ChatTag } from '../chatDisplay'
++import { clientClock, followClientClock } from '../gameClock'
+ import { MessagePart } from './MessageFormatted'
+ import './Chat.css'
+ import { isIos, reactKeyForMessage } from './utils'
+@@ -26,38 +27,50 @@ export type Message = {
+   signature?: string
+ }
+ 
+-// (Orthros) a line of the closed chat as the game's (ChatComponent's time-based alpha): fully shown for 9 s from when it
+-// came, then gone over 1 s, its alpha (1 - t)² (Chat.css); the open chat shows them all
++// (Orthros) a line of the closed chat as the game's (ChatComponent's alpha from the line's age in the interface's ticks):
++// fully shown for 9 s from when it came, then gone over 1 s, its alpha (1 - t)² — on the game's interface clock
++// (gameClock.ts clientClock: held while the game is paused, slower at a slower tick rate) —; the open chat shows them all
+ const FADE_START_MS = 9000
+ const FADE_END_MS = 10_000
++/** the line's 10 s: (1 - t)² over the last one, which this curve gives exactly */
++const FADE_KEYFRAMES: Keyframe[] = [
++  { opacity: 1, offset: 0 },
++  { opacity: 1, offset: FADE_START_MS / FADE_END_MS, easing: 'cubic-bezier(0.333, 0.667, 0.667, 1)' },
++  { opacity: 0, offset: 1 },
++]
+ 
+ const MessageLine = ({ message, currentPlayerName, chatOpened }: { message: Message, currentPlayerName?: string, chatOpened?: boolean }) => {
+   const [mountedAt] = useState(Date.now)
+-  const age = () => Date.now() - (message.timestamp ?? mountedAt)
++  const line = useRef<HTMLLIElement>(null)
++  const age = () => clientClock.now() - clientClock.at(message.timestamp ?? mountedAt)
+   const [faded, setFaded] = useState(() => age() >= FADE_END_MS)
+-  // (the fade's start, set each time the chat closes: a re-render leaves a running fade where it is)
+-  const fadeDelay = useMemo(() => FADE_START_MS - age(), [chatOpened])
++  const fades = !chatOpened && !window.debugStopChatFade
+ 
++  // (its fade from where its age is, each time the chat closes)
+   useEffect(() => {
+-    if (chatOpened || window.debugStopChatFade) return
++    if (!fades) return
+     const left = FADE_END_MS - age()
+     setFaded(left <= 0)
+-    if (left <= 0) return
+-    const timeout = setTimeout(() => setFaded(true), left)
+-    return () => clearTimeout(timeout)
+-  }, [chatOpened])
++    if (left <= 0 || !line.current) return
++    const fade = line.current.animate(FADE_KEYFRAMES, { duration: FADE_END_MS, fill: 'both' })
++    fade.currentTime = FADE_END_MS - left
++    fade.onfinish = () => setFaded(true)
++    const unfollow = followClientClock(fade)
++    return () => {
++      unfollow()
++      fade.cancel()
++    }
++  }, [fades])
+ 
+-  const fades = !chatOpened && !window.debugStopChatFade
+   const classes = {
+     'chat-message': true,
+-    'chat-message-fading': fades && !faded,
+     'chat-message-faded': fades && faded
+   }
+   const tag = message.tag && CHAT_TAGS[message.tag]
+ 
+   return <li
++    ref={line}
+     className={Object.entries(classes).filter(([, val]) => val).map(([name]) => name).join(' ')}
+-    style={fades && !faded ? { animationDelay: `${fadeDelay}ms` } : undefined}
+     data-time={message.timestamp ? new Date(message.timestamp).toLocaleString('en-US', { hour12: false }) : undefined}
+   >
+     {tag && <MessagePart
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index d65a141..e1958fe 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -14,6 +14,7 @@ import {
+   hiddenMessageSignature, showUnverifiedChatNotice, trackChatSignatures
+ } from '../chatDisplay'
+ import { isChatMessageHidden } from '../socialInteractions'
++import { clientClock } from '../gameClock'
+ import Chat, { Message } from './Chat'
+ import { useIsModalActive } from './utilsApp'
+ import { findServerPassword, getServerIndex, saveServerPassword } from './serversStorage'
+@@ -87,9 +88,10 @@ const ChatProviderBase = () => {
+     const deleteMessage = (signature: string) => {
+       const message = messagesRef.current.find(m => m.signature === signature)
+       if (!message) return
+-      const wait = (message.timestamp ?? 0) + DELETE_AFTER_MS - Date.now()
++      // (3 s of the interface's ticks: held while the game is paused — looked at again each second then)
++      const wait = clientClock.wallUntil(clientClock.at(message.timestamp ?? 0) + DELETE_AFTER_MS)
+       if (wait > 0) {
+-        setTimeout(() => deleteMessage(signature), wait)
++        setTimeout(() => deleteMessage(signature), Math.min(wait, 1000))
+         return
+       }
+       setMessages(m => m.map(line => (line.signature === signature ? { ...line, parts: formatMessage(DELETED_MESSAGE), source: 'systemServer', tag: 'system', signature: undefined } : line)))
+diff --git a/src/react/HeldItemName.tsx b/src/react/HeldItemName.tsx
+index 7dce202..9cf254c 100644
+--- a/src/react/HeldItemName.tsx
++++ b/src/react/HeldItemName.tsx
+@@ -1,4 +1,5 @@
+ import { useEffect, useRef, useState } from 'react'
++import { followClientClock } from '../gameClock'
+ import { heldItemName } from './inventory/itemTooltipLines'
+ import MessageFormattedString from './MessageFormattedString'
+ 
+@@ -7,7 +8,8 @@ import MessageFormattedString from './MessageFormattedString'
+ // component changes, nor for an identical stack in another slot —, and from an empty hand; gone at once for an empty
+ // hand. 40 ticks: opaque for 30, then fading over the last 10 (alpha = timer × 256 / 10). In its rarity's colour (an
+ // enchanted item's raised), italic when renamed; its line ends 50 pixels above the bottom (drawn at height − 59), 14
+-// lower where the player cannot be hurt (creative; a spectator has no hotbar).
++// lower where the player cannot be hurt (creative; a spectator has no hotbar). Its time runs on the game's interface ticks
++// (gameClock.ts clientClock): held while the game is paused.
+ 
+ const SHOW_MS = 2000
+ 
+@@ -52,8 +54,12 @@ export default function HeldItemName () {
+   useEffect(() => {
+     if (!shown) return
+     const fade = element.current?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0.1 }], { duration: SHOW_MS, easing: 'linear', fill: 'forwards' })
+-    const timer = setTimeout(() => setShown(current => (current === shown ? null : current)), SHOW_MS)
++    const hide = () => setShown(current => (current === shown ? null : current))
++    const unfollow = fade && followClientClock(fade)
++    if (fade) fade.onfinish = hide
++    const timer = fade ? undefined : setTimeout(hide, SHOW_MS)
+     return () => {
++      unfollow?.()
+       fade?.cancel()
+       clearTimeout(timer)
+     }
+diff --git a/src/react/Title.tsx b/src/react/Title.tsx
+index 54bca47..fbb4b72 100644
+--- a/src/react/Title.tsx
++++ b/src/react/Title.tsx
+@@ -1,4 +1,5 @@
+ import { useLayoutEffect, useRef, useState } from 'react'
++import { clientClock } from '../gameClock'
+ import MessageFormattedString from './MessageFormattedString'
+ import './Title.css'
+ import { withInjectableUi } from './extendableSystem'
+@@ -17,7 +18,8 @@ type TitleProps = {
+   title: Text | null,
+   subtitle: Text | null,
+   times: TitleTimes,
+-  /** when the title (re)started: performance.now() */
++  /** when the title (re)started, on the game's interface clock (gameClock.ts clientClock: stopped while the game is
++   * paused, slower at a slower tick rate, as Hud.tick) */
+   titleShownAt: number,
+   /** the action bar's message (vanilla's overlay message), null when none */
+   overlay: Text | null,
+@@ -101,7 +103,7 @@ const TitleBase = ({
+     if (!showsTitle && !showsOverlay) return
+     let frame = 0
+     const draw = () => {
+-      const now = performance.now()
++      const now = clientClock.now()
+       const state = latest.current
+       if (showsTitle && titleBox.current) {
+         const alpha = titleAlpha(state.times, now - state.titleShownAt)
+diff --git a/src/react/TitleProvider.tsx b/src/react/TitleProvider.tsx
+index 474c063..4a6ff7e 100644
+--- a/src/react/TitleProvider.tsx
++++ b/src/react/TitleProvider.tsx
+@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
+ import mojangson from 'mojangson'
+ import nbt from 'prismarine-nbt'
+ import type { ClientOnMap } from '../generatedServerPackets'
++import { clientClock } from '../gameClock'
+ import Title from './Title'
+ import type { TitleTimes } from './Title'
+ 
+@@ -11,7 +12,8 @@ type Text = string | Record<string, any>
+ // packet (a subtitle alone waits for one, and goes with it); the times (10, 70 and 20 ticks by default) change only by
+ // the server's times or a reset, a title on screen starting again; clearing the titles never touches the action bar.
+ // The action bar (the action bar packet, an overlay system message) is its own: 3 s from each message, full at once,
+-// its last second fading.
++// its last second fading. Their times run on the game's interface clock (gameClock.ts clientClock: Hud.tick), held
++// while the game is paused.
+ const defaultTimes: TitleTimes = { fadeIn: 10, stay: 70, fadeOut: 20 }
+ 
+ type TitleState = { title: Text | null, subtitle: Text | null, times: TitleTimes, shownAt: number }
+@@ -38,14 +40,14 @@ export default () => {
+   useEffect(() => {
+     // (Gui.setTitle) shown from now: the packet's time, not the render's (an updater runs at the next render)
+     const setTitle = (title: Text) => {
+-      const now = performance.now()
++      const now = clientClock.now()
+       setTitleState(s => ({ ...s, title, shownAt: now }))
+     }
+     // (Gui.setSubtitle) shown with the title, now if one is on screen
+     const setSubtitle = (subtitle: Text) => setTitleState(s => ({ ...s, subtitle }))
+     // (Gui.setTimes) a negative time keeps the one before; a title on screen starts again with them
+     const setTimes = (fadeIn: number, stay: number, fadeOut: number) => {
+-      const now = performance.now()
++      const now = clientClock.now()
+       setTitleState(s => ({
+         ...s,
+         times: { fadeIn: fadeIn >= 0 ? fadeIn : s.times.fadeIn, stay: stay >= 0 ? stay : s.times.stay, fadeOut: fadeOut >= 0 ? fadeOut : s.times.fadeOut },
+@@ -55,7 +57,7 @@ export default () => {
+     // (Gui.clearTitles, resetTitleTimes) gone at once
+     const clearTitles = (reset: boolean) => setTitleState(s => ({ title: null, subtitle: null, times: reset ? defaultTimes : s.times, shownAt: 0 }))
+     // (Gui.setOverlayMessage) `animate`: its colour cycles (vanilla's "Now Playing")
+-    const setOverlayMessage = (text: Text, animate = false) => setOverlay({ text, animate, shownAt: performance.now() })
++    const setOverlayMessage = (text: Text, animate = false) => setOverlay({ text, animate, shownAt: clientClock.now() })
+     // (each listener taken off when the titles go: a game's interface may be mounted again)
+     const listeners: Array<[any, string, (...args: any[]) => void]> = []
+     const on = (emitter: any, event: string, listener: (...args: any[]) => void) => {
+diff --git a/src/singleplayerPause.ts b/src/singleplayerPause.ts
+index 8a9ba21..4d95a9d 100644
+--- a/src/singleplayerPause.ts
++++ b/src/singleplayerPause.ts
+@@ -6,6 +6,7 @@
+ import { subscribe } from 'valtio'
+ import { activeModalStack, miscUiState } from './globalState'
+ import { saveServer } from './flyingSquidUtils'
++import { gamePauseWanted } from './gameClock'
+ 
+ export default () => {
+   const server = localServer as any
+@@ -22,8 +23,7 @@ export default () => {
+       for (const u of unsubscribe) u()
+       return
+     }
+-    const want = miscUiState.singleplayer && !miscUiState.wanOpened && !miscUiState.wanOpening &&
+-      activeModalStack.some(m => m.reactType === 'pause-screen' || m.reactType === 'paused-without-menu')
++    const want = miscUiState.singleplayer && gamePauseWanted()
+     if (want === paused) return
+     paused = want
+     const player = (globalThis as any).bot

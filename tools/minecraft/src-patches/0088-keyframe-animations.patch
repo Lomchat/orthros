@@ -1,0 +1,1644 @@
+diff --git a/patches/minecraft-protocol@1.68.0.patch b/patches/minecraft-protocol@1.68.0.patch
+index 8160d2d..de6f96d 100644
+--- a/patches/minecraft-protocol@1.68.0.patch
++++ b/patches/minecraft-protocol@1.68.0.patch
+@@ -277,10 +277,10 @@ index 006679381d13cb7ebf4c3cf6251e2609c2fe4d1d..56370bc3663dc734d836ad1bf48b7f0b
+    }
+  
+ diff --git a/src/datatypes/minecraft.js b/src/datatypes/minecraft.js
+-index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..be114c7a90031db001c9d8ade02ebf5b2ef08bc9 100644
++index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..b54caec31cb114eec92e6252ab4253127fb0abac 100644
+ --- a/src/datatypes/minecraft.js
+ +++ b/src/datatypes/minecraft.js
+-@@ -13,10 +13,105 @@ module.exports = {
++@@ -13,20 +13,148 @@ module.exports = {
+    restBuffer: [readRestBuffer, writeRestBuffer, sizeOfRestBuffer],
+    entityMetadataLoop: [readEntityMetadata, writeEntityMetadata, sizeOfEntityMetadata],
+    topBitSetTerminatedArray: [readTopBitSetTerminatedArray, writeTopBitSetTerminatedArray, sizeOfTopBitSetTerminatedArray],
+@@ -383,10 +383,56 @@ index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..be114c7a90031db001c9d8ade02ebf5b
+ +  }
+ +  return size
+ +}
+++
+++// (Orthros) A VarLong is 64 bits, a negative one 10 bytes: read as a VarInt (32 bits), a sitting camel's
+++// last_pose_change_tick (-gameTime) came as a few ticks. Read and written in 64 bits: a number while it is a safe integer,
+++// else a bigint.
+++const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
+ +
+  function readVarLong (buffer, offset) {
+-   return readVarInt(buffer, offset)
++-  return readVarInt(buffer, offset)
+++  let result = 0n
+++  let shift = 0n
+++  let cursor = offset
+++  while (true) {
+++    if (cursor >= buffer.length) throw new PartialReadError('Unexpected buffer end while reading VarLong')
+++    const byte = buffer[cursor++]
+++    result |= BigInt(byte & 0x7F) << shift
+++    if (!(byte & 0x80)) break
+++    shift += 7n
+++    if (shift > 63n) throw new PartialReadError(`varlong is too big: ${shift}`)
+++  }
+++  const value = BigInt.asIntN(64, result)
+++  return { value: value <= MAX_SAFE && value >= -MAX_SAFE ? Number(value) : value, size: cursor - offset }
++ }
++ 
+++/** A long as given (a number, a bigint, the protocol's [high, low]) as 64 bits, unsigned. */
+++const varLongBits = (value) => BigInt.asUintN(64, typeof value === 'bigint' ? value : Array.isArray(value) ? (BigInt(value[0]) << 32n) | BigInt(value[1] >>> 0) : BigInt(Math.trunc(value)))
+++
++ function writeVarLong (value, buffer, offset) {
++-  return writeVarInt(value, buffer, offset)
+++  let bits = varLongBits(value)
+++  do {
+++    let byte = Number(bits & 0x7Fn)
+++    bits >>= 7n
+++    if (bits) byte |= 0x80
+++    buffer.writeUInt8(byte, offset++)
+++  } while (bits)
+++  return offset
++ }
++ 
++ function sizeOfVarLong (value) {
++-  return sizeOfVarInt(value)
+++  let bits = varLongBits(value)
+++  let size = 1
+++  while (bits >= 0x80n) {
+++    bits >>= 7n
+++    size++
+++  }
+++  return size
+  }
++ 
++ function readUUID (buffer, offset) {
+ diff --git a/src/version.js b/src/version.js
+ index 3aff3da9243fc5a52a9a58bf9c756eacdaf78ed3..ce2a4fdd2b258ef1935b7fd7db2275bc01756903 100644
+ --- a/src/version.js
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 4ad001f..381d93f 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -10542,7 +10542,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8f9d1ae46bf69995fc86302fc5e05932
+      this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
+      group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c4f643f90 100644
++index b821d1897a4c4709676891643f85684014e4ff02..c06f1d7c3526a52edb07db33cc37594bd2a40283 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -11588,7 +11588,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+        return
+      }
+  
+-@@ -1091,11 +1568,26 @@ export class Entities {
++@@ -1091,11 +1568,28 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -11606,6 +11606,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+ +  ) {
+ +    if (typeof animation === 'string' && animation.startsWith('event:')) {
+ +      ;(this.entities[entityPlayerId]?.userData[MOB_RIG_USER_DATA_KEY] as MobRig | undefined)?.event(Number(animation.slice(6)))
+++      // (and the game's models: their keyframe animations, keyframeAnimations.ts)
+++      ;(this.entities[entityPlayerId]?.userData.vanillaEntity as VanillaEntity | undefined)?.event(Number(animation.slice(6)))
+ +      return
+ +    }
+ +    // (another entity's id is never the local player's model: a mob's swing made the player's own model swing)
+@@ -11619,7 +11621,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1120,7 +1612,21 @@ export class Entities {
++@@ -1120,7 +1614,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -11642,7 +11644,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1642,22 @@ export class Entities {
++@@ -1136,14 +1644,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -11667,7 +11669,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      }
+  
+      // Render proper 3D model for items
+-@@ -1163,9 +1677,17 @@ export class Entities {
++@@ -1163,9 +1679,17 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -11686,7 +11688,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1695,48 @@ export class Entities {
++@@ -1173,17 +1697,48 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -11738,7 +11740,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +1748,8 @@ export class Entities {
++@@ -1195,7 +1750,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -11748,7 +11750,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1757,12 @@ export class Entities {
++@@ -1203,6 +1759,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -11761,7 +11763,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1798,14 @@ export class Entities {
++@@ -1238,8 +1800,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -11778,7 +11780,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1825,9 @@ export class Entities {
++@@ -1259,7 +1827,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -11789,7 +11791,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,53 +1860,52 @@ export class Entities {
++@@ -1292,53 +1862,52 @@ export class Entities {
+              }
+            }
+          }
+@@ -11864,7 +11866,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1916,35 @@ export class Entities {
++@@ -1349,16 +1918,35 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -11873,7 +11875,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+ +      if (vanilla) {
+ +        // (the game's model animates itself, from the same walk state: render())
+ +        e.userData.vanillaEntity = vanilla
+-+        e.userData.vanillaSince = performance.now()
+++        e.userData.vanillaSince = vanilla.since
+ +        e.userData[LEG_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+ +      }
+ +      // (the game's model animations of a mob's own model: mobAnimation.ts; a player's walk from its moves)
+@@ -11901,7 +11903,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1955,24 @@ export class Entities {
++@@ -1369,24 +1957,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -11938,7 +11940,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +1989,7 @@ export class Entities {
++@@ -1403,6 +1991,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -11946,7 +11948,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2078,9 @@ export class Entities {
++@@ -1491,7 +2080,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -11957,7 +11959,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2089,7 @@ export class Entities {
++@@ -1500,9 +2091,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -11968,7 +11970,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2103,8 @@ export class Entities {
++@@ -1516,8 +2105,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -11979,7 +11981,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,26 +2112,32 @@ export class Entities {
++@@ -1525,26 +2114,32 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -12025,7 +12027,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2153,162 @@ export class Entities {
++@@ -1560,6 +2155,162 @@ export class Entities {
+      }
+    }
+  
+@@ -12061,7 +12063,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+ +
+ +    const vanilla = e.userData.vanillaEntity as VanillaEntity | undefined
+ +    if (vanilla) {
+-+      vanilla.update(meta, entity.equipment ?? [])
+++      vanilla.update(meta, entity.equipment ?? [], entity)
+ +      e.userData.vanillaMeta = meta
+ +      e.userData.vanillaEquipment = entity.equipment ?? []
+ +    }
+@@ -12188,7 +12190,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2354,35 @@ export class Entities {
++@@ -1605,12 +2356,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -12210,6 +12212,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+ +      const turn = THREE.MathUtils.euclideanModulo(body - head + Math.PI, Math.PI * 2) - Math.PI
+ +      e.userData._vanillaHeadYaw = THREE.MathUtils.radToDeg(turn)
+ +      if (typeof entity.pitch === 'number' && Number.isFinite(entity.pitch)) e.userData._vanillaHeadPitch = THREE.MathUtils.radToDeg(-entity.pitch)
+++      // (what the client says of its moves: on the ground, in water — keyframeAnimations.ts)
+++      ;(e.userData.vanillaEntity as VanillaEntity).animations.hint(entity)
+ +    }
+ +    if (e.userData[MOB_RIG_USER_DATA_KEY]) {
+ +      // (the game's netHeadYaw and headPitch, in radians: the head's turn from the body, its pitch)
+@@ -12224,7 +12228,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2493,67 @@ export class Entities {
++@@ -1721,29 +2497,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -12303,7 +12307,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2561,425 @@ export class Entities {
++@@ -1751,12 +2565,425 @@ export class Entities {
+      })
+    }
+  
+@@ -12734,7 +12738,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2989,8 @@ export class Entities {
++@@ -1766,7 +2993,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -12744,7 +12748,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3000,11 @@ export class Entities {
++@@ -1776,10 +3004,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -12758,7 +12762,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,19 +3020,18 @@ export class Entities {
++@@ -1795,19 +3024,18 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -12785,7 +12789,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1825,8 +3049,43 @@ export class Entities {
++@@ -1825,8 +3053,43 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -12830,7 +12834,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3173,16 @@ export class Entities {
++@@ -1914,33 +3177,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -12873,7 +12877,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,15 +3230,46 @@ export class Entities {
++@@ -1988,15 +3234,46 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -12923,7 +12927,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+  
+      // Update player-specific equipment
+      if (isPlayer && entityMesh.playerObject) {
+-@@ -2005,7 +3278,7 @@ export class Entities {
++@@ -2005,7 +3282,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -12932,7 +12936,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2058,103 +3331,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3335,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -16324,6 +16328,659 @@ index 0000000000000000000000000000000000000000..809ae5bec6059d4afd39b6194325d56f
+ +  }
+ +  return posed
+ +}
++diff --git a/src/three/entity/keyframeAnimations.ts b/src/three/entity/keyframeAnimations.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..7d935b3180632218c557591b8dc16cea379b4f83
++--- /dev/null
+++++ b/src/three/entity/keyframeAnimations.ts
++@@ -0,0 +1,647 @@
+++//@ts-nocheck
+++// The mobs the game animates with keyframes (its AnimationDefinitions, vanillaModel.ts), animated as its client does it,
+++// read from the game's 26.3 client: each entity's AnimationStates — started and stopped as its client entity does it,
+++// by its entity events (handleEntityEvent), its synched data (onSyncedDataUpdated: its pose, its state) and its client
+++// tick (setupAnimationStates and the fields it keeps: timeouts, counters) — and its model's setupAnim playing them
+++// (KeyframeAnimation.apply: each started state's animation at the time since it started). Warden (WardenModel and
+++// WardenRenderer's glowing layers), Frog, Sniffer, Bat, Rabbit, Camel, Breeze, Armadillo, Creaking, CopperGolem, their
+++// babies' models and the baby axolotl's. Their client entity here is EntityAnimations, which vanillaEntities.ts's VanillaEntity keeps and
+++// ticks: the entity's ticks counted from when it was made (its tickCount), its metadata, the client's hints
+++// (onGround, inWater, the world's game time: the client's src/keyframeAnimations.ts) and the entity events the client
+++// forwards (`event:<n>`, entities.ts playAnimation).
+++import { applyVanillaAnimation, applyVanillaWalk, type VanillaModel } from './vanillaModel'
+++
+++const DEG = Math.PI / 180
+++const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+++const rand = (n: number) => Math.floor(Math.random() * n)
+++const intOf = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : typeof v === 'boolean' ? (v ? 1 : 0) : 0)
+++/** A long metadata value (a bigint, or the protocol's [high, low]) as a number. */
+++const longOf = (v: unknown): number | undefined => {
+++  if (typeof v === 'bigint') return Number(v)
+++  if (typeof v === 'number') return v
+++  if (Array.isArray(v) && v.length === 2) return v[0] * 2 ** 32 + (v[1] >>> 0)
+++  return undefined
+++}
+++
+++/** The game's Pose, by its ordinal (the pose metadata). */
+++export const POSE = { STANDING: 0, LONG_JUMPING: 6, CROAKING: 8, USING_TONGUE: 9, SITTING: 10, ROARING: 11, SNIFFING: 12, EMERGING: 13, DIGGING: 14, SLIDING: 15, SHOOTING: 16, INHALING: 17 }
+++
+++/** What the client tells of an entity beyond its metadata (the client's src/keyframeAnimations.ts). */
+++export type EntityHints = { onGround?: boolean; inWater?: boolean; gameTime?: number }
+++
+++/** An entity as the game's client keeps it for its keyframe animations: its AnimationStates and the fields beside them. */
+++export class EntityAnimations {
+++  /** Its tickCount: the client ticks run since it was made. */
+++  tick = 0
+++  /** Its metadata by name, as last received. */
+++  meta: Record<string, any> = {}
+++  hints: EntityHints = {}
+++  /** The speed of its walk at the last frame (WalkAnimationState.isMoving). */
+++  walkSpeed = 0
+++  /** Fields of the game's entity (timeouts, counters). */
+++  vars: Record<string, number> = {}
+++  /** The started AnimationStates: name → startTick. */
+++  private readonly starts = new Map<string, number>()
+++
+++  start(name: string, tick = this.tick) {
+++    this.starts.set(name, tick)
+++  }
+++
+++  startIfStopped(name: string, tick = this.tick) {
+++    if (!this.starts.has(name)) this.starts.set(name, tick)
+++  }
+++
+++  stop(name: string) {
+++    this.starts.delete(name)
+++  }
+++
+++  animateWhen(condition: boolean, name: string, tick = this.tick) {
+++    if (condition) this.startIfStopped(name, tick)
+++    else this.stop(name)
+++  }
+++
+++  isStarted(name: string) {
+++    return this.starts.has(name)
+++  }
+++
+++  /** AnimationState.fastForward: started that many ticks earlier. */
+++  fastForward(name: string, ticks: number, speed: number) {
+++    const start = this.starts.get(name)
+++    if (start !== undefined) this.starts.set(name, start - Math.trunc(ticks * speed))
+++  }
+++
+++  /** The client's hints, from the entity the client sent (those it sent). */
+++  hint(entity: EntityHints | undefined) {
+++    if (!entity) return
+++    if (typeof entity.onGround === 'boolean') this.hints.onGround = entity.onGround
+++    if (typeof entity.inWater === 'boolean') this.hints.inWater = entity.inWater
+++    if (typeof entity.gameTime === 'number') this.hints.gameTime = entity.gameTime
+++  }
+++
+++  /** KeyframeAnimation.apply(state, ageInTicks, speed): the animation at the time since its state started, if started. */
+++  play(model: VanillaModel, state: string, definition: string, ageTicks: number, speed = 1) {
+++    const start = this.starts.get(state)
+++    if (start === undefined) return
+++    applyVanillaAnimation(model, definition, Math.trunc(Math.trunc((ageTicks - start) * 50) * speed))
+++  }
+++}
+++
+++/** A mob's client logic for its keyframe animations, run by vanillaEntities.ts's VanillaEntity. */
+++export type KeyframeLogic = {
+++  /** Entity.handleEntityEvent (after the ticks up to now). */
+++  event?(a: EntityAnimations, id: number): void
+++  /** onSyncedDataUpdated: its metadata received (a.meta), against what it was (after the ticks up to now). */
+++  changed?(a: EntityAnimations, previous: Record<string, any>): void
+++  /** Its client tick (a.tick its tickCount, a.meta its metadata). */
+++  tick?(a: EntityAnimations): void
+++}
+++
+++/** What a model's animation reads (vanillaEntities.ts VanillaAnimState) with the entity's animations. */
+++type State = {
+++  ageTicks: number
+++  walkPos: number
+++  walkSpeed: number
+++  headYaw: number
+++  headPitch: number
+++  meta: Record<string, any>
+++  equipment: Array<{ name?: string } | null | undefined>
+++  animations: EntityAnimations
+++}
+++
+++const each = (m: VanillaModel, name: string, fn: (pose: any) => void) => {
+++  for (const bone of m.parts.get(name) ?? []) fn(bone.userData.pose)
+++}
+++/** The head turned to where the entity looks (the game's head.xRot / yRot from the render state, in degrees). */
+++const lookHead = (m: VanillaModel, s: State) =>
+++  each(m, 'head', p => {
+++    p.xRot = s.headPitch * DEG
+++    p.yRot = s.headYaw * DEG
+++  })
+++const partial = (s: State) => s.ageTicks - Math.floor(s.ageTicks)
+++
+++// ---- the warden (Warden, WardenModel, WardenRenderer)
+++
+++export const WARDEN: KeyframeLogic = {
+++  changed(a, previous) {
+++    // (its pose: emerging, digging, roaring, sniffing — each played once from where it starts)
+++    const pose = a.meta.pose
+++    if (pose === previous.pose) return
+++    if (pose === POSE.EMERGING) a.start('emerge')
+++    else if (pose === POSE.DIGGING) a.start('dig')
+++    else if (pose === POSE.ROARING) a.start('roar')
+++    else if (pose === POSE.SNIFFING) a.start('sniff')
+++  },
+++  event(a, id) {
+++    // (4 its attack, ending a roar; 61 its tendrils quivering at a sound; 62 its sonic boom)
+++    if (id === 4) {
+++      a.stop('roar')
+++      a.start('attack')
+++    } else if (id === 61) a.vars.tendril = 10
+++    else if (id === 62) a.start('sonic_boom')
+++  },
+++  tick(a) {
+++    const v = a.vars
+++    // (its heart beats faster as its anger grows: 40 ticks calm, 10 at AngerLevel.ANGRY's 80)
+++    const delay = 40 - Math.floor(clamp(intOf(a.meta.client_anger_level) / 80, 0, 1) * 30)
+++    if (a.tick % delay === 0) v.heart = 10
+++    v.tendrilO = v.tendril ?? 0
+++    if (v.tendril > 0) v.tendril--
+++    v.heartO = v.heart ?? 0
+++    if (v.heart > 0) v.heart--
+++  }
+++}
+++
+++/** The warden's layers: its model, then LivingEntityEmissiveLayers drawn over it at full brightness, each with its alpha. */
+++export const WARDEN_LAYERS = [
+++  { model: 'warden' },
+++  { model: 'warden_bioluminescent', kind: 'emissive' },
+++  { model: 'warden_pulsating_spots', name: 'warden_pulsating_spots_1', kind: 'emissive' },
+++  { model: 'warden_pulsating_spots', name: 'warden_pulsating_spots_2', texture: 'textures/entity/warden/warden_pulsating_spots_2.png', kind: 'emissive' },
+++  { model: 'warden_tendrils', kind: 'emissive' },
+++  { model: 'warden_heart', kind: 'emissive' }
+++]
+++
+++export function wardenAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  const v = a.vars
+++  const age = s.ageTicks
+++  lookHead(m, s)
+++  // (animateWalk)
+++  const f = Math.min(0.5, 3 * s.walkSpeed)
+++  const g = s.walkPos * 0.8662
+++  const h = Math.cos(g)
+++  const i = Math.sin(g)
+++  const j = Math.min(0.35, f)
+++  each(m, 'head', p => {
+++    p.zRot += 0.3 * i * f
+++    p.xRot += 1.2 * Math.cos(g + Math.PI / 2) * j
+++  })
+++  each(m, 'body', p => {
+++    p.zRot = 0.1 * i * f
+++    p.xRot = h * j
+++  })
+++  each(m, 'left_leg', p => (p.xRot = h * f))
+++  each(m, 'right_leg', p => (p.xRot = Math.cos(g + Math.PI) * f))
+++  each(m, 'left_arm', p => {
+++    p.xRot = -(0.8 * h * f)
+++    p.zRot = 0
+++  })
+++  each(m, 'right_arm', p => {
+++    p.xRot = -(0.8 * i * f)
+++    p.zRot = 0
+++  })
+++  // (animateIdlePose)
+++  const k = age * 0.1
+++  each(m, 'head', p => {
+++    p.zRot += 0.06 * Math.cos(k)
+++    p.xRot += 0.06 * Math.sin(k)
+++  })
+++  each(m, 'body', p => {
+++    p.zRot += 0.025 * Math.sin(k)
+++    p.xRot += 0.025 * Math.cos(k)
+++  })
+++  // (animateTendrils: Warden.getTendrilAnimation, its tick's counter between the frame's ticks)
+++  const t = partial(s)
+++  const tendril = ((v.tendrilO ?? 0) + t * ((v.tendril ?? 0) - (v.tendrilO ?? 0))) / 10
+++  const heart = ((v.heartO ?? 0) + t * ((v.heart ?? 0) - (v.heartO ?? 0))) / 10
+++  const swing = tendril * Math.fround(Math.cos(age * 2.25) * Math.PI * 0.1)
+++  each(m, 'left_tendril', p => (p.xRot = swing))
+++  each(m, 'right_tendril', p => (p.xRot = -swing))
+++  a.play(m, 'attack', 'WardenAnimation.WARDEN_ATTACK', age)
+++  a.play(m, 'sonic_boom', 'WardenAnimation.WARDEN_SONIC_BOOM', age)
+++  a.play(m, 'dig', 'WardenAnimation.WARDEN_DIG', age)
+++  a.play(m, 'emerge', 'WardenAnimation.WARDEN_EMERGE', age)
+++  a.play(m, 'roar', 'WardenAnimation.WARDEN_ROAR', age)
+++  a.play(m, 'sniff', 'WardenAnimation.WARDEN_SNIFF', age)
+++  // (WardenRenderer's layers' alpha functions)
+++  m.setLayerAlpha('warden_bioluminescent', 1)
+++  m.setLayerAlpha('warden_pulsating_spots_1', Math.max(0, Math.cos(age * 0.045) * 0.25))
+++  m.setLayerAlpha('warden_pulsating_spots_2', Math.max(0, Math.cos(age * 0.045 + Math.PI) * 0.25))
+++  m.setLayerAlpha('warden_tendrils', tendril)
+++  m.setLayerAlpha('warden_heart', heart)
+++}
+++
+++// ---- the frog (Frog, FrogModel)
+++
+++export const FROG: KeyframeLogic = {
+++  changed(a, previous) {
+++    // (its pose: a long jump, a croak, its tongue out — each stopped as the pose ends)
+++    const pose = a.meta.pose
+++    if (pose === previous.pose) return
+++    if (pose === POSE.LONG_JUMPING) a.start('jump')
+++    else a.stop('jump')
+++    if (pose === POSE.CROAKING) a.start('croak')
+++    else a.stop('croak')
+++    if (pose === POSE.USING_TONGUE) a.start('tongue')
+++    else a.stop('tongue')
+++  },
+++  tick(a) {
+++    // (still in water: its idle swim)
+++    a.animateWhen(!!a.hints.inWater && !(a.walkSpeed > 1e-5), 'swim_idle')
+++  }
+++}
+++
+++export function frogAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  a.play(m, 'jump', 'FrogAnimation.FROG_JUMP', s.ageTicks)
+++  a.play(m, 'croak', 'FrogAnimation.FROG_CROAK', s.ageTicks)
+++  a.play(m, 'tongue', 'FrogAnimation.FROG_TONGUE', s.ageTicks)
+++  if (a.hints.inWater) applyVanillaWalk(m, 'FrogAnimation.FROG_SWIM', s.walkPos, s.walkSpeed, 1, 2.5)
+++  else applyVanillaWalk(m, 'FrogAnimation.FROG_WALK', s.walkPos, s.walkSpeed, 1.5, 2.5)
+++  a.play(m, 'swim_idle', 'FrogAnimation.FROG_IDLE_WATER', s.ageTicks)
+++  // (its throat drawn while it croaks)
+++  m.setVisible('croaking_body', a.isStarted('croak'))
+++}
+++
+++// ---- the sniffer and its baby (Sniffer, SnifferModel)
+++
+++const SNIFFER_STATES = ['dig', 'sniffing', 'rising', 'happy', 'scenting']
+++export const SNIFFER: KeyframeLogic = {
+++  changed(a, previous) {
+++    // (Sniffer.State: IDLING, FEELING_HAPPY, SCENTING, SNIFFING, SEARCHING, DIGGING, RISING)
+++    const state = intOf(a.meta.state)
+++    if (state === intOf(previous.state)) return
+++    for (const name of SNIFFER_STATES) a.stop(name)
+++    const name = [undefined, 'happy', 'scenting', 'sniffing', undefined, 'dig', 'rising'][state]
+++    if (name) a.startIfStopped(name)
+++  }
+++}
+++
+++export function snifferAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  lookHead(m, s)
+++  // (searching: its walk with its nose down)
+++  const searching = intOf(s.meta.state) === 4
+++  applyVanillaWalk(m, searching ? 'SnifferAnimation.SNIFFER_SNIFF_SEARCH' : 'SnifferAnimation.SNIFFER_WALK', s.walkPos, s.walkSpeed, 9, 100)
+++  a.play(m, 'dig', 'SnifferAnimation.SNIFFER_DIG', s.ageTicks)
+++  a.play(m, 'sniffing', 'SnifferAnimation.SNIFFER_LONGSNIFF', s.ageTicks)
+++  a.play(m, 'rising', 'SnifferAnimation.SNIFFER_STAND_UP', s.ageTicks)
+++  a.play(m, 'happy', 'SnifferAnimation.SNIFFER_HAPPY', s.ageTicks)
+++  a.play(m, 'scenting', 'SnifferAnimation.SNIFFER_SNIFFSNIFF', s.ageTicks)
+++}
+++
+++// ---- the bat (Bat, BatModel)
+++
+++const batResting = (meta: Record<string, any>) => (intOf(meta.flags) & 1) !== 0
+++export const BAT: KeyframeLogic = {
+++  tick(a) {
+++    // (hanging upside down, or flying)
+++    if (batResting(a.meta)) {
+++      a.stop('fly')
+++      a.startIfStopped('rest')
+++    } else {
+++      a.stop('rest')
+++      a.startIfStopped('fly')
+++    }
+++  }
+++}
+++
+++export function batAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  if (batResting(s.meta)) each(m, 'head', p => (p.yRot = s.headYaw * DEG))
+++  a.play(m, 'fly', 'BatAnimation.BAT_FLYING', s.ageTicks)
+++  a.play(m, 'rest', 'BatAnimation.BAT_RESTING', s.ageTicks)
+++}
+++
+++// ---- the rabbit and its baby (Rabbit, RabbitModel)
+++
+++export const RABBIT: KeyframeLogic = {
+++  event(a, id) {
+++    // (1: it jumps — its hop's 15 ticks)
+++    if (id !== 1) return
+++    a.vars.jumpDuration = 15
+++    a.vars.jumpTicks = 0
+++  },
+++  tick(a) {
+++    const v = a.vars
+++    v.idleTimeout ??= 0
+++    v.jumpTicks ??= 0
+++    v.jumpDuration ??= 0
+++    // (baseTick: setupAnimationStates — every 9 to 11 s, unless it has no AI (or is on a lead: not known here), it tilts
+++    // its head; while it jumps, its hop)
+++    const noAi = (intOf(a.meta.mob_flags) & 1) !== 0
+++    if (v.idleTimeout <= 0 && !noAi) {
+++      v.idleTimeout = rand(40) + 180
+++      a.start('idle_head_tilt')
+++    } else if (v.jumpTicks > 0) {
+++      a.startIfStopped('hop')
+++      a.stop('idle_head_tilt')
+++    } else {
+++      v.idleTimeout--
+++      a.stop('hop')
+++    }
+++    // (aiStep: the jump's ticks)
+++    if (v.jumpTicks !== v.jumpDuration) v.jumpTicks++
+++    else if (v.jumpDuration !== 0) {
+++      v.jumpTicks = 0
+++      v.jumpDuration = 0
+++    }
+++  }
+++}
+++
+++export function rabbitAnimate(m: VanillaModel, s: State, baby: boolean) {
+++  const a = s.animations
+++  if (!a.isStarted('idle_head_tilt')) lookHead(m, s)
+++  a.play(m, 'hop', baby ? 'BabyRabbitAnimation.HOP' : 'RabbitAnimation.HOP', s.ageTicks)
+++  a.play(m, 'idle_head_tilt', baby ? 'BabyRabbitAnimation.IDLE_HEAD_TILT' : 'RabbitAnimation.IDLE_HEAD_TILT', s.ageTicks)
+++}
+++
+++// ---- the camel, the camel husk and their baby (Camel, CamelModel, CamelRenderer)
+++
+++/** Camel.getPoseTime: ticks since its pose last changed (the world's game time less its last_pose_change_tick's), as the
+++ * tick its pose changed at in the entity's own ticks. */
+++const camelPoseTime = (a: EntityAnimations) => (a.vars.poseOrigin === undefined ? 1e9 : a.tick - a.vars.poseOrigin)
+++/** Camel.isCamelSitting: a negative last_pose_change_tick. */
+++const camelSitting = (meta: Record<string, any>) => (longOf(meta.last_pose_change_tick) ?? 0) < 0
+++
+++export const CAMEL: KeyframeLogic = {
+++  changed(a, previous) {
+++    const v = a.vars
+++    const tick = longOf(a.meta.last_pose_change_tick)
+++    if (tick !== longOf(previous.last_pose_change_tick)) {
+++      // (the world's time the client gave with this metadata; without it, a change now, or long ago for a camel just
+++      // seen)
+++      const gameTime = a.hints.gameTime
+++      if (tick === undefined || tick === 0) v.poseOrigin = undefined
+++      else if (gameTime !== undefined) v.poseOrigin = a.tick - (gameTime - Math.abs(tick))
+++      else v.poseOrigin = previous.last_pose_change_tick === undefined ? a.tick - 1000 : a.tick
+++    }
+++    // (a dash changed, after its first tick: the dash's cooldown — its head thrown up while it lasts)
+++    if (!!a.meta.dash !== !!previous.dash && a.tick > 0 && !v.dashCooldown) v.dashCooldown = 55
+++  },
+++  tick(a) {
+++    const v = a.vars
+++    if (v.dashCooldown > 0) v.dashCooldown--
+++    // (setupAnimationStates: an idle twitch every 4 to 6 s; sitting down, sat, standing up, dashing)
+++    v.idleTimeout ??= 0
+++    if (v.idleTimeout <= 0) {
+++      v.idleTimeout = rand(40) + 80
+++      a.start('idle')
+++    } else v.idleTimeout--
+++    const sitting = camelSitting(a.meta)
+++    const poseTime = camelPoseTime(a)
+++    if (poseTime < 0 !== sitting) {
+++      a.stop('sit_up')
+++      a.stop('dash')
+++      if (sitting && poseTime < 40 && poseTime >= 0) {
+++        a.startIfStopped('sit')
+++        a.stop('sit_pose')
+++      } else {
+++        a.stop('sit')
+++        a.startIfStopped('sit_pose')
+++      }
+++    } else {
+++      a.stop('sit')
+++      a.stop('sit_pose')
+++      a.animateWhen(!!a.meta.dash, 'dash')
+++      a.animateWhen(poseTime < (sitting ? 40 : 52) && poseTime >= 0, 'sit_up')
+++    }
+++  }
+++}
+++
+++export function camelAnimate(m: VanillaModel, s: State, baby: boolean) {
+++  const a = s.animations
+++  const C = baby ? 'CamelBabyAnimation.CAMEL_BABY_' : 'CamelAnimation.CAMEL_'
+++  // (its head within its limits, thrown up by a dash's cooldown)
+++  const yRot = clamp(s.headYaw, -30, 30)
+++  let xRot = clamp(s.headPitch, -25, 45)
+++  const cooldown = Math.max((a.vars.dashCooldown ?? 0) - partial(s), 0)
+++  if (cooldown > 0) xRot = clamp(xRot + (45 * cooldown) / 55, -25, 70)
+++  m.setRotation('head', xRot * DEG, yRot * DEG, 0)
+++  applyVanillaWalk(m, `${C}WALK`, s.walkPos, s.walkSpeed, 2, 2.5)
+++  a.play(m, 'sit', `${C}SIT`, s.ageTicks)
+++  a.play(m, 'sit_pose', `${C}SIT_POSE`, s.ageTicks)
+++  a.play(m, 'sit_up', `${C}STANDUP`, s.ageTicks)
+++  a.play(m, 'idle', `${C}IDLE`, s.ageTicks)
+++  a.play(m, 'dash', `${C}DASH`, s.ageTicks)
+++}
+++
+++// ---- the breeze (Breeze, BreezeModel)
+++
+++export const BREEZE: KeyframeLogic = {
+++  changed(a, previous) {
+++    // (its pose: shooting, inhaling, sliding — the others stopped)
+++    const pose = a.meta.pose
+++    if (pose === previous.pose) return
+++    for (const name of ['shoot', 'idle', 'inhale', 'long_jump']) a.stop(name)
+++    if (pose === POSE.SHOOTING) a.startIfStopped('shoot')
+++    else if (pose === POSE.INHALING) a.startIfStopped('inhale')
+++    else if (pose === POSE.SLIDING) a.startIfStopped('slide')
+++  },
+++  tick(a) {
+++    const pose = a.meta.pose ?? POSE.STANDING
+++    if (pose === POSE.LONG_JUMPING) a.startIfStopped('long_jump')
+++    a.startIfStopped('idle')
+++    // (a slide ended: its slide back)
+++    if (pose !== POSE.SLIDING && a.isStarted('slide')) {
+++      a.start('slide_back')
+++      a.stop('slide')
+++    }
+++  }
+++}
+++
+++export function breezeAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  a.play(m, 'idle', 'BreezeAnimation.IDLE', s.ageTicks)
+++  a.play(m, 'shoot', 'BreezeAnimation.SHOOT', s.ageTicks)
+++  a.play(m, 'slide', 'BreezeAnimation.SLIDE', s.ageTicks)
+++  a.play(m, 'slide_back', 'BreezeAnimation.SLIDE_BACK', s.ageTicks)
+++  a.play(m, 'inhale', 'BreezeAnimation.INHALE', s.ageTicks)
+++  a.play(m, 'long_jump', 'BreezeAnimation.JUMP', s.ageTicks)
+++}
+++
+++// ---- the armadillo and its baby (Armadillo, ArmadilloModel)
+++
+++export const ARMADILLO: KeyframeLogic = {
+++  changed(a, previous) {
+++    if (intOf(a.meta.armadillo_state) !== intOf(previous.armadillo_state)) a.vars.inStateTicks = 0
+++  },
+++  event(a, id) {
+++    // (64: it peeks out of its shell)
+++    if (id === 64) a.vars.peekReceived = 1
+++  },
+++  tick(a) {
+++    const v = a.vars
+++    v.inStateTicks ??= 0
+++    // (setupAnimationStates by Armadillo.ArmadilloState: IDLE, ROLLING, SCARED, UNROLLING)
+++    switch (intOf(a.meta.armadillo_state)) {
+++      case 0:
+++        a.stop('roll_out')
+++        a.stop('roll_up')
+++        a.stop('peek')
+++        break
+++      case 3:
+++        a.startIfStopped('roll_out')
+++        a.stop('roll_up')
+++        a.stop('peek')
+++        break
+++      case 1:
+++        a.stop('roll_out')
+++        a.startIfStopped('roll_up')
+++        a.stop('peek')
+++        break
+++      case 2:
+++        a.stop('roll_out')
+++        a.stop('roll_up')
+++        if (v.peekReceived) {
+++          a.stop('peek')
+++          v.peekReceived = 0
+++        }
+++        if (v.inStateTicks === 0) {
+++          // (scared from the start: its peek already over)
+++          a.start('peek')
+++          a.fastForward('peek', 50, 1)
+++        } else a.startIfStopped('peek')
+++        break
+++    }
+++    v.inStateTicks++
+++  }
+++}
+++
+++/** Armadillo.shouldHideInShell: its state, and the ticks it has been in it (ROLLING past 5, UNROLLING until 26). */
+++export function armadilloHiding(a: EntityAnimations, meta: Record<string, any>) {
+++  const ticks = a.vars.inStateTicks ?? 0
+++  switch (intOf(meta.armadillo_state)) {
+++    case 1:
+++      return ticks > 5
+++    case 2:
+++      return true
+++    case 3:
+++      return ticks < 26
+++    default:
+++      return false
+++  }
+++}
+++
+++export function armadilloAnimate(m: VanillaModel, s: State, baby: boolean) {
+++  const a = s.animations
+++  const A = baby ? 'BabyArmadilloAnimation.ARMADILLO_BABY_' : 'ArmadilloAnimation.ARMADILLO_'
+++  const hiding = armadilloHiding(a, s.meta)
+++  m.setSkipDraw('body', hiding)
+++  m.setVisible('left_hind_leg', !hiding)
+++  m.setVisible('right_hind_leg', !hiding)
+++  m.setVisible('tail', !hiding)
+++  m.setVisible('cube', hiding)
+++  if (!hiding) {
+++    m.setRotation('head', clamp(s.headPitch, -22.5, 25) * DEG, clamp(s.headYaw, -32.5, 32.5) * DEG, 0)
+++    applyVanillaWalk(m, `${A}WALK`, s.walkPos, s.walkSpeed, 16.5, 2.5)
+++  }
+++  a.play(m, 'roll_out', `${A}ROLL_OUT`, s.ageTicks)
+++  a.play(m, 'roll_up', `${A}ROLL_UP`, s.ageTicks)
+++  a.play(m, 'peek', `${A}PEEK`, s.ageTicks)
+++}
+++
+++// ---- the creaking (Creaking, CreakingModel)
+++
+++export const CREAKING: KeyframeLogic = {
+++  event(a, id) {
+++    // (66: hit while its heart protects it; 4: its attack)
+++    if (id === 66) a.vars.invulnerable = 8
+++    else if (id === 4) a.vars.attack = 15
+++  },
+++  tick(a) {
+++    const v = a.vars
+++    // (aiStep's counters, then setupAnimationStates; its death while it is torn down with its heart)
+++    if (v.invulnerable > 0) v.invulnerable--
+++    if (v.attack > 0) v.attack--
+++    a.animateWhen(v.attack > 0, 'attack')
+++    a.animateWhen(v.invulnerable > 0, 'invulnerable')
+++    a.animateWhen(!!a.meta.is_tearing_down, 'death')
+++  }
+++}
+++
+++export function creakingAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  lookHead(m, s)
+++  if (s.meta.can_move !== false) applyVanillaWalk(m, 'CreakingAnimation.CREAKING_WALK', s.walkPos, s.walkSpeed, 1, 1)
+++  a.play(m, 'attack', 'CreakingAnimation.CREAKING_ATTACK', s.ageTicks)
+++  a.play(m, 'invulnerable', 'CreakingAnimation.CREAKING_INVULNERABLE', s.ageTicks)
+++  a.play(m, 'death', 'CreakingAnimation.CREAKING_DEATH', s.ageTicks)
+++}
+++
+++// ---- the baby axolotl (Axolotl.tickBabyAnimations, BabyAxolotlModel; the adult's animations are code, not keyframes)
+++
+++const AXOLOTL_STATES = ['play_dead', 'swim', 'walk', 'walk_under_water', 'idle_under_water', 'idle_under_water_on_ground', 'idle_on_ground']
+++export const BABY_AXOLOTL: KeyframeLogic = {
+++  tick(a) {
+++    // (one of its states at a time, by whether it plays dead, moves, is in water — the client's hint — and on the ground)
+++    const inWater = !!a.hints.inWater
+++    const onGround = a.hints.onGround !== false
+++    const moving = a.walkSpeed > 1e-5
+++    let solo: string
+++    if (a.meta.playing_dead) solo = 'play_dead'
+++    else if (moving) solo = inWater && !onGround ? 'swim' : !inWater && onGround ? 'walk' : 'walk_under_water'
+++    else solo = inWater && !onGround ? 'idle_under_water' : inWater && onGround ? 'idle_under_water_on_ground' : 'idle_on_ground'
+++    for (const name of AXOLOTL_STATES) {
+++      if (name === solo) a.startIfStopped(name)
+++      else a.stop(name)
+++    }
+++  }
+++}
+++
+++export function babyAxolotlAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  const B = 'BabyAxolotlAnimation.'
+++  if (a.isStarted('walk')) applyVanillaWalk(m, `${B}AXOLOTL_WALK_FLOOR`, s.walkPos, s.walkSpeed, 15, 30)
+++  a.play(m, 'swim', `${B}BABY_AXOLOTL_SWIM`, s.ageTicks)
+++  // (the game's model plays its walk under water by its walk's state, not by its own)
+++  a.play(m, 'walk', `${B}WALK_FLOOR_UNDERWATER`, s.ageTicks)
+++  a.play(m, 'idle_on_ground', `${B}BABY_AXOLOTL_IDLE_FLOOR`, s.ageTicks)
+++  a.play(m, 'idle_under_water', `${B}IDLE_UNDERWATER`, s.ageTicks)
+++  a.play(m, 'idle_under_water_on_ground', `${B}IDLE_FLOOR_UNDERWATER`, s.ageTicks)
+++  a.play(m, 'play_dead', `${B}BABY_AXOLOTL_PLAY_DEAD`, s.ageTicks)
+++}
+++
+++// ---- the copper golem (CopperGolem, CopperGolemModel)
+++
+++/** Its chest interactions by CopperGolemState (GETTING_ITEM, GETTING_NO_ITEM, DROPPING_ITEM, DROPPING_NO_ITEM). */
+++const COPPER_INTERACTIONS = ['get_item', 'get_no_item', 'drop_item', 'drop_no_item']
+++export const COPPER_GOLEM: KeyframeLogic = {
+++  tick(a) {
+++    // (none without its AI)
+++    if ((intOf(a.meta.mob_flags) & 1) !== 0) return
+++    const v = a.vars
+++    const state = intOf(a.meta.copper_golem_state)
+++    if (state === 0) {
+++      // (idle: its head spins every 10 to 12 s)
+++      for (const name of COPPER_INTERACTIONS) a.stop(name)
+++      v.idleStart ??= 0
+++      if (v.idleStart === a.tick) a.start('idle')
+++      else if (v.idleStart === 0) v.idleStart = a.tick + 200 + rand(40)
+++      if (a.tick === v.idleStart + 10) v.idleStart = 0
+++      return
+++    }
+++    a.stop('idle')
+++    v.idleStart = 0
+++    const wanted = COPPER_INTERACTIONS[state - 1]
+++    for (const name of COPPER_INTERACTIONS) if (name !== wanted) a.stop(name)
+++    if (wanted) a.startIfStopped(wanted)
+++  }
+++}
+++
+++const holds = (item: { name?: string } | null | undefined) => !!item?.name && item.name !== 'air'
+++
+++export function copperGolemAnimate(m: VanillaModel, s: State) {
+++  const a = s.animations
+++  lookHead(m, s)
+++  if (!holds(s.equipment?.[0]) && !holds(s.equipment?.[1])) applyVanillaWalk(m, 'CopperGolemAnimation.COPPER_GOLEM_WALK', s.walkPos, s.walkSpeed, 2, 2.5)
+++  else {
+++    applyVanillaWalk(m, 'CopperGolemAnimation.COPPER_GOLEM_WALK_ITEM', s.walkPos, s.walkSpeed, 2, 2.5)
+++    // (poseHeldItemArmsIfStill: its arms held out with what it carries)
+++    each(m, 'right_arm', p => {
+++      p.xRot = Math.min(p.xRot, -0.87266463)
+++      p.yRot = Math.min(p.yRot, -0.1134464)
+++      p.zRot = Math.min(p.zRot, -0.064577185)
+++    })
+++    each(m, 'left_arm', p => {
+++      p.xRot = Math.min(p.xRot, -0.87266463)
+++      p.yRot = Math.max(p.yRot, 0.1134464)
+++      p.zRot = Math.max(p.zRot, 0.064577185)
+++    })
+++  }
+++  a.play(m, 'idle', 'CopperGolemAnimation.COPPER_GOLEM_IDLE', s.ageTicks)
+++  a.play(m, 'get_item', 'CopperGolemAnimation.COPPER_GOLEM_CHEST_INTERACTION_NOITEM_GET', s.ageTicks)
+++  a.play(m, 'get_no_item', 'CopperGolemAnimation.COPPER_GOLEM_CHEST_INTERACTION_NOITEM_NOGET', s.ageTicks)
+++  a.play(m, 'drop_item', 'CopperGolemAnimation.COPPER_GOLEM_CHEST_INTERACTION_ITEM_DROP', s.ageTicks)
+++  a.play(m, 'drop_no_item', 'CopperGolemAnimation.COPPER_GOLEM_CHEST_INTERACTION_ITEM_NODROP', s.ageTicks)
+++}
+ diff --git a/src/three/entity/mobAnimation.ts b/src/three/entity/mobAnimation.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..9e735c7d2dea515cea373469a6650ebb97a52e28
+@@ -17348,7 +18005,7 @@ index 0000000000000000000000000000000000000000..9e735c7d2dea515cea373469a6650ebb
+ +}
+ diff --git a/src/three/entity/mobLook.ts b/src/three/entity/mobLook.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e71fa47e5a117832611fdfbf599c3d3802aba768
++index 0000000000000000000000000000000000000000..3d9a37da9e587bb715741e4c85d34717da719918
+ --- /dev/null
+ +++ b/src/three/entity/mobLook.ts
+ @@ -0,0 +1,981 @@
+@@ -17609,8 +18266,8 @@ index 0000000000000000000000000000000000000000..e71fa47e5a117832611fdfbf599c3d38
+ +    case 'rabbit': {
+ +      const toast = customName === 'Toast'
+ +      const variant = toast ? 'toast' : (RABBITS[intOf(meta.type)] ?? 'brown')
+-+      // (the renderer's rabbit is the game's older model: the older textures)
+-+      return { base: [{ url: babyModel ? T(`rabbit/rabbit_${variant}_baby`) : T(`rabbit/${variant}`) }] }
+++      // (the game's models, the adult's too — vanillaEntities.ts —: the game's textures)
+++      return { base: [{ url: T(`rabbit/rabbit_${variant}${b}`) }] }
+ +    }
+ +    case 'axolotl':
+ +      return { base: [{ url: T(`axolotl/axolotl_${AXOLOTLS[intOf(meta.variant)] ?? 'lucy'}${b}`) }] }
+@@ -18335,10 +18992,10 @@ index 0000000000000000000000000000000000000000..e71fa47e5a117832611fdfbf599c3d38
+ +export const _forTests = { resolveLook, mobModelKey, isShaking, isUpsideDown, plainText }
+ diff --git a/src/three/entity/mobModels.ts b/src/three/entity/mobModels.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510c3f6c249
++index 0000000000000000000000000000000000000000..ee0265dedf1e10bef380155effa14376595ee40c
+ --- /dev/null
+ +++ b/src/three/entity/mobModels.ts
+-@@ -0,0 +1,291 @@
++@@ -0,0 +1,275 @@
+ +//@ts-nocheck
+ +// Mobs drawn with the game's own models (vanillaModel.ts) for their variants and as babies (mobLook.ts chooses which):
+ +// the farm animals of 26.1, whose cold and warm variants have models of their own (the cows, the cold pig and chicken),
+@@ -18349,6 +19006,7 @@ index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510
+ +// their armour model set's layers, which move with their parts.
+ +import type { VanillaAnimState, VanillaSpec } from './vanillaEntities'
+ +import { applyVanillaAnimation, applyVanillaWalk, type VanillaModel } from './vanillaModel'
+++import { ARMADILLO, armadilloAnimate, BABY_AXOLOTL, babyAxolotlAnimate, CAMEL, camelAnimate, RABBIT, rabbitAnimate, SNIFFER, snifferAnimate } from './keyframeAnimations'
+ +
+ +const DEG = Math.PI / 180
+ +const { PI, cos, sin } = Math
+@@ -18574,18 +19232,12 @@ index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510
+ +    lookHead(m, s)
+ +    applyVanillaWalk(m, 'FoxBabyAnimation.FOX_BABY_WALK', s.walkPos, s.walkSpeed, 1, 2.5)
+ +  }),
+-+  rabbit_baby: spec([{ model: 'rabbit_baby' }], (m, s) => {
+-+    lookHead(m, s)
+-+    // (its hop, which the game starts at each jump: played while it moves)
+-+    if (s.walkSpeed > 0.05) applyVanillaAnimation(m, 'BabyRabbitAnimation.HOP', s.ageTicks * 50)
+-+  }),
+-+  axolotl_baby: spec([{ model: 'axolotl_baby' }], (m, s) => {
+-+    if (s.walkSpeed > 0.05) applyVanillaWalk(m, 'BabyAxolotlAnimation.AXOLOTL_WALK_FLOOR', s.walkPos, s.walkSpeed, 15, 30)
+-+    else applyVanillaAnimation(m, 'BabyAxolotlAnimation.BABY_AXOLOTL_IDLE_FLOOR', s.ageTicks * 50)
+-+  }),
+-+  sniffer_baby: spec([{ model: 'sniffer_baby' }], (m, s) => {
+-+    applyVanillaWalk(m, 'SnifferAnimation.SNIFFER_WALK', s.walkPos, s.walkSpeed, 9, 100)
+-+  }),
+++  // (its hop at each jump, its head tilt now and then: keyframeAnimations.ts)
+++  rabbit_baby: { ...spec([{ model: 'rabbit_baby' }], (m, s) => rabbitAnimate(m, s, true)), keyframes: RABBIT },
+++  // (swimming, walking, idle in or out of water, playing dead: keyframeAnimations.ts)
+++  axolotl_baby: { ...spec([{ model: 'axolotl_baby' }], babyAxolotlAnimate), keyframes: BABY_AXOLOTL },
+++  // (SnifferRenderer: the adult's SnifferModel on the baby's layer)
+++  sniffer_baby: { ...spec([{ model: 'sniffer_baby' }], snifferAnimate), keyframes: SNIFFER },
+ +  bee_baby: spec([{ model: 'bee_baby' }], generic),
+ +  squid_baby: spec([{ model: 'squid_baby' }], generic),
+ +  glow_squid_baby: spec([{ model: 'glow_squid_baby' }], generic),
+@@ -18599,21 +19251,10 @@ index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510
+ +  piglin_baby: spec(armed('piglin_baby', [{ model: 'piglin_baby' }]), (m, s) => piglin(m, s, false)),
+ +  zombified_piglin_baby: spec(armed('zombified_piglin_baby', [{ model: 'zombified_piglin_baby' }]), (m, s) => piglin(m, s, true)),
+ +  // (the babies of the mobs vanillaEntities.ts draws: their adult's setupAnim, the baby's own keyframes)
+-+  armadillo_baby: spec([{ model: 'armadillo_baby' }], (m, s) => {
+-+    const hiding = s.meta.armadillo_state === 1 || s.meta.armadillo_state === 2 || s.meta.armadillo_state === 3
+-+    m.setSkipDraw('body', hiding)
+-+    m.setVisible('left_hind_leg', !hiding)
+-+    m.setVisible('right_hind_leg', !hiding)
+-+    m.setVisible('tail', !hiding)
+-+    m.setVisible('cube', hiding)
+-+    m.setRotation('head', clamp(s.headPitch, -22.5, 25) * DEG, clamp(s.headYaw, -32.5, 32.5) * DEG, 0)
+-+    if (!hiding) applyVanillaWalk(m, 'BabyArmadilloAnimation.ARMADILLO_BABY_WALK', s.walkPos, s.walkSpeed, 16.5, 2.5)
+-+  }),
+-+  camel_baby: spec([{ model: 'camel_baby' }], (m, s) => {
+-+    m.setRotation('head', clamp(s.headPitch, -25, 45) * DEG, clamp(s.headYaw, -30, 30) * DEG, 0)
+-+    if (s.meta.pose === 10) applyVanillaAnimation(m, 'CamelBabyAnimation.CAMEL_BABY_SIT_POSE', 10_000)
+-+    else applyVanillaWalk(m, 'CamelBabyAnimation.CAMEL_BABY_WALK', s.walkPos, s.walkSpeed, 2, 2.5)
+-+  }),
+++  // (BabyArmadilloModel, BabyCamelModel: their adult's setupAnim and client logic with the baby's keyframes —
+++  // keyframeAnimations.ts)
+++  armadillo_baby: { ...spec([{ model: 'armadillo_baby' }], (m, s) => armadilloAnimate(m, s, true)), keyframes: ARMADILLO },
+++  camel_baby: { ...spec([{ model: 'camel_baby' }], (m, s) => camelAnimate(m, s, true)), keyframes: CAMEL },
+ +  nautilus_baby: spec([{ model: 'nautilus_baby' }], (m, s) => {
+ +    m.setRotation('body', clamp(s.headPitch, -10, 10) * DEG, clamp(s.headYaw, -10, 10) * DEG, 0)
+ +  }),
+@@ -19587,10 +20228,10 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
+ +}
+ diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d5223d8d3
++index 0000000000000000000000000000000000000000..c0f15a283b01c07bd39686f74d727d30b6b6a39e
+ --- /dev/null
+ +++ b/src/three/entity/vanillaEntities.ts
+-@@ -0,0 +1,328 @@
++@@ -0,0 +1,405 @@
+ +//@ts-nocheck
+ +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
+ +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
+@@ -19598,6 +20239,31 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +import { VanillaModel, applyVanillaAnimation, applyVanillaWalk, type VanillaFrame, type VanillaLayer } from './vanillaModel'
+ +import { getVanillaBoatPaddleAngles } from './boatPaddleAnimation'
+ +import { MOB_MODELS } from './mobModels'
+++import {
+++  ARMADILLO,
+++  armadilloAnimate,
+++  BAT,
+++  batAnimate,
+++  BREEZE,
+++  breezeAnimate,
+++  CAMEL,
+++  camelAnimate,
+++  COPPER_GOLEM,
+++  copperGolemAnimate,
+++  CREAKING,
+++  creakingAnimate,
+++  EntityAnimations,
+++  FROG,
+++  frogAnimate,
+++  RABBIT,
+++  rabbitAnimate,
+++  SNIFFER,
+++  snifferAnimate,
+++  WARDEN,
+++  WARDEN_LAYERS,
+++  wardenAnimate,
+++  type KeyframeLogic
+++} from './keyframeAnimations'
+ +
+ +const DEG = Math.PI / 180
+ +const clamp = THREE.MathUtils.clamp
+@@ -19621,6 +20287,8 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +  paddleRight?: number
+ +  /** What mobLook.ts keeps of the entity for its model (airborne, angry…). */
+ +  look?: Record<string, any>
+++  /** Its keyframe animations' states (keyframeAnimations.ts), set by VanillaEntity.animate. */
+++  animations?: EntityAnimations
+ +}
+ +
+ +export type VanillaSpec = {
+@@ -19630,6 +20298,8 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +  update?: (model: VanillaModel, meta: Record<string, any>, equipment: VanillaAnimState['equipment']) => void
+ +  /** The game's setupAnim, after the model's resetPose. */
+ +  animate?: (model: VanillaModel, s: VanillaAnimState) => void
+++  /** Its client entity's logic for its keyframe animations: its events, metadata and ticks (keyframeAnimations.ts). */
+++  keyframes?: KeyframeLogic
+ +}
+ +
+ +const COPPER_STATES = ['', '_exposed', '_weathered', '_oxidized']
+@@ -19698,13 +20368,10 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +    // (its saddle: the game's equipment layer of its saddle slot)
+ +    model.setLayerVisible(saddle, equipment?.[SADDLE]?.name === 'saddle')
+ +  },
+-+  animate(model, s) {
+-+    // (CamelModel.setupAnim: the head within its limits, walking; sitting (Pose.SITTING): its sitting pose, as held once
+-+    // sat down)
+-+    model.setRotation('head', clamp(s.headPitch, -25, 45) * DEG, clamp(s.headYaw, -30, 30) * DEG, 0)
+-+    if (s.meta.pose === 10) applyVanillaAnimation(model, 'CamelAnimation.CAMEL_SIT_POSE', 10_000)
+-+    else applyVanillaWalk(model, 'CamelAnimation.CAMEL_WALK', s.walkPos, s.walkSpeed, 2, 2.5)
+-+  }
+++  // (CamelModel.setupAnim: the head within its limits, walking, sitting down, sat, standing up, its idle twitch, dashing:
+++  // keyframeAnimations.ts)
+++  animate: (model, s) => camelAnimate(model, s, false),
+++  keyframes: CAMEL
+ +})
+ +
+ +/** The dye colours by id (DyeColor): a cushion's colour metadata. */
+@@ -19743,26 +20410,21 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +  armadillo: {
+ +    frame: 'living',
+ +    layers: [{ model: 'armadillo' }],
+-+    animate(model, s) {
+-+      // (ArmadilloModel.setupAnim; hiding in its shell: ArmadilloState ROLLING, SCARED, UNROLLING)
+-+      const hiding = s.meta.armadillo_state === 1 || s.meta.armadillo_state === 2 || s.meta.armadillo_state === 3
+-+      model.setSkipDraw('body', hiding)
+-+      model.setVisible('left_hind_leg', !hiding)
+-+      model.setVisible('right_hind_leg', !hiding)
+-+      model.setVisible('tail', !hiding)
+-+      model.setVisible('cube', hiding)
+-+      model.setRotation('head', clamp(s.headPitch, -22.5, 25) * DEG, clamp(s.headYaw, -32.5, 32.5) * DEG, 0)
+-+      if (!hiding) applyVanillaWalk(model, 'ArmadilloAnimation.ARMADILLO_WALK', s.walkPos, s.walkSpeed, 16.5, 2.5)
+-+    }
+++    // (ArmadilloModel.setupAnim: hiding in its shell by its state and the time in it, rolling up, out, peeking:
+++    // keyframeAnimations.ts)
+++    animate: (model, s) => armadilloAnimate(model, s, false),
+++    keyframes: ARMADILLO
+ +  },
+ +  breeze: {
+ +    frame: 'living',
+ +    layers: [{ model: 'breeze' }, { model: 'breeze_wind', kind: 'wind' }, { model: 'breeze_eyes', kind: 'eyes' }],
+ +    animate(model, s) {
+-+      // (BreezeModel.setupAnim: its idle animation all along; BreezeWindLayer scrolls the wind by 0.02 a tick)
+-+      applyVanillaAnimation(model, 'BreezeAnimation.IDLE', s.ageTicks * 50)
+++      // (BreezeModel.setupAnim: its idle, shooting, sliding, inhaling, jumping — keyframeAnimations.ts —; BreezeWindLayer
+++      // scrolls the wind by 0.02 a tick)
+++      breezeAnimate(model, s)
+ +      scrollWind(model, s.ageTicks * 0.02)
+-+    }
+++    },
+++    keyframes: BREEZE
+ +  },
+ +  creaking: {
+ +    frame: 'living',
+@@ -19771,10 +20433,9 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +      // (its eyes glow while it is active)
+ +      model.setLayerVisible('creaking_eyes', !!meta.is_active)
+ +    },
+-+    animate(model, s) {
+-+      model.setRotation('head', s.headPitch * DEG, s.headYaw * DEG, 0)
+-+      if (s.meta.can_move !== false) applyVanillaWalk(model, 'CreakingAnimation.CREAKING_WALK', s.walkPos, s.walkSpeed, 1, 1)
+-+    }
+++    // (CreakingModel.setupAnim: walking while it can move, attacking, hit while protected, its death: keyframeAnimations.ts)
+++    animate: creakingAnimate,
+++    keyframes: CREAKING
+ +  },
+ +  copper_golem: {
+ +    frame: 'living',
+@@ -19785,10 +20446,9 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +      model.setTexture('copper_golem', `textures/entity/copper_golem/copper_golem${state}.png`)
+ +      model.setTexture('copper_golem_eyes', `textures/entity/copper_golem/copper_golem_eyes${state}.png`)
+ +    },
+-+    animate(model, s) {
+-+      model.setRotation('head', s.headPitch * DEG, s.headYaw * DEG, 0)
+-+      applyVanillaWalk(model, 'CopperGolemAnimation.COPPER_GOLEM_WALK', s.walkPos, s.walkSpeed, 2, 2.5)
+-+    }
+++    // (CopperGolemModel.setupAnim: walking, with an item, its idle head spin, its chest interactions: keyframeAnimations.ts)
+++    animate: copperGolemAnimate,
+++    keyframes: COPPER_GOLEM
+ +  },
+ +  happy_ghast: {
+ +    frame: 'living',
+@@ -19872,13 +20532,27 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +      // (CushionRenderer: its colour's texture)
+ +      model.setTexture('cushion', `textures/entity/cushion/${DYE_COLORS[meta.color ?? 0] ?? 'white'}_cushion.png`)
+ +    }
+-+  }
+++  },
+++  // (the mobs the game animates with keyframes, drawn with its models: keyframeAnimations.ts — the warden with its
+++  // glowing layers, the frog in its variant's texture and the adult rabbit in its type's, mobLook.ts)
+++  warden: { frame: 'living', layers: WARDEN_LAYERS, animate: wardenAnimate, keyframes: WARDEN },
+++  frog: { frame: 'living', layers: [{ model: 'frog' }], animate: frogAnimate, keyframes: FROG },
+++  sniffer: { frame: 'living', layers: [{ model: 'sniffer' }], animate: snifferAnimate, keyframes: SNIFFER },
+++  bat: { frame: 'living', layers: [{ model: 'bat' }], animate: batAnimate, keyframes: BAT },
+++  rabbit: { frame: 'living', layers: [{ model: 'rabbit' }], animate: (model, s) => rabbitAnimate(model, s, false), keyframes: RABBIT }
+ +}
+ +
+++/** How many of an entity's client ticks are run at most after it was not drawn (its states' timeouts and counters). */
+++const MAX_CATCH_UP_TICKS = 200
+++
+ +/** An entity drawn with the game's model: `object` is its mesh for the renderer, `model` the game's parts. */
+ +export class VanillaEntity {
+ +  readonly object = new THREE.Object3D()
+ +  readonly model: VanillaModel
+++  /** When it was made (performance.now()): its ticks are counted from there (entities.ts vanillaSince). */
+++  readonly since = performance.now()
+++  /** Its client entity's keyframe animation states (keyframeAnimations.ts). */
+++  readonly animations = new EntityAnimations()
+ +  private metaKey?: string
+ +
+ +  constructor(
+@@ -19898,16 +20572,60 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +    this.object.userData.vanillaEntity = this
+ +  }
+ +
+-+  update(meta: Record<string, any>, equipment: VanillaAnimState['equipment'] = []) {
+-+    if (!this.spec.update) return
+++  /** Its metadata and equipment received; `entity`: the entity the client sent, with its hints (keyframeAnimations.ts). */
+++  update(meta: Record<string, any>, equipment: VanillaAnimState['equipment'] = [], entity?: Record<string, any>) {
+++    const logic = this.spec.keyframes
+++    if (logic) this.animations.hint(entity)
+++    if (!this.spec.update && !logic) return
+ +    const key = JSON.stringify([meta, equipment.map(item => item?.name ?? null)], (_k, v) => (typeof v === 'bigint' ? String(v) : v))
+ +    if (key === this.metaKey) return
+ +    this.metaKey = key
+-+    this.spec.update(this.model, meta, equipment)
+++    if (logic) {
+++      // (its ticks so far with its metadata as it was, then the game's onSyncedDataUpdated)
+++      this.catchUp(Math.floor(this.ageTicks()))
+++      const previous = this.animations.meta
+++      this.animations.meta = meta
+++      logic.changed?.(this.animations, previous)
+++    }
+++    this.spec.update?.(this.model, meta, equipment)
+++  }
+++
+++  /** An entity event the client forwarded (entity_status: the game's handleEntityEvent). */
+++  event(id: number) {
+++    const logic = this.spec.keyframes
+++    if (!logic?.event) return
+++    this.catchUp(Math.floor(this.ageTicks()))
+++    logic.event(this.animations, id)
+++  }
+++
+++  /** Ticks since it was made, with the frame's fraction (the game's tickCount and partial tick). */
+++  ageTicks(now = performance.now()) {
+++    return (now - this.since) / 50
+++  }
+++
+++  /** Its client ticks up to `tick` (the game's ClientLevel ticks it: tickCount, then its tick). */
+++  private catchUp(tick: number) {
+++    const a = this.animations
+++    const logic = this.spec.keyframes
+++    if (!logic?.tick) {
+++      a.tick = Math.max(a.tick, tick)
+++      return
+++    }
+++    if (tick - a.tick > MAX_CATCH_UP_TICKS) a.tick = tick - MAX_CATCH_UP_TICKS
+++    while (a.tick < tick) {
+++      a.tick++
+++      logic.tick(a)
+++    }
+ +  }
+ +
+ +  animate(state: VanillaAnimState) {
+ +    if (!this.spec.animate) return
+++    if (this.spec.keyframes) {
+++      const a = this.animations
+++      a.walkSpeed = state.walkSpeed
+++      this.catchUp(Math.floor(state.ageTicks))
+++      state.animations = a
+++    }
+ +    this.model.resetPose()
+ +    this.spec.animate(this.model, state)
+ +    this.model.applyPose()
+@@ -19921,10 +20639,10 @@ index 0000000000000000000000000000000000000000..2d8c148de8ccb272b453d2256f6f509d
+ +}
+ diff --git a/src/three/entity/vanillaModel.ts b/src/three/entity/vanillaModel.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc14f3ac806
++index 0000000000000000000000000000000000000000..0346726b23253d6f816c9ce74019e660add8f9f6
+ --- /dev/null
+ +++ b/src/three/entity/vanillaModel.ts
+-@@ -0,0 +1,451 @@
++@@ -0,0 +1,493 @@
+ +//@ts-nocheck
+ +// Entity models as the game defines them (its model layers: parts with a pose, boxes with box UVs), read from the
+ +// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json — made at each build from the
+@@ -20048,8 +20766,9 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ + * brightness), wind (the game's breeze_wind render type: translucent, full brightness, its texture scrolling), swirl
+ + * (the game's energy_swirl: a charged creeper's or a wither's armour, light added at half its colour, its texture
+ + * scrolling — mobLook.ts scrolls it), translucent (the game's entity_translucent: blended, lit as the entity, both
+-+ * sides, over the layers before it). */
+-+export type VanillaLayerKind = 'solid' | 'eyes' | 'wind' | 'swirl' | 'translucent'
+++ * sides, over the layers before it), emissive (the game's entity_translucent_emissive, LivingEntityEmissiveLayer: blended
+++ * at full brightness, both sides, its alpha set each frame — setLayerAlpha —: the warden's glowing parts). */
+++export type VanillaLayerKind = 'solid' | 'eyes' | 'wind' | 'swirl' | 'translucent' | 'emissive'
+ +
+ +export type VanillaLayer = { model: string; texture?: string; kind?: VanillaLayerKind; name?: string }
+ +
+@@ -20062,7 +20781,7 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +    depthWrite: false,
+ +    side: THREE.DoubleSide,
+ +    forceSinglePass: true,
+-+    blending: kind === 'wind' ? THREE.NormalBlending : THREE.AdditiveBlending
+++    blending: kind === 'wind' || kind === 'emissive' ? THREE.NormalBlending : THREE.AdditiveBlending
+ +  })
+ +  // (EnergySwirlLayer: its colour 0xFF808080)
+ +  if (kind === 'swirl') material.color.setRGB(0.5, 0.5, 0.5)
+@@ -20116,15 +20835,40 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +const catmullrom = (t: number, p0: number, p1: number, p2: number, p3: number) =>
+ +  0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
+ +
+-+type Keyframe = [number, [number, number, number], [number, number, number], 'linear' | 'catmullrom']
+++/** A keyframe as Orthros' tools/minecraft/entity-models.mjs writes it: [time (s), x, y, z, interpolation (0 linear, 1
+++ * Catmull-Rom)], its post target's x, y, z after when they differ from its pre target's. */
+++type Keyframe = number[]
+ +type AnimationDefinition = {
+ +  length: number
+ +  looping: boolean
+ +  bones: Record<string, Array<{ target: 'position' | 'rotation' | 'scale'; keyframes: Keyframe[] }>>
+ +}
+ +
+-+/** The game's keyframe animations (walking, swimming, the breeze's idle), by "Class.FIELD". */
+-+export const VANILLA_ANIMATIONS = vanillaModels.animations as Record<string, AnimationDefinition>
+++/**
+++ * The game's keyframe animations by "Class.FIELD" (every one of its client's net.minecraft.client.animation.definitions),
+++ * once loaded: they are a chunk of their own (./vanillaAnimations.json, made at each build of the client like
+++ * ./vanillaModels.json), not part of the first download — loadVanillaAnimations, which the client calls once the world
+++ * shows. Until then a model is drawn without them, its parts as its setupAnim's code alone puts them.
+++ */
+++export const VANILLA_ANIMATIONS: Record<string, AnimationDefinition> = {}
+++let animationsLoading: Promise<void> | undefined
+++/** The game's keyframe animations loaded (once; again after a failure): VANILLA_ANIMATIONS filled. */
+++export function loadVanillaAnimations(): Promise<void> {
+++  animationsLoading ??= import('./vanillaAnimations.json').then(
+++    loaded => {
+++      Object.assign(VANILLA_ANIMATIONS, (loaded.default ?? loaded).animations)
+++    },
+++    err => {
+++      animationsLoading = undefined
+++      throw err
+++    }
+++  )
+++  return animationsLoading
+++}
+++
+++// (a keyframe's pre and post targets)
+++const pre = (k: Keyframe, i: number) => k[1 + i]
+++const post = (k: Keyframe, i: number) => (k.length > 5 ? k[5 + i] : k[1 + i])
+ +
+ +/** The game's KeyframeAnimation.apply(millis, scale): each channel's value at that time added to its part. */
+ +export function applyVanillaAnimation(model: VanillaModel, name: string, millis: number, scale = 1) {
+@@ -20135,6 +20879,9 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +  const v = [0, 0, 0]
+ +  for (const [part, channels] of Object.entries(def.bones)) {
+ +    for (const channel of channels) {
+++      // (KeyframeAnimation.Entry.apply: the first keyframe at or after the time and the one before it, by the next
+++      // one's interpolation: linear from the previous post target to the next pre target, Catmull-Rom through the post
+++      // targets of the four around)
+ +      const kfs = channel.keyframes
+ +      let next = kfs.findIndex(k => seconds <= k[0])
+ +      if (next < 0) next = kfs.length
+@@ -20143,12 +20890,12 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +      const a = kfs[i]
+ +      const b = kfs[j]
+ +      const alpha = j === i ? 0 : THREE.MathUtils.clamp((seconds - a[0]) / (b[0] - a[0]), 0, 1)
+-+      if (b[3] === 'catmullrom') {
+-+        const p0 = kfs[Math.max(0, i - 1)][2]
+-+        const p3 = kfs[Math.min(kfs.length - 1, j + 1)][2]
+-+        for (let k = 0; k < 3; k++) v[k] = catmullrom(alpha, p0[k], a[2][k], b[2][k], p3[k]) * scale
+++      if (b[4] === 1) {
+++        const p0 = kfs[Math.max(0, i - 1)]
+++        const p3 = kfs[Math.min(kfs.length - 1, j + 1)]
+++        for (let k = 0; k < 3; k++) v[k] = catmullrom(alpha, post(p0, k), post(a, k), post(b, k), post(p3, k)) * scale
+ +      } else {
+-+        for (let k = 0; k < 3; k++) v[k] = (a[2][k] + (b[1][k] - a[2][k]) * alpha) * scale
+++        for (let k = 0; k < 3; k++) v[k] = (post(a, k) + (pre(b, k) - post(a, k)) * alpha) * scale
+ +      }
+ +      if (channel.target === 'rotation') model.addRotation(part, v[0], v[1], v[2])
+ +      else if (channel.target === 'position') model.addPosition(part, v[0], v[1], v[2])
+@@ -20206,10 +20953,13 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +      bone.updateMatrix()
+ +      this.bones.push(bone)
+ +      if (parent) parent.add(bone)
+-+      if (name) {
+-+        const list = this.parts.get(name)
+++      // (by the game's names, ModelPart.createPartLookup: "root" is the model's root — a part of that name is not —, the
+++      // others their parts')
+++      const key = !name ? 'root' : name === 'root' ? undefined : name
+++      if (key) {
+++        const list = this.parts.get(key)
+ +        if (list) list.push(bone)
+-+        else this.parts.set(name, [bone])
+++        else this.parts.set(key, [bone])
+ +      }
+ +      bones.push(bone)
+ +      // (a part's own boxes hang from a bone of their own, so that they can be left out while its children are drawn:
+@@ -20268,6 +21018,7 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +    // (bound before the frame is its parent: the bind pose is the parts' rest pose in the model's own space)
+ +    mesh.bind(new THREE.Skeleton(bones))
+ +    mesh.userData.vanillaLayer = layer.model
+++    mesh.userData.vanillaName = layer.name ?? layer.model
+ +    mesh.userData.vanillaKind = kind
+ +    setLayerTexture(material as THREE.MeshLambertMaterial, layer.texture ?? model.texture, kind === 'wind' || kind === 'swirl')
+ +    this.object.add(mesh)
+@@ -20288,6 +21039,15 @@ index 0000000000000000000000000000000000000000..03c6cb546a172c4c5fa134a793026fc1
+ +    for (const mesh of this.meshes) if (mesh.userData.vanillaLayer === layerModel) mesh.visible = visible
+ +  }
+ +
+++  /** An emissive layer's alpha this frame (LivingEntityEmissiveLayer's alpha function), by its name: not drawn at 0. */
+++  setLayerAlpha(name: string, alpha: number) {
+++    for (const mesh of this.meshes) {
+++      if (mesh.userData.vanillaName !== name) continue
+++      ;(mesh.material as THREE.Material).opacity = alpha
+++      mesh.visible = alpha > 1e-5
+++    }
+++  }
+++
+ +
+ +  /** Every part back to its rest pose (the game's resetPose, before its setupAnim). */
+ +  resetPose() {
+diff --git a/rsbuildSharedConfig.ts b/rsbuildSharedConfig.ts
+index f58b699..7973ece 100644
+--- a/rsbuildSharedConfig.ts
++++ b/rsbuildSharedConfig.ts
+@@ -118,6 +118,8 @@ export const rspackViewerConfig = (config: any, { appendPlugins, addRules, rspac
+     // the game's entity models minecraft-renderer's patch draws (its src/three/entity/vanillaModel.ts imports
+     // ./vanillaModels.json): made at each build from the game's client jar (Orthros' tools/minecraft/entity-models.mjs)
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaModels\.json$/, path.join(__dirname, 'generated/vanillaModels.json')))
++    // (and its keyframe animations, ./vanillaAnimations.json: a chunk of their own, loaded once the world shows)
++    appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaAnimations\.json$/, path.join(__dirname, 'generated/vanillaAnimations.json')))
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/data|prismarine-physics/, (resource) => {
+         let absolute: string
+         const request = resource.request.replaceAll('\\', '/')
+diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
+index d218fff..502c984 100644
+--- a/src/entityPoseEvents.ts
++++ b/src/entityPoseEvents.ts
+@@ -4,6 +4,7 @@
+ import { Vec3 } from 'vec3'
+ import type { Entity } from 'prismarine-entity'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++import { connectKeyframeAnimations } from './keyframeAnimations'
+ 
+ /** The entity events a model plays (LivingEntity.handleEntityEvent): 4 an iron golem's, ravager's, hoglin's or
+  * zoglin's attack, 10 a sheep grazing, 11 an iron golem holding out a flower, 34 putting it away. */
+@@ -84,4 +85,5 @@ export function connectEntityPoses () {
+   forwardModelEvents()
+   trackOnGround()
+   syncOwnOffHand()
++  connectKeyframeAnimations()
+ }
+diff --git a/src/keyframeAnimations.ts b/src/keyframeAnimations.ts
+new file mode 100644
+index 0000000..25a9495
+--- /dev/null
++++ b/src/keyframeAnimations.ts
+@@ -0,0 +1,85 @@
++// What the renderer's keyframe-animated mobs need from the connection (minecraft-renderer's entity/keyframeAnimations.ts,
++// the game's client entities' AnimationStates): the entity events they play, whether a frog or an axolotl is in water,
++// the world's game time with a camel's metadata (its pose's change is a game time), and the game's keyframe animations
++// themselves — a chunk of their own (vanillaAnimations.json), loaded once the world shows, not with a join's first
++// downloads (slowLinkStartup.ts).
++import { subscribeKey } from 'valtio/utils'
++import { Vec3 } from 'vec3'
++import type { Entity } from 'prismarine-entity'
++import { loadVanillaAnimations } from 'minecraft-renderer/src/three/entity/vanillaModel'
++import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++import { miscUiState } from './globalState'
++
++/**
++ * The entity events the game's keyframe-animated mobs play (their handleEntityEvent) beyond those entityPoseEvents.ts
++ * forwards (4, an attack: the warden's, the creaking's): 1 a rabbit's jump, 61 a warden's tendrils quivering at a
++ * sound, 62 its sonic boom, 64 an armadillo peeking out of its shell, 66 a creaking hit while its heart protects it.
++ */
++const KEYFRAME_EVENTS = new Set([1, 61, 62, 64, 66])
++
++/** The mobs whose model plays an animation in water (FrogModel: its swim, its idle in water; BabyAxolotlModel). */
++const IN_WATER_MOBS = new Set(['frog', 'axolotl'])
++
++/** The mobs whose animations follow a game time in their metadata (Camel.getPoseTime: last_pose_change_tick). */
++const GAME_TIME_MOBS = new Set(['camel', 'camel_husk'])
++
++/** The blocks an entity in them is in water in (the game's water fluid: water, its bubble columns, its plants). */
++const WATER_BLOCKS = new Set(['water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'])
++
++/** Whether a block holds water (its fluid state: water, or waterlogged). */
++const holdsWater = (position: Vec3) => {
++  const block = bot.blockAt(position)
++  if (!block) return false
++  if (WATER_BLOCKS.has(block.name)) return true
++  return block.getProperties?.()?.waterlogged === true
++}
++
++/** Entity.isInWater, near enough: water in the block of its feet or of its middle. */
++const isInWater = (e: Entity) => {
++  const { x, y, z } = e.position
++  return holdsWater(new Vec3(x, y + 0.001, z).floored()) || holdsWater(new Vec3(x, y + (e.height || 0.5) / 2, z).floored())
++}
++
++/** Set up once the world starts (entityPoseEvents.ts connectEntityPoses). */
++export function connectKeyframeAnimations () {
++  bot._client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
++    if (!KEYFRAME_EVENTS.has(packet.entityStatus)) return
++    void getThreeJsRendererMethods()?.playEntityAnimation(packet.entityId, `event:${packet.entityStatus}` as any)
++  })
++
++  // (whether it is in water, on the entity before the renderer is told of its move or its arrival: `inWater`)
++  const trackWater = (e: Entity & { inWater?: boolean }) => {
++    if (!e?.position || !IN_WATER_MOBS.has(e.name ?? '')) return
++    e.inWater = isInWater(e)
++  }
++  bot.prependListener('entityMoved', trackWater)
++  bot.prependListener('entitySpawn', trackWater)
++
++  // (the world's game time now: the server's last one, then 20 ticks a second; on a camel before its metadata is
++  // reported: `gameTime`)
++  let time: { age: number, at: number } | undefined
++  bot.on('time', () => {
++    if (typeof bot.time.age === 'number') time = { age: bot.time.age, at: performance.now() }
++  })
++  bot._client.prependListener('entity_metadata', (packet: { entityId: number }) => {
++    const e = bot.entities[packet.entityId] as (Entity & { gameTime?: number }) | undefined
++    if (!e || !GAME_TIME_MOBS.has(e.name ?? '') || !time) return
++    e.gameTime = Math.floor(time.age + (performance.now() - time.at) / 50)
++  })
++
++  // (the game's keyframe animations, once the world shows)
++  const load = () => {
++    loadVanillaAnimations().catch((err) => {
++      console.warn('The mobs\' keyframe animations could not be loaded:', err)
++    })
++  }
++  if (miscUiState.gameLoaded) {
++    load()
++    return
++  }
++  const unsubscribe = subscribeKey(miscUiState, 'gameLoaded', () => {
++    if (!miscUiState.gameLoaded) return
++    unsubscribe()
++    load()
++  })
++}

@@ -1,0 +1,1158 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 5ce306d..5e64fb8 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -23884,7 +23884,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb4049305d052812 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..07e4ba626e906158c6ccd78489ac33e28f25da9e 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
+@@ -23976,7 +23976,87 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb404930
+      async loadGeometryExport(exportData: any) {
+        // Import dynamically to avoid circular dependencies
+        const { applyWorldGeometryExport } = await import('./worldGeometryExport')
+-@@ -336,6 +385,10 @@ export const createGraphicsBackendBase = () => {
++@@ -192,6 +241,18 @@ export const createGraphicsBackendBase = () => {
++   let documentRenderer: DocumentRenderer | null = null
++   let stopPacingStat: (() => void) | undefined
++   let menuBackgroundRenderer: MenuBackgroundRenderer | null = null
+++  /**
+++   * (Orthros) The menu's background a world started from, drawn in the world's place until the world is shown
+++   * (setRendering(true): no loading screen over it any more), as the game's level loading screen draws the panorama
+++   * (LevelLoadingScreen); and the world's pacing, started then — judged on the world's frames, not on the panorama's.
+++   */
+++  let loadingBackground: MenuBackgroundRenderer | null = null
+++  let startWorldPacing: (() => void) | undefined
+++  const dropLoadingBackground = () => {
+++    loadingBackground?.dispose()
+++    loadingBackground = null
+++    startWorldPacing = undefined
+++  }
++   let worldRenderer: WorldRendererThree | null = null
++   let frameTimingCollector: FrameTimingCollector | null = null
++ 
++@@ -229,6 +290,7 @@ export const createGraphicsBackendBase = () => {
++       menuBackgroundRenderer.dispose()
++       menuBackgroundRenderer = null
++     }
+++    dropLoadingBackground()
++ 
++     const mergedOptions: MenuBackgroundOptions = {
++       ...initOptions.config.menuBackground,
++@@ -243,10 +305,11 @@ export const createGraphicsBackendBase = () => {
++   const startWorld = async (displayOptionsArg: DisplayWorldOptions) => {
++     if (!documentRenderer) throw new Error('Document renderer not initialized')
++ 
++-    if (menuBackgroundRenderer) {
++-      menuBackgroundRenderer.dispose()
++-      menuBackgroundRenderer = null
++-    }
+++    // (Orthros: the menu's panorama kept in the world's place, its downloads held — the join's go first)
+++    dropLoadingBackground()
+++    loadingBackground = menuBackgroundRenderer
+++    menuBackgroundRenderer = null
+++    loadingBackground?.classic?.stopLoading()
++ 
++     if (worldRenderer) {
++       worldRenderer.destroy()
++@@ -282,6 +345,8 @@ export const createGraphicsBackendBase = () => {
++ 
++     documentRenderer.render = function (sizeChanged: boolean) {
++       originalRender.call(this, sizeChanged)
+++      // (Orthros: the kept panorama — the menu's drawing above — until the world is shown)
+++      if (loadingBackground) return
++       frameTimingCollector?.markFrameStart()
++ 
++       if (!displayOptions.inWorldRenderingConfig.paused) {
++@@ -302,8 +367,17 @@ export const createGraphicsBackendBase = () => {
++       pacingDocument.pacing.reset(performance.now())
++       displayOptions.rendererState.world.viewDistanceLimit = 0
++     }
++-    resetPacing()
++-    pacingDocument.pacingViewDistance = () => pacedRenderer.viewDistance
+++    const startPacing = () => {
+++      resetPacing()
+++      pacingDocument.pacingViewDistance = () => pacedRenderer.viewDistance
+++    }
+++    // (Orthros: once the world is shown, while the kept panorama is drawn in its place)
+++    if (loadingBackground) {
+++      pacingDocument.pacingViewDistance = undefined
+++      startWorldPacing = startPacing
+++    } else {
+++      startPacing()
+++    }
++     pacingDocument.onPacingChange = change => {
++       displayOptions.rendererState.world.viewDistanceLimit = change.viewDistanceLimit ?? 0
++       console.log(`[adaptive pacing] ${change.reason}`)
++@@ -328,6 +402,7 @@ export const createGraphicsBackendBase = () => {
++       menuBackgroundRenderer.dispose()
++       menuBackgroundRenderer = null
++     }
+++    dropLoadingBackground()
++ 
++     if (documentRenderer) {
++       documentRenderer.dispose()
++@@ -336,6 +411,10 @@ export const createGraphicsBackendBase = () => {
+      if (worldRenderer) {
+        worldRenderer.destroy()
+        worldRenderer = null
+@@ -23987,6 +24067,22 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3794d6cfcc7d4721b884cbd8bb404930
+      }
+    }
+  
++@@ -347,7 +426,14 @@ export const createGraphicsBackendBase = () => {
++     startWorld,
++     disconnect,
++     setRendering(rendering) {
++-      documentRenderer!.setPaused(!rendering)
+++      // (Orthros: the world shown: the kept panorama dropped, the world's pacing started; until then the panorama is
+++      // drawn while the world is not)
+++      if (rendering && loadingBackground) {
+++        const startPacing = startWorldPacing
+++        dropLoadingBackground()
+++        startPacing?.()
+++      }
+++      documentRenderer!.setPaused(!rendering && !loadingBackground)
++       if (worldRenderer) worldRenderer.renderingActive = rendering
++     },
++     getMenuBackground: () => menuBackgroundRenderer ?? undefined,
+ diff --git a/src/three/hand.ts b/src/three/hand.ts
+ index 793da3ce09445335532d499a9dd30fdbd72b2553..1629b10531c56ccea2b7db3cec89d8c17f90d311 100644
+ --- a/src/three/hand.ts
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index c9b3e78..3f34523 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -18,6 +18,8 @@ import { compressSingleFile } from './scripts/compressSingleFile.mjs'
+ import { pngDataUrlsToWebp } from './scripts/webpImages.mjs'
+ // @ts-ignore
+ import { buildEmbeddedSounds } from './scripts/embeddedSounds.mjs'
++// @ts-ignore
++import { pluginOrthrosLicenses } from './scripts/orthrosLicenses.mjs'
+ import sharp from 'sharp'
+ import supportedVersions from './src/supportedVersions.mjs'
+ import { startWsServer } from './scripts/wsServer'
+@@ -243,6 +245,8 @@ const appConfig = defineConfig({
+     },
+     plugins: [
+         pluginTypedCSSModules(),
++        // (Orthros: licenses.json, the list of Credits & Attribution's Licenses screen — scripts/orthrosLicenses.mjs)
++        ...SINGLE_FILE_BUILD ? [] : [pluginOrthrosLicenses()],
+         {
+             name: 'test',
+             setup(build: RsbuildPluginAPI) {
+diff --git a/scripts/orthrosLicenses.mjs b/scripts/orthrosLicenses.mjs
+new file mode 100644
+index 0000000..3e835e4
+--- /dev/null
++++ b/scripts/orthrosLicenses.mjs
+@@ -0,0 +1,111 @@
++// (Orthros) licenses.json beside the page: the packages the client's bundle is made of — each one's name, version,
++// licence and licence file —, with the client's own licence, for the Licenses screen of Credits & Attribution
++// (src/react/CreditsScreen.tsx), as the game's Licenses page lists what the game is built with. Read from the modules
++// the build put in its bundle (each one's package: the folder under the last node_modules of its path, its
++// package.json), fetched by the page only when that screen opens.
++import fs from 'fs'
++import path from 'path'
++
++/** a licence file at a package's root: LICENSE, LICENCE.md, LICENSE-MIT, COPYING… */
++const LICENSE_FILE = /^(licen[cs]e|copying)([.-][\w.-]*)?$/i
++/** at most this much of one file (a licence, not a whole manual) */
++const MAX_TEXT = 64 * 1024
++
++const licenseName = pkg => {
++  const value = pkg.license ?? pkg.licenses
++  if (typeof value === 'string') return value
++  if (Array.isArray(value)) return value.map(l => (typeof l === 'string' ? l : l?.type)).filter(Boolean).join(' OR ')
++  if (value && typeof value === 'object' && value.type) return String(value.type)
++  return ''
++}
++
++const licenseText = dir => {
++  let names
++  try {
++    names = fs.readdirSync(dir).filter(name => LICENSE_FILE.test(name)).sort()
++  } catch {
++    return undefined
++  }
++  for (const name of names) {
++    try {
++      const text = fs.readFileSync(path.join(dir, name), 'utf8').replaceAll('\r\n', '\n').trim()
++      if (text) return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n…` : text
++    } catch {}
++  }
++  return undefined
++}
++
++/** the package folder holding a file of node_modules, or undefined for the client's own files */
++const packageDir = file => {
++  const marker = `${path.sep}node_modules${path.sep}`
++  const at = file.lastIndexOf(marker)
++  if (at === -1) return undefined
++  const parts = file.slice(at + marker.length).split(path.sep)
++  const depth = parts[0].startsWith('@') ? 2 : 1
++  if (parts.length <= depth) return undefined
++  return file.slice(0, at + marker.length) + parts.slice(0, depth).join(path.sep)
++}
++
++/** the files of the build's modules (a concatenated module's own ones too) */
++const moduleFiles = compilation => {
++  const files = new Set()
++  const add = module => {
++    const name = typeof module?.nameForCondition === 'function' ? module.nameForCondition() : undefined
++    if (name && path.isAbsolute(name)) files.add(name.split('?')[0])
++    for (const inner of module?.modules ?? []) add(inner)
++  }
++  for (const module of compilation.modules) add(module)
++  return files
++}
++
++export const makeLicenses = (files, root) => {
++  const texts = []
++  const textIndex = new Map()
++  const textOf = dir => {
++    const text = licenseText(dir)
++    if (text === undefined) return undefined
++    if (!textIndex.has(text)) {
++      textIndex.set(text, texts.length)
++      texts.push(text)
++    }
++    return textIndex.get(text)
++  }
++  const dirs = new Set()
++  for (const file of files) {
++    const dir = packageDir(file)
++    if (dir) dirs.add(dir)
++  }
++  const packages = new Map()
++  for (const dir of dirs) {
++    let pkg
++    try {
++      pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
++    } catch {
++      continue
++    }
++    if (!pkg.name) continue
++    const key = `${pkg.name}@${pkg.version ?? ''}`
++    if (packages.has(key)) continue
++    packages.set(key, { name: pkg.name, version: pkg.version ?? '', license: licenseName(pkg), text: textOf(dir) })
++  }
++  const own = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
++  return {
++    client: { name: own.name, license: licenseName(own), text: textOf(root) },
++    packages: [...packages.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version)),
++    texts,
++  }
++}
++
++/** the rsbuild plugin: licenses.json among the build's files */
++export const pluginOrthrosLicenses = () => ({
++  name: 'orthros-licenses',
++  setup (api) {
++    api.processAssets({ stage: 'report' }, ({ compilation, sources }) => {
++      const data = makeLicenses(moduleFiles(compilation), api.context.rootPath)
++      const source = new sources.RawSource(JSON.stringify(data))
++      if (compilation.getAsset('licenses.json')) compilation.updateAsset('licenses.json', source)
++      else compilation.emitAsset('licenses.json', source)
++      console.log(`licenses.json: ${data.packages.length} packages, ${data.texts.length} licence texts`)
++    })
++  },
++})
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 932ae75..2decb35 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -29,6 +29,8 @@ appViewer.resourcesManager.generateGuiTextures = async () => {
+ window.appViewer = appViewer
+ 
+ appViewer.onWorldStart = () => {
++  // (Orthros: the world now: drawn once no status screen hides it — syncRendering)
++  syncRendering()
+   connectAppWorldViewToBot()
+ 
+   if (appViewer.worldView) {
+@@ -98,6 +100,16 @@ window.initialMenuStart = initialMenuStart
+ 
+ const hasAppStatus = () => activeModalStack.some(m => m.reactType === 'app-status')
+ 
++/**
++ * (Orthros) What the renderer draws behind a status screen (connecting, the level loading, a failed join): the menu's
++ * panorama goes on spinning, as the game's ConnectScreen, LevelLoadingScreen and DisconnectedScreen draw it — the
++ * renderer's patch keeps it in the world's place until the world is shown (graphicsBackendBase.ts) —; a world is drawn
++ * once no status screen hides it.
++ */
++function syncRendering () {
++  appViewer.backend?.setRendering(!hasAppStatus() || appViewer.currentDisplay === 'menu')
++}
++
+ export const onAppViewerConfigUpdate = () => {
+   appViewer.inWorldRenderingConfig.skinTexturesProxy = miscUiState.appConfig?.skinTexturesProxy
+ }
+@@ -107,9 +119,7 @@ export const modalStackUpdateChecks = () => {
+     void initialMenuStart()
+   }
+ 
+-  if (appViewer.backend) {
+-    appViewer.backend.setRendering(!hasAppStatus())
+-  }
++  syncRendering()
+ 
+   appViewer.inWorldRenderingConfig.foreground = activeModalStack.length === 0
+ }
+diff --git a/src/creditsScreens.ts b/src/creditsScreens.ts
+new file mode 100644
+index 0000000..15ae194
+--- /dev/null
++++ b/src/creditsScreens.ts
+@@ -0,0 +1,24 @@
++// (Orthros) The game's Credits & Attribution screens (CreditsAndAttributionScreen, 26.3): their modals, how they are
++// opened — the title screen's copyright line, Options' Credits & Attribution... —, and the credits roll's music. The
++// screens themselves are react/CreditsScreen.tsx.
++import { activeModalStack, showModal } from './globalState'
++import { WIN_SCREEN_MODAL } from './gameEvents'
++
++/** Credits & Attribution: Credits, Attribution, Licenses, Done */
++export const CREDITS_AND_ATTRIBUTION_MODAL = 'credits-and-attribution'
++/** the credits roll (WinScreen without the poem) */
++export const CREDITS_ROLL_MODAL = 'credits-roll'
++/** Attribution and Licenses: the game opens two pages of Mojang's site; screens of this client here (no other site) */
++export const ATTRIBUTION_MODAL = 'credits-attribution'
++export const LICENSES_MODAL = 'credits-licenses'
++
++export const openCreditsAndAttribution = () => showModal({ reactType: CREDITS_AND_ATTRIBUTION_MODAL })
++
++/**
++ * WinScreen.getBackgroundMusic: the credits' music (Musics.CREDITS) while a credits roll is the screen — this one, or the
++ * End Poem's after the dragon (gameEvents.ts) —, before the situation's (Minecraft.getSituationalMusic)
++ */
++export const creditsMusicPlays = () => {
++  const top = activeModalStack.at(-1)?.reactType
++  return top === CREDITS_ROLL_MODAL || top === WIN_SCREEN_MODAL
++}
+diff --git a/src/react/CreditsScreen.tsx b/src/react/CreditsScreen.tsx
+new file mode 100644
+index 0000000..c45029a
+--- /dev/null
++++ b/src/react/CreditsScreen.tsx
+@@ -0,0 +1,326 @@
++// (Orthros) The game's Credits & Attribution (CreditsAndAttributionScreen, 26.3, read in its classes) and what it opens:
++// - its screen: the title in the header, three buttons 210 wide and 8 apart — Credits, Attribution, Licenses — 30 under
++//   the header (higher when the footer would cover them: HeaderAndFooterLayout), Done in the footer, over the menu's
++//   background (the panorama, or the world, blurred);
++// - Credits: the credits roll without the poem (WinScreen(false): react/WinScreen.tsx), back here at its end or on Esc;
++// - Attribution and Licenses: the game opens two pages of Mojang's site (ConfirmLinkScreen) about its own program;
++//   Orthros opens no other site, and this program is another: they are screens of this client — who made it and what
++//   it is built on; each package of its bundle with its licence, from the release's licenses.json (made by its build:
++//   scripts/orthrosLicenses.mjs), read when opened — drawn as the game's lists between a header and a footer.
++// The title screen's copyright line opens it (TitleScreen: "Copyright Mojang AB. Do not distribute!", a PlainTextButton
++// in the bottom right corner, underlined under the pointer), as Options' Credits & Attribution... does.
++import { useEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import headerSeparator from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparator from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import inworldHeaderSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
++import inworldFooterSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
++import listBackground from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
++import inworldListBackground from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import { hideCurrentModal, hideModal, miscUiState, showModal } from '../globalState'
++import { translateUi, uiText, useUiLanguage } from '../uiLanguage'
++import { ORTHROS_TEXTS } from '../uiLanguageTexts'
++import { useAppScale } from '../scaleInterface'
++import { ATTRIBUTION_MODAL, CREDITS_AND_ATTRIBUTION_MODAL, CREDITS_ROLL_MODAL, LICENSES_MODAL, openCreditsAndAttribution } from '../creditsScreens'
++import type { MessageFormatPart } from '../chatUtils'
++import Button from './Button'
++import WinScreen from './WinScreen'
++import { GuiLine, NineSlice, tiled, useScreenSize } from './guiDraw'
++import { splitLines, textWidth } from './guiText'
++import { MENU_SPRITES } from './guiSprites'
++import { useIsModalActive } from './utilsApp'
++import { playButtonClick } from './clickSound'
++import './optionsScreens.css'
++import './creditsScreen.css'
++
++const HEADER = 33
++const FOOTER = 33
++const LINE_HEIGHT = 9
++const BUTTON_WIDTH = 210
++const BUTTON_SPACING = 8
++
++// ---------------------------------------------------------------- the title screen's copyright line
++/** TitleScreen's copyright line, 2 from the right and 10 from the bottom, white with its shadow; Credits & Attribution */
++export const CopyrightButton = () => (
++  <button
++    type='button'
++    className='mc-title-copyright'
++    data-test-id='copyright-button'
++    onClick={() => {
++      playButtonClick()
++      openCreditsAndAttribution()
++    }}
++  >
++    {uiText('title.credits', 'Copyright Mojang AB. Do not distribute!')}
++  </button>
++)
++
++// ---------------------------------------------------------------- Orthros' own texts of these screens
++const GRAY = '#AAAAAA'
++const YELLOW = '#FFFF55'
++type Block = { heading: string } | { text: string, color?: string }
++
++/** who made this client and what it is built on (the game's Attribution page is about its own program) */
++const ATTRIBUTION: Block[] = [
++  { heading: 'Minecraft' },
++  { text: 'Minecraft is a game by Mojang Studios. The game\'s own files this client uses — its texts, textures, sounds and models — are © Mojang AB and Microsoft, under the Minecraft EULA.' },
++  { text: 'The End Poem is by Julian Gough, who dedicated it to the public domain (CC0).' },
++  { heading: 'Minecraft Web Client' },
++  { text: 'This client is Minecraft Web Client (minecraft-web-client) by zardoy and its contributors, under the MIT licence (Copyright (c) 2020 PrismarineJS).' },
++  // (its authors' own credits, its title screen's book of credits: without their links)
++  { text: 'Its authors thank:' },
++  { text: '- Everyone who provided awesome mods for the game', color: GRAY },
++  { text: '- Gen, for rewriting the physics engine to be Grim-compliant', color: GRAY },
++  { text: '- ViaVersion, for providing reliable sound id mappings', color: GRAY },
++  { text: '- BlueMap, for providing block entity models like the chest', color: GRAY },
++  { text: '- Deepslate, for rendering 3D blocks in the inventory', color: GRAY },
++  { text: '- skinview3d, for rendering skins and the player\'s geometry', color: GRAY },
++  { text: '- Polymer (a C++ project), for a fast and accurate server light implementation', color: GRAY },
++  { text: 'Its current contributors:' },
++  { text: '- sa2urami: Principal Engineer', color: GRAY },
++  { text: '- sandexzx: 3D Renderer Engine Developer & Maintainer', color: GRAY },
++  { text: '- Claude Opus 5.5: Project Maintainer that fixed all the bugs', color: GRAY },
++  { text: '- And many more community contributors!', color: GRAY },
++  { heading: 'Orthros' },
++  { text: 'Orthros runs this client in your browser, with its own changes to it and to some of its libraries, under the GNU AGPL 3.0 or later (a change to a copyleft library under that library\'s licence).' },
++  { text: 'The chat\'s command suggestions are ported from Brigadier (Mojang), Copyright (c) Microsoft Corporation, under the MIT licence.' },
++  { heading: 'Open-source libraries' },
++  { text: 'This release is built with these packages:' },
++]
++const NO_LIST = 'This release has no list of its packages.'
++
++Object.assign(ORTHROS_TEXTS.fr ??= {}, {
++  'Minecraft is a game by Mojang Studios. The game\'s own files this client uses — its texts, textures, sounds and models — are © Mojang AB and Microsoft, under the Minecraft EULA.':
++    'Minecraft est un jeu de Mojang Studios. Les fichiers du jeu qu\'utilise ce client (ses textes, textures, sons et modèles) sont © Mojang AB et Microsoft, selon le contrat de licence utilisateur final (CLUF) de Minecraft.',
++  'The End Poem is by Julian Gough, who dedicated it to the public domain (CC0).': 'Le poème de l\'End est de Julian Gough, qui l\'a placé dans le domaine public (CC0).',
++  'This client is Minecraft Web Client (minecraft-web-client) by zardoy and its contributors, under the MIT licence (Copyright (c) 2020 PrismarineJS).':
++    'Ce client est Minecraft Web Client (minecraft-web-client), de zardoy et de ses contributeurs, sous licence MIT (Copyright (c) 2020 PrismarineJS).',
++  'Its authors thank:': 'Ses auteurs remercient :',
++  '- Everyone who provided awesome mods for the game': '- Tous ceux qui ont fourni de superbes mods pour le jeu',
++  '- Gen, for rewriting the physics engine to be Grim-compliant': '- Gen, pour avoir réécrit le moteur physique afin qu\'il respecte Grim',
++  '- ViaVersion, for providing reliable sound id mappings': '- ViaVersion, pour des correspondances fiables des identifiants de sons',
++  '- BlueMap, for providing block entity models like the chest': '- BlueMap, pour les modèles des entités de bloc comme le coffre',
++  '- Deepslate, for rendering 3D blocks in the inventory': '- Deepslate, pour le rendu des blocs en 3D dans l\'inventaire',
++  '- skinview3d, for rendering skins and the player\'s geometry': '- skinview3d, pour le rendu des skins et de la forme du joueur',
++  '- Polymer (a C++ project), for a fast and accurate server light implementation': '- Polymer (un projet C++), pour un calcul rapide et exact de la lumière du serveur',
++  'Its current contributors:': 'Ses contributeurs actuels :',
++  '- sa2urami: Principal Engineer': '- sa2urami : ingénieur principal',
++  '- sandexzx: 3D Renderer Engine Developer & Maintainer': '- sandexzx : développeur et mainteneur du moteur de rendu 3D',
++  '- Claude Opus 5.5: Project Maintainer that fixed all the bugs': '- Claude Opus 5.5 : mainteneur du projet, qui a corrigé tous les bugs',
++  '- And many more community contributors!': '- Et bien d\'autres contributeurs de la communauté !',
++  'Orthros runs this client in your browser, with its own changes to it and to some of its libraries, under the GNU AGPL 3.0 or later (a change to a copyleft library under that library\'s licence).':
++    'Orthros fait fonctionner ce client dans votre navigateur, avec ses propres modifications du client et de certaines de ses bibliothèques, sous licence GNU AGPL 3.0 ou ultérieure (une modification d\'une bibliothèque sous copyleft, sous la licence de celle-ci).',
++  'The chat\'s command suggestions are ported from Brigadier (Mojang), Copyright (c) Microsoft Corporation, under the MIT licence.':
++    'Les suggestions de commandes du chat sont adaptées de Brigadier (Mojang), Copyright (c) Microsoft Corporation, sous licence MIT.',
++  'Open-source libraries': 'Bibliothèques libres',
++  'This release is built with these packages:': 'Cette version est faite avec ces paquets :',
++  [NO_LIST]: 'Cette version n\'a pas la liste de ses paquets.',
++})
++
++/** Orthros' notice (its NOTICE.md), for its changes to this client */
++const ORTHROS = {
++  name: 'Orthros, its changes to this client',
++  license: 'AGPL-3.0-or-later',
++  text: 'Orthros is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\nIts changes to a library under a copyleft licence follow that library\'s licence.',
++}
++
++/** Brigadier's notice, for the code ported from it (NOTICE.md) */
++const BRIGADIER = {
++  name: 'Brigadier (Mojang), in the chat\'s command suggestions',
++  license: 'MIT',
++  text: 'Copyright (c) Microsoft Corporation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.',
++}
++
++// ---------------------------------------------------------------- the release's licenses.json
++interface LicensedPackage { name: string, version?: string, license: string, text?: number }
++interface Licenses { client: LicensedPackage, packages: LicensedPackage[], texts: string[] }
++
++let licenses: Promise<Licenses | null> | undefined
++/** the release's list (none in a release before it: null); a failed read asked again next time */
++const loadLicenses = async () => {
++  licenses ??= fetch(new URL('licenses.json', document.baseURI))
++    .then(async r => (r.ok ? await r.json() as Licenses : null))
++    .catch(() => {
++      licenses = undefined
++      return null
++    })
++  return licenses
++}
++
++const useLicenses = () => {
++  const [loaded, setLoaded] = useState<{ value: Licenses | null }>()
++  useEffect(() => {
++    let alive = true
++    void loadLicenses().then(value => {
++      if (alive) setLoaded({ value })
++    })
++    return () => {
++      alive = false
++    }
++  }, [])
++  return loaded
++}
++
++// ---------------------------------------------------------------- the lines of a list screen
++type Line = MessageFormatPart[] | null
++/** a paragraph cut to the list's width (MultiLineTextWidget), its line breaks kept */
++const paragraph = (text: string, width: number, color = '#FFFFFF'): Line[] => (text ? splitLines([{ text, color }], width) : [null])
++
++const attributionLines = (list: Licenses | null | undefined, width: number): Line[] => {
++  const lines: Line[] = []
++  for (const block of ATTRIBUTION) {
++    if ('heading' in block) {
++      if (lines.length) lines.push(null)
++      lines.push([{ text: translateUi(block.heading), color: YELLOW }])
++      continue
++    }
++    lines.push(...paragraph(translateUi(block.text), width, block.color))
++  }
++  if (list === null) lines.push(...paragraph(translateUi(NO_LIST), width, GRAY))
++  for (const pkg of list?.packages ?? []) {
++    lines.push(...paragraph(`${pkg.name} ${pkg.version ?? ''} — ${pkg.license || '?'}`, width, GRAY))
++  }
++  return lines
++}
++
++const licensesLines = (list: Licenses | null | undefined, width: number): Line[] => {
++  const lines: Line[] = []
++  const entry = (name: string, license: string, text: string | undefined) => {
++    if (lines.length) lines.push(null)
++    lines.push(...paragraph(name, width, YELLOW))
++    if (license) lines.push(...paragraph(license, width, GRAY))
++    if (text) {
++      lines.push(null)
++      for (const row of text.split('\n')) lines.push(...paragraph(row, width))
++    }
++  }
++  if (list === null) lines.push(...paragraph(translateUi(NO_LIST), width, GRAY))
++  if (!list) return lines
++  entry('Minecraft Web Client', list.client.license, list.texts[list.client.text ?? -1])
++  entry(ORTHROS.name, ORTHROS.license, ORTHROS.text)
++  entry(BRIGADIER.name, BRIGADIER.license, BRIGADIER.text)
++  for (const pkg of list.packages) entry(`${pkg.name} ${pkg.version ?? ''}`, pkg.license, list.texts[pkg.text ?? -1])
++  return lines
++}
++
++// ---------------------------------------------------------------- the screens
++const CentredLine = ({ value, width, y }: { value: string, width: number, y: number }) => {
++  const parts = [{ text: value }]
++  return <GuiLine parts={parts} x={Math.trunc((width - textWidth(parts)) / 2)} y={y} />
++}
++
++const DoneButton = ({ width, height }: { width: number, height: number }) => (
++  <div className='mc-options-widget' style={{ left: Math.trunc((width - 200) / 2), top: height - FOOTER + Math.trunc((FOOTER - 20) / 2) }}>
++    <Button noTranslate style={{ width: 200 }} onClick={() => hideCurrentModal()}>{uiText('gui.done', 'Done')}</Button>
++  </div>
++)
++
++/** CreditsAndAttributionScreen */
++const CreditsAndAttribution = ({ width, height }: { width: number, height: number }) => {
++  const buttons: Array<[key: string, english: string, press: () => void]> = [
++    ['credits_and_attribution.button.credits', 'Credits', () => showModal({ reactType: CREDITS_ROLL_MODAL })],
++    ['credits_and_attribution.button.attribution', 'Attribution', () => showModal({ reactType: ATTRIBUTION_MODAL })],
++    ['credits_and_attribution.button.licenses', 'Licenses', () => showModal({ reactType: LICENSES_MODAL })],
++  ]
++  const contentsHeight = buttons.length * 20 + (buttons.length - 1) * BUTTON_SPACING
++  const top = Math.min(HEADER + 30, height - FOOTER - contentsHeight)
++  const left = Math.trunc((width - BUTTON_WIDTH) / 2)
++  return <>
++    <CentredLine value={uiText('credits_and_attribution.screen.title', 'Credits & Attribution')} width={width} y={Math.trunc((HEADER - LINE_HEIGHT) / 2)} />
++    {buttons.map(([key, english, press], i) => (
++      <div key={key} className='mc-options-widget' style={{ left, top: top + i * (20 + BUTTON_SPACING) }}>
++        <Button noTranslate data-test-id={key} style={{ width: BUTTON_WIDTH }} onClick={press}>{uiText(key, english)}</Button>
++      </div>
++    ))}
++    <DoneButton width={width} height={height} />
++  </>
++}
++
++/** a list of text lines between the header and the footer: its background, separators and scroll bar, as the game's lists */
++const TextListScreen = ({ title, lines, width, height }: { title: string, lines: Line[], width: number, height: number }) => {
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const scroller = useRef<HTMLDivElement>(null)
++  const [scroll, setScroll] = useState(0)
++  const dragging = useRef<{ y: number, scroll: number } | null>(null)
++  const listHeight = Math.max(0, height - HEADER - FOOTER)
++  const textWidthMax = textColumn(width)
++  const left = Math.trunc((width - textWidthMax) / 2)
++  const contentHeight = lines.length * LINE_HEIGHT + 8
++  const maxScroll = Math.max(0, contentHeight - listHeight)
++  // (only the lines in view are drawn: a list of licences has thousands)
++  const first = Math.max(0, Math.floor((scroll - 4) / LINE_HEIGHT) - 2)
++  const last = Math.min(lines.length, Math.ceil((scroll + listHeight) / LINE_HEIGHT) + 2)
++  const scrollerHeight = maxScroll > 0 ? Math.min(Math.max(Math.trunc(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
++  const scrollerY = HEADER + (maxScroll > 0 ? Math.trunc(Math.min(scroll, maxScroll) * (listHeight - scrollerHeight) / maxScroll) : 0)
++  const barX = left + textWidthMax + 8
++  const guiScale = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++  return <>
++    <CentredLine value={title} width={width} y={Math.trunc((HEADER - LINE_HEIGHT) / 2)} />
++    {tiled(gameLoaded ? inworldListBackground : listBackground, 0, HEADER, width, listHeight, 32, 32)}
++    <div ref={scroller} className='mc-options-list' style={{ top: HEADER, height: listHeight }} onScroll={e => setScroll(e.currentTarget.scrollTop)}>
++      <div style={{ position: 'relative', height: contentHeight }}>
++        {lines.slice(first, last).map((line, i) => line && <GuiLine key={first + i} parts={line} x={left} y={4 + (first + i) * LINE_HEIGHT} />)}
++      </div>
++    </div>
++    {tiled(gameLoaded ? inworldHeaderSeparator : headerSeparator, 0, HEADER - 2, width, 2, 32, 2)}
++    {tiled(gameLoaded ? inworldFooterSeparator : footerSeparator, 0, height - FOOTER, width, 2, 32, 2)}
++    {maxScroll > 0 && <>
++      <NineSlice url={MENU_SPRITES.scrollerBackground} x={barX} y={HEADER} width={6} height={listHeight} border={[1, 1, 1, 1]} />
++      <div
++        className='mc-options-scroller'
++        style={{ left: barX, top: scrollerY, width: 6, height: scrollerHeight }}
++        onPointerDown={e => {
++          dragging.current = { y: e.clientY / guiScale(), scroll: scroller.current?.scrollTop ?? 0 }
++          e.currentTarget.setPointerCapture(e.pointerId)
++        }}
++        onPointerMove={e => {
++          if (!dragging.current || !scroller.current) return
++          const dy = e.clientY / guiScale() - dragging.current.y
++          scroller.current.scrollTop = dragging.current.scroll + dy * maxScroll / Math.max(1, listHeight - scrollerHeight)
++        }}
++        onPointerUp={() => { dragging.current = null }}
++      >
++        <NineSlice url={MENU_SPRITES.scroller} x={0} y={0} width={6} height={scrollerHeight} border={[1, 1, 1, 1]} />
++      </div>
++    </>}
++    <DoneButton width={width} height={height} />
++  </>
++}
++
++/** the text's column: the window's width less a margin, at most 360 */
++const textColumn = (width: number) => Math.max(100, Math.min(width - 50, 360))
++
++const AttributionScreen = ({ width, height }: { width: number, height: number }) => {
++  const list = useLicenses()
++  const locale = useUiLanguage()
++  const lines = useMemo(() => attributionLines(list?.value, textColumn(width)), [list, width, locale])
++  return <TextListScreen title={uiText('credits_and_attribution.button.attribution', 'Attribution')} lines={lines} width={width} height={height} />
++}
++
++const LicensesScreen = ({ width, height }: { width: number, height: number }) => {
++  const list = useLicenses()
++  const locale = useUiLanguage()
++  const lines = useMemo(() => (list ? licensesLines(list.value, textColumn(width)) : []), [list, width, locale])
++  return <TextListScreen title={uiText('credits_and_attribution.button.licenses', 'Licenses')} lines={lines} width={width} height={height} />
++}
++
++/** the screens of Credits & Attribution, the one on top shown */
++export default () => {
++  const main = useIsModalActive(CREDITS_AND_ATTRIBUTION_MODAL)
++  const roll = useIsModalActive(CREDITS_ROLL_MODAL)
++  const attribution = useIsModalActive(ATTRIBUTION_MODAL)
++  const licensesShown = useIsModalActive(LICENSES_MODAL)
++  useUiLanguage()
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  if (roll) return <WinScreen poem={false} onFinished={() => hideModal({ reactType: CREDITS_ROLL_MODAL })} />
++  if (!main && !attribution && !licensesShown) return null
++  return <>
++    <div className='backdrop' />
++    <div className='mc-options-screen' data-credits-screen={main ? 'main' : attribution ? 'attribution' : 'licenses'}>
++      {main && <CreditsAndAttribution width={width} height={height} />}
++      {attribution && <AttributionScreen width={width} height={height} />}
++      {licensesShown && <LicensesScreen width={width} height={height} />}
++    </div>
++  </>
++}
+diff --git a/src/react/MainMenu.tsx b/src/react/MainMenu.tsx
+index 17f67ca..dc06cad 100644
+--- a/src/react/MainMenu.tsx
++++ b/src/react/MainMenu.tsx
+@@ -9,15 +9,15 @@ import { ConnectOptions } from '../connect'
+ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { isRemoteSplashText } from '../utils/splashText'
+-import { quitGameHost, titleEdition, titleSplash } from '../titleScreen'
++import { loadEasterEggLogo, quitGameHost, titleEdition, titleLogoEasterEgg, titleSplash } from '../titleScreen'
+ import styles from './mainMenu.module.css'
+ import Button from './Button'
+ import ButtonWithTooltip from './ButtonWithTooltip'
+ import { pixelartIcons } from './PixelartIcon'
+ import useLongPress from './useLongPress'
+ import PauseLinkButtons from './PauseLinkButtons'
+-import CreditsBookButton from './CreditsBookButton'
+ import { AccessibilityButton } from './OptionsScreens'
++import { CopyrightButton } from './CreditsScreen'
+ import { withInjectableUi } from './extendableSystem'
+ 
+ type Action = (e: React.MouseEvent<HTMLButtonElement>) => void
+@@ -74,6 +74,20 @@ const MainMenuBase = ({
+   const { hideSplashTexts } = useSnapshot(options)
+   const quitGame = quitGameHost()
+   const edition = useSnapshot(titleEdition)
++  // (Orthros: the logo renderer's "Minceraft", one title screen in 10,000 — titleScreen.ts —, hidden until its image is in)
++  const [easterEgg] = useState(titleLogoEasterEgg)
++  const [easterEggUrl, setEasterEggUrl] = useState<string>()
++  useEffect(() => {
++    let live = true
++    if (easterEgg) {
++      void loadEasterEggLogo().then(url => {
++        if (live) setEasterEggUrl(url)
++      })
++    }
++    return () => {
++      live = false
++    }
++  }, [easterEgg])
+ 
+   const singleplayerLongPress = useLongPress(
+     () => {
+@@ -102,7 +116,7 @@ const MainMenuBase = ({
+   return (
+     <div className={styles.root}>
+       <div className={styles['game-title']}>
+-        <div className={styles.minecraft}>
++        <div className={styles.minecraft} style={easterEgg ? { backgroundImage: easterEggUrl ? `url(${JSON.stringify(easterEggUrl)})` : 'none' } : undefined}>
+           {/* (Orthros: the game's JAVA EDITION — titleScreen.ts —, 128 × 14 at 64, 37 on the logo; the client's own when
+               the release has none) */}
+           <div
+@@ -194,13 +208,15 @@ const MainMenuBase = ({
+         <div className={styles['menu-row']}>
+           <PauseLinkButtons />
+         </div>
+-        <CreditsBookButton />
+       </div>
+ 
+       {/* (Orthros: the game's version line — "Minecraft <version>", the client's config's rightSideText, Orthros' —, nothing
+-          more: no build tag opening its authors' GitHub, no reload on a click) */}
++          more: no build tag opening its authors' GitHub, no reload on a click; in the other corner the game's copyright line,
++          opening Credits & Attribution — CreditsScreen.tsx —, where the client's own book of credits was: its authors'
++          thanks are in its Attribution, without their links) */}
+       <div className={styles['bottom-info']}>
+         <span className={styles['version-line']}>{appConfig?.rightSideText}</span>
++        <CopyrightButton />
+       </div>
+     </div>
+   )
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index a342093..1538bc4 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -27,6 +27,7 @@ import { goFullscreen } from '../utils'
+ import { appViewer } from '../appViewer'
+ import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
+ import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
++import { openCreditsAndAttribution } from '../creditsScreens'
+ import type { MessageFormatPart } from '../chatUtils'
+ import Button from './Button'
+ import Slider from './Slider'
+@@ -750,7 +751,8 @@ const MainScreen = ({ width, height }: { width: number, height: number }) => {
+     action(CLIENT_SETTINGS_PAGE, () => translateUi(CLIENT_SETTINGS_BUTTON), () => openPage(CLIENT_SETTINGS_PAGE), {
+       tooltip: () => translateUi('Settings of this browser client that the game has not: touch controls, interface parts, visual effects, data.'),
+     }),
+-    null,
++    // (CreditsAndAttributionScreen: react/CreditsScreen.tsx)
++    action('credits', () => text(['options.credits_and_attribution', 'Credits & Attribution...']), openCreditsAndAttribution),
+   ]
+   const rows = Math.ceil(grid.length / 2)
+   // (the grid's cells: 158 wide, 24 high — 4 pixels of padding beside and under each button —; HeaderAndFooterLayout puts
+diff --git a/src/react/WinScreen.tsx b/src/react/WinScreen.tsx
+index ad3e574..86f036d 100644
+--- a/src/react/WinScreen.tsx
++++ b/src/react/WinScreen.tsx
+@@ -4,12 +4,18 @@
+ // leaves; at the end, or on leaving, the player is put back in the world (bot.respawnAfterWin). The texts are the game's
+ // own files, which the release carries in vanilla-assets/ (lock.json vanillaAssets): one missing is left out, as the
+ // game does with a file it cannot read.
++// (Orthros) Without the poem (WinScreen(false), Credits & Attribution's Credits: react/CreditsScreen.tsx): the credits
++// alone, three quarters of a pixel a tick, over the menu's background — the panorama, or the world, blurred — under the
++// same vignette; at the end, or on leaving, back to the screen it was opened from (onFinished). Each has its own logo
++// renderer: one in 10,000 is "Minceraft" (titleScreen.ts).
+ import './winScreen.css'
+ import { useEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
+ import creditsVignettePng from 'mc-assets/dist/other-textures/latest/misc/credits_vignette.png'
+ import { formatMessage, type MessageFormatPart } from '../chatUtils'
+ import { closeWinScreen, WIN_SCREEN_MODAL } from '../gameEvents'
+ import { hideModal } from '../globalState'
++import { loadEasterEggLogo, pickLogoEasterEgg, titleEdition } from '../titleScreen'
+ import { startEndPortalBackground } from './endPortalBackground'
+ import MessageFormatted from './MessageFormatted'
+ 
+@@ -18,8 +24,9 @@ type Credits = Array<{ section: string, disciplines: Array<{ discipline: string,
+ type Texts = { poem: string | null, credits: Credits | null, postcredits: string | null }
+ 
+ const LINE_HEIGHT = 12
+-// (unmodifiedScrollSpeed with the poem: GUI pixels a tick)
++// (unmodifiedScrollSpeed: GUI pixels a tick, with the poem and without)
+ const SCROLL_SPEED = 0.5
++const CREDITS_SCROLL_SPEED = 0.75
+ const OBFUSCATE_TOKEN = '§f§k§a§b'
+ const NAME_PREFIX = '           '
+ const SECTION_HEADING: MessageFormatPart[] = [{ text: '============', color: 'white' }]
+@@ -36,19 +43,29 @@ const fetched = async <T, >(name: string, read: (response: Response) => Promise<
+   }
+ }
+ 
+-let texts: Promise<Texts> | undefined
+-const loadTexts = async () => {
+-  texts ??= Promise.all([
+-    fetched('end.txt', async r => r.text()),
+-    fetched('credits.json', async r => r.json() as Promise<Credits>),
+-    fetched('postcredits.txt', async r => r.text()),
+-  ]).then(([poem, credits, postcredits]) => ({ poem, credits, postcredits }))
+-  const loaded = await texts
+-  // (a failed file asked again next time)
+-  if (!loaded.poem || !loaded.credits || !loaded.postcredits) texts = undefined
++const files = new Map<string, Promise<unknown>>()
++/** a text file, read once (a failed one asked again next time) */
++const loadFile = async <T, >(name: string, read: (response: Response) => Promise<T>): Promise<T | null> => {
++  let file = files.get(name) as Promise<T | null> | undefined
++  if (!file) {
++    file = fetched(name, read)
++    files.set(name, file)
++  }
++  const loaded = await file
++  if (loaded === null) files.delete(name)
+   return loaded
+ }
+ 
++/** the poem's files only with the poem (WinScreen.init) */
++const loadTexts = async (poem: boolean): Promise<Texts> => {
++  const [poemText, credits, postcredits] = await Promise.all([
++    poem ? loadFile('end.txt', async r => r.text()) : null,
++    loadFile('credits.json', async r => r.json() as Promise<Credits>),
++    poem ? loadFile('postcredits.txt', async r => r.text()) : null,
++  ])
++  return { poem: poemText, credits, postcredits }
++}
++
+ /** the game's RandomSource with a seed (java.util.Random's generator): nextInt for the obfuscated words' lengths */
+ const javaRandom = (seed: bigint) => {
+   const mask = (1n << 48n) - 1n
+@@ -119,22 +136,52 @@ const WinScreenLines = ({ lines }: { lines: Line[] }) => {
+   </>
+ }
+ 
+-export default () => {
++/** the logo (LogoRenderer): the title screen's — or, one time in 10,000, "Minceraft" —, the game's edition under it */
++const WinScreenLogo = () => {
++  const [easterEgg] = useState(() => pickLogoEasterEgg())
++  const [easterEggUrl, setEasterEggUrl] = useState<string>()
++  const edition = useSnapshot(titleEdition)
++  useEffect(() => {
++    let alive = true
++    if (easterEgg) {
++      void loadEasterEggLogo().then(url => {
++        if (alive) setEasterEggUrl(url)
++      })
++    }
++    return () => {
++      alive = false
++    }
++  }, [easterEgg])
++  return (
++    <div
++      className='winScreen-logo'
++      style={easterEgg ? (easterEggUrl ? { backgroundImage: `url(${JSON.stringify(easterEggUrl)})` } : { visibility: 'hidden' }) : undefined}
++    >
++      <div className='winScreen-edition' style={edition.url ? { backgroundImage: `url(${JSON.stringify(edition.url)})`, backgroundSize: '128px 16px' } : undefined} />
++    </div>
++  )
++}
++
++export default ({ poem = true, onFinished }: { poem?: boolean, onFinished?: () => void }) => {
+   const [loaded, setLoaded] = useState<Texts | null>(null)
+   const root = useRef<HTMLDivElement>(null)
+   const scroller = useRef<HTMLDivElement>(null)
+   const linesBox = useRef<HTMLDivElement>(null)
+   const canvas = useRef<HTMLCanvasElement>(null)
++  const scrollSpeed = poem ? SCROLL_SPEED : CREDITS_SCROLL_SPEED
++  // (at the end: the poem's respawn, else back to the screen it was opened from)
++  const finished = useRef(onFinished)
++  finished.current = onFinished
+ 
+   useEffect(() => {
+     let alive = true
+-    void loadTexts().then(result => {
++    void loadTexts(poem).then(result => {
+       if (alive) setLoaded(result)
+     })
+     return () => {
+       alive = false
+     }
+-  }, [])
++  }, [poem])
+ 
+   const lines = useMemo(() => {
+     if (!loaded) return null
+@@ -146,13 +193,13 @@ export default () => {
+     ]
+   }, [loaded])
+ 
+-  // the background
++  // the background: the end portal's with the poem, else the menu's (.backdrop: what is behind, blurred)
+   useEffect(() => {
+-    if (!canvas.current) return
++    if (!poem || !canvas.current) return
+     const startAge = Number(bot?.time?.age ?? 0)
+     const startedAt = performance.now()
+     return startEndPortalBackground(canvas.current, () => ((startAge + (performance.now() - startedAt) / 50) % 24_000) / 24_000)
+-  }, [])
++  }, [poem])
+ 
+   // the scroll, its keys and its end
+   useEffect(() => {
+@@ -161,7 +208,7 @@ export default () => {
+     let direction = 1
+     let speedup = false
+     const modifiers = new Set<string>()
+-    const speed = () => (speedup ? SCROLL_SPEED * (5 + modifiers.size * 15) : SCROLL_SPEED) * direction
++    const speed = () => (speedup ? scrollSpeed * (5 + modifiers.size * 15) : scrollSpeed) * direction
+     const onKey = (e: KeyboardEvent) => {
+       const down = e.type === 'keydown'
+       switch (e.code) {
+@@ -191,8 +238,12 @@ export default () => {
+       const total = Math.ceil(linesBox.current?.offsetHeight ?? lines.length * LINE_HEIGHT)
+       if (scroll > total + height + height + 24) {
+         cancelAnimationFrame(frame)
+-        closeWinScreen()
+-        hideModal({ reactType: WIN_SCREEN_MODAL }, undefined, { force: true })
++        if (poem) {
++          closeWinScreen()
++          hideModal({ reactType: WIN_SCREEN_MODAL }, undefined, { force: true })
++        } else {
++          finished.current?.()
++        }
+         return
+       }
+       if (scroller.current) scroller.current.style.transform = `translateY(${-scroll}px)`
+@@ -203,16 +254,21 @@ export default () => {
+       window.removeEventListener('keydown', onKey)
+       window.removeEventListener('keyup', onKey)
+     }
+-  }, [lines])
++  }, [lines, poem, scrollSpeed])
+ 
+   return (
+-    <div ref={root} className='winScreen'>
+-      <canvas ref={canvas} className='winScreen-background' />
+-      <div className='winScreen-vignette' style={{ backgroundImage: `url(${creditsVignettePng})` }} />
++    <div ref={root} className={poem ? 'winScreen' : 'winScreen winScreen-menu'}>
++      {poem
++        ? <>
++          <canvas ref={canvas} className='winScreen-background' />
++          <div className='winScreen-vignette' style={{ backgroundImage: `url(${creditsVignettePng})` }} />
++        </>
++        : <>
++          <div className='backdrop' />
++          <div className='winScreen-vignette-mask' style={{ maskImage: `url(${creditsVignettePng})` }} />
++        </>}
+       <div ref={scroller} className='winScreen-scroll'>
+-        <div className='winScreen-logo'>
+-          <div className='winScreen-edition' />
+-        </div>
++        <WinScreenLogo />
+         <div ref={linesBox} className='winScreen-lines'>
+           {lines && <WinScreenLines lines={lines} />}
+         </div>
+diff --git a/src/react/creditsScreen.css b/src/react/creditsScreen.css
+new file mode 100644
+index 0000000..d9dd8ec
+--- /dev/null
++++ b/src/react/creditsScreen.css
+@@ -0,0 +1,28 @@
++/* (Orthros) Credits & Attribution (CreditsScreen.tsx); its screens use the Options screens' layout (optionsScreens.css) */
++
++/* the title screen's copyright line (TitleScreen: a PlainTextButton, 2 from the right and 10 from the bottom), white
++   with its shadow as the version line in the other corner, underlined under the pointer or when focused */
++.mc-title-copyright {
++    position: absolute;
++    right: 2px;
++    bottom: 1px;
++    margin: 0;
++    padding: 0;
++    border: none;
++    background: none;
++    color: white;
++    text-shadow: 1px 1px #3f3f3f;
++    font-family: inherit;
++    font-size: 10px;
++    line-height: 9px;
++    white-space: pre;
++    pointer-events: auto;
++}
++
++.mc-title-copyright:hover,
++.mc-title-copyright:focus-visible {
++    text-decoration: underline;
++    text-decoration-thickness: 1px;
++    text-underline-offset: 1px;
++    outline: none;
++}
+diff --git a/src/react/winScreen.css b/src/react/winScreen.css
+index 2b4349b..65a1331 100644
+--- a/src/react/winScreen.css
++++ b/src/react/winScreen.css
+@@ -25,6 +25,23 @@
+     mix-blend-mode: multiply;
+ }
+ 
++/* (Orthros) without the poem (Credits & Attribution's Credits): over the menu's background — .backdrop: the panorama,
++   or the world, blurred —, not black */
++.winScreen-menu {
++    background: none;
++}
++
++/* its vignette: black where the image is light, through the image's luminance — what is under it times 1 - the image,
++   as the pipeline's blend; a blend mode would only see this screen's own layers, not the page under it */
++.winScreen-vignette-mask {
++    position: absolute;
++    inset: 0;
++    background: black;
++    mask-size: 100% 100%;
++    mask-repeat: no-repeat;
++    mask-mode: luminance;
++}
++
+ /* the scrolled content starts a screen below: the logo at height + 50, the lines 100 lower */
+ .winScreen-scroll {
+     position: absolute;
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 361ec87..5f2f461 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -81,6 +81,7 @@ import RecipeEditorScreen from './react/RecipeEditorScreen'
+ import DebugResponseTimeIndicator from './react/debugs/DebugResponseTimeIndicator'
+ import RendererDebugMenu from './react/RendererDebugMenu'
+ import CreditsAboutModal from './react/CreditsAboutModal'
++import CreditsScreens from './react/CreditsScreen'
+ import GlobalOverlayHints from './react/GlobalOverlayHints'
+ import FullscreenTime from './react/FullscreenTime'
+ import StorageConflictModal from './react/StorageConflictModal'
+@@ -306,6 +307,8 @@ const AppBase = () => {
+             <DroppedWorldScreen />
+             <AutoFillLoginModal />
+             <CreditsAboutModal />
++            {/* (the game's Credits & Attribution, its credits roll, Attribution and Licenses) */}
++            <CreditsScreens />
+             <AllSettingsEditor />
+             <NoModalFoundProvider />
+             <ProxiesList />
+diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
+index 281e870..3ddaab0 100644
+--- a/src/sounds/musicSystem.ts
++++ b/src/sounds/musicSystem.ts
+@@ -11,7 +11,7 @@ import { options } from '../optionsStorage'
+ import { audioUnlocked, playStream, type StreamHandle } from '../basicSounds'
+ import { gameText } from '../gameLanguage'
+ import { joinLoading, streamYieldsToJoin } from '../slowLinkStartup'
+-import { gameEventsState } from '../gameEvents'
++import { creditsMusicPlays } from '../creditsScreens'
+ import { createSoundMap, type SoundMap } from './soundsMap'
+ import { backgroundMusicAt, MUSICS, MusicManager, musicVolumeAt, selectMusic, type Music, type MusicFrequency, type MusicPlayer, type MusicSituation } from './musicManager'
+ import { listenerPosition } from './soundListener'
+@@ -143,6 +143,8 @@ const biomeAtCamera = (bot: any) => {
+ 
+ /** The situational music now, the music volume where the camera is, whether a track may start, the world's dimension */
+ const currentSituation = (): { music: Music | undefined, volume: number, canStart: boolean, dimension?: string } => {
++  // (a screen's own music first, as Minecraft.getSituationalMusic: the credits roll's, at full volume — creditsScreens.ts)
++  if (creditsMusicPlays()) return { music: MUSICS.credits, volume: 1, canStart: true, dimension: lastDimension }
+   const { bot } = globalThis as any
+   const inWorld = !!(miscUiState.gameLoaded && bot?.entity?.position && bot.world)
+   if (!inWorld) {
+@@ -152,8 +154,6 @@ const currentSituation = (): { music: Music | undefined, volume: number, canStar
+   }
+   try {
+     const dimension = bot.game?.dimension as string | undefined
+-    // (a screen with its own music first, at full volume: the End Poem's credits music — WinScreen.getBackgroundMusic)
+-    if (gameEventsState.winScreen) return { music: MUSICS.credits, volume: 1, canStart: true, dimension }
+     const biome = biomeAtCamera(bot)
+     const situation: MusicSituation = {
+       inWorld: true,
+@@ -178,12 +178,19 @@ const manager = new MusicManager<Track>(player, options.musicFrequency as MusicF
+ let lastTick = performance.now()
+ /** the dimension of the last tick: another one (a portal, a respawn elsewhere) stops the track, as the game's respawn does */
+ let lastDimension: string | undefined
++/** the credits roll's music the last tick */
++let creditsMusic = false
+ setInterval(() => {
+   const now = performance.now()
+   const ticks = Math.floor((now - lastTick) / 50)
+   if (ticks <= 0) return
+   lastTick = ticks > 1200 ? now : lastTick + ticks * 50
+   const { music, volume, canStart, dimension } = currentSituation()
++  // (a credits roll closed — this one or the End Poem's —: its music stopped if it still plays, the next track after the
++  // credits' own delay plus 5 s — WinScreen.removed: MusicManager.stopPlaying(Musics.CREDITS), the situational music
++  // still the credits' while the screen is removed)
++  if (creditsMusic && music !== MUSICS.credits && manager.currentMusic?.sound === MUSICS.credits.sound) manager.stopPlaying(MUSICS.credits)
++  creditsMusic = music === MUSICS.credits
+   if (dimension !== lastDimension) {
+     // (the next track after the new place's delay, plus 5 s; the world joined from the title screen keeps its track)
+     if (dimension && lastDimension) manager.stopPlaying(music)
+@@ -200,10 +207,6 @@ subscribeKey(options, 'musicFrequency', frequency => {
+ subscribeKey(options, 'musicToast', toast => {
+   if (toast !== 'pauseMenuAndToast') nowPlaying.toastSince = 0
+ })
+-// (the End Poem closed: its credits music stopped, the next track after the situation's delay — WinScreen.removed)
+-subscribeKey(gameEventsState, 'winScreen', shown => {
+-  if (!shown && manager.currentMusic?.sound === MUSICS.credits.sound) manager.stopPlaying(currentSituation().music)
+-})
+ 
+ export const musicSystem = {
+   manager,
+diff --git a/src/titleScreen.ts b/src/titleScreen.ts
+index f31bb5b..e3bc0de 100644
+--- a/src/titleScreen.ts
++++ b/src/titleScreen.ts
+@@ -7,6 +7,8 @@
+ //   picked again after a world, as the game makes a new title screen then;
+ // - the logo's edition, the game's textures/gui/title/edition.png (JAVA EDITION; vanilla-assets/ the same way), in place
+ //   of the client's own WEB EDITION — which a release without it keeps —, not shown until one is known;
++// - the logo's easter egg (LogoRenderer): one logo renderer in 10,000 draws "Minceraft" — the title screen's, kept as its
++//   splash is, and the credits roll's (react/WinScreen.tsx) —, its image loaded only then;
+ // - the blur of every menu's background: the game blurs what is behind (the panorama, or the world) by Menu Background
+ //   Blur r (0-10, 5 by default; 0: none), three horizontal and vertical box blurs of 2r + 1 window pixels — about a
+ //   Gaussian of standard deviation √(r(r + 1)) pixels —, given to the CSS (styles.css .dirt-bg, screens.css .backdrop) as
+@@ -53,16 +55,38 @@ const loadSplashes = async () => {
+ void loadSplashes()
+ 
+ let currentSplash: string | undefined
++/** the title screen's logo's easter egg, once picked (below) */
++let titleEasterEgg: boolean | undefined
+ /** The title screen's splash: the one it has, else picked now (a promise only the first time, the list not yet read). */
+ export const titleSplash = async (): Promise<string | undefined> => {
+   currentSplash ??= pickSplash(await loadSplashes(), options.localUsername)
+   return currentSplash
+ }
+-// (a world left: the game opens a new title screen, with a new splash)
++// (a world left: the game opens a new title screen, with a new splash — and a new logo renderer, below)
+ subscribeKey(miscUiState, 'gameLoaded', loaded => {
+-  if (loaded) currentSplash = undefined
++  if (loaded) {
++    currentSplash = undefined
++    titleEasterEgg = undefined
++  }
+ })
+ 
++// ---------------------------------------------------------------- the logo's easter egg
++/** LogoRenderer: one logo in 10,000 is the game's "Minceraft" (textures/gui/title/minceraft.png), decided when it is made. */
++export const pickLogoEasterEgg = (random = Math.random) => random() < 1e-4
++
++/** the title screen's logo renderer's pick: kept while the title screen is the same one, again after a world (as the splash) */
++export const titleLogoEasterEgg = () => {
++  titleEasterEgg ??= pickLogoEasterEgg()
++  return titleEasterEgg
++}
++
++let easterEggLogo: Promise<string> | undefined
++/** The "Minceraft" logo's image (mc-assets' copy of the game's file, as the logo's): its own chunk, loaded only when it shows. */
++export const loadEasterEggLogo = async () => {
++  easterEggLogo ??= import('mc-assets/dist/other-textures/latest/gui/title/minceraft.png').then(m => m.default as string)
++  return easterEggLogo
++}
++
+ // ---------------------------------------------------------------- the logo's edition
+ /** The game's edition image once loaded (url), or settled without it: the client's own then. */
+ export const titleEdition = proxy({ url: undefined as string | undefined, settled: false })

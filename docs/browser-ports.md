@@ -35,9 +35,9 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
-| `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
+| `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
 
 The engines stay out of Git like the games: the repository is public, the engine, wrapper and SDK-derived modules
@@ -4505,7 +4505,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3", "public": "fc2m2.minecraft.chalco.website" }],
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
-  "worlds": { "server": "minecraft-server-26.1.2", "clientVersion": "26.1", "control": 25580, "ports": [25581, 25588],
+  "worlds": { "server": "minecraft-server-26.3", "clientVersion": "26.3", "control": 25580, "ports": [25581, 25588],
     "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
 }
 ```
@@ -4519,8 +4519,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   runs 1.21.4. Since release r3 Orthros builds it from its sources with its patches (below); r1-r2 were the upstream
   archive with `tools/minecraft/patches.json` (regular expressions on the built code) applied at the install. Release r4
   (`minecraft-web-client-3.3.0-orthros-r4`, 2026-12-10) brought it close to the game's own client, as the owner asked,
-  and releases r5 (`minecraft-web-client-3.3.0-orthros-r5`, 2026-12-11) and r6 (`minecraft-web-client-3.3.0-orthros-r6`,
-  the third wave) go on: what it plays, draws, sounds and says is
+  and releases r5 (`minecraft-web-client-3.3.0-orthros-r5`, 2026-12-11), r6 (`minecraft-web-client-3.3.0-orthros-r6`,
+  the third wave) and r7 (`minecraft-web-client-3.3.0-orthros-r7`, the fourth) go on: what it plays, draws, sounds and
+  says is
   the game's, read in the game's classes and data (D099) and described below, each change a source patch of
   `tools/minecraft/src-patches/`, applied in this order — r4's: `0001-supported-versions.patch` (the versions offered),
   `0002-item-lore-under-name.patch` (items), `0003-entity-interact-26-1.patch` (a right click on an entity),
@@ -4561,8 +4562,24 @@ no account of the game's publisher — single player (a signed-in player's priva
   `0072-held-items-armour.patch` (held items and worn armour), `0073-sp-world-screens.patch` (the world screens),
   `0074-options-screens.patch` (the Options screens), `0075-title-menus.patch` (the title screen and the menus'
   backgrounds), `0076-operator-tools.patch` (operator tools), `0077-multiplayer-screen.patch` (the multiplayer screen),
-  `0078-resource-packs.patch` (resource packs) and, last, `0079-slow-link-startup.patch` (a first join on a slow link;
-  it also fits what the r6 patches before it load into its game data in parts and its order of downloads).
+  `0078-resource-packs.patch` (resource packs), `0079-slow-link-startup.patch` (a first join on a slow link; it also
+  fits what the r6 patches before it load into its game data in parts and its order of downloads); r7's:
+  `0080-private-worlds-26-3.patch` (private worlds on the 26.3 server, their upgrade and Optimize World),
+  `0081-outside-requests-hardening.patch` (no request to another site), `0082-first-terrain-meshing.patch` (the terrain
+  screen's renderer part), `0083-squid-session-and-autosave.patch` (saving and leaving a browser world),
+  `0084-block-use-prediction.patch` (using a block), `0085-inventory-prediction-leftovers.patch` (the inventory screens'
+  slot rules and timing), `0086-audio-routing-leftovers.patch` (every sound routed as the game routes it),
+  `0087-sky-fog-leftovers.patch` (26.x sky, fog and light), `0088-keyframe-animations.patch` (keyframe animations),
+  `0089-mob-equipment-layers.patch` (what mobs wear), `0090-spears-and-default-components.patch` (spears and the 26.x
+  weapon components), `0091-particles-ambient-and-options.patch` (the blocks' own particles and the Particles option),
+  `0092-banners-shields-signs.patch` (banners, shields and signs), `0093-text-styles-and-fonts.patch` (the game's font),
+  `0094-connection-and-settings-packets.patch` (the connection's own packets), `0095-tick-freeze-and-pause.patch` (the
+  game's clock), `0096-chat-and-books-leftovers.patch` (chat and books details), `0097-leads-and-beams.patch` (leads and
+  beams), `0098-camera-and-hud-leftovers.patch` (camera and HUD details), `0099-physics-leftovers.patch` (movement
+  physics leftovers), `0100-f3-leftovers.patch` (the debug screen's charts, profiler and last keys),
+  `0101-title-and-credits.patch` (Credits & Attribution), `0102-older-versions-audio-text.patch` (older client versions'
+  sounds and names) and, last, `0103-slow-link-bundle-and-music.patch` (single player's code, the title screen's music
+  and the fonts on a slow link; it also fits what the r7 patches before it load into its start sequence).
 - **Built from its sources** (2026-12-10): `sh tools/minecraft/build.sh <release id>` — the pinned sources
   (`data/engines/src/minecraft-web-client-<tag>.tar.gz`) with Orthros' patches (`tools/minecraft/src-patches/*.patch`,
   applied in name order, each cleanly) built the way its authors build their self-host release (Node 22, `pnpm install`,
@@ -4577,25 +4594,34 @@ no account of the game's publisher — single player (a signed-in player's priva
   host, the sound map's inputs (`mc_sounds_map`: the self-host release's `sounds.js` — `lock.json` `soundsMap`, its
   SHA-256; upstream's CI downloads it from a branch that moves — from an installed release, and the sound pack's
   metadata), the renderer's pinned build files when it is patched (`mc_renderer_scripts`, below), the game's entity
-  models (`mc_entity_models`: read from its client jar, Java 25 on the build's machine; "Entity models" below) and the
-  client's minecraft-data with 26.2 and 26.3 (`mc_minecraft_data`, in the tree's `vendor/`: "26.2 and 26.3 natively");
+  models, the entity sizes and eye heights and, in a file of their own, every keyframe animation (`mc_entity_models`:
+  read from its client jar, Java 25 on the build's machine; "Entity models", "Keyframe animations", "Leads and beams
+  where the game attaches them" below) and the client's minecraft-data with 26.2 and 26.3 (`mc_minecraft_data`, in the
+  tree's `vendor/`: "26.2 and 26.3 natively"); the sound map takes the older client versions' own `sounds.json` from
+  the installed pack, else from Mojang by their pinned SHA-1 (kept in the builds' cache: "Older client versions' sounds
+  and names");
   then in the container (`container.sh`) `deps` (the dependency patches declared), `install`, `sounds` (the sound map,
   `dist/sounds.js`, built by `tools/minecraft/sounds.mjs map` from the upstream map — its versions 1.9.4 to 1.21.4 kept,
-  their ids from ViaVersion's mappings — and the sound pack's version; without it the client plays no sound), `build`
+  their ids from ViaVersion's mappings, but those the manifest's older client versions replace with their own ("Older
+  client versions' sounds and names") — and the sound pack's version; without it the client plays no sound), `build`
   and `workers` (the renderer's worker bundles); then the output checked (`mc_check_dist`: the page, the sound map of
-  the sound pack, the worker bundles; `install-engine.mjs` refuses a client without its sound map too). The install adds
+  the sound pack, the worker bundles, and no single player's server in the scripts the page loads first;
+  `install-engine.mjs` refuses a client without its sound map too). The install adds
   the game's sound pack when it is not installed yet ("The game's sounds"), the game's texts in other languages
   (`app/lang/`, "Languages") and the game's files the client reads from its release (`app/vanilla-assets/`: the bitmap
   fonts of text components and the win screen's texts, the title screen's splash texts and edition logo and the game's
   pack icon, from the game's client jar the build cached, else the lock's: "Text components", "Death and game events",
-  "The title screen and the menus' backgrounds", "Resource packs"; and the title screen's panorama as WebP,
-  `tools/minecraft/panorama.mjs`), then a brotli copy beside every file that compresses (`brotli-copies.mjs`: "A first
-  join on a slow link"), and keeps the client's minecraft-data in `data/engines/src/`. Tables
-  generated once and kept in their patch instead, made again by hand for another game version: the renderer's biome
-  colours (`tools/minecraft/biome-colors.mjs`, "Liquids and block tints"), the blocks' sound types
-  (`tools/minecraft/block-sounds.mjs`, "The player's own sounds"), the items' default components and their kin
-  (`tools/minecraft/item-tooltip-data.mjs`, "Item tooltips and names") and the creative inventory's tabs
-  (`tools/minecraft/creative-tabs.mjs`, "The creative inventory"). The worldgen datapack upstream's build fetches
+  "The title screen and the menus' backgrounds", "Resource packs"; the title screen's panorama as WebP,
+  `tools/minecraft/panorama.mjs`; and the game's default font made into TrueType in `app/fonts/`,
+  `tools/minecraft/fonts.mjs`: "The game's font"), then a brotli copy beside every file that compresses
+  (`brotli-copies.mjs`: "A first join on a slow link"), and keeps the client's minecraft-data in `data/engines/src/`.
+  Tables generated once and kept in their patch instead, made again by hand for another game version: the renderer's
+  biome colours (`tools/minecraft/biome-colors.mjs`, "Liquids and block tints"), the blocks' sound types
+  (`tools/minecraft/block-sounds.mjs`, "The player's own sounds"), the items' default components and their kin, the
+  combat components among them (`tools/minecraft/item-tooltip-data.mjs`, "Item tooltips and names", "Spears and the
+  26.x weapon components"), the creative inventory's tabs (`tools/minecraft/creative-tabs.mjs`, "The creative
+  inventory") and the use tables (`tools/minecraft/use-tables.mjs`, "Using a block"; these two read an official
+  server's classes through `official-server.mjs`). The worldgen datapack upstream's build fetches
   by default (Terralith) is left out (`GENDATA_EXT_URL=off` in the container: "Single player"). A change is developed
   with `sh tools/minecraft/dev.sh new|build|serve|stop|patch|dep-patch|rm <name>`: a tree of its own (a clone of the
   patched build tree, node_modules hard-linked, pnpm's metadata files its own, the build's generated data copied — made
@@ -4772,9 +4798,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   player, no longer all of them, as vanilla's shows the world once the player's surroundings are drawn: at 10, single
   player had to generate and draw 385 columns first. Server state packets the client ignored
   (`src/mineflayer/plugins/serverState.ts`): `face_player` (`/tp … facing`) turns the player, `chunk_biomes`
-  (`/fillbiome`) replaces the columns' biomes and draws them again, `set_ticking_state`/`step_tick` set the player's
-  tick to the server's rate when it is under 20 per second (vanilla's `getTickTargetMillis`; non-player entities'
-  animations are not frozen by `/tick freeze`). Browser checks on FC2M2 (SwiftShader, which the client counts as a weak
+  (`/fillbiome`) replaces the columns' biomes and draws them again (`set_ticking_state`/`step_tick`: "The game's
+  clock" below). Browser checks on FC2M2 (SwiftShader, which the client counts as a weak
   GPU: 2 chunks, no vignette): at 6, 157 of 157 columns drawn and the indicator cleared in 30 s (265 received); at 12,
   drawn 10, total 385 (received 473); `/tp … facing` turned the player within 0.7 s (yaw and pitch within 0.001 rad);
   the player's tick 50 ms. Single player at 10: the world shown after 33 s with 45 of 385 columns drawn (the rest
@@ -4808,9 +4833,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   `can_break` allows and a placement predicted on what its `can_place_on` allows (the plugin's `adventurePlaceAllowed`
   setting; `src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags` packet, state properties;
   a predicate on block entity data matches nothing here), the block's outline shown in adventure only where one of them
-  allows (`shouldRenderBlockOutline`). The middle click picks what is targeted ("Pick Block", below). Not done: the
-  spear's own attack range (`attack_range`), the ender dragon's parts (its whole box is targeted). (The tooltip's can
-  break / can place lines: "Item tooltips and names".)
+  allows (`shouldRenderBlockOutline`). The middle click picks what is targeted ("Pick Block", below). The held item's
+  own `attack_range` (a spear's) picks first: "Spears and the 26.x weapon components". Not done: the ender dragon's
+  parts (its whole box is targeted). (The tooltip's can break / can place lines: "Item tooltips and names".)
 - **Pick Block** (the middle button; with Ctrl, ⌘ on macOS, the block's data) as the game does it
   (`src-patches/0027-pick-block.patch`, 2026-12-11, `src/mineflayer/pickBlock.ts`; read in the 26.1.2 server's classes).
   It replaced a pick that wrote the targeted block into the held slot with `set_creative_slot` in every game mode: a
@@ -4910,6 +4935,80 @@ no account of the game's publisher — single player (a signed-in player's priva
   in the off hand open the main hand's (`BookProvider.tsx`), a door's and a chest's prediction, a wall's connections
   (its post until the server's), the boat's busy hands, the item cooldowns' own groups beyond `use_cooldown` and the
   item's id.
+- **Using a block** — what a use does to the world, and its sound — is predicted as the game's client does it
+  (`src-patches/0084-block-use-prediction.patch`, 2026-12-11; `src/mineflayer/blockUsePrediction.ts` and
+  `blockStatePrediction.ts`, called from the right click's loop in `useItemHands.ts`): `MultiPlayerGameMode`'s
+  `performUseItemOn` and `useItem` run the block's and the item's use on the client too, and play their sounds through
+  `level.playSound(player, …)`, which the server sends to everyone but that player — before, the player who opened a
+  door heard nothing and saw it open a round trip late. Now at once: doors (both halves) and trapdoors open and close
+  where a hand opens them (not iron), with their block set's sound (pitch 0.9 to 1); fence gates too, turned towards
+  where the player looks when opened; a button is pressed, with its click (a pressed one takes the click without a
+  swing); a lever shows its red spark (its state and click are the server's, sent to all, as in the game); a comparator
+  changes mode (its click, 0.3, pitch 0.55 or 0.5), a repeater its delay, a cake loses a bite or takes a candle, a lit
+  candle is put out by an empty hand, a shovel (`douses_campfires`) douses a campfire with its smoke; an axe strips,
+  scrapes or waxes off and a hoe tills and a shovel makes a path by the game's block transformers — a 26.3 server's own
+  `minecraft:block_transformer` registry (`registry_data`: its rules run on the client, `rule_based`, `copy_properties`,
+  the blocks, tags and offsets of its predicates, the faces it refuses; the item's `block_transformer` component, else
+  its default), with their sound and the client's own scrape and wax-off particles (level events 3005, 3004); honeycomb
+  waxes (3003; from 26.3 the event is its particles and the honeycomb plays its sound apart, `HoneycombItem.useOn`:
+  `levelEventSounds.ts` keeps 3003 silent there, and its guess at the player's own waxing is gone); flint and steel
+  lights a campfire, a candle or a candle cake, else sets fire where fire stays (`BaseFireBlock`: on a sturdy top or
+  next to what burns, its sides from it; soul fire on soul sand and soil; next to obsidian the server's: a portal may
+  light), with its sound — a fire charge the same, its sound the server's, to all —; a bucket takes a source, a
+  waterlogged block's water or powder snow (its sound at the player) and empties (the source placed; a waterloggable
+  block's water the server's, its sound only — not a double slab, nor a barrier outside creative, whose water goes to
+  the clicked face's neighbour, `LiquidBlockContainer.canPlaceLiquid`; seagrass and kelp take it with the sound only —;
+  water boiling away in the Nether); a powder snow bucket places with its own sound (`SolidBucketItem`), seeds and the
+  like with their block's (`gameplaySounds.ts`). The tables — the transformers for a server that sends none (26.1,
+  single player, older versions through Via), the rest for all — are the game's own, read from the 26.3 server's classes
+  and vanilla data pack by `node tools/minecraft/use-tables.mjs --out <file>` (`DumpUseTables.java`;
+  `official-server.mjs` fetches and checks the pinned server, shared with `creative-tabs.mjs`), checked by `lock.json`
+  `client.useTables` (`--check <file>`); they are a chunk of their own (`useTables.json`, 43 KB, 4.3 KB gzipped) fetched
+  3 s after the world shows — nothing more on the first join's way; a use before it is predicted as before (no block, no
+  sound). The predicted blocks are kept as the game keeps them (`BlockStatePredictionHandler`, 1.19+): a block the
+  client changes for an action (a use, a placement, a dig's broken block — mineflayer's) keeps its server state with
+  that action's sequence; the server's updates of it only replace that state (mineflayer's `block_change` and
+  `multi_block_change` through `bot._blockStatePredictions`, its dependency patch) until the action's acknowledgement
+  (`block_changed_ack`), when the block takes the server's state if it differs — a use the server refused (spawn
+  protection, reach, a plugin) rolls back — and the player goes back where it stood if that block now holds it (not
+  after a teleport). As in the game, nothing else ends a prediction — no timer: an acknowledgement held up behind chunks
+  on a slow link, or by a stalled page, leaves the block as predicted until it comes. The bucket in the hand is filled
+  or emptied at once too (`ItemUtils.createFilledResult`; one of a stack: the stack less one; in creative it stays), so
+  a held click alternates as the server does. Space Squid (single player, a LAN world) now acknowledges every action as
+  the game's server does, once its block changes are sent (its dependency patch): `use_item_on` and `use_item` — a
+  door's two halves sent first, an item's use (a bucket's) awaited — and each dig's start, abort or finish, refused or
+  not (it acknowledged survival digs only: a creative dig's predicted air hid the server's later updates of that block —
+  water flowing in, a guest's block); a bucket's fill and empty sounds go to everyone but its user, whose client plays
+  them. Space Squid does only some of these uses, so in its worlds (`miscUiState.flyingSquid`) only those are predicted
+  — doors, trapdoors and fence gates opened (a gate not turned), flint and steel's fire, a water or lava source taken or
+  poured — and the others are left to the click as before (no sound, nothing shown and then taken back). Its unit test:
+  the store (an acknowledgement ends its own actions only, with the server's last state; a block predicted twice keeps
+  its first server state; no move back after a teleport). Checked 2026-12-11 in a browser on a scratch vanilla 26.3
+  server (dev server, RCON for the scene, two guests, B an operator): A opening an oak door, pressing a stone button,
+  stripping an oak log with an iron axe, filling a bucket at a water source — each shown before the server's update came
+  (0.15 to 0.45 s before it in the headless page), its sound played by A's client (`block.wooden_door.open`,
+  `block.stone_button.click_on`, `item.axe.strip`, `item.bucket.fill`), none of them sent to A by the server, each sent
+  once to B; the log stripped with its axis kept; a door inside spawn protection opened at once, then closed again at
+  the acknowledgement. The water bucket emptied on the ground showed its water and sound at once, but the check's click
+  lasted two uses and the second, with the bucket still full on the client, played the emptying again where the server
+  filled the bucket — hence the hand's bucket now changed at once. Checked again in a browser the same day, the scratch
+  server behind a link of 85 KB/s each way with 50 ms of latency (a scratch TCP pacer in front of it, the dev server's
+  gateway joining through it; a normal world): as soon as the world showed, while its chunks streamed (21 before it
+  showed, 43 more in the next 19 s), the server's answers were held 15 s and the guest placed a stone and broke a block
+  in creative — both stayed as predicted the whole time, their acknowledgements came 13.9 to 14.2 s after the actions,
+  no rollback and no move back (the 10 s timer this package first had would have undone both); then, in survival on a
+  stone platform, one click each: a water bucket on the floor — the water shown 1.1 s before the server's update,
+  `item.bucket.empty` played once by the client and not sent by the server, the hand's empty bucket at once and kept —
+  and on a double slab — the water at once on the slab's top neighbour, the same on the server, the slab kept. Space
+  Squid: `node tools/minecraft/squid-check.mjs <client tree>` checks a creative dig, a door's `use_item_on` (its two
+  halves) and a water bucket's `use_item` each acknowledged after its block changes, and the bucket's sound not sent to
+  its user. Not checked in a browser: Space Squid, a 26.1 server (the table's transformers), the Nether's boiling water,
+  fire. Not done: Space Squid performing the other uses (the transformers, buttons, levers, comparators, repeaters,
+  cakes, candles, campfires, waterlogging, the gate's turn); the candles' smoke when put out, a lever's state (as in the
+  game, the server's), the transformers' `update_from_neighbors` (their properties copied, as the game's tables give
+  them), the client-side states the game also predicts for sweet berries and glow berries picked, a respawn anchor
+  charged and redstone dust toggled, a seed's or a powder snow's block shown before the server's (their sound is), the
+  honeycomb's sound split assumed from 26.3 (no 26.2 jar read).
 - **Combat** plays as vanilla's client does (`src-patches/0018-combat-feel.patch`, 2026-12-10): the attack strength
   (`src/mineflayer/attackStrength.ts`, `combat.ts`: 20 / the `attack_speed` attribute the server syncs with the held
   item's modifiers — a sword 12.5 ticks —, restarted by an attack, a swing at air and another item in the hand; none
@@ -4942,6 +5041,77 @@ no account of the game's publisher — single player (a signed-in player's priva
   covered by the client's unit tests (`combat.test.ts`) only: the test players spawned apart; the mouse patch's swings
   (bedrock held then a mob under the cursor, a block out of reach, adventure) by a Node check of the patched package
   with a stand-in bot.
+- **Spears and the 26.x weapon components** (`src-patches/0090-spears-and-default-components.patch`, 2026-12-11, with
+  its mineflayer-mouse and minecraft-renderer changes; read in the 26.3 client jar with javap: `Minecraft.startAttack`
+  and `continueAttack`, `MultiPlayerGameMode.piercingAttack`, `Player.cannotAttackWithItem`,
+  `LocalPlayer.raycastHitResult`, `AttackRange`, `ProjectileUtil.getHitEntitiesAlong` and `getManyEntityHitResult`,
+  `PiercingWeapon`, `KineticWeapon`, `Item.use` and `getUseAnimation`, `ItemStack.onUseTick`,
+  `LivingEntity.onKineticHit`; the server's `handlePlayerAction` and `handleAttack`). A server sends a stack's
+  components only where they differ from its item's, so a plain spear carried none of its `attack_range`,
+  `kinetic_weapon`, `piercing_weapon`, `swing_animation` (26.3: `attack_animation`), `minimum_attack_charge` and
+  `use_effects`: its left click sent an entity attack, which the server drops for a piercing weapon (`handleAttack`), so
+  a spear never hit; it reached 3 blocks, dug blocks, swung for 6 ticks and was not raised on Use.
+  - **The defaults** are the game's: `tools/minecraft/item-tooltip-data.mjs` also writes each item's default value of
+    those components in `itemTooltipData.ts` (`ITEM_COMPONENT_DEFAULTS`, and `ITEM_COMPONENT_BASE`, the value the other
+    items share: the whack of 6 ticks, `UseEffects.DEFAULT`; an item without a component that has a base is written
+    with `null`, none, not given the base). `DumpItemTooltipData.java` reads them whole, field by
+    field, from the items once bound to the vanilla data pack (`WorldLoader`, as `DumpCreativeTabs.java` does); the tool
+    puts them in the shape a stack carrying one has in the client, field by field against the client tree's
+    minecraft-data `SlotComponent` types of that version (a type or a field count that does not match stops the run).
+    The seven spears' values are the same in 26.1.2 and 26.3 (the same dump compared on the 26.3 server; only the name
+    `attack_animation` and 26.3's `interact_animation` differ). `src/mineflayer/itemDefaults.ts`
+    `effectiveComponent(stack, name)` is `ItemStack.get`: the stack's own, none when the stack removes it, else the
+    item's default, 26.3's `attack_animation` being 26.1's `swing_animation`; it gives the table to the renderer too
+    (`setItemComponentDefaults`, read by its `itemComponent`: `useAnimationOf` — a `kinetic_weapon` makes a SPEAR use,
+    as `Item.getUseAnimation` — and `swingTypeOf`). The main bundle grows by 10 KB, 1.7 KB gzipped (the table 7 KB,
+    0.8 KB): about 20 ms of a first join at 85 KB/s, measured on the files, not in a browser.
+  - **The attack button** (`src/mineflayer/itemAttack.ts`, through mineflayer-mouse's new settings `itemAttack` and
+    `itemAttackRange`): below the held item's minimum charge (a spear's 1, a full attack strength:
+    `bot.cannotAttackWithItem` in `combat.ts`, which keeps the strength) a press does nothing, not even a swing; a
+    piercing weapon stabs instead of attacking an entity or digging — the player action STAB (7, 8 from 26.3), the
+    attack strength restarted (`Player.onAttack`), the arm's stab for its `attack_animation`'s 13 to 23 ticks, the
+    weapon's attack sound (`item.spear.attack`, the wooden spear's own) —, and the server hits what lies along its
+    range. Held, the button digs nothing (`blockBreaking.ts`: `continueAttack` returns for a piercing weapon), nor
+    misses. While an item is in use (any: a spear charging, food, a shield), the button does nothing — no attack, stab
+    or digging —, as `Minecraft.handleKeybinds` drops its clicks while `LocalPlayer.isUsingItem` (the server's STAB does
+    not check it).
+  - **Reach** (`reach.js` `pickAlongAttackRange`, `LocalPlayer.raycastHitResult`): the active item's `attack_range`
+    picks first — along the look from its minimum reach to its maximum (2 to 4.5 for a spear, 2 to 6.5 in creative; the
+    player's own motion along the look added), each box grown by its margin (0.125) unless a block hides its centre,
+    the nearest hit; a block before the minimum reach or in the way is the target within the block range; nothing
+    there, the usual pick (an entity within 2 blocks is found that way, unless a block is behind it within the
+    spear's reach, as in the game). The right click uses an entity so picked only within the entity interaction range
+    (`Minecraft.startUseItem`: `Player.isWithinEntityInteractionRange(entity, 0)`, its box from the eye, 3 blocks, 5 in
+    creative; `useItemHands.ts`): farther, no `use_entity` — a villager does not trade, a horse is not mounted —, the
+    held item is used (the spear raised).
+  - **The charge** (`kinetic_weapon`): the weapon's use sound as its use starts (`Item.use`: `item.spear.use`); on the
+    server's kinetic hit (entity event 2, `KineticWeapon.damageEntities`) the weapon's hit sound at the entity that hit
+    (at most every 10 ticks; the player's own use, another's held item in its used hand) and, for the player, the
+    first-person dip (`SpearAnimations.hitFeedbackAmount`, the renderer's item model context `kineticHitTicks`). The
+    damage, knockback and dismount are the server's alone (`ItemStack.onUseTick` runs `damageEntities` on the server
+    only). The raise (`SpearAnimations.firstPersonUse`) and the use's full speed with sprinting allowed
+    (`movementWhileUsing.ts`) now come from the defaults; the trident's raise and shake were already drawn.
+  - **Tests**: `combat.test.ts` (a plain iron spear: refused below full strength, then STAB 7 — 8 with 26.3's ids —,
+    no attack, the strength restarted; nothing while an item is in use), `blockBreaking.test.ts` (a stone spear held at
+    a block: one STAB, nothing dug), `targeting.test.ts` (a plain spear's reach: 4.3 and 4.6 hit, 4.7 not, creative 6.5,
+    a block behind a close mob), `useItemHands.test.ts` (a right click at a mob picked 4 blocks off: the spear raised,
+    no `use_entity`).
+  - **Checked** (headless, a scratch vanilla 26.3 server, the client's 26.3 path, a guest holding a plain iron spear —
+    no component on its stack; two runs): a husk 3.8 blocks away is targeted with the spear, not with an iron sword; a
+    press two ticks after taking the spear sends nothing; at full strength STAB (8) goes out, no attack packet, the arm
+    stabs (its matrix turns and comes back) and the husk loses 2.94 health (3 less its armour: the server's own hit,
+    beyond the bare hand's 3 blocks); held at the ground, one STAB and nothing dug; on Use the spear is raised (the
+    first-person matrix leaves the plain item arm) with `item.spear.use`, `item.spear.attack` on each stab; sprinting
+    into a husk 8.5 blocks off while charging, the server's kinetic hit takes 5.9 health and its entity event 2 for the
+    player plays `item.spear.hit` and starts the dip; a trident on Use is raised and shakes. No page error, no request
+    to another host. Not seen in a browser: the riptide spin (the run's trident in the rain was not launched: the rain
+    had just started), the 26.1 path (its STAB id 7 is in the unit tests), single player (no spears in Space Squid's
+    1.21.4), FC2M2.
+  - **Not done:** the interaction swing (`interact_animation`, 26.3: a right click's swing) is still drawn with the
+    attack animation's type and length (the renderer's swing has one type, the held item's); an item with an
+    `attack_range` but no piercing weapon (none in the game) still attacks an entity closer than its minimum reach
+    (`AttackRange.isInRange` in `startAttack`); another player's or a mob's kinetic hit is heard with the item of the
+    hand its living entity flags say it uses, else its main hand's.
 - **Breaking a block** goes as in the game's client (`src-patches/0029-mining-progress.patch`, 2026-12-11;
   `src/mineflayer/blockBreaking.ts`, MultiPlayerGameMode's start/continue/stopDestroyBlock): the progress grows each
   tick by that tick's own rate (the game's `getDestroyProgress`, summed in single precision), so a jump (5× slower in
@@ -5086,8 +5256,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   after some 15 ticks: the charge falls back to 0.8 after its 10th tick, as the game's), Shift leaves the horse, no
   "moved wrongly", no page error; a wild camel (no Tame tag) walks with W (8.2 blocks) and dashes with a charged Space
   (14.7), its server position equal, the jump bar shown, no warning. The mount's hearts in the food bar's place are "The
-  player's bars"', its inventory key "Screens the inventory library lacked"'. Not done: boats' bubble columns, Space
-  Squid single player (no riding at all).
+  player's bars"', its inventory key "Screens the inventory library lacked"'. Boats' bubble columns: "Movement physics
+  leftovers". Not done: Space Squid single player (no riding at all).
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
   bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency patch),
   which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
@@ -5099,9 +5269,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   movement efficiency, step height, jump strength, gravity, scale), and without them (single player's server sends none)
   vanilla's defaults and effects. Restored as vanilla's: soul sand and honey slow down in 1.21+ (speed factor of the
   feet's block, else the one under, lerped by movement efficiency, 0 by default), the block under the feet taken 0.5
-  below the feet (ice under a slab is slippery), slime slows a walker, every bed bounces (only when falling; 0.75 of the
-  fall on a 26.2+ server — its status' version —, 0.66 before), the nether's lava pushes faster, lava's height by its
-  level; weeping, twisting and cave vines and an open trapdoor over a ladder facing its way are climbed; powder snow
+  below the feet (ice under a slab is slippery), slime slows a walker, every bed bounces (only when falling; 0.66 of the
+  fall up to 26.1; 26.2's collisions: "Movement physics leftovers"), the nether's lava pushes faster, lava's height by
+  its level; weeping, twisting and cave vines and an open trapdoor over a ladder facing its way are climbed; powder snow
   holds a player with leather boots (climbed with jump, gone down through when sneaking) and catches a fall (its shape
   after 2.5 blocks of fall, tracked, none while flying); scaffolding is entered from the side, climbed with jump, stood
   on (the top of the one below inside a column), and gone down through when sneaking (its shape from the player's height
@@ -5137,8 +5307,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     (`@nxg-org/mineflayer-physics-util`'s dependency patch) reads `bot.itemUseMovement`
     (`src/mineflayer/plugins/itemUseMovement.ts`): the player's own use session (`LocalPlayer.isUsingItem`, any held
     use — food, a bow, a shield, a spyglass, a goat horn, a trident, a brush, a bundle, an eye of ender — until its
-    release, the server's end or entity event 9) and the used stack's `use_effects` (its component, else the spears'
-    default — full speed, sprinting allowed —, else `UseEffects.DEFAULT`: 0.2, no sprint; `movementWhileUsing.ts`). The
+    release, the server's end or entity event 9) and the used stack's `use_effects` (its component, else its item's
+    default — the game's, dumped: a spear's full speed with sprinting allowed, "Spears and the 26.x weapon components"
+    —, else `UseEffects.DEFAULT`: 0.2, no sprint; `movementWhileUsing.ts`). The
     multiplier scales the input itself, before its length is capped, so a diagonal walk is slowed as vanilla's (0.2 ×
     0.98 × √2 of a free diagonal walk, the physics had 0.2). No sprint starts while an item is used (unless its
     `use_effects` allow it); a sprint already going on goes on (`shouldStopRunSprinting` does not look at the item; the
@@ -5165,10 +5336,11 @@ no account of the game's publisher — single player (a signed-in player's priva
     `trident_spin_attack_strength`), first moving them 1.2 up when on the ground (with collisions, made by the physics:
     that tick's travel is the air's). It spins them for 20 ticks: the spin pose (0.6 high, eyes at 0.4) while the
     server's living flag 4 or the client's own spin says so (single player's server never sends the player its flags);
-    a wall ends the spin; touching a living entity ends it and bounces the player back by −0.2 (the server deals the
-    damage). The rain is `Level.isRainingAt`: the client's rain level over 0.2, nothing blocking motion above in the
-    column (the weather's heightmap, which also stands for `canSeeSky`), and the biome's precipitation rain
-    (`bot.isRainingAt`, `weather.ts`). The launch's sound and the spin's damage are the server's.
+    a wall ends the spin; touching a living entity — not a spectator — ends it and bounces the player back by −0.2 (the
+    server deals the damage). The rain is `Level.isRainingAt`: the client's rain level over 0.2, the sky seen from the
+    block (`canSeeSky`: its sky light 15, where the server sent the light of its section), nothing blocking motion above
+    in the column (the weather's heightmap), and the biome's precipitation rain (`bot.isRainingAt`, `weather.ts`). The
+    launch's sound and the spin's damage are the server's.
   - Tests: `movementPhysics.test.ts` (an item in use: 0.2 straight on, 0.2 × 0.98 × √2 diagonally, a spear at full
     speed; no sprint starts while using, one going on goes on) and `movementWhileUsing.test.ts`. Both fail on the
     former code. Browser check of the dev build on a scratch vanilla 26.1.2 server (the client on 26.1, RCON setting the
@@ -5184,11 +5356,68 @@ no account of the game's publisher — single player (a signed-in player's priva
     The Space Squid glide was checked without a browser (its `START_FALL_FLYING`, landing and fall).
   - Not done:
     - a rocket in single player (Space Squid spawns no rocket);
-    - several rockets' boosts adding up (one boost at a time);
     - the first-person trident raise (the renderer); in third person the spin is drawn from the server's flag
       ("Animations and poses"), so not in single player;
-    - a spectator touched by the spin (it ends it here);
     - the use durations of the goat horn's instruments (the server's entity event 9 ends that use).
+    Several rockets' boosts and the spectator touched by the spin: "Movement physics leftovers".
+- **Movement physics leftovers** (`src-patches/0099-physics-leftovers.patch`, 2026-12-11; read in the 26.3 client jar
+  with javap, and in 26.1's for what changed between them: `Entity.move`/`checkFallDamage`/
+  `restituteMovementAfterCollisions`/`checkFallDistanceAccumulation`/`handleOnInsideBubbleColumn`,
+  `LivingEntity.aiStep`/`travel`/`travelInAir`/`travelFallFlying`/`onClimbable`/`causeFallDamage`/`getAirDrag`,
+  `Block.fallOn`, `SlimeBlock`, `HoneyBlock`, `Blocks` (each block's bounce restitution and fall reduction),
+  `AbstractBoat`, `BubbleColumnBlock`, `FireworkRocketEntity`, `LocalPlayer.rideTick`/`isHandsBusy`,
+  `Minecraft.startAttack`/ `startUseItem`, `Level.precipitationAt`,
+  `ClientPacketListener.handleMovePlayer`/`handleExplosion`). In the physics' and mineflayer's dependency patches unless
+  said:
+  - *The fall* (`Entity.fallDistance`) as the game's client keeps it: a glide holds it at 1 block while not diving
+    faster than 0.5 a tick; Slow Falling and Levitation end it (1.20.5+; before, Slow Falling while going down); a move
+    of a block or more that crosses water or a block of `#fall_damage_resetting` (the climbable ones, a sweet berry
+    bush, a cobweb) ends it (1.21+, `ClipContext.Block.FALLDAMAGE_RESETTING`); in a bubble column (not at its top), a
+    honey block's slide, riding, a respawn end it; it grows by the move as a float; water reached by this tick's move
+    ends it first (`LivingEntity.checkFallDamage` refreshes the water before the fall and before the collisions'
+    velocities, vanilla's order). The fall the player lands with is the physics' `landingFallDistance`, and the
+    player's own fall sounds (`stepSounds.ts`, `gameplaySounds.ts`) now come from it, with every rule above; a straw bed
+    no longer halves a fall, a shelf mushroom does (26.3), and slime takes no fall at all in 26.3, sneaking or not
+    (`SlimeBlock.fallOn`). As the game's client: a teleport (`player_position`) does not end a fall
+    (`handleMovePlayer`), and the client never knows a wind charge's or a mace's impulse
+    (`setIgnoreFallDamageFromCurrentImpulse` is only called by `ServerPlayer.onExplosionHit` and `MaceItem` on the
+    server, which deals no fall damage for it: its fall sound is heard all the same, as in the game).
+  - *26.2's collisions* (`PhysicsWorldSettings.collisionRestitution`: a 26.2+ client, or a 26.1 client on a 26.2+
+    server, `newerServerPhysics.ts`): a vertical hit gives back the fall times the larger of the block's bounce
+    restitution (the 16 beds and the shelf mushroom 0.75, slime 1; not the straw bed) and the `bounciness` attribute,
+    less the gravity and the air's drag of the part of the tick after the hit (`(r × g − v) × lerp(r, 1, drag)`, r the
+    part of the move made); none when falling no faster than the gravity, sneaking, or onto a honey block
+    (`#suppresses_bounce`); a side hit sends the speed back times `bounciness`. The movement attributes
+    `air_drag_modifier` (the air's 0.91 across and 0.98 up and down) and `friction_modifier` (the block's friction)
+    move their drag away from 1 (`computeModifiedFriction`), and a friction of 0.6 or less gives the walking speed
+    itself. 26.1 and before keep their bounce (a bed 0.66, slime 1, `updateEntityMovementAfterFallOn`).
+  - *Gliding*: through vines, weeping, twisting and cave vines (`#can_glide_through`) a glide goes on; into anything
+    else climbable it ends, that tick's travel the air's (26.1+, `travelFallFlying`). Several rockets attached to the
+    glider each push it, one after the other (`bot.fireworkRocketCount`, mineflayer's `entities.js`), the boost lasting
+    as the longest-lived of them.
+  - *Boats and bubble columns*: a boat at the top of a column is not pushed by it (`AbstractBoat.onAboveBubbleColumn`;
+    the client pushed it as a player); in it (under water) it is pushed as any entity; the driver's client applies the
+    server's entity events 71 (dragged down by 0.7: the server lets its passengers off) and 72 (launched at 0.6) to the
+    boat it simulates (26.3; 26.1's server set its own boat's velocity). From 1.13 to 1.21 (before 26.1's
+    `EntityFluidInteraction`), eyes inside the box of the boat ridden are not in water unless the boat is under water
+    (`blockBreaking.ts` `isEyeInDryBoat`: the mining speed, and `water.ts`: water vision, the underwater overlay and
+    sounds, the air bar).
+  - *No hand free while paddling* (`src/mineflayer/plugins/handsBusy.ts`, `LocalPlayer.isHandsBusy`): driving a boat
+    with a movement key held, a press of Attack does nothing (holding it still mines, `continueAttack`), nor a use
+    (`useItemHands.ts`, `startUseItem`).
+  - Checked, nothing to change: `stop_riding_jump` (the game's client never sends it, nor does this one), Soul Speed
+    from the boots' `enchantments` component ("The player's movement").
+  - Tests: `movementPhysics.test.ts` (a ladder crossed in one fast tick ends a fall, a landing's fall; 26.3: a bed, a
+    red bed, slime, sneaking, stone, the `bounciness` attribute on stone and on honey). Browser check of the dev build
+    on a scratch vanilla 26.3 server (the client on 26.3, RCON setting the scene): a 10-block fall onto a white bed
+    bounced at 0.750455 block/tick, the 26.3 formula from the tick before to 1e-6, landing with a fall of 9.437, no
+    position correction; in a boat on land, a snowball's use while turning sent no `use_item` and one after; a boat at
+    the top of an upward bubble column got event 72 after the server's 60 ticks and rose 2.8 blocks, no correction;
+    two rockets on a glide counted 2, 1.7 block/tick. `check.mjs` on FC2M2 (Paper 26.3): joined, spawned, shown.
+  - Not done: the hands lowered while paddling (`FirstPersonHandsAndItems`, the renderer's); a boat's wobble over a
+    column (`getBubbleAngle`, the renderer's) and its splash there. Only the 26.1 and 26.3 jars were read: the fall's
+    rules for 1.20.5 to 1.21.11 (Slow Falling, the clip) follow those versions' code as known, not checked in their
+    jars; the glide's are left as they were before 26.1.
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
   client's `src/worldBorder.ts` and `src/mineflayer/entityCollisions.ts`, the physics' `collide`/`noCollision`, the
   renderer's `three/modules/worldBorder.ts`; read in the 26.3 jar: `WorldBorder` and its extents, `ClientLevel.tick`,
@@ -5223,6 +5452,40 @@ no account of the game's publisher — single player (a signed-in player's priva
   (spectating another entity keeps the player's border warning), a baby's box is half its kind's (some kinds' babies are
   smaller), and the `scale` attribute does not size other entities' boxes, nor do their metadata (a slime's or magma
   cube's size, a pufferfish's puff, a phantom's size: their kind's base box).
+- **The game's clock**: `/tick` and the pause as the game's client has them
+  (`src-patches/0095-tick-freeze-and-pause.patch`, 2026-12-11; read in the 26.3 client jar with javap:
+  `TickRateManager`, `DeltaTracker.Timer`, `Minecraft.tick`/`getTickTargetMillis`, `Gui.tick`, `Hud.tick`,
+  `ChatListener.tick`, `ClientLevel.tick`/`tickEntities`). One module, `src/gameClock.ts`, keeps the level's
+  `TickRateManager` (`set_ticking_state`, `step_tick`; whether the level runs normally — not frozen, or stepping —
+  worked out at each client tick, mineflayer's `physicsTickBegin`) and `Minecraft.isPaused` (this browser's world or a
+  private world, not open to LAN, while its pause menu or F3 + Esc is up; `singleplayerPause.ts` reads the same rule),
+  and derives from them the client's tick (`getTickTargetMillis`: the server's tick when it runs normally and is slower
+  than 50 ms, else 50 — `/tick rate 40` leaves the client at 20 a second, as the game) and three clocks in ms: the
+  interface's (`Hud.tick`: titles and the action bar, the chat lines' fade and the 3 s before a deleted line is
+  replaced, the held item's name), stopped while paused; the local player's (its effects' countdown and blend:
+  `playerEffects.ts`, whose own clock it replaces), stopped only while this browser's world is paused — a private
+  world's player keeps ticking under its server's tick freeze, as that server counts —; and wall time less the pauses
+  (Chat Delay's queue, which also neither flushes nor shows while paused, `ChatListener.tick`). The player's physics
+  tick follows the client's tick (moved from `serverState.ts`). The renderer (minecraft-renderer patch:
+  `Entities.setTickState` through the backend's methods, `three/entities.ts`) gets the tick, whether the level is frozen
+  and whether this browser's world is paused: an entity frozen as `TickRateManager.isEntityFrozen` says (not a player,
+  carrying none, not the local player's vehicle; every one while paused) holds its move and turn (its tweens paused),
+  its walk, its idle and keyframe animations, its look, a dropped item's spin and bob and its hurt tint (each entity has
+  its own clock, `entityNow`: the frame's time less the time it did not tick); at a slower tick rate they all go slower
+  and the position tweens last longer. Particles tick only while the level runs normally and the game is not paused (the
+  renderer's particle engine; the blocks' ambient particles, `animateTick`, and a frozen entity's particles are not
+  made), as `Minecraft.tick` runs `ParticleEngine.tick`; at most 16,384 wait to be ticked in. Also: the view distance
+  the client information sends is at least 2, the game's minimum (`packetsPatcher.ts` raised it to 3), and the
+  renderer's configuration starts at the game's Field of View, 70, until the options' own arrives. Checked 2026-12-11 on
+  a dev build (SwiftShader, under load: 4-5 fps) against a scratch vanilla 26.3 server over RCON: two cows, an allay and
+  a bat drawn at full pace; `/tick freeze` holds all four exactly (clock, pose, place) while the player walks 6.2
+  blocks; `/tick step 40` runs them for the stepped ticks, then they hold again; `/tick rate 10` halves their pace, sets
+  the physics tick to 100 ms, and a 20-tick title lasts 2 s; `/tick rate 40` leaves them and the physics at 20 a second;
+  render distance 2 sent as 2. In a browser world with its pause menu: a title, the action bar, a chat line in its fade
+  (alpha 0.418) and a blinking effect icon held for 5 s, an allay still, then all going on and gone on their time once
+  back in the game. Not done: a private world's paused interface (the same rule, not run here), block entities'
+  animations (a chest's lid, a bell), the local player's own animations at a slower tick rate (arm swing, item use), the
+  sky and weather while frozen (the server's own time packets drive them), and the textures' animation while paused.
 - **Controls** are the game's (`src-patches/0019-controls-options.patch`, `src/vanillaInput.ts` with its tests): the
   mouse turns by Sensitivity's curve, (0.6·s + 0.2)³ · 8 · 0.15° a count (0-200 %, 100 % = 0.15°, the default — the
   client's linear scale turned 1.9 times faster at its default; a value a player had chosen is migrated at the same
@@ -5360,42 +5623,42 @@ no account of the game's publisher — single player (a signed-in player's priva
   Indicator, Chunk Fade); Music & Sounds (Master Volume, the ten other sources, Device, Closed Captions, Directional
   Audio, Music Frequency, Music Toast); Controls (Mouse Settings..., Key Binds..., Sneak, Sprint, Attack/Destroy, Use
   Item/Place Block, Auto-Jump, Sprint Window) and Mouse Settings (Sensitivity, Scroll Sensitivity, Discrete Scrolling,
-  Invert Mouse X/Y); Chat Settings (the game's seventeen but Save Unsent Chats); Skin Customization; Accessibility
+  Invert Mouse X/Y); Chat Settings (the game's eighteen, Save Unsent Chats last); Skin Customization; Accessibility
   Settings (Narrator and Controls..., Closed Captions, Menu Background Blur, Text Background Opacity, Chat Text Opacity,
   Line Spacing, Chat Delay, View Bobbing, Distortion Effects, FOV Effects and Darkness Pulsing — their sliders the
   value's square root, as the game's —, Damage Tilt, Hide Sky Flashes, Panorama Scroll Speed, Hide Splash Texts,
   Narrator Hotkey); Online (Allow Server Listings: the client information's `allowsListing`, which the client always
-  sent true — now the player's in the configuration phase's client information, minecraft-protocol's `clientSettings`,
-  and in play's, put in the bot's settings once mineflayer's plugins have loaded, before its login sends them). Left
-  out, the browser doing it or the client having none: VSync, Reduce fps when, Fullscreen Resolution, Exclusive
-  Fullscreen, Graphics API, the graphics Preset, Biome Blend, Chunk Builder, Simulation Distance, Mipmap Levels, Entity
-  Distance, Cloud Distance, See-Through Leaves, Improved Transparency, Texture Filtering, Show Autosave Indicator, High
-  Contrast, Background for Chat Only, Notification Time, Glint Speed and Strength, Monochrome Logo, Rotate with
-  Minecarts, High Contrast Block Outlines, Allow Cursor Changes, the friends list and Realms, Telemetry Data and Credits
-  & Attribution; a row whose option another patch adds (Menu Background Blur, Panorama Scroll Speed, Hide Splash Texts,
-  Operator Items Tab) shows once that option is there. 26.3's Options has no Difficulty (its World Options screen of the
-  pause menu has: "Operator tools"). Resource Packs... opens the game's Resource Packs screen ("Resource packs"),
-  Language... opens the game's Language screen ("The interface's language"). Where the game has Telemetry Data...,
-  Client Settings... opens the client's own settings (its tabs: touch controls, interface parts, visual effects, data),
-  without its VR tab, voice chat, developer rows (packet logging, the All Settings editor, debug switches), storage,
-  Remove All Data, the VSync guide (a page of another site), the renderer's logo, detected device, live tuning and
-  backend rows; `clientConfig` hides its client mods row (`showModsButton: false`: mods are scripts from other sites).
-  GUI Scale is the game's: Auto (0, the default) is the largest scale whose 320 × 240 GUI pixels fit the window, a
-  chosen one at most that (`scaleInterface.ts`, in place of the client's table of small-screen scales, which overrode
-  the player's choice) — 2 on a 1280 × 720 window, 4 on 1920 × 1080. The title screen has the game's Accessibility
-  Settings button (`icon/accessibility`) in 26.x's row of icon buttons, beside the language's globe ("The title screen
-  and the menus' backgrounds"). Every button clicks as the game's (`ui.button.click` at 0.25): the stone buttons as
-  before, and now the client's flat buttons (server list, settings), its settings' switches, choices, tabs, and every
-  slider when it is let go (AbstractSliderButton.onRelease). Checked in a browser (SwiftShader, fr-FR, the dev server,
-  2026-12-11): from the title screen, Options and each page opened by a click (Online, Skin Customization, Music &
-  Sounds, Video Settings, Controls with Mouse Settings and Key Binds, Chat Settings, Accessibility Settings, Client
-  Settings), every text the game's French; Clouds cycled Fancy, OFF, Fancy; GUI Scale Auto → 1 (the interface at 1) → 2
-  → Auto; Max Framerate dragged to 100 fps with the click on release, End → Unlimited; GUI Scale Auto 2 on 1280 × 676, 4
-  on 1920 × 1036; then on FC2M2 (a guest) the pause screen's Options... opened the game's Options. No outside request,
-  no page error. After the review (same day, one browser): the grid's top 91 GUI pixels on a 338-pixel-high window, 87
-  on a 240-pixel one; Allow Server Listings OFF sent false in both client informations on FC2M2 (configuration and play
-  — play's had stayed true before); Smooth Lighting OFF in game kept the 25 loaded chunks, meshed again and drawn;
-  Auto-Jump's tooltip under Auto Parkour in French.
+  sent true — now the player's, in the configuration phase's client information and in play's at each change: below,
+  "The connection's own packets"). Left out, the browser doing it or the client having none: VSync, Reduce fps when,
+  Fullscreen Resolution, Exclusive Fullscreen, Graphics API, the graphics Preset, Biome Blend, Chunk Builder, Simulation
+  Distance, Mipmap Levels, Entity Distance, Cloud Distance, See-Through Leaves, Improved Transparency, Texture
+  Filtering, Show Autosave Indicator, High Contrast, Background for Chat Only, Notification Time, Glint Speed and
+  Strength, Monochrome Logo, Rotate with Minecarts, High Contrast Block Outlines, Allow Cursor Changes, the friends list
+  and Realms, Telemetry Data (Credits & Attribution..., the grid's last cell, opens the game's Credits & Attribution
+  since "Credits & Attribution and the title screen's last details"); a row whose option another patch adds (Menu
+  Background Blur, Panorama Scroll Speed, Hide Splash Texts, Operator Items Tab) shows once that option is there. 26.3's
+  Options has no Difficulty (its World Options screen of the pause menu has: "Operator tools"). Resource Packs... opens
+  the game's Resource Packs screen ("Resource packs"), Language... opens the game's Language screen ("The interface's
+  language"). Where the game has Telemetry Data..., Client Settings... opens the client's own settings (its tabs: touch
+  controls, interface parts, visual effects, data), without its VR tab, voice chat, developer rows (packet logging, the
+  All Settings editor, debug switches), storage, Remove All Data, the VSync guide (a page of another site), the
+  renderer's logo, detected device, live tuning and backend rows; `clientConfig` hides its client mods row
+  (`showModsButton: false`: mods are scripts from other sites). GUI Scale is the game's: Auto (0, the default) is the
+  largest scale whose 320 × 240 GUI pixels fit the window, a chosen one at most that (`scaleInterface.ts`, in place of
+  the client's table of small-screen scales, which overrode the player's choice) — 2 on a 1280 × 720 window, 4 on
+  1920 × 1080. The title screen has the game's Accessibility Settings button (`icon/accessibility`) in 26.x's row of
+  icon buttons, beside the language's globe ("The title screen and the menus' backgrounds"). Every button clicks as the
+  game's (`ui.button.click` at 0.25): the stone buttons as before, and now the client's flat buttons (server list,
+  settings), its settings' switches, choices, tabs, and every slider when it is let go (AbstractSliderButton.onRelease).
+  Checked in a browser (SwiftShader, fr-FR, the dev server, 2026-12-11): from the title screen, Options and each page
+  opened by a click (Online, Skin Customization, Music & Sounds, Video Settings, Controls with Mouse Settings and Key
+  Binds, Chat Settings, Accessibility Settings, Client Settings), every text the game's French; Clouds cycled Fancy,
+  OFF, Fancy; GUI Scale Auto → 1 (the interface at 1) → 2 → Auto; Max Framerate dragged to 100 fps with the click on
+  release, End → Unlimited; GUI Scale Auto 2 on 1280 × 676, 4 on 1920 × 1036; then on FC2M2 (a guest) the pause screen's
+  Options... opened the game's Options. No outside request, no page error. After the review (same day, one browser): the
+  grid's top 91 GUI pixels on a 338-pixel-high window, 87 on a 240-pixel one; Allow Server Listings OFF sent false in
+  both client informations on FC2M2 (configuration and play — play's had stayed true before); Smooth Lighting OFF in
+  game kept the 25 loaded chunks, meshed again and drawn; Auto-Jump's tooltip under Auto Parkour in French.
 - **The debug screen** (F3) and its keys are 26.1's (`src-patches/0057-f3-debug.patch` and its minecraft-renderer
   change, 2026-12-11; read in the 26.1 client jar, which is not obfuscated: `KeyboardHandler`, `DebugScreenOverlay`,
   `DebugScreenEntries`, `GameModeSwitcherScreen`). The client's `src/debugScreen.ts` (state, keys' actions, packets),
@@ -5427,8 +5690,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   can pause: single player not opened to the network — Space Squid stopped and the player's physics off,
   `singleplayerPause.ts`, as by the pause menu —, a private world — frozen —; the pause menu elsewhere). The window
   losing focus while F3 is held lets go of it (contro-max releases held keys only when the page is hidden): no key is
-  then taken as a debug key without F3. L, S and 1-4 are taken and do nothing (no profiler, texture dump or charts
-  here); Q is no debug key in 26.1 (it drops, and F3's release toggles). Each says what it did as the game does
+  then taken as a debug key without F3. L, S, 1-4 and C held: the next bullet; Q is no debug key in 26.1 (it drops,
+  and F3's release toggles). Each says what it did as the game does
   (`[Debug]:` in bold yellow, the game's text: French with the release's fr_fr). Game modes change with
   `change_gamemode` (1.21.6+; before, and in Space Squid, `/gamemode`), after the game's permission check (entity
   statuses 24-28, op in Space Squid; "Unable to open game mode switcher; no permission" otherwise); the previous mode
@@ -5450,6 +5713,84 @@ no account of the game's publisher — single player (a signed-in player's priva
   group. Not checked: F3+F4 in Space Squid after its fix (its server sends the current mode as the previous one: now
   taken as none), the local player's view line following the camera (fixed after the last run), F3+P and a real focus
   loss (headless).
+- **The debug screen's charts, profiler and last keys** (`src-patches/0100-f3-leftovers.patch` and its flying-squid
+  change, 2026-12-11; 26.3's `DebugScreenOverlay`, `AbstractDebugChart` and its four charts, `ProfilerPieChart` and
+  `GuiProfilerChartRenderer`, `FilledProfileResults`, `KeyboardHandler`, `TextureAtlas.dumpContents`,
+  `DifficultyInstance` and the new entries' classes, read in the builds' cached 26.3 client jar). Every debug key of the
+  game is a binding (`debug.*` in `controls.ts`, Options > Controls > Key Binds > Debug: the crash, profiling, the
+  texture dump and the four charts beside the earlier ones; `vanillaKeys.ts` maps them). Loaded with the page (r6 +
+  about 4 KB of brotli `index.js`: 580,961 bytes against 576,932 in the last build, 3.2 to 4.1 KB across builds; about
+  0.05 s at 85 KB/s; 10.7 KB before the review): `src/debugCharts.ts` (the charts' state, their samples — the last 240
+  of each, kept all the time as the game keeps them —, the keys' toggles) and `debugKeyActions.ts` (the keys, the
+  crash). Loaded the first time they are wanted, each a chunk of 1.5 to 6.2 KB: `debugProfiler.ts` (the profiler, F3+L's
+  report, the GPU's time: on F3+1, F3+L or the gpu_utilization entry shown), `react/DebugCharts.tsx` with
+  `debugChartsFormat.ts` (the drawing, pure scales, colours, labels and profile results: `react/DebugChartsMount.tsx`
+  mounts it while a chart shows), `debugTextureDump.ts` (F3+S), `debugExtraEntries.ts` (the new entries, the first time
+  one shows). The charts are drawn every frame in GUI pixels on a canvas, their texts ten times a second. F3+2: the
+  frame times at the bottom left (the renderer's frames; the `30 fps` and `60 fps` marks, the frame limit's line) and
+  the tick times at the bottom right (`20.0 tps`) — Space Squid's ticks timed in the page (its tick method, the rest
+  idle), a dedicated server's through its debug samples for an operator (`debug_subscription_request` from 1.21.9,
+  `debug_sample_subscription` every 5 s before; none for a guest of FC2M2, as in the game) —; F3+3: the bandwidth (the
+  bytes the connection received each client tick, logarithmic; multiplayer only) and the ping (a `ping_request` each
+  client tick while it shows, the time as its id; Space Squid now answers it with `ping_response`, as the game's server
+  does); F3+4: the lightmap the world is lit by (the renderer's 16 × 16 table, `lib/lightmap.ts`, 64 pixels 2 from the
+  bottom right corner in a 1-pixel black frame, block light across and sky light up as the game blits it). The three
+  exclude each other as in 26.3; each key opens the overlay, whose footer says visible or hidden with the player's keys
+  in the game's words (`[F3+2] fps + tps visible`; the modifier left out while it has no key). A bar stays inside its
+  chart (a spike reaches its top). F3+1, with any of them: the profiler's pie chart, the last whole second, in 26.3's
+  panel (260 pixels wide, centred 140 from the right, 10 above the bottom or 69 above the bottom charts; the path's name
+  cut at its dots into lines, `[0] ` before it but for the root; the pie's front side the colour times 0x808080, drawn
+  over the lightmap); the root is the page's frame (from one animation frame to the next) and its sections what is
+  measured in it: gameRenderer (the renderer's frame), tick (mineflayer's physics tick, from its start to its listeners'
+  end), scheduledExecutables (the packets and what they set off), integratedServer (Space Squid's tick: in the game a
+  thread of its own, here on the page's), the rest unspecified (the browser's own work, garbage collection, the wait for
+  the display); its seconds are cut at a frame's boundary; the digits browse it as the game's (0 the parent, 1-9 a
+  section, `[?]` the unspecified part) when F3 is not held, the hotbar taking them too. Nothing is measured while
+  neither the pie chart nor a recording runs. F3+L records 10 s (or until F3+L again) and saves one file, the game's
+  report `<date>-<world or server>-<version>.zip`: `system.txt` (what the browser tells of the machine),
+  `client/profiling.txt` as the game writes it, `client/metrics/<category>.csv` each client tick (chunk rendering, its
+  dispatching, memory, the single player server's tick time, the GPU where measured); the chat says "Profiling started
+  for 10 seconds. Use F3 + L to stop early", then "Profiling ended. Saved results to <file>" (the game's `.rebindable`
+  texts, with the player's keys). F3+S saves one file, `<date>-dynamic-textures.zip`: each atlas the client has (blocks
+  — with the entities' textures —, items, the item icons it renders, particles) as
+  `minecraft_textures_atlas_<name>.png_0.png` with its sprites' list `….png.txt` (the game's format); "Saved dynamic
+  textures to <file>". F3+C held 10 s: after a second "F3 + C is held down. This will crash the game unless released.",
+  then "Crashing in n..." in red each second, then, as the game's `emergencySaveAndCrash`, the world saved first (Space
+  Squid's, `saveServer`; a private world's through Orthros, as leaving it saves it), the session ended on the client's
+  error screen with the game's "Manually triggered debug crash" (`connectionExits.crash`, set by `index.ts`, cleared at
+  the session's end) and Space Squid stopped (`IntegratedServer.halt`); its press still copies the location. New entries
+  in F3+F6, as 26.3 writes them: chunk_render_stats (`C: drawn/view area (s) D: render distance, pC: sections waiting
+  for a mesher, aB: meshers free`; allowed under reduced debug info), heightmap (the top block counted, as
+  `LevelChunk.getHeight`; `CH` the types the server's chunks carry, computed on the client's blocks; `SH` the server's —
+  Space Squid's level, the same blocks —, `??` on a server), local_difficulty (`Local Difficulty: 1.50 // 0.00`; Space
+  Squid only, as the game shows it for its integrated server only; inhabited time none: Space Squid keeps none),
+  sound_mood (`Sounds: playing/247 + music/8 (Mood n%)`: the game's usual channel pools — the browser has none —, the
+  soundscape's mood), particle_render_stats (`P: SQ n Tn`, `P: T0` before the world's first particle; hidden under
+  reduced debug info), gpu_utilization (`GPU: n%`, WebGL's timer queries around the renderer's frames where the browser
+  has them; nothing otherwise). The game mode switcher (F3+F4) frees the mouse as a screen of the game does: the slot
+  the mouse hovers is selected once it moved from where it was, its presses and clicks do nothing (a button held as it
+  opens still gets its release: the key mappings let go of it), the mouse is taken back at its close (not while the
+  window has lost the focus). F3+T opens no chat (checked: the debug key's capture listener keeps it from the key
+  mappings). Not done: chunk_generation_stats (the noise router's and the biome builder's values at the player:
+  minecraft-worldgen's workers answer no such request), the options file in the report; the hotbar stays over the charts
+  (it is portaled outside `#ui-root`, the debug lines under it as before). Checked 2026-12-11 (headless Chromium through
+  a browser slot, fr-FR, a dev server; first pass: Space Squid's flat world, then FC2M2 as a Check guest): F3+3 with 38
+  ping samples from Space Squid's pongs, on FC2M2 83 pings and 232 bandwidth samples (`Bandwidth + Ping visible`, no TPS
+  chart for the guest, `SH S: ?? O: ?? M: ?? ML: ??`, no local difficulty); F3+T without chat; F3+L's and F3+S's French
+  messages and zips; the switcher opened from a held pointer lock staying open, its mode applied at F3's release, the
+  mouse taken back, no pause; F3+C held: the French "held down" and "Plantage du jeu dans n..." lines. Second pass (the
+  review's fixes, a creative superflat world of Space Squid): no debug chunk fetched before a debug key, then each on
+  its first use; F3+2 (79 frame and 105 tick samples, the footer `[F3+1] Profiler hidden; [F3+2] fps + tps visible;` /
+  `[F3+3] Ping hidden; [F3+4] Lightmap hidden`), F3+4 hiding the frame charts and F3+3 the lightmap; the pie chart's
+  panel at the GUI's width less 270, its last row 69 + 5 above the bottom with the ping chart and 10 + 5 without, its
+  title `root`, its rows `[?] unspecified`, `[2] tick`… (digit 1 on `[?]` staying at the root, 0 back); the entries `C:
+  14/600 (s) D: 2, pC: 000, aB: 01`, `CH S: 4 M: 4` and `SH S: 4 O: 4 M: 4 ML: 4` (the flat world's top block at 4),
+  `Local Difficulty: 1.50 // 0.00`, `P: T0`, `Sounds: 0/247 + 1/8 (Mood 0%)`; F3+S's and F3+L's zips from their chunks;
+  a mouse button held as the switcher opened released for the key mappings; F3+C: Space Squid's `level.dat` written
+  before the crash screen showed, Space Squid quit after; no page error. Not checked: the switcher's hover selection
+  (headless Chromium held a real pointer lock from the first click, so the page's mouse kept one place — that is why
+  both runs before saw no hover —; the last run's test freed it, which opened the pause menu under the test's next
+  click), a private world's save at the crash, the GPU line on a real GPU, a profile on a real machine.
 - **Beds** are the server's, as in the game (`src-patches/0010-bed-sleep.patch`): a click on a bed is the ordinary use
   of a block — the client's own handler called mineflayer's `bot.sleep()`, which by day sent nothing (no spawn point, no
   refusal) and opened a "Cancel" screen that stayed —, so the server sets the spawn point, refuses in the action bar,
@@ -5498,8 +5839,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     with the other entity models, `elder_guardian` in `entity-models.mjs`) sweeps past the camera over 30 ticks,
     translucent (0.05 + 0.5 sin πf), in a WebGL canvas of its own let go at the end;
   - entity event 35 for the player (a totem): the item that saved it (either hand's with `death_protection`, else a
-    totem) swirls in front of the camera over 40 ticks, as `renderItemActivationAnimation` (a flat sprite under the
-    page's perspective; hidden with the interface, F1);
+    totem) swirls in front of the camera over 40 ticks, as `renderItemActivationAnimation` (its 3D item model since
+    "Camera and HUD details"; hidden with the interface, F1);
   - their sounds and particles are "The player's own sounds"' and "Particles"', the credits' music "Music and the
     sound mixer"'.
   Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (fr-FR): death by a zombie ("… s'est fait tuer par
@@ -5622,9 +5963,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   villager levels up: "Fermier - Apprenti", 11 offers, the price back to 25 (the discount ends with the trading); the
   wandering trader's screen without level nor bar; no error, nothing requested outside the site. A unit test (vitest,
   `src/react/inventory/merchantOffers.test.ts`: a 26.1 trade list through the version's serializer and reader, the
-  prices, out of stock, a shift-click's trades). Not done: trading in the client's single player (Space Squid has no
-  villager trading), the client-side move of the payment before the server's (the game's `tryMoveItems`: one round trip
-  later here), and the screen's keyboard focus navigation (Tab, arrows).
+  prices, out of stock, a shift-click's trades). The client-side move of the payment before the server's (the game's
+  `tryMoveItems`): "The inventory screens' slot rules and timing" below. Not done: trading in the client's single player
+  (Space Squid has no villager trading), and the screen's keyboard focus navigation (Tab, arrows).
 - **Item tooltips and names** as the game's (`src-patches/0033-item-tooltips-names.patch`, 2026-12-11;
   `src/react/inventory/itemTooltipLines.ts`): an item's name is its custom name (italic), a written book's title, else
   what its type calls it — a potion, splash or lingering potion and a tipped arrow after its potion
@@ -5671,7 +6012,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   through a `renderLayer` property the minecraft-inventory patch adds to InventoryWindow and InventoryOverlay), the
   title the animal's name ("Âne"), and its panel the mount itself (`MountModelViewer.tsx`: a copy of the world
   renderer's mesh sharing its geometries and textures, with materials of its own at their colour before the world's
-  light — the game draws it at full brightness, the world's are dark at night or under a roof —, 17 GUI pixels a block,
+  light — the game draws it at full brightness, the world's are dark at night or under a roof —, lit by the game's
+  fixed lights for an entity in a screen (`Lighting` `ENTITY_IN_UI`), 17 GUI pixels a block,
   turned towards the mouse as `renderEntityInInventoryFollowsMouse`, drawn by one renderer for the session: three.js
   hangs a dispose listener of each renderer on the world's shared geometries and textures, so a renderer per opening
   stayed reachable; the library's picture when it has none). The inventory key while riding a horse, donkey, mule,
@@ -5704,8 +6046,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   the build before them at night) and three openings drawn on one preview canvas. Unit test `src/windowTypes.test.ts`
   (vitest: the mount window shapes 26.1 to 1.20.4, the crafter's and lectern's ranges). Not done: the nautilus screen
   was not opened in a browser; mount windows of 1.8-1.13 (`EntityHorse` in open_window) keep the library's horse layout;
-  a written book's `change_page` click events (its name and author/generation tooltip lines: "Item tooltips and names");
-  the lectern and crafter in the client's single player (Space Squid has no logic for them).
+  a written book's name and author/generation tooltip lines ("Item tooltips and names"); the lectern and crafter in the
+  client's single player (Space Squid has no logic for them). A book's `change_page` links: "Chat and books details".
 - **The hotbar and the slots' overlays** as the game draws them (`src-patches/0039-hotbar-slot-overlays.patch`,
   2026-12-11, read in the 26.3 client jar's code: `Hud`, `GuiGraphicsExtractor`, `ItemCooldowns`, `BundleItem`,
   `BundleContents`, `ClientBundleTooltip`, `BundleMouseActions`, `ClientPacketListener`):
@@ -5761,9 +6103,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     swap. Not done: guests' browser single player (Space Squid) sends no cooldown; the client predicts no cooldown
     before the server's packet (the overlay starts a round trip late); bundles' NBT form before 1.20.5 (such a bundle
     shows as any item) and the older tooltip of 1.17–1.21.1 (the 1.21.2 one is drawn for every version with
-    components); the Notification Time accessibility option (the name's 2 s scaled by it); the carried item after a
-    right click on a bundle is the client's own guess (the whole bundle) until set_cursor_item is applied (the
-    inventory's fidelity, not this).
+    components); the Notification Time accessibility option (the name's 2 s scaled by it). (The carried item after a
+    click on a bundle is the server's: set_cursor_item is applied, and the client no longer guesses a bundle's click —
+    "The inventory screens' slot rules and timing".)
 - **Inventory screens** as the game's (`src-patches/0048-inventory-fidelity.patch`, 2026-12-11; read in the 26.1 client
   jar's `AbstractContainerScreen`, `AbstractContainerMenu`, `CyclingSlotBackground`, `SmithingTemplateItem`), mostly in
   the minecraft-inventory dependency patch:
@@ -5816,9 +6158,87 @@ no account of the game's publisher — single player (a signed-in player's priva
   empty slot and released on dirt, then outside the window, put the plank in the pressed slot each time (nothing
   thrown), and a double click on a furnace's 5 output ingots gathered the inventory's 10 + 7 (22 on the cursor, the
   server agreeing). `src/react/inventory/inventoryClicks.test.ts` writes those packets with the 26.1 protocol (and
-  checks that a villager's screen moves nothing on a Shift double click). Not done: the off-hand swap is not predicted
-  in a container (the server's answer shows it, a round trip later); the smithing lists are 26.1's (a spear and
-  nautilus armour also on older versions).
+  checks that a villager's screen moves nothing on a Shift double click). The off-hand swap in a container, the
+  smithing lists by version and the rest: the next bullet.
+- **The inventory screens' slot rules and timing** (`src-patches/0085-inventory-prediction-leftovers.patch`,
+  2026-12-11; read in the 26.1 client jar's `AbstractContainerScreen`, `MouseHandler`, `AbstractContainerMenu`, the
+  menus' slot classes, `MerchantMenu`, `BundleItem`, `Lighting`, `GuiEntityRenderer`, and the 26.3 server's
+  `SmithingTemplateItem`), in the prismarine-windows, minecraft-inventory and minecraft-renderer dependency patches and
+  `src/react/inventory/slotRules.ts`:
+  - *The slots' own rules* (`Slot.mayPlace`, `mayPickup`, `getMaxStackSize`), which a click's prediction
+    (prismarine-windows' `Window.slotRule`, given to each window as it opens) and the screen's drags (the connector's
+    `slotRule`, for the stack on the cursor) both follow: a furnace's, blast furnace's or smoker's fuel slot takes fuels
+    only (the 26.3 fuel list the recipe book has, a `cooking_fuel` component), a bucket one at a time; a brewing stand's
+    bottles its potion inputs (the server's `brewing_input` property set from `declare_recipes`,
+    `#brewing_potion_inputs`, else potions and glass bottles), one each, its ingredient slot the server's
+    `brewing_reagent` (26.3; a 26.1.2 server sends no brewing sets — its client knows the brewing mixes itself —:
+    anything there, the server decides), its fuel slot `brewing_fuel` (blaze powder); a beacon's payment one of
+    `#beacon_payment_items`;
+    the enchanting table's item slot one item; the loom's banner, dye and pattern; the cartography table's map and
+    paper, map or glass pane; the grindstone's damageable or enchanted items; the smithing table's template, base and
+    addition (the server's property sets); a shulker box no shulker box; a mount's saddle slot a saddle, its body slot
+    what that animal wears (horse armour, a dyed carpet, nautilus armour), one item; a crafter's disabled slots nothing,
+    and its result is only shown (`NonInteractiveResultSlot`: never highlighted, nothing put in nor taken, gathered nor
+    quick-moved). A click puts in what the slot holds (`safeInsert`: three potions on a bottle slot, one goes in), swaps
+    only a stack the slot takes whole, takes from a slot that takes nothing onto the same item; stack sizes from
+    `max_stack_size`. The property sets are read from the bot's creation on: the server sends `declare_recipes` right
+    after the login packet (`PlayerList.placeNewPlayer`), before the first position and the game's load, and again at a
+    `/reload`.
+  - *Off-hand swap in a container*: F over a chest's (any container's) slot swaps it with the off-hand at once — the
+    window's `offhandWindow` is the inventory's, whose slot 45 the game's SWAP reads —, no longer a round trip later.
+  - *When a click is made* (`AbstractContainerScreen.mouseClicked` / `mouseReleased`): with nothing on the cursor at the
+    press (the stack lifted as the button goes down; Shift: quick-moved), its release skipped; with a stack, at the
+    release (a drag over slots, else that slot) — and outside the window: a press there starts a drag like a slot's,
+    its release outside throws the stack (all of it, or one item with the right button), as the game does on release,
+    not on the press; another button's release cancels a drag. A *double click* is the same slot pressed again with the
+    same button within 250 ms of the screen's last press (`MouseHandler.DOUBLE_CLICK_THRESHOLD_MS`: the browser's
+    double click, and the library's 400 ms, are no longer used), gathered on its release (Shift: the stacks last moved
+    with Shift). The creative screen's slots and backdrop follow the same.
+  - *A bundle's clicks* (`BundleItem.overrideStackedOnOther` / `overrideOtherStackedOnMe`: one put in, one taken out)
+    are not predicted any more — the client swapped the stacks, a wrong guess —: the server's slot and cursor
+    (set_cursor_item) show them. Only in the client's own windows (prismarine-windows' `clientPrediction`, set by
+    `slotRules.ts` on the inventory and each window opened): the single player's Space Squid applies the player's clicks
+    with the same library's windows, unmarked, where a bundle's click stays an ordinary one (a swap; it has no bundle
+    contents).
+  - *Choosing a villager's offer* moves the payment as the game's client does before the server
+    (`MerchantMenu.tryMoveItems`, `merchantOffers.ts`): the payment slots emptied into the inventory, then filled from
+    it with what the offer asks, up to a stack, and the result shown (`MerchantContainer.updateSellItem`); the server
+    moves the same. The wheel over a bundle with items in the trade list's screen picks the bundle's item, not the
+    list's row.
+  - *Titles and labels at the game's size*: the library drew the containers' titles, the "Inventaire" label, the trading
+    screen's and the beacon's labels at 7/10 of the game's font (a font pixel 0.7 GUI pixel); now one font pixel per
+    GUI pixel, the text cell's top at the game's y (`vanillaText.ts`), the beacon's "Pouvoir primaire" and "Pouvoir
+    secondaire" in #E0E0E0 with the font's shadow. A splash or lingering potion shows its tinted liquid (mc-assets
+    replaced their models by an untinted pre-drawn sprite — the brewing stand's grey bottles —: minecraft-renderer's
+    `itemIcon.ts` draws the game's two layers, as the firework star's).
+  - *The smithing table's icons by version*: the spear and the nautilus armour (1.21.11 on: `SmithingTemplateItem`'s
+    netherite upgrade list, the same in 26.1 and 26.3) only for a version that has them.
+  - *A mount's preview lit as the game's*: `Lighting` `ENTITY_IN_UI` — two lights fixed to the view, (0.2, −1, 1) and
+    (−0.2, −1, 0) in the screen's space —, 0.4 + 0.6 × their cosines, never above 1 (`MountModelViewer.tsx`), where it
+    was evenly lit.
+  - *The creative screen*: the search's texts (every item's tooltip) made while the page is idle once the screen opens,
+    not all at the first letter typed; on a touch screen a long press on a list cell takes a full stack (the
+    Shift-click's), no half.
+  Checked 2026-12-11 on a scratch vanilla 26.3 server (two browser runs through a browser slot, items and blocks set up
+  by RCON, the client's own state read right after each input): F over a chest's torches swapped them with the shield at
+  once; 8 cobblestone lifted at the press; dragged over a furnace's input, fuel and an inventory slot: 4 and 4, the fuel
+  slot skipped; sticks dragged into the fuel slot (4, one burnt at once: the input was smeltable); a stack held over the
+  backdrop at the press, thrown at the release; two clicks 90 ms apart gathered 20 dirt, 320 ms apart did not; a bundle
+  carried and clicked on 10 dirt: nothing guessed, then the server's empty slot and the bundle holding the dirt; a
+  farmer's offer: 10 emeralds in the payment slot and the 6 bread at once, the server agreeing; screenshots of the
+  chest's, furnace's, beacon's, horse's (lit) and villager's screens, the brewing stand's potions (the splash potion of
+  healing red); no request outside the site. After the review (a third run, same setup): the smithing table's template,
+  base and addition slots and the brewing stand's ingredient slot had their rules from the join (dirt refused, the
+  template, a diamond sword, a netherite ingot, nether wart taken); 10 dirt dragged over the template slot, then over
+  the ingredient slot, and two inventory slots: 5 and 5, the station's slot skipped at once; nether wart clicked into
+  the ingredient slot at once, the server agreeing; a bundle's click in the inventory screen still not guessed.
+  `inventoryClicks.test.ts`: F in a chest, a furnace's fuel slot refusing a drag, and a bundle clicked on a stack (left
+  to the server in a client's window, swapped in a server's). Not done: a bundle's clicks are not predicted (the
+  server's answer shows them a round trip later; the game predicts them by its contents' weights); a mount's shift-click
+  with no chest (the game moves between the inventory and the hotbar); the long-press menu's texts are the library's
+  English; the mount slots read the items' default `equippable` by name (a server's own equippable component is not
+  read); not checked in a browser: 26.1 (private worlds), the single player (Space Squid 1.21.4: its bundles are covered
+  by the unit test only), a touch screen, the creative search's idle work.
 - **The creative inventory** as the game's (`src-patches/0067-creative-inventory.patch`, 2026-12-11; read in the 26.3
   client jar's `CreativeModeInventoryScreen`, `CreativeModeTabs`, `HotbarManager`): in creative, the inventory key opens
   it in place of the survival screen (the game mode changing with either open switches them,
@@ -6049,10 +6469,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   for the player's language). Drawn (`src/react/MessageFormatted.tsx`, `textGlyphs.tsx`, `TextHoverTooltip.tsx`): the
   named colours as their sRGB values with vanilla's quarter-colour shadow, bold as a second copy one pixel right,
   obfuscated text cycling random glyphs of the same width, hover tooltips in vanilla's box at the pointer (show_text;
-  show_item's name in its rarity's colour, enchantments, lore — its own tooltip beside the inventory's; show_entity not
-  shown, as in the game without advanced tooltips; gone when the chat closes), `run_command` sent as the player's
-  version does it (1.21.6+: a signed command — msg, me, say… — offered for the chat instead, vanilla's commands that
-  need a permission level asked first; 1.19.1–1.21.5: only a value with its `/`, a signed command refused; before: the
+  show_item's name in its rarity's colour, enchantments, lore — its own tooltip beside the inventory's; show_entity
+  only with the advanced tooltips, F3 + H; gone when the chat closes), `run_command` sent as the player's version does
+  it (1.21.6+: read with the server's command tree as `ClientPacketListener.verifyCommand` reads it, "Chat and books
+  details"; 1.19.1–1.21.5: only a value with its `/`, one that signs a message refused (`SignableCommand`); before: the
   value as if typed in the chat), `open_url` (http/https only) after vanilla's link confirmation, shift-click inserting
   an `insertion`; those screens' texts in the player's language, vanilla's en_us for a key its version lacks. The reader
   stops at 32 Ki characters or 65 536 components (an argument repeated at every level would double the work at each).
@@ -6070,17 +6490,17 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **The chat, titles and action bar** as 26.1's client shows them (`src-patches/0054-chat-display-titles.patch`,
   2026-12-11; checked against the 26.1 and 26.3 client jars' `ChatComponent`, `ChatListener`, `GuiMessageTag`,
   `ChatAbilities`, `Gui`/`Hud`; `src/chatDisplay.ts`, `Chat.tsx`, `ChatProvider.tsx`, `Title.tsx`, `TitleProvider.tsx`):
-  - a closed chat's line stays 9 s from when it came, then fades over 1 s with the game's alpha, (1 − t)² (a CSS curve
-    that gives it exactly, timed from the line's own time, not from its mount); 9 px lines (Line Spacing adds to them),
-    90 px closed (Unfocused Height), 180 px open (Focused Height), 100 messages kept, runs of spaces and line breaks
-    kept;
+  - a closed chat's line stays 9 s from when it came, then fades over 1 s with the game's alpha, (1 − t)² (a Web
+    Animation whose curve gives it exactly, on the interface's clock — "The game's clock" below —, timed from the line's
+    own time, not from its mount); 9 px lines (Line Spacing adds to them), 90 px closed (Unfocused Height), 180 px open
+    (Focused Height), 100 messages kept, runs of spaces and line breaks kept;
   - each line's source and trust tag: the grey bar (#D0D0D0, 2 px) at its left with the game's text on hover — a
     player's unsigned message "Unverified message. Cannot be reported." (every player message on FC2M2, the player's
     own included, as the game on a server that cannot sign; none for the player's own in single player or a private
     world — Space Squid sends it back as a server message, `<name> text`: the client files that one as the player's
     own), a disguised one "Server message. Cannot be reported.", the server's and the client's own "Server message.";
-    and the game's notice on joining a server that does not enforce secure chat ("Chat messages can't be verified",
-    once a connection, not in the player's own worlds);
+    and the game's system toast on joining a server that does not enforce secure chat ("Chat messages can't be
+    verified", 10 s, once a connection, not in the player's own worlds: "Chat and books details");
   - the game's Chat Settings in Options > Chat Settings, in its order and with its texts' keys: Chat (Shown /
     Commands Only / Hidden: in the client information, so the server sends no player chat; the client also drops what
     the setting hides — Space Squid ignores it — and keeps the player's lines it hides from being sent, with the game's
@@ -6101,9 +6521,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     the centre, the subtitle 2× below it, the action bar at the text's size 72 above the bottom;
   - elsewhere: the narrator (its module, Ctrl+B and the Chat Settings row: "The Key Binds screen"), Hide Matched Names
     ("Social Interactions"), the tab list's header and footer ("The tab list and the scoreboards"), "Now Playing" itself
-    (the jukebox's level event: "Level events, jukeboxes and explosions"); not done: Save Unsent Chats; the restricted
-    chat's notice opens Options rather than the game's restrictions screen, and a line the setting refuses is told in
-    the chat (the game keeps its screen open and shows it under the input).
+    (the jukebox's level event: "Level events, jukeboxes and explosions"), Save Unsent Chats and a line the setting
+    refuses ("Chat and books details"); not done: the restricted chat's notice opens Options rather than the game's
+    restrictions screen.
 - **The chat's command line** is the game's (`src-patches/0055-chat-completion.patch`, 2026-12-11; read in the 26.1
   client jar's CommandSuggestions, SuggestionsList, ClientSuggestionProvider and ChatScreen, and Brigadier 1.3.10). The
   server's command tree (`declare_commands`) is parsed on the client as the game's CommandDispatcher parses it
@@ -6135,9 +6555,66 @@ no account of the game's publisher — single player (a signed-in player's priva
   node-minecraft-protocol decodes it (`extraNodeData.suggestionType`): the plugins' commands (Bukkit's `args`) and the
   game's custom ones (`/function`, bossbar ids, `/tag … remove`) ask the server. Brigadier's parser code is ported under
   its MIT licence (NOTICE.md). The client's `/pos` and `/mesherlog` are single player only: on a server every command is
-  the server's. Not done: `hide_message` (FC2M2 never sends it), the Command Suggestions switch in the chat settings,
-  entity tags and block/item tags in local suggestions (the server's answer is not asked for them), block entities' `{`
-  after a block id.
+  the server's. The server's tags (block, item, entity type and registry tags: "Chat and books details") are suggested
+  where the game suggests them. Not done: block entities' `{` after a block id or a block tag.
+- **Chat and books details** (`src-patches/0096-chat-and-books-leftovers.patch`, 2026-12-11; read in the 26.3 client
+  jar with `javap`: `ChatComponent` and its `Draft` and `ChatMethod`, `ChatScreen`, `Options`, `ChatOptionsScreen`,
+  `CommandSuggestions`, `ClientPacketListener`, `BookViewScreen`, `SystemToast`, `HoverEvent`, `GuiGraphicsExtractor`,
+  `BlockStateParser`, `ComponentPredicateParser`, `EntitySelectorOptions`, `SharedSuggestionProvider`):
+  - **Save Unsent Chats** (`src/chatDraft.ts`; the last row of Chat Settings, off by default as the game's,
+    `options.chat.drafts`): with it on, the line left when the chat is closed by Esc is kept, and the chat opens on it
+    next time — Open Chat on any draft, Open Command only on a command's (else on `/`) —, grey and italic until edited,
+    Backspace clearing it whole; a line sent, a blank line, or Esc with the option off drops it; a chat closed any other
+    way (another screen, death, the bed's wake-up, a disconnection) keeps its line whatever the option, as the game's
+    `ExitReason.INTERRUPTED`; a screen opened over the chat (a click's confirmation) gives it back as it was. Restoring
+    a draft only fills the input: nothing is sent. Enter on an empty line closes the chat, as the game's.
+  - **A line the Chat setting refuses** (Commands Only: chat lines and commands with a message argument — `/msg`, `/me`,
+    `/say`…; Hidden: commands too) gets the game's red line under the input, after the usage
+    (`chat_screen.messages_not_allowed`, `chat_screen.commands_not_allowed`), and Enter does nothing
+    (`CommandSuggestions.hasAllowedInput`): no red line in the chat once it has closed.
+  - **The server's tags in the command line** (its `tags` packet, kept by `src/debugScreen.ts`), where the game's client
+    suggests them: a block predicate's `#minecraft:logs` beside the blocks, then `[` after a tag whose blocks have
+    properties; an item predicate's `#` and `*` beside the items, the item tags after `#`, `[` after one; a registry's
+    `#…` beside its elements (`resource_or_tag`: `/locate biome`); a selector's `type=` `#…` and `!#…`. A tag the server
+    did not send is the game's error (`arguments.block.tag.unknown`, `arguments.item.tag.unknown`,
+    `argument.resource_tag.not_found`). Compared with a vanilla 26.3 server's own answers (`tab_complete`, the same
+    Brigadier code) on twelve lines (`/clear @s #`, `/execute if block ~ ~ ~ #minecraft:lo`, `/locate biome #`,
+    `/kill @e[type=`…): identical.
+  - **A clicked `run_command`** (1.21.6+) is read as `ClientPacketListener.verifyCommand` reads it, with the server's
+    command tree, twice — as the game's client may (restricted nodes included), then without the nodes the server marks
+    restricted (`allows_restricted`) nor selectors: a command that cannot be read asks first
+    (`multiplayer.confirm_command.parse_errors`), one that signs a message is offered for the chat
+    (`signature_required`), one that needs elevated permissions asks (`permissions_required`), the rest runs at once;
+    without a tree (Space Squid) the command's name decides as before. 1.19.1–1.21.5: one that signs a message (from the
+    tree) is refused. What a command signs is read as the game's `SignableCommand` reads it: the message arguments of
+    the command and of the commands it redirects to, but not past a redirect back to the root — `execute … run say hi`
+    signs nothing (1.21.6+: `permissions_required`, `execute` being restricted; 1.19.1–1.21.5: sent), while the Chat
+    setting's Commands Only, as the game's `CommandSuggestions`, refuses it.
+  - **show_entity hovers** with the advanced tooltips (F3 + H), as the game's `EntityTooltipInfo`: the name, then
+    "Type: …" (`gui.entity_tooltip.type`, the type's name in the player's language), then the UUID; none without them.
+  - **A written book's links** (`BookViewScreen.handleClickEvent`): `change_page` turns to its page (clamped; a lectern
+    asks the server for it, button 100 + page), `run_command` closes the book (a lectern's window too) and runs as
+    above, a suggested command does nothing there, the others act as in the chat. A pre-1.20.5 page that is a JSON
+    number, boolean or null shows as its text, as Component.Serializer leaves it.
+  - **The game's system toast** (`src/react/SystemToast.tsx`, 26.3's `SystemToast`: the title yellow, the message white,
+    lines of 200 pixels, as wide as the widest (160 at least) plus 30, 20 plus 12 a line high, the `toast/system` sprite
+    nine-sliced, shown its id's time from its last change) for the unverified-chat notice (10 s). Toasts added before
+    the toast stack was there (by the in-game interface's first effects) now show at once (`Toasts.tsx`).
+  - A closed chat's line starts its fade exactly 9 s after it came: the CSS animation's start is set on the page's
+    timeline, not left to the next recalculation of the styles a frame later.
+  - Checked in a browser against a scratch vanilla 26.3 server (two runs, `tools/with-browser-slot.sh`): the draft kept
+    by Esc and restored grey by T, cleared by Backspace, a command's restored by /, dropped after Enter and by Esc with
+    the option off; Commands Only's line under the input, Enter leaving the chat open, a `/msg` refused too; `#` and `*`
+    first after `/clear @s `; the toast drawn (late before the stack fix). Checked without a browser: the tags'
+    suggestions and the command checks on the server's real tree (a Node run of `commandTree.ts` against the server's
+    answers; as an operator `give @s diamond`, `execute run say hi` and `execute as @s run me …` ask for permissions,
+    `me`, `msg` and `tell` sign, `help` and `trigger` run at once), the show_entity lines (a scratch vitest). Not
+    checked in a browser: the toast at the join after the fix, the tags in the page (the tag store is now read when
+    asked: read when the module loaded, it was empty), the show_entity tooltip, a clicked command's confirmation and the
+    book's links. Unit test: `src/react/commandTree.test.ts` (a clicked command checked as `verifyCommand` checks it,
+    what `execute … run` signs and what Commands Only refuses, an item predicate's tags).
+  - Not done: block entities' `{` after a block tag; the narrator's toasts (`src/narrator.ts`) and the resource pack
+    download's toast (`ServerPackPrompt.tsx`, a 160 × 32 copy of its own) could use the system toast module.
 - **The tab list and the scoreboards** as the game's (`src-patches/0056-tab-list-scoreboard.patch`, 2026-12-11; checked
   against the 26.3 client's `PlayerTabOverlay`, `Hud` and `ClientPacketListener`, the classes read with `javap`). The
   list (Tab): the players the server lists (`update_listed`), 80 at most, in the game's order (list order high first,
@@ -6227,29 +6704,39 @@ no account of the game's publisher — single player (a signed-in player's priva
   and minecraft-protocol's patch). **Cookies** (`store_cookie`, 5 KiB at most as the game's codec reads them — more ends
   the connection with its "Network Protocol Error"; `cookie_request` in the login, configuration and play states) kept
   for the connection and the one a transfer opens, nowhere else. **Transfers** (`/transfer`): to a server of the version
-  only (its address, or its `public` name and port, from `status`), the page reloading to join it as the client's own
-  Reconnect does (a second connection in the same page lost the in-game interface), with the game's TRANSFER intention
-  and the cookies — the gateway lets that opening through under the players' names check, the target accepts it only
-  with `accepts-transfers=true` —; any other host ends the connection with the game's "Connection failed while
-  transferring to the server" and Orthros' reason (mineflayer's `velocity.js` no longer leaves the player frozen: the
-  connection ends). **Server links** (`server_links`): the pause menu's "Server Links..." (the `minecraft:server_links`
-  dialog), each link opened after the game's link confirmation, and the disconnect screen's "Report To Server" after a
-  protocol error (its bug report link). **Dialogs** (`show_dialog` in configuration and play, a `minecraft:dialog`
-  registry id or the dialog itself; `clear_dialog`; the registry's `quick_actions` and `pause_screen_additions` tags):
-  notice, confirmation, multi_action, server_links and dialog_list with their bodies (plain messages, items) and inputs
-  (text, multiline text, boolean, single option, number range), their actions (open_url confirmed, run_command through
-  the chat's command rules, suggest_command, copy_to_clipboard, show_dialog, custom and the dynamic templates, written
-  as the game writes `custom_click_action` — a length-prefixed optional tag, not minecraft-data's definition, which a
-  server reads as a broken packet), `can_close_with_escape`, `after_action` (the "Waiting for Server" screen) and
-  `pause` (a private world paused), the warning button and its "Note about custom screens"; the pause menu's additions
-  and the Quick Actions key (G, `key.quickActions`); chat texts' `show_dialog` and `custom` click events. A server's
-  screen goes at the play phase's login and at each respawn, as the game's level loading screen replaces it; a dialog
-  sent while the world loads (on joining, the commonest use) is shown once the world is (the client's loading end puts
-  away every screen but its own); under a link's confirmation a dialog keeps its inputs' values. **The code of conduct**
-  (configuration) is shown before joining — "Acknowledge" or "Disconnect", "Do not notify again for this Code of
-  Conduct" kept per server address and text hash in this browser — instead of minecraft-protocol accepting it unseen.
-  Not done: dialog item bodies' components beyond the item's own look, `custom_report_details` (nothing to show without
-  the game's crash reports).
+  (its address, or its `public` name and port, from `status`; joined with the server list's client version) or to one of
+  the player's own private worlds (its address, `w-<id>.<manifest>`: started first, as its Play button does), followed
+  in the same page as the game follows them (ClientCommonPacketListenerImpl.handleTransfer: the session left at once as
+  its Disconnect leaves it — nothing its server still sends shows a screen —, the game's connecting screen while Orthros
+  looks the destination up, with the menus it came from under it — where its Cancel goes back; since
+  `src-patches/0094-connection-and-settings-packets.patch`: the page reloaded before, a second connection in the same
+  page having lost the in-game interface until "Joining and leaving" fixed that), with the game's TRANSFER intention and
+  what its TransferState carries — the cookies and the "Chat messages can't be verified" notice already shown, in the
+  new connection's own options (`transfer`): a connection cancelled or failed before its bot leaves nothing behind for
+  the next join of that address — the gateway lets that opening through under the players' names check (a private world
+  for its owner only, as any join), the target accepts it only with `accepts-transfers=true` (FC2M2 and the private
+  worlds' servers: false, so today a transfer ends on the target's "This server does not accept transfers", under the
+  game's title for a transfer's connection that failed: "Connection failed while transferring to the server") —; any
+  other host gets the game's screen of a transfer that failed ("Connection failed while transferring to the server")
+  with Orthros' reason and "Back to Server List" (mineflayer's `velocity.js` no longer leaves the player frozen: the
+  connection ends). Not carried: the players seen. **Server links** (`server_links`): the pause menu's "Server Links..."
+  (the `minecraft:server_links` dialog), each link opened after the game's link confirmation, and the disconnect
+  screen's "Report To Server" after a protocol error (its bug report link). **Dialogs** (`show_dialog` in configuration
+  and play, a `minecraft:dialog` registry id or the dialog itself; `clear_dialog`; the registry's `quick_actions` and
+  `pause_screen_additions` tags): notice, confirmation, multi_action, server_links and dialog_list with their bodies
+  (plain messages, items) and inputs (text, multiline text, boolean, single option, number range), their actions
+  (open_url confirmed, run_command through the chat's command rules, suggest_command, copy_to_clipboard, show_dialog,
+  custom and the dynamic templates, written as the game writes `custom_click_action` — a length-prefixed optional tag,
+  not minecraft-data's definition, which a server reads as a broken packet), `can_close_with_escape`, `after_action`
+  (the "Waiting for Server" screen) and `pause` (a private world paused), the warning button and its "Note about custom
+  screens"; the pause menu's additions and the Quick Actions key (G, `key.quickActions`); chat texts' `show_dialog` and
+  `custom` click events. A server's screen goes at the play phase's login and at each respawn, as the game's level
+  loading screen replaces it; a dialog sent while the world loads (on joining, the commonest use) is shown once the
+  world is (the client's loading end puts away every screen but its own); under a link's confirmation a dialog keeps its
+  inputs' values. **The code of conduct** (configuration) is shown before joining — "Acknowledge" or "Disconnect", "Do
+  not notify again for this Code of Conduct" kept per server address and text hash in this browser — instead of
+  minecraft-protocol accepting it unseen. Not done: dialog item bodies' components beyond the item's own look,
+  `custom_report_details` (nothing to show without the game's crash reports).
 - **Resource packs** as the game takes them (`src-patches/0078-resource-packs.patch`, 2026-12-11, read in 26.3's
   ClientCommonPacketListenerImpl and its PackConfirmScreen, DownloadedPackSource, ServerPackManager,
   PackSelectionScreen, TransferableSelectionList, PackFormat; the client's `src/resourcePack.ts`,
@@ -6284,22 +6771,29 @@ no account of the game's publisher — single player (a signed-in player's priva
   `remove_resource_pack` takes one (or all) out of use; leaving the server takes them all. Answers per pack UUID,
   mineflayer's automatic acceptance in the configuration phase off (`bot.manualResourcePackReplies`, its patch: the
   server holds the configuration until the player answers). **No request to another site**: a server's pack is fetched
-  from this site only — its own address, or Orthros' copy of a pack the manifest declares (`servers[].resourcePacks: [{
-  url, sha1 }]`, the address the server sends, e.g. server.properties `resource-pack`, and its SHA-1): `minecraftPacks`
-  (minecraft.js) fetches it once, checks its SHA-1, keeps it in `--minecraft-packs` (default
-  `<learn>/../minecraft-packs`: `/var/lib/orthros/minecraft-packs` live, the service's state directory
-  `/var/lib/private/orthros/`, in its backups — at most the packs the manifests declare —; a `<sha1>.zip` put there by
-  hand is checked, never fetched) and serves it at `/ports/minecraft/<manifest>/packs/<sha1>.zip` (cached for good, the
-  library's access rules as every port path), `config.json` telling the client (`serverResourcePacks`); an undeclared
-  hash is not found (nobody's proxy) and any other address fails its download unasked. FC2M2 sends no pack today.
-  `dev.sh serve` takes `ORTHROS_MC_SERVER_PACKS` (a JSON list for the first server). Check (scratch, 2026-12-11): a
-  vanilla 26.1.2 server with a required pack, the client on 26.1 — the question declined (connection left with the
-  game's message), accepted (ACCEPTED, DOWNLOADED, SUCCESSFULLY_LOADED, the pack on top), rejoined (Enabled: no
-  question, the browser's copy, no request), left (the pack out of use); two packs of the player's stacked and
-  reordered; no outside request. Not done: the game's built-in Programmer Art and High Contrast packs, a resource pack's
-  language files, fonts and shaders (the client reads none), the server's packs in single player (Space Squid sends
-  none); the browser's copies of servers' packs (`orthros-minecraft-server-packs` at the root of the site's OPFS, ten at
-  most) are not on Orthros' storage screen, which lists only the folders it knows.
+  from this site's pack route only (with the player's session, the route being the version's; no redirection followed) —
+  an address of that route, `/ports/minecraft/<manifest>/packs/<sha1>.zip`, or Orthros' copy of a pack the manifest
+  declares (since `0081-outside-requests-hardening.patch`, no other address of this site: its routes are not packs, some
+  act, one redirects to Google) (`servers[].resourcePacks: [{ url, sha1 }]`, the address the server sends, e.g.
+  server.properties `resource-pack`, and its SHA-1): `minecraftPacks` (minecraft.js) fetches it once, checks its SHA-1,
+  keeps it in `--minecraft-packs` (default `<learn>/../minecraft-packs`: `/var/lib/orthros/minecraft-packs` live, the
+  service's state directory `/var/lib/private/orthros/`, in its backups — at most the packs the manifests declare —; a
+  `<sha1>.zip` put there by hand is checked, never fetched) and serves it at
+  `/ports/minecraft/<manifest>/packs/<sha1>.zip` (cached for good, the library's access rules as every port path),
+  `config.json` telling the client (`serverResourcePacks`); an undeclared hash is not found (nobody's proxy) and any
+  other address fails its download unasked. FC2M2 sends no pack today. A pack's `sounds.json` names files of the packs
+  in use only, as the game reads it (`packSoundFile` in the client's `src/sounds/soundsMap.ts`: a resource location,
+  `assets/<namespace>/sounds/<path>.ogg`; the client played a name starting with http:// or https:// straight from that
+  address): an entry that names no file a pack can hold is none — the event's other entries, none left nothing when it
+  replaces the game's event, else the game's sound. `dev.sh serve` takes `ORTHROS_MC_SERVER_PACKS` (a JSON list for the
+  first server). Check (scratch, 2026-12-11): a vanilla 26.1.2 server with a required pack, the client on 26.1 — the
+  question declined (connection left with the game's message), accepted (ACCEPTED, DOWNLOADED, SUCCESSFULLY_LOADED, the
+  pack on top), rejoined (Enabled: no question, the browser's copy, no request), left (the pack out of use); two packs
+  of the player's stacked and reordered; no outside request. Not done: the game's built-in Programmer Art and High
+  Contrast packs, a resource pack's fonts and shaders (the client reads none; its language files since "The game's
+  font"), the server's packs in single player (Space Squid sends none); the browser's copies of servers' packs
+  (`orthros-minecraft-server-packs` at the root of the site's OPFS, ten at most) are not on Orthros' storage screen,
+  which lists only the folders it knows.
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the
@@ -6332,11 +6826,13 @@ no account of the game's publisher — single player (a signed-in player's priva
   follows. The locale goes to the server in the game's form (`fr_fr`, where the client sent `fr-FR`), from the
   configuration state's Client Information on (the protocol library sent `en_us` there; `webFeatures.ts`); a change in
   Options applies at once and is sent. The interface's font is the game's, Mojangles (the client's own copy), for its
-  `minecraft` family too (both inlined in the CSS: no text drawn before the font; each family is used alone somewhere
-  and one `@font-face` has one name, so the 72 KB font is in the sheet twice — brotli sends it once, the sheet is 46 KB
-  on the wire against 52.6 KB with Minecraftia, and the page parses 87 KB more): Minecraftia, its former face, has no é,
+  `minecraft` family too (each family is used alone somewhere and one `@font-face` has one name: both name one font
+  file, `static/font/mojangles.<hash>.ttf`, 18 KB on the wire, which `index.html` preloads with its scripts — "Single
+  player's code, the title screen's music and the fonts on a slow link" below; until then the 72 KB font was inlined
+  in the sheet twice, which brotli sent once but the page parsed twice): Minecraftia, its former face, has no é,
   è, É, À, Ê, Œ or ’, which then came from a system font in the middle of a word; Mojangles has every character of the
-  French file but four arrows.
+  French file but four arrows — the game's own font draws them all since "The game's font" (Mojangles stays as its
+  stand-in).
 - **The interface's language** (`src-patches/0031-french-interface.patch`, 2026-12-11): the client's own screens in the
   player's language too — the title screen, the server list and its forms, the world list and creation, the settings
   screen (tabs, rows, descriptions, choices, costs; its search finds a row by its French, accents aside), the pause
@@ -6371,6 +6867,57 @@ no account of the game's publisher — single player (a signed-in player's priva
   has this layer (`window.translateText`) and the game's French; a release before it is checked without (FRENCH: not in
   this release). Left in English: its mods page, Microsoft sign-in and VR screens (the mods page and the VR settings no
   longer reached from the Options since "The Options screens").
+- **The game's font** (`src-patches/0093-text-styles-and-fonts.patch`, 2026-12-11; read in 26.3's FontManager, FontSet,
+  BitmapProvider, UnihexProvider, SpaceProvider, LanguageSelectScreen, FontOptionsScreen, Window): every text the client
+  draws — its screens, the chat, the inventory's, the name tags and signs it draws on canvases — is drawn with the
+  game's own default font, where it had Mojangles alone (250 characters, and other advances than the game's for the
+  space, f, k, l, ', (, ), *, œ, …, — and more: a line came out wider than the game's). At a release's install
+  `tools/minecraft/fonts.mjs` (install-engine.mjs, dev.sh serve; `lock.json` `fonts`) makes the game's font chain
+  (`font/default.json`: the space provider, the sheets `ascii.png`, `nonlatin_european.png` and `accented.png`, then GNU
+  Unifont) into TrueType fonts in `app/fonts/`, each glyph as the game draws it — a sheet glyph its opaque pixels, its
+  advance its last opaque column + 1, then + 1; a Unifont glyph its 16 rows at half a pixel, trimmed to its opaque
+  columns unless the definition sizes its range, its advance half its width + 1 —, one pixel of the font 100 units of a
+  1,000-unit em (0.1em, as Mojangles) with Mojangles' vertical metrics (lines keep their height and baseline):
+  `default.ttf` (the space and the sheets' Latin, punctuation, currency signs and arrows — every character of the game's
+  English and French texts but ∞ —, 6.7 KB brotli), `sheets-<n>.ttf` (the rest of the sheets: Greek, Cyrillic,
+  symbols…), `unifont-<n>.ttf` (Unifont's 114,432 glyphs in 437 slices of whole 256-character blocks),
+  `unifont-jp-<n>.ttf` (its 9,813 Japanese variants), `space.ttf`, `fonts.json` (which file has which characters) and
+  Unifont's licence; 37 MB in all (4.6 MB brotli), of which a page fetches only what its text uses. The client
+  (`src/gameFont.ts`) adds them as font faces of the families its text is drawn with (`mojangles`, `minecraft`; faces
+  added by script come before the stylesheet's Mojangles, which stays for a release without `fonts/`), each with its
+  characters (`unicode-range`): `default.ttf` loaded first and put in use whole (until then the text stays in Mojangles,
+  never invisible: one request of 6.7 KB at startup, plus `fonts.json`'s 1.6 KB), the others fetched by the browser when
+  a text has one of their characters — fr_fr's four arrows (`mirror.left_right` "← →"), a Cyrillic or Chinese name in
+  the chat. Widths measured in the font (`react/guiText.ts`, obfuscated text's same-width characters in
+  `textGlyphs.tsx`) are measured again when the faces change. **Options > Language...** is the game's screen
+  (`react/LanguageScreen.tsx`, where a list of choices was: the title and search box in a 36-pixel header, the languages
+  each by its own name on an 18-pixel row, the chosen one framed, in the 53-pixel footer "(Certaines traductions peuvent
+  être inexactes)" in grey, **Font Settings...** and Done; a double click or Enter chooses and closes, Done applies,
+  Escape leaves it), opened from the title screen's globe, the Options and the client's settings alike. **Font
+  Settings** (the Options screens' `font` page) has the game's two options: **Force Unicode Font**
+  (`options.forceUnicodeFont`: the game's `font/uniform.json`, every character but the space from Unifont — its Latin
+  loaded before the switch —, the GUI scale made even as Window.calculateScale makes it) and **Japanese Glyph Variants**
+  (`options.japaneseGlyphVariants`, on where the system's language is Japanese: Unifont's Japanese variants before its
+  other CJK glyphs). The inventory library's runs of text (item names, lore, titles) are drawn by the client's own
+  renderer (its patch: `setTextPartRenderer`): bold as the game's second copy a pixel to the right and a pixel wider a
+  character, obfuscated text as random characters of the same width changing every tick, where it drew bold heavier and
+  obfuscated blurred. Name tags draw bold the same way and measure their plate from it (the renderer's patch:
+  `componentLineWidths`), and their `translate` parts (a team's prefix or suffix) in the player's language. **A resource
+  pack's language files** (`src/packLanguages.ts`) are read as the game's ClientLanguage reads them — each pack in use,
+  the lowest first, every namespace's `lang/en_us.json` then the player's language's — and laid over the game's own: the
+  game's English, the packs' English, the game's language, the packs': an item, a block, a subtitle, a button renamed
+  (the interface drawn again: `gameLanguageState.revision`). **A stalled language request never holds up a join**: a
+  join waits for the player's language 5 s at most, then goes on in English and takes the language when it comes; a
+  request is given up after a minute (the next join asks again). Check (2026-12-11, the dev server, a French guest on
+  FC2M2): "Hello World!" 57 pixels and the space 4 (Mojangles: 61 and 5), fr_fr's arrows, œ « » — ½ ∞, Greek, Cyrillic,
+  Chinese, Korean and Japanese in the game's glyphs (the slices fetched as the text needed them), the Language and Font
+  Settings screens, Force Unicode Font on and off, a pack's `fr_fr.json` renaming the diamond and the title screen's
+  Solo, a name tag's `translate` part drawn in French and a bold name a pixel wider a character; no request to another
+  site. A first visit and join at 85 KB/s: the world shown at 70.7 s with 4,457 KB over HTTP (r6: 71.8 s, 4.6 MB), the
+  font's share 9 KB (`fonts.json` and `default.ttf`, one request each; no slice needed). Not done: obfuscated text and
+  bold in a name tag drawn once (the game animates obfuscated name tags), Unifont's half-pixel bold and shadow offsets
+  (the client offsets every font by one pixel), a pack's own fonts (`font/*.json` of a resource pack), the Japanese
+  default from the browser's language rather than the system's.
 - **Advancements, statistics and toasts** as the game has them (`src-patches/0049-advancements-stats.patch`, 2026-12-11;
   read in the 26.3 client jar, which Mojang no longer obfuscates). The client keeps the player's advancements as the
   game's client does (`src/advancementsTree.ts`: ClientAdvancements, AdvancementTree, AdvancementProgress — an
@@ -6497,11 +7044,75 @@ no account of the game's publisher — single player (a signed-in player's priva
     version, client-patch.js the player's choice), and nothing else: no build tag opening its authors' GitHub (a long
     press alerted the build date), no "(latest, Downloaded)" status reloading the page on a click. The title screen's
     music is the game's since "Music and the sound mixer". Not shown: Minecraft Realms and the 26.x friends button
-    (no such services here), and the copyright line ("Copyright Mojang AB. Do not distribute!": this client is not
-    Mojang's).
+    (no such services here). The copyright line and the logo's "Minceraft": "Credits & Attribution and the title
+    screen's last details" below.
   - Their options are the game's rows, where the game has them ("The Options screens"): Menu Background Blur (Video
     Settings and Accessibility Settings), Panorama Scroll Speed and Hide Splash Texts (Accessibility Settings), with the
     game's texts and tooltips — not in the client's own settings.
+- **Credits & Attribution and the title screen's last details** as the game's 26.3
+  (`src-patches/0101-title-and-credits.patch`, 2026-12-11: the client's `src/creditsScreens.ts`,
+  `src/react/CreditsScreen.tsx`, `WinScreen.tsx`, `MainMenu.tsx`, `OptionsScreens.tsx`'s grid, `titleScreen.ts`,
+  `appViewer.ts`, `sounds/musicSystem.ts`, `scripts/orthrosLicenses.mjs` with one line of `rsbuild.config.ts`; the
+  renderer's `three/graphicsBackendBase.ts` in its dependency patch; read in the 26.3 client's classes — `TitleScreen`,
+  `PlainTextButton`, `CreditsAndAttributionScreen`, `WinScreen`, `LogoRenderer`, `Screen`, `ConnectScreen`,
+  `LevelLoadingScreen`, `GenericMessageScreen`, `MusicManager`):
+  - **The copyright line** in the title screen's bottom right corner, the game's `title.credits` ("Copyright Mojang AB.
+    Ne pas distribuer !" in French; the owner's call, 2026-12-11, where "The title screen and the menus' backgrounds"
+    had left it out): a `PlainTextButton` 2 pixels from the right and 10 from the bottom, white with its shadow,
+    underlined under the pointer or when focused, the click's sound; it opens Credits & Attribution. It takes the place
+    of the client's own gold book of credits (beside the menu, its authors' thanks with links to other sites): their
+    thanks are now in Attribution, without the links.
+  - **Credits & Attribution** (`CreditsAndAttributionScreen`), from that line and from Options' Credits &
+    Attribution... (the grid's last cell, beside Client Settings... where the game has Telemetry Data...): its title,
+    Credits, Attribution, Licenses (210 wide, 8 apart, 30 under the header — higher when the footer would cover them),
+    Done; over the menu's background (the panorama, or the world in game, blurred). **Credits** is the game's credits
+    roll without the poem (`WinScreen(false)`, the End Poem's screen, "Death and game events"): `credits.json` alone
+    (the release's `vanilla-assets/`, nothing more fetched: not the poem's two files), three quarters of a pixel a tick
+    (Space, Ctrl and the up arrow as the poem's), over the menu's background under the credits' vignette (a luminance
+    mask: the blend the poem uses only sees its own layers), the logo first; Esc or its end goes back to Credits &
+    Attribution. While a credits roll is the screen — this one or the End Poem's — the music is the game's credits
+    music (`WinScreen.getBackgroundMusic`, `music.credits`, starting at once as a music that replaces another), and it
+    stops when the roll closes (`WinScreen.removed`: `MusicManager.stopPlaying(Musics.CREDITS)`, the next track after
+    the credits' own delay — none — plus 5 s: the title screen's music 5 s later) — the End Poem played none before.
+    **Attribution** and **Licenses** open two pages of Mojang's site in the game (through its
+    "open this link?" screen), about the game's own program: Orthros opens no other site and this program is another,
+    so they are screens of this client, lists between the header and the footer as the game's (its list background,
+    separators and scroll bar; only the lines in view drawn): Attribution — Minecraft (Mojang Studios, the game's files
+    under its EULA; the End Poem by Julian Gough, CC0), Minecraft Web Client (zardoy and its contributors, MIT) with
+    its authors' own thanks and contributors, Orthros (AGPL-3.0, Brigadier's code ported for the chat's command
+    suggestions), then the release's packages with their versions and licences; Licenses — the client's licence,
+    Brigadier's notice, then each package's licence file. That list is `licenses.json` beside the page, made by the
+    client's build (`scripts/orthrosLicenses.mjs`, an rsbuild plugin: the packages of the modules in the bundle — the
+    folder under the last `node_modules` of each module's path —, each one's name, version, `license` and licence file,
+    identical texts kept once), fetched only when one of the two opens; the renderer's worker bundles, built apart, are
+    not in it (their packages are the bundle's own, mostly). Their texts are Orthros' in the player's language (French:
+    `ORTHROS_TEXTS`); the licences stay as written.
+  - **The logo's "Minceraft"** (`LogoRenderer`: one logo renderer in 10,000, `textures/gui/title/minceraft.png`): the
+    title screen's — kept while the title screen is the same one, a new pick after a world, as its splash — and each
+    credits roll's (the End Poem's too, whose logo also has the game's JAVA EDITION now, not the client's WEB EDITION).
+    Its image is mc-assets' copy of the game's file (the same as the jar's), in a chunk of its own that only that one
+    title screen in 10,000 loads.
+  - **The panorama behind the status screens**: the game's `ConnectScreen`, its disconnect screens and its
+    `LevelLoadingScreen` draw the panorama (the level loading screen too, though the world exists by then); the client
+    paused its renderer under any status screen, so the panorama stood still from the click on Join. Now the menu's
+    panorama goes on spinning behind them (`appViewer.ts`: the renderer draws while the menu is shown, a status screen
+    or not), and when the world starts from it the renderer keeps it and draws it in the world's place — its faces'
+    downloads held, the world's own frames not drawn, its adaptive pacing judging nothing — until the world is shown
+    (no status screen over it any more: the renderer's `setRendering(true)`), as the game's level loading screen does;
+    a failed join's screens show it too. A respawn's or a dimension change's terrain screen (the game: its panorama, or
+    the portal's) still shows the world as it stood (the world's own renderer has no panorama then).
+  - Cost: the page's first scripts 3.7 KB larger in brotli (2.838 MB against r6's 2.834 MB: the screens' code and their
+    French); `licenses.json` (382 packages, 203 licence texts: 394 KB, 29 KB in brotli) and the "Minceraft" chunk (55
+    KB) are never fetched by a join. Checked in a browser (SwiftShader, fr-FR, the dev server, 2026-12-11, two runs):
+    the copyright line in the bottom right corner (2 GUI pixels from the right), underlined under the pointer; Credits &
+    Attribution in French ("Crédits et attributions", Crédits, Attributions, Licences, Terminé); Attribution and
+    Licenses filled (382 packages), scrolled; the credits roll over the blurred panorama with its vignette, 4,486 lines,
+    `music.credits` playing and stopped once Esc brought Credits & Attribution back; Options' "Crédits et
+    attributions..." opening it; with `Math.random` forced to 0 the title screen's "Minceraft"; joining FC2M2 as a
+    guest, the panorama moving in every sample behind "Connexion au serveur..." (4 of 4) and, the world started, behind
+    "Chargement du terrain..." (8 of 8), then the world shown; the End Poem (its win event emitted in the page only, the
+    page closed before its respawn) as before over the end portal, 4,736 lines, now with the credits music and JAVA
+    EDITION. No outside request, no page error.
 - **Joining and leaving** as the game does (`src-patches/0030-connection-screens.patch`, 2026-12-11: `src/index.ts`,
   `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`,
   `src/react/ServersList.tsx`, `src/sounds/botSoundSystem.ts`; the renderer's `three/threeJsSound.ts` and
@@ -6575,6 +7186,80 @@ no account of the game's publisher — single player (a signed-in player's priva
   Background on: the client's silent sound keeps the browser from slowing the tab's timers; server connections only, not
   single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the client dropped those over 2
   MiB). No "Loading world chunks" toast by default (Options > Client Settings... > Loading Messages).
+- **The connection's own packets** as the game's (`src-patches/0094-connection-and-settings-packets.patch`, 2026-12-11,
+  read in the 26.3 client and server jars: ClientHandshakePacketListenerImpl.handleLoginFinished,
+  Options.buildPlayerInformation, ClientPacketListener's clientLoaded and notifyPlayerLoaded, LocalPlayer.tick,
+  ServerGamePacketListenerImpl's client load timer; the client's `src/clientInformation.ts` and `src/playerLoaded.ts`,
+  the dependency patches of mineflayer, minecraft-protocol, minecraft-renderer, mcraft-fun-mineflayer and Space Squid —
+  @zardoy/flying-squid). The login's configuration phase opens with the game's brand (`vanilla`), then its client
+  information from the player's options: language (`fr_fr`), render distance, Chat and Colors, the skin parts shown,
+  main hand, text filtering (off: an account's, which this client's players have not), Allow Server Listings and
+  Particles. It carried minecraft-protocol's defaults (`en_us`, 10 chunks, every chat message, all particles…) and
+  mineflayer sent the brand and the player's values again at the play phase's login, its language `en_US`: neither is
+  sent in play now, nor again when a server configures the connection anew; in play the client information goes at each
+  change of one of those options (the game's Options.broadcastOptions). Before 1.20.2, which has no configuration phase,
+  both go at the login as the game then sent them. Space Squid — the browser's own world and its Open to LAN guests —
+  keeps the configuration phase's client information for the player, as the game's server does (its dependency patch:
+  the view distance it sends each player the chunks of, else the world's own; it read only play's, and a LAN guest that
+  sends it only in the configuration got no chunk past the first square around its spawn). The browser's own player's
+  is kept from its login, before that phase: its in-memory connection is made as the world starts listening, before
+  Space Squid's modules are there (without it, found at the r7 integration, the world's own 2 chunks instead of the
+  player's render distance). **`player_loaded`** (from 1.21.4) is sent when the level loading screen closes — after
+  the world's login and after every respawn (death, portal, dimension change), as the game's ClientPacketListener
+  does — instead of at the first health packet, before any terrain
+  was there. The server ignores the player's moves, actions and attacks until it comes and nothing hurts them, at most
+  60 ticks after the login or the respawn (its own fallback: the player is not left invulnerable longer than with the
+  game, and no longer vulnerable on a loading screen). Until then the player does not tick, as the game's local player:
+  its physics are held (mineflayer's `physicsEnabled`, given back at the close, or 31 s after the login or the respawn
+  whatever the screens do — the game's tracker timeout) and it sends no input, look or position (LocalPlayer.sendChanges
+  returns until the client has loaded: mineflayer's physics reads the client's `bot.clientLoaded`, its dependency
+  patch); a teleport's answer still goes, from the packet handler, and so does `tick_end`, which the game's
+  Minecraft.tick sends whatever the player. The client's single-player loading screen no longer shows its English "No
+  progress for N s" line and its Reconnect (the game has none): a stall is told in the console. A session's connect
+  options are dropped when it is cleaned up, so a status shown before the next connection (a private world's "Preparing
+  spawn area") looks as it does before the first. **What a session leaves behind** is released when it ends, the page
+  playing several without reloading: each world left stayed in memory for good — its renderer (light cache, meshes'
+  buffers, textures), its view and the bot with its columns —, held by the renderer's entities' listeners on the page's
+  resources manager (now bound to the renderer's abort signal, `bindAbortableEmitterListener`), its reactive
+  subscriptions to the page's rendering config and player state (now ended with it, whoever subscribed:
+  `untilDestroyed`, whose unsubscribe also forgets it for a caller that ends one earlier), its hands (HoldingBlock:
+  their watch of the player's skin, sleeve and main hand — now disposed with the renderer), its debug overlay's 200 ms
+  timer, the document renderer's resize listener, `window.world`, the render distance limit's subscription (each world's
+  held the one before it), the client's watch of the options for the world view, the viewer connector of each bot
+  (mcraft-fun-mineflayer, its own dependency patch: a stats timer every second and an exit hook), and the debug
+  registries `window.debugEntityMetadata` (the player's own entity holds the bot) and `window.holdingBlock`. Before: the
+  heap after a forced GC grew 4.4 MB a Disconnect / rejoin cycle (81.8, 87.0, 91.0, 95.0 MB), the array buffers 14 MB
+  more a cycle besides (the left worlds' light caches and meshes), one more world renderer, view and bot alive each
+  session. Measured 2026-12-11 on the final build (dev server, SwiftShader): a LAN guest's page (a French browser in a
+  browser-hosted world) left and joined again three times — no world renderer alive after them (`Runtime.queryObjects`
+  of its prototype: 0), its heap after a forced GC 82.2, 84.8, 86.1, 91.0 MB; on the build before the hands' fix, a
+  server's (two snapshots, the session before them and two Disconnect / rejoin cycles): every world renderer then still
+  alive was held by its hands alone, and without them the reachable heap grows 1.5 MB a cycle, array buffers none (5.7
+  MB in both), half of it the engine's compiled code. What stays: the last bot or two until the next session (the
+  client's camera controls, `controls.ts`, keep the last; V8's descriptor array shared by the page's event emitters
+  keeps an accessor of mineflayer-mouse's with its bot), and each session's three.js WebGLRenderer object (its WebGL
+  context lost and its GPU resources freed at its release, about 0.3 MB of the heap a session): the page's shared
+  three.js resources — the Sprite geometry of every name tag, the cached entity textures — keep the dispose listeners
+  each renderer adds to what it draws (three.js' WebGLGeometries and WebGLTextures), never removed. Also: a section
+  dispatch queued before the leave no longer throws (a renderer destroyed meanwhile has no workers: "Cannot read
+  properties of undefined (reading 'postMessage')" when leaving a world 2 s after it showed), the hurt animation's
+  listener is registered once for the page (it was added again each session), and the server integration's connection is
+  not kept past its end. Checked 2026-12-11 in a browser (dev server, SwiftShader, the packets read in the page) on a
+  scratch vanilla 26.3 server, a French browser at render distance 5: configuration `custom_payload minecraft:brand
+  "vanilla"`, then `settings {locale: fr_fr, viewDistance: 5, chatFlags: 0, chatColors: true, skinParts: 127, mainHand:
+  1, enableTextFiltering: false, enableServerListing: true, particleStatus: all}`, no settings or brand written in play;
+  `player_loaded` once at the join, in the same task as the loading screen's close (a 10 ms poll of the screen saw it
+  0.6-0.8 s later: the page's main thread then busy drawing the game's interface), once after `/kill` and a respawn, at
+  the terrain screen's close; no input, look or position written between the login or the respawn and `player_loaded` (a
+  teleport's answer aside), 25 `tick_end` before it; a `/transfer` to a host Orthros does not reach: the game's "Échec
+  de la connexion lors du transfert vers le serveur" with Orthros' reason and "Retour à la liste des serveurs", back to
+  the list; a `/transfer` to the server's public name followed in the same page, TRANSFER intention, version 26.3;
+  `lastConnectOptions` null after leaving; no page error. On a browser world opened to LAN
+  (`tools/minecraft/check-lan.mjs`, its VIEW line): Space Squid's view of the guest 3 — its render distance, from its
+  configuration phase; the host's 2 then, the world's own, before the fix of its login above —, the guest sent 49
+  chunks, past the world's first 25. On the r7 integration's build (2026-12-11, the check now setting each player's
+  render distance before it joins: the host 3, the guest 4 — SwiftShader's default, 2, is the world's view-distance):
+  the host's view 3, the guest's 4 and 61 chunks after 30 s; the guest creative when its world showed; RESULT ok.
 - **The multiplayer screen** as the game's (`src-patches/0077-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
   client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
   ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,
@@ -6653,9 +7338,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **A join's downloads first** (`src/slowLinkStartup.ts`): while a join loads (from Join to the world shown) no music
     track starts streaming, and a track whose file still takes more than 5 s to download at the pace it came (the title
     screen's: a few MB) stops as the join starts — on a fast link it is all there within a second and plays on, as in
-    the game. The sound map (`sounds.js`, 99 KB) is loaded once the world shows (nothing plays before), unless the title
-    screen's music did. The voice rooms' library (livekit, 120 KB on the wire) loads when a room is joined, no longer
-    with the page.
+    the game (held and taken up after the world since, and on a slow link only: "Single player's code, the title
+    screen's music and the fonts on a slow link" below). The sound map (`sounds.js`, 99 KB) is loaded once the world
+    shows (nothing plays before), unless the title screen's music did. The voice rooms' library (livekit, 120 KB on the
+    wire) loads when a room is joined, no longer with the page.
   - **Ahead on the title screen**: once it has been up a second, the idle link brings, one file at a time and at low
     priority, what a server join loads first — the newest version's data, the mesher, the block models, the texture
     atlases, the font —, by the addresses the join uses (immutable: nothing comes twice); a Join stops it, the files
@@ -6683,21 +7369,137 @@ no account of the game's publisher — single player (a signed-in player's priva
     backgrounds"), the creative inventory's tables are a chunk of their own loaded when its screen first opens, the
     armour trims' textures come when worn; what they read of the game data reads the parts the join loaded.
   Measured after (same conditions, 2026-12-11): at 85 KB/s with an immediate Join the title screen at 38.7 s (r5 41.7),
-  the player in the world (spawned) at 58.5 s (r5 114.4; r4 joined at 90 s), the world shown at 71.8 s (r5 128.7),
-  4.6 MB over HTTP before it (r5 11.3); at 3.9 MB/s 3.5 s, 10.5-11 s (r5 11.7) and 4.6 MB (r5 7.2); 26.1 (FC2M2
-  through ViaBackwards: the private worlds' version) at 3.9 MB/s shown at 10.6 s; no request outside the site. With the
+  the player in the world (spawned) at 58.5 s (r5 114.4; r4 joined at 90 s), the world shown at 71.8 s (r5 128.7), 4.6
+  MB over HTTP before it (r5 11.3); at 3.9 MB/s 3.5 s, 10.5-11 s (r5 11.7) and 4.6 MB (r5 7.2); 26.1 (FC2M2 through
+  ViaBackwards: the private worlds' version until r7) at 3.9 MB/s shown at 10.6 s; no request outside the site. With the
   whole of r6 (the 14 wave-3 patches, 2026-12-11, `check.mjs --net 85`, FC2M2 on 26.3): joined and spawned at 59.3 s,
   the world shown at 72.4 s, 4.3 MB over HTTP before it; what `index.html` loads before the title screen, its scripts
   and styles each brotli-compressed at quality 11, 2.93 MB (r5 2.96, this patch alone 2.84: the other packages add 82
-  KB). Not
-  done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still hold the single player's
-  code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression), which many modules import;
-  splitting it out is a refactor of its own. (2) The terrain screen still takes 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s):
-  the player's column reaches the renderer 0.3 s after the spawn, but the renderer's light and mesh pipeline gives its
-  sections their first mesh only once ~0.4 MB more of the area streamed in (what it waits for there was not
-  investigated): the renderer's own work, for a package of its own. Under CDP throttling the game's WebSocket got
-  20-30 KB/s meanwhile (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints,
-  per guest, when its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES).
+  KB). Not done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still held the single
+  player's code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression) — split out since:
+  "Single player's code, the title screen's music and the fonts on a slow link" below. (2) The terrain screen then still
+  took 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s): the renderer's mesher came only once the world started — the next bullet,
+  since `src-patches/0082-first-terrain-meshing.patch`. Under CDP throttling the game's WebSocket got 20-30 KB/s
+  meanwhile (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints, per guest,
+  when its world showed (SHOWN), the bytes its page took over HTTP until then (BYTES) and how long its terrain screen
+  stayed after its world's start (TERRAIN: the client's "bot spawned" and "Loading terrain: <reason>" logs).
+- **The terrain screen's renderer part** (`src-patches/0082-first-terrain-meshing.patch`, 2026-12-11: the client's
+  `src/core/mesherWorkerPreload.ts`, `src/index.ts`, `src/slowLinkStartup.ts`; the renderer's `lib/mesherWorkerPool.ts`,
+  `lib/worldrendererCommon.ts` and `wasm-mesher/worker/mesherWasm.ts` in its dependency patch, its worker bundles
+  rebuilt by the build). A first join profiled (a Chrome performance trace, and the page's own events: its HTTP
+  requests, the game's WebSocket bytes, the renderer's worker messages; a cold browser context at 85 KB/s and at 3.9
+  MB/s, FC2M2 on 26.3): of the 12.9 s from the player's spawn to the world shown at 85 KB/s, 11.3 s were the WASM
+  mesher's worker script (`mesherWasm.js`, 5 MB, 416 KB in brotli) downloading — the renderer starts its workers when
+  the world starts, at the first position, so that download shared the link with the first chunks —, while the join's
+  "Loading mesher" step had checked `mesher.js`, the JavaScript mesher the renderer does not use (172 KB in brotli, for
+  nothing). At 3.9 MB/s, of 2.15 s, the worker's script ran 0.63 s, its WebAssembly took ~0.2 s more, the camera's
+  column waited for the renderer's 200 ms batch of columns and, in the worker, behind every column received before it
+  (17 ms each). The game has its renderer installed and running before a level loads; now:
+  - the join loads the renderer's own mesher (its `rendererMesher` option: the WASM one by default) along with the game
+    data, starts its workers (the mesher's own count) and connects once they answer: the renderer takes them
+    (`mesherWorkerPool.ts`: a worker started ahead has had nothing but pings), so the world's first chunk finds them
+    running; the title screen's loading ahead fetches that mesher too (not mesher.js);
+  - the worker starts its WebAssembly as it starts (its data's `mesherData` waits for that same start), not when its
+    data comes;
+  - the column holding the camera skips the renderer's 200 ms batch (the columns pending are added with it, in their
+    order), and the worker meshes it on its next turn rather than at its next poll (50 ms). The worker already meshed
+    the nearest columns first (as the game's `SectionRenderDispatcher` sorts by distance); nothing else is reordered,
+    so the farther columns keep their turn once the screen closes.
+  What the first join loads before the world shows is 172 KB lighter (mesher.js; the WASM mesher was always loaded
+  before it showed); the mesher's 416 KB come before the connection instead of after the spawn, so at 85 KB/s the
+  world's start comes 3.6 s later and the screen closes 11 s sooner. Measured 2026-12-11 (one cold run each, dev
+  server, SwiftShader capped at 4 cores, FC2M2 on 26.3, an immediate Join), before → after: at 85 KB/s from the camera's
+  column received to the screen closing 11.8 → 0.53 s, from the spawn 12.0 → 0.79 s, the world shown 28.4 → 20.7 s
+  after Join (the page polled, after the first frame); at 3.9 MB/s 1.9 → 0.9 s, 2.15 → 1.24 s, 4.9 → 3.9 s; the frame
+  times after the join no worse (p50 133 → 83 ms and 200 → 150 ms under SwiftShader: the shared machine's noise); single
+  player (`?sp=1`, Space Squid 1.21.4) took the started worker too and showed its world. That browser run had the
+  camera column's batch skip, not yet the worker's early WebAssembly and next-turn meshing: those two were checked in
+  Node only, the built `mesherWasm.js` driven as the renderer drives it (a 26.3 column meshed, no error, the binary
+  fetched at the worker's start rather than at its data; with the renderer's messages sent at once, its data waits for
+  that start). The screen closes, as the game's rule says (`src/levelLoad.ts`), with the camera's column meshed alone if
+  its neighbours have not come yet: they are meshed as they come. Not done: the first frame after the screen is the
+  renderer's own work (its shaders compiled, every section uploaded: 0.8 s under SwiftShader), not measured on a GPU;
+  `lightOwnerWorker.js` (client light, 15 KB) still comes when the world starts (it does not hold the first mesh).
+- **Single player's code, the title screen's music and the fonts on a slow link**
+  (`src-patches/0103-slow-link-bundle-and-music.patch`, 2026-12-11: the client's `src/localServerLoader.ts`,
+  `src/localServerCode.ts`, `src/worldgen/datapackState.ts`, `src/index.ts`, `src/createLocalServer.ts`,
+  `src/worldgen/datapack.ts`, `src/react/PauseScreen.tsx`, `src/react/CreateWorld.tsx`, `src/react/Select.tsx`,
+  `src/worldDrop/droppedWorld.ts`, `src/slowLinkStartup.ts`, `src/basicSounds.ts`, `src/sounds/musicSystem.ts`,
+  `src/styles.css`, `rsbuild.config.ts`; Orthros' `tools/minecraft/lib.sh` `mc_check_dist`, `src/server/server.js`'s
+  font types). What `index.html` loads before the title screen, brotli at quality 11: 2.92 MB in r6, 2.54 MB now
+  (scripts 2.83 → 2.51 MB, style sheets 91 → 21 KB, plus the font's 18 KB).
+  - **Single player's server is a chunk of its own** (`localServerLoader.ts` loads `localServerCode.ts`): Space Squid,
+    minecraft-worldgen, the Anvil format, the YAML parser and the code that runs them (`createLocalServer.ts`,
+    `flyingSquidEvents.ts`, `worldgen/`) — 1.3 MB of script, 0.33 MB on the wire, that a join to a server never ran. It
+    loads when the world list or the world creation screen opens, when a world of this browser is opened any other way
+    (a link, a dropped world: `connect` asks for it beside the game data and waits for it under "Démarrage du serveur
+    local"), and on a fast link (from 1 MB/s, below) once the title screen's loading ahead is over, when the page is
+    idle; never for a server's join nor for the guest of a world opened to LAN (the features Space Squid lacks, which
+    that guest needs, are in the loader). What tied it to the first download: `index.ts`'s imports (the server's start,
+    `flyingSquidEvents`, the world generator's benchmark `?worldgenPerf`), the pause screen's list of a world's folders
+    (saving a world kept in memory: read from the chunk, there then) and the world creation screen's data pack row
+    (its state now in `worldgen/datapackState.ts`; its code — adm-zip — with the chunk, whose IndexedDB read and HEAD
+    request for `gendata-ext.zip` no longer run at the page's start). The world generator's workers share one of its
+    files. There is no copy of the client's code in the browser (no service worker): offline, single player was not
+    reachable before either. `mc_check_dist` (`build.sh`, `dev.sh build`) fails a build whose scripts loaded with the
+    page hold `createMCServer`: a static import would put the 0.33 MB back silently.
+  - **Loaded when used**: react-select (the world creation screen's version field, 79 KB, 22 KB on the wire:
+    `Select.tsx` draws nothing until it came) and the YAML parser (a dropped world's warp files).
+  - **The fonts are files**: Mojangles once (`static/font/`, 72 → 18 KB in brotli), named by both `@font-face` rules
+    and preloaded by `index.html` beside its scripts (its text never drawn in another face first); the icons' font is
+    no longer inlined as both WOFF2 and WOFF (60 KB of base64): the browser takes the WOFF2 (19 KB) when an icon shows
+    (`output.dataUriLimit.font` 0; single-file builds inline everything as before). A style sheet names them from its
+    own folder (`tools.cssExtract` `publicPath: 'auto'`): with the page's relative `assetPrefix` they were
+    `./static/font/…` read from `static/css/` — the icons' TTF fallback had that broken address in r6, never asked
+    for. `server.js` sends `.woff2` and `.woff` as fonts.
+  - **The title screen's music on a slow link** (`slowLinkStartup.ts`): the link's rate is measured from the page's own
+    downloads (Resource Timing: the bytes of the files that came over the network, over the time some were coming in;
+    else `navigator.connection`). Below 1 MB/s the title screen's music (its sound map, then its track) starts only once
+    the link is idle — the title screen's loading ahead over, or a world shown —; a fast link keeps the game's timing.
+    On a slow link, a track whose file still takes more than 5 s to download when a join starts no longer stops: its
+    download is held (the audio element lets the file go, its position kept, silent) and taken up from there once the
+    world shows or the join ended (`StreamHandle.holdDownload`, `resumeDownload`) — the track goes on into the world,
+    as the game's does; on a fast link it plays on. What is left is read from the buffered range at the playing
+    position: Chrome reads an Ogg file's end first (its duration), so the last range always said the file was all there
+    and no track ever gave way (r6's "stops as the join starts" never fired). The link's rate decides, not the pace the
+    track came at: with enough of it ahead the browser waits before asking for more, and on a fast link a track 6 s
+    into its play looked 2 minutes from done (held through a join in the second run below, hence the rule).
+  - **The r7 patches before it keep to this start sequence** (this patch is the last of r7, as 0079 was of r6): what a
+    join needs first — the newest version's game data part, the renderer's WASM mesher and its started workers
+    (`0082-first-terrain-meshing.patch`) —, then the title screen's loading ahead (that mesher among its files, the
+    menus' panorama), then on a fast link only single player's chunk; the game's font
+    (`0093-text-styles-and-fonts.patch`: `default.ttf` and `fonts.json`, 8 KB) at the start, the preloaded Mojangles
+    drawing until it is in use; the keyframe animations (`0088`), the use tables (`0084`) and the sound map once the
+    world shows; the debug screen's charts, profiler and extra entries (`0100`) when they are first shown. What a
+    browser world adds of Space Squid (`0083-squid-session-and-autosave.patch`'s saving and autosave, `0100`'s tick
+    timing and crash save, the Space Squid dependency changes of `0084`, `0086` and `0094`) is reached through single
+    player's chunk only: `mc_check_dist` fails a build where it would pull Space Squid back into the page's first
+    scripts.
+  Measured (cold cache, a browser context each in one browser, CDP throttling with 100 ms of latency, SwiftShader, the
+  dev release with the install's brotli copies against r6 on orthros.service's loopback port, FC2M2 at 26.3, a `Check…`
+  guest joining from the title screen at once;
+  `data/proof/minecraft-2026-12-11/wave4/slow-link-bundle-and-music/measure.mjs`, two runs): at 85 KB/s the title screen
+  at 35.9-36.1 s (r6 42.7), the world shown at 65.1-65.5 s (r6 73.4), 4.0-4.1 MB over HTTP before it (r6 4.4), no music
+  track nor single player's file before it (r6 none either: no track had started before the click); one request for the
+  font (the preload's), the icons' WOFF2 only. At 3.9 MB/s with 6-10 s on the title screen first: the title screen at
+  4.6-5.0 s (r6 5.9), single player's four files asked for 2.6 s after it (the loading ahead over) and in 0.25 s, the
+  world shown 5.0-5.5 s after the click (r6 5.7). Single player at 400 KB/s (a slow link: nothing ahead): its four files
+  asked for at the click on Singleplayer (0.33 MB, in 2.5 s), the world (1.21.4, Space Squid, its generator in workers)
+  shown 22.7-25.2 s after the click, its music after it. At 150 KB/s, the title screen's music let start
+  (`forceStartMusic`: it waited for the loading ahead, 13 s after the title screen) and Join 2.5 s after its request:
+  the track's request ended at the join (held), taken up at its position (`Range: bytes=327680-`) 0.3 s after the world
+  showed, the same track then playing in the world; no page error in any run. The fast-link rule of the held track came
+  after these runs (not run again in a browser). Not done: the single player screens themselves (the world list,
+  creation and edition, ~70 KB of script, ~20 KB on the wire: imported by `reactUi.tsx`, `index.ts` and the title
+  screen, files many packages change); the resource packs screen (~25 KB, ~13 KB on the wire, half of it its sprites in
+  base64: five modules import it, three of them shared); minecraft-protocol's server half (node-rsa: ~70 KB, ~18 KB on
+  the wire — its index requires it, so only an alias of the package with a late-bound `createServer` would split it);
+  deepslate's world generator (~63 KB, ~15 KB on the wire), which the renderer's `guiRenderer.ts` imports whole from
+  deepslate's index (a renderer patch; marking deepslate free of side effects would risk what its modules register as
+  they load). On the r7 integration's build (the 24 patches, 2026-12-11, dev server, `check.mjs --net 85`, FC2M2 at
+  26.3): the world shown at 61.7 s with 4,401 KB over HTTP before it (r6 by the same check: 72.4 s, 4,444 KB); before
+  the title screen 2.61 MB in brotli (this patch alone 2.54, r6 2.92): the other 23 add 61 KB, their own code (the
+  page's script +36 KB, the renderer's +26 KB), none of what this patch moved out (the scripts' source maps compared).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
@@ -6789,21 +7591,22 @@ no account of the game's publisher — single player (a signed-in player's priva
   language) in white and the time left in grey (00:45, 01:02:03, `effect.duration.infinite` ∞), a name cut short shown
   whole in a tooltip; with 32 to 119 pixels the icon alone, its name and time in a tooltip. While the inventory shows
   them the HUD does not (`Screen.showsActiveEffects`). The effects are kept from the server's packets
-  (`src/react/mobEffects.ts`: `entity_effect` with its flags, `remove_entity_effect`) from the bot's creation on,
-  counted down between the server's updates at the local player's tick rate (`set_ticking_state`: the server's when it
-  is slower than 20 per second, 20 when it is frozen — the game never freezes a player —; the time shown is read at the
-  server's rate, as `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
-  player then — mineflayer's `bot.entity.effects` too, which its physics and digging read, so an effect a player died
-  with no longer stays —; the server sends those kept right after (`PlayerList.respawn`, `ServerPlayer.teleport`).
-  mineflayer leaves `bot.entity` out of `bot.entities` at a dimension change (its world switch) and the player's later
-  packets go to another entity of the same id: the player's effects are then kept on `bot.entity` by `mobEffects.ts`,
-  with mineflayer's `entityEffect` / `entityEffectEnd` events (the lightmap's night vision, the hearts) — the player's
-  attributes and metadata still go to that other entity (a mineflayer fix for another change). Space Squid (the single
-  player, `@zardoy/flying-squid` patch) does what the game's server does: the effects' flags of each version (the icon
-  shown; a boolean in the byte of 1.9 to 1.20.4 was the ambient bit, `flags` of 1.20.5+ was left empty, so no icon
-  showed), the active effects sent again after a change of world, none left after death. In creative the creative
-  inventory shows them beside its window as the survival screen does ("The creative inventory"; the item list, JEI,
-  which took that room, is off by default).
+  (`src/mineflayer/playerEffects.ts`, their one store: `entity_effect` with its flags, `remove_entity_effect`) from the
+  bot's creation on, counted down between the server's updates at the local player's tick rate (`set_ticking_state`: the
+  server's when it is slower than 20 per second, 20 when it is frozen — the game never freezes a player —, held while
+  this browser's world is paused: the player's clock of "The game's clock"; the time shown is read at the server's rate,
+  as `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new player then —
+  mineflayer's `bot.entity.effects` too, which its physics and digging read, so an effect a player died with no longer
+  stays —; the server sends those kept right after (`PlayerList.respawn`, `ServerPlayer.teleport`). mineflayer leaves
+  `bot.entity` out of `bot.entities` at a dimension change (its world switch) and the player's later packets go to
+  another entity of the same id: the player's effects are then kept on `bot.entity` by `playerEffects.ts`, with
+  mineflayer's `entityEffect` / `entityEffectEnd` events (its physics and digging read them) — the player's attributes
+  and metadata still go to that other entity (a mineflayer fix for another change). Space Squid (the single player,
+  `@zardoy/flying-squid` patch) does what the game's server does: the effects' flags of each version (the icon shown; a
+  boolean in the byte of 1.9 to 1.20.4 was the ambient bit, `flags` of 1.20.5+ was left empty, so no icon showed), the
+  active effects sent again after a change of world, none left after death. In creative the creative inventory shows
+  them beside its window as the survival screen does ("The creative inventory"; the item list, JEI, which took that
+  room, is off by default).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
@@ -6824,10 +7627,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   colours come from `bot.registry.biomes` (26.x attributes over the dimension's, `effects`, else vanilla's values by
   name and the sky from the biome's temperature — never minecraft-data's `color`, a map colour up to 1.21.1: servers
   before 1.16.2, the 1.12.2 client), sky and fog blended around the camera on the biome grid like the game's
-  CubicSampler (the world view's `biomeUpdate`: when the player moves by a block, and again when a column within one
-  chunk of him arrives — a join, a dimension change), the water fog changing over 5 s. Not done: the End's flashes;
-  the sun and moon are drawn after the terrain. Lava, powder snow and blindness fogs and the water vision are "Camera
-  overlays and effect fog"', rain and thunder "Weather"'. Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
+  GaussianSampler (26.x; CubicSampler before), the water fog changing over 5 s before 26.x. Not done: the End's flashes.
+  Lava, powder snow and blindness fogs and the water vision are "Camera overlays and effect fog"', rain and thunder
+  "Weather"'. Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
   dimension types arrive with their 26.x attributes (the Nether `skybox: none`, fog 10-96; the End `#181318`), the
   overworld's are read (sky #78a7ff, fog #c0d8ff); at render distance 8 the terrain fades into the sky at 115-128
   blocks; sunrise, sunset, night stars, rain and a pale garden's grey sky drawn as the game does (screenshots, the
@@ -6837,6 +7639,44 @@ no account of the game's publisher — single player (a signed-in player's priva
   when the columns around him arrived; a column next to the camera blends the biomes again, one three chunks away and a
   light update do not; with the eye below the horizon (forced) the dark disc covers the stars and the lower half of the
   sunrise glow.
+  Since `src-patches/0087-sky-fog-leftovers.patch` (2026-12-11; read in the 26.3 client's `EnvironmentAttributeSystem`,
+  `EnvironmentAttributeProbe`, `GaussianSampler`, `Timeline`, `KeyframeTrackSampler`, `EasingType`, the attribute
+  modifiers, `SkyRenderer`, `FogRenderer`, `terrain.vsh` / `terrain.fsh`):
+  - the biome colours are sampled at the camera every game tick, as `Camera.tick` does (the renderer's
+    `worldView/biomeSkySampler.ts`, a 50 ms timer of the world view): sub-block moves, a column arriving by any path
+    (the waiting spiral's too), a column leaving, `chunk_biomes` (`/fillbiome`) and a dimension change all show within a
+    tick; the 216 cells are read again only when the camera enters another cell or a column under them changes (its
+    object or its biome sections replaced), a tick otherwise only weighs them (7-15 µs); a cell whose column is not
+    loaded counts as plains, as the client's empty chunks; the renderer draws between the last two samples over a tick
+    (the probe's partial-tick lerp). On 26.x the water fog colour and the swamps' water fog distance are blended too,
+    without the 5 s fade (an attribute like the others);
+  - 26.x servers' environment attributes are evaluated as the client does (the renderer's `lib/environmentTimeline.ts`):
+    the dimension type's `minecraft:visual/*` attributes, the biomes' at the camera, then the keyframes of its timelines
+    — `timelines`, a tag of the `timeline` registry, resolved by the client's `src/mineflayer/skyEnvironment.ts` from
+    the registry data and the tags packet — at the time of day (eases: linear, constant, the named ones and
+    `cubic_bezier`, solved as `EasingType` does; modifiers override, multiply, add, subtract, minimum, maximum,
+    alpha_blend, blend_to_gray), then the weather's layers: sky colour, fog colour, sunrise and sunset colour, star
+    brightness, the sun's, moon's and stars' angles, cloud colour (its alpha the clouds' opacity), the fog distances
+    (`fog_start/end_distance`, `sky_fog_end_distance`, `cloud_fog_end_distance`, the water fog's), in place of the
+    pre-26 formulas of the celestial angle (kept for servers before 26.x and for a timeline the client cannot resolve).
+    The weather layers follow `Level.canHaveWeather` (sky light, no ceiling, not the End);
+  - the sun and the moon are drawn in the sky pass (after the sky disc and the sunrise glow, before the stars and the
+    dark disc, which now covers them; the terrain drawn after them), in vanilla's pose and quads (Y −90°, X by their
+    angle, ±30 and ±20 blocks at 100, the moon's mirrored UVs), faded by the rain, with no fade at the horizon (vanilla
+    has none); the dark disc is not drawn with the eyes under water (`shouldRenderDarkDisc`);
+  - new sections fade in from the fog colour as `terrain.fsh` does (`mix(FogColor, color, chunkVisibility)`, the alpha
+    kept, in the terrain pass), every vertex within 16 blocks of the camera spared and the full effect from 32
+    (`terrain.vsh`), over Chunk Fade's time (0.75 s by default); before, the fading sections were see-through, drawn in
+    a blended pass after the terrain (that pass, `three/sectionFadePass.ts` and ChunkMeshManager's branch for it, is now
+    unused). The futuristic reveal keeps its look.
+  - checked 2026-12-11 in the browser on a scratch vanilla 26.3 server (`/fillbiome`, `/time set`, `/tp` steps by RCON),
+    the renderer's values against the server's `minecraft:day` timeline evaluated on its own by the check: sunset (tick
+    12548), night (18050), sunrise (23549) and noon within 0.2/255 for the sky colour and the sunrise glow, 0.02° for
+    the sun, 0 for the stars; the moon half a turn from the sun; a walk across a desert border (0.5-block steps) changed
+    the sky by at most 2.1/255 a frame; teleported far away and standing still, the sky followed the arriving columns
+    (10 colours) to the blend recomputed from the client's world; a `/fillbiome` pale garden around the camera reached
+    the sky's target in 0.4 s (RCON and polling included); the lightmap at night 0.24 and `#7A7AFF`. The fade's look
+    itself was not caught on a screenshot (the new terrain had not arrived in the shot).
 - **Light** (`src-patches/0014-lightmap.patch`, 2026-12-10): the renderer's own lighting (one grey level, max(block, sky
   capped by the time of day) through a curve) is replaced by vanilla's lightmap, `lib/lightmap.ts` of its patch: the 16
   × 16 colour table (block light level by sky light level) that `core/lightmap.fsh` of the 26.1 client computes, with
@@ -6858,14 +7698,18 @@ no account of the game's publisher — single player (a signed-in player's priva
   night vision, conduit power and Darkness effects, boss bars) through the renderer's player state; the option is
   Brightness in Options > Video Settings (vanilla's texts: Moody, Default, Bright), and the renderer's
   `darknessEffectScale` and `hideLightningFlashes` are Accessibility Settings' Darkness Pulsing and Hide Sky Flashes
-  ("The Options screens"). The meshers
-  (the Rust one and the JS one) give light levels lifted by 2 (`min(15, level + 2) / 15`, a floor of the old lighting
-  baked into the Rust mesher, which is not rebuilt): the shaders undo it — levels 0 to 12 exact, 13 and 14 read as 15
-  (one block from a torch shows white instead of vanilla's slightly warm light) —; entities read the exact levels (the
-  renderer's light cache, no longer lifted). A section without light data is now filled with sky 15 (the time of day is
-  the lightmap's, no longer the meshers'). Not yet lit by it: signs' text and heads, a held map ("Maps"); the vignette
-  keeps its own estimate of the eye's light. The Vanilla preset's lack of colour grading ("Default options") keeps the
-  renderer's 'warm' grade from tinting over it.
+  ("The Options screens"). The meshers (the Rust one and the JS one) give light levels lifted by 2 (`min(15, level + 2)
+  / 15`, a floor of the old lighting baked into the Rust mesher, which is not rebuilt): the shaders undo it — levels 0
+  to 12 exact, 13 and 14 read as 15 (one block from a torch shows white instead of vanilla's slightly warm light) —;
+  entities read the exact levels (the renderer's light cache, no longer lifted). A section without light data is now
+  filled with sky 15 (the time of day is the lightmap's, no longer the meshers'). Not yet lit by it: signs' text and
+  heads, a held map ("Maps"); the vignette keeps its own estimate of the eye's light. The Vanilla preset's lack of
+  colour grading ("Default options") keeps the renderer's 'warm' grade from tinting over it. Since
+  `src-patches/0087-sky-fog-leftovers.patch` (2026-12-11) a 26.x dimension's light comes from its dimension type as the
+  server sends it (`dimensionLightFromSky`): its `visual/ambient_light_color`, `sky_light_color`, `sky_light_factor`,
+  `block_light_tint`, `night_vision_color`, the light tracks of its own timelines (the server's `minecraft:day`, no
+  longer a copy of it in the renderer) and `Level.canHaveWeather` for the weather layers, so a datapack dimension is no
+  longer lit as the overworld; the presets by name stay for servers before 26.x.
 - **Weather** (`src-patches/0044-weather.patch`: the renderer's `lib/weather.ts`, `lib/biomeClimate.ts`,
   `modules/rain.ts`, the client's `src/mineflayer/weather.ts`, `src/sounds/weatherSounds.ts`; read in the 26.1 client's
   `WeatherEffectRenderer`, `WeatherAttributes`, `Biome`, `LightningBolt(Renderer)`, `ClientLevel`,
@@ -6896,8 +7740,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   weather cycle (random durations, the doWeatherCycle rule), the levels' ramp and their packets, `/weather
   clear|rain|thunder [duration]` (it sent stop raining for rain), the weather told on joining and respawning in the
   overworld (its state saved in level.dat and read back, and lightning in a storm: "Single player survival", whose
-  `weather.js` builds on this one). Not done: the splashes (rain and smoke particles: their positions are computed, the
-  particle system draws nothing yet — `weatherOutputs.splash`), a separate Weather volume (the sound categories), the
+  `weather.js` builds on this one). The splashes (rain, and smoke on lava, magma and lit campfires) are drawn by the
+  particles (`weatherOutputs.splash`), under the Particles option as 26.3's `tickWeatherEffects` (Decreased halves the
+  tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories), the
   End's flashes in the sky, vanilla's seeded jitter of the biome between cells (borders may differ by a column). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (its own world, commands by RCON; no live server), one browser: clear,
   no columns; `/weather rain` over plains, the server's level to 1, 429-440 rain columns, the fog colour from (0.68,
@@ -6957,11 +7802,90 @@ no account of the game's publisher — single player (a signed-in player's priva
   (the shared tracker; its first clock, a plain 50 ms timer, lost ticks on the busy page: 0.77), the water vision 0.48
   after about 4 s in water with the water fog ending at 96 × it, and a survival trip through a Nether portal keeps the
   intensity at 1 through the dimension change (the overlay full on arrival, `block.portal.trigger` played once). Not
-  done: the camera's fluid and the in-wall test at the eyes in third person (not at the pulled-back camera); camera
-  overlays of other equippable items (only the carved pumpkin's, the one texture bundled); open containers closed in a
-  portal; Space Squid sets no ticks_frozen (no frost in single player). The world border's warning factor is "The world
-  border and what the player bumps into"', frozen hearts "The player's bars"'; `block.portal.trigger` is played here
-  only.
+  done: Space Squid sets no ticks_frozen (no frost in single player). The camera's fluid in third person, any
+  equippable's overlay, the screens a portal closes, the layers' order and the one store of the effects are "Camera and
+  HUD details"'. The world border's warning factor is "The world border and what the player bumps into"', frozen
+  hearts "The player's bars"'; `block.portal.trigger` is played here only.
+- **Camera and HUD details** (`src-patches/0098-camera-and-hud-leftovers.patch`, 2026-12-11: the client's
+  `src/gameCamera.ts`, `src/equipmentOverlays.ts`, `src/portalScreens.ts`, `src/react/cameraLayers.ts`,
+  `src/react/cameraOverlayTextures.ts`, `src/react/overlayScene.ts`, and `src/water.ts`, `src/worldBorder.ts`,
+  `src/mineflayer/playerEffects.ts`, `src/react/CameraOverlays.tsx`, `FireRenderer.tsx`, `GameEventOverlays.tsx`,
+  `DeathScreenProvider.tsx`, `LocatorBar.tsx`, `hudBarsState.ts`; read in the 26.3 client: `Hud.extractCameraOverlays`,
+  `LocalPlayer.handlePortalTransitionEffect`, `Screen.isAllowedInPortal`, `Camera.alignWithEntity`, `getMaxZoom` and
+  `getFluidInCamera`, `LevelExtractor.extractPlayerState`, `ScreenEffectRenderer`, `GameRenderer.render3dHud`,
+  `Lighting`, the `entity` and `item` shaders, `ElderGuardianParticleGroup`, `DeathScreen`, `Gui.setScreen`,
+  `MobEffectInstance.tickClient`):
+  - **what is worn's camera overlays**: for each equipment slot in the game's order (main hand, off hand, feet, legs,
+    chest, head), the item whose `equippable` component names that slot and has a `camera_overlay` draws
+    `textures/<path>.png` of its namespace over the whole screen in first person (not through a spyglass) — any item
+    a server or data pack gives one, the carved pumpkin by default (its stack's patch can remove it). The texture is
+    found as the game's texture manager does: the resource packs in use first (their `.mcmeta` blur), else the game's
+    own (the client's `misc/` overlays, the block and item atlases), else the game's missing texture (#F800F8 and
+    black) stretched over the screen. Updated as the equipment changes, riding or dead too. The component's slot is
+    read by its network id (`EquipmentSlot.STREAM_CODEC`: main hand 0, feet 1, legs 2, chest 3, head 4, off hand 5,
+    body 6, saddle 7): minecraft-data's mapper names the ids in the enum's order in every version it has (1.21.2 to
+    26.3: a head piece's 4 reads `chest`), so `equipmentOverlays.ts` `equippableSlot` maps its names back (taking the
+    version's data as it is if it ever names 4 `head`);
+  - **a Nether portal closes the screen** each tick the player stands in one (`handlePortalTransitionEffect`) unless it
+    is allowed there (`isAllowedInPortal`: a screen that pauses — the Game Menu and every menu from it —, the chat, the
+    death and win screens): a container's (the inventory, a chest, the creative inventory: its menu closed with it), a
+    lectern, a sign being edited (its lines sent), the social interactions, a server dialog that does not pause or the
+    wait for its answer;
+  - **the game's camera** (`gameCamera.ts`): the camera's entity (`Minecraft.getCameraEntity`: the entity a spectator
+    looks through, else the player) at its eyes; in third person pulled back by `getMaxZoom` — the camera_distance
+    attribute (4) × the scale attribute, the larger of the player's and a living vehicle's, short of a block met by any
+    of 8 rays from 0.1 around the eyes (collision shapes: grass does not stop it) —, turned round in front view. The
+    camera's fluid (the fog) is tested there, the eyes' tests (water vision, the in-wall and underwater overlays) stay
+    at the eyes as in the game. The locator bar reads the same camera (8 rays now, the attribute and the scale), and,
+    with the world border's warning, the camera's entity: a spectated entity's distances, its own waypoint left out,
+    its nearness to the border;
+  - **the layers' order** (`cameraLayers.ts`): over the world and under the interface, in the game's order — the
+    elder guardian's appearance (a particle of the world), the block the eyes are in, the water, the fire, the item
+    activation (the screen effects, with the interface hidden too but the last), then the HUD's camera overlays.
+    Before, the fire and the totem were over the pumpkin, the portal and the frost. The fire is the game's
+    (`submitFire`): two 1×1 quads of the animated `fire_1`, mirrored, at 0.9 alpha, half a block before the camera,
+    0.24 to each side, 0.3 down and turned 10°, under the HUD's 70° projection (before: the top of `fire_0`/`fire_1`
+    in a band at the bottom). The section culling ignores the portal's and Nausea's warp as the game's does (its cull
+    frustum has no warp): unchanged;
+  - **one store of the player's effects** (`playerEffects.ts`): the HUD's icons, the inventory's list, the hearts
+    (poison, wither, regeneration, hunger: `hudBarsState.ts` read mineflayer's events into a set of its own), the fog,
+    the warp and the lightmap read the same effects, counted down and blended on one clock at the player's tick rate
+    (the HUD's countdown and the view's tracker were two copies of the same packets with two clocks). The duration is
+    counted down before the blend each tick, as `MobEffectInstance.tickClient`;
+  - **the totem's activation** is its 3D item model (the sprite extruded a pixel deep, the item's `fixed` display —
+    item/generated's turn of 180° —), lit by `Lighting.Entry.ITEMS_3D` with the game's `minecraft_mix_light`, under
+    the HUD's projection; **the elder guardian's appearance** is lit as the game's entities are (`entity_translucent`:
+    the level's two lights, which turn with the camera — the model is posed in its space —, both faces lit, the
+    texture's alpha under 0.1 cut out), its texture taken once loaded (the first curse of a page drew it without);
+    both in a WebGL context of their own while they last, the texture's colours as they are (no colour conversion);
+  - **the death screen's quirk**: Respawn in the quit confirmation asks for the respawn, then the game, the player still
+    dead until the server answers, opens a new death screen without a cause, its buttons waiting 20 ticks again
+    (`Gui.setScreen(null)` for a dead player).
+  Checked 2026-12-11 on a dev build against a scratch vanilla 26.3 server (the builds' cached jar) set over RCON, one
+  guest (fr-FR, SwiftShader; `check.mjs` kept in the package's scratch, runs 4 and 5 — the three before stopped at the
+  menu's button, the whitelist the 26.3 server turns on, the scratch pool built under the world's floor): a diamond
+  helmet with `camera_overlay` misc/powder_snow_outline and a stick with block/dirt in the main hand show the dirt
+  then the frost over it, a carved pumpkin its blur, one without its equippable nothing, an unknown texture the missing
+  one (16×16); in third person, eyes in the air and the pulled-back camera under water, the camera's fluid is water
+  (null in first person); a chest's screen closes, its menu with it, a second after stepping into a portal; a totem's
+  activation is drawn in its WebGL layer and let go after; the elder guardian's appearance in the world layer (the
+  packet emitted in the page); Respawn in the quit confirmation (the request held back 2.5 s by the check) shows a
+  death screen without its cause, Respawn inactive, closed by the respawn; spectating an armour stand by the border
+  (the player at the centre) gives a warning of 0.78, none once the stand is at the centre; the layers in the order
+  above; no page error, no request outside the site. The first join takes 2.1 KB more (brotli). Unit tests:
+  `src/mineflayer/playerEffects.test.ts` (the store's blends, countdown, a new player) and
+  `src/equipmentOverlays.test.ts` (the slot ids, the pumpkin's default and its removal).
+  Not done: the vignette is still drawn by the renderer's final pass, under the page's in-wall, water, fire and totem
+  layers (the game draws it with the HUD, over them: the in-wall overlay at a tenth of its brightness and the water at
+  0.1 hide the difference; moving it into the page would need a blend layer over the canvas and the renderer's pass
+  off); an item activation whose item is a block shows the totem; a glint on the activated item; a camera overlay of a
+  texture outside the resource packs, the `misc/` overlays and the atlases shows the missing texture; the third-person
+  camera drawn by the renderer keeps its own collision (a 0.25 sphere), the tests use the game's 8 rays; the
+  renderer's worn armour (`three/entity/armorLayers.ts` `armorAssetOf`) still reads minecraft-data's slot names as
+  they are (a custom equippable's armour model on the wrong slot) — the fix belongs in the data itself
+  (`tools/minecraft/minecraft-data.mjs`, every version from 1.21.2); the totem lit by `ITEMS_3D` faces the camera at
+  about half brightness (0.51 for the face toward it), as read in the game's classes, not compared with the game
+  running.
 - **Liquids and block tints** (`src-patches/0022-mesher-liquids-tints.patch`: both meshers — the JS one and the
   WebAssembly one's JS half — from one module each, the renderer's `src/mesher-shared/liquidGeometry.ts` and
   `blockColors.ts`, as vanilla 26.1 builds them, read from its own classes): water and lava have vanilla's corner
@@ -7018,7 +7942,7 @@ no account of the game's publisher — single player (a signed-in player's priva
     charges, the bamboo raft and chest raft, the chest of chest boats.
   - **Older models with the right texture**: the bogged (the stray's model, its overlay), the parched (the skeleton's),
     the illusioner (the vindicator's), the giant (the zombie's, six times as large); the mannequin is drawn as a player
-    (the default skin); each boat in its wood's texture.
+    (its profile's skin: "Players' skins"); each boat in its wood's texture.
   - **Without a model of parts**, as the game's renderers draw them: paintings (their size and image from the server's
     `painting_variant` registry, kept from its `registry_data` by the client's `src/entities.ts` and given with each
     painting by `appViewer.ts`, else the game's list; from 1.19 to 1.20.6 an index into the game's built-in registry, in
@@ -7052,9 +7976,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   paintings and custom minecart blocks of 1.19–1.21.4 (checked in Node), the creaking's eyes once active, the ghast's
   ropes, the multi-threaded renderer (its worker bundle is built from the same sources). Not done: items held by the
   game's models (the copper golem's), the bogged's mushrooms and the parched's outer layer (their older models),
-  the animations the server starts by an event (the breeze's shot, the
-  armadillo rolling up, the creaking's attack), the mannequin's skin from its profile; paintings keep a 0.5 × 0.5 hit
-  box. The newest mobs are targeted and hit as the game's ("Targeting and reach").
+  the animations the server starts by an event — since done: "What mobs wear" (the copper golem's item, the bogged and
+  the parched) and "Keyframe animations"; paintings keep a 0.5 × 0.5 hit box. The newest mobs are targeted and hit as
+  the game's ("Targeting and reach").
 - **Mob variants, babies and their cues** (`src-patches/0040-mob-variants.patch`, 2026-12-11): every cat, wolf, cow,
   sheep, villager, horse or llama looked the same, babies were the adults at half size, no eye glowed in the dark.
   Now, as the game's renderers draw them (their classes read with `javap` in 26.3's client, which is not obfuscated):
@@ -7199,6 +8123,67 @@ no account of the game's publisher — single player (a signed-in player's priva
     the eye heights not in the tethers' table (0.85 × the height), the below-name number format (1.20.3+) and
     `translate` parts in a prefix (the renderer's text drawing has no translations), the leash of a happy ghast's
     harness held taut, the rod's line while the hand swings.
+- **Leads and beams where the game attaches them** (`src-patches/0097-leads-and-beams.patch`, 2026-12-11; the renderer's
+  `three/entity/tetherPoints.ts`, `entityTethers.ts` and its hook in `entities.ts`; the client's `src/entities.ts` and
+  `src/mineflayer/entityPrediction.ts`; mineflayer-mouse's `getEntityScale`; `tools/minecraft/entity-models.mjs` and
+  `DumpModelLayers.java --dimensions`). The Entity details' leads, lines and beams, attached by the 26.3 client's own
+  code (`javap`: `Leashable`, `EntityRenderer.extractRenderState`, `LeashFeatureRenderer`,
+  `Player`/`AbstractVillager`/`LeashFenceKnotEntity.getRopeHoldPosition`, `FishingHookRenderer`, `GuardianRenderer`,
+  `EndCrystalRenderer`, `EnderDragonRenderer`):
+  - **Eye heights** from the game's own table: `entity-models.mjs` reads the registries' sizes from the client jar
+    (`EntityType.getDimensions`, the sizes an entity class defines for itself — `BABY_DIMENSIONS`, a sitting camel's, a
+    digging sniffer's, a small or marker armour stand's —, `LivingEntity`'s sleeping size, `Avatar.POSES`) into
+    `vanillaModels.json`'s `entityDimensions` (5.5 kB, 1.4 kB brotli; the first join's bundle +2.5 kB brotli with the
+    code). An entity's eye height is that size's, scaled as its box is (`entityDimensions.ts`: babies, poses, the scale
+    attribute, a slime's size): a zombie's 1.74, a villager's 1.62, a rabbit's 0.59, a crouching player's 1.27 (the
+    table had 1.62, 0.85 × the height elsewhere).
+  - **Leads**: the leashed entity's own `getLeashOffset` (a pig's, a wolf's, a rabbit's or a strider's at 0.6 of the
+    eyes; a llama's 0.75 of them half its width ahead; a boat's or a raft's at 0.88 of its height, 0.64 of its width
+    ahead; the golems', a bee's, a fox's, an allay's, an ocelot's, a parrot's; a camel's from its body, standing or
+    sitting; a happy ghast's at its feet), turned by its body's yaw; the holder's `getRopeHoldPosition` (a player's main
+    hand by its pose — standing, crouching, swimming, flying with an elytra or a riptide —, a fence knot's centre — the
+    client keeps the spawn packet's block corner: half a block off —, a villager's or a wandering trader's hands, else
+    0.7 of the eyes); **quad leads**: a horse, a donkey, a mule, a camel, a sniffer or a boat held by a happy ghast
+    hangs from four taut leads, its four corners (`getQuadLeashOffsets`) to the ghast's (`getQuadLeashHolderOffsets`);
+    the light of both ends' eye blocks, whole levels between (a burning entity's block light 15).
+  - **Fishing lines**: a player's hand by its pose and scale (its crouching eyes, the arm by the rod's hand: the other
+    one when the main hand holds something else, or nothing); in first person from the tip of the rod as the client
+    draws it, its swing with it (`FishingHookRenderer`'s near-plane point and swing turn when the rod is not drawn).
+    One's own box, which leads and lines start from, is its pose's at once times its scale, as the game's (the camera's
+    eye height only eases toward it): the client puts the scale on the player's entity for the renderer.
+  - **The scale attribute** is read (mineflayer-mouse's `getEntityScale`, the client's one reader: a player's camera eye
+    height and reach, every entity's box, the leads): under the packet's key `generic.scale` too, which servers send and
+    which the client's data names right on 26.1 and 26.3 (its rebuilt attribute key mapper, `makeOptimizedMcData.mjs`);
+    it read only `minecraft:scale` or `scale`, so a scaled mob's box, a scaled player's camera eye and reach stayed at
+    the normal size (the movement physics already read it: the player's own box was scaled).
+  - **Beams**: a guardian's to the middle of the target's box as it is now (a crouching player's lower); the dragon's
+    healing beam 2 above the dragon and the crystal, to the crystal's glass at its own bob (`submitCrystalBeams`, as the
+    crystal's own beam), on each entity's own clock (`entityNow`, `0095-tick-freeze-and-pause.patch`: the bob and the
+    beam's scroll stop while the game is paused or the level frozen, the glass and the beam's end together). The tethers
+    free their materials and textures with them.
+  - **Hovering happy ghasts and what a lead holds** are no longer predicted by the client (mineflayer's entity physics,
+    `src/mineflayer/entityPrediction.ts`, moved there from `src/entities.ts`): a happy ghast was drawn fallen to the
+    ground, its leads with it, and a boat it lifts sank. The prediction of what the server steers, and the fall of what
+    never falls, are dropped on every event that makes them again (`syncEntity`'s: equipment, effects and crouching too
+    — a harnessed ghast's harness comes after its spawn and data), and from the bot's start (`inject_allowed`, after the
+    plugins): registered when the world had loaded, an entity there at the join (a hovering happy ghast, a text display,
+    an end crystal) had already fallen, for good.
+  - Found, not changed here: 26.3's rotation-only entity packet (`ClientboundMoveEntityPacket.Rot`) writes onGround
+    before the yaw and pitch (26.1.2 and 26.2 after them); the vendored 26.3 `protocol.json` has the old order, so a mob
+    turning without moving reads as yaw 0 and its yaw as its pitch. `minecraft-data.mjs` has the fix
+    (`entity-look-on-ground`), not yet in the lock's `fixes`: it needs the data rebuilt.
+  - Checked (2026-12-11) in a browser (SwiftShader) through the slot guard, dev server on 8439 and a scratch vanilla
+    26.3 server (flat world, RCON), each lead's ends read from the drawn geometry and compared with the game's formulas
+    on the server's positions: a horse and a llama on the player's lead (to its right hand, 0.8 up, 0.07 ahead), a boat
+    on a fence knot (its centre, 0.2 up), a happy ghast holding a boat and a horse (eight taut leads, corner to corner —
+    on the client's positions and yaws: the server turned the horse to the ghast's yaw, the misread rotation packet
+    above did not bring it; the ghast and the boat where the server has them), a fishing line in first person through a
+    swing and in third person (eyes + (0.35, -0.45, 0.8)), a guardian attacking the player (its server's
+    `attack_target`), the dragon's beam from a crystal: 22 checks of 22, every end within 0.01 block, no page error, no
+    outside request. In first person the line follows the rod as last drawn: a frame late (the hand is drawn after the
+    world). After the review's fixes, a second check (4 of 4, no page error, no outside request): a harnessed happy
+    ghast there before the join and one given its harness while seen both hover where the server has them (they were
+    drawn 6 blocks down), and at scale 2 the player's camera eye is 3.24 and a horse's lead ends at its hand 2.6 up.
 - **Animations and poses** (`src-patches/0052-animations-poses.patch`, 2026-12-11). The renderer's mobs were stiff
   (two or four legs swinging, heads never turning, a killed mob gone at once) and players only walked, crouched and
   swung. Now they move as the game's models' `setupAnim` and its renderers' `setupRotations` move them, read in the
@@ -7262,6 +8247,76 @@ no account of the game's publisher — single player (a signed-in player's priva
     illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking, foxes,
     pandas and polar bears' own poses, hoglins' and ravagers' attacks, the dragon; the overlay also reddens held items
     and armour, which the game draws without it.
+- **Keyframe animations** (`src-patches/0088-keyframe-animations.patch`, 2026-12-11: the renderer's
+  `keyframeAnimations.ts`, `vanillaModel.ts`, `vanillaEntities.ts`, `mobModels.ts`, `mobLook.ts`, `entities.ts`; the
+  client's `src/keyframeAnimations.ts`; a change of minecraft-protocol). The game animates its newer mobs with keyframe
+  definitions (`AnimationDefinition`, `net.minecraft.client.animation.definitions`) played by `AnimationState`s its
+  client entity starts and stops — from its entity events (`handleEntityEvent`), its synched data
+  (`onSyncedDataUpdated`: a pose, a state) and its client tick —; only their walks were played, and the warden, frog,
+  sniffer, bat and rabbit were the renderer's own stiff models. Now, read from 26.3's client:
+  - **Every keyframe animation of the client** (74 in 26.3, every field of every class of the package) is written by
+    `entity-models.mjs` (`DumpModelLayers.java --animations`) into `generated/vanillaAnimations.json` (145 KB, 16 KB in
+    brotli), pinned by its SHA-256 in `lock.json` `client.entityModels.animations` beside the models', made with them by
+    `lib.sh` `mc_entity_models`. It is a chunk of its own (`import()`, `rsbuildSharedConfig.ts` puts the generated file
+    in the renderer's `./vanillaAnimations.json`), asked for once the world shows (the client's
+    `src/keyframeAnimations.ts`: `loadVanillaAnimations` at `gameLoaded`), not with a join's first downloads: the walks
+    that were in `vanillaModels.json` moved there too, so the first download carries less data than before
+    (`vanillaModels.json` 13.4 KB in brotli before, 10.0 KB now with five more models). With this package's code (the
+    renderer's, the client's, the protocol's) the first download's scripts are 0.4 KB larger in brotli over 2.83 MB
+    (index −2.9 KB, the vendor chunk +3.3 KB: about 5 ms at 85 KB/s), against release r6. Until the animations are there
+    (well under a second after the world shows), a model stands in its parts' rest pose. The tool checks what it writes
+    against the game itself: each animation played by the game's own `KeyframeAnimation` (`--sample-animations`, on
+    parts of the bones' names) at 12 times through and past its length, and by the renderer's code on the written data:
+    53,784 numbers, the largest difference 0.0005 (the data's rounding to a ten-thousandth). It found that the game's
+    part lookup gives `root` to the model's root (`ModelPart.createPartLookup`), not to a part of that name: the camel's
+    walk bob and the baby axolotl's play-dead turn now move the whole model, as in the game.
+  - **Each mob's client logic** (`keyframeAnimations.ts` `EntityAnimations`: the game's `AnimationState` — started at a
+    tick, stopped, `startIfStopped`, `animateWhen`, `fastForward` — and the fields its entity keeps; run by
+    `VanillaEntity` with the entity's own ticks, counted from when it appeared, its ticks caught up — at most 200 —
+    before each event, metadata change and frame): the **warden** (emerging, digging, roaring and sniffing from its
+    pose, its attack ending a roar (event 4), its sonic boom (62), its tendrils quivering (61) and its heart beating
+    faster with its `client_anger_level`, its idle sway and walk; `WardenRenderer`'s glowing layers — bioluminescent,
+    the two pulsating spots, the tendrils, the heart — drawn at full brightness with their alpha functions, a layer kind
+    of their own), the **frog** (long jump, croak — its throat drawn only then —, tongue from its pose; its swim and its
+    idle in water: the client tells whether it is in water, `inWater`; its variant's texture, "Mob variants"), the
+    **sniffer** and its baby (happy, scenting, sniffing, digging, rising from its state; its search walk), the **bat**
+    (flying, or hanging and turning its head), the **rabbit** — the adult now the game's model too, in the game's
+    textures — and its baby (a hop at each jump, event 1; its head tilt every 9 to 11 s, unless it has no AI), the
+    **camel**, the camel husk and the baby (sitting down, sat, standing up from `last_pose_change_tick` against the
+    world's game time — the client gives the time with its metadata, `gameTime`: the server's last time and the ticks
+    since —, its idle twitch every 4 to 6 s, its dash, its head thrown up by a dash's cooldown), the **breeze**
+    (shooting, inhaling, sliding and sliding back, its long jump, its idle restarted at each pose), the **armadillo**
+    and its baby (rolling up and out, peeking — event 64 —, hidden in its shell by its state and the ticks in it, as
+    `shouldHideInShell`), the **creaking** (its attack, event 4; hit while its heart protects it, event 66; its death
+    while torn down with its heart), the **copper golem** (its head spin every 10 to 12 s, its four chest interactions
+    from its state, its walk and arms with an item; none without its AI), the **baby axolotl** (one state at a time:
+    playing dead, swimming, walking, idle in or out of water, on the ground or not — the client tells whether it is in
+    water, its on-ground flag is the move's —; its model plays its walk under water by its walk's state, as the game's
+    does; the adult's animations are code, not keyframes). The client forwards the entity events these play
+    (`src/keyframeAnimations.ts`: 1, 61, 62, 64, 66; 4 was already, `entityPoseEvents.ts`).
+  - **minecraft-protocol read a VarLong as a VarInt** (32 bits): a negative long — 10 bytes — came as a few units, so a
+    camel sitting since game time 22905 (`last_pose_change_tick` -22905) came as -6 and was drawn as sat for ages, never
+    sitting down. Its patch now reads and writes the 64 bits (a number while it is a safe integer, else a bigint): the
+    entity metadata's longs of every version, 26.x's clock updates.
+  - **Checked** 2026-12-11: the tool's check above; in Node, each mob's entity fed the metadata and events the server
+    sends (`offline/probe.ts` of the package's scratch folder: the states started and the parts posed as the game's at
+    chosen ticks); with the client's minecraft-protocol on a scratch vanilla 26.3 server, a camel summoned sitting (its
+    `last_pose_change_tick` read right after the fix) and an angered warden (its sniff, then attacks every 0.9 s, event
+    4, and its tendrils, 61); in headless Chromium on that server (one run): the animations' chunk asked for as the
+    world showed, the eight mobs drawn with the game's models (the warden's glowing layers, a warm frog, a
+    white-splotched rabbit), a camel summoned sitting since long ago sat, an armadillo hurt rolling up then peeking, a
+    warden summoned with data (no dig cooldown, as the game) digging down, a breeze inhaling, jumping and shooting, a
+    frog croaking and eating a slime with its tongue, a rabbit hopping and tilting its head, a bat flying, a copper
+    golem's head spin; no page error, no outside request; with 20 animated mobs (breezes, camels, wardens, frogs, bats)
+    the models' animation took 1.8 ms a frame in SwiftShader on the shared server (0.09 ms a mob). Not seen in a
+    browser: a camel sitting down and standing up (the run came before the VarLong fix; checked in Node), the warden's
+    emerge, roar, attack and sonic boom (its roar comes with an anger the check did not build; its pose and events
+    checked in Node), the sniffer's states, the creaking's, a resting bat, the copper golem's chest interactions, the
+    baby axolotl (built after the run; checked in Node), Space Squid and 26.1. Not done: the warden's heartbeat sound
+    (the game's client plays it itself), its digging and emerging particles and the breeze's ground and jump-trail
+    particles, items held by the copper golem and the block on its antenna, the adult axolotl (its own code animations),
+    a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
+    as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image
@@ -7342,7 +8397,91 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`textures/gui/signs`, `hanging_signs`: the chains of a hanging sign's are not drawn), the world's sign changing while
   it is typed (it changes when the server answers), Mojangles' few glyphs wider than the game's (f, k, l, space: a full
   line looks a little wider; what fits is the game's), a sign texture already drawn keeping its language when the player
-  switches it.
+  switches it. (All but Mojangles' glyphs done since: "Banners, shields and signs completed", below.)
+- **Banners, shields and signs completed** (`src-patches/0092-banners-shields-signs.patch`: the client's
+  `src/bannerItems.ts` (and its test), `src/blockEntities.ts`, `src/react/SignEditor.tsx`, `SignEditorProvider.tsx`,
+  hooks in `src/mineflayer/itemModelContext.ts` and `src/react/inventory/sharedConnectorSetup.ts`, the editor's pictures
+  copied by `rsbuild.config.ts`; its minecraft-renderer change — `three/bannerItems.ts`, `three/signEffects.ts`,
+  `bannerRenderer.ts`, `blockEntityAnimations.ts` (and its test), `mesher-shared/blockEntityParts.ts`,
+  `signTextureCache.ts`, `sign-renderer/`, `chunkMeshManager.ts`, `appShared.ts`, `specialItems.ts`, three calls in
+  `worldRendererThree.ts` —; read in the 26.3 client jar: BannerRenderer and BannerFlagModel, ShieldSpecialRenderer,
+  `Lighting` and `shaders/include/light.glsl`, AbstractSignRenderer, SignEditScreen and HangingSignEditScreen,
+  GuiBannerResultRenderer).
+  - *Patterned banners and shields as items* (BannerSpecialRenderer, ShieldSpecialRenderer →
+    BannerRenderer.submitPatterns): in the hand (first and third person), on the ground, in item frames and shelves,
+    worn on a head (a pillager captain's ominous banner), with the stack's `banner_patterns` (a registry id — the
+    server's `banner_pattern` registry, else the game's order: the item model context's `bannerPatternAsset` — or an
+    inline pattern) and a shield's `base_color` (a dye's name since 26.3, its id in 1.21.4), or before 1.20.5 its
+    `BlockEntityTag` (`Patterns`, `Base`). The model is the one a plain item has (the block's banner_0 turned as
+    rotation 0; the shield's plate and handle) on one texture of its own: the game's `entity/banner/banner_base` or
+    `entity/shield/shield_base`, the base layer tinted by the base colour, each pattern's mask
+    (`textures/entity/banner|shield/<pattern>.png`, the release's) tinted by its dye, at most 16 — composed once for
+    every stack that looks the same, released with the last one (reference counted). A plain banner keeps its block
+    model and a shield without patterns nor base colour its no-pattern texture, as in the game. The ominous banner is a
+    white banner with its eight layers (`Raid.getOminousBannerInstance`), drawn so.
+  - *Their inventory icons*: the same model and texture under the model's gui display transform (item/template_banner,
+    item/shield), orthographic, at the slot's resolution as the game draws a 3D item there (16 pixels × the GUI scale ×
+    the device's pixel ratio, at most 128; one icon per look and size), its faces
+    shaded by the GUI's flat item lighting (gui_light front: `ITEMS_FLAT`, min(1, 0.6 × both lights + 0.4)); until it is
+    drawn (its textures loading) the plain icon shows and the slot asks again at the next tick.
+  - *Banners sway* (BannerRenderer: each flag turned about its top edge by (−0.0125 + 0.01 cos(2π t)) π, t =
+    (floorMod(x·7 + y·9 + z·13 + gameTime, 100) + partial tick) / 100: between −0.45° and −4.05°, its bottom out from
+    the pole or wall, neighbours out of phase): the cloth of the block's model is meshed with the animated parts
+    (`blockEntityParts.ts` kind `banner`: its pivot on the pole's axis 88/3 pixels up, a pixel off the wall for a wall
+    banner; a standing banner's 22.5° element turns applied to its pivot and axis) and turned every frame, after the
+    frame's culling and only in the sections drawn (a flag out of view or too far is left as it was and catches up when
+    it shows), one upload range a section, the patterns' planes in a `flag` group turned with it; the level's game time
+    counted on by the local ticks as ClientLevel.tickTime does, set again from the app's (`bot.time.age`, the item model
+    context's `gameTime`) when the server's time update — every 20 ticks — brings a new value more than 2 ticks off the
+    count. Not counted as a moving part for the sun shadows (they are not drawn again for flags that never stop).
+  - *Backs*: a wall banner's patterns on its back too, and a wall sign's back text (against the wall, seen through
+    glass), as the game draws both sides of every flag and sign.
+  - *Sign text*: obfuscated text as random glyphs of the same width (FontSet#getRandomGlyph: the default font's Latin
+    glyphs by advance, spaces kept), its texture drawn again 20 times a second while a sign using it is within 32 blocks
+    (the game draws it every frame; a sign texture is ~650 KB to upload); glow ink's outline only within 16 blocks of
+    the camera entity — the player, or the entity spectated: its position (the feet, the camera's eye height below its
+    point) to the sign block's centre —, or for black text, or through a spyglass in first person
+    (AbstractSignRenderer.isOutlineVisible) — a side with both textures
+    shows the one that applies; every sign drawn again when the player's language changes (`textComponentsChanged`, the
+    texture cache keyed by it).
+  - *The editor*: the game's pictures `textures/gui/signs/<wood>.png` (24 × 26 at 3.9, a wall sign's 12 rows) and
+    `textures/gui/hanging_signs/<wood>.png` (16 × 16 at 4.5, with its chains), mc-assets' copies (the same bytes as the
+    26.3 jar's), copied into the release (`app/textures/gui/`, fetched when the editor opens); poplar among the woods;
+    what is typed shown on the sign at once (SignEditScreen#setMessage sets the block entity's text: here the side's
+    lines in the client's world, a line as it was when the screen opened keeping its component, the section drawn again;
+    the server's update replaces it).
+  - *The loom's result*: left as the flat composite — the game draws the 3D flag's front facing the screen under
+    `ITEMS_FLAT`, whose shade for a face toward the viewer is min(1, 0.6 × (0.960 + 0.097) + 0.4) = 1: full bright, the
+    same pixels.
+  Checked 2026-12-11 (two headless runs, the client's 26.3 path, a scratch vanilla 26.3 server: flat world, RCON): five
+  standing banners and a wall banner swaying (the six cloths in the animated parts, the patterns' planes turned with
+  them, the angles between −0.5° and −4.0° and moving: neighbours −3.75°, −4.03°, −3.97°, −3.58°, −2.94°, 1.25 s later
+  −3.75°, −3.19°, −2.44°, −1.66°, −0.99°); a wall banner's and a wall sign's backs seen through glass; a black banner
+  with a skull and the ominous banner in item frames, an armour stand holding a patterned banner and a yellow shield
+  with a red cross and wearing the ominous banner; the patterned banner in the main hand and the shield in the off hand
+  in first person, and their icons in the hotbar and the survival inventory (ominous banner, skull banner, cross shield,
+  blue shield; the plain shield and banner as before); a sign with obfuscated and bold lines (other glyphs each draw,
+  the server keeping its styled lines after the editor closed with Escape), a red glow-inked sign outlined 3 blocks away
+  and not 22 blocks away; a translated sign drawn again when the language went from French to English; the hanging
+  sign's editor with its chains, "Salut" typed shown on the world's sign before Done and held by the server after it;
+  the standing sign's editor (its post) and the wall sign's (the board alone). No request outside the site, no error but
+  an older one (`textures/1.16.4/entity/horse/horse_zombie.png`, a zombie horse). After the review, two more runs (the
+  same setup): the sway's game time read every frame for 3 s — never going back, 20 ticks a second, 24.61 ticks over
+  1231 ms while the server's time came in steps of 20 (ages 1359, 1379, 1399, 1419), where it had moved in 20-tick
+  jumps with a 3-tick sawtooth between them; the banners' section out of view (the player two sections away, facing
+  away) left unswayed with no upload range queued, swayed again as soon as the player turned to it; the red glow-inked
+  sign outlined with the player's feet 15.975 blocks level from its centre (the eyes would be past 16) and not at 16.05;
+  the patterned icons 32 × 32 pixels in 32-pixel slots at GUI scale 2 (1280 × 720) and 48 × 48 in 48-pixel slots at
+  GUI scale 3 (a 1920 × 1080 window: 1280 × 720 allows 2 at most), sharp. The renderer's test
+  (`three/blockEntityAnimations.test.ts`) keeps the sway's time steady between the server's updates and a section not
+  drawn untouched.
+  Not done: a torch put beside a sign in a closed box at night was not seen lighting it — nor the blocks around it, nor
+  the renderer's light cache (block light 0 for 25 s): the light update did not reach the client in that run, so the
+  signs' and banners' relight is unverified (their light is the mesher's, sent with every remesh of their section, a
+  light update's too: they are lit with their blocks); player heads still take no block light (an entity material lit by
+  the scene's lights); the creative inventory's and recipe lists' ominous banner
+  (`enrichItemStackLazily`, resolved once) shows the plain icon the first time; Space Squid (single player) and the 26.1
+  private worlds were not run (the same code; their pattern registry the login packet's or the server's).
 - **Block entities that move, and the other players' cracks** (`src-patches/0071-block-entity-animations.patch`,
   2026-12-11: the client's `src/blockEntityEvents.ts`, two lines in `src/appViewer.ts` and
   `src/mineflayer/plugins/mouse.ts`; its minecraft-renderer change — `mesher-shared/blockEntityParts.ts`,
@@ -7465,30 +8604,131 @@ no account of the game's publisher — single player (a signed-in player's priva
     sizes. A framed map at rotation 1 is drawn, but the new map was still blank: its turn was compared in the code only
     (the same +Z sense). Not seen: the riptide spin, the brush, bundles, goat horns and spears, glints on special items,
     single player (Space Squid 1.21.4), the multi-threaded renderer.
-  - **Not done:** patterns on shields and banner items, and a player head's own skin on the item (the default skin);
-    the vanilla spears' use pose (the server sends a stack's components only where they differ from its item's: no
-    `kinetic_weapon` for a plain spear); mobs' held items (their bedrock models keep the renderer's own placement, a
-    special item flat); horses' armour and saddles and wolves' armour on the renderer's horse and wolf models, a
-    strider's saddle (pigs' and camels' saddles, the happy ghast's harness and llamas' carpets are drawn: "Entity
-    models", "Mob variants"); the legacy hand renderer.
+  - **Not done:** patterns on shields and banner items; the vanilla spears' use pose (without the `kinetic_weapon` the
+    server never sends); mobs' held items (their bedrock models keep the renderer's own placement, a special item flat);
+    horses' armour and saddles and wolves' armour on the renderer's horse and wolf models, a strider's saddle (pigs' and
+    camels' saddles, the happy ghast's harness and llamas' carpets are drawn: "Entity models", "Mob variants"); the
+    legacy hand renderer. All but the legacy hand renderer done since: the patterns in "Banners, shields and signs
+    completed", the spears in "Spears and the 26.x weapon components", mobs' held items and mounts' armour and saddles
+    in "What mobs wear" below; a player head item has its profile's skin since `0081-outside-requests-hardening.patch`
+    ("Players' skins").
+- **What mobs wear** as the game draws it (`src-patches/0089-mob-equipment-layers.patch`, 2026-12-11:
+  minecraft-renderer's `three/entity/mobEquipment.ts`, `mountModels.ts`, `humanoidLayers.ts`, hooks in `entities.ts`,
+  `mobLook.ts`, `mobModels.ts`, `vanillaEntities.ts`, `vanillaModel.ts`, `armorLayers.ts`, `entityInvisibility.ts`; the
+  game's models of `tools/minecraft/entity-models.mjs`, its output's digest in `lock.json`; read in the 26.3 client jar
+  with `javap`: EquipmentLayerRenderer, SimpleEquipmentLayer, WolfArmorLayer and Crackiness, LlamaDecorLayer, WingsLayer
+  and ElytraModel, ItemInHandLayer, CustomHeadLayer, the horse, donkey, llama, wolf, strider, nautilus, copper golem,
+  bogged and parched renderers and models, AbstractHorse.tick, the jar's `equipment/*.json`):
+  - **Mounts on the game's models.** Horses, donkeys, mules, skeleton and zombie horses, llamas and trader llamas,
+    wolves and striders are drawn with the game's own models (the renderer's older OBJ horse, llama and wolf and its
+    Bedrock strider are no longer used; the donkey's and mule's OBJ textures, looked up under a version folder the
+    release lacks, 404ed), each moved as its model's `setupAnim`: AbstractEquineModel with the horse's client animations
+    of AbstractHorse.tick (eating, flag 16; rearing, flag 32; the mouth, flag 64; the tail's swish), a donkey's and a
+    mule's chests while carried, LlamaModel (its chests), WolfModel (its tail by anger and health, sitting, its head
+    tilted while it begs), StriderModel (its body turned with its head unless ridden, its bristles waving). Their coats,
+    markings, variants and collars are "Mob variants"' textures.
+  - **Equipment layers** (SimpleEquipmentLayer, EquipmentLayerRenderer): each a layer of the mob's model — its parts
+    move with the body's —, hidden until its item's texture is on: a horse's body armour (HORSE_BODY on the horse
+    model, UNDEAD_HORSE_ARMOR on skeleton and zombie horses: leather dyed — undyed `0xA06540` — under its overlay,
+    copper, iron, gold, diamond, netherite) and every equine's saddle, its reins shown only while ridden
+    (EquineSaddleModel); a wolf's armour (the armadillo scute, its overlay only once dyed, its cracks by the durability
+    left: below 0.95, 0.69, 0.32 — Crackiness.WOLF_ARMOR); a llama's carpet or a trader llama's blanket on its decor
+    layer, a baby's on its own (it was composed into the adult's OBJ texture); a strider's saddle; a nautilus' and a
+    zombie nautilus' armour and saddle. The item's asset is its `equippable` component's when the stack has one, else
+    the vanilla item's by its name (a server sends only the components that differ from the item's); the glint over
+    the layer when the item has one; adults only where the game has no baby model for the layer. From older versions:
+    a saddle from the metadata (a strider's `saddle`, a horse's flag 4, before 1.21.5), a horse's armour from its
+    chest slot and a llama's carpet from its `swag` dye (before 1.20.5).
+  - **Held items of the renderer's own humanoid models** (ItemInHandLayer): zombies, husks, drowned, skeletons, strays,
+    wither skeletons, zombified piglins, piglin brutes and armour stands (Bedrock models: the game's right arm is the
+    bone named left), piglins, zombie villagers and pillagers (OBJ models), a vindicator only while aggressive: from the
+    game's arm part — found from its pivot, moved as the mob's animations move the bone or mesh — turned −90° about X
+    and 180° about Y, (±1, 2, −10) px along, then the item model's own third-person display (a special model in 3D: the
+    shield, the trident, banners…), the main hand's item in the main arm (left-handed: Mob flag 2). The babies on the
+    game's models hold theirs by the same display, at the baby's (0, 1, −4.5); the copper golem in its arm
+    (CopperGolemModel.translateToHand: turned a quarter outward while idle, 0.55 of its size while carrying).
+  - **Wings** (WingsLayer): a player's elytra is its skin model's wings in the elytra's texture, or in its owner's cape
+    while the cape is shown, with the glint, the cape hidden meanwhile (the elytra's texture was put on the cape, both
+    drawn); zombies, skeletons, piglins and their kin and armour stands wear one too: ElytraModel (a baby's at half
+    size) at the model's root, 2 px behind, at rest, with the glint, moved each frame as the model moves from where it
+    was made (`poseWings`: in the body's pose stack, as WingsLayer draws — the death fall, sleep, Dinnerbone's and
+    Grumm's flip, the shaking turn the wings with the body).
+  - **Heads and armour of babies and invisible mobs**: a head or a block worn by a baby on the game's model is on its
+    head part (CustomHeadLayer: a skull 1.1875 times its size, a carved pumpkin at 0.625 of a block — larger than a
+    baby's 6-pixel head, as in the game); a baby's armour takes its `equippable` asset and the glint (no trim:
+    EquipmentLayerRenderer draws none on HUMANOID_BABY); an invisible mob's equipment layers, armour, held items and
+    worn head stay drawn (its baby armour, its babies' items and heads were hidden with the body). The worn armour also
+    follows the OBJ models' parts (a piglin's, a zombie villager's limbs).
+  - **The bogged and the parched** on their own models: the bogged's mushrooms (gone once sheared:
+    BoggedModel.setupAnim, metadata `sheared`) and its clothes (SkeletonClothingLayer), the parched's own clothes (its
+    model), each with its armour model set, HumanoidModel.setupAnim from its own parts' rest (the parched's arms are
+    wider apart), its bow aimed while aggressive and its arms out without one, its held items, a worn head and wings.
+  - **Size**: the game's models file grows from 141.6 to 181.1 KB (16.1 to 18.5 KB gzipped; in r7, with the keyframe
+    animations moved to a file of their own and the entity sizes added, 150.5 KB, 16.3 KB gzipped); the page's
+    JavaScript by 6 KB brotli (+0.07 s at 85 KB/s), the multi-threaded renderer's worker by 5 KB; nothing else on the
+    first join — the equipment textures are fetched when a mob wearing them is drawn. A first join measured on a slow
+    link (2026-12-11: two cold browser contexts started together, each throttled as `check.mjs --net 85` does — 85 KB/s,
+    100 ms —, both joining FC2M2 from the title screen; r6 from orthros.service, this build from a dev server): r6 title
+    screen 41.5 s, world shown 73.6 s, 4475 KB over HTTP; this build 40.1 s, 70.0 s, 4449 KB — no difference beyond the
+    run's noise (one run each).
+  - **Checked** 2026-12-11 against a scratch vanilla 26.3 server (Mojang's, offline, flat, mobs summoned by RCON with
+    `NoAI`) in headless Chromium through the slot guard, the client's 26.3 path, no page error, no request outside the
+    page's origin, no texture missing: horses in enchanted diamond armour and saddle and in blue-dyed leather armour, a
+    saddled donkey and mule with chests, a zombie horse in iron armour, a saddled skeleton horse, a llama in a red
+    carpet with chests, a trader llama's blanket, a baby llama's blue carpet, a sitting wolf in red-dyed cracked armour,
+    an ashen wolf in undyed armour, a saddled strider, a nautilus in gold armour with a saddle, the copper golem's poppy
+    (in its arm: its orientation not compared with the game), a zombie with an elytra (with its glint), an iron sword
+    and a 3D shield, an armour stand posed with an elytra, a sword and a torch, a baby zombie wearing a carved pumpkin
+    and an enchanted chestplate holding a golden sword, invisible zombies (an adult's diamond helmet, leggings and boots
+    and its axe; a baby's creeper head, gold chestplate and iron boots), a piglin with a crossbow in gold armour, a
+    zombified piglin and a piglin brute with golden weapons, a drowned's 3D trident, a skeleton's, the bogged's and a
+    parched's items and armour, the bogged's mushrooms, a pillager's crossbow, a wither skeleton's sword and skull; the
+    player's own elytra with its glint in third person, the horse's reins shown once ridden; after the review (same
+    setup): a sheared bogged without its mushrooms beside an unsheared one with them, a Dinnerbone zombie's wings upside
+    down with it, a killed zombie's wings tilting with its body through the death fall (their up axis the body's at each
+    sample). One unit test (`src/mobEquipmentLayers.test.ts`: assets, dyes, cracks, older versions' slots).
+  - **Not done**: pigs' and camels' saddles keep their own layers (an invisible saddled pig's saddle is hidden, a 1.21.4
+    pig's metadata saddle not drawn); the piglins wear the humanoid armour model (the game's piglin set is wider);
+    head items on the OBJ models' heads (villagers, illagers — a raid captain's banner —, witches); the vex's, allay's,
+    fox's, witch's, panda's, dolphin's and villager's held items keep the renderer's own placement or are not drawn, an
+    evoker's and illusioner's while casting too; the bogged and the parched lose the attack swing (entity animation 0
+    moves the renderer's own rigs); a wolf shaking off water, a horse's legs slowed in water; the copper golem's
+    antenna block (BlockDecorationLayer). Not seen in a browser: the 26.1 and older versions' paths, a player's cape
+    on its elytra, the multi-threaded renderer.
 - **Players' skins** as the game draws them (`src-patches/0023-player-skins.patch`, with its minecraft-renderer change):
   a profile without a skin of its own — everyone on an offline-mode server such as FC2M2 — gets the game's default skin
   of its UUID (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of
   the client's assets, bundled — `defaultSkinForUuid` in the renderer's `lib/utils/skins.ts`), slim arms included, for
   the other players, the player's own model in third person, their first-person arm (with its sleeve) and the
-  inventory's preview; player heads (block or worn) show their profile's skin patch, else the default skin of their
-  UUID, else Steve. Nothing is asked of the game's texture server: a `textures.minecraft.net` URL is loaded only through
-  the config's `skinTexturesProxy`, which Orthros leaves empty (`clientConfig`), so such a texture shows as its
-  profile's default skin, as the game does while it cannot download it (a server-side cache of those textures would need
-  one fetch per texture from Orthros' server: not done without the owner's agreement). Nor of any other site: a skin,
-  cape or head texture is loaded only from the page's own site, an image the client holds (`data:`, `blob:`) or that
-  proxy (`isLoadableTextureUrl`, checked again by the texture loader) — the URL a server or a plugin puts in a profile
-  is never fetched from elsewhere, and the profile shows its default skin instead. The game's Skin Customization screen
-  is a section of the settings' Content tab (Skin Customization, the game's English as the rest of the settings: Cape,
-  Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information at login and at each change,
-  applied to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the
-  other players' come from their entity data (`player_mode_customisation`, `player_main_hand`: hidden layers, the held
-  item and the swing on the main hand's side).
+  inventory's preview; player heads — placed, worn, and as items in hand, on the ground and in frames (the skull model
+  with the stack's skin: `withHeadSkin` in the renderer's `lib/specialItemSpec.ts`, `specialItems.ts`) — and mannequins
+  (their `profile` entity data) show their profile's skin patch, else the default skin of their UUID — a profile known
+  by its name only: its name's offline UUID (`UUIDUtil.createOfflinePlayerUUID`, MD5 in `lib/utils/textureUrls.ts`); a
+  profile with neither, as a mannequin's by default: the nil UUID's, slim Alex —, a head without a profile Steve
+  (ResolvableProfile.partialProfile, DefaultPlayerSkin, ClientMannequin, read in 26.3's classes). Nothing is asked of
+  the game's texture server: a `textures.minecraft.net` URL is loaded only through the config's `skinTexturesProxy`,
+  which Orthros leaves empty (`clientConfig`), so such a texture shows as its profile's default skin, as the game does
+  while it cannot download it (a server-side cache of those textures would need one fetch per texture from Orthros'
+  server: not done without the owner's agreement). Nor of any other site (2026-12-11,
+  `0081-outside-requests-hardening.patch`; the renderer's `lib/utils/textureUrls.ts`, decided on the URL as `fetch()`
+  resolves it — a URL holding a space, a control character or a backslash refused: " //host/x", "\\host\x" or "/\host"
+  looked relative and named another site): a profile's texture is taken only as the game takes it, from its texture
+  server through that proxy, which must be of the page's own site (`profileTextureUrlOf`: no other address of this site
+  either — its routes are not textures, one redirects to Google —, no image inlined in the profile); and every texture
+  the renderer loads (`loadImageFromUrl`, skins `isLoadableTextureUrl`) is an image the client holds (`data:`, `blob:`)
+  or one of the page's own site. A player's skin is never looked up by name (`loadSkinFromUsername` asked playerdb.co
+  when its option was on: it answers none). Checked 2026-12-11 (scratch vanilla 26.1.2, client on 26.1, headless
+  Chromium): a framed and a dropped player head, a placed one, a head in hand and two mannequins whose profiles'
+  textures were " //host", "\\host", "/\host", this site's Google sign-in route and the texture server drew their UUIDs'
+  default skins (the empty mannequin slim Alex), no request left the page's origin nor reached the sign-in route. Not
+  done: the inventory's icon of a player head (the flat sprite), a skin patch's arm model, a profile known by name shown
+  with its real skin (the game asks Mojang for it: the offline UUID's default skin instead). The game's Skin
+  Customization screen is a section of the settings' Content tab (Skin Customization, the game's English as the rest of
+  the settings: Cape, Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information as the
+  connection opens (its configuration phase: "The connection's own packets") and at each change, applied to the player's
+  own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the other players' come from
+  their entity data (`player_mode_customisation`, `player_main_hand`: hidden layers, the held item and the swing on the
+  main hand's side).
 - **Particles** as the game makes them (2026-12-11, `src-patches/0037-particles.patch`: a minecraft-renderer module
   `src/three/modules/particles.ts` with its test, the client's `src/particles/`; the game's code read in the 26.1
   client, net.minecraft.client.particle, ClientLevel, ClientPacketListener, LevelEventHandler and the entities' and
@@ -7526,10 +8766,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   from their block entities in the chunks and the block changes. Breaking and mining fragments go through the engine too
   when it runs (lit, colliding). Also: another player's off-hand swing (animate 3, mineflayer's `entitySwingOffHand`:
   the arm opposite the main one), and an entity's status 2 no longer read as damage from 1.19.4 (a spear's kinetic hit
-  since 1.21.11: damage comes in `damage_event`). Not done: block markers (barrier and light in creative), the pointed
-  dripstone's drips, end gateways' and trial spawners' and vaults' particles, other mobs' own ones (blaze smoke,
-  enderman portals, slimes' landing…), the spyglass hiding nearby swirls, the cloud particle's pull to a player below;
-  sounds of these events are "The player's own sounds"' and "Level events, jukeboxes and explosions"'. Checked
+  since 1.21.11: damage comes in `damage_event`). Not done (block markers, the pointed dripstone's drips and end
+  gateways' particles came with the package below): trial spawners' and vaults' particles, other mobs' own ones (blaze
+  smoke, enderman portals, slimes' landing…), the spyglass hiding nearby swirls, the cloud particle's pull to a player
+  below; sounds of these events are "The player's own sounds"' and "Level events, jukeboxes and explosions"'. Checked
   2026-12-11 with a dev build on a scratch official vanilla 26.1.2 server (RCON, flat world; FC2M2 not used), headless
   Chromium/SwiftShader through the slot guard, twice: the renderer's count after `/particle` flame and dust (230-261),
   block, large smoke and hearts (166-220), a torch, a campfire and lava (40-44: smoke, flames, the campfire's smoke
@@ -7543,6 +8783,74 @@ no account of the game's publisher — single player (a signed-in player's priva
   0.55 ms a frame to fill the instances (Node on this server's CPU, the engine alone); in the browser, SwiftShader's
   frame time went from 67-83 to 83-100 ms (median) with them — its fill rate; not measured on a GPU, nor the p99 over
   minutes on the owner's machine.
+  - **The blocks' own particles and the Particles option** (2026-12-11,
+    `src-patches/0091-particles-ambient-and-options.patch`: the client's new `src/animateTick.ts`,
+    `src/particles/ambient.ts` rewritten, small changes in `particles/index.ts`, `particles/world.ts`,
+    `sounds/blockAmbientSounds.ts`, `mineflayer/weather.ts`, and minecraft-renderer's `modules/particles.ts` and
+    `graphicsBackendBase.ts`; the game's code read in the 26.3 client jar — `ClientLevel.animateTick`, `doAnimateTick`,
+    `trySpawnDripParticles`, `tickWeatherEffects`, `calculateParticleLevel`, every block and fluid class with an
+    `animateTick`, `ParticleResources` —, the 26.1.2 server's `Blocks` for the versions' differences):
+    - one draw for the blocks' particles and sounds (`src/animateTick.ts`): the game's 667 blocks within 16 and 667
+      within 32 a tick (`nextInt(r) − nextInt(r)` around the player's block), each handed with its state to the
+      particles (`ambient.ts`) and to the soundscape (`blockAmbientSounds.ts`), which each had a draw of their own
+      before; a state that does nothing is rejected by a table per state id. `window.animateTick.stats`: its cost, the
+      listeners' included. The sounds that come with a particle in the game come from the same draw: a lava pop's
+      `block.lava.pop` with its ember, a candle's crackle with its smoke (0.17 of the 0.3); the drips of pointed
+      dripstone and beehives are heard where their particle lands (the particle engine's `DripstoneFallAndLandParticle`
+      and honey's, volume 0.3-1), not from the soundscape's own simulation of the drop any more — so the Particles
+      option makes fewer of them, as in the game.
+    - the 26.3 table, block by block against the jar: pointed dripstone's drips (a free-hanging tip, 0.12 under a source
+      of water or lava over the block it hangs from — 10 blocks of dripstone at most, mud as water where water does not
+      evaporate —, else 0.02; the dimension's `visual/default_dripstone_particle`: lava in the Nether) and level event
+      1504 (a drip into a cauldron); end gateways (a portal particle per face it shows); lightning rods topping their
+      column in a storm (thunder over 0.9, `nextInt(200)` ≤ the game time's place in its 200-tick cycle: 1-2 electric
+      sparks along the rod); falling leaves by kind and version (oak, birch, jungle, acacia, dark oak, mangrove: 0.01,
+      tinted with the place's foliage colour, from 1.21.5; spruce's no longer in 26.3; cherry 0.1; pale oak 0.02;
+      azalea's; 26.3's red, orange and yellow poplar leaves, 0.01, the pale oak's fall) under a block whose top is not
+      full, and rain dripping through them where `Level.isRainingAt` above them (weather.ts); wet potent sulfur's
+      bubbles under a water source (26.3, always shown: one in ten at Minimal) and its noxious gas sound (one in ten,
+      the soundscape), and poplar leaves' ambient sound (one in 300, one overworld log and three of the same leaves
+      around: `AmbientLeavesBlockSoundPlayer`); the block marker of a barrier or a light block held in creative (the
+      held item's block drawn: its icon, `light_NN` by level, half a block wide for 80 ticks — also for a server's
+      `block_marker` particles); soul fire's three large smokes always (its `canBurn` is always true), fire's by the
+      26.3 flammable blocks (`FireBlock.bootStrap`), the soul campfire without embers, the nether portal's spread by its
+      neighbours, the end rod's gaussian drift; the fluids' drips (`trySpawnDripParticles`: through the block under the
+      fluid — not the `impermeable` glass —, out of its shape's bottom, or of a watertight fluid block), lava pops over
+      air, specks in still and falling water; fireflies by the client's own light (the renderer's, as the soundscape:
+      the server's goes stale where blocks changed); the beehive's honey seven times in ten; the biomes' ambient
+      particles from the server's data (26.x `visual/ambient_particles`, a list or a modifier appending to the
+      dimension's; before 1.21.11 the biome's `effects.particle`; else the Nether's four, Space Squid's case).
+    - the Particles option everywhere: the rain's splashes (`tickWeatherEffects`: Decreased halves the tries, Minimal
+      makes none — the rain is still heard), an eaten item's fragments (the limiter per fragment: `passLimiter`), and
+      every particle above through `addParticle` (Decreased: one in three dropped; Minimal: none but the overridden
+      types — campfire smoke, sparks, markers… — and one in ten of those always shown).
+    - Checked 2026-12-11 (dev build, scratch vanilla 26.3 server on 127.0.0.1, RCON; FC2M2 and the private worlds not
+      used), headless Chromium/SwiftShader through the slot guard, twice
+      (`data/proof/minecraft-2026-12-11/wave4/particles-ambient-and-options/check-particles.mjs`, `scene.mjs`; results
+      and screenshots in its `check/`): in 20 s by the scene's blocks, the particles the renderer made — 15 dripstone
+      lava drops, 12 landed with 12 `drip_lava` sounds, 19 honey drops landed with 19 `beehive.drip`, 60 sulfur bubbles
+      and 5 noxious gas sounds, 442 portal particles (nether portal, end gateway), 176 candle flames with 27 crackles, 2
+      red poplar leaves, spore blossom, campfire embers and columns, lava pops with their sound —; Decreased about two
+      thirds of them, Minimal none but the campfire's smoke (overridden) and one sulfur bubble in ten (6 of about 60),
+      the crackles and pops still heard, no drip heard (no drop made); the barrier held in creative: 16 markers in 6 s,
+      the icon as the game's (its slash's way checked against the texture); a storm: 8018 rain splashes in 10 s at All,
+      2262 at Decreased (the tries halved, then the limiter), none at Minimal (the rain still heard, 24-28 sounds),
+      20-36 sparks on the rod at every level; the Nether: basalt deltas' white ash (18351 in 12 s) and crimson forest's
+      spores (847), the biome read from the server's data; the final build again (oak leaves' tinted fall, 20 fireflies
+      in 15 s at midnight by a firefly bush, the basalt deltas' ash seen from their ground). No request outside the
+      site, no page error. Cost, the same slot, a torch-lit stone room (52 torches) for 20 s, the baseline r6 then this
+      build and the other way round: frame time (median) 267 → 133 ms and 317 → 117 ms (SwiftShader), the page's main
+      thread per game tick (every `physicsTick` listener: physics, soundscape, particles) 3.36 → 0.68 ms and 1.52 → 0.50
+      ms, the shared draw and both its listeners 0.27-0.34 ms a tick; the first join's code +2 KB (brotli). The
+      baseline's frames also drew 2.8 times the particles (478-598 against 212-331): the renderer holds a frame's delta
+      to 0.1 s, so under 10 fps the particles aged slower than the blocks made them — more particles, slower frames (in
+      basalt deltas at 2 fps the count reached the 16384 cap). The engine now ticks by the time that passed (up to 10
+      ticks a frame, as the game's timer; its unit test) — built and tested in Node, not seen in a browser (after the
+      two runs).
+    - Not done: the potent sulfur's geysers and noxious gas clouds (its block entity's client tickers, 26.3: the
+      particles `geyser_*` — their limiter overridden as the game's — and `noxious_gas` have no provider yet), the trial
+      spawners' and vaults' client particles, the blocks' random offset (flowers, dripstone: the renderer draws them
+      centred, so do the particles), the client information's `particleStatus` (still `all`: connection-and-settings).
 - **The game's sounds** (2026-12-10) are Mojang's own files, served by Orthros — the self-host release fetched mp3
   copies from a GitHub repository (dimaka-love/temp-mc-sounds), which stops at 1.21.4: 26.1, the default client version,
   played no sound at all. The sound pack `data/engines/minecraft-sounds-26.1/` (`node tools/minecraft/sounds.mjs install
@@ -7562,26 +8870,27 @@ no account of the game's publisher — single player (a signed-in player's priva
   version's library rules as its page), Chrome decodes the Ogg Vorbis itself. The map's 26.1 version (`sounds.mjs map`,
   "Built from its sources"): each sound event's protocol id from the client's minecraft-data (`pc/26.1/sounds.json`, id
   − 1: checked against the vanilla 26.1 server's registries report for all 1902 events — its 1.20.4 ids, by contrast,
-  start at 0), its variants from 26.1's `sounds.json` as `volume;file;weight;attenuation distance[;pitch]`, an event
-  that names another (`type: event`: a mob head's note block, a parrot's imitations, the creative music) replaced by
-  that one's variants as the game resolves them; the events sent only by name (`entity.chicken_picky.step`) without an
-  id. The client (`src-patches/0004-sound-core.patch`): the map of its version, else the newest one before it (1.20.4
-  takes 1.20.3's, 1.16.5 1.16.2's, 1.12.2 1.12's; never the empty 1.8 one; no more "No exact sound ID mappings" notice);
-  the server's sounds by id (`sound_effect`, `entity_sound_effect` — at the entity — from 1.19.3 a holder whose id is
-  already the registry's), those given by name through mineflayer's `soundEffectHeard` (never twice), `minecraft:` names
-  found, the variants' own pitch, the older maps' event references resolved at load (one naming no event dropped, as the
-  game draws it with no weight), the burp after eating once (the client plays it, the game's server sends it to the
-  eater too); each file fetched once (a second play of a file still loading waits for it; a sound later than 1.5 s after
-  its event is not played then, its file kept), the common ones (steps, digging, hurt, pick-up) fetched ahead at low
-  priority 10 s after joining; only the renderer on the page's thread (its worker one plays no sound from a place in the
-  world; a player who chose it gets the other). Not done: a sound following its entity (it stays where the entity was),
-  the packet's seed choosing the variant (`stop_sound`, the sources' volumes and music: "Music and the sound mixer",
-  below). Checked 2026-12-10
-  on FC2M2 with two guests (one at 26.1, one at 1.21.4; then both at 26.1, one on an 85 KB/s link from its arrival in
-  the world): the server's sounds named right in both versions (sheep and chicken steps and calls, a skeleton's shots, a
-  happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
-  steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
-  374 ms (median), 631 ms at most: none played late.
+  start at 0), its variants from 26.1's `sounds.json` as `volume;file;weight;attenuation distance[;pitch[;via]]`, an
+  event that names another (`type: event`: a mob head's note block, a parrot's imitations, the creative music) replaced
+  by that one's variants as the game resolves them, each marked (`via`) with the entry it came through — the game draws
+  that entry, then the variant ("Every sound routed as the game routes it", below) —; the events sent only by name
+  (`entity.chicken_picky.step`) without an id. The client (`src-patches/0004-sound-core.patch`): the map of its version,
+  else the newest one before it (1.20.4 takes 1.20.3's, 1.16.5 1.16.2's, 1.12.2 1.12's; never the empty 1.8 one; no more
+  "No exact sound ID mappings" notice); the server's sounds by id (`sound_effect`, `entity_sound_effect` — at the entity
+  — from 1.19.3 a holder whose id is already the registry's), those given by name through mineflayer's
+  `soundEffectHeard` (never twice), `minecraft:` names found, the variants' own pitch, the older maps' event references
+  resolved at load (one naming no event dropped, as the game draws it with no weight), the burp after eating once (the
+  client plays it, the game's server sends it to the eater too); each file fetched once (a second play of a file still
+  loading waits for it; a sound later than 1.5 s after its event is not played then, its file kept), the common ones
+  (steps, digging, hurt, pick-up) fetched ahead at low priority 10 s after joining; only the renderer on the page's
+  thread (its worker one plays no sound from a place in the world; a player who chose it gets the other). A sound
+  following its entity and the packet's seed choosing the variant: "Every sound routed as the game routes it";
+  `stop_sound`, the sources' volumes and music: "Music and the sound mixer", below. Checked 2026-12-10 on FC2M2 with two
+  guests (one at 26.1, one at 1.21.4; then both at 26.1, one on an 85 KB/s link from its arrival in the world): the
+  server's sounds named right in both versions (sheep and chicken steps and calls, a skeleton's shots, a happy ghast — a
+  ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own steps, music;
+  every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in 374 ms
+  (median), 631 ms at most: none played late.
 - **The player's own sounds** (`src-patches/0028-gameplay-sounds.patch`, 2026-12-11) are the ones the game's client
   plays itself — a server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked
   (`Entity.moveDist`, 0.6 per block, 3D on a ladder or vine; none sneaking on the ground, flying or riding: ~2.6 a
@@ -7612,6 +8921,47 @@ no account of the game's publisher — single player (a signed-in player's priva
   the damage), a merged orb (`Count:4`) absorbed in four takes (four copies flying, the orb drawn until the server's
   removal), an item picked up in third person (its flight aimed at the player's model, 0.81 over its feet), a sprint in
   deep water (the physics' swimming set: strokes, no steps).
+- **Older client versions' sounds and names** (`src-patches/0102-older-versions-audio-text.patch`, 2026-12-11): a
+  player who picks 1.21.4, 1.20.4, 1.16.5 or 1.12.2 hears and reads what that version had.
+  - *Sound maps*: `lock.json` `sounds.maps` gives each of them its own `sounds.json` (by its SHA-1; the installed
+    `minecraft-sounds-26.3` came before them, so a build takes them from Mojang through the builds' cache, as when no
+    pack is installed): the variants with their pitch and attenuation distance, which the upstream maps lack (1.21.4:
+    254 events differed, 220 by their pitch — bamboo steps, the allay, amethyst heard 48 blocks away), the goat horns'
+    eight sounds (1.20.4, 1.21.4), and for 1.12.2 the 135 events 1.13 renamed, which the upstream 1.12 map had not:
+    silent (wool and carpet steps, note blocks, discs, fireworks, endermen, iron golems, zombie pigmen…). Their ids are
+    minecraft-data's, checked by the build against the upstream map of the same minor version (ViaVersion's ids): ids
+    that disagree stop it. 1.16.5's are the upstream 1.16.2 map's (`sounds.mapIds`: minecraft-data 3.117.0's 1.16.5
+    sounds are 1.16's, without the piglin brute's seven events — 401 ids off). Each takes the place of the upstream map
+    of its minor version, under that one's key (`sounds.js`' 1.12 is 1.12.2's, 1.16.2 1.16.5's, 1.20.3 1.20.4's):
+    `sounds.js` 107 KB brotli against 101 (4.3 MB raw), loaded once the world shows. Every file they name is in the pack
+    (checked for each version: none missing).
+  - *Today's names on an older map* (`src/sounds/olderVersions.ts`): the client names the sounds it plays itself by
+    today's names; on an older version's map they are the version's — 1.13's renames (`block.wool` → `block.cloth`,
+    `block.note_block` → `block.note`, `entity.firework_rocket` → `entity.firework`, `music_disc` → `record`,
+    `entity.ender_dragon` → `entity.enderdragon`…), 1.16's (`entity.zombified_piglin` → `entity.zombie_pigman`, then
+    1.12's `entity.zombie_pig`), 1.17's and 1.21.6's (the lead's) —, checked against the real `sounds.json` of each
+    version: every 1.12.2 event renamed since is reached. An older name a server sends shows today's caption.
+  - *Blocks*: 1.12's blocks of another name (planks, log, wool, carpet, snow_layer… — 70, today's block of their state 0
+    in minecraft-data's `legacy.json`) and the later renames (grass_path, grass, chain) sound as today's block, for
+    steps, breaking, placing and the step tags; the groups an older version had instead (sponge, crops, nether wart,
+    vines, lily pad → grass; spawner → metal; soul sand → sand; nether wart block → wood) join the older groups.
+  - *Level events before 1.13*: 2001's data is the block's id + its metadata << 12 (Block.getStateId), not the client's
+    state id: a broken coloured wool threw in the listener, others played another block. 2006 sounds whatever its data.
+  - *The player's hurt*: 1.19.4 to 1.20.4 read the damage types from the registry codec (the login's `dimensionCodec`,
+    registry_data's `codec` from 1.20.2; ViaBackwards names its registries without their namespace): the drowning,
+    burning, freezing, berry bush and thorns sounds; before 1.19.4 the entity statuses 2, 33 (the thorns' hit, then the
+    hurt), 36, 37, 44 and 57, as LivingEntity.handleEntityEvent (no longer mineflayer's `entityHurt`).
+  - *Named sounds before 1.19.3* (mineflayer's dependency patch, `lib/plugins/sound.js`): mineflayer turned their dots
+    into underscores (`minecraft:block_note_harp`): `/playsound`, plugins' and ViaBackwards' named sounds were silent.
+  - *Enchantment names on 1.8-1.12*: French already, the game's language laid over the version's data giving today's
+    keys (`enchantment.minecraft.efficiency`, "Languages"); 1.12.2's own `fr_fr.lang` has the same 30 names and levels.
+  - Checked 2026-12-11 on a scratch Paper 26.3 with ViaVersion and ViaBackwards 5.12.3 (RCON; the sound map's
+    `getSoundUrl` logged in the page): 1.20.4, `/damage` drown, on_fire and thorns (the drowning and burning hurt
+    sounds, the thorns' hit), wool steps and a broken wool; 1.12.2, a broken red wool (`block.cloth.break`), a note
+    block by its 1.12 id (`note/harp2`), a 1.12 name sent by name (`entity.villager.trading`), a dispensed firework
+    (1004: `entity.firework.shoot`; its launch by its 1.12 id). ViaBackwards sends status 2 for every damage type to a
+    client before 1.19.4 (a vanilla 1.12.2 client hears the generic hurt too): statuses 33 to 57 come from an older
+    server only, not seen here; 1.12.2's steps not seen either (its player did not move in that run: not looked into).
 - **Level events, jukeboxes and explosions** (`src-patches/0041-level-events-explosions.patch`, 2026-12-11, the client's
   `src/sounds/levelEventSounds.ts` and `jukebox.ts`): the server's level events (`world_event`) sound as the game's
   client plays them — its `LevelEventHandler` of 26.1, read in the client jar, its sounds, volumes and random pitches
@@ -7623,8 +8973,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   ones (a wither spawning, a dragon dying, an end portal opening) two blocks from the camera towards the event; the
   doors' and gates' events of 1.19 and before for the older client versions. 2001 (a block broken) stays
   `botSoundSystem.ts`'s; the events' particles are the particles module's. Honeycomb: the server sends 3003 to everyone
-  but the player who waxes (whose client predicts it), so a block within reach turning into its `waxed_` form while the
-  player holds honeycomb, with no 3003 for it, plays the sound for that player. A jukebox's song (1010) is the server's
+  but the player who waxes, whose client plays it itself as it predicts the use ("Using a block"); from 26.3, 3003 is
+  the wax's particles only and the honeycomb's sound comes apart (silent here). A jukebox's song (1010) is the server's
   `jukebox_song` registry entry the event's data indexes (`registry_data`, kept from the configuration; before 1.21 the
   disc's item id): its sound event streams from its file as it downloads (the game streams discs; an `<audio>` element
   through the renderer's listener, panner and volume, `ThreeJsSound.playStreamingSound` of the renderer's patch — a disc
@@ -7658,10 +9008,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     draw around the player), a table per state id: fire, lava open above, flowing water, nether portals, lit furnaces,
     blast furnaces and smokers, lit campfires, lit candles (each flame), charged respawn anchors, bubble columns, the
     desert's sand (sand on all four sides 8 blocks away), dead bushes and dry grass on sand or terracotta, firefly
-    bushes and creaking hearts at night in the Overworld, open eyeblossoms, pale hanging moss, dried ghasts; the drops
-    of pointed dripstone (the fluid above its root; the Nether's lava) and of full beehives heard where they land (the
-    drop's fall simulated as the game's particle: it hangs 40 or 100 ticks, falls, is lost in its own fluid); trial
+    bushes and creaking hearts at night in the Overworld, open eyeblossoms, pale hanging moss, dried ghasts; trial
     spawners and vaults, block entities the client ticks (those of the chunks around; a vault hums unless inactive).
+    Since `0091-particles-ambient-and-options.patch`, the blocks are those of the one draw shared with the particles
+    (`src/animateTick.ts`), poplar leaves and wet potent sulfur (26.3) are heard too, and the sounds that come with a
+    particle are the particles' (`particles/ambient.ts`): a lava pop with its ember, a candle's crackle with its smoke,
+    the drops of pointed dripstone and beehives where their particle lands (the soundscape's own simulation of the drop
+    is gone).
   - entities (`entityLoopSounds.ts`): minecarts rolling, the player's ride (in a minecart, under water or not; a happy
     ghast; a nautilus), bees (angry or not, babies higher), the elytra's wind, a guardian's beam charging (entity event
     21), a sniffer digging (event 63); an entity's speed is its movement over the last 6 ticks (the server's updates
@@ -7679,9 +9032,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     0.21 to 0.26 ms of the page's thread a tick (10 ms once at most), no outside request. Not checked in a browser: a
     whole elytra glide (the test's glide was not confirmed by the server: the sound started and stopped with it), a
     sniffer digging, the desert's and the pale garden's sounds, trial spawners and vaults.
-  - Not done: the lasting sounds' subtitles (`soundscape.loops()` lists them), the categories' volumes
-    (`SoundLoops.categoryVolume`: the master volume for now), the server's `stop_sound` wired to `soundscape.stop`, the
-    vault's display item (its state stands for it).
+  - The categories' volumes and the server's `stop_sound` reach the lasting sounds ("Music and the sound mixer"), their
+    subtitles and the listener at the camera: "Every sound routed as the game routes it". Not done: the vault's display
+    item (its state stands for it).
 - **Music and the sound mixer** (2026-12-11, `src-patches/0043-music-mixer.patch`, with a change of the dependency
   minecraft-renderer, `src/three/threeJsSound.ts`) are the game's, read in its 26.3 classes (`MusicManager`,
   `Minecraft.getSituationalMusic`, `SoundEngine`, `SoundOptionsScreen`, `NowPlayingToast`):
@@ -7722,8 +9075,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     everything; no page error, no request outside the site. Unit test: `src/sounds/musicManager.test.ts` (the delays,
     replacing, the fade, the situational music).
 - **Closed captions** (2026-12-11, `src-patches/0062-closed-captions.patch`): the game's subtitles of its sounds, as its
-  `SubtitleOverlay`. The option is the game's Closed Captions (`options.showSubtitles`, "Sous-titres" in French, off),
-  a row of the settings' Audio tab (the game also has it in Accessibility, a screen the client has not). The subtitle of
+  `SubtitleOverlay`. The option is the game's Closed Captions (`options.showSubtitles`, "Sous-titres" in French, off), a
+  row of the settings' Audio tab (the game also has it in Accessibility, a screen the client has not). The subtitle of
   each sound event is its `subtitle` in 26.1's `sounds.json`, a language key; many events share one: every step sound's
   is `subtitles.block.generic.footsteps`. `sounds.mjs map` writes them into `sounds.js` (`allSoundsSubtitles`: 1804
   events, 8 KB brotli, the key without its `subtitles.`, '' for `subtitles.<event>`); 26.1's are used for every client
@@ -7732,30 +9085,97 @@ no account of the game's publisher — single player (a signed-in player's priva
   minecraft-data's English; a key the game's files lack shows as the key, as in the game
   (`subtitles.entity.baby_chicken.hurt` in 26.1). Every sound the client plays (`playGeneralSound`: the server's, by id
   or by name, at an entity, and the client's own steps, hurt, swimming, block breaking) tells the overlay before any
-  volume is read: a muted sound is captioned too, master volume 0 included, as the game tells its listeners first.
-  A sound without a place, such as the player's own, is captioned where the player is, as the game plays it at its
-  entity. An event the client does not play (unknown, or without a sound) is not captioned.
-  The overlay (`src/react/SubtitlesOverlay.tsx`, `src/sounds/subtitles.ts`) is drawn in GUI pixels, the game's
-  measurements. It has one 10 px line per subtitle, the oldest at the bottom: the first line's bottom is 30 px above the
-  screen's, the box 1 px from its right edge, black at 80 %. All lines are as wide as the widest text plus 9 px a side
-  for the arrows, and the text is centred. A sound played again refreshes its line and adds its new place; a line lasts
-  3 s after its place's last play. The place used is the one closest to the camera: its age fades the text from white to
-  the game's 75/255 grey (a CSS animation, no render per frame). A line is shown only while that place is within the
-  sound's reach, max(volume, 1) × its attenuation distance. When the sound is not in front of the camera (cosine with
-  the look direction ≤ 0.5), a '<' or '>' at the box's edge shows its side, from the camera's right vector; the camera's
-  direction is reversed in the third person from the front. The lines follow the camera at 20 updates a second. They are
+  volume is read: a muted sound is captioned too, master volume 0 included, as the game tells its listeners first. A
+  sound without a place, such as the player's own, is captioned where the player is, as the game plays it at its entity.
+  An event the client does not play (unknown, or without a sound) is not captioned. The overlay
+  (`src/react/SubtitlesOverlay.tsx`, `src/sounds/subtitles.ts`) is drawn in GUI pixels, the game's measurements. It has
+  one 10 px line per subtitle, the oldest at the bottom: the first line's bottom is 30 px above the screen's, the box 1
+  px from its right edge, black at 80 %. All lines are as wide as the widest text plus 9 px a side for the arrows, and
+  the text is centred. A sound played again refreshes its line and adds its new place; a place lasts 3 s after its last
+  play, a line keeps its row and the reach of the sound that made it first (the game never drops one). The place used is
+  the line's most recent one within the sound's reach of the camera (Subtitle.getBestSubtitleCandidate; its only one if
+  it has one): its age fades the text from white to the game's 75/255 grey (a CSS animation, no render per frame; a
+  lasting sound's line stays white its first 0.5 s). A line is shown only while that place is within the sound's reach,
+  max(volume, 1) × its attenuation distance (any distance for a sound without attenuation). When the sound is not in
+  front of the camera (cosine with the look direction ≤ 0.5), a '<' or '>' at the box's edge shows its side, from the
+  camera's right vector. The listener is the camera itself ("Every sound routed as the game routes it"): in the third
+  person behind the player, or in front looking back. The lines follow the camera at 20 updates a second. They are
   hidden with the rest of the HUD (F1), and `disabledUiParts` `subtitles` turns them off. Not done: the game's
-  Notification Time (accessibility, the 3 s multiplier) and Text Background Opacity, which the client has not; the
-  camera's place in the third person (the player's eyes are used, the direction is right); older versions' own subtitle
-  keys for events 26.1 renamed (1.12.2's `entity.zombie_pigman.*` show nothing); jukebox songs, which the client does
-  not play. Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with
-  sounds given to the client as the server's packets: "Grognement de zombie >" behind and to the right, "Cliquetis de
-  squelette" with '<' behind and to the left, "Sifflement de Creeper" in front without an arrow. A sound played twice
-  stays one line, and a sound played at master volume 0 is captioned ("Zombie blessé"). A bell 4 blocks to the right
-  reads "Cloche qui sonne >" and fades from white through grey; an anvil 40 blocks away (reach 16) is not captioned.
-  Lines leave after 3 s, and with the option off nothing is drawn. The server's own sounds were captioned too: sheep, a
-  happy ghast, a zombie, a wandering trader, blocks breaking, the player's own steps ("Bruits de pas", no arrow) and
-  hurt. No request left the site.
+  Notification Time (accessibility, the 3 s multiplier) and Text Background Opacity, which the client has not; older
+  versions' own subtitle keys (an event an older version named otherwise shows today's caption: "Older client versions'
+  sounds and names"). Jukebox songs have no subtitle in the game's `sounds.json` (the "Now Playing" line stands for it).
+  Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with sounds given to
+  the client as the server's packets: "Grognement de zombie >" behind and to the right, "Cliquetis de squelette" with
+  '<' behind and to the left, "Sifflement de Creeper" in front without an arrow. A sound played twice stays one line,
+  and a sound played at master volume 0 is captioned ("Zombie blessé"). A bell 4 blocks to the right reads "Cloche qui
+  sonne >" and fades from white through grey; an anvil 40 blocks away (reach 16) is not captioned. Lines leave after 3
+  s, and with the option off nothing is drawn. The server's own sounds were captioned too: sheep, a happy ghast, a
+  zombie, a wandering trader, blocks breaking, the player's own steps ("Bruits de pas", no arrow) and hurt. No request
+  left the site.
+- **Every sound routed as the game routes it** (2026-12-11, `src-patches/0086-audio-routing-leftovers.patch`, read in
+  the 26.3 client's `SoundEngine`, `WeighedSoundEvents`, `EntityBoundSoundInstance`, `SubtitleOverlay`, the tickable
+  sound instances, `Minecraft.getSituationalMusic`, `WinScreen`, `LivingEntity`/`ZombieVillager.handleEntityEvent`,
+  `KineticWeapon` and `InstrumentItem`; no renderer patch):
+  - **Seeded variants** (`src/sounds/soundRandom.ts`): a server's `sound_effect` and `entity_sound_effect` carry a seed,
+    and the variant is drawn with `RandomSource.create(seed)` — java.util.Random's generator, the renderer's
+    BigInt-free `JavaRandom` — as `WeighedSoundEvents.getSound` draws it: an entry by its weight, an event the list
+    names (its variants marked `via` in the map, `sounds.mjs`) as one entry of their total weight, then its variant with
+    the same random. Every player hears the variant every other player hears. The seed comes in every form a packet
+    gives it (protodef's `[high, low]`, a bigint, digits), also for a sound given by name (`/playsound`: mineflayer's
+    `soundEffectHeard`, the packet's seed kept beside its source). The client's own sounds stay unseeded. A resource
+    pack's entries are drawn by their weights too (an event's entry by that event's total). Space Squid (single player,
+    and its LAN guests) sends a random seed with each sound, one for every player who hears it, as the game's
+    `Level.playSound` (`threadSafeRandom.nextLong()`; its dependency patch: it sent 0, every play of an event the same
+    file). Unit test: `src/sounds/soundRandom.test.ts` (java.util.Random's own picks for six seeds).
+  - **Sounds that follow their entity** (`entityBoundSounds.ts`, EntityBoundSoundInstance): an `entity_sound_effect` —
+    a Riptide launch with its player, another player's goat horn, a goat's ram — plays through the soundscape's lasting
+    sounds at the entity's feet every tick, and stops once the entity is removed from the world (a respawn replaces the
+    player, a dimension change all of them) or goes silent; a silent entity's are not played nor captioned. The client's
+    own, with no packet: the player's goat horn when its use starts (its instrument's sound, range / 16, the record
+    source; the server leaves the player out of the sound it sends the others), a spear's kinetic hit (entity event 2,
+    1.21.11+: the hit sound of the kinetic_weapon component of the item the entity uses — its stack's, else the spears'
+    own `item.spear[_wood].hit` —, at most once in 10 ticks per entity). A zombie villager's cure starting (entity
+    event 16) plays `entity.zombie_villager.cure` at its eyes, volume 1-2, pitch 0.3-1.0 (`entityEventSounds.ts`).
+  - **Lasting sounds** (`soundLoops.ts`): each is captioned when it starts (where the game's instance is then: 0 0 0 for
+    those its constructor does not place — a guardian's beam, the elytra —), a looped one again every 10 ticks while its
+    volume is above 0 (SoundEngine.tickInGameSound): "Bourdonnement d'abeille", "Wagonnet qui roule"… A sound that ends
+    by itself starts once its file is there wherever it is (heard as it comes in range), unless its volume is 0 then.
+    The elytra's wind is at the player (attenuated: heard from the camera), a ride's sounds at the mount and following
+    it without attenuation (RidingEntitySoundInstance's tick places it, except while it is the other medium's sound —
+    the underwater one above water, or the reverse —, held at its lowest volume), as the game's instances. A stopped
+    loop (`stop_sound`, a source's volume) is not started again by its owner. A jukebox's disc does not start while the
+    Jukebox/Note Blocks slider (or the master volume) is at 0.
+  - **The camera is the listener** (`soundListener.ts`): the renderer's audio listener rides its camera, and what
+    measures from the listener reads the camera's place and look from its world matrix — the closed captions' reach and
+    arrows (behind the player in the third person, reversed in the front view), the rain's columns and sounds
+    (WeatherEffectRenderer.tickRainParticles: around the camera), the music's biome and the lasting sounds' range (the
+    player's eyes until the renderer has placed its camera, after a world change too).
+  - **Credits music**: while the End Poem shows (`gameEventsState.winScreen`), `music.credits` replaces the track at
+    full volume (WinScreen.getBackgroundMusic); closing it stops it as WinScreen.removed does
+    (`stopPlaying(Musics.CREDITS)`: the credits' own delay — none — plus 5 s before the next track).
+  - Kept apart from 26.3 on purpose: a source turned down to 0 stops its sounds (26.3 leaves them playing silently, so a
+    disc or a track comes back when the slider goes up): stopping spares a slow link a stream nobody hears. The lasting
+    sounds that end by themselves (a sound bound to its entity, the sniffer's digging, the underwater additions) end the
+    same way, as the client's other one-off sounds.
+  - Checked 2026-12-11 in a browser (a dev build, French guest, a scratch vanilla 26.3 server, flat, RCON; one run):
+    twelve `/playsound` seeds (`entity.zombie.ambient`, `entity.parrot.imitate.zombie`) drew the variants
+    java.util.Random draws for them, the parrot's after its entry's draw (`say2 say3 say1 say1 say1 say2`, `say2 say3
+    say3 say1 say2 say2`); a 7.5 s goat horn sound bound to a pig followed it (3.5 → 9.5 −3.5), `/stopsound @p record`
+    and the pig's removal ended it; a jukebox's disc stopped by Records at 0 and by `/stopsound @p record`, not started
+    at 0; the underwater loop and its additions stopped by `/stopsound @p ambient` and not started again under water;
+    captions: a zombie behind-left read "<Grognement de zombie" in first person and no arrow from the third-person
+    camera behind (in view), a sound ahead of the player no arrow in the front view, one east of the front camera '<';
+    the credits music while the End Poem showed, stopped when it closed (next delay 21586 ticks); the player's goat horn
+    (`item.goat_horn.sound.3`, "feel") following the player across a teleport; two kinetic hits in a tick heard once
+    ("Impact de lance"); a cure at the zombie villager's eyes (y + 1.74, hostile; "Zombie-villageois qui s'agite"); no
+    page error, no outside request. Space Squid's seeds, the same day: in a browser single player (a new superflat
+    world, French guest), 14 sounds of its own (`serv.playSound`, `player.playSound`) came with 14 different seeds, and
+    ten `entity.zombie.ambient` drew `say1 say3 say2 say2 say2 say1 say1 say1 say2 say2`, java.util.Random's picks for
+    their seeds; a Node run of the tree's Space Squid (joined in memory as `squid-check.mjs` does) likewise, its packet
+    serialized and parsed by the protocol as a LAN guest's connection gets it, the seed unchanged. Not checked in a
+    browser: a real Riptide or another player's horn (the same path as the injected entity sound), the rain's centre (8
+    rain sounds in 8 s: too few to tell the camera's 4 blocks), the lasting sounds' captions every 10 ticks (a minecart,
+    bees, the elytra).
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
@@ -7792,10 +9212,60 @@ no account of the game's publisher — single player (a signed-in player's priva
   the page, not hardcore, no pearls; the Game Menu: 0 ticks and a zombie unmoved for 2 s, ticking again once closed;
   `/mv tp nether` stored four `DIM-1/region/r.*.mca` files; the client's look for `gendata-ext.zip` answered 404, no
   page error). Not done: items and mobs through portals, item stacks merging on the ground, the game's other windows'
-  own rules (furnace, anvil…), F3+Esc, a "saving" indicator; an effect's
-  remaining time shown by the client keeps counting during a pause (the server's is held); its 60 s autosave writes only
-  the player's file, which a load then replaces with `level.dat`'s (saved at the pause and at Save and Quit): a tab
-  closed without either can bring an older inventory back.
+  own rules (furnace, anvil…), F3+Esc; an effect's remaining time shown by the client keeps counting during a pause (the
+  server's is held). Its saves, the "Saving world" indicator and Save and Quit: "Saving and leaving a browser world".
+- **Saving and leaving a browser world** as the game's single player does
+  (`src-patches/0083-squid-session-and-autosave.patch`, 2026-12-11: the client's `src/localWorldSession.ts`,
+  `src/react/SavingIndicator.tsx`, dependency patches of `@zardoy/flying-squid`, minecraft-renderer and
+  mcraft-fun-mineflayer; read in the 26.3 client jar with javap: `MinecraftServer` tickServer, autoSave,
+  computeNextAutosaveInterval and saveEverything, `IntegratedServer.tickServer`, `Hud` tickAutosaveIndicator and
+  extractSavingIndicator, `Minecraft.disconnectWithSavingScreen`, `LevelLoadingScreen`, `WorldOpenFlows`,
+  `CreateWorldScreen`, `VideoSettingsScreen`):
+  - *Saves*: Space Squid's `saveEverything` (`modules/world.js`) writes level.dat, then the single player's own player
+    in it, every player, the portals, the players' stores and every world's changed chunks, one save at a time (the
+    client wrote level.dat twice at once). The game's autosave every 6000 ticks of the server (5 minutes; a paused game
+    counts none), and saves at the pause (as before), on /save, as the page is hidden or closed (`visibilitychange`,
+    `pagehide`: best effort, a closing page does not wait) and at Save and Quit. The client's 2 s autosave option and
+    Space Squid's own 60 s clock save are gone. Between saves the world's changed chunks are still written every second
+    (prismarine-world) and now its players a second after them or after an inventory change — the browser's stand-in for
+    the save the game makes as its window closes: a page closed without leaving the world brings back a block mined and
+    its item in the inventory together (the player's file was written every 60 s, and a load took level.dat's older
+    copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
+    after its writes; each world's flushes now run one after the other). A player still logging in, or a LAN guest
+    leaving during its join, is not saved (its inventory was written empty).
+  - *The indicator*: "Saving world" ("Sauvegarde du monde...") at the bottom right while a save runs — 5 GUI pixels from
+    the right, its 9-pixel line 5 above the bottom, white with its shadow, its alpha going a fifth of the way to 1 each
+    tick (50 ms) while saving and back to 0 after, over the screens too (the pause saves). Its option Autosave Indicator
+    (`showAutosaveIndicator`, on) is in Video Settings > Preferences, where 26.3 has it. No backdrop (Background for
+    Chat Only, the game's default, is not an option of this client yet).
+  - *Save and Quit to Title*, and the death screen's Title Screen, no longer reload the page (`connectionExits.leave`
+    takes the world's `stop`): the game's "Saving world" screen while the server pauses, saves and quits — its players
+    let go, its timers and its world generator's workers stopped (each world left a worker pool running), its last
+    chunks written —, then the title screen; another world opens in the same page. Space Squid's quit never ended (an
+    in-memory connection ends at once, before its end was awaited; the client's `LocalServer.close` never said closed).
+    What kept a left world in memory is let go of: Space Squid's list of every server it started (`modules/log.js`), the
+    packet viewer plugin's timer and exit hook (mcraft-fun-mineflayer), the renderer's entity listeners on its resources
+    manager, the session's own listeners (index.ts `sessionDisposers`), the in-memory connection's ends; the stopped
+    server's and the bot's chunks are emptied, since a few references to them remain (the last bot's controls, the
+    first bot's mouse getter, errors' stacks). A message the renderer had queued for its workers is dropped once they
+    are gone (it threw after each quit).
+  - *The loading screen* of a browser world says the game's texts in the vanilla layout (a plain bar, no percentage,
+    step or client details: `src/loadingProgress.ts`, AppStatusProvider): "Préparation de la création du monde..." for a
+    world made now, "Lecture des données du monde..." otherwise, "Préparation des ressources..." while the world
+    generator gets ready, then "Chargement du terrain..." (26.3's `LevelLoadingScreen` says
+    `multiplayer.downloadingTerrain`; "Preparing spawn area" goes only to its server's log) — from the start, what the
+    client loads first included.
+  - *Persistent storage* is asked when a world kept in the browser opens: play.js's `window.orthrosStorage` (the shared
+    `storage-persist.js`), the browser's own `persist()` outside Orthros.
+  - Checked by `squid-check.mjs` (the autosave after its ticks and none while paused; a page closed after a change, both
+    back; the server's quit ending at once) and in a browser (2026-12-11, SwiftShader, dev server, four runs): a world
+    created in 18 s, its loading screen "Préparation de la création du monde..." then "Chargement du terrain..."; the
+    autosave said at the bottom right (10 CSS px at GUI scale 2), until 1.4 s after it ended; the page closed after two
+    changes, the world opened again with both; three Save and Quit in the same page, each "Sauvegarde du monde..." then
+    the title screen without a reload, 5 workers in the world and 0 after each; storage persistence asked (headless
+    Chromium refuses it). Not done: the LevelLoadingScreen's chunk map; the JS heap after each quit still grows by about
+    8 MB in headless Chromium under DevTools (126, 135, 142 MB), though its snapshot after the third quit holds 16 chunk
+    columns in all (not the left worlds).
 - **Single player survival** (`src-patches/0063-squid-survival-basics.patch`: the dependency patch of
   `@zardoy/flying-squid` — its new `modules/food.js`, `death.js`, `breath.js`, `lib/damageTypes.js`,
   `lib/vanillaText.js` and changes to its other modules —, read in the 26.1 server's FoodData, Player, ServerPlayer,
@@ -7875,10 +9345,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   outside the player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds
   in the browser (its second tab).
   - **The server** (`tools/minecraft/install-server.mjs`, `lock.json` `server`): Mojang's `server.jar` of the newest
-    release whose protocol the client speaks (26.1.2: 26.1, 26.1.1 and 26.1.2 are protocol 775, joined without a
-    protocol translator — the client joins it as 26.1, `clientVersion`: "The versions offered"), downloaded at the
-    install from its pinned address and checked (SHA-1 as Mojang's version manifest gives it, SHA-256, size); the
-    bundle's libraries and server extracted into `data/engines/minecraft-server-26.1.2/`, each checked by the SHA-256
+    release the client speaks natively (26.3, protocol 777, since `src-patches/0065-native-26-3.patch`: joined without a
+    protocol translator — the client joins it as 26.3, `clientVersion`: "The versions offered" —, its blocks, items,
+    mobs and world generation: sulfur caves, dappled forests…; until 2026-12-11 26.1.2, joined as 26.1: `lock.json`
+    `server.earlier`, still installable with `--version 26.1.2` — the tables read in its classes name it), downloaded at
+    the install from its pinned address and checked (SHA-1 as Mojang's version manifest gives it, SHA-256, size); the
+    bundle's libraries and server extracted into `data/engines/minecraft-server-26.3/`, each checked by the SHA-256
     the bundle lists, run directly (`release.json`: class path, main class, Java 25) — nothing is ever written in the
     release. Closed source under the Minecraft EULA, which each world's `eula.txt` accepts (the owner's agreement to run
     it is to be recorded in DECISIONS.md before the install): never served to browsers (the Orthros server serves
@@ -7905,7 +9377,61 @@ no account of the game's publisher — single player (a signed-in player's priva
     every second): a new world's server ready in 11.9 s, its first player in it 3.8 s later; an existing one ready in
     9.1 s; 1.0 GB resident just started, 1.2-1.4 GB with a player (4 worlds at once, ~135 threads each; a fifth refused,
     `full`). A Java AOT cache (JDK 25, `-XX:AOTCache`) was measured and left out: 7.4-8.6 s to the server's "Done"
-    against 8.6-8.8 s, for a 68 MB cache and a training run per release.
+    against 8.6-8.8 s, for a 68 MB cache and a training run per release. The 26.3 server, measured 2026-12-11 (load
+    ~15-20, `heapMB` 1280): a new world ready in 14.2 s, 1.08 GB resident just started, 1.37-1.46 GB with a player
+    teleported five times over new land (under the 1.875 GB counted per JVM: 4 × 1280 MB still hold in 8G).
+  - **A world of an older release** (its level.dat's `DataVersion` under the server's: every world made before the
+    server's version changed, 26.1.2 → 26.3) is upgraded at its next start, never while it runs: the manager first keeps
+    a copy of its world folder beside it, the game's backup (`backups/<yyyy-MM-dd_HH-mm-ss>_world.zip`, as
+    `LevelStorageAccess.makeWorldBackup` names it, recorded in `orthros-world.json` `backups`), then starts it on the
+    new server, which upgrades it as the game opens an older world — its files by the game's file fixer (26.3 has fixes
+    after 26.1.2's data version: the game itself asks for a backup before them,
+    `selectWorld.backupQuestion.file_fixing_required`), its chunks as they load (DataFixers) —; the loading screen says
+    the game's "Création de la sauvegarde", then "Mise à niveau des fichiers du monde", then "Préparation de la zone
+    d'apparition". Every chunk is not upgraded at once (the game does not either: that is Optimize World, below) — a big
+    world's start stays short. One copy per state of the world: a start that failed or was given up (its level.dat not
+    saved since: the same `DataVersion` and `LastPlayed` as its `upgrade` copy's, recorded in `backups`) makes none
+    again; a copy half-written when the manager stopped (`backups/*.part`) is deleted at its next start. The copies are
+    out of the account's quota (its worlds alone are counted for `quota`), in its margin: an upgrade whose copy would
+    take the account's worlds and copies past 1.5 × its quota is refused (409 `room`: "Votre compte n'a plus la place…";
+    the world stays as it was). A world of a newer release than the server's (the manifest's server taken back) is not
+    started (409 `newer`, the game's "Rétrograder un monde vers une version antérieure n'est pas pris en charge").
+    Select World shows a world's version as the game does (its level.dat's `Version.Name`), an older one in italics, a
+    newer one in red (LevelSummary.createInfo); a world never played shows the server's version (it is made at its first
+    start). Each world joins with the version of the server its manager runs (`clientVersion` in each world's view and
+    in the list, which the Orthros server passes on — the manifest's only from a manager that does not give it —; an
+    open-to-LAN world's guests the same), so a manager with this code still on the older server after the manifest's
+    change is joined as that server's version — not a manager from before it (2026-12-11): its list has no
+    `clientVersion`, the manifest's is taken (see "A new server version" below for the order). Checked 2026-12-11 on a
+    scratch manager: a 26.1.2 world (7 diamonds and 13 copper ingots held, the advancement "Âge de pierre", a diamond
+    block and a lodestone placed, the player an operator) played again on 26.3: copied (6.7 MB in 0.3 s), its files
+    upgraded, ready in 10.1 s, joined as 26.3: all of it kept, a 26.3 biome (`sulfur_caves`) found by `locate`; a new
+    26.3 world has sulfur caves 131 blocks from its spawn.
+  - **Optimize World** (Edit World's button, as the game's EditWorldScreen; `POST
+    /api/minecraft/<manifest>/worlds/<id>/optimize { backup, eraseCache }`): the game's question first
+    (BackupConfirmScreen: "Optimisation du monde", its warning, "Effacer les données mises en cache", "Sauvegarder et
+    optimiser" — the copy above, kept by Orthros, made first —, "Je sais ce que je fais !", "Annuler"), then the manager
+    stops the world if it runs (saved), keeps the copy, and runs its server once with `--forceUpgrade` (and
+    `--eraseCache`) — the dedicated server's own WorldUpgrader, every chunk, entity and point of interest upgraded
+    before the world loads — and stops it as soon as it has started. The game's OptimizeWorldScreen follows it from the
+    server's log: "Optimisation du monde "<name>"", the status ("Comptage des chunks...", "Mise à jour de tous les
+    chunks...", "Finalisation..."), the total, the bar (one colour, the overworld's: the log gives one count for all
+    dimensions, not each one's, nor the upgraded and skipped chunks apart — "Chunks mis à jour" and "Chunks ignorés" are
+    left out), its percentage and "done / total"; back to the world list once done, as the game's. Done only when the
+    upgrader logged its end ("World optimization finished after …"): when it fails ("Error upgrading world" — the server
+    then starts all the same, as the game's `Main.forceUpgrade` leaves its loop) the screen says the game's "Échec ! :("
+    and stays until Cancel (back to the world list, as the game's); the same when the world's view has no optimization
+    any more (its manager restarted meanwhile) or the world is gone. Cancel leaves the screen but not the optimization:
+    the dedicated server's upgrader cannot be stopped midway without a risk to the world (`--forceUpgrade` runs to its
+    end), so it ends by itself — the world says `busy` (409) to Play until then. This browser's worlds have no Optimize
+    World (Space Squid has no upgrader). Checked 2026-12-11 on a scratch manager: the world above, running, optimized
+    with a copy and its cache erased — stopped, copied (7.4 MB), 1849 chunks counted and upgraded, ready again and
+    stopped in 14.5 s; again after the review's fixes: the stages `backup` (kept while the running world stops),
+    `optimize`, then done (1849 / 1849, 13.6 s), and a stand-in server whose upgrader fails (its log as 26.3's
+    `Main.forceUpgrade` and `WorldUpgrader` write it: "Error upgrading world", no end line, the server started all the
+    same) — `optimizeWorld.stage.failed` from that line on, state `failed` once stopped (it was `done` before the fix).
+    An older world's start given up during its upgrade (the manager stopped) then played again: no second copy
+    (`--report`: "its copy made already"), upgraded and ready in 11.2 s.
   - **As close to the game's single player as a dedicated server goes** (`serverProperties`): the world's settings from
     the game's own world creation (name, game mode — survival, hardcore, creative —, difficulty, commands, world type —
     default, superflat, large biomes, amplified, single biome (`minecraft:single_biome_surface`: plains) —, seed,
@@ -7923,11 +9449,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **The Orthros server** (`minecraftWorlds`, `src/server/ports/minecraft-worlds.js`):
     `/api/minecraft/<manifest>/worlds` for a signed-in named account with the game in its library (401 / 403 otherwise):
     list, create, rename (`PATCH`), delete, play (202 then its state until `running`; 503 `full` or `memory`, 409
-    `quota`), pause, save (and quit), export (the world folder as a zip, one at a time per world, its saving off while
-    read and on again whatever happens — a download given up stops the zip) — asked of the manager on
-    `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a time per account.
-    The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world running (asked of
-    the manager), and its token to the same account; the name the client logs in with is checked as on any server.
+    `quota`, `room`, `newer`, `busy`), pause, save (and quit), optimize, export (the world folder as a zip, one at a
+    time per world, its saving off while read and on again whatever happens — a download given up stops the zip) — asked
+    of the manager on `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a
+    time per account. The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world
+    running (asked of the manager), and its token to the same account; the name the client logs in with is checked as on
+    any server.
   - **The client** (`src-patches/0012-sp-vanilla-server.patch`: `src/orthrosWorlds.ts`,
     `src/react/CreateServerWorld.tsx`, hooks in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`,
     `PauseScreen`, `flyingSquidUtils`): Single player opens on the account's worlds (tab "Vos mondes (Orthros)", the
@@ -7941,29 +9468,71 @@ no account of the game's publisher — single player (a signed-in player's priva
     the pause menu freezes it, its last button is "Save and Quit to Title" (the game's label, "The interface"), and
     leaving it (that button, the death screen's "Title Screen") saves it first. Texts from the game's own en_us / fr_fr
     (26.1.2) where it has them (formatted as the game's: `%%` a percent sign), in the client's language setting. The
-    page's loading screen says where single player's worlds are kept.
+    page's loading screen says where single player's worlds are kept. Since the 26.3 server
+    (`src-patches/0080-private-worlds-26-3.patch`): a world is joined with its own `clientVersion` (the manager's), the
+    loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
+    Optimize World (`src/react/OptimizeWorld.tsx`).
   - **Install** (as root): `node tools/minecraft/install-server.mjs` (into `data/engines/`), the `worlds` entry in the
     version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service /etc/systemd/system/`, `systemctl
     daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then the Orthros server restarted (it
-    reads the new manifest field).
-  - **Not there**: content of 26.2 and 26.3 (the worlds' server is 26.1.2, joined as 26.1: a 26.3 dedicated server and
-    `clientVersion` 26.3 would bring it); importing a browser world (its zip upload); the world's icon (the integrated
-    server's screenshot); the network is needed (no offline play in these worlds) and every action has the link's
+    reads the new manifest field). **A new server version** (as 26.1.2 → 26.3, 2026-12-11): `tools/backup.sh snapshot -m
+    "<why>"` first (the worlds' state), `node tools/minecraft/install-server.mjs` (the new `server`); then — nobody in a
+    world: `GET 127.0.0.1:<control>/worlds?owner=…` is per account, the manager's log and `systemctl status` say which
+    JVMs run — the manager stopped (`systemctl stop orthros-minecraft@minecraft-survie`: its worlds stopped, saved; the
+    page says meanwhile that Orthros' worlds cannot be reached), the manifest's `worlds.server` and
+    `worlds.clientVersion` changed (`minecraft-server-26.3`, `26.3`), and the manager started again at once (`systemctl
+    start …`: it says at its start its server and how many worlds are of an older version); only then the Orthros
+    server restarted with the new client release. In that order a client always joins with the version of the server
+    that runs the world: the Orthros server reads the manifest again at each catalog refresh, and a manager from before
+    2026-12-11 gives no `clientVersion` of its own — the list's is then the manifest's, so a manifest changed while the
+    old manager still runs the older server would have every join refused (the client speaking the new protocol). Once
+    the manager gives it (this code), the order no longer matters. Each world is then copied and upgraded at its next
+    start, not before.
+  - **Not there**: importing a browser world (its zip upload); the world's icon (the integrated server's screenshot);
+    the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le
+    dossier des sauvegardes"); a copy is restored by hand, the manager stopped: in the world's folder, its `world/`
+    moved aside (into `backups/`), the zip extracted there (`bsdtar -xf backups/<date>_world.zip`: its entries are
+    `world/…`), then `chown -R --reference=<the world's folder> world backups` — systemd gives the unit's DynamicUser
+    state back to it only when the state folder's own owner differs, so files left root's (`unzip` or Python as root;
+    bsdtar keeps the zip's owners) would stop its server from locking and writing the world, which then fails to start
+    (`failed`, `start`); the network is needed (no offline play in these worlds) and every action has the link's
     latency.
   - **Check**: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest>
-    --account <name> --url <server> [--restart]` (an account with no private world; its password never on the command
-    line) — no world anywhere: the creation opens by itself; create a creative superflat world, play it (the loading
-    screen's text read), dig a block, place one, save and quit, play it again (with `--restart`: once its server has
-    stopped), both kept; then, the world deleted and the browser said to keep worlds, the list with its two tabs rather
-    than the creation, the browser's tab a list too. Before a client release goes live, on its build, from scratch
-    folders: `install-server.mjs --engines-dir <e>` with the dev release (`dev.sh serve`'s
-    `engines/minecraft-web-client-dev`) and the sound pack linked in `<e>`, a games folder whose manifest has `"engine":
-    "minecraft-web-client-dev"` and a `worlds` entry on free ports (`"control": 25590, "ports": [25591, 25592],
-    "maxRunning": 1`), `systemd-run --scope -p MemoryMax=6G node tools/minecraft/worlds.mjs <manifest> --games-dir <g>
-    --engines-dir <e> --state <s> --java <Java 25>`, `node src/server/server.js --port 8341 --games-dir <g>
-    --engines-dir <e> --accounts <a> --open` and an account registered there; stopped afterwards (SIGTERM: the worlds
-    saved). 2026-12-11, the r4 candidate: passed (created and joined in 18 s, played again after its server stopped in
-    14 s, the player 1.8 high).
+    --account <name> --url <server> [--restart] [--net KB/s] [--distance n] [--terrain]` (an account with no private
+    world; its password never on the command line) — no world anywhere: the creation opens by itself; create a creative
+    superflat world, play it (the loading screen's text read), dig a block, place one, save and quit, play it again
+    (with `--restart`: once its server has stopped), both kept; Edit World's Optimize World ("Je sais ce que je fais !")
+    done and the list back, the world's line in its server's version; then, the world deleted and the browser said to
+    keep worlds, the list with its two tabs rather than the creation, the browser's tab a list too (the pause menu asked
+    again while the game closes it at once, as `check-lan.mjs` does). With `--net`, the page's link slowed (and 100 ms):
+    the bytes over HTTP before the new world was drawn (BYTES), then 30 s in the world watched (THIN: the game's server
+    times a player out 15 s after an unanswered keep-alive, Paper 30 s, and sends its chunks in batches the client paces
+    — the keep-alives and batches that came, the player still there); `--distance <n>` sets the render distance first
+    (this headless browser is a weak GPU to the client: 2 by default), `--terrain` keeps the default world type (a
+    superflat area weighs too little to load a slow link). `node tools/minecraft/worlds.mjs <manifest> --report [--state
+    <s>]` lists each world's version against the server's (older: copied and upgraded at its next start, or refused for
+    want of room; newer: not started) and exits, writing nothing — before a server version's change. Before a client
+    release goes live, on its build, from scratch folders: `install-server.mjs --engines-dir <e>` with the dev release
+    (`dev.sh serve`'s `engines/minecraft-web-client-dev`) and the sound pack linked in `<e>`, a games folder whose
+    manifest has `"engine": "minecraft-web-client-dev"` and a `worlds` entry on free ports (`"control": 25590, "ports":
+    [25591, 25592], "maxRunning": 1`), `systemd-run --scope -p MemoryMax=6G node tools/minecraft/worlds.mjs <manifest>
+    --games-dir <g> --engines-dir <e> --state <s> --java <Java 25>`, `node src/server/server.js --port 8341 --games-dir
+    <g> --engines-dir <e> --accounts <a> --open` and an account registered there; stopped afterwards (SIGTERM: the
+    worlds saved). 2026-12-11, the r4 candidate: passed (created and joined in 18 s, played again after its server
+    stopped in 14 s, the player 1.8 high). 2026-12-11, the 26.3 server (a dev build of this change, a scratch manager on
+    `minecraft-server-26.3`, a signed-in account given a world played on 26.1.2 — 7 diamonds, 13 copper ingots —; two
+    browser runs, French, SwiftShader): the list "Mode Survie, Commandes, Version : 26.1.2", the version in italics;
+    Load World copied it, the loading screen said "Mise à niveau des fichiers du monde" then the spawn's progress, the
+    client joined as 26.3 in 17.6-18.5 s, the world drawn, the 7 diamonds and 13 copper ingots in the hotbar, no page
+    error, no request outside the site. Those runs stopped at the pause menu (one `showModal` the game closed at once —
+    `check-worlds.mjs` now asks again). After the review's fixes, the same scratch setup: `check-worlds.mjs --restart`
+    passed (created and joined as 26.3 in 16.8 s, played again after its server stopped in 13.4 s, the block dug and the
+    one placed kept; Optimize World's question — "Optimisation du monde", its warning, "Effacer les données mises en
+    cache", the three buttons — then, "Je sais ce que je fais !", its progress straight to "Comptage des chunks..." with
+    no copy's screen, done in 12.7 s, the list back with "Version : 26.3"; no request outside the site); then the
+    account's 26.1.2 world on a manager whose server's upgrader fails (the stand-in above): "Sauvegarder et optimiser"
+    showed "Création de la sauvegarde", then "Total de chunks : 1849", the bar and "369 / 1849", then "Échec ! :(" kept,
+    at 43 % and "801 / 1849", its Cancel back to the world list (the version still "26.1.2" in italics).
 - **The world screens** as the game's (`src-patches/0073-sp-world-screens.patch`, 2026-12-11; read in the 26.1 client's
   CreateWorldScreen, WorldCreationUiState, SelectWorldScreen, WorldSelectionList, LevelSummary, EditWorldScreen and
   ConfirmScreen), for this browser's worlds and the private worlds alike.
@@ -8078,12 +9647,16 @@ no account of the game's publisher — single player (a signed-in player's priva
   the check now waits up to 20 s for both lists. On the r6 candidate (2026-12-11, the check made for 0073's Create New
   World: a superflat survival world, Open to LAN with Creative for the others): the guest in creative the moment its
   world showed, the host in survival, the code 8.6 s after the host was in its world, the guest in the world 10.9 s
-  after the code (its page's load included). The client's own sharing is gone: its "Copy Join Link", QR and share
-  buttons, `/share` and `/close`, the `?connectPeer=` join links and their peer-to-peer join (Trystero over its authors'
-  relay `wss://p2p.mcraft.fun`, with Google's and Cloudflare's STUN servers) — nothing of it is in the bundle. Not done:
-  a list of chosen players (any player of the version may join, as anyone on a local network), the game's "Scanning for
-  games on your local network" line under the list, a private world's guests' own Orthros checks beyond the gateway's
-  (the manager trusts the name the gateway admitted).
+  after the code (its page's load included). The check also reads each player's view in Space Squid and the guest's
+  chunks (VIEW: more than the first square of the world's `view-distance`; since
+  `0094-connection-and-settings-packets.patch`, a client sending its client information only in the configuration phase
+  as the game does, a guest whose view Space Squid did not keep got no chunk past that square — "The connection's own
+  packets"). The client's own sharing is gone: its "Copy Join Link", QR and share buttons, `/share` and `/close`, the
+  `?connectPeer=` join links and their peer-to-peer join (Trystero over its authors' relay `wss://p2p.mcraft.fun`, with
+  Google's and Cloudflare's STUN servers) — nothing of it is in the bundle. Not done: a list of chosen players (any
+  player of the version may join, as anyone on a local network), the game's "Scanning for games on your local network"
+  line under the list, a private world's guests' own Orthros checks beyond the gateway's (the manager trusts the name
+  the gateway admitted).
 - **The page** (`/ports/minecraft/<manifest>/`) has the frame every game has; its loading screen shows the servers'
   state (`/api/minecraft/<manifest>/status`: each server's name, online, version, players, description, icon) and, for a
   server with `public`, the address a player types in the game itself (Java Edition), the player's name and the client's
@@ -8100,40 +9673,42 @@ no account of the game's publisher — single player (a signed-in player's priva
   no proxy for the game's texture server, `skinTexturesProxy` empty ("Players' skins"); no packet recording buttons on
   the pause screen, no frame rate counter of its own — `renderDebug`, the Orthros header has one —, no notes panel
   beside the inventory — `inventoryNotes` —, no performance numbers for its authors' proxies — `sendPerfData` —, every
-  mouse move counted — `preciseMouseInput` —: settings it takes from a remote config only when forced, which locks them
-  (`forceSettings`; appConfig.ts `loadAppConfig` applies `defaultSettings` only to forced keys, "todo apply
-  defaultSettings … in case of remote config"), so Orthros' other new defaults are made in the sources; its release's
-  languages, `supportedLanguages` of the release's own `config.json`, for Options > Language; the title screen's version
-  line, `rightSideText` "Minecraft <the first client version>", and no splash of Orthros' — "The title screen and the
-  menus' backgrounds" —; no client mods, `showModsButton`; `lockedServers` — "The multiplayer screen" —; the resource
-  packs the manifest declares for its servers, at this site's address, `serverResourcePacks` — "Resource packs" —;
-  `allowAutoConnect` off); `index.html` without its scripts from other sites (its authors' audience statistics) and with
-  Orthros' patch first (`src/ports/minecraft/client-patch.js`, from the page's build); no `service-worker.js` (the
-  client never keeps its own copy of the page's code) nor `gendata-ext.zip` ("Single player"). The patch changes what
-  the client fetches, not its code: `config.json` gets this site as its proxy, the player's version for the servers and
-  the title screen's version line, and the page's language as its default ("Languages"); the state of a listed server,
-  which the client asks of api.mcstatus.io, is answered from Orthros' status (a world opened to LAN: from its list,
-  "Open to LAN"; another server: offline), with the server's message of the day as its text component, its players'
-  names and the measured round trip ("The multiplayer screen"); `lockedServers: true` in the config (no Add Server, the
-  player's own list unlisted); CSS hides what leads outside (the main menu's links to its authors' sites, a server's
-  join link to their site, and the pause screen's join-link row — their relay: gone from the client since Open to LAN,
-  the rule kept for an older release the server may still serve, a manifest not yet switched or a rollback), the pause
-  screen's buttons on its left (the owner's wish) and, for the releases before `0033-item-tooltips-names.patch`, the
-  item id line under a tooltip. The owner's layout: Singleplayer above Multiplayer (its "Connect to server", renamed) on
-  the main menu, the game mode and the version on the world creation screen itself (its "More options…" opened at once;
-  its fixed "Save Type" gone) — a MutationObserver relabels and opens them as the client draws those screens. And a
-  computer's touch screen is not shown to the client when the computer has a mouse or a touchpad (`any-pointer: fine`):
-  the client's inventory library (minecraft-inventory `useMobile`) takes any touch capability —
-  `navigator.maxTouchPoints > 0`, `ontouchstart`, a coarse primary pointer — for a phone and then ignores mouse clicks
-  on its slots: on the owner's laptop nothing could be clicked in the inventory (2026-12-10; reproduced with a
-  touch-capable browser context, fixed with the same context plus a fine pointer). A phone or a tablet keeps its touch.
-  Its interface's scale is at most the largest that fits the window (320 × 240 units, the game's own automatic rule:
-  `window.currentScaling` capped): the client kept 3 on any window over 980 px wide, and the inventory's recipe view
-  went out of a laptop's window (the releases with the game's GUI Scale — "The Options screens" — do it themselves: the
-  cap then changes nothing). Orthros' parameters of its address (`username`, `mcVersion`, `b`) survive the client's own
-  reloads of its page — single player's Save and Quit to Title and its death screen's Title Screen strip the query then
-  reload, its Reset App and an update replace it (leaving a server or a private world returns to the menus without a
-  reload: "Joining and leaving") —: kept in the tab's sessionStorage, put back in the address before the client reads
+  mouse move counted — `preciseMouseInput` —, no custom channels — `customChannels`, the client's own plugin messages,
+  with which a server shows images, videos and pages of any site in the world; already off for every address but ws://,
+  off whatever the address since `0081-outside-requests-hardening.patch` —: settings it takes from a remote config only
+  when forced, which locks them (`forceSettings`; appConfig.ts `loadAppConfig` applies `defaultSettings` only to forced
+  keys, "todo apply defaultSettings … in case of remote config"), so Orthros' other new defaults are made in the
+  sources; its release's languages, `supportedLanguages` of the release's own `config.json`, for Options > Language; the
+  title screen's version line, `rightSideText` "Minecraft <the first client version>", and no splash of Orthros' — "The
+  title screen and the menus' backgrounds" —; no client mods, `showModsButton`; `lockedServers` — "The multiplayer
+  screen" —; the resource packs the manifest declares for its servers, at this site's address, `serverResourcePacks` —
+  "Resource packs" —; `allowAutoConnect` off); `index.html` without its scripts from other sites (its authors' audience
+  statistics) and with Orthros' patch first (`src/ports/minecraft/client-patch.js`, from the page's build); no
+  `service-worker.js` (the client never keeps its own copy of the page's code) nor `gendata-ext.zip` ("Single player").
+  The patch changes what the client fetches, not its code: `config.json` gets this site as its proxy, the player's
+  version for the servers and the title screen's version line, and the page's language as its default ("Languages"); the
+  state of a listed server, which the client asks of api.mcstatus.io, is answered from Orthros' status (a world opened
+  to LAN: from its list, "Open to LAN"; another server: offline), with the server's message of the day as its text
+  component, its players' names and the measured round trip ("The multiplayer screen"); `lockedServers: true` in the
+  config (no Add Server, the player's own list unlisted); CSS hides what leads outside (the main menu's links to its
+  authors' sites, a server's join link to their site, and the pause screen's join-link row — their relay: gone from the
+  client since Open to LAN, the rule kept for an older release the server may still serve, a manifest not yet switched
+  or a rollback), the pause screen's buttons on its left (the owner's wish) and, for the releases before
+  `0033-item-tooltips-names.patch`, the item id line under a tooltip. The owner's layout: Singleplayer above Multiplayer
+  (its "Connect to server", renamed) on the main menu, the game mode and the version on the world creation screen itself
+  (its "More options…" opened at once; its fixed "Save Type" gone) — a MutationObserver relabels and opens them as the
+  client draws those screens. And a computer's touch screen is not shown to the client when the computer has a mouse or
+  a touchpad (`any-pointer: fine`): the client's inventory library (minecraft-inventory `useMobile`) takes any touch
+  capability — `navigator.maxTouchPoints > 0`, `ontouchstart`, a coarse primary pointer — for a phone and then ignores
+  mouse clicks on its slots: on the owner's laptop nothing could be clicked in the inventory (2026-12-10; reproduced
+  with a touch-capable browser context, fixed with the same context plus a fine pointer). A phone or a tablet keeps its
+  touch. Its interface's scale is at most the largest that fits the window (320 × 240 units, the game's own automatic
+  rule: `window.currentScaling` capped): the client kept 3 on any window over 980 px wide, and the inventory's recipe
+  view went out of a laptop's window (the releases with the game's GUI Scale — "The Options screens" — do it themselves:
+  the cap then changes nothing). Orthros' parameters of its address (`username`, `mcVersion`, `b`) survive the client's
+  own reloads of its page — single player's Save and Quit to Title and its death screen's Title Screen strip the query
+  then reload, its Reset App and an update replace it (leaving a server or a private world returns to the menus without
+  a reload: "Joining and leaving") —: kept in the tab's sessionStorage, put back in the address before the client reads
   it, and re-added to any address of its own page the client gives `history.replaceState`/`pushState` (its own
   parameters left as they are). Without them the reloaded client had no name (a browser prompt at Join, and the gateway
   refuses another spelling) and its servers lost the chosen version. The name never goes to the client's localStorage
@@ -8160,8 +9735,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   refusal ("This name is not yours…", in the page's language) and the server sees nothing. A transfer's connection (the
   game's TRANSFER intention, 3: a server's `transfer` packet sent the client to another server) is a login all the same,
   under the same check; the client follows a transfer only to a server of its version (its address or its `public`
-  name and port, from `status`), any other host refused with the game's "Connection failed while transferring to the
-  server", and the target accepts it only with `accepts-transfers=true` (FC2M2: false). A guest's name moves to their
+  name and port, from `status`) or one of the player's private worlds, any other host refused with the game's
+  "Connection failed while transferring to the server", and the target accepts it only with `accepts-transfers=true`
+  (FC2M2: false). A guest's name moves to their
   account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a server
   directly with a regular game client (its port opened to the internet) are not covered: the owner chose to keep it open
   as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare relays
@@ -8178,28 +9754,103 @@ no account of the game's publisher — single player (a signed-in player's priva
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
   players), its language files (a release's `app/lang/`), the bitmap fonts of text components, the win screen's texts,
-  the title screen's splash texts and edition logo, its pack icon, and its panorama as WebP (`app/vanilla-assets/`),
-  the entity models read from its client jar at each build (in the release's bundles), and the dedicated server of
-  private worlds (`data/engines/minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
-  game's values read in its classes and data (biome colours, map colours, default rarities and enchantment tags, the
-  lightmap's, the blocks' sound types, the items' default components, potions, effects and attribute sentiments, the
-  particles' numbers, the models' poses, the dyes' sign and pattern colours, the default font's advances, the creative
-  inventory's tabs — read by the 26.3 server's own classes, its jar kept in the builds' cache, never served: NOTICE.md
-  lists them), no file of the game; the textures, default skins and fonts the client already had are its own
-  dependencies' (mc-assets, its `mojangles.ttf`). The client's minecraft-data with 26.2 and 26.3 is not Mojang's:
-  minecraft-data's own (MIT) with the data of its open pull requests, kept in `data/engines/src/`. Whether the site may
-  serve the sounds (422 MB for 26.1's pack, more with 26.3's), the language files and the credits to its players is the
-  owner's decision (DECISIONS.md), as for the textures the client bundles — and, since r6, the title screen's panorama,
-  splashes and edition logo and the pack icon.
+  the title screen's splash texts and edition logo, its pack icon, and its panorama as WebP (`app/vanilla-assets/`), the
+  entity models read from its client jar at each build (in the release's bundles), and the dedicated server of private
+  worlds (`data/engines/minecraft-server-26.3/`, before it `minecraft-server-26.1.2/`, run here, never served). The
+  patches carry tables of the game's values read in its classes and data (biome colours, map colours, default rarities
+  and enchantment tags, the lightmap's, the blocks' sound types, the items' default components, potions, effects and
+  attribute sentiments, the particles' numbers, the models' poses, the dyes' sign and pattern colours, the default
+  font's advances, the creative inventory's tabs — read by the 26.3 server's own classes, its jar kept in the builds'
+  cache, never served: NOTICE.md lists them), no file of the game; the textures, default skins and fonts the client
+  already had are its own dependencies' (mc-assets, its `mojangles.ttf`). The client's minecraft-data with 26.2 and 26.3
+  is not Mojang's: minecraft-data's own (MIT) with the data of its open pull requests, kept in `data/engines/src/`.
+  Whether the site may serve the sounds (422 MB for 26.1's pack, more with 26.3's), the language files and the credits
+  to its players is the owner's decision (DECISIONS.md), as for the textures the client bundles — and, since r6, the
+  title screen's panorama, splashes and edition logo and the pack icon.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
-  [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) goes from the
-  client's main menu to its multiplayer list, selects the first server and joins it; outside requests listed; per guest
-  the time its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES). 2026-12-10,
-  SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s and 100 ms
-  a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed again. The
-  inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative; with a
-  touch screen, nothing before the patch, picked up after it. Single player's Space Squid without a browser: `node
-  tools/minecraft/squid-check.mjs <client tree>` ("Single player survival"); private worlds: `check-worlds.mjs`, Open to
-  LAN: `check-lan.mjs`, riding: `vehicles-check.cjs` (above). `check.mjs` also reads the title, Options (the game's
-  since `0074-options-screens.patch`, else the client's settings) and pause screens in French when the release has the
-  interface's language (FRENCH in its RESULT line).
+  [--version v] [--net KB/s] [--hidden minutes]` — a reserved name refused on the page, then each guest (a context each)
+  goes from the client's main menu to its multiplayer list, selects the first server and joins it; outside requests
+  listed; per guest the time its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES).
+  `--hidden <minutes>` (one guest, under `xvfb-run`): its tab then hidden behind another tab for that long, as a player
+  who switched tabs — Chrome started directly in a window (none of Playwright's switches that turn background throttling
+  off) and driven over CDP without Playwright's focus emulation (`connectOverCDP` `noDefaults`: a page it emulates stays
+  "visible") —; the guest must stay on the server's list (read every 15 s), connected, its page really hidden (HIDDEN:
+  its visibility changes, the longest gap of a 1-second timer, the keep-alives received — mineflayer answers each —, its
+  audio contexts).
+  2026-12-10, SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s
+  and 100 ms a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed
+  again. The inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative;
+  with a touch screen, nothing before the patch, picked up after it. Single player's Space Squid without a browser:
+  `node tools/minecraft/squid-check.mjs <client tree>` ("Single player survival"); private worlds: `check-worlds.mjs`,
+  Open to LAN: `check-lan.mjs`, riding: `vehicles-check.cjs` (above). `check.mjs` also reads the title, Options (the
+  game's since `0074-options-screens.patch`, else the client's settings) and pause screens in French when the release
+  has the interface's language (FRENCH in its RESULT line).
+- **Checked in a browser on r6** (2026-12-11, browser-verification-sweep: what earlier packages built but could not
+  see, on the stacked build — the pinned sources with `src-patches` 0001-0079, its dist the live release's — served by
+  a dev server; SwiftShader, the browsers through the slot guard; evidence, logs and the sweep's own script in
+  `data/proof/minecraft-2026-12-11/browser-verification-sweep/`).
+  - *A scratch vanilla 26.3 server* (hardcore, superflat, commands by RCON; the client on 26.3 in French; one headed
+    Chrome under Xvfb, real keys by xdotool; four runs, the last two re-checking what the first ones' script got
+    wrong):
+    - 26.2/26.3 content: the creative inventory's search finds 26.3's items by their French names — Cinabre and its
+      variants, Soufre and its variants, the Oeuf d'apparition de cube de soufre (the game's fr_fr spelling), the 16
+      Coussins, the Peuplier set —; a summoned sulfur cube drawn; 26.3-only sounds played from the 26.3 pack
+      (`block.sulfur.place` and `block.cinnabar.place` by `/playsound`, the small sulfur cube's jump and squish).
+    - The recipe book (survival, every recipe given): four tabs bounced as the book opened on the new recipes; the
+      search "chêne" kept 5 collections, "minecraft:oak" 5, "autre:oak" none, "minecraft:" a full page.
+    - Use poses (first person, and third for the spear and the trident): the trident raised in the rain, then
+      Riptide's launch (+10 blocks, its `riptide3` sound, the trident pointing ahead while spinning); the brush on the
+      ground, a bundle holding items, a goat horn at the mouth, an iron spear raised (a plain one, given without
+      components), the trident and the spear held up in third person. Riptide's third-person spin was not
+      caught: over before a frame of SwiftShader's 6 fps showed it.
+    - The glint, counted in the renderer's scene (its glint overlays per entity) beside a plain twin of each: a framed
+      sword 1 overlay against 0, a dropped sword 1 against 0, a dropped enchanted golden apple 1 (its default glint),
+      an armour stand's four enchanted pieces 4 against 0, the held sword 1; on screen the framed enchanted sword's
+      purple sheen (+4 blue, +2 red on average over the frame against its twin).
+    - The framed map's turn: an empty map used at the spawn over an F of red wool, framed at ItemRotation 0, 1, 2 and
+      3: the F upright, then turned 90°, 180° and 270° clockwise as seen, the player's marker turning with it, as the
+      game's ItemFrameRenderer turns a map by quarter turns.
+    - The elytra: jump twice in the air wearing one (survival), the glide confirmed by the server and its loop
+      (`elytra_loop`) heard. The Nether's ambient particles (`spreadplayers` into each biome, the renderer's particle
+      module counted 4 s): basalt deltas 2468 white ash, soul sand valley 218 ash, a warped forest's edge 56 warped
+      spores (the crimson forest's spot had no room to spread to: not counted). With Night Vision on, the warped
+      forest's fog is bright pink and the soul sand valley's cyan, as the game brightens a fog's colour.
+    - Hardcore death (`/kill`): "Game over !", the death message, "Score : 0", "Devenir spectateur" and "Menu
+      principal", no Ressusciter; Devenir spectateur puts the player in spectator mode (the ordinary death screen —
+      "Vous êtes mort(e) !", Ressusciter — seen on FC2M2, below).
+    - Escape and the keyboard lock with real keys: out of full screen, the mouse captured, Ctrl held once shows the
+      page's Ctrl+W hint (in French); Escape frees the mouse (the browser's) and the pause screen opens and stays
+      (escape.js `freedOpensMenu`); Escape again: back in the game, the mouse captured again. F11: the Orthros page's
+      full screen with its keyboard lock; Escape opens the pause screen and keeps the full screen, Escape closes it;
+      Ctrl then W held: the game's sprint forward (3.2 blocks to a wall; 10.7 in an earlier run), no leave prompt, the
+      tab kept; Escape held 2.6 s leaves the full screen (Chrome's own way out). In one run Ctrl and W were pressed at
+      the same instant (xdotool, 0 ms apart): the game saw the sprint, not the forward key; 250 ms apart, as a hand
+      presses them, it walks.
+    - Not right: the player's own goat horn and brush make no sound for them — the game plays both on the user's side
+      (`InstrumentItem.play`, `BrushItem.onUseTick`, whose dust particles are the client's too), the server leaves the
+      user out —; the spyglass's use and stop do sound.
+    - Not checked: capes (offline-mode servers carry none), the sniffer's digging loop (its AI digs when it likes),
+      the Key Binds screen's gamepad column, the recipe book's reset at a new login.
+  - *FC2M2* (Paper 26.3) as Check guests, no command: `check.mjs --players 1 --net 85` from a cold cache joined and
+    spawned at 64.3 s, the world shown at 73.6 s, 4449 KB over HTTP before it (r6's own measurement above: 59.3 s,
+    72.4 s, 4.3 MB), French ok, no outside request. `check.mjs --hidden 10`: the tab hidden behind another for 10
+    minutes, the guest on the server's list at every poll and after, never disconnected, 588 keep-alives received
+    meanwhile; the page's 1-second timer kept its pace (median 1000 ms, longest 1002: no intensive throttling, as for
+    an audible tab — the client's silent keep-awake sound, its audio contexts running). The guest was killed by a
+    spider meanwhile, as an idle player is.
+  - *Open to LAN* (`check-lan.mjs`, dev server): the host in its flat world at 9.9 s, the code in chat, the guest in
+    French finding "Monde en réseau local" and in the host's world at 29.4 s, creative from its login, each in the
+    other's list, the world saved nowhere, no outside request.
+  - *A private world* (scratch manager, vanilla 26.1.2, the client on 26.1; `check-worlds.mjs --net 85`, cold cache):
+    the creation opened by itself at 41 s (the page's files over the slow link), the player in the new world 44-49 s
+    after Create (its server started meanwhile), 4.7 MB over HTTP before it was drawn; three runs passed the whole
+    check (create, dig, place, save and quit, play again, the list's tabs). The render distance matters there: this
+    headless browser is a weak GPU to the client, whose default is then 2 — 25 columns, 58 KB over the game's
+    WebSocket before the world showed (`check.mjs`'s numbers above are at that distance too). At a computer's 10
+    (`--distance 10`, the server's 8), a superflat area came whole before the spawn (213 KB) and left the link nothing
+    to carry; on real terrain (`--terrain`) the 30 s after the spawn carried 724 KB in 67 chunk batches of 1.4 columns
+    on average (94 columns; the game's WebSocket got ~24 KB/s of the 85 under CDP throttling), 3 keep-alives received
+    within the 15 s, no time-out: the game's batches paced by the client's answers, as in the game. That terrain run
+    then stopped on the check's own `/give`, whose answer came behind the chunks after the 2 s it waited (it now waits
+    up to 15 s), not on the client. One 404 in the page's console in each run, not identified (the dev server logs no
+    requests).

@@ -15,16 +15,34 @@
 // --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection. Each guest's
 // world shown (the loading screen closed: SHOWN) and the bytes its page took over HTTP until then (BYTES: the client's
 // files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
+// Each guest's terrain screen ("Chargement du terrain...", the client's levelLoad.ts): the time from its world's start
+// (the player's first position: the client's "bot spawned" log) to that screen closing, and why it closed (TERRAIN) —
+// the renderer's part of a join (0082-first-terrain-meshing.patch: 12.9 s at 85 KB/s before, the WASM mesher fetched
+// only then).
 // Its guests are not signed in: on a site whose libraries are invite-only (the live one) run it from the machine against
 // the server's own loopback port (--url http://127.0.0.1:8095 for orthros.service), a local request without
 // X-Forwarded-For reading every game; through the public front it would find the version in no library.
+// --hidden <minutes>: one guest, whose tab is then hidden behind another tab of its window for that long — a player who
+// switched tabs — and must stay on the server (HIDDEN, part of RESULT): the server's list polled every 15 s, the client
+// not disconnected, its page really hidden (its visibility changes recorded in the page) and throttled as Chrome
+// throttles a hidden tab (the longest gap of a 1-second timer: ~1 s while the tab is audible, the client's silent
+// keep-awake sound; up to a minute under the intensive throttling of a silent tab hidden 5 minutes). That takes a real
+// browser: Chrome started directly in a window — under Xvfb (xvfb-run) —, none of Playwright's switches that turn the
+// background throttling off, driven over CDP without its focus emulation (connectOverCDP noDefaults: a page it
+// emulates stays "visible"); no --autoplay-policy switch either: the keep-awake starts from the Join click, as a
+// player's.
+//   tools/with-browser-slot.sh xvfb-run -a -s '-screen 0 1280x800x24' node tools/minecraft/check.mjs <manifest>
+//     --url <server> --hidden 10 --deadline 900
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const [name] = args;
-if (!name || name.startsWith('--')) { console.error('usage: check.mjs <manifest> [--url u] [--players n] [--version v] [--seconds s]'); process.exit(2); }
-const base = arg('--url') ?? 'http://127.0.0.1:8080', players = Number(arg('--players') ?? 2), seconds = Number(arg('--seconds') ?? 20);
+if (!name || name.startsWith('--')) { console.error('usage: check.mjs <manifest> [--url u] [--players n] [--version v] [--seconds s] [--net KB/s] [--hidden minutes]'); process.exit(2); }
+const hidden = arg('--hidden') === undefined ? 0 : Number(arg('--hidden'));
+if (hidden && !process.env.DISPLAY) { console.error('--hidden needs a display: run it under xvfb-run'); process.exit(2); }
+const base = arg('--url') ?? 'http://127.0.0.1:8080', players = hidden ? 1 : Number(arg('--players') ?? 2), seconds = Number(arg('--seconds') ?? 20);
 const root = `/tmp/orthros-scratch/minecraft-check-${name}`;
 fs.mkdirSync(root, { recursive: true }); process.env.TMPDIR = root;
 const deadline = setTimeout(() => { console.log('RESULT fail: deadline'); process.exit(1); }, Number(arg('--deadline') ?? 240) * 1000);
@@ -36,20 +54,52 @@ const before = await status();
 console.log('SERVER', JSON.stringify(before));
 if (!before.online) throw new Error('the server is not running');
 
-const browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--autoplay-policy=no-user-gesture-required'] });
+/** --hidden: Chrome itself in a window (its DevTools port read from its profile), connected without Playwright's defaults */
+let chrome = null;
+// (never left running: on the deadline's exit too)
+process.on('exit', () => { try { chrome?.kill('SIGKILL'); } catch { /* gone */ } });
+const launch = async () => {
+  if (!hidden) return chromium.launch({ headless: true, channel: 'chromium', args: ['--autoplay-policy=no-user-gesture-required'] });
+  const profile = fs.mkdtempSync(`${root}/hidden-`);
+  chrome = spawn(chromium.executablePath(), [`--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    '--disable-search-engine-choice-screen', '--disable-sync', '--disable-component-update', '--disable-background-networking', '--password-store=basic',
+    '--enable-unsafe-swiftshader', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--window-size=1280,800', '--window-position=0,0', '--lang=fr-FR',
+    'about:blank'], { stdio: 'ignore', env: { ...process.env, LANGUAGE: 'fr' } });
+  chrome.profile = profile;
+  let port;
+  for (let i = 0; i < 100 && !port; i++) { await new Promise((r) => setTimeout(r, 200)); try { port = fs.readFileSync(`${profile}/DevToolsActivePort`, 'utf8').split('\n')[0]; } catch { /* not yet */ } }
+  if (!port) throw new Error('Chrome did not start');
+  return chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: true });
+};
+const browser = await launch();
 const external = new Map(), errors = [];
 const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
 try {
   /** A guest on the page: its name chosen, Play — the page as it is then. */
   const open = async (who, version = arg('--version')) => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR' });
-    const page = await context.newPage();
+    // (--hidden: the window's own tab, in the browser's own context; the page's audio contexts listed for the record)
+    const context = hidden ? browser.contexts()[0] : await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR' });
+    if (hidden) {
+      await context.addInitScript(() => {
+        const Audio = window.AudioContext; if (!Audio) return;
+        const made = window.__checkAudioContexts = [];
+        window.AudioContext = class extends Audio { constructor(...a) { super(...a); made.push(this); } };
+      });
+    }
+    const page = hidden ? (context.pages()[0] ?? await context.newPage()) : await context.newPage();
     if (arg('--net')) {
       const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;
       await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
     }
     // (the bytes it took over HTTP — body and headers as they came, compressed —, until its world showed)
     page.bytes = 0;
+    // (the terrain screen: the client's logs at its world's start and when the screen closes)
+    page.terrain = {};
+    page.on('console', (m) => {
+      const text = m.text();
+      if (text.startsWith('bot spawned')) page.terrain.start ??= Date.now();
+      else if (text.startsWith('Loading terrain: ') && !page.terrain.closed) page.terrain.closed = [Date.now(), text.slice(17)];
+    });
     page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) page.bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
     page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
     page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
@@ -103,7 +153,7 @@ try {
   };
   // (a reserved name: refused on the page, nothing loaded)
   const reserved = manifest.minecraft.reserved?.[0];
-  if (reserved) {
+  if (reserved && !hidden) {
     const page = await open(reserved);
     await page.waitForFunction(() => document.querySelector('#loader .choices .error')?.textContent, null, { timeout: 15000 });
     console.log(`RESERVED ${reserved}: ${await page.textContent('#loader .choices .error')}`);
@@ -126,6 +176,10 @@ try {
   const shown = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 60000, polling: 100 }).then(() => { p.shown = at(); return true; }, () => false)));
   console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${at()} s`);
   for (const p of pages) console.log(`BYTES ${Math.round(p.bytes / 1024)} KB over HTTP before its world showed (${p.shown ?? 'not shown'} s)`);
+  for (const p of pages) {
+    const { start, closed } = p.terrain;
+    console.log(`TERRAIN ${start && closed ? `${closed[0] - start} ms from the world's start to the terrain screen closing (${closed[1]})` : 'not measured'}`);
+  }
   await new Promise((r) => setTimeout(r, seconds * 1000));
   // (with the release's French interface: the first guest's pause screen, then back to the game)
   let frenchOk = true;
@@ -150,7 +204,52 @@ try {
     console.log(`PLAYER ${names[i]} ${JSON.stringify(state)}`);
     await p.screenshot({ path: `${root}/player-${i + 1}.png` });
   }
+  // (--hidden: the guest's tab hidden behind a new one for that long; the server's list read every 15 s)
+  let hiddenOk = true;
+  if (hidden) {
+    hiddenOk = false;
+    const [page] = pages, frame = await clientFrame(page), who = names[0];
+    if (spawned[0]) {
+      // (the page's own record: its visibility changes, a 1-second timer's gaps, the keep-alives answered, the end)
+      await frame.evaluate(() => {
+        const w = window, r = w.__hiddenCheck = { vis: [[Date.now(), document.visibilityState]], gaps: [], keepAlives: 0, end: null, kicked: null };
+        let last = performance.now();
+        document.addEventListener('visibilitychange', () => r.vis.push([Date.now(), document.visibilityState]));
+        setInterval(() => { const n = performance.now(); if (document.visibilityState === 'hidden') r.gaps.push(Math.round(n - last)); last = n; }, 1000);
+        w.bot._client.on('keep_alive', () => { r.keepAlives++; });
+        w.bot.on('end', (reason) => { r.end = String(reason); });
+        w.bot.on('kicked', (reason) => { r.kicked = typeof reason === 'string' ? reason : JSON.stringify(reason); });
+      });
+      const other = await page.context().newPage();
+      await page.waitForTimeout(2000);
+      const visibility = await page.evaluate(() => document.visibilityState);
+      console.log(`HIDDEN ${who}'s tab behind another tab: ${visibility}, for ${hidden} min`);
+      const t1 = Date.now(), away = [];
+      for (let n = 1; Date.now() - t1 < hidden * 60000; n++) {
+        await new Promise((r) => setTimeout(r, Math.min(15000, hidden * 60000 - (Date.now() - t1))));
+        const s = await status().catch(() => null);
+        if (!s?.players?.names?.includes(who)) away.push(Math.round((Date.now() - t1) / 1000));
+        if (n % 8 === 0) console.log(`HIDDEN ${((Date.now() - t1) / 60000).toFixed(1)} min: ${away.length ? `NOT online at ${away.join(', ')} s` : 'online'}`);
+      }
+      await page.bringToFront(); await other.close();
+      await page.waitForTimeout(3000);
+      const r = await frame.evaluate(() => {
+        const c = window.__hiddenCheck, sorted = [...c.gaps].sort((a, b) => a - b);
+        return { vis: c.vis.map(([t, v]) => v), keepAlives: c.keepAlives, end: c.end, kicked: c.kicked, timerTicks: c.gaps.length,
+          gapMedian: sorted[Math.floor(sorted.length / 2)] ?? null, gapMax: sorted.at(-1) ?? null,
+          audio: (window.__checkAudioContexts ?? []).map((a) => a.state), inWorld: !!window.bot?.entity?.position };
+      });
+      const s = await status().catch(() => null), still = !!s?.players?.names?.includes(who);
+      await page.screenshot({ path: `${root}/hidden-after.png` });
+      hiddenOk = visibility === 'hidden' && r.vis.includes('hidden') && !away.length && still && !r.end && !r.kicked && r.inWorld;
+      console.log(`HIDDEN ${hiddenOk ? 'ok' : 'FAIL'} ${JSON.stringify({ minutes: hidden, away, onlineAfter: still, ...r })}`);
+    } else console.log('HIDDEN FAIL: the guest never spawned');
+  }
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  console.log(`RESULT ${online >= players && spawned.every(Boolean) && frenchOk ? 'ok' : 'fail'}`);
-} finally { clearTimeout(deadline); await browser.close(); }
+  console.log(`RESULT ${online >= players && spawned.every(Boolean) && frenchOk && hiddenOk ? 'ok' : 'fail'}`);
+} finally {
+  clearTimeout(deadline);
+  await browser.close().catch(() => {});
+  if (chrome) { chrome.kill('SIGTERM'); await new Promise((r) => setTimeout(r, 1500)); chrome.kill('SIGKILL'); fs.rmSync(chrome.profile, { recursive: true, force: true }); }
+}

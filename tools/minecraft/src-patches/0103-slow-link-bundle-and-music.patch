@@ -1,0 +1,681 @@
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index 3f34523..1c11316 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -190,9 +190,13 @@ const appConfig = defineConfig({
+         inlineScripts: SINGLE_FILE_BUILD,
+         inlineStyles: SINGLE_FILE_BUILD,
+         // 50kb limit for data uri
+-        dataUriLimit: SINGLE_FILE_BUILD ? 1 * 1024 * 1024 * 1024 : 50 * 1024
++        // (Orthros: fonts never inlined — the interface's Mojangles, named by two @font-face rules in styles.css, and the
++        // icons' font, inlined as both WOFF2 and WOFF —: files, each downloaded once, in the one format the browser takes)
++        dataUriLimit: SINGLE_FILE_BUILD ? 1 * 1024 * 1024 * 1024 : { svg: 50 * 1024, font: 0, image: 50 * 1024, media: 50 * 1024, assets: 50 * 1024 }
+     },
+     performance: {
++        // (Orthros: the interface's font comes with the page's scripts, not after them — its text is drawn in it at once)
++        ...SINGLE_FILE_BUILD ? {} : { preload: { type: 'all-assets' as const, include: [/static\/font\/mojangles\.[\da-f]+\.ttf$/] } },
+         // prefetch: {
+         //     include(filename) {
+         //         return filename.includes('mc-data') || filename.includes('mc-assets')
+@@ -243,6 +247,13 @@ const appConfig = defineConfig({
+             '/api': 'http://localhost:8080',
+         },
+     },
++    tools: {
++        // (Orthros: a file a style sheet names — the fonts — by its address from the sheet, static/css/: the page's
++        // relative assetPrefix made it ./static/font/…, read from static/css/, which no font file answered)
++        cssExtract: {
++            loaderOptions: { publicPath: 'auto' },
++        },
++    },
+     plugins: [
+         pluginTypedCSSModules(),
+         // (Orthros: licenses.json, the list of Credits & Attribution's Licenses screen — scripts/orthrosLicenses.mjs)
+diff --git a/src/basicSounds.ts b/src/basicSounds.ts
+index 1ac17c9..99df76d 100644
+--- a/src/basicSounds.ts
++++ b/src/basicSounds.ts
+@@ -213,9 +213,16 @@ export interface StreamHandle {
+   onEnded (callback: () => void): void
+   /**
+    * (Orthros) seconds its file still takes to download at the pace it came so far: 0 once all of it is here (or it
+-   * ended), NaN in its first second (too soon to tell), Infinity when none of it came since
++   * ended), NaN in its first second (too soon to tell), Infinity when none of it came since (or its download is held)
+    */
+   downloadEta (): number
++  /**
++   * (Orthros) its download held: the file's request ended, the sound silent where it was (a join's downloads first —
++   * slowLinkStartup.ts), until resumeDownload takes it up from there; it stays active meanwhile
++   */
++  holdDownload (): void
++  resumeDownload (): void
++  readonly held: boolean
+ }
+ 
+ /**
+@@ -233,7 +240,10 @@ export function playStream (url: string, soundVolume = 1, tag: SoundTag = {}, ex
+     return undefined
+   }
+   const element = new Audio()
+-  const createdAt = performance.now()
++  // (its download's pace since then, from that position — its start, or where a held download was taken up)
++  let createdAt = performance.now()
++  let fromPosition = 0
++  let held = false
+   // (a resource pack's file on another site: its bytes reach the audio context only with CORS)
+   if (new URL(url, location.href).origin !== location.origin) element.crossOrigin = 'anonymous'
+   element.preload = 'auto'
+@@ -268,14 +278,21 @@ export function playStream (url: string, soundVolume = 1, tag: SoundTag = {}, ex
+   })
+   element.addEventListener('ended', finish)
+   element.addEventListener('error', () => {
++    // (Orthros: the file let go on purpose — holdDownload)
++    if (held) return
+     console.warn(`Failed to play ${url}:`, element.error?.message || element.error?.code)
+     finish()
+   })
+   activeSounds.push(entry)
+-  void element.play().catch(err => {
+-    console.warn(`Failed to play ${url}:`, err)
+-    finish()
+-  })
++  const play = () => {
++    void element.play().catch(err => {
++      // (its download held meanwhile: the play() that waited for it is cut short — resumeDownload plays it again)
++      if (held) return
++      console.warn(`Failed to play ${url}:`, err)
++      finish()
++    })
++  }
++  play()
+ 
+   return {
+     get active () { return active },
+@@ -296,11 +313,38 @@ export function playStream (url: string, soundVolume = 1, tag: SoundTag = {}, ex
+     downloadEta () {
+       const { duration, buffered } = element
+       if (!active) return 0
++      if (held) return Infinity
+       const elapsed = (performance.now() - createdAt) / 1000
+-      const here = Number.isFinite(duration) && buffered.length ? buffered.end(buffered.length - 1) : 0
++      // (how far the part from the playing position came — the file's last range does not tell: the browser reads the
++      // end of an Ogg file first, for its duration)
++      let here = 0
++      if (Number.isFinite(duration)) {
++        for (let i = 0; i < buffered.length; i++) {
++          if (buffered.start(i) <= Math.max(element.currentTime, fromPosition) + 0.5) here = Math.max(here, buffered.end(i))
++        }
++      }
+       if (here && here >= duration - 0.1) return 0
+       if (elapsed < 1) return Number.NaN
+-      return here > 0 ? (duration - here) / (here / elapsed) : Infinity
++      return here > fromPosition ? (duration - here) / ((here - fromPosition) / elapsed) : Infinity
++    },
++    get held () { return held },
++    holdDownload () {
++      if (!active || held) return
++      held = true
++      fromPosition = element.currentTime
++      element.pause()
++      // (its request ended: nothing more of it comes until it is taken up)
++      element.removeAttribute('src')
++      element.load()
++    },
++    resumeDownload () {
++      if (!active || !held) return
++      held = false
++      createdAt = performance.now()
++      element.src = url
++      // (from where it was: the browser asks for the file from about there)
++      element.currentTime = fromPosition
++      play()
+     },
+   }
+ }
+diff --git a/src/createLocalServer.ts b/src/createLocalServer.ts
+index 3f4abfc..6f8381c 100644
+--- a/src/createLocalServer.ts
++++ b/src/createLocalServer.ts
+@@ -41,8 +41,6 @@ export const startLocalServer = (serverOptions) => {
+   return server
+ }
+ 
+-// features that flying-squid doesn't support at all
+-// todo move & generate in flying-squid
+-// (`teleportUsesOwnPacket` was here too: flying-squid now waits for `teleport_confirm` and ignores every movement until it
+-// arrives, so without the confirm the server kept the player at the first /tp target and never sent the chunks around them)
+-export const unsupportedLocalServerFeatures = ['transactionPacketExists']
++// (Orthros: its list of the features flying-squid lacks is in localServerLoader.ts, the page's first chunk — a world
++// opened to LAN elsewhere needs it, never this chunk)
++export { unsupportedLocalServerFeatures } from './localServerLoader'
+diff --git a/src/index.ts b/src/index.ts
+index 8c74609..431d215 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -69,7 +69,7 @@ import { beginLoadingStage, onConnectionStateChanged, reportLoadingStage, startS
+ import { CYPRESS_SINGLEPLAYER_FLAT_OVERRIDES } from './cypressFlatWorld'
+ import { isCypress } from './standaloneUtils'
+ 
+-import { startLocalServer, unsupportedLocalServerFeatures } from './createLocalServer'
++import { isWorldgenPerf, loadLocalServer, preloadLocalServer, startWorldgenPerf, unsupportedLocalServerFeatures } from './localServerLoader'
+ import defaultServerOptions from './defaultLocalServerOptions'
+ 
+ import { onAppLoad, resourcepackReload, resourcePackState } from './resourcePack'
+@@ -80,7 +80,6 @@ import { appStatusState, quickDevReconnect, returnToMenus } from './react/AppSta
+ import { fsState } from './loadSave'
+ import { loadInMemorySave } from './react/SingleplayerProvider'
+ 
+-import flyingSquidEvents from './flyingSquidEvents'
+ import { showNotification } from './react/NotificationProvider'
+ import { saveToBrowserMemory } from './react/PauseScreen'
+ import './devReload'
+@@ -119,7 +118,6 @@ import { resolveAuthProxy } from './core/authProxy'
+ import { getConnectProxy, getCurrentUsername, getProxiesData } from './react/ServersList'
+ import { versionToNumber } from 'mc-assets/dist/utils'
+ import { isPlayground } from './playgroundIntegration'
+-import { isWorldgenPerf, startWorldgenPerf } from './worldgen/perf'
+ import { appLoadBackend } from './appViewerLoad'
+ import { getCameraMovementMode, shouldSnapCameraOnMount } from './cameraMovementMode'
+ import { FORBIDDEN_VERSION_THRESHOLD } from './supportedVersions.mjs'
+@@ -248,6 +246,8 @@ export async function connect (connectOptions: ConnectOptions) {
+   const p2pMultiplayer = !!connectOptions.peerId
+   miscUiState.singleplayer = singleplayer
+   miscUiState.flyingSquid = singleplayer || p2pMultiplayer
++  // (Orthros: single player's code comes beside the game data — localServerLoader.ts)
++  if (singleplayer) preloadLocalServer()
+ 
+   // Track server connection in history
+   if (!singleplayer && !p2pMultiplayer && connectOptions.server && connectOptions.saveServerToHistory !== false) {
+@@ -688,6 +688,9 @@ export async function connect (connectOptions: ConnectOptions) {
+         console.log('Server plugins placed')
+       }
+ 
++      // (Orthros: single player's own code, out of the page's first download — localServerLoader.ts)
++      const { startLocalServer, flyingSquidEvents } = await loadLocalServer()
++      if (ended) return
+       localServer = window.localServer = window.server = startLocalServer(serverOptions)
+       connectOptions?.connectEvents?.serverCreated?.()
+       // todo need just to call quit if started
+diff --git a/src/localServerCode.ts b/src/localServerCode.ts
+new file mode 100644
+index 0000000..69ea754
+--- /dev/null
++++ b/src/localServerCode.ts
+@@ -0,0 +1,7 @@
++// (Orthros) Single player's chunk (localServerLoader.ts): what the page uses of its own server, Space Squid and the
++// world generator — imported only from there
++export { startLocalServer } from './createLocalServer'
++export { default as flyingSquidEvents } from './flyingSquidEvents'
++export { usedServerPathsV1 } from 'flying-squid/dist/lib/modules/world'
++export { loadExtraDatapack, removeExtraDatapack } from './worldgen/datapack'
++export { startWorldgenPerf } from './worldgen/perf'
+diff --git a/src/localServerLoader.ts b/src/localServerLoader.ts
+new file mode 100644
+index 0000000..b05ba92
+--- /dev/null
++++ b/src/localServerLoader.ts
+@@ -0,0 +1,47 @@
++// (Orthros) Single player's own server out of the page's first download (the owner's link goes down to 85 KB/s): Space
++// Squid (flying-squid), the world generator (minecraft-worldgen) and the code that runs them (createLocalServer.ts,
++// flyingSquidEvents.ts, worldgen/) are a chunk of their own, localServerCode.ts — about 1.1 MB of script, 0.3 MB on the
++// wire, which a join to a server never needed. It loads when the world list or the world creation screen opens, when a
++// world of this browser is opened in any other way (a link, a dropped world: connect awaits it, beside the game data),
++// and on a fast link once the title screen's link is idle (slowLinkStartup.ts). The Minecraft client has no copy of its
++// own code in the browser (no service worker): without the network, its pages load nothing either.
++import { subscribe } from 'valtio'
++import { activeModalStack } from './globalState'
++import { getRawQueryParams } from './appParams'
++
++// features that flying-squid doesn't support at all (the bot's supportFeature says no: a world here, or a world opened to
++// LAN in another browser — whose guest never loads this chunk)
++// todo move & generate in flying-squid
++// (`teleportUsesOwnPacket` was here too: flying-squid now waits for `teleport_confirm` and ignores every movement until it
++// arrives, so without the confirm the server kept the player at the first /tp target and never sent the chunks around them)
++export const unsupportedLocalServerFeatures = ['transactionPacketExists']
++
++let loading: Promise<typeof import('./localServerCode')> | undefined
++/** single player's code (localServerCode.ts), loaded once; a load that failed (the link went down) is tried again at the next call */
++export const loadLocalServer = async () => {
++  loading ??= import('./localServerCode').catch(err => {
++    loading = undefined
++    throw err
++  })
++  return loading
++}
++
++/** whether it is loaded or loading */
++export const localServerRequested = () => !!loading
++
++/** the same ahead of its use: a failure stays silent here (the use tries again, and says it) */
++export const preloadLocalServer = () => {
++  if (!loading) void loadLocalServer().catch(() => {})
++}
++
++// (the screens that lead to a world of this browser)
++const LOCAL_WORLD_SCREENS = new Set(['singleplayer', 'create-world'])
++subscribe(activeModalStack, () => {
++  if (!loading && activeModalStack.some(modal => LOCAL_WORLD_SCREENS.has(modal.reactType))) preloadLocalServer()
++})
++
++/** `?worldgenPerf`: the world generator's benchmark (worldgen/perf.ts), part of single player's code */
++export const isWorldgenPerf = getRawQueryParams().has('worldgenPerf')
++export const startWorldgenPerf = () => {
++  void loadLocalServer().then(({ startWorldgenPerf }) => startWorldgenPerf())
++}
+diff --git a/src/react/CreateWorld.tsx b/src/react/CreateWorld.tsx
+index e9929e9..9d8c5f2 100644
+--- a/src/react/CreateWorld.tsx
++++ b/src/react/CreateWorld.tsx
+@@ -17,7 +17,8 @@ import tabSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/t
+ import tabHighlightedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_highlighted.png'
+ import tabSelectedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_selected.png'
+ import tabSelectedHighlightedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_selected_highlighted.png'
+-import { loadExtraDatapack, removeExtraDatapack, worldgenPackState } from '../worldgen/datapack'
++import { worldgenPackState } from '../worldgen/datapackState'
++import { loadLocalServer } from '../localServerLoader'
+ import { uiText } from '../uiLanguage'
+ import { DIFFICULTIES, type WorldCreation, type WorldGameMode, type WorldType } from '../worldScreens'
+ import { gameLanguageState } from '../gameLanguageState'
+@@ -182,6 +183,11 @@ const TabBar = ({ tabs, active, onSelect }: { tabs: Array<{ id: string, label: s
+   </div>
+ }
+ 
++/** (Orthros) single player's code did not come (the link is down): said where the data pack's errors are */
++const datapackCodeMissing = (err: unknown) => {
++  worldgenPackState.error = String((err as Error)?.message ?? err)
++}
++
+ /**
+  * The More tab's Data Packs: this browser's optional worldgen data pack (.jar / .zip), stored on this device only,
+  * layered on vanilla's (worldgen/datapack.ts) — its name under the button once chosen
+@@ -199,14 +205,15 @@ export const DatapackField = () => {
+         onChange={async e => {
+           const file = e.target.files?.[0]
+           e.target.value = ''
+-          if (file) await loadExtraDatapack(file)
++          // (Orthros: the data packs' code is single player's — localServerLoader.ts)
++          if (file) await loadLocalServer().then(async ({ loadExtraDatapack }) => loadExtraDatapack(file), datapackCodeMissing)
+         }}
+       />
+       <div style={{ display: 'flex', gap: 4 }}>
+         <Button noTranslate style={{ width: status === 'loaded' ? 160 : 210 }} onClick={() => input.current?.click()}>
+           {uiText('selectWorld.dataPacks', 'Data Packs')}
+         </Button>
+-        {status === 'loaded' && <Button style={{ width: 46 }} onClick={() => { void removeExtraDatapack() }}>Remove</Button>}
++        {status === 'loaded' && <Button style={{ width: 46 }} onClick={() => { void loadLocalServer().then(async ({ removeExtraDatapack }) => removeExtraDatapack(), datapackCodeMissing) }}>Remove</Button>}
+       </div>
+       {status !== 'none' && <div style={{ fontSize: 10, color: '#a0a0a0', maxWidth: 300, textAlign: 'center', overflowWrap: 'anywhere' }}>{status === 'loaded' ? name : '...'}</div>}
+       {error && <div style={{ fontSize: 8, color: '#ff8a8a', maxWidth: 300, textAlign: 'center' }}>{error}</div>}
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 8e61d83..02eb2bf 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -2,7 +2,6 @@ import { join } from 'path'
+ import fs from 'fs'
+ import { useEffect } from 'react'
+ import { subscribe, useSnapshot } from 'valtio'
+-import { usedServerPathsV1 } from 'flying-squid/dist/lib/modules/world'
+ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { Vec3 } from 'vec3'
+ import { generateSpiralMatrix } from 'flying-squid/dist/utils'
+@@ -16,6 +15,7 @@ import {
+   gameAdditionalState
+ } from '../globalState'
+ import { fsState } from '../loadSave'
++import { loadLocalServer } from '../localServerLoader'
+ import { disconnect } from '../flyingSquidUtils'
+ import { pointerLock } from '../utils'
+ import { setLoadingScreenStatus } from '../appStatus'
+@@ -65,7 +65,8 @@ export const saveToBrowserMemory = async () => {
+     const saveRootPath = await uniqueFileNameFromWorldName(worldFolder.split('/').pop()!, `/data/worlds`)
+     await mkdirRecursive(saveRootPath)
+     console.log('made world folder', saveRootPath)
+-    const allRootPaths = [...usedServerPathsV1]
++    // (Orthros: from single player's chunk, loaded with this world — localServerLoader.ts)
++    const allRootPaths = [...(await loadLocalServer()).usedServerPathsV1]
+     const allFilesToCopy = [] as string[]
+     for (const dirBase of allRootPaths) {
+       // eslint-disable-next-line no-await-in-loop
+diff --git a/src/react/Select.tsx b/src/react/Select.tsx
+index 4fe417e..8450911 100644
+--- a/src/react/Select.tsx
++++ b/src/react/Select.tsx
+@@ -1,10 +1,12 @@
+-import { useState, CSSProperties } from 'react'
+-import Creatable from 'react-select/creatable'
++import { useState, CSSProperties, lazy, Suspense } from 'react'
+ import Input from './Input'
+ import './Select.css'
+ import styles from './select.module.css'
+ import { withInjectableUi } from './extendableSystem'
+ 
++// (Orthros: react-select, ~70 KB of script that only the world creation screen's version field uses, loaded when it is
++// drawn — out of the page's first download, as single player's code: localServerLoader.ts)
++const Creatable = lazy(async () => import('react-select/creatable')) as unknown as typeof import('react-select/creatable').default
+ 
+ export interface OptionStorage {
+   value: string,
+@@ -40,7 +42,7 @@ const SelectBase = ({
+   const [inputStyle, setInputStyle] = useState<CSSProperties>({})
+   const [isFirstClick, setIsFirstClick] = useState(true)
+ 
+-  return <Creatable
++  return <Suspense fallback={null}><Creatable
+     options={initialOptions}
+     defaultValue={defaultValue}
+     blurInputOnSelect={true}
+@@ -114,7 +116,7 @@ const SelectBase = ({
+       valueContainer (base, state) { return { ...base, padding: '3px' } },
+       noOptionsMessage (base, state) { return { display: 'none' } }
+     }}
+-  />
++  /></Suspense>
+ }
+ 
+ export default withInjectableUi(SelectBase, 'select')
+diff --git a/src/slowLinkStartup.ts b/src/slowLinkStartup.ts
+index 0430827..9563d2f 100644
+--- a/src/slowLinkStartup.ts
++++ b/src/slowLinkStartup.ts
+@@ -1,18 +1,23 @@
+ // Orthros: a join's downloads before anything else on the link (the owner's goes down to 85 KB/s). From Join to the
+ // world shown — the client's game data, textures and mesher, then the server's chunks — nothing that can wait shares
+ // the link: no music track starts streaming, and a track still downloading for long (the title screen's: a few MB,
+-// half a minute of a slow link) is stopped as the join starts; on a fast link it is all there within a second and
+-// plays on, as in the game. The sound map waits for the world (botSoundSystem.ts), the game data comes in the parts
+-// the version needs (mcDataParts.ts). And the title screen's idle link brings ahead, one file at a time, what a join
+-// loads first (the newest version's data, the mesher, the block models, the texture atlases, the font): the seconds a
+-// player spends there are seconds less after Join. Everything by the addresses the join uses: nothing comes twice.
++// half a minute of a slow link) has its download held where it is as the join starts, and taken up there once the world
++// shows (or the join ended); on a fast link it is all there within a second and plays on, as in the game. On a slow link
++// the title screen's music starts only once the link is idle: after the loading ahead below, or after a join. The sound
++// map waits for the world (botSoundSystem.ts), the game data comes in the parts the version needs (mcDataParts.ts),
++// single player's code when it is opened (localServerLoader.ts). And the title screen's idle link brings ahead, one file
++// at a time, what a join loads first (the newest version's data, the mesher, the block models, the texture atlases, the
++// font) — then, on a fast link, single player's code: the seconds a player spends there are seconds less after Join or
++// Singleplayer. Everything by the addresses the join uses: nothing comes twice.
+ import blocksAtlas from 'mc-assets/dist/blocksAtlasLatest.png'
+ import itemsAtlas from 'mc-assets/dist/itemsAtlasLatest.png'
+ import blocksAnimationsAtlas from 'mc-assets/dist/blocksAnimationsAtlas.png'
++import { subscribeKey } from 'valtio/utils'
+ import { miscUiState } from './globalState'
+ import { gameLanguageState } from './gameLanguageState'
+ import { loadingTimerState } from './react/LoadingTimer'
+ import { rendererMesherFiles, rendererMesherScript } from './core/mesherWorkerPreload'
++import { preloadLocalServer } from './localServerLoader'
+ 
+ /** a connection's loading runs: from Join (connect) until the world shows or the connection ends */
+ export const joinLoading = () => loadingTimerState.loading
+@@ -20,12 +25,70 @@ export const joinLoading = () => loadingTimerState.loading
+ /** a streamed sound's download that still takes longer than this (s) gives way to a join's */
+ export const STREAM_YIELD_SECONDS = 5
+ 
+-/** whether a streamed sound (its download's estimated seconds left, StreamHandle.downloadEta) gives way to a join now */
+-export const streamYieldsToJoin = (downloadEta: number) => joinLoading() && downloadEta > STREAM_YIELD_SECONDS
++/**
++ * whether a streamed sound (its download's estimated seconds left, StreamHandle.downloadEta) gives way to a join now:
++ * on a slow link only — the pace a track came at does not tell the link's: with enough of it ahead, the browser waits
++ * before asking for more (on a fast link, a track playing for 6 s looked 2 minutes from done)
++ */
++export const streamYieldsToJoin = (downloadEta: number) => joinLoading() && downloadEta > STREAM_YIELD_SECONDS && slowLink()
++
++/** a link from this rate (bytes/s) on is fast: a title-screen track (2 MB) comes in 2 s, single player's code in 0.3 s */
++export const FAST_LINK_RATE = 1024 * 1024
++
++/**
++ * The link's rate (bytes/s) as the page's own downloads came (Resource Timing: the bytes of the files that came over the
++ * network, over the time some were coming in — together, as they share the link), else the browser's estimate
++ * (navigator.connection); undefined without either
++ */
++export const linkRate = (): number | undefined => {
++  const spans = [] as Array<[number, number]>
++  let bytes = 0
++  for (const entry of performance.getEntriesByType('resource') as PerformanceResourceTiming[]) {
++    // (a file from the cache, or a small one — its round trip more than the link's rate —, tells nothing)
++    if (entry.transferSize < 32 * 1024 || !entry.responseEnd) continue
++    bytes += entry.transferSize
++    spans.push([entry.responseStart || entry.startTime, entry.responseEnd])
++  }
++  let busy = 0
++  let until = 0
++  for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
++    if (end <= until) continue
++    busy += end - Math.max(start, until)
++    until = end
++  }
++  if (bytes >= 256 * 1024 && busy > 0) return bytes / busy * 1000
++  const downlink = (navigator as Navigator & { connection?: { downlink?: number } }).connection?.downlink
++  return downlink ? downlink * 125_000 : undefined
++}
++
++let slowAt = -Infinity
++let slow = false
++/** the link is slow (measured: below FAST_LINK_RATE; measured again each second at most — the music asks 20 times a second) */
++export const slowLink = () => {
++  if (performance.now() - slowAt > 1000) {
++    slowAt = performance.now()
++    slow = (linkRate() ?? FAST_LINK_RATE) < FAST_LINK_RATE
++  }
++  return slow
++}
+ 
+ /** the title screen is up (MainMenuRenderApp's conditions) and nothing is being joined */
+ const onTitleScreen = () => miscUiState.fsReady && gameLanguageState.settled && !miscUiState.gameLoaded && !joinLoading()
+ 
++/** the loading ahead below: not begun, under way, or over (done, stopped, or handed to a join) */
++let ahead = 'pending' as 'pending' | 'running' | 'ended'
++/** a world was shown in this page: the join's downloads came */
++let worldShown = false
++subscribeKey(miscUiState, 'gameLoaded', loaded => {
++  if (loaded) worldShown = true
++})
++
++/**
++ * Whether the title screen's music may start (its sound map, then its track, download): not while a join loads; on a
++ * slow link only once the link is idle — the loading ahead over, or a world shown
++ */
++export const menuMusicMayStart = () => !joinLoading() && (ahead === 'ended' || worldShown || !slowLink())
++
+ /** a file of the page's release, into the HTTP cache (its address immutable: the join's request takes it from there) */
+ const fetchAhead = async (url: string) => {
+   const response = await fetch(new URL(url, document.baseURI).href, { cache: 'force-cache', credentials: 'same-origin', priority: 'low' } as RequestInit)
+@@ -48,25 +111,43 @@ const JOIN_FIRST: Array<() => Promise<unknown>> = [
+ ]
+ 
+ const prefetchJoinData = async () => {
+-  for (const step of JOIN_FIRST) {
+-    // (a join started: its own loading takes it from here — the files already here are not asked for again)
+-    if (!onTitleScreen()) return
+-    try {
+-      await step()
+-    } catch (err) {
+-      console.warn('Loading ahead on the title screen stopped:', err)
+-      return
++  ahead = 'running'
++  try {
++    for (const step of JOIN_FIRST) {
++      // (a join started: its own loading takes it from here — the files already here are not asked for again)
++      if (!onTitleScreen()) return
++      try {
++        await step()
++      } catch (err) {
++        console.warn('Loading ahead on the title screen stopped:', err)
++        return
++      }
++    }
++    // (then single player's code, on a fast link only — on a slow one it comes when Singleplayer is opened —, when the
++    // page's thread is idle: its scripts run as they come)
++    if (onTitleScreen() && !slowLink()) {
++      if (typeof requestIdleCallback === 'function') requestIdleCallback(preloadLocalServer, { timeout: 2000 })
++      else setTimeout(preloadLocalServer, 0)
+     }
++  } finally {
++    ahead = 'ended'
+   }
+ }
+ 
+-if (!process.env.SINGLE_FILE_BUILD) {
++if (process.env.SINGLE_FILE_BUILD) {
++  // (everything is in the page already)
++  ahead = 'ended'
++} else {
+   // (once the title screen has been up a second)
+   let shownFor = 0
+   const timer = setInterval(() => {
+     shownFor = onTitleScreen() ? shownFor + 1 : 0
+     if (shownFor < 2 && !miscUiState.gameLoaded) return
+     clearInterval(timer)
+-    if (!miscUiState.gameLoaded) void prefetchJoinData()
++    if (miscUiState.gameLoaded) ahead = 'ended'
++    else void prefetchJoinData()
+   }, 500)
+ }
++
++// (for checks and debugging, as musicSystem.ts's window.musicManager: what the link was measured at, the loading ahead's state)
++;(globalThis as any).slowLinkStartup = { linkRate, slowLink, state: () => ({ ahead, worldShown, menuMusicMayStart: menuMusicMayStart() }) }
+diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
+index 3ddaab0..d58be6f 100644
+--- a/src/sounds/musicSystem.ts
++++ b/src/sounds/musicSystem.ts
+@@ -10,7 +10,7 @@ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { audioUnlocked, playStream, type StreamHandle } from '../basicSounds'
+ import { gameText } from '../gameLanguage'
+-import { joinLoading, streamYieldsToJoin } from '../slowLinkStartup'
++import { joinLoading, menuMusicMayStart, streamYieldsToJoin } from '../slowLinkStartup'
+ import { creditsMusicPlays } from '../creditsScreens'
+ import { createSoundMap, type SoundMap } from './soundsMap'
+ import { backgroundMusicAt, MUSICS, MusicManager, musicVolumeAt, selectMusic, type Music, type MusicFrequency, type MusicPlayer, type MusicSituation } from './musicManager'
+@@ -143,14 +143,15 @@ const biomeAtCamera = (bot: any) => {
+ 
+ /** The situational music now, the music volume where the camera is, whether a track may start, the world's dimension */
+ const currentSituation = (): { music: Music | undefined, volume: number, canStart: boolean, dimension?: string } => {
+-  // (a screen's own music first, as Minecraft.getSituationalMusic: the credits roll's, at full volume — creditsScreens.ts)
+-  if (creditsMusicPlays()) return { music: MUSICS.credits, volume: 1, canStart: true, dimension: lastDimension }
++  // (a screen's own music first, as Minecraft.getSituationalMusic: the credits roll's, at full volume — creditsScreens.ts;
++  // on the title screen of a slow link, as its own music, once the link is idle — slowLinkStartup.ts)
++  if (creditsMusicPlays()) return { music: MUSICS.credits, volume: 1, canStart: menuMusicMayStart(), dimension: lastDimension }
+   const { bot } = globalThis as any
+   const inWorld = !!(miscUiState.gameLoaded && bot?.entity?.position && bot.world)
+   if (!inWorld) {
+     // (connecting, its terrain loading: the game's level loading screen, where no track starts; nor while a join's
+-    // downloads run — slowLinkStartup.ts)
+-    return { music: selectMusic({ inWorld: false }), volume: 1, canStart: !bot && !joinLoading() }
++    // downloads run, nor on a slow link before it is idle — slowLinkStartup.ts)
++    return { music: selectMusic({ inWorld: false }), volume: 1, canStart: !bot && menuMusicMayStart() }
+   }
+   try {
+     const dimension = bot.game?.dimension as string | undefined
+@@ -196,8 +197,14 @@ setInterval(() => {
+     if (dimension && lastDimension) manager.stopPlaying(music)
+     lastDimension = dimension
+   }
+-  // (a track still downloading for long when a join starts gives way to it — slowLinkStartup.ts)
+-  if (player.current?.handle && !player.current.ended && streamYieldsToJoin(player.current.handle.downloadEta())) manager.stopPlaying(music)
++  // (a track still downloading for long when a join starts gives way to it — slowLinkStartup.ts —: its download held
++  // where it is, taken up there once the world shows or the join ended, the track going on as the game's would)
++  const stream = player.current && !player.current.ended ? player.current.handle : undefined
++  if (stream?.held) {
++    if (!joinLoading()) stream.resumeDownload()
++  } else if (stream && streamYieldsToJoin(stream.downloadEta())) {
++    stream.holdDownload()
++  }
+   for (let i = 0; i < Math.min(ticks, 1200); i++) manager.tick(music, volume, canStart)
+ }, 50)
+ 
+diff --git a/src/styles.css b/src/styles.css
+index e4f1fce..59f47e5 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -174,16 +174,17 @@ body {
+ 
+ /* Orthros: the interface's font is the game's (Mojangles), as the signs': Minecraftia lacks é è É À Ê Œ ’…, which then
+    came from a system font. Both families are used alone (minecraft: books, the inventory; mojangles: signs, chat) and
+-   one @font-face cannot have two names, so the font is inlined twice: brotli sends it once (this sheet 46 KB on the
+-   wire, down from 52.6 KB with Minecraftia), the page parses 87 KB more */
++   one @font-face cannot have two names: both name one font file (static/font/, its name hashed), preloaded by the page
++   (rsbuild.config.ts) — downloaded once, and not parsed twice as the two inlined copies were (87 KB of style sheet);
++   inlined in single file builds (their dataUriLimit) */
+ @font-face {
+   font-family: minecraft;
+-  src: url(../assets/mojangles.ttf?inline);
++  src: url(../assets/mojangles.ttf);
+ }
+ 
+ @font-face {
+   font-family: mojangles;
+-  src: url(../assets/mojangles.ttf?inline);
++  src: url(../assets/mojangles.ttf);
+ }
+ 
+ #ui-root {
+diff --git a/src/worldDrop/droppedWorld.ts b/src/worldDrop/droppedWorld.ts
+index 4ac59be..8463d8f 100644
+--- a/src/worldDrop/droppedWorld.ts
++++ b/src/worldDrop/droppedWorld.ts
+@@ -1,6 +1,5 @@
+ import fs from 'fs'
+ import { proxy, ref } from 'valtio'
+-import { parse as parseYaml } from 'yaml'
+ import { mountWorldDirectoryHandle, mountWorldZip, possiblyCleanHandle, tryToDetectResourcePack } from '../browserfs'
+ import { fsState, getPlayableVersion, loadSave, longArrayToNumber, readLevelDat } from '../loadSave'
+ import { hideCurrentModal, isGameActive, showModal } from '../globalState'
+@@ -136,6 +135,10 @@ const readWarps = async (root: string) => {
+     for (const file of await readdirSafe(dir)) {
+       if (!file.endsWith('.yml')) continue
+       try {
++        // (Orthros: the YAML parser, ~120 KB of script, loaded when a world has warps — out of the page's first
++        // download, as single player's code: localServerLoader.ts)
++        // eslint-disable-next-line no-await-in-loop
++        const { parse: parseYaml } = await import('yaml')
+         // a Buffer, then text: BrowserFS ZipFS fails readFile with an encoding ("Invalid chunk size")
+         // eslint-disable-next-line no-await-in-loop
+         const warp = parseYaml(Buffer.from(await fs.promises.readFile(`${dir}/${file}`)).toString('utf8'))
+diff --git a/src/worldgen/datapack.ts b/src/worldgen/datapack.ts
+index cb63fb6..482d1a7 100644
+--- a/src/worldgen/datapack.ts
++++ b/src/worldgen/datapack.ts
+@@ -5,20 +5,14 @@
+ //    it is never part of the app bundle (third-party datapacks usually do not allow redistribution).
+ // The noise generator adapter (flying-squid `worldGenerations/noise.ts`) reads `globalThis.__MC_WORLDGEN_DATAPACK_URL`: a function returning the pack URLs (lowest priority first).
+ // The vanilla zip is emitted as a file (regular build) or inlined as a data: url (single file build), see the .zip rule in rsbuildSharedConfig.ts.
+-import { proxy } from 'valtio'
+ import { filterDatapack } from 'minecraft-worldgen/dist/data/pack'
+ // `generated/mc-worldgen-data.zip`, or `mc-worldgen-data-slim-structures.zip` (essential structures only) in the slim build (see the alias in rsbuildSharedConfig.ts)
+ import bundledUrl from 'worldgen-bundled-pack.zip'
++// (Orthros: its state in a module of its own, which the world creation screen reads; this one is single player's code —
++// localServerLoader.ts)
++import { worldgenPackState } from './datapackState'
+ 
+-export const worldgenPackState = proxy({
+-  /** `gendata-ext.zip` was found next to the app and is layered on top of vanilla for every new world */
+-  builtinExt: false,
+-  status: 'loading' as 'loading' | 'none' | 'loaded',
+-  name: '',
+-  files: 0,
+-  bytes: 0,
+-  error: ''
+-})
++export { worldgenPackState } from './datapackState'
+ 
+ const DB = 'mc-worldgen'
+ const STORE = 'datapacks'
+diff --git a/src/worldgen/datapackState.ts b/src/worldgen/datapackState.ts
+new file mode 100644
+index 0000000..5b58262
+--- /dev/null
++++ b/src/worldgen/datapackState.ts
+@@ -0,0 +1,13 @@
++// The state of the world generator's data packs (datapack.ts), shown by the world creation screen. (Orthros: apart from
++// datapack.ts, which is single player's code — localServerLoader.ts —: the screen reads it before that code is here)
++import { proxy } from 'valtio'
++
++export const worldgenPackState = proxy({
++  /** `gendata-ext.zip` was found next to the app and is layered on top of vanilla for every new world */
++  builtinExt: false,
++  status: 'loading' as 'loading' | 'none' | 'loaded',
++  name: '',
++  files: 0,
++  bytes: 0,
++  error: ''
++})

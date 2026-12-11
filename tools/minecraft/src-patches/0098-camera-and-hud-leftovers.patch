@@ -1,0 +1,2253 @@
+diff --git a/src/equipmentOverlays.test.ts b/src/equipmentOverlays.test.ts
+new file mode 100644
+index 0000000..80a688b
+--- /dev/null
++++ b/src/equipmentOverlays.test.ts
+@@ -0,0 +1,22 @@
++import { expect, test } from 'vitest'
++import { equipmentOverlay } from './equipmentOverlays'
++
++// What a regression would break: what is worn's camera overlays — minecraft-data names the equippable slot's network ids
++// by the enum's order (a helmet's `head`, id 4, reads `chest`: the overlay was never shown), and a stack's components
++// are a patch over its item's defaults (a carved pumpkin's own overlay, gone when the patch removes its equippable).
++
++const equippable = (slot: unknown, cameraOverlay?: string) => ({ type: 'equippable', data: { slot, cameraOverlay } })
++
++test('an equippable\'s camera overlay in its slot, as the server sent it', () => {
++  // (what the 26.3 server sends for diamond_helmet[equippable={slot:"head",camera_overlay:"misc/powder_snow_outline"}],
++  // decoded with minecraft-data's names)
++  const helmet = { name: 'diamond_helmet', components: [equippable('chest', 'minecraft:misc/powder_snow_outline')] }
++  expect(equipmentOverlay(helmet, 'head')).toBe('minecraft:misc/powder_snow_outline')
++  expect(equipmentOverlay(helmet, 'chest')).toBeUndefined()
++  expect(equipmentOverlay({ name: 'stick', components: [equippable('main_hand', 'block/dirt')] }, 'mainhand')).toBe('minecraft:block/dirt')
++  expect(equipmentOverlay({ name: 'stick', components: [equippable(5, 'x:y')] }, 'offhand')).toBe('x:y')
++  // the carved pumpkin's default, a patch without an overlay, one removing the equippable
++  expect(equipmentOverlay({ name: 'carved_pumpkin', components: [] }, 'head')).toBe('minecraft:misc/pumpkinblur')
++  expect(equipmentOverlay({ name: 'carved_pumpkin', components: [equippable('chest')] }, 'head')).toBeUndefined()
++  expect(equipmentOverlay({ name: 'carved_pumpkin', components: [], removeComponents: [{ type: 'equippable' }] }, 'head')).toBeUndefined()
++})
+diff --git a/src/equipmentOverlays.ts b/src/equipmentOverlays.ts
+new file mode 100644
+index 0000000..08b922e
+--- /dev/null
++++ b/src/equipmentOverlays.ts
+@@ -0,0 +1,99 @@
++import { itemComponent } from 'minecraft-renderer/src/lib/itemUseAnimation'
++import { removedItemComponents } from 'minecraft-renderer/src/lib/itemLook'
++
++/**
++ * (Orthros) The camera overlays of what the player wears (Hud.extractCameraOverlays, 26.x): for each equipment slot in the
++ * game's order (main hand, off hand, feet, legs, chest, head, body, saddle), the item in it whose equippable component
++ * names that slot and has a camera_overlay: its texture (textures/<path>.png of its namespace) drawn over the whole screen,
++ * in first person, not while looking through a spyglass (react/CameraOverlays.tsx). Any item can have one — a server or a
++ * data pack gives it with the component —; of the game's own items only the carved pumpkin has it by default
++ * (misc/pumpkinblur), before 1.21.2 the only one there was (worn on the head).
++ */
++
++/** EquipmentSlot.values() (the order the overlays are drawn in) and the inventory slot a player's item is in for each */
++const SLOTS = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle'] as const
++type Slot = typeof SLOTS[number]
++const INVENTORY_SLOT: Partial<Record<Slot, number>> = { offhand: 45, feet: 8, legs: 7, chest: 6, head: 5 }
++
++/** the game's items whose default equippable has a camera overlay (Items: Equippable.Builder.setCameraOverlay) */
++const DEFAULT_OVERLAYS: Record<string, { slot: Slot, overlay: string }> = {
++  carved_pumpkin: { slot: 'head', overlay: 'minecraft:misc/pumpkinblur' },
++}
++
++const bare = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
++
++/**
++ * EquipmentSlot by its network id (EquipmentSlot.STREAM_CODEC: its `id` — main hand 0, feet 1, legs 2, chest 3, head 4,
++ * off hand 5, body 6, saddle 7 —, not its order)
++ */
++const BY_NETWORK_ID: readonly Slot[] = ['mainhand', 'feet', 'legs', 'chest', 'head', 'offhand', 'body', 'saddle']
++/**
++ * The names minecraft-data's protocol gives those ids (the equippable component's `slot` mapper): the enum's order
++ * (main_hand, off_hand, feet, legs, chest, head…) in every version it has (1.21.2 to 26.3) — a head piece reads `chest`.
++ * Read from the version's protocol when it is loaded (a data that names them right is taken as it is)
++ */
++const DATA_NAMES = ['main_hand', 'off_hand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle']
++const dataNamesOf = new WeakMap<object, readonly string[] | null>()
++const slotMappings = (node: unknown, depth = 0): Record<string, string> | undefined => {
++  if (!node || typeof node !== 'object' || depth > 40) return undefined
++  if (!Array.isArray(node) && 'equippable' in node) {
++    const fields = (node as Record<string, any>).equippable?.[1]
++    const slot = Array.isArray(fields) ? fields.find((field: any) => field?.name === 'slot') : undefined
++    if (slot?.type?.[0] === 'mapper') return slot.type[1]?.mappings
++  }
++  for (const value of Object.values(node)) {
++    const found = slotMappings(value, depth + 1)
++    if (found) return found
++  }
++  return undefined
++}
++const dataNames = (): readonly string[] | null => {
++  const protocol = (globalThis as any).loadedData?.protocol
++  if (!protocol || typeof protocol !== 'object') return DATA_NAMES
++  if (!dataNamesOf.has(protocol)) {
++    const mappings = slotMappings(protocol.types)
++    dataNamesOf.set(protocol, !mappings || mappings['4'] === 'head' ? null : BY_NETWORK_ID.map((_, id) => mappings[id] ?? ''))
++  }
++  return dataNamesOf.get(protocol)!
++}
++
++/** An equippable component's slot as the server meant it (its network id, or minecraft-data's name of that id) */
++export const equippableSlot = (raw: unknown): Slot | undefined => {
++  if (typeof raw === 'number') return BY_NETWORK_ID[raw]
++  const names = dataNames()
++  const id = names ? names.indexOf(String(raw)) : -1
++  if (id >= 0) return BY_NETWORK_ID[id]
++  const name = bare(raw).replace('main_hand', 'mainhand').replace('off_hand', 'offhand')
++  return (SLOTS as readonly string[]).includes(name) ? name as Slot : undefined
++}
++
++/** A namespaced identifier (the default namespace minecraft) */
++export const withNamespace = (id: string) => (id.includes(':') ? id : `minecraft:${id}`)
++
++/** The camera overlay an item gives in an equipment slot (its identifier), or undefined */
++export const equipmentOverlay = (item: any, slot: Slot): string | undefined => {
++  if (!item?.name) return undefined
++  // (the stack's components are a patch over its item's defaults: its own equippable, one it removes, else the default's)
++  const equippable = itemComponent(item, 'equippable')
++  if (equippable) {
++    const overlay = equippable.cameraOverlay ?? equippable.camera_overlay
++    return equippableSlot(equippable.slot) === slot && typeof overlay === 'string' && overlay ? withNamespace(overlay) : undefined
++  }
++  if (removedItemComponents(item).has('equippable')) return undefined
++  const fallback = DEFAULT_OVERLAYS[bare(item.name)]
++  return fallback?.slot === slot ? fallback.overlay : undefined
++}
++
++/** The camera overlays of the player's equipment now, in the game's order (identifiers; each drawn over the one before) */
++export const equipmentOverlays = (): string[] => {
++  const overlays: string[] = []
++  const slots = bot.inventory?.slots
++  if (!slots) return overlays
++  for (const slot of SLOTS) {
++    const index = slot === 'mainhand' ? bot.inventory.hotbarStart + bot.quickBarSlot : INVENTORY_SLOT[slot]
++    if (index === undefined) continue
++    const overlay = equipmentOverlay(slots[index], slot)
++    if (overlay) overlays.push(overlay)
++  }
++  return overlays
++}
+diff --git a/src/gameCamera.ts b/src/gameCamera.ts
+new file mode 100644
+index 0000000..89c0ad6
+--- /dev/null
++++ b/src/gameCamera.ts
+@@ -0,0 +1,118 @@
++import { Vec3 } from 'vec3'
++import { getPlayerStateUtils } from 'minecraft-renderer/src/playerState/playerState'
++import { attributeValue, findAttribute, type SyncedAttribute } from './mineflayer/attackStrength'
++
++/**
++ * (Orthros) The game's camera as the vanilla client (26.x) places it, for what reads the world from the camera rather than
++ * from the player: the camera's fluid (water.ts: the fog), the locator bar (react/LocatorBar.tsx), the world border's
++ * warning (worldBorder.ts).
++ * - Minecraft.getCameraEntity: the entity spectated (a spectator's camera packet), else the player;
++ * - Camera.alignWithEntity: at its eyes, turned as it looks; in third person pulled back by Camera.getMaxZoom — the
++ *   camera_distance attribute (4) times the scale attribute, the larger of the player's and a living vehicle's —, short of
++ *   a block in the way of any of 8 rays from 0.1 around the eyes (ClipContext.Block.VISUAL: collision shapes here);
++ *   in front view turned round (yaw + 180°, the pitch negated).
++ * While spectating an entity the camera stays at its eyes (the client shows no third person then).
++ */
++
++const RAD = 180 / Math.PI
++const DEFAULT_CAMERA_DISTANCE = 4
++
++type CameraEntityLike = {
++  id: number
++  position: Vec3
++  yaw: number
++  pitch: number
++  name?: string
++  type?: string
++  height?: number
++  metadata?: unknown[]
++  attributes?: Record<string, SyncedAttribute>
++}
++
++/** The game's camera: its place, its yaw and pitch in the game's degrees (yRot, xRot: down positive), its entity */
++export type GameCamera = { x: number, y: number, z: number, yaw: number, pitch: number, detached: boolean, entity: CameraEntityLike }
++
++/** Minecraft.getCameraEntity: the entity a spectator looks through (when loaded), else the player */
++export const cameraEntity = (): CameraEntityLike | undefined => {
++  const reactive = appViewer?.playerState?.reactive
++  const spectated = reactive && getPlayerStateUtils(reactive).isSpectatingEntity() ? bot.entities?.[reactive.cameraSpectatingEntity!] : undefined
++  return (spectated?.position ? spectated : bot?.entity) as CameraEntityLike | undefined
++}
++
++/** Pose → a player's eye height (Avatar's dimensions): fall flying, swimming, riptide 0.4, sleeping 0.2, crouching 1.27 */
++const PLAYER_EYES: Record<number, number> = { 1: 0.4, 2: 0.2, 3: 0.4, 4: 0.4, 5: 1.27 }
++
++/** An entity's eye height: the player's own as the renderer has it, another player's by its pose, else 85 % of its height */
++export const entityEyeHeight = (entity: Omit<CameraEntityLike, 'id' | 'position' | 'yaw' | 'pitch'> & { id?: number }) => {
++  if (entity === bot.entity) return appViewer.playerState.reactive.eyeHeight || 1.62
++  if (entity.type === 'player' || entity.name === 'player') {
++    const poseIndex = bot.registry.entitiesByName.player?.metadataKeys?.indexOf('pose') ?? -1
++    const pose = poseIndex >= 0 ? Number(entity.metadata?.[poseIndex] ?? 0) : 0
++    return PLAYER_EYES[pose] ?? 1.62
++  }
++  // (EntityDimensions: 85 % of the height by default)
++  return (entity.height ?? 0) * 0.85
++}
++
++/** The game's look direction for a yaw and a pitch in degrees */
++export const lookVector = (yaw: number, pitch: number) => new Vec3(
++  -Math.cos(pitch / RAD) * Math.sin(yaw / RAD),
++  -Math.sin(pitch / RAD),
++  Math.cos(pitch / RAD) * Math.cos(yaw / RAD),
++)
++
++/** LivingEntity.getScale and the camera_distance attribute's value of an entity (a living one: it has attributes) */
++const zoomOf = (entity: { attributes?: Record<string, SyncedAttribute> } | undefined) => {
++  if (!entity?.attributes) return 0
++  const scale = attributeValue(findAttribute(entity.attributes, 'scale'), 1)
++  return scale * attributeValue(findAttribute(entity.attributes, 'camera_distance'), DEFAULT_CAMERA_DISTANCE)
++}
++
++/**
++ * Camera.getMaxZoom: the distance the camera can be pulled back along `back` (a unit vector), short of the first block
++ * any of 8 rays starting 0.1 around `eye` meets, as far from `eye`
++ */
++export const maxZoom = (eye: Vec3, back: Vec3, distance: number) => {
++  let zoom = distance
++  for (let i = 0; i < 8; i++) {
++    const start = eye.offset(((i & 1) * 2 - 1) * 0.1, (((i >> 1) & 1) * 2 - 1) * 0.1, (((i >> 2) & 1) * 2 - 1) * 0.1)
++    let hit: Vec3 | undefined
++    try {
++      // (the blocks' collision shapes, not their outlines: grass and flowers do not stop the camera)
++      // (prismarine-world's matcher is given the ray's iterator too: its types say otherwise)
++      ;(bot.world as unknown as { raycast: (...args: unknown[]) => unknown }).raycast(start, back, zoom, (block: any, iter: any) => {
++        const intersect = block.shapes?.length ? iter.intersect(block.shapes, block.position) : null
++        if (intersect) hit = intersect.pos
++        return !!intersect
++      })
++    } catch {
++      hit = undefined
++    }
++    if (hit) {
++      const reached = hit.distanceTo(eye)
++      if (reached < zoom) zoom = reached
++    }
++  }
++  return zoom
++}
++
++/** Where the game's camera is now (undefined before the player exists) */
++export const gameCamera = (): GameCamera | undefined => {
++  const entity = cameraEntity()
++  if (!entity?.position) return undefined
++  const { reactive } = appViewer.playerState
++  const eye = entity.position.offset(0, entityEyeHeight(entity), 0)
++  let yaw = 180 - entity.yaw * RAD
++  let pitch = -entity.pitch * RAD
++  const detached = getPlayerStateUtils(reactive).isThirdPerson()
++  if (!detached) return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch, detached, entity }
++  if (reactive.perspective === 'third_person_front') {
++    yaw += 180
++    pitch = -pitch
++  }
++  const vehicle = entity === bot.entity ? bot.vehicle as { attributes?: Record<string, SyncedAttribute> } | null : undefined
++  const distance = Math.max(zoomOf(entity) || DEFAULT_CAMERA_DISTANCE, zoomOf(vehicle ?? undefined))
++  const back = lookVector(yaw, pitch).scaled(-1)
++  const at = eye.plus(back.scaled(maxZoom(eye, back, distance)))
++  return { x: at.x, y: at.y, z: at.z, yaw, pitch, detached, entity }
++}
+diff --git a/src/mineflayer/playerEffects.test.ts b/src/mineflayer/playerEffects.test.ts
+new file mode 100644
+index 0000000..2dd3fae
+--- /dev/null
++++ b/src/mineflayer/playerEffects.test.ts
+@@ -0,0 +1,64 @@
++import { EventEmitter } from 'node:events'
++import { afterAll, expect, test, vi } from 'vitest'
++
++vi.hoisted(() => {
++  const { EventEmitter } = require('node:events')
++  ;(globalThis as Record<string, any>).customEvents = new EventEmitter()
++})
++vi.mock('../gameLanguageState', () => ({ gameText: (_key: string, fallback: string) => fallback }))
++vi.mock('../react/effectsImages', () => ({ images: {} }))
++vi.mock('minecraft-renderer/src/lib/utils', () => ({
++  versionToNumber: (version: string) => Number(version.split('.').map(part => part.padStart(2, '0')).join('').padEnd(6, '0')),
++}))
++// (the player's ticks are gameClock.ts playerClock's: that module as it is, its page state stood in for)
++vi.mock('../globalState', async () => {
++  const { proxy } = await import('valtio')
++  return { activeModalStack: proxy([]), miscUiState: proxy({ singleplayer: false, gameLoaded: false, wanOpened: false, wanOpening: false }) }
++})
++vi.mock('../orthrosWorlds', () => ({ currentServerWorld: () => undefined }))
++
++// What a regression would break: the one store of the player's effects (the HUD's icons, the fog, the warp, the lightmap
++// all read it) — Nausea's and Darkness's blend (the warp and the dark pulses fading in and out on the player's ticks),
++// the countdown, a respawn's new player without effects.
++
++afterAll(() => {
++  vi.useRealTimers()
++})
++
++test('one store: blends and countdown on the player\'s ticks, cleared for a new player', async () => {
++  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance', 'Date'] })
++  const { effectsState, playerEffects, remainingTicks } = await import('./playerEffects')
++  const g = globalThis as Record<string, any>
++  g.loadedData = {
++    effects: { 9: { name: 'Nausea' }, 33: { name: 'Darkness' } },
++    effectsArray: [{ id: 9, name: 'Nausea', type: 'bad' }, { id: 33, name: 'Darkness', type: 'bad' }],
++  }
++  const client = new EventEmitter()
++  const entity = { id: 7, effects: {} }
++  g.bot = Object.assign(new EventEmitter(), { _client: client, version: '26.3', entity, entities: { 7: entity } })
++  g.customEvents.emit('mineflayerBotCreated')
++  const effects = playerEffects()
++
++  // Nausea added with FLAG_BLEND: blends in over 150 ticks
++  client.emit('entity_effect', { entityId: 7, effectId: 9, amplifier: 0, duration: 400, flags: 8 })
++  expect(effects.blendFactor('nausea')).toBe(0)
++  vi.advanceTimersByTime(60 * 50)
++  expect(effects.blendFactor('nausea')).toBeCloseTo(60 / 150)
++  expect(remainingTicks(effects.get('nausea')!)).toBe(340)
++  // an update keeps its blend; within its last 60 ticks it blends out, 1/20 a tick (MobEffectInstance.tickClient: the
++  // duration counted down first, then the blend)
++  client.emit('entity_effect', { entityId: 7, effectId: 9, amplifier: 0, duration: 70, flags: 8 })
++  expect(effects.blendFactor('nausea')).toBeCloseTo(60 / 150)
++  vi.advanceTimersByTime(15 * 50)
++  expect(effects.blendFactor('nausea')).toBeCloseTo(60 / 150 + 9 / 150 - 6 / 20)
++  // Darkness sent without the blend flag: there at once
++  client.emit('entity_effect', { entityId: 7, effectId: 33, amplifier: 0, duration: -1, flags: 0 })
++  expect(effects.blendFactor('darkness')).toBe(1)
++  expect(effectsState.effects.map(effect => effect.name)).toEqual(['nausea', 'darkness'])
++
++  client.emit('remove_entity_effect', { entityId: 7, effectId: 33 })
++  expect(effects.has('darkness')).toBe(false)
++  client.emit('respawn', {})
++  expect(effectsState.effects).toHaveLength(0)
++  expect(effects.blendFactor('nausea')).toBe(0)
++})
+diff --git a/src/mineflayer/playerEffects.ts b/src/mineflayer/playerEffects.ts
+index 5ad021f..67af74d 100644
+--- a/src/mineflayer/playerEffects.ts
++++ b/src/mineflayer/playerEffects.ts
+@@ -1,15 +1,17 @@
+-// Orthros: the player's status effects as the game keeps them, in one place for all that reads them: what the HUD and the
+-// inventory show (first part), and what they do to the view (the tracker, playerEffects(): fog, warp, lightmap).
++// Orthros: the player's status effects as the game keeps them (LocalPlayer's active effects), one store for all that
++// reads them: what the HUD and the inventory show, the hearts (react/hudBarsState.ts), and what they do to the view
++// (playerEffects(): the fog, the warp — src/water.ts —, the lightmap — lightmapInputs.ts).
+ //
+ // Kept from the server's packets from the bot's creation on (entity_effect with its flags: ambient — a beacon's or a
+-// conduit's —, show icon; remove_entity_effect), cleared at each login and respawn packet as the game makes a new player
+-// then (the server sends again those it keeps), counted down tick by tick between the server's updates as the game's
+-// client does, on the local player's ticks (gameClock.ts playerClock: the server's rate when it is slower than 20 per
+-// second; a frozen game does not stop the player's ticks, this browser's world paused does). What the HUD
+-// (IndicatorEffects: Hud.extractEffects) and the inventory (inventory/InventoryEffects: EffectsInInventory) need of them
+-// is here, as 26.x does it: their order (MobEffectInstance.compareTo), the icon's blink in the last 10 s, the duration's
+-// text (MobEffectUtil.formatDuration) and the name with its level, in the player's language.
+-import { proxy } from 'valtio'
++// conduit's —, show icon, blend; remove_entity_effect), cleared at each login and respawn packet as the game makes a new
++// player then (the server sends again those it keeps), counted down tick by tick between the server's updates on one
++// clock, as the game's client does, on the local player's ticks (gameClock.ts playerClock: the server's rate when it is
++// slower than 20 per second; a frozen game does not stop the player's ticks, this browser's world paused does), with each
++// effect's blend (MobEffectInstance.BlendState: Nausea's and Darkness's fade in and out). What the HUD (IndicatorEffects:
++// Hud.extractEffects) and the inventory (inventory/InventoryEffects: EffectsInInventory) need of them is here, as 26.x
++// does it: their order (MobEffectInstance.compareTo), the icon's blink in the last 10 s, the duration's text
++// (MobEffectUtil.formatDuration) and the name with its level, in the player's language.
++import { proxy, ref } from 'valtio'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { gameText } from '../gameLanguageState'
+ import { images } from '../react/effectsImages'
+@@ -21,16 +23,20 @@ export type EffectType = {
+   id: number,
+   /** the game's name of the effect (speed, unluck…): its icon, its text key, its colour */
+   name: string,
++  /** its key for what reads it by name (effectKey: nausea, nightvision, fireresistance…) */
++  key: string,
+   image: string | null,
+   /** the amplifier (0: level I) */
+   level: number,
+-  /** the ticks it had left when received (-1: infinite), and when (on gameClock.ts playerClock) */
++  /** the ticks it had left when received (-1: infinite), and the player's tick then (effectsClock.ticks) */
+   duration: number,
+-  initialTime: number,
++  appliedAt: number,
+   ambient: boolean,
+   showIcon: boolean,
+   /** MobEffectCategory.BENEFICIAL: the HUD's first row (harmful and neutral ones on the second) */
+   beneficial: boolean,
++  /** MobEffectInstance.BlendState's factor, 0..1 (counted on the clock every tick: not watched, a valtio ref) */
++  blend: { factor: number },
+ }
+ 
+ export const effectsState = proxy({
+@@ -39,6 +45,14 @@ export const effectsState = proxy({
+   shownByScreen: false,
+ })
+ 
++/**
++ * The effects' clock: the local player's ticks counted since the bot was made, on gameClock.ts playerClock — at
++ * Minecraft.getTickTargetMillis: the server's rate when it runs normally, at most 20; 20 when frozen, as
++ * TickRateManager.isEntityFrozen never freezes a player (the server's tick rate and its freeze: gameClock.ts gameTicks) —,
++ * stopped while this browser's world is paused
++ */
++export const effectsClock = { ticks: 0 }
++
+ /** MobEffect.getColor (26.x), the last key of their order. */
+ const EFFECT_COLORS: Record<string, number> = {
+   speed: 0x33_EB_FF, slowness: 0x8B_AF_E0, haste: 0xD9_C0_43, mining_fatigue: 0x4A_42_17, strength: 0xFF_C7_00,
+@@ -58,41 +72,53 @@ const gameName = (dataName: string) => {
+   return name === 'bad_luck' ? 'unluck' : name === 'good_luck' ? 'luck' : name
+ }
+ 
+-/** Ticks left at `now` (Date.now(); -1: infinite): the player's ticks since it was received (playerClock, 50 ms a tick). */
+-export const remainingTicks = (effect: EffectType, now = Date.now()) => {
++/** An effect's key from its name in the version's data: lower case, without spaces or underscores */
++const keyOf = (dataName: string) => dataName.replaceAll(/[\s_]/g, '').toLowerCase()
++
++/** An effect's key from its id in the version's data (nausea, nightvision…) */
++export const effectKey = (id: number): string | undefined => {
++  const name = (globalThis as any).loadedData?.effects?.[id]?.name as string | undefined
++  return name === undefined ? undefined : keyOf(name)
++}
++
++/** Ticks left now (-1: infinite; 0 once run out, until the server removes it) */
++export const remainingTicks = (effect: Pick<EffectType, 'duration' | 'appliedAt'>) => {
+   if (effect.duration < 0) return -1
+-  return Math.max(0, effect.duration - Math.floor((playerClock.at(now) - effect.initialTime) / TICK_MS))
++  return Math.max(0, effect.duration - (effectsClock.ticks - effect.appliedAt))
+ }
+ 
+-/** MobEffectInstance.compareTo at `now` (natural order; the HUD draws them in reverse, from the right). */
+-export const compareEffects = (a: EffectType, b: EffectType, now = Date.now()) => {
+-  const da = remainingTicks(a, now)
+-  const db = remainingTicks(b, now)
++/** MobEffectInstance.endsWithin */
++const endsWithin = (effect: Pick<EffectType, 'duration' | 'appliedAt'>, ticks: number) => effect.duration >= 0 && remainingTicks(effect) <= ticks
++
++/** MobEffectInstance.compareTo now (natural order; the HUD draws them in reverse, from the right). */
++export const compareEffects = (a: EffectType, b: EffectType) => {
++  const da = remainingTicks(a)
++  const db = remainingTicks(b)
+   const color = Math.sign((EFFECT_COLORS[a.name] ?? 0) - (EFFECT_COLORS[b.name] ?? 0))
+   const ambient = Number(a.ambient) - Number(b.ambient)
+   if ((da > 32_147 && db > 32_147) || (a.ambient && b.ambient)) return ambient || color
+   return ambient || (Number(da === -1) - Number(db === -1)) || Math.sign(da - db) || color
+ }
+ 
+-export const sortEffects = (effects: readonly EffectType[], now = Date.now(), reverse = false) => [...effects]
+-  .sort((a, b) => (reverse ? -1 : 1) * compareEffects(a, b, now))
++export const sortEffects = (effects: readonly EffectType[], reverse = false) => [...effects]
++  .sort((a, b) => (reverse ? -1 : 1) * compareEffects(a, b))
+ 
+ /** The icon's alpha on the HUD (Hud.extractEffects): it blinks, more and more, in its last 200 ticks (not an ambient one). */
+-export const iconAlpha = (effect: EffectType, now = Date.now()) => {
+-  const m = remainingTicks(effect, now)
++export const iconAlpha = (effect: EffectType) => {
++  const m = remainingTicks(effect)
+   if (effect.ambient || m < 0 || m > 200) return 1
+   const n = 10 - Math.trunc(m / 20)
+   const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v))
+   return clamp(clamp(m / 10 / 5 * 0.5, 0.5) + Math.cos(m * Math.PI / 5) * clamp(n / 10 * 0.25, 0.25), 1)
+ }
+ 
+-/** When the HUD next changes (ms from `now`): a tick while an icon blinks, else when the next one starts to; Infinity. */
+-export const nextIconChange = (effects: readonly EffectType[], now = Date.now()) => {
++/** When the HUD next changes (ms from now): a tick while an icon blinks, else when the next one starts to; Infinity. */
++export const nextIconChange = (effects: readonly EffectType[]) => {
+   const msPerTick = tickTargetMillis()
+   let wait = Number.POSITIVE_INFINITY
+   for (const effect of effects) {
+     if (effect.ambient || !effect.showIcon) continue
+-    const left = remainingTicks(effect, now)
++    const left = remainingTicks(effect)
+     if (left <= 0) continue
+     wait = Math.min(wait, left <= 200 ? msPerTick : (left - 200) * msPerTick)
+   }
+@@ -101,8 +127,8 @@ export const nextIconChange = (effects: readonly EffectType[], now = Date.now())
+ 
+ const pad = (value: number) => String(value).padStart(2, '0')
+ /** MobEffectUtil.formatDuration: 00:45, 01:02:03, or the game's ∞ (effect.duration.infinite). */
+-export const effectDuration = (effect: EffectType, now = Date.now()) => {
+-  const ticks = remainingTicks(effect, now)
++export const effectDuration = (effect: EffectType) => {
++  const ticks = remainingTicks(effect)
+   if (ticks < 0) return gameText('effect.duration.infinite', '∞')
+   // (StringUtil.formatTickDuration, at the server's tick rate: TickRateManager.tickrate)
+   const seconds = Math.floor(ticks / gameTicks.tickRate)
+@@ -119,190 +145,120 @@ export const effectName = (effect: EffectType) => {
+   return `${name} ${gameText(`enchantment.level.${effect.level + 1}`, String(effect.level + 1))}`
+ }
+ 
+-/** An entity_effect packet of the player's as an effect; null for one this version's data does not know (never shown). */
+-const fromPacket = (packet: any): EffectType | null => {
++/** MobEffect.setBlendDuration (MobEffects): ticks to blend in, to blend out, and before the end the blend out starts */
++const BLEND_DURATIONS: Record<string, { in: number, out: number, advance: number }> = {
++  nausea: { in: 150, out: 20, advance: 60 },
++  darkness: { in: 22, out: 22, advance: 22 },
++}
++/** update_mob_effect's flags: FLAG_BLEND */
++const EFFECT_FLAG_BLEND = 8
++
++/**
++ * An entity_effect packet of the player's as an effect; null for one this version's data does not know (never shown).
++ * `old`: the same effect the player has (an update keeps its blend).
++ */
++const fromPacket = (packet: any, old: EffectType | undefined): EffectType | null => {
+   const data = (globalThis as any).loadedData?.effectsArray?.find((entry: { id: number }) => entry.id === packet.effectId)
+   if (!data) return null
+   const name = gameName(data.name)
+-  // (flags since 1.20.5, a byte of the same bits before — a boolean in 1.8 —: 1 ambient, 4 show icon, since 1.14)
++  const key = keyOf(data.name)
++  // (flags since 1.20.5, a byte of the same bits before — a boolean in 1.8 —: 1 ambient, 4 show icon, 8 blend (1.21);
++  // since 1.14)
+   const raw = packet.flags ?? packet.hideParticles
+   const bits = typeof raw === 'number' ? raw : 0
+   const iconBit = versionToNumber(bot.version) >= versionToNumber('1.14')
++  // (LivingEntity.forceAddEffect: an update keeps the blend; a new effect blends in from 0 when the packet asks — always
++  // before the flag existed —, else BlendState.setImmediate: 1, or 0 when it is already in its blend out)
++  const durations = BLEND_DURATIONS[key]
++  const blends = typeof packet.flags === 'number' ? (packet.flags & EFFECT_FLAG_BLEND) !== 0 : true
++  const immediate = durations && packet.duration >= 0 && packet.duration <= durations.advance ? 0 : 1
+   return {
+     id: packet.effectId,
+     name,
++    key,
+     image: images[name] ?? null,
+     level: packet.amplifier,
+     duration: packet.duration,
+-    initialTime: playerClock.now(),
++    appliedAt: effectsClock.ticks,
+     ambient: Boolean(bits & 1),
+     showIcon: typeof raw !== 'number' || !iconBit || Boolean(bits & 4),
+     beneficial: data.type === 'good',
++    blend: old ? old.blend : ref({ factor: blends && durations ? 0 : immediate }),
+   }
+ }
+ 
+-/**
+- * mineflayer leaves bot.entity out of bot.entities at a world switch (a respawn packet into another dimension) and never
+- * puts it back: the player's later packets then go to a new entity of the same id. Its effects are kept on bot.entity
+- * here then — mineflayer's physics, digging, the attack strength, the lightmap and the hearts read them there —, with
+- * mineflayer's events (it emits them for the other entity).
+- */
+-const playerLeftOut = () => Boolean(bot.entity) && bot.entities[bot.entity.id] !== bot.entity
+-
+ // ---------------------------------------------------------------------------------------------------------------------
+-// What the effects do to the view, as the vanilla client (26.x) keeps them for it (fog, warp, lightmap), counted down on
+-// the client's tick. Each one's blend factor is MobEffectInstance.BlendState's: the effects that blend (Nausea, Darkness)
+-// fade in and out, a new one from 0 when the packet asks for blending (an effect added) and at once otherwise (an update
+-// keeps its factor), the others are there at once. One tracker per bot, on a 20 Hz clock, read by the camera environment
+-// (src/water.ts) and the lightmap's inputs (lightmapInputs.ts); fed by the packets below from its first use on (the
+-// effects the player has then: from bot.entity), all dropped for a new player.
+-
+-export type TrackedEffect = {
+-  /** the ticks it had when received (-1: infinite), and the tracker's tick then */
+-  duration: number,
+-  appliedAt: number,
+-  /** MobEffectInstance.BlendState's factor, 0..1 */
+-  blend: number,
+-}
++// What the effects do to the view, as the vanilla client (26.x) reads them every tick (the fog, the warp, the lightmap).
+ 
+ export type PlayerEffects = {
+   /** an effect by its key (effectKey: nausea, darkness, nightvision…) */
+-  get (key: string): TrackedEffect | undefined,
++  get (key: string): EffectType | undefined,
+   has (key: string): boolean,
+   /** its ticks left (-1: infinite; 0 once run out, until the server removes it) */
+-  remaining (effect: TrackedEffect): number,
++  remaining (effect: EffectType): number,
+   /** MobEffectInstance.endsWithin */
+-  endsWithin (effect: TrackedEffect, ticks: number): boolean,
++  endsWithin (effect: EffectType, ticks: number): boolean,
+   /** LivingEntity.getEffectBlendFactor: 0 without the effect */
+   blendFactor (key: string): number,
+ }
+ 
+-/** An effect's key from its id in the version's data: its name, lower case, without spaces or underscores */
+-export const effectKey = (id: number): string | undefined => {
+-  const name = (globalThis as any).loadedData?.effects?.[id]?.name as string | undefined
+-  return name?.replaceAll(/[\s_]/g, '').toLowerCase()
++const find = (key: string) => effectsState.effects.find(effect => effect.key === key)
++const effectsApi: PlayerEffects = {
++  get: find,
++  has: key => !!find(key),
++  remaining: remainingTicks,
++  endsWithin,
++  blendFactor: key => find(key)?.blend.factor ?? 0,
+ }
+ 
+-/** MobEffect.setBlendDuration (MobEffects): ticks to blend in, to blend out, and before the end the blend out starts */
+-const BLEND_DURATIONS: Record<string, { in: number, out: number, advance: number }> = {
+-  nausea: { in: 150, out: 20, advance: 60 },
+-  darkness: { in: 22, out: 22, advance: 22 },
+-}
+-/** update_mob_effect's flags: FLAG_BLEND */
+-const EFFECT_FLAG_BLEND = 8
+-/** more ticks than any blend lasts (Nausea's 150 in) */
+-const MAX_BLEND_TICKS = 200
+-
+-/** A tracker, with what the packets below do to it */
+-type Tracker = {
+-  api: PlayerEffects,
+-  effect (packet: any): void,
+-  remove (packet: any): void,
+-  clear (): void,
+-}
+-const trackers = new WeakMap<object, Tracker>()
++/** The player's effects (the store above) */
++export const playerEffects = (): PlayerEffects => effectsApi
+ 
+-/** The current bot's tracker, made on its first use (its clock stops with the bot: the next bot has its own) */
+-export function playerEffects (): PlayerEffects {
+-  const existing = trackers.get(bot)
+-  if (existing) return existing.api
+-
+-  let ticks = 0
+-  const effects = new Map<string, TrackedEffect>()
+-  const remaining = (effect: TrackedEffect) => (effect.duration < 0 ? -1 : Math.max(0, effect.duration - (ticks - effect.appliedAt)))
+-  const endsWithin = (effect: TrackedEffect, within: number) => effect.duration >= 0 && remaining(effect) <= within
+-  const tracker: Tracker = {
+-    api: {
+-      get: key => effects.get(key),
+-      has: key => effects.has(key),
+-      remaining,
+-      endsWithin,
+-      blendFactor: key => effects.get(key)?.blend ?? 0,
+-    },
+-    effect (packet) {
+-      const key = effectKey(packet.effectId)
+-      if (!key) return
+-      const old = effects.get(key)
+-      const durations = BLEND_DURATIONS[key]
+-      // (LivingEntity.forceAddEffect: an update keeps the blend; a new effect blends in from 0 when the packet asks, else
+-      // BlendState.setImmediate: 1, or 0 when it is already in its blend out)
+-      const blend = typeof packet.flags === 'number' ? (packet.flags & EFFECT_FLAG_BLEND) !== 0 : true
+-      const immediate = durations && packet.duration >= 0 && packet.duration <= durations.advance ? 0 : 1
+-      effects.set(key, { duration: packet.duration, appliedAt: ticks, blend: old ? old.blend : blend && durations ? 0 : immediate })
+-    },
+-    remove (packet) {
+-      const key = effectKey(packet.effectId)
+-      if (key) effects.delete(key)
+-    },
+-    clear () {
+-      effects.clear()
+-    },
++/** One tick of the player's effects: MobEffectInstance.BlendState.tick of those that blend */
++const tickBlends = () => {
++  for (const effect of effectsState.effects) {
++    const durations = BLEND_DURATIONS[effect.key]
++    if (!durations) continue
++    const out = endsWithin(effect, durations.advance)
++    const step = 1 / (out ? durations.out : durations.in)
++    effect.blend.factor += Math.min(step, Math.max(-step, (out ? 0 : 1) - effect.blend.factor))
+   }
+-  trackers.set(bot, tracker)
++}
+ 
+-  // effects the player has already
+-  for (const effect of Object.values(bot.entity?.effects ?? {})) {
+-    const key = effectKey(effect.id)
+-    if (key) effects.set(key, { duration: effect.duration, appliedAt: ticks, blend: 1 })
+-  }
++/** more ticks than any blend lasts (Nausea's 150 in) */
++const MAX_BLEND_TICKS = 200
+ 
+-  const tick = () => {
+-    ticks++
+-    // MobEffectInstance.BlendState.tick
+-    for (const [key, durations] of Object.entries(BLEND_DURATIONS)) {
+-      const effect = effects.get(key)
+-      if (!effect) continue
+-      const out = endsWithin(effect, durations.advance)
+-      const step = 1 / (out ? durations.out : durations.in)
+-      effect.blend += Math.min(step, Math.max(-step, (out ? 0 : 1) - effect.blend))
+-    }
+-  }
+-  // (on the player's ticks — gameClock.ts playerClock —, not the physics tick: that one stops while the player rides a
+-  // vehicle it does not steer, or is dead. It catches up with the time a busy or hidden page made its timer late, as the
+-  // game's client ticks do.)
+-  let last = playerClock.now()
+-  let late = 0
+-  const interval = setInterval(() => {
+-    const now = playerClock.now()
+-    late += now - last
+-    last = now
+-    const due = Math.floor(late / TICK_MS)
+-    late -= due * TICK_MS
+-    // (after a long wait the blends have long reached their ends: only the last ticks are run, the clock takes them all)
+-    const run = Math.min(due, MAX_BLEND_TICKS)
+-    ticks += due - run
+-    for (let i = 0; i < run; i++) tick()
+-  }, TICK_MS)
+-  bot.once('end', () => {
+-    clearInterval(interval)
+-  })
+-  return tracker.api
+-}
++/**
++ * mineflayer leaves bot.entity out of bot.entities at a world switch (a respawn packet into another dimension) and never
++ * puts it back: the player's later packets then go to a new entity of the same id. Its effects are kept on bot.entity
++ * here then — mineflayer's physics, digging, the attack strength read them there —, with mineflayer's events (it emits
++ * them for the other entity).
++ */
++const playerLeftOut = () => Boolean(bot.entity) && bot.entities[bot.entity.id] !== bot.entity
+ 
+ // ---------------------------------------------------------------------------------------------------------------------
+-// The server's packets, for both: one set of listeners per bot.
++// The server's packets and the clock: one set of listeners per bot.
+ 
+ customEvents.on('mineflayerBotCreated', () => {
+   effectsState.effects.splice(0)
++  effectsClock.ticks = 0
+   const owner = bot
+   const client = bot._client as any
+   client.on('entity_effect', (packet: any) => {
+     if (packet.entityId !== bot.entity?.id) return
+-    trackers.get(owner)?.effect(packet)
+     if (playerLeftOut()) {
+       const entry = { id: packet.effectId, amplifier: packet.amplifier, duration: packet.duration }
+       bot.entity.effects[entry.id] = entry
+       bot.emit('entityEffect', bot.entity, entry)
+     }
+-    const effect = fromPacket(packet)
++    const index = effectsState.effects.findIndex(e => e.id === packet.effectId)
++    const effect = fromPacket(packet, effectsState.effects[index])
+     if (!effect) return
+-    const index = effectsState.effects.findIndex(e => e.id === effect.id)
+     if (index === -1) effectsState.effects.push(effect)
+     else effectsState.effects[index] = effect
+   })
+   client.on('remove_entity_effect', (packet: any) => {
+     if (packet.entityId !== bot.entity?.id) return
+-    trackers.get(owner)?.remove(packet)
+     if (playerLeftOut()) {
+       const entry = bot.entity.effects[packet.effectId] ?? { id: packet.effectId, amplifier: -1, duration: -1 }
+       delete bot.entity.effects[packet.effectId]
+@@ -314,10 +270,31 @@ customEvents.on('mineflayerBotCreated', () => {
+   // (ClientPacketListener.handleRespawn / handleLogin: a new player, without effects — mineflayer's too, which physics and
+   // digging read —; the server sends those the player keeps right after: PlayerList.respawn, ServerPlayer.teleport)
+   const newPlayer = () => {
+-    trackers.get(owner)?.clear()
+     effectsState.effects.splice(0)
+     if (bot.entity?.effects) bot.entity.effects = {} as typeof bot.entity.effects
+   }
+   client.on('respawn', newPlayer)
+   client.on('login', newPlayer)
++  // the player's ticks: gameClock.ts playerClock's (50 ms of it a tick: at the player's tick rate, stopped while this
++  // browser's world is paused), not mineflayer's physics tick (that one stops while the player rides a vehicle it does
++  // not steer, or is dead). It catches up with the time a busy or hidden page made its timer late, as the game's client
++  // ticks do (after a long wait the blends have long reached their ends: only the last ticks are run, the clock takes
++  // them all)
++  let last = playerClock.now()
++  let late = 0
++  const interval = setInterval(() => {
++    if (owner !== (globalThis as any).bot) return
++    const now = playerClock.now()
++    late += now - last
++    last = now
++    const due = Math.floor(late / TICK_MS)
++    late -= due * TICK_MS
++    const run = Math.min(due, MAX_BLEND_TICKS)
++    effectsClock.ticks += due - run
++    for (let i = 0; i < run; i++) {
++      effectsClock.ticks++
++      tickBlends()
++    }
++  }, TICK_MS)
++  owner.once('end', () => clearInterval(interval))
+ })
+diff --git a/src/portalScreens.ts b/src/portalScreens.ts
+new file mode 100644
+index 0000000..982afba
+--- /dev/null
++++ b/src/portalScreens.ts
+@@ -0,0 +1,41 @@
++import { activeModalStack, hideModal } from './globalState'
++import { closeServerScreen, currentServerScreen, SERVER_DIALOG_MODAL } from './serverIntegration'
++
++/**
++ * (Orthros) LocalPlayer.handlePortalTransitionEffect (26.x): every tick the player stands in a Nether portal, the open
++ * screen is put away unless Screen.isAllowedInPortal — a screen that pauses the game (the Game Menu, the options and
++ * every menu opened from it: Screen.isPauseScreen), the chat, the death screen, the win screen. What does not pause is
++ * closed: a container's screen first closing its menu (LocalPlayer.closeContainer: the inventory, a chest, the creative
++ * inventory…), a lectern, a sign being edited (its lines sent, AbstractSignEditScreen.removed), the social interactions,
++ * a server's dialog that does not pause (DialogScreen.isPauseScreen: its `pause`) or the wait for its answer
++ * (WaitingForResponseScreen). Gui.setScreen(null) then: no screen left (here, the screens stacked under it that may stay
++ * are left: the game has one screen at a time).
++ */
++
++/** the client's screens that do not pause the game (Screen.isPauseScreen false) and are not allowed in a portal */
++const NOT_ALLOWED = new Set(['lectern', 'signs-editor-screen', 'social-interactions'])
++
++const isAllowedInPortal = (reactType: string) => {
++  if (reactType.startsWith('player_win:') || NOT_ALLOWED.has(reactType)) return false
++  if (reactType === SERVER_DIALOG_MODAL) {
++    const screen = currentServerScreen()
++    // (the warning about custom screens is a confirmation, which pauses)
++    if (screen?.kind === 'dialog') return screen.dialog.pause
++    return screen?.kind !== 'waiting'
++  }
++  return true
++}
++
++/** The screen shown put away when it may not stay open in a Nether portal (called each tick the player stands in one) */
++export const closeScreenInPortal = () => {
++  for (let top = activeModalStack.at(-1); top && !isAllowedInPortal(top.reactType); top = activeModalStack.at(-1)) {
++    if (top.reactType === SERVER_DIALOG_MODAL) {
++      closeServerScreen()
++      // (its modal is gone with the screen: serverIntegration.ts syncScreenModal)
++      if (activeModalStack.at(-1) === top) break
++      continue
++    }
++    // (a container's screen closes its menu as it goes: Inventory.tsx's connector, CreativeInventoryMount.tsx)
++    if (!hideModal(top, undefined, { force: true, restorePrevious: false })) break
++  }
++}
+diff --git a/src/react/CameraOverlays.tsx b/src/react/CameraOverlays.tsx
+index 75cc23a..8e355a9 100644
+--- a/src/react/CameraOverlays.tsx
++++ b/src/react/CameraOverlays.tsx
+@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
+ import { createPortal } from 'react-dom'
+ import { useSnapshot } from 'valtio'
+ import { getLoadedImage } from 'mc-assets/dist/utils'
+-import pumpkinBlurPng from 'mc-assets/dist/other-textures/latest/misc/pumpkinblur.png'
+ import spyglassScopePng from 'mc-assets/dist/other-textures/latest/misc/spyglass_scope.png'
+ import powderSnowOutlinePng from 'mc-assets/dist/other-textures/latest/misc/powder_snow_outline.png'
+ import nauseaPng from 'mc-assets/dist/other-textures/latest/misc/nausea.png'
+@@ -12,23 +11,26 @@ import blocksAnimations from 'mc-assets/dist/blocksAnimations.json'
+ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { cameraOverlays, TICKS_REQUIRED_TO_FREEZE } from '../water'
++import { resourcePackState } from '../resourcePack'
++import { cameraLayer } from './cameraLayers'
++import { cameraOverlayTexture, type OverlayTexture } from './cameraOverlayTextures'
+ 
+ /**
+  * (Orthros) The game's screen overlays over the world, from the game's own textures (bundled, nothing fetched elsewhere),
+- * under the whole interface (z-index 1 on the page, the interface's root is above):
++ * under the whole interface, each in its layer (cameraLayers.ts):
+  * - the screen effects (ScreenEffectRenderer), shown with the interface hidden too: the block the eyes are in (its
+  *   particle texture at a tenth of its brightness) and, in first person, the water (misc/underwater.png, 4 tiles across,
+  *   moving with the view, at 0.1 by the light at the eyes);
+  * - the HUD's camera overlays (Hud.extractCameraOverlays), hidden with it (F1): in first person the spyglass scope
+- *   (misc/spyglass_scope.png in a square growing from half to 1.125 of the screen's short side, black around) or a carved
+- *   pumpkin's blur; the frost of powder snow (misc/powder_snow_outline.png at the frozen share); the Nether portal (its
+- *   animated texture over the screen) or, below Distortion Effects 100 %, Nausea's green overlay (misc/nausea.png added).
+- * The vignette is the renderer's (its final pass); the fire is FireRenderer's.
++ *   (misc/spyglass_scope.png in a square growing from half to 1.125 of the screen's short side, black around) or what is
++ *   worn's (any equippable's camera_overlay, stretched over the screen: a carved pumpkin's blur…); the frost of powder
++ *   snow (misc/powder_snow_outline.png at the frozen share); the Nether portal (its animated texture over the screen) or, below Distortion Effects 100 %, Nausea's green overlay (misc/nausea.png added).
++ * The vignette is the renderer's (its final pass); the fire is FireRenderer's (between the water and the HUD's).
+  */
+ 
+-const full: React.CSSProperties = { position: 'fixed', inset: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 1 }
+-/** (the HUD's overlays over the screen effects, as the game draws them) */
+-const hud: React.CSSProperties = { ...full, zIndex: 2 }
++const full: React.CSSProperties = { position: 'fixed', inset: 0, width: '100vw', height: '100vh', pointerEvents: 'none' }
++/** (the HUD's overlays: over the screen effects, as the game draws them — their own layer) */
++const hud = full
+ const TICK_MS = 50
+ 
+ /** vanilla's yaw (getYRot) and pitch (getXRot) in degrees, from mineflayer's radians */
+@@ -164,23 +166,25 @@ const SpyglassOverlay = () => {
+   )
+ }
+ 
+-const portalAnimation = (blocksAnimations).latest?.nether_portal as
+-  | { x: number, y: number, frameWidth: number, frameHeight: number, frametime?: number, frames?: Array<{ index: number, time: number }> }
+-  | undefined
+-let portalAtlas: Promise<HTMLImageElement> | undefined
++type BlockAnimation = { x: number, y: number, frameWidth: number, frameHeight: number, frametime?: number, frames?: Array<{ index: number, time: number }> }
++let animationsAtlas: Promise<HTMLImageElement> | undefined
+ 
+-/** standing in a Nether portal: its animated texture over the screen, at alpha a < 1 → a⁴ × 0.8 + 0.2 */
+-const PortalOverlay = ({ intensity }: { intensity: number }) => {
++/**
++ * An animated block texture (its frames as the blocks' animations have them, a frame per its ticks), drawn in a canvas
++ * of its size — stretched by its style —, mirrored left to right when `mirrored`: the portal's, the fire's (FireRenderer)
++ */
++export const AnimatedBlockCanvas = ({ name, mirrored = false, style, overlay }: { name: string, mirrored?: boolean, style: React.CSSProperties, overlay?: string }) => {
+   const ref = useRef<HTMLCanvasElement>(null)
+   useEffect(() => {
+-    if (!portalAnimation) return
++    const animation = (blocksAnimations).latest?.[name] as BlockAnimation | undefined
++    if (!animation) return
+     let timer: ReturnType<typeof setInterval> | undefined
+     let cancelled = false
+-    portalAtlas ??= getLoadedImage(blocksAnimationsAtlasPng)
+-    void portalAtlas.then(image => {
++    animationsAtlas ??= getLoadedImage(blocksAnimationsAtlasPng)
++    void animationsAtlas.then(image => {
+       if (cancelled) return
+-      const { x, y, frameWidth: w, frameHeight: h } = portalAnimation
+-      const frames = portalAnimation.frames?.length ? portalAnimation.frames : [{ index: 0, time: portalAnimation.frametime ?? 1 }]
++      const { x, y, frameWidth: w, frameHeight: h } = animation
++      const frames = animation.frames?.length ? animation.frames : [{ index: 0, time: animation.frametime ?? 1 }]
+       const total = frames.reduce((sum, f) => sum + (f.time || 1), 0)
+       const draw = () => {
+         const canvas = ref.current
+@@ -198,6 +202,7 @@ const PortalOverlay = ({ intensity }: { intensity: number }) => {
+         canvas.width = w
+         canvas.height = h
+         ctx.clearRect(0, 0, w, h)
++        if (mirrored) ctx.setTransform(-1, 0, 0, 1, w, 0)
+         ctx.drawImage(image, x, y + index * h, w, h, 0, 0, w, h)
+       }
+       draw()
+@@ -207,10 +212,15 @@ const PortalOverlay = ({ intensity }: { intensity: number }) => {
+       cancelled = true
+       if (timer) clearInterval(timer)
+     }
+-  }, [])
++  }, [name, mirrored])
++  return <canvas ref={ref} data-overlay={overlay} style={{ imageRendering: 'pixelated', ...style }} />
++}
++
++/** standing in a Nether portal: its animated texture over the screen, at alpha a < 1 → a⁴ × 0.8 + 0.2 */
++const PortalOverlay = ({ intensity }: { intensity: number }) => {
+   let alpha = intensity
+   if (alpha < 1) alpha = alpha ** 4 * 0.8 + 0.2
+-  return <canvas ref={ref} data-overlay='portal' style={{ ...hud, imageRendering: 'pixelated', opacity: alpha }} />
++  return <AnimatedBlockCanvas name='nether_portal' overlay='portal' style={{ ...hud, opacity: alpha }} />
+ }
+ 
+ /** Nausea with Distortion Effects below 100 %: nausea.png × (0.2, 0.4, 0.2) × its strength, added, scaled from 2 to 1 */
+@@ -239,36 +249,55 @@ export const ScreenEffectOverlays = () => {
+   useEffect(() => {
+     setTexture(wallBlock ? blockParticleTexture(wallBlock.name, wallBlock.properties as Record<string, unknown>) : null)
+   }, [wallBlock])
+-  if (!wallBlock && !underwater) return null
+-  return createPortal(
+-    <>
+-      {wallBlock && texture && <AtlasTextureCanvas texture={texture} style={{ filter: 'brightness(0.098)' }} />}
+-      {underwater && <UnderwaterOverlay brightness={underwaterBrightness} />}
+-    </>,
+-    document.body
+-  )
++  return <>
++    {wallBlock && texture && createPortal(<AtlasTextureCanvas texture={texture} style={{ filter: 'brightness(0.098)' }} />, cameraLayer('in-wall'))}
++    {underwater && createPortal(<UnderwaterOverlay brightness={underwaterBrightness} />, cameraLayer('underwater'))}
++  </>
++}
++
++/** a camera overlay of what is worn: its texture over the whole screen (Hud.extractTextureOverlay, alpha 1) */
++const EquipmentOverlay = ({ id }: { id: string }) => {
++  const { revision } = useSnapshot(resourcePackState)
++  const [texture, setTexture] = useState<OverlayTexture | null>(null)
++  useEffect(() => {
++    let cancelled = false
++    void cameraOverlayTexture(id, revision).then(found => {
++      if (!cancelled) setTexture(found)
++    })
++    return () => {
++      cancelled = true
++    }
++  }, [id, revision])
++  if (!texture) return null
++  return <img
++    src={texture.url}
++    alt=''
++    data-overlay='equipment'
++    data-camera-overlay={id}
++    style={{ ...hud, objectFit: 'fill', imageRendering: texture.blur ? 'auto' : 'pixelated' }}
++  />
+ }
+ 
+-/** the HUD's camera overlays: spyglass or pumpkin (first person), frost, Nether portal or Nausea; hidden with the HUD (F1) */
++/** the HUD's camera overlays: spyglass or what is worn's (first person), frost, Nether portal or Nausea; hidden with the HUD (F1) */
+ export const CameraOverlays = () => {
+   const { showUI } = useSnapshot(miscUiState)
+   const { perspective, portalIntensity, nauseaIntensity } = useSnapshot(appViewer.playerState.reactive)
+-  const { pumpkin, scoping, ticksFrozen } = useSnapshot(cameraOverlays)
++  const { equipment, scoping, ticksFrozen } = useSnapshot(cameraOverlays)
+   const { screenEffectScale } = useSnapshot(options)
+   const firstPerson = perspective === 'first_person'
+   const frozen = Math.min(ticksFrozen, TICKS_REQUIRED_TO_FREEZE) / TICKS_REQUIRED_TO_FREEZE
+   const distortion = Math.min(1, Math.max(0, (screenEffectScale ?? 100) / 100))
+   const nausea = portalIntensity > 0 || distortion >= 1 ? 0 : nauseaIntensity * (1 - distortion)
+   if (!showUI) return null
+-  if (!(firstPerson && (scoping || pumpkin)) && ticksFrozen <= 0 && portalIntensity <= 0 && nausea <= 0) return null
++  if (!(firstPerson && (scoping || equipment.length)) && ticksFrozen <= 0 && portalIntensity <= 0 && nausea <= 0) return null
+   return createPortal(
+     <>
+       {firstPerson && scoping && <SpyglassOverlay />}
+-      {firstPerson && !scoping && pumpkin && <img src={pumpkinBlurPng} alt='' data-overlay='pumpkin' style={{ ...hud, objectFit: 'fill' }} />}
++      {firstPerson && !scoping && equipment.map((id, i) => <EquipmentOverlay key={`${i}:${id}`} id={id} />)}
+       {ticksFrozen > 0 && <img src={powderSnowOutlinePng} alt='' data-overlay='frost' style={{ ...hud, objectFit: 'fill', imageRendering: 'pixelated', opacity: frozen }} />}
+       {portalIntensity > 0 && <PortalOverlay intensity={portalIntensity} />}
+       {nausea > 0 && <NauseaOverlay strength={nausea} />}
+     </>,
+-    document.body
++    cameraLayer('camera')
+   )
+ }
+diff --git a/src/react/DeathScreenProvider.tsx b/src/react/DeathScreenProvider.tsx
+index 5b7edfc..253e7f7 100644
+--- a/src/react/DeathScreenProvider.tsx
++++ b/src/react/DeathScreenProvider.tsx
+@@ -115,8 +115,14 @@ export default () => {
+       }
+     }}
+     onConfirmQuit={quit => {
+-      if (quit) void disconnect()
+-      else respawn()
++      if (quit) {
++        void disconnect()
++        return
++      }
++      // (DeathScreen.handleExitToTitleScreen's Respawn: LocalPlayer.respawn, then Gui.setScreen(null) — the player still
++      // dead until the server answers, the game opens a new death screen, without a cause, its buttons waiting again)
++      performRespawn()
++      openDeathScreen(null)
+     }}
+   />
+ }
+diff --git a/src/react/FireRenderer.tsx b/src/react/FireRenderer.tsx
+index a9ec9f1..a914566 100644
+--- a/src/react/FireRenderer.tsx
++++ b/src/react/FireRenderer.tsx
+@@ -1,153 +1,55 @@
+-/* eslint-disable no-await-in-loop */
+-import { useSnapshot } from 'valtio'
+ import { useEffect, useState } from 'react'
+-import { getLoadedImage } from 'mc-assets/dist/utils'
+-import { createCanvas } from 'minecraft-renderer/src/lib/utils'
+-
+-const TEXTURE_UPDATE_INTERVAL = 100 // 5 times per second
++import { createPortal } from 'react-dom'
++import { useSnapshot } from 'valtio'
++import { AnimatedBlockCanvas } from './CameraOverlays'
++import { cameraLayer } from './cameraLayers'
++
++/**
++ * (Orthros) The flames in front of the camera while the player burns, as the game draws them (ScreenEffectRenderer.submitFire,
++ * 26.x): in first person, not a spectator nor sleeping, with the interface hidden too (F1), between the water's overlay and
++ * the HUD (cameraLayers.ts). Two 1×1 quads of the animated block/fire_1 texture, mirrored left to right, at 0.9 alpha, half a
++ * block before the camera — the first moved 0.24 right and 0.3 down then turned 10° about the vertical axis one way, the
++ * second 0.24 left and turned the other way —, under the HUD's projection (GameRenderer.render3dHud: a 70° field of view).
++ */
++
++/** the HUD's projection's vertical field of view */
++const HUD_FOV = 70
++/** the two quads: their move right (block units) and their turn about Y (degrees) */
++const QUADS = [{ x: 0.24, turn: -10 }, { x: -0.24, turn: 10 }]
++/** ARGB 0xE5FFFFFF */
++const ALPHA = 0xE5 / 255
+ 
+ export default () => {
+-  const { onFire, perspective } = useSnapshot(appViewer.playerState.reactive)
+-  const [fireTextures, setFireTextures] = useState<string[]>([])
+-  const [currentTextureIndex, setCurrentTextureIndex] = useState(0)
+-
++  const { onFire, perspective, gameMode } = useSnapshot(appViewer.playerState.reactive)
++  const [height, setHeight] = useState(window.innerHeight)
+   useEffect(() => {
+-    let animationFrameId: number
+-    let lastTextureUpdate = 0
+-
+-    const updateTexture = (timestamp: number) => {
+-      if (onFire && fireTextures.length > 0) {
+-        if (timestamp - lastTextureUpdate >= TEXTURE_UPDATE_INTERVAL) {
+-          setCurrentTextureIndex(prev => (prev + 1) % fireTextures.length)
+-          lastTextureUpdate = timestamp
+-        }
+-      }
+-      animationFrameId = requestAnimationFrame(updateTexture)
+-    }
+-
+-    animationFrameId = requestAnimationFrame(updateTexture)
+-    return () => cancelAnimationFrame(animationFrameId)
+-  }, [onFire, fireTextures])
+-
+-  useEffect(() => {
+-    const loadTextures = async () => {
+-      const fireImageUrls: string[] = []
+-
+-      const { resourcesManager } = appViewer
+-      const { blocksAtlasParser } = resourcesManager
+-      if (!blocksAtlasParser?.atlas?.latest) {
+-        console.warn('FireRenderer: Blocks atlas parser not available')
+-        return
+-      }
+-
+-      const keys = Object.keys(blocksAtlasParser.atlas.latest.textures).filter(key => /^fire_\d+$/.exec(key))
+-      for (const key of keys) {
+-        const textureInfo = blocksAtlasParser.getTextureInfo(key) as { u: number, v: number, width?: number, height?: number }
+-        if (textureInfo) {
+-          const defaultSize = blocksAtlasParser.atlas.latest.tileSize
+-          const imageWidth = blocksAtlasParser.atlas.latest.width
+-          const imageHeight = blocksAtlasParser.atlas.latest.height
+-          const textureWidth = textureInfo.width ?? defaultSize
+-          const textureHeight = textureInfo.height ?? defaultSize
+-
+-          // Create a temporary canvas for the full texture
+-          const tempCanvas = createCanvas(textureWidth, textureHeight)
+-          const tempCtx = tempCanvas.getContext('2d')
+-          if (tempCtx && blocksAtlasParser.latestImage) {
+-            const image = await getLoadedImage(blocksAtlasParser.latestImage)
+-            tempCtx.drawImage(
+-              image,
+-              textureInfo.u * imageWidth,
+-              textureInfo.v * imageHeight,
+-              textureWidth,
+-              textureHeight,
+-              0,
+-              0,
+-              textureWidth,
+-              textureHeight
+-            )
+-
+-            // Create final canvas with only top 20% of the texture
+-            const finalHeight = Math.ceil(textureHeight * 0.4)
+-            const canvas = createCanvas(textureWidth, finalHeight)
+-            const ctx = canvas.getContext('2d')
+-            if (ctx) {
+-              // Draw only the top portion
+-              ctx.drawImage(
+-                tempCanvas,
+-                0,
+-                0, // Start from top
+-                textureWidth,
+-                finalHeight,
+-                0,
+-                0,
+-                textureWidth,
+-                finalHeight
+-              )
+-
+-              const blob = await canvas.convertToBlob()
+-              const url = URL.createObjectURL(blob)
+-              fireImageUrls.push(url)
+-            }
+-          }
+-        }
+-      }
+-
+-      setFireTextures(fireImageUrls)
+-    }
+-
+-    // Load textures initially
+-    if (appViewer.resourcesManager.currentResources) {
+-      void loadTextures()
+-    }
+-
+-    // Set up listener for texture updates
+-    const onAssetsUpdated = () => {
+-      void loadTextures()
+-    }
+-    appViewer.resourcesManager.on('assetsTexturesUpdated', onAssetsUpdated)
+-
+-    // Cleanup
+-    return () => {
+-      appViewer.resourcesManager.off('assetsTexturesUpdated', onAssetsUpdated)
+-      // Cleanup texture URLs
+-      for (const url of fireTextures) URL.revokeObjectURL(url)
+-    }
++    const onResize = () => setHeight(window.innerHeight)
++    window.addEventListener('resize', onResize)
++    return () => window.removeEventListener('resize', onResize)
+   }, [])
+ 
+-  if (!onFire || fireTextures.length === 0 || perspective !== 'first_person') return null
+-
+-  return (
+-    <div
+-      className='fire-renderer-container'
+-      style={{
+-        position: 'fixed',
+-        left: 0,
+-        right: 0,
+-        bottom: 0,
+-        height: '20dvh',
+-        pointerEvents: 'none',
+-        display: 'flex',
+-        justifyContent: 'center',
+-        alignItems: 'flex-end',
+-        overflow: 'hidden',
+-        zIndex: -1
+-      }}
+-    >
+-      <div
++  if (!onFire || perspective !== 'first_person' || gameMode === 'spectator' || bot?.isSleeping) return null
++  // (a block at a distance of 1 spans `focal` pixels; the camera is `focal` pixels before the page's plane)
++  const focal = height / 2 / Math.tan(HUD_FOV * Math.PI / 360)
++  return createPortal(
++    <div data-overlay='fire' style={{ position: 'fixed', inset: 0, perspective: `${focal}px`, perspectiveOrigin: '50% 50%', overflow: 'hidden' }}>
++      {QUADS.map(({ x, turn }, i) => <AnimatedBlockCanvas
++        key={i}
++        name='fire_1'
++        mirrored
+         style={{
+           position: 'absolute',
+-          width: '100%',
+-          height: '100%',
+-          backgroundImage: `url(${fireTextures[currentTextureIndex]})`,
+-          backgroundSize: '50% 100%',
+-          backgroundPosition: 'center',
+-          backgroundRepeat: 'repeat-x',
+-          opacity: 0.7,
+-          filter: 'brightness(1.2) contrast(1.2)',
+-          mixBlendMode: 'screen'
++          left: '50%',
++          top: '50%',
++          width: focal,
++          height: focal,
++          marginLeft: -focal / 2,
++          marginTop: -focal / 2,
++          opacity: ALPHA,
++          transform: `translate3d(${x * focal}px, ${0.3 * focal}px, ${focal}px) rotateY(${turn}deg) translateZ(${-0.5 * focal}px)`,
+         }}
+-      />
+-    </div>
++      />)}
++    </div>,
++    cameraLayer('fire')
+   )
+ }
+diff --git a/src/react/GameEventOverlays.tsx b/src/react/GameEventOverlays.tsx
+index b33e046..4894357 100644
+--- a/src/react/GameEventOverlays.tsx
++++ b/src/react/GameEventOverlays.tsx
+@@ -1,17 +1,24 @@
+ // What the game draws in front of the camera for some game events (gameEvents.ts): the elder guardian's curse
+-// (ElderGuardianParticle: the elder guardian's model sweeping past, translucent, over 30 ticks), the player's item
+-// activation (ScreenEffectRenderer.renderItemActivationAnimation: the totem that saved it swirling over 40 ticks, hidden
+-// with the interface, F1) and the win screen (WinScreen.tsx).
++// (ElderGuardianParticle: the elder guardian's model sweeping past, translucent, over 30 ticks, lit as the level's
++// entities), the player's item activation (ScreenEffectRenderer.renderItemActivationAnimation: the totem that saved it,
++// its 3D item model, swirling over 40 ticks, hidden with the interface, F1) and the win screen (WinScreen.tsx). The
++// first drawn with the world, the second with the screen effects (cameraLayers.ts), each in a WebGL context of its own
++// while it lasts (overlayScene.ts).
+ import './gameEventOverlays.css'
+ import { useEffect, useRef } from 'react'
++import { createPortal } from 'react-dom'
+ import { useSnapshot } from 'valtio'
+ import * as THREE from 'three'
+ import { VanillaModel } from 'minecraft-renderer/src/three/entity/vanillaModel'
++import { create3DItemMesh } from 'minecraft-renderer/src/three/itemMesh'
++import { getItemDisplayTransform, itemTransformMatrix } from 'minecraft-renderer/src/lib/itemDisplay'
+ import { gameEventsState, WIN_SCREEN_MODAL } from '../gameEvents'
+ import { activeModalStack, miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
++import { gameCamera } from '../gameCamera'
+ import { resolveItemTextures } from './inventory/sharedConnectorSetup'
+-import { releaseWebGLRenderer } from './webglLifecycle'
++import { cameraLayer } from './cameraLayers'
++import { ITEMS_3D_LIGHTS, levelLightsInView, runOverlayScene, setLitTexture, vanillaLitMaterial } from './overlayScene'
+ import WinScreen from './WinScreen'
+ 
+ const TICK_MS = 50
+@@ -22,20 +29,14 @@ const fovRadians = () => (Number(options.fov) || 70) * Math.PI / 180
+ /**
+  * ElderGuardianParticle (30 ticks): with f its progress, the model in the camera's space turned by 60 - 150f degrees
+  * about X, scaled by (1, -1, -1) / 2.35 and moved by (0, -0.56, 3.5) before it (the elder guardian's layer is 2.35
+- * times the guardian's), drawn translucent with an alpha of 0.05 + 0.5 sin(πf), at full brightness.
++ * times the guardian's), drawn as a translucent entity (entity_translucent: lit on both sides by the level's lights,
++ * which turn with the camera — the model is posed in the camera's space —) with an alpha of 0.05 + 0.5 sin(πf), at
++ * full brightness, under the world's projection (the FOV option).
+  */
+ const ElderGuardianCurse = ({ at }: { at: number }) => {
+   const host = useRef<HTMLDivElement>(null)
+   useEffect(() => {
+     if (!host.current) return
+-    let renderer: THREE.WebGLRenderer
+-    try {
+-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false })
+-    } catch (err) {
+-      console.warn('elder guardian curse:', err)
+-      return
+-    }
+-    host.current.append(renderer.domElement)
+     const scene = new THREE.Scene()
+     const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 100)
+     const pose = new THREE.Group()
+@@ -48,111 +49,138 @@ const ElderGuardianCurse = ({ at }: { at: number }) => {
+       // (a release without the game's model: nothing drawn)
+       console.warn('elder guardian curse:', err)
+     }
+-    const materials: THREE.MeshBasicMaterial[] = []
+-    for (const mesh of model?.meshes ?? []) {
+-      // (entityTranslucent at full brightness: the texture as it is, its alpha times the particle's)
+-      const old = mesh.material as THREE.MeshLambertMaterial
+-      const material = new THREE.MeshBasicMaterial({ map: old.map, transparent: true, alphaTest: 0.01, side: THREE.DoubleSide })
+-      old.dispose()
++    // (each mesh's texture taken from the material it came with, once loaded)
++    const parts = (model?.meshes ?? []).map(mesh => {
++      const original = mesh.material as THREE.MeshBasicMaterial
++      const material = vanillaLitMaterial({ lights: [new THREE.Vector3(), new THREE.Vector3()], perFace: true })
+       mesh.material = material
+       mesh.frustumCulled = false
+-      materials.push(material)
+-    }
++      return { original, material }
++    })
+     if (model) pose.add(model.object)
+ 
+     const rotation = new THREE.Matrix4()
+     const scale = new THREE.Matrix4().makeScale(1 / 2.35, -1 / 2.35, -1 / 2.35)
+     const offset = new THREE.Matrix4().makeTranslation(0, -0.56, 3.5)
+-    let frame = 0
+-    let released = false
+-    // (the curse over: its WebGL context let go at once, not when the next one comes)
+-    const release = () => {
+-      if (released) return
+-      released = true
+-      cancelAnimationFrame(frame)
+-      for (const material of materials) material.dispose()
+-      for (const mesh of model?.meshes ?? []) mesh.geometry.dispose()
+-      releaseWebGLRenderer(renderer)
+-    }
+-    const draw = () => {
++    return runOverlayScene(host.current, (renderer, width, height) => {
+       const f = (performance.now() - at) / (30 * TICK_MS)
+-      if (f >= 1) {
+-        release()
+-        return
+-      }
+-      frame = requestAnimationFrame(draw)
+-      const width = host.current?.clientWidth ?? 0
+-      const height = host.current?.clientHeight ?? 0
+-      if (!width || !height) return
+-      // (the canvas at the screen's resolution: the GUI's scale and the device's pixels, the latter at most 2)
+-      renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * ((host.current?.getBoundingClientRect().width ?? width) / width))
+-      renderer.setSize(width, height, false)
+-      renderer.domElement.style.width = '100%'
+-      renderer.domElement.style.height = '100%'
++      if (f >= 1) return false
++      if (!width || !height) return true
+       camera.fov = fovRadians() * 180 / Math.PI
+       camera.aspect = width / height
+       camera.updateProjectionMatrix()
+       rotation.makeRotationX((60 - 150 * f) * Math.PI / 180)
+       pose.matrix.copy(rotation).multiply(scale).multiply(offset)
+       pose.matrixWorldNeedsUpdate = true
+-      for (const material of materials) material.opacity = 0.05 + 0.5 * Math.sin(Math.max(0, f) * Math.PI)
++      const view = gameCamera()
++      const lights = levelLightsInView(bot?.game?.dimension ?? 'overworld', view?.yaw ?? 0, view?.pitch ?? 0)
++      for (const { original, material } of parts) {
++        setLitTexture(material, original.map)
++        material.uniforms.light0.value.copy(lights[0])
++        material.uniforms.light1.value.copy(lights[1])
++        material.uniforms.opacity.value = 0.05 + 0.5 * Math.sin(Math.max(0, f) * Math.PI)
++      }
+       renderer.render(scene, camera)
+-    }
+-    draw()
+-    return release
++      return true
++    }, () => {
++      for (const { original, material } of parts) {
++        material.dispose()
++        original.dispose()
++      }
++      for (const mesh of model?.meshes ?? []) mesh.geometry.dispose()
++    })
+   }, [at])
+-  return <div ref={host} className='game-event-overlay' />
++  return createPortal(<div ref={host} className='game-event-overlay' />, cameraLayer('world'))
++}
++
++/** the HUD's projection's vertical field of view (GameRenderer.render3dHud), which the screen effects are drawn under */
++const HUD_FOV = 70
++
++/** An image's pixels in a canvas of its size */
++const imageCanvas = async (url: string) => {
++  const image = new Image()
++  image.src = url
++  await image.decode()
++  const canvas = document.createElement('canvas')
++  canvas.width = image.naturalWidth
++  canvas.height = image.naturalHeight
++  canvas.getContext('2d')!.drawImage(image, 0, 0)
++  return canvas
+ }
+ 
+ /**
+  * renderItemActivationAnimation (40 ticks): with f its progress and g = π(10.25f⁵ - 24.95f⁴ + 25.5f³ - 13.8f² + 4f),
+  * the item 0.8 large at (0.3 offX aspect |sin 2g|, 0.3 offY |sin 2g|, -10 + 9 sin g) in the camera's space, turned
+- * 900|sin g| degrees about Y and 6cos(8f) about X and Z, in the item's FIXED display (turned 180 degrees about Y): here a
+- * flat sprite under the page's perspective.
++ * 900|sin g| degrees about Y and 6cos(8f) about X and Z, in the item's FIXED display (item/generated's: turned 180
++ * degrees about Y): its 3D model (the sprite extruded a pixel deep, ItemModelGenerator), lit by Lighting.Entry.ITEMS_3D,
++ * at full brightness, under the HUD's projection.
+  */
+ const ItemActivation = ({ activation }: { activation: NonNullable<typeof gameEventsState['itemActivation']> }) => {
+   const host = useRef<HTMLDivElement>(null)
+-  const item = useRef<HTMLDivElement>(null)
+   const texture = resolveItemTextures(activation.item).texture ?? resolveItemTextures({ name: 'totem_of_undying' }).texture
+   useEffect(() => {
+-    let frame = 0
+-    const draw = () => {
+-      const f = (performance.now() - activation.at) / (40 * TICK_MS)
+-      if (f >= 1 || !host.current || !item.current) {
+-        if (item.current) item.current.style.visibility = 'hidden'
++    if (!texture || !host.current) return
++    const element = host.current
++    let release: (() => void) | undefined
++    let cancelled = false
++    void imageCanvas(texture).then(canvas => {
++      if (cancelled) return
++      let geometry: THREE.BufferGeometry
++      try {
++        geometry = create3DItemMesh(canvas, { depth: 1 / 16 }).geometry
++      } catch (err) {
++        console.warn('item activation:', err)
+         return
+       }
+-      frame = requestAnimationFrame(draw)
+-      const width = host.current.clientWidth
+-      const height = host.current.clientHeight
+-      // (the focal length in GUI pixels: a block at a distance of 1 spans it)
+-      const focal = height / 2 / Math.tan(fovRadians() / 2)
+-      const f2 = f * f
+-      const f3 = f * f2
+-      const g = (10.25 * f3 * f2 - 24.95 * f2 * f2 + 25.5 * f3 - 13.8 * f2 + 4 * f) * Math.PI
+-      const swing = Math.abs(Math.sin(g * 2))
+-      const x = activation.offX * 0.3 * (width / height) * swing
+-      const y = activation.offY * 0.3 * swing
+-      const distance = 10 - 9 * Math.sin(g)
+-      const wobble = 6 * Math.cos(f * 8)
+-      host.current.style.perspective = `${focal}px`
+-      const size = 0.8 * focal
+-      Object.assign(item.current.style, {
+-        visibility: 'visible',
+-        width: `${size}px`,
+-        height: `${size}px`,
+-        marginLeft: `${-size / 2}px`,
+-        marginTop: `${-size / 2}px`,
+-        transform: `translate3d(${x * focal}px, ${-y * focal}px, ${focal - distance * focal}px) rotateY(${180 + 900 * Math.abs(Math.sin(g))}deg) rotateX(${-wobble}deg) rotateZ(${-wobble}deg)`,
++      const map = new THREE.CanvasTexture(canvas)
++      map.magFilter = THREE.NearestFilter
++      map.minFilter = THREE.NearestFilter
++      map.flipY = false
++      const material = vanillaLitMaterial({ lights: ITEMS_3D_LIGHTS, perFace: false })
++      setLitTexture(material, map)
++      const mesh = new THREE.Mesh(geometry, material)
++      mesh.matrixAutoUpdate = false
++      mesh.frustumCulled = false
++      const scene = new THREE.Scene()
++      scene.add(mesh)
++      const camera = new THREE.PerspectiveCamera(HUD_FOV, 1, 0.05, 100)
++      const resources = appViewer.resourcesManager.currentResources
++      const display = itemTransformMatrix(getItemDisplayTransform(resources, `minecraft:item/${activation.item.name}`, 'fixed')
++        ?? getItemDisplayTransform(resources, 'minecraft:item/generated', 'fixed'))
++      const turn = new THREE.Matrix4()
++      release = runOverlayScene(element, (renderer, width, height) => {
++        const f = (performance.now() - activation.at) / (40 * TICK_MS)
++        if (f >= 1) return false
++        if (!width || !height) return true
++        camera.aspect = width / height
++        camera.updateProjectionMatrix()
++        const f2 = f * f
++        const f3 = f * f2
++        const g = (10.25 * f3 * f2 - 24.95 * f2 * f2 + 25.5 * f3 - 13.8 * f2 + 4 * f) * Math.PI
++        const swing = Math.abs(Math.sin(g * 2))
++        const wobble = 6 * Math.cos(f * 8) * Math.PI / 180
++        mesh.matrix.makeTranslation(activation.offX * 0.3 * (width / height) * swing, activation.offY * 0.3 * swing, -10 + 9 * Math.sin(g))
++          .multiply(turn.makeScale(0.8, 0.8, 0.8))
++          .multiply(turn.makeRotationY(900 * Math.abs(Math.sin(g)) * Math.PI / 180))
++          .multiply(turn.makeRotationX(wobble))
++          .multiply(turn.makeRotationZ(wobble))
++          .multiply(display)
++        mesh.matrixWorldNeedsUpdate = true
++        renderer.render(scene, camera)
++        return true
++      }, () => {
++        geometry.dispose()
++        material.dispose()
++        map.dispose()
+       })
++    }).catch(err => console.warn('item activation:', err))
++    return () => {
++      cancelled = true
++      release?.()
+     }
+-    draw()
+-    return () => cancelAnimationFrame(frame)
+-  }, [activation])
++  }, [activation, texture])
+   if (!texture) return null
+-  return <div ref={host} className='game-event-overlay game-event-item-activation'>
+-    <div ref={item} className='game-event-item' style={{ backgroundImage: `url(${texture})`, visibility: 'hidden' }} />
+-  </div>
++  return createPortal(<div ref={host} className='game-event-overlay' />, cameraLayer('item-activation'))
+ }
+ 
+ export default () => {
+diff --git a/src/react/IndicatorEffects.tsx b/src/react/IndicatorEffects.tsx
+index ee235f5..1b4c27a 100644
+--- a/src/react/IndicatorEffects.tsx
++++ b/src/react/IndicatorEffects.tsx
+@@ -79,7 +79,8 @@ export default ({
+  * shown. An icon blinks in its last 10 s (not an ambient one), redrawn at each tick then.
+  */
+ const EffectsHud = ({ effects }: { effects: readonly EffectType[] }) => {
+-  const [now, setNow] = useState(Date.now)
++  // (redrawn as the effects' clock counts them down)
++  const [, setNow] = useState(Date.now)
+   useEffect(() => {
+     let timer: ReturnType<typeof setTimeout> | undefined
+     const plan = () => {
+@@ -100,7 +101,7 @@ const EffectsHud = ({ effects }: { effects: readonly EffectType[] }) => {
+   let beneficial = 0
+   let other = 0
+   return <div className='effects-hud'>
+-    {sortEffects(effects, now, true).filter(effect => effect.showIcon).map(effect => {
++    {sortEffects(effects, true).filter(effect => effect.showIcon).map(effect => {
+       const column = effect.beneficial ? ++beneficial : ++other
+       return <div
+         key={effect.id}
+@@ -112,7 +113,7 @@ const EffectsHud = ({ effects }: { effects: readonly EffectType[] }) => {
+           backgroundImage: `url(${effect.ambient ? effectFrames.hudFrameAmbient : effectFrames.hudFrame})`,
+         }}
+       >
+-        {effect.image && <img className='effects-hud__icon' src={effect.image} alt='' style={{ opacity: iconAlpha(effect, now) }} />}
++        {effect.image && <img className='effects-hud__icon' src={effect.image} alt='' style={{ opacity: iconAlpha(effect) }} />}
+       </div>
+     })}
+   </div>
+diff --git a/src/react/LocatorBar.tsx b/src/react/LocatorBar.tsx
+index c73c9f8..16c6abf 100644
+--- a/src/react/LocatorBar.tsx
++++ b/src/react/LocatorBar.tsx
+@@ -3,6 +3,7 @@ import { Vec3 } from 'vec3'
+ import { appReplacableResources } from '../generated/resources'
+ import { options } from '../optionsStorage'
+ import { beforeRenderFrame } from '../beforeRenderFrame'
++import { cameraEntity, entityEyeHeight, gameCamera } from '../gameCamera'
+ import { hudSpriteResourceName } from '../resourcesSource'
+ import {
+   dotOffset, isOnBar, trackedWaypoints, waypointColor, waypointDistanceSquared, waypointPitchDirection, waypointPosition,
+@@ -27,8 +28,6 @@ const DOT_LEFT = 87
+ const DOT_TOP = ABOVE - 2
+ const DOT_SIZE = 9
+ 
+-const RAD = 180 / Math.PI
+-
+ const spriteUrl = (sprite: string): string | undefined => (appReplacableResources as unknown as Record<string, { content?: string } | undefined>)[hudSpriteResourceName(sprite)]?.content
+ 
+ const images = new Map<string, HTMLImageElement>()
+@@ -79,55 +78,13 @@ const drawMissing = (context: CanvasRenderingContext2D, x: number, y: number, co
+   context.fillRect(x, y + half, half, DOT_SIZE - half)
+ }
+ 
+-/** The camera's look direction for the game's yaw and pitch (degrees) */
+-const lookVector = (yaw: number, pitch: number) => ({
+-  x: -Math.cos(pitch / RAD) * Math.sin(yaw / RAD),
+-  y: -Math.sin(pitch / RAD),
+-  z: Math.cos(pitch / RAD) * Math.cos(yaw / RAD),
+-})
+-
+-/** Camera.setup's third-person distance: 4 blocks, short of a block in the way (getMaxZoom) */
+-const THIRD_PERSON_DISTANCE = 4
+-const thirdPersonDistance = (eye: { x: number, y: number, z: number }, back: { x: number, y: number, z: number }) => {
+-  try {
+-    const world = bot.world as unknown as { raycast?: (from: Vec3, direction: Vec3, range: number) => { intersect?: Vec3 } | null }
+-    const hit = world?.raycast?.(new Vec3(eye.x, eye.y, eye.z), new Vec3(back.x, back.y, back.z), THIRD_PERSON_DISTANCE)
+-    if (hit?.intersect) return Math.min(hit.intersect.distanceTo(new Vec3(eye.x, eye.y, eye.z)), THIRD_PERSON_DISTANCE)
+-  } catch {}
+-  return THIRD_PERSON_DISTANCE
+-}
+-
+-/** The game's camera now: at the eyes, or behind (in front of) the player in third person; mineflayer's angles turned into the game's */
++/** The game's camera now (gameCamera.ts: the camera's entity's eyes, pulled back in third person), with its field of view */
+ const currentCamera = (): WaypointCamera | undefined => {
+-  const entity = bot?.entity
+-  if (!entity?.position) return
++  const camera = gameCamera()
++  if (!camera) return
+   const { reactive } = appViewer.playerState
+-  const eye = { x: entity.position.x, y: entity.position.y + (reactive.eyeHeight || 1.62), z: entity.position.z }
+-  let yaw = 180 - entity.yaw * RAD
+-  let pitch = -entity.pitch * RAD
+   const fov = (options.fov || 70) * (reactive.fovMultiplier || 1)
+-  const { perspective } = reactive
+-  if (perspective !== 'third_person_back' && perspective !== 'third_person_front') return { ...eye, yaw, pitch, fov }
+-  if (perspective === 'third_person_front') {
+-    yaw += 180
+-    pitch = -pitch
+-  }
+-  const look = lookVector(yaw, pitch)
+-  const back = { x: -look.x, y: -look.y, z: -look.z }
+-  const distance = thirdPersonDistance(eye, back)
+-  return { x: eye.x + back.x * distance, y: eye.y + back.y * distance, z: eye.z + back.z * distance, yaw, pitch, fov }
+-}
+-
+-/** Pose → the player's eye height (Avatar's dimensions): fall flying, swimming, riptide 0.4, sleeping 0.2, crouching 1.27 */
+-const PLAYER_EYES: Record<number, number> = { 1: 0.4, 2: 0.2, 3: 0.4, 4: 0.4, 5: 1.27 }
+-const entityEyeHeight = (entity: { name?: string, type?: string, height?: number, metadata?: unknown[] }) => {
+-  if (entity.type === 'player' || entity.name === 'player') {
+-    const poseIndex = bot.registry.entitiesByName.player?.metadataKeys?.indexOf('pose') ?? -1
+-    const pose = poseIndex >= 0 ? Number(entity.metadata?.[poseIndex] ?? 0) : 0
+-    return PLAYER_EYES[pose] ?? 1.62
+-  }
+-  // (EntityDimensions: 85 % of the height by default)
+-  return (entity.height ?? 0) * 0.85
++  return { x: camera.x, y: camera.y, z: camera.z, yaw: camera.yaw, pitch: camera.pitch, fov }
+ }
+ 
+ /** The loaded entities of the waypoints' UUIDs (Level.getEntity), the players first */
+@@ -146,12 +103,13 @@ const entitiesByUuid = (waypoints: TrackedWaypoint[]) => {
+ 
+ type Dot = { sprite: string | undefined, color: number, x: number, arrow: 'up' | 'down' | undefined }
+ 
+-/** LocatorBar.extractRenderState: the dots to draw, farthest first */
++/** LocatorBar.extractRenderState: the dots to draw, farthest first (from the camera's entity, without its own waypoint) */
+ const dotsNow = (): Dot[] | undefined => {
+   const camera = currentCamera()
+-  if (!camera) return
+-  const entity = bot.entity.position
+-  const ownUuid = String(bot.entity.uuid ?? bot.player?.uuid ?? '').toLowerCase()
++  const viewer = cameraEntity() as { position: Vec3, uuid?: string } | undefined
++  if (!camera || !viewer) return
++  const entity = viewer.position
++  const ownUuid = String(viewer.uuid ?? (viewer === bot.entity ? bot.player?.uuid : '') ?? '').toLowerCase()
+   const waypoints = [...trackedWaypoints.values()].filter(w => w.uuid === undefined || w.uuid !== ownUuid)
+   const entities = entitiesByUuid(waypoints)
+   return waypoints
+diff --git a/src/react/cameraLayers.ts b/src/react/cameraLayers.ts
+new file mode 100644
+index 0000000..5722b11
+--- /dev/null
++++ b/src/react/cameraLayers.ts
+@@ -0,0 +1,33 @@
++/**
++ * (Orthros) What the game draws over the world and under its interface, as page layers in the game's order (each
++ * overlay goes into its own: a React portal), above the renderer's canvas and under the interface's root:
++ * - `world`: what the level pass draws in front of the camera (the elder guardian's appearance: ElderGuardianParticle);
++ * - the screen effects (ScreenEffectRenderer.submit, in its order): `in-wall` (the block the eyes are in), `underwater`,
++ *   `fire`, then `item-activation` (the totem's animation);
++ * - `camera`: the HUD's camera overlays (Hud.extractCameraOverlays: spyglass or what is worn, frost, portal or nausea),
++ *   drawn first by the HUD, so under everything else of it.
++ * The renderer's vignette is in its canvas, under all of these (the game draws it with the HUD's camera overlays).
++ */
++const LAYERS = ['world', 'in-wall', 'underwater', 'fire', 'item-activation', 'camera'] as const
++export type CameraLayer = typeof LAYERS[number]
++
++const made = new Map<CameraLayer, HTMLDivElement>()
++
++/** The page element of a layer (all of them made at the first call, in order) */
++export const cameraLayer = (name: CameraLayer): HTMLDivElement => {
++  if (!made.size) {
++    // (an empty layer is not drawn at all)
++    const style = document.createElement('style')
++    style.textContent = '[data-camera-layer]:empty { display: none; }'
++    document.head.append(style)
++    for (const layer of LAYERS) {
++      const element = document.createElement('div')
++      element.dataset.cameraLayer = layer
++      // (one stacking context each, in the page's order: what one draws stays in its layer whatever its own z-index)
++      Object.assign(element.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '1', overflow: 'hidden' })
++      document.body.append(element)
++      made.set(layer, element)
++    }
++  }
++  return made.get(name)!
++}
+diff --git a/src/react/cameraOverlayTextures.ts b/src/react/cameraOverlayTextures.ts
+new file mode 100644
+index 0000000..ed00011
+--- /dev/null
++++ b/src/react/cameraOverlayTextures.ts
+@@ -0,0 +1,115 @@
++import fs from 'fs'
++import { getLoadedImage } from 'mc-assets/dist/utils'
++import pumpkinBlurPng from 'mc-assets/dist/other-textures/latest/misc/pumpkinblur.png'
++import spyglassScopePng from 'mc-assets/dist/other-textures/latest/misc/spyglass_scope.png'
++import powderSnowOutlinePng from 'mc-assets/dist/other-textures/latest/misc/powder_snow_outline.png'
++import nauseaPng from 'mc-assets/dist/other-textures/latest/misc/nausea.png'
++import underwaterPng from 'mc-assets/dist/other-textures/latest/misc/underwater.png'
++import vignettePng from 'mc-assets/dist/other-textures/latest/misc/vignette.png'
++import forcefieldPng from 'mc-assets/dist/other-textures/latest/misc/forcefield.png'
++import { STACK_ROOT, stackLayers } from '../resourcePackStack'
++
++/**
++ * (Orthros) The texture a camera overlay names (an equippable's camera_overlay: textures/<path>.png of its namespace, as
++ * Hud.extractCameraOverlays makes it), as the game's texture manager finds it: in the resource packs in use first (the
++ * player's, a server's; its .mcmeta's blur), else the game's own — the client's copies of its misc/ overlays, and the
++ * block and item textures of its atlases —, else the game's missing texture (MissingTextureAtlasSprite: 16×16, #F800F8
++ * and black quarters), stretched over the screen as the game draws one. Nothing is fetched elsewhere.
++ */
++
++export type OverlayTexture = { url: string, /** its .mcmeta's texture.blur: smoothed when stretched, else sharp pixels */ blur: boolean }
++
++/** the game's own textures the client carries for its overlays (they are in the release already), and their blur */
++const BUNDLED: Record<string, OverlayTexture> = {
++  'misc/pumpkinblur': { url: pumpkinBlurPng, blur: true },
++  'misc/spyglass_scope': { url: spyglassScopePng, blur: false },
++  'misc/powder_snow_outline': { url: powderSnowOutlinePng, blur: false },
++  'misc/nausea': { url: nauseaPng, blur: true },
++  'misc/underwater': { url: underwaterPng, blur: false },
++  'misc/vignette': { url: vignettePng, blur: true },
++  'misc/forcefield': { url: forcefieldPng, blur: false },
++}
++
++let missing: OverlayTexture | undefined
++/** MissingTextureAtlasSprite's image */
++export const missingTexture = (): OverlayTexture => {
++  if (missing) return missing
++  const canvas = document.createElement('canvas')
++  canvas.width = 16
++  canvas.height = 16
++  const context = canvas.getContext('2d')!
++  context.fillStyle = '#000'
++  context.fillRect(0, 0, 16, 16)
++  context.fillStyle = '#f800f8'
++  context.fillRect(8, 0, 8, 8)
++  context.fillRect(0, 8, 8, 8)
++  missing = { url: canvas.toDataURL(), blur: false }
++  return missing
++}
++
++/** a texture of the resource packs in use, as a data URL, with its .mcmeta's blur */
++const packTexture = async (namespace: string, path: string): Promise<OverlayTexture | undefined> => {
++  if (!stackLayers().length) return undefined
++  const file = `${STACK_ROOT}/assets/${namespace}/textures/${path}.png`
++  try {
++    const data = await fs.promises.readFile(file, 'base64')
++    if (!data) return undefined
++    let blur = false
++    try {
++      blur = JSON.parse(await fs.promises.readFile(`${file}.mcmeta`, 'utf8'))?.texture?.blur === true
++    } catch {}
++    return { url: `data:image/png;base64,${data}`, blur }
++  } catch {
++    return undefined
++  }
++}
++
++type AtlasParserLike = {
++  atlas?: { latest?: { width: number, height: number, tileSize: number } }
++  latestImage?: string
++  getTextureInfo (name: string): { u: number, v: number, width?: number, height?: number } | undefined
++}
++
++/** a texture of one of the game's atlases (blocks, items: the resource packs' ones in them), as a data URL */
++const atlasTexture = async (parser: AtlasParserLike | undefined, name: string): Promise<OverlayTexture | undefined> => {
++  const atlas = parser?.atlas?.latest
++  const info = atlas && parser.getTextureInfo(name)
++  if (!atlas || !info || !parser.latestImage) return undefined
++  const image = await getLoadedImage(parser.latestImage)
++  const width = info.width ?? atlas.tileSize
++  const height = info.height ?? atlas.tileSize
++  const canvas = document.createElement('canvas')
++  canvas.width = width
++  canvas.height = height
++  canvas.getContext('2d')!.drawImage(image, info.u * atlas.width, info.v * atlas.height, width, height, 0, 0, width, height)
++  return { url: canvas.toDataURL(), blur: false }
++}
++
++const found = new Map<string, Promise<OverlayTexture>>()
++
++/**
++ * The image of a camera overlay (its identifier, namespaced), for the packs in use (`packs`: their revision, which
++ * changes when they change)
++ */
++export const cameraOverlayTexture = async (id: string, packs: number): Promise<OverlayTexture> => {
++  const key = `${packs}|${id}`
++  let texture = found.get(key)
++  if (texture) return texture
++  const [namespace, path = ''] = id.split(':')
++  texture = (async () => {
++    const fromPack = await packTexture(namespace, path)
++    if (fromPack) return fromPack
++    if (namespace !== 'minecraft') return missingTexture()
++    if (BUNDLED[path]) return BUNDLED[path]
++    const { resourcesManager } = appViewer
++    const fromAtlas = path.startsWith('block/') ? await atlasTexture(resourcesManager.blocksAtlasParser as AtlasParserLike, path.slice(6))
++      : path.startsWith('item/') ? await atlasTexture(resourcesManager.itemsAtlasParser as AtlasParserLike, path.slice(5))
++        : undefined
++    // (the atlases not made yet: asked again next time)
++    if (!fromAtlas && !resourcesManager.currentResources) found.delete(key)
++    return fromAtlas ?? missingTexture()
++  })().catch(() => missingTexture())
++  if (found.size > 64) found.clear()
++  found.set(key, texture)
++  return texture
++}
+diff --git a/src/react/gameEventOverlays.css b/src/react/gameEventOverlays.css
+index 45affed..eef4aac 100644
+--- a/src/react/gameEventOverlays.css
++++ b/src/react/gameEventOverlays.css
+@@ -1,21 +1,8 @@
+-/* drawn over the world and under the interface, as the game's particles and screen effects (FireRenderer's layer) */
++/* drawn over the world and under the interface, each in its layer (cameraLayers.ts: the elder guardian with the world,
++   the item activation with the screen effects) */
+ .game-event-overlay {
+     position: fixed;
+     inset: 0;
+-    z-index: -1;
+     pointer-events: none;
+     overflow: hidden;
+ }
+-
+-.game-event-item-activation {
+-    perspective-origin: 50% 50%;
+-}
+-
+-.game-event-item {
+-    position: absolute;
+-    left: 50%;
+-    top: 50%;
+-    background-size: 100% 100%;
+-    image-rendering: pixelated;
+-    backface-visibility: visible;
+-}
+diff --git a/src/react/hudBarsState.ts b/src/react/hudBarsState.ts
+index 0c64254..c622d85 100644
+--- a/src/react/hudBarsState.ts
++++ b/src/react/hudBarsState.ts
+@@ -1,12 +1,14 @@
+-import { proxy } from 'valtio'
++import { proxy, subscribe } from 'valtio'
+ import { attributeValue, findAttribute, type SyncedAttribute } from '../mineflayer/attackStrength'
++import { effectsState, playerEffects } from '../mineflayer/playerEffects'
+ import { armor as armorPoints } from './armorValues'
+ import { airBubbles, bubblePopSound, defaultHudBarsInput, type HudBarsInput, vehicleMaxHearts } from './hudBarsLayout'
+ 
+ /**
+  * What the player's bars show (hudBarsLayout.ts), as the vanilla client keeps it: the health and its blink
+  * (LocalPlayer.hurtTo, Gui.healthBlinkTime and displayHealth), the max_health and armor attributes with their modifiers,
+- * absorption, freezing and air from the player's entity data, the effects by name (poison, wither, regeneration, hunger),
++ * absorption, freezing and air from the player's entity data, the effects by name (poison, wither, regeneration, hunger:
++ * the player's effects, mineflayer/playerEffects.ts),
+  * the level's hardcore flag (bot.game.hardcore, the login packet's) and the ridden entity's hearts. Watched from the
+  * bot's creation, so a value sent before the HUD shows is not missed.
+  */
+@@ -39,8 +41,6 @@ export const hudBarsState = proxy(initialState())
+ 
+ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
+ 
+-const effectKey = (id: number) => (bot.registry.effects?.[id]?.name as string | undefined)?.replaceAll(/[\s_]/g, '').toLowerCase()
+-
+ /** An entity data field's index for an entity type (minecraft-data's metadataKeys; none before 1.17's data) */
+ const metadataIndex = (entityName: string | undefined, key: string): number | undefined => {
+   const keys = entityName ? bot.registry.entitiesByName[entityName]?.metadataKeys : undefined
+@@ -60,11 +60,11 @@ const watchHudBars = () => {
+   let lastBubblePopped = 0
+ 
+   // The player as the game's LocalPlayer holds it, from the packets for its id: mineflayer keeps the dead player's
+-  // entity data, effects and attribute modifiers on bot.entity across a respawn in the same dimension (and moves to a
+-  // new entity on a world change), where the game makes a new player and keeps only what the respawn packet says
++  // entity data and attribute modifiers on bot.entity across a respawn in the same dimension (and moves to a new entity
++  // on a world change), where the game makes a new player and keeps only what the respawn packet says
+   // (ClientPacketListener.handleRespawn); an entity data update holds only the fields that changed
+   let attributes: Record<string, SyncedAttribute> = {}
+-  const effects = new Set<string | undefined>()
++  const effects = playerEffects()
+   let frozen = false
+   const absorptionIndex = metadataIndex('player', 'player_absorption')
+   const frozenIndex = metadataIndex('player', 'ticks_frozen')
+@@ -141,8 +141,6 @@ const watchHudBars = () => {
+   /** A new player (ClientPacketListener.handleLogin, handleRespawn): what the respawn packet does not keep is the default */
+   const newPlayer = (keep: number) => {
+     healthSet = false
+-    // (the server sends the effects still active again: a change of dimension)
+-    effects.clear()
+     if (!(keep & KEEP_ENTITY_DATA)) {
+       hudBarsState.absorption = 0
+       frozen = false
+@@ -203,16 +201,8 @@ const watchHudBars = () => {
+   bot._client.on('entity_update_attributes', onAttributes)
+   // (1.8)
+   bot._client.on('update_attributes', onAttributes)
+-  bot.on('entityEffect', safe((entity, effect) => {
+-    if (!isOwnId(entity.id)) return
+-    effects.add(effectKey(effect.id))
+-    updateHeartType()
+-  }))
+-  bot.on('entityEffectEnd', safe((entity, effect) => {
+-    if (!isOwnId(entity.id)) return
+-    effects.delete(effectKey(effect.id))
+-    updateHeartType()
+-  }))
++  // (the player's effects changed: the server's packets, a new player)
++  const stopWatchingEffects = subscribe(effectsState.effects, safe(updateHeartType))
+   bot.on('game', safe(() => {
+     hudBarsState.gameMode = bot.game.gameMode
+     hudBarsState.hardcore = !!bot.game.hardcore
+@@ -231,6 +221,7 @@ const watchHudBars = () => {
+   }))
+   bot.once('end', () => {
+     clearTimeout(settleTimer)
++    stopWatchingEffects()
+   })
+ }
+ 
+diff --git a/src/react/inventory/InventoryEffects.tsx b/src/react/inventory/InventoryEffects.tsx
+index 2c39a71..03ae991 100644
+--- a/src/react/inventory/InventoryEffects.tsx
++++ b/src/react/inventory/InventoryEffects.tsx
+@@ -15,12 +15,12 @@ import './InventoryEffects.css'
+ 
+ type Layout = { left: number, top: number, room: number }
+ 
+-const EffectEntry = ({ effect, now, top, maxWidth, wide }: { effect: EffectType, now: number, top: number, maxWidth: number, wide: boolean }) => {
++const EffectEntry = ({ effect, top, maxWidth, wide }: { effect: EffectType, top: number, maxWidth: number, wide: boolean }) => {
+   const [hovered, setHovered] = useState(false)
+   const [clipped, setClipped] = useState(false)
+   const nameRef = useRef<HTMLDivElement>(null)
+   const name = effectName(effect)
+-  const duration = effectDuration(effect, now)
++  const duration = effectDuration(effect)
+   return <div
+     className={wide ? 'inventory-effect' : 'inventory-effect inventory-effect--small'}
+     data-effect={effect.name}
+@@ -46,7 +46,8 @@ export const InventoryEffects = ({ active }: { active: boolean }) => {
+   const { effects } = useSnapshot(effectsState)
+   const rootRef = useRef<HTMLDivElement>(null)
+   const [layout, setLayout] = useState<Layout | null>(null)
+-  const [now, setNow] = useState(Date.now)
++  // (redrawn as the effects' clock counts them down)
++  const [, setNow] = useState(Date.now)
+ 
+   // (the window's place: the overlay centres it — its size changes with the window's and the screen's)
+   useLayoutEffect(() => {
+@@ -91,7 +92,7 @@ export const InventoryEffects = ({ active }: { active: boolean }) => {
+     return () => clearInterval(interval)
+   }, [showing])
+ 
+-  const sorted = showing ? sortEffects(effects, now) : []
++  const sorted = showing ? sortEffects(effects) : []
+   const step = sorted.length > 5 ? Math.trunc(132 / (sorted.length - 1)) : 33
+   const wide = !!layout && layout.room >= 120
+   return <div
+@@ -102,7 +103,6 @@ export const InventoryEffects = ({ active }: { active: boolean }) => {
+     {layout && sorted.map((effect, index) => <EffectEntry
+       key={effect.id}
+       effect={effect}
+-      now={now}
+       top={index * step}
+       maxWidth={wide ? layout.room - 7 : 32}
+       wide={wide}
+diff --git a/src/react/overlayScene.ts b/src/react/overlayScene.ts
+new file mode 100644
+index 0000000..883b22f
+--- /dev/null
++++ b/src/react/overlayScene.ts
+@@ -0,0 +1,161 @@
++import * as THREE from 'three'
++import { releaseWebGLRenderer } from './webglLifecycle'
++
++/**
++ * (Orthros) The 3D drawn over the world for a moment by the game's events (GameEventOverlays.tsx: the elder guardian's
++ * appearance, the totem's activation): a WebGL context of its own over the page while it lasts (let go at once after),
++ * a camera at the origin looking down -Z as the game's view space, and the game's own lighting of entities and items
++ * (light.glsl minecraft_mix_light: two directional lights, min(1, (max(0, L0·n) + max(0, L1·n)) × 0.6 + 0.4), the
++ * texture's colours as they are — no colour space conversion —, its alpha below 0.1 cut out: the ALPHA_CUTOUT of the
++ * entity_translucent and item pipelines).
++ */
++
++/** Lighting.DIFFUSE_LIGHT_0 / 1 (the level's, in world space) and the Nether's (CardinalLighting NETHER) */
++const DIFFUSE_LIGHT_0 = new THREE.Vector3(0.2, 1, -0.7).normalize()
++const DIFFUSE_LIGHT_1 = new THREE.Vector3(-0.2, 1, 0.7).normalize()
++const NETHER_DIFFUSE_LIGHT_0 = new THREE.Vector3(0.2, 1, -0.7).normalize()
++const NETHER_DIFFUSE_LIGHT_1 = new THREE.Vector3(-0.2, -1, 0.7).normalize()
++
++/**
++ * Lighting.Entry.ITEMS_3D: the diffuse lights turned by scaling(1, -1, 1).rotateYXZ(1.0821041, 3.2375858, 0)
++ * .rotateYXZ(-0.3926991, 2.3561945, 0) (JOML: each rotation applied after, Y then X)
++ */
++const items3dMatrix = new THREE.Matrix4().makeScale(1, -1, 1)
++  .multiply(new THREE.Matrix4().makeRotationY(1.082_104_1))
++  .multiply(new THREE.Matrix4().makeRotationX(3.237_585_8))
++  .multiply(new THREE.Matrix4().makeRotationY(-0.392_699_1))
++  .multiply(new THREE.Matrix4().makeRotationX(2.356_194_5))
++export const ITEMS_3D_LIGHTS: readonly [THREE.Vector3, THREE.Vector3] = [
++  DIFFUSE_LIGHT_0.clone().transformDirection(items3dMatrix),
++  DIFFUSE_LIGHT_1.clone().transformDirection(items3dMatrix),
++]
++
++/**
++ * The level's lights (Lighting.updateLevel: the dimension's cardinal lighting) in the view space of a camera looking by
++ * `yaw` and `pitch` (the game's degrees): turned back by the camera's rotation (Camera.rotation: rotationYXZ(π − yaw, −pitch, 0))
++ */
++export const levelLightsInView = (dimension: string, yaw: number, pitch: number): [THREE.Vector3, THREE.Vector3] => {
++  const nether = dimension.endsWith('the_nether')
++  const rotation = new THREE.Matrix4().makeRotationY(Math.PI - yaw * Math.PI / 180)
++    .multiply(new THREE.Matrix4().makeRotationX(-pitch * Math.PI / 180))
++    .invert()
++  return [
++    (nether ? NETHER_DIFFUSE_LIGHT_0 : DIFFUSE_LIGHT_0).clone().transformDirection(rotation),
++    (nether ? NETHER_DIFFUSE_LIGHT_1 : DIFFUSE_LIGHT_1).clone().transformDirection(rotation),
++  ]
++}
++
++const VERTEX = /* glsl */ `
++#include <common>
++#include <skinning_pars_vertex>
++varying vec2 vUv;
++varying vec3 vNormal;
++void main() {
++  vUv = uv;
++  #include <beginnormal_vertex>
++  #include <skinbase_vertex>
++  #include <skinnormal_vertex>
++  #include <begin_vertex>
++  #include <skinning_vertex>
++  // (the camera at the origin unturned: the world's directions are the view's)
++  vNormal = normalize(mat3(modelMatrix) * objectNormal);
++  gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
++}
++`
++
++const FRAGMENT = /* glsl */ `
++uniform sampler2D map;
++uniform bool hasMap;
++uniform vec3 light0;
++uniform vec3 light1;
++uniform float opacity;
++uniform bool perFace;
++varying vec2 vUv;
++varying vec3 vNormal;
++void main() {
++  vec4 color = hasMap ? texture2D(map, vUv) : vec4(0.0);
++  if (color.a < 0.1) discard;
++  vec2 light = vec2(dot(light0, vNormal), dot(light1, vNormal));
++  // (PER_FACE_LIGHTING: a face seen from behind lit as turned round)
++  if (perFace && !gl_FrontFacing) light = -light;
++  light = max(vec2(0.0), light);
++  float accum = min(1.0, (light.x + light.y) * 0.6 + 0.4);
++  gl_FragColor = vec4(color.rgb * accum, color.a * opacity);
++}
++`
++
++/**
++ * The game's lit texture: an item's (`perFace` false: its faces lit by their normals) or an entity's (`perFace`: a face
++ * seen from behind lit as turned round, entity_translucent). Both sides drawn (the extruded item's faces are not wound
++ * one way: its front and back are both there, the depth test keeps the nearer)
++ */
++export const vanillaLitMaterial = ({ lights, perFace, opacity = 1 }: { lights: readonly THREE.Vector3[], perFace: boolean, opacity?: number }) => new THREE.ShaderMaterial({
++  vertexShader: VERTEX,
++  fragmentShader: FRAGMENT,
++  uniforms: {
++    map: { value: null },
++    hasMap: { value: false },
++    light0: { value: lights[0]!.clone() },
++    light1: { value: lights[1]!.clone() },
++    opacity: { value: opacity },
++    perFace: { value: perFace },
++  },
++  transparent: true,
++  side: THREE.DoubleSide,
++})
++
++/** A material's texture (none until it is loaded) */
++export const setLitTexture = (material: THREE.ShaderMaterial, texture: THREE.Texture | null | undefined) => {
++  if (material.uniforms.map.value === (texture ?? null)) return
++  material.uniforms.map.value = texture ?? null
++  material.uniforms.hasMap.value = !!texture
++}
++
++/**
++ * Draws a scene over the page in `host` every frame until `frame` returns false (or the returned release is called): the
++ * canvas at the screen's resolution (the GUI's scale and the device's pixels, the latter at most 2), the camera's field
++ * of view and aspect set by `frame` from the size given
++ */
++export const runOverlayScene = (
++  host: HTMLElement,
++  frame: (renderer: THREE.WebGLRenderer, width: number, height: number) => boolean,
++  onRelease: () => void,
++): (() => void) => {
++  let renderer: THREE.WebGLRenderer
++  try {
++    renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false })
++  } catch (err) {
++    console.warn('overlay scene:', err)
++    onRelease()
++    return () => {}
++  }
++  // (the textures' colours as they are, as the game's shaders use them)
++  renderer.outputColorSpace = THREE.LinearSRGBColorSpace
++  host.append(renderer.domElement)
++  let animation = 0
++  let released = false
++  const release = () => {
++    if (released) return
++    released = true
++    cancelAnimationFrame(animation)
++    onRelease()
++    releaseWebGLRenderer(renderer)
++  }
++  const draw = () => {
++    const width = host.clientWidth
++    const height = host.clientHeight
++    if (width && height) {
++      renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * (host.getBoundingClientRect().width / width))
++      renderer.setSize(width, height, false)
++      renderer.domElement.style.width = '100%'
++      renderer.domElement.style.height = '100%'
++    }
++    if (!frame(renderer, width, height)) {
++      release()
++      return
++    }
++    animation = requestAnimationFrame(draw)
++  }
++  draw()
++  return release
++}
+diff --git a/src/water.ts b/src/water.ts
+index 9fa03e0..2ea9ea9 100644
+--- a/src/water.ts
++++ b/src/water.ts
+@@ -9,6 +9,9 @@ import { options, watchValue } from './optionsStorage'
+ import { isScoping } from './spyglassScope'
+ import { playerEffects } from './mineflayer/playerEffects'
+ import type { SoundCategory } from './sounds/soundMixer'
++import { gameCamera } from './gameCamera'
++import { equipmentOverlays } from './equipmentOverlays'
++import { closeScreenInPortal } from './portalScreens'
+ 
+ /**
+  * (Orthros) The camera's surroundings and the player's state as the vanilla client (26.x) reads them every tick, for the
+@@ -17,14 +20,17 @@ import type { SoundCategory } from './sounds/soundMixer'
+  * - the eyes in water (EntityFluidInteraction: the fluid's height for the camera at the eyes' block): `inWater`, and the
+  *   water vision it gives (LocalPlayer.waterVisionTime and getWaterVision: the water fog, conduit power's lightmap):
+  *   `waterVision`; the camera's fluid (Camera.getFluidInCamera: water at the camera, lava or powder snow at a point of its
+- *   near plane): `cameraFluid` (the camera taken at the eyes, in third person too);
++ *   near plane): `cameraFluid` (the game's camera, gameCamera.ts: pulled back in third person, a spectated entity's
++ *   eyes);
+  * - from the player's effects (mineflayer/playerEffects.ts): Blindness (its remaining ticks: the fog), Darkness, Fire
+  *   Resistance (the lava fog), Nausea's blend factor;
+  * - the Nether portal's effect intensity (LocalPlayer.handlePortalTransitionEffect: +0.0125 a tick inside one, -0.05 out
+- *   of it, block.portal.trigger when it starts from 0; kept across a respawn: a dimension change);
++ *   of it, block.portal.trigger when it starts from 0; kept across a respawn: a dimension change), the screens that may
++ *   not stay open in one put away (portalScreens.ts);
+  * - for the overlays: the frozen ticks, the view-blocking block at the eyes (in-wall), the light at the eyes (underwater),
+- *   a carved pumpkin worn, a spyglass looked through (in first person: no hand, field of view ×0.1, the mouse 8 times
+- *   slower — playerState.ts, cameraRotationControls.ts —, its sounds).
++ *   what is worn's camera overlays (equipmentOverlays.ts: a carved pumpkin's, any equippable's), a spyglass looked
++ *   through (in first person: no hand, field of view ×0.1, the mouse 8 times slower — playerState.ts,
++ *   cameraRotationControls.ts —, its sounds).
+  * Water Breathing changes nothing of this (the client's shortcut giving full vision under water with it is gone: vanilla's
+  * water fog depends only on the time spent under water).
+  */
+@@ -38,8 +44,8 @@ export const cameraOverlays = proxy({
+   /** the eyes in water, first person, not a spectator: the underwater overlay, and its brightness (the light at the eyes) */
+   underwater: false,
+   underwaterBrightness: 1,
+-  /** a carved pumpkin on the head */
+-  pumpkin: false,
++  /** the camera overlays of what is worn (equipmentOverlays.ts: identifiers, in the game's order) */
++  equipment: [] as string[],
+   /** looking through a spyglass in first person */
+   scoping: false,
+ })
+@@ -140,7 +146,7 @@ customEvents.on('gameLoaded', () => {
+     set('nauseaIntensity', 0)
+     set('portalIntensity', 0)
+     set('shouldHideHand', false)
+-    Object.assign(cameraOverlays, { ticksFrozen: 0, wallBlock: null, underwater: false, underwaterBrightness: 1, pumpkin: false, scoping: false })
++    Object.assign(cameraOverlays, { ticksFrozen: 0, wallBlock: null, underwater: false, underwaterBrightness: 1, equipment: [], scoping: false })
+   }
+   watchUnloadForCleanup(reset)
+ 
+@@ -150,9 +156,14 @@ customEvents.on('gameLoaded', () => {
+     waterVisionTime = 0
+   })
+ 
+-  /** Camera.getNearPlane: the forward point and the four corners, 0.05 ahead, by the FOV option and the window */
+-  const nearPlanePoints = (eye: Vec3) => {
+-    const { yaw, pitch } = bot.entity
++  /**
++   * Camera.getNearPlane: the forward point and the four corners, 0.05 ahead, by the FOV option and the window; `yaw` and
++   * `pitch` the camera's, in the game's degrees
++   */
++  const nearPlanePoints = (eye: Vec3, yawDegrees: number, pitchDegrees: number) => {
++    // (mineflayer's radians: its yaw 0 looking north, its pitch up positive)
++    const yaw = (180 - yawDegrees) * Math.PI / 180
++    const pitch = -pitchDegrees * Math.PI / 180
+     const forward = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+     const left = new Vec3(-Math.cos(yaw), 0, Math.sin(yaw))
+     const up = forward.cross(left).normalize()
+@@ -164,9 +175,10 @@ customEvents.on('gameLoaded', () => {
+     return points
+   }
+ 
+-  const cameraFluidAt = (eye: Vec3): PlayerStateReactive['cameraFluid'] => {
+-    if (fluidAtPoint(eye.x, eye.y, eye.z) === 'water') return 'water'
+-    for (const point of nearPlanePoints(eye)) {
++  /** Camera.getFluidInCamera: at the camera (`at`), looking by `yaw` and `pitch` (the game's degrees) */
++  const cameraFluidAt = (at: Vec3, yaw: number, pitch: number): PlayerStateReactive['cameraFluid'] => {
++    if (fluidAtPoint(at.x, at.y, at.z) === 'water') return 'water'
++    for (const point of nearPlanePoints(at, yaw, pitch)) {
+       const pos = point.floored()
+       const block = bot.world.getBlock(pos) as WorldBlock
+       if (block?.name === 'lava') {
+@@ -230,6 +242,15 @@ customEvents.on('gameLoaded', () => {
+     bot.emit('soundEffectHeard' as any, sound, bot.entity.position.offset(0, reactive.eyeHeight || 1.62, 0), volume, pitch, category)
+   }
+ 
++  // what is worn's camera overlays, as the equipment changes (riding or dead too: not on the physics tick)
++  const updateEquipment = () => {
++    const equipment = equipmentOverlays()
++    if (equipment.join('|') !== cameraOverlays.equipment.join('|')) cameraOverlays.equipment = equipment
++  }
++  updateEquipment()
++  bot.inventory.on('updateSlot', updateEquipment)
++  bot.on('heldItemChanged', updateEquipment)
++
+   bot.on('physicsTick', () => {
+     if (!bot.entity) return
+     const eye = bot.entity.position.offset(0, reactive.eyeHeight || 1.62, 0)
+@@ -242,7 +263,8 @@ customEvents.on('gameLoaded', () => {
+       ? Math.min(WATER_VISION_TICKS, waterVisionTime + (reactive.gameMode === 'spectator' ? 10 : 1))
+       : Math.max(0, waterVisionTime - WATER_VISION_DECAY)
+     set('waterVision', eyesInWater ? Math.round(getWaterVision(waterVisionTime) * 1e4) / 1e4 : 0)
+-    set('cameraFluid', cameraFluidAt(eye))
++    const camera = gameCamera()
++    set('cameraFluid', camera ? cameraFluidAt(new Vec3(camera.x, camera.y, camera.z), camera.yaw, camera.pitch) : null)
+ 
+     // the effects
+     set('nauseaIntensity', Math.round(effects.blendFactor('nausea') * 1e4) / 1e4)
+@@ -253,6 +275,8 @@ customEvents.on('gameLoaded', () => {
+ 
+     // LocalPlayer.handlePortalTransitionEffect: a Nether portal (not an End portal nor gateway), the player alive and not riding
+     if (insideNetherPortal() && !bot.vehicle && (bot.health ?? 20) > 0) {
++      // (the screens that may not stay open in a portal put away, each tick: a container's, a sign's…)
++      closeScreenInPortal()
+       // (SimpleSoundInstance.forLocalAmbience: AMBIENT)
+       if (portal === 0) playSound('block.portal.trigger', 0.25, 0.8 + Math.random() * 0.4, 'ambient')
+       portal = Math.min(1, portal + 0.0125)
+@@ -273,7 +297,6 @@ customEvents.on('gameLoaded', () => {
+     const underwater = eyesInWater && firstPerson && reactive.gameMode !== 'spectator'
+     setOverlay('underwater', underwater)
+     if (underwater) setOverlay('underwaterBrightness', Math.round(brightnessAt(eye) * 100) / 100)
+-    setOverlay('pumpkin', bot.inventory.slots[5]?.name === 'carved_pumpkin')
+ 
+     // the spyglass: its sounds (Player.playSound: heard by the player alone), the scope in first person
+     const scoping = isScoping(reactive)
+diff --git a/src/worldBorder.ts b/src/worldBorder.ts
+index c737bca..260b245 100644
+--- a/src/worldBorder.ts
++++ b/src/worldBorder.ts
+@@ -5,6 +5,7 @@ import { ref } from 'valtio'
+ import { states } from 'minecraft-protocol'
+ import type { WorldBorderView } from 'minecraft-renderer/src/playerState/playerState'
+ import { beforeRenderFrame } from './beforeRenderFrame'
++import { cameraEntity } from './gameCamera'
+ 
+ /** WorldBorder.MAX_SIZE: a new level's border, wider than the world. */
+ export const WORLD_BORDER_MAX_SIZE = 59_999_968
+@@ -274,7 +275,8 @@ export const watchWorldBorder = (bot: typeof __type_bot) => {
+   }
+   Object.defineProperty(bot, 'worldBorder', { configurable: true, get: () => border })
+ 
+-  // the frame: the wall's bounds and colour, the vignette's warning (from the camera's entity: the player)
++  // the frame: the wall's bounds and colour, the vignette's warning (Hud.extractVignette: from the camera's entity — the
++  // player, or the entity a spectator looks through)
+   const view: WorldBorderView = ref({ minX: 0, maxX: 0, minZ: 0, maxZ: 0, status: 'stationary' })
+   const publish = () => {
+     if (bot !== (window as any).bot || !bot.entity?.position) return
+@@ -283,7 +285,7 @@ export const watchWorldBorder = (bot: typeof __type_bot) => {
+     Object.assign(view, border.bounds())
+     view.status = border.getStatus()
+     if (reactive.worldBorder !== view) reactive.worldBorder = view
+-    const { x, z } = bot.entity.position
++    const { x, z } = (cameraEntity() ?? bot.entity).position
+     const warning = border.warningFactor(x, z)
+     if (Math.abs(reactive.borderWarning - warning) > 1e-4 || (warning === 0 && reactive.borderWarning !== 0)) {
+       reactive.borderWarning = warning

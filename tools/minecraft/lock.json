@@ -26,7 +26,9 @@
       "about": "the game's sounds, Mojang's own files, installed as data/engines/<id>/ by tools/minecraft/sounds.mjs (install-engine.mjs runs it for a release built from sources; a file an installed older pack has, the same SHA-1 at the same place, is linked from it) and served by Orthros (/ports/minecraft/<manifest>/sounds/<id>/…): the version's minecraft/sounds.json and minecraft/sounds/**.ogg, and the files each older client version has that it has not; the client's map of the version (its sounds.js) is built from them, and the map of each version of `maps` from its own sounds.json (in the pack as <version>/minecraft/sounds.json, its SHA-1 below) — a version's sound ids are its own. Each version's JSON is pinned by its SHA-1 (piston-meta's address carries it), its asset index by the SHA-1 below (its JSON gives the same), each object by its index's SHA-1 (resources.download.minecraft.net)",
       "version": "26.3",
       "soundsJson": "7975165ad4a3c0cb3c05078b914eac0f2c3b5f5f",
-      "maps": { "26.2": "9ac006d5537ed0fa4a7bcd1eccfc505155847686", "26.1": "d4bdfba22b31906e9aded146b5e71ac4e16740b1" },
+      "maps": { "26.2": "9ac006d5537ed0fa4a7bcd1eccfc505155847686", "26.1": "d4bdfba22b31906e9aded146b5e71ac4e16740b1", "1.21.4": "046b51113a9c1b83b385549a54b53bef94636015", "1.20.4": "0ad27c4bc62913a7814bcd1655c8bd5c9d0e1db0", "1.16.5": "eba408d95e5cbb92a37f31524aaf7e4100302af6", "1.12.2": "975a99ed9870f51bbae348533d775d730e3fee18" },
+      "mapIds": { "1.16.5": "1.16.2" },
+      "mapsNote": "the older client versions' maps (1.21.4, 1.20.4, 1.16.5, 1.12.2: their own sounds.json, 2026-12-11) are the client's for those versions, each in place of the upstream map of its minor version (1.12, 1.16.2, 1.20.3, 1.21.4: under that version, the versions between taking it), which have no pitch, no attenuation distance and, for 1.12, none of the 135 events 1.13 renamed (block.cloth.step, entity.firework.shoot, record.cat…); mapIds: minecraft-data 3.117.0's 1.16.5 sounds are 1.16's (pc/1.16), without the 7 events 1.16.2 added (the piglin brute's) — 401 ids off —, so 1.16.5's are the upstream 1.16.2 map's (ViaVersion's mappings). The pack minecraft-sounds-26.3 was installed before these maps: a build takes their sounds.json from Mojang (its object by the SHA-1 above, kept in the builds' cache), as when no pack is installed",
       "versions": {
         "26.3": { "json": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json", "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7", "assetIndex": { "id": "34", "sha1": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1" } },
         "26.2": { "json": "https://piston-meta.mojang.com/v1/packages/b8e468c898065999058a254550f4bfd8266ffa89/26.2.json", "sha1": "b8e468c898065999058a254550f4bfd8266ffa89", "assetIndex": { "id": "32", "sha1": "01550f5f67c1c7235a2b6659661e3442854c49fa" } },
@@ -93,9 +95,14 @@
       "output": {
         "file": "generated/vanillaModels.json",
         "rendererFile": "src/three/entity/vanillaModels.json",
-        "sha256": "d393715f9a35a19a52fdfb2985001af80872785541b3607a4f94419deef3d491"
+        "sha256": "4433a64a63c227ff0c7c8410c9e9fbdac63214d1f54d68b5b52aeb1064b13d11"
       },
-      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch and 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, are written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+      "animations": {
+        "file": "generated/vanillaAnimations.json",
+        "rendererFile": "src/three/entity/vanillaAnimations.json",
+        "sha256": "8ce7760bb77bc56d1481ee4d57f0757dff74eb62d9acb1e5dae19ca1c87a1927"
+      },
+      "about": "the game's entity models the renderer lacked (model layers, the paintings' sizes, the entity sizes its leads, fishing lines and beams attach by) and every keyframe animation of the client (net.minecraft.client.animation.definitions), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json and generated/vanillaAnimations.json, each checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch, 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, 0088-keyframe-animations.patch — the warden, frog, sniffer, bat and adult rabbit, every mob's keyframe animations —, 0089-mob-equipment-layers.patch — the mounts' models and equipment layers, the elytra's wings, the bogged's and the parched's own models — and 0097-leads-and-beams.patch — the entity sizes —, are written against them), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json and vanillaAnimations.json (the animations a chunk of their own, loaded once the world shows): nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
     },
     "biomeColors": {
       "version": "26.1",
@@ -124,11 +131,25 @@
     },
     "blockSounds": {
       "version": "26.1.2",
-      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of `server` (install-server.mjs)",
+      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of its version (`server` or `server.earlier`, installed by install-server.mjs)",
       "output": "src/sounds/blockSounds.json of the client's source patch (src-patches/0028-gameplay-sounds.patch)",
       "sha256": "c98634c802ad5ff7d8484c34673fa8eefd2f776c3929fe5bffb29f009fc78b31",
-      "from": "the server jar of `server` (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
+      "from": "the server jar of `server.earlier` 26.1.2 (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
       "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
+    },
+    "useTables": {
+      "version": "26.3",
+      "generator": "tools/minecraft/use-tables.mjs (with DumpUseTables.java), run on the official 26.3 server below (official-server.mjs: downloaded once into the builds' cache, read, never served)",
+      "output": "src/mineflayer/useTables.json of the client's source patch (src-patches/0084-block-use-prediction.patch), a chunk of its own loaded once a world shows",
+      "server": {
+        "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+        "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+        "size": 62294556,
+        "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json (downloads.server)"
+      },
+      "javaMajor": 25,
+      "sha256": "c75b35521421333e33bf5bef23474d3d1ceed742c31823cafe69a5df70f48520",
+      "about": "what the game's client runs when its player uses a block or an item on a block, as data: the block transformers (the minecraft:block_transformer registry in the game's own codec — axes, hoes, shovels — and the items naming one), honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a hand opens them, the buckets' fluids and sounds and the blocks they pick up, the blocks fire burns, the block and item tags those rules read; a 26.3 server sends its own transformers (registry_data), the table serves the others (26.1, single player, older versions through Via): the client predicts the use and plays its sound at once, as the game does, no player's browser fetches anything from Mojang"
     },
     "creativeTabs": {
       "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
@@ -142,7 +163,7 @@
         },
         "26.1": {
           "server": "installed",
-          "note": "the server of `server` (26.1.2, its installed release: install-server.mjs)",
+          "note": "the installed release of the server of its version (`server.earlier` 26.1.2: install-server.mjs --version 26.1.2)",
           "sha256": "99eb146aec8dee04d8954d30e195a9d9865107756b5d7b60e3f60ba8e7314671"
         }
       }
@@ -208,6 +229,24 @@
       },
       "webpQuality": 75
     },
+    "fonts": {
+      "about": "the game's default font (font/default.json: the space, the bitmap sheets of font/include/default.json, GNU Unifont of font/include/unifont.json; font/uniform.json for Force Unicode Font, Unifont's Japanese variants for Japanese Glyph Variants), made into TrueType fonts in a release's app/fonts/ by tools/minecraft/fonts.mjs (install-engine.mjs; dev.sh serve): the definitions and sheets from the client jar (jarFiles, each by its SHA-256 — the same bytes in 26.1's and 26.3's jars), Unifont's definition and glyphs objects of the version's asset index (objects, each by its SHA-1: resources.download.minecraft.net; the jar's include/unifont.json is an empty stand-in) — the same objects in 26.1's and 26.3's indexes",
+      "version": "26.3",
+      "assetIndex": { "id": "34", "sha1": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1", "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json" },
+      "jarFiles": {
+        "minecraft/font/default.json": "32942032bb9cc9a482088dcbd617a9ce339fb9b722e9696c6cac13bac5949832",
+        "minecraft/font/include/default.json": "e17f8a4289db15bf662df3ab623ad4dd9bda9d2b2e3e9e9e743234ff186bd0c4",
+        "minecraft/font/include/space.json": "f87f46eca8c1731f0452ca539035ebdfbc52be3024fc74a910721832496d1ee1",
+        "minecraft/textures/font/ascii.png": "e8646f1ed1f4bfd597d262cca3d8fac88ceaaa62807bbd5e607b2e3fe41c928a",
+        "minecraft/textures/font/accented.png": "b9088c6e0496eba5df8733848a9d034381e5a656da08a6f70b9a77d178a0d0ba",
+        "minecraft/textures/font/nonlatin_european.png": "21e91bd394e0790da5db58c99d6f89712977930d6f746fb298824f73c47e7027"
+      },
+      "objects": {
+        "minecraft/font/include/unifont.json": "402ded0eebd448033ef415e861a17513075f80e7",
+        "minecraft/font/unifont.zip": "ccd5ac4767ce0a9c71d1dd62f2dc25449789b5dd",
+        "minecraft/font/unifont_jp.zip": "590470ab0f17afb73a4e41d9cb56fdbe069d275a"
+      }
+    },
     "patches": "tools/minecraft/patches.json",
     "releases": {
       "minecraft-web-client-3.3.0": "the upstream build as released",
@@ -220,23 +259,44 @@
     }
   },
   "server": {
-    "id": "minecraft-server-26.1.2",
-    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers",
-    "version": "26.1.2",
-    "protocol": 775,
-    "dataVersion": 4790,
+    "id": "minecraft-server-26.3",
+    "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175, D176): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers. `earlier`: the releases it replaced, still installable (install-server.mjs --version <v>): a world last played on one of them is upgraded by this one at its next start, after a copy (worlds.mjs)",
+    "version": "26.3",
+    "protocol": 777,
+    "dataVersion": 5023,
     "javaMajor": 25,
     "versionJson": {
-      "url": "https://piston-meta.mojang.com/v1/packages/e8f220e0a86281990a85efb5691d99418186ebfb/26.1.2.json",
-      "sha1": "e8f220e0a86281990a85efb5691d99418186ebfb",
-      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.1.2 (release, 2026-04-09)"
+      "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+      "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.3 (release, 2026-09-15)"
     },
     "jar": {
-      "url": "https://piston-data.mojang.com/v1/objects/97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51/server.jar",
-      "sha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
-      "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
-      "size": 60417480
+      "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+      "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+      "sha256": "d052f14d7a173734fba553711e5b570162e2f2a313267ee31a21b975a679be64",
+      "size": 62294556
     },
-    "why": "the newest release whose protocol the web client speaks (26.1, 26.1.1 and 26.1.2 are protocol 775): the client joins it as 26.1 (minecraft.worlds.clientVersion), without a protocol translator"
+    "why": "the newest release, the one the web client speaks natively since src-patches/0065-native-26-3.patch and FC2M2 runs (26.3, protocol 777): the client joins it as 26.3 (minecraft.worlds.clientVersion), without a protocol translator — its blocks, items, mobs and world generation in the private worlds",
+    "earlier": [
+      {
+        "id": "minecraft-server-26.1.2",
+        "version": "26.1.2",
+        "protocol": 775,
+        "dataVersion": 4790,
+        "javaMajor": 25,
+        "versionJson": {
+          "url": "https://piston-meta.mojang.com/v1/packages/e8f220e0a86281990a85efb5691d99418186ebfb/26.1.2.json",
+          "sha1": "e8f220e0a86281990a85efb5691d99418186ebfb",
+          "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.1.2 (release, 2026-04-09)"
+        },
+        "jar": {
+          "url": "https://piston-data.mojang.com/v1/objects/97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51/server.jar",
+          "sha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
+          "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
+          "size": 60417480
+        },
+        "why": "the private worlds' server until 26.3 (the client spoke 26.1 at most: it joined it as 26.1, protocol 775 as 26.1 and 26.1.1); kept installable — the tables read in its classes name it (client.blockSounds, client.creativeTabs.versions 26.1, item-tooltip-data.mjs)"
+      }
+    ]
   }
 }

@@ -96,7 +96,9 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * performance numbers sent to its authors' proxies, every mouse move turning the camera (the client's hidden
  * preciseMouseInput: without it a move under 4 ms after the last one was dropped, which the releases built with
  * Orthros' controls patch never do), the game's sign editor on every sign, always the plain one (the client's markdown
- * editor for operators asked the server for its commands at each sign and wrote pre-1.20 Text1-4 with /data merge)
+ * editor for operators asked the server for its commands at each sign and wrote pre-1.20 Text1-4 with /data merge), no
+ * custom channels (the client's own plugin messages, which let a server show images, videos and pages from any site
+ * in the world — the game has none; off already for every address but ws://, now whatever the address)
  * (settings the client applies from its config only when forced), no client mods (its mods page and Options row: mods
  * are scripts fetched from other sites). `lockedServers`: the gateway reaches no other server than the version's (and
  * its worlds open to LAN), so the multiplayer screen offers no Add Server and lists none of the player's own
@@ -118,8 +120,8 @@ export function clientConfig(version, manifest, shipped = {}) {
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
     ...(serverPacks(version, mc).length ? { serverResourcePacks: serverPacks(version, mc) } : {}),
-    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
-    forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: true },
+    defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never', customChannels: false },
+    forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: true, customChannels: true },
   };
 }
 

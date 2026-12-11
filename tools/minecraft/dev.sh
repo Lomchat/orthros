@@ -13,8 +13,9 @@
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
-#                                                 the game's languages, vanilla assets (lock.json vanillaAssets) and
-#                                                 title-screen panorama (lock.json panorama) when the builds' caches have
+#                                                 the game's languages, vanilla assets (lock.json vanillaAssets),
+#                                                 title-screen panorama (lock.json panorama) and font (lock.json
+#                                                 fonts: fonts.mjs) when the builds' caches have
 #                                                 them or Mojang can be reached (else the live release's vanilla-assets/),
 #                                                 brotli copies as an install makes them (brotli-copies.mjs);
 #                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered),
@@ -153,6 +154,10 @@ case $cmd in
     # install puts them —; optional the same way: without it the client draws its own older one)
     node "$root/tools/minecraft/panorama.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
       echo "dev.sh: no game panorama in this dev release (panorama.mjs failed): the client's own older one" >&2
+    # (the game's font, lock.json fonts — the sheets from the cached client jar, Unifont from the builds' cache or Mojang,
+    # made into TrueType as an install makes it —; optional the same way: without it the client draws with Mojangles)
+    node "$root/tools/minecraft/fonts.mjs" --jar "$base/cache/mc-worldgen/client.jar" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
+      echo "dev.sh: no game font in this dev release (fonts.mjs failed): the client draws with Mojangles" >&2
     # (brotli copies, as an install makes them — after every file of the release is in place —: a measurement on a slow
     # link sees the bytes players get — those of a build before kept by their digests, so a rebuild compresses only what
     # changed)

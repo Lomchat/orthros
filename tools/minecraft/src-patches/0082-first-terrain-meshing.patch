@@ -1,0 +1,475 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index dcb5315..f99b0d5 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -2459,6 +2459,46 @@ index 0000000000000000000000000000000000000000..159ea544d51f79ce4d1585bcb2780c68
+ +    this.lightmap.dispose()
+ +  }
+ +}
++diff --git a/src/lib/mesherWorkerPool.ts b/src/lib/mesherWorkerPool.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..c475fffe9adbee213fc1e26551d2656929a7744f
++--- /dev/null
+++++ b/src/lib/mesherWorkerPool.ts
++@@ -0,0 +1,34 @@
+++/**
+++ * (Orthros) Mesher workers started ahead of the renderer — by the client while it connects —, taken by the renderer when it
+++ * starts its own (`initMesherWorker`): the worker's script (the WASM mesher's is 5 MB) is downloaded, compiled and run
+++ * before the world's first chunk instead of after it, when the game's level loading screen waits for the camera's
+++ * section. Nothing is sent to a waiting worker but pings: it is as new as one the renderer starts itself.
+++ */
+++const waiting = new Map<string, Worker[]>()
+++
+++/** a worker of `script` (a worker script's name: 'mesherWasm.js', 'mesher.js'…) started ahead, for a renderer to take */
+++export const offerMesherWorker = (script: string, worker: Worker) => {
+++  const list = waiting.get(script) ?? []
+++  list.push(worker)
+++  waiting.set(script, list)
+++}
+++
+++/** a worker of `script` started ahead, if one waits: the caller's from then on */
+++export const takeMesherWorker = (script: string): Worker | undefined => {
+++  const list = waiting.get(script)
+++  const worker = list?.shift()
+++  if (list && list.length === 0) waiting.delete(script)
+++  return worker
+++}
+++
+++/** how many workers of `script` wait */
+++export const waitingMesherWorkers = (script: string) => waiting.get(script)?.length ?? 0
+++
+++/** the waiting workers of every script but `keep` ended (another mesher was chosen since) */
+++export const endWaitingMesherWorkers = (keep?: string) => {
+++  for (const [script, list] of waiting) {
+++    if (script === keep) continue
+++    for (const worker of list) worker.terminate()
+++    waiting.delete(script)
+++  }
+++}
+ diff --git a/src/lib/skyEnvironment.test.ts b/src/lib/skyEnvironment.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..4bd76272e49efef44c6559979626e540dca751cc
+@@ -3807,7 +3847,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a435d2ab5 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..cbdd2445124fe2669ce45fdb188002fa3ac01542 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -3818,7 +3858,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+  import { WorldViewWorker } from '../worldView'
+  import { bindAbortableEmitterListener, bindAbortableListener } from './bindAbortableListener'
+  import { generateSpiralMatrix } from './spiral'
+-@@ -56,7 +55,7 @@ import {
++@@ -56,9 +55,10 @@ import {
+    skyLightEnabledFromRendererState
+  } from '../lighting/owner/clientLightOwner'
+  import { shouldDispatchCoveringRemesh, validateMeshResultVersions } from '../lighting/versioning/clientLightVersions'
+@@ -3826,8 +3866,11 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+ +import type { BlockActionData, BlockBreakProgressData, FeedChunkPacketPayload } from '../worldView/types'
+  import { versionToNumber } from './utils'
+  import { parseColumn } from './columnSectionStates'
+++import { takeMesherWorker } from './mesherWorkerPool'
+  
+-@@ -71,7 +70,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++ function mod(x, n) {
++   return ((x % n) + n) % n
++@@ -71,7 +71,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+    worldReadyResolvers = Promise.withResolvers<void>()
+    worldReadyPromise = this.worldReadyResolvers.promise
+    timeOfTheDay = 0
+@@ -3835,7 +3878,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+    worldSizeParams = { minY: 0, worldHeight: 256 }
+    /** Block columns for third-person voxel DDA (renderer thread). */
+    cameraCollisionBlockCache: CameraCollisionBlockCache
+-@@ -677,6 +675,11 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -677,6 +676,11 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          setSkinsConfig({ apiEnabled: value })
+        })
+      )
+@@ -3847,7 +3890,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+      this.valtioUnsubs.push(
+        this.onReactiveConfigUpdated(
+          'enableClientLight',
+-@@ -980,7 +983,7 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -980,7 +984,7 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+      this.updateChunksStats()
+    }
+  
+@@ -3856,7 +3899,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+  
+    abstract handleWorkerMessage(data: WorkerReceive): void
+  
+-@@ -999,9 +1002,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -999,9 +1003,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    moonPhaseUpdated?(phase: number): void
+  
+@@ -3866,7 +3909,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+    biomeUpdated?(biome: any): void
+  
+    biomeReset?(): void
+-@@ -1091,8 +1091,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1091,8 +1092,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+    }
+  
+    getMesherConfig(): MesherConfig {
+@@ -3877,7 +3920,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+      return {
+        version: this.version,
+        enableLighting: this.worldRendererConfig.enableLighting,
+-@@ -1112,9 +1112,13 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1112,9 +1113,13 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+      }
+    }
+  
+@@ -3891,7 +3934,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+      this.logWorkerWork('# mcData sent')
+    }
+  
+-@@ -1358,6 +1362,15 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1358,6 +1363,15 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    lightUpdate(chunkX: number, chunkZ: number) {}
+  
+@@ -3907,7 +3950,20 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+    connect(worldView: WorldViewWorker) {
+      const worldEmitter = worldView
+      const signal = this.abortController.signal
+-@@ -1450,6 +1463,33 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1422,6 +1436,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++         this.rendererLightCache.setWorldBounds(worldConfig.minY, worldConfig.worldHeight)
++         this.queuedChunks.add(`${x},${z}`)
++         pendingColumns.push({ args: [x, z, chunk, isLightUpdate], incarnation: this.columnIncarnationFor(`${x},${z}`) })
+++        // (Orthros) the column holding the camera does not wait for the batch: it is added on the next turn, with those already
+++        // pending (in their order), as its section is what the game's level loading screen waits for — the client's levelLoad.ts
+++        if (Math.floor(x / 16) === this.lastViewerChunkGridX && Math.floor(z / 16) === this.lastViewerChunkGridZ) {
+++          clearTimeout(addColumnsTimer)
+++          addColumnsTimer = setTimeout(addPendingColumns, 0)
+++        }
++         addColumnsTimer ??= setTimeout(addPendingColumns, this.worldRendererConfig.addChunksBatchWaitTime)
++       },
++       signal
++@@ -1450,6 +1470,33 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        'blockUpdate',
+        ({ pos, stateId }) => {
+          this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
+@@ -3941,7 +3997,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+        },
+        signal
+      )
+-@@ -1532,14 +1572,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1532,14 +1579,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.timeUpdated?.(timeOfDay)
+  
+          this.timeOfTheDay = timeOfDay
+@@ -3956,7 +4012,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+        },
+        signal
+      )
+-@@ -1570,6 +1602,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1570,6 +1609,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        },
+        signal
+      )
+@@ -3973,7 +4029,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+    }
+  
+    setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
+-@@ -1889,6 +1931,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1889,6 +1938,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    /** Dispatch dirty message to worker without throttle (original logic) */
+    private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
+@@ -3984,6 +4040,16 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a
+      this.reactiveState.world.mesherWork = true
+      const CHUNK_SIZE = 16
+      const sectionHeight = this.getSectionHeight()
++@@ -2072,7 +2125,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
++     const blob = new Blob([workerCode], { type: 'text/javascript' })
++     worker = new Worker(window.URL.createObjectURL(blob))
++   } else {
++-    worker = new Worker(workerName)
+++    // (Orthros: one the client started ahead while connecting, else a new one)
+++    worker = takeMesherWorker(workerName) ?? new Worker(workerName)
++   }
++ 
++   worker.onmessage = ({ data }) => {
+ diff --git a/src/lighting/cache/rendererLightCache.test.ts b/src/lighting/cache/rendererLightCache.test.ts
+ index 8bb2b8f82a907a353cc833cf171e84e3e829e33e..9c640a878b0a0dff324b78a9bdaae27f45d3e761 100644
+ --- a/src/lighting/cache/rendererLightCache.test.ts
+@@ -30618,7 +30684,7 @@ index 2e323748487d53682035e7b438e3d41b6521864a..4dd92c8e8e16705ae928447fee9b2c80
+      words.push(
+        packWord0(lx, ly, lz, faceIdx, tintIndex, ao, flipV),
+ diff --git a/src/wasm-mesher/worker/mesherWasm.ts b/src/wasm-mesher/worker/mesherWasm.ts
+-index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972709da24c 100644
++index d66762cdbefbebc48f68583f4389922027f0e3ac..945402e2a74ff1018212cd559e4bc18e6b8cacb9 100644
+ --- a/src/wasm-mesher/worker/mesherWasm.ts
+ +++ b/src/wasm-mesher/worker/mesherWasm.ts
+ @@ -9,9 +9,11 @@ import { defaultMesherConfig, type MesherGeometryOutput, SECTION_HEIGHT } from '
+@@ -30635,7 +30701,34 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+  import { SectionRequestTracker } from './mesherWasmRequestTracker'
+  import { dropRawMapChunkOnLightOnlyReload, sectionYsForLightColumnDirty } from './mesherWasmLightDirty'
+  import { applyOwnerPublicationToColumnCaches, applyRawLightPacketToCaches, ownerDeltaSectionWorldYs, revertDisplayToIncoming } from './mesherWasmOwnerLight'
+-@@ -953,6 +955,12 @@ const handleMessage = async (data: any) => {
++@@ -135,7 +137,14 @@ function processUpdateLightV16(rawPacket: Uint8Array): void {
++   }
++ }
++ 
++-async function initWasm() {
+++/** (Orthros) the one WebAssembly start, whoever asks first — the worker's start (below) or its data —: each caller waits for it */
+++let wasmStart: Promise<void> | undefined
+++function initWasm() {
+++  wasmStart ??= startWasm()
+++  return wasmStart
+++}
+++
+++async function startWasm() {
++   if (wasmInitialized) return
++   try {
++     wasmInitialized = true
++@@ -161,6 +170,10 @@ async function initWasm() {
++   }
++ }
++ 
+++// (Orthros) started with the worker — the client starts its mesher workers while it connects (lib/mesherWorkerPool.ts) —:
+++// the WebAssembly compiles then, not once the world's first chunks wait for it (its data's `mesherData` waits for it)
+++if (globalThis.location) void initWasm()
+++
++ globalThis.structuredClone ??= value => JSON.parse(JSON.stringify(value))
++ 
++ if (globalThis.module && module.require) {
++@@ -953,6 +966,12 @@ const handleMessage = async (data: any) => {
+      globalVar.loadedData = data.mcData
+    }
+  
+@@ -30648,7 +30741,17 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+    if (data.config) {
+      config = { ...config, ...data.config }
+      version = config.version || version
+-@@ -1888,7 +1896,8 @@ async function processColumnTickInner() {
++@@ -994,6 +1013,9 @@ const handleMessage = async (data: any) => {
++           urgentSections.add(key)
++           meshTickScheduler.kick()
++         } else if (!data.value) urgentSections.delete(key)
+++        // (Orthros) a section of the camera's column is meshed on the next turn, not the next poll: the game's level loading
+++        // screen waits for the camera's section (the client's levelLoad.ts)
+++        else if (viewerChunk && Math.floor(loc.x / 16) === viewerChunk.x && Math.floor(loc.z / 16) === viewerChunk.z) meshTickScheduler.kick()
++         if (data.value) sentGeometry.noteRequest(key, data.installedGeometryId, data.forceGeometry)
++         else sentGeometry.forget(key)
++       }
++@@ -1888,7 +1910,8 @@ async function processColumnTickInner() {
+            const signs: Record<string, SignMeta> = {}
+            const heads: Record<string, HeadMeta> = {}
+            const banners: Record<string, BannerMeta> = {}
+@@ -30658,7 +30761,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+            const beOpts = { disableBlockEntityTextures: world.config.disableBlockEntityTextures }
+            const { occludingLookup } = getBlockMeta(version)
+            const visGraph = new VisGraph()
+-@@ -1909,12 +1918,14 @@ async function processColumnTickInner() {
++@@ -1909,12 +1932,14 @@ async function processColumnTickInner() {
+              visibilitySet: packVisibilitySet(visGraph.resolve()),
+              signs,
+              heads,
+@@ -30674,7 +30777,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+          const sectionVisibilitySet = post.payload.visibilitySet as ReturnType<typeof packVisibilitySet>
+  
+          let geometry: MesherGeometryOutput
+-@@ -1958,7 +1969,10 @@ async function processColumnTickInner() {
++@@ -1958,7 +1983,10 @@ async function processColumnTickInner() {
+              // semantics: number of blocks that contributed faces to this
+              // section's geometry.
+              blocksCount: sectionBlocksCount,
+@@ -30686,7 +30789,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+            }
+            if (exported.shaderCubes) {
+              geometry.shaderCubes = {
+-@@ -1995,7 +2009,8 @@ async function processColumnTickInner() {
++@@ -1995,7 +2023,8 @@ async function processColumnTickInner() {
+              geometry.blend?.uvs?.buffer,
+              //@ts-ignore
+              geometry.blend?.indices?.buffer,
+@@ -30696,7 +30799,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+            ].filter(Boolean)
+          } else {
+            geometry = makeEmptyColumnGeometry(sx, sy, sz, sectionHeight, false)
+-@@ -2005,6 +2020,7 @@ async function processColumnTickInner() {
++@@ -2005,6 +2034,7 @@ async function processColumnTickInner() {
+            geometry.signs = signs
+            geometry.heads = heads
+            geometry.banners = banners
+@@ -30704,7 +30807,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972
+          }
+          const versionMeta = takeGeometryVersionMeta(key, sx, sz, usedLightColumns)
+          const urgentFlag = selectedUrgent.has(key) ? { urgent: true as const } : {}
+-@@ -2013,7 +2029,7 @@ async function processColumnTickInner() {
++@@ -2013,7 +2043,7 @@ async function processColumnTickInner() {
+                key,
+                fingerprintGeometry({
+                  ...geometry,
+diff --git a/src/core/mesherWorkerPreload.ts b/src/core/mesherWorkerPreload.ts
+index 398d635..764cc61 100644
+--- a/src/core/mesherWorkerPreload.ts
++++ b/src/core/mesherWorkerPreload.ts
+@@ -1,3 +1,5 @@
++import { endWaitingMesherWorkers, offerMesherWorker, takeMesherWorker, waitingMesherWorkers } from 'minecraft-renderer/src/lib/mesherWorkerPool'
++import { WASM_MESHER_BINARY } from 'minecraft-renderer/src/wasm-mesher/wasmBinaryUrl'
+ import { UserError } from '../mineflayer/userError'
+ 
+ /** Structured reason so logs / support can tell fetch vs worker vs ping failures apart. */
+@@ -32,8 +34,21 @@ const DEFAULT_FETCH_MS = 45_000
+ const DEFAULT_PING_MS = 10_000
+ 
+ /**
+- * Validates `mesher.js` over HTTP (not HTML/error page), then instantiates a Worker and waits for `mc-web-pong`.
+- * Single-file builds skip (blob worker).
++ * (Orthros) The mesher the renderer starts (its option, `rendererMesher`): the WASM mesher's worker, else the JavaScript one's —
++ * the files a join needs, and the title screen fetches ahead (slowLinkStartup.ts)
++ */
++export const rendererMesherScript = () => (appViewer.inWorldRenderingConfig.wasmMesher ? 'mesherWasm.js' : 'mesher.js')
++
++/** (Orthros) what that mesher's worker fetches as it starts: its WebAssembly */
++export const rendererMesherFiles = () => (appViewer.inWorldRenderingConfig.wasmMesher ? [WASM_MESHER_BINARY] : [])
++
++/**
++ * Validates the renderer's mesher script over HTTP (not HTML/error page), then instantiates its workers and waits for
++ * `mc-web-pong` from each. Single-file builds skip (blob worker).
++ * (Orthros: the mesher the renderer uses — upstream checked `mesher.js`, the JavaScript mesher, and the renderer then
++ * fetched the WASM one only once the world started, sharing the link with the first chunks: 11 s of the terrain screen at
++ * 85 KB/s —; and its workers kept for the renderer to take, the mesher's own count — upstream ended the one it pinged —,
++ * so the world's first chunk finds them started; the files they fetch as they start, too)
+  */
+ export async function preloadMesherWorkerScript (opts?: {
+   fetchTimeoutMs?: number
+@@ -43,7 +58,20 @@ export async function preloadMesherWorkerScript (opts?: {
+ 
+   const fetchTimeoutMs = opts?.fetchTimeoutMs ?? DEFAULT_FETCH_MS
+   const pingTimeoutMs = opts?.pingTimeoutMs ?? DEFAULT_PING_MS
+-  const scriptUrl = new URL('mesher.js', document.baseURI).href
++  const script = rendererMesherScript()
++  const needed = Math.max(1, appViewer.inWorldRenderingConfig.mesherWorkers || 1)
++  // (another mesher, or fewer workers, chosen since a join that did not reach its world: those it started ended)
++  endWaitingMesherWorkers(script)
++  while (waitingMesherWorkers(script) > needed) takeMesherWorker(script)?.terminate()
++  const count = needed - waitingMesherWorkers(script)
++  if (count <= 0) return
++  const scriptUrl = new URL(script, document.baseURI).href
++  const files = Promise.all(rendererMesherFiles().map(async file => {
++    const response = await fetch(new URL(file, document.baseURI).href, { credentials: 'same-origin', cache: 'force-cache' })
++    await response.arrayBuffer()
++  }))
++  // (a failure there is the worker's to report, as before: it fetches them again)
++  files.catch(() => {})
+ 
+   let res: Response
+   try {
+@@ -101,6 +129,19 @@ export async function preloadMesherWorkerScript (opts?: {
+     console.warn('[mesher preload] Unexpected Content-Type for mesher.js:', contentType, scriptUrl)
+   }
+ 
++  const workers = await Promise.allSettled(Array.from({ length: count }, async () => startWorker(scriptUrl, pingTimeoutMs)))
++  const failure = workers.find(result => result.status === 'rejected')
++  for (const result of workers) {
++    if (result.status !== 'fulfilled') continue
++    if (failure) result.value.terminate()
++    else offerMesherWorker(script, result.value)
++  }
++  if (failure) throw failure.reason
++  await files.catch(() => {})
++}
++
++/** A worker of the script at `scriptUrl`, once it answered a ping (Orthros: kept for the renderer, instead of ended) */
++async function startWorker (scriptUrl: string, pingTimeoutMs: number): Promise<Worker> {
+   let worker: Worker | undefined
+   try {
+     worker = new Worker(scriptUrl)
+@@ -112,7 +153,7 @@ export async function preloadMesherWorkerScript (opts?: {
+     )
+   }
+ 
+-  await new Promise<void>((resolve, reject) => {
++  return new Promise<Worker>((resolve, reject) => {
+     let settled = false
+     const pingTimer = window.setTimeout(() => {
+       if (settled) return
+@@ -124,22 +165,21 @@ export async function preloadMesherWorkerScript (opts?: {
+       ))
+     }, pingTimeoutMs)
+ 
+-    const cleanup = () => {
++    const cleanup = (keep = false) => {
+       clearTimeout(pingTimer)
+       const w = worker
+-      worker = undefined
+       if (!w) return
+       w.removeEventListener('message', onMessage)
+       w.removeEventListener('error', onError)
+       w.removeEventListener('messageerror', onMessageError)
+-      w.terminate()
++      if (!keep) w.terminate()
+     }
+ 
+     const done = () => {
+       if (settled) return
+       settled = true
+-      cleanup()
+-      resolve()
++      cleanup(true)
++      resolve(worker!)
+     }
+ 
+     const fail = (err: Error) => {
+diff --git a/src/index.ts b/src/index.ts
+index d1e00d7..6d88b3d 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -529,7 +529,10 @@ export async function connect (connectOptions: ConnectOptions) {
+   let localReplaySession: ReturnType<typeof startLocalReplayServer> | undefined
+   let lastKnownKickReason = undefined as string | undefined
+   try {
+-    await progress.executeWithMessage('Loading mesher', 'preload-mesher', preloadMesherWorkerScript)
++    // (Orthros: the renderer's mesher — its script, its workers started — loads along with the game data, the connection
++    // waits for it below: the world's first chunks find it ready, rather than sharing a slow link with it)
++    const mesherLoad = preloadMesherWorkerScript()
++    mesherLoad.catch(() => {})
+ 
+     const serverOptions = defaultsDeep({}, connectOptions.serverOverrides ?? {}, options.localServerOptions, defaultServerOptions)
+     Object.assign(serverOptions, connectOptions.serverOverridesFlat ?? {})
+@@ -748,6 +751,7 @@ export async function connect (connectOptions: ConnectOptions) {
+       await downloadMcData(finalVersion)
+     }
+ 
++    await progress.executeWithMessage('Loading mesher', 'preload-mesher', async () => mesherLoad)
+     const brand = clientDataStream ? 'minecraft-web-client' : undefined
+     if (ended) return
+     beginLoadingStage('connect')
+diff --git a/src/slowLinkStartup.ts b/src/slowLinkStartup.ts
+index 593dbbc..0430827 100644
+--- a/src/slowLinkStartup.ts
++++ b/src/slowLinkStartup.ts
+@@ -12,6 +12,7 @@ import blocksAnimationsAtlas from 'mc-assets/dist/blocksAnimationsAtlas.png'
+ import { miscUiState } from './globalState'
+ import { gameLanguageState } from './gameLanguageState'
+ import { loadingTimerState } from './react/LoadingTimer'
++import { rendererMesherFiles, rendererMesherScript } from './core/mesherWorkerPreload'
+ 
+ /** a connection's loading runs: from Join (connect) until the world shows or the connection ends */
+ export const joinLoading = () => loadingTimerState.loading
+@@ -36,12 +37,13 @@ const JOIN_FIRST: Array<() => Promise<unknown>> = [
+   // (the menu background asks for it as soon as the page is loaded, and starts the panorama after it — appViewer.ts
+   // prepareMenuBackgroundAssets —: one request, the parts loader's, both wait for)
+   async () => window._LOAD_MC_DATA(),
+-  async () => fetchAhead('mesher.js'),
++  // (the mesher the renderer starts: the WASM one's worker by default — not mesher.js, the JavaScript mesher's)
++  async () => fetchAhead(rendererMesherScript()),
+   async () => import('mc-assets/dist/blockStatesModels.json'),
+   async () => fetchAhead(blocksAtlas),
+   async () => fetchAhead(itemsAtlas),
+   async () => fetchAhead(blocksAnimationsAtlas),
+-  async () => fetchAhead('wasm_mesher_bg.wasm'),
++  async () => Promise.all(rendererMesherFiles().map(fetchAhead)),
+   async () => document.fonts.load('1em mojangles'),
+ ]
+ 
