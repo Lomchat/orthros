@@ -6034,9 +6034,26 @@ no account of the game's publisher — single player (a signed-in player's priva
   slow link"): from the world's login, the server's word that the level's chunks come (the game event
   LEVEL_CHUNKS_LOAD_START, sent with the level's weather and time; before 1.20.3, which lacks it, the first position),
   then the one 16×16×16 section holding the camera drawn — or the camera outside the build height, a spectator, a dead
-  player —, at most 30 s after the login; the columns around are drawn in view afterwards, as in the game (r5 waited
-  for the player's column and its eight neighbours, every section of them finished); single player keeps its own wait
-  (2 chunks). A
+  player (its health 0 told since the login or the respawn: mineflayer's own alive flag stays false after a death until
+  a health above 0, which the game's server sends a tick after the respawn's level event) —, at most 30 s after the
+  login; the columns around are drawn in view afterwards, as in the game (r5 waited for the player's column and its
+  eight neighbours, every section of them finished); single player keeps its own wait (2 chunks). Space Squid sends that
+  event too, as the game's `PlayerList.sendLevelInfo` does — after the login (before its chunks), a respawn, a world
+  change (portal, `/mv`) —, since the same patch (its dependency patch: `playerLogin.js`, `respawn.js`, `world.js`'s
+  `sendLevelChunksLoadStart`): it sent none, so a guest of a browser world opened to LAN and every respawn in single
+  player would have stayed on the screen until its 30 s timeout. Space Squid also answers a respawn asked by name
+  (`respawn.js`: `client_command`'s action is a mapper in every version's protocol, so a parsed packet — a LAN guest's —
+  says `perform_respawn` where the page's own player's in-memory one says 0): a guest of a browser world never came back
+  from the death screen, and the client's Auto Respawn option (mineflayer's own respawn, by name) did nothing in single
+  player. `squid-check.mjs` checks the level event after the login and a respawn, and a respawn asked by name (its bot
+  without mineflayer's auto respawn, as the client's default). Checked 2026-12-11 in a browser (dev server, SwiftShader,
+  one run; the packets read in the page): on a scratch vanilla 26.1.2 server (the private worlds' server, the client on
+  26.1), a death 3000 blocks from the spawn: respawn, position, the level event, then the health 20 a few ms later (the
+  stale-alive window), the screen closed on the camera's section 0.86 s after the respawn; in the browser's single
+  player the host's death respawn closed on its section after 1.5 s (the old world's columns there: the renderer's quiet),
+  `/changeworld nether` and back after 0.36-1.25 s, a LAN guest's first join on its section 7.3-7.8 s after its double
+  click (its page loaded before); that guest's respawn found the bug above (fixed, then checked by `squid-check.mjs`, not
+  again in a browser). A
   respawn — after death, through a portal, a dimension change — shows "Chargement du terrain..." again by the same rule
   from the respawn (its section counts once its column was drawn again since — the old world's, at the same
   coordinates, may still be on screen —, or once the renderer is quiet 1.5 s). A disconnect is the game's DisconnectedScreen: its grey title — "Échec de connexion au serveur" before the
@@ -6113,6 +6130,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **The terrain screen** closes by the game's rule (above, "Joining and leaving": `src/levelLoad.ts`), the camera's
     section counted once the renderer installed a mesh for it (its first one, as the game's compiled section; not the
     renderer's finished sections, which also wait for the meshes pending).
+  - **A status ping** (a `ws://` entry of the servers list) speaks as the newest version, whose data any join loads:
+    the preferred version's — upstream's `serversAutoVersionSelect` "auto", 1.19.4 — loaded three more parts (~0.5 MB
+    on the wire) for nothing. A join without a version (Orthros' servers are listed with theirs, a LAN world's guest
+    joins at its host's) still probes the server as the preferred version and loads its parts: a server with ViaVersion
+    answers with that version, which the join then needs.
   - **Brotli copies of every file that compresses**: `tools/minecraft/brotli-copies.mjs`, shared by
     `install-engine.mjs` and `dev.sh serve` (which made none: a dev measurement saw the files raw), now also fonts
     (mojangles 72 → 18 KB), the single player's `.gamedata` (154 → 8 KB) and worldgen `.zip` (3.8 → 3.2 MB).
@@ -7121,8 +7143,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   and leaving, the commands' answers (`commands.*`, white: no forced green), refusals (red), the bed's, deaths, as the
   game's translatable components (the client shows them in French); Space Squid's chat now carries a JSON component as
   its NBT form (it sent its JSON source as text). Checked without a browser by `squid-check.mjs` (sprinting drains the
-  bar and a full one heals, bread, a potion of regeneration, poison never kills, an explosion, a death and
-  `keep_inventory`, rain, the day count and the typed rules after the world is loaded again — the day stopped there,
+  bar and a full one heals, bread, a potion of regeneration, poison never kills, an explosion, a death — the level event
+  after the respawn as after the login, a respawn asked by name as a LAN guest's — and `keep_inventory`, rain, the day count and the typed rules after the world is loaded again — the day stopped there,
   then going on once `advance_time` is set again —, air under water; a sprint's moves carrying onGround only in their
   flags) and in a browser (2026-12-11, SwiftShader, fr-FR, a world made from the main menu: Normal on the server and the
   client; `/gamemode survival`, `/effect give @s minecraft:hunger 20 255` — the food bar down to 17 —, `/weather rain` —
