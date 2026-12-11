@@ -5240,13 +5240,53 @@ no account of the game's publisher — single player (a signed-in player's priva
   eater too); each file fetched once (a second play of a file still loading waits for it; a sound later than 1.5 s after
   its event is not played then, its file kept), the common ones (steps, digging, hurt, pick-up) fetched ahead at low
   priority 10 s after joining; only the renderer on the page's thread (its worker one plays no sound from a place in the
-  world; a player who chose it gets the other). Not done: `stop_sound` by name or category, per-category volumes, a
-  sound following its entity (it stays where the entity was), the packet's seed choosing the variant. Checked 2026-12-10
+  world; a player who chose it gets the other). Not done: a sound following its entity (it stays where the entity was),
+  the packet's seed choosing the variant (`stop_sound`, the sources' volumes and music: "Music and the sound mixer",
+  below). Checked 2026-12-10
   on FC2M2 with two guests (one at 26.1, one at 1.21.4; then both at 26.1, one on an 85 KB/s link from its arrival in
   the world): the server's sounds named right in both versions (sheep and chicken steps and calls, a skeleton's shots, a
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
+- **Music and the sound mixer** (2026-12-11, the wave-2 source patch `music-mixer`, with a change of the dependency
+  minecraft-renderer, `src/three/threeJsSound.ts`) are the game's, read in its 26.3 classes (`MusicManager`,
+  `Minecraft.getSituationalMusic`, `SoundEngine`, `SoundOptionsScreen`, `NowPlayingToast`):
+  - **Music** (`src/sounds/musicManager.ts`: the game's rules, no browser; `musicSystem.ts`: the page's side) plays
+    from the page's start: the title screen's (`music.menu`) 5 s after it opens, then 1-30 s between tracks; in a
+    world, the `audio/background_music` attribute where the camera is — the biome's when it sets one, else the
+    dimension's — from the server's registries (a 26.1 server sends their attributes; a data pack's biomes too), else
+    the game's 26.1 data by name, with its underwater and creative variants; the dragon's in the End while a boss bar
+    asks for boss music. A random 10-20 minutes between tracks (the End: 5-20), shortened by Music Frequency (Frequent:
+    10 minutes at most, Constant: 5 s): the client started one about every 30 s. Music that replaces another (the title
+    screen's, the End's, the dragon's) stops it and starts within half its minimum delay; the title screen's track goes
+    on into the world (then, as in the game, the next one within 30 s); another dimension stops the track (the game's
+    respawn does); the pale garden's music volume 0 fades it out (the game's fade, tick by tick). An older version plays
+    what it had (the Nether's one music before 1.16, the game's before the biomes' own; the warped forest's, empty in
+    26.1, is silence as in the game). A track is streamed — an audio element into the page's audio context: it plays
+    while it downloads, one at a time, nothing decoded kept (each track stayed decoded for the session, 60-70 MB of PCM,
+    and several downloaded at once on a thin link) —, from this site; it starts once the page may play sounds (the
+    player's click on Play does it). `stop_sound` and a Music slider at 0 really stop it.
+  - **Music & Sounds** (Options > Audio): the game's rows in its order — Master Volume, Music, Jukebox/Note Blocks,
+    Weather, Blocks, Hostile Mobs, Friendly Mobs, Players, Ambient/Environment, Narrator/Voice, UI (each 100 %, OFF at
+    0; the client's Music switch is the Music slider's 0 now), Device (the browser's audio outputs, `setSinkId` on the
+    page's and the world's audio contexts; named only once a microphone was allowed), Directional Audio (off by
+    default: plain stereo panning, the game's — three.js panned every sound with HRTF —; on: HRTF; voice chat follows
+    it), Music Frequency, Music Toast (Never by default; else the track's title, "C418 - Sweden", at the top left for
+    5 s when it starts and all the time on the pause screen). Their language file's keys are beside them for the
+    screen's translation (`gameOptionText`, as Controls' rows). Closed Captions: package closed-captions.
+  - **The mixer** (`src/sounds/soundMixer.ts`): each sound has its source — the server's (`sound_effect`,
+    `entity_sound_effect`, `named_sound_effect`), else the game's for the client's own (the player's steps, hurt and
+    eating `player`, breaking and doors `block`, a firework `neutral`, going under water `ambient`, the interface's
+    clicks `ui`) — and the game's gain: its volume (0-1) × its source's and the master volume; a source at 0 stops its
+    sounds, a slider moved changes the sounds playing. `stop_sound` stops what it names — a source, a sound event, both,
+    or everything —, in the world (the renderer's `stopSounds`, a sound still loading included) and not (music too).
+  - Checked 2026-12-11 (a dev build; a scratch vanilla 26.1.2 server, flat, commands by RCON; headless Chromium): the
+    title screen's music from this site and the same track into the world; `/stopsound … music` stopped it; Hostile
+    Mobs at 30 %: a zombie's sound at 0.3 of its gain, a cow's at 1, both panned `equalpower`, HRTF with Directional
+    Audio; a record (`music_disc.cat`, positional) stopped by source and by name; teleported to the Nether, its music
+    (`music.nether.nether_wastes`) 5.7 s after Music Frequency went to Constant, with its toast; `/stopsound` stopped
+    everything; no page error, no request outside the site. Unit test: `src/sounds/musicManager.test.ts` (the delays,
+    replacing, the fade, the situational music).
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
