@@ -1,0 +1,787 @@
+diff --git a/src/locatorBar.test.ts b/src/locatorBar.test.ts
+new file mode 100644
+index 0000000..c264b65
+--- /dev/null
++++ b/src/locatorBar.test.ts
+@@ -0,0 +1,65 @@
++import { describe, expect, it } from 'vitest'
++import {
++  applyWaypointPacket, dotOffset, isOnBar, nextContextualInfo, waypointColor, waypointPitchDirection, waypointSprite, waypointYaw,
++  type TrackedWaypoint, type WaypointPacket
++} from './locatorBar'
++
++const camera = { x: 0.5, y: 65.62, z: 0.5, yaw: 0, pitch: 0, fov: 70 }
++const at = (x: number, y: number, z: number): TrackedWaypoint => ({ uuid: '069a79f4-44e9-4726-a5be-fca90e38aaf5', style: 'minecraft:default', type: 'vec3i', x, y, z })
++
++describe('locator bar (26.x LocatorBar, TrackedWaypoint, WaypointStyle)', () => {
++  it('places a dot by its angle from the camera, right positive, and shows it within (-60°, 60°]', () => {
++    // facing south (+z, the game's yaw 0): south-west is 45° to the right; a dot 1° right is 1 pixel off the centre
++    const yaw = waypointYaw(at(-10, 65, 10), camera)
++    expect(yaw).toBeCloseTo(45, 4)
++    expect(waypointYaw(at(10, 65, 10), camera)).toBeCloseTo(-45, 4)
++    expect(waypointYaw({ ...at(0, 0, 0), type: 'azimuth', angle: Math.PI / 2 } as TrackedWaypoint, { ...camera, yaw: 80 })).toBeCloseTo(10, 4)
++    // values from Java 25: Mth.floor(yaw * 173.0 / 2.0 / 60.0)
++    expect([-59.99, -1, 0, 0.5, 1, 30, 59.9, 60].map(dotOffset)).toEqual([-87, -2, 0, 0, 1, 43, 86, 86])
++    expect([-60, -59.9, 60, 60.1].map(isOnBar)).toEqual([false, true, true, false])
++    // a point above the screen; looking down at the horizon of a far waypoint, it is above
++    expect(waypointPitchDirection(at(-10, 200, 10), camera)).toBe('up')
++    expect(waypointPitchDirection(at(-10, 65, 10), camera)).toBe('none')
++    expect(waypointPitchDirection({ ...at(0, 0, 0), type: 'azimuth', angle: 0 } as TrackedWaypoint, { ...camera, pitch: 60 })).toBe('up')
++    expect(waypointPitchDirection({ ...at(0, 0, 0), type: 'azimuth', angle: 0 } as TrackedWaypoint, { ...camera, pitch: -60 })).toBe('down')
++  })
++
++  it('draws the dots of the default and bowtie styles by distance, coloured as the game does', () => {
++    const sprites = (style: string) => [0, 63.9, 64, 127.9, 128, 229.9, 230, 331.9, 332, 1e6].map(d => waypointSprite(style, d * d))
++    expect(sprites('minecraft:default')).toEqual(['default_0', 'default_0', 'default_0', 'default_0', 'default_1', 'default_1', 'default_2', 'default_2', 'default_3', 'default_3'])
++    expect(sprites('minecraft:bowtie')).toEqual(['bowtie', 'bowtie', 'default_0', 'default_0', 'default_0', 'default_1', 'default_1', 'default_2', 'default_3', 'default_3'])
++    expect(waypointSprite('minecraft:unknown', 1)).toBeUndefined()
++    // values from Java 25 with the 26.3 client: ARGB.setBrightness(ARGB.color(255, uuid.hashCode()), 0.9f)
++    const colors = ['069a79f4-44e9-4726-a5be-fca90e38aaf5', '853c80ef-3c37-49fd-aa49-938b674adae6', '00000000-0000-0000-0000-000000000000']
++      .map(uuid => waypointColor({ ...at(0, 0, 0), uuid }).toString(16))
++    expect(colors).toEqual(['e66185', 'ee6e4', 'e6e6e6'])
++    expect(['spawn', 'minecraft:home'].map(id => waypointColor({ ...at(0, 0, 0), uuid: undefined, id }).toString(16))).toEqual(['80e674', 'e64a7e'])
++    expect(waypointColor({ ...at(0, 0, 0), color: 0xFF_55_55 })).toBe(0xFF_55_55)
++  })
++
++  it('tracks, moves and untracks waypoints, and chooses the contextual bar as Hud.nextContextualInfoState', () => {
++    const waypoints = new Map<string, TrackedWaypoint>()
++    type Color = WaypointPacket['waypoint']['icon']['color']
++    const uuid = '069A79F4-44E9-4726-A5BE-FCA90E38AAF5'
++    const packet = (operation: WaypointPacket['operation'], type: string, data: unknown, color?: Color): WaypointPacket => ({
++      operation, waypoint: { hasUUID: true, uuid, icon: { style: 'minecraft:default', color }, type, data }
++    })
++    applyWaypointPacket(waypoints, packet('track', 'vec3i', { x: 1, y: 2, z: 3 }, { red: 255, green: 0, blue: 0 }))
++    // (an update moves it — not its colour —; one of another kind is refused)
++    applyWaypointPacket(waypoints, packet('update', 'vec3i', { x: 4, y: 5, z: 6 }))
++    applyWaypointPacket(waypoints, packet('update', 'azimuth', 1))
++    expect([...waypoints.values()]).toEqual([{ uuid: '069a79f4-44e9-4726-a5be-fca90e38aaf5', style: 'minecraft:default', color: 0xFF_00_00, type: 'vec3i', x: 4, y: 5, z: 6 }])
++    applyWaypointPacket(waypoints, packet('untrack', 'empty', undefined))
++    expect(waypoints.size).toBe(0)
++
++    const base = { hasWaypoints: false, jumpable: false, prioritizeJump: false, hasExperience: true, prioritizeExperience: false }
++    expect(nextContextualInfo(base)).toBe('experience')
++    expect(nextContextualInfo({ ...base, hasExperience: false })).toBe('empty')
++    expect(nextContextualInfo({ ...base, jumpable: true })).toBe('jumpable_vehicle')
++    expect(nextContextualInfo({ ...base, hasWaypoints: true, jumpable: true })).toBe('locator')
++    expect(nextContextualInfo({ ...base, hasWaypoints: true, jumpable: true, prioritizeJump: true, prioritizeExperience: true })).toBe('jumpable_vehicle')
++    expect(nextContextualInfo({ ...base, hasWaypoints: true, prioritizeExperience: true })).toBe('experience')
++    // (creative: the locator bar, no experience)
++    expect(nextContextualInfo({ ...base, hasWaypoints: true, hasExperience: false, prioritizeExperience: true })).toBe('locator')
++  })
++})
+diff --git a/src/locatorBar.ts b/src/locatorBar.ts
+new file mode 100644
+index 0000000..e176a43
+--- /dev/null
++++ b/src/locatorBar.ts
+@@ -0,0 +1,348 @@
++import { proxy } from 'valtio'
++
++/**
++ * (Orthros) The game's locator bar and the choice of the bar above the hotbar, as the 26.x client has them:
++ * - the waypoints the server tracks for the player (ClientboundTrackedWaypointPacket, ClientWaypointManager): track and
++ *   update by id (an update moves a waypoint of the same kind, nothing else), untrack; kept for the connection — a new
++ *   login starts empty —, not cleared by a respawn (the server untracks what the player stops seeing);
++ * - each one's place on the bar (TrackedWaypoint.yawAngleToCamera, pitchDirectionToCamera, distanceSquared), its dot
++ *   (WaypointStyle.sprite by distance) and colour (the packet's, else Java's hash of its UUID or id at 90 % brightness);
++ * - the contextual bar shown (Hud.nextContextualInfoState): the jump bar, the experience bar or the locator bar.
++ * Pure but for the per-bot store at the end (react/LocatorBar.tsx draws it, react/XPBarProvider.tsx chooses the bar).
++ */
++
++export type WaypointTarget =
++  | { type: 'vec3i', x: number, y: number, z: number }
++  | { type: 'chunk', chunkX: number, chunkZ: number }
++  | { type: 'azimuth', angle: number }
++  | { type: 'empty' }
++
++export type TrackedWaypoint = WaypointTarget & {
++  /** the source's UUID (lower case, with dashes), or the waypoint's own id when it has none */
++  uuid?: string
++  id?: string
++  /** the waypoint_style asset ('minecraft:default', 'minecraft:bowtie') */
++  style: string
++  /** 0xRRGGBB, when the packet gives one (a team colour, /waypoint modify … color) */
++  color?: number
++}
++
++/** The tracked_waypoint packet as minecraft-data decodes it (1.21.6 and later, 26.x) */
++export type WaypointPacket = {
++  operation: 'track' | 'untrack' | 'update' | number
++  waypoint: {
++    hasUUID: boolean
++    uuid?: string
++    id?: string
++    icon: { style: string, color?: { red: number, green: number, blue: number } }
++    type: string
++    data?: any
++  }
++}
++
++export const waypointFromPacket = ({ waypoint }: WaypointPacket): TrackedWaypoint | undefined => {
++  const { icon, type, data } = waypoint
++  const source = waypoint.hasUUID ? { uuid: String(waypoint.uuid).toLowerCase() } : { id: String(waypoint.id ?? '') }
++  const style = icon?.style ?? 'minecraft:default'
++  const color = icon?.color ? ((icon.color.red & 0xFF) << 16) | ((icon.color.green & 0xFF) << 8) | (icon.color.blue & 0xFF) : undefined
++  const common = { ...source, style, color }
++  switch (type) {
++    case 'vec3i': return { ...common, type, x: data.x, y: data.y, z: data.z }
++    case 'chunk': return { ...common, type, chunkX: data.chunkX, chunkZ: data.chunkZ }
++    case 'azimuth': return { ...common, type, angle: Number(data) }
++    case 'empty': return { ...common, type }
++    default: return undefined
++  }
++}
++
++/** ClientWaypointManager's key: Either<UUID, String> */
++const waypointKey = (waypoint: TrackedWaypoint) => (waypoint.uuid === undefined ? `id:${waypoint.id}` : `uuid:${waypoint.uuid}`)
++
++/** ClientboundTrackedWaypointPacket.handle: the waypoint tracked, moved or untracked */
++export const applyWaypointPacket = (waypoints: Map<string, TrackedWaypoint>, packet: WaypointPacket) => {
++  const waypoint = waypointFromPacket(packet)
++  if (!waypoint) return
++  const key = waypointKey(waypoint)
++  switch (packet.operation) {
++    case 'track':
++      waypoints.set(key, waypoint)
++      break
++    case 'untrack':
++      waypoints.delete(key)
++      break
++    case 'update': {
++      // (TrackedWaypoint.update: the place of a waypoint of the same kind — not its icon; another kind is refused)
++      const current = waypoints.get(key)
++      if (!current || current.type !== waypoint.type) break
++      if (current.type === 'vec3i' && waypoint.type === 'vec3i') Object.assign(current, { x: waypoint.x, y: waypoint.y, z: waypoint.z })
++      else if (current.type === 'chunk' && waypoint.type === 'chunk') Object.assign(current, { chunkX: waypoint.chunkX, chunkZ: waypoint.chunkZ })
++      else if (current.type === 'azimuth' && waypoint.type === 'azimuth') current.angle = waypoint.angle
++      break
++    }
++    default:
++  }
++}
++
++// #region the bar's geometry
++
++/** The camera (Camera, GameRenderer): its place, the game's yaw and pitch in degrees (yRot, xRot: down positive), its field of view */
++export type WaypointCamera = { x: number, y: number, z: number, yaw: number, pitch: number, fov: number }
++type Point = { x: number, y: number, z: number }
++
++const { fround } = Math
++const DEGREES = 57.295_776
++
++/** Mth.wrapDegrees (float) */
++const wrapDegrees = (degrees: number) => {
++  let wrapped = fround(degrees % 360)
++  if (wrapped >= 180) wrapped = fround(wrapped - 360)
++  if (wrapped < -180) wrapped = fround(wrapped + 360)
++  return wrapped
++}
++
++/** Mth.degreesDifference(camera yaw, angle) */
++const fromCameraYaw = (camera: WaypointCamera, angle: number) => wrapDegrees(fround(angle - fround(camera.yaw)))
++
++/** The game's yaw looking from the camera at a point: atan2 of camera − point turned 90° clockwise (Vec3.rotateClockwise90) */
++const yawTowards = (camera: WaypointCamera, point: { x: number, z: number }) => {
++  const dx = camera.x - point.x
++  const dz = camera.z - point.z
++  return fround(fround(Math.atan2(dx, -dz)) * DEGREES)
++}
++
++/** ChunkPos.getMiddleBlockPosition(y), at the block's centre (Vec3.atCenterOf) */
++const chunkMiddle = (chunkX: number, chunkZ: number, blockY: number): Point => ({ x: chunkX * 16 + 8.5, y: blockY + 0.5, z: chunkZ * 16 + 8.5 })
++
++/**
++ * Where a waypoint is (TrackedWaypoint.Vec3iWaypoint.position): its block's centre, or the eyes of the entity of its
++ * UUID when that one is loaded and stands within 3 blocks (Manhattan) of the block sent
++ */
++export const waypointPosition = (waypoint: TrackedWaypoint & { type: 'vec3i' }, entity?: { position: Point, eyeHeight: number }): Point => {
++  if (entity) {
++    const { position } = entity
++    const manhattan = Math.abs(Math.floor(position.x) - waypoint.x) + Math.abs(Math.floor(position.y) - waypoint.y) + Math.abs(Math.floor(position.z) - waypoint.z)
++    if (manhattan <= 3) return { x: position.x, y: position.y + entity.eyeHeight, z: position.z }
++  }
++  return { x: waypoint.x + 0.5, y: waypoint.y + 0.5, z: waypoint.z + 0.5 }
++}
++
++/**
++ * TrackedWaypoint.yawAngleToCamera: the waypoint's angle from where the camera looks, in degrees (right positive), NaN
++ * for an empty one. `position`: the vec3i one's (waypointPosition).
++ */
++export const waypointYaw = (waypoint: TrackedWaypoint, camera: WaypointCamera, position?: Point): number => {
++  switch (waypoint.type) {
++    case 'vec3i': return fromCameraYaw(camera, yawTowards(camera, position ?? waypointPosition(waypoint)))
++    case 'chunk': return fromCameraYaw(camera, yawTowards(camera, chunkMiddle(waypoint.chunkX, waypoint.chunkZ, Math.trunc(camera.y))))
++    case 'azimuth': return fromCameraYaw(camera, fround(fround(waypoint.angle) * DEGREES))
++    default: return Number.NaN
++  }
++}
++
++/** The camera's look and up directions (Camera.rotation: rotationYXZ(π − yaw, −pitch, 0) of (0, 0, −1) and (0, 1, 0)) */
++const cameraAxes = (camera: WaypointCamera) => {
++  const yaw = camera.yaw / DEGREES
++  const pitch = camera.pitch / DEGREES
++  const forward = { x: -Math.cos(pitch) * Math.sin(yaw), y: -Math.sin(pitch), z: Math.cos(pitch) * Math.cos(yaw) }
++  const up = { x: -Math.sin(pitch) * Math.sin(yaw), y: Math.cos(pitch), z: Math.sin(pitch) * Math.cos(yaw) }
++  return { forward, up }
++}
++
++export type PitchDirection = 'none' | 'up' | 'down'
++
++/**
++ * TrackedWaypoint.pitchDirectionToCamera: an arrow when the waypoint is off the screen above or below. A point
++ * (vec3i) is projected as GameRenderer.projectPointToScreen does (behind the camera, its height reversed); the others are
++ * on the horizon (GameRenderer.projectHorizonToScreen: tan(pitch) / tan(fov / 2)).
++ */
++export const waypointPitchDirection = (waypoint: TrackedWaypoint, camera: WaypointCamera, position?: Point): PitchDirection => {
++  const halfFov = Math.tan((camera.fov / 2) / DEGREES)
++  if (waypoint.type === 'vec3i') {
++    const point = position ?? waypointPosition(waypoint)
++    const d = { x: point.x - camera.x, y: point.y - camera.y, z: point.z - camera.z }
++    const { forward, up } = cameraAxes(camera)
++    const depth = d.x * forward.x + d.y * forward.y + d.z * forward.z
++    // (the projection's w is the depth: a point behind the camera comes out reversed, its z past the far plane)
++    const projectedY = (d.x * up.x + d.y * up.y + d.z * up.z) / halfFov / depth
++    const behind = depth < 0
++    const y = behind ? -projectedY : projectedY
++    if (y < -1) return 'down'
++    if (y > 1) return 'up'
++    if (behind) {
++      if (projectedY > 0) return 'up'
++      if (projectedY < 0) return 'down'
++    }
++    return 'none'
++  }
++  if (waypoint.type === 'empty') return 'none'
++  const horizon = camera.pitch <= -90 ? -Infinity : camera.pitch >= 90 ? Infinity : Math.tan(camera.pitch / DEGREES) / halfFov
++  return horizon < -1 ? 'down' : horizon > 1 ? 'up' : 'none'
++}
++
++/** TrackedWaypoint.distanceSquared from the camera's entity (its feet): Infinity for an angle only */
++export const waypointDistanceSquared = (waypoint: TrackedWaypoint, entity: Point) => {
++  const to = (p: Point) => (entity.x - p.x) ** 2 + (entity.y - p.y) ** 2 + (entity.z - p.z) ** 2
++  switch (waypoint.type) {
++    case 'vec3i': return to({ x: waypoint.x + 0.5, y: waypoint.y + 0.5, z: waypoint.z + 0.5 })
++    case 'chunk': return to(chunkMiddle(waypoint.chunkX, waypoint.chunkZ, Math.floor(entity.y)))
++    default: return Infinity
++  }
++}
++
++/** The bar's visible span: (−60°, 60°] (LocatorBar.VISIBLE_DEGREE_RANGE; an empty waypoint's NaN passes, at the centre) */
++export const isOnBar = (yaw: number) => !(yaw <= -60 || yaw > 60)
++
++/** The dot's offset from the bar's centre in GUI pixels (yaw × 173 / 2 / 60, floored) */
++export const dotOffset = (yaw: number) => (Number.isNaN(yaw) ? 0 : Math.floor(yaw * 173 / 2 / 60))
++
++/** The waypoint styles of the game's resources (assets/minecraft/waypoint_style/*.json): near, far, dots */
++const WAYPOINT_STYLES: Record<string, { near: number, far: number, sprites: string[] }> = {
++  'minecraft:default': { near: 128, far: 332, sprites: ['default_0', 'default_1', 'default_2', 'default_3'] },
++  'minecraft:bowtie': { near: 64, far: 332, sprites: ['bowtie', 'default_0', 'default_1', 'default_2', 'default_3'] },
++}
++
++/** WaypointStyle.sprite: the dot (hud/locator_bar_dot/<name>) for a distance; undefined: an unknown style (the missing texture) */
++export const waypointSprite = (style: string, distanceSquared: number): string | undefined => {
++  const { near, far, sprites } = WAYPOINT_STYLES[style.includes(':') ? style : `minecraft:${style}`] ?? {}
++  if (!sprites) return undefined
++  const distance = fround(Math.sqrt(fround(distanceSquared)))
++  if (distance < near) return sprites[0]
++  if (distance >= far) return sprites.at(-1)
++  if (sprites.length === 1) return sprites[0]
++  if (sprites.length === 3) return sprites[1]
++  // Mth.lerpInt((distance − near) / (far − near), 1, count − 1)
++  return sprites[1 + Math.floor(fround(fround(fround(distance - near) / (far - near)) * (sprites.length - 2)))]
++}
++
++/** java.lang.String.hashCode */
++const javaStringHash = (text: string) => {
++  let hash = 0
++  // (UTF-16 units, and Java's int overflow)
++  // eslint-disable-next-line unicorn/prefer-math-trunc, unicorn/prefer-code-point
++  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0
++  return hash
++}
++
++/** java.util.UUID.hashCode: the four 32-bit words xored */
++const javaUuidHash = (uuid: string) => {
++  const hex = uuid.replaceAll('-', '').padStart(32, '0')
++  let hash = 0
++  for (let i = 0; i < 32; i += 8) hash ^= Number.parseInt(hex.slice(i, i + 8), 16)
++  return hash
++}
++
++/** ARGB.setBrightness: the colour's hue and saturation (HSB, in floats as the game) at the given brightness, 0xRRGGBB */
++const withBrightness = (rgb: number, brightness: number) => {
++  const r = (rgb >> 16) & 0xFF
++  const g = (rgb >> 8) & 0xFF
++  const b = rgb & 0xFF
++  const bright = fround(brightness)
++  const channel = (value: number) => Math.round(fround(value * 255))
++  const max = Math.max(r, g, b)
++  const delta = max - Math.min(r, g, b)
++  const saturation = max === 0 ? 0 : fround(delta / max)
++  if (saturation === 0) {
++    const grey = channel(bright)
++    return (grey << 16) | (grey << 8) | grey
++  }
++  const rc = fround((max - r) / delta)
++  const gc = fround((max - g) / delta)
++  const bc = fround((max - b) / delta)
++  let hue = r === max ? fround(bc - gc) : g === max ? fround(fround(2 + rc) - bc) : fround(fround(4 + gc) - rc)
++  hue = fround(hue / 6)
++  if (hue < 0) hue = fround(hue + 1)
++  const sector = fround(fround(hue - Math.floor(hue)) * 6)
++  const fraction = fround(sector - Math.floor(sector))
++  const p = fround(bright * fround(1 - saturation))
++  const q = fround(bright * fround(1 - fround(saturation * fraction)))
++  const t = fround(bright * fround(1 - fround(saturation * fround(1 - fraction))))
++  const [red, green, blue] = [[bright, t, p], [q, bright, p], [p, bright, t], [p, q, bright], [t, p, bright], [bright, p, q]][Math.trunc(sector)] ?? [0, 0, 0]
++  return (channel(red) << 16) | (channel(green) << 8) | channel(blue)
++}
++
++/** The dot's colour, 0xRRGGBB: the icon's, else LocatorBar's from the hash of the UUID or id at 0.9 brightness */
++export const waypointColor = (waypoint: TrackedWaypoint) => {
++  if (waypoint.color !== undefined) return waypoint.color
++  const hash = waypoint.uuid === undefined ? javaStringHash(waypoint.id ?? '') : javaUuidHash(waypoint.uuid)
++  return withBrightness(hash & 0xFF_FF_FF, 0.9)
++}
++
++// #endregion
++
++export type ContextualInfo = 'empty' | 'experience' | 'locator' | 'jumpable_vehicle'
++
++/**
++ * Hud.nextContextualInfoState: with waypoints, the locator bar, unless a jump is charging or cooling down
++ * (willPrioritizeJumpInfo) or the experience just changed (willPrioritizeExperienceInfo, survival and adventure); without,
++ * the jump bar on a mount that can jump, else the experience bar in survival and adventure.
++ */
++export const nextContextualInfo = (s: { hasWaypoints: boolean, jumpable: boolean, prioritizeJump: boolean, hasExperience: boolean, prioritizeExperience: boolean }): ContextualInfo => {
++  if (s.hasWaypoints) {
++    if (s.jumpable && s.prioritizeJump) return 'jumpable_vehicle'
++    if (s.hasExperience && s.prioritizeExperience) return 'experience'
++    return 'locator'
++  }
++  if (s.jumpable) return 'jumpable_vehicle'
++  return s.hasExperience ? 'experience' : 'empty'
++}
++
++/** Hud.EXPERIENCE_BAR_DISPLAY_TICKS: 100 ticks */
++const EXPERIENCE_DISPLAY_MS = 5000
++
++/** The bot's waypoints (ClientWaypointManager's map), by id */
++export const trackedWaypoints = new Map<string, TrackedWaypoint>()
++
++export const locatorBarState = proxy({
++  /** the waypoints tracked (ClientWaypointManager.hasWaypoints), counted so the bar is chosen again when it changes */
++  waypointCount: 0,
++  /** performance.now() up to which the experience bar takes the locator bar's place (LocalPlayer.experienceDisplayStartTick + 100 ticks) */
++  experienceShownUntil: 0,
++})
++
++const watchBot = () => {
++  trackedWaypoints.clear()
++  Object.assign(locatorBarState, { waypointCount: 0, experienceShownUntil: 0 })
++  // LocalPlayer.setExperienceValues: a change of the bar's progress shows it for 100 ticks — but the first change of a
++  // new player (a login, a respawn: the progress the server sends then)
++  let progress = 0
++  let firstChange = true
++  const newPlayer = () => {
++    progress = 0
++    firstChange = true
++    locatorBarState.experienceShownUntil = 0
++  }
++  bot._client.on('login', () => {
++    // (a new connection's listener: no waypoint yet)
++    trackedWaypoints.clear()
++    locatorBarState.waypointCount = 0
++    newPlayer()
++  })
++  bot._client.on('respawn', newPlayer)
++  // (a packet of 1.21.6 and later, not in minecraft-protocol's types)
++  const client = bot._client as unknown as { on: (event: 'tracked_waypoint', listener: (packet: WaypointPacket) => void) => void }
++  client.on('tracked_waypoint', (packet) => {
++    try {
++      applyWaypointPacket(trackedWaypoints, packet)
++    } catch (err) {
++      console.error('locator bar:', err)
++    }
++    locatorBarState.waypointCount = trackedWaypoints.size
++  })
++  bot.on('experience', () => {
++    const next = bot.experience?.progress ?? 0
++    if (next !== progress) {
++      if (firstChange) firstChange = false
++      else locatorBarState.experienceShownUntil = performance.now() + EXPERIENCE_DISPLAY_MS
++    }
++    progress = next
++  })
++}
++
++// (none in Storybook)
++;(globalThis as { customEvents?: typeof customEvents }).customEvents?.on('mineflayerBotCreated', () => {
++  try {
++    watchBot()
++  } catch (err) {
++    console.error('locator bar:', err)
++  }
++})
+diff --git a/src/react/LocatorBar.tsx b/src/react/LocatorBar.tsx
+new file mode 100644
+index 0000000..c73c9f8
+--- /dev/null
++++ b/src/react/LocatorBar.tsx
+@@ -0,0 +1,248 @@
++import { useEffect, useRef } from 'react'
++import { Vec3 } from 'vec3'
++import { appReplacableResources } from '../generated/resources'
++import { options } from '../optionsStorage'
++import { beforeRenderFrame } from '../beforeRenderFrame'
++import { hudSpriteResourceName } from '../resourcesSource'
++import {
++  dotOffset, isOnBar, trackedWaypoints, waypointColor, waypointDistanceSquared, waypointPitchDirection, waypointPosition,
++  waypointSprite, waypointYaw, type TrackedWaypoint, type WaypointCamera
++} from '../locatorBar'
++import SharedHudVars from './SharedHudVars'
++import styles from './XPBar.module.css'
++
++/**
++ * (Orthros) The game's locator bar (contextualbar/LocatorBar, 26.x) in the experience bar's place: its background
++ * (hud/locator_bar_background, nine-sliced to 182×5), then the level, then a dot per waypoint within 60° of where the
++ * camera looks — farthest first, tinted with its colour — and an arrow (hud/locator_bar_arrow_up/down, animated) when
++ * it is off the screen above or below. Drawn every frame in GUI pixels on two small canvases, scaled with the HUD.
++ */
++
++const WIDTH = 182
++/** the dots' canvas: from the up arrows (6 above the bar) to the down arrows (6 + 5 below its top) */
++const ABOVE = 6
++const HEIGHT = ABOVE + 11
++/** ContextualBar: the dot's x from the bar's left — ceil((width − 9) / 2) − (width − 182) / 2 —, its y 2 above the bar */
++const DOT_LEFT = 87
++const DOT_TOP = ABOVE - 2
++const DOT_SIZE = 9
++
++const RAD = 180 / Math.PI
++
++const spriteUrl = (sprite: string): string | undefined => (appReplacableResources as unknown as Record<string, { content?: string } | undefined>)[hudSpriteResourceName(sprite)]?.content
++
++const images = new Map<string, HTMLImageElement>()
++/** A sprite's image once loaded (the release's own file or a resource pack's) */
++const loadedSprite = (sprite: string) => {
++  const url = spriteUrl(sprite)
++  if (!url) return
++  let image = images.get(url)
++  if (!image) {
++    image = new Image()
++    image.src = url
++    images.set(url, image)
++  }
++  return image.complete && image.naturalWidth > 0 ? image : undefined
++}
++
++const tinted = new Map<string, HTMLCanvasElement>()
++/** blitSprite with a colour: the sprite's pixels multiplied by it */
++const tintedSprite = (image: HTMLImageElement, color: number) => {
++  const key = `${image.src}|${color}`
++  let canvas = tinted.get(key)
++  if (canvas) return canvas
++  canvas = document.createElement('canvas')
++  canvas.width = image.naturalWidth
++  canvas.height = image.naturalHeight
++  const context = canvas.getContext('2d')!
++  context.drawImage(image, 0, 0)
++  const pixels = context.getImageData(0, 0, canvas.width, canvas.height)
++  const factors = [(color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF]
++  for (let i = 0; i < pixels.data.length; i += 4) {
++    for (let c = 0; c < 3; c++) pixels.data[i + c] = Math.round(pixels.data[i + c] * factors[c] / 255)
++  }
++  context.putImageData(pixels, 0, 0)
++  if (tinted.size > 256) tinted.clear()
++  tinted.set(key, canvas)
++  return canvas
++}
++
++/** The missing texture (an unknown waypoint style: MissingTextureAtlasSprite, #F800F8 and black quarters), tinted */
++const drawMissing = (context: CanvasRenderingContext2D, x: number, y: number, color: number) => {
++  const red = Math.round(0xF8 * ((color >> 16) & 0xFF) / 255)
++  const blue = Math.round(0xF8 * (color & 0xFF) / 255)
++  const half = Math.ceil(DOT_SIZE / 2)
++  context.fillStyle = '#000'
++  context.fillRect(x, y, DOT_SIZE, DOT_SIZE)
++  context.fillStyle = `rgb(${red}, 0, ${blue})`
++  context.fillRect(x + half, y, DOT_SIZE - half, half)
++  context.fillRect(x, y + half, half, DOT_SIZE - half)
++}
++
++/** The camera's look direction for the game's yaw and pitch (degrees) */
++const lookVector = (yaw: number, pitch: number) => ({
++  x: -Math.cos(pitch / RAD) * Math.sin(yaw / RAD),
++  y: -Math.sin(pitch / RAD),
++  z: Math.cos(pitch / RAD) * Math.cos(yaw / RAD),
++})
++
++/** Camera.setup's third-person distance: 4 blocks, short of a block in the way (getMaxZoom) */
++const THIRD_PERSON_DISTANCE = 4
++const thirdPersonDistance = (eye: { x: number, y: number, z: number }, back: { x: number, y: number, z: number }) => {
++  try {
++    const world = bot.world as unknown as { raycast?: (from: Vec3, direction: Vec3, range: number) => { intersect?: Vec3 } | null }
++    const hit = world?.raycast?.(new Vec3(eye.x, eye.y, eye.z), new Vec3(back.x, back.y, back.z), THIRD_PERSON_DISTANCE)
++    if (hit?.intersect) return Math.min(hit.intersect.distanceTo(new Vec3(eye.x, eye.y, eye.z)), THIRD_PERSON_DISTANCE)
++  } catch {}
++  return THIRD_PERSON_DISTANCE
++}
++
++/** The game's camera now: at the eyes, or behind (in front of) the player in third person; mineflayer's angles turned into the game's */
++const currentCamera = (): WaypointCamera | undefined => {
++  const entity = bot?.entity
++  if (!entity?.position) return
++  const { reactive } = appViewer.playerState
++  const eye = { x: entity.position.x, y: entity.position.y + (reactive.eyeHeight || 1.62), z: entity.position.z }
++  let yaw = 180 - entity.yaw * RAD
++  let pitch = -entity.pitch * RAD
++  const fov = (options.fov || 70) * (reactive.fovMultiplier || 1)
++  const { perspective } = reactive
++  if (perspective !== 'third_person_back' && perspective !== 'third_person_front') return { ...eye, yaw, pitch, fov }
++  if (perspective === 'third_person_front') {
++    yaw += 180
++    pitch = -pitch
++  }
++  const look = lookVector(yaw, pitch)
++  const back = { x: -look.x, y: -look.y, z: -look.z }
++  const distance = thirdPersonDistance(eye, back)
++  return { x: eye.x + back.x * distance, y: eye.y + back.y * distance, z: eye.z + back.z * distance, yaw, pitch, fov }
++}
++
++/** Pose → the player's eye height (Avatar's dimensions): fall flying, swimming, riptide 0.4, sleeping 0.2, crouching 1.27 */
++const PLAYER_EYES: Record<number, number> = { 1: 0.4, 2: 0.2, 3: 0.4, 4: 0.4, 5: 1.27 }
++const entityEyeHeight = (entity: { name?: string, type?: string, height?: number, metadata?: unknown[] }) => {
++  if (entity.type === 'player' || entity.name === 'player') {
++    const poseIndex = bot.registry.entitiesByName.player?.metadataKeys?.indexOf('pose') ?? -1
++    const pose = poseIndex >= 0 ? Number(entity.metadata?.[poseIndex] ?? 0) : 0
++    return PLAYER_EYES[pose] ?? 1.62
++  }
++  // (EntityDimensions: 85 % of the height by default)
++  return (entity.height ?? 0) * 0.85
++}
++
++/** The loaded entities of the waypoints' UUIDs (Level.getEntity), the players first */
++const entitiesByUuid = (waypoints: TrackedWaypoint[]) => {
++  const wanted = new Set(waypoints.filter(w => w.type === 'vec3i' && w.uuid).map(w => w.uuid!))
++  const found = new Map<string, { position: Vec3, eyeHeight: number }>()
++  if (!wanted.size) return found
++  const take = (entity: any, uuidKnown?: string) => {
++    const uuid = String(entity?.uuid ?? uuidKnown ?? '').toLowerCase()
++    if (uuid && wanted.has(uuid) && entity.position && !found.has(uuid)) found.set(uuid, { position: entity.position, eyeHeight: entityEyeHeight(entity) })
++  }
++  for (const player of Object.values(bot.players ?? {})) if (player.entity) take(player.entity, player.uuid)
++  if (found.size < wanted.size) for (const entity of Object.values(bot.entities ?? {})) take(entity)
++  return found
++}
++
++type Dot = { sprite: string | undefined, color: number, x: number, arrow: 'up' | 'down' | undefined }
++
++/** LocatorBar.extractRenderState: the dots to draw, farthest first */
++const dotsNow = (): Dot[] | undefined => {
++  const camera = currentCamera()
++  if (!camera) return
++  const entity = bot.entity.position
++  const ownUuid = String(bot.entity.uuid ?? bot.player?.uuid ?? '').toLowerCase()
++  const waypoints = [...trackedWaypoints.values()].filter(w => w.uuid === undefined || w.uuid !== ownUuid)
++  const entities = entitiesByUuid(waypoints)
++  return waypoints
++    .map(waypoint => ({ waypoint, distanceSquared: waypointDistanceSquared(waypoint, entity) }))
++    .sort((a, b) => b.distanceSquared - a.distanceSquared)
++    .flatMap(({ waypoint, distanceSquared }) => {
++      const position = waypoint.type === 'vec3i' ? waypointPosition(waypoint, waypoint.uuid ? entities.get(waypoint.uuid) : undefined) : undefined
++      const yaw = waypointYaw(waypoint, camera, position)
++      if (!isOnBar(yaw)) return []
++      const pitch = waypointPitchDirection(waypoint, camera, position)
++      return [{
++        sprite: waypointSprite(waypoint.style, distanceSquared),
++        color: waypointColor(waypoint),
++        x: DOT_LEFT + dotOffset(yaw),
++        arrow: pitch === 'none' ? undefined : pitch,
++      }]
++    })
++}
++
++/** The arrows' animation (their .mcmeta): the first frame 10 ticks, the second 4 */
++const arrowFrame = () => (Math.floor(performance.now() / 50) % 14 < 10 ? 0 : 1)
++
++/** The background, nine-sliced (its .mcmeta: 12×5, borders 5 left and right, 1 top and bottom), the middle tiled */
++const drawBackground = (context: CanvasRenderingContext2D, image: HTMLImageElement) => {
++  context.clearRect(0, 0, WIDTH, 5)
++  const { naturalWidth: w, naturalHeight: h } = image
++  const border = Math.min(5, Math.floor(w / 2))
++  const middle = w - border * 2
++  context.drawImage(image, 0, 0, border, h, 0, 0, border, 5)
++  context.drawImage(image, w - border, 0, border, h, WIDTH - border, 0, border, 5)
++  if (middle <= 0) return
++  for (let x = border; x < WIDTH - border; x += middle) {
++    const width = Math.min(middle, WIDTH - border - x)
++    context.drawImage(image, border, 0, width, h, x, 0, width, 5)
++  }
++}
++
++const canvasStyle = { position: 'absolute', left: 0, imageRendering: 'pixelated', pointerEvents: 'none' } as const
++
++export default ({ level, showLevel }: { level: number, showLevel: boolean }) => {
++  const backgroundRef = useRef<HTMLCanvasElement>(null)
++  const dotsRef = useRef<HTMLCanvasElement>(null)
++
++  useEffect(() => {
++    let backgroundDrawn = ''
++    let dotsDrawn = ''
++    const frame = () => {
++      const backgroundCanvas = backgroundRef.current
++      const dotsCanvas = dotsRef.current
++      if (!backgroundCanvas || !dotsCanvas || !bot?.entity) return
++      const background = loadedSprite('locator_bar_background')
++      if (background && background.src !== backgroundDrawn) {
++        drawBackground(backgroundCanvas.getContext('2d')!, background)
++        backgroundDrawn = background.src
++      }
++      const dots = dotsNow() ?? []
++      const arrows = { up: loadedSprite('locator_bar_arrow_up'), down: loadedSprite('locator_bar_arrow_down') }
++      const animated = dots.some(dot => dot.arrow)
++      const dotImages = dots.map(dot => (dot.sprite ? loadedSprite(`locator_bar_dot/${dot.sprite}`) : undefined))
++      // (drawn again only when something changes: a dot moves, a sprite loads, the arrows' frame turns)
++      const signature = JSON.stringify([dots, dotImages.map(image => image?.src.length), animated && arrowFrame(), !!arrows.up, !!arrows.down])
++      if (signature === dotsDrawn) return
++      dotsDrawn = signature
++      const context = dotsCanvas.getContext('2d')!
++      context.clearRect(0, 0, WIDTH, HEIGHT)
++      const frameY = arrowFrame() * 5
++      for (const [i, dot] of dots.entries()) {
++        const image = dotImages[i]
++        if (image) context.drawImage(tintedSprite(image, dot.color), dot.x, DOT_TOP, DOT_SIZE, DOT_SIZE)
++        else if (!dot.sprite) drawMissing(context, dot.x, DOT_TOP, dot.color)
++        const arrow = dot.arrow && arrows[dot.arrow]
++        if (arrow) {
++          const frames = Math.max(1, Math.floor(arrow.naturalHeight / 5))
++          context.drawImage(arrow, 0, Math.min(frameY, (frames - 1) * 5), 7, 5, dot.x + 1, dot.arrow === 'down' ? ABOVE + 6 : ABOVE - 6, 7, 5)
++        }
++      }
++    }
++    beforeRenderFrame.push(frame)
++    return () => {
++      const index = beforeRenderFrame.indexOf(frame)
++      if (index !== -1) beforeRenderFrame.splice(index, 1)
++    }
++  }, [])
++
++  return (
++    <SharedHudVars>
++      <div id="locator-bar" className={styles['xp-bar-bg']} style={{ backgroundImage: 'none' }}>
++        <canvas ref={backgroundRef} width={WIDTH} height={5} style={{ ...canvasStyle, top: 0, width: WIDTH, height: 5 }} />
++        <span className={styles['xp-label']} style={{ display: showLevel && level > 0 ? 'block' : 'none' }}>{level}</span>
++        <canvas ref={dotsRef} width={WIDTH} height={HEIGHT} style={{ ...canvasStyle, top: -ABOVE, width: WIDTH, height: HEIGHT, zIndex: 11 }} />
++      </div>
++    </SharedHudVars>
++  )
++}
+diff --git a/src/react/XPBar.module.css b/src/react/XPBar.module.css
+index 66a468c..cc7e786 100644
+--- a/src/react/XPBar.module.css
++++ b/src/react/XPBar.module.css
+@@ -27,7 +27,8 @@
+   transform: translate(-50%);
+   font-size: 10px;
+   font-family: minecraft, mojangles, monospace;
+-  color: rgb(30, 250, 30);
++  /* (Orthros: ContextualBar.extractExperienceLevel's 0x80FF20, outlined in black) */
++  color: #80ff20;
+   text-shadow: 0px -1px #000, 0px 1px #000, 1px 0px #000, -1px 0px #000;
+   z-index: 10;
+ }
+diff --git a/src/react/XPBar.tsx b/src/react/XPBar.tsx
+index 0727879..87f0b30 100644
+--- a/src/react/XPBar.tsx
++++ b/src/react/XPBar.tsx
+@@ -8,7 +8,8 @@ export default ({ progress, level, gamemode }: { progress: number; level: number
+       className={styles['xp-bar-bg']}
+       style={{ display: gamemode === 'creative' || gamemode === 'spectator' ? 'none' : 'block' }}
+     >
+-      <div className={styles['xp-bar']} style={{ width: `${182 * progress}px` }} />
++      {/* (Orthros: ExperienceBar, (int)(progress × 183) pixels) */}
++      <div className={styles['xp-bar']} style={{ width: `${Math.min(Math.trunc(progress * 183), 182)}px` }} />
+       <span className={styles['xp-label']} style={{ display: level > 0 ? 'block' : 'none' }}>{level}</span>
+     </div>
+   </SharedHudVars>
+diff --git a/src/react/XPBarProvider.tsx b/src/react/XPBarProvider.tsx
+index cbeed84..1c52b46 100644
+--- a/src/react/XPBarProvider.tsx
++++ b/src/react/XPBarProvider.tsx
+@@ -1,7 +1,11 @@
+-import { useState, useMemo } from 'react'
++import { useState, useMemo, useEffect } from 'react'
+ import { GameMode } from 'mineflayer'
++import { useSnapshot } from 'valtio'
++import { locatorBarState, nextContextualInfo } from '../locatorBar'
++import { options } from '../optionsStorage'
+ import XPBar from './XPBar'
+ import JumpBar, { useJumpBar } from './JumpBar'
++import LocatorBar from './LocatorBar'
+ 
+ 
+ export default () => {
+@@ -23,8 +27,30 @@ export default () => {
+     })
+   }, [])
+ 
+-  // (Orthros: riding a mount that can jump, its jump bar instead, the level still shown where it counts)
++  // (Orthros) the game's contextual bar (Hud.nextContextualInfoState, locatorBar.ts): the jump bar of a mount that can
++  // jump, the experience bar or the locator bar; the level over it in survival and adventure
+   const jumpBar = useJumpBar()
+-  if (jumpBar) return <JumpBar {...jumpBar} level={level} showLevel={gamemode === 'survival' || gamemode === 'adventure'} />
+-  return <XPBar progress={progress} level={level} gamemode={gamemode} />
++  const { waypointCount, experienceShownUntil } = useSnapshot(locatorBarState)
++  const { disabledUiParts } = useSnapshot(options)
++  // (drawn again when the experience bar's 100 ticks are over)
++  const [now, setNow] = useState(() => performance.now())
++  useEffect(() => {
++    setNow(performance.now())
++    const left = experienceShownUntil - performance.now()
++    if (left <= 0) return
++    const timer = setTimeout(() => setNow(performance.now()), left + 1)
++    return () => clearTimeout(timer)
++  }, [experienceShownUntil])
++  const hasExperience = gamemode === 'survival' || gamemode === 'adventure'
++  const bar = nextContextualInfo({
++    hasWaypoints: waypointCount > 0 && !disabledUiParts.includes('locator-bar'),
++    jumpable: !!jumpBar,
++    prioritizeJump: !!jumpBar && (jumpBar.scale > 0 || jumpBar.cooldown),
++    hasExperience,
++    prioritizeExperience: experienceShownUntil > now,
++  })
++  if (bar === 'jumpable_vehicle' && jumpBar) return <JumpBar {...jumpBar} level={level} showLevel={hasExperience} />
++  if (bar === 'locator') return <LocatorBar level={level} showLevel={hasExperience} />
++  if (bar === 'experience') return <XPBar progress={progress} level={level} gamemode={gamemode} />
++  return null
+ }
+diff --git a/src/resourcesSource.ts b/src/resourcesSource.ts
+index 063c0c8..7adbc8e 100644
+--- a/src/resourcesSource.ts
++++ b/src/resourcesSource.ts
+@@ -1,5 +1,13 @@
+ import { HUD_SPRITES, hudSpriteVar } from './react/hudBarsLayout'
+ 
++/** (Orthros) The locator bar's sprites (react/LocatorBar.tsx), gui/sprites/hud paths without .png */
++export const LOCATOR_BAR_SPRITES: readonly string[] = [
++  'locator_bar_background', 'locator_bar_arrow_up', 'locator_bar_arrow_down',
++  ...['bowtie', 'default_0', 'default_1', 'default_2', 'default_3'].map(dot => `locator_bar_dot/${dot}`),
++]
++/** A gui/sprites/hud sprite's key in generated/resources.ts */
++export const hudSpriteResourceName = (sprite: string) => `hud_${sprite.replace('/', '_')}`
++
+ export const appReplacableResources: Array<{
+   path: string
+   name?: string
+@@ -29,4 +37,10 @@ export const appReplacableResources: Array<{
+     path: `../node_modules/mc-assets/dist/other-textures/latest/gui/sprites/hud/${sprite}.png`,
+     cssVar: hudSpriteVar(sprite),
+   })),
++  // the locator bar's: drawn from their content (a resource pack's replaces it, as for the ones with a CSS variable)
++  ...LOCATOR_BAR_SPRITES.map(sprite => ({
++    path: `../node_modules/mc-assets/dist/other-textures/latest/gui/sprites/hud/${sprite}.png`,
++    name: hudSpriteResourceName(sprite),
++    cssVar: hudSpriteVar(sprite),
++  })),
+ ]

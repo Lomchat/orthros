@@ -1,0 +1,2778 @@
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index dbd2f4e..8a9c14e 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1,5 +1,5 @@
+ diff --git a/index.d.ts b/index.d.ts
+-index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..66dc6347ebebf01ad196a91122bca34a0b8ac21f 100644
++index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..c94acd68bb4876a9fb50f344a9b7708331dad33f 100644
+ --- a/index.d.ts
+ +++ b/index.d.ts
+ @@ -87,6 +87,8 @@ export interface BotEvents {
+@@ -34,7 +34,13 @@ index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..66dc6347ebebf01ad196a91122bca34a
+    placeBlock: (referenceBlock: Block, faceVector: Vec3) => Promise<void>
+  
+    placeEntity: (referenceBlock: Block, faceVector: Vec3) => Promise<Entity>
+-@@ -483,6 +494,8 @@ export interface Bot extends TypedEmitter<BotEvents> {
++@@ -480,9 +491,14 @@ export interface Bot extends TypedEmitter<BotEvents> {
++ 
++   acceptResourcePack: () => void
++ 
+++  /** the application answers every server resource pack itself (no automatic acceptance in the configuration phase) */
+++  manualResourcePackReplies?: boolean
+++
+    denyResourcePack: () => void
+  
+    respawn: () => void
+@@ -43,7 +49,7 @@ index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..66dc6347ebebf01ad196a91122bca34a
+  }
+  
+  export interface simpleClick {
+-@@ -508,6 +521,8 @@ export interface GameState {
++@@ -508,6 +524,8 @@ export interface GameState {
+    difficulty: Difficulty
+    maxPlayers: number
+    serverBrand: string
+@@ -1709,6 +1715,34 @@ index 09cb64b8d3a413c0bbe6fbe53d193ed6075106e7..7a758ed0d9e92316b8bfb92896a29f10
+    bot._client.on('game_state_change', (packet) => {
+      const reason = states[packet.reason] ?? packet.reason
+      if (reason === 'start_raining') {
++diff --git a/lib/plugins/resource_pack.js b/lib/plugins/resource_pack.js
++index 4c917c5749dba9ae4650224ef82b0ec0b0483af7..594a73f6f88ecf2930ec191d6de3a90147c168ca 100644
++--- a/lib/plugins/resource_pack.js
+++++ b/lib/plugins/resource_pack.js
++@@ -18,8 +18,9 @@ function inject (bot) {
++ 
++     bot.emit('resourcePack', data.url, data.uuid)
++     // The server holds the configuration phase (e.g. a Velocity server transfer)
++-    // open until the pack is answered, so accept it there to let it complete
++-    if (bot._client.state === 'configuration') acceptResourcePack()
+++    // open until the pack is answered, so accept it there to let it complete —
+++    // unless the application answers each pack itself (bot.manualResourcePackReplies)
+++    if (bot._client.state === 'configuration' && !bot.manualResourcePackReplies) acceptResourcePack()
++   })
++ 
++   bot._client.on('remove_resource_pack', (data) => { // Doesn't emit  anything because it is removing rather than adding
++@@ -45,8 +46,9 @@ function inject (bot) {
++       latestHash = data.hash
++     }
++     // Accept during the configuration phase (e.g. a Velocity server transfer),
++-    // which the server holds open until the pack is answered
++-    if (bot._client.state === 'configuration') acceptResourcePack()
+++    // which the server holds open until the pack is answered — unless the
+++    // application answers each pack itself (bot.manualResourcePackReplies)
+++    if (bot._client.state === 'configuration' && !bot.manualResourcePackReplies) acceptResourcePack()
++   })
++ 
++   function acceptResourcePack () {
+ diff --git a/lib/plugins/team.js b/lib/plugins/team.js
+ index 57872d758da5084fdaca25a1a5146d8ce79df007..6b8b132087c49af1d03c4c9cfd71cd58f5198272 100644
+ --- a/lib/plugins/team.js
+@@ -1747,6 +1781,30 @@ index 57872d758da5084fdaca25a1a5146d8ce79df007..6b8b132087c49af1d03c4c9cfd71cd58
+            packet.nameTagVisibility,
+            packet.collisionRule,
+            packet.formatting,
++diff --git a/lib/plugins/velocity.js b/lib/plugins/velocity.js
++index 762d7d0a0f2c9e9261031b87638ee91a878cdb9c..22ffcc405327d02e6484fc66c21509a3c0e05c05 100644
++--- a/lib/plugins/velocity.js
+++++ b/lib/plugins/velocity.js
++@@ -92,8 +92,9 @@ function inject (bot) {
++   // waits for SUCCESSFULLY_LOADED before sending finish_configuration.
++ 
++   // Handle add_resource_pack (1.20.3+)
+++  // (not when the application answers each pack itself: bot.manualResourcePackReplies)
++   bot._client.prependListener('add_resource_pack', (data) => {
++-    if (!bot.inConfigurationPhase) return
+++    if (!bot.inConfigurationPhase || bot.manualResourcePackReplies) return
++ 
++     bot._client.write('resource_pack_receive', {
++       uuid: data.uuid,
++@@ -108,7 +109,7 @@ function inject (bot) {
++ 
++   // Handle resource_pack_send (older versions with UUID support)
++   bot._client.prependListener('resource_pack_send', (data) => {
++-    if (!bot.inConfigurationPhase) return
+++    if (!bot.inConfigurationPhase || bot.manualResourcePackReplies) return
++     if (!data.uuid) return
++ 
++     const UUID = require('uuid-1345')
+ diff --git a/lib/version.js b/lib/version.js
+ index 7cfaa698f8a54284fea833dec5f8c7e5df6ae9c6..f4054dd0674465e563706c14cbf0a481b1731b2c 100644
+ --- a/lib/version.js
+diff --git a/src/browserfs.ts b/src/browserfs.ts
+index 3bde2cd..4c13cde 100644
+--- a/src/browserfs.ts
++++ b/src/browserfs.ts
+@@ -20,6 +20,7 @@ import { showNotification } from './react/NotificationProvider'
+ import { showOptionsModal } from './react/SelectOption'
+ import { resetAppStorage } from './react/appStorageProvider'
+ import { ConnectOptions } from './connect'
++import { isStackPath, stackFsCall } from './resourcePackStack'
+ // Google Drive world provider: DISABLED (commented out). Nobody uses it; it was a custom BrowserFS-only backend (google-drive-browserfs) and is NOT migrated to ZenFS (issue #113).
+ // const { GoogleDriveFileSystem } = require('google-drive-browserfs/src/backends/GoogleDrive')
+ 
+@@ -31,8 +32,8 @@ const defaultMountablePoints = {
+ const fallbackMountablePoints = {
+   '/temp': { fs: 'InMemory' }
+ }
+-// paths served by ZenFS (the newer fs, issue #113) instead of BrowserFS. /resourcepack is a read-only mount of the server resource pack zip (see mountServerResourcePack),
+-// so the pack is never copied file by file
++// paths served by ZenFS (the newer fs, issue #113) instead of BrowserFS. /resourcepack/<n> are read-only mounts of resource pack zips (see mountResourcePackZip): a
++// server's packs, the player's packs kept as zips — never copied file by file
+ const newFsMounts = [
+   '/resourcepack'
+ ]
+@@ -71,6 +72,8 @@ fs.promises = new Proxy(Object.fromEntries(['readFile', 'writeFile', 'stat', 'mk
+     return (...args) => {
+       // browser fs bug: if path doesn't start with / dirname will return . which would cause infinite loop, so we need to normalize paths
+       if (typeof args[0] === 'string' && !args[0].startsWith('/')) args[0] = '/' + args[0]
++      // (Orthros: the resource packs in use, as one folder — resourcePackStack.ts)
++      if (isStackPath(args[0])) return stackFsCall(p, args)
+       const toRemap = Object.entries(forceRedirectPaths).find(([from]) => args[0].startsWith(from))
+       if (toRemap) {
+         args[0] = args[0].replace(toRemap[0], toRemap[1])
+@@ -352,17 +355,15 @@ export const mountWorldZip = async (file: File | ArrayBuffer, name = file['name'
+   })
+ }
+ 
+-export const tryToDetectResourcePack = async () => {
+-  const askInstall = async () => {
+-    // todo investigate browserfs read errors
+-    showNotification('Resource pack detected', 'Install resource packs from Options > Resource Packs for now.')
+-    // if (confirm('Resource pack detected, do you want to install it?')) {
+-    //   await installTexturePackFromHandle()
+-    // }
+-  }
+-
++/** a zip opened as a world that is a resource pack (pack.mcmeta at its root): offered as one, on the game's pack screen */
++export const tryToDetectResourcePack = async (file?: File | ArrayBuffer, name = file?.['name'] ?? 'pack.zip') => {
+   if (fs.existsSync('/world/pack.mcmeta')) {
+-    await askInstall()
++    if (file) {
++      const { offerPackFiles } = await import('./react/ResourcePacksScreen')
++      offerPackFiles([{ name, data: async () => (file instanceof File ? file.arrayBuffer() : file) }])
++    } else {
++      showNotification('Resource pack detected', 'Add it from Options > Resource Packs.')
++    }
+     return true
+   }
+   // const jszip = new JSZip()
+@@ -566,19 +567,21 @@ export const openWorldFromHttpDir = async (fileDescriptorUrls: string[]/*  | und
+   await loadSave()
+ }
+ 
+-/** Mounts a resource pack zip read-only at /resourcepack (ZenFS), replacing the previous one. Nothing is extracted or copied. */
+-export const mountServerResourcePack = async (file: ArrayBuffer) => {
+-  unmountServerResourcePack()
++let packMounts = 0
++/** Mounts a resource pack zip read-only (ZenFS) at a folder of its own, /resourcepack/<n>, and returns it. Nothing is extracted or copied. */
++export const mountResourcePackZip = async (file: ArrayBuffer) => {
++  const mountPoint = `/resourcepack/${++packMounts}`
+   await configure({
+     mounts: {
+-      '/resourcepack': { backend: Zip, data: file },
++      [mountPoint]: { backend: Zip, data: file },
+     },
+   })
++  return mountPoint
+ }
+ 
+-export const unmountServerResourcePack = () => {
++export const unmountResourcePackZip = (mountPoint: string) => {
+   try {
+-    umount('/resourcepack')
++    umount(mountPoint)
+   } catch {
+     // not mounted
+   }
+@@ -606,7 +609,7 @@ const openWorldZipInner = async (file: File | ArrayBuffer, name = file['name'],
+     }
+ 
+     if (availableWorlds.length === 0) {
+-      if (await tryToDetectResourcePack()) return
++      if (await tryToDetectResourcePack(file, name)) return
+       showNotification('No Minecraft world in the zip', 'It should contain a world folder with level.dat.', true)
+       return
+     }
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index cc198d4..219ef75 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -161,6 +161,8 @@ export const defaultOptions = {
+   /** keeping the frame for screenshots (F2) costs GPU work; iPhones and iPads skip it by default (Render > Advanced: Screenshot Buffer) */
+   preserveDrawingBuffer: !isIosDevice,
+   enabledResourcepack: null as string | null,
++  /** (Orthros) the player's selected resource packs, as the game's options.txt resourcePacks: `file/<name>`, the lowest first (resourcePack.ts) */
++  resourcePacks: [] as string[],
+   useVersionsTextures: 'latest',
+   serverResourcePacks: 'prompt' as 'prompt' | 'always' | 'never',
+   displayRecordButton: true,
+diff --git a/src/downloadAndOpenFile.ts b/src/downloadAndOpenFile.ts
+index 63e69d1..2db7e52 100644
+--- a/src/downloadAndOpenFile.ts
++++ b/src/downloadAndOpenFile.ts
+@@ -1,6 +1,6 @@
+ import prettyBytes from 'pretty-bytes'
+ import { openWorldFromHttpDir, openWorldZip } from './browserfs'
+-import { getResourcePackNames, installResourcepackPack, resourcePackState, updateTexturePackInstalledState } from './resourcePack'
++import { installResourcepackPack } from './resourcePack'
+ import { setLoadingScreenStatus } from './appStatus'
+ import { appQueryParams, appQueryParamsArray } from './appParams'
+ import { VALID_REPLAY_EXTENSIONS, openFile } from './packetsReplay/replayPackets'
+@@ -96,13 +96,7 @@ export const downloadAndOpenMapFromUrl = async (mapUrl: string | undefined, text
+   if (texturepackUrl) mapUrl = texturepackUrl
+   if (!mapUrl) return false
+ 
+-  if (texturepackUrl && !temporaryPack) {
+-    await updateTexturePackInstalledState()
+-    if (resourcePackState.resourcePackInstalled) {
+-      const choice = await showOptionsModal(`This resource pack will REPLACE the current one: ${await getResourcePackNames()[0]}`, ['Replace'])
+-      if (!choice) return
+-    }
+-  }
++  // (a link's pack is added to the player's, on top of the ones selected: resourcePack.ts — packs stack, as the game's)
+   const name = mapUrl.slice(mapUrl.lastIndexOf('/') + 1).slice(-25)
+   const downloadThing = texturepackUrl ? 'texturepack' : 'world'
+   setLoadingScreenStatus(`Downloading ${downloadThing} ${name}...`)
+diff --git a/src/dragndrop.ts b/src/dragndrop.ts
+index fab7c6d..e71ee72 100644
+--- a/src/dragndrop.ts
++++ b/src/dragndrop.ts
+@@ -8,6 +8,8 @@ import { isGameActive } from './globalState'
+ import { showNotification } from './react/NotificationProvider'
+ import { openFile, VALID_REPLAY_EXTENSIONS } from './packetsReplay/replayPackets'
+ import { openDroppedWorld } from './worldDrop/droppedWorld'
++import { packFilesFromDrop } from './resourcePack'
++import { offerPackFiles, resourcePacksDrop } from './react/ResourcePacksScreen'
+ 
+ const parseNbt = promisify(nbt.parse)
+ const simplifyNbt = nbt.simplify
+@@ -50,6 +52,11 @@ for (const event of ['drag', 'dragstart', 'dragend', 'dragover', 'dragenter', 'd
+ }
+ window.addEventListener('drop', async e => {
+   if (!e.dataTransfer?.files.length) return
++  // (Orthros: on the resource packs screen, whatever is dropped is offered as packs — PackSelectionScreen.onFilesDrop)
++  if (resourcePacksDrop.handle) {
++    offerPackFiles(await packFilesFromDrop(e.dataTransfer))
++    return
++  }
+   const { items } = e.dataTransfer
+   const item = items[0]
+   if (item.getAsFileSystemHandle) {
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index ce3bb9b..62fc14f 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -11,14 +11,11 @@ import {
+ import { gameAdditionalState, miscUiState, showModal } from './globalState'
+ import { AppOptions, options } from './optionsStorage'
+ import { showResetSettingsModal } from './react/AllSettingsEditor'
+-import { setLoadingScreenStatus } from './appStatus'
+-import { openFilePicker } from './browserfs'
+-import { completeResourcepackPackInstall, getResourcePackNames, resourcepackReload, resourcePackState, uninstallResourcePack } from './resourcePack'
+-import { showOptionsModal } from './react/SelectOption'
++import { resourcePackState, selectedLocalPacks } from './resourcePack'
++import { openResourcePacksScreen } from './react/ResourcePacksScreen'
+ import { ClientMod, getAllMods, modsUpdateStatus } from './clientMods'
+ import supportedVersions from './supportedVersions.mjs'
+ import { getVersionAutoSelect } from './connect'
+-import { createNotificationProgressReporter } from './core/progressReporter'
+ import { exportData, importData } from './core/importExport'
+ import { ActionRow, ChoicePicker, OptionRow, Segmented, SettingRow, SettingsViewContext, Switch } from './react/settings/SettingsControls'
+ import { gameLanguageName, gameText } from './gameLanguage'
+@@ -110,51 +107,17 @@ const RenderDistanceRow = () => {
+   return <OptionRow item={{ option: 'renderDistance', text: 'Render Distance', tooltip: 'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.', unit: '', min: 2, max: sp ? 16 : 32 }} />
+ }
+ 
+-/** a resource pack installed (a .zip picked) when there is none, else the installed one turned on or off, or removed
+- * (this row's button, and the game's Options' Resource Packs...: react/OptionsScreens.tsx) */
+-export const manageResourcePacks = async () => {
+-  if (!resourcePackState.resourcePackInstalled) {
+-    openFilePicker('resourcepack')
+-    return
+-  }
+-  const names = Object.keys(await getResourcePackNames())
+-  const name = names[0]
+-  const choice = await showOptionsModal(`Resource Pack ${name}`, [options.enabledResourcepack ? 'Disable' : 'Enable', 'Uninstall'])
+-  if (!choice) return
+-  switch (choice) {
+-    case 'Disable': {
+-      options.enabledResourcepack = null
+-      await resourcepackReload()
+-      break
+-    }
+-    case 'Enable': {
+-      // installed packs live in the 'default' folder, `name` is only the display name
+-      options.enabledResourcepack = 'default'
+-      await completeResourcepackPackInstall(name, 'default', false, createNotificationProgressReporter())
+-      break
+-    }
+-    case 'Uninstall': {
+-      setLoadingScreenStatus('Uninstalling texturepack')
+-      try {
+-        await uninstallResourcePack()
+-      } finally {
+-        setLoadingScreenStatus(undefined)
+-      }
+-      break
+-    }
+-  }
+-}
+-
++// (Orthros) the game's "Resource Packs..." (OptionsScreen: the pack screen, PackSelectionScreen — react/ResourcePacksScreen.tsx;
++// the game's Options' Resource Packs... opens it too: react/OptionsScreens.tsx)
+ const ResourcePackRow = () => {
+-  const { resourcePackInstalled } = useSnapshot(resourcePackState)
++  const { revision } = useSnapshot(resourcePackState)
+   const { usingServerResourcePack } = useSnapshot(gameAdditionalState)
+-  const { enabledResourcepack } = useSnapshot(options)
+-  const status = usingServerResourcePack ? 'Server pack' : resourcePackInstalled ? (enabledResourcepack ? 'On' : 'Off') : 'None'
++  void revision
++  const count = selectedLocalPacks().length + (usingServerResourcePack ? 1 : 0)
+   return <ActionRow
+-    label={`Resource Pack: ${status}`}
+-    description='Install a .zip resource pack, or turn off / remove the installed one.'
+-    buttonLabel={resourcePackInstalled ? 'Manage...' : 'Install...'}
+-    onClick={manageResourcePacks}
++    label={`${gameText('options.resourcepack', 'Resource Packs...').replace(/\.\.\.$|…$/, '')}${count ? ` (${count})` : ''}`}
++    buttonLabel={gameText('options.resourcepack', 'Resource Packs...')}
++    onClick={openResourcePacksScreen}
+   />
+ }
+ 
+@@ -721,7 +684,6 @@ export const settingsTabs: SettingsTab[] = [
+     icon: 'code',
+     items: [
+       { section: 'Server Connection', anchor: 'advanced' },
+-      { option: 'serverResourcePacks', text: 'Server Resource Packs' },
+       { option: 'saveLoginPassword', text: 'Save Login Passwords', tooltip: 'Controls whether to save login passwords for servers in this browser memory.' },
+       custom('Default Version', () => <DefaultVersionRow />, 'version auto latest'),
+       {
+diff --git a/src/react/AddServerOrConnect.tsx b/src/react/AddServerOrConnect.tsx
+index ab29cb0..a037248 100644
+--- a/src/react/AddServerOrConnect.tsx
++++ b/src/react/AddServerOrConnect.tsx
+@@ -7,18 +7,16 @@
+ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+ import { appQueryParams } from '../appParams'
+ import { parseServerAddress } from '../parseServerAddress'
+-import { options } from '../optionsStorage'
+ import { gameText } from '../gameLanguage'
+ import { uiText, useUiLanguage } from '../uiLanguage'
++// (ServerData.ServerPackStatus: what the client does with a server's resource packs — serverResourcePacks.ts)
++import type { ServerPackStatus } from '../serverResourcePacks'
+ import Button from './Button'
+ import { ScreenDirtBg } from './Screen'
+ import { withInjectableUi } from './extendableSystem'
+ import { isReachableAddress } from './ServersList'
+ import styles from './serversList.module.css'
+ 
+-/** ServerData.ServerPackStatus: what the client does with a server's resource packs */
+-export type ServerPackStatus = 'enabled' | 'disabled' | 'prompt'
+-
+ export interface BaseServerInfo {
+   ip: string
+   name?: string
+@@ -27,19 +25,12 @@ export interface BaseServerInfo {
+   usernameOverride?: string
+   /** Username or always use new if true */
+   authenticatedAccountOverride?: string | true
+-  /** (Orthros) the server's resource packs as its Edit screen sets them; none: the Options' Server Resource Packs */
++  /** (Orthros) the server's resource packs as its Edit screen sets them, and as its pack question's answer saves them
++   * (the game's ServerData.ServerPackStatus); none: the one kept for its address, else the Options' older Server
++   * Resource Packs — serverResourcePacks.ts serverPackStatus, the one place that reads it */
+   resourcePackStatus?: ServerPackStatus
+ }
+ 
+-/**
+- * A server's resource packs policy, as the client's option `serverResourcePacks` names its values: the server's own
+- * (its Edit screen, the game's ServerData.ServerPackStatus) else the option.
+- */
+-export const resourcePackPolicyOf = (server: Pick<BaseServerInfo, 'resourcePackStatus'> | undefined): 'always' | 'never' | 'prompt' => {
+-  const status = server?.resourcePackStatus
+-  return status === 'enabled' ? 'always' : status === 'disabled' ? 'never' : status === 'prompt' ? 'prompt' : options.serverResourcePacks
+-}
+-
+ const LAST_ADDRESS_KEY = 'lastMpIp'
+ /** the address last typed in Direct Connection (the game's options lastMpIp) */
+ const lastDirectAddress = () => {
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 7503b1b..16d6bbc 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -25,7 +25,6 @@ import { maxGuiScale, useAppScale } from '../scaleInterface'
+ import { goFullscreen } from '../utils'
+ import { appViewer } from '../appViewer'
+ import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
+-import { manageResourcePacks } from '../optionsGuiScheme'
+ import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
+ import type { MessageFormatPart } from '../chatUtils'
+ import Button from './Button'
+@@ -35,6 +34,7 @@ import { TextHoverTooltip } from './TextHoverTooltip'
+ import { splitLines, textWidth } from './guiText'
+ import { GuiLine, NineSlice, tiled, useScreenSize } from './guiDraw'
+ import { MENU_SPRITES } from './guiSprites'
++import { openResourcePacksScreen } from './ResourcePacksScreen'
+ import './optionsScreens.css'
+ 
+ // ---------------------------------------------------------------- the pages
+@@ -727,7 +727,8 @@ const MainScreen = ({ width, height }: { width: number, height: number }) => {
+     action('language', () => text(['options.language', 'Language...']), () => { void chooseGameLanguage() }),
+     pageButton('chat', ['options.chat', 'Chat Settings...']),
+     // (the client's resource pack: installed, turned on or off, removed — optionsGuiScheme.tsx)
+-    action('resourcePacks', () => text(['options.resourcepack', 'Resource Packs...']), () => { void manageResourcePacks() }),
++    // (the game's pack screen, PackSelectionScreen: react/ResourcePacksScreen.tsx)
++    action('resourcePacks', () => text(['options.resourcepack', 'Resource Packs...']), openResourcePacksScreen),
+     pageButton('accessibility', ['options.accessibility', 'Accessibility Settings...']),
+     // (where the game has Telemetry Data...: this client's own settings)
+     action(CLIENT_SETTINGS_PAGE, () => translateUi(CLIENT_SETTINGS_BUTTON), () => openPage(CLIENT_SETTINGS_PAGE), {
+diff --git a/src/react/ResourcePacksScreen.css b/src/react/ResourcePacksScreen.css
+new file mode 100644
+index 0000000..1434dbf
+--- /dev/null
++++ b/src/react/ResourcePacksScreen.css
+@@ -0,0 +1,227 @@
++/* The game's resource packs screen and its questions (ResourcePacksScreen.tsx): vanilla's places and sizes, in the
++   interface's pixels (#ui-root is scaled). Class names mcrp-*. */
++.mcrp-root {
++  position: fixed;
++  inset: 0;
++  z-index: 13;
++  width: calc(100dvw / var(--guiScale, 1));
++  height: calc(100dvh / var(--guiScale, 1));
++  overflow: hidden;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  color: white;
++  image-rendering: pixelated;
++  user-select: none;
++}
++
++/* (the menus' ground under the screen's own parts: in its stacking order, first) */
++.mcrp-root > .backdrop,
++.mcrp-root > .dirt-bg {
++  z-index: 0;
++}
++
++.mcrp-text {
++  position: absolute;
++  white-space: pre;
++  line-height: 9px;
++  text-shadow: 1px 1px 0 #3f3f3f;
++}
++
++.mcrp-center {
++  transform: translateX(-50%);
++}
++
++.mcrp-gray {
++  color: #aaaaaa;
++  text-shadow: 1px 1px 0 #2a2a2a;
++}
++
++.mcrp-hint {
++  pointer-events: none;
++}
++
++/* the search box (EditBox: widget/text_field, highlighted when focused) */
++.mcrp-search {
++  position: absolute;
++  box-sizing: border-box;
++  margin: 0;
++  padding: 0 0 0 3px;
++  border-style: solid;
++  border-width: 1px;
++  border-image-slice: 1 fill;
++  background: none;
++  outline: none;
++  font: inherit;
++  color: white;
++  caret-color: white;
++  text-shadow: 1px 1px 0 #3f3f3f;
++}
++
++/* a list: its ground (menu_list_background, tiled), its separators, its rows scrolled */
++.mcrp-list-background {
++  position: absolute;
++  background-repeat: repeat;
++  background-size: 16px 16px;
++}
++
++.mcrp-separator {
++  position: absolute;
++  height: 2px;
++  background-repeat: repeat-x;
++  background-size: 32px 2px;
++}
++
++.mcrp-list {
++  position: absolute;
++  overflow-x: hidden;
++  overflow-y: auto;
++}
++
++/* (vanilla's scroll bar: 6 pixels at the list's right edge, its handle grey with a lighter top left) */
++.mcrp-list::-webkit-scrollbar {
++  width: 6px;
++}
++
++.mcrp-list::-webkit-scrollbar-track {
++  background: #000000;
++}
++
++.mcrp-list::-webkit-scrollbar-thumb {
++  background: #c0c0c0;
++  box-shadow: inset -1px -1px 0 #808080;
++}
++
++.mcrp-list-title {
++  left: 0;
++  width: 100%;
++  text-align: center;
++  font-weight: bold;
++  text-decoration: underline;
++  text-decoration-thickness: 1px;
++}
++
++/* a pack (TransferableSelectionList.PackEntry): a row of 36, its content 192 × 32 two pixels in */
++.mcrp-row {
++  position: absolute;
++  left: 2px;
++  width: 196px;
++  height: 36px;
++  box-sizing: border-box;
++}
++
++.mcrp-row.mcrp-chosen {
++  outline: 1px solid #808080;
++  outline-offset: -1px;
++  background: #000000;
++}
++
++.mcrp-incompatible {
++  position: absolute;
++  left: 1px;
++  top: 1px;
++  width: 194px;
++  height: 34px;
++  background: #770000;
++}
++
++.mcrp-icon {
++  position: absolute;
++  left: 2px;
++  top: 2px;
++  width: 32px;
++  height: 32px;
++}
++
++.mcrp-icon-hover {
++  background: rgba(144, 144, 144, 0.627);
++  cursor: pointer;
++}
++
++.mcrp-icon-hover img {
++  position: absolute;
++  inset: 0;
++  width: 32px;
++  height: 32px;
++  pointer-events: none;
++}
++
++.mcrp-name {
++  left: 36px;
++  top: 3px;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.mcrp-description {
++  left: 36px;
++  top: 14px;
++  max-height: 18px;
++  overflow: hidden;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  color: #808080;
++}
++
++/* (Orthros: a pack of the player's removed from the browser — widget/cross_button) */
++.mcrp-cross {
++  position: absolute;
++  right: 2px;
++  top: 2px;
++  width: 14px;
++  height: 14px;
++  padding: 0;
++  border: none;
++  background: var(--mcrp-sprite) 0 0 / 14px 14px;
++  cursor: pointer;
++}
++
++.mcrp-cross:hover,
++.mcrp-cross:focus-visible {
++  background-image: var(--mcrp-sprite-highlighted);
++}
++
++/* the game's question (ConfirmScreen): its title, its message, its buttons 16 lower, all centred */
++.mcrp-confirm {
++  position: absolute;
++  inset: 0;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++}
++
++.mcrp-confirm .mcrp-text {
++  position: relative;
++  text-align: center;
++}
++
++.mcrp-confirm-message {
++  max-width: calc(100% - 50px);
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++}
++
++.mcrp-confirm-buttons {
++  display: flex;
++  gap: 4px;
++  margin-top: 16px;
++}
++
++/* the game's system toast (SystemToast: toast/system, its title in yellow, its message in white) */
++.mcrp-toast {
++  position: relative;
++  width: 160px;
++  height: 32px;
++  box-sizing: border-box;
++  border-style: solid;
++  border-width: 4px;
++  border-image-slice: 4 fill;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  image-rendering: pixelated;
++}
++
++.mcrp-toast .mcrp-text {
++  text-shadow: none;
++}
+diff --git a/src/react/ResourcePacksScreen.tsx b/src/react/ResourcePacksScreen.tsx
+new file mode 100644
+index 0000000..94c4bdc
+--- /dev/null
++++ b/src/react/ResourcePacksScreen.tsx
+@@ -0,0 +1,489 @@
++// Orthros: the game's resource packs screen (26.3: PackSelectionScreen, TransferableSelectionList and its PackEntry,
++// PackSelectionModel, read in its classes), in its places and sizes, in the interface's pixels: the title, the drop hint
++// and the search box at the top (a 49-pixel header), the Available and Selected lists, 200 pixels wide on each side of
++// the middle, and Open Pack Folder and Done at the bottom (a 33-pixel footer). Each pack: its pack.png, its name and two
++// lines of its description; pointed at, the icon's arrows (select; unselect, move up, move down); a pack made for another
++// version on a dark red ground, asked about before it is selected. The game's own pack ("Default") stays at the bottom of
++// the Selected list and a server's packs at its top. Done — or Escape — applies the selection when it changed
++// (options.resourcePacks, resourcePack.ts). A browser has no packs folder to open: Open Pack Folder picks pack zips to
++// add, and files dropped on the screen are added after the game's question (pack.dropConfirm); a pack of the player's
++// can be removed from the browser (the cross on its row: Orthros' own, the game deletes files in its folder). Its texts
++// are the game's, in the player's language.
++import { useEffect, useMemo, useRef, useState } from 'react'
++import selectPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/select.png'
++import selectHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/select_highlighted.png'
++import unselectPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/unselect.png'
++import unselectHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/unselect_highlighted.png'
++import moveUpPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/move_up.png'
++import moveUpHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/move_up_highlighted.png'
++import moveDownPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/move_down.png'
++import moveDownHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/transferable_list/move_down_highlighted.png'
++import unknownPackPng from 'mc-assets/dist/other-textures/latest/misc/unknown_pack.png'
++import listBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
++import inworldListBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import headerSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import inworldHeaderSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
++import inworldFooterSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
++import crossPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/cross_button.png'
++import crossHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/cross_button_highlighted.png'
++import textFieldPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field.png'
++import textFieldHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png'
++import { useSnapshot } from 'valtio'
++import { activeModalStack, hideCurrentModal, miscUiState, showModal } from '../globalState'
++import { gameText } from '../gameLanguage'
++import { formatMessage } from '../chatUtils'
++import { getAppLanguage } from '../optionsStorage'
++import { createFullScreenProgressReporter } from '../core/progressReporter'
++import {
++  addLocalPackZip, deleteLocalPack, listLocalPacks, PackFile, PackInfo, selectedLocalPacks, serverPackInfos, setSelectedLocalPacks
++} from '../resourcePack'
++import MessageFormatted from './MessageFormatted'
++import Button from './Button'
++import { useIsModalActive } from './utilsApp'
++import { playButtonClick } from './clickSound'
++import './ResourcePacksScreen.css'
++
++export const RESOURCE_PACKS_MODAL = 'resource-packs'
++export const openResourcePacksScreen = () => showModal({ reactType: RESOURCE_PACKS_MODAL })
++
++const t = (key: string, english: string) => gameText(key, english)
++/** Java's String.format as the game's texts use it: %s in turn, %n$s by position, %% */
++const format = (template: string, ...args: Array<string | number>) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?([%s])/g, (_, index: string | undefined, kind: string) => (kind === '%' ? '%' : String(args[index ? Number(index) - 1 : next++] ?? '')))
++}
++
++// ---------------------------------------------------------------- Orthros' own texts (the game has none for these)
++const ORTHROS_TEXTS = {
++  en: { deleteTitle: 'Remove this resource pack from the browser?', delete: 'Remove' },
++  fr: { deleteTitle: 'Retirer ce pack de ressources du navigateur ?', delete: 'Retirer' },
++}
++const orthrosText = (key: keyof typeof ORTHROS_TEXTS.en) => (/^fr/i.test(getAppLanguage() ?? '') ? ORTHROS_TEXTS.fr : ORTHROS_TEXTS.en)[key]
++
++/** the game's own pack, at the bottom of the Selected list (BuiltInPackSource: required, fixed), its icon the jar's pack.png (the release's vanilla-assets/) */
++const vanillaPack = (): PackInfo => ({
++  id: 'vanilla',
++  kind: 'vanilla',
++  icon: 'vanilla-assets/pack.png',
++  title: t('resourcePack.vanilla.name', 'Default'),
++  description: t('resourcePack.vanilla.description', 'The default look and feel of Minecraft'),
++  compatibility: 'compatible',
++  fixed: true,
++})
++
++/** a pack's title as the list shows it (a server's: the game's name for them) */
++const titleOf = (pack: PackInfo) => (pack.kind === 'server' ? t('resourcePack.server.name', 'World Specific Resources') : pack.title)
++/** its description with its source (PackSource.decorate: built-in, server; the player's own undecorated) */
++const descriptionParts = (pack: PackInfo) => {
++  const description = formatMessage(typeof pack.description === 'string' ? { text: pack.description } : pack.description ?? '')
++  const source = pack.kind === 'vanilla' ? t('pack.source.builtin', 'built-in') : pack.kind === 'server' ? t('pack.source.server', 'server') : null
++  if (!source) return description
++  const [before = '', after = ''] = format(t('pack.nameAndSource', '%s (%s)'), '\u0000', source).split('\u0000')
++  // (decorated in gray as a whole: the description's own colours kept)
++  return [...formatMessage({ text: before }), ...description, ...formatMessage({ text: after })].map(part => ({ ...part, color: part.color ?? '#aaaaaa' }))
++}
++const COMPATIBILITY_TEXTS = {
++  old: ['pack.incompatible.old', '(Made for an older version of Minecraft)', 'pack.incompatible.confirm.old', 'This pack was made for an older version of Minecraft and may no longer work correctly.'],
++  new: ['pack.incompatible.new', '(Made for a newer version of Minecraft)', 'pack.incompatible.confirm.new', 'This pack was made for a newer version of Minecraft and may not work correctly.'],
++  unknown: ['pack.incompatible.unknown', '(Broken or incompatible)', 'pack.incompatible.confirm.unknown', 'This pack is broken or made for an unknown version of Minecraft and may not work correctly.'],
++} as const
++
++/** the game's question in the screen (ConfirmScreen): a title, a message, two buttons — Escape the second */
++export type Confirm = { title: string, message: React.ReactNode, yes: string, no?: string, onAnswer: (yes: boolean) => void, required?: boolean }
++
++/** ConfirmScreen's layout: title, message (at most the screen less 50 pixels wide), the buttons 16 pixels lower, centred */
++export const ConfirmView = ({ confirm, dirtOutsideWorld }: { confirm: Confirm, dirtOutsideWorld?: boolean }) => {
++  // (over the loading screen — a server's question while joining —: the menus' ground)
++  const { gameLoaded } = useSnapshot(miscUiState)
++  return <>
++    <div className={dirtOutsideWorld && !gameLoaded ? 'dirt-bg' : 'backdrop'} />
++    <div className='mcrp-confirm'>
++      <div className='mcrp-text mcrp-confirm-title'>{confirm.title}</div>
++      <div className='mcrp-text mcrp-confirm-message'>{confirm.message}</div>
++      <div className='mcrp-confirm-buttons'>
++        <Button style={{ width: 150 }} onClick={() => confirm.onAnswer(true)}>{confirm.yes}</Button>
++        {confirm.no && <Button style={{ width: 150 }} onClick={() => confirm.onAnswer(false)}>{confirm.no}</Button>}
++      </div>
++    </div>
++  </>
++}
++
++/** the pack files dropped on the screen, set while it is open (dragndrop.ts); the ones it is opened for */
++export const resourcePacksDrop = { handle: null as null | ((files: PackFile[]) => void), pending: null as null | PackFile[] }
++/** pack files offered (a drop): the screen's question about them, the screen opened for it when it is not */
++export const offerPackFiles = (files: PackFile[]) => {
++  if (!files.length) return
++  if (resourcePacksDrop.handle) {
++    resourcePacksDrop.handle(files)
++    return
++  }
++  resourcePacksDrop.pending = files
++  openResourcePacksScreen()
++}
++
++const Row = ({ pack, list, fixedAbove, fixedBelow, top, hovered, chosen, onHover, onChoose, onAction, onDelete, scrollbar }: {
++  pack: PackInfo, list: 'available' | 'selected', top: number, hovered: boolean, chosen: boolean,
++  /** the row above is the list's top or a pack that stays in place; the same below (PackSelectionModel.EntryBase.move) */
++  fixedAbove: boolean, fixedBelow: boolean,
++  onHover: (id: string | null) => void, onChoose: () => void, onAction: (action: 'select' | 'unselect' | 'up' | 'down') => void, onDelete?: () => void,
++  scrollbar: boolean
++}) => {
++  const [quarter, setQuarter] = useState<null | 'left' | 'top' | 'bottom' | 'icon'>(null)
++  const incompatible = pack.compatibility !== 'compatible'
++  const canSelect = list === 'available'
++  const canUnselect = list === 'selected' && !pack.fixed
++  const canMoveUp = list === 'selected' && !pack.fixed && !fixedAbove
++  const canMoveDown = list === 'selected' && !pack.fixed && !fixedBelow
++  const where = (e: React.MouseEvent) => {
++    const { offsetX: x, offsetY: y } = e.nativeEvent
++    if (x < 0 || y < 0 || x >= 32 || y >= 32) return null
++    if (list === 'available') return 'icon'
++    return x < 16 ? 'left' : y < 16 ? 'top' : 'bottom'
++  }
++  const name = hovered && incompatible ? t('pack.incompatible', 'Incompatible') : titleOf(pack)
++  const description = hovered && incompatible
++    ? formatMessage({ text: t(COMPATIBILITY_TEXTS[pack.compatibility][0], COMPATIBILITY_TEXTS[pack.compatibility][1]) })
++    : descriptionParts(pack)
++  const textWidth = 157 - (scrollbar ? 6 : 0)
++  return <div
++    className={`mcrp-row${chosen ? ' mcrp-chosen' : ''}`}
++    style={{ top }}
++    onPointerEnter={() => onHover(pack.id)}
++    onPointerLeave={() => onHover(null)}
++    onClick={onChoose}
++  >
++    {incompatible && <div className='mcrp-incompatible' />}
++    <img
++      className='mcrp-icon' src={pack.icon ?? unknownPackPng} alt='' draggable={false}
++      onError={(e) => {
++        if (e.currentTarget.src !== unknownPackPng) e.currentTarget.src = unknownPackPng
++      }}
++    />
++    {hovered && <div
++      className='mcrp-icon mcrp-icon-hover'
++      onMouseMove={(e) => setQuarter(where(e))}
++      onMouseLeave={() => setQuarter(null)}
++      onClick={(e) => {
++        const at = where(e)
++        if (!at) return
++        e.stopPropagation()
++        playButtonClick()
++        if (list === 'available') onAction('select')
++        else if (at === 'left' && canUnselect) onAction('unselect')
++        else if (at === 'top' && canMoveUp) onAction('up')
++        else if (at === 'bottom' && canMoveDown) onAction('down')
++      }}
++    >
++      {canSelect && <img src={quarter === 'icon' ? selectHighlightedPng : selectPng} alt='' draggable={false} />}
++      {canUnselect && <img src={quarter === 'left' ? unselectHighlightedPng : unselectPng} alt='' draggable={false} />}
++      {canMoveUp && <img src={quarter === 'top' ? moveUpHighlightedPng : moveUpPng} alt='' draggable={false} />}
++      {canMoveDown && <img src={quarter === 'bottom' ? moveDownHighlightedPng : moveDownPng} alt='' draggable={false} />}
++    </div>}
++    <div className='mcrp-text mcrp-name' style={{ width: textWidth }}><MessageFormatted parts={formatMessage({ text: name })} /></div>
++    {/* (gray where the description sets no colour: the game's -8355712) */}
++    <div className='mcrp-text mcrp-description' style={{ width: textWidth }}><MessageFormatted parts={description.map(part => ({ ...part, color: part.color ?? '#808080' }))} /></div>
++    {hovered && onDelete && <button
++      type='button'
++      className='mcrp-cross'
++      aria-label={orthrosText('delete')}
++      title={orthrosText('delete')}
++      style={{ '--mcrp-sprite': `url(${crossPng})`, '--mcrp-sprite-highlighted': `url(${crossHighlightedPng})` } as React.CSSProperties}
++      onClick={(e) => {
++        e.stopPropagation()
++        playButtonClick()
++        onDelete()
++      }}
++    />}
++  </div>
++}
++const PackList = ({ title, packs, list, x, y, height, inWorld, chosen, setChosen, onAction, onDelete }: {
++  title: string, packs: PackInfo[], list: 'available' | 'selected', x: number, y: number, height: number, inWorld: boolean,
++  chosen: string | null, setChosen: (id: string) => void, onAction: (pack: PackInfo, action: 'select' | 'unselect' | 'up' | 'down') => void,
++  onDelete: (pack: PackInfo) => void
++}) => {
++  const [hovered, setHovered] = useState<string | null>(null)
++  // (the list's header: its title, bold and underlined, a row of 13 pixels; then the packs' rows of 36)
++  const contentHeight = 4 + 13 + packs.length * 36
++  const scrollbar = contentHeight > height
++  return <>
++    <div className='mcrp-list-background' style={{ left: x, top: y, width: 200, height, backgroundImage: `url(${inWorld ? inworldListBackgroundPng : listBackgroundPng})` }} />
++    <div className='mcrp-separator' style={{ left: x, top: y - 2, width: 200, backgroundImage: `url(${inWorld ? inworldHeaderSeparatorPng : headerSeparatorPng})` }} />
++    <div className='mcrp-separator' style={{ left: x, top: y + height, width: 200, backgroundImage: `url(${inWorld ? inworldFooterSeparatorPng : footerSeparatorPng})` }} />
++    <div className='mcrp-list' style={{ left: x, top: y, width: 200, height }}>
++      <div style={{ position: 'relative', height: contentHeight }}>
++        <div className='mcrp-text mcrp-list-title' style={{ top: 4 + 2 }}>{title}</div>
++        {packs.map((pack, i) => {
++          return <Row
++            key={pack.id}
++            pack={pack}
++            list={list}
++            fixedAbove={i === 0 || !!packs[i - 1]?.fixed}
++            fixedBelow={i + 1 >= packs.length || !!packs[i + 1]?.fixed}
++            top={4 + 13 + i * 36}
++            hovered={hovered === pack.id}
++            chosen={chosen === pack.id}
++            onHover={setHovered}
++            onChoose={() => setChosen(pack.id)}
++            onAction={(action) => onAction(pack, action)}
++            onDelete={pack.kind === 'zip' || pack.kind === 'folder' ? () => onDelete(pack) : undefined}
++            scrollbar={scrollbar}
++          />
++        })}
++      </div>
++    </div>
++  </>
++}
++
++const matches = (pack: PackInfo, query: string) => {
++  if (!query) return true
++  const plain = (parts: Array<{ text?: string }>) => parts.map(p => p.text ?? '').join('').toLowerCase()
++  return titleOf(pack).toLowerCase().includes(query) || plain(descriptionParts(pack) as any).includes(query)
++}
++
++/** files read as packs: the zips added (a pack.mcmeta at their root), the names of the others */
++const addPackFiles = async (files: PackFile[]) => {
++  const rejected = [] as string[]
++  for (const file of files) {
++    // eslint-disable-next-line no-await-in-loop
++    const data = await file.data().catch(() => undefined)
++    // eslint-disable-next-line no-await-in-loop
++    const id = data ? await addLocalPackZip(data, file.name).catch(() => undefined) : undefined
++    if (!id) rejected.push(file.name)
++  }
++  return rejected
++}
++
++const ResourcePacksScreen = () => {
++  const root = useRef<HTMLDivElement>(null)
++  const [size, setSize] = useState<[number, number]>([0, 0])
++  const [local, setLocal] = useState<PackInfo[] | null>(null)
++  const [serverPacks, setServerPacks] = useState<PackInfo[]>([])
++  /** the Selected list's packs of the player's, the highest first */
++  const [selectedIds, setSelectedIds] = useState<string[]>(() => [...selectedLocalPacks()].reverse())
++  const [query, setQuery] = useState('')
++  const [searchFocused, setSearchFocused] = useState(false)
++  const [chosen, setChosen] = useState<string | null>(null)
++  const [confirm, setConfirm] = useState<Confirm | null>(null)
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const state = useRef({ selectedIds, initial: [...selectedLocalPacks()].reverse(), local })
++  state.current.selectedIds = selectedIds
++  state.current.local = local
++
++  const reload = async () => {
++    const [packs, server] = await Promise.all([listLocalPacks(), serverPackInfos()])
++    setLocal(packs)
++    setServerPacks(server)
++    // (a pack gone from the folder: out of the selection)
++    setSelectedIds(ids => ids.filter(id => packs.some(p => p.id === id)))
++  }
++  useEffect(() => {
++    void reload()
++  }, [])
++
++  useEffect(() => {
++    const element = root.current
++    if (!element) return
++    const measure = () => setSize([Math.floor(element.clientWidth), Math.floor(element.clientHeight)])
++    measure()
++    const observer = new ResizeObserver(measure)
++    observer.observe(element)
++    return () => observer.disconnect()
++  }, [])
++
++  // (closed — Done, Escape —: the selection applied when it changed: PackSelectionModel.commit, the game's reload)
++  useEffect(() => () => {
++    const { selectedIds, initial, local } = state.current
++    if (!local) return
++    const kept = selectedIds.filter(id => local.some(p => p.id === id))
++    if (kept.length === initial.length && kept.every((id, i) => id === initial[i])) return
++    // (the game's reload screen while it applies them)
++    const reporter = createFullScreenProgressReporter()
++    void setSelectedLocalPacks([...kept].reverse(), reporter).catch(err => console.warn('resource packs not applied', err)).finally(() => reporter.end())
++  }, [])
++
++  // (Escape on a question: its second button, before the client's own handler closes the screen)
++  const confirmRef = useRef(confirm)
++  confirmRef.current = confirm
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code !== 'Escape' || !confirmRef.current || activeModalStack.at(-1)?.reactType !== RESOURCE_PACKS_MODAL) return
++      e.stopImmediatePropagation()
++      e.preventDefault()
++      confirmRef.current.onAnswer(false)
++    }
++    window.addEventListener('keydown', onKey, { capture: true })
++    return () => window.removeEventListener('keydown', onKey, { capture: true })
++  }, [])
++
++  const askToAdd = (files: PackFile[]) => {
++    if (!files.length) return
++    setConfirm({
++      title: t('pack.dropConfirm', 'Do you want to add the following packs to Minecraft?'),
++      message: files.map(f => f.name).join(', '),
++      yes: t('gui.yes', 'Yes'),
++      no: t('gui.no', 'No'),
++      onAnswer: async (yes) => {
++        setConfirm(null)
++        if (!yes) return
++        const rejected = await addPackFiles(files)
++        await reload()
++        if (rejected.length) {
++          setConfirm({
++            title: t('pack.dropRejected.title', 'Non-pack entries'),
++            message: format(t('pack.dropRejected.message', 'The following entries were not valid packs and were not copied:\n%s'), rejected.join(', ')),
++            yes: t('gui.back', 'Back'),
++            onAnswer: () => setConfirm(null),
++          })
++        }
++      },
++    })
++  }
++  useEffect(() => {
++    resourcePacksDrop.handle = askToAdd
++    if (resourcePacksDrop.pending) {
++      askToAdd(resourcePacksDrop.pending)
++      resourcePacksDrop.pending = null
++    }
++    return () => {
++      resourcePacksDrop.handle = null
++    }
++  }, [])
++
++  // (Open Pack Folder: the browser has none; the pack zips picked are added — the game's own folder takes any file)
++  const pickPacks = () => {
++    const input = document.createElement('input')
++    input.type = 'file'
++    input.accept = '.zip,application/zip'
++    input.multiple = true
++    input.hidden = true
++    // (in the page while it is open: some browsers open no picker for an input outside it)
++    document.body.appendChild(input)
++    input.addEventListener('change', () => {
++      const files = [...input.files ?? []]
++      input.remove()
++      if (!files.length) return
++      void addPackFiles(files.map(file => ({ name: file.name, data: async () => file.arrayBuffer() }))).then(async (rejected) => {
++        await reload()
++        if (rejected.length) {
++          setConfirm({
++            title: t('pack.dropRejected.title', 'Non-pack entries'),
++            message: format(t('pack.dropRejected.message', 'The following entries were not valid packs and were not copied:\n%s'), rejected.join(', ')),
++            yes: t('gui.back', 'Back'),
++            onAnswer: () => setConfirm(null),
++          })
++        }
++      })
++    })
++    input.click()
++  }
++
++  const byId = useMemo(() => new Map((local ?? []).map(p => [p.id, p])), [local])
++  const selectedPacks: PackInfo[] = [...serverPacks, ...selectedIds.map(id => byId.get(id)).filter(Boolean) as PackInfo[], vanillaPack()]
++  const availablePacks = (local ?? []).filter(p => !selectedIds.includes(p.id))
++  const filter = query.toLowerCase()
++
++  const select = (pack: PackInfo) => setSelectedIds(ids => [pack.id, ...ids.filter(id => id !== pack.id)])
++  const onAction = (pack: PackInfo, action: 'select' | 'unselect' | 'up' | 'down') => {
++    setChosen(pack.id)
++    if (action === 'select') {
++      if (pack.compatibility === 'compatible') {
++        select(pack)
++        return
++      }
++      const texts = COMPATIBILITY_TEXTS[pack.compatibility]
++      setConfirm({
++        title: t('pack.incompatible.confirm.title', 'Are you sure you want to load this pack?'),
++        message: t(texts[2], texts[3]),
++        yes: t('gui.yes', 'Yes'),
++        no: t('gui.no', 'No'),
++        onAnswer: (yes) => {
++          setConfirm(null)
++          if (yes) select(pack)
++        },
++      })
++      return
++    }
++    if (action === 'unselect') {
++      setSelectedIds(ids => ids.filter(id => id !== pack.id))
++      return
++    }
++    setSelectedIds(ids => {
++      const i = ids.indexOf(pack.id)
++      const j = action === 'up' ? i - 1 : i + 1
++      if (i < 0 || j < 0 || j >= ids.length) return ids
++      const next = [...ids]
++      ;[next[i], next[j]] = [next[j], next[i]]
++      return next
++    })
++  }
++  const onDelete = (pack: PackInfo) => {
++    setConfirm({
++      title: orthrosText('deleteTitle'),
++      message: format(t('selectWorld.deleteWarning', '\'%s\' will be lost forever! (A long time!)'), pack.title),
++      yes: orthrosText('delete'),
++      no: t('gui.cancel', 'Cancel'),
++      onAnswer: async (yes) => {
++        setConfirm(null)
++        if (!yes) return
++        setSelectedIds(ids => ids.filter(id => id !== pack.id))
++        state.current.initial = state.current.initial.filter(id => id !== pack.id)
++        await deleteLocalPack(pack.id).catch(err => console.warn('resource pack not removed', err))
++        await reload()
++      },
++    })
++  }
++
++  const [width, height] = size
++  // (HeaderAndFooterLayout: the header's title, hint and search box with 4 pixels between and around them; the footer 33)
++  const headerHeight = 4 + 9 + 4 + 9 + 4 + 15 + 4
++  const footerHeight = 33
++  const listHeight = Math.max(0, height - headerHeight - footerHeight)
++  const middle = Math.floor(width / 2)
++
++  if (confirm) return <div ref={root} className='mcrp-root'><ConfirmView confirm={confirm} /></div>
++
++  return <div ref={root} className='mcrp-root'>
++    <div className='backdrop' />
++    {width > 0 && <>
++      <div className='mcrp-text mcrp-center' style={{ left: middle, top: 4 }}>{t('resourcePack.title', 'Select Resource Packs')}</div>
++      <div className='mcrp-text mcrp-center mcrp-gray' style={{ left: middle, top: 17 }}>{t('pack.dropInfo', 'Drag and drop files into this window to add packs')}</div>
++      <input
++        className='mcrp-search'
++        style={{ left: middle - 100, top: 30, width: 200, height: 15, borderImageSource: `url(${searchFocused ? textFieldHighlightedPng : textFieldPng})` }}
++        value={query}
++        spellCheck={false}
++        autoComplete='off'
++        aria-label={t('gui.packSelection.search', 'Search...')}
++        onChange={(e) => setQuery(e.target.value)}
++        onFocus={() => setSearchFocused(true)}
++        onBlur={() => setSearchFocused(false)}
++      />
++      {!query && !searchFocused && <div className='mcrp-text mcrp-gray mcrp-hint' style={{ left: middle - 96, top: 34 }}>{t('gui.packSelection.search', 'Search...')}</div>}
++      <PackList
++        title={t('pack.available.title', 'Available')}
++        packs={availablePacks.filter(p => matches(p, filter))}
++        list='available' x={middle - 15 - 200} y={headerHeight} height={listHeight} inWorld={gameLoaded}
++        chosen={chosen} setChosen={setChosen} onAction={onAction} onDelete={onDelete}
++      />
++      <PackList
++        title={t('pack.selected.title', 'Selected')}
++        packs={selectedPacks.filter(p => matches(p, filter))}
++        list='selected' x={middle + 15} y={headerHeight} height={listHeight} inWorld={gameLoaded}
++        chosen={chosen} setChosen={setChosen} onAction={onAction} onDelete={onDelete}
++      />
++      <Button style={{ position: 'absolute', left: middle - 154, top: height - footerHeight + 6, width: 150 }} title={t('pack.folderInfo', '(Place pack files here)')} onClick={pickPacks}>
++        {t('pack.openFolder', 'Open Pack Folder')}
++      </Button>
++      <Button style={{ position: 'absolute', left: middle + 4, top: height - footerHeight + 6, width: 150 }} onClick={() => hideCurrentModal()}>
++        {t('gui.done', 'Done')}
++      </Button>
++    </>}
++  </div>
++}
++
++export default () => {
++  const isModalActive = useIsModalActive(RESOURCE_PACKS_MODAL)
++  if (!isModalActive) return null
++  return <ResourcePacksScreen />
++}
+diff --git a/src/react/ServerPackPrompt.tsx b/src/react/ServerPackPrompt.tsx
+new file mode 100644
+index 0000000..fb9371e
+--- /dev/null
++++ b/src/react/ServerPackPrompt.tsx
+@@ -0,0 +1,112 @@
++// Orthros: a server's resource pack question (the game's PackConfirmScreen: ClientCommonPacketListenerImpl, 26.3) — its
++// first line as the title; its second (in yellow bold for a required pack) with the server's message under it
++// (multiplayer.texturePrompt.serverPrompt); Yes / No, or Proceed / Disconnect for a required pack; Escape the second — and
++// the download's system toast (DownloadedPackSource: "Downloading resource pack 1/2", its progress; the packs that
++// failed). The flow is serverResourcePacks.ts's.
++import { useEffect } from 'react'
++import { useSnapshot } from 'valtio'
++import toastSystemPng from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/system.png'
++import { activeModalStack } from '../globalState'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { gameText } from '../gameLanguage'
++import { parseFormattedMessagePacket } from '../botUtils'
++import {
++  answerServerPackPrompt, packDownloadToast, SERVER_PACK_PROMPT_MODAL, serverPackPromptState, serverPackPromptTexts
++} from '../serverResourcePacks'
++import MessageFormatted from './MessageFormatted'
++import { addToast, getToast } from './Toasts'
++import { useIsModalActive } from './utilsApp'
++import { ConfirmView } from './ResourcePacksScreen'
++
++/** the server's message (a text component: NBT from 1.20.3, JSON text before) as parts */
++const serverMessageParts = (message: any): MessageFormatPart[] | null => {
++  if (!message) return null
++  const parsed = parseFormattedMessagePacket(message)
++  if (parsed.formatted) return formatMessage(parsed.formatted)
++  return parsed.plain ? formatMessage({ text: parsed.plain }) : null
++}
++
++const Prompt = () => {
++  const { prompt } = useSnapshot(serverPackPromptState)
++  // (Escape: the second button — ConfirmScreen.keyPressed —, before the client's own handler)
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code !== 'Escape' || activeModalStack.at(-1)?.reactType !== SERVER_PACK_PROMPT_MODAL) return
++      e.stopImmediatePropagation()
++      e.preventDefault()
++      answerServerPackPrompt(false)
++    }
++    window.addEventListener('keydown', onKey, { capture: true })
++    return () => window.removeEventListener('keydown', onKey, { capture: true })
++  }, [])
++  if (!prompt) return null
++  const texts = serverPackPromptTexts(prompt.required)
++  const line2 = formatMessage(prompt.required ? { text: texts.line2, color: 'yellow', bold: true } : { text: texts.line2 })
++  const server = serverMessageParts(serverPackPromptState.prompt?.message)
++  let parts = line2
++  if (server) {
++    const [before = '', middle = '', after = ''] = gameText('multiplayer.texturePrompt.serverPrompt', '%s\n\nMessage from server:\n%s').split('%s')
++    parts = [...formatMessage({ text: before }), ...line2, ...formatMessage({ text: middle }), ...server, ...formatMessage({ text: after })]
++  }
++  return <div className='mcrp-root'>
++    <ConfirmView
++      dirtOutsideWorld
++      confirm={{
++        title: texts.title,
++        message: <MessageFormatted parts={parts} />,
++        yes: texts.yes,
++        no: texts.no,
++        onAnswer: answerServerPackPrompt,
++      }}
++    />
++  </div>
++}
++
++// ---------------------------------------------------------------- the download's toast (SystemToast)
++const SYSTEM_TOAST_MS = 5000
++const toast = { title: '', message: '', changedAt: 0, hidden: true }
++const formatBytes = (bytes: number) => {
++  const units = ['B', 'KiB', 'MiB', 'GiB']
++  let value = bytes
++  let unit = 0
++  while (value >= 1024 && unit < units.length - 1) {
++    value /= 1024
++    unit++
++  }
++  return unit ? `${value.toFixed(1)} ${units[unit]}` : `${value} ${units[0]}`
++}
++const format = (template: string, ...args: Array<string | number>) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?([%s])/g, (_, index: string | undefined, kind: string) => (kind === '%' ? '%' : String(args[index ? Number(index) - 1 : next++] ?? '')))
++}
++const showSystemToast = (title: string, message: string) => {
++  Object.assign(toast, { title, message, changedAt: performance.now(), hidden: false })
++  if (getToast('system', 'pack-download')) return
++  addToast({
++    kind: 'system',
++    token: 'pack-download',
++    wantedVisibility: () => (!toast.hidden && performance.now() - toast.changedAt < SYSTEM_TOAST_MS ? 'show' : 'hide'),
++    render: () => <div className='mcrp-toast' style={{ borderImageSource: `url(${toastSystemPng})` }}>
++      <div className='mcrp-text' style={{ left: 14, top: 3, color: '#ffff00' }}>{toast.title}</div>
++      <div className='mcrp-text' style={{ left: 14, top: 14, color: '#ffffff' }}>{toast.message}</div>
++    </div>,
++  })
++}
++packDownloadToast.update = ({ index, count, loaded, total }) => {
++  const title = format(gameText('download.pack.title', 'Downloading resource pack %s/%s'), index, count)
++  const message = total > 0
++    ? format(gameText('download.pack.progress.percent', 'Progress: %s%%'), Math.floor(loaded * 100 / total))
++    : format(gameText('download.pack.progress.bytes', 'Progress: %s (total size unknown)'), formatBytes(loaded))
++  showSystemToast(title, message)
++}
++packDownloadToast.finish = (failed, count) => {
++  if (failed > 0) showSystemToast(format(gameText('download.pack.failed', '%s out of %s pack(s) failed to download'), failed, count), '')
++  else if (failed < 0) showSystemToast(gameText('multiplayer.texturePrompt.failure.line1', 'Server resource pack couldn\'t be applied'), gameText('multiplayer.texturePrompt.failure.line2', 'Any functionality that requires custom resources might not work as expected'))
++  else toast.hidden = true
++}
++
++export default () => {
++  const isModalActive = useIsModalActive(SERVER_PACK_PROMPT_MODAL)
++  if (!isModalActive) return null
++  return <Prompt />
++}
+diff --git a/src/react/appStorageProvider.ts b/src/react/appStorageProvider.ts
+index 1859713..b026563 100644
+--- a/src/react/appStorageProvider.ts
++++ b/src/react/appStorageProvider.ts
+@@ -32,6 +32,7 @@ export interface StoreServerItem extends BaseServerInfo {
+   autoLogin?: Record<string, string>
+   numConnects?: number // Track number of connections
+   isRecommended?: boolean
++  // (Orthros: the game's "Server Resource Packs" of this server, resourcePackStatus, is BaseServerInfo's — AddServerOrConnect.tsx)
+ }
+ 
+ interface StorageConflict {
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index fc87755..2149439 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -15,6 +15,8 @@ import ServerDialogScreen from './react/ServerDialogScreen'
+ import SelectOption from './react/SelectOption'
+ import SettingReloadModal from './react/SettingReloadModal'
+ import DroppedWorldScreen from './react/worldDrop/DroppedWorldScreen'
++import ResourcePacksScreen from './react/ResourcePacksScreen'
++import ServerPackPrompt from './react/ServerPackPrompt'
+ import DropZoneOverlay from './react/worldDrop/DropZoneOverlay'
+ import AutoFillLoginModal from './react/AutoFillLoginModal'
+ import MobilePortraitButtons from './react/MobilePortraitButtons'
+@@ -294,6 +296,9 @@ const AppBase = () => {
+             <NowPlayingToast />
+             <ModsPage />
+             <SelectOption />
++            {/* (the game's resource packs screen; a server's pack question: over the loading screen too) */}
++            <ResourcePacksScreen />
++            <ServerPackPrompt />
+             <SettingReloadModal />
+             <DroppedWorldScreen />
+             <AutoFillLoginModal />
+diff --git a/src/resourcePack.ts b/src/resourcePack.ts
+index ff502ae..32850f7 100644
+--- a/src/resourcePack.ts
++++ b/src/resourcePack.ts
+@@ -2,24 +2,25 @@
+ import { join, dirname, basename } from 'path'
+ import fs from 'fs'
+ import JSZip from 'jszip'
+-import { proxy, subscribe } from 'valtio'
++import { proxy } from 'valtio'
+ import { armorTextures } from 'minecraft-renderer/src/three/entity/armorModels'
+ import { allTexturePaths } from 'minecraft-inventory/src/bundledTexturesConfig'
+-import { copyFilesAsyncWithProgress, mkdirRecursive, mountServerResourcePack, removeFileRecursiveAsync, unmountServerResourcePack } from './browserfs'
++import { mkdirRecursive, mountResourcePackZip, removeFileRecursiveAsync, unmountResourcePackZip } from './browserfs'
+ import { showNotification } from './react/NotificationProvider'
+ import { options } from './optionsStorage'
+-import { showOptionsModal } from './react/SelectOption'
+ import { appReplacableResources, resourcesContentOriginal } from './generated/resources'
+-import { gameAdditionalState, miscUiState } from './globalState'
+-import { watchUnloadForCleanup } from './gameUnload'
++import { gameAdditionalState } from './globalState'
+ import { createConsoleLogProgressReporter, createFullScreenProgressReporter, ProgressReporter } from './core/progressReporter'
+ import { inventoryBundledConfig } from './react/inventory/inventoryTexturesConfig'
+-import { reportResourcePackDownload } from './loadingProgress'
++import { PackLayer, setStackLayers, STACK_ROOT, stackLayers } from './resourcePackStack'
+ 
+ export const resourcePackState = proxy({
++  /** some resource pack is in use (the player's, a server's) */
+   resourcePackInstalled: false,
+   isServerDownloading: false,
+-  isServerInstalling: false
++  isServerInstalling: false,
++  /** the packs in use changed (resourcePackStack.ts): what reads them reads them again */
++  revision: 0,
+ })
+ 
+ const getLoadedImage = async (url: string) => {
+@@ -32,135 +33,427 @@ const getLoadedImage = async (url: string) => {
+   return img
+ }
+ 
+-const resourcepackPackBasePath = '/data/resourcePacks/'
+-export const uninstallResourcePack = async (name = 'default') => {
+-  if (await existsAsync('/resourcepack/pack.mcmeta')) {
+-    unmountServerResourcePack() // read-only zip mount, nothing to delete
+-    gameAdditionalState.usingServerResourcePack = false
+-  }
+-  const basePath = resourcepackPackBasePath + name
+-  if (!(await existsAsync(basePath))) return
+-  await removeFileRecursiveAsync(basePath)
+-  options.enabledResourcepack = null
+-  await updateTexturePackInstalledState()
++// ---------------------------------------------------------------- the player's packs
++// (Orthros) As the game keeps them in its resourcepacks folder (FolderRepositorySource): each pack a zip file or a folder of
++// /data/resourcePacks (the browser's storage), its id `file/<its name>`; the ones selected in options.resourcePacks, in
++// the game's order (options.txt "resourcePacks": the lowest first). A pack added is kept as its zip, as the game copies
++// it; packs installed by earlier releases are folders (their name.txt their name then).
++const PACKS_DIR = '/data/resourcePacks'
++/** the game's resource pack format (26.3: version.json pack_version resource 97.1) — the newest version the client speaks */
++export const CLIENT_PACK_FORMAT = [97, 1] as const
++/** the game's largest server pack (DownloadedPackSource: 250 MiB) */
++export const MAX_PACK_BYTES = 262_144_000
++
++export type PackCompatibility = 'compatible' | 'old' | 'new' | 'unknown'
++export interface PackInfo {
++  /** its id: `file/<name>` (the player's), `server/<n>` (a server's), `vanilla` */
++  id: string
++  /** the folder or zip name in /data/resourcePacks */
++  entry?: string
++  kind: 'zip' | 'folder' | 'server' | 'vanilla'
++  /** its title (a pack of the player's: its file name) and description (pack.mcmeta: a text component) */
++  title: string
++  description: any
++  /** pack.png as a data URL */
++  icon?: string
++  compatibility: PackCompatibility
++  /** stays in the Selected list, at its place (the game's own pack, a server's) */
++  fixed?: boolean
++}
++
++type PackFormat = [number, number]
++const formatOf = (value: unknown, maxMinor: boolean): PackFormat | undefined => {
++  if (Number.isInteger(value)) return [value as number, maxMinor ? Number.MAX_SAFE_INTEGER : 0]
++  if (Array.isArray(value) && value.length >= 1 && value.every(v => Number.isInteger(v))) return [value[0], value[1] ?? (maxMinor ? Number.MAX_SAFE_INTEGER : 0)]
++  return undefined
++}
++const compareFormats = (a: PackFormat, b: PackFormat) => (a[0] - b[0]) || (a[1] - b[1])
++/**
++ * The formats a pack.mcmeta says its pack is for (the game's PackFormat: min_format / max_format — a major version, or
++ * [major, minor] —; before them pack_format, and supported_formats around it), or undefined when it says none it reads.
++ */
++export const packFormatRange = (mcmeta: any): [PackFormat, PackFormat] | undefined => {
++  const pack = mcmeta?.pack
++  if (!pack || typeof pack !== 'object') return undefined
++  if (pack.min_format !== undefined || pack.max_format !== undefined) {
++    const min = formatOf(pack.min_format ?? pack.max_format, false)
++    const max = formatOf(pack.max_format ?? pack.min_format, true)
++    return min && max ? [min, max] : undefined
++  }
++  if (!Number.isInteger(pack.pack_format)) return undefined
++  let [low, high] = [pack.pack_format, pack.pack_format]
++  const supported = pack.supported_formats
++  if (Number.isInteger(supported)) [low, high] = [Math.min(low, supported), Math.max(high, supported)]
++  else if (Array.isArray(supported) && supported.length === 2 && supported.every(v => Number.isInteger(v))) [low, high] = [Math.min(low, supported[0]), Math.max(high, supported[1])]
++  else if (supported && Number.isInteger(supported.min_inclusive) && Number.isInteger(supported.max_inclusive)) [low, high] = [Math.min(low, supported.min_inclusive), Math.max(high, supported.max_inclusive)]
++  return [[low, 0], [high, Number.MAX_SAFE_INTEGER]]
++}
++/** a pack's compatibility with the client (PackCompatibility.forVersion) */
++export const packCompatibility = (mcmeta: any, current: PackFormat = [...CLIENT_PACK_FORMAT]): PackCompatibility => {
++  const range = packFormatRange(mcmeta)
++  if (!range) return 'unknown'
++  if (compareFormats(current, range[0]) < 0) return 'new'
++  if (compareFormats(current, range[1]) > 0) return 'old'
++  return 'compatible'
+ }
+ 
+-export const getResourcePackNames = async () => {
+-  // TODO
++const readJson = async (path: string) => {
+   try {
+-    return { [await fs.promises.readFile(join(resourcepackPackBasePath, 'default', 'name.txt'), 'utf8')]: true }
+-  } catch (err) {
+-    return {}
++    return JSON.parse((await fs.promises.readFile(path, 'utf8')).replace(/^﻿/, ''))
++  } catch {
++    return undefined
++  }
++}
++const readDataUrl = async (path: string) => {
++  try {
++    return `data:image/png;base64,${await fs.promises.readFile(path, 'base64')}`
++  } catch {
++    return undefined
+   }
+ }
+ 
+-export const fromTexturePackPath = (path) => {
+-  // return join(texturePackBasePath, path)
++/** a pack's description, icon and compatibility from its files under `base` (undefined: no pack.mcmeta it reads) */
++export const readPackInfo = async (base: string, info: Omit<PackInfo, 'description' | 'icon' | 'compatibility'>): Promise<PackInfo | undefined> => {
++  const mcmeta = await readJson(join(base, 'pack.mcmeta'))
++  if (!mcmeta?.pack) return undefined
++  return {
++    ...info,
++    description: mcmeta.pack.description ?? '',
++    icon: await readDataUrl(join(base, 'pack.png')),
++    compatibility: packCompatibility(mcmeta),
++  }
+ }
+ 
+-export const updateTexturePackInstalledState = async () => {
++/** the zip packs' info, by name and size (a zip is read whole to be listed) */
++const zipInfos = new Map<string, { size: number, info: PackInfo | undefined }>()
++const readZipPackInfo = async (entry: string, size: number): Promise<PackInfo | undefined> => {
++  const kept = zipInfos.get(entry)
++  if (kept?.size === size) return kept.info
++  let info: PackInfo | undefined
++  try {
++    const zip = await JSZip.loadAsync(await fs.promises.readFile(join(PACKS_DIR, entry)))
++    const mcmetaText = await zip.file('pack.mcmeta')?.async('string')
++    const mcmeta = mcmetaText ? JSON.parse(mcmetaText.replace(/^﻿/, '')) : undefined
++    if (mcmeta?.pack) {
++      const png = await zip.file('pack.png')?.async('base64')
++      info = { id: `file/${entry}`, entry, kind: 'zip', title: entry, description: mcmeta.pack.description ?? '', icon: png ? `data:image/png;base64,${png}` : undefined, compatibility: packCompatibility(mcmeta) }
++    }
++  } catch (err) {
++    console.warn(`resource pack ${entry} not read`, err)
++  }
++  zipInfos.set(entry, { size, info })
++  return info
++}
++
++/** the player's packs (FolderRepositorySource: each zip or folder of the packs folder that is a pack), by name */
++export const listLocalPacks = async (): Promise<PackInfo[]> => {
++  let entries: string[] = []
+   try {
+-    resourcePackState.resourcePackInstalled = await existsAsync(resourcepackPackBasePath + 'default')
++    entries = await fs.promises.readdir(PACKS_DIR)
+   } catch {
++    return []
++  }
++  const packs = await Promise.all(entries.sort().map(async (entry): Promise<PackInfo | undefined> => {
++    const path = join(PACKS_DIR, entry)
++    const stat = await fs.promises.stat(path).catch(() => null)
++    if (!stat) return undefined
++    if (stat.isDirectory()) {
++      const info = await readPackInfo(path, { id: `file/${entry}`, entry, kind: 'folder', title: entry })
++      // (a pack installed by an earlier release: its name in name.txt)
++      const named = await fs.promises.readFile(join(path, 'name.txt'), 'utf8').catch(() => undefined)
++      return info && named ? { ...info, title: named } : info
++    }
++    if (!entry.toLowerCase().endsWith('.zip')) return undefined
++    return readZipPackInfo(entry, stat.size)
++  }))
++  return packs.filter(Boolean) as PackInfo[]
++}
++
++/** a file name for a pack added (the game keeps the copied file's name; another of that name gets a number) */
++const freePackName = async (name: string) => {
++  // eslint-disable-next-line no-control-regex
++  const clean = name.replaceAll(/[\\/:*?"<>|\u0000-\u001F]/g, '_').replace(/^\.+/, '').slice(-120) || 'pack.zip'
++  const zipName = clean.toLowerCase().endsWith('.zip') ? clean : `${clean}.zip`
++  const stem = zipName.slice(0, -4)
++  for (let i = 0; ; i++) {
++    const candidate = i ? `${stem} (${i}).zip` : zipName
++    // eslint-disable-next-line no-await-in-loop
++    if (!(await existsAsync(join(PACKS_DIR, candidate)))) return candidate
+   }
+ }
+ 
+-export const installTexturePackFromHandle = async () => {
+-  // await mkdirRecursive(texturePackBasePath)
+-  // await copyFilesAsyncWithProgress('/world', texturePackBasePath)
+-  // await completeTexturePackInstall()
++/**
++ * A pack zip checked (pack.mcmeta at its root: a pack, as the game reads one) and added to the player's packs as it is —
++ * the game copies it into its packs folder (PackSelectionScreen.copyPacks) —; its id, or undefined when it is no pack.
++ */
++export const addLocalPackZip = async (data: ArrayBuffer, fileName: string): Promise<string | undefined> => {
++  const zip = await JSZip.loadAsync(data).catch(() => null)
++  if (!zip?.file('pack.mcmeta')) return undefined
++  await mkdirRecursive(PACKS_DIR)
++  const entry = await freePackName(fileName)
++  await fs.promises.writeFile(join(PACKS_DIR, entry), Buffer.from(data) as any)
++  return `file/${entry}`
+ }
+ 
+-export const installResourcepackPack = async (file: File | ArrayBuffer, progressReporter: ProgressReporter, displayName = file['name'], name = 'default', isServer = false) => {
+-  console.time('processResourcePack')
+-  const installPath = resourcepackPackBasePath + name
+-  if (isServer) {
+-    // mount the zip as is (ZenFS) instead of copying all files into the fs
+-    await mountServerResourcePack(file instanceof File ? await file.arrayBuffer() : file)
+-    if (!(await existsAsync('/resourcepack/pack.mcmeta'))) {
+-      unmountServerResourcePack()
+-      throw new Error('Not a resource pack: missing /pack.mcmeta')
++/** a pack of the player's removed from the browser (its zip or folder), unselected */
++export const deleteLocalPack = async (id: string) => {
++  const entry = id.replace(/^file\//, '')
++  if (!entry || entry.includes('/')) return
++  if (selectedLocalPacks().includes(id)) options.resourcePacks = selectedLocalPacks().filter(p => p !== id)
++  const path = join(PACKS_DIR, entry)
++  const stat = await fs.promises.stat(path).catch(() => null)
++  // (unmounted first: its bytes are not read again)
++  const mounted = mountedZips.get(id)
++  if (mounted) {
++    unmountResourcePackZip(mounted.base)
++    mountedZips.delete(id)
++  }
++  if (stat?.isDirectory()) await removeFileRecursiveAsync(path)
++  else if (stat) await fs.promises.unlink(path)
++  zipInfos.delete(entry)
++  await applyResourcePacks()
++}
++
++/** the selected packs of the player's, in the game's order (the lowest first), as options.resourcePacks says */
++export const selectedLocalPacks = (): string[] => (Array.isArray(options.resourcePacks) ? options.resourcePacks : []).filter(id => typeof id === 'string' && id.startsWith('file/'))
++
++/** the player's selection set (the game's options.resourcePacks after its pack screen), the lowest first, and applied */
++export const setSelectedLocalPacks = async (lowestFirst: string[], progressReporter?: ProgressReporter) => {
++  options.resourcePacks = [...lowestFirst]
++  await applyResourcePacks(progressReporter)
++}
++
++// (an earlier release's one pack — options.enabledResourcepack, the folder 'default' — as the selection's)
++const migrateEnabledPack = () => {
++  if (typeof options.enabledResourcepack === 'string' && options.enabledResourcepack) {
++    if (!selectedLocalPacks().length) options.resourcePacks = [`file/${options.enabledResourcepack}`]
++    options.enabledResourcepack = null
++  }
++}
++
++/** a file offered as a pack (dropped, picked): its name and its bytes when asked */
++export type PackFile = { name: string, data: () => Promise<ArrayBuffer | undefined> }
++
++/** a dropped folder as a zip (the game copies a folder pack as it is; the browser keeps packs as zips) */
++const zipDirectory = async (dir: FileSystemDirectoryHandle) => {
++  const zip = new JSZip()
++  const walk = async (handle: FileSystemDirectoryHandle, prefix: string) => {
++    for await (const [name, child] of (handle as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
++      if (child.kind === 'file') zip.file(prefix + name, await (await (child as FileSystemFileHandle).getFile()).arrayBuffer())
++      else await walk(child as FileSystemDirectoryHandle, `${prefix}${name}/`)
++    }
++  }
++  await walk(dir, '')
++  return zip.generateAsync({ type: 'arraybuffer' })
++}
++
++/**
++ * The files and folders of a drop as packs offered (PackSelectionScreen.onFilesDrop): taken from the event at once — a
++ * drop's items are gone once it is handled —, read when added.
++ */
++export const packFilesFromDrop = async (transfer: DataTransfer): Promise<PackFile[]> => {
++  const items = [...transfer.items].filter(item => item.kind === 'file').map(item => ({
++    handle: (item as any).getAsFileSystemHandle?.() as Promise<FileSystemHandle | null> | undefined,
++    file: item.getAsFile(),
++  }))
++  const files = [] as PackFile[]
++  for (const { handle, file } of items) {
++    const h = await handle?.catch(() => null)
++    if (h?.kind === 'directory') files.push({ name: `${h.name}.zip`, data: async () => zipDirectory(h as FileSystemDirectoryHandle) })
++    else if (file) files.push({ name: file.name, data: async () => file.arrayBuffer() })
++  }
++  return files
++}
++
++// ---------------------------------------------------------------- the packs in use
++/** a pack mounted from its zip (the player's zips, the servers'): its folder, and the bytes it was mounted from */
++type Mounted = { base: string, data: ArrayBuffer }
++const mountedZips = new Map<string, Mounted>()
++/** a server's packs in use (serverResourcePacks.ts), in the order the server sent them (the last on top) */
++let serverLayers: Array<{ id: string, base: string }> = []
++/** a pack for this session only, over the player's (a ?texturepack= link) */
++let sessionLayer: { id: string, base: string } | undefined
++
++const mountLocalZip = async (entry: string) => {
++  const kept = mountedZips.get(`file/${entry}`)
++  if (kept) return kept.base
++  const bytes = await fs.promises.readFile(join(PACKS_DIR, entry))
++  const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
++  const base = await mountResourcePackZip(data)
++  mountedZips.set(`file/${entry}`, { base, data })
++  return base
++}
++
++/** the player's selected packs as layers, the highest first (a pack gone from the folder left out) */
++const localLayers = async () => {
++  const layers = [] as PackLayer[]
++  const used = new Set<string>()
++  for (const id of [...selectedLocalPacks()].reverse()) {
++    const entry = id.slice('file/'.length)
++    const path = join(PACKS_DIR, entry)
++    // eslint-disable-next-line no-await-in-loop
++    const stat = await fs.promises.stat(path).catch(() => null)
++    if (!stat) continue
++    if (stat.isDirectory()) {
++      // eslint-disable-next-line no-await-in-loop
++      if (await existsAsync(join(path, 'pack.mcmeta'))) layers.push({ id, base: path })
++      continue
+     }
+-  } else {
+     try {
+-      await progressReporter.executeWithMessage('Uninstalling resource pack', async () => {
+-        await uninstallResourcePack(name)
+-      })
++      // eslint-disable-next-line no-await-in-loop
++      layers.push({ id, base: await mountLocalZip(entry) })
++      used.add(id)
+     } catch (err) {
++      console.warn(`resource pack ${id} not mounted`, err)
+     }
+-    const status = 'Installing resource pack: copying all files'
+-    progressReporter.beginStage('copy-files-resourcepack', status)
+-
+-    // extract the zip and write to fs every file in it
+-    const zip = new JSZip()
+-    const zipFile = await zip.loadAsync(file)
+-    if (!zipFile.file('pack.mcmeta')) throw new Error('Not a resource pack: missing /pack.mcmeta')
+-    await mkdirRecursive(installPath)
+-
+-    const allFilesArr = Object.entries(zipFile.files)
+-      .filter(([path]) => !path.startsWith('.') && !path.startsWith('_') && !path.startsWith('/')) // ignore dot files and __MACOSX
+-    let done = 0
+-    const upStatus = () => {
+-      progressReporter.reportProgress('copy-files-resourcepack', done / allFilesArr.length)
++  }
++  // (zips no longer selected: unmounted)
++  for (const [id, { base }] of mountedZips) {
++    if (id.startsWith('file/') && !used.has(id)) {
++      unmountResourcePackZip(base)
++      mountedZips.delete(id)
+     }
+-    const createdDirs = new Set<string>()
+-    const copyTasks = [] as Array<Promise<void>>
+-    console.time('resourcePackCopy')
+-    await Promise.all(allFilesArr.map(async ([path, file]) => {
+-      const writePath = join(installPath, path)
+-      if (path.endsWith('/')) return
+-      const dir = dirname(writePath)
+-      if (!createdDirs.has(dir)) {
+-        await mkdirRecursive(dir)
+-        createdDirs.add(dir)
++  }
++  return layers
++}
++
++let applying = Promise.resolve()
++/**
++ * The packs in use made again — a server's on top (the last sent highest), then this session's, then the player's
++ * selected ones — and what reads them told: the textures rebuilt when a world's resources are there, the interface's
++ * sprites and the sounds read again. Calls run one after the other.
++ */
++export const applyResourcePacks = async (progressReporter?: ProgressReporter, interfaceOnly = false) => {
++  const run = applying.then(async () => {
++    const layers: PackLayer[] = [...[...serverLayers].reverse(), ...sessionLayer ? [sessionLayer] : [], ...await localLayers()]
++    setStackLayers(layers)
++    gameAdditionalState.usingServerResourcePack = serverLayers.length > 0
++    resourcePackState.resourcePackInstalled = layers.length > 0
++    resourcePackState.revision++
++    // (the world left: its textures are made again when the next one loads — index.ts —, the interface's sprites now)
++    if (interfaceOnly) await updateAllReplacableTextures()
++    else await updateTextures(progressReporter)
++  })
++  applying = run.catch(() => {})
++  return run
++}
++
++let serverPacksQueue = Promise.resolve()
++/**
++ * A server's packs in use set (serverResourcePacks.ts: the ones to activate, in the order the server sent them), each
++ * from its zip — mounted once, unmounted when it is no longer there —, then applied. Throws when one is no pack
++ * (pack.mcmeta) or the textures fail to rebuild: the game's activation failure. Calls run one after the other (the
++ * connection left while its packs load: none in use after).
++ */
++export const setServerPackLayers = async (packs: Array<{ id: string, data: ArrayBuffer }>, opts: { leaving?: boolean } = {}) => {
++  const run = serverPacksQueue.then(async () => setServerPackLayersNow(packs, opts))
++  serverPacksQueue = run.catch(() => {})
++  return run
++}
++const setServerPackLayersNow = async (packs: Array<{ id: string, data: ArrayBuffer }>, { leaving = false }: { leaving?: boolean }) => {
++  const next = [] as Array<{ id: string, base: string }>
++  try {
++    for (const pack of packs) {
++      let kept = mountedZips.get(pack.id)
++      if (kept && kept.data !== pack.data) {
++        unmountResourcePackZip(kept.base)
++        mountedZips.delete(pack.id)
++        kept = undefined
+       }
+-      if (copyTasks.length > 100) {
+-        await Promise.all(copyTasks)
+-        copyTasks.length = 0
++      if (!kept) {
++        // eslint-disable-next-line no-await-in-loop
++        kept = { base: await mountResourcePackZip(pack.data), data: pack.data }
++        mountedZips.set(pack.id, kept)
+       }
+-      const promise = fs.promises.writeFile(writePath, Buffer.from(await file.async('arraybuffer')) as any)
+-      copyTasks.push(promise)
+-      await promise
+-      done++
+-      upStatus()
+-    }))
+-    console.timeEnd('resourcePackCopy')
++      // eslint-disable-next-line no-await-in-loop
++      if (!(await existsAsync(join(kept.base, 'pack.mcmeta')))) throw new Error(`${pack.id}: not a resource pack (no pack.mcmeta)`)
++      next.push({ id: pack.id, base: kept.base })
++    }
++  } finally {
++    for (const [id, { base }] of mountedZips) {
++      if (id.startsWith('server/') && !packs.some(p => p.id === id)) {
++        unmountResourcePackZip(base)
++        mountedZips.delete(id)
++      }
++    }
+   }
+-
+-  await completeResourcepackPackInstall(displayName, name, isServer, progressReporter)
+-  console.log('resource pack install done')
+-  console.timeEnd('processResourcePack')
++  serverLayers = next
++  await applyResourcePacks(undefined, leaving)
+ }
+ 
+-// or enablement
+-export const completeResourcepackPackInstall = async (displayName: string | undefined, name: string, isServer: boolean, progressReporter: ProgressReporter) => {
+-  const basePath = isServer ? '/resourcepack/' : resourcepackPackBasePath + name
+-  if (displayName && !isServer) { // a server pack is a read-only zip mount
++/** the server's packs in use, for the pack screen's Selected list (the highest first) */
++export const serverPackInfos = async (): Promise<PackInfo[]> => {
++  const infos = await Promise.all([...serverLayers].reverse().map(async layer => readPackInfo(layer.base, { id: layer.id, kind: 'server', title: 'World Specific Resources', fixed: true })))
++  return infos.filter(Boolean) as PackInfo[]
++}
+ 
+-    await fs.promises.writeFile(join(basePath, 'name.txt'), displayName, 'utf8')
+-  }
++/** a server's pack's bytes, as it was mounted (to keep a copy of it) */
++export const serverPackData = (id: string) => mountedZips.get(id)?.data
+ 
++// ---------------------------------------------------------------- the client's own entry points
++/** the player's packs read, an earlier release's selection kept, applied (the client's storage ready) */
++export const updateTexturePackInstalledState = async () => {
++  migrateEnabledPack()
+   try {
+-    await updateTextures(progressReporter)
++    await applyResourcePacks()
+   } catch (err) {
+-    // installed from a link before any world was opened (a ?texturepack= link): the resources manager has no config yet. The files are in place, the pack is enabled below and the
+-    // textures are built from it when the world starts
+-    if (!(err instanceof Error) || !err.message.includes('No config loaded')) throw err
+-    console.log('resource pack installed: textures will be applied when a world opens')
++    console.warn('resource packs not applied', err)
+   }
++}
++
++/** a pack of the player's removed (its id `file/<name>`, or the name alone) */
++export const uninstallResourcePack = async (name = 'default') => {
++  await deleteLocalPack(name.startsWith('file/') ? name : `file/${name}`)
++}
++
++/** the player's packs' titles, each with whether it is selected (the client's older API) */
++export const getResourcePackNames = async () => Object.fromEntries((await listLocalPacks()).map(pack => [pack.title, selectedLocalPacks().includes(pack.id)]))
++
++export const fromTexturePackPath = (path) => {
++  // return join(texturePackBasePath, path)
++}
++
++export const installTexturePackFromHandle = async () => {
++  // await mkdirRecursive(texturePackBasePath)
++  // await copyFilesAsyncWithProgress('/world', texturePackBasePath)
++  // await completeTexturePackInstall()
++}
++
++/**
++ * A pack zip installed from a file the player picked or a link: added to the player's packs and selected on top of the
++ * others (a link's pack, `temporary`: for this session only, over the player's, nothing kept).
++ */
++export const installResourcepackPack = async (file: File | ArrayBuffer, progressReporter: ProgressReporter, displayName = file['name'], name = 'default', temporary = false) => {
++  const data = file instanceof File ? await file.arrayBuffer() : file
++  if (temporary) {
++    if (sessionLayer) {
++      unmountResourcePackZip(sessionLayer.base)
++      sessionLayer = undefined
++    }
++    const base = await mountResourcePackZip(data)
++    if (!(await existsAsync(join(base, 'pack.mcmeta')))) {
++      unmountResourcePackZip(base)
++      throw new Error('Not a resource pack: missing /pack.mcmeta')
++    }
++    sessionLayer = { id: 'session', base }
++    await completeResourcepackPackInstall(displayName, 'session', true, progressReporter)
++    return
++  }
++  const id = await addLocalPackZip(data, displayName || name)
++  if (!id) throw new Error('Not a resource pack: missing /pack.mcmeta')
++  options.resourcePacks = [...selectedLocalPacks().filter(p => p !== id), id]
++  await completeResourcepackPackInstall(displayName, id, false, progressReporter)
++}
++
++/** the packs applied after an install, the player told how it went */
++export const completeResourcepackPackInstall = async (displayName: string | undefined, name: string, isServer: boolean, progressReporter: ProgressReporter) => {
++  await applyResourcePacks(progressReporter)
+   if (currentErrors.length > 0) {
+     showNotification(`Resource pack installed & enabled with ${currentErrors.length} errors`)
+     console.error('Resource pack installed & enabled with errors:', currentErrors)
+   } else {
+     showNotification('Resource pack installed & enabled')
+   }
+-  await updateTexturePackInstalledState()
+-  if (isServer) {
+-    gameAdditionalState.usingServerResourcePack = true
+-  } else {
+-    options.enabledResourcepack = name
+-  }
+-
+   progressReporter.end()
+ }
+ 
+@@ -186,20 +479,8 @@ const getSizeFromImage = async (filePath: string) => {
+   return probeImg.width
+ }
+ 
+-export const getActiveResourcepackBasePath = async () => {
+-  if (await existsAsync('/resourcepack/pack.mcmeta')) {
+-    return '/resourcepack'
+-  }
+-  const { enabledResourcepack } = options
+-  // const enabledResourcepack = 'default'
+-  if (!enabledResourcepack) {
+-    return null
+-  }
+-  if (await existsAsync(`/data/resourcePacks/${enabledResourcepack}/pack.mcmeta`)) {
+-    return `/data/resourcePacks/${enabledResourcepack}`
+-  }
+-  return null
+-}
++/** where the packs in use are read, as one folder (resourcePackStack.ts), or null when none is in use */
++export const getActiveResourcepackBasePath = async () => (stackLayers().length ? STACK_ROOT : null)
+ 
+ const isDirSafe = async (filePath: string) => {
+   try {
+@@ -232,7 +513,8 @@ export const getResourcepackTiles = async (type: 'blocks' | 'items' | 'armor', e
+   const basePath = await getActiveResourcepackBasePath()
+   if (!basePath) return
+   let firstTextureSize: number | undefined
+-  const namespaces = await fs.promises.readdir(join(basePath, 'assets'))
++  // (packs without assets — a pack.mcmeta alone —: nothing to take)
++  const namespaces: string[] = await fs.promises.readdir(join(basePath, 'assets')).catch(() => [])
+ 
+   const textures = {} as Record<string, HTMLImageElement>
+   let path
+@@ -451,112 +733,8 @@ const prepareBlockstatesAndModels = async (progressReporter: ProgressReporter) =
+   }
+ }
+ 
+-const downloadAndUseResourcePack = async (url: string, progressReporter: ProgressReporter): Promise<void> => {
+-  progressReporter.beginStage('install-resource-pack', 'Installing server resource pack')
+-  try {
+-    resourcePackState.isServerInstalling = true
+-    resourcePackState.isServerDownloading = true
+-    progressReporter.beginStage('download-resource-pack', 'Downloading server resource pack')
+-    console.log('Downloading server resource pack', url)
+-    console.time('downloadServerResourcePack')
+-    const response = await fetch(url).catch((err) => {
+-      console.error(err)
+-      if (err.message === 'Failed to fetch') {
+-        err.message = `Check internet connection and ensure server on ${url} support CORS which is not required for the vanilla client, but is required for the web client.`
+-      }
+-      progressReporter.error('Failed to download resource pack: ' + err.message)
+-    })
+-    console.timeEnd('downloadServerResourcePack')
+-    if (!response) return
+-
+-    const contentLength = response.headers.get('Content-Length')
+-    const total = contentLength ? parseInt(contentLength, 10) : 0
+-    let loaded = 0
+-
+-    reportResourcePackDownload(0, total)
+-    const reader = response.body!.getReader()
+-    const chunks: Uint8Array[] = []
+-
+-    // eslint-disable-next-line no-constant-condition
+-    while (true) {
+-      const { done, value } = await reader.read()
+-      if (done) break
+-
+-      chunks.push(value)
+-      loaded += value.length
+-      reportResourcePackDownload(loaded, total)
+-
+-      if (total) {
+-        const progress = Math.round((loaded / total) * 100)
+-        progressReporter.reportProgress('download-resource-pack', progress / 100)
+-      }
+-    }
+-
+-    resourcePackState.isServerDownloading = false
+-    const resourcePackData = await new Blob(chunks).arrayBuffer()
+-    progressReporter.endStage('install-resource-pack')
+-    await installResourcepackPack(resourcePackData, progressReporter, undefined, undefined, true).catch((err) => {
+-      console.error(err)
+-      showNotification('Failed to install resource pack: ' + err.message)
+-    })
+-  } catch (err) {
+-    console.error('Could not install resource pack', err)
+-    progressReporter.error('Could not install resource pack: ' + err.message)
+-  } finally {
+-    progressReporter.endStage('download-resource-pack')
+-    resourcePackState.isServerInstalling = false
+-    resourcePackState.isServerDownloading = false
+-  }
+-}
+-
+-export const onAppLoad = () => {
+-  customEvents.on('mineflayerBotCreated', () => {
+-    // todo also handle resourcePack
+-    const handleResourcePackRequest = async (packet) => {
+-      const start = Date.now()
+-      console.log('Received resource pack request', packet)
+-      const promptMessagePacket = ('promptMessage' in packet && packet.promptMessage) ? packet.promptMessage : undefined
+-      const promptMessageText = promptMessagePacket ? '' : 'Do you want to use server resource pack?'
+-      // TODO!
+-      const hash = 'hash' in packet ? packet.hash : '-'
+-      const forced = 'forced' in packet ? packet.forced : false
+-      const choice = options.serverResourcePacks === 'never'
+-        ? false
+-        : options.serverResourcePacks === 'always'
+-          ? true
+-          : await showOptionsModal(promptMessageText, ['Download & Install (recommended)', 'Pretend Installed (not recommended)'], {
+-            cancel: !forced,
+-            minecraftJsonMessage: promptMessagePacket,
+-          })
+-      if (Date.now() - start < 700) {
+-        void new Promise(resolve => {
+-          // wait for state protocol switch
+-          setTimeout(resolve, 700)
+-        }).then(() => {
+-          if (choice === false || choice === 'Pretend Installed (not recommended)' || choice === 'Download & Install (recommended)' || choice) {
+-            console.log('accepting resource pack')
+-            bot.acceptResourcePack()
+-          } else {
+-            bot.denyResourcePack()
+-          }
+-        })
+-      }
+-      if (choice === true || choice === 'Download & Install (recommended)') {
+-        await downloadAndUseResourcePack(packet.url, createFullScreenProgressReporter()).catch((err) => {
+-          console.error(err)
+-          showNotification('Failed to download resource pack: ' + err.message)
+-        })
+-      }
+-    }
+-    bot._client.on('resource_pack_send', handleResourcePackRequest)
+-    bot._client.on('add_resource_pack' as any, handleResourcePackRequest)
+-  })
+-
+-  subscribe(resourcePackState, () => {
+-    if (!resourcePackState.resourcePackInstalled) return
+-    void updateAllReplacableTextures()
+-  })
+-}
++/** (the packs in use are applied by applyResourcePacks — the interface's sprites with them —; a server's: serverResourcePacks.ts) */
++export const onAppLoad = () => {}
+ 
+ const updateAllReplacableTextures = async () => {
+   const basePath = await getActiveResourcepackBasePath()
+@@ -604,6 +782,12 @@ const updateAllReplacableTextures = async () => {
+ const repeatArr = (arr, i) => Array.from({ length: i }, () => arr)
+ 
+ const updateTextures = async (progressReporter = createConsoleLogProgressReporter(), skipResourcesLoad = false) => {
++  currentErrors = []
++  // (no world's resources yet — the title screen —: the interface's sprites only, the textures when a world loads: index.ts)
++  if (!appViewer.resourcesManager.currentConfig) {
++    await updateAllReplacableTextures()
++    return
++  }
+   if (!appViewer.resourcesManager.currentResources) {
+     appViewer.resourcesManager.resetResources()
+   }
+@@ -654,31 +838,11 @@ export const resourcepackReload = async (skipResourcesLoad = false) => {
+   await updateTextures(undefined, skipResourcesLoad)
+ }
+ 
+-export const copyServerResourcePackToRegular = async (name = 'default') => {
+-  // Check if server resource pack exists
+-  if (!(await existsAsync('/resourcepack/pack.mcmeta'))) {
+-    throw new Error('No server resource pack is currently installed')
+-  }
+-
+-  // Get display name from server resource pack if available
+-  let displayName
+-  try {
+-    displayName = await fs.promises.readFile('/resourcepack/name.txt', 'utf8')
+-  } catch {
+-    displayName = 'Server Resource Pack'
+-  }
+-
+-  // Copy all files from server resource pack to regular location
+-  const destPath = resourcepackPackBasePath + name
+-  await mkdirRecursive(destPath)
+-
+-  const reporter = createFullScreenProgressReporter()
+-  reporter.setMessage('Copying server resource pack to user location')
+-  await copyFilesAsyncWithProgress('/resourcepack', destPath, true, ' (server -> user)')
+-
+-  // Complete the installation
+-  await completeResourcepackPackInstall(displayName, name, false, reporter)
++/** the server's highest pack in use kept among the player's packs, selected on top (the client's own command) */
++export const copyServerResourcePackToRegular = async (name = 'Server Resource Pack') => {
++  const top = [...serverLayers].reverse()[0]
++  const data = top && serverPackData(top.id)
++  if (!data) throw new Error('No server resource pack is currently installed')
++  await installResourcepackPack(data, createFullScreenProgressReporter(), `${name}.zip`)
+   showNotification('Server resource pack copied to user location')
+-
+-  reporter.end()
+ }
+diff --git a/src/resourcePackStack.ts b/src/resourcePackStack.ts
+new file mode 100644
+index 0000000..6a9dd88
+--- /dev/null
++++ b/src/resourcePackStack.ts
+@@ -0,0 +1,153 @@
++// Orthros: the resource packs in use as one folder, as the game stacks them (its PackRepository and the resource manager
++// over it, read in its classes): the selected packs in the player's order, the server's packs over them, each file taken
++// from the highest pack that has it — a texture, a model, a block state, a sound — and a folder's listing the union of the
++// packs' own. The files the game merges instead of replacing (a namespace's sounds.json: SoundManager, each pack's events
++// over the ones below, `replace` dropping theirs) are merged here the same way. Everything that reads "the resource pack"
++// (textures, models, item definitions, the interface's sprites, sounds) reads this one folder, STACK_ROOT, through the
++// client's fs.promises (browserfs.ts sends a path under it here); the packs themselves are folders of the client's storage
++// or zips mounted read-only (resourcePack.ts).
++import { join } from 'path'
++import fs from 'fs'
++
++/** the folder of the packs in use, as one (none of the client's file systems: browserfs.ts sends its paths here) */
++export const STACK_ROOT = '/resourcepacks-in-use'
++
++export interface PackLayer {
++  /** its id in the stack (`server/<n>`, `file/<name>`…) */
++  id: string
++  /** where its files are, in the client's file systems */
++  base: string
++}
++
++/** the packs in use, the highest first */
++let layers: PackLayer[] = []
++/** each pack folder's listing as read once (null: not a folder) — the packs do not change while they are in use */
++let listings = new Map<string, Promise<Set<string> | null>>()
++
++export const isStackPath = (p: unknown): p is string => typeof p === 'string' && (p === STACK_ROOT || p.startsWith(STACK_ROOT + '/'))
++
++/** the packs in use set: the highest first */
++export const setStackLayers = (next: PackLayer[]) => {
++  layers = [...next]
++  listings = new Map()
++}
++export const stackLayers = (): readonly PackLayer[] => layers
++
++const relativeOf = (p: string) => p.slice(STACK_ROOT.length).replace(/^\/+/, '').replace(/\/+$/, '')
++
++const listing = async (dir: string) => {
++  let entry = listings.get(dir)
++  if (!entry) {
++    entry = fs.promises.readdir(dir).then((names: string[]) => new Set(names), () => null)
++    listings.set(dir, entry)
++  }
++  return entry
++}
++
++/** whether a pack has this path (a file or a folder), from its folders' listings */
++const layerHas = async (layer: PackLayer, rel: string) => {
++  if (!rel) return (await listing(layer.base)) !== null
++  const slash = rel.lastIndexOf('/')
++  const names = await listing(slash < 0 ? layer.base : join(layer.base, rel.slice(0, slash)))
++  return !!names?.has(rel.slice(slash + 1))
++}
++
++/** the packs that have this path, the highest first */
++const layersWith = async (rel: string) => {
++  const found = [] as PackLayer[]
++  for (const layer of layers) {
++    // eslint-disable-next-line no-await-in-loop
++    if (await layerHas(layer, rel)) found.push(layer)
++  }
++  return found
++}
++
++const enoent = (p: string) => Object.assign(new Error(`ENOENT: no such file or directory, '${p}'`), { code: 'ENOENT', errno: -2, path: p })
++const erofs = (p: string) => Object.assign(new Error(`EROFS: read-only file system, '${p}'`), { code: 'EROFS', errno: -30, path: p })
++
++/** a namespace's sounds.json: merged across the packs (SoundManager.Preparations) */
++const MERGED_SOUNDS = /^assets\/[^/]+\/sounds\.json$/
++
++/**
++ * The game's merge of the packs' sounds.json, lowest pack first: an event a pack defines is added to the one below — its
++ * sounds after theirs —, or replaces it when it says `replace` (its subtitle then too); an event's subtitle is its first
++ * definition's. Exported for its unit test.
++ */
++export const mergeSoundsJson = (lowestFirst: Array<Record<string, any>>) => {
++  const merged = {} as Record<string, { sounds: any[], subtitle?: string, replace?: boolean }>
++  for (const json of lowestFirst) {
++    for (const [event, def] of Object.entries(json ?? {})) {
++      if (!def || typeof def !== 'object') continue
++      const sounds = Array.isArray(def.sounds) ? def.sounds : []
++      const before = merged[event]
++      if (!before || def.replace) {
++        merged[event] = { ...def, sounds: [...sounds] }
++      } else {
++        before.sounds.push(...sounds)
++      }
++    }
++  }
++  return merged
++}
++
++const readMergedSounds = async (rel: string, found: PackLayer[], encoding: unknown) => {
++  const jsons = [] as Array<Record<string, any>>
++  for (const layer of [...found].reverse()) {
++    try {
++      // eslint-disable-next-line no-await-in-loop
++      jsons.push(JSON.parse(await fs.promises.readFile(join(layer.base, rel), 'utf8')))
++    } catch (err) {
++      // (a pack whose sounds.json does not parse: left out, as the game logs and skips it)
++      console.warn(`resource pack ${layer.id}: ${rel} not read`, err)
++    }
++  }
++  const text = JSON.stringify(mergeSoundsJson(jsons))
++  const enc = typeof encoding === 'string' ? encoding : (encoding as any)?.encoding
++  if (enc === 'utf8' || enc === 'utf-8') return text
++  const bytes = Buffer.from(text, 'utf8')
++  return enc ? bytes.toString(enc) : bytes
++}
++
++/** fs.promises' calls on a path under STACK_ROOT (read only), answered from the packs in use */
++export const stackFsCall = async (method: string, args: any[]) => {
++  const p = args[0] as string
++  const rel = relativeOf(p)
++  switch (method) {
++    case 'stat': {
++      if (!rel) {
++        if (!layers.length) throw enoent(p)
++        return fs.promises.stat(layers[0].base)
++      }
++      const [top] = await layersWith(rel)
++      if (!top) throw enoent(p)
++      return fs.promises.stat(join(top.base, rel))
++    }
++    case 'readdir': {
++      const names = new Set<string>()
++      let any = false
++      for (const layer of layers) {
++        // eslint-disable-next-line no-await-in-loop
++        const own = await listing(rel ? join(layer.base, rel) : layer.base)
++        if (!own) continue
++        any = true
++        for (const name of own) names.add(name)
++      }
++      if (!any) throw enoent(p)
++      if (args[1]?.withFileTypes) {
++        return Promise.all([...names].map(async name => {
++          const stat = await stackFsCall('stat', [join(p, name)])
++          return { name, isDirectory: () => stat.isDirectory(), isFile: () => stat.isFile() }
++        }))
++      }
++      return [...names]
++    }
++    case 'readFile': {
++      const found = await layersWith(rel)
++      if (!found.length) throw enoent(p)
++      if (found.length > 1 && MERGED_SOUNDS.test(rel)) return readMergedSounds(rel, found, args[1])
++      return fs.promises.readFile(join(found[0].base, rel), ...args.slice(1))
++    }
++    default:
++      throw erofs(p)
++  }
++}
+diff --git a/src/serverResourcePacks.ts b/src/serverResourcePacks.ts
+new file mode 100644
+index 0000000..cf76f0d
+--- /dev/null
++++ b/src/serverResourcePacks.ts
+@@ -0,0 +1,517 @@
++// Orthros: a server's resource packs, as the game's client takes them (26.3: ClientCommonPacketListenerImpl
++// handleResourcePackPush / handleResourcePackPop and its PackConfirmScreen, DownloadedPackSource, ServerPackManager, read
++// in its classes):
++// - a pack pushed (add_resource_pack; before 1.20.3 resource_pack_send, one pack at a time): an address that is not
++//   http(s) answered INVALID_URL; else, with the server's "Server Resource Packs" at Prompt — or Disabled and the pack
++//   required —, the game's question (several packs pushed meanwhile: one question), else taken as the setting says;
++// - accepted (Yes, or Enabled): ACCEPTED, downloaded — at most 250 MiB, its SHA-1 checked when the server gives one,
++//   kept by it in the browser (the game's downloads folder: OPFS here) —, DOWNLOADED, then the packs in use made again
++//   (resourcePack.ts: the server's over the player's, the last pushed on top), SUCCESSFULLY_LOADED; a download that
++//   fails FAILED_DOWNLOAD (and the others not in use DISCARDED, as the game discards them), packs that do not load
++//   FAILED_RELOAD; declined (No, or Disabled): DECLINED, and for a required pack the connection left with the game's
++//   message. The answer becomes the server's setting (Enabled / Disabled), as the game saves it in its list;
++// - removed (remove_resource_pack: one, or all): taken out of the packs in use; all of them when the connection ends;
++// - never a request to another site: a pack is fetched from this site only — its own address, or the copy Orthros keeps
++//   of a pack its manifest declares for the version's servers (config.json serverResourcePacks: { url, sha1, path },
++//   src/server/ports/minecraft.js) —, anything else fails its download without being asked for.
++// The answers go out as the game's (resource_pack_receive, the pack's own UUID), never mineflayer's automatic ones
++// (bot.manualResourcePackReplies: its dependency patch).
++import { proxy, ref } from 'valtio'
++import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from './globalState'
++import { lastConnectOptions } from './appStatus'
++import { appStorage } from './react/appStorageProvider'
++import { options } from './optionsStorage'
++import { gameText } from './gameLanguage'
++import { leaveServer } from './serverIntegration'
++import { reportResourcePackDownload } from './loadingProgress'
++import { MAX_PACK_BYTES, resourcePackState, setServerPackLayers } from './resourcePack'
++
++export const SERVER_PACK_PROMPT_MODAL = 'server-resource-pack'
++// (Escape answers it as its second button: ServerPackPrompt.tsx)
++notHideableModalsWithoutForce.add(SERVER_PACK_PROMPT_MODAL)
++
++// ---------------------------------------------------------------- a server's setting (ServerData.ServerPackStatus)
++export type ServerPackStatus = 'prompt' | 'enabled' | 'disabled'
++const STATUS_STORAGE = 'orthros-mc-server-pack-status'
++const statusOf = (value: unknown): ServerPackStatus | undefined => {
++  if (value === 'prompt' || value === 'enabled' || value === 'disabled') return value
++  if (value === 'always' || value === true) return 'enabled'
++  if (value === 'never' || value === false) return 'disabled'
++  return undefined
++}
++const keptStatuses = (): Record<string, ServerPackStatus> => {
++  try {
++    return JSON.parse(localStorage.getItem(STATUS_STORAGE) ?? '{}') ?? {}
++  } catch {
++    return {}
++  }
++}
++/**
++ * A server's "Server Resource Packs" (the game's servers list: Prompt by default): its saved entry's
++ * (StoreServerItem.resourcePackStatus), else the one kept for its address (a server of the version's list, which the
++ * player does not save), else the client's older global option (Server Resource Packs: always / never), else Prompt.
++ */
++export const serverPackStatus = (ip = lastConnectOptions.value?.server ?? ''): ServerPackStatus => {
++  const saved = appStorage.serversList?.find(s => s.ip === ip)
++  return statusOf(saved?.resourcePackStatus) ?? statusOf(keptStatuses()[ip]) ?? statusOf(options.serverResourcePacks) ?? 'prompt'
++}
++/** a server's setting changed (the game's answer to its question saves it: PackConfirmScreen) */
++export const setServerPackStatus = (status: ServerPackStatus, ip = lastConnectOptions.value?.server ?? '') => {
++  if (!ip) return
++  const list = appStorage.serversList ?? []
++  const index = list.findIndex(s => s.ip === ip)
++  if (index >= 0) {
++    const servers = [...list]
++    servers[index] = { ...servers[index], resourcePackStatus: status }
++    appStorage.serversList = servers
++    return
++  }
++  const kept = keptStatuses()
++  kept[ip] = status
++  try {
++    localStorage.setItem(STATUS_STORAGE, JSON.stringify(kept))
++  } catch { }
++}
++
++// ---------------------------------------------------------------- the question (PackConfirmScreen)
++export const serverPackPromptState = proxy({
++  prompt: null as null | {
++    /** the latest push's: a required pack (Proceed / Disconnect, line 2 in yellow bold) */
++    required: boolean
++    /** the server's message (its latest push's), a text component */
++    message: any
++  },
++})
++
++// ---------------------------------------------------------------- the packs (ServerPackManager)
++/** the server's answers (ServerboundResourcePackPacket.Action) */
++export const PACK_ACTION = { SUCCESSFULLY_LOADED: 0, DECLINED: 1, FAILED_DOWNLOAD: 2, ACCEPTED: 3, DOWNLOADED: 4, INVALID_URL: 5, FAILED_RELOAD: 6, DISCARDED: 7 } as const
++type RemovalReason = 'download_failed' | 'activation_failed' | 'declined' | 'discarded' | 'server_removed' | 'server_replaced'
++/** what a removal says to the server (ServerPackManager.RemovalReason: none for the server's own removals) */
++const REMOVAL_ANSWER: Record<RemovalReason, number | undefined> = {
++  download_failed: PACK_ACTION.FAILED_DOWNLOAD,
++  activation_failed: PACK_ACTION.FAILED_RELOAD,
++  declined: PACK_ACTION.DECLINED,
++  discarded: PACK_ACTION.DISCARDED,
++  server_removed: undefined,
++  server_replaced: undefined,
++}
++
++interface ServerPack {
++  /** its id as the server gives it (a UUID; before 1.20.3 none: the one pack) */
++  uuid: string
++  /** its id among the packs in use */
++  layerId: string
++  url: string
++  hash: string
++  accepted: boolean
++  download: 'requested' | 'pending' | 'done'
++  data?: ArrayBuffer
++  activation: 'inactive' | 'pending' | 'active'
++  removal?: RemovalReason
++}
++
++type Session = {
++  client: any
++  /** the answers as the protocol has them: by UUID (1.20.3+), by hash (1.8-1.9), by result alone */
++  mode: 'uuid' | 'hash' | 'plain'
++  promptStatus: 'pending' | 'allowed' | 'declined'
++  packs: ServerPack[]
++  /** the packs waiting for the player's answer */
++  requests: Array<{ uuid: string, url: string, hash: string }>
++  reloading: boolean
++  serial: number
++  ended: boolean
++}
++let session: Session | undefined
++
++const LEGACY_UUID = 'legacy'
++
++const send = (s: Session, pack: { uuid: string, hash: string }, result: number) => {
++  if (s.ended) return
++  let answer = result
++  if (s.mode !== 'uuid') {
++    // (before 1.20.3 the game answered accepted, then loaded or failed: its other answers did not exist)
++    if (result === PACK_ACTION.DOWNLOADED || result === PACK_ACTION.DISCARDED) return
++    if (result === PACK_ACTION.INVALID_URL || result === PACK_ACTION.FAILED_RELOAD) answer = PACK_ACTION.FAILED_DOWNLOAD
++  }
++  console.log(`server resource pack ${pack.uuid}: ${Object.entries(PACK_ACTION).find(([, v]) => v === answer)?.[0]}`)
++  try {
++    if (s.mode === 'uuid') s.client.write('resource_pack_receive', { uuid: pack.uuid, result: answer })
++    else if (s.mode === 'hash') s.client.write('resource_pack_receive', { hash: pack.hash, result: answer })
++    else s.client.write('resource_pack_receive', { result: answer })
++  } catch (err) {
++    console.warn('resource pack answer not sent', err)
++  }
++}
++
++const isRemoved = (pack: ServerPack) => pack.removal !== undefined
++const setRemoval = (pack: ServerPack, reason: RemovalReason) => {
++  pack.removal ??= reason
++}
++
++/** the address a pack is fetched from: this site's, or Orthros' copy of a pack its manifest declares; else none */
++export const packSource = (url: string, hash: string): string | undefined => {
++  let parsed: URL
++  try {
++    parsed = new URL(url)
++  } catch {
++    return undefined
++  }
++  if (parsed.origin === location.origin) return parsed.href
++  const declared = (miscUiState.appConfig as any)?.serverResourcePacks as Array<{ url: string, sha1: string, path: string }> | undefined
++  const known = declared?.find(p => p.url === url || (!!hash && p.sha1?.toLowerCase() === hash.toLowerCase()))
++  return known ? new URL(known.path, location.href).href : undefined
++}
++
++/** an http(s) address (ClientCommonPacketListenerImpl.parseResourcePackUrl), or undefined */
++const parsePackUrl = (url: string) => {
++  try {
++    const parsed = new URL(url)
++    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : undefined
++  } catch {
++    return undefined
++  }
++}
++/** a SHA-1 as the game reads it (DownloadedPackSource.tryParseSha1Hash: 40 hex digits, else none) */
++const sha1Of = (hash: string) => (/^[\da-f]{40}$/i.test(hash ?? '') ? hash.toLowerCase() : '')
++
++const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, '0')).join('')
++const sha1 = async (data: ArrayBuffer) => hex(await crypto.subtle.digest('SHA-1', data))
++
++// ---------------------------------------------------------------- the downloads kept (the game's downloads folder)
++const CACHE_DIR = 'orthros-minecraft-server-packs'
++const CACHE_KEEP = 10
++const cacheDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(CACHE_DIR, { create: true })
++const cacheGet = async (hash: string) => {
++  try {
++    const file = await (await (await cacheDir()).getFileHandle(`${hash}.zip`)).getFile()
++    const data = await file.arrayBuffer()
++    return await sha1(data) === hash ? data : undefined
++  } catch {
++    return undefined
++  }
++}
++const cachePut = async (hash: string, data: ArrayBuffer) => {
++  try {
++    const dir = await cacheDir()
++    const writable = await (await dir.getFileHandle(`${hash}.zip`, { create: true })).createWritable()
++    await writable.write(data)
++    await writable.close()
++    // (the oldest ones beyond the last few dropped)
++    const files = [] as Array<{ name: string, at: number }>
++    for await (const [name, handle] of (dir as any).entries()) {
++      if (handle.kind === 'file') files.push({ name, at: (await handle.getFile()).lastModified })
++    }
++    for (const { name } of files.sort((a, b) => b.at - a.at).slice(CACHE_KEEP)) await dir.removeEntry(name).catch(() => {})
++  } catch (err) {
++    console.warn('server resource pack not kept', err)
++  }
++}
++
++/** the download toast and the loading screen's bar (DownloadedPackSource's download notifier) */
++const progress = { index: 0, count: 0, loaded: 0, total: 0, failed: 0 }
++const reportProgress = () => {
++  if (!miscUiState.gameLoaded) reportResourcePackDownload(progress.loaded, progress.total)
++  packDownloadToast.update({ ...progress })
++}
++/** set by ServerPackPrompt.tsx: the game's system toast of a download (its title and progress) */
++export const packDownloadToast = { update (state: typeof progress) {}, finish (failed: number, count: number) {} }
++
++/** a pack's bytes: kept ones by their SHA-1, else fetched from this site (checked, kept) */
++const fetchPack = async (pack: ServerPack) => {
++  const hash = sha1Of(pack.hash)
++  if (hash) {
++    const kept = await cacheGet(hash)
++    if (kept) return kept
++  }
++  const source = packSource(pack.url, hash)
++  if (!source) throw new Error(`${pack.url}: not this site's, nor a pack Orthros keeps for this server (no request is made to another site)`)
++  const response = await fetch(source, { credentials: 'same-origin' })
++  if (!response.ok || !response.body) throw new Error(`${source}: HTTP ${response.status}`)
++  const total = Number(response.headers.get('Content-Length')) || 0
++  if (total > MAX_PACK_BYTES) throw new Error(`${source}: ${total} bytes, more than the game takes`)
++  progress.loaded = 0
++  progress.total = total
++  reportProgress()
++  const reader = response.body.getReader()
++  const chunks = [] as Uint8Array[]
++  for (;;) {
++    // eslint-disable-next-line no-await-in-loop
++    const { done, value } = await reader.read()
++    if (done) break
++    chunks.push(value)
++    progress.loaded += value.length
++    if (progress.loaded > MAX_PACK_BYTES) {
++      void reader.cancel()
++      throw new Error(`${source}: more than ${MAX_PACK_BYTES} bytes`)
++    }
++    reportProgress()
++  }
++  const data = await new Blob(chunks).arrayBuffer()
++  if (hash) {
++    const got = await sha1(data)
++    if (got !== hash) throw new Error(`${source}: SHA-1 ${got}, the server says ${hash}`)
++    void cachePut(hash, data)
++  }
++  return data
++}
++
++// ---------------------------------------------------------------- ServerPackManager's steps
++const update = (s: Session) => {
++  if (s.ended) return
++  if (!updateDownloads(s)) triggerReloadIfNeeded(s)
++  cleanupRemovedPacks(s)
++}
++
++const cleanupRemovedPacks = (s: Session) => {
++  s.packs = s.packs.filter(pack => {
++    if (pack.activation !== 'inactive' || !isRemoved(pack)) return true
++    const answer = REMOVAL_ANSWER[pack.removal!]
++    if (answer !== undefined) send(s, pack, answer)
++    return false
++  })
++}
++
++const onDownloaded = (s: Session, batch: ServerPack[], failed: Set<ServerPack>) => {
++  if (failed.size) {
++    for (const pack of s.packs) {
++      if (pack.activation === 'active') continue
++      setRemoval(pack, failed.has(pack) ? 'download_failed' : 'discarded')
++    }
++  }
++  for (const pack of batch) {
++    if (!pack.data) continue
++    pack.download = 'done'
++    if (!isRemoved(pack)) send(s, pack, PACK_ACTION.DOWNLOADED)
++  }
++  update(s)
++}
++
++/** downloads started for the packs accepted; whether some are still downloading */
++const updateDownloads = (s: Session) => {
++  let downloading = false
++  const batch = [] as ServerPack[]
++  for (const pack of s.packs) {
++    if (isRemoved(pack) || !pack.accepted) continue
++    if (pack.download !== 'done') downloading = true
++    if (pack.download === 'requested') {
++      pack.download = 'pending'
++      batch.push(pack)
++    }
++  }
++  if (batch.length) {
++    resourcePackState.isServerDownloading = true
++    resourcePackState.isServerInstalling = true
++    void (async () => {
++      const failed = new Set<ServerPack>()
++      progress.count = batch.length
++      progress.failed = 0
++      for (const [i, pack] of batch.entries()) {
++        progress.index = i + 1
++        try {
++          // eslint-disable-next-line no-await-in-loop
++          pack.data = ref(await fetchPack(pack)) as ArrayBuffer
++        } catch (err) {
++          console.warn(`server resource pack ${pack.uuid} (${pack.url}) not downloaded`, err)
++          failed.add(pack)
++          progress.failed++
++        }
++      }
++      packDownloadToast.finish(progress.failed, batch.length)
++      resourcePackState.isServerDownloading = false
++      if (session !== s) return
++      onDownloaded(s, batch, failed)
++      if (!s.reloading && !s.packs.some(p => p.accepted && !isRemoved(p) && p.download !== 'done')) resourcePackState.isServerInstalling = false
++    })()
++  }
++  return downloading
++}
++
++/** the packs in use made again when they changed (none pending): the ones accepted, downloaded and kept */
++const triggerReloadIfNeeded = (s: Session) => {
++  if (s.reloading || s.packs.some(p => p.activation === 'pending')) return
++  let needsReload = false
++  const toActivate = [] as ServerPack[]
++  const toDeactivate = [] as ServerPack[]
++  for (const pack of s.packs) {
++    const shouldBeActive = pack.accepted && pack.download === 'done' && !isRemoved(pack)
++    if (shouldBeActive && pack.activation === 'inactive') {
++      toActivate.push(pack)
++      needsReload = true
++    }
++    if (pack.activation === 'active') {
++      if (shouldBeActive) toActivate.push(pack)
++      else {
++        needsReload = true
++        toDeactivate.push(pack)
++      }
++    }
++  }
++  if (!needsReload) return
++  for (const pack of toActivate) if (pack.activation !== 'active') pack.activation = 'pending'
++  for (const pack of toDeactivate) pack.activation = 'pending'
++  s.reloading = true
++  resourcePackState.isServerInstalling = true
++  const activate = (list: ServerPack[]) => setServerPackLayers(list.map(p => ({ id: p.layerId, data: p.data! })))
++  void (async () => {
++    try {
++      await activate(toActivate)
++      for (const pack of toActivate) {
++        pack.activation = 'active'
++        if (!isRemoved(pack)) send(s, pack, PACK_ACTION.SUCCESSFULLY_LOADED)
++      }
++      for (const pack of toDeactivate) pack.activation = 'inactive'
++    } catch (err) {
++      console.warn('server resource packs not applied', err)
++      packDownloadToast.finish(-1, 0)
++      // (the game's onFailure: the packs loading now failed, the others not in use discarded, the ones in use kept)
++      const kept = [] as ServerPack[]
++      for (const pack of s.packs) {
++        if (pack.activation === 'inactive') setRemoval(pack, 'discarded')
++        else if (pack.activation === 'pending') {
++          pack.activation = 'inactive'
++          setRemoval(pack, 'activation_failed')
++        } else kept.push(pack)
++      }
++      await activate(kept).catch(err2 => console.warn('server resource packs: double failure', err2))
++    } finally {
++      s.reloading = false
++      if (session === s) {
++        if (!s.packs.some(p => p.accepted && !isRemoved(p) && p.activation !== 'active')) resourcePackState.isServerInstalling = false
++        update(s)
++      }
++    }
++  })()
++}
++
++const acceptPack = (s: Session, pack: ServerPack) => {
++  send(s, pack, PACK_ACTION.ACCEPTED)
++  pack.accepted = true
++}
++
++const pushPack = (s: Session, request: { uuid: string, url: string, hash: string }) => {
++  if (s.promptStatus === 'declined') {
++    send(s, request, PACK_ACTION.DECLINED)
++    return
++  }
++  for (const pack of s.packs) if (pack.uuid === request.uuid) setRemoval(pack, 'server_replaced')
++  const pack: ServerPack = { ...request, layerId: `server/${++s.serial}`, accepted: false, download: 'requested', activation: 'inactive' }
++  s.packs.push(pack)
++  if (s.promptStatus === 'allowed') acceptPack(s, pack)
++  update(s)
++}
++
++const popPack = (s: Session, uuid: string | undefined) => {
++  for (const pack of s.packs) if (uuid === undefined || pack.uuid === uuid) setRemoval(pack, 'server_removed')
++  update(s)
++}
++
++/** the player's answer to the question (PackConfirmScreen): the setting saved, the packs asked about pushed */
++export const answerServerPackPrompt = (accepted: boolean) => {
++  const s = session
++  const prompt = serverPackPromptState.prompt
++  serverPackPromptState.prompt = null
++  hideModal({ reactType: SERVER_PACK_PROMPT_MODAL }, undefined, { force: true })
++  if (!s || !prompt) return
++  const requests = s.requests
++  s.requests = []
++  if (accepted) {
++    setServerPackStatus('enabled')
++    s.promptStatus = 'allowed'
++    for (const pack of s.packs) if (!pack.accepted && !isRemoved(pack)) acceptPack(s, pack)
++  } else {
++    s.promptStatus = 'declined'
++    for (const pack of s.packs) if (!pack.accepted) setRemoval(pack, 'declined')
++    if (prompt.required) {
++      leaveServer('multiplayer.requiredTexturePrompt.disconnect', 'This server requires a custom resource pack')
++      return
++    }
++    setServerPackStatus('disabled')
++  }
++  for (const request of requests) pushPack(s, request)
++  update(s)
++}
++
++const showPrompt = (s: Session, request: { uuid: string, url: string, hash: string }, required: boolean, message: any) => {
++  s.requests.push(request)
++  serverPackPromptState.prompt = { required, message: message ? ref(message) : null }
++  if (!activeModalStack.some(m => m.reactType === SERVER_PACK_PROMPT_MODAL)) showModal({ reactType: SERVER_PACK_PROMPT_MODAL })
++}
++
++/** a pack pushed (handleResourcePackPush) */
++const onPush = (s: Session, packet: any) => {
++  const uuid = typeof packet.uuid === 'string' && packet.uuid ? packet.uuid : LEGACY_UUID
++  const url = String(packet.url ?? '')
++  const hash = String(packet.hash ?? '')
++  if (!parsePackUrl(url)) {
++    send(s, { uuid, hash }, PACK_ACTION.INVALID_URL)
++    return
++  }
++  const required = !!packet.forced
++  const status = serverPackStatus()
++  const request = { uuid, url, hash }
++  if (status === 'prompt' || (required && status === 'disabled')) showPrompt(s, request, required, packet.promptMessage)
++  else pushPack(s, request)
++}
++
++/** the connection's end: the server's packs taken out of use, the question gone (DownloadedPackSource.cleanupAfterDisconnect) */
++const endSession = (s: Session) => {
++  if (s.ended) return
++  s.ended = true
++  if (session === s) session = undefined
++  if (serverPackPromptState.prompt) {
++    serverPackPromptState.prompt = null
++    hideModal({ reactType: SERVER_PACK_PROMPT_MODAL }, undefined, { force: true })
++  }
++  resourcePackState.isServerDownloading = false
++  resourcePackState.isServerInstalling = false
++  if (s.packs.some(p => p.activation !== 'inactive')) void setServerPackLayers([], { leaving: true }).catch(err => console.warn('server resource packs not removed', err))
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  if (session) endSession(session)
++  // (the protocol's packets by name, whatever its version's: minecraft-protocol's typing knows some only)
++  const client = bot._client as any
++  if (!client) return
++  // (the answers are this module's: mineflayer's dependency patch)
++  bot.manualResourcePackReplies = true
++  const status = serverPackStatus()
++  const s: Session = {
++    client,
++    mode: bot.supportFeature('resourcePackUsesUUID') ? 'uuid' : bot.supportFeature('resourcePackUsesHash') ? 'hash' : 'plain',
++    // (DownloadedPackSource.configureForServerControl: the server's setting)
++    promptStatus: status === 'enabled' ? 'allowed' : status === 'disabled' ? 'declined' : 'pending',
++    packs: [],
++    requests: [],
++    reloading: false,
++    serial: 0,
++    ended: false,
++  }
++  session = s
++  const onPacket = (packet: any) => {
++    if (session !== s) return
++    // (1.20.3+: the UUID decides the answers' form; before, the hash or nothing)
++    if (typeof packet.uuid === 'string' && packet.uuid) s.mode = 'uuid'
++    onPush(s, packet)
++  }
++  client.on('add_resource_pack', onPacket)
++  client.on('resource_pack_send', onPacket)
++  client.on('remove_resource_pack', (packet: { uuid?: string }) => {
++    if (session !== s) return
++    popPack(s, typeof packet?.uuid === 'string' ? packet.uuid : undefined)
++  })
++  bot.on('end', () => endSession(s))
++})
++
++/** the current question's texts (the game's, in the player's language) */
++export const serverPackPromptTexts = (required: boolean) => ({
++  title: required
++    ? gameText('multiplayer.requiredTexturePrompt.line1', 'This server requires the use of a custom resource pack.')
++    : gameText('multiplayer.texturePrompt.line1', 'This server recommends the use of a custom resource pack.'),
++  line2: required
++    ? gameText('multiplayer.requiredTexturePrompt.line2', 'Rejecting this custom resource pack will disconnect you from this server.')
++    : gameText('multiplayer.texturePrompt.line2', 'Would you like to download and install it automagically?'),
++  yes: required ? gameText('gui.proceed', 'Proceed') : gameText('gui.yes', 'Yes'),
++  no: required ? gameText('menu.disconnect', 'Disconnect') : gameText('gui.no', 'No'),
++})
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index a6dc10d..7ce7ece 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -331,7 +331,8 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+   })
+ })
+ 
+-subscribeKey(resourcePackState, 'resourcePackInstalled', async () => {
++// (the packs in use changed: their sounds.json read again)
++subscribeKey(resourcePackState, 'revision', async () => {
+   await updateResourcePack()
+ })
+ 
+diff --git a/src/worldDrop/droppedWorld.ts b/src/worldDrop/droppedWorld.ts
+index 30dcb9a..4ac59be 100644
+--- a/src/worldDrop/droppedWorld.ts
++++ b/src/worldDrop/droppedWorld.ts
+@@ -276,7 +276,10 @@ export const openDroppedWorld = async (source: DroppedWorldSource) => {
+     const roots = await findWorldRoots()
+     if (roots.length === 0) {
+       droppedWorldState.loading = false
+-      if (source.kind === 'zip' && await tryToDetectResourcePack()) return
++      if (source.kind === 'zip' && await tryToDetectResourcePack(source.file, source.name)) {
++        possiblyCleanHandle()
++        return
++      }
+       possiblyCleanHandle()
+       showNotification(`No Minecraft world in ${source.name}`, 'Drop a world folder (with level.dat) or a .zip of one.', true)
+       return

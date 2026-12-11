@@ -1,0 +1,1609 @@
+diff --git a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+index 9522730..fdd5e3d 100644
+--- a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
++++ b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+@@ -37,7 +37,7 @@ index 587dd23e74e4408db7464a9f1d99b39e1343969f..8ae760ae3e8e1d8a2b567233abd23857
+            }
+          }
+ diff --git a/src/physics/engines/botcraft.ts b/src/physics/engines/botcraft.ts
+-index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec9547731deb741 100644
++index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..ff88db686ae41dab668fda781dd45036d31e193c 100644
+ --- a/src/physics/engines/botcraft.ts
+ +++ b/src/physics/engines/botcraft.ts
+ @@ -25,10 +25,60 @@ type CheapEffectNames = keyof ReturnType<typeof getStatusEffectNamesForVersion>;
+@@ -181,7 +181,9 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+     */
+ -  private readonly shapesByStateId = new Map<number, number[][]>();
+ +  private readonly shapesByStateId = new Map<number, ShapePoints[]>();
+-+
++ 
++-  getSurroundingBBs(queryBB: AABB, world: World, underlying = true): AABB[] {
++-    const surroundingBBs = [];
+ +  /**
+ +   * The collision boxes of a block whose shape depends on the entity (vanilla's getCollisionShape with an
+ +   * EntityCollisionContext), or null for every other block. `isAbove(shapeTop)` is the context's isAbove: the entity's
+@@ -224,9 +226,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+ +    }
+ +    return null;
+ +  }
+- 
+--  getSurroundingBBs(queryBB: AABB, world: World, underlying = true): AABB[] {
+--    const surroundingBBs = [];
+++
+ +  getSurroundingBBs(queryBB: AABB, world: World, underlying = true, collision?: CollisionContext): AABB[] {
+ +    const surroundingBBs: AABB[] = [];
+      const cursor = new Vec3(0, 0, 0);
+@@ -334,13 +334,18 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      return true;
+    }
+  
+-@@ -286,9 +468,21 @@ export class BotcraftPhysics implements IPhysics {
++@@ -286,9 +468,26 @@ export class BotcraftPhysics implements IPhysics {
+  
+      const playerFlag = ctx.entityType.type === "player";
+  
+ +    if (playerFlag) {
+ +      // (Entity.baseTick: last tick's powder snow, then this tick's from the blocks inside)
+ +      const player = ctx.state as PlayerState;
+++      // (a move the player made before this tick — TridentItem.releaseUsing on the ground: 1.2 up, Entity.move(SELF))
+++      if (player.selfMoveUp > 0) {
+++        this.moveSelfUp(ctx, world, player.selfMoveUp);
+++        player.selfMoveUp = 0;
+++      }
+ +      player.wasInPowderSnow = player.isInPowderSnow;
+ +      player.isInPowderSnow = false;
+ +    }
+@@ -356,7 +361,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      // updateSwimming moved into AiStep.
+  
+      // separation into a new function
+-@@ -305,8 +499,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -305,8 +504,9 @@ export class BotcraftPhysics implements IPhysics {
+     */
+    private updatePoses(ctx: EPhysicsCtx, world: World) {
+      const player = ctx.state as PlayerState;
+@@ -368,7 +373,19 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+        // update poses
+        let currentPose: PlayerPoses;
+        // player->GetDataSharedFlagsIdImpl(EntitySharedFlagsId::FallFlying)
+-@@ -330,12 +525,12 @@ export class BotcraftPhysics implements IPhysics {
++@@ -320,9 +520,8 @@ export class BotcraftPhysics implements IPhysics {
++       } else if (this.isSwimmingAndNotFlying(ctx, world)) {
++         currentPose = PlayerPoses.SWIMMING;
++       }
++-      // player->GetDataLivingEntityFlagsImpl() & 0x04
++-      // no clue.
++-      else if (false) {
+++      // player->GetDataLivingEntityFlagsImpl() & 0x04: Riptide's spin (LivingEntity.isAutoSpinAttack)
+++      else if (player.autoSpinAttack) {
++         currentPose = PlayerPoses.SPIN_ATTACK;
++       } else if (player.control.sneak && !player.flying) {
++         currentPose = PlayerPoses.SNEAKING;
++@@ -330,12 +529,12 @@ export class BotcraftPhysics implements IPhysics {
+          currentPose = PlayerPoses.STANDING;
+        }
+  
+@@ -385,8 +402,24 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            player.pose = PlayerPoses.SNEAKING;
+          } else {
+            player.pose = PlayerPoses.SWIMMING;
+-@@ -346,21 +541,23 @@ export class BotcraftPhysics implements IPhysics {
++@@ -344,23 +543,39 @@ export class BotcraftPhysics implements IPhysics {
++     }
++   }
+  
+++  /**
+++   * Entity.move(MoverType.SELF, (0, dy, 0)) outside the tick's travel: the box moved up through what lets it, the motion
+++   * kept but for its vertical part, stopped by a ceiling (Block.updateEntityMovementAfterFallOn); off the ground, this
+++   * tick's travel is the air's (no ground friction).
+++   */
+++  private moveSelfUp(ctx: EPhysicsCtx, world: World, dy: number) {
+++    const player = ctx.state as PlayerState;
+++    const { x, y, z } = player.vel;
+++    player.vel.set(0, dy, 0);
+++    this.applyMovement(ctx, world);
+++    player.vel.set(x, player.isCollidedVertically ? 0 : y, z);
+++    player.lastOnGround = player.onGround;
+++  }
+++
+    private fluidPhysics(ctx: EPhysicsCtx, world: World, water: boolean) {
+      const player = ctx.state as PlayerState;
+ -    const aabb = getCollider(player.pose, player.pos).expand(-1e-3, -1e-3, -1e-3); // -0.001
+@@ -412,7 +445,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+  
+      const push = new Vec3(0, 0, 0);
+      const blockPos = new Vec3(0, 0, 0);
+-@@ -380,10 +577,11 @@ export class BotcraftPhysics implements IPhysics {
++@@ -380,10 +595,11 @@ export class BotcraftPhysics implements IPhysics {
+  
+            let fluidHeight = 0.0;
+            const blockAbv = world.getBlock(blockPos.offset(0, 1, 0));
+@@ -426,7 +459,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            }
+  
+            if (fluidHeight + blockPos.y < minAABB.y) {
+-@@ -416,6 +614,15 @@ export class BotcraftPhysics implements IPhysics {
++@@ -416,6 +632,15 @@ export class BotcraftPhysics implements IPhysics {
+        }
+      }
+  
+@@ -442,7 +475,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      if (push.norm() > 0.0) {
+        if (numPush > 0) {
+          push.scale(1.0 / numPush);
+-@@ -423,8 +630,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -423,8 +648,8 @@ export class BotcraftPhysics implements IPhysics {
+        if (water) {
+          push.scale(0.014);
+        } else {
+@@ -453,7 +486,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+        }
+      }
+      const pushNorm = push.norm();
+-@@ -440,7 +647,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -440,7 +665,9 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    getFlow(block: Block, world: World) {
+@@ -464,7 +497,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      const flow = new Vec3(0, 0, 0);
+      for (const [dx, dz] of [
+        [0, 1],
+-@@ -449,10 +658,10 @@ export class BotcraftPhysics implements IPhysics {
++@@ -449,10 +676,10 @@ export class BotcraftPhysics implements IPhysics {
+        [1, 0],
+      ]) {
+        const adjBlock = world.getBlock(block.position.offset(dx, 0, dz));
+@@ -477,7 +510,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            if (adjLevel >= 0) {
+              const f = adjLevel - (curlevel - 8);
+              flow.x += dx * f;
+-@@ -488,12 +697,18 @@ export class BotcraftPhysics implements IPhysics {
++@@ -488,12 +715,18 @@ export class BotcraftPhysics implements IPhysics {
+      return flow.normalize();
+    }
+  
+@@ -499,7 +532,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      if (this.waterLike.has(block.type)) return 0;
+      if (block.getProperties().waterlogged) return 0;
+      if (block.type !== this.waterId) return -1;
+-@@ -554,6 +769,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -554,6 +787,8 @@ export class BotcraftPhysics implements IPhysics {
+      // player::AiStep
+      {
+        player.flyJumpTriggerTime = Math.max(0, player.flyJumpTriggerTime - 1);
+@@ -508,7 +541,21 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      }
+  
+      // livingEntity::AiStep
+-@@ -604,6 +821,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -585,6 +820,13 @@ export class BotcraftPhysics implements IPhysics {
++       heading.strafe *= 0.98;
++       // player->inputs.forward_axis *= 0.98f;
++       // player->inputs.left_axis *= 0.98f;
+++      // (LocalPlayer.modifyInput: the item in use scales the input itself — its use_effects' speed_multiplier, 0.2 by
+++      // default —, before the input vector's length is capped: walking diagonally is slowed as much as straight on.
+++      // A passenger's is not: this tick does not run on a vehicle)
+++      if (player.isUsingItem) {
+++        heading.forward *= player.itemUseSpeedMultiplier;
+++        heading.strafe *= player.itemUseSpeedMultiplier;
+++      }
++ 
++       // Compensate water downward speed depending on looking direction (?)
++ 
++@@ -604,6 +846,9 @@ export class BotcraftPhysics implements IPhysics {
+          /* player->SetDataSharedFlagsIdImpl(EntitySharedFlagsId::FallFlying, false); */ player.fallFlying = false;
+        }
+  
+@@ -518,7 +565,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+        player.onClimbable = this.isInClimbable(player, world);
+      } // !livingplayer::AiStep
+  
+-@@ -633,15 +853,16 @@ export class BotcraftPhysics implements IPhysics {
++@@ -633,15 +878,16 @@ export class BotcraftPhysics implements IPhysics {
+    private inputsToCrouch(ctx: EPhysicsCtx, heading: Heading, world: World) {
+      const player = ctx.state as PlayerState;
+      if (this.verGreaterThan("1.13.2")) {
+@@ -539,7 +586,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      } else {
+        player.crouching = !this.isSwimmingAndNotFlying(ctx, world) && player.prevControl.sneak;
+      }
+-@@ -653,11 +874,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -653,11 +899,8 @@ export class BotcraftPhysics implements IPhysics {
+  
+      // Handle post-1.21.3 sprinting conditions
+      if (this.verGreaterThan("1.21.3")) {
+@@ -552,7 +599,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+          this.setSprinting(ctx, false);
+        }
+      }
+-@@ -672,7 +890,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -672,7 +915,9 @@ export class BotcraftPhysics implements IPhysics {
+          sneakCoefficient = 0.3 + player.swiftSneak * 0.15;
+          sneakCoefficient = Math.min(Math.max(0.0, sneakCoefficient), 1.0);
+        } else {
+@@ -563,7 +610,17 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+        }
+        heading.forward *= sneakCoefficient;
+        heading.strafe *= sneakCoefficient;
+-@@ -819,23 +1039,14 @@ export class BotcraftPhysics implements IPhysics {
++@@ -739,7 +984,8 @@ export class BotcraftPhysics implements IPhysics {
++     return !player.sprinting &&
++       heading.forward >= (player.isInWater ? 1e-5 : 0.8) &&
++       this.hasEnoughFoodToSprint(ctx) &&
++-      !player.isUsingItem &&
+++      // (LocalPlayer.isSlowDueToUsingItem: an item in use whose use_effects do not let the player sprint — a spear's do)
+++      !(player.isUsingItem && !player.itemUseCanSprint) &&
++       !player.blindness &&
++       //  (!player.isPassenger || this.vehicleCanSprint(ctx)) &&
++       (!player.fallFlying || player.isUnderWater) &&
++@@ -819,23 +1065,14 @@ export class BotcraftPhysics implements IPhysics {
+     */
+    setSprinting(ctx: EPhysicsCtx, value: boolean) {
+      const player = ctx.state as PlayerState;
+@@ -589,7 +646,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      player.sprinting = value;
+    }
+  
+-@@ -891,18 +1102,36 @@ export class BotcraftPhysics implements IPhysics {
++@@ -891,18 +1128,36 @@ export class BotcraftPhysics implements IPhysics {
+      if (entity instanceof PlayerState) {
+        const player = entity as PlayerState;
+  
+@@ -632,7 +689,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+          const blockJumpFactor = this.getBlockJumpFactor(player, world, worldSettings);
+          const jumpBoost = Math.fround(0.1 * player.jumpBoost); // in mineflayer, level 1 is 1, not 0.
+  
+-@@ -918,7 +1147,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -918,7 +1173,7 @@ export class BotcraftPhysics implements IPhysics {
+              player.vel.z += offsetZ
+            }
+          } else {
+@@ -641,7 +698,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            const jumpPower = Math.fround(value * Math.fround(blockJumpFactor) + jumpBoost);
+            if (jumpPower > 1e-5) {
+              player.vel.y = Math.max(jumpPower, player.vel.y);
+-@@ -959,10 +1188,83 @@ export class BotcraftPhysics implements IPhysics {
++@@ -959,10 +1214,83 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    private getBlockBelowAffectingMovement(entity: IEntityState, world: World) {
+@@ -729,7 +786,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      }
+    }
+  
+-@@ -973,57 +1275,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -973,57 +1301,41 @@ export class BotcraftPhysics implements IPhysics {
+     */
+   getMovementSpeedAttribute(entity: EPhysicsCtx) {
+      const isSprinting = entity.state instanceof PlayerState && entity.state.sprinting;
+@@ -817,7 +874,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+    }
+  
+    /**
+-@@ -1038,12 +1324,17 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1038,12 +1350,17 @@ export class BotcraftPhysics implements IPhysics {
+        const goingDown = player.vel.y <= 0.0;
+        const hasSlowFalling = player.slowFalling > 0;
+  
+@@ -836,7 +893,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+        }
+  
+        if (player.isInWater && !player.flying) {
+-@@ -1055,7 +1346,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1055,7 +1372,9 @@ export class BotcraftPhysics implements IPhysics {
+            const depthStrider = player.depthStrider;
+            depthStriderMult = Math.min(depthStrider, 3) / 3;
+          } else {
+@@ -847,7 +904,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+          }
+  
+          if (!player.onGround) {
+-@@ -1106,20 +1399,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1106,20 +1425,41 @@ export class BotcraftPhysics implements IPhysics {
+          const bb = player.getBB().expand(-1e-7, -1e-7, -1e-7);
+          bb.translate(0, 0.6000000238418579 - player.pos.y + initY, 0);
+          bb.translateVec(player.vel);
+@@ -893,7 +950,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            player.vel.y = ctx.worldSettings.outOfLiquidImpulse;
+          }
+        }
+-@@ -1191,20 +1505,23 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1191,20 +1531,23 @@ export class BotcraftPhysics implements IPhysics {
+  
+          if (player.onClimbable) {
+            // LivingEntity::handleOnClimbable
+@@ -923,7 +980,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            player.vel.y = 0.2;
+          }
+  
+-@@ -1249,34 +1566,40 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1249,34 +1592,40 @@ export class BotcraftPhysics implements IPhysics {
+  
+      let maxUpStep = ctx.stepHeight;
+      if (!this.verLessThan("1.20.5")) {
+@@ -983,7 +1040,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+        }
+      }
+  
+-@@ -1287,9 +1610,11 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1287,9 +1636,11 @@ export class BotcraftPhysics implements IPhysics {
+        const playerAABB = player.getBB();
+        const fuck = playerAABB.clone();
+        const hDist = (vec: Vec3) => Math.sqrt(vec.x * vec.x + vec.z * vec.z);
+@@ -997,7 +1054,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+  
+  
+        const collisionX = Math.abs(movement.x - newMovement.x) > 1e-7;
+-@@ -1304,6 +1629,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1304,6 +1655,8 @@ export class BotcraftPhysics implements IPhysics {
+            world,
+            playerAABB,
+            new Vec3(movement.x, maxUpStep, movement.z),
+@@ -1006,7 +1063,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+          );
+  
+          const expand = playerAABB.expandTowardsCoords(movement.x, 0, movement.z)
+-@@ -1311,6 +1638,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1311,6 +1664,8 @@ export class BotcraftPhysics implements IPhysics {
+            world,
+            expand,
+            new Vec3(0, maxUpStep, 0),
+@@ -1015,7 +1072,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+          );
+  
+          if (stepOnlyMovement.y < maxUpStep) {
+-@@ -1319,6 +1648,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1319,6 +1674,8 @@ export class BotcraftPhysics implements IPhysics {
+  
+              playerAABB.move(stepOnlyMovement),
+              new Vec3(movement.x, 0, movement.z),
+@@ -1024,7 +1081,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+            ).add(stepOnlyMovement);
+  
+            if (hDist(adjustedStepUp) > hDist(stepUpMovement)) {
+-@@ -1332,6 +1663,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1332,6 +1689,8 @@ export class BotcraftPhysics implements IPhysics {
+                world,
+                playerAABB.move(stepUpMovement),
+                new Vec3(0, -stepUpMovement.y + movement.y, 0),
+@@ -1033,7 +1090,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+              )
+            );
+          }
+-@@ -1378,13 +1711,15 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1378,13 +1737,15 @@ export class BotcraftPhysics implements IPhysics {
+            player.pos.y + 1,
+            player.pos.z + halfWidth
+          );
+@@ -1051,7 +1108,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+          }
+  
+          if (!player.onGround && player.supportingBlockPos != null) {
+-@@ -1399,6 +1734,10 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1399,6 +1760,10 @@ export class BotcraftPhysics implements IPhysics {
+        }
+      }
+  
+@@ -1062,7 +1119,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      // update speeds
+      if (collisionX) {
+        player.vel.x = 0.0;
+-@@ -1407,22 +1746,22 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1407,22 +1772,22 @@ export class BotcraftPhysics implements IPhysics {
+        player.vel.z = 0.0;
+      }
+      if (collisionY) {
+@@ -1097,7 +1154,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      // Vanilla refreshes water contact here, before travel applies friction, except in 1.21.4.
+      // https://github.com/GrimAnticheat/Grim/blob/2fe3b3e5ab9bd4ea692d712712645cf38209378b/common/src/main/java/ac/grim/grimac/predictionengine/movementtick/MovementTicker.java#L172-L184
+      if (!player.isInWater && this.data.version.minecraftVersion !== "1.21.4") this.fluidPhysics(ctx, world, true);
+-@@ -1432,28 +1771,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1432,28 +1797,41 @@ export class BotcraftPhysics implements IPhysics {
+        this.checkInsideBlocks(player, world, ctx.worldSettings);
+      }
+  
+@@ -1157,7 +1214,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+    }
+  
+    // localPlayer.java
+-@@ -1553,22 +1905,26 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1553,22 +1931,26 @@ export class BotcraftPhysics implements IPhysics {
+              player.stuckSpeedMultiplier = new Vec3(0.800000011920929, 0.75, 0.800000011920929); // magic number
+            } else if (this.powderSnowId === block.type) {
+              // PowderSnowBlock::entityInside
+@@ -1187,9 +1244,15 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+      for (const block of blockCollisions) {
+        combinedColliders.push(block);
+      }
+-@@ -1743,10 +2099,8 @@ export class BotcraftPhysics implements IPhysics {
+-       inputStrength *= Math.fround(0.2);
+-     }
++@@ -1738,15 +2120,10 @@ export class BotcraftPhysics implements IPhysics {
++   }
++ 
++   applyInputs(inputStrength: number, player: PlayerState) {
++-    // Add slowdown when using items (like food)
++-    if (player.isUsingItem) {
++-      inputStrength *= Math.fround(0.2);
++-    }
+++    // (the item in use slows the input itself: localPlayerAIStep, LocalPlayer.modifyInput)
+  
+ -    // Use flySpeed for horizontal movement when flying
+ -    if (player.flying) {
+@@ -1200,7 +1263,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..4af8d7a74d361b3ebfaaa3d5eec95477
+  
+      const inputVector = new Vec3(player.heading.strafe, 0, player.heading.forward);
+      const sqrNorm = inputVector.norm() ** 2;
+-@@ -1773,27 +2127,37 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1773,27 +2150,37 @@ export class BotcraftPhysics implements IPhysics {
+        return false;
+      }
+  
+@@ -2613,7 +2676,7 @@ index d58fa2541731d49e12df1963cda6d067c69e9963..fdaf42a1849e31186eabaa80ee84f6b2
+      other.attributesReady = this.attributesReady;
+      other.riderYaw = this.riderYaw;
+ diff --git a/src/physics/states/playerState.ts b/src/physics/states/playerState.ts
+-index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de1855acb6f8 100644
++index 958fae7a54ea591f70a387c3c85a032678418cdf..6fe837f61a982404b6879b229bd84d19edaa2164 100644
+ --- a/src/physics/states/playerState.ts
+ +++ b/src/physics/states/playerState.ts
+ @@ -20,6 +20,7 @@ import type { IPhysics } from "../engines/IPhysics";
+@@ -2649,7 +2712,24 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de18
+  const defaultMoves: ControlStateHandler = ControlStateHandler.DEFAULT();
+  
+  //Utility class that wraps PlayerPoses.
+-@@ -137,6 +156,28 @@ export class PlayerState implements IEntityState {
++@@ -125,6 +144,16 @@ export class PlayerState implements IEntityState {
++     public isUsingItem: boolean = false;
++     public isUsingMainHand: boolean = false;
++     public isUsingOffHand: boolean = false;
+++    /**
+++     * The item in use's use_effects (LocalPlayer.itemUseSpeedMultiplier, isSlowDueToUsingItem): its input's multiplier
+++     * (UseEffects.DEFAULT's 0.2; a spear's 1), and whether a sprint may start while it is used.
+++     */
+++    public itemUseSpeedMultiplier: number = 0.2;
+++    public itemUseCanSprint: boolean = false;
+++    /** Riptide's spin (LivingEntity.isAutoSpinAttack: the living entity flag 4, the server's): its pose, 0.6 high */
+++    public autoSpinAttack: boolean = false;
+++    /** An upward move to make first this tick, with collisions (TridentItem.releaseUsing: 1.2 off the ground) */
+++    public selfMoveUp: number = 0;
++ 
++     public jumpBoost: number = 0;
++     public speed: number = 0;
++@@ -137,6 +166,28 @@ export class PlayerState implements IEntityState {
+      public depthStrider: number = 0;
+      public swiftSneak: number = 0;
+      public soulSpeed: number = 0;
+@@ -2678,7 +2758,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de18
+  
+      public effects: Effect[] = [];
+      public statusEffectNames: ReturnType<typeof  getStatusEffectNamesForVersion>;
+-@@ -208,29 +249,39 @@ export class PlayerState implements IEntityState {
++@@ -208,29 +259,39 @@ export class PlayerState implements IEntityState {
+          return this.onGround && !this.supportingBlockPos;
+      }
+  
+@@ -2724,7 +2804,30 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de18
+      }
+  
+      public readonly ctx: IPhysics;
+-@@ -293,52 +344,51 @@ export class PlayerState implements IEntityState {
++@@ -279,7 +340,21 @@ export class PlayerState implements IEntityState {
++         this.control = control ?? ControlStateHandler.COPY_BOT(bot); // prevControl only updated internally.
++ 
++ 
++-        this.isUsingItem = bot.usingHeldItem/*  || isEntityUsingItem(bot.entity, this.ctx.supportFeature); */
+++        // (the item in use as the client's own use says — LocalPlayer.isUsingItem, from startUsingItem to its release, its
+++        // end or the server's —, published by the client as bot.itemUseMovement: null, or the used stack's use_effects;
+++        // else mineflayer's flag and UseEffects.DEFAULT)
+++        const itemUse = (bot as any).itemUseMovement as { speedMultiplier?: number; canSprint?: boolean } | null | undefined;
+++        if (itemUse !== undefined) {
+++            this.isUsingItem = itemUse != null;
+++            this.itemUseSpeedMultiplier = itemUse?.speedMultiplier ?? 0.2;
+++            this.itemUseCanSprint = itemUse?.canSprint ?? false;
+++        } else {
+++            this.isUsingItem = bot.usingHeldItem/*  || isEntityUsingItem(bot.entity, this.ctx.supportFeature); */
+++            this.itemUseSpeedMultiplier = 0.2;
+++            this.itemUseCanSprint = false;
+++        }
+++        this.autoSpinAttack = !!(bot.entity as any).autoSpinAttack;
+++        this.selfMoveUp = (bot.entity as any).selfMoveUp ?? 0;
++         this.isUsingMainHand = !whichHandIsEntityUsingBoolean(bot.entity, this.ctx.supportFeature) && this.isUsingItem;
++         this.isUsingOffHand = whichHandIsEntityUsingBoolean(bot.entity, this.ctx.supportFeature) && this.isUsingItem;
++ 
++@@ -293,52 +368,51 @@ export class PlayerState implements IEntityState {
+          this.dolphinsGrace = this.ctx.getEffectLevel(CheapEffects.DOLPHINS_GRACE, this.effects);
+          this.slowFalling = this.ctx.getEffectLevel(CheapEffects.SLOW_FALLING, this.effects);
+          this.levitation = this.ctx.getEffectLevel(CheapEffects.LEVITATION, this.effects);
+@@ -2801,7 +2904,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de18
+                  this.mayFly = (bot.entity as any).canFly;
+                  break;
+              default:
+-@@ -369,6 +419,11 @@ export class PlayerState implements IEntityState {
++@@ -369,6 +443,12 @@ export class PlayerState implements IEntityState {
+          (bot.entity as any).isCollidedHorizontallyMinor = this.isCollidedHorizontallyMinor;
+          (bot.entity as any).isCollidedVertically = this.isCollidedVertically;
+          (bot.entity as any).supportingBlockPos = this.supportingBlockPos;
+@@ -2810,10 +2913,22 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de18
+ +        (bot.entity as any).wasInPowderSnow = this.wasInPowderSnow;
+ +        (bot.entity as any).soulSpeedActive = this.soulSpeedActive;
+ +        (bot.entity as any).attributeMovementSpeed = this.movementSpeed;
+++        (bot.entity as any).selfMoveUp = this.selfMoveUp;
+  
+          // dunno what to do about these, ngl.
+          (bot as any).jumpTicks = this.jumpTicks;
+-@@ -451,6 +506,18 @@ export class PlayerState implements IEntityState {
++@@ -435,6 +515,10 @@ export class PlayerState implements IEntityState {
++         tmp.isUsingItem = this.isUsingItem;
++         tmp.isUsingMainHand = this.isUsingMainHand;
++         tmp.isUsingOffHand = this.isUsingOffHand;
+++        tmp.itemUseSpeedMultiplier = this.itemUseSpeedMultiplier;
+++        tmp.itemUseCanSprint = this.itemUseCanSprint;
+++        tmp.autoSpinAttack = this.autoSpinAttack;
+++        tmp.selfMoveUp = this.selfMoveUp;
++ 
++         // effects
++         tmp.effects = this.effects;
++@@ -451,6 +535,18 @@ export class PlayerState implements IEntityState {
+          tmp.soulSpeed = this.soulSpeed;
+          tmp.swiftSneak = this.swiftSneak;
+          tmp.depthStrider = this.depthStrider;
+@@ -2832,7 +2947,18 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de18
+  
+          tmp.pose = this.pose;
+          tmp.gameMode = this.gameMode;
+-@@ -518,7 +585,20 @@ export class PlayerState implements IEntityState {
++@@ -504,6 +600,10 @@ export class PlayerState implements IEntityState {
++         this.isUsingItem = other.isUsingItem;
++         this.isUsingMainHand = other.isUsingMainHand;
++         this.isUsingOffHand = other.isUsingOffHand;
+++        this.itemUseSpeedMultiplier = other.itemUseSpeedMultiplier;
+++        this.itemUseCanSprint = other.itemUseCanSprint;
+++        this.autoSpinAttack = other.autoSpinAttack;
+++        this.selfMoveUp = other.selfMoveUp;
++ 
++         // effects
++         this.effects = other.effects;
++@@ -518,7 +618,20 @@ export class PlayerState implements IEntityState {
+          this.swiftSneak = other.swiftSneak;
+          this.soulSpeed = other.soulSpeed;
+          this.levitation = other.levitation;
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 4c7f27a..023f25b 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -189,10 +189,10 @@ index 0000000000000000000000000000000000000000..54fa1f39242d0f4246a264e6d5bf7401
+ +const itemKey = (item) => (item ? `${item.type}:${item.count}:${item.metadata}:${dataKey(item.nbt)}:${componentsKey(item)}` : '');
+ +exports.itemKey = itemKey;
+ diff --git a/dist/lib/modules/animations.js b/dist/lib/modules/animations.js
+-index 15224aba4900b418e92a8446a8493d309ffb9171..1ed27d00b9721f412e04a062d230b75363c168d2 100644
++index 15224aba4900b418e92a8446a8493d309ffb9171..4f62c01868aaadc88345c6065522f1f67507f82c 100644
+ --- a/dist/lib/modules/animations.js
+ +++ b/dist/lib/modules/animations.js
+-@@ -10,21 +10,35 @@ const player = function (player) {
++@@ -10,21 +10,67 @@ const player = function (player) {
+              });
+          });
+      });
+@@ -219,7 +219,39 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..1ed27d00b9721f412e04a062d230b753
+              player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
+              player.crouching = false;
+          }
+-     });
+++        else if (action === 'start_fall_flying') {
+++            // (Orthros) ServerGamePacketListenerImpl.handlePlayerCommand: Player.tryToStartFallFlying, else stopFallFlying
+++            // (the flag sent off all the same)
+++            const inWater = player.world?.sync?.getBlock?.(player.position.floored())?.name === 'water';
+++            if (!player.fallFlying && player.canGlide() && !inWater) {
+++                player.fallFlying = true;
+++                player.sendGlideFlag();
+++            }
+++            else if (!player.fallFlying) {
+++                player.sendGlideFlag();
+++            }
+++        }
+++    });
+++    // (Orthros) the elytra's glide as the game's server keeps it: LivingEntity.canGlide — not on the ground, no Levitation,
+++    // an elytra worn (the chest slot) that one more use does not break; its flag 0x80 told to the player too, whose client
+++    // waits for it, and to the others. It ends where it can no longer be (LivingEntity.updateFallFlying: fallDamange.js's tick).
+++    player.canGlide = () => {
+++        if (player.onGround || player.hasEffect?.('Levitation'))
+++            return false;
+++        const chest = player.inventory?.slots?.[6];
+++        if (chest?.name !== 'elytra')
+++            return false;
+++        return !chest.maxDurability || (chest.durabilityUsed ?? 0) < chest.maxDurability - 1;
+++    };
+++    player.sendGlideFlag = () => {
+++        const metadata = [{ key: 0, type: 0, value: (player.crouching ? 0x02 : 0) | (player.sprinting ? 0x08 : 0) | (player.fallFlying ? 0x80 : 0) }];
+++        player._client.write('entity_metadata', { entityId: player.id, metadata });
+++        player.setAndUpdateMetadata(metadata);
+++    };
+++    player.stopFallFlying = () => {
+++        player.fallFlying = false;
+++        player.sendGlideFlag();
+++    };
+ +    // 1.21.3+: the keys held (player_input). From 1.21.6 on its shift alone says the player is sneaking (no sneak
+ +    // action any more), as vanilla's handlePlayerInput sets it; up to 1.21.5 the sneak action says it too, so only a
+ +    // change is applied.
+@@ -229,7 +261,7 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..1ed27d00b9721f412e04a062d230b753
+ +            return;
+ +        player.setAndUpdateMetadata([{ key: 0, type: 0, value: shift ? 0x02 : 0x00 }]);
+ +        player.crouching = shift;
+-+    });
++     });
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/bed.js b/dist/lib/modules/bed.js
+@@ -1859,10 +1891,24 @@ index e0595a7cb3906689e5581752c720005e8cadc3e2..b7a3b78b4e592d5cc30881856a42de50
+          }
+      });
+ diff --git a/dist/lib/modules/fallDamange.js b/dist/lib/modules/fallDamange.js
+-index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..9d927f604cba733760fb9ab5f9817c0fc702a9b0 100644
++index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..db605117829cbec59d78fc787df14b01eeba7aa9 100644
+ --- a/dist/lib/modules/fallDamange.js
+ +++ b/dist/lib/modules/fallDamange.js
+-@@ -29,16 +29,17 @@ const server = function (serv) {
++@@ -20,25 +20,31 @@ const calculateBootsTypeSaveHearts = (itemName) => {
++ };
++ const server = function (serv) {
++     const highestPosEntitiesMap = {};
+++    // (Orthros) each entity's height at the last tick: a glide's speed down
+++    const lastYEntitiesMap = {};
++     serv.on('tick', async () => {
++         for (const [id, entity] of Object.entries(serv.entities)) {
++             if (!entity.ready)
++                 continue;
+++            // (Orthros) a glide over where it can no longer be: on the ground, no elytra, Levitation (LivingEntity.updateFallFlying)
+++            if (entity.fallFlying && !entity.canGlide?.())
+++                entity.stopFallFlying?.();
++             const isInWaterOrLava = async () => {
++                 const block = await entity.world.getBlock(entity.position.offset(0, 1, 0));
+                  return block.name === 'water' || block.name === 'lava';
+              };
+              const getPosition = () => entity.position;
+@@ -1889,7 +1935,7 @@ index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..9d927f604cba733760fb9ab5f9817c0f
+                  }
+              };
+              const isOnGround = () => entity.onGround;
+-@@ -50,7 +51,8 @@ const server = function (serv) {
++@@ -50,18 +56,23 @@ const server = function (serv) {
+                      continue;
+                  }
+              }
+@@ -1899,7 +1945,14 @@ index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..9d927f604cba733760fb9ab5f9817c0f
+                  delete highestPosEntitiesMap[id];
+                  continue;
+              }
+-@@ -60,8 +62,7 @@ const server = function (serv) {
++             const currentY = getPosition().y;
+++            // (Orthros) while a glide lasts, a fall of 1 block at most as long as it does not drop faster than 0.5 a tick
+++            // (LivingEntity.checkSlowFallDistance)
+++            if (entity.fallFlying && currentY - (lastYEntitiesMap[id] ?? currentY) > -0.5)
+++                highestPosEntitiesMap[id] = Math.min(highestPosEntitiesMap[id] ?? Infinity, currentY + 1);
+++            lastYEntitiesMap[id] = currentY;
++             if (isOnGround()) {
++                 const highestFallY = highestPosEntitiesMap[id];
+                  if (highestFallY !== undefined) {
+                      const fallDistance = highestFallY - currentY;
+                      if (fallDistance > 3) {
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 8ddfa7f..dbd2f4e 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -280,7 +280,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f03a38e4f 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..8b3708bfce0894eea1e369921808f2066882dec5 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -28,6 +28,13 @@ const animationEvents = {
+@@ -521,7 +521,48 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f
+      if (packet.vehicleId === -1) {
+        const vehicle = entity.vehicle
+        delete entity.vehicle
+-@@ -985,6 +1063,8 @@ function inject (bot) {
++@@ -637,6 +715,7 @@ function inject (bot) {
++     if (bot.fireworkRocketDuration !== 0 && entity.id === bot.entity?.id && !elytraFlying) {
++       bot.fireworkRocketDuration = 0
++       knownFireworks.clear()
+++      boostingFireworks.clear()
++     }
++ 
++     if (startedFlying) {
++@@ -645,17 +724,28 @@ function inject (bot) {
++   }
++ 
++   const knownFireworks = new Set()
+++  // (Orthros) the rockets attached to the player that still exist
+++  const boostingFireworks = new Set()
++   function handleBotUsedFireworkRocket (fireworkEntityId, fireworkInfo) {
++     if (knownFireworks.has(fireworkEntityId)) return
++     knownFireworks.add(fireworkEntityId)
++-    let flightDur = fireworkInfo?.nbtData?.value?.Fireworks?.value?.Flight.value ?? 1
+++    // (Orthros) the rocket's flight: its stack's fireworks component (1.20.5+: flight_duration, 1 when the stack has the
+++    // item's default, which the server does not send), else its NBT's Fireworks.Flight
+++    const fireworks = fireworkInfo?.components?.find?.((c) => c?.type === 'fireworks' || c?.type === 'minecraft:fireworks')?.data
+++    let flightDur = fireworks?.flightDuration ?? fireworks?.flight_duration ?? fireworkInfo?.nbtData?.value?.Fireworks?.value?.Flight?.value ?? 1
++     if (typeof flightDur !== 'number') { flightDur = 1 }
++-    const baseDuration = 10 * (flightDur + 1)
++-    const randomDuration = Math.floor(Math.random() * 6) + Math.floor(Math.random() * 7)
++-    bot.fireworkRocketDuration = baseDuration + randomDuration
+++    // (Orthros) the client's rocket pushes its glider each tick it exists (FireworkRocketEntity.tick): the boost ends when
+++    // the server removes it, at the end of its lifetime of 10 × (flight + 1) + 0-11 ticks (entityGone below); its longest
+++    // lifetime bounds it
+++    bot.fireworkRocketDuration = 10 * (flightDur + 1) + 11
+++    boostingFireworks.add(fireworkEntityId)
++ 
++     bot.emit('usedFirework', fireworkEntityId)
++   }
+++  bot.on('entityGone', (entity) => {
+++    if (!boostingFireworks.delete(entity.id)) return
+++    if (boostingFireworks.size === 0) bot.fireworkRocketDuration = 0
+++  })
++ 
++   let fireworkEntityName
++   if (bot.supportFeature('fireworkNamePlural')) {
++@@ -985,6 +1075,8 @@ function inject (bot) {
+  
+    // attaching to a vehicle
+    bot._client.on('attach_entity', (packet) => {
+@@ -530,7 +571,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f
+      const passenger = fetchEntity(packet.entityId)
+      const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
+  
+-@@ -1035,24 +1115,11 @@ function inject (bot) {
++@@ -1035,24 +1127,11 @@ function inject (bot) {
+      bot.emit('mount')
+    }
+  
+@@ -559,7 +600,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f
+    }
+  
+    function resolvePassengerEntity (passengerId) {
+-@@ -1131,6 +1198,12 @@ function inject (bot) {
++@@ -1131,6 +1210,12 @@ function inject (bot) {
+    })
+  
+    bot.swingArm = swingArm
+@@ -572,7 +613,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f
+    bot.attack = attack
+    bot.mount = mount
+    bot.dismount = dismount
+-@@ -1154,6 +1227,8 @@ function inject (bot) {
++@@ -1154,6 +1239,8 @@ function inject (bot) {
+    })
+  
+    function swingArm (arm = 'right', showHand = true) {
+@@ -581,7 +622,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f
+      const hand = arm === 'right' ? 0 : 1
+      const packet = {}
+      if (showHand) packet.hand = hand
+-@@ -1169,13 +1244,13 @@ function inject (bot) {
++@@ -1169,13 +1256,13 @@ function inject (bot) {
+      // arm animation comes before the use_entity packet on 1.8
+      if (bot.supportFeature('armAnimationBeforeUse')) {
+        if (swing) {
+@@ -597,7 +638,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..450afba1b6e0b3d94fe7bf5c0dc12b8f
+        }
+      }
+    }
+-@@ -1241,15 +1316,34 @@ function inject (bot) {
++@@ -1241,15 +1328,34 @@ function inject (bot) {
+      }
+    }
+  
+@@ -698,10 +739,22 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..3ec36f1e61c5985c2f89a18bdd0f76c9
+        bot.game.gameMode = parseGameMode(packet.gameMode)
+        bot.emit('game')
+ diff --git a/lib/plugins/inventory.js b/lib/plugins/inventory.js
+-index deecd08e8be85bd0de50ce0ec4da108cfacdedae..fd2ca6f9f4372b7f0af3c97faf7274adcf6ae448 100644
++index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a788775500c60 100644
+ --- a/lib/plugins/inventory.js
+ +++ b/lib/plugins/inventory.js
+-@@ -96,14 +96,24 @@ function inject (bot, { hideErrors }) {
++@@ -75,7 +75,10 @@ function inject (bot, { hideErrors }) {
++   })
++ 
++   bot._client.on('entity_status', (packet) => {
++-    if (packet.entityId === bot.entity.id && packet.entityStatus === 9 && !eatingTask.done) {
+++    // (Orthros) the player's own use finished (entity event 9, LivingEntity.completeUsingItem); another entity's event,
+++    // or another event of the player's, does not end it
+++    if (packet.entityId !== bot.entity?.id || packet.entityStatus !== 9) return
+++    if (!eatingTask.done) {
++       eatingTask.finish()
++     }
++     bot.usingHeldItem = false
++@@ -96,14 +99,24 @@ function inject (bot, { hideErrors }) {
+      bot.usingHeldItem = false
+    })
+  
+@@ -731,7 +784,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..fd2ca6f9f4372b7f0af3c97faf7274ad
+    async function consume () {
+      if (!eatingTask.done) {
+        eatingTask.cancel(new Error('Consuming cancelled due to calling bot.consume() again'))
+-@@ -148,7 +158,7 @@ function inject (bot, { hideErrors }) {
++@@ -148,7 +161,7 @@ function inject (bot, { hideErrors }) {
+  
+    function deactivateItem () {
+      const body = {
+@@ -740,7 +793,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..fd2ca6f9f4372b7f0af3c97faf7274ad
+        location: new Vec3(0, 0, 0),
+        face: 5
+      }
+-@@ -493,7 +503,9 @@ function inject (bot, { hideErrors }) {
++@@ -493,7 +506,9 @@ function inject (bot, { hideErrors }) {
+        if (slot >= 0 && slot <= 9) {
+          await once(bot.currentWindow, 'updateSlot:0')
+        }
+diff --git a/src/controls.ts b/src/controls.ts
+index 1d116e8..88a854b 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -36,7 +36,6 @@ import { switchGameMode } from './packetsReplay/replayPackets'
+ import { tabListState } from './react/PlayerListOverlayProvider'
+ import { type ActionType, type ActionHoldConfig, type CustomAction } from './appConfig'
+ import { playerState } from './mineflayer/playerState'
+-import { shouldBlockSprint, shouldSlowWhileUsing } from './mineflayer/movementWhileUsing'
+ import { changeSpectatorFlySpeed } from './mineflayer/spectatorFlySpeed'
+ import { spectatorHotbarSelected, spectatorMenuScrolled, spectatorMiddleClick } from './mineflayer/spectatorMenu'
+ import { controlPress, createWheelAccumulator } from './vanillaInput'
+@@ -212,30 +211,17 @@ updateDoPreventDefault()
+ 
+ type MovementControl = 'forward' | 'back' | 'left' | 'right'
+ const movementControls = ['forward', 'back', 'left', 'right'] as const satisfies readonly MovementControl[]
+-const movementPulsePeriodTicks = 5
+-const movementPulseIntervalMs = 50
+ const desiredMovementState: Record<MovementControl, boolean> = {
+   forward: false,
+   back: false,
+   left: false,
+   right: false,
+ }
+-let movementPulsePhase = 0
+-let movementPulseTimer: number | undefined
+ let movementGuardsBot: typeof bot | undefined
+-let removeMovementUseSubscription: (() => void) | undefined
+-
+-const forceSprintOff = () => {
+-  if (!bot) return
+-  bot.setControlState('sprint', false)
+-  gameAdditionalState.isSprinting = false
+-}
+ 
++// (an item in use slows the input and keeps a sprint from starting in the movement physics, once: LocalPlayer.modifyInput
++// and isSlowDueToUsingItem, mineflayer/movementWhileUsing.ts)
+ const setSprinting = (state: boolean) => {
+-  if (state && shouldBlockSprint(playerState.reactive?.itemUseSession)) {
+-    forceSprintOff()
+-    return
+-  }
+   bot.setControlState('sprint', state)
+   gameAdditionalState.isSprinting = state
+ }
+@@ -266,58 +252,20 @@ const syncSneakControl = () => {
+   if (Boolean(bot.controlState.sneak) !== gameAdditionalState.isSneaking) bot.setControlState('sneak', gameAdditionalState.isSneaking)
+ }
+ 
+-const applyMovementControls = () => {
++/** the movement keys as they are held: an item in use slows their input in the physics, as LocalPlayer.modifyInput does */
++const refreshMovementControls = () => {
+   if (!bot) return
+ 
+-  const slowInput = shouldSlowWhileUsing(playerState.reactive?.itemUseSession, Boolean(bot.vehicle))
+-  const suppressInput = slowInput && movementPulsePhase !== 0
+   for (const key of movementControls) {
+-    const nextState = desiredMovementState[key] && !suppressInput
++    const nextState = desiredMovementState[key]
+     if (nextState === Boolean(bot.controlState[key])) continue
+     bot.setControlState(key, nextState)
+   }
+ }
+ 
+-const refreshMovementControls = () => {
+-  if (!bot) return
+-
+-  const slowInput = shouldSlowWhileUsing(playerState.reactive?.itemUseSession, Boolean(bot.vehicle))
+-  const hasMovementInput = movementControls.some(key => desiredMovementState[key])
+-  if (slowInput && hasMovementInput) {
+-    if (!movementPulseTimer) {
+-      // Mineflayer exposes boolean control states, not LocalPlayer's analog
+-      // impulses. One enabled tick followed by four suppressed ticks is the
+-      // closest input-stage equivalent to vanilla's * 0.2.
+-      movementPulsePhase = 0
+-      movementPulseTimer = window.setInterval(() => {
+-        const stillSlow = shouldSlowWhileUsing(playerState.reactive?.itemUseSession, Boolean(bot.vehicle))
+-        const stillMoving = movementControls.some(key => desiredMovementState[key])
+-        if (!stillSlow || !stillMoving) {
+-          if (movementPulseTimer) clearInterval(movementPulseTimer)
+-          movementPulseTimer = undefined
+-          movementPulsePhase = 0
+-          applyMovementControls()
+-          return
+-        }
+-        movementPulsePhase = (movementPulsePhase + 1) % movementPulsePeriodTicks
+-        applyMovementControls()
+-      }, movementPulseIntervalMs)
+-    }
+-  } else {
+-    if (movementPulseTimer) {
+-      clearInterval(movementPulseTimer)
+-      movementPulseTimer = undefined
+-    }
+-    movementPulsePhase = 0
+-  }
+-  applyMovementControls()
+-}
+-
+ const setupMovementUseGuards = () => {
+   if (!bot || movementGuardsBot === bot) return
+ 
+-  removeMovementUseSubscription?.()
+-  removeMovementUseSubscription = undefined
+   movementGuardsBot = bot
+   for (const key of movementControls) {
+     desiredMovementState[key] = false
+@@ -325,38 +273,15 @@ const setupMovementUseGuards = () => {
+   sprintKeyDown = false
+   bot.on('physicsTick', syncSprintControl)
+   bot.on('physicsTick', syncSneakControl)
+-  if (movementPulseTimer) {
+-    clearInterval(movementPulseTimer)
+-    movementPulseTimer = undefined
+-  }
+-  movementPulsePhase = 0
+ 
+   const originalSetControlState = bot.setControlState.bind(bot)
+   bot.setControlState = (control, state) => {
+-    if (control === 'sprint' && state && shouldBlockSprint(playerState.reactive?.itemUseSession)) {
+-      originalSetControlState('sprint', false)
+-      gameAdditionalState.isSprinting = false
+-      return
+-    }
+     originalSetControlState(control, state)
+     if (control === 'sprint') {
+       gameAdditionalState.isSprinting = state
+     }
+   }
+ 
+-  if (playerState.reactive) {
+-    removeMovementUseSubscription = subscribe(playerState.reactive, (ops) => {
+-      if (!ops.some(([, path]) => path[0] === 'itemUseSession')) return
+-      if (shouldBlockSprint(playerState.reactive?.itemUseSession)) {
+-        forceSprintOff()
+-      }
+-      refreshMovementControls()
+-    }, true)
+-  }
+-
+-  if (shouldBlockSprint(playerState.reactive?.itemUseSession)) {
+-    forceSprintOff()
+-  }
+   refreshMovementControls()
+ }
+ 
+@@ -479,7 +404,7 @@ contro.on('movementUpdate', ({ vector, soleVector, gamepadIndex }) => {
+   for (const [coord, v] of Object.entries(vector)) {
+     if (v === undefined || Math.abs(v) < 0.3) continue
+     // ControMax supplies analog vectors, but mineflayer's controlState is
+-    // boolean-only; retain direction here and apply the using-item pulse below.
++    // boolean-only; retain direction here.
+     const mappedValue = v < 0 ? -1 : 1
+     const foundAction = coordToAction.find(([c, mapV]) => c === coord && mapV === mappedValue)?.[2]
+     if (!foundAction) continue
+diff --git a/src/mineflayer/elytraStart.ts b/src/mineflayer/elytraStart.ts
+new file mode 100644
+index 0000000..cd889b0
+--- /dev/null
++++ b/src/mineflayer/elytraStart.ts
+@@ -0,0 +1,71 @@
++import type { Bot } from 'mineflayer'
++
++/**
++ * (Orthros) The elytra's glide told to the server, as the game's client does (LocalPlayer.aiStep: tryToStartFallFlying,
++ * then START_FALL_FLYING): the movement physics starts the glide (jump pressed in the air with an elytra worn), this
++ * sends the command in the same tick, before its movement packet; the server glides the player too (rockets boost it, a
++ * landing at a shallow angle hurts no more than the glide's own fall), shows the others the glide, and ends it on
++ * landing (its shared flag 0x80, which the client follows).
++ *
++ * Until the server's answer comes (a round trip and one of its ticks), an older flag of the player's (a sprint's, sent
++ * before the request) must not end the glide: mineflayer keeps it while bot.entity._pendingElytraFlightConfirmation is
++ * set (lib/plugins/entities.js). A server that refused (ServerGamePacketListenerImpl: stopFallFlying, its flag sent off)
++ * ends it once that wait is over. A server that never answers (single player's) leaves the glide to the client.
++ */
++
++/** the server's answer: a round trip and one of its ticks, with room for a slow link */
++const confirmationWaitMs = (bot: Bot) => Math.max(400, 2 * (Number((bot.player as any)?.ping) || 0) + 200)
++
++export default (bot: Bot) => {
++  let wasGliding = false
++  let pendingUntil = 0
++  let refusedWhilePending = false
++
++  const clearPending = () => {
++    pendingUntil = 0
++    refusedWhilePending = false
++    if (bot.entity) (bot.entity as any)._pendingElytraFlightConfirmation = false
++  }
++
++  bot.on('physicsTickBegin', () => {
++    const entity = bot.entity as any
++    if (!entity) return
++    if (pendingUntil && performance.now() >= pendingUntil) {
++      const refused = refusedWhilePending && entity._pendingElytraFlightConfirmation === true
++      clearPending()
++      if (refused) {
++        // (the server's flag, as entities.js would have applied it)
++        entity.fallFlying = false
++        entity.elytraFlying = false
++        bot.fireworkRocketDuration = 0
++      }
++    }
++    wasGliding = !!entity.fallFlying
++  })
++
++  // (after the physics' step, before its movement packet: mineflayer's physics.js)
++  bot.on('entityPhysicsTick' as any, () => {
++    const entity = bot.entity as any
++    if (!entity || wasGliding || !entity.fallFlying) return
++    // (mineflayer's own bot.elytraFly() sends it)
++    if (entity._pendingElytraFlyRequest) return
++    bot._client.write('entity_action', { entityId: entity.id, actionId: 'start_fall_flying', jumpBoost: 0 })
++    entity._pendingElytraFlightConfirmation = true
++    pendingUntil = performance.now() + confirmationWaitMs(bot)
++    refusedWhilePending = false
++  })
++
++  // the server's flag 0x80 on the player (entities.js: set, the wait over; off during the wait, kept for now)
++  bot.on('entityElytraState' as any, (entity: unknown, flying: boolean) => {
++    if (entity !== bot.entity || !pendingUntil) return
++    if (flying) {
++      pendingUntil = 0
++      refusedWhilePending = false
++    } else {
++      refusedWhilePending = true
++    }
++  })
++
++  bot.on('respawn', clearPending)
++  bot.on('death', clearPending)
++}
+diff --git a/src/mineflayer/movementPhysics.test.ts b/src/mineflayer/movementPhysics.test.ts
+index dd6899e..f30a111 100644
+--- a/src/mineflayer/movementPhysics.test.ts
++++ b/src/mineflayer/movementPhysics.test.ts
+@@ -142,6 +142,37 @@ describe('movement physics (26.1)', () => {
+     expect(p.state.pos.z).toBeLessThan(0.3)
+   })
+ 
++  it('an item in use slows the walk once, straight on and diagonally (LocalPlayer.modifyInput), not a spear charge', () => {
++    const world = new TestWorld()
++    const walk = (speedMultiplier: number | null, diagonal: boolean) => {
++      const p = player(new Vec3(0.5, GROUND, 0.5))
++      p.state.isUsingItem = speedMultiplier !== null
++      p.state.itemUseSpeedMultiplier = speedMultiplier ?? 0.2
++      p.state.control.forward = true
++      p.state.control.left = diagonal
++      p.tick(world, 40)
++      return Math.hypot(p.state.pos.x - 0.5, p.state.pos.z - 0.5)
++    }
++    // (the input scaled before its length is capped: 0.2 straight on, 0.2 × 0.98 × √2 diagonally)
++    expect(walk(0.2, false) / walk(null, false)).toBeCloseTo(0.2, 3)
++    expect(walk(0.2, true) / walk(null, true)).toBeCloseTo(0.2 * 0.98 * Math.SQRT2, 3)
++    expect(walk(1, true) / walk(null, true)).toBeCloseTo(1, 6)
++    // (LocalPlayer.canStartSprinting: no sprint starts while an item is used, unless its use_effects say so; one going on
++    // goes on — shouldStopRunSprinting does not look at the item)
++    const sprintAfter = (using: boolean, canSprint: boolean, sprinting: boolean) => {
++      const p = player(new Vec3(0.5, GROUND, 0.5))
++      Object.assign(p.state, { isUsingItem: using, itemUseCanSprint: canSprint, sprinting })
++      p.state.control.forward = true
++      p.state.control.sprint = true
++      p.tick(world, 3)
++      return p.state.sprinting
++    }
++    expect(sprintAfter(true, false, false)).toBe(false)
++    expect(sprintAfter(true, true, false)).toBe(true)
++    expect(sprintAfter(true, false, true)).toBe(true)
++    expect(sprintAfter(false, false, false)).toBe(true)
++  })
++
+   it("reads the server's attributes under the protocol's names, its sprint modifier left to the local sprint", () => {
+     const sprinting = { uuid: 'minecraft:sprinting', amount: 0.30000001192092896, operation: 2 }
+     const p = player(new Vec3(0.5, GROUND, 0.5), {
+diff --git a/src/mineflayer/movementWhileUsing.test.ts b/src/mineflayer/movementWhileUsing.test.ts
+index 533bb51..46064e5 100644
+--- a/src/mineflayer/movementWhileUsing.test.ts
++++ b/src/mineflayer/movementWhileUsing.test.ts
+@@ -1,11 +1,11 @@
+ import { describe, expect, test } from 'vitest'
+ import type { UseItemAction, UseItemSession } from 'minecraft-renderer/src/playerState/types'
+-import { shouldBlockSprint, shouldSlowWhileUsing } from './movementWhileUsing'
++import { itemUseMovement, shouldBlockSprint, shouldSlowWhileUsing } from './movementWhileUsing'
+ 
+-const makeSession = (action: UseItemAction = 'EAT', status: UseItemSession['status'] = 'active'): UseItemSession => ({
++const makeSession = (action: UseItemAction = 'EAT', status: UseItemSession['status'] = 'active', name = action === 'BOW' ? 'bow' : 'bread'): UseItemSession => ({
+   id: 1,
+   itemSnapshot: {
+-    name: action === 'BOW' ? 'bow' : 'bread',
++    name,
+     durationTicks: 32,
+     action,
+     particleEffect: action === 'EAT' ? 'food' : 'none',
+@@ -25,20 +25,26 @@ describe('movement restrictions while using an item', () => {
+     expect(shouldBlockSprint(makeSession('EAT', 'cancelled'))).toBe(false)
+     expect(shouldSlowWhileUsing(makeSession('DRINK', 'awaitingCompletion'), false)).toBe(true)
+     expect(shouldBlockSprint(makeSession('EAT', 'active'))).toBe(true)
++    // (an instant use — seeds, a snowball — is cancelled as it starts: nothing slowed)
++    expect(itemUseMovement(makeSession('NONE', 'cancelled', 'wheat_seeds'), { name: 'wheat_seeds' }, false)).toBe(null)
+   })
+ 
+-  test('matches represented vanilla use actions, including bow draw', () => {
+-    for (const action of ['EAT', 'DRINK', 'BOW', 'CROSSBOW', 'SHIELD'] as const) {
+-      expect(shouldSlowWhileUsing(makeSession(action), false)).toBe(true)
+-      expect(shouldBlockSprint(makeSession(action))).toBe(true)
++  test('every held use slows the input to 0.2 (LocalPlayer.isUsingItem), but for what use_effects say', () => {
++    for (const [action, name] of [['EAT', 'bread'], ['BOW', 'bow'], ['SHIELD', 'shield'], ['NONE', 'spyglass'], ['NONE', 'trident']] as const) {
++      expect(itemUseMovement(makeSession(action, 'active', name), { name }, false)).toEqual({ speedMultiplier: 0.2, canSprint: false })
+     }
+-    expect(shouldSlowWhileUsing(makeSession('NONE'), false)).toBe(false)
+-    expect(shouldBlockSprint(makeSession('NONE'))).toBe(false)
++    // a spear's default use_effects: full speed, a sprint may start
++    expect(itemUseMovement(makeSession('NONE', 'active', 'iron_spear'), { name: 'iron_spear' }, false)).toEqual({ speedMultiplier: 1, canSprint: true })
++    expect(shouldBlockSprint(makeSession('NONE', 'active', 'iron_spear'), { speedMultiplier: 1, canSprint: true })).toBe(false)
++    // a stack's own component (the server's)
++    const potion = { name: 'potion', componentMap: new Map([['use_effects', { data: { can_sprint: true, interact_vibrations: true, speed_multiplier: 0.5 } }]]) }
++    expect(itemUseMovement(makeSession('DRINK', 'active', 'potion'), potion, false)).toEqual({ speedMultiplier: 0.5, canSprint: true })
+   })
+ 
+   test('mounted players keep normal movement but still cannot sprint while using', () => {
+     const session = makeSession('BOW')
+     expect(shouldSlowWhileUsing(session, true)).toBe(false)
+     expect(shouldBlockSprint(session)).toBe(true)
++    expect(itemUseMovement(session, { name: 'bow' }, true)).toEqual({ speedMultiplier: 1, canSprint: false })
+   })
+ })
+diff --git a/src/mineflayer/movementWhileUsing.ts b/src/mineflayer/movementWhileUsing.ts
+index 6d96d1b..d9e05ab 100644
+--- a/src/mineflayer/movementWhileUsing.ts
++++ b/src/mineflayer/movementWhileUsing.ts
+@@ -1,34 +1,87 @@
+-import type { UseItemAction, UseItemSession } from 'minecraft-renderer/src/playerState/types'
++import type { UseItemSession } from 'minecraft-renderer/src/playerState/types'
+ 
+ /**
+- * These are the use actions represented by the local item-use session. `NONE`
+- * is used for activatable inventory items that do not have a vanilla use
+- * animation; it is not a LocalPlayer.isUsingItem() state and must not apply
+- * the movement restriction.
++ * An item in use as the game moves its player (LocalPlayer, 26.x): its use_effects component — the input's multiplier
++ * (LocalPlayer.modifyInput), whether a sprint may start (isSlowDueToUsingItem) — applied by the movement physics (the
++ * patched @nxg-org/mineflayer-physics-util reads bot.itemUseMovement each tick: plugins/itemUseMovement.ts), once.
+  */
+-const MOVEMENT_RESTRICTED_USE_ACTIONS: Record<UseItemAction, true | undefined> = {
+-  EAT: true,
+-  DRINK: true,
+-  BOW: true,
+-  CROSSBOW: true,
+-  SHIELD: true,
+-  NONE: undefined,
++export type UseEffects = { speedMultiplier: number, canSprint: boolean }
++
++/** UseEffects.DEFAULT: the input at 0.2, no sprint started */
++export const DEFAULT_USE_EFFECTS: Readonly<UseEffects> = { speedMultiplier: 0.2, canSprint: false }
++/** Item.Properties.spear's: full speed, sprinting allowed (the spears' charge) */
++const SPEAR_USE_EFFECTS: Readonly<UseEffects> = { speedMultiplier: 1, canSprint: true }
++
++type ComponentItem = {
++  name?: string
++  componentMap?: Map<string, { data?: any }>
++  components?: Array<{ type?: string, data?: any }>
++  removedComponents?: Array<{ type?: string } | string>
++} | null | undefined
++
++const componentData = (item: ComponentItem, name: string): any => {
++  if (!item) return undefined
++  const fromMap = item.componentMap?.get?.(name)
++  if (fromMap) return fromMap.data ?? {}
++  const listed = item.components?.find?.(c => c?.type === name || c?.type === `minecraft:${name}`)
++  return listed ? listed.data ?? {} : undefined
+ }
+ 
+-const isActiveUseSession = (session: UseItemSession | null | undefined): boolean => {
+-  if (!session || (session.status !== 'active' && session.status !== 'awaitingCompletion')) {
+-    return false
++const componentRemoved = (item: ComponentItem, name: string) => !!item?.removedComponents?.some(c => {
++  return String(typeof c === 'string' ? c : c?.type).replace(/^minecraft:/, '') === name
++})
++
++/**
++ * ItemStack.getOrDefault(USE_EFFECTS, UseEffects.DEFAULT) for a stack as the client holds it: its own component (the
++ * server sends a stack's components where they differ from its item's), else its item's default — the spears' (their
++ * Item.Properties.spear), none for the others —, else DEFAULT; a removed component is DEFAULT.
++ */
++export const itemUseEffects = (item: ComponentItem): UseEffects => {
++  const data = componentData(item, 'use_effects')
++  if (data) {
++    const multiplier = Number(data.speed_multiplier ?? data.speedMultiplier)
++    return {
++      speedMultiplier: Number.isFinite(multiplier) ? Math.min(Math.max(multiplier, 0), 1) : DEFAULT_USE_EFFECTS.speedMultiplier,
++      canSprint: !!(data.can_sprint ?? data.canSprint),
++    }
+   }
+-  return MOVEMENT_RESTRICTED_USE_ACTIONS[session.action] === true
++  if (!componentRemoved(item, 'use_effects') && item?.name?.replace(/^minecraft:/, '').endsWith('_spear')) return SPEAR_USE_EFFECTS
++  return DEFAULT_USE_EFFECTS
++}
++
++/**
++ * LocalPlayer.isUsingItem: an item use started and not yet released, stopped, or finished by the server (awaiting the
++ * end of a meal is still using) — whatever its animation: a spyglass, a goat horn, a trident or an eye of ender held as
++ * much as food or a bow. An instant use (seeds, a snowball, a bucket) never stays active.
++ */
++export const isUsingItem = (session: UseItemSession | null | undefined): boolean => {
++  return !!session && (session.status === 'active' || session.status === 'awaitingCompletion')
+ }
+ 
+-/** Vanilla's input slow applies to unmounted players while an item is used. */
++/** LocalPlayer.modifyInput: the input is scaled by the item's speed multiplier while it is used, not on a vehicle */
+ export const shouldSlowWhileUsing = (
+   session: UseItemSession | null | undefined,
+   hasVehicle: boolean
+-): boolean => !hasVehicle && isActiveUseSession(session)
++): boolean => !hasVehicle && isUsingItem(session)
++
++/**
++ * LocalPlayer.isSlowDueToUsingItem: no sprint starts while an item is used, unless its use_effects let it (a spear). A
++ * sprint already going on goes on (shouldStopRunSprinting does not look at the item).
++ */
++export const shouldBlockSprint = (session: UseItemSession | null | undefined, effects: UseEffects = DEFAULT_USE_EFFECTS): boolean => {
++  return isUsingItem(session) && !effects.canSprint
++}
+ 
+-/** Vanilla sprint eligibility is blocked for every active represented use. */
+-export const shouldBlockSprint = (session: UseItemSession | null | undefined): boolean => {
+-  return isActiveUseSession(session)
++/**
++ * What the movement physics reads each tick (bot.itemUseMovement): null when no item is used, else the used stack's
++ * use_effects — its multiplier 1 on a vehicle, where vanilla does not slow the passenger's input.
++ */
++export const itemUseMovement = (
++  session: UseItemSession | null | undefined,
++  usedItem: ComponentItem,
++  hasVehicle: boolean
++): UseEffects | null => {
++  if (!isUsingItem(session)) return null
++  const effects = itemUseEffects(usedItem)
++  return hasVehicle ? { speedMultiplier: 1, canSprint: effects.canSprint } : effects
+ }
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 918d262..b3337d1 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -32,13 +32,22 @@ type UseItemEventItem = { name?: string | null } | null | undefined
+ const DRINK_ITEM_NAMES: Record<string, true> = {
+   honey_bottle: true,
+   milk_bucket: true,
++  ominous_bottle: true,
+   potion: true,
+ }
+ 
+-const getUseItemSnapshot = (name: string): UseItemSnapshot => {
++const getUseItemSnapshot = (name: string, item?: { componentMap?: Map<string, { data?: any }> } | null): UseItemSnapshot => {
+   let action: UseItemAction = 'NONE'
+   let durationTicks = 0
+   let particleEffect: UseItemParticleEffect = 'none'
++  // (Orthros) a stack's own consumable component (1.21.2+: the server sends it where it is not the item's default):
++  // its animation and its time, Consumable.consumeTicks
++  const consumable = item?.componentMap?.get?.('consumable')?.data
++  const consumeTicks = Math.trunc(Math.fround(Number(consumable?.consume_seconds ?? consumable?.consumeSeconds) * 20))
++  if (consumable && (consumable.animation === 'eat' || consumable.animation === 'drink') && consumeTicks > 0) {
++    const drink = consumable.animation === 'drink'
++    return { name, durationTicks: consumeTicks, action: drink ? 'DRINK' : 'EAT', particleEffect: drink ? 'drink' : 'food' }
++  }
+ 
+   switch (name) {
+     case 'bow': {
+@@ -510,7 +519,7 @@ export class PlayerStateControllerMain {
+     const name = item?.name ?? heldItem?.name
+     if (!name) return undefined
+ 
+-    const itemSnapshot = getUseItemSnapshot(name)
++    const itemSnapshot = getUseItemSnapshot(name, (item ?? heldItem) as any)
+     // Mineflayer's game plugin exposes gameMode but does not populate a bot
+     // abilities.invulnerable field, so creative is the available vanilla equivalent.
+     if (!canUseItemAtHunger(itemSnapshot.action, name, bot.food ?? undefined, {
+diff --git a/src/mineflayer/plugins/index.ts b/src/mineflayer/plugins/index.ts
+index d4f80fd..514b510 100644
+--- a/src/mineflayer/plugins/index.ts
++++ b/src/mineflayer/plugins/index.ts
+@@ -1,4 +1,5 @@
+ import { lastConnectOptions } from '../../appStatus'
++import elytraStart from '../elytraStart'
+ import cursorItem from './cursorItem'
+ import mouse from './mouse'
+ import packetsPatcher from './packetsPatcher'
+@@ -7,6 +8,8 @@ import { localRelayServerPlugin } from './packetsRecording'
+ import ping from './ping'
+ import serverState from './serverState'
+ import webFeatures from './webFeatures'
++import itemUseMovement from './itemUseMovement'
++import riptide from './riptide'
+ 
+ // register
+ webFeatures()
+@@ -19,6 +22,10 @@ customEvents.on('mineflayerBotCreated', () => {
+     bot.loadPlugin(ping)
+   }
+   bot.loadPlugin(mouse)
++  // (the item in use, the elytra's glide and Riptide as the movement physics and the server see them)
++  bot.loadPlugin(itemUseMovement)
++  bot.loadPlugin(elytraStart)
++  bot.loadPlugin(riptide)
+   bot.loadPlugin(serverState)
+   bot.loadPlugin(cursorItem)
+   if (!lastConnectOptions.value!.worldStateFileContents) {
+diff --git a/src/mineflayer/plugins/itemUseMovement.ts b/src/mineflayer/plugins/itemUseMovement.ts
+new file mode 100644
+index 0000000..36d7197
+--- /dev/null
++++ b/src/mineflayer/plugins/itemUseMovement.ts
+@@ -0,0 +1,22 @@
++import type { Bot } from 'mineflayer'
++import { playerState } from '../playerState'
++import { itemUseMovement } from '../movementWhileUsing'
++
++/**
++ * (Orthros) bot.itemUseMovement, which the movement physics reads at each tick (the patched
++ * @nxg-org/mineflayer-physics-util's PlayerState.update): the item in use as the player's own use session says
++ * (LocalPlayer.isUsingItem) and its stack's use_effects — not mineflayer's usingHeldItem, which an instant use (seeds, a
++ * snowball) sets too.
++ */
++export default (bot: Bot) => {
++  Object.defineProperty(bot, 'itemUseMovement', {
++    configurable: true,
++    enumerable: false,
++    get () {
++      const session = playerState.reactive?.itemUseSession
++      if (!session) return null
++      const item = session.hand === 1 ? bot.inventory?.slots[45] : bot.heldItem
++      return itemUseMovement(session, item as any, !!bot.vehicle)
++    },
++  })
++}
+diff --git a/src/mineflayer/plugins/riptide.ts b/src/mineflayer/plugins/riptide.ts
+new file mode 100644
+index 0000000..47a0e99
+--- /dev/null
++++ b/src/mineflayer/plugins/riptide.ts
+@@ -0,0 +1,186 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++
++/**
++ * (Orthros) Riptide as the game's client runs it (TridentItem, LivingEntity, 26.x): a trident enchanted with it is only
++ * raised in water or rain; released after 10 ticks or more there, it launches the player along the look — the client
++ * moves itself (the server does the same on its side, plays the sound and deals the spin's damage) — and spins them for
++ * 20 ticks: the spin's pose (0.6 high, its eyes at 0.4), the spin ended by a wall, or by touching a living entity, off
++ * which the player bounces back.
++ */
++
++type ItemLike = { name?: string, maxDurability?: number, durabilityUsed?: number, componentMap?: Map<string, { data?: any }>, enchants?: any } | null | undefined
++type Box = { minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number }
++
++/** TridentItem.THROW_THRESHOLD_TIME: the ticks a trident must be held up */
++const THROW_THRESHOLD_TICKS = 10
++/** TridentItem.releaseUsing: startAutoSpinAttack(20, …) */
++const SPIN_TICKS = 20
++/** TridentItem.releaseUsing: on the ground, the player first moves this much up */
++const GROUND_LIFT = Math.fround(1.199_999_9)
++/** the entity types of minecraft-data whose entities are LivingEntity */
++const LIVING_TYPES = new Set(['player', 'mob', 'animal', 'hostile', 'passive', 'water_creature', 'ambient', 'living'])
++
++/** An enchantment's level on a stack: its enchantments component (ids of the registry: the server's), else its NBT */
++export const enchantmentLevel = (bot: Bot, item: ItemLike, name: string): number => {
++  if (!item) return 0
++  const component = item.componentMap?.get?.('enchantments')?.data
++  if (component) {
++    const list: any[] = Array.isArray(component) ? component : component.enchantments ?? []
++    for (const entry of list) {
++      const id = entry?.id
++      const entryName = typeof id === 'number' ? (bot.registry as any).enchantments?.[id]?.name : String(id ?? '')
++      if (String(entryName).replace(/^minecraft:/, '') === name) return Number(entry.level ?? entry.lvl) || 0
++    }
++    return 0
++  }
++  try {
++    const found = (item.enchants as Array<{ name?: string, lvl?: number }> | undefined)?.find(e => e?.name === name)
++    return Number(found?.lvl) || 0
++  } catch {
++    return 0
++  }
++}
++
++/** EnchantmentHelper.getTridentSpinAttackStrength: Riptide's trident_spin_attack_strength, 1.5 and 0.75 a level above the first */
++export const riptideStrength = (bot: Bot, item: ItemLike): number => {
++  const level = enchantmentLevel(bot, item, 'riptide')
++  return level > 0 ? 1.5 + 0.75 * (level - 1) : 0
++}
++
++/** ItemStack.nextDamageWillBreak: one use left */
++const nextDamageWillBreak = (item: ItemLike) => !!item?.maxDurability && item.maxDurability - (item.durabilityUsed ?? 0) <= 1
++
++/**
++ * Entity.isInWaterOrRain: in water (the movement physics' own), or rained on (Level.isRainingAt, weather.ts) at the block
++ * of the feet or at the top of the box in that column.
++ */
++export const isInWaterOrRain = (bot: Bot): boolean => {
++  const entity = bot.entity as any
++  if (!entity?.position) return false
++  if (entity.isInWater) return true
++  const isRainingAt = (bot as any).isRainingAt as ((x: number, y: number, z: number) => boolean) | undefined
++  if (!isRainingAt) return false
++  const x = Math.floor(entity.position.x)
++  const z = Math.floor(entity.position.z)
++  return isRainingAt(x, Math.floor(entity.position.y), z) || isRainingAt(x, Math.floor(entity.position.y + (entity.height ?? 1.8)), z)
++}
++
++/** TridentItem.use: a trident with Riptide out of water and rain is not raised (the click goes on to the other hand) */
++export const tridentUseRefused = (bot: Bot, item: ItemLike) => riptideStrength(bot, item) > 0 && !isInWaterOrRain(bot)
++
++/**
++ * TridentItem.releaseUsing's launch: the look (the player's rotation) times the strength. In mineflayer's angles (yaw from
++ * north, counterclockwise; pitch up): the game's −sin(yRot)·cos(xRot), −sin(xRot), cos(yRot)·cos(xRot), normalized.
++ */
++export const riptidePush = (yaw: number, pitch: number, strength: number) => {
++  const x = -Math.sin(yaw) * Math.cos(pitch)
++  const y = Math.sin(pitch)
++  const z = -Math.cos(yaw) * Math.cos(pitch)
++  const length = Math.hypot(x, y, z) || 1
++  return { x: x * strength / length, y: y * strength / length, z: z * strength / length }
++}
++
++const entityBox = (entity: Entity): Box => {
++  const half = (entity.width ?? 0.6) / 2
++  const { x, y, z } = entity.position
++  return { minX: x - half, minY: y, minZ: z - half, maxX: x + half, maxY: y + (entity.height ?? 1.8), maxZ: z + half }
++}
++
++const intersects = (a: Box, b: Box) => a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY && a.minZ < b.maxZ && a.maxZ > b.minZ
++
++/** The living entity flags' key in a player's entity data (LivingEntity.DATA_LIVING_ENTITY_FLAGS), else the game's 8 */
++const livingFlagsKey = (bot: Bot): number => {
++  const keys: string[] | undefined = (bot.registry as any).entitiesByName?.player?.metadataKeys
++  const key = keys?.indexOf('living_entity_flags') ?? -1
++  return key >= 0 ? key : 8
++}
++
++export default (bot: Bot) => {
++  let tick = 0
++  /** the trident raised: the tick it was, whether its use stopped this tick (released or not) */
++  let raised: { item: ItemLike, since: number, stopped: boolean } | null = null
++  /** the player's box at the start of the tick (checkAutoSpinAttack's box before the move) */
++  let boxBefore: Box | null = null
++
++  const spinTicks = () => Number((bot.entity as any)?.autoSpinAttackTicks) || 0
++
++  bot.on('physicsTickBegin', () => {
++    tick++
++    if (raised?.stopped) raised = null
++    const entity = bot.entity as any
++    if (!entity) return
++    boxBefore = spinTicks() > 0 ? entityBox(entity) : null
++    // the spin's pose (Player.getDesiredPose: LivingEntity.isAutoSpinAttack, the flag the server sets); the client's own
++    // spin too, which a server that never sends the player its own flags (single player) needs
++    const flags = entity.metadata?.[livingFlagsKey(bot)]
++    entity.autoSpinAttack = (typeof flags === 'number' && (flags & 4) !== 0) || spinTicks() > 0
++  })
++
++  bot.on('startUsingItem' as any, (item: ItemLike) => {
++    raised = item?.name === 'trident' ? { item, since: tick, stopped: false } : null
++  })
++  bot.on('stopUsingItem' as any, () => {
++    if (raised) raised.stopped = true
++  })
++
++  // the release (MultiPlayerGameMode.releaseUsingItem: release_use_item sent, then the item's releaseUsing): mineflayer-mouse's
++  // stopUsingItem, when the button is let go — not a use ended by another slot, the server or a death
++  const { deactivateItem } = bot
++  bot.deactivateItem = (...args: any[]) => {
++    const released = raised
++    raised = null
++    ;(deactivateItem as any).apply(bot, args)
++    if (released) releaseTrident(released.item, tick - released.since)
++  }
++
++  const releaseTrident = (item: ItemLike, ticksUsed: number) => {
++    const entity = bot.entity as any
++    if (!entity || ticksUsed < THROW_THRESHOLD_TICKS) return
++    const strength = riptideStrength(bot, item)
++    if (strength <= 0 || !isInWaterOrRain(bot) || bot.vehicle || nextDamageWillBreak(item)) return
++    const push = riptidePush(entity.yaw, entity.pitch, strength)
++    entity.velocity.x += push.x
++    entity.velocity.y += push.y
++    entity.velocity.z += push.z
++    entity.autoSpinAttackTicks = SPIN_TICKS
++    // (Entity.move(SELF, (0, 1.2, 0)): made by the movement physics first thing next tick, with its collisions)
++    if (entity.onGround) entity.selfMoveUp = GROUND_LIFT
++  }
++
++  // LivingEntity.aiStep after the move: the spin counts down; the box swept this tick touching a living entity ends it and
++  // bounces the player back (checkAutoSpinAttack: the server deals the damage), a wall ends it
++  bot.on('entityPhysicsTick' as any, () => {
++    const entity = bot.entity as any
++    if (!entity || spinTicks() <= 0) return
++    entity.autoSpinAttackTicks = spinTicks() - 1
++    const after = entityBox(entity)
++    const before = boxBefore ?? after
++    const swept: Box = {
++      minX: Math.min(before.minX, after.minX), minY: Math.min(before.minY, after.minY), minZ: Math.min(before.minZ, after.minZ),
++      maxX: Math.max(before.maxX, after.maxX), maxY: Math.max(before.maxY, after.maxY), maxZ: Math.max(before.maxZ, after.maxZ),
++    }
++    const touched = Object.values(bot.entities).some(other => other !== entity && other?.position && LIVING_TYPES.has(other.type)
++      && intersects(swept, entityBox(other)))
++    if (touched) {
++      entity.autoSpinAttackTicks = 0
++      entity.velocity.x *= -0.2
++      entity.velocity.y *= -0.2
++      entity.velocity.z *= -0.2
++    } else if (entity.isCollidedHorizontally) {
++      entity.autoSpinAttackTicks = 0
++    }
++  })
++
++  const reset = () => {
++    raised = null
++    const entity = bot.entity as any
++    if (entity) {
++      entity.autoSpinAttackTicks = 0
++      entity.autoSpinAttack = false
++      entity.selfMoveUp = 0
++    }
++  }
++  bot.on('respawn', reset)
++  bot.on('death', reset)
++}
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index b3f915f..e91025f 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -12,6 +12,7 @@ import { canEatFood } from './useHungerGate'
+ import { interactWithEntity } from './entityInteract'
+ import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
+ import { axisOf, FACES, isReplaceable, type Dir } from './placementPrediction'
++import { tridentUseRefused } from './plugins/riptide'
+ 
+ /**
+  * The right click as vanilla's (Minecraft.startUseItem and MultiPlayerGameMode, 26.1): every 4 ticks while the button is
+@@ -150,7 +151,8 @@ export function predictItemUse (bot: Bot, item: Item, cursorBlock: CursorBlock |
+   }
+   if (name === 'trident') {
+     const left = (item as any).maxDurability ? (item as any).maxDurability - ((item as any).durabilityUsed ?? 0) : Infinity
+-    return left > 1 ? { result: 'consume', lasts: true } : { result: 'fail' }
++    // (TridentItem.use: not raised with Riptide out of water and rain)
++    return left > 1 && !tridentUseRefused(bot, item as any) ? { result: 'consume', lasts: true } : { result: 'fail' }
+   }
+   if (name === 'shield' || component(item, 'blocks_attacks') || name === 'spyglass' || name === 'goat_horn' || name.endsWith('_spear')) {
+     return { result: 'consume', lasts: true }
+diff --git a/src/mineflayer/weather.ts b/src/mineflayer/weather.ts
+index 49f6b2a..7a3ad08 100644
+--- a/src/mineflayer/weather.ts
++++ b/src/mineflayer/weather.ts
+@@ -281,6 +281,15 @@ export function reshapeLightningBolt (entityId: number) {
+ 
+ customEvents.on('mineflayerBotCreated', () => {
+   const current = new WeatherWorld()
++  // (Level.isRainingAt for the player's own checks — Riptide, plugins/riptide.ts: the level raining, its rain level over
++  // 0.2; nothing blocking motion above in the column (the MOTION_BLOCKING heightmap, which stands for canSeeSky's sky light
++  // too); the biome's precipitation there rain)
++  ;(bot as any).isRainingAt = (x: number, y: number, z: number) => {
++    if ((appViewer.playerState.reactive.rainLevel ?? 0) <= 0.2) return false
++    const height = current.height(x, z)
++    if (height === undefined || height > y) return false
++    return current.precipitation(x, y, z) === PRECIPITATION_RAIN
++  }
+   const random = new JavaRandom()
+   let ticks = 0
+   let rainSoundTime = 0

@@ -1,0 +1,1688 @@
+diff --git a/src/core/recipeBook.ts b/src/core/recipeBook.ts
+new file mode 100644
+index 0000000..979ca25
+--- /dev/null
++++ b/src/core/recipeBook.ts
+@@ -0,0 +1,187 @@
++// The game's recipe book in a session (ClientRecipeBook and ClientPacketListener's recipe book handlers, 1.21.2+): the
++// recipes the server made known (recipe_book_add — the replace flag first clears them —, recipe_book_remove), the ones it
++// highlights as new, the book's settings (recipe_book_settings: each book open or not, filtering or not), the ghost recipe
++// the server answers a recipe the player cannot make with (craft_recipe_response), and what the book sends back:
++// craft_recipe_request (a recipe clicked, Shift: as many as can be made), recipe_book (a book opened, closed or filtered)
++// and displayed_recipe (a highlighted recipe seen). A recipe with the notification flag is announced by the recipe toast
++// (react/RecipeToast.tsx). The screen is react/inventory/RecipeBook.tsx; the logic recipeBookLogic.ts.
++import { proxy, ref } from 'valtio'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { itemTagIds } from '../mineflayer/blockPredicate'
++import {
++  BOOK_TYPES, BookType, DisplayContext, HolderSet, KnownRecipes, RecipeDisplay, RecipeEntry, groupCollections, holderSetItems
++} from './recipeBookLogic'
++
++export interface BookSettings { open: boolean, filtering: boolean }
++
++export const recipeBookState = proxy({
++  /** changes with the known recipes and the highlights */
++  revision: 0,
++  settings: Object.fromEntries(BOOK_TYPES.map(type => [type, { open: false, filtering: false }])) as Record<BookType, BookSettings>,
++  /** the ghost recipe the server sent for the window it names (ClientboundPlaceGhostRecipePacket); the screen keeps it */
++  ghost: null as null | { windowId: number, display: RecipeDisplay, serial: number },
++})
++
++// (for the console and browser checks, as recipeChannels' recipeState)
++;(globalThis as any).recipeBookState = recipeBookState
++
++const known = new KnownRecipes()
++const highlights = new Set<number>()
++let ghostSerial = 0
++
++/** what announces newly unlocked recipes (react/RecipeToast.tsx sets it: RecipeToast#addOrUpdate) */
++export const recipeToast = { show (display: RecipeDisplay) {} }
++
++/** Whether the session's protocol has the 1.21.2 recipe book (recipe displays): older ones keep no book here */
++export const recipeBookSupported = () => !!bot?.version && versionToNumber(bot.version) >= versionToNumber('1.21.2')
++
++// ---------------------------------------------------------------- what the screen reads
++let collectionsCache: { revision: number, byCategory: Map<string, RecipeEntry[][]> } | undefined
++/** The known recipes' collections by category, in the game's order (ClientRecipeBook#rebuildCollections) */
++export const collectionsByCategory = () => {
++  if (collectionsCache?.revision !== recipeBookState.revision) {
++    collectionsCache = { revision: recipeBookState.revision, byCategory: groupCollections(known.ordered()) }
++  }
++  return collectionsCache.byCategory
++}
++
++export const willHighlight = (id: number) => highlights.has(id)
++
++/** The fuels (items with the cooking_fuel component, 26.3, in its item order) the any_fuel display shows */
++const FUELS = 'oak_planks spruce_planks birch_planks jungle_planks acacia_planks cherry_planks dark_oak_planks pale_oak_planks mangrove_planks poplar_planks bamboo_planks bamboo_mosaic oak_sapling spruce_sapling birch_sapling jungle_sapling acacia_sapling cherry_sapling dark_oak_sapling pale_oak_sapling mangrove_propagule poplar_sapling coal_block oak_log spruce_log birch_log jungle_log acacia_log cherry_log pale_oak_log dark_oak_log mangrove_log poplar_log mangrove_roots bamboo_block stripped_oak_log stripped_spruce_log stripped_birch_log stripped_jungle_log stripped_acacia_log stripped_cherry_log stripped_dark_oak_log stripped_pale_oak_log stripped_mangrove_log stripped_poplar_log stripped_bamboo_block stripped_oak_wood stripped_spruce_wood stripped_birch_wood stripped_jungle_wood stripped_acacia_wood stripped_cherry_wood stripped_dark_oak_wood stripped_pale_oak_wood stripped_mangrove_wood stripped_poplar_wood oak_wood spruce_wood birch_wood jungle_wood acacia_wood cherry_wood pale_oak_wood dark_oak_wood mangrove_wood poplar_wood oak_leaves spruce_leaves birch_leaves jungle_leaves acacia_leaves cherry_leaves dark_oak_leaves pale_oak_leaves mangrove_leaves azalea_leaves flowering_azalea_leaves poplar_leaves dried_kelp_block white_wool orange_wool magenta_wool light_blue_wool yellow_wool lime_wool pink_wool gray_wool light_gray_wool cyan_wool purple_wool blue_wool brown_wool green_wool red_wool black_wool oak_slab spruce_slab birch_slab jungle_slab acacia_slab cherry_slab dark_oak_slab pale_oak_slab mangrove_slab poplar_slab bamboo_slab bamboo_mosaic_slab bookshelf chiseled_bookshelf chest crafting_table ladder scaffolding oak_fence spruce_fence birch_fence jungle_fence acacia_fence cherry_fence dark_oak_fence pale_oak_fence mangrove_fence poplar_fence bamboo_fence oak_stairs spruce_stairs birch_stairs jungle_stairs acacia_stairs cherry_stairs dark_oak_stairs pale_oak_stairs mangrove_stairs poplar_stairs bamboo_stairs bamboo_mosaic_stairs white_carpet orange_carpet magenta_carpet light_blue_carpet yellow_carpet lime_carpet pink_carpet gray_carpet light_gray_carpet cyan_carpet purple_carpet blue_carpet brown_carpet green_carpet red_carpet black_carpet dead_bush azalea flowering_azalea bamboo daylight_detector trapped_chest oak_button spruce_button birch_button jungle_button acacia_button cherry_button dark_oak_button pale_oak_button mangrove_button poplar_button bamboo_button oak_pressure_plate spruce_pressure_plate birch_pressure_plate jungle_pressure_plate acacia_pressure_plate cherry_pressure_plate dark_oak_pressure_plate pale_oak_pressure_plate mangrove_pressure_plate poplar_pressure_plate bamboo_pressure_plate oak_door spruce_door birch_door jungle_door acacia_door cherry_door dark_oak_door pale_oak_door mangrove_door poplar_door bamboo_door oak_trapdoor spruce_trapdoor birch_trapdoor jungle_trapdoor acacia_trapdoor cherry_trapdoor dark_oak_trapdoor pale_oak_trapdoor mangrove_trapdoor poplar_trapdoor bamboo_trapdoor oak_fence_gate spruce_fence_gate birch_fence_gate jungle_fence_gate acacia_fence_gate cherry_fence_gate dark_oak_fence_gate pale_oak_fence_gate mangrove_fence_gate poplar_fence_gate bamboo_fence_gate oak_boat oak_chest_boat spruce_boat spruce_chest_boat birch_boat birch_chest_boat jungle_boat jungle_chest_boat acacia_boat acacia_chest_boat cherry_boat cherry_chest_boat dark_oak_boat dark_oak_chest_boat pale_oak_boat pale_oak_chest_boat mangrove_boat mangrove_chest_boat poplar_boat poplar_chest_boat bamboo_raft bamboo_chest_raft wooden_sword wooden_shovel wooden_pickaxe wooden_axe wooden_hoe wooden_spear coal charcoal stick bowl oak_sign spruce_sign birch_sign jungle_sign acacia_sign cherry_sign dark_oak_sign pale_oak_sign mangrove_sign poplar_sign bamboo_sign oak_hanging_sign spruce_hanging_sign birch_hanging_sign jungle_hanging_sign acacia_hanging_sign cherry_hanging_sign dark_oak_hanging_sign pale_oak_hanging_sign mangrove_hanging_sign poplar_hanging_sign bamboo_hanging_sign lava_bucket blaze_rod fishing_rod white_banner orange_banner magenta_banner light_blue_banner yellow_banner lime_banner pink_banner gray_banner light_gray_banner cyan_banner purple_banner blue_banner brown_banner green_banner red_banner black_banner crossbow loom barrel cartography_table fletching_table smithing_table composter lectern bee_nest beehive'
++
++let fuelIds: { version: string, ids: number[] } | undefined
++const fuels = () => {
++  if (fuelIds?.version !== bot.version) {
++    const byName = (globalThis as any).loadedData?.itemsByName ?? {}
++    fuelIds = { version: bot.version, ids: FUELS.split(' ').map(name => byName[name]?.id).filter((id): id is number => id !== undefined) }
++  }
++  return fuelIds.ids
++}
++
++/** What SlotDisplays resolve with: the version's items, the server's item tags, the fuels */
++export const displayContext: DisplayContext = {
++  itemName: id => (globalThis as any).loadedData?.items?.[id]?.name,
++  tagItems: name => itemTagIds(bot as any, name),
++  fuels,
++}
++
++let ingredientCache = new WeakMap<HolderSet, Set<number>>()
++/** A recipe's ingredients as item sets (its Ingredients), the server's tags resolved */
++export const ingredientSets = (entry: RecipeEntry): Array<Set<number>> | undefined => entry.requirements?.map(set => {
++  let items = ingredientCache.get(set)
++  if (!items) ingredientCache.set(set, items = new Set(holderSetItems(displayContext, set)))
++  return items
++})
++
++// ---------------------------------------------------------------- what the book sends
++const write = (name: string, params: Record<string, unknown>) => {
++  try {
++    bot?._client?.write(name, params)
++  } catch (err) {
++    console.warn(`recipe book: ${name} not sent`, err)
++  }
++}
++
++/** RecipeBookComponent#sendUpdateSettings: a book's settings as the player left them */
++const sendSettings = (book: BookType) => {
++  const { open, filtering } = recipeBookState.settings[book]
++  write('recipe_book', { bookId: BOOK_TYPES.indexOf(book), bookOpen: open, filterActive: filtering })
++}
++
++export const setBookOpen = (book: BookType, open: boolean) => {
++  recipeBookState.settings[book].open = open
++  sendSettings(book)
++}
++
++export const toggleFiltering = (book: BookType) => {
++  recipeBookState.settings[book].filtering = !recipeBookState.settings[book].filtering
++  sendSettings(book)
++}
++
++/** MultiPlayerGameMode#handlePlaceRecipe: the server fills the grid, or answers with a ghost recipe */
++export const requestPlaceRecipe = (windowId: number, id: number, makeAll: boolean) => {
++  write('craft_recipe_request', { windowId, recipeId: id, makeAll })
++}
++
++/** LocalPlayer#removeRecipeHighlight: a highlighted recipe shown on a page */
++export const recipeShown = (id: number) => {
++  if (!highlights.delete(id)) return
++  write('displayed_recipe', { recipeId: id })
++}
++
++export const clearGhost = () => {
++  if (recipeBookState.ghost) recipeBookState.ghost = null
++}
++
++// ---------------------------------------------------------------- the server's packets
++type AddPacket = {
++  entries: Array<{
++    recipe: { displayId: number, display: RecipeDisplay, group?: number, category: string, craftingRequirements?: HolderSet[] }
++    flags?: { notification?: boolean, highlight?: boolean }
++  }>
++  replace?: boolean
++}
++
++/** a new ClientRecipeBook, as each login makes one (ClientPacketListener#handleLogin): nothing known, its HashMap back to
++ *  16 buckets (the buttons' order), the books closed */
++const resetBook = () => {
++  known.reset()
++  highlights.clear()
++  ingredientCache = new WeakMap()
++  for (const type of BOOK_TYPES) recipeBookState.settings[type] = { open: false, filtering: false }
++  recipeBookState.ghost = null
++  recipeBookState.revision++
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  resetBook()
++  bot._client.on('login', resetBook)
++
++  bot._client.on('recipe_book_add' as any, (packet: AddPacket) => {
++    if (packet.replace) {
++      known.clear()
++      highlights.clear()
++    }
++    for (const { recipe, flags } of packet.entries ?? []) {
++      known.add({
++        id: recipe.displayId,
++        display: ref(recipe.display) as RecipeDisplay,
++        group: recipe.group ?? 0,
++        category: String(recipe.category),
++        requirements: recipe.craftingRequirements ?? undefined,
++      })
++      if (flags?.highlight) highlights.add(recipe.displayId)
++      if (flags?.notification) recipeToast.show(recipe.display)
++    }
++    recipeBookState.revision++
++  })
++  bot._client.on('recipe_book_remove' as any, (packet: { recipeIds?: number[] }) => {
++    for (const id of packet.recipeIds ?? []) {
++      known.remove(id)
++      highlights.delete(id)
++    }
++    recipeBookState.revision++
++  })
++  bot._client.on('recipe_book_settings' as any, (packet: any) => {
++    // (1.21.4: craftingGuiOpen, craftingFilteringCraftable…; 26.1: crafting { open, filtering }…)
++    const legacy = { crafting: 'crafting', furnace: 'smelting', blast_furnace: 'blast', smoker: 'smoker' }
++    const modern = { crafting: 'crafting', furnace: 'furnace', blast_furnace: 'blast', smoker: 'smoker' }
++    for (const type of BOOK_TYPES) {
++      const setting = packet[modern[type]]
++      recipeBookState.settings[type] = typeof setting === 'object' && setting
++        ? { open: !!setting.open, filtering: !!setting.filtering }
++        : { open: !!packet[`${legacy[type]}GuiOpen`], filtering: !!packet[`${legacy[type]}FilteringCraftable`] }
++    }
++  })
++  bot._client.on('craft_recipe_response' as any, (packet: { windowId: number, recipeDisplay: RecipeDisplay }) => {
++    // (ClientPacketListener#handlePlaceRecipe: for the menu open now only)
++    if (packet.windowId !== (bot.currentWindow?.id ?? 0)) return
++    recipeBookState.ghost = { windowId: packet.windowId, display: ref(packet.recipeDisplay) as RecipeDisplay, serial: ++ghostSerial }
++  })
++  // (the server's tags again — a reconfiguration —: the ingredients resolved again)
++  bot._client.on('tags', () => {
++    ingredientCache = new WeakMap()
++    recipeBookState.revision++
++  })
++})
+diff --git a/src/core/recipeBookLogic.test.ts b/src/core/recipeBookLogic.test.ts
+new file mode 100644
+index 0000000..7590707
+--- /dev/null
++++ b/src/core/recipeBookLogic.test.ts
+@@ -0,0 +1,39 @@
++import { describe, expect, test } from 'vitest'
++import { KnownRecipes, canCraft, placeRecipe } from './recipeBookLogic'
++
++describe('recipe book', () => {
++  test('a recipe is craftable only when each ingredient gets an item of its own (StackedItemContents#canCraft)', () => {
++    const planks = new Set([1, 2])
++    const stick = new Set([3])
++    // (a crafting table: 4 planks, of two woods)
++    expect(canCraft([planks, planks, planks, planks], new Map([[1, 2], [2, 2]]))).toBe(true)
++    expect(canCraft([planks, planks, planks, planks], new Map([[1, 3]]))).toBe(false)
++    // (an ingredient that only one item fits must get it, another taking the other item: a matching, not first come)
++    expect(canCraft([new Set([1, 2]), new Set([1])], new Map([[1, 1], [2, 1]]))).toBe(true)
++    expect(canCraft([planks, stick], new Map([[1, 5]]))).toBe(false)
++  })
++
++  test('a small recipe goes to the middle of a larger grid (PlaceRecipeHelper#placeRecipe)', () => {
++    const placed = (gridWidth: number, gridHeight: number, width: number, height: number) => {
++      const slots: number[] = []
++      placeRecipe(gridWidth, gridHeight, width, height, Array.from({ length: width * height }, (_, i) => i), (_, slot) => slots.push(slot))
++      return slots
++    }
++    expect(placed(3, 3, 1, 1)).toEqual([4])
++    expect(placed(3, 3, 2, 2)).toEqual([0, 1, 3, 4])
++    expect(placed(3, 3, 1, 2)).toEqual([1, 4])
++    expect(placed(2, 2, 1, 1)).toEqual([0])
++    expect(placed(3, 3, 3, 3)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
++  })
++
++  test('the book keeps its recipes in the order of the game\'s HashMap (buckets of the table, which grows)', () => {
++    const known = new KnownRecipes()
++    const entry = (id: number) => ({ id, display: { type: 'crafting_shapeless', data: {} } as any, group: 0, category: 'crafting_misc' })
++    for (const id of [40, 3, 19, 35]) known.add(entry(id))
++    // (16 buckets: 40 → 8, 3 → 3, 19 → 3 after 3, 35 → 3 after 19)
++    expect(known.ordered().map(e => e.id)).toEqual([3, 19, 35, 40])
++    for (let id = 100; id < 110; id++) known.add(entry(id))
++    // (14 recipes: 32 buckets, 35 → 3 still after 3, 40 → 8, 19 alone in its bucket)
++    expect(known.ordered().map(e => e.id).slice(0, 5)).toEqual([3, 35, 100, 101, 102])
++  })
++})
+diff --git a/src/core/recipeBookLogic.ts b/src/core/recipeBookLogic.ts
+new file mode 100644
+index 0000000..4512c92
+--- /dev/null
++++ b/src/core/recipeBookLogic.ts
+@@ -0,0 +1,313 @@
++// The game's recipe book, the part that is pure logic (no bot, no page): the recipes the server made known to the player
++// (recipe_book_add, 1.21.2+: each a RecipeDisplay with its group, category and the ingredients it needs), kept and ordered
++// as the game's ClientRecipeBook keeps them, grouped in collections per category, the items a SlotDisplay shows, whether
++// the player's items make a recipe (StackedItemContents#canCraft), and where a recipe's ingredients go in a grid
++// (PlaceRecipeHelper). Checked against the 26.3 client (RecipeBookComponent, RecipeBookPage, RecipeCollection,
++// ClientRecipeBook, PlaceRecipeHelper, SlotDisplay).
++
++// ---------------------------------------------------------------- the packets' shapes
++/** A SlotDisplay as minecraft-protocol reads it: { type, data } (1.21.4: tag as a string; 26.1: + with_any_potion,
++ *  only_with_component, dyed_slot_demo; 26.3: tag as a holder set) */
++export interface SlotDisplay {
++  type: string
++  data?: any
++}
++
++export interface RecipeDisplay {
++  type: 'crafting_shapeless' | 'crafting_shaped' | 'furnace' | 'stonecutter' | 'smithing' | string
++  data: {
++    ingredients?: SlotDisplay[]
++    width?: number
++    height?: number
++    ingredient?: SlotDisplay
++    fuel?: SlotDisplay
++    result: SlotDisplay
++    craftingStation: SlotDisplay
++  }
++}
++
++/** A holder set of items (IDSet): an item tag, or item ids */
++export type HolderSet = { name: string, ids?: undefined } | { ids: number[], name?: undefined }
++
++export interface RecipeEntry {
++  /** the display id (RecipeDisplayId) the server knows the recipe by */
++  id: number
++  display: RecipeDisplay
++  /** its group (recipes shown together on one button), 0 for none (the packet's optional varint: the group + 1) */
++  group: number
++  category: string
++  /** the ingredients it needs (Ingredient: one item of each), undefined: never craftable */
++  requirements?: HolderSet[]
++}
++
++/** An item as a recipe shows it */
++export interface ShownStack {
++  id: number
++  name: string
++  count: number
++  components?: any[]
++}
++
++// ---------------------------------------------------------------- the books
++export type BookType = 'crafting' | 'furnace' | 'blast_furnace' | 'smoker'
++/** RecipeBookType's order: the serverbound recipe_book packet's book id */
++export const BOOK_TYPES: BookType[] = ['crafting', 'furnace', 'blast_furnace', 'smoker']
++
++export interface TabInfo {
++  /** the categories it shows: one, or the search tab's (SearchRecipeBookCategory#includedCategories) */
++  categories: string[]
++  search?: boolean
++  /** its icons (item names): the search tab's is a compass */
++  icons: string[]
++}
++
++/** Each book's tabs, in the game's order (CraftingRecipeBookComponent, FurnaceScreen, BlastFurnaceScreen, SmokerScreen) */
++export const BOOK_TABS: Record<BookType, TabInfo[]> = {
++  crafting: [
++    { search: true, categories: ['crafting_equipment', 'crafting_building_blocks', 'crafting_misc', 'crafting_redstone'], icons: ['compass'] },
++    { categories: ['crafting_equipment'], icons: ['iron_axe', 'golden_sword'] },
++    { categories: ['crafting_building_blocks'], icons: ['bricks'] },
++    { categories: ['crafting_misc'], icons: ['lava_bucket', 'apple'] },
++    { categories: ['crafting_redstone'], icons: ['redstone'] },
++  ],
++  furnace: [
++    { search: true, categories: ['furnace_food', 'furnace_blocks', 'furnace_misc'], icons: ['compass'] },
++    { categories: ['furnace_food'], icons: ['porkchop'] },
++    { categories: ['furnace_blocks'], icons: ['stone'] },
++    { categories: ['furnace_misc'], icons: ['lava_bucket', 'emerald'] },
++  ],
++  blast_furnace: [
++    { search: true, categories: ['blast_furnace_blocks', 'blast_furnace_misc'], icons: ['compass'] },
++    { categories: ['blast_furnace_blocks'], icons: ['redstone_ore'] },
++    { categories: ['blast_furnace_misc'], icons: ['iron_shovel', 'golden_leggings'] },
++  ],
++  smoker: [
++    { search: true, categories: ['smoker_food'], icons: ['compass'] },
++    { categories: ['smoker_food'], icons: ['porkchop'] },
++  ],
++}
++
++// ---------------------------------------------------------------- the known recipes, in the game's order
++/**
++ * The recipes the player knows, iterated as the game's ClientRecipeBook iterates its HashMap<RecipeDisplayId, …>: by
++ * bucket (the id — a record of one int hashes to it — spread as HashMap#hash, masked by the table's size), then in the
++ * order they came into that bucket. The table doubles past 3/4 full and never shrinks (clear() keeps it). Its order is
++ * the order of the book's buttons.
++ */
++export class KnownRecipes {
++  readonly entries = new Map<number, RecipeEntry>()
++  private readonly sequence = new Map<number, number>()
++  private nextSequence = 0
++  private capacity = 16
++
++  add (entry: RecipeEntry) {
++    if (!this.entries.has(entry.id)) {
++      this.sequence.set(entry.id, this.nextSequence++)
++      if (this.entries.size + 1 > this.capacity * 0.75) this.capacity *= 2
++    }
++    this.entries.set(entry.id, entry)
++  }
++
++  remove (id: number) {
++    this.entries.delete(id)
++    this.sequence.delete(id)
++  }
++
++  /** HashMap#clear: the table keeps its size (recipe_book_add's replace) */
++  clear () {
++    this.entries.clear()
++    this.sequence.clear()
++  }
++
++  /** a new book's empty HashMap, 16 buckets (each login makes a new ClientRecipeBook) */
++  reset () {
++    this.clear()
++    this.capacity = 16
++  }
++
++  ordered (): RecipeEntry[] {
++    const mask = this.capacity - 1
++    const bucket = (id: number) => (id ^ (id >>> 16)) & mask
++    return [...this.entries.values()].sort((a, b) => bucket(a.id) - bucket(b.id) || this.sequence.get(a.id)! - this.sequence.get(b.id)!)
++  }
++}
++
++/** The recipes of each category grouped as the game groups them (ClientRecipeBook#categorizeAndGroupRecipes): a recipe
++ *  without a group alone, the others with their group's, each collection where its first recipe comes */
++export const groupCollections = (ordered: RecipeEntry[]): Map<string, RecipeEntry[][]> => {
++  const byCategory = new Map<string, RecipeEntry[][]>()
++  const groups = new Map<string, RecipeEntry[]>()
++  for (const entry of ordered) {
++    let collections = byCategory.get(entry.category)
++    if (!collections) byCategory.set(entry.category, collections = [])
++    if (!entry.group) {
++      collections.push([entry])
++      continue
++    }
++    const key = `${entry.category}/${entry.group}`
++    let group = groups.get(key)
++    if (!group) {
++      groups.set(key, group = [])
++      collections.push(group)
++    }
++    group.push(entry)
++  }
++  return byCategory
++}
++
++// ---------------------------------------------------------------- what a slot display shows
++export interface DisplayContext {
++  /** an item's name by its id (undefined: not an item of this version) */
++  itemName (id: number): string | undefined
++  /** an item tag's items, as the server sent it */
++  tagItems (name: string): Iterable<number> | undefined
++  /** the items that burn in a furnace (the any_fuel display) */
++  fuels (): number[]
++}
++
++const stackOf = (ctx: DisplayContext, id: number, count = 1, components?: any[]): ShownStack | undefined => {
++  const name = ctx.itemName(id)
++  return name === undefined ? undefined : { id, name, count, components: components?.length ? components : undefined }
++}
++
++/** The ids of a holder set's items */
++export const holderSetItems = (ctx: DisplayContext, set: HolderSet | string | undefined): number[] => {
++  if (set === undefined || set === null) return []
++  if (typeof set === 'string') return [...(ctx.tagItems(set) ?? [])]
++  if (set.ids) return set.ids
++  return [...(ctx.tagItems(set.name) ?? [])]
++}
++
++/**
++ * The stacks a SlotDisplay shows, in the game's order (SlotDisplay#resolveForStacks). Approximations: a smithing trim's
++ * demo shows its base items untrimmed, with_any_potion its base without each potion, dyed_slot_demo its target undyed,
++ * only_with_component its source unfiltered (none of them is drawn by a crafting or furnace book).
++ */
++export const resolveSlotDisplay = (ctx: DisplayContext, display: SlotDisplay | undefined): ShownStack[] => {
++  if (!display) return []
++  const { data } = display
++  const stacks = (ids: Iterable<number>) => {
++    const out: ShownStack[] = []
++    for (const id of ids) {
++      const stack = stackOf(ctx, id)
++      if (stack) out.push(stack)
++    }
++    return out
++  }
++  switch (display.type) {
++    case 'empty': return []
++    case 'any_fuel': return stacks(ctx.fuels())
++    case 'item': return stacks([typeof data === 'number' ? data : data?.id ?? data?.itemId])
++    case 'item_stack': {
++      const stack = data && stackOf(ctx, data.itemId, data.itemCount ?? 1, data.components)
++      return stack ? [stack] : []
++    }
++    case 'tag': return stacks(holderSetItems(ctx, data))
++    case 'with_remainder': return resolveSlotDisplay(ctx, data?.input)
++    case 'composite': return (data ?? []).flatMap((d: SlotDisplay) => resolveSlotDisplay(ctx, d))
++    case 'smithing_trim': return resolveSlotDisplay(ctx, data?.base)
++    case 'with_any_potion': return resolveSlotDisplay(ctx, data?.base)
++    case 'only_with_component': return resolveSlotDisplay(ctx, data?.source)
++    case 'dyed_slot_demo': return resolveSlotDisplay(ctx, data?.target)
++    default: return []
++  }
++}
++
++/** Whether two stacks are the same item with the same components (ItemStack#isSameItemSameComponents) */
++export const sameStack = (a: ShownStack, b: ShownStack) => a.id === b.id && JSON.stringify(a.components ?? []) === JSON.stringify(b.components ?? [])
++
++// ---------------------------------------------------------------- which recipes a screen shows, which it can make
++/** Whether a crafting grid shows the recipe (CraftingRecipeBookComponent#canDisplay); a furnace shows furnace recipes */
++export const canDisplay = (display: RecipeDisplay, book: BookType, gridWidth: number, gridHeight: number) => {
++  if (book !== 'crafting') return display.type === 'furnace'
++  if (display.type === 'crafting_shaped') return gridWidth >= (display.data.width ?? 0) && gridHeight >= (display.data.height ?? 0)
++  if (display.type === 'crafting_shapeless') return gridWidth * gridHeight >= (display.data.ingredients?.length ?? 0)
++  return false
++}
++
++/**
++ * Whether the items (their counts by item id) give each ingredient one item of its own (StackedItemContents#canCraft: a
++ * matching of ingredients to items, each item as many times as there are of it).
++ */
++export const canCraft = (ingredients: ReadonlyArray<ReadonlySet<number>>, counts: ReadonlyMap<number, number>): boolean => {
++  if (!ingredients.length) return false
++  const users = new Map<number, number[]>()
++  const candidates = ingredients.map(set => {
++    const ids: number[] = []
++    if (set.size < counts.size) {
++      for (const id of set) if ((counts.get(id) ?? 0) > 0) ids.push(id)
++    } else {
++      for (const [id, count] of counts) if (count > 0 && set.has(id)) ids.push(id)
++    }
++    return ids
++  })
++  const assign = (ingredient: number, seen: Set<number>): boolean => {
++    for (const id of candidates[ingredient]) {
++      if (seen.has(id)) continue
++      seen.add(id)
++      let taken = users.get(id)
++      if (!taken) users.set(id, taken = [])
++      if (taken.length < counts.get(id)!) {
++        taken.push(ingredient)
++        return true
++      }
++      for (let i = 0; i < taken.length; i++) {
++        if (assign(taken[i], seen)) {
++          taken[i] = ingredient
++          return true
++        }
++      }
++    }
++    return false
++  }
++  for (let i = 0; i < ingredients.length; i++) {
++    if (!candidates[i].length || !assign(i, new Set())) return false
++  }
++  return true
++}
++
++/**
++ * Where a recipe of width × height goes in a grid (PlaceRecipeHelper#placeRecipe, as the game writes it: a recipe less than
++ * half the grid's height or width moved towards its middle): out(ingredient, slot index in the grid, column, row).
++ */
++export const placeRecipe = <T>(gridWidth: number, gridHeight: number, width: number, height: number, ingredients: Iterable<T>,
++  out: (ingredient: T, slot: number, x: number, y: number) => void) => {
++  const iterator = ingredients[Symbol.iterator]()
++  let next = iterator.next()
++  let slot = 0
++  for (let row = 0; row < gridHeight; row++) {
++    if (height < gridHeight / 2 && Math.floor(gridHeight / 2 - height / 2) > row) {
++      slot += gridWidth
++      row++
++    }
++    for (let column = 0; column < gridWidth; column++) {
++      if (next.done) return
++      const narrow = width < gridWidth / 2
++      const start = Math.floor(gridWidth / 2 - width / 2)
++      const end = narrow ? start + width : width
++      const inside = narrow ? start <= column && column < start + width : column < width
++      if (inside) {
++        out(next.value, slot, column, row)
++        next = iterator.next()
++      } else if (end === column) {
++        slot += gridWidth - column
++        break
++      }
++      slot++
++    }
++  }
++}
++
++/** The recipe search's match (SessionSearchTrees#updateRecipes, FullTextSearchTree#search): a query without ':' matches
++ *  a result item's tooltip text; 'namespace:path' a collection one of whose ids has that namespace and that has the path
++ *  in one of its ids' paths or in its text (searchResourceLocation: the namespace's matches intersected with the path's
++ *  and the text's) */
++export const searchMatches = (query: string, texts: readonly string[], ids: readonly string[]) => {
++  const colon = query.indexOf(':')
++  if (colon === -1) return texts.some(text => text.includes(query))
++  const namespace = query.slice(0, colon).trim()
++  const path = query.slice(colon + 1).trim()
++  const parts = ids.map(id => (id.includes(':') ? id.split(':', 2) : ['minecraft', id]))
++  return parts.some(([ns]) => ns.includes(namespace))
++    && (parts.some(([, p]) => p.includes(path)) || texts.some(text => text.includes(path)))
++}
+diff --git a/src/mineflayer/blockPredicate.ts b/src/mineflayer/blockPredicate.ts
+index f64f45e..ff5d763 100644
+--- a/src/mineflayer/blockPredicate.ts
++++ b/src/mineflayer/blockPredicate.ts
+@@ -49,6 +49,9 @@ export function itemHasTag (bot: Bot, tag: string, item: Item | null | undefined
+ /** The blocks of a block tag the server sent (their ids, in its order), undefined when it sent none of that name */
+ export const blockTagIds = (bot: Bot | undefined, name: string): Set<number> | undefined => (bot ? blockTagsByBot.get(bot)?.get(tagKey(name)) : undefined)
+ 
++/** The items of an item tag the server sent (their ids, in its order), undefined when it sent none of that name */
++export const itemTagIds = (bot: Bot | undefined, name: string): Set<number> | undefined => (bot ? itemTagsByBot.get(bot)?.get(tagKey(name)) : undefined)
++
+ const propertyOrder = (bot: Bot, block: Block, name: string, value: string): number => {
+   const state = (bot.registry.blocks[block.type] as any)?.states?.find((s: { name: string }) => s.name === name)
+   if (state?.type === 'int') return Number(value)
+diff --git a/src/react/RecipeToast.tsx b/src/react/RecipeToast.tsx
+new file mode 100644
+index 0000000..84176d1
+--- /dev/null
++++ b/src/react/RecipeToast.tsx
+@@ -0,0 +1,62 @@
++// The game's recipe toast (RecipeToast): "New Recipes Unlocked! / Check your recipe book" at the top right when the
++// server unlocks recipes with the notification flag (recipe_book_add), one toast for all of them while it is shown: each
++// recipe's result and, small at its corner, its crafting station, in turn over the 5 seconds it stays (5 s more from each
++// recipe added to it). Shown through the toast stack (Toasts.tsx).
++import recipeToastSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/recipe.png'
++import { formatMessage } from '../chatUtils'
++import { gameText } from '../gameLanguage'
++import { displayContext, recipeToast } from '../core/recipeBook'
++import { resolveSlotDisplay, type RecipeDisplay, type ShownStack } from '../core/recipeBookLogic'
++import { addToast, getToast, type Toast } from './Toasts'
++import { GuiLine } from './guiDraw'
++import { GuiItem } from './GuiItem'
++
++const DISPLAY_MS = 5000
++
++interface RecipeToastInstance extends Toast {
++  add (category: ShownStack | undefined, unlocked: ShownStack | undefined): void
++}
++
++const createRecipeToast = (): RecipeToastInstance => {
++  const items: Array<{ category?: ShownStack, unlocked?: ShownStack }> = []
++  let changed = false
++  let lastChanged = 0
++  return {
++    kind: 'recipe',
++    add (category, unlocked) {
++      items.push({ category, unlocked })
++      changed = true
++    },
++    wantedVisibility (fullyVisibleMs) {
++      if (changed) {
++        lastChanged = fullyVisibleMs
++        changed = false
++      }
++      return items.length && fullyVisibleMs - lastChanged < DISPLAY_MS ? 'show' : 'hide'
++    },
++    render (fullyVisibleMs) {
++      const n = Math.max(items.length, 1)
++      const entry = items[Math.floor(fullyVisibleMs / Math.max(1, DISPLAY_MS / n)) % n] ?? {}
++      return <div style={{ position: 'relative', width: 160, height: 32, background: `url(${recipeToastSprite}) 0 0 / 160px 32px` }}>
++        <GuiLine parts={formatMessage({ text: gameText('recipe.toast.title', 'New Recipes Unlocked!') })} x={30} y={7} color='#500050' shadow={false} />
++        <GuiLine parts={formatMessage({ text: gameText('recipe.toast.description', 'Check your recipe book') })} x={30} y={18} color='#000000' shadow={false} />
++        {entry.category && <div style={{ position: 'absolute', left: 0, top: 0, transform: 'scale(0.6)', transformOrigin: '0 0' }}>
++          <GuiItem item={entry.category} x={3} y={3} />
++        </div>}
++        {entry.unlocked && <GuiItem item={entry.unlocked} x={8} y={8} />}
++      </div>
++    },
++  }
++}
++
++/** RecipeToast#addOrUpdate: the recipe toast shown or waiting, else a new one, gets the recipe's station and result */
++export const addRecipeToast = (display: RecipeDisplay) => {
++  let toast = getToast('recipe', undefined) as RecipeToastInstance | undefined
++  if (!toast) {
++    toast = createRecipeToast()
++    addToast(toast)
++  }
++  toast.add(resolveSlotDisplay(displayContext, display.data.craftingStation)[0], resolveSlotDisplay(displayContext, display.data.result)[0])
++}
++
++recipeToast.show = addRecipeToast
+diff --git a/src/react/guiScreens.css b/src/react/guiScreens.css
+index 5fcdbb0..7e13c20 100644
+--- a/src/react/guiScreens.css
++++ b/src/react/guiScreens.css
+@@ -14,6 +14,12 @@
+   overflow: hidden;
+ }
+ 
++/* (over the screens, the inventory's too, as the game draws its toasts after the screen: a recipe unlocked while the
++   inventory is open) */
++.overlay-top-scaled.mc-toasts {
++  z-index: 1001;
++}
++
+ /* a sprite stretched as the game's nine_slice scaling: the corners kept, the edges and the middle tiled */
+ .mc-nine-slice-box {
+   position: absolute;
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index 051b693..61a31d5 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -27,6 +27,7 @@ import { uiKeyText } from '../../uiLanguage'
+ import { enchantmentClueName, renderInventoryFontText } from './containerScreens'
+ import { INVENTORY_BACKDROP, inventoryLabels } from './screenLook'
+ import { CREATIVE_SCREEN } from './CreativeInventoryMount'
++import { useRecipeBookScreen } from './RecipeBook'
+ 
+ export { clearInventoryCaches } from './sharedConnectorSetup'
+ 
+@@ -53,6 +54,8 @@ export const Inventory = () => {
+   const inventoryType = activeInvModal?.reactType.replace('player_win:', '') ?? null
+   // Hide inventory overlay when another modal (e.g. settings) is stacked on top
+   const isInventoryOnTop = modalStack.at(-1)?.reactType === activeInvModal?.reactType
++  // (the recipe book of the inventory, crafting table and furnace screens: RecipeBook.tsx)
++  const recipeBook = useRecipeBookScreen(inventoryType, appScale, renderWindowLayer)
+ 
+   // Recreate connector when textures refresh so itemMapper re-extracts sprites
+   const connector = useMemo(() => {
+@@ -146,7 +149,7 @@ export const Inventory = () => {
+     return renderMountEntity(inventoryType, w, h) ?? <PlayerModelViewer width={w} height={h} />
+   }, [inventoryType])
+   // (the game's screens: a mount's, the crafter's toggles — windowTypes.ts)
+-  const windowConnector = useMemo(() => connector && withWindowTypes(connector), [connector])
++  const windowConnector = useMemo(() => connector && recipeBook.wrapConnector(withWindowTypes(connector)), [connector])
+ 
+   if (!inventoryType || !windowConnector) return null
+ 
+@@ -174,7 +177,8 @@ export const Inventory = () => {
+               // vanilla —; no version watermark nor settings gear on the screen: the options are in the pause menu)
+               onClose={usingTouch ? handleClose : undefined}
+               renderEntity={inventoryPlayerModelEnabled ? renderEntity : undefined}
+-              renderLayer={renderWindowLayer}
++              renderLayer={recipeBook.renderLayer}
++              className={recipeBook.className}
+               enableNotes={inventoryNotesEnabled}
+               noWatermark
+               backdropColor={INVENTORY_BACKDROP}
+@@ -182,6 +186,7 @@ export const Inventory = () => {
+             >
+               {/* (the player's effects beside the window, as the game's inventory screens show them) */}
+               {(inventoryType === 'player' || inventoryType === 'creative') && <InventoryEffects active={isInventoryOnTop} />}
++              {recipeBook.overlay}
+             </InventoryOverlay>
+           </InventoryProvider>
+         </ScaleProvider>
+diff --git a/src/react/inventory/InventoryEffects.tsx b/src/react/inventory/InventoryEffects.tsx
+index 24c4d33..2c39a71 100644
+--- a/src/react/inventory/InventoryEffects.tsx
++++ b/src/react/inventory/InventoryEffects.tsx
+@@ -67,7 +67,8 @@ export const InventoryEffects = ({ active }: { active: boolean }) => {
+     resized.observe(overlay)
+     resized.observe(content)
+     const panels = new MutationObserver(measure)
+-    panels.observe(overlay, { childList: true })
++    // (and its class: the recipe book moves the window — RecipeBook.tsx)
++    panels.observe(overlay, { childList: true, attributes: true, attributeFilter: ['class'] })
+     return () => {
+       resized.disconnect()
+       panels.disconnect()
+diff --git a/src/react/inventory/RecipeBook.css b/src/react/inventory/RecipeBook.css
+new file mode 100644
+index 0000000..3c996e6
+--- /dev/null
++++ b/src/react/inventory/RecipeBook.css
+@@ -0,0 +1,41 @@
++/* The recipe book (RecipeBook.tsx). Open, the window moves 77 of the game's pixels to the right
++   (RecipeBookComponent#updateScreenPosition: 177 + (width - imageWidth - 200) / 2 instead of (width - imageWidth) / 2);
++   on a screen narrower than 379 pixels the book is shown alone, the window hidden. */
++.mc-recipe-book-shifted .mc-inv-overlay-content {
++  left: calc(var(--mc-scale) * 77px);
++}
++
++.mc-recipe-book-narrow .mc-inv-overlay-window,
++.mc-recipe-book-narrow .inventory-effects {
++  visibility: hidden;
++}
++
++/* The search box's text (EditBox: white, its shadow; the hint grey and italic while empty and unfocused) */
++.mc-recipe-book-search {
++  position: absolute;
++  height: 9px;
++  margin: 0;
++  padding: 0;
++  border: none;
++  outline: none;
++  background: transparent;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  line-height: 9px;
++  color: #ffffff;
++  text-shadow: 1px 1px 0 #3f3f3f;
++  caret-color: #e0e0e0;
++  pointer-events: auto;
++}
++
++.mc-recipe-book-search::placeholder {
++  color: #aaaaaa;
++  font-style: italic;
++  text-shadow: 1px 1px 0 #2a2a2a;
++  opacity: 1;
++}
++
++.mc-recipe-book-search:focus::placeholder {
++  color: transparent;
++  text-shadow: none;
++}
+diff --git a/src/react/inventory/RecipeBook.tsx b/src/react/inventory/RecipeBook.tsx
+new file mode 100644
+index 0000000..72a6206
+--- /dev/null
++++ b/src/react/inventory/RecipeBook.tsx
+@@ -0,0 +1,917 @@
++// The game's recipe book on the inventory, crafting table, furnace, blast furnace and smoker screens (26.3:
++// AbstractRecipeBookScreen, RecipeBookComponent and its Crafting/Furnace kinds, RecipeBookPage, RecipeButton,
++// RecipeBookTabButton, OverlayRecipeComponent, GhostSlots), drawn in the game's pixels with its sprites:
++// - the green book button on the window; open, the book (147 × 166) at the window's left, the window moved 77 pixels to
++//   the right — on a screen narrower than 379 pixels the book alone, centred, Esc closing it;
++// - its tabs (search, then each category the player knows a recipe of), the search box (T focuses it), the filter
++//   button (craftable only), pages of 20 recipes (each collection one button: green when the player can make one of its
++//   recipes, its results in turn every 1.5 s — Ctrl held stops them —, a new recipe bouncing once), the right click's
++//   pop-up of a collection's recipes;
++// - a click on a recipe asks the server to fill the grid (craft_recipe_request, Shift: as many as can be made; Enter or
++//   Space again: the last one), and a recipe the player cannot make comes back as a ghost recipe drawn in the grid until a
++//   crafting slot is clicked.
++// State and packets: core/recipeBook.ts; logic: core/recipeBookLogic.ts. The inventory library is not changed: the book
++// is drawn in the window's slot layer (renderLayer) or over the screen (narrow), the window moved by a class on the
++// overlay (RecipeBook.css).
++import { ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { getInventoryType, useInventoryContext, useScale, Tooltip } from 'minecraft-inventory/src'
++import type { InventoryTypeDefinition, ItemStack } from 'minecraft-inventory/src/types'
++import recipeBookTexture from 'mc-assets/dist/other-textures/latest/gui/recipe_book.png'
++import buttonSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/button.png'
++import buttonHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/button_highlighted.png'
++import tabSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/tab.png'
++import tabSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/tab_selected.png'
++import filterEnabled from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/filter_enabled.png'
++import filterDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/filter_disabled.png'
++import filterEnabledHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/filter_enabled_highlighted.png'
++import filterDisabledHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/filter_disabled_highlighted.png'
++import furnaceFilterEnabled from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_filter_enabled.png'
++import furnaceFilterDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_filter_disabled.png'
++import furnaceFilterEnabledHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_filter_enabled_highlighted.png'
++import furnaceFilterDisabledHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_filter_disabled_highlighted.png'
++import pageForward from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/page_forward.png'
++import pageForwardHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/page_forward_highlighted.png'
++import pageBackward from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/page_backward.png'
++import pageBackwardHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/page_backward_highlighted.png'
++import slotCraftable from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/slot_craftable.png'
++import slotManyCraftable from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/slot_many_craftable.png'
++import slotUncraftable from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/slot_uncraftable.png'
++import slotManyUncraftable from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/slot_many_uncraftable.png'
++import overlayRecipe from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/overlay_recipe.png'
++import craftingOverlay from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/crafting_overlay.png'
++import craftingOverlayHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/crafting_overlay_highlighted.png'
++import craftingOverlayDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/crafting_overlay_disabled.png'
++import craftingOverlayDisabledHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/crafting_overlay_disabled_highlighted.png'
++import furnaceOverlay from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_overlay.png'
++import furnaceOverlayHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_overlay_highlighted.png'
++import furnaceOverlayDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_overlay_disabled.png'
++import furnaceOverlayDisabledHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/recipe_book/furnace_overlay_disabled_highlighted.png'
++import textField from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field.png'
++import textFieldHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png'
++import { activeModalStack } from '../../globalState'
++import { formatMessage } from '../../chatUtils'
++import { gameText } from '../../gameLanguage'
++import { contro } from '../../controls'
++import {
++  clearGhost, collectionsByCategory, displayContext, ingredientSets, recipeBookState, recipeBookSupported, recipeShown,
++  requestPlaceRecipe, setBookOpen, toggleFiltering, willHighlight
++} from '../../core/recipeBook'
++import {
++  BOOK_TABS, BookType, RecipeDisplay, RecipeEntry, ShownStack, SlotDisplay, TabInfo, canCraft, canDisplay, placeRecipe, resolveSlotDisplay,
++  sameStack, searchMatches
++} from '../../core/recipeBookLogic'
++import { GuiLine, NineSlice, fill, sprite } from '../guiDraw'
++import { GuiItem } from '../GuiItem'
++import { textWidth } from '../guiText'
++import '../RecipeToast'
++import { buildItemMapper } from './sharedConnectorSetup'
++import './RecipeBook.css'
++
++// ---------------------------------------------------------------- the screens with a book
++interface BookScreenKind {
++  book: BookType
++  gridWidth: number
++  gridHeight: number
++  resultSlot: number
++  /** the grid's slots in order (a furnace's: its input) */
++  inputSlots: number[]
++  fuelSlot?: number
++  /** the slots whose click clears the ghost recipe (isCraftingSlot) */
++  craftingSlots: number[]
++  /** the slots counted with the player's items (fillCraftSlotsStackedContents): a grid's only ordinary stacks */
++  stackedSlots: number[]
++  button: [number, number]
++  /** the ghost result's red square around the slot (isBiggerResultSlot) */
++  biggerResult: boolean
++  filterName: [string, string]
++}
++
++const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
++const furnaceKind = (book: BookType, filterName: [string, string]): BookScreenKind => ({
++  book, gridWidth: 1, gridHeight: 1, resultSlot: 2, inputSlots: [0], fuelSlot: 1, craftingSlots: [0, 1, 2], stackedSlots: [0, 1, 2],
++  button: [20, 34], biggerResult: true, filterName,
++})
++const SCREENS: Record<string, BookScreenKind> = {
++  // (InventoryScreen: the button at leftPos + 104, height / 2 - 22)
++  player: {
++    book: 'crafting', gridWidth: 2, gridHeight: 2, resultSlot: 0, inputSlots: range(1, 5), craftingSlots: range(0, 5), stackedSlots: range(1, 5),
++    button: [104, 61], biggerResult: false, filterName: ['gui.recipebook.toggleRecipes.craftable', 'Showing Craftable'],
++  },
++  crafting_table: {
++    book: 'crafting', gridWidth: 3, gridHeight: 3, resultSlot: 0, inputSlots: range(1, 10), craftingSlots: range(0, 10), stackedSlots: range(1, 10),
++    button: [5, 34], biggerResult: true, filterName: ['gui.recipebook.toggleRecipes.craftable', 'Showing Craftable'],
++  },
++  furnace: furnaceKind('furnace', ['gui.recipebook.toggleRecipes.smeltable', 'Showing Smeltable']),
++  blast_furnace: furnaceKind('blast_furnace', ['gui.recipebook.toggleRecipes.blastable', 'Showing Blastable']),
++  smoker: furnaceKind('smoker', ['gui.recipebook.toggleRecipes.smokable', 'Showing Smokable']),
++}
++
++const FILTER_SPRITES = {
++  crafting: { on: filterEnabled, off: filterDisabled, onHover: filterEnabledHighlighted, offHover: filterDisabledHighlighted },
++  furnace: { on: furnaceFilterEnabled, off: furnaceFilterDisabled, onHover: furnaceFilterEnabledHighlighted, offHover: furnaceFilterDisabledHighlighted },
++}
++const OVERLAY_SPRITES = {
++  crafting: { on: craftingOverlay, onHover: craftingOverlayHighlighted, off: craftingOverlayDisabled, offHover: craftingOverlayDisabledHighlighted },
++  furnace: { on: furnaceOverlay, onHover: furnaceOverlayHighlighted, off: furnaceOverlayDisabled, offHover: furnaceOverlayDisabledHighlighted },
++}
++
++const BOOK_WIDTH = 147
++const BOOK_HEIGHT = 166
++/** the slot select time: an item shown in turn every 30 ticks (SlotSelectTime) */
++const SWAP_MS = 1500
++/** a new recipe's or tab's bounce: 15 ticks */
++const BOUNCE_MS = 750
++
++const playClick = () => {
++  // (AbstractWidget#playButtonClickSound: ui.button.click, as the client's menu buttons play it)
++  void (window as any).playSound?.('button_click.mp3', 0.25)
++}
++
++// ---------------------------------------------------------------- one open screen's book
++interface CollectionView {
++  key: string
++  entries: RecipeEntry[]
++  /** the recipes this screen can show (selectMatchingRecipes), those the player can make now */
++  selected: RecipeEntry[]
++  craftable: Set<number>
++}
++
++interface OverlayButton { id: number, craftable: boolean, x: number, y: number, slots: Array<{ x: number, y: number, stacks: ShownStack[] }> }
++interface OverlayModel { collectionKey: string, x: number, y: number, columns: number, rows: number, buttons: OverlayButton[] }
++
++/** The book of one open screen (the game makes a RecipeBookComponent per screen): its tab, page, search, pop-up, last
++ *  recipes, time; the screen's components subscribe to its changes */
++class BookSession {
++  tab = 0
++  page = 0
++  search = ''
++  overlay: OverlayModel | null = null
++  lastPlaced: number | null = null
++  lastRecipe: { id: number, collectionKey: string } | null = null
++  /** the slot select time, in ms (it runs while the book is shown, Ctrl not held) */
++  time = 0
++  /** bounces: their start (performance.now()), by collection key or 'tab:<index>' */
++  bounces = new Map<string, number>()
++  /** craftable recipes as last counted, by collection key (the click's isCraftable) */
++  craftable = new Map<string, Set<number>>()
++  input: HTMLInputElement | null = null
++  private readonly listeners = new Set<() => void>()
++
++  constructor (readonly kind: BookScreenKind) {}
++
++  changed () {
++    for (const listener of this.listeners) listener()
++  }
++
++  subscribe (listener: () => void) {
++    this.listeners.add(listener)
++    return () => {
++      this.listeners.delete(listener)
++    }
++  }
++
++  get index () {
++    return Math.floor(this.time / SWAP_MS)
++  }
++
++  get windowId () {
++    return bot.currentWindow?.id ?? 0
++  }
++
++  /** RecipeBookComponent#tryPlaceRecipe: the server fills the grid (Shift: as many as can be made), or sends a ghost */
++  tryPlace (collectionKey: string, id: number, makeAll: boolean) {
++    if (!this.craftable.get(collectionKey)?.has(id) && id === this.lastPlaced) return false
++    this.lastPlaced = id
++    clearGhost()
++    requestPlaceRecipe(this.windowId, id, makeAll)
++    this.lastRecipe = { id, collectionKey }
++    return true
++  }
++}
++
++const useSession = (session: BookSession) => {
++  const [, update] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => session.subscribe(update), [session])
++}
++
++/** the player's items as the book counts them (Inventory#fillStackedContents: the 36 slots' ordinary stacks — not
++ *  damaged, enchanted or renamed —, and the menu's: a grid's ordinary stacks, all of a furnace's) */
++const stackedCounts = (kind: BookScreenKind) => {
++  const counts = new Map<number, number>()
++  const usable = (item: any) => {
++    const map = item?.componentMap as Map<string, any> | undefined
++    if (!map) return true
++    return !((map.get('damage')?.data ?? 0) > 0 || map.get('enchantments')?.data?.enchantments?.length || map.has('custom_name'))
++  }
++  const account = (item: any, simple: boolean) => {
++    if (!item || item.count <= 0 || (simple && !usable(item))) return
++    counts.set(item.type, (counts.get(item.type) ?? 0) + item.count)
++  }
++  const win = bot.currentWindow as any
++  const { slots } = (win ?? bot.inventory) as { slots: any[] }
++  const [start, end] = win ? [win.inventoryStart, win.inventoryEnd] : [9, 45]
++  for (let i = start; i < end; i++) account(slots[i], true)
++  for (const slot of kind.stackedSlots) account(slots[slot], kind.book === 'crafting')
++  return counts
++}
++
++const resultCache = new WeakMap<RecipeDisplay, ShownStack[]>()
++const resultsOf = (entry: RecipeEntry) => {
++  let stacks = resultCache.get(entry.display)
++  if (!stacks) resultCache.set(entry.display, stacks = resolveSlotDisplay(displayContext, entry.display.data.result))
++  return stacks
++}
++
++/** each category's collections for this screen: what it shows of them, what the player can make (selectMatchingRecipes) */
++const viewCollections = (kind: BookScreenKind, counts: Map<number, number>) => {
++  const views = new Map<string, CollectionView[]>()
++  for (const [category, collections] of collectionsByCategory()) {
++    views.set(category, collections.map(entries => {
++      const selected = entries.filter(entry => canDisplay(entry.display, kind.book, kind.gridWidth, kind.gridHeight))
++      const craftable = new Set<number>()
++      for (const entry of selected) {
++        const ingredients = ingredientSets(entry)
++        if (ingredients && canCraft(ingredients, counts)) craftable.add(entry.id)
++      }
++      return { key: `${category}/${entries[0].id}`, entries, selected, craftable }
++    }))
++  }
++  return views
++}
++
++const searchTexts = new WeakMap<RecipeEntry[], { texts: string[], ids: string[] }>()
++/** a collection's search text (SessionSearchTrees#updateRecipes): its recipes' results' names (in the player's language)
++ *  and ids */
++const collectionSearch = (view: CollectionView) => {
++  let found = searchTexts.get(view.entries)
++  if (!found) {
++    const stacks = view.entries.flatMap(resultsOf)
++    const items = (globalThis as any).loadedData?.items ?? {}
++    found = {
++      texts: stacks.map(stack => String(items[stack.id]?.displayName ?? stack.name).toLowerCase()),
++      ids: stacks.map(stack => `minecraft:${stack.name}`),
++    }
++    searchTexts.set(view.entries, found)
++  }
++  return found
++}
++
++let itemMapper: { version: string, map: ReturnType<typeof buildItemMapper> } | undefined
++/** an item's tooltip as the inventory shows it, with a line more */
++const tooltipItem = (stack: ShownStack, extraLine?: string): ItemStack => {
++  if (itemMapper?.version !== bot.version) itemMapper = { version: bot.version, map: buildItemMapper(bot.version) }
++  const mapped = itemMapper.map({ type: stack.id, count: stack.count, components: stack.components }, { type: stack.id, count: stack.count })
++  if (!extraLine) return mapped
++  return { ...mapped, tooltipLines: [...mapped.tooltipLines ?? [mapped.displayName ?? stack.name], extraLine] }
++}
++const textTooltip = (text: string): ItemStack => ({ type: 0, count: 1, name: '', tooltipLines: [text] })
++
++/** a bounce's scale (1 + 0.1 sin(remaining / 15 ticks × π)) */
++const bounceScale = (session: BookSession, key: string) => {
++  const start = session.bounces.get(key)
++  if (start === undefined) return 1
++  const remaining = 1 - (performance.now() - start) / BOUNCE_MS
++  return remaining > 0 ? 1 + 0.1 * Math.sin(remaining * Math.PI) : 1
++}
++
++// ---------------------------------------------------------------- drawing
++/** a widget's area: `part` names it for the browser checks (data-recipe-book) */
++const Hover = ({ x, y, width, height, onHover, children, onMouseDown, style, part }: {
++  x: number, y: number, width: number, height: number, onHover?: (hovered: boolean) => void, children?: ReactNode,
++  onMouseDown?: (e: React.MouseEvent) => void, style?: React.CSSProperties, part?: string
++}) => <div
++  data-recipe-book={part}
++  style={{ position: 'absolute', left: x, top: y, width, height, pointerEvents: 'auto', ...style }}
++  onMouseEnter={() => onHover?.(true)}
++  onMouseLeave={() => onHover?.(false)}
++  onMouseDown={onMouseDown}
++  onContextMenu={e => e.preventDefault()}
++>{children}</div>
++
++const ItemCount = ({ count, x, y }: { count: number, x: number, y: number }) => {
++  if (count <= 1) return null
++  const parts = formatMessage({ text: String(count) })
++  // (GuiGraphics#itemDecorations: the count right-aligned at x + 17, 9 pixels down, white with its shadow)
++  return <GuiLine parts={parts} x={x + 17 - textWidth(parts)} y={y + 9} />
++}
++
++const TabIcon = ({ name, x, y }: { name: string, x: number, y: number }) => {
++  if ((globalThis as any).loadedData?.itemsByName?.[name] === undefined) return null
++  return <GuiItem item={{ name }} x={x} y={y} />
++}
++
++interface RecipeButtonModel {
++  view: CollectionView
++  x: number
++  y: number
++  /** the recipes the button shows (getSelectedRecipes: the craftable ones while filtering) */
++  shown: RecipeEntry[]
++  stack?: ShownStack
++  allSame: boolean
++}
++
++/** RecipeButton: its recipes, the item shown now (getDisplayStack: each recipe in turn, then each one's next result) */
++const recipeButton = (view: CollectionView, slot: number, filtering: boolean, index: number): RecipeButtonModel => {
++  const shown = filtering ? view.selected.filter(entry => view.craftable.has(entry.id)) : view.selected
++  const n = Math.max(shown.length, 1)
++  const k = Math.floor(index / n)
++  const results = shown.length ? resultsOf(shown[index - n * k]) : []
++  const all = shown.flatMap(resultsOf)
++  return {
++    view,
++    x: 11 + 25 * (slot % 5),
++    y: 31 + 25 * Math.floor(slot / 5),
++    shown,
++    stack: results.length ? results[k % results.length] : undefined,
++    allSame: all.every(other => sameStack(all[0], other)),
++  }
++}
++
++const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: number, y: number, onPlaced: () => void }) => {
++  useSession(session)
++  const { kind } = session
++  const { revision, settings } = useSnapshot(recipeBookState)
++  const { filtering } = settings[kind.book]
++  const [hovered, setHovered] = useState<string | null>(null)
++  const [focused, setFocused] = useState(false)
++  const { index } = session
++
++  // (the player's items: counted again at each change of a slot, a frame later)
++  const [itemsVersion, setItemsVersion] = useState(0)
++  useEffect(() => {
++    let frame = 0
++    const changed = () => {
++      cancelAnimationFrame(frame)
++      frame = requestAnimationFrame(() => setItemsVersion(v => v + 1))
++    }
++    const win = bot.currentWindow as any
++    bot.inventory.on('updateSlot', changed)
++    win?.on('updateSlot', changed)
++    return () => {
++      cancelAnimationFrame(frame)
++      bot.inventory.off('updateSlot', changed)
++      win?.off('updateSlot', changed)
++    }
++  }, [session])
++
++  const views = useMemo(() => viewCollections(kind, stackedCounts(kind)), [kind, revision, itemsVersion])
++  session.craftable = new Map([...views.values()].flat().map(view => [view.key, view.craftable]))
++
++  const tabs = BOOK_TABS[kind.book]
++  // (the search tab always, the others when the screen shows one of their recipes: RecipeBookComponent#updateTabs)
++  const visibleTabs: Array<{ tab: TabInfo, index: number, y: number }> = []
++  for (const [i, tab] of tabs.entries()) {
++    if (tab.search || tab.categories.some(category => views.get(category)?.some(view => view.selected.length))) {
++      visibleTabs.push({ tab, index: i, y: 3 + 27 * visibleTabs.length })
++    }
++  }
++  const selectedTab = tabs[session.tab] ?? tabs[0]
++
++  // (RecipeBookComponent#updateCollections: the tab's collections the screen shows, those the search finds, the craftable
++  // ones while filtering; 20 a page)
++  const query = session.search.toLowerCase()
++  const list = selectedTab.categories.flatMap(category => views.get(category) ?? [])
++    .filter(view => view.selected.length)
++    .filter(view => !query || searchMatches(query, collectionSearch(view).texts, collectionSearch(view).ids))
++    .filter(view => !filtering || view.craftable.size)
++  const totalPages = Math.ceil(list.length / 20)
++  if (session.page >= totalPages) session.page = 0
++  const buttons = list.slice(session.page * 20, session.page * 20 + 20).map((view, i) => recipeButton(view, i, filtering, index))
++
++  // (the tabs whose categories hold highlighted recipes bounce when the book opens — this panel made — or the recipes
++  // change: updateTabs, from initVisuals and recipesUpdated only, before the page is made again)
++  useEffect(() => {
++    const now = performance.now()
++    for (const { tab, index: tabIndex } of visibleTabs) {
++      if (tab.search) continue
++      const highlighted = tab.categories.some(category => views.get(category)?.some(view => {
++        const shown = filtering ? view.selected.filter(entry => view.craftable.has(entry.id)) : view.selected
++        return shown.some(entry => willHighlight(entry.id))
++      }))
++      if (highlighted) session.bounces.set(`tab:${tabIndex}`, now)
++    }
++    if (session.bounces.size) session.changed()
++  }, [session, revision])
++
++  // (then each time the page is made — updateCollections: a page, tab, search, filter, the player's items or the recipes
++  // changed —, the highlighted recipes its buttons show are seen — displayed_recipe — and bounce: RecipeButton#init)
++  const pageKey = buttons.map(button => button.view.key).join(',')
++  useEffect(() => {
++    const now = performance.now()
++    for (const button of buttons) {
++      const seen = button.shown.filter(entry => willHighlight(entry.id))
++      if (!seen.length) continue
++      for (const entry of seen) recipeShown(entry.id)
++      session.bounces.set(button.view.key, now)
++    }
++    if (session.bounces.size) session.changed()
++  }, [session, pageKey, filtering, revision, itemsVersion])
++
++  const update = () => session.changed()
++  const blurSearch = () => session.input?.blur()
++  const overlayShown = !!session.overlay
++
++  const onRecipeMouseDown = (button: RecipeButtonModel, e: React.MouseEvent) => {
++    // (a click on the page keeps the search box's focus)
++    e.preventDefault()
++    if (e.button === 0) {
++      playClick()
++      const entry = button.shown[index % button.shown.length]
++      if (entry && session.tryPlace(button.view.key, entry.id, e.shiftKey)) onPlaced()
++    } else if (e.button === 2) {
++      playClick()
++      if (button.shown.length > 1) {
++        session.overlay = makeOverlay(session, button.view, filtering, button.x, button.y)
++        update()
++      }
++    }
++  }
++
++  const filterSprites = FILTER_SPRITES[kind.book === 'crafting' ? 'crafting' : 'furnace']
++  const pageText = formatMessage({ text: gameText('gui.recipebook.page', '%s/%s').replace('%s', String(session.page + 1)).replace('%s', String(totalPages)) })
++  const canBack = totalPages > 1 && session.page > 0
++  const canForward = totalPages > 1 && session.page < totalPages - 1
++
++  let tooltip: ItemStack | undefined
++  if (!overlayShown) {
++    if (hovered === 'filter') {
++      tooltip = textTooltip(filtering ? gameText(...kind.filterName) : gameText('gui.recipebook.toggleRecipes.all', 'Showing All'))
++    } else if (hovered === 'back' && canBack) {
++      tooltip = textTooltip(gameText('gui.recipebook.previous_page', 'Previous Page'))
++    } else if (hovered === 'forward' && canForward) {
++      tooltip = textTooltip(gameText('gui.recipebook.next_page', 'Next Page'))
++    } else {
++      // (by its place on the page: what is under the pointer, also when the page changes under it)
++      const button = hovered?.startsWith('recipe:') ? buttons[Number(hovered.slice(7))] : undefined
++      if (button?.stack) tooltip = tooltipItem(button.stack, button.shown.length > 1 ? gameText('gui.recipebook.moreRecipes', 'Right Click for More') : undefined)
++    }
++  }
++
++  // (nothing hovered once the pointer is on the book's background or off the book: a widget gone from under it says nothing)
++  const unhover = () => hovered && setHovered(null)
++  return <div data-recipe-book='panel' style={{ position: 'absolute', left: x, top: y, width: BOOK_WIDTH, height: BOOK_HEIGHT }} onMouseLeave={unhover}>
++    {/* (the book's background: a click on it is the book's, the search box loses its focus) */}
++    <div
++      style={{ position: 'absolute', inset: 0, background: `url(${recipeBookTexture}) -1px -1px / 256px 256px no-repeat`, pointerEvents: 'auto' }}
++      onMouseDown={blurSearch}
++      onMouseMove={unhover}
++      onContextMenu={e => e.preventDefault()}
++    />
++    {/* the search box (EditBox: its sprite, the text 4 pixels in, the hint while empty and unfocused); the magnifier focuses it */}
++    <NineSlice url={focused ? textFieldHighlighted : textField} x={25} y={13} width={81} height={14} border={[1, 1, 1, 1]} />
++    <Hover
++      x={8} y={13} width={17} height={14}
++      onMouseDown={e => {
++        e.preventDefault()
++        session.input?.focus()
++      }}
++    />
++    <input
++      ref={element => {
++        session.input = element
++      }}
++      className='mc-recipe-book-search'
++      style={{ left: 29, top: 16, width: 73 }}
++      value={session.search}
++      maxLength={50}
++      spellCheck={false}
++      autoComplete='off'
++      placeholder={gameText('gui.recipebook.search_hint', 'Search...')}
++      aria-label={gameText('gui.recipebook.search_box', 'Search box')}
++      onFocus={() => setFocused(true)}
++      onBlur={() => setFocused(false)}
++      onChange={e => {
++        session.search = e.target.value
++        update()
++      }}
++    />
++    {/* the filter button (CycleButton: its tooltip says what is shown) */}
++    <Hover
++      x={110} y={12} width={26} height={16} part='filter'
++      onHover={h => setHovered(h ? 'filter' : null)}
++      onMouseDown={e => {
++        if (e.button !== 0) return
++        playClick()
++        toggleFiltering(kind.book)
++      }}
++    >
++      {sprite(filtering ? (hovered === 'filter' ? filterSprites.onHover : filterSprites.on) : (hovered === 'filter' ? filterSprites.offHover : filterSprites.off), 0, 0, 26, 16)}
++    </Hover>
++
++    {/* the page's recipes (RecipeButton: green when one of its recipes can be made, a pile when it has several of one look) */}
++    {buttons.map((button, i) => {
++      const { view, stack, shown, allSame } = button
++      const many = shown.length > 1
++      const slot = view.craftable.size ? (many ? slotManyCraftable : slotCraftable) : (many ? slotManyUncraftable : slotUncraftable)
++      const scale = bounceScale(session, view.key)
++      return <Hover
++        key={view.key} x={button.x} y={button.y} width={25} height={25} part='recipe'
++        onHover={h => setHovered(h ? `recipe:${i}` : null)}
++        onMouseDown={e => onRecipeMouseDown(button, e)}
++        style={scale === 1 ? undefined : { transform: `scale(${scale})`, transformOrigin: '8px 12px' }}
++      >
++        {sprite(slot, 0, 0, 25, 25)}
++        {stack && many && allSame && <GuiItem item={stack} x={5} y={5} />}
++        {stack && <GuiItem item={stack} x={many && allSame ? 3 : 4} y={many && allSame ? 3 : 4} />}
++      </Hover>
++    })}
++
++    {/* the pages */}
++    {totalPages > 1 && <GuiLine parts={pageText} x={73 - Math.trunc(textWidth(pageText) / 2)} y={141} />}
++    {canBack && <Hover
++      x={38} y={137} width={12} height={17}
++      onHover={h => setHovered(h ? 'back' : null)}
++      onMouseDown={e => {
++        if (e.button !== 0) return
++        playClick()
++        session.page--
++        update()
++      }}
++    >{sprite(hovered === 'back' ? pageBackwardHighlighted : pageBackward, 0, 0, 12, 17)}</Hover>}
++    {canForward && <Hover
++      x={93} y={137} width={12} height={17}
++      onHover={h => setHovered(h ? 'forward' : null)}
++      onMouseDown={e => {
++        if (e.button !== 0) return
++        playClick()
++        session.page++
++        update()
++      }}
++    >{sprite(hovered === 'forward' ? pageForwardHighlighted : pageForward, 0, 0, 12, 17)}</Hover>}
++
++    {/* the tabs, left of the book over its edge; the selected one 2 pixels further out */}
++    {visibleTabs.map(({ tab, index: tabIndex, y: ty }) => {
++      const selected = tab === selectedTab
++      const off = selected ? -2 : 0
++      const scale = bounceScale(session, `tab:${tabIndex}`)
++      return <Hover
++        key={tabIndex} x={-30} y={ty} width={35} height={27} part='tab'
++        onMouseDown={e => {
++          if (e.button !== 0) return
++          playClick()
++          if (selected) return
++          session.tab = tabIndex
++          session.page = 0
++          update()
++        }}
++        style={scale === 1 ? undefined : { transform: `scale(1, ${scale})`, transformOrigin: '8px 12px' }}
++      >
++        {sprite(selected ? tabSelected : tabSprite, off, 0, 35, 27)}
++        {tab.icons.length > 1
++          ? <>
++            <TabIcon name={tab.icons[0]} x={3 + off} y={5} />
++            <TabIcon name={tab.icons[1]} x={14 + off} y={5} />
++          </>
++          : <TabIcon name={tab.icons[0]} x={9 + off} y={5} />}
++      </Hover>
++    })}
++
++    {session.overlay && <RecipeOverlay session={session} overlay={session.overlay} onPlaced={onPlaced} />}
++    {tooltip && <Tooltip item={tooltip} visible />}
++  </div>
++}
++
++/** OverlayRecipeComponent#init: a collection's recipes, those the player can make first (only them while filtering),
++ *  4 a row (5 past 16), kept inside the book in steps of a button */
++const makeOverlay = (session: BookSession, view: CollectionView, filtering: boolean, buttonX: number, buttonY: number): OverlayModel => {
++  const craftable = view.selected.filter(entry => view.craftable.has(entry.id))
++  const others = filtering ? [] : view.selected.filter(entry => !view.craftable.has(entry.id))
++  const all = [...craftable, ...others]
++  const columns = all.length <= 16 ? 4 : 5
++  const rows = Math.ceil(all.length / columns)
++  const overlayX = Math.trunc(BOOK_WIDTH / 2)
++  const overlayY = 13 + Math.trunc(BOOK_HEIGHT / 2)
++  let x = buttonX
++  let y = buttonY
++  const right = x + Math.min(all.length, columns) * 25
++  if (right > overlayX + 50) x -= 25 * Math.trunc((right - (overlayX + 50)) / 25)
++  const bottom = y + rows * 25
++  if (bottom > overlayY + 50) y -= 25 * Math.ceil((bottom - (overlayY + 50)) / 25)
++  if (y < overlayY - 100) y -= 25 * Math.ceil((y - (overlayY - 100)) / 25)
++  const furnace = session.kind.book !== 'crafting'
++  const buttons = all.map((entry, i) => {
++    const slots: OverlayButton['slots'] = []
++    const at = (column: number, row: number, stacks: ShownStack[]) => {
++      if (stacks.length) slots.push({ x: 3 + column * 7, y: 3 + row * 7, stacks })
++    }
++    const { display } = entry
++    if (furnace) {
++      if (display.type === 'furnace') at(1, 1, resolveSlotDisplay(displayContext, display.data.ingredient))
++    } else if (display.type === 'crafting_shaped') {
++      const place = (ingredient: SlotDisplay, _slot: number, column: number, row: number) => at(column, row, resolveSlotDisplay(displayContext, ingredient))
++      placeRecipe(3, 3, display.data.width ?? 0, display.data.height ?? 0, display.data.ingredients ?? [], place)
++    } else if (display.type === 'crafting_shapeless') {
++      for (const [j, ingredient] of (display.data.ingredients ?? []).entries()) at(j % 3, Math.floor(j / 3), resolveSlotDisplay(displayContext, ingredient))
++    }
++    return { id: entry.id, craftable: i < craftable.length, x: x + 4 + 25 * (i % columns), y: y + 5 + 25 * Math.floor(i / columns), slots }
++  })
++  return { collectionKey: view.key, x, y, columns, rows, buttons }
++}
++
++/** A press the book took (RecipeBookPage#mouseClicked returns true: the screen sees nothing of it): its release and click
++ *  go no further either — the inventory's slots click on the release —, nor a double click the next press would make of
++ *  it. Left on the window, as the pop-up is gone by then; the next press drops what its release did not take. */
++const swallowPress = (press: MouseEvent) => {
++  const stop = (e: Event) => {
++    e.stopPropagation()
++    e.preventDefault()
++  }
++  const done = (e: MouseEvent) => {
++    if (e === press) return
++    window.removeEventListener('mouseup', stop, true)
++    window.removeEventListener('click', stop, true)
++    window.removeEventListener('mousedown', done, true)
++  }
++  window.addEventListener('mouseup', stop, { capture: true, once: true })
++  window.addEventListener('click', stop, { capture: true, once: true })
++  window.addEventListener('mousedown', done, true)
++  window.addEventListener('dblclick', stop, { capture: true, once: true })
++  setTimeout(() => window.removeEventListener('dblclick', stop, true), 1000)
++}
++
++const RecipeOverlay = ({ session, overlay, onPlaced }: { session: BookSession, overlay: OverlayModel, onPlaced: () => void }) => {
++  const [hovered, setHovered] = useState<number | null>(null)
++  const sprites = OVERLAY_SPRITES[session.kind.book === 'crafting' ? 'crafting' : 'furnace']
++  // (open, any press is the pop-up's: on one of its recipes, with the left button, that recipe placed — the pop-up stays —,
++  // anywhere else it closes: RecipeBookPage#mouseClicked)
++  useEffect(() => {
++    const onMouseDown = (e: MouseEvent) => {
++      const target = (e.target as HTMLElement | null)?.closest?.('[data-recipe-overlay-button]')
++      e.stopPropagation()
++      e.preventDefault()
++      swallowPress(e)
++      if (target && e.button === 0) {
++        playClick()
++        if (session.tryPlace(overlay.collectionKey, Number((target as HTMLElement).dataset.recipeOverlayButton), e.shiftKey)) onPlaced()
++        return
++      }
++      session.overlay = null
++      session.changed()
++    }
++    window.addEventListener('mousedown', onMouseDown, true)
++    return () => window.removeEventListener('mousedown', onMouseDown, true)
++  }, [session, overlay])
++  const { index } = session
++  return <>
++    <NineSlice url={overlayRecipe} x={overlay.x} y={overlay.y} width={Math.min(overlay.buttons.length, overlay.columns) * 25 + 8} height={overlay.rows * 25 + 8} border={[4, 4, 4, 4]} />
++    {overlay.buttons.map(button => {
++      const hover = hovered === button.id
++      return <div
++        key={button.id}
++        data-recipe-overlay-button={button.id}
++        style={{ position: 'absolute', left: button.x, top: button.y, width: 24, height: 24, pointerEvents: 'auto' }}
++        onMouseEnter={() => setHovered(button.id)}
++        onMouseLeave={() => setHovered(null)}
++      >
++        {sprite(button.craftable ? (hover ? sprites.onHover : sprites.on) : (hover ? sprites.offHover : sprites.off), 0, 0, 24, 24)}
++        {/* (each ingredient at 0.375 of an item: 6 pixels, 7 apart) */}
++        {button.slots.map((slot, i) => <div key={i} style={{ position: 'absolute', left: 2 + slot.x - 3, top: 2 + slot.y - 3, width: 16, height: 16, transform: 'scale(0.375)', transformOrigin: '0 0' }}>
++          <GuiItem item={slot.stacks[index % slot.stacks.length]} x={0} y={0} />
++        </div>)}
++      </div>
++    })}
++  </>
++}
++
++// ---------------------------------------------------------------- the ghost recipe
++interface GhostSlot { slot: number, stacks: ShownStack[], result: boolean }
++
++/** RecipeBookComponent#fillGhostRecipe for this screen (a furnace's fuel only in an empty fuel slot) */
++const ghostSlots = (kind: BookScreenKind, display: RecipeDisplay): GhostSlot[] => {
++  const ghosts: GhostSlot[] = []
++  const set = (slot: number | undefined, stacks: ShownStack[], result = false) => {
++    if (slot !== undefined && stacks.length) ghosts.push({ slot, stacks, result })
++  }
++  set(kind.resultSlot, resolveSlotDisplay(displayContext, display.data.result), true)
++  if (kind.book === 'crafting') {
++    if (display.type === 'crafting_shaped') {
++      const place = (ingredient: SlotDisplay, slot: number) => set(kind.inputSlots[slot], resolveSlotDisplay(displayContext, ingredient))
++      placeRecipe(kind.gridWidth, kind.gridHeight, display.data.width ?? 0, display.data.height ?? 0, display.data.ingredients ?? [], place)
++    } else if (display.type === 'crafting_shapeless') {
++      const ingredients = display.data.ingredients ?? []
++      for (let i = 0; i < Math.min(ingredients.length, kind.inputSlots.length); i++) set(kind.inputSlots[i], resolveSlotDisplay(displayContext, ingredients[i]))
++    }
++  } else if (display.type === 'furnace') {
++    set(kind.inputSlots[0], resolveSlotDisplay(displayContext, display.data.ingredient))
++    const win = bot.currentWindow as any
++    if (kind.fuelSlot !== undefined && !win?.slots?.[kind.fuelSlot]) set(kind.fuelSlot, resolveSlotDisplay(displayContext, display.data.fuel))
++  }
++  return ghosts
++}
++
++/** the ghost recipe in the window's slots; its tooltip only while the book is shown (RecipeBookComponent#extractTooltip
++ *  returns at once when it is not visible) */
++const GhostRecipe = ({ session, definition, bookShown }: { session: BookSession, definition: InventoryTypeDefinition, bookShown: boolean }) => {
++  const { ghost } = useSnapshot(recipeBookState)
++  const { hoveredSlot, getSlot } = useInventoryContext()
++  const active = ghost && ghost.windowId === session.windowId ? ghost : null
++  const slots = useMemo(() => (active ? ghostSlots(session.kind, active.display as RecipeDisplay) : []), [active?.serial])
++  if (!slots.length) return null
++  const { index } = session
++  let tooltip: ItemStack | undefined
++  return <>
++    {slots.map(({ slot, stacks, result }) => {
++      const at = definition.slots.find(s => s.index === slot)
++      if (!at) return null
++      const stack = stacks[index % stacks.length]
++      if (bookShown && hoveredSlot === slot && !getSlot(slot)?.item) tooltip = tooltipItem(stack)
++      // (GhostSlots#extractRenderState: a red square — the result's larger —, the item, a white veil over it; the result's count)
++      return <div key={slot}>
++        {result && session.kind.biggerResult ? fill(at.x - 4, at.y - 4, at.x + 20, at.y + 20, GHOST_RED) : fill(at.x, at.y, at.x + 16, at.y + 16, GHOST_RED)}
++        <GuiItem item={stack} x={at.x} y={at.y} />
++        {fill(at.x, at.y, at.x + 16, at.y + 16, GHOST_VEIL)}
++        {result && <ItemCount count={stack.count} x={at.x} y={at.y} />}
++      </div>
++    })}
++    {tooltip && <Tooltip item={tooltip} visible />}
++  </>
++}
++/** 0x30FF0000 and 0x30FFFFFF */
++const GHOST_RED = 'rgba(255, 0, 0, 0.188)'
++const GHOST_VEIL = 'rgba(255, 255, 255, 0.188)'
++
++// ---------------------------------------------------------------- the screen: button, book, ghost
++/** the frame drawn in: the window's top left corner, the game's pixels scaled as the window's */
++const Frame = ({ scale, children, style }: { scale: number, children: ReactNode, style?: React.CSSProperties }) => <div
++  style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, transform: `scale(${scale})`, transformOrigin: '0 0', pointerEvents: 'none', ...style }}
++>{children}</div>
++
++interface ScreenLayout { open: boolean, narrow: boolean, guiWidth: number }
++
++const WindowLayer = ({ session, definition, layout }: { session: BookSession, definition: InventoryTypeDefinition, layout: ScreenLayout }) => {
++  useSession(session)
++  const { scale } = useScale()
++  const [hovered, setHovered] = useState(false)
++  const [bx, by] = session.kind.button
++  return <Frame scale={scale}>
++    <GhostRecipe session={session} definition={definition} bookShown={layout.open} />
++    {/* the book's button (ImageButton 20 × 18): the book shown or hidden, the window moved */}
++    <Hover
++      x={bx} y={by} width={20} height={18} part='button'
++      onHover={setHovered}
++      onMouseDown={e => {
++        if (e.button !== 0) return
++        playClick()
++        setBookOpen(session.kind.book, !layout.open)
++      }}
++    >{sprite(hovered ? buttonHighlighted : buttonSprite, 0, 0, 20, 18)}</Hover>
++    {/* (the book's left 148 or 149 pixels left of the moved window: (width - 147) / 2 - 86 against 177 + (width - 376) / 2) */}
++    {layout.open && !layout.narrow && <BookPanel session={session} x={layout.guiWidth % 2 ? -148 : -149} y={0} onPlaced={() => {}} />}
++  </Frame>
++}
++
++/** a narrow screen's open book: alone and centred, the window hidden, any other click taken (AbstractRecipeBookScreen) */
++const NarrowBook = ({ session, layout }: { session: BookSession, layout: ScreenLayout }) => {
++  const { scale } = useScale()
++  if (!layout.open || !layout.narrow) return null
++  return <div
++    style={{ position: 'absolute', inset: 0, zIndex: 2 }}
++    onMouseDown={e => e.stopPropagation()}
++    onContextMenu={e => e.preventDefault()}
++  >
++    {/* (the frame where the centred 176 × 166 window is; the book (width - 147) / 2 from the screen's left) */}
++    <Frame scale={scale} style={{ left: `calc(50% - ${88 * scale}px)`, top: `calc(50% - ${83 * scale}px)` }}>
++      {/* (a recipe placed, the book closes: isOffsetNextToMainGUI is false) */}
++      <BookPanel session={session} x={layout.guiWidth % 2 ? 15 : 14} y={0} onPlaced={() => setBookOpen(session.kind.book, false)} />
++    </Frame>
++  </div>
++}
++
++/**
++ * The recipe book of an inventory screen (Inventory.tsx): the overlay's class (the window moved right, or hidden on a
++ * narrow screen), its window layer after `baseLayer` (the button, the book, the ghost recipe), the narrow screen's book,
++ * and the connector wrapped so that a click on a crafting slot clears the ghost recipe (RecipeBookComponent#slotClicked).
++ * Nothing on screens without a book, nor before 1.21.2 (no recipe displays in the protocol).
++ */
++export const useRecipeBookScreen = (inventoryType: string | null, scale: number,
++  baseLayer: (layer: 'under' | 'over', definition: InventoryTypeDefinition) => ReactNode) => {
++  const session = useMemo(() => {
++    const name = inventoryType ? getInventoryType(inventoryType)?.name ?? inventoryType : undefined
++    const kind = name ? SCREENS[name] : undefined
++    return kind && recipeBookSupported() ? new BookSession(kind) : null
++  }, [inventoryType])
++  const sessionRef = useRef(session)
++  sessionRef.current = session
++  const { settings } = useSnapshot(recipeBookState)
++  const open = !!session && settings[session.kind.book].open
++
++  // (the screen's width in the game's pixels, Window#getGuiScaledWidth: narrower than 379, the book alone)
++  const [innerWidth, setInnerWidth] = useState(() => window.innerWidth)
++  useEffect(() => {
++    const onResize = () => setInnerWidth(window.innerWidth)
++    window.addEventListener('resize', onResize)
++    return () => window.removeEventListener('resize', onResize)
++  }, [])
++  const guiWidth = Math.ceil(innerWidth / scale)
++  const layout: ScreenLayout = { open, narrow: guiWidth < 379, guiWidth }
++  const layoutRef = useRef(layout)
++  layoutRef.current = layout
++
++  // (a screen starts without a ghost recipe, and takes its own with it)
++  useEffect(() => {
++    if (!session) return
++    clearGhost()
++    return () => clearGhost()
++  }, [session])
++
++  // (closed, the book loses its pop-up — RecipeBookPage#setInvisible —; open, its time runs: items in turn, bounces)
++  useEffect(() => {
++    if (!session) return
++    if (!open) {
++      session.overlay = null
++      session.changed()
++      return
++    }
++    let last = performance.now()
++    let ctrl = false
++    const onKey = (e: KeyboardEvent) => {
++      ctrl = e.ctrlKey
++    }
++    window.addEventListener('keydown', onKey, true)
++    window.addEventListener('keyup', onKey, true)
++    let { index } = session
++    let frame = requestAnimationFrame(function step (now) {
++      if (!ctrl) session.time += Math.max(0, now - last)
++      last = now
++      let bouncing = false
++      for (const [key, start] of session.bounces) {
++        if (now - start < BOUNCE_MS) bouncing = true
++        else session.bounces.delete(key)
++      }
++      if (session.index !== index || bouncing) session.changed()
++      index = session.index
++      frame = requestAnimationFrame(step)
++    })
++    return () => {
++      cancelAnimationFrame(frame)
++      window.removeEventListener('keydown', onKey, true)
++      window.removeEventListener('keyup', onKey, true)
++    }
++  }, [session, open])
++
++  // the book's keys (RecipeBookComponent#keyPressed): Esc closes a narrow screen's book, the chat key focuses the search
++  // box, Enter or Space places the last recipe again (Shift: as many as can be made); the search box takes the others
++  useEffect(() => {
++    if (!session) return
++    const onKeyDown = (e: KeyboardEvent) => {
++      if (!activeModalStack.at(-1)?.reactType?.startsWith('player_win:')) return
++      if (!layoutRef.current.open || bot.game?.gameMode === 'spectator') return
++      const take = () => {
++        e.preventDefault()
++        e.stopImmediatePropagation()
++      }
++      // (before the search box: Esc closes a narrow screen's book even while the box has the focus)
++      if (e.code === 'Escape') {
++        if (!layoutRef.current.narrow) return
++        take()
++        setBookOpen(session.kind.book, false)
++        return
++      }
++      const target = e.target as HTMLElement | null
++      if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return
++      const chatKeys: string[] = contro.userConfig?.general?.chat?.keys ?? contro.inputSchema.commands.general?.chat?.keys ?? ['KeyT']
++      if (chatKeys.includes(e.code) && session.input) {
++        take()
++        session.input.focus()
++        return
++      }
++      if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && session.lastRecipe) {
++        take()
++        playClick()
++        session.tryPlace(session.lastRecipe.collectionKey, session.lastRecipe.id, e.shiftKey)
++      }
++    }
++    window.addEventListener('keydown', onKeyDown, true)
++    return () => window.removeEventListener('keydown', onKeyDown, true)
++  }, [session])
++
++  const renderLayer = useCallback((layer: 'under' | 'over', definition: InventoryTypeDefinition) => {
++    const base = baseLayer(layer, definition)
++    if (layer !== 'over' || !session) return base
++    return <>
++      {base}
++      <WindowLayer session={session} definition={definition} layout={layoutRef.current} />
++    </>
++  }, [session, baseLayer, open, layout.narrow, guiWidth])
++
++  const wrapConnector = useCallback(<T extends { sendAction: (action: any) => void | Promise<void> }>(connector: T): T => ({
++    ...connector,
++    async sendAction (action) {
++      const { current } = sessionRef
++      const slots: number[] = action?.slots ?? (action?.slotIndex === undefined ? [] : [action.slotIndex])
++      if (current && slots.some(slot => current.kind.craftingSlots.includes(slot))) {
++        current.lastPlaced = null
++        clearGhost()
++      }
++      return connector.sendAction(action)
++    },
++  }), [])
++
++  return {
++    className: open ? (layout.narrow ? 'mc-recipe-book-narrow' : 'mc-recipe-book-shifted') : undefined,
++    renderLayer,
++    overlay: session ? <NarrowBook session={session} layout={layout} /> : null,
++    wrapConnector,
++  }
++}

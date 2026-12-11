@@ -1,0 +1,1234 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 3fcdc6b..d0e2d08 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -3667,7 +3667,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c1ec9698e9339fbb0103b3a962f5c876
+          if (typeof rotation?.x === 'number' && typeof rotation?.y === 'number') {
+              const toByte = (f) => { let b = Math.floor((f % 360) * 256 / 360); if (b < -128)
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..62ccb173d9f1a0d17ddd8c34fe2f096b5eaf478d 100644
++index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1cea15cd87 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+ @@ -45,6 +45,7 @@ const playerDat = __importStar(require("../playerDat"));
+@@ -3711,6 +3711,15 @@ index ea8296e321214717226e9649dad33841ddd1de14..62ccb173d9f1a0d17ddd8c34fe2f096b
+          player.emit('connected');
+      }
+      player.waitPlayerLogin = () => {
++@@ -495,6 +499,8 @@ const player = async function (player, serv, settings) {
++         player.sendSelfPosition(false);
++         player.sendAbilities();
++         sendWorldInfo();
+++        // (Orthros) the level's chunks come (PlayerList.placeNewPlayer's sendLevelInfo)
+++        player.sendLevelChunksLoadStart?.();
++         if (!settings.noInitialChunksSend) {
++             const distance = settings['view-distance'];
++             player.setLoadingStatus(`Getting initial chunks (distance = ${distance})`);
+ diff --git a/dist/lib/modules/players.js b/dist/lib/modules/players.js
+ index c07b4595169713320d96972da5fe6fbce1f91dba..070fcefad32ce8459d85568cc88ddb7eba6ac313 100644
+ --- a/dist/lib/modules/players.js
+@@ -4186,7 +4195,7 @@ index 7129a7e359d3abdacb06acdb9f3d24bbde3a72e3..b8afd84c87545fc228508d420aa02573
+          },
+      });
+ diff --git a/dist/lib/modules/respawn.js b/dist/lib/modules/respawn.js
+-index 0403ac6795f6839025e297f26e950ff2ebd10571..ebb7c7df5a8cf5bf70c61ba72382457da5213c73 100644
++index 0403ac6795f6839025e297f26e950ff2ebd10571..d1a47ee74aac05698f0a71d6f0fa25b62824811b 100644
+ --- a/dist/lib/modules/respawn.js
+ +++ b/dist/lib/modules/respawn.js
+ @@ -1,7 +1,7 @@
+@@ -4198,20 +4207,26 @@ index 0403ac6795f6839025e297f26e950ff2ebd10571..ebb7c7df5a8cf5bf70c61ba72382457d
+      player._client.on('client_command', async (data) => {
+          let actionId;
+          if (serv.supportFeature('respawnIsPayload')) {
+-@@ -10,6 +10,9 @@ const player = function (player, serv) {
++@@ -10,6 +10,13 @@ const player = function (player, serv) {
+          else if (serv.supportFeature('respawnIsActionId')) {
+              actionId = data.actionId;
+          }
+++        // (Orthros) a parsed packet — an Open to LAN guest's, whose bytes the protocol reads — names the action (a mapper in
+++        // every version's protocol data), the page's own player's comes as the number its client wrote: a guest never respawned
+++        if (actionId === 'perform_respawn')
+++            actionId = 0;
+ +        // (Orthros) a living player's request is ignored, as the game does (no free heal)
+ +        if (actionId === 0 && player.health > 0 && !player.dead)
+ +            return;
+          if (actionId === 0) {
+              player.position = await player.respawnPosition();
+              player.behavior('requestRespawn', {}, () => {
+-@@ -97,9 +100,14 @@ const player = function (player, serv) {
++@@ -97,9 +104,16 @@ const player = function (player, serv) {
+                      copyMetadata: false
+                  });
+                  player.sendSelfPosition();
+++                // (Orthros) the level's chunks come (PlayerList.respawn's sendLevelInfo)
+++                player.sendLevelChunksLoadStart?.();
+ +                // (Orthros) a new life: full food, no effects, no experience without keep_inventory (death.ts)
+ +                player.resetAfterDeath?.();
+                  player.updateHealth(20);
+@@ -4761,7 +4776,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..b013eaf621cb63a0c7aa9fbbde4b8de52ca97de7 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f9402623e47 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -73,16 +73,29 @@ const server = async function (serv, options) {
+@@ -4971,7 +4986,23 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..b013eaf621cb63a0c7aa9fbbde4b8de5
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -917,6 +1034,8 @@ const player = function (player, serv, settings) {
++@@ -886,6 +1003,15 @@ const player = function (player, serv, settings) {
++             angle: 0,
++         });
++     };
+++    /**
+++     * (Orthros) PlayerList.sendLevelInfo's last packet: the game event LEVEL_CHUNKS_LOAD_START (13, since 1.20.3), after a
+++     * login, a respawn or a world change — the client's level loading screen ("Loading terrain...") waits for it, then for
+++     * the player's section (LevelLoadTracker; a client never told stays on it until its 30 s timeout)
+++     */
+++    player.sendLevelChunksLoadStart = () => {
+++        if (serv.mcData.version['>=']('1.20.3'))
+++            player._client.write('game_state_change', { reason: 13, gameMode: 0 });
+++    };
++     player._unloadAllChunks = () => {
++         Object.keys(player.loadedChunks)
++             .map((key) => key.split(',').map(a => parseInt(a)))
++@@ -917,11 +1043,14 @@ const player = function (player, serv, settings) {
+                  isFlat: false,
+                  copyMetadata: true
+              });
+@@ -4980,6 +5011,12 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..b013eaf621cb63a0c7aa9fbbde4b8de5
+          await player.findSpawnPoint();
+          // `player.spawnPoint` is the respawn point in the overworld: another world has its own standable entry point
+          player.position = opt.position ?? (world === serv.overworld || !serv.worldEntryPoint ? player.spawnPoint : await serv.worldEntryPoint(world, from, player.position));
++         player.sendSpawnPosition();
++         player.sendTime();
+++        player.sendLevelChunksLoadStart();
++         player.updateAndSpawn();
++         await player.sendMap();
++         player.sendSelfPosition(false);
+ diff --git a/dist/lib/playerDat.js b/dist/lib/playerDat.js
+ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379ce2979eac 100644
+ --- a/dist/lib/playerDat.js
+diff --git a/patches/mc-assets.patch b/patches/mc-assets.patch
+index e0282bc..b824f6f 100644
+--- a/patches/mc-assets.patch
++++ b/patches/mc-assets.patch
+@@ -1,3 +1,23 @@
++diff --git a/dist/atlasParser.js b/dist/atlasParser.js
++index 98e338c8b6cbcceafa75c8d86e68ae8ab883d61c..0b5162bc175c1ab61db200eec4b136c73990aef1 100644
++--- a/dist/atlasParser.js
+++++ b/dist/atlasParser.js
++@@ -62,7 +62,14 @@ export class AtlasParser {
++     async makeNewAtlas(version, getCustomImage, _unusedTileSize = this.atlas.latest.tileSize, getTextureSortRankOrTopTextures, addTextures = [], options = {}) {
++         const itemsAtlases = this.atlasJson;
++         const newTextures = {};
++-        const legacyImg = this.atlasHasLegacyImage ? await getLoadedImage(this.legacyImage) : null;
+++        // (Orthros: the legacy image — the textures of older versions — fetched only when a texture of this version is
+++        // in it: a join of the newest versions does not download it)
+++        const usesLegacy = this.atlasHasLegacyImage && [...new Set([...Object.keys(itemsAtlases.latest.textures), ...addTextures])]
+++            .some((itemName) => {
+++            const customImage = getCustomImage?.(itemName);
+++            return (customImage === undefined || customImage === true) && this.getTextureInfo(itemName, version)?.imageType === 'legacy';
+++        });
+++        const legacyImg = usesLegacy ? await getLoadedImage(this.legacyImage) : null;
++         const latestImg = await getLoadedImage(this.latestImage);
++         for (const itemName of new Set([...Object.keys(itemsAtlases.latest.textures), ...addTextures])) {
++             const customImage = getCustomImage?.(itemName);
+ diff --git a/dist/blockStatesModels.json b/dist/blockStatesModels.json
+ index b8fc49bfd5d3b5cdc489182c3179648d14ef98fc..f5100f21e27a4ad88d9b283802238061b3855340 100644
+ --- a/dist/blockStatesModels.json
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index e556a47..153f3df 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -101,6 +101,16 @@ const configSource = (SINGLE_FILE_BUILD ? 'BUNDLED' : (process.env.CONFIG_JSON_S
+ 
+ const faviconPath = 'favicon.png'
+ 
++/** Orthros: the texture atlases a first join loads as lossless WebP, the same pixels in half the bytes (scripts/webpAtlases.mjs) */
++let atlasAliases = {} as Record<string, string>
++if (!SINGLE_FILE_BUILD) {
++    try {
++        atlasAliases = JSON.parse(childProcess.execSync('node scripts/webpAtlases.mjs', { encoding: 'utf8' }) || '{}')
++    } catch (err) {
++        console.warn('the texture atlases stay PNG (scripts/webpAtlases.mjs failed):', err)
++    }
++}
++
+ const enableMetrics = process.env.ENABLE_METRICS === 'true'
+ 
+ // base options are in ./rsbuildSharedConfig.ts
+@@ -191,6 +201,7 @@ const appConfig = defineConfig({
+         entry: {
+             index: './src/index.ts',
+         },
++        alias: atlasAliases,
+         // exclude: [
+         //     /.woff$/
+         // ],
+@@ -242,7 +253,7 @@ const appConfig = defineConfig({
+                     const dataVariant = SLIM_BUILD ? `slim ${process.env.MIN_MC_VERSION ?? ''}-${process.env.MAX_MC_VERSION ?? ''}` : (process.env.MIN_MC_VERSION || process.env.MAX_MC_VERSION) ? `clip ${process.env.MIN_MC_VERSION ?? ''}-${process.env.MAX_MC_VERSION ?? ''}` : 'full'
+                     const dataVariantFile = './generated/data-variant.txt'
+                     const variantChanged = (fs.existsSync(dataVariantFile) ? fs.readFileSync(dataVariantFile, 'utf8') : 'full') !== dataVariant
+-                    if (variantChanged || !fs.existsSync('./generated/minecraft-data-optimized.json') || !fs.existsSync('./generated/mc-assets-compressed.js') || require('./generated/minecraft-data-optimized.json').versionKey !== require('minecraft-data/package.json').version) {
++                    if (variantChanged || !fs.existsSync('./generated/minecraft-data-optimized.json') || !fs.existsSync('./generated/mc-assets-compressed.js') || !fs.existsSync('./generated/mc-data-parts.json') || require('./generated/minecraft-data-optimized.json').versionKey !== require('minecraft-data/package.json').version) {
+                         childProcess.execSync('tsx ./scripts/makeOptimizedMcData.mjs', { stdio: 'inherit' })
+                         fs.writeFileSync(dataVariantFile, dataVariant)
+                     }
+@@ -289,8 +300,13 @@ const appConfig = defineConfig({
+                     // the large data ships compressed (base64 deflate, inflated once at startup, the text is then freed): ~64 MB less memory for the whole session
+                     // (the raw json stays in memory twice: script source + parsed constant), and on an iPhone 14 Pro the data was ready 2-6x sooner (3.2 vs 18.3 MB).
+                     // Dev too, so phones behave the same in dev (the compressed files are generated anyway). ALWAYS_COMPRESS_LARGE_DATA=false opts out.
+-                    genLargeDataAliases(SINGLE_FILE_BUILD || process.env.ALWAYS_COMPRESS_LARGE_DATA !== 'false')
++                    // (Orthros: the game data in parts beside the page — src/mcDataParts.ts —, loaded as far as the version played needs)
++                    genLargeDataAliases(SINGLE_FILE_BUILD || process.env.ALWAYS_COMPRESS_LARGE_DATA !== 'false', !SINGLE_FILE_BUILD)
+                     fs.mkdirSync('./dist', { recursive: true })
++                    if (!SINGLE_FILE_BUILD) {
++                        fs.rmSync('./dist/mc-data', { recursive: true, force: true })
++                        fsExtra.copySync('./generated/mc-data-parts', './dist/mc-data')
++                    }
+                     // (GENDATA_EXT_URL=off: none shipped, even one downloaded by an earlier build)
+                     if (!SINGLE_FILE_BUILD && process.env.GENDATA_EXT_URL !== 'off' && fs.existsSync('./generated/gendata-ext.zip')) {
+                         fs.copyFileSync('./generated/gendata-ext.zip', './dist/gendata-ext.zip')
+diff --git a/scripts/genLargeDataAliases.ts b/scripts/genLargeDataAliases.ts
+index 2372dbf..67b25cd 100644
+--- a/scripts/genLargeDataAliases.ts
++++ b/scripts/genLargeDataAliases.ts
+@@ -1,6 +1,10 @@
+ import * as fs from 'fs'
+ 
+-export const genLargeDataAliases = async (isCompressed: boolean) => {
++/**
++ * `mcDataInParts` (Orthros: builds with files beside the page): the game data as its parts (src/mcDataParts.ts), listed
++ * in `mcDataParts`, not as one chunk of the bundle
++ */
++export const genLargeDataAliases = async (isCompressed: boolean, mcDataInParts = false) => {
+     const modules = {
+         mcData: {
+             raw: '../generated/minecraft-data-optimized.json',
+@@ -16,6 +20,10 @@ export const genLargeDataAliases = async (isCompressed: boolean) => {
+ 
+     let str = `${decoderCode}\nexport const importLargeData = async (mod: ${Object.keys(modules).map(x => `'${x}'`).join(' | ')}) => {\n`
+     for (const [module, { compressed, raw }] of Object.entries(modules)) {
++        if (module === 'mcData' && mcDataInParts) {
++            str += `  if (mod === 'mcData') throw new Error('the game data comes in parts: mcDataParts')\n`
++            continue
++        }
+         const chunkName = module === 'mcData' ? 'mc-data' : 'mc-assets';
+         let importCode = `(await import(/* webpackChunkName: "${chunkName}" */ '${isCompressed ? compressed : raw}')).default`;
+         if (isCompressed) {
+@@ -24,6 +32,9 @@ export const genLargeDataAliases = async (isCompressed: boolean) => {
+         str += `  if (mod === '${module}') return ${importCode}\n`
+     }
+     str += `}\n`
++    const parts = mcDataInParts ? fs.readFileSync('./generated/mc-data-parts.json', 'utf8') : 'null'
++    str += `\n/** Orthros: the game data's parts (src/mcDataParts.ts: their files in mc-data/), or null: in one piece (importLargeData) */\n`
++    str += `export const mcDataParts = ${parts} as null | { versionKey: string, newest: string, floors: string[], files: string[] }\n`
+ 
+     fs.writeFileSync(OUT_FILE, str, 'utf8')
+ }
+diff --git a/scripts/makeOptimizedMcData.mjs b/scripts/makeOptimizedMcData.mjs
+index 363753c..856a862 100644
+--- a/scripts/makeOptimizedMcData.mjs
++++ b/scripts/makeOptimizedMcData.mjs
+@@ -8,6 +8,8 @@ import { gzipSizeFromFileSync } from 'gzip-size'
+ import fs from 'fs'
+ import { default as _JsonOptimizer } from '../src/optimizeJson'
+ import { gzipSync } from 'zlib'
++import { createHash } from 'node:crypto'
++import * as _mcDataParts from '../src/mcDataParts'
+ import MinecraftData from 'minecraft-data'
+ import MCProtocol from 'minecraft-protocol'
+ import { fixHolderComponents } from './holderComponents.mjs'
+@@ -419,6 +421,52 @@ function compressToBase64(input) {
+ 
+ const filePath = './generated/minecraft-data-optimized.json'
+ fs.writeFileSync(filePath, JSON.stringify(sources), 'utf8')
++
++/**
++ * Orthros: the data in parts too (src/mcDataParts.ts) — generated/mc-data-parts/<part>.<digest>.json, each named by its
++ * content (the build copies them to dist/mc-data/), and their list, generated/mc-data-parts.json —, checked: the newest
++ * and the oldest version of each part restored from the parts it needs (read back from their JSON, as the client gets
++ * them) are the data restored from the whole of it.
++ */
++const writeMcDataParts = () => {
++  /** @type {typeof import('../src/mcDataParts')} */
++  //@ts-ignore
++  const { splitMcData, mergeMcDataPart, partOf, PART_FLOORS } = _mcDataParts.splitMcData ? _mcDataParts : _mcDataParts.default
++  //@ts-ignore
++  const { restoreMinecraftData } = _JsonOptimizer
++  const all = Object.keys(versions).sort((a, b) => versionToNumber(b) - versionToNumber(a))
++  const newest = all[0]
++  const texts = splitMcData(sources, newest).map(part => JSON.stringify(part))
++  const dir = './generated/mc-data-parts'
++  fs.rmSync(dir, { recursive: true, force: true })
++  fs.mkdirSync(dir, { recursive: true })
++  const files = texts.map((text, i) => {
++    const file = `${i}.${createHash('sha256').update(text).digest('hex').slice(0, 10)}.json`
++    fs.writeFileSync(`${dir}/${file}`, text, 'utf8')
++    return file
++  })
++  // (each comparison on fresh copies: a restore may change the objects it read)
++  const wholeText = JSON.stringify(sources)
++  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
++  for (let part = 0; part < texts.length; part++) {
++    const inPart = all.filter(version => partOf(version, newest) === part)
++    for (const version of new Set([inPart[0], inPart.at(-1)].filter(Boolean))) {
++      const merged = {}
++      for (let i = 0; i <= part; i++) mergeMcDataPart(merged, JSON.parse(texts[i]))
++      const whole = JSON.parse(wholeText)
++      for (const [type, data] of Object.entries(whole)) {
++        if (!data || typeof data !== 'object') continue
++        const ok = data.__IS_OPTIMIZED__
++          ? same(restoreMinecraftData(merged, type, version), restoreMinecraftData(whole, type, version))
++          : same(merged[type]?.[version], data[version])
++        if (!ok) throw new Error(`mc-data parts: ${type} of ${version} restored from parts 0-${part} differs from the whole data`)
++      }
++    }
++  }
++  fs.writeFileSync('./generated/mc-data-parts.json', JSON.stringify({ versionKey: sources.versionKey, newest, floors: PART_FLOORS, files }), 'utf8')
++  console.log('mc-data parts', files.map((file, i) => `${file} ${(texts[i].length / 1e6).toFixed(2)} MB`).join(', '))
++}
++writeMcDataParts()
+ if (compressedOutput) {
+   const minizedCompressed = compressToBase64(fs.readFileSync(filePath))
+   console.log('size of compressed', Buffer.byteLength(minizedCompressed, 'utf8') / 1000 / 1000)
+diff --git a/scripts/webpAtlases.mjs b/scripts/webpAtlases.mjs
+new file mode 100644
+index 0000000..827363c
+--- /dev/null
++++ b/scripts/webpAtlases.mjs
+@@ -0,0 +1,40 @@
++// Orthros: the texture atlases a first join loads (mc-assets' PNGs: the blocks', their animations', the items') as
++// lossless WebP for the build (rsbuild.config.ts aliases each import of the PNG to its WebP): the same pixels — each
++// decoded back and compared, a PNG whose WebP differs in one visible pixel is kept as it is — in about half the bytes
++// (0.97 → 0.52 MB, on a link where 85 KB are a second). The colour under a fully transparent pixel is not kept (the
++// encoder's choice): nothing shows it — the atlases are drawn into canvases, whose premultiplied alpha makes it black,
++// and sampled nearest, without mipmaps. Made once per PNG (its digest in the WebP's name).
++// Prints { "<the PNG's import>": "<the file to use>" }.
++import crypto from 'node:crypto'
++import fs from 'node:fs'
++import path from 'node:path'
++import { fileURLToPath } from 'node:url'
++import sharp from 'sharp'
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
++const out = path.join(root, 'generated/atlases')
++const ATLASES = ['blocksAtlasLatest', 'blocksAtlasLegacy', 'itemsAtlasLatest', 'itemsAtlasLegacy', 'blocksAnimationsAtlas']
++
++const aliases = {}
++fs.mkdirSync(out, { recursive: true })
++for (const name of ATLASES) {
++  const png = path.join(root, 'node_modules/mc-assets/dist', `${name}.png`)
++  if (!fs.existsSync(png)) continue
++  const bytes = fs.readFileSync(png)
++  const webp = path.join(out, `${name}.${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.webp`)
++  if (!fs.existsSync(webp)) {
++    const encoded = await sharp(bytes).webp({ lossless: true, quality: 100, effort: 6 }).toBuffer()
++    const [a, b] = await Promise.all([bytes, encoded].map(async x => sharp(x).ensureAlpha().raw().toBuffer({ resolveWithObject: true })))
++    let same = a.info.width === b.info.width && a.info.height === b.info.height && a.info.channels === 4 && b.info.channels === 4
++    for (let i = 0; same && i < a.data.length; i += 4) {
++      same = a.data[i + 3] === b.data[i + 3] && (a.data[i + 3] === 0 || (a.data[i] === b.data[i] && a.data[i + 1] === b.data[i + 1] && a.data[i + 2] === b.data[i + 2]))
++    }
++    if (!same || encoded.length >= bytes.length) {
++      console.error(`webpAtlases: ${name}.png kept (${same ? 'no smaller' : 'its WebP differs'})`)
++      continue
++    }
++    fs.writeFileSync(webp, encoded)
++  }
++  aliases[`mc-assets/dist/${name}.png$`] = webp
++}
++process.stdout.write(JSON.stringify(aliases))
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 7ddd5f8..932ae75 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -40,7 +40,9 @@ const prepareMenuBackgroundAssets = async (opts: MenuBackgroundOptions) => {
+   // (Orthros: the game's panorama — the default, classic — needs neither block data nor textures. The game data every
+   // join reads is fetched from the title screen all the same, as the block menu did, so that a join does not wait for
+   // it; and before the panorama's faces, as the block menu started after it: on a slow link the join's data first. Only
+-  // once the page is loaded: a chunk asked for before would hold its load — the Orthros page shows the client then)
++  // once the page is loaded: a chunk asked for before would hold its load — the Orthros page shows the client then.
++  // That data is the newest version's part of it, after the player's language — shims/minecraftData.ts, mcDataParts.ts —,
++  // the one request the title screen's loading ahead waits for first too, slowLinkStartup.ts: fetched once)
+   if (!opts.useMinecraftTextures || resolveMenuBackgroundMode(opts) === 'classic') {
+     if (document.readyState !== 'complete') await new Promise(resolve => window.addEventListener('load', resolve, { once: true }))
+     await window._LOAD_MC_DATA?.().catch(() => {})
+diff --git a/src/basicSounds.ts b/src/basicSounds.ts
+index 7579b53..1ac17c9 100644
+--- a/src/basicSounds.ts
++++ b/src/basicSounds.ts
+@@ -211,6 +211,11 @@ export interface StreamHandle {
+   setExtraGain (gain: number): void
+   onStarted (callback: () => void): void
+   onEnded (callback: () => void): void
++  /**
++   * (Orthros) seconds its file still takes to download at the pace it came so far: 0 once all of it is here (or it
++   * ended), NaN in its first second (too soon to tell), Infinity when none of it came since
++   */
++  downloadEta (): number
+ }
+ 
+ /**
+@@ -228,6 +233,7 @@ export function playStream (url: string, soundVolume = 1, tag: SoundTag = {}, ex
+     return undefined
+   }
+   const element = new Audio()
++  const createdAt = performance.now()
+   // (a resource pack's file on another site: its bytes reach the audio context only with CORS)
+   if (new URL(url, location.href).origin !== location.origin) element.crossOrigin = 'anonymous'
+   element.preload = 'auto'
+@@ -287,6 +293,15 @@ export function playStream (url: string, soundVolume = 1, tag: SoundTag = {}, ex
+       if (active) ended.push(callback)
+       else callback()
+     },
++    downloadEta () {
++      const { duration, buffered } = element
++      if (!active) return 0
++      const elapsed = (performance.now() - createdAt) / 1000
++      const here = Number.isFinite(duration) && buffered.length ? buffered.end(buffered.length - 1) : 0
++      if (here && here >= duration - 0.1) return 0
++      if (elapsed < 1) return Number.NaN
++      return here > 0 ? (duration - here) / (here / elapsed) : Infinity
++    },
+   }
+ }
+ 
+diff --git a/src/connect.ts b/src/connect.ts
+index 72f6e82..d1ac8f1 100644
+--- a/src/connect.ts
++++ b/src/connect.ts
+@@ -6,7 +6,6 @@ import PrismarineItem from 'prismarine-item'
+ import { miscUiState } from './globalState'
+ import supportedVersions from './supportedVersions.mjs'
+ import { options } from './optionsStorage'
+-import { downloadSoundsIfNeeded } from './sounds/botSoundSystem'
+ import { AuthenticatedAccount } from './react/serversStorage'
+ import { UserError } from './mineflayer/userError'
+ import { loadGameLanguage, localizeData } from './gameLanguage'
+@@ -56,7 +55,7 @@ export const getVersionAutoSelect = (autoVersionSelect = options.serversAutoVers
+ 
+ export const loadMinecraftData = async (version: string) => {
+   // (and the player's language: the game's texts and names in it — Orthros)
+-  await Promise.all([window._LOAD_MC_DATA(), loadGameLanguage()])
++  await Promise.all([window._LOAD_MC_DATA(version), loadGameLanguage()])
+   // setLoadingScreenStatus(`Loading data for ${version}`)
+   // // todo expose cache
+   // // const initialDataVersion = Object.keys(minecraftInitialDataJson)[0]!
+@@ -79,9 +78,10 @@ export const loadMinecraftData = async (version: string) => {
+ 
+ export type AssetDownloadReporter = (asset: string, isDone: boolean) => void
+ 
+-export const downloadAllMinecraftData = async (reporter?: AssetDownloadReporter) => {
++/** (Orthros: the data `version` needs — src/mcDataParts.ts —, the newest version's when it is not known yet) */
++export const downloadAllMinecraftData = async (reporter?: AssetDownloadReporter, version?: string) => {
+   reporter?.('mc-data', false)
+-  await window._LOAD_MC_DATA()
++  await window._LOAD_MC_DATA(version)
+   reporter?.('mc-data', true)
+ }
+ 
+@@ -95,12 +95,11 @@ const loadFonts = async () => {
+   }
+ }
+ 
++/**
++ * (Orthros: the sound map, sounds.js, is no longer part of a join's start — on a slow link it went before the world for
++ * sounds nothing plays until the world shows: the world's sound system loads it then, botSoundSystem.ts)
++ */
+ export const downloadOtherGameData = async (reporter?: AssetDownloadReporter) => {
+   reporter?.('fonts', false)
+-  reporter?.('sounds', false)
+-
+-  await Promise.all([
+-    loadFonts().then(() => reporter?.('fonts', true)),
+-    downloadSoundsIfNeeded().then(() => reporter?.('sounds', true))
+-  ])
++  await loadFonts().then(() => reporter?.('fonts', true))
+ }
+diff --git a/src/index.ts b/src/index.ts
+index 2ebf63b..d1e00d7 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -127,6 +127,7 @@ import { connectionExits } from './connectionExits'
+ import { gameText } from './gameLanguage'
+ import { guessProblem, proxyRefusal } from './errorLoadingScreenHelpers'
+ import { currentServerWorld } from './orthrosWorlds'
++import { trackLevelLoad, type LevelLoad } from './levelLoad'
+ 
+ window.debug = debug
+ 
+@@ -197,73 +198,14 @@ connectionExits.text = gameText
+  * long is lost ("Timed out") — a server sends a keep-alive every 15 s; a background tab still receives its messages.
+  */
+ const READ_TIMEOUT_MS = 30_000
+-/** The game's level loading screen ("Loading terrain...") waits at most that long for the player's surroundings */
+-const TERRAIN_WAIT_MAX_MS = 30_000
+-
+-/**
+- * The columns the renderer finishes drawing from now on (its chunkFinished, keyed as its finished columns), and when it
+- * last finished one: after a respawn, a column of the world left at the same coordinates may still be on screen until
+- * the new world's replaces it.
+- */
+-const watchDrawnColumns = () => {
+-  const emitter = (globalThis.world as { renderUpdateEmitter?: import('events').EventEmitter } | undefined)?.renderUpdateEmitter
+-  const watch = {
+-    keys: new Set<string>(),
+-    lastAt: performance.now(),
+-    stop () {
+-      emitter?.removeListener('chunkFinished', onFinished)
+-    },
+-  }
+-  function onFinished (key: string) {
+-    watch.keys.add(key)
+-    watch.lastAt = performance.now()
+-  }
+-  emitter?.on('chunkFinished', onFinished)
+-  return watch
+-}
+-
+-/**
+- * The player's column and the ones within `radius` around it (at most the render distance): how many are drawn —
+- * read from the renderer's own finished columns (a column it dropped is no longer counted), else from its reported
+- * state; with `since`, only those it drew again since then, or any once it has drawn nothing for 1.5 s (the server sent
+- * nothing new there).
+- */
+-const playerColumnsDrawn = (radius: number, since?: ReturnType<typeof watchDrawnColumns>) => {
+-  const pos = bot?.entity?.position
+-  if (!pos) return undefined
+-  const r = Math.min(radius, appViewer.worldView?.viewDistance ?? radius)
+-  const [cx, cz] = [Math.floor(pos.x / 16), Math.floor(pos.z / 16)]
+-  const finished = (globalThis.world as { finishedChunks?: Record<string, boolean> } | undefined)?.finishedChunks
+-  const { chunksLoaded } = appViewer.rendererState.world
+-  const anyDrawn = !since || performance.now() - since.lastAt > 1500
+-  let loaded = 0
+-  for (let x = -r; x <= r; x++) {
+-    for (let z = -r; z <= r; z++) {
+-      const key = `${(cx + x) * 16},${(cz + z) * 16}`
+-      if (finished ? finished[key] && (anyDrawn || since?.keys.has(key)) : chunksLoaded[`${cx + x},${cz + z}`]) loaded++
+-    }
+-  }
+-  return { loaded, total: (2 * r + 1) ** 2 }
+-}
+-
+ /**
+- * Until the player's column and its eight neighbours are drawn, as the game's level loading screen waits (at most
+- * `maxMs`; `stop()` true ends the wait at once), the bar's chunks stage told how many are.
++ * Until the game's level loading screen ("Loading terrain...") may close on a server's world, as the game's decides it
++ * (levelLoad.ts: the camera's section drawn, at most 30 s; `stop()` true ends the wait at once), the bar's chunks stage told
+  */
+-const waitForPlayerArea = async (maxMs: number, stop: () => boolean, since?: ReturnType<typeof watchDrawnColumns>) => {
+-  const until = Date.now() + maxMs
+-  await new Promise<void>(resolve => {
+-    const check = () => {
+-      const n = playerColumnsDrawn(1, since)
+-      if (n) reportLoadingStage('chunks', n.loaded / n.total, `${n.loaded} / ${n.total}`)
+-      if ((n && n.loaded === n.total) || stop() || Date.now() > until) {
+-        clearInterval(timer)
+-        resolve()
+-      }
+-    }
+-    const timer = setInterval(check, 100)
+-    check()
+-  })
++const waitForLevel = async (level: LevelLoad, stop: () => boolean) => {
++  reportLoadingStage('chunks', 0)
++  await level.wait(stop)
++  reportLoadingStage('chunks', 1)
+ }
+ 
+ /** the loading screen stays until the chunks around the player are loaded (`?sp=1` is the quick start for development and never waits) */
+@@ -606,7 +548,7 @@ export async function connect (connectOptions: ConnectOptions) {
+       }
+ 
+       await Promise.all([
+-        downloadAllMinecraftData(reportAssetDownload),
++        downloadAllMinecraftData(reportAssetDownload, connectOptions.botVersion || (singleplayer ? serverOptions.version : undefined)),
+         downloadOtherGameData(reportAssetDownload)
+       ])
+       loadingTimerState.networkOnlyStart = 0
+@@ -1033,7 +975,10 @@ export async function connect (connectOptions: ConnectOptions) {
+ 
+   onBotCreate()
+ 
++  /** (Orthros) the level loading screen's tracker, from the world's login (levelLoad.ts) */
++  let levelLoad: LevelLoad | undefined
+   bot.once('login', () => {
++    levelLoad = trackLevelLoad(bot)
+     // (Orthros: the world's login — the game's level loading screen, without Cancel)
+     appStatusState.cancellable = false
+     miscUiState.hadConnected = true
+@@ -1221,7 +1166,8 @@ export async function connect (connectOptions: ConnectOptions) {
+           'Loading chunks',
+           'chunks',
+           async () => {
+-            await Promise.race([serverTerrain ? waitForPlayerArea(TERRAIN_WAIT_MAX_MS, () => ended) : waitForChunksToLoad(progress, true), stalled])
++            await (serverTerrain ? waitForLevel(levelLoad ?? trackLevelLoad(bot), () => ended) : Promise.race([waitForChunksToLoad(progress, true), stalled]))
++            if (serverTerrain) console.log(`Loading terrain: ${levelLoad?.reason}`)
+           }
+         ).finally(() => { clearInterval(stallTimer) })
+       }
+@@ -1284,7 +1230,7 @@ export async function connect (connectOptions: ConnectOptions) {
+     const id = ++terrainWait
+     const start = performance.now()
+     setLoadingScreenStatus(gameText('multiplayer.downloadingTerrain', 'Loading terrain...'), false, true)
+-    const drawn = watchDrawnColumns()
++    const level = trackLevelLoad(bot, { respawn: true })
+     void (async () => {
+       // (the new position first: the server sends it right after the respawn)
+       const client = bot._client
+@@ -1299,10 +1245,9 @@ export async function connect (connectOptions: ConnectOptions) {
+         }, 5000)
+         client.once('position', placed)
+       })
+-      await waitForPlayerArea(TERRAIN_WAIT_MAX_MS, () => ended || id !== terrainWait, drawn)
+-      drawn.stop()
++      await waitForLevel(level, () => ended || id !== terrainWait)
+       if (ended || id !== terrainWait || appStatusState.isError) return
+-      console.log(`Loading terrain after a respawn: ${Math.round(performance.now() - start)} ms, ${JSON.stringify(playerColumnsDrawn(1, drawn))}`)
++      console.log(`Loading terrain after a respawn: ${Math.round(performance.now() - start)} ms, ${level.reason}`)
+       setLoadingScreenStatus(undefined)
+     })()
+   })
+diff --git a/src/levelLoad.ts b/src/levelLoad.ts
+new file mode 100644
+index 0000000..93ad7eb
+--- /dev/null
++++ b/src/levelLoad.ts
+@@ -0,0 +1,123 @@
++// Orthros: when the game's level loading screen ("Loading terrain...") closes on a server's world, as 26.3 decides it
++// (LevelLoadTracker, ClientPacketListener, LevelRenderer): from the world's login — or a respawn — the screen waits for
++// the server's word that the level's chunks come (the game event LEVEL_CHUNKS_LOAD_START, sent with the level's
++// weather and time — Space Squid, the single player's server, sends it too since Orthros' patch of it; before 1.20.3,
++// which lacks it, the player's first position), then for the one 16×16×16 section holding the camera to be drawn — or
++// the camera outside the build height, a spectator, a dead player —; at most 30 s after the login whatever came. Never
++// more: the columns around are drawn in view afterwards, as in the game (before, the screen waited for the player's
++// column and its eight neighbours, every section of them finished).
++
++/** LevelLoadTracker.CLIENT_WAIT_TIMEOUT_MS: the longest the screen stays after the login or a respawn */
++export const LEVEL_LOAD_TIMEOUT_MS = 30_000
++/** ClientboundGameEventPacket.LEVEL_CHUNKS_LOAD_START: game_state_change's reason, its name in the newer protocol data */
++const LEVEL_CHUNKS_LOAD_START = [13, 'level_chunks_load_start']
++/** a respawn's renderer, quiet that long, has drawn what it will at the new place (its old world's columns included) */
++const RESPAWN_QUIET_MS = 1500
++
++export interface LevelLoad {
++  /** resolves once the screen may close (or `stop()` is true: checked every tick) */
++  wait (stop: () => boolean): Promise<void>
++  /** why it closed, for the log: 'section', 'timeout', 'spectator'… */
++  readonly reason: string
++}
++
++type Renderer = {
++  finishedSections?: Record<string, boolean>
++  installedGeometryIds?: Map<string, number>
++  sectionObjects?: Record<string, unknown>
++  renderUpdateEmitter?: import('events').EventEmitter
++}
++
++/**
++ * The section at `key` is compiled, as the game's LevelRenderer.isSectionCompiledAndVisible tells: the renderer
++ * installed a mesh for it — its first one, empty or not —; a newer one pending does not matter (the renderer's
++ * finishedSections waits for that too)
++ */
++const sectionCompiled = (renderer: Renderer | undefined, key: string) =>
++  !!(renderer?.installedGeometryIds?.has(key) || renderer?.sectionObjects?.[key] || renderer?.finishedSections?.[key])
++
++/**
++ * The screen's tracker, started now — at the world's login, or at a respawn (`respawn`: the camera's section counts once
++ * its column was drawn again since, or once the renderer has drawn nothing for a while — the old world's columns, at
++ * the same coordinates, may still be there)
++ */
++export const trackLevelLoad = (bot: any, { respawn = false } = {}): LevelLoad => {
++  const startedAt = Date.now()
++  const client = bot._client
++  // (the game event, else — a protocol without it — the first position)
++  const hasLoadStart = !!bot.registry?.version?.['>=']?.('1.20.3')
++  let packetsReceived = false
++  const onGameEvent = (packet: { reason?: number | string }) => {
++    if (LEVEL_CHUNKS_LOAD_START.includes(packet.reason as any)) packetsReceived = true
++  }
++  const onPosition = () => {
++    packetsReceived = true
++  }
++  // (dead: told so since the tracker started — the game's player of a login or a respawn is a new one, alive until its
++  // health says otherwise; mineflayer's bot.isAlive stays false after a death until a health above 0, which a server
++  // sends after the respawn's level event, a tick later)
++  let dead = false
++  const onHealth = (packet: { health?: number }) => {
++    dead = (packet.health ?? 1) <= 0
++  }
++
++  const renderer = () => (globalThis as any).world as Renderer | undefined
++  // (a respawn: columns drawn since, and when the last one was)
++  const drawnSince = new Set<string>()
++  let lastDrawnAt = Date.now()
++  const onColumn = (key: string) => {
++    drawnSince.add(key)
++    lastDrawnAt = Date.now()
++  }
++  const emitter = respawn ? renderer()?.renderUpdateEmitter : undefined
++  emitter?.on('chunkFinished', onColumn)
++  if (hasLoadStart) client.on('game_state_change', onGameEvent)
++  else client.once('position', onPosition)
++  client.on('update_health', onHealth)
++  const stopListening = () => {
++    clearTimeout(expiry)
++    client.removeListener('game_state_change', onGameEvent)
++    client.removeListener('position', onPosition)
++    client.removeListener('update_health', onHealth)
++    emitter?.removeListener('chunkFinished', onColumn)
++  }
++  // (a tracker nobody waits for — the single player's login, which waits for its own chunks — stops listening at its
++  // timeout, when it could only say 'timeout')
++  const expiry = setTimeout(stopListening, LEVEL_LOAD_TIMEOUT_MS)
++
++  const tracker = {
++    reason: '',
++    /** LevelLoadTracker.WaitingForPlayerChunk.isReady, `reason` set when ready */
++    ready () {
++      if (Date.now() > startedAt + LEVEL_LOAD_TIMEOUT_MS) return (tracker.reason = 'timeout')
++      if (!packetsReceived) return ''
++      const position = bot.entity?.position
++      if (!position) return ''
++      const eyeHeight = (globalThis as any).appViewer?.playerState?.reactive?.eyeHeight ?? 1.62
++      const [x, y, z] = [Math.floor(position.x), Math.floor(position.y + eyeHeight), Math.floor(position.z)]
++      const { minY = -64, height = 384 } = bot.game ?? {}
++      if (y < minY || y >= minY + height) return (tracker.reason = 'outside the build height')
++      if (bot.game?.gameMode === 'spectator') return (tracker.reason = 'spectator')
++      if (dead) return (tracker.reason = 'dead')
++      const [sx, sy, sz] = [x, y, z].map(c => Math.floor(c / 16) * 16)
++      if (!sectionCompiled(renderer(), `${sx},${sy},${sz}`)) return ''
++      if (respawn && !drawnSince.has(`${sx},${sz}`) && Date.now() - lastDrawnAt < RESPAWN_QUIET_MS) return ''
++      return (tracker.reason = 'section')
++    },
++    async wait (stop: () => boolean) {
++      await new Promise<void>(resolve => {
++        const check = () => {
++          if (stop() || tracker.ready()) {
++            clearInterval(timer)
++            resolve()
++          }
++        }
++        // (the game checks every tick)
++        const timer = setInterval(check, 50)
++        check()
++      })
++      stopListening()
++    },
++  }
++  return tracker
++}
+diff --git a/src/localServerMultiplayer.ts b/src/localServerMultiplayer.ts
+index de7da41..e4c3aba 100644
+--- a/src/localServerMultiplayer.ts
++++ b/src/localServerMultiplayer.ts
+@@ -125,7 +125,21 @@ const hostBrowserWorld = async (server: NonNullable<typeof localServer>, { gameM
+       return
+     }
+     player.op = commands
+-    player.once('spawned', () => player.setGameMode?.(GAME_MODE_IDS[gameMode]))
++    // (the guest's mode from its login on, as the game forces its LAN mode — PlayerList.placeNewPlayer: in the login
++    // packet —: set once Space Squid has read the guest's saved data — its first loading status cleared, before the login
++    // packet —; no longer only at its spawn, which comes after all its first chunks: the level loading screen closes
++    // before them — levelLoad.ts —, the guest played its saved mode meanwhile. At the spawn when that did not happen)
++    const mode = GAME_MODE_IDS[gameMode]
++    const onDataRead = (status: string | null) => {
++      if (status !== null) return
++      player.removeListener('loadingStatus', onDataRead)
++      player.gameMode = mode
++    }
++    player.on('loadingStatus', onDataRead)
++    player.once('spawned', () => {
++      player.removeListener('loadingStatus', onDataRead)
++      if (player.gameMode !== mode) player.setGameMode?.(mode)
++    })
+   }
+   server.on('newPlayer', onNewPlayer)
+   if (commands) for (const player of (server as any).players ?? []) if (player.username === host) player.op = true
+diff --git a/src/mcDataParts.ts b/src/mcDataParts.ts
+new file mode 100644
+index 0000000..68b5bfb
+--- /dev/null
++++ b/src/mcDataParts.ts
+@@ -0,0 +1,84 @@
++// Orthros: the client's game data (minecraft-data, every version it speaks, scripts/makeOptimizedMcData.mjs) in parts, so
++// that a join loads only as much of it as its version needs — on a slow link (the owner's goes down to 85 KB/s) the
++// whole of it, the base64 of its deflate (2.4 MB on the wire), was half a minute of the first join for a few hundred KB
++// the version played uses.
++// The data is made newest version first: each data type's first version whole, every older one as its differences
++// from the one after it (optimizeJson.ts), plus the types kept whole per version (protocol, recipes…). A part holds the
++// versions from one version down to the next part's: part 0 the newest version alone (the client's default), then one
++// part per era of the data (PART_FLOORS); a version's data is its part and every newer one, merged in order — the
++// same object as the whole data for those versions. Each part is a plain JSON file the server sends brotli-compressed
++// (its large window shares what the versions have in common: all the parts are 0.9 MB on the wire).
++
++/** versionToNumber of minecraft-renderer (src/lib/utils.ts), here too so the build script reads this file alone */
++const versionToNumber = (ver: string) => {
++  const [x, y = '0', z = '0'] = ver.split('.')
++  return +`${x.padStart(2, '0')}${y.padStart(2, '0')}${z.padStart(2, '0')}`
++}
++
++/** the oldest version of each part after the first, newest first: 26.x, item components, the taller world, the flattening */
++export const PART_FLOORS = ['26.1', '1.20.5', '1.17', '1.13']
++
++/** The part holding a version's data, `newest` the newest version of the data */
++export const partOf = (version: string, newest: string) => {
++  const v = versionToNumber(version)
++  if (v >= versionToNumber(newest)) return 0
++  const era = PART_FLOORS.findIndex(floor => v >= versionToNumber(floor))
++  return era === -1 ? PART_FLOORS.length + 1 : era + 1
++}
++
++/** How many parts there are */
++export const PART_COUNT = PART_FLOORS.length + 2
++
++type Optimized = { keys: Record<string, number>, properties: Record<string, number>, source: Record<string, any>, diffs: Record<string, { added: number[] }>, arrKey?: string, __IS_OPTIMIZED__: true }
++
++/**
++ * The whole data (makeOptimizedMcData.mjs's `sources`) in parts: an optimized type's differences of each version in that
++ * version's part, its first values and its keys in the part of the version that added them (its property names in the
++ * first), a type kept per version in each version's part
++ */
++export const splitMcData = (sources: Record<string, any>, newest: string) => {
++  const parts = Array.from({ length: PART_COUNT }, () => ({} as Record<string, any>))
++  for (const [type, data] of Object.entries(sources)) {
++    if (!data || typeof data !== 'object') {
++      parts[0][type] = data
++      continue
++    }
++    if ((data as Optimized).__IS_OPTIMIZED__) {
++      const { keys, properties, source, diffs, arrKey } = data as Optimized
++      const added: Record<string, number> = {}
++      for (const [version, diff] of Object.entries(diffs)) {
++        for (const id of diff.added) added[id] ??= partOf(version, newest)
++      }
++      const own = parts.map((_, i) => (i === 0 ? { keys: {}, properties, source: {}, diffs: {}, arrKey, __IS_OPTIMIZED__: true } : { keys: {}, source: {}, diffs: {} }))
++      for (const [version, diff] of Object.entries(diffs)) own[partOf(version, newest)].diffs[version] = diff
++      for (const [id, value] of Object.entries(source)) own[added[id] ?? 0].source[id] = value
++      for (const [key, id] of Object.entries(keys)) own[added[id] ?? 0].keys[key] = id
++      own.forEach((part, i) => {
++        if (i === 0 || Object.keys(part.diffs).length || Object.keys(part.source).length) parts[i][type] = part
++      })
++      continue
++    }
++    for (const [version, value] of Object.entries(data)) (parts[partOf(version, newest)][type] ??= {})[version] = value
++  }
++  return parts
++}
++
++/**
++ * Part `part` (the next one: parts are merged in order, newest first) added to the data `into` — its first part
++ * initially: an optimized type's differences after the newer versions' (restoreData reads them in that order)
++ */
++export const mergeMcDataPart = (into: Record<string, any>, part: Record<string, any>) => {
++  for (const [type, data] of Object.entries(part)) {
++    const target = into[type]
++    if (!target) {
++      into[type] = data
++    } else if (target.__IS_OPTIMIZED__) {
++      Object.assign(target.diffs, data.diffs)
++      Object.assign(target.source, data.source)
++      Object.assign(target.keys, data.keys)
++    } else {
++      Object.assign(target, data)
++    }
++  }
++  return into
++}
+diff --git a/src/mineflayer/mc-protocol.ts b/src/mineflayer/mc-protocol.ts
+index 90144c9..aef6b06 100644
+--- a/src/mineflayer/mc-protocol.ts
++++ b/src/mineflayer/mc-protocol.ts
+@@ -6,6 +6,7 @@ import { gameAdditionalState } from '../globalState'
+ import { ProgressReporter } from '../core/progressReporter'
+ import { parseServerAddress } from '../parseServerAddress'
+ import { getCurrentProxy } from '../react/ServersList'
++import supportedVersions from '../supportedVersions.mjs'
+ import { pingServerVersion, validatePacket } from './minecraft-protocol-extra'
+ import { getWebsocketStream } from './websocket-core'
+ 
+@@ -74,8 +75,13 @@ setInterval(() => {
+ }, 1000)
+ 
+ 
+-export const getServerInfo = async (ip: string, port?: number, preferredVersion = getVersionAutoSelect(), ping = false, progressReporter?: ProgressReporter, setProxyParams?: ProxyParams) => {
+-  await downloadAllMinecraftData()
++export const getServerInfo = async (ip: string, port?: number, preferredVersion?: string, ping = false, progressReporter?: ProgressReporter, setProxyParams?: ProxyParams) => {
++  // (Orthros: a status ping reads the server's state whatever version it speaks: as the newest version, whose data — the
++  // first part of it, src/mcDataParts.ts — any join loads; the preferred one, upstream's 1.19.4 by default, cost three
++  // older parts on a slow link for nothing. A version probe before a join keeps the preferred version, which a server
++  // with ViaVersion answers with, and loads its data: the join needs it then)
++  preferredVersion ??= ping ? supportedVersions.at(-1) : getVersionAutoSelect()
++  await downloadAllMinecraftData(undefined, preferredVersion)
+   const isWebSocket = ip.startsWith('ws://') || ip.startsWith('wss://')
+   let stream
+   if (isWebSocket) {
+diff --git a/src/shims/minecraftData.ts b/src/shims/minecraftData.ts
+index 4ea3be5..4703112 100644
+--- a/src/shims/minecraftData.ts
++++ b/src/shims/minecraftData.ts
+@@ -2,7 +2,10 @@ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { restoreMinecraftData } from '../optimizeJson'
+ // import minecraftInitialDataJson from '../../generated/minecraft-initial-data.json'
+ import { toMajorVersion } from '../utils'
+-import { importLargeData } from '../../generated/large-data-aliases'
++import { importLargeData, mcDataParts } from '../../generated/large-data-aliases'
++import { subscribe } from 'valtio'
++import { mergeMcDataPart, partOf } from '../mcDataParts'
++import { gameLanguageState } from '../gameLanguageState'
+ 
+ const customResolver = () => {
+   const resolver = Promise.withResolvers()
+@@ -23,7 +26,82 @@ let dataStatus = 'not-called'
+ 
+ const optimizedDataResolver = customResolver()
+ window._MC_DATA_RESOLVER = optimizedDataResolver
+-window._LOAD_MC_DATA = async () => {
++
++/**
++ * Orthros: the game data in parts (src/mcDataParts.ts), merged in order as they come into the resolver's data (the
++ * first part's object: the whole data for the versions loaded), each fetched once — a join loads those of its version.
++ */
++let partsMerged = 0
++const partFetches = [] as Array<Promise<any> | undefined>
++const partUrl = (i: number) => new URL(`mc-data/${mcDataParts!.files[i]}`, location.href).href
++/** how many parts the data of `version` needs */
++const partsFor = (version: string) => Math.min(partOf(version, mcDataParts!.newest) + 1, mcDataParts!.files.length)
++const mergeParts = (count: number, part: (i: number) => any) => {
++  for (; partsMerged < count; partsMerged++) {
++    if (partsMerged === 0) optimizedDataResolver.resolve(part(0))
++    else mergeMcDataPart(optimizedDataResolver.resolvedData, part(partsMerged))
++  }
++}
++const loadParts = async (count: number) => {
++  const parts = await Promise.all(Array.from({ length: count }, async (_, i) => {
++    partFetches[i] ??= fetch(partUrl(i)).then(async res => {
++      if (!res.ok) throw new Error(`${partUrl(i)}: HTTP ${res.status}`)
++      return res.json()
++    }).catch(err => {
++      partFetches[i] = undefined
++      throw err
++    })
++    return partFetches[i]
++  }))
++  mergeParts(count, i => parts[i])
++}
++/** a version's data read before it was loaded (a caller that did not ask for it): its parts at once */
++const loadPartsNow = (count: number) => {
++  console.warn(`Minecraft data: parts ${partsMerged}-${count - 1} read before they were loaded, fetched now`)
++  mergeParts(count, i => {
++    const request = new XMLHttpRequest()
++    request.open('GET', partUrl(i), false)
++    request.send()
++    if (request.status !== 200) throw new Error(`${partUrl(i)}: HTTP ${request.status}`)
++    return JSON.parse(request.responseText)
++  })
++}
++
++/**
++ * The player's language first (at most 5 s, as the title screen waits for it): on a slow link the data shared the link
++ * with it and the title screen, which waits for its texts, came later
++ */
++const languageFirst = async () => {
++  if (gameLanguageState.settled) return
++  await new Promise<void>(resolve => {
++    const done = () => {
++      unsubscribe()
++      clearTimeout(timer)
++      resolve()
++    }
++    const unsubscribe = subscribe(gameLanguageState, () => {
++      if (gameLanguageState.settled) done()
++    })
++    const timer = setTimeout(done, 5000)
++  })
++}
++
++/** The data `version` needs (Orthros: without a version, any loaded — else the newest version's) */
++window._LOAD_MC_DATA = async (version?: string) => {
++  if (mcDataParts) {
++    const count = version ? partsFor(version) : Math.max(partsMerged, 1)
++    if (partsMerged >= count) return
++    dataStatus = 'loading'
++    try {
++      await languageFirst()
++      await loadParts(count)
++      dataStatus = 'ready'
++    } catch (e) {
++      dataStatus = partsMerged ? 'ready' : 'error'
++      throw e
++    }
++    return
++  }
+   if (optimizedDataResolver.resolvedData) return
+   dataStatus = 'loading'
+   try {
+@@ -52,6 +130,8 @@ const possiblyGetFromCache = (version: string) => {
+   if (cache.has(version)) {
+     return cache.get(version)
+   }
++  // (Orthros: an older version than the parts loaded hold)
++  if (mcDataParts && partsMerged && /^\d+(\.\d+)*$/.test(version) && partsMerged < partsFor(version)) loadPartsNow(partsFor(version))
+   const inner = () => {
+     if (!optimizedDataResolver.resolvedData) {
+       throw new Error(`Minecraft data are not ready yet. Ensure you await window._LOAD_MC_DATA() before using it. Status: ${dataStatus}`)
+diff --git a/src/slowLinkStartup.ts b/src/slowLinkStartup.ts
+new file mode 100644
+index 0000000..593dbbc
+--- /dev/null
++++ b/src/slowLinkStartup.ts
+@@ -0,0 +1,70 @@
++// Orthros: a join's downloads before anything else on the link (the owner's goes down to 85 KB/s). From Join to the
++// world shown — the client's game data, textures and mesher, then the server's chunks — nothing that can wait shares
++// the link: no music track starts streaming, and a track still downloading for long (the title screen's: a few MB,
++// half a minute of a slow link) is stopped as the join starts; on a fast link it is all there within a second and
++// plays on, as in the game. The sound map waits for the world (botSoundSystem.ts), the game data comes in the parts
++// the version needs (mcDataParts.ts). And the title screen's idle link brings ahead, one file at a time, what a join
++// loads first (the newest version's data, the mesher, the block models, the texture atlases, the font): the seconds a
++// player spends there are seconds less after Join. Everything by the addresses the join uses: nothing comes twice.
++import blocksAtlas from 'mc-assets/dist/blocksAtlasLatest.png'
++import itemsAtlas from 'mc-assets/dist/itemsAtlasLatest.png'
++import blocksAnimationsAtlas from 'mc-assets/dist/blocksAnimationsAtlas.png'
++import { miscUiState } from './globalState'
++import { gameLanguageState } from './gameLanguageState'
++import { loadingTimerState } from './react/LoadingTimer'
++
++/** a connection's loading runs: from Join (connect) until the world shows or the connection ends */
++export const joinLoading = () => loadingTimerState.loading
++
++/** a streamed sound's download that still takes longer than this (s) gives way to a join's */
++export const STREAM_YIELD_SECONDS = 5
++
++/** whether a streamed sound (its download's estimated seconds left, StreamHandle.downloadEta) gives way to a join now */
++export const streamYieldsToJoin = (downloadEta: number) => joinLoading() && downloadEta > STREAM_YIELD_SECONDS
++
++/** the title screen is up (MainMenuRenderApp's conditions) and nothing is being joined */
++const onTitleScreen = () => miscUiState.fsReady && gameLanguageState.settled && !miscUiState.gameLoaded && !joinLoading()
++
++/** a file of the page's release, into the HTTP cache (its address immutable: the join's request takes it from there) */
++const fetchAhead = async (url: string) => {
++  const response = await fetch(new URL(url, document.baseURI).href, { cache: 'force-cache', credentials: 'same-origin', priority: 'low' } as RequestInit)
++  await response.arrayBuffer()
++}
++
++/** What a server join loads first, in its order */
++const JOIN_FIRST: Array<() => Promise<unknown>> = [
++  // (the menu background asks for it as soon as the page is loaded, and starts the panorama after it — appViewer.ts
++  // prepareMenuBackgroundAssets —: one request, the parts loader's, both wait for)
++  async () => window._LOAD_MC_DATA(),
++  async () => fetchAhead('mesher.js'),
++  async () => import('mc-assets/dist/blockStatesModels.json'),
++  async () => fetchAhead(blocksAtlas),
++  async () => fetchAhead(itemsAtlas),
++  async () => fetchAhead(blocksAnimationsAtlas),
++  async () => fetchAhead('wasm_mesher_bg.wasm'),
++  async () => document.fonts.load('1em mojangles'),
++]
++
++const prefetchJoinData = async () => {
++  for (const step of JOIN_FIRST) {
++    // (a join started: its own loading takes it from here — the files already here are not asked for again)
++    if (!onTitleScreen()) return
++    try {
++      await step()
++    } catch (err) {
++      console.warn('Loading ahead on the title screen stopped:', err)
++      return
++    }
++  }
++}
++
++if (!process.env.SINGLE_FILE_BUILD) {
++  // (once the title screen has been up a second)
++  let shownFor = 0
++  const timer = setInterval(() => {
++    shownFor = onTitleScreen() ? shownFor + 1 : 0
++    if (shownFor < 2 && !miscUiState.gameLoaded) return
++    clearInterval(timer)
++    if (!miscUiState.gameLoaded) void prefetchJoinData()
++  }, 500)
++}
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 7ce7ece..60a37e5 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -45,13 +45,20 @@ const PRELOADED_SOUNDS = [
+  */
+ const OWN_AND_SERVER_SOUNDS = new Set(['entity.player.burp'])
+ 
++/** (Orthros) each world shown, its number: one whose sound map came after the player left is not set up */
++let worldsShown = 0
+ subscribeKey(miscUiState, 'gameLoaded', async () => {
++  const shown = ++worldsShown
+   if (!miscUiState.gameLoaded) {
+     soundMap?.quit()
+     return
+   }
+ 
+   console.log(`Loading sounds for version ${bot.version}. Resourcepack state: ${JSON.stringify(resourcePackState)}`)
++  // (Orthros: the sound map loaded once the world shows — no longer before it, slow-link start —, unless the title
++  // screen's music already did)
++  await downloadSoundsIfNeeded()
++  if (shown !== worldsShown || !miscUiState.gameLoaded || !bot) return
+   soundMap = createSoundMap(bot.version) ?? undefined
+   globalThis.soundMap = soundMap
+   if (!soundMap) return
+diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
+index 66081d0..cbb0414 100644
+--- a/src/sounds/musicSystem.ts
++++ b/src/sounds/musicSystem.ts
+@@ -10,6 +10,7 @@ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { audioUnlocked, playStream, type StreamHandle } from '../basicSounds'
+ import { gameText } from '../gameLanguage'
++import { joinLoading, streamYieldsToJoin } from '../slowLinkStartup'
+ import { createSoundMap, type SoundMap } from './soundsMap'
+ import { backgroundMusicAt, MusicManager, musicVolumeAt, selectMusic, type Music, type MusicFrequency, type MusicPlayer, type MusicSituation } from './musicManager'
+ 
+@@ -70,7 +71,8 @@ class StreamedMusic implements MusicPlayer<Track> {
+       const map = await musicSoundMap()
+       const event = map ? versionMusicEvent(map, music.sound) : undefined
+       const sound = map && event ? await map.getSoundUrl(event) : undefined
+-      if (track.ended || !event || !sound) {
++      // (a join started meanwhile: its downloads first — slowLinkStartup.ts)
++      if (track.ended || !event || !sound || joinLoading()) {
+         track.ended = true
+         return
+       }
+@@ -141,8 +143,9 @@ const currentSituation = (): { music: Music | undefined, volume: number, canStar
+   const { bot } = globalThis as any
+   const inWorld = !!(miscUiState.gameLoaded && bot?.entity?.position && bot.world)
+   if (!inWorld) {
+-    // (connecting, its terrain loading: the game's level loading screen, where no track starts)
+-    return { music: selectMusic({ inWorld: false }), volume: 1, canStart: !bot }
++    // (connecting, its terrain loading: the game's level loading screen, where no track starts; nor while a join's
++    // downloads run — slowLinkStartup.ts)
++    return { music: selectMusic({ inWorld: false }), volume: 1, canStart: !bot && !joinLoading() }
+   }
+   try {
+     const biome = biomeAtCamera(bot)
+@@ -181,6 +184,8 @@ setInterval(() => {
+     if (dimension && lastDimension) manager.stopPlaying(music)
+     lastDimension = dimension
+   }
++  // (a track still downloading for long when a join starts gives way to it — slowLinkStartup.ts)
++  if (player.current?.handle && !player.current.ended && streamYieldsToJoin(player.current.handle.downloadEta())) manager.stopPlaying(music)
+   for (let i = 0; i < Math.min(ticks, 1200); i++) manager.tick(music, volume, canStart)
+ }, 50)
+ 
+diff --git a/src/voice/voiceChat.ts b/src/voice/voiceChat.ts
+index 5ef9b38..3c02a6f 100644
+--- a/src/voice/voiceChat.ts
++++ b/src/voice/voiceChat.ts
+@@ -1,4 +1,4 @@
+-import {
++import type {
+   ConnectionState,
+   LocalAudioTrack,
+   RemoteAudioTrack,
+@@ -6,9 +6,7 @@ import {
+   RemoteTrack,
+   RemoteTrackPublication,
+   Room,
+-  RoomEvent,
+-  Track,
+-  createLocalAudioTrack
++  Track
+ } from 'livekit-client'
+ import { proxy } from 'valtio'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+@@ -18,6 +16,15 @@ import { showNotification } from '../react/NotificationProvider'
+ import { voiceChatStatus } from '../react/VoiceMicrophone'
+ import { VoiceSpatializer } from './voiceSpatializer'
+ 
++/**
++ * (Orthros) livekit — the voice rooms' library, ~0.5 MB of the page's scripts — loaded when a room is joined, not with
++ * the page (a slow link's first menu); the values of its string enums used before: ConnectionState.Connected,
++ * Track.Kind.Audio
++ */
++let livekit: typeof import('livekit-client') | undefined
++const CONNECTED = 'connected' as ConnectionState.Connected
++const AUDIO = 'audio' as Track.Kind.Audio
++
+ export interface VoiceConfig {
+   url: string
+   room: string
+@@ -100,7 +107,7 @@ const applyStoredSettings = (identity: string) => {
+ }
+ 
+ const attachRemoteTrack = (track: RemoteTrack, participant: RemoteParticipant) => {
+-  if (track.kind !== Track.Kind.Audio) return
++  if (track.kind !== AUDIO) return
+   const stream = new MediaStream([track.mediaStreamTrack])
+   spatializer?.addSpeaker(participant.identity, participant.name || participant.identity, stream)
+   applyStoredSettings(participant.identity)
+@@ -158,7 +165,7 @@ const applySubscriptionState = () => {
+   for (const participant of room.remoteParticipants.values()) {
+     const shouldHear = nearbyIdentities.has(participant.identity) && !serverForceMuted.includes(participant.identity)
+     for (const publication of participant.trackPublications.values()) {
+-      if (publication.kind !== Track.Kind.Audio) continue
++      if (publication.kind !== AUDIO) continue
+       if (publication.isSubscribed !== shouldHear) {
+         console.log('[voice] setSubscribed', { identity: participant.identity, shouldHear })
+         ;(publication).setSubscribed(shouldHear)
+@@ -192,7 +199,7 @@ export const applyNearbyPlayers = (players: NearbyPlayer[], forceMuted: string[]
+   applySubscriptionState()
+ }
+ 
+-export const isVoiceConnected = () => room?.state === ConnectionState.Connected
++export const isVoiceConnected = () => room?.state === CONNECTED
+ 
+ const micCaptureOptions = () => ({
+   echoCancellation: true,
+@@ -208,7 +215,7 @@ const micCaptureOptions = () => ({
+ const ensureLocalMicTrack = async (): Promise<LocalAudioTrack | undefined> => {
+   if (localTrack) return localTrack
+   if (localTrackPromise) return localTrackPromise
+-  if (!room || room.state !== ConnectionState.Connected) return undefined
++  if (!room || room.state !== CONNECTED) return undefined
+ 
+   const connectedRoom = room
+   localTrackPromise = (async () => {
+@@ -216,8 +223,8 @@ const ensureLocalMicTrack = async (): Promise<LocalAudioTrack | undefined> => {
+       if (!navigator.mediaDevices?.getUserMedia) {
+         throw new Error(`Microphone unavailable: this page must be served over HTTPS (or http://localhost) to speak. Current origin: ${location.origin}`)
+       }
+-      const track = await createLocalAudioTrack(micCaptureOptions())
+-      if (room !== connectedRoom || connectedRoom.state !== ConnectionState.Connected) {
++      const track = await livekit!.createLocalAudioTrack(micCaptureOptions())
++      if (room !== connectedRoom || connectedRoom.state !== CONNECTED) {
+         track.stop()
+         return undefined
+       }
+@@ -244,7 +251,7 @@ export const setTalking = (talking: boolean) => {
+     voiceChatStatus.muted = true
+     return
+   }
+-  if (!room || room.state !== ConnectionState.Connected) return
++  if (!room || room.state !== CONNECTED) return
+   void ensureLocalMicTrack().then(track => {
+     if (!track) {
+       voiceChatStatus.muted = true
+@@ -266,6 +273,9 @@ window.voiceSetTalking = setTalking
+ 
+ export const connectVoice = async (config: VoiceConfig) => {
+   if (room) return
++  livekit ??= await import('livekit-client')
++  if (room) return
++  const { Room, RoomEvent } = livekit
+   currentConfig = config
+ 
+   spatializer = new VoiceSpatializer()
+@@ -388,7 +398,7 @@ export const setInputDevice = async (deviceId: string) => {
+   const wasMuted = localTrack.isMuted
+   await room.localParticipant.unpublishTrack(localTrack)
+   localTrack.stop()
+-  localTrack = await createLocalAudioTrack(micCaptureOptions())
++  localTrack = await livekit!.createLocalAudioTrack(micCaptureOptions())
+   await room.localParticipant.publishTrack(localTrack)
+   if (wasMuted) await localTrack.mute()
+ }

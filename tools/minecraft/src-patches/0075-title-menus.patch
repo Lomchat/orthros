@@ -1,0 +1,1292 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index dd50297..7d48974 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -125,7 +125,7 @@ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436
+        if (typeof value === 'number') continue
+        expect(value === false || value === 'off', `${key}=${String(value)}`).toBe(true)
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.ts b/src/graphicsBackend/rendererDefaultOptions.ts
+-index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81dae59df645 100644
++index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df5463440057e6ab9f 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.ts
+ +++ b/src/graphicsBackend/rendererDefaultOptions.ts
+ @@ -62,7 +62,8 @@ export function rendererShaderCubeDebugModeToValue(mode: RendererShaderCubeDebug
+@@ -138,7 +138,15 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+  
+  /** Default values for options owned by minecraft-renderer (spread into app `defaultOptions`). */
+  export const RENDERER_DEFAULT_OPTIONS = {
+-@@ -100,6 +101,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
++@@ -90,6 +91,7 @@ export const RENDERER_DEFAULT_OPTIONS = {
++   menuBackgroundV2BlockGroup: MB.v2BlockGroup,
++   menuBackgroundV2CameraSpeed: MB.v2CameraSpeedPercent,
++   menuBackgroundV2BlockSpeed: MB.v2BlockSpeedPercent,
+++  menuBackgroundPanoramaSpeed: MB.panoramaSpeedPercent as number,
++   rendererFuturisticReveal: false as boolean,
++   /** vanilla Chunk Fade: new chunks dissolve in (ms, 0 = off) */
++   chunkFadeMs: 750,
++@@ -100,6 +102,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
+    rendererShaderCubeDebugMode: 'off' as RendererShaderCubeDebugMode,
+    showChunkBorders: false as boolean,
+    renderEntities: true as boolean,
+@@ -147,7 +155,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+    renderDebug: 'basic' as 'none' | 'basic' | 'advanced',
+    frameLimit: GPU_DEFAULTS.frameLimit,
+    /** canvas pixel ratio: auto = at most 2x and lowered while the GPU can't keep up (phones report 3x) */
+-@@ -125,7 +128,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
++@@ -125,7 +129,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
+    gpuPreference: 'default' as RendererGpuPreference,
+    /** WebGL preserveDrawingBuffer: keeps the last frame readable so a screenshot (F2) can copy it; off saves GPU work (memory and a copy per frame on tiled GPUs) */
+    preserveDrawingBuffer: true as boolean,
+@@ -157,7 +165,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+  } as const
+  
+  export type RendererDefaultOptionKey = keyof typeof RENDERER_DEFAULT_OPTIONS
+-@@ -152,13 +156,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
++@@ -152,13 +157,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
+  export type RendererVisualProfileId = 'vanilla' | 'default' | 'maximum'
+  
+  /**
+@@ -174,7 +182,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+      options: {
+        wavingGrass: false,
+        colorGrading: 'off',
+-@@ -168,12 +173,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
++@@ -168,12 +174,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
+        antialiasing: 'off',
+        bloom: false,
+        godRays: false,
+@@ -190,7 +198,20 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+      description:
+        GPU_DEFAULTS.sunShadows === 'off'
+          ? 'Cheap effects for this GPU: waving grass (shadows and colour grading cost too much here)'
+-@@ -466,6 +472,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++@@ -316,6 +323,12 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++     max: 200,
++     unit: '%'
++   },
+++  menuBackgroundPanoramaSpeed: {
+++    text: 'Panorama Scroll Speed',
+++    min: 0,
+++    max: 100,
+++    unit: '%'
+++  },
++   rendererWorldPerformance: {
++     text: 'World performance',
++     tooltip: 'Background workers for chunk geometry. Recreates mesher workers and reloads chunks.',
++@@ -466,6 +479,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
+    renderEntities: {
+      text: 'Render entities'
+    },
+@@ -200,7 +221,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+    renderDebug: {
+      possibleValues: ['advanced', 'basic', 'none']
+    },
+-@@ -600,6 +609,7 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
++@@ -600,6 +616,7 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
+        'disableBlockEntityTextures',
+        'showChunkBorders',
+        'renderEntities',
+@@ -208,11 +229,51 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..e9bfb44aaa5d2f8daff9312a831a81da
+        'smoothLighting',
+        'vanillaLook',
+        'newVersionsLighting',
++@@ -634,7 +651,8 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
++       'menuBackgroundV2Camera',
++       'menuBackgroundV2BlockGroup',
++       'menuBackgroundV2CameraSpeed',
++-      'menuBackgroundV2BlockSpeed'
+++      'menuBackgroundV2BlockSpeed',
+++      'menuBackgroundPanoramaSpeed'
++     ]
++   },
++   {
+ diff --git a/src/graphicsBackend/rendererOptionsSync.ts b/src/graphicsBackend/rendererOptionsSync.ts
+-index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..3e80fc33e72ee0876d8caf4daffc6e2f5e4576b8 100644
++index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..3b94e5466d02bd53a23c292e5bb6c0df4fa9116a 100644
+ --- a/src/graphicsBackend/rendererOptionsSync.ts
+ +++ b/src/graphicsBackend/rendererOptionsSync.ts
+-@@ -117,7 +117,8 @@ function applyFpsLimit(appViewer: AppViewer, o: RendererStorageOptions, windowFo
++@@ -51,6 +51,7 @@ export function menuBackgroundOptionsFromStorage(
++     | 'menuBackgroundV2BlockGroup'
++     | 'menuBackgroundV2CameraSpeed'
++     | 'menuBackgroundV2BlockSpeed'
+++    | 'menuBackgroundPanoramaSpeed'
++   >
++ ): MenuBackgroundOptions {
++   return {
++@@ -60,7 +61,8 @@ export function menuBackgroundOptionsFromStorage(
++     v2Camera: o.menuBackgroundV2Camera as V2CameraId,
++     v2BlockGroup: o.menuBackgroundV2BlockGroup as MinecraftBlockGroupId,
++     v2CameraSpeed: menuBackgroundSpeedToMultiplier(o.menuBackgroundV2CameraSpeed),
++-    v2BlockSpeed: menuBackgroundSpeedToMultiplier(o.menuBackgroundV2BlockSpeed)
+++    v2BlockSpeed: menuBackgroundSpeedToMultiplier(o.menuBackgroundV2BlockSpeed),
+++    panoramaSpeed: menuBackgroundSpeedToMultiplier(o.menuBackgroundPanoramaSpeed ?? 100)
++   }
++ }
++ 
++@@ -68,9 +70,10 @@ export function applyMenuBackgroundLiveOptions(
++   menu: MenuBackgroundRenderer,
++   o: Pick<
++     RendererStorageOptions,
++-    'menuBackgroundV2Scene' | 'menuBackgroundV2Camera' | 'menuBackgroundV2BlockGroup' | 'menuBackgroundV2CameraSpeed' | 'menuBackgroundV2BlockSpeed'
+++    'menuBackgroundV2Scene' | 'menuBackgroundV2Camera' | 'menuBackgroundV2BlockGroup' | 'menuBackgroundV2CameraSpeed' | 'menuBackgroundV2BlockSpeed' | 'menuBackgroundPanoramaSpeed'
++   >
++ ): void {
+++  menu.classic?.setSpeed(menuBackgroundSpeedToMultiplier(o.menuBackgroundPanoramaSpeed ?? 100))
++   const v2 = menu.v2
++   if (!v2) return
++   v2.setScene?.(o.menuBackgroundV2Scene)
++@@ -117,7 +120,8 @@ function applyFpsLimit(appViewer: AppViewer, o: RendererStorageOptions, windowFo
+    } else if (backgroundFpsLimit === '20fps') {
+      appViewer.config.fpsLimit = 20
+    } else {
+@@ -222,7 +283,7 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..3e80fc33e72ee0876d8caf4daffc6e2f
+    }
+  }
+  
+-@@ -157,6 +158,7 @@ export function applyRendererOptions(appViewer: AppViewer, o: RendererStorageOpt
++@@ -157,6 +161,7 @@ export function applyRendererOptions(appViewer: AppViewer, o: RendererStorageOpt
+    cfg.smartCull = o.rendererSmartCull
+    applyMesherWorkersPreset(appViewer, o, wasmActive)
+    cfg.renderEntities = o.renderEntities
+@@ -21497,6 +21558,443 @@ index 0000000000000000000000000000000000000000..2ce177b53f559f0688aeff7042dfaae0
+ +    return this.owner(root, id, () => 180 - root.rotation.y * DEGREES)
+ +  }
+ +}
++diff --git a/src/three/menuBackground/classic.ts b/src/three/menuBackground/classic.ts
++index 723dbb5d47afde5be23a709baee2dd8d98781fdb..c27130b3a4838d17ef8cbeba8085ff4857ee914d 100644
++--- a/src/three/menuBackground/classic.ts
+++++ b/src/three/menuBackground/classic.ts
++@@ -1,146 +1,259 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++-import { EntityMesh } from '../entity/EntityMesh'
++-import { loadImageFromUrl } from '../../lib/utils'
++ import type { DocumentRenderer } from '../documentRenderer'
++-import { loadThreeJsTextureFromBitmap } from '../threeJsUtils'
++ import type { MenuBackgroundView } from './activeView'
++-import { resizeMenuBackgroundCamera } from './activeView'
++ import { menuBackgroundAssetUrl } from './assetUrl'
++ 
++-const date = new Date()
++-const isChristmas = date.getMonth() === 11 && date.getDate() >= 24 && date.getDate() <= 26
+++/**
+++ * The game's title-screen panorama (Minecraft 26.x: Panorama, CubeMap, CubeMapTexture), drawn as the game draws it:
+++ * - its six faces in one cube map, in the game's order of the GL faces (+X, -X, +Y, -Y, +Z, -Z: panorama_1, _3, _5, _4,
+++ *   _0, _2), each upside down in it (its last row first) — the faces as the game shows them, its 1.20 CubeMap's own
+++ *   table of quads and UVs —, sampled with the direction the game's cube of ±1 gives each pixel;
+++ * - its camera: a perspective of 85° (vertical) at the window's aspect, the model view rotationX(π) · rotateX(10°) ·
+++ *   rotateY(−spin) — the view tilted 10° down;
+++ * - its spin: 0.1° per game tick (20 per second: 2° a second) times Panorama Scroll Speed (Accessibility, 0-100 %), in
+++ *   real time whatever the frame rate, kept across the menus of this page as the game keeps its one Panorama;
+++ * - its overlay (textures/gui/title/background/panorama_overlay.png) is not drawn: since 1.20.5 it is fully transparent
+++ *   (one pixel, alpha 0);
+++ * - the title screen's fade-in (the panorama from black over its first second), the first time only, as the game fades
+++ *   the title screen it opens at start and not the one it returns to.
+++ * The faces are the game's own (assets/minecraft/textures/gui/title/background, from its asset index), put in the release
+++ * as vanilla-assets/minecraft/textures/gui/title/background/panorama_<n>.webp at its install (Orthros' tools/minecraft/
+++ * panorama.mjs); a release without them (HTTP 404) falls back to the client's own background/panorama_<n>.webp (the 1.13
+++ * one, the same numbering). Fetched once the menu starts (the client starts it after the game data every join reads), at
+++ * a low priority; held while a connection starts (stopLoading: the client's connection screens hide the menu) and taken
+++ * up again when the menu shows (resumeLoading); a failed download (the link) is tried again, a few times, later.
+++ */
+++const FACE_ORDER = [1, 3, 5, 4, 0, 2]
+++const FACE_DIRS = ['vanilla-assets/minecraft/textures/gui/title/background', 'background']
+++/** The delays before the faces are fetched again after a failure (the link): 5 s, 20 s, 80 s, then no more. */
+++const RETRY_MS = [5000, 20_000, 80_000]
+++const FOV_DEGREES = 85
+++const TILT_DEGREES = 10
+++const SPIN_PER_TICK = 0.1
+++const MS_PER_TICK = 50
+++const FADE_IN_MS = 1000
+++
+++/** The spin, kept across the menu backgrounds of this page (the game's Panorama is one, in its game renderer). */
+++let sharedSpin = 0
+++/** The first panorama of this page fades in; the next ones (back from a world) show at once. */
+++let fadedIn = false
+++
+++const vertexShader = /* glsl */ `
+++varying vec2 vNdc;
+++void main() {
+++  vNdc = position.xy;
+++  gl_Position = vec4(position.xy, 0.0, 1.0);
+++}
+++`
++ 
++-const panoramaFiles = [
++-  'panorama_3.webp', // right (+x)
++-  'panorama_1.webp', // left (-x)
++-  'panorama_4.webp', // top (+y)
++-  'panorama_5.webp', // bottom (-y)
++-  'panorama_0.webp', // front (+z)
++-  'panorama_2.webp' // back (-z)
++-]
+++const fragmentShader = /* glsl */ `
+++uniform samplerCube panorama;
+++uniform mat3 viewToCube;
+++uniform vec2 halfExtent;
+++uniform float opacity;
+++varying vec2 vNdc;
+++void main() {
+++  // (the view ray of this pixel, in the cube's space: the point of the game's cube this pixel shows, as a direction)
+++  vec3 dir = viewToCube * vec3(vNdc * halfExtent, -1.0);
+++  gl_FragColor = vec4(textureCube(panorama, dir).rgb * opacity, 1.0);
+++}
+++`
++ 
++-const FADE_IN_DURATION_MS = 200
+++const wrapDegrees = (deg: number) => {
+++  let d = deg % 360
+++  if (d >= 180) d -= 360
+++  if (d < -180) d += 360
+++  return d
+++}
+++
+++export interface ClassicMenuBackgroundOptions {
+++  /** Panorama Scroll Speed, 0-1 (the game's default 1) */
+++  speed?: number
+++  /** aborts the faces' downloads (the menu background disposed) */
+++  signal?: AbortSignal
+++}
+++
+++/** The release has not that panorama (a face of it answered HTTP 404), or none: not a failure to try again. */
+++class MissingPanorama extends Error {}
++ 
++ /**
++- * Vanilla-style rotating cubemap (Minecraft title-screen style) with optional squids.
+++ * One face, its bytes at a low priority (the join's downloads first); an ImageBitmap upside down: a cube map's row 0 is at
+++ * the face's +Y edge for the side faces, where the game shows the image's bottom (the ground).
++  */
+++const loadFace = async (url: string, signal: AbortSignal) => {
+++  const response = await fetch(url, { priority: 'low', signal } as RequestInit)
+++  if (response.status === 404) throw new MissingPanorama(`${url}: HTTP 404`)
+++  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+++  return createImageBitmap(await response.blob(), { imageOrientation: 'flipY' })
+++}
+++
+++/**
+++ * A panorama's six faces (in the cube map's order); the first failure drops the other faces' downloads and is the one
+++ * thrown.
+++ */
+++const loadPanorama = async (dir: string, signal: AbortSignal): Promise<ImageBitmap[]> => {
+++  const attempt = new AbortController()
+++  const drop = () => attempt.abort()
+++  signal.addEventListener('abort', drop)
+++  let failure: unknown
+++  try {
+++    const results = await Promise.allSettled(FACE_ORDER.map(async n => loadFace(menuBackgroundAssetUrl(dir, `panorama_${n}.webp`), attempt.signal).catch(err => {
+++      failure ??= err
+++      attempt.abort()
+++      throw err
+++    })))
+++    const faces = results.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []))
+++    if (failure === undefined && !signal.aborted) return faces
+++    for (const face of faces) face.close()
+++    throw failure ?? signal.reason
+++  } finally {
+++    signal.removeEventListener('abort', drop)
+++  }
+++}
+++
++ export class ClassicMenuBackground implements MenuBackgroundView {
++   readonly scene: THREE.Scene
++   readonly camera: THREE.PerspectiveCamera
++ 
++-  private readonly startTimes = new Map<THREE.MeshBasicMaterial, number>()
++-  private time = 0
++-  private panoramaGroup: THREE.Object3D | null = null
+++  private speed: number
+++  /** the view disposed */
+++  private readonly abort = new AbortController()
+++  /** the faces' downloads under way, and whether they are held */
+++  private loading: AbortController | null = null
+++  private held = false
+++  /** the failed downloads tried again so far, and the next try */
+++  private retries = 0
+++  private retryTimer: ReturnType<typeof setTimeout> | undefined
+++  private readonly material: THREE.ShaderMaterial
+++  private readonly mesh: THREE.Mesh
+++  private texture: THREE.CubeTexture | null = null
+++  private lastTime = 0
+++  private shownAt = 0
+++  private readonly matrix = new THREE.Matrix4()
+++  private readonly rotation = new THREE.Matrix4()
++ 
++-  constructor(private readonly documentRenderer: DocumentRenderer) {
+++  constructor(private readonly documentRenderer: DocumentRenderer, options: ClassicMenuBackgroundOptions = {}) {
+++    this.speed = options.speed ?? 1
+++    options.signal?.addEventListener('abort', () => this.abort.abort())
+++    this.abort.signal.addEventListener('abort', () => this.loading?.abort())
++     this.scene = new THREE.Scene()
++-    this.scene.background = new THREE.Color(0x32_45_68)
++-
++-    const ambient = new THREE.AmbientLight(0xcc_cc_cc)
++-    this.scene.add(ambient)
++-    const directional = new THREE.DirectionalLight(0xff_ff_ff, 0.5)
++-    directional.position.set(1, 1, 0.5).normalize()
++-    directional.castShadow = true
++-    this.scene.add(directional)
++-
++-    this.camera = new THREE.PerspectiveCamera(85, documentRenderer.canvas.width / documentRenderer.canvas.height, 0.05, 1000)
++-    this.camera.position.set(0, 0, 0)
++-    this.camera.rotation.set(0, 0, 0)
+++    // (black under the panorama: before it is loaded, and under its fade-in)
+++    this.scene.background = new THREE.Color(0x00_00_00)
+++    // (unused by the drawing below — the game's own matrices are in its uniforms —, the view's contract)
+++    this.camera = new THREE.PerspectiveCamera(FOV_DEGREES, 1, 0.05, 10)
+++    this.material = new THREE.ShaderMaterial({
+++      vertexShader,
+++      fragmentShader,
+++      uniforms: {
+++        panorama: { value: null },
+++        viewToCube: { value: new THREE.Matrix3() },
+++        halfExtent: { value: new THREE.Vector2(1, 1) },
+++        opacity: { value: 0 }
+++      },
+++      depthTest: false,
+++      depthWrite: false
+++    })
+++    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material)
+++    this.mesh.frustumCulled = false
+++    this.mesh.visible = false
++   }
++ 
++   async init() {
++-    this.buildCubemap()
+++    this.scene.add(this.mesh)
+++    this.startLoading()
++   }
++ 
++-  update(_dt: number, sizeChanged: boolean) {
++-    if (sizeChanged) {
++-      resizeMenuBackgroundCamera(this.camera, this.documentRenderer.canvas)
++-    }
+++  /** Panorama Scroll Speed (0-1), live. */
+++  setSpeed(speed: number) {
+++    this.speed = Math.max(0, Math.min(1, speed))
++   }
++ 
++-  dispose() {
++-    this.scene.clear()
++-    this.panoramaGroup = null
++-    this.startTimes.clear()
+++  /** The faces' downloads dropped and held (a connection starts: its downloads go first). */
+++  stopLoading() {
+++    this.held = true
+++    this.loading?.abort()
+++    this.loading = null
++   }
++ 
++-  private buildCubemap() {
++-    const panorGeo = new THREE.BoxGeometry(1000, 1000, 1000)
++-    const panorMaterials: THREE.MeshBasicMaterial[] = []
++-
++-    for (const file of panoramaFiles) {
++-      const load = async () => {
++-        const url = menuBackgroundAssetUrl('background', isChristmas ? 'christmas' : '', file)
++-        const bitmap = await loadImageFromUrl(url)
++-        const texture = loadThreeJsTextureFromBitmap(bitmap)
++-
++-        texture.matrixAutoUpdate = false
++-        texture.matrix.set(-1, 0, 1, 0, 1, 0, 0, 0, 1)
++-        texture.wrapS = THREE.ClampToEdgeWrapping
++-        texture.wrapT = THREE.ClampToEdgeWrapping
++-        texture.minFilter = THREE.LinearFilter
++-        texture.magFilter = THREE.LinearFilter
++-
++-        const material = new THREE.MeshBasicMaterial({
++-          map: texture,
++-          transparent: true,
++-          side: THREE.DoubleSide,
++-          depthWrite: false,
++-          opacity: 0
++-        })
++-
++-        this.startTimes.set(material, Date.now())
++-        panorMaterials.push(material)
++-      }
+++  /** The faces' downloads taken up again (the menu shows again) when they are not done. */
+++  resumeLoading() {
+++    this.held = false
+++    this.startLoading()
+++  }
++ 
++-      void load().catch(err => {
++-        console.warn('[ClassicMenuBackground] Failed to load panorama face:', file, err)
++-      })
++-    }
+++  private startLoading() {
+++    clearTimeout(this.retryTimer)
+++    this.retryTimer = undefined
+++    if (this.texture || this.loading || this.held || this.abort.signal.aborted) return
+++    const loading = new AbortController()
+++    this.loading = loading
+++    void this.loadFaces(loading.signal).catch(err => {
+++      if (loading.signal.aborted) return
+++      console.warn('[ClassicMenuBackground] no panorama:', err)
+++      // (a download failed — the link, not the release —: the faces tried again later, the release's own first)
+++      const delay = err instanceof MissingPanorama ? undefined : RETRY_MS[this.retries++]
+++      if (delay !== undefined) this.retryTimer = setTimeout(() => this.startLoading(), delay)
+++    }).finally(() => {
+++      if (this.loading === loading) this.loading = null
+++    })
+++  }
++ 
++-    const panoramaBox = new THREE.Mesh(panorGeo, panorMaterials)
++-    panoramaBox.onBeforeRender = () => {
++-      this.time += 0.01
++-      panoramaBox.rotation.y = Math.PI + this.time * 0.01
++-      panoramaBox.rotation.z = Math.sin(-this.time * 0.001) * 0.001
++-
++-      for (const material of panorMaterials) {
++-        const startTime = this.startTimes.get(material)
++-        if (startTime) {
++-          const elapsed = Date.now() - startTime
++-          material.opacity = Math.min(1, elapsed / FADE_IN_DURATION_MS)
++-        }
+++  private async loadFaces(signal: AbortSignal) {
+++    for (const dir of FACE_DIRS) {
+++      let faces: ImageBitmap[]
+++      try {
+++        faces = await loadPanorama(dir, signal)
+++      } catch (err) {
+++        // (only a release without this panorama falls back to the next one)
+++        if (err instanceof MissingPanorama && !signal.aborted) continue
+++        throw err
++       }
+++      const texture = new THREE.CubeTexture(faces)
+++      texture.flipY = false
+++      texture.generateMipmaps = false
+++      texture.minFilter = THREE.LinearFilter
+++      texture.magFilter = THREE.LinearFilter
+++      texture.needsUpdate = true
+++      this.texture = texture
+++      this.material.uniforms.panorama.value = texture
+++      this.mesh.visible = true
+++      this.shownAt = fadedIn ? -Infinity : performance.now()
+++      fadedIn = true
+++      return
++     }
+++    throw new MissingPanorama('no panorama in this release')
+++  }
++ 
++-    const group = new THREE.Object3D()
++-    group.add(panoramaBox)
++-
++-    if (!isChristmas) {
++-      for (let i = 0; i < 20; i++) {
++-        const m = new EntityMesh('1.16.4', 'squid').mesh
++-        m.position.set(Math.random() * 30 - 15, Math.random() * 20 - 10, Math.random() * 10 - 17)
++-        m.rotation.set(0, Math.PI + Math.random(), -Math.PI / 4, 'ZYX')
++-        const v = Math.random() * 0.01
++-        m.children[0].onBeforeRender = () => {
++-          m.rotation.y += v
++-          m.rotation.z = (Math.cos(panoramaBox.rotation.y * 3) * Math.PI) / 4 - Math.PI / 2
++-        }
++-        group.add(m)
++-      }
++-    }
+++  update(_dt: number, _sizeChanged: boolean) {
+++    // (the game's real-time delta, in ticks: not the capped frame delta — the spin keeps its pace at any frame rate)
+++    const now = performance.now()
+++    const ticks = this.lastTime ? (now - this.lastTime) / MS_PER_TICK : 0
+++    this.lastTime = now
+++    sharedSpin = wrapDegrees(sharedSpin + ticks * this.speed * SPIN_PER_TICK)
++ 
++-    this.scene.add(group)
++-    this.panoramaGroup = group
+++    const { canvas } = this.documentRenderer
+++    const tanHalf = Math.tan((FOV_DEGREES * Math.PI) / 360)
+++    this.material.uniforms.halfExtent.value.set(tanHalf * (canvas.width / Math.max(1, canvas.height)), tanHalf)
+++    // (the model view rotationX(π) · rotateX(tilt) · rotateY(−spin), inverted: Ry(spin) · Rx(−tilt) · Rx(−π))
+++    const deg = Math.PI / 180
+++    this.matrix.makeRotationY(sharedSpin * deg)
+++    this.matrix.multiply(this.rotation.makeRotationX(-TILT_DEGREES * deg))
+++    this.matrix.multiply(this.rotation.makeRotationX(-Math.PI))
+++    this.material.uniforms.viewToCube.value.setFromMatrix4(this.matrix)
+++    this.material.uniforms.opacity.value = Math.min(1, Math.max(0, (now - this.shownAt) / FADE_IN_MS))
++   }
++ 
++-  /** Debug helper: flat cubemap face in front of the camera. */
++-  async debugImageInFrontOfCamera() {
++-    const bitmap = await loadImageFromUrl(menuBackgroundAssetUrl('background', 'panorama_0.webp'))
++-    const image = loadThreeJsTextureFromBitmap(bitmap)
++-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshBasicMaterial({ map: image }))
++-    mesh.position.set(0, 0, -500)
++-    this.scene.add(mesh)
+++  dispose() {
+++    this.abort.abort()
+++    clearTimeout(this.retryTimer)
+++    this.scene.clear()
+++    this.mesh.geometry.dispose()
+++    this.material.dispose()
+++    if (this.texture) {
+++      for (const image of this.texture.images) image?.close?.()
+++      this.texture.dispose()
+++    }
+++    this.texture = null
++   }
++ }
++diff --git a/src/three/menuBackground/config.ts b/src/three/menuBackground/config.ts
++index 59bdf1edd03e52d832ff1377932bb42b79917972..7004b5db6e11723ba51258c2e380f16964fef8fd 100644
++--- a/src/three/menuBackground/config.ts
+++++ b/src/three/menuBackground/config.ts
++@@ -4,14 +4,17 @@ import type { V2CameraId, V2SceneId, MinecraftBlockGroupId } from './v2'
++ 
++ /** Single source of truth for menu-background defaults (settings + runtime fallbacks). */
++ export const MENU_BACKGROUND_OPTION_DEFAULTS = {
++-  mode: 'v2' as MenuBackgroundMode,
++-  minecraftTextures: true as boolean,
+++  // (Orthros: the game's own title screen — its panorama, classic.ts —, without the menu's block data and textures)
+++  mode: 'classic' as MenuBackgroundMode,
+++  minecraftTextures: false as boolean,
++   v2Scene: 'light' as V2SceneId,
++   v2Camera: 'dive' as V2CameraId,
++   v2BlockGroup: 'stainedGlass' as MinecraftBlockGroupId,
++   /** 0–200 (%). 100 = 1× motion. */
++   v2CameraSpeedPercent: 80,
++-  v2BlockSpeedPercent: 40
+++  v2BlockSpeedPercent: 40,
+++  /** 0–100 (%): the game's Panorama Scroll Speed (Accessibility), 100 = 2° a second. */
+++  panoramaSpeedPercent: 100
++ } as const
++ 
++ export const menuBackgroundSpeedToMultiplier = (percent: number) => percent / 100
++diff --git a/src/three/menuBackground/renderer.ts b/src/three/menuBackground/renderer.ts
++index bb80c7afeef2fc31fc849e909819e615c02ba7e4..290b825db0bcbe124e6863584e4f84a382366e72 100644
++--- a/src/three/menuBackground/renderer.ts
+++++ b/src/three/menuBackground/renderer.ts
++@@ -32,6 +32,11 @@ export class MenuBackgroundRenderer {
++     return this.active instanceof V2MenuBackground ? this.active : undefined
++   }
++ 
+++  /** The game's panorama when that style is running. */
+++  get classic(): ClassicMenuBackground | undefined {
+++    return this.active instanceof ClassicMenuBackground ? this.active : undefined
+++  }
+++
++   get scene(): THREE.Scene | undefined {
++     return this.active?.scene
++   }
++@@ -81,7 +86,7 @@ export class MenuBackgroundRenderer {
++       case 'worldBlocks':
++         return new WorldBlocksMenuBackground(this.documentRenderer, this.options, this.abortController.signal)
++       default:
++-        return new ClassicMenuBackground(this.documentRenderer)
+++        return new ClassicMenuBackground(this.documentRenderer, { speed: options.panoramaSpeed, signal: this.abortController.signal })
++     }
++   }
++ 
++diff --git a/src/three/menuBackground/types.ts b/src/three/menuBackground/types.ts
++index 6e501003c6b9b6cca731bf5663454f8dbdbd3f94..dac51aa3277ac951215868e96865eaac57afbf05 100644
++--- a/src/three/menuBackground/types.ts
+++++ b/src/three/menuBackground/types.ts
++@@ -20,6 +20,8 @@ export interface MenuBackgroundOptions {
++   v2CameraSpeed?: number
++   /** Block fly-through + sky drift speed (1 = 100%). */
++   v2BlockSpeed?: number
+++  /** Classic style: the game's Panorama Scroll Speed (0-1, 1 = the game's 2° a second). */
+++  panoramaSpeed?: number
++   /**
++    * Optional shared resource manager (e.g. appViewer.resourcesManager).
++    * Caller should run `updateAssetsData` after mcData is loaded when using textured cubes.
+ diff --git a/src/three/modules/blockBreakParticles.ts b/src/three/modules/blockBreakParticles.ts
+ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..b3d7dd3f3194d7f4be5bbf66d10809804aa8a649 100644
+ --- a/src/three/modules/blockBreakParticles.ts
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 7b60644..7ddd5f8 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -8,6 +8,7 @@ import {
+   menuBackgroundOptionsFromStorage,
+   type MenuBackgroundOptions
+ } from 'minecraft-renderer/src'
++import { resolveMenuBackgroundMode } from 'minecraft-renderer/src/three/menuBackground/types'
+ import { generateGuiAtlas } from 'minecraft-renderer/src/lib/guiRenderer'
+ import { BotEvents, type EntityMovedMetadata } from 'mineflayer'
+ import { activeModalStack, miscUiState } from './globalState'
+@@ -36,7 +37,15 @@ appViewer.onWorldStart = () => {
+ }
+ 
+ const prepareMenuBackgroundAssets = async (opts: MenuBackgroundOptions) => {
+-  if (!opts.useMinecraftTextures) return
++  // (Orthros: the game's panorama — the default, classic — needs neither block data nor textures. The game data every
++  // join reads is fetched from the title screen all the same, as the block menu did, so that a join does not wait for
++  // it; and before the panorama's faces, as the block menu started after it: on a slow link the join's data first. Only
++  // once the page is loaded: a chunk asked for before would hold its load — the Orthros page shows the client then)
++  if (!opts.useMinecraftTextures || resolveMenuBackgroundMode(opts) === 'classic') {
++    if (document.readyState !== 'complete') await new Promise(resolve => window.addEventListener('load', resolve, { once: true }))
++    await window._LOAD_MC_DATA?.().catch(() => {})
++    return
++  }
+   const { loadMinecraftData } = await import('./connect')
+   await loadMinecraftData(MENU_BACKGROUND_MC_VERSION)
+   appViewer.resourcesManager.currentConfig = {
+@@ -55,6 +64,9 @@ const initialMenuStart = async () => {
+   if (!demo) {
+     const menuBackgroundOpts = menuBackgroundOptionsFromStorage(options)
+     await prepareMenuBackgroundAssets(menuBackgroundOpts)
++    // (Orthros: a connection started meanwhile — its screens hide the menu, its downloads go first —: the menu starts
++    // when it is shown again)
++    if (miscUiState.gameLoaded || hasAppStatus()) return
+     appViewer.startMenuBackground(menuBackgroundOpts)
+     return
+   }
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 4c7060e..cc198d4 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -51,6 +51,9 @@ export const defaultOptions = {
+   /** (Orthros) the game's Distortion Effects and Darkness Pulsing (Accessibility, 0-100 %): the Nausea and portal warp, Darkness' pulse */
+   screenEffectScale: 100,
+   darknessEffectScale: 100,
++  /** (Orthros) the game's Menu Background Blur (0-10) and Hide Splash Texts (Accessibility): titleScreen.ts, MainMenu.tsx */
++  menuBackgroundBlurriness: 5,
++  hideSplashTexts: false,
+   // (Orthros) the game's Narrator (off, all, chat, system: narrator.ts, this computer's own voices only) and its hotkey
+   // Ctrl+B (Narrator Hotkey)
+   narrator: 'off' as 'off' | 'all' | 'chat' | 'system',
+@@ -423,6 +426,8 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   musicToast: { text: 'Music Toast', possibleValues: [['never', 'Never'], ['pauseMenu', 'Pause Menu'], ['pauseMenuAndToast', 'Pause Menu and Toast']] },
+   screenEffectScale: { text: 'Distortion Effects', min: 0, max: 100 },
+   darknessEffectScale: { text: 'Darkness Pulsing', min: 0, max: 100 },
++  menuBackgroundBlurriness: { text: 'Menu Background Blur', min: 0, max: 10 },
++  hideSplashTexts: { text: 'Hide Splash Texts' },
+   narrator: { text: 'Narrator', possibleValues: [['off', 'OFF'], ['all', 'Narrates All'], ['chat', 'Narrates Chat'], ['system', 'Narrates System']] },
+   narratorHotkey: { text: 'Narrator Hotkey', tooltip: 'Allows the Narrator to be toggled on and off with \'Ctrl+B\'.' },
+   chatVisibility: { text: 'Chat', possibleValues: [['shown', 'Shown'], ['commandsOnly', 'Commands Only'], ['hidden', 'Hidden']] },
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index fa4b509..ce3bb9b 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -554,6 +554,8 @@ export const settingsTabs: SettingsTab[] = [
+       { option: 'renderEars', text: 'Deadmau5 Ears', tooltip: 'Render ears for all players whose skin has them. Turn it off if some skins show ears that should not be there (skins made for other games draw that part of the texture wrong).' },
+       { section: 'Menu' },
+       { option: 'menuBackgroundMode', text: 'Menu Background' },
++      // (the game's Menu Background Blur, Panorama Scroll Speed and Hide Splash Texts are on its own pages, where the game
++      // has them: Options > Accessibility Settings, and Video Settings for the blur — react/OptionsScreens.tsx)
+     ],
+     advanced: [
+       { section: 'Performance', anchor: 'renderer-advanced' },
+diff --git a/src/react/MainMenu.tsx b/src/react/MainMenu.tsx
+index 1287d80..17f67ca 100644
+--- a/src/react/MainMenu.tsx
++++ b/src/react/MainMenu.tsx
+@@ -1,4 +1,4 @@
+-import React, { useEffect, useMemo } from 'react'
++import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { useSnapshot } from 'valtio'
+ import languageIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/language.png'
+@@ -7,14 +7,9 @@ import { uiText } from '../uiLanguage'
+ import { chooseGameLanguage } from '../gameLanguageChoice'
+ import { ConnectOptions } from '../connect'
+ import { miscUiState } from '../globalState'
+-import {
+-  isRemoteSplashText,
+-  loadRemoteSplashText,
+-  getCachedSplashText,
+-  cacheSplashText,
+-  cacheSourceUrl,
+-  clearSplashCache
+-} from '../utils/splashText'
++import { options } from '../optionsStorage'
++import { isRemoteSplashText } from '../utils/splashText'
++import { quitGameHost, titleEdition, titleSplash } from '../titleScreen'
+ import styles from './mainMenu.module.css'
+ import Button from './Button'
+ import ButtonWithTooltip from './ButtonWithTooltip'
+@@ -62,50 +57,23 @@ const MainMenuBase = ({
+ }: Props) => {
+   const { appConfig } = useSnapshot(miscUiState)
+ 
+-  const splashText = useMemo(() => {
+-    const cachedText = getCachedSplashText()
+-
+-    const configSplashFromApp = appConfig?.splashText
+-    const isRemote = configSplashFromApp && isRemoteSplashText(configSplashFromApp)
+-    const sourceKey = isRemote ? configSplashFromApp : (configSplashFromApp || '')
+-    const storedSourceKey = localStorage.getItem('minecraft_splash_url')
+-
+-    if (storedSourceKey !== sourceKey) {
+-      clearSplashCache()
+-      cacheSourceUrl(sourceKey)
+-    } else if (cachedText) {
+-      return cachedText
+-    }
+-
+-    if (!isRemote && configSplashFromApp && configSplashFromApp.trim() !== '') {
+-      cacheSplashText(configSplashFromApp)
+-      return configSplashFromApp
+-    }
+-
+-    return appConfig?.splashTextFallback || ''
+-  }, [])
+-
++  // (Orthros: the game's splash — titleScreen.ts —, or a fixed text of the client's config in its place; never a text
++  // fetched from another site; none with Hide Splash Texts)
++  const configSplash = appConfig?.splashText && !isRemoteSplashText(appConfig.splashText) ? appConfig.splashText : undefined
++  const [gameSplash, setGameSplash] = useState<string>()
+   useEffect(() => {
+-    const configSplashFromApp = appConfig?.splashText
+-    if (configSplashFromApp && isRemoteSplashText(configSplashFromApp)) {
+-      loadRemoteSplashText(configSplashFromApp)
+-        .then(fetchedText => {
+-          if (fetchedText && fetchedText.trim() !== '' && !fetchedText.includes('Failed to load')) {
+-            cacheSplashText(fetchedText)
+-          }
+-        })
+-        .catch(error => {
+-          console.error('Failed to preload splash text for next session:', error)
+-        })
++    let live = true
++    void titleSplash().then(text => {
++      if (live) setGameSplash(text)
++    })
++    return () => {
++      live = false
+     }
+-  }, [appConfig?.splashText])
+-
+-  if (!bottomRightLinks?.trim()) bottomRightLinks = undefined
+-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+-  const linksParsed = bottomRightLinks?.split(/;|\n/g).map(l => {
+-    const parts = l.split(':')
+-    return [parts[0], parts.slice(1).join(':')]
+-  }) as Array<[string, string]> | undefined
++  }, [])
++  const splashText = configSplash || gameSplash
++  const { hideSplashTexts } = useSnapshot(options)
++  const quitGame = quitGameHost()
++  const edition = useSnapshot(titleEdition)
+ 
+   const singleplayerLongPress = useLongPress(
+     () => {
+@@ -115,21 +83,6 @@ const MainMenuBase = ({
+     { delay: 500 }
+   )
+ 
+-  // "version (3h ago)": the version / commit hash and, in brackets, how long ago this build was made (the exact time is in the tooltip; click still opens the commit on GitHub)
+-  const buildTimeMs = Number(process.env.BUILD_TIME)
+-  const hasBuildTime = !!process.env.BUILD_TIME && Number.isFinite(buildTimeMs)
+-  const builtAgo = hasBuildTime ? (versionText ? `${versionText} (${formatTimeAgo(Date.now() - buildTimeMs)})` : `built ${formatTimeAgo(Date.now() - buildTimeMs)}`) : undefined
+-  const versionTooltip = [versionText, hasBuildTime ? `built ${new Date(buildTimeMs).toLocaleString()}` : undefined].filter(Boolean).join(' · ')
+-
+-  const versionLongPress = useLongPress(
+-    () => {
+-      const buildDate = process.env.BUILD_VERSION ? new Date(process.env.BUILD_VERSION + ':00:00.000Z') : null
+-      const hoursAgo = buildDate ? Math.round((Date.now() - buildDate.getTime()) / (1000 * 60 * 60)) : null
+-      alert(`BUILD DATE:\n${buildDate?.toLocaleString() || 'Development build'}${hoursAgo ? `\nBuilt ${hoursAgo} hours ago` : ''}`)
+-    },
+-    () => onVersionTextClick?.(),
+-  )
+-
+   const connectToServerLongPress = useLongPress(
+     () => {
+       if (process.env.NODE_ENV === 'development') {
+@@ -150,8 +103,15 @@ const MainMenuBase = ({
+     <div className={styles.root}>
+       <div className={styles['game-title']}>
+         <div className={styles.minecraft}>
+-          <div className={styles.edition} />
+-          <span className={styles.splash}>{splashText}</span>
++          {/* (Orthros: the game's JAVA EDITION — titleScreen.ts —, 128 × 14 at 64, 37 on the logo; the client's own when
++              the release has none) */}
++          <div
++            className={styles.edition}
++            style={edition.url
++              ? { backgroundImage: `url(${JSON.stringify(edition.url)})`, backgroundSize: '128px 16px', left: 64, width: 128 }
++              : edition.settled ? undefined : { visibility: 'hidden' }}
++          />
++          {splashText && !hideSplashTexts && <TitleSplash text={splashText} />}
+         </div>
+       </div>
+ 
+@@ -200,23 +160,36 @@ const MainMenuBase = ({
+             }}
+           />
+         </div>
+-        {/* (Orthros: the game's Options... with its language button, the globe on its left, when the release has languages) */}
+-        <div style={{ position: 'relative' }}>
++        {/* (Orthros: the game's 26.x title screen — its row of icon buttons, the language's globe when the release has
++            languages and the Accessibility Settings' (TitleScreen: language, then accessibility; no friends), then
++            Options... and Quit Game side by side, 98 wide each: Quit Game goes back to the Orthros page's game list,
++            play.js; the page opened alone has no Quit Game and its Options... the whole row) */}
++        <div className={styles['icon-row']}>
+           {appConfig?.displayLanguageSelector && <Button
+             data-test-id='language-button'
+             title={uiText('options.language.title', 'Language')}
+-            style={{ position: 'absolute', left: -24, width: 20 }}
++            style={{ width: 20 }}
+             onClick={() => { void chooseGameLanguage() }}
+           >
+             <img src={languageIcon} alt='' style={{ width: 15, height: 15, imageRendering: 'pixelated', verticalAlign: 'middle' }} />
+           </Button>}
++          <AccessibilityButton style={{ width: 20 }} />
++        </div>
++        <div className={styles['menu-row']}>
+           <Button
+             data-test-id='options-button'
++            style={quitGame ? { width: 98 } : undefined}
+             onClick={optionsAction}
+           >
+             {uiText('menu.options', 'Options...')}
+           </Button>
+-          <AccessibilityButton style={{ position: 'absolute', right: -24 }} />
++          {quitGame && <Button
++            data-test-id='quit-game-button'
++            style={{ width: 98 }}
++            onClick={() => quitGame()}
++          >
++            {uiText('menu.quit', 'Quit Game')}
++          </Button>}
+         </div>
+         <div className={styles['menu-row']}>
+           <PauseLinkButtons />
+@@ -224,69 +197,42 @@ const MainMenuBase = ({
+         <CreditsBookButton />
+       </div>
+ 
++      {/* (Orthros: the game's version line — "Minecraft <version>", the client's config's rightSideText, Orthros' —, nothing
++          more: no build tag opening its authors' GitHub, no reload on a click) */}
+       <div className={styles['bottom-info']}>
+-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+-          <span style={{ fontSize: 10, color: 'gray' }} title={versionTooltip || undefined} {...versionLongPress}>{translate(builtAgo ?? versionText)}</span>
+-          <span
+-            title={`${versionTitle} (click to reload)`}
+-            onClick={onVersionStatusClick}
+-            className={styles['product-info']}
+-          >
+-            <span style={{
+-              position: 'absolute',
+-              left: '-9999px',
+-              width: '1px',
+-              height: '1px',
+-              overflow: 'hidden',
+-              clip: 'rect(1px, 1px, 1px, 1px)',
+-              whiteSpace: 'nowrap'
+-            }}>
+-              Prismarine Web Client
+-            </span>
+-
+-            {appConfig?.rightSideText} {translate(versionStatus)}
+-          </span>
+-        </div>
+-        <span className={styles['product-description']}>
+-          <div className={styles['product-link']}>
+-            {linksParsed?.map(([name, link], i, arr) => {
+-              if (!link.startsWith('http')) link = `https://${link}`
+-              const finalLink = link
+-              return <div style={{
+-                color: 'lightgray',
+-                fontSize: 8,
+-              }}>
+-                <a
+-                  key={name}
+-                  style={{
+-                    whiteSpace: 'nowrap',
+-                    cursor: 'pointer',
+-                    textDecoration: 'underline',
+-                  }}
+-                  onClick={(e) => {
+-                    e.preventDefault()
+-                    openURL(finalLink, false)
+-                  }}
+-                >{name}
+-                </a>
+-                {i < arr.length - 1 && <span style={{ marginLeft: 2 }}>·</span>}
+-              </div>
+-            })}
+-          </div>
+-        </span>
++        <span className={styles['version-line']}>{appConfig?.rightSideText}</span>
+       </div>
+     </div>
+   )
+ }
+ 
+-/** "just now", "12m ago", "3h ago", "5d ago" */
+-const formatTimeAgo = (ms: number) => {
+-  const minutes = Math.floor(Math.max(0, ms) / 60_000)
+-  if (minutes < 1) return 'just now'
+-  if (minutes < 60) return `${minutes}m ago`
+-  const hours = Math.floor(minutes / 60)
+-  if (hours < 48) return `${hours}h ago`
+-  return `${Math.floor(hours / 24)}d ago`
++/**
++ * (Orthros) The game's splash (SplashRenderer): its point 123 right of the screen's middle and 69 down — on the logo,
++ * 251 and 39 from its corner —, turned 20° up, the text centred 8 above it in yellow with its shadow, scaled by
++ * 1.8 − 0.1·|sin(2π·t/1 s)| (mainMenu.module.css) times 100 / (its width + 32): a long splash is smaller.
++ */
++const TitleSplash = ({ text }: { text: string }) => {
++  const textRef = useRef<HTMLSpanElement>(null)
++  const [fit, setFit] = useState(0)
++  useLayoutEffect(() => {
++    let live = true
++    // (its width in the interface's pixels: the game's font width; again once the font is loaded)
++    const measure = () => {
++      if (live && textRef.current) setFit(100 / (textRef.current.offsetWidth + 32))
++    }
++    measure()
++    void document.fonts?.ready.then(measure)
++    return () => {
++      live = false
++    }
++  }, [text])
++  return (
++    <div className={styles.splash} style={{ '--splash-fit': fit } as React.CSSProperties}>
++      <div className={styles['splash-pulse']}>
++        <span ref={textRef}>{text}</span>
++      </div>
++    </div>
++  )
+ }
+ 
+ export default withInjectableUi(MainMenuBase, 'mainMenu')
+diff --git a/src/react/mainMenu.module.css b/src/react/mainMenu.module.css
+index f7756e2..86954c6 100644
+--- a/src/react/mainMenu.module.css
++++ b/src/react/mainMenu.module.css
+@@ -54,21 +54,51 @@
+ }
+ 
+ .splash {
++    /* (Orthros: the game's splash, SplashRenderer — its point on the logo, turned 20° up, scaled to its text's width:
++       --splash-fit = 100 / (width + 32), MainMenu.tsx) */
+     position: absolute;
+-    top: 32px;
+-    left: 227px;
+-    color: #ff0;
+-    transform: translate(-50%, -50%) rotateZ(-20deg) scale(1);
++    left: 251px;
++    top: 39px;
++    transform: rotate(-20deg) scale(var(--splash-fit, 0));
++    pointer-events: none;
++}
++
++.splash-pulse {
++    /* (1.8 − 0.1·|sin(2π·t / 1 s)|: a beat every half second) */
++    animation: splashPulse 500ms linear infinite;
++}
++
++.splash-pulse > span {
++    position: absolute;
++    left: 0;
++    top: -8px;
++    transform: translateX(-50%);
+     width: max-content;
+-    text-shadow: 1px 1px #220;
++    white-space: pre;
++    color: #ff0;
++    text-shadow: 1px 1px #3f3f00;
+     font-size: 10px;
+-    animation: splashAnim 400ms infinite alternate linear;
++    line-height: 9px;
+ }
+ 
+-@keyframes splashAnim {
+-    to {
+-        transform: translate(-50%, -50%) rotateZ(-20deg) scale(1.07);
+-    }
++@keyframes splashPulse {
++    0% { transform: scale(1.8000); }
++    6.25% { transform: scale(1.7805); }
++    12.5% { transform: scale(1.7617); }
++    18.75% { transform: scale(1.7444); }
++    25% { transform: scale(1.7293); }
++    31.25% { transform: scale(1.7169); }
++    37.5% { transform: scale(1.7076); }
++    43.75% { transform: scale(1.7019); }
++    50% { transform: scale(1.7000); }
++    56.25% { transform: scale(1.7019); }
++    62.5% { transform: scale(1.7076); }
++    68.75% { transform: scale(1.7169); }
++    75% { transform: scale(1.7293); }
++    81.25% { transform: scale(1.7444); }
++    87.5% { transform: scale(1.7617); }
++    93.75% { transform: scale(1.7805); }
++    100% { transform: scale(1.8000); }
+ }
+ 
+ .menu {
+@@ -90,18 +120,33 @@
+ }
+ 
+ .bottom-info {
+-    display: flex;
+-    flex-direction: row;
+-    justify-content: space-between;
+-    align-items: flex-end;
+     position: absolute;
+-    bottom: -1px;
+-    left: 1px;
+-    width: calc(100% - 2px);
++    bottom: 0;
++    left: 0;
++    width: 100%;
++    padding-left: calc(env(safe-area-inset-left) / 2);
++    pointer-events: none;
++}
++
++/* (Orthros: the game's version line, at 2 from the left and 10 from the bottom, white with its shadow) */
++.version-line {
++    position: absolute;
++    left: 2px;
++    bottom: 1px;
+     color: white;
+-    text-shadow: 1px 1px #222;
++    text-shadow: 1px 1px #3f3f3f;
+     font-size: 10px;
+-    padding-left: calc(env(safe-area-inset-left) / 2);
++    line-height: 9px;
++    white-space: pre;
++}
++
++/* (Orthros: the game's row of icon buttons, centred, 4 apart) */
++.icon-row {
++    display: flex;
++    flex-direction: row;
++    justify-content: center;
++    gap: 0 4px;
++    width: 100%;
+ }
+ 
+ .product-info {
+diff --git a/src/react/mainMenu.module.css.d.ts b/src/react/mainMenu.module.css.d.ts
+index df6f35e..e1c8d82 100644
+--- a/src/react/mainMenu.module.css.d.ts
++++ b/src/react/mainMenu.module.css.d.ts
+@@ -6,6 +6,8 @@ interface CssExports {
+   edition: string;
+   'game-title': string;
+   gameTitle: string;
++  'icon-row': string;
++  iconRow: string;
+   'maps-provider': string;
+   mapsProvider: string;
+   menu: string;
+@@ -20,7 +22,10 @@ interface CssExports {
+   raft: string;
+   root: string;
+   splash: string;
+-  splashAnim: string;
++  'splash-pulse': string;
++  splashPulse: string;
++  'version-line': string;
++  versionLine: string;
+ }
+ declare const cssExports: CssExports;
+ export default cssExports;
+diff --git a/src/react/singleplayer.module.css b/src/react/singleplayer.module.css
+index 0de9173..07ed1b8 100644
+--- a/src/react/singleplayer.module.css
++++ b/src/react/singleplayer.module.css
+@@ -9,7 +9,15 @@
+     flex-direction: column;
+     align-items: center;
+     width: 100%;
+-    background: rgba(0, 0, 0, 0.5);
++    /* (Orthros: the game's list, AbstractSelectionList — menu_list_background.png, black at 112/255, between
++       header_separator.png and footer_separator.png: a row white at 51/255 then one black at 191/255 above, the same
++       turned over below) */
++    border-top: 2px solid transparent;
++    border-bottom: 2px solid transparent;
++    background:
++        linear-gradient(rgba(255, 255, 255, 0.2) 0 1px, rgba(0, 0, 0, 0.749) 1px 2px) top / 100% 2px no-repeat border-box,
++        linear-gradient(rgba(0, 0, 0, 0.749) 0 1px, rgba(255, 255, 255, 0.2) 1px 2px) bottom / 100% 2px no-repeat border-box,
++        linear-gradient(rgba(0, 0, 0, 0.439), rgba(0, 0, 0, 0.439)) padding-box;
+     /* take all available space */
+     flex: 1;
+     margin: 5px;
+diff --git a/src/screens.css b/src/screens.css
+index c46bec7..72e581a 100644
+--- a/src/screens.css
++++ b/src/screens.css
+@@ -16,13 +16,19 @@
+     position: fixed;
+     inset: 0;
+     height: 100dvh;
+-    /* vanilla's menu background (since 1.20.5): what is behind blurred (Menu Background Blur 5), under its in-world
+-       tint (inworld_menu_background.png, black at 64/255) — not a flat 75 % black */
+-    background: rgba(0, 0, 0, 0.25);
+-    backdrop-filter: blur(5px);
++    /* vanilla's menu background (since 1.20.5): what is behind — the world, or the panorama — blurred by Menu Background
++       Blur (--menu-blur, titleScreen.ts), under its tint (menu_background.png and inworld_menu_background.png, both
++       black at 64/255) — not a flat 75 % black */
++    background: rgba(0, 0, 0, 0.251);
++    backdrop-filter: blur(var(--menu-blur, 5px));
+     z-index: 12;
+ }
+ 
++/* (in the interface's root, scaled by the GUI scale: the blur's radius over that scale, the window's pixels as the game's) */
++#ui-root .backdrop {
++    backdrop-filter: blur(calc(var(--menu-blur, 5px) / var(--guiScale, 1)));
++}
++
+ .fullscreen {
+     position: fixed;
+     inset: 0;
+diff --git a/src/styles.css b/src/styles.css
+index c8e8eb8..e4f1fce 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -132,18 +132,21 @@ body {
+   z-index: unset !important;
+ }
+ 
++/* (Orthros) the game's menu background since 1.20.5 in place of the dirt: what is behind — the panorama — blurred by
++   Menu Background Blur (--menu-blur, titleScreen.ts; in the interface's scaled root, over its scale), under
++   menu_background.png (black at 64/255) */
+ .dirt-bg {
+   position: absolute;
+   top: 0;
+   left: 0;
+-  background: url('mc-assets/dist/other-textures/latest/gui/options_background.png'), rgba(0, 0, 0, 0.7);
+-  background-size: 16px;
+-  background-repeat: repeat;
+   width: 100%;
+   height: 100%;
+-  transform-origin: top left;
+-  transform: scale(2);
+-  background-blend-mode: overlay;
++  background: rgba(0, 0, 0, 0.251);
++  backdrop-filter: blur(var(--menu-blur, 5px));
++}
++
++#ui-root .dirt-bg {
++  backdrop-filter: blur(calc(var(--menu-blur, 5px) / var(--guiScale, 1)));
+ }
+ 
+ /* todo move from here */
+diff --git a/src/titleScreen.ts b/src/titleScreen.ts
+new file mode 100644
+index 0000000..f31bb5b
+--- /dev/null
++++ b/src/titleScreen.ts
+@@ -0,0 +1,126 @@
++// (Orthros) The game's title screen and menu backgrounds (Minecraft 26.x: TitleScreen, SplashManager, SplashRenderer,
++// Screen.renderBlurredBackground and renderMenuBackground, the Menu Background Blur option):
++// - the splash: a line of the game's texts/splashes.txt (put in the release as vanilla-assets/minecraft/texts/splashes.txt
++//   at its install, from the game's client jar: no request to another site), picked by the game's rules — Merry X-mas! on
++//   24 December, Happy new year! on 1 January, OOoooOOOoooo! Spooky! on 31 October, else a random line, or one time in
++//   the list's length "<NAME> IS YOU" —, kept while the title screen is the same one (its sub-screens come back to it) and
++//   picked again after a world, as the game makes a new title screen then;
++// - the logo's edition, the game's textures/gui/title/edition.png (JAVA EDITION; vanilla-assets/ the same way), in place
++//   of the client's own WEB EDITION — which a release without it keeps —, not shown until one is known;
++// - the blur of every menu's background: the game blurs what is behind (the panorama, or the world) by Menu Background
++//   Blur r (0-10, 5 by default; 0: none), three horizontal and vertical box blurs of 2r + 1 window pixels — about a
++//   Gaussian of standard deviation √(r(r + 1)) pixels —, given to the CSS (styles.css .dirt-bg, screens.css .backdrop) as
++//   --menu-blur in CSS pixels (window pixels over the device pixel ratio);
++// - the panorama's downloads held while a connection starts (its screens hide the menu): what the join needs first.
++import { proxy, subscribe } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import { activeModalStack, miscUiState } from './globalState'
++import { options } from './optionsStorage'
++
++// ---------------------------------------------------------------- the splash
++/** Java's String.hashCode, which the game's list is filtered with. */
++const javaHash = (text: string) => {
++  let h = 0
++  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0
++  return h
++}
++
++/** The game's list from its file: each line trimmed, the one line it never shows left out (its hash, 125780783). */
++export const parseSplashes = (text: string) => text.split(/\r\n|\r|\n/).map(l => l.trim()).filter((l, i, all) => javaHash(l) !== 125_780_783 && !(i === all.length - 1 && l === ''))
++
++/** The game's pick (SplashManager.getSplash): the day's own splash, else a line — one time in the list's length the player's name. */
++export const pickSplash = (lines: readonly string[], name: string | undefined, now = new Date(), random = Math.random): string | undefined => {
++  const month = now.getMonth() + 1, day = now.getDate()
++  if (month === 12 && day === 24) return 'Merry X-mas!'
++  if (month === 1 && day === 1) return 'Happy new year!'
++  if (month === 10 && day === 31) return 'OOoooOOOoooo! Spooky!'
++  if (!lines.length) return undefined
++  const nextInt = () => Math.floor(random() * lines.length)
++  if (name && nextInt() === 42) return `${name.toUpperCase()} IS YOU`
++  return lines[nextInt()]
++}
++
++let splashes: Promise<string[]> | undefined
++/** The game's splash list of this release (none: no splash, as the game without its file). */
++const loadSplashes = async () => {
++  splashes ??= fetch(new URL('vanilla-assets/minecraft/texts/splashes.txt', document.baseURI))
++    .then(async r => (r.ok ? parseSplashes(await r.text()) : []))
++    .catch(() => [])
++  return splashes
++}
++
++// (read at once: the title screen has its splash when it shows, as the game reads its list while it loads)
++void loadSplashes()
++
++let currentSplash: string | undefined
++/** The title screen's splash: the one it has, else picked now (a promise only the first time, the list not yet read). */
++export const titleSplash = async (): Promise<string | undefined> => {
++  currentSplash ??= pickSplash(await loadSplashes(), options.localUsername)
++  return currentSplash
++}
++// (a world left: the game opens a new title screen, with a new splash)
++subscribeKey(miscUiState, 'gameLoaded', loaded => {
++  if (loaded) currentSplash = undefined
++})
++
++// ---------------------------------------------------------------- the logo's edition
++/** The game's edition image once loaded (url), or settled without it: the client's own then. */
++export const titleEdition = proxy({ url: undefined as string | undefined, settled: false })
++{
++  const url = new URL('vanilla-assets/minecraft/textures/gui/title/edition.png', document.baseURI).href
++  const image = new Image()
++  image.onload = () => {
++    titleEdition.url = url
++    titleEdition.settled = true
++  }
++  image.onerror = () => {
++    titleEdition.settled = true
++  }
++  image.src = url
++}
++
++// ---------------------------------------------------------------- Quit Game
++/** The Orthros page's quit (play.js): back to its game list; none when the client's page is opened alone. */
++export const quitGameHost = (): (() => void) | undefined => {
++  try {
++    const quit = window.parent === window ? undefined : (window.parent as any).orthrosQuit
++    return typeof quit === 'function' ? quit : undefined
++  } catch {
++    return undefined
++  }
++}
++
++// ---------------------------------------------------------------- the menus' blur
++const setMenuBlur = () => {
++  const r = Math.max(0, Math.min(10, Math.round(Number(options.menuBackgroundBlurriness) || 0)))
++  const sigma = r >= 1 ? Math.sqrt(r * (r + 1)) / (window.devicePixelRatio || 1) : 0
++  document.documentElement.style.setProperty('--menu-blur', `${sigma.toFixed(3)}px`)
++}
++setMenuBlur()
++subscribeKey(options, 'menuBackgroundBlurriness', setMenuBlur)
++// (a page zoom changes the device pixel ratio)
++window.addEventListener('resize', setMenuBlur)
++
++// ---------------------------------------------------------------- the panorama held while connecting
++// (held at the start of a connection; taken up again once its status screen, shown since, is gone without a world: a
++// failed join back to the menus. A world started disposes of the panorama: the next menus make a new one)
++const menuPanorama = () => (globalThis as any).appViewer?.backend?.getMenuBackground?.()?.classic as { stopLoading (): void, resumeLoading (): void } | undefined
++let held: 'connecting' | 'status' | null = null
++const holdPanorama = () => {
++  held = 'connecting'
++  menuPanorama()?.stopLoading()
++}
++window.addEventListener('connect', holdPanorama)
++window.addEventListener('singleplayer', holdPanorama)
++subscribe(activeModalStack, () => {
++  const status = activeModalStack.some(m => m.reactType === 'app-status')
++  if (held === 'connecting' && status) {
++    held = 'status'
++  } else if (held === 'status' && !status && !miscUiState.gameLoaded) {
++    held = null
++    menuPanorama()?.resumeLoading()
++  }
++})
++subscribeKey(miscUiState, 'gameLoaded', loaded => {
++  if (loaded) held = null
++})

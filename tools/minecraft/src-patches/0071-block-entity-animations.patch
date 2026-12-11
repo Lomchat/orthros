@@ -1,0 +1,3549 @@
+diff --git a/patches/mc-assets.patch b/patches/mc-assets.patch
+index 0e3796e..704c506 100644
+--- a/patches/mc-assets.patch
++++ b/patches/mc-assets.patch
+@@ -1,3 +1,32 @@
++diff --git a/dist/blockStatesModels.json b/dist/blockStatesModels.json
++index b8fc49bfd5d3b5cdc489182c3179648d14ef98fc..f5100f21e27a4ad88d9b283802238061b3855340 100644
++--- a/dist/blockStatesModels.json
+++++ b/dist/blockStatesModels.json
++@@ -59755,19 +59755,19 @@
++             "ender_chest": {
++                 "variants": {
++                     "facing=north": {
++-                        "model": "block/chest/ender",
++-                        "y": 180
+++                        "model": "block/chest/ender"
++                     },
++                     "facing=east": {
++                         "model": "block/chest/ender",
++-                        "y": 270
+++                        "y": 90
++                     },
++                     "facing=south": {
++-                        "model": "block/chest/ender"
+++                        "model": "block/chest/ender",
+++                        "y": 180
++                     },
++                     "facing=west": {
++                         "model": "block/chest/ender",
++-                        "y": 90
+++                        "y": 270
++                     }
++                 }
++             },
+ diff --git a/dist/itemDefinitions.js b/dist/itemDefinitions.js
+ index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15deac5fd2 100644
+ --- a/dist/itemDefinitions.js
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 235e72d..541c7cd 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -3184,7 +3184,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20c8aeeaca 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d5ae5736b7a584ea2a503915ca557a5a435d2ab5 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -3195,6 +3195,15 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20
+  import { WorldViewWorker } from '../worldView'
+  import { bindAbortableEmitterListener, bindAbortableListener } from './bindAbortableListener'
+  import { generateSpiralMatrix } from './spiral'
++@@ -56,7 +55,7 @@ import {
++   skyLightEnabledFromRendererState
++ } from '../lighting/owner/clientLightOwner'
++ import { shouldDispatchCoveringRemesh, validateMeshResultVersions } from '../lighting/versioning/clientLightVersions'
++-import type { FeedChunkPacketPayload } from '../worldView/types'
+++import type { BlockActionData, BlockBreakProgressData, FeedChunkPacketPayload } from '../worldView/types'
++ import { versionToNumber } from './utils'
++ import { parseColumn } from './columnSectionStates'
++ 
+ @@ -71,7 +70,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+    worldReadyResolvers = Promise.withResolvers<void>()
+    worldReadyPromise = this.worldReadyResolvers.promise
+@@ -3259,7 +3268,57 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20
+      this.logWorkerWork('# mcData sent')
+    }
+  
+-@@ -1532,14 +1536,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1358,6 +1362,15 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++ 
++   lightUpdate(chunkX: number, chunkZ: number) {}
++ 
+++  /** (Orthros) a block event of the game (worldView `blockAction`) */
+++  blockAction?(data: BlockActionData): void
+++  /** (Orthros) another player's breaking progress (worldView `blockBreakProgress`) */
+++  blockBreakProgress?(data: BlockBreakProgressData): void
+++  /** (Orthros) the beacons' beams (worldView `beaconBeams`) */
+++  beaconBeams?(beams: Array<{ x: number; y: number; z: number; sections: Array<{ color: number; height: number }> }>): void
+++  /** (Orthros) a block changed (after the meshers were told) */
+++  blockStateChanged?(pos: { x: number; y: number; z: number }, stateId: number | undefined): void
+++
++   connect(worldView: WorldViewWorker) {
++     const worldEmitter = worldView
++     const signal = this.abortController.signal
++@@ -1450,6 +1463,33 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++       'blockUpdate',
++       ({ pos, stateId }) => {
++         this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
+++        this.blockStateChanged?.(pos, stateId)
+++      },
+++      signal
+++    )
+++
+++    // (Orthros) the game's block events (chests, shulker boxes, bells…) and the other players' breaking progress
+++    bindAbortableListener(
+++      worldEmitter,
+++      'blockAction',
+++      data => {
+++        this.blockAction?.(data)
+++      },
+++      signal
+++    )
+++    bindAbortableListener(
+++      worldEmitter,
+++      'blockBreakProgress',
+++      data => {
+++        this.blockBreakProgress?.(data)
+++      },
+++      signal
+++    )
+++    bindAbortableListener(
+++      worldEmitter,
+++      'beaconBeams',
+++      beams => {
+++        this.beaconBeams?.(beams)
++       },
++       signal
++     )
++@@ -1532,14 +1572,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.timeUpdated?.(timeOfDay)
+  
+          this.timeOfTheDay = timeOfDay
+@@ -3274,7 +3333,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20
+        },
+        signal
+      )
+-@@ -1570,6 +1566,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1570,6 +1602,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        },
+        signal
+      )
+@@ -3291,7 +3350,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20
+    }
+  
+    setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
+-@@ -1889,6 +1895,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1889,6 +1931,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    /** Dispatch dirty message to worker without throttle (original logic) */
+    private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
+@@ -3900,10 +3959,10 @@ index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd
+    })
+  })
+ diff --git a/src/mesher-legacy/mesher.ts b/src/mesher-legacy/mesher.ts
+-index 2a210e9512a36193182beacc55192b368dd338ee..63146f2223c4fdd7e0b4a9bed80d20d4f87def1b 100644
++index 2a210e9512a36193182beacc55192b368dd338ee..ede2f698aced53a45095cebe96d3c766e091c314 100644
+ --- a/src/mesher-legacy/mesher.ts
+ +++ b/src/mesher-legacy/mesher.ts
+-@@ -1,6 +1,7 @@
++@@ -1,9 +1,11 @@
+  //@ts-nocheck
+  import { Vec3 } from 'vec3'
+ -import { World } from '../mesher-shared/world'
+@@ -3912,7 +3971,11 @@ index 2a210e9512a36193182beacc55192b368dd338ee..63146f2223c4fdd7e0b4a9bed80d20d4
+  import { getSectionGeometry, setBlockStatesData as setMesherData } from '../mesher-shared/models'
+  import { BlockStateModelInfo } from '../mesher-shared/shared'
+  import { handleGetHeightmap, EMPTY_COLUMN_HEIGHTMAP_SENTINEL } from '../mesher-shared/computeHeightmap'
+-@@ -86,6 +87,12 @@ const handleMessage = data => {
+++import { animatedPartsTransferables } from '../mesher-shared/blockEntityParts'
++ 
++ globalThis.structuredClone ??= value => JSON.parse(JSON.stringify(value))
++ 
++@@ -86,6 +88,12 @@ const handleMessage = data => {
+      globalVar.loadedData = data.mcData
+    }
+  
+@@ -3925,6 +3988,21 @@ index 2a210e9512a36193182beacc55192b368dd338ee..63146f2223c4fdd7e0b4a9bed80d20d4
+    if (data.config) {
+      if (data.type === 'mesherData' && world) {
+        // reset models
++@@ -213,7 +221,13 @@ setInterval(() => {
++     if (chunk?.getSection(new Vec3(x, y, z))) {
++       const start = performance.now()
++       const geometry = getSectionGeometry(x, y, z, world)
++-      const transferable = [geometry.positions?.buffer, geometry.normals?.buffer, geometry.colors?.buffer, geometry.uvs?.buffer].filter(Boolean)
+++      const transferable = [
+++        geometry.positions?.buffer,
+++        geometry.normals?.buffer,
+++        geometry.colors?.buffer,
+++        geometry.uvs?.buffer,
+++        ...animatedPartsTransferables(geometry.animatedParts)
+++      ].filter(Boolean)
++       //@ts-expect-error
++       postMessage({ type: 'geometry', key, geometry, workerIndex }, transferable)
++       processTime = performance.now() - start
+ diff --git a/src/mesher-shared/biomeColorTable.ts b/src/mesher-shared/biomeColorTable.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..07fc726432d552fe0aeb77a56cb85362155cbb08
+@@ -4472,7 +4550,7 @@ index 0000000000000000000000000000000000000000..fc2ae9a57038e7592c6203491367fae1
+ +  return gl
+ +}
+ diff --git a/src/mesher-shared/blockEntityMetadata.ts b/src/mesher-shared/blockEntityMetadata.ts
+-index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..aea3c88b00306a68ece8c81dd0ae14b7314be553 100644
++index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d70b8a64fd6f3f1bf800a61e008f74ec4ff6400d 100644
+ --- a/src/mesher-shared/blockEntityMetadata.ts
+ +++ b/src/mesher-shared/blockEntityMetadata.ts
+ @@ -5,6 +5,9 @@ export interface SignMeta {
+@@ -4485,7 +4563,85 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..aea3c88b00306a68ece8c81dd0ae14b7
+  }
+  export interface HeadMeta {
+    isWall: boolean
+-@@ -54,10 +57,13 @@ export function collectBlockEntityMetadata(
++@@ -18,12 +21,37 @@ export interface BannerMeta {
++   skyLightNorm: number
++ }
++ 
+++/**
+++ * (Orthros) a block entity drawn over its block by three/blockEntityOverlays.ts: the enchanting table's and lectern's
+++ * book, the end portal's and gateway's starfield, the campfire's and shelf's items
+++ */
+++export interface OverlayMeta {
+++  name: string
+++  props: Record<string, any>
+++  blockLightNorm: number
+++  skyLightNorm: number
+++  /** the end gateway's faces drawn (bits by Direction 3D data value: down, up, north, south, west, east) */
+++  faces?: number
+++}
+++
++ export interface BlockEntityMetadataTarget {
++   signs: Record<string, SignMeta>
++   heads: Record<string, HeadMeta>
++   banners: Record<string, BannerMeta>
+++  overlays?: Record<string, OverlayMeta>
++ }
++ 
+++const OVERLAY_BLOCKS = new Set(['enchanting_table', 'lectern', 'end_portal', 'end_gateway', 'campfire', 'soul_campfire'])
+++// Direction 3D data value order, as the faces bits
+++const FACE_OFFSETS = [
+++  [0, -1, 0],
+++  [0, 1, 0],
+++  [0, 0, -1],
+++  [0, 0, 1],
+++  [-1, 0, 0],
+++  [1, 0, 0]
+++]
+++
++ export interface BlockEntityMetadataOptions {
++   disableBlockEntityTextures?: boolean
++ }
++@@ -32,6 +60,18 @@ type BlockLike = { name: string; getProperties(): any }
++ 
++ type LightSampler = {
++   getChannelLightNorm(pos: Vec3): { block: number; sky: number }
+++  getBlock?(pos: Vec3): { name: string; transparent?: boolean; boundingBox?: string } | null | undefined
+++}
+++
+++/** (Orthros) Block.shouldRenderFace for an end gateway: a face against a full opaque block is not drawn */
+++const gatewayFaces = (x: number, y: number, z: number, world?: LightSampler) => {
+++  let faces = 0
+++  for (const [i, [dx, dy, dz]] of FACE_OFFSETS.entries()) {
+++    const neighbor = world?.getBlock?.(new Vec3(x + dx!, y + dy!, z + dz!))
+++    const hides = !!neighbor && neighbor.name !== 'end_gateway' && neighbor.boundingBox === 'block' && !neighbor.transparent
+++    if (!hides) faces |= 1 << i
+++  }
+++  return faces
++ }
++ 
++ export function collectBlockEntityMetadata(
++@@ -43,6 +83,20 @@ export function collectBlockEntityMetadata(
++   options: BlockEntityMetadataOptions,
++   world?: LightSampler
++ ): void {
+++  if (target.overlays && (OVERLAY_BLOCKS.has(block.name) || block.name.endsWith('_shelf')) && !options.disableBlockEntityTextures) {
+++    const props: any = block.getProperties()
+++    if (block.name !== 'lectern' || props.has_book === true || props.has_book === 'true') {
+++      const light = world?.getChannelLightNorm(new Vec3(x, y, z)) ?? { block: 0, sky: 1 }
+++      target.overlays[`${x},${y},${z}`] = {
+++        name: block.name,
+++        props,
+++        blockLightNorm: light.block,
+++        skyLightNorm: light.sky,
+++        ...(block.name === 'end_gateway' ? { faces: gatewayFaces(x, y, z, world) } : {})
+++      }
+++    }
+++    return
+++  }
++   if ((block.name.includes('_sign') || block.name === 'sign') && !options.disableBlockEntityTextures) {
++     const key = `${x},${y},${z}`
++     const props: any = block.getProperties()
++@@ -54,10 +108,13 @@ export function collectBlockEntityMetadata(
+      }
+      const isWall = block.name.endsWith('wall_sign') || block.name.endsWith('wall_hanging_sign')
+      const isHanging = block.name.endsWith('hanging_sign')
+@@ -4500,6 +4656,229 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..aea3c88b00306a68ece8c81dd0ae14b7
+      }
+    } else if (block.name === 'player_head' || block.name === 'player_wall_head') {
+      const key = `${x},${y},${z}`
++diff --git a/src/mesher-shared/blockEntityParts.ts b/src/mesher-shared/blockEntityParts.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..3edfe69e8111dc4a9319144ae40bee9fcd5a9536
++--- /dev/null
+++++ b/src/mesher-shared/blockEntityParts.ts
++@@ -0,0 +1,204 @@
+++//@ts-nocheck
+++// Orthros: the moving parts of animated block entities, as the game draws them (its ChestRenderer, ShulkerBoxRenderer,
+++// BellRenderer and DecoratedPotRenderer): a chest's lid and latch, a shulker box's lid, a bell's body and a decorated pot
+++// (it wobbles when hit) leave the section's static mesh for its
+++// "animated parts", one small mesh per section that three/blockEntityAnimations.ts moves (it turns a part's vertices about
+++// the pivot written here). Both meshers (mesher-shared/models.ts, wasm-mesher/bridge/render-from-wasm.ts) build them from
+++// the same block models as the rest of the block, so a closed chest looks exactly as before; only the static parts stay in
+++// the section mesh.
+++import { matmul3, vecadd3 } from './modelsGeometryCommon'
+++
+++export type AnimatedPartKind = 'chest' | 'shulker' | 'bell' | 'pot'
+++
+++/** One block's moving part in the section's animated parts geometry */
+++export interface AnimatedPartEntry {
+++  /** the block's position, "x,y,z" */
+++  key: string
+++  kind: AnimatedPartKind
+++  /** its first vertex and vertex count in the animated parts geometry */
+++  start: number
+++  count: number
+++  /** the pivot, in the geometry's space (relative to the section's centre) */
+++  pivot: [number, number, number]
+++  /**
+++   * chest: the hinge, the axis about which a positive angle lifts the lid's front; shulker box: the way it faces (its lid
+++   * rises along it and turns about it); bell: unused (it swings about the world's axes, as the game's); pot: its own x axis
+++   * (its z axis: x × up)
+++   */
+++  axis: [number, number, number]
+++}
+++
+++export interface AnimatedPartsGeometry {
+++  positions: Float32Array
+++  normals: Float32Array
+++  colors: Float32Array
+++  skyLights: Float32Array
+++  blockLights: Float32Array
+++  uvs: Float32Array
+++  indices: Uint32Array | Uint16Array
+++  entries: AnimatedPartEntry[]
+++}
+++
+++export interface AnimatedPartsBucket {
+++  positions: number[]
+++  normals: number[]
+++  colors: number[]
+++  skyLights: number[]
+++  blockLights: number[]
+++  uvs: number[]
+++  indices: number[]
+++  indicesCount: number
+++  entries: AnimatedPartEntry[]
+++}
+++
+++export const newAnimatedPartsBucket = (): AnimatedPartsBucket => ({
+++  positions: [],
+++  normals: [],
+++  colors: [],
+++  skyLights: [],
+++  blockLights: [],
+++  uvs: [],
+++  indices: [],
+++  indicesCount: 0,
+++  entries: []
+++})
+++
+++/** the block entities whose parts move: every chest (trapped, ender, the copper ones), every shulker box, the bell, the decorated pot */
+++export const animatedPartKind = (blockName: string): AnimatedPartKind | undefined => {
+++  if (blockName === 'chest' || blockName === 'trapped_chest' || blockName === 'ender_chest' || blockName.endsWith('copper_chest')) return 'chest'
+++  if (blockName === 'shulker_box' || blockName.endsWith('_shulker_box')) return 'shulker'
+++  if (blockName === 'bell') return 'bell'
+++  if (blockName === 'decorated_pot') return 'pot'
+++  return undefined
+++}
+++
+++type Element = { from: number[]; to: number[]; name?: string; rotation?: unknown }
+++type ModelLike = { elements?: Element[]; x?: number; y?: number; z?: number }
+++
+++/** What moves in a model, read from its elements (the game's own models: ChestModel, ShulkerBoxModel, BellModel) */
+++interface ModelParts {
+++  moving: Set<Element>
+++  /** in the model's space (1/16 of a block) */
+++  pivot: [number, number, number]
+++  axis: [number, number, number]
+++}
+++
+++const partsByModel = new WeakMap<object, ModelParts | null>()
+++
+++const chestParts = (elements: Element[]): ModelParts | null => {
+++  // the bottom stands on the floor; the lid sits on it (from y 9 or 10 to 14), the latch hangs on the lid's front
+++  const lid = elements.find(e => e.from[1] >= 8 && e.to[1] >= 13)
+++  if (!lid) return null
+++  const latch = elements.find(e => e !== lid && e.from[1] > 0 && e.to[1] < lid.to[1])
+++  // the front: the side where the latch lies outside of the lid
+++  let axisIndex = -1
+++  let sign = 0
+++  for (const i of [0, 2]) {
+++    if (!latch) break
+++    if (latch.to[i] <= lid.from[i]) {
+++      axisIndex = i
+++      sign = -1
+++    } else if (latch.from[i] >= lid.to[i]) {
+++      axisIndex = i
+++      sign = 1
+++    }
+++  }
+++  if (axisIndex < 0) return null
+++  const front: [number, number, number] = [0, 0, 0]
+++  front[axisIndex] = sign
+++  // the hinge: the lid's back bottom edge (ChestModel: the lid's pivot, offset (0, 9, 1)); a positive angle about
+++  // front × up lifts the front
+++  const pivot: [number, number, number] = [8, lid.from[1], 8]
+++  pivot[axisIndex] = sign < 0 ? lid.to[axisIndex] : lid.from[axisIndex]
+++  const axis: [number, number, number] = [-front[2], 0, front[0]]
+++  const moving = new Set(elements.filter(e => e === lid || e === latch))
+++  return { moving, pivot, axis }
+++}
+++
+++const shulkerParts = (elements: Element[]): ModelParts | null => {
+++  // the base from the floor up to 8, the lid above it
+++  const moving = new Set(elements.filter(e => e.from[1] > 0))
+++  if (moving.size === 0 || moving.size === elements.length) return null
+++  return { moving, pivot: [8, 8, 8], axis: [0, 1, 0] }
+++}
+++
+++const bellParts = (elements: Element[]): ModelParts | null => {
+++  // the body (BellModel: bell_body and bell_base, inside 4..12 × 4..13 × 4..12), swinging about (8, 12, 8)
+++  const moving = new Set(elements.filter(e => e.from[0] >= 4 && e.from[1] >= 4 && e.from[2] >= 4 && e.to[0] <= 12 && e.to[1] <= 13 && e.to[2] <= 12))
+++  if (moving.size === 0) return null
+++  return { moving, pivot: [8, 12, 8], axis: [0, 0, 0] }
+++}
+++
+++// (DecoratedPotRenderer: the whole pot, turned about (8, 0, 8))
+++const potParts = (elements: Element[]): ModelParts | null => (elements.length ? { moving: new Set(elements), pivot: [8, 0, 8], axis: [1, 0, 0] } : null)
+++
+++const modelParts = (kind: AnimatedPartKind, model: ModelLike): ModelParts | null => {
+++  let parts = partsByModel.get(model)
+++  if (parts !== undefined) return parts
+++  const elements = (model.elements ?? []).filter(e => !e.rotation)
+++  const byKind = { chest: chestParts, shulker: shulkerParts, bell: bellParts, pot: potParts }
+++  parts = elements.length === (model.elements ?? []).length ? byKind[kind](elements) : null
+++  partsByModel.set(model, parts)
+++  return parts
+++}
+++
+++/**
+++ * One block's animated parts while its models are meshed: `moving(model, element)` says whether an element goes to the
+++ * animated parts bucket (the first one opens the block's entry, its pivot and axis taken through the model's rotation as
+++ * the vertices are), `end()` closes the entry once all the block's elements are meshed.
+++ */
+++export class AnimatedPartsBlock {
+++  private entry: AnimatedPartEntry | undefined
+++  constructor(
+++    private readonly bucket: AnimatedPartsBucket,
+++    private readonly kind: AnimatedPartKind,
+++    private readonly x: number,
+++    private readonly y: number,
+++    private readonly z: number
+++  ) {}
+++
+++  moving(model: ModelLike, element: Element, globalMatrix: any, globalShift: any): boolean {
+++    const parts = modelParts(this.kind, model)
+++    if (!parts?.moving.has(element)) return false
+++    if (!this.entry) {
+++      const pivot = vecadd3(matmul3(globalMatrix, parts.pivot), globalShift).map(v => v / 16)
+++      const axis = matmul3(globalMatrix, parts.axis).map(v => Math.round(v))
+++      this.entry = {
+++        key: `${this.x},${this.y},${this.z}`,
+++        kind: this.kind,
+++        start: this.bucket.positions.length / 3,
+++        count: 0,
+++        pivot: [pivot[0] + (this.x & 15) - 8, pivot[1] + (this.y & 15) - 8, pivot[2] + (this.z & 15) - 8],
+++        axis: [axis[0], axis[1], axis[2]]
+++      }
+++    }
+++    return true
+++  }
+++
+++  end(): void {
+++    const { entry } = this
+++    if (!entry) return
+++    entry.count = this.bucket.positions.length / 3 - entry.start
+++    if (entry.count > 0) this.bucket.entries.push(entry)
+++    this.entry = undefined
+++  }
+++}
+++
+++/** the bucket as the geometry sent to the main thread (undefined when the section has none) */
+++export const finishAnimatedParts = (bucket: AnimatedPartsBucket): AnimatedPartsGeometry | undefined => {
+++  if (bucket.entries.length === 0) return undefined
+++  const vertexCount = bucket.positions.length / 3
+++  return {
+++    positions: new Float32Array(bucket.positions),
+++    normals: new Float32Array(bucket.normals),
+++    colors: new Float32Array(bucket.colors),
+++    skyLights: new Float32Array(bucket.skyLights),
+++    blockLights: new Float32Array(bucket.blockLights),
+++    uvs: new Float32Array(bucket.uvs),
+++    indices: vertexCount > 65535 ? new Uint32Array(bucket.indices) : new Uint16Array(bucket.indices),
+++    entries: bucket.entries
+++  }
+++}
+++
+++export const animatedPartsTransferables = (parts: AnimatedPartsGeometry | undefined): ArrayBuffer[] =>
+++  parts ? [parts.positions.buffer, parts.normals.buffer, parts.colors.buffer, parts.skyLights.buffer, parts.blockLights.buffer, parts.uvs.buffer, parts.indices.buffer] : []
++diff --git a/src/mesher-shared/exportedGeometryTypes.ts b/src/mesher-shared/exportedGeometryTypes.ts
++index 1c9bea97b5c079bddf4e4932f3ced590300740cb..82e4468da420406b649231881df297718b39121d 100644
++--- a/src/mesher-shared/exportedGeometryTypes.ts
+++++ b/src/mesher-shared/exportedGeometryTypes.ts
++@@ -30,6 +30,8 @@ export interface ExportedSection {
++     formatVersion: typeof SHADER_CUBES_FORMAT_VERSION
++   }
++   visibilitySet?: number
+++  /** (Orthros) the moving parts of chests, shulker boxes and bells (mesher-shared/blockEntityParts.ts) */
+++  animatedParts?: import('./blockEntityParts').AnimatedPartsGeometry
++ }
++ 
++ export interface ExportedWorldGeometry {
+ diff --git a/src/mesher-shared/faceOcclusion.ts b/src/mesher-shared/faceOcclusion.ts
+ index f4389c87da07b183c5f03594827de0bf3773154c..d8ffc162d3c4ae37054b0a3d1032d87cb00f92d6 100644
+ --- a/src/mesher-shared/faceOcclusion.ts
+@@ -4890,19 +5269,20 @@ index 0000000000000000000000000000000000000000..729e758fc6be95cf2e72bba23ab869d6
+ +  }
+ +}
+ diff --git a/src/mesher-shared/models.ts b/src/mesher-shared/models.ts
+-index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f95866876 100644
++index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..3abccbcc4b053317bea04418d25340b876308538 100644
+ --- a/src/mesher-shared/models.ts
+ +++ b/src/mesher-shared/models.ts
+-@@ -25,6 +25,8 @@ import { faceIsCulled, roundCardinalDir } from './faceOcclusion'
++@@ -25,6 +25,9 @@ import { faceIsCulled, roundCardinalDir } from './faceOcclusion'
+  import { foliageSwayBase, foliageSwayLevel, isFoliageBlockName, tagFoliageUv } from './foliageSway'
+  import { getOccludingBlockMeta } from './occludingBlocks'
+  import { packVisibilitySet, VisGraph } from './visGraph'
+ +import { BiomeTintCache } from './blockColors'
+ +import { renderLiquid } from './liquidGeometry'
+++import { AnimatedPartsBlock, animatedPartKind, finishAnimatedParts, newAnimatedPartsBucket } from './blockEntityParts'
+  
+  export { preflatBlockCalculation, resolveBlockPropertiesForMeshing } from './blockPropertiesForMeshing'
+  
+-@@ -34,7 +36,6 @@ const tsLog = ENABLE_TS_LOGS ? console.log : () => {}
++@@ -34,7 +37,6 @@ const tsLog = ENABLE_TS_LOGS ? console.log : () => {}
+  
+  let blockProvider: WorldBlockProvider
+  
+@@ -4910,7 +5290,7 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+  let needTiles = false
+  let semiTransparentBlocks: string[] = []
+  
+-@@ -70,55 +71,10 @@ export function isSemiTransparentBlockName(name: string): boolean {
++@@ -70,55 +72,10 @@ export function isSemiTransparentBlockName(name: string): boolean {
+    return semiTransparentBlocks.includes(name)
+  }
+  
+@@ -4966,7 +5346,7 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+  const isCube = (block: Block) => {
+    if (!block || block.transparent) return false
+    if (block.isCube) return true
+-@@ -131,149 +87,20 @@ const isCube = (block: Block) => {
++@@ -131,149 +88,20 @@ const isCube = (block: Block) => {
+    )
+  }
+  
+@@ -5027,18 +5407,7 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+ -      tiles[`${cursor.x},${cursor.y},${cursor.z}`] ??= {
+ -        block: 'water',
+ -        faces: []
+-+/** The biome colours of the section being meshed (getSectionGeometry). */
+-+let sectionTints: BiomeTintCache
+-+const WHITE_TINT = [1, 1, 1] as const
+-+
+-+/** The water or lava at `pos` (mesher-shared/liquidGeometry.ts), its faces recorded as tiles when asked. */
+-+function renderLiquidAt(world: World, pos: Vec3, water: boolean, bucket: MesherGeometryBucket, attr: MesherGeometryOutput) {
+-+  const onFace = needTiles
+-+    ? (face: string, neighbor: Vec3) => {
+-+        const tiles = attr.tiles as Tiles
+-+        tiles[`${pos.x},${pos.y},${pos.z}`] ??= { block: water ? 'water' : 'lava', faces: [] }
+-+        tiles[`${pos.x},${pos.y},${pos.z}`].faces.push({ face, neighbor: `${neighbor.x},${neighbor.y},${neighbor.z}`, side: 0, textureIndex: 0 })
+-       }
++-      }
+ -      tiles[`${cursor.x},${cursor.y},${cursor.z}`].faces.push({
+ -        face,
+ -        neighbor: `${neighborPos.x},${neighborPos.y},${neighborPos.z}`,
+@@ -5115,7 +5484,18 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+ -        bucket.colors.push(bucket.colors[src]!, bucket.colors[src + 1]!, bucket.colors[src + 2]!)
+ -        bucket.skyLights.push(bucket.skyLights[baseIndex + v]!)
+ -        bucket.blockLights.push(bucket.blockLights[baseIndex + v]!)
+--      }
+++/** The biome colours of the section being meshed (getSectionGeometry). */
+++let sectionTints: BiomeTintCache
+++const WHITE_TINT = [1, 1, 1] as const
+++
+++/** The water or lava at `pos` (mesher-shared/liquidGeometry.ts), its faces recorded as tiles when asked. */
+++function renderLiquidAt(world: World, pos: Vec3, water: boolean, bucket: MesherGeometryBucket, attr: MesherGeometryOutput) {
+++  const onFace = needTiles
+++    ? (face: string, neighbor: Vec3) => {
+++        const tiles = attr.tiles as Tiles
+++        tiles[`${pos.x},${pos.y},${pos.z}`] ??= { block: water ? 'water' : 'lava', faces: [] }
+++        tiles[`${pos.x},${pos.y},${pos.z}`].faces.push({ face, neighbor: `${neighbor.x},${neighbor.y},${neighbor.z}`, side: 0, textureIndex: 0 })
++       }
+ -      bucket.indices[bucket.indicesCount++] = dupBase
+ -      bucket.indices[bucket.indicesCount++] = dupBase + 2
+ -      bucket.indices[bucket.indicesCount++] = dupBase + 1
+@@ -5129,7 +5509,7 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+  }
+  
+  let needSectionRecomputeOnChange = false
+-@@ -330,20 +157,9 @@ function renderElement(
++@@ -330,20 +158,9 @@ function renderElement(
+  
+      tsLog(`[TS]   Base index: ${ndx}`)
+  
+@@ -5153,15 +5533,28 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+  
+      // UV rotation
+      let r = eFace.rotation || 0
+-@@ -554,6 +370,7 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++@@ -526,6 +343,7 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++     heads: {},
++     signs: {},
++     banners: {},
+++    overlays: {},
++     // isFull: true,
++     hadErrors: false,
++     blocksCount: 0
++@@ -552,8 +370,12 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++     indicesCount: 0
++   }
+  
+++  // (Orthros: the moving parts of chests, shulker boxes and bells — mesher-shared/blockEntityParts.ts)
+++  const partsBucket = newAnimatedPartsBucket()
+++
+    const { occludingLookup } = getOccludingBlockMeta(world.config.version)
+    const visGraph = new VisGraph()
+ +  sectionTints = new BiomeTintCache(world)
+  
+    const cursor = new Vec3(0, 0, 0)
+    for (cursor.y = sy; cursor.y < sy + readHeight; cursor.y++) {
+-@@ -589,11 +406,11 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++@@ -589,11 +411,11 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
+            const pos = cursor.clone()
+            // eslint-disable-next-line @typescript-eslint/no-loop-func
+            delayedRender.push(() => {
+@@ -5175,6 +5568,57 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..eb8e6f63b81a636095bbd623680c1b9f
+            attr.blocksCount++
+          }
+          if (block.name !== 'water' && block.name !== 'lava' && !INVISIBLE_BLOCKS.has(block.name)) {
++@@ -605,6 +427,8 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++           models ??= unknownBlockModel
++ 
++           const firstForceVar = world.config.debugModelVariant?.[0]
+++          const partKind = needTiles ? undefined : animatedPartKind(block.name)
+++          const partsBlock = partKind ? new AnimatedPartsBlock(partsBucket, partKind, cursor.x, cursor.y, cursor.z) : undefined
++           let part = 0
++           for (const modelVars of models ?? []) {
++             const pos = cursor.clone()
++@@ -633,7 +457,9 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++ 
++             for (const element of model.elements ?? []) {
++               const ao = model.ao ?? block.boundingBox !== 'empty'
++-              if (block.transparent && isSemiTransparentBlockName(block.name)) {
+++              if (partsBlock?.moving(model, element, globalMatrix, globalShift)) {
+++                renderElement(world, cursor, element, ao, partsBucket, attr, globalMatrix, globalShift, block, biome)
+++              } else if (block.transparent && isSemiTransparentBlockName(block.name)) {
++                 const pos = cursor.clone()
++                 delayedRender.push(() => {
++                   renderElement(world, pos, element, ao, blendBucket, attr, globalMatrix, globalShift, block, biome)
++@@ -644,6 +470,7 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++               }
++             }
++           }
+++          partsBlock?.end()
++           if (part > 0) attr.blocksCount++
++         }
++       }
++@@ -699,6 +526,7 @@ export function getSectionGeometry(sx: number, sy: number, sz: number, world: Wo
++   }
++ 
++   attr.visibilitySet = packVisibilitySet(visGraph.resolve())
+++  attr.animatedParts = finishAnimatedParts(partsBucket)
++ 
++   return attr
++ }
++diff --git a/src/mesher-shared/shared.ts b/src/mesher-shared/shared.ts
++index 1477a45829fc8d576d094399cc08588715192693..13ee7a582ab95093945c406175427a7a18b30b45 100644
++--- a/src/mesher-shared/shared.ts
+++++ b/src/mesher-shared/shared.ts
++@@ -83,6 +83,10 @@ export type MesherGeometryOutput = {
++   }
++   /** Packed VisibilitySet (36 bits) for section occlusion / smart cull. */
++   visibilitySet?: number
+++  /** (Orthros) the moving parts of chests, shulker boxes and bells (mesher-shared/blockEntityParts.ts) */
+++  animatedParts?: import('./blockEntityParts').AnimatedPartsGeometry
+++  /** (Orthros) the block entities drawn over their block (three/blockEntityOverlays.ts) */
+++  overlays?: Record<string, import('./blockEntityMetadata').OverlayMeta>
++ }
++ 
++ export type MeshGeometryMode = 'owner' | 'legacyBootstrap'
+ diff --git a/src/mesher-shared/world.ts b/src/mesher-shared/world.ts
+ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e9655818d282d02 100644
+ --- a/src/mesher-shared/world.ts
+@@ -5221,7 +5665,7 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e965581
+      //@ts-expect-error
+      block.biome = this.biomeCache[column.getBiome(locInChunk)] ?? this.biomeCache[1] ?? this.biomeCache[0]
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..bc279f9a18f3607894b70237e7e4337ebbd0f4e6 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..d6b9e10a6a363cbb6c66549a9e2b916397249501 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -5243,7 +5687,16 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..bc279f9a18f3607894b70237e7e4337e
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -57,7 +62,45 @@ export const getInitialPlayerState = () =>
++@@ -40,6 +45,8 @@ export const getInitialPlayerState = () =>
++           stage: number
++           face?: number
++           mergedShape: BlockShape | undefined
+++          /** (Orthros) the block, for its model: the crack is drawn on it (three/world/breakingCracks.ts) */
+++          block?: { name: string; properties: Record<string, string | number | boolean> }
++         }
++       | undefined,
++     movementState: 'NOT_MOVING' as MovementState,
++@@ -57,7 +64,45 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+@@ -5289,7 +5742,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..bc279f9a18f3607894b70237e7e4337e
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+-@@ -67,10 +110,19 @@ export const getInitialPlayerState = () =>
++@@ -67,10 +112,19 @@ export const getInitialPlayerState = () =>
+      fovMultiplier: 1,
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+@@ -5309,7 +5762,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..bc279f9a18f3607894b70237e7e4337e
+  export const getPlayerStateUtils = (reactive: PlayerStateReactive) => ({
+    isSpectator() {
+      return reactive.gameMode === 'spectator'
+-@@ -96,8 +148,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++@@ -96,8 +150,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+@@ -6492,13 +6945,1097 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..ad9ce9f1bcf522de64e32d5585b82a9f
+ +    back.position.set(0, 1, 2 / 3 / 16 - PATTERN_DEPTH_GAP)
+ +    group.add(back)
+ +  }
+-+  group.add(front)
+-   group.bannerTexture = texture
+-   group.bannerMaterial = material
+--  group.position.set(position.x + 0.5, position.y + heightOffset, position.z + 0.5)
+-+  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
+-   return group
+- }
+++  group.add(front)
++   group.bannerTexture = texture
++   group.bannerMaterial = material
++-  group.position.set(position.x + 0.5, position.y + heightOffset, position.z + 0.5)
+++  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
++   return group
++ }
++diff --git a/src/three/blockEntityAnimations.ts b/src/three/blockEntityAnimations.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..fabcd5c9af83aee2be693bceb64096a3419e118f
++--- /dev/null
+++++ b/src/three/blockEntityAnimations.ts
++@@ -0,0 +1,320 @@
+++//@ts-nocheck
+++// Orthros: animated block entities, as the game animates them from its block events (ClientboundBlockEventPacket, the
+++// app's 'blockAction' WorldView event):
+++// - chests (trapped, ender, copper): ChestLidController — openness ±0.1 a tick toward open while the event's count is
+++//   above 0; ChestRenderer draws the lid turned by (1 - (1 - openness)³) × 90° about its back edge;
+++// - shulker boxes: ShulkerBoxBlockEntity — progress ±0.1 a tick (event count 1 opens, 0 closes); the lid rises half a block
+++//   along its facing and turns 270° about it (ShulkerBoxModel);
+++// - bells: BellBlockEntity — a ring (event 1, the side struck) swings it 50 ticks, sin(t / π) / (4 + t / 3) about the axis
+++//   of that side (BellModel);
+++// - decorated pots: DecoratedPotBlockEntity — a hit (event 1, the wobble style) tilts it for 7 ticks or twists it for 10
+++//   (DecoratedPotRenderer).
+++// The moving parts are meshed apart from the section (mesher-shared/blockEntityParts.ts: one small mesh per section,
+++// three/chunkMeshManager.ts): a part is moved by writing its vertices turned about its pivot, only while it moves.
+++import * as THREE from 'three'
+++import type { AnimatedPartEntry, AnimatedPartsGeometry } from '../mesher-shared/blockEntityParts'
+++
+++const TICK_MS = 50
+++const BELL_DURATION = 50
+++
+++type ChestState = { kind: 'chest'; shouldBeOpen: boolean; openness: number; oOpenness: number }
+++type ShulkerState = { kind: 'shulker'; status: 'closed' | 'opening' | 'opened' | 'closing'; progress: number; progressOld: number }
+++type BellState = { kind: 'bell'; shaking: boolean; ticks: number; direction: number }
+++type PotState = { kind: 'pot'; style: number; ticks: number }
+++type PartState = ChestState | ShulkerState | BellState | PotState
+++
+++/** DecoratedPotBlockEntity.WobbleStyle durations: POSITIVE, NEGATIVE */
+++const WOBBLE_DURATIONS = [7, 10]
+++
+++interface SectionParts {
+++  mesh: THREE.Mesh
+++  /** the vertices as meshed (the rest pose) */
+++  basePositions: Float32Array
+++  baseNormals: Float32Array
+++}
+++
+++interface PartRef {
+++  section: SectionParts
+++  entry: AnimatedPartEntry
+++  /** the pose its vertices have now (NaN: to be written) */
+++  applied: number
+++}
+++
+++/** The pose of a part: a turn about `axis` through the pivot (then a second about `axis2`), then a shift along `lift` */
+++interface Pose {
+++  /** a number identifying the pose (0: at rest) */
+++  key: number
+++  angle: number
+++  axis: [number, number, number]
+++  lift: number
+++  /** applied first (DecoratedPotRenderer: X then Z, Z on the vertices first) */
+++  angle2?: number
+++  axis2?: [number, number, number]
+++}
+++
+++const REST: Pose = { key: 0, angle: 0, axis: [0, 1, 0], lift: 0 }
+++const lerp = (t: number, a: number, b: number) => a + (b - a) * t
+++
+++/** BellModel: the side struck (Direction 3D data value) → the axis and sign of the swing */
+++const BELL_SWING: Record<number, { axis: [number, number, number]; sign: number }> = {
+++  2: { axis: [1, 0, 0], sign: -1 }, // north
+++  3: { axis: [1, 0, 0], sign: 1 }, // south
+++  4: { axis: [0, 0, 1], sign: 1 }, // west
+++  5: { axis: [0, 0, 1], sign: -1 } // east
+++}
+++
+++export const partKindOfBlock = (blockName: string | undefined) => {
+++  if (!blockName) return undefined
+++  if (blockName === 'chest' || blockName === 'trapped_chest' || blockName === 'ender_chest' || blockName.endsWith('copper_chest')) return 'chest'
+++  if (blockName === 'shulker_box' || blockName.endsWith('_shulker_box')) return 'shulker'
+++  if (blockName === 'bell') return 'bell'
+++  if (blockName === 'decorated_pot') return 'pot'
+++  return undefined
+++}
+++
+++export class BlockEntityAnimations {
+++  private readonly sections = new Map<string, SectionParts & { keys: string[] }>()
+++  private readonly parts = new Map<string, PartRef>()
+++  private readonly states = new Map<string, PartState>()
+++  private lastTick = -1
+++  private readonly rotation = new THREE.Matrix3()
+++  private readonly v = new THREE.Vector3()
+++  private readonly axis = new THREE.Vector3()
+++  /** changes when a parts mesh comes or goes or a part moves (the sun shadows draw their map again) */
+++  version = 0
+++
+++  /** a section's animated parts mesh (chunkMeshManager), its parts registered by their block's position */
+++  addSection(sectionKey: string, mesh: THREE.Mesh, geometry: AnimatedPartsGeometry): void {
+++    this.removeSection(sectionKey)
+++    this.version++
+++    const section = {
+++      mesh,
+++      basePositions: geometry.positions.slice(),
+++      baseNormals: geometry.normals.slice(),
+++      keys: geometry.entries.map(entry => entry.key)
+++    }
+++    this.sections.set(sectionKey, section)
+++    for (const entry of geometry.entries) {
+++      // (a part moving or open: its pose written on the next frame)
+++      this.parts.set(entry.key, { section, entry, applied: this.states.has(entry.key) ? Number.NaN : 0 })
+++    }
+++  }
+++
+++  removeSection(sectionKey: string): void {
+++    const section = this.sections.get(sectionKey)
+++    if (!section) return
+++    this.sections.delete(sectionKey)
+++    this.version++
+++    for (const key of section.keys) {
+++      if (this.parts.get(key)?.section === section) this.parts.delete(key)
+++    }
+++  }
+++
+++  /**
+++   * A block event (the app's 'blockAction'): `type` and `data` as the game's triggerEvent(b0, b1) receives them. Only the
+++   * block entities drawn here are handled (a chest's, ender chest's and shulker box's type 1 = how many have it open, a
+++   * bell's type 1 = the side struck); the others (pistons, note blocks, end gateways…) are left to their own handlers.
+++   */
+++  blockEvent(key: string, blockName: string, type: number, data: number): void {
+++    const kind = partKindOfBlock(blockName)
+++    if (!kind || type !== 1) return
+++    const state = this.states.get(key)
+++    if (kind === 'chest') {
+++      const chest = state?.kind === 'chest' ? state : { kind: 'chest', shouldBeOpen: false, openness: 0, oOpenness: 0 }
+++      chest.shouldBeOpen = data > 0
+++      this.states.set(key, chest)
+++    } else if (kind === 'shulker') {
+++      const shulker = state?.kind === 'shulker' ? state : { kind: 'shulker', status: 'closed', progress: 0, progressOld: 0 }
+++      if (data === 0) shulker.status = 'closing'
+++      if (data === 1) shulker.status = 'opening'
+++      this.states.set(key, shulker)
+++    } else if (kind === 'bell') {
+++      // (BellBlockEntity.triggerEvent: the swing starts again)
+++      this.states.set(key, { kind: 'bell', shaking: true, ticks: 0, direction: data })
+++    } else if (kind === 'pot' && data >= 0 && data < WOBBLE_DURATIONS.length) {
+++      this.states.set(key, { kind: 'pot', style: data, ticks: 0 })
+++    }
+++  }
+++
+++  /** the block at `key` is now `blockName`: a block entity gone (another block, broken) forgets its animation */
+++  blockChanged(key: string, blockName: string | undefined): void {
+++    const state = this.states.get(key)
+++    if (state && partKindOfBlock(blockName) !== state.kind) this.states.delete(key)
+++  }
+++
+++  /** a new world or dimension: every block entity is new */
+++  clear(): void {
+++    this.states.clear()
+++    for (const ref of this.parts.values()) ref.applied = Number.NaN
+++  }
+++
+++  dispose(): void {
+++    this.states.clear()
+++    this.parts.clear()
+++    this.sections.clear()
+++  }
+++
+++  get animatingCount(): number {
+++    return this.states.size
+++  }
+++
+++  /** the sections' parts meshes, by section key (the sun shadows' casters) */
+++  sectionMeshes(): Iterable<[string, THREE.Mesh]> {
+++    return [...this.sections].map(([key, section]) => [key, section.mesh])
+++  }
+++
+++  /** every frame: the game ticks (20 a second) and the parts' poses at this frame's partial tick */
+++  update(nowMs: number): void {
+++    const tick = Math.floor(nowMs / TICK_MS)
+++    if (this.lastTick < 0 || tick - this.lastTick > 20) this.lastTick = tick - 1
+++    while (this.lastTick < tick) {
+++      this.lastTick++
+++      this.tick()
+++    }
+++    const partialTick = (nowMs - tick * TICK_MS) / TICK_MS
+++
+++    for (const [key, state] of this.states) {
+++      const ref = this.parts.get(key)
+++      const pose = this.pose(state, ref?.entry, partialTick)
+++      if (ref && ref.applied !== pose.key) {
+++        this.apply(ref, pose)
+++        ref.applied = pose.key
+++      }
+++      // at rest for good: nothing more to draw
+++      if (pose.key === 0 && this.atRest(state)) this.states.delete(key)
+++    }
+++    // parts whose state is gone, still drawn moved (a world switch, a block changed)
+++    for (const ref of this.parts.values()) {
+++      if (ref.applied !== 0 && !this.states.has(ref.entry.key)) {
+++        this.apply(ref, REST)
+++        ref.applied = 0
+++      }
+++    }
+++  }
+++
+++  private tick(): void {
+++    for (const state of this.states.values()) {
+++      if (state.kind === 'chest') {
+++        // ChestLidController.tickLid
+++        state.oOpenness = state.openness
+++        if (!state.shouldBeOpen && state.openness > 0) state.openness = Math.max(state.openness - 0.1, 0)
+++        else if (state.shouldBeOpen && state.openness < 1) state.openness = Math.min(state.openness + 0.1, 1)
+++      } else if (state.kind === 'shulker') {
+++        // ShulkerBoxBlockEntity.updateAnimation
+++        state.progressOld = state.progress
+++        if (state.status === 'closed') state.progress = 0
+++        else if (state.status === 'opening') {
+++          state.progress += 0.1
+++          if (state.progress >= 1) {
+++            state.status = 'opened'
+++            state.progress = 1
+++          }
+++        } else if (state.status === 'closing') {
+++          state.progress -= 0.1
+++          if (state.progress <= 0) {
+++            state.status = 'closed'
+++            state.progress = 0
+++          }
+++        } else state.progress = 1
+++      } else if (state.kind === 'pot') {
+++        state.ticks++
+++      } else if (state.shaking) {
+++        // BellBlockEntity.tick
+++        state.ticks++
+++        if (state.ticks >= BELL_DURATION) {
+++          state.shaking = false
+++          state.ticks = 0
+++        }
+++      }
+++    }
+++  }
+++
+++  private atRest(state: PartState): boolean {
+++    if (state.kind === 'chest') return !state.shouldBeOpen && state.openness === 0 && state.oOpenness === 0
+++    if (state.kind === 'shulker') return state.status === 'closed' && state.progressOld === 0
+++    if (state.kind === 'pot') return state.ticks > WOBBLE_DURATIONS[state.style]!
+++    return !state.shaking
+++  }
+++
+++  private pose(state: PartState, entry: AnimatedPartEntry | undefined, partialTick: number): Pose {
+++    if (state.kind === 'chest') {
+++      // ChestRenderer: 1 - (1 - openness)³, ChestModel: the lid and latch turned by it × 90°
+++      const open = 1 - lerp(partialTick, state.oOpenness, state.openness)
+++      const eased = 1 - open * open * open
+++      if (eased <= 0 || !entry) return REST
+++      return { key: eased, angle: (eased * Math.PI) / 2, axis: entry.axis, lift: 0 }
+++    }
+++    if (state.kind === 'shulker') {
+++      // ShulkerBoxModel: the lid up by progress × 8 pixels, turned by progress × 270° (about the facing, the game's way)
+++      const progress = lerp(partialTick, state.progressOld, state.progress)
+++      if (progress <= 0 || !entry) return REST
+++      return { key: progress, angle: (-progress * 3 * Math.PI) / 2, axis: entry.axis, lift: progress * 0.5 }
+++    }
+++    if (state.kind === 'pot') {
+++      // DecoratedPotRenderer: about (0.5, 0, 0.5) of its facing's frame
+++      const progress = (state.ticks + partialTick) / WOBBLE_DURATIONS[state.style]!
+++      if (progress < 0 || progress > 1 || !entry) return REST
+++      const x = entry.axis
+++      const z: [number, number, number] = [-x[2], 0, x[0]]
+++      if (state.style === 0) {
+++        const t = progress * Math.PI * 2
+++        const tiltX = -1.5 * (Math.cos(t) + 0.5) * Math.sin(t / 2)
+++        return { key: progress + 1, angle: tiltX / 64, axis: x, angle2: Math.sin(t) / 64, axis2: z, lift: 0 }
+++      }
+++      const turn = Math.sin(-progress * 3 * Math.PI) * 0.125 * (1 - progress)
+++      return { key: progress + 3, angle: turn, axis: [0, 1, 0], lift: 0 }
+++    }
+++    if (!state.shaking) return REST
+++    const swing = BELL_SWING[state.direction]
+++    if (!swing) return REST
+++    const t = state.ticks + partialTick
+++    const angle = swing.sign * (Math.sin(t / Math.PI) / (4 + t / 3))
+++    if (angle === 0) return REST
+++    return { key: angle + state.direction * 10, angle, axis: swing.axis, lift: 0 }
+++  }
+++
+++  /** the part's vertices turned about its pivot (and lifted along its axis) */
+++  private apply(ref: PartRef, pose: Pose): void {
+++    const { section, entry } = ref
+++    const positionAttribute = section.mesh.geometry.getAttribute('position') as THREE.BufferAttribute
+++    const normalAttribute = section.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute
+++    if (!positionAttribute) return
+++    const positions = positionAttribute.array as Float32Array
+++    const normals = normalAttribute?.array as Float32Array | undefined
+++    const { basePositions, baseNormals } = section
+++    const from = entry.start * 3
+++    const to = (entry.start + entry.count) * 3
+++    if (pose.key === 0) {
+++      positions.set(basePositions.subarray(from, to), from)
+++      normals?.set(baseNormals.subarray(from, to), from)
+++    } else {
+++      this.axis.set(pose.axis[0], pose.axis[1], pose.axis[2]).normalize()
+++      const m = new THREE.Matrix4().makeRotationAxis(this.axis, pose.angle)
+++      if (pose.axis2 && pose.angle2) m.multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...pose.axis2).normalize(), pose.angle2))
+++      this.rotation.setFromMatrix4(m)
+++      const [px, py, pz] = entry.pivot
+++      const lx = this.axis.x * pose.lift
+++      const ly = this.axis.y * pose.lift
+++      const lz = this.axis.z * pose.lift
+++      for (let i = from; i < to; i += 3) {
+++        this.v.set(basePositions[i]! - px, basePositions[i + 1]! - py, basePositions[i + 2]! - pz).applyMatrix3(this.rotation)
+++        positions[i] = this.v.x + px + lx
+++        positions[i + 1] = this.v.y + py + ly
+++        positions[i + 2] = this.v.z + pz + lz
+++        if (normals) {
+++          this.v.set(baseNormals[i]!, baseNormals[i + 1]!, baseNormals[i + 2]!).applyMatrix3(this.rotation)
+++          normals[i] = this.v.x
+++          normals[i + 1] = this.v.y
+++          normals[i + 2] = this.v.z
+++        }
+++      }
+++    }
+++    positionAttribute.addUpdateRange(from, to - from)
+++    positionAttribute.needsUpdate = true
+++    this.version++
+++    if (normalAttribute) {
+++      normalAttribute.addUpdateRange(from, to - from)
+++      normalAttribute.needsUpdate = true
+++    }
+++  }
+++}
++diff --git a/src/three/blockEntityOverlays.ts b/src/three/blockEntityOverlays.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..9d6b4aea5a39ef79c24143adc2b3aa42c7bfe37f
++--- /dev/null
+++++ b/src/three/blockEntityOverlays.ts
++@@ -0,0 +1,752 @@
+++//@ts-nocheck
+++// Orthros: the block entities the game draws over their block (its BlockEntityRenderers), from the game's own code:
+++// - the enchanting table's book (EnchantTableRenderer, EnchantingTableBlockEntity.bookAnimationTick): it floats, turns
+++//   toward the nearest player within 3 blocks and opens, its pages flipping; without one it closes and turns slowly;
+++// - the lectern's book, open (LecternRenderer);
+++// - the end portal's and end gateway's starfield (TheEndPortalRenderer, TheEndGatewayRenderer: the rendertype_end_portal
+++//   shader, 15 and 16 layers of end_portal.png over end_sky.png projected on the screen);
+++// - the campfire's items (CampfireRenderer: up to 4, lying flat, one per side) and the shelf's (ShelfRenderer: 3 in a row,
+++//   a quarter of their size, standing or set on the bottom);
+++// - the beacon's beam (BeaconRenderer: each section of its colour, the inner beam turning, the outer glow translucent,
+++//   the texture scrolling, wider far away), its sections given by the app (the game's BeaconBlockEntity.tick reads the
+++//   blocks above and the pyramid below: the app has the world — WorldView 'beaconBeams').
+++// The overlays come with their section's mesh (mesher-shared/blockEntityMetadata.ts `overlays`, chunkMeshManager.ts); one
+++// already drawn is kept when its section is meshed again and nothing it shows changed. Textures are the release's own
+++// (textures/entity/…, mc-assets' copies of the game's, compared with the 26.3 client jar) and end_sky.png bundled.
+++import * as THREE from 'three'
+++import * as nbt from 'prismarine-nbt'
+++import endSkyPng from 'mc-assets/dist/other-textures/latest/environment/end_sky.png'
+++import { VanillaModel, VANILLA_MODELS } from './entity/vanillaModel'
+++import { loadTexture } from './threeJsUtils'
+++import { VANILLA_FOG_FRAGMENT_GLSL, VANILLA_FOG_VERTEX_GLSL } from './shaders/vanillaFogGlsl'
+++import type { OverlayMeta } from '../mesher-shared/blockEntityMetadata'
+++import type { BlockEntityLightRegistry } from '../lib/blockEntityLightRegistry'
+++import type { WorldRendererThree } from './worldRendererThree'
+++
+++const TICK_MS = 50
+++const PI = Math.PI
+++const TAU = Math.PI * 2
+++
+++// ---------------------------------------------------------------- the book (BookModel)
+++
+++/** EnchantingTableBlockEntity's book state */
+++interface BookState {
+++  time: number
+++  flip: number
+++  oFlip: number
+++  flipT: number
+++  flipA: number
+++  open: number
+++  oOpen: number
+++  rot: number
+++  oRot: number
+++  tRot: number
+++}
+++
+++const newBookState = (): BookState => ({ time: 0, flip: 0, oFlip: 0, flipT: 0, flipA: 0, open: 0, oOpen: 0, rot: 0, oRot: 0, tRot: 0 })
+++const wrapAngle = (a: number) => {
+++  while (a >= PI) a -= TAU
+++  while (a < -PI) a += TAU
+++  return a
+++}
+++const randomInt = (n: number) => Math.floor(Math.random() * n)
+++
+++/** EnchantingTableBlockEntity.bookAnimationTick; `player`: the nearest player within 3 blocks of the table's centre */
+++const tickBook = (book: BookState, player: { x: number; z: number } | undefined, cx: number, cz: number) => {
+++  book.oOpen = book.open
+++  book.oRot = book.rot
+++  if (player) {
+++    book.tRot = Math.atan2(player.z - cz, player.x - cx)
+++    book.open += 0.1
+++    if (book.open < 0.5 || randomInt(40) === 0) {
+++      const old = book.flipT
+++      do book.flipT += randomInt(4) - randomInt(4)
+++      while (old === book.flipT)
+++    }
+++  } else {
+++    book.tRot += 0.02
+++    book.open -= 0.1
+++  }
+++  book.rot = wrapAngle(book.rot)
+++  book.tRot = wrapAngle(book.tRot)
+++  book.rot += wrapAngle(book.tRot - book.rot) * 0.4
+++  book.open = Math.min(Math.max(book.open, 0), 1)
+++  book.time++
+++  book.oFlip = book.flip
+++  const diff = Math.min(Math.max((book.flipT - book.flip) * 0.4, -0.2), 0.2)
+++  book.flipA += (diff - book.flipA) * 0.9
+++  book.flip += book.flipA
+++}
+++
+++const frac = (x: number) => x - Math.floor(x)
+++
+++/** BookModel.setupAnim with BookModel.State.forAnimation(time, flip1, flip2, open) */
+++const poseBook = (model: VanillaModel, time: number, flip1: number, flip2: number, open: number) => {
+++  const openness = (Math.sin(time * 0.02) * 0.1 + 1.25) * open
+++  model.resetPose()
+++  model.setRotation('left_lid', 0, PI + openness, 0)
+++  model.setRotation('right_lid', 0, -openness, 0)
+++  model.setRotation('left_pages', 0, openness, 0)
+++  model.setRotation('right_pages', 0, -openness, 0)
+++  model.setRotation('flip_page1', 0, openness - openness * 2 * flip1, 0)
+++  model.setRotation('flip_page2', 0, openness - openness * 2 * flip2, 0)
+++  const shift = Math.sin(openness)
+++  for (const part of ['left_pages', 'right_pages', 'flip_page1', 'flip_page2']) model.addPosition(part, shift, 0, 0)
+++  model.applyPose()
+++}
+++
+++// Direction.toYRot of each horizontal direction, by name; getClockWise
+++const Y_ROT = { south: 0, west: 90, north: 180, east: 270 }
+++const CLOCKWISE = { north: 'east', east: 'south', south: 'west', west: 'north' }
+++
+++// ---------------------------------------------------------------- the end portal's starfield (rendertype_end_portal)
+++
+++const END_PORTAL_VERTEX = /* glsl */ `
+++out vec4 texProj0;
+++#ifdef USE_FOG
+++out float vFogDepth;
+++out vec2 vFogDistances;
+++${VANILLA_FOG_VERTEX_GLSL}
+++#endif
+++void main() {
+++    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+++    gl_Position = projectionMatrix * mvPosition;
+++    // projection_from_position
+++    vec4 projection = gl_Position * 0.5;
+++    projection.xy = vec2(projection.x + projection.w, projection.y + projection.w);
+++    projection.zw = gl_Position.zw;
+++    texProj0 = projection;
+++#ifdef USE_FOG
+++    vFogDepth = -mvPosition.z;
+++    vFogDistances = vanillaFogDistances(mvPosition.xyz);
+++#endif
+++}
+++`
+++
+++const END_PORTAL_FRAGMENT = /* glsl */ `
+++uniform sampler2D Sampler0;
+++uniform sampler2D Sampler1;
+++uniform float GameTime;
+++uniform int PortalLayers;
+++in vec4 texProj0;
+++#ifdef USE_FOG
+++uniform vec3 fogColor;
+++uniform float fogNear;
+++uniform float fogFar;
+++uniform vec4 fogDistances;
+++in float vFogDepth;
+++in vec2 vFogDistances;
+++${VANILLA_FOG_FRAGMENT_GLSL}
+++#endif
+++out vec4 FragColor;
+++
+++const vec3 COLORS[16] = vec3[16](
+++    vec3(0.022087, 0.098399, 0.110818),
+++    vec3(0.011892, 0.095924, 0.089485),
+++    vec3(0.027636, 0.101689, 0.100326),
+++    vec3(0.046564, 0.109883, 0.114838),
+++    vec3(0.064901, 0.117696, 0.097189),
+++    vec3(0.063761, 0.086895, 0.123646),
+++    vec3(0.084817, 0.111994, 0.166380),
+++    vec3(0.097489, 0.154120, 0.091064),
+++    vec3(0.106152, 0.131144, 0.195191),
+++    vec3(0.097721, 0.110188, 0.187229),
+++    vec3(0.133516, 0.138278, 0.148582),
+++    vec3(0.070006, 0.243332, 0.235792),
+++    vec3(0.196766, 0.142899, 0.214696),
+++    vec3(0.047281, 0.315338, 0.321970),
+++    vec3(0.204675, 0.390010, 0.302066),
+++    vec3(0.080955, 0.314821, 0.661491)
+++);
+++
+++const mat4 SCALE_TRANSLATE = mat4(
+++    0.5, 0.0, 0.0, 0.25,
+++    0.0, 0.5, 0.0, 0.25,
+++    0.0, 0.0, 1.0, 0.0,
+++    0.0, 0.0, 0.0, 1.0
+++);
+++
+++mat2 mat2_rotate_z(float angle) {
+++    return mat2(
+++        cos(angle), -sin(angle),
+++        sin(angle), cos(angle)
+++    );
+++}
+++
+++mat4 end_portal_layer(float layer) {
+++    mat4 translate = mat4(
+++        1.0, 0.0, 0.0, 17.0 / layer,
+++        0.0, 1.0, 0.0, (2.0 + layer / 1.5) * (GameTime * 1.5),
+++        0.0, 0.0, 1.0, 0.0,
+++        0.0, 0.0, 0.0, 1.0
+++    );
+++    mat2 rotate = mat2_rotate_z(radians((layer * layer * 4321.0 + layer * 9.0) * 2.0));
+++    mat2 scale = mat2((4.5 - layer / 4.0) * 2.0);
+++    return mat4(scale * rotate) * translate * SCALE_TRANSLATE;
+++}
+++
+++void main() {
+++    vec3 color = textureProj(Sampler0, texProj0).rgb * COLORS[0];
+++    for (int i = 0; i < 16; i++) {
+++        if (i >= PortalLayers) break;
+++        color += textureProj(Sampler1, texProj0 * end_portal_layer(float(i + 1))).rgb * COLORS[i];
+++    }
+++    FragColor = vec4(color, 1.0);
+++#ifdef USE_FOG
+++    FragColor.rgb = mix(FragColor.rgb, fogColor, vanillaFogValue(vFogDistances, vFogDepth));
+++#endif
+++}
+++`
+++
+++/** the faces of a unit cube, by Direction 3D data value (down, up, north, south, west, east): 4 corners each */
+++const CUBE_FACES = [
+++  [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
+++  [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]],
+++  [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]],
+++  [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+++  [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]],
+++  [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]
+++]
+++
+++const cubeFacesGeometry = (faces: number, y0: number, y1: number) => {
+++  const positions: number[] = []
+++  const indices: number[] = []
+++  for (const [i, corners] of CUBE_FACES.entries()) {
+++    if (!(faces & (1 << i))) continue
+++    const first = positions.length / 3
+++    for (const [x, y, z] of corners) positions.push(x!, y ? y1 : y0, z!)
+++    indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
+++  }
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+++  geometry.setIndex(indices)
+++  return geometry
+++}
+++
+++// ---------------------------------------------------------------- the beacon's beam (BeaconRenderer)
+++
+++export type BeaconBeam = { x: number; y: number; z: number; sections: Array<{ color: number; height: number }> }
+++
+++/** BeaconRenderer.MAX_RENDER_Y: the last section drawn this high */
+++const MAX_RENDER_Y = 2048
+++
+++const beamQuads = (positions: number[], uvs: number[], colors: number[], indices: number[], y0: number, y1: number, corners: number[][], v1: number, v2: number, color: number[]) => {
+++  // renderPart: wn→en, es→ws, en→es, ws→wn
+++  const [wn, en, ws, es] = corners
+++  for (const [a, b] of [[wn, en], [es, ws], [en, es], [ws, wn]]) {
+++    const first = positions.length / 3
+++    positions.push(a[0], y1, a[1], a[0], y0, a[1], b[0], y0, b[1], b[0], y1, b[1])
+++    uvs.push(1, v1, 1, v2, 0, v2, 0, v1)
+++    for (let i = 0; i < 4; i++) colors.push(color[0], color[1], color[2])
+++    indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
+++  }
+++}
+++
+++const argbToRgb = (color: number) => [((color >> 16) & 0xff) / 255, ((color >> 8) & 0xff) / 255, (color & 0xff) / 255]
+++
+++// ---------------------------------------------------------------- the overlays
+++
+++interface Overlay {
+++  key: string
+++  signature: string
+++  object: THREE.Object3D
+++  /** its materials lit by its block's light */
+++  litMaterials: THREE.Material[]
+++  update?: (partialTick: number) => void
+++  dispose: () => void
+++  sectionKey?: string
+++}
+++
+++export class BlockEntityOverlays {
+++  private readonly overlays = new Map<string, Overlay>()
+++  private readonly sections = new Map<string, Set<string>>()
+++  private readonly books = new Map<string, BookState>()
+++  /** overlays whose section went: kept until the frame ends, for its section meshed again */
+++  private readonly orphans = new Set<string>()
+++  private lightRegistry: BlockEntityLightRegistry | undefined
+++  /** an overlay already failed to be made (said once) */
+++  private createFailed = false
+++  private lastTick = -1
+++  private endPortalMaterials: Record<'portal' | 'gateway', THREE.ShaderMaterial> | undefined
+++  private beamTexture: THREE.Texture | undefined
+++  private readonly beams = new Map<string, { group: THREE.Group; data: string; scale: number; beam: BeaconBeam }>()
+++  private readonly beamMaterials: THREE.MeshBasicMaterial[] = []
+++
+++  constructor(private readonly worldRenderer: WorldRendererThree) {}
+++
+++  /** a section's overlays (chunkMeshManager, after its mesh): kept when unchanged, else made */
+++  addSection(sectionKey: string, container: THREE.Group, metas: Record<string, OverlayMeta>, lightRegistry: BlockEntityLightRegistry): void {
+++    this.lightRegistry = lightRegistry
+++    const keys = new Set<string>()
+++    for (const [key, meta] of Object.entries(metas)) {
+++      const entity = this.worldRenderer.blockEntities?.[key]
+++      const signature = this.signature(meta, entity)
+++      let overlay = this.overlays.get(key)
+++      if (overlay && overlay.signature !== signature) {
+++        this.drop(overlay)
+++        this.overlays.delete(key)
+++        overlay = undefined
+++      }
+++      if (!overlay) {
+++        // (one overlay that fails is left out: the section's others are still recorded, and dropped with it)
+++        try {
+++          overlay = this.create(key, meta, entity)
+++        } catch (error) {
+++          if (!this.createFailed) console.warn('block entity overlay', meta.name, error)
+++          this.createFailed = true
+++        }
+++        if (!overlay) continue
+++        overlay.signature = signature
+++        this.overlays.set(key, overlay)
+++      }
+++      this.orphans.delete(key)
+++      overlay.sectionKey = sectionKey
+++      container.add(overlay.object)
+++      keys.add(key)
+++    }
+++    this.sections.set(sectionKey, keys)
+++  }
+++
+++  removeSection(sectionKey: string): void {
+++    const keys = this.sections.get(sectionKey)
+++    if (!keys) return
+++    this.sections.delete(sectionKey)
+++    for (const key of keys) {
+++      const overlay = this.overlays.get(key)
+++      if (overlay?.sectionKey !== sectionKey) continue
+++      overlay.object.removeFromParent()
+++      this.orphans.add(key)
+++    }
+++  }
+++
+++  /** the app's beacons and their beams' sections (WorldView 'beaconBeams': the whole list, each time it changes) */
+++  setBeams(beams: BeaconBeam[]): void {
+++    const seen = new Set<string>()
+++    for (const beam of beams) {
+++      const key = `${beam.x},${beam.y},${beam.z}`
+++      seen.add(key)
+++      const data = JSON.stringify(beam.sections)
+++      const current = this.beams.get(key)
+++      if (current?.data === data) continue
+++      if (current) this.dropBeam(key)
+++      const group = new THREE.Group()
+++      group.name = 'beacon-beam'
+++      this.worldRenderer.sceneOrigin.addAndTrack(group)
+++      group.position.set(beam.x, beam.y, beam.z)
+++      this.beams.set(key, { group, data, scale: 0, beam })
+++    }
+++    for (const key of [...this.beams.keys()]) if (!seen.has(key)) this.dropBeam(key)
+++  }
+++
+++  clear(): void {
+++    for (const overlay of this.overlays.values()) this.drop(overlay)
+++    this.overlays.clear()
+++    this.sections.clear()
+++    this.orphans.clear()
+++    this.books.clear()
+++    this.setBeams([])
+++  }
+++
+++  dispose(): void {
+++    this.clear()
+++    for (const material of Object.values(this.endPortalMaterials ?? {})) material.dispose()
+++    this.endPortalMaterials = undefined
+++    for (const material of this.beamMaterials) material.dispose()
+++    this.beamMaterials.length = 0
+++    this.beamTexture = undefined
+++  }
+++
+++  /** every frame: the game's ticks (20 a second), then what moves at this frame's partial tick */
+++  update(nowMs: number): void {
+++    for (const key of this.orphans) {
+++      const overlay = this.overlays.get(key)
+++      if (overlay && !overlay.object.parent) {
+++        this.drop(overlay)
+++        this.overlays.delete(key)
+++      }
+++    }
+++    this.orphans.clear()
+++    const tick = Math.floor(nowMs / TICK_MS)
+++    if (this.lastTick < 0 || tick - this.lastTick > 20) this.lastTick = tick - 1
+++    const ticks = tick - this.lastTick
+++    this.lastTick = tick
+++    const partialTick = (nowMs - tick * TICK_MS) / TICK_MS
+++    if (this.books.size > 0) {
+++      const players = this.players()
+++      for (let i = 0; i < ticks; i++) {
+++        for (const [key, book] of this.books) {
+++          if (!this.overlays.has(key)) {
+++            this.books.delete(key)
+++            continue
+++          }
+++          const [x, y, z] = key.split(',').map(Number)
+++          tickBook(book, nearestPlayer(players, x + 0.5, y + 0.5, z + 0.5, 3), x + 0.5, z + 0.5)
+++        }
+++      }
+++    }
+++    for (const overlay of this.overlays.values()) overlay.update?.(partialTick)
+++    // the starfield's time (the game's GameTime: the day's ticks / 24000)
+++    if (this.endPortalMaterials) {
+++      const gameTime = ((tick % 24000) + partialTick) / 24000
+++      this.endPortalMaterials.portal.uniforms.GameTime.value = gameTime
+++      this.endPortalMaterials.gateway.uniforms.GameTime.value = gameTime
+++    }
+++    if (this.beams.size > 0) this.updateBeams(tick, partialTick)
+++  }
+++
+++  // ---------------------------------------------------------------- making them
+++
+++  private signature(meta: OverlayMeta, entity: unknown): string {
+++    const items = meta.name.endsWith('campfire') || meta.name.endsWith('_shelf') ? JSON.stringify(containerItems(entity, 4)) : ''
+++    return `${meta.name}|${JSON.stringify(meta.props)}|${meta.blockLightNorm}|${meta.skyLightNorm}|${meta.faces ?? ''}|${items}`
+++  }
+++
+++  private create(key: string, meta: OverlayMeta, entity: unknown): Overlay | undefined {
+++    const [x, y, z] = key.split(',').map(Number)
+++    const root = new THREE.Group()
+++    root.name = `block-entity-overlay:${meta.name}`
+++    const overlay: Overlay = { key, signature: '', object: root, litMaterials: [], dispose: () => {} }
+++    if (meta.name === 'enchanting_table' || meta.name === 'lectern') {
+++      if (!VANILLA_MODELS.book) return undefined
+++      const model = new VanillaModel([{ model: 'book' }], 'plain')
+++      const pose = new THREE.Group()
+++      pose.add(model.object)
+++      root.add(pose)
+++      overlay.litMaterials.push(...model.meshes.map(mesh => mesh.material as THREE.Material))
+++      if (meta.name === 'lectern') {
+++        // LecternRenderer: (0.5, 1.0625, 0.5), turned by -yRot of the facing's clockwise, 67.5° about Z, down 0.125
+++        const facing = CLOCKWISE[meta.props.facing] ?? 'east'
+++        pose.position.set(0.5, 1.0625, 0.5)
+++        const turn = new THREE.Group()
+++        turn.rotation.set(0, (-Y_ROT[facing] * PI) / 180, 0)
+++        const tilt = new THREE.Group()
+++        tilt.rotation.set(0, 0, (67.5 * PI) / 180)
+++        pose.remove(model.object)
+++        pose.add(turn)
+++        turn.add(tilt)
+++        model.object.position.set(0, -0.125, 0)
+++        tilt.add(model.object)
+++        poseBook(model, 0, 0.1, 0.9, 1.2)
+++      } else {
+++        // EnchantTableRenderer: (0.5, 0.75 + 0.1 + sin(time × 0.1) × 0.01, 0.5), -yRot about Y, 80° about Z
+++        const book = this.books.get(key) ?? newBookState()
+++        this.books.set(key, book)
+++        const tilt = new THREE.Group()
+++        tilt.rotation.set(0, 0, (80 * PI) / 180)
+++        pose.remove(model.object)
+++        pose.add(tilt)
+++        tilt.add(model.object)
+++        overlay.update = partialTick => {
+++          const time = book.time + partialTick
+++          pose.position.set(0.5, 0.75 + 0.1 + Math.sin(time * 0.1) * 0.01, 0.5)
+++          const yRot = book.oRot + wrapAngle(book.rot - book.oRot) * partialTick
+++          pose.rotation.set(0, -yRot, 0)
+++          const flip = book.oFlip + (book.flip - book.oFlip) * partialTick
+++          const flip1 = Math.min(Math.max(frac(flip + 0.25) * 1.6 - 0.3, 0), 1)
+++          const flip2 = Math.min(Math.max(frac(flip + 0.75) * 1.6 - 0.3, 0), 1)
+++          poseBook(model, time, flip1, flip2, book.oOpen + (book.open - book.oOpen) * partialTick)
+++        }
+++        overlay.update(0)
+++      }
+++      overlay.dispose = () => {
+++        for (const mesh of model.meshes) {
+++          mesh.geometry.dispose()
+++          ;(mesh.material as THREE.Material).dispose()
+++        }
+++      }
+++    } else if (meta.name === 'end_portal' || meta.name === 'end_gateway') {
+++      const materials = this.getEndPortalMaterials()
+++      // TheEndPortalRenderer: the top and bottom faces of (0, 0.375, 0)–(1, 0.75, 1); the gateway: its whole cube, the faces
+++      // its neighbours leave
+++      const geometry = meta.name === 'end_portal' ? cubeFacesGeometry(0b11, 0.375, 0.75) : cubeFacesGeometry(meta.faces ?? 0b111111, 0, 1)
+++      const mesh = new THREE.Mesh(geometry, meta.name === 'end_portal' ? materials.portal : materials.gateway)
+++      mesh.name = meta.name
+++      root.add(mesh)
+++      overlay.dispose = () => geometry.dispose()
+++    } else if (meta.name.endsWith('_shelf')) {
+++      // ShelfRenderer: (0.5, 0.5, 0.5), -toYRot of its facing about Y, the slot (slot - 1) × 0.3125 across, 0.25 toward the
+++      // front, a quarter of its size, its model's box centred (or on the bottom with align_items_to_bottom)
+++      const items = containerItems(entity, 3)
+++      const data = simplified(entity)
+++      const alignToBottom = data?.align_items_to_bottom === 1 || data?.align_items_to_bottom === true
+++      const yRot = Y_ROT[meta.props.facing] ?? 0
+++      const cleanups: Array<() => void> = []
+++      overlay.dispose = () => {
+++        for (const cleanup of cleanups) cleanup()
+++      }
+++      for (const [slot, item] of items.entries()) {
+++        if (!item) continue
+++        let made
+++        try {
+++          made = this.worldRenderer.entities.getItemMesh({ name: item }, { 'minecraft:display_context': 'fixed' })
+++        } catch {}
+++        if (!made?.mesh) continue
+++        const holder = new THREE.Group()
+++        holder.position.set(0.5, 0.5, 0.5)
+++        holder.rotation.set(0, (-yRot * PI) / 180, 0)
+++        const place = new THREE.Group()
+++        place.position.set((slot - 1) * 0.3125, alignToBottom ? -0.25 : 0, -0.25)
+++        place.scale.setScalar(0.25)
+++        // (a model one block high, centred: its bottom on the shelf's when aligned)
+++        if (alignToBottom) made.mesh.position.y += 0.5
+++        place.add(made.mesh)
+++        holder.add(place)
+++        root.add(holder)
+++        this.adoptItem(made, overlay, cleanups)
+++      }
+++      if (root.children.length === 0) return undefined
+++    } else if (meta.name.endsWith('campfire')) {
+++      const items = containerItems(entity, 4)
+++      const facing2D = { south: 0, west: 1, north: 2, east: 3 }[meta.props.facing] ?? 0
+++      const cleanups: Array<() => void> = []
+++      overlay.dispose = () => {
+++        for (const cleanup of cleanups) cleanup()
+++      }
+++      for (const [slot, item] of items.entries()) {
+++        if (!item) continue
+++        let made
+++        try {
+++          made = this.worldRenderer.entities.getItemMesh({ name: item }, { 'minecraft:display_context': 'fixed' })
+++        } catch {}
+++        if (!made?.mesh) continue
+++        // CampfireRenderer: (0.5, 0.44921875, 0.5), -toYRot of the slot's side about Y, 90° about X, (-0.3125, -0.3125, 0),
+++        // 0.375 times its size
+++        const holder = new THREE.Group()
+++        holder.position.set(0.5, 0.44921875, 0.5)
+++        const side = ['south', 'west', 'north', 'east'][(slot + facing2D) % 4]
+++        holder.rotation.set(0, (-Y_ROT[side] * PI) / 180, 0)
+++        const flat = new THREE.Group()
+++        flat.rotation.set(PI / 2, 0, 0)
+++        const place = new THREE.Group()
+++        place.position.set(-0.3125, -0.3125, 0)
+++        place.scale.setScalar(0.375)
+++        place.add(made.mesh)
+++        flat.add(place)
+++        holder.add(flat)
+++        root.add(holder)
+++        this.adoptItem(made, overlay, cleanups)
+++      }
+++      if (root.children.length === 0) return undefined
+++    } else {
+++      return undefined
+++    }
+++    for (const material of overlay.litMaterials) this.lightRegistry?.register({ material, blockLightNorm: meta.blockLightNorm, skyLightNorm: meta.skyLightNorm })
+++    this.worldRenderer.sceneOrigin.track(root, { updateMatrix: true })
+++    root.position.set(x, y, z)
+++    return overlay
+++  }
+++
+++  /**
+++   * An item drawn on the block (Entities.getItemMesh): its materials lit by the block's light (not its glint) — copies of
+++   * its own, for a block item is drawn with the world's shared material, which tinting would darken everywhere —, and
+++   * what disposes of it: its cleanup (a flat item's material and shared geometry), else its geometries (a block item's).
+++   */
+++  private adoptItem(made: { mesh: THREE.Object3D; cleanup?: () => void }, overlay: Overlay, cleanups: Array<() => void>): void {
+++    const copies = new Map<THREE.Material, THREE.Material>()
+++    made.mesh.traverse(child => {
+++      const mesh = child as THREE.Mesh
+++      const material = mesh.material as THREE.Material | undefined
+++      if (!material || Array.isArray(material) || !(material as THREE.MeshBasicMaterial).color || material.blending !== THREE.NormalBlending) return
+++      let copy = copies.get(material)
+++      if (!copy) {
+++        copy = material.clone()
+++        copies.set(material, copy)
+++        overlay.litMaterials.push(copy)
+++      }
+++      mesh.material = copy
+++    })
+++    const { mesh, cleanup } = made
+++    cleanups.push(() => {
+++      if (cleanup) cleanup()
+++      else mesh.traverse(child => (child as THREE.Mesh).geometry?.dispose?.())
+++      for (const copy of copies.values()) copy.dispose()
+++    })
+++  }
+++
+++  private drop(overlay: Overlay): void {
+++    for (const material of overlay.litMaterials) this.lightRegistry?.unregister(material)
+++    this.worldRenderer.sceneOrigin.untrack?.(overlay.object)
+++    overlay.object.removeFromParent()
+++    overlay.dispose()
+++  }
+++
+++  private players(): Array<{ x: number; y: number; z: number }> {
+++    const list: Array<{ x: number; y: number; z: number }> = []
+++    const entities = this.worldRenderer.entities
+++    const own = entities?.playerEntity?.originalEntity?.pos ?? entities?.playerEntity?.originalEntity?.position
+++    if (own) list.push(own)
+++    for (const entity of Object.values(entities?.entities ?? {})) {
+++      const original = (entity as any).originalEntity
+++      if (original?.name === 'player' && original.pos) list.push(original.pos)
+++    }
+++    return list
+++  }
+++
+++  private getEndPortalMaterials() {
+++    if (this.endPortalMaterials) return this.endPortalMaterials
+++    const sky = new THREE.TextureLoader().load(endSkyPng)
+++    // (the release's texture, shared: uploaded once its image is there)
+++    let portal: THREE.Texture | null = null
+++    void loadTexture('textures/entity/end_portal/end_portal.png', loaded => {
+++      portal = loaded
+++    })
+++    for (const texture of [sky, portal]) {
+++      if (!texture) continue
+++      texture.wrapS = THREE.RepeatWrapping
+++      texture.wrapT = THREE.RepeatWrapping
+++      texture.magFilter = THREE.NearestFilter
+++      texture.minFilter = THREE.NearestFilter
+++    }
+++    const make = (layers: number) =>
+++      new THREE.ShaderMaterial({
+++        vertexShader: END_PORTAL_VERTEX,
+++        fragmentShader: END_PORTAL_FRAGMENT,
+++        uniforms: THREE.UniformsUtils.merge([
+++          THREE.UniformsLib.fog,
+++          { Sampler0: { value: null }, Sampler1: { value: null }, GameTime: { value: 0 }, PortalLayers: { value: layers } }
+++        ]),
+++        glslVersion: THREE.GLSL3,
+++        fog: true,
+++        // (drawn over the block's own face: mc-assets' model shows end_portal_top there)
+++        polygonOffset: true,
+++        polygonOffsetFactor: -1,
+++        polygonOffsetUnits: -4
+++      })
+++    this.endPortalMaterials = { portal: make(15), gateway: make(16) }
+++    for (const material of Object.values(this.endPortalMaterials)) {
+++      material.uniforms.Sampler0.value = sky
+++      material.uniforms.Sampler1.value = portal
+++    }
+++    return this.endPortalMaterials
+++  }
+++
+++  // ---------------------------------------------------------------- beams
+++
+++  private getBeamTexture() {
+++    if (this.beamTexture) return this.beamTexture
+++    // (the release's texture, shared — nothing else draws it —, uploaded once its image is there)
+++    void loadTexture('textures/entity/beacon/beacon_beam.png', loaded => {
+++      loaded.wrapS = THREE.RepeatWrapping
+++      loaded.wrapT = THREE.RepeatWrapping
+++      loaded.magFilter = THREE.NearestFilter
+++      loaded.minFilter = THREE.NearestFilter
+++      // (the game's v: from the image's top)
+++      loaded.flipY = false
+++      this.beamTexture = loaded
+++    })
+++    this.beamTexture ??= new THREE.Texture()
+++    return this.beamTexture
+++  }
+++
+++  private updateBeams(tick: number, partialTick: number): void {
+++    // BeaconRenderer: animationTime = gameTime mod 40 + partialTick; the inner beam turns by animationTime × 2.25 - 45°;
+++    // the texture's v moves by frac(-t × 0.2 - floor(-t × 0.1)) (upward beams)
+++    const animationTime = (tick % 40) + partialTick
+++    const scroll = -animationTime
+++    const texVOff = frac(scroll * 0.2 - Math.floor(scroll * 0.1))
+++    const texture = this.getBeamTexture()
+++    texture.offset.set(0, -1 + texVOff)
+++    const camera = this.worldRenderer.cameraWorldPos
+++    for (const entry of this.beams.values()) {
+++      const { beam } = entry
+++      // beamRadiusScale: max(1, horizontal distance / 96)
+++      const distance = camera ? Math.hypot(beam.x + 0.5 - camera.x, beam.z + 0.5 - camera.z) : 0
+++      const scale = Math.max(1, distance / 96)
+++      if (entry.scale === 0 || Math.abs(scale - entry.scale) / entry.scale > 0.02) {
+++        entry.scale = scale
+++        this.buildBeam(entry)
+++      }
+++      const inner = entry.group.getObjectByName('beam-inner')
+++      if (inner) inner.rotation.set(0, ((animationTime * 2.25 - 45) * PI) / 180, 0)
+++    }
+++  }
+++
+++  private buildBeam(entry: { group: THREE.Group; beam: BeaconBeam; scale: number }): void {
+++    for (const child of [...entry.group.children]) {
+++      ;(child as THREE.Mesh).geometry?.dispose()
+++      child.removeFromParent()
+++    }
+++    if (this.beamMaterials.length === 0) {
+++      const texture = this.getBeamTexture()
+++      // beaconBeam(texture, false): opaque; (…, true): translucent, alpha 32/255, no depth written; full bright, fogged
+++      this.beamMaterials.push(
+++        new THREE.MeshBasicMaterial({ map: texture, vertexColors: true, side: THREE.FrontSide }),
+++        new THREE.MeshBasicMaterial({ map: texture, vertexColors: true, transparent: true, opacity: 32 / 255, depthWrite: false, side: THREE.FrontSide })
+++      )
+++    }
+++    const solid = 0.2 * entry.scale
+++    const glow = 0.25 * entry.scale
+++    const inner = { positions: [], uvs: [], colors: [], indices: [] }
+++    const outer = { positions: [], uvs: [], colors: [], indices: [] }
+++    let start = 0
+++    const { sections } = entry.beam
+++    for (const [i, section] of sections.entries()) {
+++      const height = i === sections.length - 1 ? MAX_RENDER_Y : section.height
+++      const color = argbToRgb(section.color)
+++      // inner: corners (0, r), (r, 0), (-r, 0), (0, -r) about the beam's centre, v up to height × (0.5 / r)
+++      beamQuads(inner.positions, inner.uvs, inner.colors, inner.indices, start, start + height, [[0, solid], [solid, 0], [-solid, 0], [0, -solid]], height * (0.5 / solid), 0, color)
+++      beamQuads(outer.positions, outer.uvs, outer.colors, outer.indices, start, start + height, [[-glow, -glow], [glow, -glow], [-glow, glow], [glow, glow]], height, 0, color)
+++      start += section.height
+++    }
+++    for (const [name, data, material] of [
+++      ['beam-inner', inner, this.beamMaterials[0]],
+++      ['beam-glow', outer, this.beamMaterials[1]]
+++    ] as const) {
+++      const geometry = new THREE.BufferGeometry()
+++      geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3))
+++      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uvs, 2))
+++      geometry.setAttribute('color', new THREE.Float32BufferAttribute(data.colors, 3))
+++      geometry.setIndex(data.indices)
+++      const mesh = new THREE.Mesh(geometry, material)
+++      mesh.name = name
+++      mesh.frustumCulled = false
+++      mesh.position.set(0.5, 0, 0.5)
+++      // (the glow over everything opaque: drawn after)
+++      mesh.renderOrder = name === 'beam-glow' ? 1 : 0
+++      entry.group.add(mesh)
+++    }
+++  }
+++
+++  private dropBeam(key: string): void {
+++    const entry = this.beams.get(key)
+++    if (!entry) return
+++    for (const child of entry.group.children) (child as THREE.Mesh).geometry?.dispose()
+++    this.worldRenderer.sceneOrigin.removeAndUntrack(entry.group)
+++    this.beams.delete(key)
+++  }
+++}
+++
+++const nearestPlayer = (players: Array<{ x: number; y: number; z: number }>, x: number, y: number, z: number, range: number) => {
+++  let best
+++  let bestDistance = range * range
+++  for (const p of players) {
+++    const d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2
+++    if (d <= bestDistance) {
+++      bestDistance = d
+++      best = p
+++    }
+++  }
+++  return best
+++}
+++
+++/** a block entity's data as plain values (prismarine-nbt's simplify of its tag) */
+++const simplified = (entity: unknown): any => {
+++  if (!entity) return undefined
+++  try {
+++    return typeof (entity as any).type === 'string' && 'value' in (entity as any) ? nbt.simplify(entity as any) : entity
+++  } catch {
+++    return undefined
+++  }
+++}
+++
+++/** a container block entity's items (its Items: Slot, id) by slot, as item names */
+++const containerItems = (entity: unknown, slots: number): Array<string | undefined> => {
+++  const out: Array<string | undefined> = Array.from({ length: slots })
+++  const data = simplified(entity)
+++  for (const [i, item] of (data?.Items ?? []).entries()) {
+++    const slot = typeof item?.Slot === 'number' ? item.Slot : i
+++    const id = typeof item?.id === 'string' ? item.id.replace(/^minecraft:/, '') : undefined
+++    if (slot >= 0 && slot < slots && id && id !== 'air') out[slot] = id
+++  }
+++  return out
+++}
+ diff --git a/src/three/cameraCollisionBlockCache.ts b/src/three/cameraCollisionBlockCache.ts
+ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1a7f46234 100644
+ --- a/src/three/cameraCollisionBlockCache.ts
+@@ -7049,7 +8586,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..64692ff74d5f096eff24d094bd4589be
+      const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
+  
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+-index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd55cbd9380 100644
++index a660b3d0af893a2ac119c117db40f67efce68c6c..8f9d1ae46bf69995fc86302fc5e05932c5b45af1 100644
+ --- a/src/three/chunkMeshManager.ts
+ +++ b/src/three/chunkMeshManager.ts
+ @@ -4,22 +4,13 @@ import * as nbt from 'prismarine-nbt'
+@@ -7087,7 +8624,28 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+  import { isClientLightTraceEnabled, recordClientLightTraceGpuSample } from '../lighting/debug/clientLightTrace'
+  import { SectionOcclusionCull, hsvToRgb } from './occlusion/sectionOcclusionCull'
+  import { SectionFadePass } from './sectionFadePass'
+-@@ -208,6 +202,7 @@ export class ChunkMeshManager {
++@@ -56,6 +50,10 @@ export interface SectionObject extends THREE.Group {
++   signsContainer?: THREE.Group
++   headsContainer?: THREE.Group
++   bannersContainer?: THREE.Group
+++  /** (Orthros) the moving parts of its chests, shulker boxes and bells (three/blockEntityAnimations.ts) */
+++  partsMesh?: THREE.Mesh
+++  /** (Orthros) its block entities drawn over their block (three/blockEntityOverlays.ts) */
+++  overlaysContainer?: THREE.Group
++   boxHelper?: THREE.BoxHelper
++   /**
++    * World-space coordinates of the section origin. Cached so that
++@@ -141,6 +139,9 @@ export class ChunkMeshManager {
++   private legacyShaderMaterial: THREE.ShaderMaterial | null = null
++   private globalLegacyShaderMaterial: THREE.ShaderMaterial | null = null
++   private globalLegacyBlendShaderMaterial: THREE.ShaderMaterial | null = null
+++  /** (Orthros) the sections' block entity parts meshes: the per-section legacy shader, opaque */
+++  private blockEntityPartsMaterial: THREE.ShaderMaterial | null = null
+++  private readonly partsMeshes = new Map<string, THREE.Mesh>()
++   private readonly _legacyCullFrustum = new THREE.Frustum()
++   private readonly _legacyCullProjScreen = new THREE.Matrix4()
++   private readonly _legacyCullBox = new THREE.Box3()
++@@ -208,6 +209,7 @@ export class ChunkMeshManager {
+    ) {
+      this.updateViewDistance(viewDistance)
+      this.signHeadsRenderer = new SignHeadsRenderer(worldRenderer)
+@@ -7095,7 +8653,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+  
+      this.initializePool()
+    }
+-@@ -250,6 +245,7 @@ export class ChunkMeshManager {
++@@ -250,6 +252,7 @@ export class ChunkMeshManager {
+      if (!mat) return
+      const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+      mat.uniforms.u_atlas.value = atlas
+@@ -7103,7 +8661,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+      const resources = getShaderCubeResources()
+      if (!resources) return
+      const { tintPalette } = resources
+-@@ -263,37 +259,32 @@ export class ChunkMeshManager {
++@@ -263,53 +266,88 @@ export class ChunkMeshManager {
+  
+    syncLegacyShaderUniforms(): void {
+      const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+@@ -7123,6 +8681,11 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+ +      setMaterialLightmap(this.globalLegacyBlendShaderMaterial, lightmap)
+        this.globalLegacyBlendShaderMaterial.needsUpdate = true
+      }
+++    if (this.blockEntityPartsMaterial) {
+++      this.blockEntityPartsMaterial.uniforms.u_atlas.value = atlas
+++      setMaterialLightmap(this.blockEntityPartsMaterial, lightmap)
+++      this.blockEntityPartsMaterial.needsUpdate = true
+++    }
+    }
+  
+ -  /** Render-time sky light cap (0–1, from time-of-day / 15). */
+@@ -7134,42 +8697,129 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+ -    if (this.globalLegacyBlendShaderMaterial) setLegacySkyLevel(this.globalLegacyBlendShaderMaterial, value)
+ -    this.blockEntityLightRegistry.setSkyLevel(value)
+ -    this.worldRenderer.entityLightController?.setSkyLevel(value)
+--  }
+--
+++  private getBlockEntityPartsMaterial(): THREE.ShaderMaterial {
+++    if (!this.blockEntityPartsMaterial) {
+++      const material = createLegacyBlockMaterial()
+++      material.transparent = false
+++      this.blockEntityPartsMaterial = material
+++      this.worldRenderer.blockEffects.register(material, 'legacy')
+++      this.syncLegacyShaderUniforms()
+++    }
+++    return this.blockEntityPartsMaterial
+++  }
+++
+++  /** (Orthros) a section's chest lids, shulker box lids and bell bodies: their own mesh, moved by blockEntityAnimations */
+++  private addBlockEntityParts(sectionKey: string, sectionObject: SectionObject, geometryData: MesherGeometryOutput): void {
+++    const parts = geometryData.animatedParts
+++    if (!parts?.entries.length) return
+++    const geometry = new THREE.BufferGeometry()
+++    const position = new THREE.BufferAttribute(parts.positions, 3)
+++    position.setUsage(THREE.DynamicDrawUsage)
+++    const normal = new THREE.BufferAttribute(parts.normals, 3)
+++    normal.setUsage(THREE.DynamicDrawUsage)
+++    geometry.setAttribute('position', position)
+++    geometry.setAttribute('normal', normal)
+++    geometry.setAttribute('color', new THREE.BufferAttribute(parts.colors, 3))
+++    geometry.setAttribute('a_skyLight', new THREE.BufferAttribute(parts.skyLights, 1))
+++    geometry.setAttribute('a_blockLight', new THREE.BufferAttribute(parts.blockLights, 1))
+++    geometry.setAttribute('uv', new THREE.BufferAttribute(parts.uvs, 2))
+++    geometry.index = new THREE.BufferAttribute(parts.indices, 1)
+++    const mesh = new THREE.Mesh(geometry, this.getBlockEntityPartsMaterial())
+++    mesh.name = 'block-entity-parts'
+++    mesh.matrixAutoUpdate = false
+++    setupLegacySectionMatrix(mesh, geometryData.sx, geometryData.sy, geometryData.sz, this.renderOrigin)
+++    sectionObject.add(mesh)
+++    sectionObject.partsMesh = mesh
+++    this.partsMeshes.set(sectionKey, mesh)
+++    this.worldRenderer.blockEntityAnimations?.addSection(sectionKey, mesh, parts)
++   }
++ 
+ -  getSkyLevel(): number {
+ -    return this.blockEntityLightRegistry.getSkyLevel()
+++  private removeBlockEntityParts(sectionKey: string, sectionObject: SectionObject): void {
+++    const mesh = sectionObject.partsMesh
+++    if (!mesh) return
+++    this.worldRenderer.blockEntityAnimations?.removeSection(sectionKey)
+++    if (this.partsMeshes.get(sectionKey) === mesh) this.partsMeshes.delete(sectionKey)
+++    mesh.geometry.dispose()
+++    sectionObject.partsMesh = undefined
++   }
++ 
++-  getLightmapParams(): BlockLightmapParams {
++-    return this.blockEntityLightRegistry.getLightmapParams()
+ +  /** The world's lightmap texture: every block material samples it (see lib/lightmap.ts). */
+ +  private lightmapTexture(): THREE.Texture | null {
+ +    return (this.worldRenderer.lightmap as Lightmap | undefined)?.texture ?? null
+    }
+  
+--  getLightmapParams(): BlockLightmapParams {
+--    return this.blockEntityLightRegistry.getLightmapParams()
++-  setShadingTheme(theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
++-    const cube = this.cubeShaderMaterial ?? (this.isShaderCubesGpuEnabled() ? this.getCubeShaderMaterial() : null)
++-    if (cube) setCubeShadingTheme(cube, theme, cardinalLight)
+ +  /** The lightmap changed: block entity overlays take their new colour (the block materials sample the texture themselves). */
+ +  onLightmapChanged(): void {
+ +    this.blockEntityLightRegistry.refreshAll()
+    }
+  
+-   setShadingTheme(theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
+-@@ -301,17 +292,6 @@ export class ChunkMeshManager {
+-     if (cube) setCubeShadingTheme(cube, theme, cardinalLight)
+-   }
+- 
+ -  /** Vanilla-like lightmap curve params (live tuning via window.setBlockLightmap). */
+ -  setBlockLightmapParams(params: BlockLightmapParams): void {
+--    const cube = this.cubeShaderMaterial ?? (this.isShaderCubesGpuEnabled() ? this.getCubeShaderMaterial() : null)
+++  setShadingTheme(theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
++     const cube = this.cubeShaderMaterial ?? (this.isShaderCubesGpuEnabled() ? this.getCubeShaderMaterial() : null)
+ -    if (cube) setCubeLightmapParams(cube, params)
+ -    if (this.legacyShaderMaterial) setLegacyLightmapParams(this.legacyShaderMaterial, params)
+ -    if (this.globalLegacyShaderMaterial) setLegacyLightmapParams(this.globalLegacyShaderMaterial, params)
+ -    if (this.globalLegacyBlendShaderMaterial) setLegacyLightmapParams(this.globalLegacyBlendShaderMaterial, params)
+ -    this.blockEntityLightRegistry.setLightmapParams(params)
+ -    this.worldRenderer.entityLightController?.setLightmapParams(params)
+--  }
+--
+++    if (cube) setCubeShadingTheme(cube, theme, cardinalLight)
++   }
++ 
+    private getLegacyShaderMaterial(): THREE.ShaderMaterial {
+-     if (!this.legacyShaderMaterial) {
+-       this.legacyShaderMaterial = createLegacyBlockMaterial()
+-@@ -934,10 +914,16 @@ export class ChunkMeshManager {
++@@ -395,6 +433,10 @@ export class ChunkMeshManager {
++       if (!sectionObject) continue
++       setupLegacySectionMatrix(poolEntry.mesh, sectionObject.worldX ?? 0, sectionObject.worldY ?? 0, sectionObject.worldZ ?? 0, newOrigin)
++     }
+++    for (const [sectionKey, mesh] of this.partsMeshes) {
+++      const sectionObject = this.sectionObjects[sectionKey]
+++      if (sectionObject) setupLegacySectionMatrix(mesh, sectionObject.worldX ?? 0, sectionObject.worldY ?? 0, sectionObject.worldZ ?? 0, newOrigin)
+++    }
++ 
++     this.renderOrigin = newOrigin
++     this.globalLegacyBuffer?.setRenderOrigin(newOrigin)
++@@ -448,6 +490,25 @@ export class ChunkMeshManager {
++         poolEntry.mesh.visible = false
++       }
++     }
+++    // (Orthros) the block entity parts meshes, as the pooled ones
+++    for (const [sectionKey, mesh] of this.partsMeshes) {
+++      const sectionObject = this.sectionObjects[sectionKey]
+++      if (!sectionObject) continue
+++      updateLegacySectionCullState(
+++        mesh,
+++        sectionObject.worldX ?? 0,
+++        sectionObject.worldY ?? 0,
+++        sectionObject.worldZ ?? 0,
+++        cameraWorldX,
+++        cameraWorldY,
+++        cameraWorldZ,
+++        this._legacyCullFrustum,
+++        this._legacyCullBox,
+++        this._legacyCullBoxMin,
+++        this._legacyCullBoxMax
+++      )
+++      if (smartCull && !occlusionVisible.has(sectionKey)) mesh.visible = false
+++    }
++   }
++ 
++   isSectionOcclusionVisible(sectionKey: string): boolean {
++@@ -787,6 +848,7 @@ export class ChunkMeshManager {
++     setLegacyCameraOrigin(this.getLegacyShaderMaterial(), R, x, y, z)
++     setLegacyCameraOrigin(this.getGlobalLegacyShaderMaterial(), R, x, y, z)
++     setLegacyCameraOrigin(this.getGlobalLegacyBlendShaderMaterial(), R, x, y, z)
+++    if (this.blockEntityPartsMaterial) setLegacyCameraOrigin(this.blockEntityPartsMaterial, R, x, y, z)
++     this.globalLegacyBuffer?.setCameraOrigin(x, y, z)
++     this.globalLegacyBlendBuffer?.setCameraOrigin(x, y, z)
++ 
++@@ -934,10 +996,16 @@ export class ChunkMeshManager {
+  
+    private disposeBlockEntityObject(object: THREE.Object3D) {
+      const reuse = object.userData.blockEntityReuse as BlockEntityReuse | undefined
+@@ -7188,7 +8838,27 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+      this.worldRenderer.sceneOrigin.removeAndUntrackAll(object)
+      object.removeFromParent()
+      // sign and banner textures are shared (released above), head skins belong to the head
+-@@ -1091,10 +1077,10 @@ export class ChunkMeshManager {
++@@ -1084,6 +1152,19 @@ export class ChunkMeshManager {
++     // unconditionally; the pooling port lost that and only the border-helper
++     // path used to restore it.
++     sectionObject.name = 'chunk'
+++    this.addBlockEntityParts(sectionKey, sectionObject, geometryData)
+++    if (geometryData.overlays && Object.keys(geometryData.overlays).length > 0 && this.worldRenderer.blockEntityOverlays) {
+++      const overlaysContainer = new THREE.Group()
+++      overlaysContainer.name = 'block-entity-overlays'
+++      overlaysContainer.matrixAutoUpdate = false
+++      sectionObject.add(overlaysContainer)
+++      sectionObject.overlaysContainer = overlaysContainer
+++      try {
+++        this.worldRenderer.blockEntityOverlays.addSection(sectionKey, overlaysContainer, geometryData.overlays, this.blockEntityLightRegistry)
+++      } catch (err) {
+++        console.error('ChunkMeshManager: block entity overlays', err)
+++      }
+++    }
++ 
++     try {
++       // Add signs container
++@@ -1091,10 +1172,10 @@ export class ChunkMeshManager {
+          const signsContainer = new THREE.Group()
+          signsContainer.name = 'signs'
+          signsContainer.matrixAutoUpdate = false
+@@ -7201,7 +8871,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+            const reused = this.takeReusableBlockEntity('sign', posKey, signature, signBlockEntity)
+            if (reused) {
+              signsContainer.add(reused)
+-@@ -1103,6 +1089,8 @@ export class ChunkMeshManager {
++@@ -1103,6 +1184,8 @@ export class ChunkMeshManager {
+            const [x, y, z] = posKey.split(',')
+            const sign = this.signHeadsRenderer.renderSign(new Vec3(+x, +y, +z), rotation, isWall, isHanging, nbt.simplify(signBlockEntity))
+            if (!sign) continue
+@@ -7210,7 +8880,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+            sign.userData.blockEntityReuse = { kind: 'sign', posKey, signature, entity: signBlockEntity } satisfies BlockEntityReuse
+            signsContainer.add(sign)
+          }
+-@@ -1154,8 +1142,7 @@ export class ChunkMeshManager {
++@@ -1154,8 +1237,7 @@ export class ChunkMeshManager {
+            const [x, y, z] = posKey.split(',')
+            const bannerTexture = getBannerTexture(this.worldRenderer, blockName, nbt.simplify(bannerBlockEntity))
+            if (!bannerTexture) continue
+@@ -7220,7 +8890,20 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.register({
+                material: banner.bannerMaterial,
+-@@ -1349,8 +1336,9 @@ export class ChunkMeshManager {
++@@ -1319,6 +1401,12 @@ export class ChunkMeshManager {
++           if (list.length === 0) delete this.waitingChunksToDisplay[chunkKey]
++         }
++       }
+++      this.removeBlockEntityParts(sectionKey, sectionObject)
+++      if (sectionObject.overlaysContainer) {
+++        // (kept by blockEntityOverlays for a remesh of the section: what is not taken again goes at the end of the frame)
+++        this.worldRenderer.blockEntityOverlays?.removeSection(sectionKey)
+++        sectionObject.overlaysContainer = undefined
+++      }
++       if (opts?.forRemesh) {
++         this.stashReusableBlockEntities(sectionObject.signsContainer)
++         this.stashReusableBlockEntities(sectionObject.headsContainer)
++@@ -1349,8 +1437,9 @@ export class ChunkMeshManager {
+        // Release shared sign textures (refcount) before disposing meshes
+        if (sectionObject.signsContainer) {
+          for (const child of sectionObject.signsContainer.children) {
+@@ -7232,7 +8915,31 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+          }
+          this.disposeContainer(sectionObject.signsContainer, false)
+        }
+-@@ -1942,21 +1930,10 @@ class SignHeadsRenderer {
++@@ -1683,9 +1772,22 @@ export class ChunkMeshManager {
++     this.globalLegacyBuffer = null
++     this.globalLegacyBlendBuffer?.dispose()
++     this.globalLegacyBlendBuffer = null
++-    for (const material of [this.cubeShaderMaterial, this.legacyShaderMaterial, this.globalLegacyShaderMaterial, this.globalLegacyBlendShaderMaterial]) {
+++    for (const sectionKey of [...this.partsMeshes.keys()]) {
+++      const sectionObject = this.sectionObjects[sectionKey]
+++      if (sectionObject) this.removeBlockEntityParts(sectionKey, sectionObject)
+++    }
+++    this.partsMeshes.clear()
+++    for (const material of [
+++      this.cubeShaderMaterial,
+++      this.legacyShaderMaterial,
+++      this.globalLegacyShaderMaterial,
+++      this.globalLegacyBlendShaderMaterial,
+++      this.blockEntityPartsMaterial
+++    ]) {
++       if (material) this.worldRenderer.blockEffects.unregister(material)
++     }
+++    this.blockEntityPartsMaterial?.dispose()
+++    this.blockEntityPartsMaterial = null
++     this.cubeShaderMaterial?.dispose()
++     this.cubeShaderMaterial = null
++     this.legacyShaderMaterial?.dispose()
++@@ -1942,21 +2044,10 @@ class SignHeadsRenderer {
+    }
+  
+    renderHead(position: Vec3, rotation: number, isWall: boolean, blockEntity) {
+@@ -7257,7 +8964,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd5
+  
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+-@@ -1976,36 +1953,51 @@ class SignHeadsRenderer {
++@@ -1976,36 +2067,51 @@ class SignHeadsRenderer {
+      }
+    }
+  
+@@ -22401,10 +24108,30 @@ index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..2e9859114b84c221fe8a2e3b0c73b8da
+  }
+  
+ diff --git a/src/three/modules/sunShadows.ts b/src/three/modules/sunShadows.ts
+-index d9db1e242bdfe905f799b5c1db641084042fcb0f..cddc54161be071344460ed10dbdae8a9989b418f 100644
++index d9db1e242bdfe905f799b5c1db641084042fcb0f..e30743fbfb4248b4ddce9e1c3f8abfe258aee0ce 100644
+ --- a/src/three/modules/sunShadows.ts
+ +++ b/src/three/modules/sunShadows.ts
+-@@ -104,7 +104,7 @@ export class SunShadowsModule implements RendererModuleController {
++@@ -7,7 +7,7 @@ import type { GlobalLegacyBuffer } from '../globalLegacyBuffer'
++ import type { CubeDrawSpan } from '../cubeDrawSpans'
++ import type { LegacyDrawSpan } from '../legacyMultiDraw'
++ import { createCubeShadowCasterMaterial } from '../shaders/cubeBlockShader'
++-import { createGlobalLegacyShadowCasterMaterial } from '../shaders/legacyBlockShader'
+++import { createGlobalLegacyShadowCasterMaterial, createLegacyShadowCasterMaterial } from '../shaders/legacyBlockShader'
++ import type { SunShadowsMode } from '../blockEffects'
++ import { SmoothTimeOfDay } from '../smoothTimeOfDay'
++ import {
++@@ -52,6 +52,10 @@ export class SunShadowsModule implements RendererModuleController {
++   private readonly sunDir = new THREE.Vector3()
++   private cubeCaster?: Caster<GlobalBlockBuffer, CubeDrawSpan>
++   private legacyCaster?: Caster<GlobalLegacyBuffer, LegacyDrawSpan>
+++  /** (Orthros) the block entities' moving parts (chest lids, shulker box lids, bells, decorated pots: meshes of their own,
+++   * three/blockEntityAnimations.ts) cast as the section geometry they were taken from: one caster per parts mesh */
+++  private readonly partsCasters = new Map<THREE.Mesh, THREE.Mesh>()
+++  private partsCasterMaterial?: { source: THREE.ShaderMaterial; material: THREE.ShaderMaterial }
++   private lastRender?: ShadowRerenderState
++   private readonly bufferIds = new WeakMap<object, number>()
++   private nextBufferId = 1
++@@ -104,7 +108,7 @@ export class SunShadowsModule implements RendererModuleController {
+      effects.setSunShadows(mode)
+  
+      const cfg = this.worldRenderer.worldRendererConfig
+@@ -22413,6 +24140,64 @@ index d9db1e242bdfe905f799b5c1db641084042fcb0f..cddc54161be071344460ed10dbdae8a9
+      sunDirectionFromTime(this.timeOfDay.get(now), this.sunDir)
+      const strength = hasSun ? sunShadowStrength(this.sunDir.y) : 0
+      const params = effects.uniforms.u_shadowParams.value
++@@ -245,6 +249,37 @@ export class SunShadowsModule implements RendererModuleController {
++     } else {
++       this.legacyCaster = undefined
++     }
+++    this.syncPartsCasters(include)
+++  }
+++
+++  /** (Orthros) a caster for each parts mesh of the sections in range, sharing its geometry, at its section's origin */
+++  private syncPartsCasters(include: (key: string) => boolean): void {
+++    const kept = new Set<THREE.Mesh>()
+++    for (const [sectionKey, mesh] of this.worldRenderer.blockEntityAnimations?.sectionMeshes() ?? []) {
+++      if (!include(sectionKey)) continue
+++      const source = mesh.material as THREE.ShaderMaterial
+++      if (this.partsCasterMaterial?.source !== source) {
+++        this.partsCasterMaterial?.material.dispose()
+++        this.partsCasterMaterial = { source, material: createLegacyShadowCasterMaterial(source, this.lightViewProj) }
+++        for (const caster of this.partsCasters.values()) caster.material = this.partsCasterMaterial.material
+++      }
+++      let caster = this.partsCasters.get(mesh)
+++      if (!caster) {
+++        caster = this.createCasterMesh(mesh.geometry, this.partsCasterMaterial.material)
+++        this.partsCasters.set(mesh, caster)
+++      }
+++      caster.geometry = mesh.geometry
+++      // (its matrix as rebased: the frame may not have drawn it yet)
+++      mesh.updateWorldMatrix(true, false)
+++      caster.matrix.copy(mesh.matrixWorld)
+++      caster.matrixWorldNeedsUpdate = true
+++      kept.add(mesh)
+++    }
+++    for (const [mesh, caster] of this.partsCasters) {
+++      if (kept.has(mesh)) continue
+++      this.shadowScene.remove(caster)
+++      this.partsCasters.delete(mesh)
+++    }
++   }
++ 
++   /** Shares the buffer geometry: three binds its attributes (the buffer keeps its own draw suppressed), onAfterRender draws the spans. */
++@@ -272,7 +307,7 @@ export class SunShadowsModule implements RendererModuleController {
++       }
++       return `${id}:${buffer.getLayoutVersion()}:${buffer.getUploadEpoch()}`
++     }
++-    return `${describe(manager.globalBlockBuffer)}|${describe(manager.globalLegacyBuffer)}`
+++    return `${describe(manager.globalBlockBuffer)}|${describe(manager.globalLegacyBuffer)}|${this.worldRenderer.blockEntityAnimations?.version ?? 0}`
++   }
++ 
++   private disposeGpu(): void {
++@@ -280,6 +315,10 @@ export class SunShadowsModule implements RendererModuleController {
++     if (this.legacyCaster) this.removeCaster(this.legacyCaster)
++     this.cubeCaster = undefined
++     this.legacyCaster = undefined
+++    for (const caster of this.partsCasters.values()) this.shadowScene.remove(caster)
+++    this.partsCasters.clear()
+++    this.partsCasterMaterial?.material.dispose()
+++    this.partsCasterMaterial = undefined
++     this.target?.depthTexture?.dispose()
++     this.target?.dispose()
++     this.target = undefined
+ diff --git a/src/three/modules/sunriseGlow.ts b/src/three/modules/sunriseGlow.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..7c1f3809225a12c0b2c85efce97c2696fc756652
+@@ -23053,7 +24838,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb
+  
+  /** Section index units for render origin R (R is always a multiple of 16). */
+ diff --git a/src/three/shaders/legacyBlockShader.ts b/src/three/shaders/legacyBlockShader.ts
+-index fcd5d7948e687059af074cacb9424b11d3299b3a..dfe751c7a26654d94f5d2f2856bcc8893e9ab818 100644
++index fcd5d7948e687059af074cacb9424b11d3299b3a..82372436de1015780442b62d81d7de8bd693d1ef 100644
+ --- a/src/three/shaders/legacyBlockShader.ts
+ +++ b/src/three/shaders/legacyBlockShader.ts
+ @@ -1,11 +1,12 @@
+@@ -23244,7 +25029,24 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..dfe751c7a26654d94f5d2f2856bcc889
+  }
+  
+  export function createLegacyBlockMaterial(): THREE.ShaderMaterial {
+-@@ -342,22 +356,3 @@ export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrig
++@@ -329,6 +343,16 @@ export function createGlobalLegacyShadowCasterMaterial(source: THREE.ShaderMater
++   })
++ }
++ 
+++/**
+++ * (Orthros) The same depth pass for a per-section legacy mesh, its section's origin in its model matrix (the block
+++ * entities' moving parts, three/blockEntityAnimations.ts): `source` gives the atlas.
+++ */
+++export function createLegacyShadowCasterMaterial(source: THREE.ShaderMaterial, lightViewProj: { value: THREE.Matrix4 }): THREE.ShaderMaterial {
+++  const material = createGlobalLegacyShadowCasterMaterial(source, lightViewProj)
+++  material.vertexShader = vertexShader
+++  return material
+++}
+++
++ /** Render-origin + fractional camera split — matches GlobalBlockBuffer.setCameraOrigin. */
++ export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrigin: RenderOrigin, x: number, y: number, z: number): void {
++   const { originDelta, cameraOriginFrac } = computeCameraRelativeUniforms(renderOrigin, x, y, z)
++@@ -342,22 +366,3 @@ export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrig
+    }
+  }
+  
+@@ -24884,11 +26686,321 @@ index 482fe17869dc0f46cbc337273e06ef52b77df6d2..84807b3b291f21e19993cb9c4f26eb15
+  }
+  
+  /** 0xRRGGBB to 0..1 components (same raw-component convention the land fog already uses). */
++diff --git a/src/three/world/breakingCracks.ts b/src/three/world/breakingCracks.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..4818a96bf4734308484aee379d208023ecff2d11
++--- /dev/null
+++++ b/src/three/world/breakingCracks.ts
++@@ -0,0 +1,254 @@
+++//@ts-nocheck
+++// Orthros: the breaking cracks as the game draws them (ClientLevel.destroyBlockProgress, LevelRenderer
+++// submitBlockDestroyAnimation): one entry per breaker — the player's own and each other player's
+++// (ClientboundBlockDestructionPacket, the app's 'blockBreakProgress') —, the highest stage drawn on each block, an entry
+++// forgotten 400 ticks after its last update, none drawn beyond 32 blocks. The crack is the destroy_stage texture laid on
+++// the block's own model (SheetedDecalTextureGenerator: each face's UVs from the vertex's position in the block, turned to
+++// the face's nearest direction) and blended as the game's crumbling pipeline (2 × texture × what is behind: DST_COLOR,
+++// SRC_COLOR), pushed toward the camera instead of drawn on a bounding box.
+++import * as THREE from 'three'
+++import { renderBlockThreeAttr } from '../../mesher-shared/standaloneRenderer'
+++import type { BlockShape } from '../../playerState/types'
+++import type { WorldRendererThree } from '../worldRendererThree'
+++
+++/** ClientLevel.removeBlockBreakingProgress: an entry not updated for 400 ticks goes */
+++const EXPIRE_MS = 400 * 50
+++/** LevelRenderer: none beyond 32 blocks */
+++const MAX_DISTANCE_SQ = 32 * 32
+++
+++export type CrackBlock = { name: string; properties: Record<string, string | number | boolean> }
+++
+++interface Crack {
+++  id: number | string
+++  x: number
+++  y: number
+++  z: number
+++  stage: number
+++  updatedAt: number
+++  /** what the geometry was built from */
+++  geometryKey: string
+++  mesh: THREE.Mesh
+++}
+++
+++// Direction.getRotation, as the decal generator turns a vertex: down, up, north, south, west, east
+++const DIRECTION_ROTATIONS = [
+++  new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI, 0, 0, 'XYZ')),
+++  new THREE.Quaternion(),
+++  new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, Math.PI, 'XYZ')),
+++  new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0, 'XYZ')),
+++  new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, Math.PI / 2, 'XYZ')),
+++  new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, -Math.PI / 2, 'XYZ'))
+++]
+++const DIRECTION_NORMALS = [
+++  [0, -1, 0],
+++  [0, 1, 0],
+++  [0, 0, -1],
+++  [0, 0, 1],
+++  [-1, 0, 0],
+++  [1, 0, 0]
+++]
+++const Y_AXIS = new THREE.Vector3(0, 1, 0)
+++const X_AXIS = new THREE.Vector3(1, 0, 0)
+++
+++/** Direction.getApproximateNearest */
+++const nearestDirection = (nx: number, ny: number, nz: number) => {
+++  let best = 0
+++  let bestDot = -Infinity
+++  for (const [i, n] of DIRECTION_NORMALS.entries()) {
+++    const dot = nx * n[0]! + ny * n[1]! + nz * n[2]!
+++    if (dot > bestDot) {
+++      bestDot = dot
+++      best = i
+++    }
+++  }
+++  return best
+++}
+++
+++/** SheetedDecalTextureGenerator: the crack's UV at a vertex (block-local position), its face's normal given */
+++export const crackUv = (x: number, y: number, z: number, nx: number, ny: number, nz: number, out = new THREE.Vector3()): [number, number] => {
+++  out.set(x, y, z).applyAxisAngle(Y_AXIS, Math.PI).applyAxisAngle(X_AXIS, -Math.PI / 2).applyQuaternion(DIRECTION_ROTATIONS[nearestDirection(nx, ny, nz)]!)
+++  // (the game's v grows downward in the image; three's upward)
+++  return [-out.x, 1 + out.y]
+++}
+++
+++/** the crack's geometry for a block: its model's quads with decal UVs; a box per shape when the model is not known */
+++const crackGeometry = (worldRenderer: WorldRendererThree, block: CrackBlock | undefined, shapes: BlockShape[] | undefined): THREE.BufferGeometry | undefined => {
+++  let positions: ArrayLike<number> | undefined
+++  let normals: ArrayLike<number> | undefined
+++  let indices: ArrayLike<number> | undefined
+++  const resources = worldRenderer.resourcesManager?.currentResources
+++  const provider = resources?.worldBlockProvider
+++  if (block && provider) {
+++    try {
+++      const models = provider.getAllResolvedModels0_1({ name: block.name, properties: block.properties }, false)
+++      if (models?.length) {
+++        const attr = renderBlockThreeAttr(models, undefined, 'plains', resources.mcData)
+++        if (attr.positions.length > 0) {
+++          positions = attr.positions
+++          normals = attr.normals
+++          indices = attr.indices
+++        }
+++      }
+++    } catch {}
+++  }
+++  if (!positions) {
+++    if (!shapes?.length) return undefined
+++    const merged = new THREE.BufferGeometry()
+++    const p: number[] = []
+++    const n: number[] = []
+++    const idx: number[] = []
+++    for (const { position, width, height, depth } of shapes) {
+++      const box = new THREE.BoxGeometry(width, height, depth)
+++      box.translate(position.x, position.y, position.z)
+++      const base = p.length / 3
+++      p.push(...box.attributes.position.array)
+++      n.push(...box.attributes.normal.array)
+++      for (const i of box.index!.array) idx.push(base + i)
+++      box.dispose()
+++    }
+++    positions = p
+++    normals = n
+++    indices = idx
+++    merged.dispose()
+++  }
+++  const uv = new Float32Array((positions.length / 3) * 2)
+++  const scratch = new THREE.Vector3()
+++  for (let i = 0; i < positions.length / 3; i++) {
+++    const [u, v] = crackUv(positions[i * 3]!, positions[i * 3 + 1]!, positions[i * 3 + 2]!, normals[i * 3]!, normals[i * 3 + 1]!, normals[i * 3 + 2]!, scratch)
+++    uv[i * 2] = u
+++    uv[i * 2 + 1] = v
+++  }
+++  const geometry = new THREE.BufferGeometry()
+++  geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(positions), 3))
+++  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+++  geometry.setIndex(Array.from(indices))
+++  return geometry
+++}
+++
+++export class BreakingCracks {
+++  private readonly cracks = new Map<number | string, Crack>()
+++  private readonly materials: THREE.MeshBasicMaterial[] = []
+++  private lastExpiryCheck = 0
+++
+++  constructor(
+++    private readonly worldRenderer: WorldRendererThree,
+++    textures: Array<Promise<THREE.Texture>>
+++  ) {
+++    for (const [stage, texture] of textures.entries()) {
+++      const material = new THREE.MeshBasicMaterial({
+++        transparent: true,
+++        // (the crumbling pipeline: colour = 2 × texture × destination, no depth write, texels under 0.1 alpha discarded)
+++        blending: THREE.CustomBlending,
+++        blendEquation: THREE.AddEquation,
+++        blendSrc: THREE.DstColorFactor,
+++        blendDst: THREE.SrcColorFactor,
+++        depthWrite: false,
+++        alphaTest: 0.1,
+++        polygonOffset: true,
+++        polygonOffsetFactor: -1,
+++        polygonOffsetUnits: -10,
+++        fog: false
+++      })
+++      this.materials[stage] = material
+++      void texture.then(map => {
+++        map.wrapS = THREE.RepeatWrapping
+++        map.wrapT = THREE.RepeatWrapping
+++        map.magFilter = THREE.NearestFilter
+++        map.minFilter = THREE.NearestFilter
+++        material.map = map
+++        material.needsUpdate = true
+++      })
+++    }
+++  }
+++
+++  /**
+++   * A breaker's progress (ClientLevel.destroyBlockProgress): a stage outside 0..9 removes its entry; a new position or block
+++   * builds its crack again.
+++   */
+++  set(id: number | string, pos: { x: number; y: number; z: number }, stage: number, block?: CrackBlock, shapes?: BlockShape[]): void {
+++    if (!(stage >= 0 && stage < 10)) {
+++      this.remove(id)
+++      return
+++    }
+++    const geometryKey = `${pos.x},${pos.y},${pos.z}|${block ? `${block.name}${JSON.stringify(block.properties)}` : JSON.stringify(shapes ?? [])}`
+++    let crack = this.cracks.get(id)
+++    if (crack && crack.geometryKey !== geometryKey) {
+++      this.dropMesh(crack)
+++      crack = undefined
+++    }
+++    if (!crack) {
+++      const geometry = crackGeometry(this.worldRenderer, block, shapes)
+++      if (!geometry) {
+++        this.remove(id)
+++        return
+++      }
+++      const mesh = new THREE.Mesh(geometry, this.materials[stage])
+++      mesh.name = 'blockBreakCrack'
+++      mesh.renderOrder = 999
+++      mesh.frustumCulled = false
+++      this.worldRenderer.sceneOrigin.addAndTrack(mesh)
+++      mesh.position.set(pos.x, pos.y, pos.z)
+++      crack = { id, x: pos.x, y: pos.y, z: pos.z, stage, updatedAt: 0, geometryKey, mesh }
+++      this.cracks.set(id, crack)
+++    }
+++    crack.stage = stage
+++    crack.updatedAt = performance.now()
+++    crack.mesh.material = this.materials[stage]!
+++    this.updateVisibility()
+++  }
+++
+++  remove(id: number | string): void {
+++    const crack = this.cracks.get(id)
+++    if (!crack) return
+++    this.dropMesh(crack)
+++    this.cracks.delete(id)
+++    this.updateVisibility()
+++  }
+++
+++  /** a new world or dimension: the other players' entries go (the player's own follows its digging) */
+++  clearOthers(): void {
+++    for (const id of [...this.cracks.keys()]) {
+++      if (id !== 'local') this.remove(id)
+++    }
+++  }
+++
+++  dispose(): void {
+++    for (const crack of this.cracks.values()) this.dropMesh(crack)
+++    this.cracks.clear()
+++    for (const material of this.materials) material.dispose()
+++  }
+++
+++  /** every frame: expired entries, and the ones out of range hidden */
+++  render(): void {
+++    const now = performance.now()
+++    if (now - this.lastExpiryCheck >= 1000) {
+++      this.lastExpiryCheck = now
+++      for (const crack of [...this.cracks.values()]) {
+++        if (crack.id !== 'local' && now - crack.updatedAt > EXPIRE_MS) this.remove(crack.id)
+++      }
+++    }
+++    if (this.cracks.size > 0) this.updateVisibility()
+++  }
+++
+++  private updateVisibility(): void {
+++    const camera = this.worldRenderer.cameraWorldPos
+++    // the highest stage on each block (destructionProgress: a sorted set per position, its last drawn)
+++    const top = new Map<string, Crack>()
+++    for (const crack of this.cracks.values()) {
+++      const key = `${crack.x},${crack.y},${crack.z}`
+++      const current = top.get(key)
+++      if (!current || crack.stage > current.stage) top.set(key, crack)
+++    }
+++    for (const crack of this.cracks.values()) {
+++      const dx = crack.x + 0.5 - (camera?.x ?? 0)
+++      const dy = crack.y + 0.5 - (camera?.y ?? 0)
+++      const dz = crack.z + 0.5 - (camera?.z ?? 0)
+++      crack.mesh.visible = top.get(`${crack.x},${crack.y},${crack.z}`) === crack && (!camera || dx * dx + dy * dy + dz * dz <= MAX_DISTANCE_SQ)
+++    }
+++  }
+++
+++  private dropMesh(crack: Crack): void {
+++    this.worldRenderer.sceneOrigin.removeAndUntrack(crack.mesh)
+++    crack.mesh.geometry.dispose()
+++  }
+++}
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+-index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
++index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d51c42fbf 100644
+ --- a/src/three/world/cursorBlock.ts
+ +++ b/src/three/world/cursorBlock.ts
+-@@ -89,24 +89,31 @@ export class CursorBlock {
++@@ -15,6 +15,7 @@ import destroyStage7 from '../../assets/destroy_stage_7.png'
++ import destroyStage8 from '../../assets/destroy_stage_8.png'
++ import destroyStage9 from '../../assets/destroy_stage_9.png'
++ import { BlockShape, BlocksShapes } from '../../playerState/types'
+++import { BreakingCracks, type CrackBlock } from './breakingCracks'
++ 
++ export class CursorBlock {
++   _cursorLinesHidden = false
++@@ -31,8 +32,8 @@ export class CursorBlock {
++   cursorLineMaterial!: LineMaterial
++   interactionLines: null | { blockPos: Vec3; mesh: THREE.Group; shapePositions: BlocksShapes | undefined } = null
++   prevColor: string | undefined
++-  blockBreakMesh: THREE.Mesh
++-  breakTextures: THREE.Texture[] = []
+++  /** (Orthros) the breaking cracks, the player's own ('local') and the other players' (world/breakingCracks.ts) */
+++  readonly cracks: BreakingCracks
++ 
++   constructor(public readonly worldRenderer: WorldRendererThree) {
++     // Initialize break mesh and textures
++@@ -49,25 +50,11 @@ export class CursorBlock {
++       destroyStage9
++     ]
++ 
++-    for (let i = 0; i < 10; i++) {
++-      void loadThreeJsTextureFromUrl(destroyStagesImages[i]).then(texture => {
++-        texture.magFilter = THREE.NearestFilter
++-        texture.minFilter = THREE.NearestFilter
++-        this.breakTextures.push(texture)
++-      })
++-    }
++-
++-    const breakMaterial = new THREE.MeshBasicMaterial({
++-      transparent: true,
++-      blending: THREE.MultiplyBlending,
++-      premultipliedAlpha: true,
++-      alphaTest: 0.5
++-    })
++-    this.blockBreakMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), breakMaterial)
++-    this.blockBreakMesh.visible = false
++-    this.blockBreakMesh.renderOrder = 999
++-    this.blockBreakMesh.name = 'blockBreakMesh'
++-    this.worldRenderer.sceneOrigin.addAndTrack(this.blockBreakMesh)
+++    // (each stage's texture by its index: they load in any order)
+++    this.cracks = new BreakingCracks(
+++      worldRenderer,
+++      destroyStagesImages.map(image => loadThreeJsTextureFromUrl(image))
+++    )
++ 
++     this.worldRenderer.onReactivePlayerStateUpdated('gameMode', () => {
++       this.updateLineMaterial()
++@@ -89,48 +76,49 @@ export class CursorBlock {
+      if (this.cursorLineMaterial) {
+        this.cursorLineMaterial.dispose()
+      }
+@@ -24925,13 +27037,37 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f
+      this.prevColor = this.worldRenderer.worldRendererConfig.highlightBlockColor
+    }
+  
++-  updateBreakAnimation(blockPosition: { x: number; y: number; z: number } | undefined, stage: number | null, mergedShape?: BlockShape) {
++-    this.hideBreakAnimation()
++-    if (stage === null || !blockPosition || !mergedShape) return
+ +  /** the black outline is drawn as vanilla's: 40 % opacity, and Window.getAppropriateLineWidth's width (2.5 px, more above 1920 px) */
+ +  private vanillaOutline = false
+-+
+-   updateBreakAnimation(blockPosition: { x: number; y: number; z: number } | undefined, stage: number | null, mergedShape?: BlockShape) {
+-     this.hideBreakAnimation()
+-     if (stage === null || !blockPosition || !mergedShape) return
+-@@ -131,6 +138,7 @@ export class CursorBlock {
++ 
++-    const { position: _position, width, height, depth } = mergedShape
++-    const position = new Vec3(_position.x, _position.y, _position.z)
++-    this.blockBreakMesh.scale.set(width * 1.001, height * 1.001, depth * 1.001)
++-    position.add(new Vec3(blockPosition.x, blockPosition.y, blockPosition.z))
++-    this.blockBreakMesh.position.set(position.x, position.y, position.z)
++-    this.blockBreakMesh.visible = true
++-    ;(this.blockBreakMesh.material as THREE.MeshBasicMaterial).map = this.breakTextures[stage] ?? this.breakTextures.at(-1)
++-    ;(this.blockBreakMesh.material as THREE.MeshBasicMaterial).needsUpdate = true
+++  /** the player's own crack: on the block's model (its name and properties), else on its merged shape */
+++  updateBreakAnimation(blockPosition: { x: number; y: number; z: number } | undefined, stage: number | null, mergedShape?: BlockShape, block?: CrackBlock) {
+++    if (stage === null || !blockPosition || (!mergedShape && !block)) {
+++      this.hideBreakAnimation()
+++      return
+++    }
+++    this.cracks.set('local', blockPosition, Math.min(stage, 9), block, mergedShape ? [mergedShape] : undefined)
++   }
++ 
++   hideBreakAnimation() {
++-    if (this.blockBreakMesh) {
++-      this.blockBreakMesh.visible = false
++-    }
+++    this.cracks.remove('local')
++   }
++ 
++   updateDisplay() {
+      if (this.cursorLineMaterial) {
+        const { renderer } = this.worldRenderer
+        this.cursorLineMaterial.resolution.set(renderer.domElement.width, renderer.domElement.height)
+@@ -24939,6 +27075,14 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f
+        this.cursorLineMaterial.dashOffset = performance.now() / 750
+      }
+    }
++@@ -182,6 +170,7 @@ export class CursorBlock {
++       this.updateLineMaterial()
++     }
++     this.updateDisplay()
+++    this.cracks.render()
++   }
++ }
++ 
+ diff --git a/src/three/worldGeometryExport.ts b/src/three/worldGeometryExport.ts
+ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959e9e89ac2 100644
+ --- a/src/three/worldGeometryExport.ts
+@@ -24964,7 +27108,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0e2bf0f80 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..02eb324b2aa525433a32cb26aa9b289da02ea93d 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -9,6 +9,7 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
+@@ -24975,7 +27119,16 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  import { sunDirectionFromTime, sunShadowStrength } from './sunShadowMath'
+  import { rawLightAtEyes } from './vignetteMath'
+  import { sectionPos } from '../lib/simpleUtils'
+-@@ -42,7 +43,9 @@ import { Fountain } from './threeJsParticles'
++@@ -27,6 +28,8 @@ import { resolveEntityHeadPose } from './entity/entityHeadPose'
++ import { armorModel } from './entity/armorModels'
++ import { disposeObject, loadThreeJsTextureFromBitmap } from './threeJsUtils'
++ import { CursorBlock } from './world/cursorBlock'
+++import { BlockEntityAnimations } from './blockEntityAnimations'
+++import { BlockEntityOverlays, type BeaconBeam } from './blockEntityOverlays'
++ import { getItemUv } from './appShared'
++ import { Entities } from './entities'
++ import {
++@@ -42,7 +45,9 @@ import { Fountain } from './threeJsParticles'
+  import { WaypointsRenderer } from './waypoints'
+  import { FireworksRenderer } from './fireworksRenderer'
+  import { CinimaticScriptRunner, CinimaticScript } from './cinimaticScript'
+@@ -24986,7 +27139,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,6 +53,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,6 +55,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+@@ -24996,7 +27149,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
+  import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
+  import { BUILTIN_MODULES } from './modules/index'
+-@@ -121,6 +127,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -121,6 +129,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -25015,7 +27168,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -130,8 +148,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -130,9 +150,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    readonly blockEffects = new BlockEffects()
+    /** Screen-space effects (FXAA, bloom, grading...), no-op while all are off */
+    readonly postProcessing = new PostProcessing()
+@@ -25026,9 +27179,15 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+ +  /** the Nether portal's and Nausea's warp of the projection (cameraEnvironment.ts) */
+ +  private readonly screenDistortion = new ScreenDistortion()
+    cursorBlock: CursorBlock
+++  /** (Orthros) chests' and shulker boxes' lids, bells (three/blockEntityAnimations.ts) */
+++  readonly blockEntityAnimations = new BlockEntityAnimations()
+++  /** (Orthros) enchanting tables' and lecterns' books, end portals, campfires' items, beacons' beams (three/blockEntityOverlays.ts) */
+++  readonly blockEntityOverlays = new BlockEntityOverlays(this)
+++  private blockEntityUpdateFailed = false
+    onRender: Array<(deltaTime: number) => void> = []
+    private lastRenderTime = 0
+-@@ -193,6 +215,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++   private animatedFov = 0
++@@ -193,6 +222,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -25037,7 +27196,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +268,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +275,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -25047,7 +27206,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +277,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +284,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -25067,15 +27226,19 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +553,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +560,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+ -      this.syncSkyLevelFromTime(this.timeOfTheDay)
+++      // (Orthros) new block entities: no lid open, no bell swinging, no other player's crack
+++      this.blockEntityAnimations.clear()
+++      this.cursorBlock.cracks.clearOthers()
+++      this.blockEntityOverlays.setBeams([])
+      })
+    }
+  
+-@@ -597,6 +616,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +627,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -25088,7 +27251,16 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -627,6 +652,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -612,7 +648,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++       if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
++         recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
++       }
++-      this.cursorBlock.updateBreakAnimation(value ? { x: value.x, y: value.y, z: value.z } : undefined, value?.stage ?? null, value?.mergedShape)
+++      this.cursorBlock.updateBreakAnimation(value ? { x: value.x, y: value.y, z: value.z } : undefined, value?.stage ?? null, value?.mergedShape, value?.block)
++     })
++     this.onReactivePlayerStateUpdated('perspective', value => {
++       // Update camera perspective when it changes
++@@ -627,6 +663,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveConfigUpdated('showChunkBorders', value => {
+        this.updateShowChunksBorder(value)
+      })
+@@ -25099,7 +27271,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+      this.onReactiveConfigUpdated('defaultSkybox', value => {
+        this.skyboxRenderer.updateDefaultSkybox(value)
+      })
+-@@ -657,6 +686,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +697,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -25109,7 +27281,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +766,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +777,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -25122,7 +27294,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +855,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +866,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -25131,7 +27303,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +864,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +875,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -25207,10 +27379,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1540,27 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1551,35 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+++    // (Orthros) block entities' animations and overlays: a failure there must not stop the frame
+++    try {
+++      this.blockEntityAnimations.update(start)
+++      this.blockEntityOverlays.update(start)
+++    } catch (err) {
+++      if (!this.blockEntityUpdateFailed) console.error('[renderer] block entity animations', err)
+++      this.blockEntityUpdateFailed = true
+++    }
+ +    // (the interface hidden, F1: no block outline — the breaking cracks stay, as in the game)
+ +    const outline = this.cursorBlock.interactionLines?.mesh
+ +    if (outline) outline.visible = !this.cursorBlock.cursorLinesHidden && !this.displayOptions.inWorldRenderingConfig.hideGui
+@@ -25236,7 +27416,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1623,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1642,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -25244,7 +27424,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1637,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1656,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -25283,7 +27463,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,11 +1732,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1751,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -25298,7 +27478,52 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+      }
+      return info
+    }
+-@@ -1798,11 +1907,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1830,37 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.chunkMeshManager.updateAllBoxHelpers(value)
++   }
++ 
+++  /** (Orthros) a block event of the game: chests' and shulker boxes' lids, bells (three/blockEntityAnimations.ts) */
+++  blockAction(data: { pos: { x: number; y: number; z: number }; blockName: string; type: number; data: number }): void {
+++    this.blockEntityAnimations.blockEvent(`${data.pos.x},${data.pos.y},${data.pos.z}`, data.blockName, data.type, data.data)
+++  }
+++
+++  /** (Orthros) the beacons' beams (three/blockEntityOverlays.ts), from the app */
+++  beaconBeams(beams: BeaconBeam[]): void {
+++    this.blockEntityOverlays.setBeams(beams)
+++  }
+++
+++  /** (Orthros) another player's breaking progress (world/breakingCracks.ts) */
+++  blockBreakProgress(data: { id: number | string; pos?: { x: number; y: number; z: number }; stage?: number; block?: { name: string; properties: Record<string, any> } }): void {
+++    if (!data.pos || data.stage === undefined) this.cursorBlock.cracks.remove(data.id)
+++    else this.cursorBlock.cracks.set(data.id, data.pos, data.stage, data.block)
+++  }
+++
+++  /** (Orthros) a block changed: its block entity's animation ends if it is not the same kind of block any more */
+++  blockStateChanged(pos: { x: number; y: number; z: number }, stateId: number | undefined): void {
+++    const name = stateId === undefined ? undefined : this.resourcesManager.currentResources?.mcData?.blocksByStateId?.[stateId]?.name
+++    this.blockEntityAnimations.blockChanged(`${pos.x},${pos.y},${pos.z}`, name)
+++  }
+++
++   resetWorld() {
++     super.resetWorld()
++ 
++     this.pendingSectionUpdates.clear()
++     this.pendingSectionBufferStartTimes.clear()
++     this.chunkMeshManager.dispose()
+++    this.blockEntityAnimations.dispose()
+++    this.blockEntityOverlays.clear()
+++    this.cursorBlock.cracks.clearOthers()
++     this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
++ 
++     // Clean up debug objects
++@@ -1794,15 +1947,20 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.pendingSectionUpdates.clear()
++     this.pendingSectionBufferStartTimes.clear()
++     this.chunkMeshManager.dispose()
+++    this.blockEntityAnimations.dispose()
+++    this.blockEntityOverlays.dispose()
+++    this.cursorBlock.cracks.dispose()
++     this.blockAnimations?.dispose()
+      this.disposeModules()
+      this.blockEffects.dispose()
+      this.postProcessing.dispose()
+@@ -25313,16 +27538,17 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..651af644c50e212c49fa741ff0978cd0
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+ diff --git a/src/wasm-mesher/bridge/render-from-wasm.ts b/src/wasm-mesher/bridge/render-from-wasm.ts
+-index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88952c7476 100644
++index 1e6550b9de6c0be4def651f06d2383af631a2af5..5b5d9ca362c7c200075bc607599d9051d73b6e8a 100644
+ --- a/src/wasm-mesher/bridge/render-from-wasm.ts
+ +++ b/src/wasm-mesher/bridge/render-from-wasm.ts
+-@@ -34,46 +34,12 @@ import { buildShaderCubesFromWords, getShaderCubeResources, tryBuildShaderCubeIn
++@@ -34,46 +34,13 @@ import { buildShaderCubesFromWords, getShaderCubeResources, tryBuildShaderCubeIn
+  import { appendGeometryIndices } from './geometryIndices'
+  import { getBlockPosKey } from '../../lib/simpleUtils'
+  import { getSideShading, vertexLightFromAo } from '../../mesher-shared/vertexShading'
+ -import tintsJson from 'minecraft-data/minecraft-data/data/pc/1.16.2/tints.json'
+ +import { BiomeTintCache } from '../../mesher-shared/blockColors'
+ +import { renderLiquid } from '../../mesher-shared/liquidGeometry'
+++import { AnimatedPartsBlock, animatedPartKind, finishAnimatedParts, newAnimatedPartsBucket } from '../../mesher-shared/blockEntityParts'
+  
+  // Handle both default and named export
+  const worldBlockProvider = (worldBlockProviderModule as any).default || worldBlockProviderModule
+@@ -25365,7 +27591,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+  // Cached model definition with precomputed matrices
+  interface CachedBlockModel {
+    blockName: string
+-@@ -370,37 +336,6 @@ function getCachedBlockModel(
++@@ -370,37 +337,6 @@ function getCachedBlockModel(
+    }
+  }
+  
+@@ -25403,7 +27629,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+  const ALWAYS_WATERLOGGED = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column'])
+  
+  const isBlockWaterlogged = (block: any) => {
+-@@ -408,141 +343,9 @@ const isBlockWaterlogged = (block: any) => {
++@@ -408,141 +344,9 @@ const isBlockWaterlogged = (block: any) => {
+    return props?.waterlogged === true || props?.waterlogged === 'true' || ALWAYS_WATERLOGGED.has(block?.name)
+  }
+  
+@@ -25548,7 +27774,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+  
+  export type RenderWasmOptions = {
+    /** Section height in blocks. Shader-cube path requires 16; other values keep legacy. */
+-@@ -585,10 +388,8 @@ export function renderWasmOutputToGeometry(
++@@ -585,10 +389,8 @@ export function renderWasmOutputToGeometry(
+      blockProvider = (wbp.default || wbp)(blockStatesModels, blocksAtlasesJson, version)
+    }
+  
+@@ -25561,7 +27787,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+  
+    const positions: number[] = []
+    const normals: number[] = []
+-@@ -614,13 +415,7 @@ export function renderWasmOutputToGeometry(
++@@ -614,13 +416,11 @@ export function renderWasmOutputToGeometry(
+    const liquidUvs: number[] = []
+    const liquidIndices: number[] = []
+  
+@@ -25573,10 +27799,14 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+ -    isRealWater: boolean
+ -  }> = []
+ +  const liquidQueue: Array<{ pos: Vec3; water: boolean }> = []
+++
+++  // (Orthros: the moving parts of chests, shulker boxes and bells — mesher-shared/blockEntityParts.ts)
+++  const partsBucket = newAnimatedPartsBucket()
+++  const partsTargets = [partsBucket.positions, partsBucket.normals, partsBucket.colors, partsBucket.skyLights, partsBucket.blockLights, partsBucket.uvs, partsBucket.indices]
+  
+    const sectionHeight = options?.sectionHeight ?? SECTION_HEIGHT
+    const shaderCubesEnabled = options?.shaderCubes !== false
+-@@ -634,33 +429,15 @@ export function renderWasmOutputToGeometry(
++@@ -634,33 +434,15 @@ export function renderWasmOutputToGeometry(
+  
+      const prismBlock = PrismarineBlock.fromStateId(blockStateId, 1)
+  
+@@ -25612,7 +27842,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+        }
+  
+        if (prismBlock.name === 'water' || prismBlock.name === 'lava') {
+-@@ -724,7 +501,6 @@ export function renderWasmOutputToGeometry(
++@@ -724,7 +506,6 @@ export function renderWasmOutputToGeometry(
+            {
+              sectionOrigin: { x: sectionOx, y: sectionOy, z: sectionOz },
+              sectionHeight,
+@@ -25620,7 +27850,41 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+              tintPalette: shaderResources.tintPalette,
+              textureIndexMapping: shaderResources.textureIndexMapping,
+              doAO,
+-@@ -900,7 +676,10 @@ export function renderWasmOutputToGeometry(
++@@ -759,13 +540,16 @@ export function renderWasmOutputToGeometry(
++     if (!models || models.length == 0) continue
++ 
++     const routeToBlend = prismBlock.transparent && isSemiTransparentBlockName(cachedModel.blockName)
++-    const tgtPos = routeToBlend ? blockBlendPositions : positions
++-    const tgtNorm = routeToBlend ? blockBlendNormals : normals
++-    const tgtCol = routeToBlend ? blockBlendColors : colors
++-    const tgtSky = routeToBlend ? blockBlendSkyLights : skyLights
++-    const tgtBlock = routeToBlend ? blockBlendBlockLights : blockLights
++-    const tgtUv = routeToBlend ? blockBlendUvs : uvs
++-    const tgtIdx = routeToBlend ? blockBlendIndices : indices
+++    let tgtPos = routeToBlend ? blockBlendPositions : positions
+++    let tgtNorm = routeToBlend ? blockBlendNormals : normals
+++    let tgtCol = routeToBlend ? blockBlendColors : colors
+++    let tgtSky = routeToBlend ? blockBlendSkyLights : skyLights
+++    let tgtBlock = routeToBlend ? blockBlendBlockLights : blockLights
+++    let tgtUv = routeToBlend ? blockBlendUvs : uvs
+++    let tgtIdx = routeToBlend ? blockBlendIndices : indices
+++    const blockTargets = [tgtPos, tgtNorm, tgtCol, tgtSky, tgtBlock, tgtUv, tgtIdx]
+++    const partKind = animatedPartKind(cachedModel.blockName)
+++    const partsBlock = partKind ? new AnimatedPartsBlock(partsBucket, partKind, bx, by, bz) : undefined
++ 
++     const faceNameToIndex: Record<string, number> = {
++       up: 0,
++@@ -821,6 +605,9 @@ export function renderWasmOutputToGeometry(
++       const doAO = (model as any).ao ?? cachedModel.boundingBox !== 'empty'
++ 
++       for (const element of model.elements ?? []) {
+++        if (partsBlock) {
+++          ;[tgtPos, tgtNorm, tgtCol, tgtSky, tgtBlock, tgtUv, tgtIdx] = partsBlock.moving(model, element, globalMatrix, globalShift) ? partsTargets : blockTargets
+++        }
++         let localMatrix = null as any
++         let localShift = null as any
++         if (element.rotation) {
++@@ -900,7 +687,10 @@ export function renderWasmOutputToGeometry(
+            const uvcs = Math.cos((r * Math.PI) / 180)
+            const uvsn = -Math.sin((r * Math.PI) / 180)
+  
+@@ -25632,7 +27896,11 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+  
+            const useModelLighting = (!cachedModel.isCube || globalMatrix != null) && world
+            if (isClientLightProbeBlock(bx, by, bz)) {
+-@@ -1034,28 +813,18 @@ export function renderWasmOutputToGeometry(
++@@ -1031,31 +821,22 @@ export function renderWasmOutputToGeometry(
++         }
++       }
++     }
+++    partsBlock?.end()
+    }
+  
+    if (world && liquidQueue.length) {
+@@ -25672,6 +27940,16 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..37241e9dbc0eb5f60eb1e28309341f88
+      }
+    }
+  
++@@ -1106,7 +887,8 @@ export function renderWasmOutputToGeometry(
++           }
++         }
++       : {}),
++-    ...(shaderCubes ? { shaderCubes } : {})
+++    ...(shaderCubes ? { shaderCubes } : {}),
+++    animatedParts: finishAnimatedParts(partsBucket)
++   }
++ 
++   log(`[WASM] Final geometry summary:`)
+ diff --git a/src/wasm-mesher/bridge/shaderCubeBridge.ts b/src/wasm-mesher/bridge/shaderCubeBridge.ts
+ index 2e323748487d53682035e7b438e3d41b6521864a..4dd92c8e8e16705ae928447fee9b2c806aec34ae 100644
+ --- a/src/wasm-mesher/bridge/shaderCubeBridge.ts
+@@ -25689,10 +27967,10 @@ index 2e323748487d53682035e7b438e3d41b6521864a..4dd92c8e8e16705ae928447fee9b2c80
+      words.push(
+        packWord0(lx, ly, lz, faceIdx, tintIndex, ao, flipV),
+ diff --git a/src/wasm-mesher/worker/mesherWasm.ts b/src/wasm-mesher/worker/mesherWasm.ts
+-index d66762cdbefbebc48f68583f4389922027f0e3ac..b357e059742eb4a951ec38e5a3f276b1f3c2f1ea 100644
++index d66762cdbefbebc48f68583f4389922027f0e3ac..e0b117bc7a62406cf04bfcdd493ff972709da24c 100644
+ --- a/src/wasm-mesher/worker/mesherWasm.ts
+ +++ b/src/wasm-mesher/worker/mesherWasm.ts
+-@@ -9,7 +9,8 @@ import { defaultMesherConfig, type MesherGeometryOutput, SECTION_HEIGHT } from '
++@@ -9,9 +9,11 @@ import { defaultMesherConfig, type MesherGeometryOutput, SECTION_HEIGHT } from '
+  import { SHADER_CUBES_FORMAT_VERSION } from '../../mesher-shared/shaderCubeFormat'
+  import { packVisibilitySet, VISIBILITY_SET_ALL_TRUE } from '../../mesher-shared/visibilitySet'
+  import { VisGraph } from '../../mesher-shared/visGraph'
+@@ -25700,9 +27978,13 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b357e059742eb4a951ec38e5a3f276b1
+ +import { worldColumnKey, World, setServerBiomes } from '../../mesher-shared/world'
+ +import { resetBiomeTints } from '../../mesher-shared/blockColors'
+  import { handleGetHeightmap, EMPTY_COLUMN_HEIGHTMAP_SENTINEL } from '../../mesher-shared/computeHeightmap'
+- import { collectBlockEntityMetadata, type SignMeta, type HeadMeta, type BannerMeta } from '../../mesher-shared/blockEntityMetadata'
++-import { collectBlockEntityMetadata, type SignMeta, type HeadMeta, type BannerMeta } from '../../mesher-shared/blockEntityMetadata'
+++import { collectBlockEntityMetadata, type SignMeta, type HeadMeta, type BannerMeta, type OverlayMeta } from '../../mesher-shared/blockEntityMetadata'
+++import { animatedPartsTransferables } from '../../mesher-shared/blockEntityParts'
+  import { SectionRequestTracker } from './mesherWasmRequestTracker'
+-@@ -953,6 +954,12 @@ const handleMessage = async (data: any) => {
++ import { dropRawMapChunkOnLightOnlyReload, sectionYsForLightColumnDirty } from './mesherWasmLightDirty'
++ import { applyOwnerPublicationToColumnCaches, applyRawLightPacketToCaches, ownerDeltaSectionWorldYs, revertDisplayToIncoming } from './mesherWasmOwnerLight'
++@@ -953,6 +955,12 @@ const handleMessage = async (data: any) => {
+      globalVar.loadedData = data.mcData
+    }
+  
+@@ -25715,6 +27997,93 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b357e059742eb4a951ec38e5a3f276b1
+    if (data.config) {
+      config = { ...config, ...data.config }
+      version = config.version || version
++@@ -1888,7 +1896,8 @@ async function processColumnTickInner() {
++           const signs: Record<string, SignMeta> = {}
++           const heads: Record<string, HeadMeta> = {}
++           const banners: Record<string, BannerMeta> = {}
++-          const beTarget = { signs, heads, banners }
+++          const overlays: Record<string, OverlayMeta> = {}
+++          const beTarget = { signs, heads, banners, overlays }
++           const beOpts = { disableBlockEntityTextures: world.config.disableBlockEntityTextures }
++           const { occludingLookup } = getBlockMeta(version)
++           const visGraph = new VisGraph()
++@@ -1909,12 +1918,14 @@ async function processColumnTickInner() {
++             visibilitySet: packVisibilitySet(visGraph.resolve()),
++             signs,
++             heads,
++-            banners
+++            banners,
+++            overlays
++           }
++         })
++         const signs = post.payload.signs as Record<string, SignMeta>
++         const heads = post.payload.heads as Record<string, HeadMeta>
++         const banners = post.payload.banners as Record<string, BannerMeta>
+++        const overlays = post.payload.overlays as Record<string, OverlayMeta>
++         const sectionVisibilitySet = post.payload.visibilitySet as ReturnType<typeof packVisibilitySet>
++ 
++         let geometry: MesherGeometryOutput
++@@ -1958,7 +1969,10 @@ async function processColumnTickInner() {
++             // semantics: number of blocks that contributed faces to this
++             // section's geometry.
++             blocksCount: sectionBlocksCount,
++-            visibilitySet: sectionVisibilitySet
+++            visibilitySet: sectionVisibilitySet,
+++            // (Orthros: chests' lids, shulker boxes' and bells — mesher-shared/blockEntityParts.ts)
+++            animatedParts: exported.animatedParts,
+++            overlays
++           }
++           if (exported.shaderCubes) {
++             geometry.shaderCubes = {
++@@ -1995,7 +2009,8 @@ async function processColumnTickInner() {
++             geometry.blend?.uvs?.buffer,
++             //@ts-ignore
++             geometry.blend?.indices?.buffer,
++-            geometry.shaderCubes?.words?.buffer
+++            geometry.shaderCubes?.words?.buffer,
+++            ...animatedPartsTransferables(geometry.animatedParts)
++           ].filter(Boolean)
++         } else {
++           geometry = makeEmptyColumnGeometry(sx, sy, sz, sectionHeight, false)
++@@ -2005,6 +2020,7 @@ async function processColumnTickInner() {
++           geometry.signs = signs
++           geometry.heads = heads
++           geometry.banners = banners
+++          geometry.overlays = overlays
++         }
++         const versionMeta = takeGeometryVersionMeta(key, sx, sz, usedLightColumns)
++         const urgentFlag = selectedUrgent.has(key) ? { urgent: true as const } : {}
++@@ -2013,7 +2029,7 @@ async function processColumnTickInner() {
++               key,
++               fingerprintGeometry({
++                 ...geometry,
++-                meta: { signs, heads, banners, visibilitySet: sectionVisibilitySet, blocksCount: geometry.blocksCount, indicesCount: geometry.indicesCount }
+++                meta: { signs, heads, banners, overlays, visibilitySet: sectionVisibilitySet, blocksCount: geometry.blocksCount, indicesCount: geometry.indicesCount }
++               })
++             )
++           : null
++diff --git a/src/wasm-mesher/worker/sentGeometry.ts b/src/wasm-mesher/worker/sentGeometry.ts
++index 3532219b3afa4ce59ba9e1d070bba44b1ad6f437..2121f2318a3154faf048b4ca77ca95b2e2329363 100644
++--- a/src/wasm-mesher/worker/sentGeometry.ts
+++++ b/src/wasm-mesher/worker/sentGeometry.ts
++@@ -64,6 +64,7 @@ type GeometryArrays = {
++ 
++ export type FingerprintInput = GeometryArrays & {
++   blend?: GeometryArrays
+++  animatedParts?: GeometryArrays
++   shaderCubes?: { words?: Views; count?: number }
++   /** everything else the renderer reads from the geometry message (block entities, visibility, counts) */
++   meta: unknown
++@@ -71,7 +72,8 @@ export type FingerprintInput = GeometryArrays & {
++ 
++ export function fingerprintGeometry(geometry: FingerprintInput): GeometryFingerprint {
++   const state = { a: 2_166_136_261, b: 5381 }
++-  for (const part of [geometry, geometry.blend]) {
+++  // (Orthros: and the animated parts of chests, shulker boxes and bells)
+++  for (const part of [geometry, geometry.blend, geometry.animatedParts]) {
++     if (!part) {
++       mixWord(state, 1)
++       continue
+ diff --git a/src/worldView/columnLoadQueue.ts b/src/worldView/columnLoadQueue.ts
+ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e61342655 100644
+ --- a/src/worldView/columnLoadQueue.ts
+@@ -25729,15 +28098,38 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
+      this.order = generateSpiralMatrix(viewDistance)
+        .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
+ diff --git a/src/worldView/types.ts b/src/worldView/types.ts
+-index b861522b143268cce00ce7eb36437723bc7ffada..6f09ad327ad2d795ebce92cab89a6d01221517b0 100644
++index b861522b143268cce00ce7eb36437723bc7ffada..14d60c37564849a7a4bcb41c1299a44a5e243b4b 100644
+ --- a/src/worldView/types.ts
+ +++ b/src/worldView/types.ts
+-@@ -157,4 +157,40 @@ export type WorldViewEvents = {
++@@ -157,4 +157,63 @@ export type WorldViewEvents = {
+    end: () => void
+    biomeUpdate: (data: BiomeUpdateData) => void
+    biomeReset: () => void
+ +  /** The server's biome registry, by its ids (`meshersBiomeRegistry`): the meshers colour by it. */
+ +  biomeRegistry: (biomes: MesherBiome[]) => void
+++  /** (Orthros) a block event (ClientboundBlockEventPacket): chests' and shulker boxes' lids, bells… */
+++  blockAction: (data: BlockActionData) => void
+++  /** (Orthros) another player's breaking progress (ClientboundBlockDestructionPacket), the block as it is drawn */
+++  blockBreakProgress: (data: BlockBreakProgressData) => void
+++  /**
+++   * (Orthros) every beacon's beam the game would draw (BeaconBlockEntity: a pyramid under it, the blocks above letting it
+++   * through), each section's colour (0xRRGGBB) and height from the beacon up; the whole list each time it changes
+++   */
+++  beaconBeams: (beams: Array<{ x: number; y: number; z: number; sections: Array<{ color: number; height: number }> }>) => void
+++}
+++
+++/** A block event as the game's BlockEntity.triggerEvent(type, data) takes it, with the block it is for */
+++export type BlockActionData = { pos: { x: number; y: number; z: number }; blockName: string; type: number; data: number }
+++
+++/**
+++ * Who breaks which block how far: the game's destroyBlockProgress(id, pos, progress), a progress outside 0..9 ends it; the
+++ * block's name and properties, for its model (the crack is drawn on it); none: the entry is removed.
+++ */
+++export type BlockBreakProgressData = {
+++  id: number | string
+++  pos?: { x: number; y: number; z: number }
+++  stage?: number
+++  block?: { name: string; properties: Record<string, string | number | boolean> }
+ +}
+ +
+ +/** A biome of the server's registry as the meshers take it (mesher-shared/world.ts setServerBiomes, blockColors.ts). */
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 38514a7..7b60644 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -18,6 +18,7 @@ import { buildEntityRenderHints } from './boatRenderHints'
+ import { mobLookOf } from './mobVariants'
+ import { redrawBlockEntity } from './blockEntities'
+ import { DEATH_FALLBACK_MS, connectEntityPoses, showsDeath, updateBedFacing } from './entityPoseEvents'
++import { connectBlockEntityEvents } from './blockEntityEvents'
+ 
+ // do not import this. Use global appViewer instead (without window prefix).
+ export const appViewer = new AppViewer()
+@@ -116,6 +117,7 @@ const connectAppWorldViewToBot = () => {
+   // (a dying entity tips over until the server removes it, as the game draws it: when it died, Date.now())
+   const dyingEntities = new Map<number, number>()
+   connectEntityPoses()
++  connectBlockEntityEvents()
+   bot._client.prependListener('spawn_entity', (data) => {
+     if (data.objectData && data.entityId !== undefined) {
+       entitiesObjectData.set(data.entityId, data.objectData)
+diff --git a/src/blockEntityEvents.ts b/src/blockEntityEvents.ts
+new file mode 100644
+index 0000000..7e0ba7c
+--- /dev/null
++++ b/src/blockEntityEvents.ts
+@@ -0,0 +1,237 @@
++// Orthros: what the game's client does with block events and the other players' breaking progress, handed to the renderer
++// (docs/browser-ports.md, "Minecraft ports"):
++// - block_action (ClientboundBlockEventPacket): ClientLevel.blockEvent gives (type, data) to the block at that position when
++//   it is the packet's block — the renderer opens chests' and shulker boxes' lids and swings bells (its
++//   three/blockEntityAnimations.ts). The raw packet: mineflayer's chestLidMove drops a repeated value (a bell rung twice
++//   from one side) and takes bells and end gateways for chests. A note block's event shows its note (NoteBlock.triggerEvent:
++//   a tuned instrument's note particle, coloured by the block's note; the sound comes from the server).
++// - block_break_animation (ClientboundBlockDestructionPacket): ClientLevel.destroyBlockProgress, one entry per breaker,
++//   drawn on the block's model (three/world/breakingCracks.ts); a block changed under a crack takes the new block's
++//   model, air ends it. The server never sends a player their own (mouse.ts draws it).
++import { Vec3 } from 'vec3'
++import { addParticle } from './particles'
++
++type Pos = { x: number, y: number, z: number }
++
++/** NoteBlockInstrument's mob head and custom head sounds: not tunable (no note particle) */
++const UNTUNED_INSTRUMENTS = new Set(['zombie', 'skeleton', 'creeper', 'dragon', 'wither_skeleton', 'piglin', 'custom_head'])
++
++const blockModelOf = (block: any) => (block && block.name !== 'air' && block.name !== 'cave_air' && block.name !== 'void_air'
++  ? { name: block.name as string, properties: (block.getProperties?.() ?? {}) as Record<string, string | number | boolean> }
++  : undefined)
++
++export const connectBlockEntityEvents = () => {
++  /** breaker → the block it cracks, its stage, when it was last updated (an entry is forgotten 400 ticks after: 20 s) */
++  const breaking = new Map<number, { pos: Pos, stage: number, at: number }>()
++
++  const emitBreak = (id: number, pos: Pos, stage: number) => {
++    const block = blockModelOf(bot.world.getBlock(new Vec3(pos.x, pos.y, pos.z)))
++    if (!block) {
++      appViewer.worldView?.emit('blockBreakProgress', { id })
++      return
++    }
++    appViewer.worldView?.emit('blockBreakProgress', { id, pos, stage, block })
++  }
++
++  bot._client.on('block_action', (packet: { location: Pos, byte1: number, byte2: number, blockId: number }) => {
++    const pos = { x: packet.location.x, y: packet.location.y, z: packet.location.z }
++    const packetBlock = bot.registry.blocks[packet.blockId]?.name
++    const block = bot.world.getBlock(new Vec3(pos.x, pos.y, pos.z))
++    const worldBlock = block?.name
++    // (ClientLevel.blockEvent: only for the block the packet names)
++    if (!packetBlock || (worldBlock && worldBlock !== packetBlock)) return
++    appViewer.worldView?.emit('blockAction', { pos, blockName: packetBlock, type: packet.byte1, data: packet.byte2 })
++    if (packetBlock === 'note_block' && block) {
++      const props: Record<string, unknown> = block.getProperties?.() ?? {}
++      const note = Number(props.note)
++      if (!UNTUNED_INSTRUMENTS.has(String(props.instrument)) && Number.isFinite(note)) {
++        addParticle('note', pos.x + 0.5, pos.y + 1.2, pos.z + 0.5, note / 24, 0, 0)
++      }
++    }
++  })
++
++  bot._client.on('block_break_animation', (packet: { entityId: number, location: Pos, destroyStage: number }) => {
++    const id = packet.entityId
++    if (id === bot.entity?.id) return
++    const stage = packet.destroyStage
++    if (!(stage >= 0 && stage < 10)) {
++      breaking.delete(id)
++      appViewer.worldView?.emit('blockBreakProgress', { id })
++      return
++    }
++    const pos = { x: packet.location.x, y: packet.location.y, z: packet.location.z }
++    breaking.set(id, { pos, stage, at: Date.now() })
++    emitBreak(id, pos, stage)
++  })
++
++  bot.on('blockUpdate', (oldBlock: any, newBlock: any) => {
++    const pos = (newBlock ?? oldBlock)?.position
++    if (!pos || breaking.size === 0) return
++    for (const [id, entry] of breaking) {
++      if (Date.now() - entry.at > 20_000) {
++        breaking.delete(id)
++        continue
++      }
++      if (entry.pos.x !== pos.x || entry.pos.y !== pos.y || entry.pos.z !== pos.z) continue
++      const block = blockModelOf(newBlock)
++      if (block) {
++        appViewer.worldView?.emit('blockBreakProgress', { id, pos: entry.pos, stage: entry.stage, block })
++      } else {
++        breaking.delete(id)
++        appViewer.worldView?.emit('blockBreakProgress', { id })
++      }
++    }
++  })
++
++  // (a new world or dimension: the renderer forgets them on its world switch)
++  bot.on('respawn', () => breaking.clear())
++  bot.on('login', () => breaking.clear())
++
++  connectBeaconBeams()
++}
++
++// ---------------------------------------------------------------- beacons' beams
++// BeaconBlockEntity.tick, which the game's client runs itself: the beam's sections from the blocks above the beacon (a
++// stained glass block or pane starts a section of its colour, the next ones of another colour a section of the average; a
++// block that stops light, bedrock aside, ends the beam) and, every 80 ticks, the levels of the pyramid under it (no level:
++// no beam). Beacons are found in the columns' block entities and in block changes; the renderer gets the whole list each
++// time it changes (WorldView 'beaconBeams', its three/blockEntityOverlays.ts).
++
++/** DyeColor.getTextureDiffuseColor (0xRRGGBB), by dye */
++const DYE_COLORS: Record<string, number> = {
++  white: 16_383_998, orange: 16_351_261, magenta: 13_061_821, light_blue: 3_847_130, yellow: 16_701_501, lime: 8_439_583,
++  pink: 15_961_002, gray: 4_673_362, light_gray: 10_329_495, cyan: 1_481_884, purple: 8_991_416, blue: 3_949_738,
++  brown: 8_606_770, green: 6_192_150, red: 11_546_150, black: 1_908_001,
++}
++const BEACON_BASE_BLOCKS = new Set(['iron_block', 'gold_block', 'emerald_block', 'diamond_block', 'netherite_block'])
++
++/** a BeaconBeamBlock's colour: the beacon's white, a stained glass block's or pane's dye */
++const beamColor = (name: string) => {
++  if (name === 'beacon') return DYE_COLORS.white
++  const match = /^(.+)_stained_glass(_pane)?$/.exec(name)
++  return match ? DYE_COLORS[match[1]] : undefined
++}
++
++/** ARGB.average, colour by colour */
++const averageColor = (a: number, b: number) => {
++  let out = 0
++  for (const shift of [16, 8, 0]) out |= Math.floor((((a >> shift) & 0xff) + ((b >> shift) & 0xff)) / 2) << shift
++  return out
++}
++
++type BeamSection = { color: number, height: number }
++
++const connectBeaconBeams = () => {
++  const beacons = new Set<string>()
++  const levels = new Map<string, number>()
++  let lastSent = ''
++  let tick = 0
++
++  const nameAt = (x: number, y: number, z: number) => bot.world.getBlock(new Vec3(x, y, z))?.name ?? 'air'
++
++  const scanColumn = (chunkX: number, chunkZ: number) => {
++    const column = (bot.world as any).getColumn?.(chunkX, chunkZ)
++    for (const key of Object.keys(column?.blockEntities ?? {})) {
++      const [x, y, z] = key.split(',').map(Number)
++      const pos = { x: chunkX * 16 + (x & 15), y, z: chunkZ * 16 + (z & 15) }
++      if (nameAt(pos.x, pos.y, pos.z) === 'beacon') beacons.add(`${pos.x},${pos.y},${pos.z}`)
++    }
++  }
++
++  /** the beam's sections (BeaconBlockEntity.tick's scan from the beacon up), empty when a block stops it */
++  const sectionsOf = (x: number, y: number, z: number): BeamSection[] => {
++    const sections: BeamSection[] = []
++    const top = (bot.game as any).minY + (bot.game as any).height
++    const maxY = Number.isFinite(top) ? top : 320
++    for (let cy = y; cy < maxY; cy++) {
++      const name = nameAt(x, cy, z)
++      const color = beamColor(name)
++      const last = sections.at(-1)
++      if (color === undefined) {
++        const filter = bot.registry.blocksByName[name]?.filterLight ?? 15
++        if (last && (filter < 15 || name === 'bedrock')) last.height++
++        else return []
++      } else if (sections.length <= 1) {
++        sections.push({ color, height: 1 })
++      } else if (last && color === last.color) {
++        last.height++
++      } else if (last) {
++        sections.push({ color: averageColor(last.color, color), height: 1 })
++      }
++    }
++    return sections
++  }
++
++  /** BeaconBlockEntity.updateBase: the pyramid's levels under it */
++  const levelsOf = (x: number, y: number, z: number) => {
++    let found = 0
++    for (let step = 1; step <= 4; step++) {
++      for (let lx = x - step; lx <= x + step; lx++) {
++        for (let lz = z - step; lz <= z + step; lz++) {
++          if (!BEACON_BASE_BLOCKS.has(nameAt(lx, y - step, lz))) return found
++        }
++      }
++      found = step
++    }
++    return found
++  }
++
++  const update = () => {
++    if (!bot?.entity) return
++    tick += 10
++    const beams = [] as Array<{ x: number, y: number, z: number, sections: BeamSection[] }>
++    for (const key of beacons) {
++      const [x, y, z] = key.split(',').map(Number)
++      if (nameAt(x, y, z) !== 'beacon') {
++        beacons.delete(key)
++        levels.delete(key)
++        continue
++      }
++      const sections = sectionsOf(x, y, z)
++      // (every 80 ticks, while it has a beam)
++      if (sections.length > 0 && (tick % 80 === 0 || !levels.has(key))) levels.set(key, levelsOf(x, y, z))
++      if (sections.length > 0 && (levels.get(key) ?? 0) > 0) beams.push({ x, y, z, sections })
++    }
++    const sent = JSON.stringify(beams)
++    if (sent === lastSent) return
++    lastSent = sent
++    appViewer.worldView?.emit('beaconBeams', beams)
++  }
++
++  // (mineflayer sets the column's block entities after its chunkColumnLoad)
++  bot.on('chunkColumnLoad', (pos: Vec3) => {
++    setTimeout(() => scanColumn(Math.floor(pos.x / 16), Math.floor(pos.z / 16)), 0)
++  })
++  bot.on('chunkColumnUnload', (pos: Vec3) => {
++    const chunkX = Math.floor(pos.x / 16)
++    const chunkZ = Math.floor(pos.z / 16)
++    for (const key of [...beacons]) {
++      const [x, , z] = key.split(',').map(Number)
++      if (Math.floor(x / 16) === chunkX && Math.floor(z / 16) === chunkZ) {
++        beacons.delete(key)
++        levels.delete(key)
++      }
++    }
++  })
++  bot.on('blockUpdate', (oldBlock: any, newBlock: any) => {
++    const pos = (newBlock ?? oldBlock)?.position
++    if (!pos) return
++    const key = `${pos.x},${pos.y},${pos.z}`
++    if (newBlock?.name === 'beacon') beacons.add(key)
++    else if (beacons.delete(key)) levels.delete(key)
++  })
++  /** every column the bot has (at the start, after a respawn: a world switch empties it) */
++  const scanAll = () => {
++    for (const { chunkX, chunkZ } of (bot.world as any).getColumns?.() ?? []) scanColumn(Number(chunkX), Number(chunkZ))
++  }
++  bot.on('respawn', () => {
++    beacons.clear()
++    levels.clear()
++    lastSent = ''
++    scanAll()
++  })
++  scanAll()
++  // (BeaconBlockEntity.tick scans 10 blocks a tick: the beam follows a change within half a second, as here)
++  const timer = setInterval(update, 500)
++  bot.once('end', () => clearInterval(timer))
++}
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index ac122e4..b057420 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -116,7 +116,9 @@ function cursorBlockDisplay (bot: Bot) {
+       y: block.position.y,
+       z: block.position.z,
+       stage,
+-      mergedShape: mergedShape ? bot.mouse.getDataFromShape(mergedShape) : undefined
++      mergedShape: mergedShape ? bot.mouse.getDataFromShape(mergedShape) : undefined,
++      // (Orthros) the crack is drawn on the block's model (the renderer's world/breakingCracks.ts)
++      block: { name: block.name, properties: block.getProperties() as Record<string, string | number | boolean> },
+     }
+   })
+ }

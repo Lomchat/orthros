@@ -1,0 +1,1738 @@
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index b908c71..4c7060e 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -114,7 +114,10 @@ export const defaultOptions = {
+   attackIndicator: 'crosshair' as 'crosshair' | 'hotbar' | 'off',
+   /** vanilla Damage Tilt (accessibility): how far the camera tilts when hurt, % */
+   damageTiltStrength: 100,
+-  guiScale: 3,
++  /** the game's GUI Scale: 0 is its Auto (the largest that fits the window, scaleInterface.ts), its default */
++  guiScale: 0,
++  /** the game's Allow Server Listings (Online): servers may list the player in their status (vanillaOptions.ts) */
++  allowServerListing: true,
+   autoRequestCompletions: true,
+   touchButtonsSize: 40,
+   touchButtonsOpacity: 80,
+diff --git a/src/index.ts b/src/index.ts
+index b4a21e2..cb9f53e 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -101,6 +101,7 @@ import { appQueryParams, appQueryParamsArray } from './appParams'
+ import { playerState } from './mineflayer/playerState'
+ import { botSkinSettings } from './skinCustomization'
+ import { botChatSettings } from './chatDisplay'
++import { botListingSettings } from './vanillaOptions'
+ import { states } from 'minecraft-protocol'
+ import { initMotionTracking } from './react/uiMotion'
+ import { UserError } from './mineflayer/userError'
+@@ -881,6 +882,8 @@ export async function connect (connectOptions: ConnectOptions) {
+       ...botSkinSettings(),
+       // (Chat Settings: Chat — Shown, Commands Only, Hidden — and Colors, in the client information)
+       ...botChatSettings(),
++      // (Online: Allow Server Listings, in the configuration phase's client information too)
++      ...botListingSettings(),
+       // (Orthros: a server's keep-alive missing for 45 s ends the connection, as a server ends a client that answers none
+       // for 30 s — "Timed out"; with the game's read timeout below. 240 s kept a dead connection on screen for 4 minutes)
+       checkTimeoutInterval: 45 * 1000,
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 6f87935..fa4b509 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -1,9 +1,7 @@
+-import { useContext, useEffect, useMemo, useState } from 'react'
++import { useContext, useEffect, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import { versionToNumber } from 'mc-assets/dist/utils'
+-import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { detectGpuRenderer, isWeakMobileGpu } from 'minecraft-renderer/src/graphicsBackend/gpuTier'
+-import Logo from 'minecraft-renderer/logo.webp'
+ import {
+   RENDERER_EFFECT_OPTION_KEYS,
+   RENDERER_VISUAL_PROFILES,
+@@ -13,27 +11,21 @@ import {
+ import { gameAdditionalState, miscUiState, showModal } from './globalState'
+ import { AppOptions, options } from './optionsStorage'
+ import { showResetSettingsModal } from './react/AllSettingsEditor'
+-import { getScreenRefreshRate } from './utils'
+ import { setLoadingScreenStatus } from './appStatus'
+-import { openFilePicker, resetLocalStorage } from './browserfs'
++import { openFilePicker } from './browserfs'
+ import { completeResourcepackPackInstall, getResourcePackNames, resourcepackReload, resourcePackState, uninstallResourcePack } from './resourcePack'
+-import { downloadPacketsReplay, packetsRecordingState } from './packetsReplay/packetsReplayLegacy'
+ import { showOptionsModal } from './react/SelectOption'
+ import { ClientMod, getAllMods, modsUpdateStatus } from './clientMods'
+ import supportedVersions from './supportedVersions.mjs'
+ import { getVersionAutoSelect } from './connect'
+ import { createNotificationProgressReporter } from './core/progressReporter'
+-import { appStorage } from './react/appStorageProvider'
+ import { exportData, importData } from './core/importExport'
+-import { appGraphicBackends, getCurrentGraphicsBackend } from './appViewerLoad'
+-import { openVisualEffectsPanel } from './visualEffectsPanel'
+ import { ActionRow, ChoicePicker, OptionRow, Segmented, SettingRow, SettingsViewContext, Switch } from './react/settings/SettingsControls'
+-import Slider from './react/Slider'
+-import FlatButton from './react/ui/FlatButton'
+-import schemeStyles from './react/settings/settings.module.css'
+ import { gameLanguageName, gameText } from './gameLanguage'
+ import { chooseGameLanguage } from './gameLanguageChoice'
+ import { audioOutputs, canChooseAudioOutput } from './sounds/soundMixer'
++import { maxGuiScale } from './scaleInterface'
++import { FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit } from './vanillaOptions'
+ 
+ // Settings screen layout: tabs, each a list of sections and rows.
+ // An option row only names the option: its label, description, choices and limits come from `optionsMeta` (defaultOptions.ts / the renderer),
+@@ -80,7 +72,7 @@ export interface SectionItem {
+ 
+ export type SettingsItem = OptionItem | CustomItem | SectionItem
+ 
+-export type SettingsTabId = 'quick' | 'general' | 'graphics' | 'interface' | 'controls' | 'audio' | 'advanced' | 'vr'
++export type SettingsTabId = 'quick' | 'general' | 'graphics' | 'interface' | 'controls' | 'audio' | 'advanced'
+ 
+ export interface SettingsTab {
+   id: SettingsTabId
+@@ -94,13 +86,12 @@ export interface SettingsTab {
+ }
+ 
+ /** the old sub-pages: `openOptionsMenu(group)` still works and opens the tab (and section) that holds them now */
+-export type OptionsGroupType = 'main' | 'render' | 'renderer-advanced' | 'interface' | 'controls' | 'sound' | 'advanced' | 'VR' | 'export-import' | 'inventory'
++export type OptionsGroupType = 'main' | 'render' | 'renderer-advanced' | 'interface' | 'controls' | 'sound' | 'advanced' | 'export-import' | 'inventory'
+ 
+ export const groupToTab: Record<OptionsGroupType, SettingsTabId> = {
+   main: 'quick',
+   render: 'graphics',
+   'renderer-advanced': 'graphics',
+-  VR: 'vr',
+   interface: 'interface',
+   inventory: 'interface',
+   controls: 'controls',
+@@ -119,6 +110,41 @@ const RenderDistanceRow = () => {
+   return <OptionRow item={{ option: 'renderDistance', text: 'Render Distance', tooltip: 'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.', unit: '', min: 2, max: sp ? 16 : 32 }} />
+ }
+ 
++/** a resource pack installed (a .zip picked) when there is none, else the installed one turned on or off, or removed
++ * (this row's button, and the game's Options' Resource Packs...: react/OptionsScreens.tsx) */
++export const manageResourcePacks = async () => {
++  if (!resourcePackState.resourcePackInstalled) {
++    openFilePicker('resourcepack')
++    return
++  }
++  const names = Object.keys(await getResourcePackNames())
++  const name = names[0]
++  const choice = await showOptionsModal(`Resource Pack ${name}`, [options.enabledResourcepack ? 'Disable' : 'Enable', 'Uninstall'])
++  if (!choice) return
++  switch (choice) {
++    case 'Disable': {
++      options.enabledResourcepack = null
++      await resourcepackReload()
++      break
++    }
++    case 'Enable': {
++      // installed packs live in the 'default' folder, `name` is only the display name
++      options.enabledResourcepack = 'default'
++      await completeResourcepackPackInstall(name, 'default', false, createNotificationProgressReporter())
++      break
++    }
++    case 'Uninstall': {
++      setLoadingScreenStatus('Uninstalling texturepack')
++      try {
++        await uninstallResourcePack()
++      } finally {
++        setLoadingScreenStatus(undefined)
++      }
++      break
++    }
++  }
++}
++
+ const ResourcePackRow = () => {
+   const { resourcePackInstalled } = useSnapshot(resourcePackState)
+   const { usingServerResourcePack } = useSnapshot(gameAdditionalState)
+@@ -128,38 +154,7 @@ const ResourcePackRow = () => {
+     label={`Resource Pack: ${status}`}
+     description='Install a .zip resource pack, or turn off / remove the installed one.'
+     buttonLabel={resourcePackInstalled ? 'Manage...' : 'Install...'}
+-    onClick={async () => {
+-      if (!resourcePackState.resourcePackInstalled) {
+-        openFilePicker('resourcepack')
+-        return
+-      }
+-      const names = Object.keys(await getResourcePackNames())
+-      const name = names[0]
+-      const choice = await showOptionsModal(`Resource Pack ${name}`, [options.enabledResourcepack ? 'Disable' : 'Enable', 'Uninstall'])
+-      if (!choice) return
+-      switch (choice) {
+-        case 'Disable': {
+-          options.enabledResourcepack = null
+-          await resourcepackReload()
+-          break
+-        }
+-        case 'Enable': {
+-          // installed packs live in the 'default' folder, `name` is only the display name
+-          options.enabledResourcepack = 'default'
+-          await completeResourcepackPackInstall(name, 'default', false, createNotificationProgressReporter())
+-          break
+-        }
+-        case 'Uninstall': {
+-          setLoadingScreenStatus('Uninstalling texturepack')
+-          try {
+-            await uninstallResourcePack()
+-          } finally {
+-            setLoadingScreenStatus(undefined)
+-          }
+-          break
+-        }
+-      }
+-    }}
++    onClick={manageResourcePacks}
+   />
+ }
+ 
+@@ -212,82 +207,6 @@ const VisualPresetRow = () => {
+   </SettingRow>
+ }
+ 
+-/** which engine draws the world: a small logo at the top of Graphics */
+-const PoweredByRow = () => {
+-  const { name } = useMemo(() => getCurrentGraphicsBackend(), [useSnapshot(options).activeRenderer])
+-  return <div className={schemeStyles.poweredBy}>
+-    <span>{translate('Graphics powered by')}</span>
+-    <img src={Logo} alt={name} title={name} />
+-  </div>
+-}
+-
+-/** what the renderer detected about the GPU: it picks the defaults of the Default preset (shadows and colour grading start off on weak GPUs) */
+-const DetectedDeviceRow = () => {
+-  const renderer = useMemo(() => detectGpuRenderer(), [])
+-  const weak = isWeakMobileGpu(renderer)
+-  const gpu = renderer?.replace(/^ANGLE \((.*)\)$/, '$1').replace(/, or similar$/, '')
+-  return <SettingRow
+-    label='Detected Device'
+-    description={`${gpu ?? 'The browser does not tell which GPU this is'}. ${weak
+-      ? 'A low-end GPU: the Default preset starts with sun shadows and colour grading off, they cost too much frame rate here.'
+-      : 'Default preset with all its effects: sun shadows and warm colour grading.'}`}
+-  >
+-    <div className={`${schemeStyles.deviceTier} ${weak ? schemeStyles.deviceTierLow : ''}`}>{translate(weak ? 'Low-end' : 'Normal')}</div>
+-  </SettingRow>
+-}
+-
+-const LiveEffectsRow = () => {
+-  const { gameLoaded } = useSnapshot(miscUiState)
+-  return <ActionRow
+-    label='Live Tuning (F7)'
+-    description='A small panel over the game to tune the effects while you look at the world.'
+-    buttonLabel={gameLoaded ? 'Open' : 'In game only'}
+-    disabled={!gameLoaded}
+-    onClick={openVisualEffectsPanel}
+-  />
+-}
+-
+-const FrameLimitRow = () => {
+-  const { frameLimit } = useSnapshot(options)
+-  const [frameLimitMax, setFrameLimitMax] = useState(null as number | null)
+-  return <SettingRow label='Frame Limit' description='Caps the frame rate to save battery. Press the lock to read your screen refresh rate first; the rightmost value is VSync.'>
+-    <div style={{ display: 'flex', gap: 2 }}>
+-      <Slider
+-        label=''
+-        disabledReason={frameLimitMax ? undefined : 'Press the lock button first'}
+-        unit={frameLimit ? 'fps' : ''}
+-        valueDisplay={frameLimit || 'VSync'}
+-        value={frameLimit || frameLimitMax! + 1}
+-        min={20}
+-        max={frameLimitMax! + 1}
+-        updateValue={(newVal) => {
+-          options.frameLimit = newVal > frameLimitMax! ? false : newVal
+-        }}
+-      />
+-      <FlatButton
+-        icon={frameLimitMax ? 'lock-open' : 'lock'}
+-        title='Read the screen refresh rate'
+-        onClick={async () => setFrameLimitMax(await getScreenRefreshRate())}
+-      />
+-    </div>
+-  </SettingRow>
+-}
+-
+-const BackendRow = () => {
+-  const { activeRenderer } = useSnapshot(options)
+-  const { name, id } = useMemo(() => getCurrentGraphicsBackend(), [activeRenderer])
+-  const choices = appGraphicBackends.map(backend => [backend.id, backend.displayName ?? backend.id] as [string, string])
+-  return <SettingRow label='Graphics Backend' description={appGraphicBackends.find(b => b.id === id)?.description || `Draws the world: ${name}`}>
+-    <ChoicePicker
+-      title='Change Renderer (Builtin Graphics Backends)'
+-      choices={choices}
+-      value={id ?? ''}
+-      arrows={false}
+-      onChange={value => { options.activeRenderer = value }}
+-    />
+-  </SettingRow>
+-}
+-
+ const UiPartRow = ({ name, label, description }: { name: string, label: string, description?: string }) => {
+   const { disabledUiParts } = useSnapshot(options)
+   const shown = !disabledUiParts.includes(name)
+@@ -356,30 +275,6 @@ const DefaultVersionRow = () => {
+   </SettingRow>
+ }
+ 
+-const StorageRow = () => {
+-  const { cookieStorage } = useSnapshot(appStorage)
+-  return <SettingRow label='Storage' description='Where settings, servers and accounts are kept. Applies after a reload.'>
+-    <Segmented
+-      choices={[['local', 'Local'], ['cookies', 'Cookies']]}
+-      value={cookieStorage ? 'cookies' : 'local'}
+-      onChange={(v) => {
+-        appStorage.cookieStorage = v === 'cookies'
+-        alert('Reload the page to apply this change')
+-      }}
+-    />
+-  </SettingRow>
+-}
+-
+-const PacketsLoggingRow = () => {
+-  const { active, hasRecordedPackets } = useSnapshot(packetsRecordingState)
+-  return <SettingRow label='Packets Replay Logging' description='Records the network packets of the session, to attach to a bug report. The button downloads the recording.'>
+-    <div style={{ display: 'flex', gap: 2 }}>
+-      <Switch value={active} onChange={(v) => { packetsRecordingState.active = v }} />
+-      <FlatButton icon='download' title='Download Packets Replay' disabled={!hasRecordedPackets} onClick={() => { void downloadPacketsReplay() }} />
+-    </div>
+-  </SettingRow>
+-}
+-
+ /** Quick tab: both fullscreen settings at once (enter on click into the game, leave with Escape) */
+ const FullscreenRow = () => {
+   const { autoFullScreen, autoExitFullscreen } = useSnapshot(options)
+@@ -394,11 +289,6 @@ const FullscreenRow = () => {
+   </SettingRow>
+ }
+ 
+-const AllSettingsRow = () => {
+-  const openView = useContext(SettingsViewContext)
+-  return <ActionRow label='All Settings' description='Every setting by its key, also the ones without a row in these tabs.' buttonLabel='Show...' onClick={() => openView('all')} />
+-}
+-
+ const TouchLayoutRow = () => {
+   const { touchInteractionType, touchMovementType } = useSnapshot(options)
+   return <ActionRow
+@@ -447,6 +337,29 @@ const scrollSensitivityItem = gameOptionItem({
+   onChange (position) { options.mouseWheelSensitivity = 10 ** (position / 100) },
+ }, ['options.mouseWheelSensitivity', 'Scroll Sensitivity'])
+ 
++/** GUI Scale as the game's: Auto (0, the largest that fits the window) up to that largest (scaleInterface.ts) */
++const guiScaleItem = gameOptionItem({
++  option: 'guiScale',
++  min: 0,
++  get max () { return maxGuiScale() },
++  unit: '',
++  delayApply: true,
++  valueText: (value) => (value <= 0 ? gameOptionText('options.guiScale.auto', 'Auto') : String(value)),
++  tooltip: 'Size of the whole interface. Applies when you release the slider.',
++}, ['options.guiScale', 'GUI Scale'])
++
++/** Max Framerate as the game's slider: 10 to 250 fps by tens, then Unlimited (the display's own rate: vanillaOptions.ts) */
++const frameLimitItem = gameOptionItem({
++  option: 'frameLimit',
++  control: 'slider',
++  min: 1,
++  max: FRAMERATE_UNLIMITED / 10,
++  get valueOverride () { return framerateLimit() / 10 },
++  valueText: () => (framerateLimit() >= FRAMERATE_UNLIMITED ? gameOptionText('options.framerateLimit.max', 'Unlimited') : gameOptionText('options.framerate', '%s fps').replace('%s', String(framerateLimit()))),
++  // (the row writes the slider's position, then this the frame rate it stands for)
++  onChange (position) { setFramerateLimit(position * 10) },
++}, ['options.framerateLimit', 'Max Framerate'])
++
+ const narratorChoices = (): Array<[string, string]> => [
+   ['off', gameOptionText('options.narrator.off', 'OFF')],
+   ['all', gameOptionText('options.narrator.all', 'Narrates All')],
+@@ -577,7 +490,7 @@ export const settingsTabs: SettingsTab[] = [
+       renderDistanceRow,
+       { option: 'fov', text: 'Field of View', min: 30, max: 110, unit: '', tooltip: 'How wide you see. Higher shows more around you, lower looks zoomed in.' },
+       custom('Sensitivity', () => <OptionRow item={sensitivityItem} />, 'mouse sensitivity look speed camera', isDesktopPointer),
+-      { option: 'guiScale', max: 4, min: 1, unit: '', delayApply: true, text: 'GUI Scale', tooltip: 'Size of the whole interface. Applies when you release the slider.' },
++      guiScaleItem,
+       { option: 'volume', text: 'Master Volume' },
+       musicVolumeRow,
+       custom('Visual Preset', () => <VisualPresetRow />, 'profile vanilla default maximum quality', showQuickVisualPreset),
+@@ -617,17 +530,14 @@ export const settingsTabs: SettingsTab[] = [
+     label: 'Graphics',
+     icon: 'monitor',
+     items: [
+-      custom('Graphics powered by', () => <PoweredByRow />, 'three.js renderer engine'),
+       { section: 'Quality', anchor: 'render' },
+       { option: 'renderDebug', text: 'Debug Overlay', tooltip: 'Frame rate and renderer numbers in the corner.' },
+-      custom('Frame Limit', () => <FrameLimitRow />, 'fps vsync'),
++      frameLimitItem,
+       { option: 'backgroundRendering', text: 'Background FPS Limit', tooltip: 'Frame rate while the tab is not focused. "No" keeps the full rate.' },
+       { option: 'rendererMesher' },
+       { section: 'Effects' },
+       visualPresetRow,
+-      custom('Detected Device', () => <DetectedDeviceRow />, 'gpu tier low-end weak phone performance'),
+       ...RENDERER_EFFECT_OPTION_KEYS.map((option): OptionItem => ({ option })),
+-      custom('Live Tuning', () => <LiveEffectsRow />, 'visual effects panel f7'),
+       { section: 'World' },
+       // vanilla's Brightness (options.gamma; options.gamma.min, .default, .max: Moody at 0 %, Default at 50 %, Bright at
+       // 100 %), in English as the rest of this screen (its texts handed to translate())
+@@ -650,7 +560,6 @@ export const settingsTabs: SettingsTab[] = [
+       { option: 'rendererWorldPerformance', text: 'World Performance', requiresRestartWhenInGame: true },
+       { option: 'rendererSmartCull' },
+       { option: 'keepChunksDistance', max: 5, unit: '', text: 'Keep Chunks Distance', tooltip: 'Additional distance to keep the chunks loading before unloading them by marking them as too far' },
+-      custom('Graphics Backend', () => <BackendRow />, 'renderer three.js'),
+       { section: 'Lighting' },
+       { option: 'dayCycleAndLighting', text: 'Day Cycle' },
+       { option: 'newVersionsLighting' },
+@@ -664,7 +573,6 @@ export const settingsTabs: SettingsTab[] = [
+         tooltip: 'Keeps the last frame so F2 can save a screenshot. Turning it off saves some GPU work, mostly on older GPUs and phones, but F2 then does nothing. Applies after a reload.',
+         requiresRestart: true,
+       },
+-      custom('Disable VSync guide', () => <ActionRow label='Disable VSync' description='How to unlock the frame rate above your screen refresh rate in the browser.' buttonLabel='Open Guide' onClick={() => openURL('https://gist.github.com/zardoy/6e5ce377d2b4c1e322e660973da069cd')} />),
+     ],
+   },
+   {
+@@ -673,7 +581,7 @@ export const settingsTabs: SettingsTab[] = [
+     icon: 'layout',
+     items: [
+       { section: 'Display', anchor: 'interface' },
+-      { option: 'guiScale', max: 4, min: 1, unit: '', delayApply: true, text: 'GUI Scale', tooltip: 'Size of the whole interface. Applies when you release the slider.' },
++      guiScaleItem,
+       { option: 'highlightBlockColor', text: 'Block Highlight Color' },
+       { option: 'showMinimap', text: 'Minimap', requiresRestart: true },
+       { section: 'First Person' },
+@@ -799,8 +707,6 @@ export const settingsTabs: SettingsTab[] = [
+       custom('Sound Muffler', () => <ActionRow label='Sound Muffler' description='Mute or quiet down single sounds that annoy you.' buttonLabel='Open...' onClick={() => showModal({ reactType: 'sound-muffler' })} />, 'mute sounds'),
+       // (vanilla's row of Music & Sounds and Accessibility: options.showSubtitles, its .tooltip — "Sous-titres" in French)
+       gameOptionItem({ option: 'showSubtitles' }, ['options.showSubtitles', 'Closed Captions'], ['options.showSubtitles.tooltip', 'Enables captions for sounds played in the game.']),
+-      { section: 'Voice Chat' },
+-      { option: 'voiceChatEnabled', text: 'Voice Chat', tooltip: 'Join voice chat when a server offers it.' },
+       // (Orthros) the game's Narrator and Narrator Hotkey (its Accessibility Settings: narrator.ts)
+       { section: 'Accessibility' },
+       gameOptionItem({ option: 'narrator' }, ['options.narrator', 'Narrator'], undefined, narratorChoices),
+@@ -835,35 +741,7 @@ export const settingsTabs: SettingsTab[] = [
+       { section: 'Data', anchor: 'export-import' },
+       custom('Export Data', () => <ActionRow label='Export Data' description='Settings, keybindings, servers and accounts as a file.' buttonLabel='Export' onClick={exportData} />, 'backup'),
+       custom('Import Data', () => <ActionRow label='Import Data' description='Load a file made with Export.' buttonLabel='Import' onClick={importData} />, 'restore backup'),
+-      custom('Storage', () => <StorageRow />, 'cookies local storage'),
+       custom('Reset Settings', () => <ActionRow label='Reset Settings' description='Pick which changed settings go back to their defaults.' buttonLabel='Reset...' onClick={() => { void showResetSettingsModal() }} />, 'defaults'),
+-      custom('Remove All Data', () => <ActionRow
+-        label='Remove All Data'
+-        description='Deletes settings, keybindings, servers, username, accounts and proxies from this browser.'
+-        buttonLabel='Remove...'
+-        danger
+-        onClick={() => {
+-          if (confirm('Are you sure you want to remove all data (settings, keybindings, servers, username, auth, proxies)?')) resetLocalStorage()
+-        }}
+-      />, 'clear wipe'),
+-      { section: 'Developer' },
+-      custom('All Settings', () => <AllSettingsRow />, 'raw json editor every key'),
+-      custom('Packets Replay Logging', () => <PacketsLoggingRow />, 'packets record replay download'),
+-      { option: 'packetsLoggerPreset', text: 'Packets Logger Preset' },
+-      { option: 'debugContro', text: 'Debug Controls' },
+-      { option: 'debugResponseTimeIndicator', text: 'Debug Input Lag' },
+-      { option: 'debugChatScroll' },
+-    ],
+-  },
+-  {
+-    id: 'vr',
+-    label: 'VR',
+-    icon: 'eye',
+-    items: [
+-      { section: 'VR', anchor: 'VR' },
+-      custom('VR note', () => <div className={schemeStyles.note}>{translate('Play in VR from the browser of your headset (WebXR).')}</div>),
+-      { option: 'vrSupport', tooltip: 'Only offers VR: shows a button to enter it when a headset is available. It does not switch VR on by itself.' },
+-      { option: 'vrPageGameRendering', text: 'Page Game Rendering', tooltip: 'Wether to continue rendering page even when vr is active.' },
+     ],
+   },
+ ]
+diff --git a/src/react/ButtonAppProvider.tsx b/src/react/ButtonAppProvider.tsx
+index c156339..f74be9b 100644
+--- a/src/react/ButtonAppProvider.tsx
++++ b/src/react/ButtonAppProvider.tsx
+@@ -1,12 +1,10 @@
+ import { loadSound } from '../basicSounds'
+ import buttonClickMp3 from '../../assets/button_click.mp3'
+ import { ButtonProvider } from './Button'
++import { playButtonClick } from './clickSound'
+ 
+ void loadSound('button_click.mp3', buttonClickMp3)
+ 
+ export default ({ children }) => {
+-  return <ButtonProvider onClick={() => {
+-    // (the game's ui.button.click: SimpleSoundInstance.forUI, volume 0.25 — the file is as loud as its random/click)
+-    window.playSound('button_click.mp3', 0.25)
+-  }}>{children}</ButtonProvider>
++  return <ButtonProvider onClick={playButtonClick}>{children}</ButtonProvider>
+ }
+diff --git a/src/react/MainMenu.tsx b/src/react/MainMenu.tsx
+index 7d0968a..1287d80 100644
+--- a/src/react/MainMenu.tsx
++++ b/src/react/MainMenu.tsx
+@@ -22,6 +22,7 @@ import { pixelartIcons } from './PixelartIcon'
+ import useLongPress from './useLongPress'
+ import PauseLinkButtons from './PauseLinkButtons'
+ import CreditsBookButton from './CreditsBookButton'
++import { AccessibilityButton } from './OptionsScreens'
+ import { withInjectableUi } from './extendableSystem'
+ 
+ type Action = (e: React.MouseEvent<HTMLButtonElement>) => void
+@@ -215,6 +216,7 @@ const MainMenuBase = ({
+           >
+             {uiText('menu.options', 'Options...')}
+           </Button>
++          <AccessibilityButton style={{ position: 'absolute', right: -24 }} />
+         </div>
+         <div className={styles['menu-row']}>
+           <PauseLinkButtons />
+diff --git a/src/react/OptionsRenderApp.tsx b/src/react/OptionsRenderApp.tsx
+index 08deec9..54379d6 100644
+--- a/src/react/OptionsRenderApp.tsx
++++ b/src/react/OptionsRenderApp.tsx
+@@ -2,6 +2,7 @@ import { useSnapshot } from 'valtio'
+ import { activeModalStack, hideCurrentModal } from '../globalState'
+ import { OptionsGroupType } from '../optionsGuiScheme'
+ import SettingsScreen from './settings/SettingsScreen'
++import OptionsScreens, { CLIENT_SETTINGS_PAGE, optionsPageOf } from './OptionsScreens'
+ import { useIsModalActive } from './utilsApp'
+ 
+ export default () => {
+@@ -11,9 +12,15 @@ export default () => {
+   // the settings stay mounted under a modal opened from them (value list, reload prompt, keybindings): tab, search and scroll are kept
+   const index = stack.findLastIndex(modal => modal.reactType.startsWith('options-'))
+   if (index === -1) return null
+-  const settingsGroup = stack[index].reactType.slice('options-'.length) as OptionsGroupType
++  const group = stack[index].reactType.slice('options-'.length)
+   const active = index === stack.length - 1
+ 
++  // (Orthros) the game's Options screen and its pages (OptionsScreens.tsx), shown while on top, as the game's screens
++  const page = optionsPageOf(group)
++  if (page) return active ? <OptionsScreens key={page} page={page} /> : null
++  // the client's own settings: Client Settings... (its tabs, from the first), or a section of them asked for by name
++  const settingsGroup = (group === CLIENT_SETTINGS_PAGE ? 'main' : group) as OptionsGroupType
++
+   // keyed by the group: openOptionsMenu('inventory') over an open settings screen opens that section
+   return <SettingsScreen key={settingsGroup} group={settingsGroup} active={active} onClose={hideCurrentModal} />
+ }
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+new file mode 100644
+index 0000000..7503b1b
+--- /dev/null
++++ b/src/react/OptionsScreens.tsx
+@@ -0,0 +1,794 @@
++// (Orthros) The game's Options screens as the 26.3 client draws them (OptionsScreen, OptionsSubScreen and its pages: read
++// in the game's classes, D099): Options — FOV and Online... at the top, a grid of the pages' buttons, Done — and its
++// pages, each a title, a list of the game's option buttons (a "Caption: Value" button that cycles its values, a slider)
++// two by two under its headers, the list's background, separators and scroll bar, Done at the bottom: Video Settings,
++// Music & Sounds, Controls (Mouse Settings, Key Binds), Chat Settings, Skin Customization, Accessibility Settings, Online.
++// Each page has the game's rows in the game's order, only those whose feature this client has (no row that does nothing);
++// their texts are the game's, in the player's language (its language file: uiText). Each page is a modal
++// (options-<page>): Done and Escape go back to the screen it was opened from, as the game's. The client's own settings
++// (its tabbed screen: react/settings/SettingsScreen.tsx) are a page of these, Client Settings..., where the game has its
++// Telemetry Data....
++import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
++import { useSnapshot } from 'valtio'
++import headerSeparator from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparator from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import inworldHeaderSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
++import inworldFooterSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
++import listBackground from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
++import inworldListBackground from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import accessibilityIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/accessibility.png'
++import { hideCurrentModal, miscUiState, showModal } from '../globalState'
++import { disabledSettings, options } from '../optionsStorage'
++import { chooseGameLanguage } from '../gameLanguageChoice'
++import { translateUi, uiText, useUiLanguage } from '../uiLanguage'
++import { maxGuiScale, useAppScale } from '../scaleInterface'
++import { goFullscreen } from '../utils'
++import { appViewer } from '../appViewer'
++import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
++import { manageResourcePacks } from '../optionsGuiScheme'
++import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
++import type { MessageFormatPart } from '../chatUtils'
++import Button from './Button'
++import Slider from './Slider'
++import MessageFormatted from './MessageFormatted'
++import { TextHoverTooltip } from './TextHoverTooltip'
++import { splitLines, textWidth } from './guiText'
++import { GuiLine, NineSlice, tiled, useScreenSize } from './guiDraw'
++import { MENU_SPRITES } from './guiSprites'
++import './optionsScreens.css'
++
++// ---------------------------------------------------------------- the pages
++export const OPTIONS_PAGES = ['main', 'online', 'skin', 'sounds', 'video', 'controls', 'mouse', 'chat', 'accessibility'] as const
++export type OptionsPage = typeof OPTIONS_PAGES[number]
++/** the client's settings screen (its tabs), a page of the game's Options here (OptionsRenderApp.tsx) */
++export const CLIENT_SETTINGS_PAGE = 'client'
++/** the client's former groups (openOptionsMenu) that are one of the game's pages now */
++const PAGE_OF_GROUP: Record<string, OptionsPage> = { render: 'video', sound: 'sounds', interface: 'chat' }
++
++/** the game's page an options-<group> modal opens, undefined for the client's settings screen */
++export const optionsPageOf = (group: string): OptionsPage | undefined => PAGE_OF_GROUP[group] ?? (OPTIONS_PAGES as readonly string[]).find(page => page === group) as OptionsPage | undefined
++
++const openPage = (page: OptionsPage | typeof CLIENT_SETTINGS_PAGE) => showModal({ reactType: `options-${page}` })
++
++// ---------------------------------------------------------------- the game's texts
++type Text = readonly [key: string, english: string]
++const text = ([key, english]: Text, ...args: unknown[]) => uiText(key, english, ...args)
++const on = () => uiText('options.on', 'ON')
++const off = () => uiText('options.off', 'OFF')
++/** Options.genericValueLabel: "Caption: value" */
++const valueLabel = (caption: string, value: string | number) => uiText('options.generic_value', '%s: %s', caption, value)
++/** Options.percentValueLabel: "Caption: 50%" (the value's whole percent) */
++const percentLabel = (caption: string, percent: number) => uiText('options.percent_value', '%s: %s%%', caption, Math.trunc(percent + 1e-9))
++/** Options.percentValueOrOffLabel: OFF at 0 */
++const percentOrOffLabel = (caption: string, percent: number) => (percent <= 0 ? valueLabel(caption, off()) : percentLabel(caption, percent))
++/** Options.pixelValueLabel */
++const pixelLabel = (caption: string, pixels: number) => uiText('options.pixel_value', '%s: %spx', caption, pixels)
++
++// ---------------------------------------------------------------- the widgets
++type OptionKey = keyof typeof options
++interface WidgetBase {
++  /** unique on its page */
++  id: string
++  /** the option it sets: inactive while the server or the page's link locks it */
++  option?: OptionKey
++  /** false: not on the page (its feature missing here) */
++  available?: () => boolean
++  /** a reason it cannot be pressed now (shown as its tooltip), undefined when it can */
++  inactive?: () => string | undefined
++  /** its tooltip (the game's), by its value */
++  tooltip?: () => string | undefined
++}
++/** a button showing "Caption: Value" that goes to the next value (Shift: the previous one), CycleButton */
++interface Cycle<V> extends WidgetBase { kind: 'cycle', label: () => string, values: () => readonly V[], value: () => V, set: (value: V) => void }
++/** a slider of whole positions, its label made from the position, OptionInstance's slider */
++interface SliderWidget extends WidgetBase { kind: 'slider', min: number, max: () => number, position: () => number, set: (position: number) => void, label: (position: number) => string }
++/** a button that opens a screen or does something */
++interface Action extends WidgetBase { kind: 'action', label: () => string, press: () => void }
++type Widget = Cycle<any> | SliderWidget | Action
++
++const optionTooltip = (key: Text) => () => text(key)
++
++/** an option shown ON / OFF (OptionInstance.createBoolean) */
++const bool = (option: OptionKey, caption: Text, extra: Partial<Cycle<boolean>> = {}): Cycle<boolean> => ({
++  kind: 'cycle',
++  id: option,
++  option,
++  label: () => valueLabel(text(caption), (extra.value ?? (() => !!options[option]))() ? on() : off()),
++  values: () => [true, false],
++  value: () => !!options[option],
++  set (value) { (options as any)[option] = value },
++  ...extra,
++})
++
++/** an option with named values, in the game's order (OptionInstance.Enum) */
++const choice = <V extends string>(option: OptionKey, caption: Text, values: ReadonlyArray<readonly [V, ...Text]>, extra: Partial<Cycle<V>> = {}): Cycle<V> => ({
++  kind: 'cycle',
++  id: option,
++  option,
++  label () {
++    const value = options[option] as V
++    const named = values.find(([v]) => v === value)
++    return valueLabel(text(caption), named ? text([named[1], named[2]]) : String(value))
++  },
++  values: () => values.map(([v]) => v),
++  value: () => options[option] as V,
++  set (value) { (options as any)[option] = value },
++  ...extra,
++})
++
++/** a slider over a whole-number option, its position the option's value */
++const slider = (option: OptionKey, min: number, max: number | (() => number), label: (position: number) => string, extra: Partial<SliderWidget> = {}): SliderWidget => ({
++  kind: 'slider',
++  id: option,
++  option,
++  min,
++  max: typeof max === 'number' ? () => max : max,
++  position: () => Number(options[option]),
++  set (position) { (options as any)[option] = position },
++  label,
++  ...extra,
++})
++
++const action = (id: string, label: () => string, press: () => void, extra: Partial<Action> = {}): Action => ({ kind: 'action', id, label, press, ...extra })
++const pageButton = (page: OptionsPage, caption: Text) => action(page, () => text(caption), () => openPage(page))
++
++/** a volume (Options.getSoundSourceOptionInstance): OFF at 0, else its percent */
++const volume = (option: OptionKey, caption: Text) => slider(option, 0, 100, (v) => percentOrOffLabel(text(caption), v))
++const holdOrToggle = (option: OptionKey, caption: Text) => choice(option, caption, [['hold', 'options.key.hold', 'Hold'], ['toggle', 'options.key.toggle', 'Toggle']])
++
++const narrator = choice('narrator', ['options.narrator', 'Narrator'], [
++  ['off', 'options.narrator.off', 'OFF'],
++  ['all', 'options.narrator.all', 'Narrates All'],
++  ['chat', 'options.narrator.chat', 'Narrates Chat'],
++  ['system', 'options.narrator.system', 'Narrates System'],
++])
++const narratorHotkey = bool('narratorHotkey', ['options.accessibility.narrator_hotkey', 'Narrator Hotkey'], {
++  tooltip: () => (navigator.platform.includes('Mac')
++    ? text(['options.accessibility.narrator_hotkey.mac.tooltip', 'Allows the Narrator to be toggled on and off with \'Cmd + B\'.'])
++    : text(['options.accessibility.narrator_hotkey.tooltip', 'Allows the Narrator to be toggled on and off with \'Ctrl + B\'.'])),
++})
++const closedCaptions = bool('showSubtitles', ['options.showSubtitles', 'Closed Captions'], { tooltip: optionTooltip(['options.showSubtitles.tooltip', 'Enables captions for sounds played in the game.']) })
++/** an option the title screen's patch adds (menuBackgroundBlurriness, menuBackgroundPanoramaSpeed, hideSplashTexts),
++ * its row shown once it is there */
++const hasOption = (option: string) => () => option in options
++const menuBlur = slider('menuBackgroundBlurriness' as OptionKey, 0, 10, (v) => valueLabel(text(['options.accessibility.menu_background_blurriness', 'Menu Background Blur']), v <= 0 ? off() : v), {
++  available: hasOption('menuBackgroundBlurriness'),
++  tooltip: optionTooltip(['options.accessibility.menu_background_blurriness.tooltip', 'Changes the blurriness of menu backgrounds.']),
++})
++const textBackgroundOpacity = slider('textBackgroundOpacity', 0, 100, (v) => percentLabel(text(['options.accessibility.text_background_opacity', 'Text Background Opacity']), v))
++// (the text's alpha: 10 % at the left)
++const chatOpacity = slider('chatOpacity', 0, 100, (v) => percentLabel(text(['options.chat.opacity', 'Chat Text Opacity']), 0.9 * v + 10))
++const chatLineSpacing = slider('chatLineSpacing', 0, 100, (v) => percentLabel(text(['options.chat.line_spacing', 'Line Spacing']), v))
++const chatDelay = slider('chatDelay', 0, 60, (p) => (p <= 0
++  ? text(['options.chat.delay_none', 'Chat Delay: None'])
++  : text(['options.chat.delay', 'Chat Delay: %s second(s)'], (p / 10).toFixed(1))), {
++  position: () => Math.round(options.chatDelay * 10),
++  set (p) { options.chatDelay = p / 10 },
++})
++
++const MUSIC_TOAST_TOOLTIPS: Record<string, Text> = {
++  never: ['options.musicToast.never.tooltip', 'No music toast is shown.'],
++  pauseMenu: ['options.musicToast.pauseMenu.tooltip', 'A music toast is constantly displayed in the in-game pause menu while a song is playing.'],
++  pauseMenuAndToast: ['options.musicToast.pauseMenuAndToast.tooltip', 'Displays a toast when a song starts playing. The same toast is constantly displayed in the in-game pause menu while a song is playing.'],
++}
++
++const canFullscreen = () => document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function'
++
++// ---------------------------------------------------------------- the pages' rows
++type Row = { header: Text } | { big: Widget } | { small: Widget[] }
++const header = (key: string, english: string): Row => ({ header: [key, english] })
++const big = (widget: Widget): Row => ({ big: widget })
++/** widgets two by two (OptionsList.addSmall), those not available here left out first */
++const small = (...widgets: Widget[]): Row => ({ small: widgets })
++
++interface PageDefinition { title: Text, rows: () => Row[] }
++
++const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
++  // OnlineOptionsScreen: the friends list and Realms are Mojang's services, none here
++  online: {
++    title: ['options.online.title', 'Online Options'],
++    rows: () => [
++      header('options.online.servers.header', 'Servers'),
++      big(bool('allowServerListing', ['options.allowServerListing', 'Allow Server Listings'], {
++        tooltip: optionTooltip(['options.allowServerListing.tooltip', 'Servers may list online players as part of their public status.\nWith this option off, your name will not show up in such lists.']),
++      })),
++    ],
++  },
++  // SkinCustomizationScreen: the parts in PlayerModelPart's order, then the main hand (src/skinCustomization.ts)
++  skin: {
++    title: ['options.skinCustomisation.title', 'Skin Customization'],
++    rows: () => [small(
++      bool('modelPartCape', ['options.modelPart.cape', 'Cape']),
++      bool('modelPartJacket', ['options.modelPart.jacket', 'Jacket']),
++      bool('modelPartLeftSleeve', ['options.modelPart.left_sleeve', 'Left Sleeve']),
++      bool('modelPartRightSleeve', ['options.modelPart.right_sleeve', 'Right Sleeve']),
++      bool('modelPartLeftPantsLeg', ['options.modelPart.left_pants_leg', 'Left Pant Leg']),
++      bool('modelPartRightPantsLeg', ['options.modelPart.right_pants_leg', 'Right Pant Leg']),
++      bool('modelPartHat', ['options.modelPart.hat', 'Hat']),
++      choice('mainHand', ['options.mainHand', 'Main Hand'], [['left', 'options.mainHand.left', 'Left'], ['right', 'options.mainHand.right', 'Right']]),
++    )],
++  },
++  // SoundOptionsScreen: Master Volume, every other source (SoundSource's order), Device, then its four options
++  sounds: {
++    title: ['options.sounds.title', 'Music & Sound Options'],
++    rows: () => [
++      big(volume('volume', ['soundCategory.master', 'Master Volume'])),
++      small(
++        // (the client's Music switch off: the slider at 0, moving it turns the music on again)
++        slider('musicVolume', 0, 100, (v) => percentOrOffLabel(text(['soundCategory.music', 'Music']), v), {
++          position: () => (options.enableMusic ? options.musicVolume : 0),
++          set (v) {
++            options.musicVolume = v
++            options.enableMusic = true
++          },
++        }),
++        volume('recordVolume', ['soundCategory.record', 'Jukebox/Note Blocks']),
++        volume('weatherVolume', ['soundCategory.weather', 'Weather']),
++        volume('blockVolume', ['soundCategory.block', 'Blocks']),
++        volume('hostileVolume', ['soundCategory.hostile', 'Hostile Mobs']),
++        volume('neutralVolume', ['soundCategory.neutral', 'Friendly Mobs']),
++        volume('playerVolume', ['soundCategory.player', 'Players']),
++        volume('ambientVolume', ['soundCategory.ambient', 'Ambient/Environment']),
++        volume('voiceVolume', ['soundCategory.voice', 'Narrator/Voice']),
++        volume('uiVolume', ['soundCategory.ui', 'UI']),
++      ),
++      big(soundDevice),
++      small(
++        closedCaptions,
++        bool('directionalAudio', ['options.directionalAudio', 'Directional Audio'], {
++          tooltip: () => (options.directionalAudio
++            ? text(['options.directionalAudio.on.tooltip', 'Uses HRTF-based directional audio to improve the simulation of 3D sound. Requires HRTF-compatible audio hardware, and is best experienced with headphones.'])
++            : text(['options.directionalAudio.off.tooltip', 'Classic Stereo sound.'])),
++        }),
++      ),
++      small(
++        choice('musicFrequency', ['options.music_frequency', 'Music Frequency'], [
++          ['default', 'options.music_frequency.default', 'Default'],
++          ['frequent', 'options.music_frequency.frequent', 'Frequent'],
++          ['constant', 'options.music_frequency.constant', 'Constant'],
++        ], { tooltip: optionTooltip(['options.music_frequency.tooltip', 'Changes how frequently music plays while in a game world.']) }),
++        choice('musicToast', ['options.musicToast', 'Music Toast'], [
++          ['never', 'options.musicToast.never', 'Never'],
++          ['pauseMenu', 'options.musicToast.pauseMenu', 'Pause Menu'],
++          ['pauseMenuAndToast', 'options.musicToast.pauseMenuAndToast', 'Pause Menu and Toast'],
++        ], { tooltip: () => text(MUSIC_TOAST_TOOLTIPS[options.musicToast] ?? MUSIC_TOAST_TOOLTIPS.never) }),
++      ),
++    ],
++  },
++  // VideoSettingsScreen: Display, Quality & Performance, Preferences. Left out, the browser doing it or the client
++  // having none of it: Fullscreen Resolution, VSync, Reduce fps when, Exclusive Fullscreen, Graphics API, the Preset,
++  // Biome Blend, Chunk Builder, Simulation Distance, Mipmap Levels, Entity Distance, Cloud Distance, See-Through Leaves,
++  // Improved Transparency, Texture Filtering, Anisotropic Filtering, Show Autosave Indicator
++  video: {
++    title: ['options.videoTitle', 'Video Settings'],
++    rows: () => [
++      header('options.video.display.header', 'Display'),
++      small(
++        // (10 to 250 fps by tens, then Unlimited: vanillaOptions.ts)
++        slider('frameLimit', 1, FRAMERATE_UNLIMITED / 10, (p) => valueLabel(text(['options.framerateLimit', 'Max Framerate']), p * 10 >= FRAMERATE_UNLIMITED
++          ? text(['options.framerateLimit.max', 'Unlimited'])
++          : text(['options.framerate', '%s fps'], p * 10)), {
++          position: () => framerateLimit() / 10,
++          set: (p) => setFramerateLimit(p * 10),
++        }),
++        // (Auto, then 1 up to the largest that fits the window: scaleInterface.ts)
++        {
++          kind: 'cycle',
++          id: 'guiScale',
++          option: 'guiScale',
++          label: () => valueLabel(text(['options.guiScale', 'GUI Scale']), guiScaleShown() === 0 ? text(['options.guiScale.auto', 'Auto']) : guiScaleShown()),
++          values: () => Array.from({ length: maxGuiScale() + 1 }, (_, i) => i),
++          value: guiScaleShown,
++          set (value) { options.guiScale = value },
++        } satisfies Cycle<number>,
++        {
++          kind: 'cycle',
++          id: 'fullscreen',
++          available: canFullscreen,
++          label: () => valueLabel(text(['options.fullscreen', 'Fullscreen']), document.fullscreenElement ? on() : off()),
++          values: () => [true, false],
++          value: () => !!document.fullscreenElement,
++          set (value) { if (value !== !!document.fullscreenElement) void goFullscreen(true) },
++        } satisfies Cycle<boolean>,
++        slider('brightness', 0, 100, (v) => valueLabel(text(['options.gamma', 'Brightness']), v === 0
++          ? text(['options.gamma.min', 'Moody'])
++          : v === 50 ? text(['options.gamma.default', 'Default']) : v === 100 ? text(['options.gamma.max', 'Bright']) : v)),
++      ),
++      header('options.video.quality.header', 'Quality & Performance'),
++      small(
++        // (vanilla's 2 to 32; the in-browser single player — and the title screen's — up to the 16 it generates)
++        slider('renderDistance', 2, () => (miscUiState.singleplayer || !miscUiState.gameLoaded ? 16 : 32), (v) => valueLabel(text(['options.renderDistance', 'Render Distance']), text(['options.chunks', '%s Chunks'], v))),
++        // (the game meshes every chunk again: LevelRenderer.allChanged)
++        bool('smoothLighting', ['options.ao', 'Smooth Lighting'], {
++          set (value) {
++            options.smoothLighting = value
++            if (miscUiState.gameLoaded) remeshWorld()
++          },
++        }),
++        // (the client's clouds are the game's Fancy ones; it has no Fast ones)
++        {
++          kind: 'cycle',
++          id: 'cloudsRendering',
++          option: 'cloudsRendering',
++          label: () => valueLabel(text(['options.renderClouds', 'Clouds']), options.cloudsRendering ? text(['options.clouds.fancy', 'Fancy']) : off()),
++          values: () => [false, true],
++          value: () => !!options.cloudsRendering,
++          set (value) { options.cloudsRendering = value },
++        } satisfies Cycle<boolean>,
++        choice('particles', ['options.particles', 'Particles'], [['all', 'options.particles.all', 'All'], ['decreased', 'options.particles.decreased', 'Decreased'], ['minimal', 'options.particles.minimal', 'Minimal']]),
++        bool('entityShadows', ['options.entityShadows', 'Entity Shadows']),
++        menuBlur,
++        slider('weatherRadius', 3, 10, (v) => valueLabel(text(['options.weatherRadius', 'Weather Effect Radius']), text(['options.blocks', '%s Blocks'], v)), {
++          tooltip: optionTooltip(['options.weatherRadius.tooltip', 'Radius of the area where rain and snow effects are visible. Very low performance impact.']),
++        }),
++      ),
++      header('options.video.preferences.header', 'Preferences'),
++      small(
++        bool('vignette', ['options.vignette', 'Show Vignette'], {
++          tooltip: optionTooltip(['options.vignette.tooltip', 'This is a subtle texture over the game screen used for reducing brightness towards the edges of the screen and warning about the world border.']),
++        }),
++        choice('attackIndicator', ['options.attackIndicator', 'Attack Indicator'], [['off', 'options.off', 'OFF'], ['crosshair', 'options.attack.crosshair', 'Crosshair'], ['hotbar', 'options.attack.hotbar', 'Hotbar']]),
++        // (0 to 2 s by 0.05 s: the client's chunkFadeMs)
++        slider('chunkFadeMs', 0, 40, (p) => (p <= 0
++          ? text(['options.chunkFade.none', 'Chunk Fade: None'])
++          : text(['options.chunkFade.seconds', 'Chunk Fade: %s second(s)'], (p * 0.05).toFixed(2))), {
++          position: () => Math.round(options.chunkFadeMs / 50),
++          set (p) { options.chunkFadeMs = p * 50 as typeof options.chunkFadeMs },
++          tooltip: optionTooltip(['options.chunkFade.tooltip', 'How long in seconds chunks should fade in when they\'re first rendered, if at all.']),
++        }),
++      ),
++    ],
++  },
++  // ControlsScreen: Mouse Settings... and Key Binds..., then its options (Quit Shortcuts and Right Click Emulation are
++  // the window's and macOS': none in a page)
++  controls: {
++    title: ['controls.title', 'Controls'],
++    rows: () => [
++      small(
++        pageButton('mouse', ['options.mouse_settings', 'Mouse Settings...']),
++        action('keybinds', () => text(['controls.keybinds', 'Key Binds...']), () => showModal({ reactType: 'keybindings' })),
++      ),
++      small(
++        holdOrToggle('sneakMode', ['key.sneak', 'Sneak']),
++        holdOrToggle('sprintMode', ['key.sprint', 'Sprint']),
++        holdOrToggle('attackMode', ['key.attack', 'Attack/Destroy']),
++        holdOrToggle('useMode', ['key.use', 'Use Item/Place Block']),
++        // (the client's Auto: on with a touch screen — entities.ts —; the game's is on or off)
++        bool('autoJump', ['options.autoJump', 'Auto-Jump'], {
++          value: autoJumpOn,
++          set (value) { options.autoJump = value ? 'always' : 'never' },
++          inactive: () => (options.autoParkour ? 'Off while "Auto Parkour" is on' : undefined),
++        }),
++        slider('sprintWindow', 0, 10, (v) => valueLabel(text(['options.sprintWindow', 'Sprint Window']), v <= 0 ? off() : v), {
++          tooltip: optionTooltip(['options.sprintWindow.tooltip', 'Time window in ticks where double-tapping the forward key activates sprint.']),
++        }),
++        // (once the creative inventory has its operator tab)
++        bool('operatorItemsTab' as OptionKey, ['options.operatorItemsTab', 'Operator Items Tab'], { available: hasOption('operatorItemsTab') }),
++      ),
++    ],
++  },
++  // MouseSettingsScreen (Allow Cursor Changes: the client changes no cursor)
++  mouse: {
++    title: ['options.mouse_settings.title', 'Mouse Settings'],
++    rows: () => [small(
++      slider('mouseSensitivity', 0, 200, (v) => {
++        const caption = text(['options.sensitivity', 'Sensitivity'])
++        if (v <= 0) return valueLabel(caption, text(['options.sensitivity.min', '*yawn*']))
++        if (v >= 200) return valueLabel(caption, text(['options.sensitivity.max', 'HYPERSPEED!!!']))
++        return percentLabel(caption, v)
++      }),
++      // (0.01 to 10 on a logarithmic scale: 10^(i/100), i from -200 to 100)
++      slider('mouseWheelSensitivity', -200, 100, () => valueLabel(text(['options.mouseWheelSensitivity', 'Scroll Sensitivity']), options.mouseWheelSensitivity.toFixed(2)), {
++        position: () => Math.round(Math.log10(options.mouseWheelSensitivity) * 100),
++        set (p) { options.mouseWheelSensitivity = 10 ** (p / 100) },
++      }),
++      bool('discreteMouseScroll', ['options.discrete_mouse_scroll', 'Discrete Scrolling']),
++      bool('invertMouseX', ['options.invertMouseX', 'Invert Mouse X']),
++      bool('invertMouseY', ['options.invertMouseY', 'Invert Mouse Y']),
++    )],
++  },
++  // ChatOptionsScreen (Save Unsent Chats: the client keeps no drafts)
++  chat: {
++    title: ['options.chat.title', 'Chat Settings'],
++    rows: () => [small(
++      choice('chatVisibility', ['options.chat.visibility', 'Chat'], [['shown', 'options.chat.visibility.full', 'Shown'], ['commandsOnly', 'options.chat.visibility.system', 'Commands Only'], ['hidden', 'options.chat.visibility.hidden', 'Hidden']]),
++      bool('chatColors', ['options.chat.color', 'Colors']),
++      bool('chatLinks', ['options.chat.links', 'Web Links']),
++      bool('chatLinksPrompt', ['options.chat.links.prompt', 'Prompt on Links']),
++      chatOpacity,
++      textBackgroundOpacity,
++      slider('chatScale', 0, 100, (v) => percentOrOffLabel(text(['options.chat.scale', 'Chat Text Size']), v)),
++      chatLineSpacing,
++      chatDelay,
++      slider('chatWidth', 40, 320, (v) => pixelLabel(text(['options.chat.width', 'Width']), v)),
++      slider('chatHeight', 20, 180, (v) => pixelLabel(text(['options.chat.height.focused', 'Focused Height']), v)),
++      slider('chatHeightUnfocused', 20, 180, (v) => pixelLabel(text(['options.chat.height.unfocused', 'Unfocused Height']), v)),
++      narrator,
++      bool('autoRequestCompletions', ['options.autoSuggestCommands', 'Command Suggestions']),
++      bool('hideMatchedNames', ['options.hideMatchedNames', 'Hide Matched Names'], {
++        tooltip: optionTooltip(['options.hideMatchedNames.tooltip', '3rd-party Servers may send chat messages in non-standard formats.\nWith this option on, hidden players will be matched based on chat sender names.']),
++      }),
++      bool('reducedDebugInfo', ['options.reducedDebugInfo', 'Reduced Debug Info']),
++      bool('onlyShowSecureChat', ['options.onlyShowSecureChat', 'Only Show Secure Chat'], {
++        tooltip: optionTooltip(['options.onlyShowSecureChat.tooltip', 'Only display messages from other players that can be verified to have been sent by that player, and have not been modified.']),
++      }),
++    )],
++  },
++  // AccessibilityOptionsScreen: the Narrator and Controls... first, then its options that this client has (not:
++  // High Contrast, Background for Chat Only, Notification Time, Glint Speed and Strength, Monochrome Logo, Rotate with
++  // Minecarts, High Contrast Block Outlines); the Accessibility Guide (a site) left out
++  accessibility: {
++    title: ['options.accessibility.title', 'Accessibility Settings'],
++    rows: () => [
++      small(narrator, pageButton('controls', ['options.controls', 'Controls...'])),
++      small(
++        closedCaptions,
++        menuBlur,
++        textBackgroundOpacity,
++        chatOpacity,
++        chatLineSpacing,
++        chatDelay,
++        bool('viewBobbing', ['options.viewBobbing', 'View Bobbing']),
++        slider('screenEffectScale', 0, 100, (v) => percentOrOffLabel(text(['options.screenEffectScale', 'Distortion Effects']), v), {
++          tooltip: optionTooltip(['options.screenEffectScale.tooltip', 'Strength of Nausea and Nether Portal screen distortion effects.\nAt lower values, the Nausea effect is replaced with a green overlay.']),
++        }),
++        // (the slider's position is the value's square root: vanillaOptions.ts)
++        slider('fovEffectScale', 0, 100, () => percentOrOffLabel(text(['options.fovEffectScale', 'FOV Effects']), options.fovEffectScale), {
++          position: () => squaredPosition(options.fovEffectScale),
++          set (p) { options.fovEffectScale = squaredValue(p) },
++          tooltip: optionTooltip(['options.fovEffectScale.tooltip', 'Controls how much the field of view can change with gameplay effects.']),
++        }),
++        slider('darknessEffectScale', 0, 100, () => percentOrOffLabel(text(['options.darknessEffectScale', 'Darkness Pulsing']), options.darknessEffectScale), {
++          position: () => squaredPosition(options.darknessEffectScale),
++          set (p) { options.darknessEffectScale = squaredValue(p) },
++          tooltip: optionTooltip(['options.darknessEffectScale.tooltip', 'Controls how much the Darkness effect pulses when a Warden or Sculk Shrieker gives it to you.']),
++        }),
++        slider('damageTiltStrength', 0, 100, (v) => percentOrOffLabel(text(['options.damageTiltStrength', 'Damage Tilt']), v), {
++          tooltip: optionTooltip(['options.damageTiltStrength.tooltip', 'The amount of camera shake caused by being hurt.']),
++        }),
++        bool('hideLightningFlashes', ['options.hideLightningFlashes', 'Hide Sky Flashes'], {
++          tooltip: optionTooltip(['options.hideLightningFlashes.tooltip', 'Prevents Lightning Bolts or other environmental effects from making the sky flash. The sources of flashes themselves will still be visible.']),
++        }),
++        slider('menuBackgroundPanoramaSpeed' as OptionKey, 0, 100, (v) => percentLabel(text(['options.accessibility.panorama_speed', 'Panorama Scroll Speed']), v), {
++          available: hasOption('menuBackgroundPanoramaSpeed'),
++        }),
++        bool('hideSplashTexts' as OptionKey, ['options.hideSplashTexts', 'Hide Splash Texts'], {
++          available: hasOption('hideSplashTexts'),
++          tooltip: optionTooltip(['options.hideSplashTexts.tooltip', 'Hides the yellow splash text in the main menu.']),
++        }),
++        narratorHotkey,
++      ),
++    ],
++  },
++}
++
++/** GUI Scale as its button shows it: the chosen one, at most the largest that fits */
++function guiScaleShown () {
++  return Math.min(Math.max(0, Math.round(options.guiScale)), maxGuiScale())
++}
++
++/** The world's chunks meshed again with the renderer's new settings, the loaded chunks kept (LevelRenderer.allChanged).
++ * Not the client's F3 + A (controls.ts), which also empties the in-browser single player's loaded columns. Run after the
++ * options' sync to the renderer's config (valtio notifies in a microtask); each chunk's mesh request carries that config. */
++function remeshWorld () {
++  setTimeout(() => { void appViewer.worldView?.reloadColumnGeometry() })
++}
++
++/** Auto-Jump as it acts: the client's Auto is on with a touch screen (entities.ts) */
++function autoJumpOn () {
++  return options.autoParkour || (options.autoJump === 'auto' ? !!miscUiState.currentTouch && !miscUiState.usingGamepadInput : options.autoJump === 'always')
++}
++
++/** Music & Sounds' Device: the system's default, then the browser's audio outputs (named once the page may list them) */
++const soundDevice: Cycle<string> = {
++  kind: 'cycle',
++  id: 'soundDevice',
++  option: 'soundDevice',
++  label () {
++    const id = options.soundDevice
++    const name = id ? deviceNames.get(id) ?? id.slice(0, 8) : text(['options.audioDevice.default', 'System Default'])
++    return valueLabel(text(['options.audioDevice', 'Device']), name)
++  },
++  values: () => ['', ...deviceNames.keys()],
++  value: () => options.soundDevice,
++  set (id) { options.soundDevice = id },
++  inactive: () => (canChooseAudioOutput() ? undefined : 'Your browser cannot choose where sounds play'),
++}
++const deviceNames = new Map<string, string>()
++
++// ---------------------------------------------------------------- drawing
++const HEADER = 33
++const FOOTER = 33
++const ROW_WIDTH = 310
++const ROW_HEIGHT = 25
++const LINE_HEIGHT = 9
++
++type TooltipState = { lines: MessageFormatPart[][], x: number, y: number } | null
++type ShowTooltip = (tooltip: string | undefined, e: React.PointerEvent) => void
++
++/** a button's or slider's text: centred, or scrolled to and fro when wider than the widget (renderScrollingString) */
++const WidgetText = ({ value, width }: { value: string, width: number }) => {
++  const room = width - 4
++  const overflow = textWidth([{ text: value }]) - room
++  if (overflow <= 0) return <span className='mc-options-text' style={{ width: room }}>{value}</span>
++  // (the game: offset = overflow · (sin(π/2 · cos(2π t / period)) + 1) / 2, period max(overflow / 2, 3) seconds)
++  const period = Math.max(overflow * 0.5, 3)
++  return <span className='mc-options-text mc-options-text-scroll' style={{ width: room }}>
++    <span style={{ ['--overflow' as any]: `${overflow}px`, animationDuration: `${period / 2}s` }}>{value}</span>
++  </span>
++}
++
++const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: number, y: number, width: number, showTooltip: ShowTooltip }) => {
++  const locked = widget.option && disabledSettings.value.has(widget.option as string) ? 'Locked by the server or the page link' : undefined
++  const inactive = locked ?? widget.inactive?.()
++  const tooltip = inactive ? translateUi(inactive) : widget.tooltip?.()
++  const hover = {
++    onPointerEnter: (e: React.PointerEvent) => showTooltip(tooltip, e),
++    onPointerMove: (e: React.PointerEvent) => showTooltip(tooltip, e),
++    onPointerLeave: (e: React.PointerEvent) => showTooltip(undefined, e),
++  }
++  let control: ReactNode
++  if (widget.kind === 'slider') {
++    const label = widget.label(widget.position())
++    control = <>
++      <Slider
++        label=''
++        valueDisplay=''
++        unit=''
++        width={width}
++        value={widget.position()}
++        min={widget.min}
++        max={widget.max()}
++        disabledReason={inactive}
++        updateValue={widget.set}
++        inputProps={{ 'aria-label': label }}
++        data-setting={widget.id}
++      />
++      <div className='mc-options-slider-label'><WidgetText value={label} width={width} /></div>
++    </>
++  } else {
++    const press = widget.kind === 'action'
++      ? widget.press
++      : (backwards: boolean) => {
++        const values = widget.values()
++        const index = values.indexOf(widget.value())
++        widget.set(values[(index + (backwards ? -1 : 1) + values.length) % values.length] ?? values[0])
++      }
++    const label = widget.label()
++    control = <Button
++      noTranslate
++      style={{ width }}
++      disabled={!!inactive}
++      aria-label={label}
++      data-setting={widget.id}
++      onClick={(e) => press(e.shiftKey)}
++    ><WidgetText value={label} width={width} /></Button>
++  }
++  return <div className='mc-options-widget' style={{ left: x, top: y, width }} {...hover}>{control}</div>
++}
++
++/** a centred line of text (a title, a header), as the game's StringWidget */
++const CentredLine = ({ value, width, y, color }: { value: string, width: number, y: number, color?: string }) => {
++  const parts = [{ text: value }]
++  return <GuiLine parts={parts} x={Math.trunc((width - textWidth(parts)) / 2)} y={y} color={color} />
++}
++
++/** the screen's frame: its background, the tooltip of the widget under the pointer */
++const useTooltip = () => {
++  const [tooltip, setTooltip] = useState<TooltipState>(null)
++  const show: ShowTooltip = (value, e) => {
++    if (!value || e.pointerType === 'touch') {
++      setTooltip(null)
++      return
++    }
++    // (Tooltip.splitTooltip: lines of 170 pixels at most)
++    const lines = value.split('\n').flatMap(line => splitLines([{ text: line }], 170))
++    setTooltip({ lines, x: e.clientX, y: e.clientY })
++  }
++  const view = tooltip && <TextHoverTooltip lines={tooltip.lines} x={tooltip.x} y={tooltip.y} render={parts => <MessageFormatted parts={parts} />} />
++  return [show, view] as const
++}
++
++/** the rows laid out as OptionsList lays them: an entry's top 2 pixels below the last one's bottom, its content 2 below */
++const layoutRows = (rows: Row[]) => {
++  const placed: Array<{ row: Row, top: number, widgets?: Widget[] }> = []
++  let top = 2
++  for (const row of rows) {
++    if ('header' in row) {
++      // (a header's entry: 18 pixels, and 18 more above it but for the first entry)
++      const paddingTop = placed.length === 0 ? 0 : LINE_HEIGHT * 2
++      placed.push({ row, top: top + paddingTop })
++      top += paddingTop + LINE_HEIGHT * 2
++      continue
++    }
++    const widgets = ('big' in row ? [row.big] : row.small).filter(widget => widget.available?.() !== false)
++    const perRow = 'big' in row ? 1 : 2
++    for (let i = 0; i < widgets.length; i += perRow) {
++      placed.push({ row, top, widgets: widgets.slice(i, i + perRow) })
++      top += ROW_HEIGHT
++    }
++  }
++  return { placed, contentHeight: top - 2 + 4 }
++}
++
++/** the list between the header and the footer: its background, separators, rows and scroll bar (OptionsList) */
++const OptionsList = ({ rows, width, height, showTooltip }: { rows: Row[], width: number, height: number, showTooltip: ShowTooltip }) => {
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const scroller = useRef<HTMLDivElement>(null)
++  const [scroll, setScroll] = useState(0)
++  const dragging = useRef<{ y: number, scroll: number } | null>(null)
++  const listHeight = Math.max(0, height - HEADER - FOOTER)
++  const { placed, contentHeight } = layoutRows(rows)
++  const maxScroll = Math.max(0, contentHeight - listHeight)
++  const rowLeft = Math.trunc(width / 2) - ROW_WIDTH / 2
++
++  // (the wheel: a notch scrolls half a row, AbstractSelectionList.scrollRate; a touchpad's small steps as they come)
++  useEffect(() => {
++    const element = scroller.current
++    if (!element) return
++    const onWheel = (e: WheelEvent) => {
++      const notches = e.deltaMode === 1 ? Math.abs(e.deltaY) / 3 : Math.abs(e.deltaY) / 100
++      if (e.deltaMode === 0 && Math.abs(e.deltaY) < 50) return
++      e.preventDefault()
++      element.scrollTop += Math.sign(e.deltaY) * Math.max(1, Math.round(notches)) * ROW_HEIGHT / 2
++    }
++    element.addEventListener('wheel', onWheel, { passive: false })
++    return () => element.removeEventListener('wheel', onWheel)
++  }, [])
++
++  const scrollerHeight = maxScroll > 0 ? Math.min(Math.max(Math.trunc(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
++  const scrollerY = HEADER + (maxScroll > 0 ? Math.trunc(Math.min(scroll, maxScroll) * (listHeight - scrollerHeight) / maxScroll) : 0)
++  const barX = rowLeft + ROW_WIDTH + 6 + 2
++  const guiScale = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++
++  return <>
++    {tiled(gameLoaded ? inworldListBackground : listBackground, 0, HEADER, width, listHeight, 32, 32)}
++    <div
++      ref={scroller}
++      className='mc-options-list'
++      style={{ top: HEADER, height: listHeight }}
++      onScroll={e => setScroll(e.currentTarget.scrollTop)}
++    >
++      <div style={{ position: 'relative', height: contentHeight }}>
++        {placed.map(({ row, top, widgets }) => {
++          if ('header' in row) {
++            // (FocusableTextWidget: the text 4 pixels inside its entry's content)
++            return <CentredLine key={`header-${row.header[0]}`} value={text(row.header)} width={width} y={top + 2 + 4} />
++          }
++          return widgets!.map((widget, i) => {
++            const isBig = 'big' in row
++            return <WidgetView key={widget.id} widget={widget} x={rowLeft + i * 160} y={top + 2} width={isBig ? ROW_WIDTH : 150} showTooltip={showTooltip} />
++          })
++        })}
++      </div>
++    </div>
++    {tiled(gameLoaded ? inworldHeaderSeparator : headerSeparator, 0, HEADER - 2, width, 2, 32, 2)}
++    {tiled(gameLoaded ? inworldFooterSeparator : footerSeparator, 0, height - FOOTER, width, 2, 32, 2)}
++    {maxScroll > 0 && <>
++      <NineSlice url={MENU_SPRITES.scrollerBackground} x={barX} y={HEADER} width={6} height={listHeight} border={[1, 1, 1, 1]} />
++      <div
++        className='mc-options-scroller'
++        style={{ left: barX, top: scrollerY, width: 6, height: scrollerHeight }}
++        onPointerDown={e => {
++          dragging.current = { y: e.clientY / guiScale(), scroll: scroller.current?.scrollTop ?? 0 }
++          e.currentTarget.setPointerCapture(e.pointerId)
++        }}
++        onPointerMove={e => {
++          if (!dragging.current || !scroller.current) return
++          const dy = e.clientY / guiScale() - dragging.current.y
++          scroller.current.scrollTop = dragging.current.scroll + dy * maxScroll / Math.max(1, listHeight - scrollerHeight)
++        }}
++        onPointerUp={() => { dragging.current = null }}
++      >
++        <NineSlice url={MENU_SPRITES.scroller} x={0} y={0} width={6} height={scrollerHeight} border={[1, 1, 1, 1]} />
++      </div>
++    </>}
++  </>
++}
++
++const DoneButton = ({ width, height }: { width: number, height: number }) => (
++  <div className='mc-options-widget' style={{ left: Math.trunc((width - 200) / 2), top: height - FOOTER + Math.trunc((FOOTER - 20) / 2) }}>
++    <Button noTranslate style={{ width: 200 }} onClick={() => hideCurrentModal()}>{uiText('gui.done', 'Done')}</Button>
++  </div>
++)
++
++/** a page of the game's options (OptionsSubScreen) */
++const SubScreen = ({ page, width, height }: { page: Exclude<OptionsPage, 'main'>, width: number, height: number }) => {
++  const [showTooltip, tooltip] = useTooltip()
++  const { title, rows } = PAGES[page]
++  return <>
++    <CentredLine value={text(title)} width={width} y={Math.trunc((HEADER - LINE_HEIGHT) / 2)} />
++    <OptionsList rows={rows()} width={width} height={height} showTooltip={showTooltip} />
++    <DoneButton width={width} height={height} />
++    {tooltip}
++  </>
++}
++
++/** the Options screen (OptionsScreen): FOV and Online... in its header, its pages' buttons two by two, Done */
++const MainScreen = ({ width, height }: { width: number, height: number }) => {
++  const [showTooltip, tooltip] = useTooltip()
++  const headerHeight = 61
++  // (the header's title and row, 8 pixels apart, in its middle)
++  const titleY = Math.trunc((headerHeight - (LINE_HEIGHT + 8 + 20)) / 2)
++  const rowY = titleY + LINE_HEIGHT + 8
++  const left = Math.trunc(width / 2) - 154
++  const fov = slider('fov', 30, 110, (v) => {
++    const caption = text(['options.fov', 'FOV'])
++    if (v === 70) return valueLabel(caption, text(['options.fov.min', 'Normal']))
++    if (v === 110) return valueLabel(caption, text(['options.fov.max', 'Quake Pro']))
++    return valueLabel(caption, v)
++  })
++  const grid: Array<Widget | null> = [
++    pageButton('skin', ['options.skinCustomisation', 'Skin Customization...']),
++    pageButton('sounds', ['options.sounds', 'Music & Sounds...']),
++    pageButton('video', ['options.video', 'Video Settings...']),
++    pageButton('controls', ['options.controls', 'Controls...']),
++    // (the release's languages: gameLanguageChoice.ts)
++    action('language', () => text(['options.language', 'Language...']), () => { void chooseGameLanguage() }),
++    pageButton('chat', ['options.chat', 'Chat Settings...']),
++    // (the client's resource pack: installed, turned on or off, removed — optionsGuiScheme.tsx)
++    action('resourcePacks', () => text(['options.resourcepack', 'Resource Packs...']), () => { void manageResourcePacks() }),
++    pageButton('accessibility', ['options.accessibility', 'Accessibility Settings...']),
++    // (where the game has Telemetry Data...: this client's own settings)
++    action(CLIENT_SETTINGS_PAGE, () => translateUi(CLIENT_SETTINGS_BUTTON), () => openPage(CLIENT_SETTINGS_PAGE), {
++      tooltip: () => translateUi('Settings of this browser client that the game has not: touch controls, interface parts, visual effects, data.'),
++    }),
++    null,
++  ]
++  const rows = Math.ceil(grid.length / 2)
++  // (the grid's cells: 158 wide, 24 high — 4 pixels of padding beside and under each button —; HeaderAndFooterLayout puts
++  // its contents 30 pixels under the header, higher when the footer would cover them: min(header + 30, footer's top - height))
++  const gridTop = Math.min(headerHeight + 30, height - FOOTER - rows * 24)
++  return <>
++    <CentredLine value={text(['options.title', 'Options'])} width={width} y={titleY} />
++    <WidgetView widget={fov} x={left} y={rowY} width={150} showTooltip={showTooltip} />
++    <WidgetView widget={pageButton('online', ['options.online', 'Online...'])} x={left + 158} y={rowY} width={150} showTooltip={showTooltip} />
++    {grid.map((widget, i) => widget && <WidgetView key={widget.id} widget={widget} x={left + (i % 2) * 158} y={gridTop + Math.trunc(i / 2) * 24} width={150} showTooltip={showTooltip} />)}
++    <DoneButton width={width} height={height} />
++    {tooltip}
++  </>
++}
++
++/** the title screen's Accessibility Settings button (TitleScreen: CommonButtons.accessibility, icon/accessibility) */
++export const AccessibilityButton = ({ style }: { style?: React.CSSProperties }) => (
++  <Button
++    data-test-id='accessibility-button'
++    title={uiText('options.accessibility', 'Accessibility Settings...')}
++    style={{ width: 20, ...style }}
++    onClick={() => openPage('accessibility')}
++  >
++    <img src={accessibilityIcon} alt='' style={{ width: 15, height: 15, imageRendering: 'pixelated', verticalAlign: 'middle' }} />
++  </Button>
++)
++
++/** the game's Options screen or one of its pages, drawn over the blurred game or title screen */
++export default ({ page }: { page: OptionsPage }) => {
++  // (drawn again when an option changes, the window's size or the language)
++  useSnapshot(options)
++  useSnapshot(miscUiState)
++  useSnapshot(disabledSettings)
++  useUiLanguage()
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  const [, redraw] = useState(0)
++  useEffect(() => {
++    // (Fullscreen's value is the page's)
++    const onChange = () => redraw(n => n + 1)
++    document.addEventListener('fullscreenchange', onChange)
++    return () => document.removeEventListener('fullscreenchange', onChange)
++  }, [])
++  useLayoutEffect(() => {
++    if (page !== 'sounds') return
++    void audioOutputs().then(outputs => {
++      deviceNames.clear()
++      for (const [id, name] of outputs) deviceNames.set(id, name)
++      redraw(n => n + 1)
++    })
++  }, [page])
++  return <>
++    <div className='backdrop' />
++    <div className='mc-options-screen' data-options-page={page}>
++      {page === 'main' ? <MainScreen width={width} height={height} /> : <SubScreen page={page} width={width} height={height} />}
++    </div>
++  </>
++}
+diff --git a/src/react/Slider.tsx b/src/react/Slider.tsx
+index 09d5064..1773a26 100644
+--- a/src/react/Slider.tsx
++++ b/src/react/Slider.tsx
+@@ -4,6 +4,7 @@ import { useFloating, arrow, FloatingArrow, offset as offsetMiddleware } from '@
+ import styles from './slider.module.css'
+ import SharedHudVars from './SharedHudVars'
+ import { withInjectableUi } from './extendableSystem'
++import { playButtonClick } from './clickSound'
+ 
+ interface Props extends React.ComponentProps<'div'> {
+   label: string;
+@@ -198,6 +199,8 @@ const SliderBase: React.FC<Props> = ({
+           }}
+           onPointerUp={() => {
+             fireValueUpdate(true)
++            // (Orthros: the game's click when a slider is let go — AbstractSliderButton.onRelease —: clickSound.ts)
++            playButtonClick()
+           }}
+           onKeyUp={() => {
+             fireValueUpdate(true)
+diff --git a/src/react/clickSound.ts b/src/react/clickSound.ts
+new file mode 100644
+index 0000000..61fbb61
+--- /dev/null
++++ b/src/react/clickSound.ts
+@@ -0,0 +1,7 @@
++// The game's button sound (ui.button.click, SimpleSoundInstance.forUI at volume 0.25 — the file is as loud as its
++// random/click): every button of the game's screens plays it when pressed, a slider when it is let go
++// (AbstractSliderButton.onRelease). The stone buttons play it through ButtonAppProvider; the client's flat buttons,
++// switches, tabs and sliders here.
++export const playButtonClick = () => {
++  void window.playSound?.('button_click.mp3', 0.25)
++}
+diff --git a/src/react/inventory/RecipeBook.tsx b/src/react/inventory/RecipeBook.tsx
+index 72a6206..ff98306 100644
+--- a/src/react/inventory/RecipeBook.tsx
++++ b/src/react/inventory/RecipeBook.tsx
+@@ -64,6 +64,7 @@ import {
+ import { GuiLine, NineSlice, fill, sprite } from '../guiDraw'
+ import { GuiItem } from '../GuiItem'
+ import { textWidth } from '../guiText'
++import { playButtonClick } from '../clickSound'
+ import '../RecipeToast'
+ import { buildItemMapper } from './sharedConnectorSetup'
+ import './RecipeBook.css'
+@@ -123,10 +124,8 @@ const SWAP_MS = 1500
+ /** a new recipe's or tab's bounce: 15 ticks */
+ const BOUNCE_MS = 750
+ 
+-const playClick = () => {
+-  // (AbstractWidget#playButtonClickSound: ui.button.click, as the client's menu buttons play it)
+-  void (window as any).playSound?.('button_click.mp3', 0.25)
+-}
++// (AbstractWidget#playButtonClickSound: ui.button.click, as the client's menu buttons play it — one helper: clickSound.ts)
++const playClick = playButtonClick
+ 
+ // ---------------------------------------------------------------- one open screen's book
+ interface CollectionView {
+diff --git a/src/react/optionsScreens.css b/src/react/optionsScreens.css
+new file mode 100644
+index 0000000..76da5cc
+--- /dev/null
++++ b/src/react/optionsScreens.css
+@@ -0,0 +1,72 @@
++/* (Orthros) The game's Options screens (OptionsScreens.tsx): laid out in the interface's pixels, as the game lays them */
++.mc-options-screen {
++  position: fixed;
++  inset: 0;
++  z-index: 12;
++  overflow: hidden;
++  user-select: none;
++}
++
++/* (a flex box: its button on its top, not on a line's baseline) */
++.mc-options-widget {
++  position: absolute;
++  display: flex;
++  height: 20px;
++}
++
++/* the list between the header and the footer: it scrolls (wheel, touch, focus), its bar the game's (drawn beside it) */
++.mc-options-list {
++  position: absolute;
++  left: 0;
++  right: 0;
++  overflow-x: hidden;
++  overflow-y: auto;
++  scrollbar-width: none;
++}
++
++.mc-options-list::-webkit-scrollbar {
++  display: none;
++}
++
++.mc-options-scroller {
++  position: absolute;
++  touch-action: none;
++}
++
++/* a widget's text: centred, or scrolled to and fro when wider than its widget (AbstractWidget.renderScrollingString) */
++.mc-options-text {
++  display: block;
++  overflow: hidden;
++  white-space: pre;
++  text-align: center;
++  pointer-events: none;
++}
++
++.mc-options-text-scroll {
++  text-align: left;
++}
++
++.mc-options-text-scroll > span {
++  display: inline-block;
++  animation: mc-options-text-scroll 3s ease-in-out infinite alternate;
++}
++
++@keyframes mc-options-text-scroll {
++  from { transform: translateX(0); }
++  to { transform: translateX(calc(-1 * var(--overflow))); }
++}
++
++/* a slider's text over it, as its own label is (slider.module.css .label) */
++.mc-options-slider-label {
++  position: absolute;
++  inset: 0;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  z-index: 6;
++  pointer-events: none;
++  font-family: minecraft, mojangles, monospace;
++  font-size: 10px;
++  color: white;
++  text-shadow: 1px 1px #220;
++}
+diff --git a/src/react/settings/SettingsControls.tsx b/src/react/settings/SettingsControls.tsx
+index b418fd8..96759cd 100644
+--- a/src/react/settings/SettingsControls.tsx
++++ b/src/react/settings/SettingsControls.tsx
+@@ -10,6 +10,7 @@ import { appStorage } from '../appStorageProvider'
+ import FlatButton from '../ui/FlatButton'
+ import Slider from '../Slider'
+ import PixelartIcon from '../PixelartIcon'
++import { playButtonClick } from '../clickSound'
+ import { showInputsModal, showOptionsModal } from '../SelectOption'
+ import { reconnectReload } from '../AppStatusProvider'
+ import { settingNeedsReloadPrompt } from '../SettingReloadModal'
+@@ -44,6 +45,12 @@ const RowLabelContext = createContext<string | undefined>(undefined)
+ 
+ export type Choice = [value: string, label: string]
+ 
++/** (Orthros) a control's click handler with the game's click sound before it (clickSound.ts) */
++export const withClick = <A extends unknown[]>(handler: (...args: A) => void) => (...args: A) => {
++  playButtonClick()
++  handler(...args)
++}
++
+ export const normalizeChoices = (values: OptionPossibleValues | undefined): Choice[] => {
+   return (values ?? []).map((v): Choice => (typeof v === 'string' ? [v, titleCase(noCase(v))] : [v[0], v[1]]))
+ }
+@@ -59,7 +66,7 @@ export const Switch = ({ value, onChange, disabled, title }: { value: boolean, o
+     disabled={disabled}
+     title={title}
+     className={`${styles.switch} ${value ? styles.switchOn : ''} settings-switch`}
+-    onClick={() => onChange(!value)}
++    onClick={withClick(() => onChange(!value))}
+   >
+     <span className={styles.switchText}>{translate(value ? 'ON' : 'OFF')}</span>
+     <span className={styles.switchKnob} />
+@@ -101,7 +108,7 @@ export const Segmented = ({ choices, value, onChange, disabled }: { choices: Cho
+       tabIndex={i === focusIndex ? 0 : -1}
+       disabled={disabled}
+       className={`${styles.segment} ${choice === value ? styles.segmentActive : ''}`}
+-      onClick={() => choice !== value && onChange(choice)}
++      onClick={withClick(() => choice !== value && onChange(choice))}
+     >{translate(label)}
+     </button>)}
+   </div>
+@@ -122,7 +129,7 @@ export const ChoicePicker = ({ choices, value, onChange, disabled, title, arrows
+     onChange(choices[labels.indexOf(picked)][0])
+   }
+   return <div className={`${styles.picker} settings-picker`} role='group' aria-labelledby={labelId}>
+-    {arrows && <button type='button' className={styles.pickerArrow} disabled={disabled} aria-label='Previous' onClick={() => step(-1)}>
++    {arrows && <button type='button' className={styles.pickerArrow} disabled={disabled} aria-label='Previous' onClick={withClick(() => step(-1))}>
+       <PixelartIcon iconName='chevron-left' />
+     </button>}
+     <button
+@@ -130,10 +137,10 @@ export const ChoicePicker = ({ choices, value, onChange, disabled, title, arrows
+       className={styles.pickerValue}
+       style={arrows ? undefined : { margin: 0 }}
+       disabled={disabled}
+-      onClick={() => { void openList() }}
++      onClick={withClick(() => { void openList() })}
+     >{translate(choices[index]?.[1] ?? String(value))}
+     </button>
+-    {arrows && <button type='button' className={styles.pickerArrow} disabled={disabled} aria-label='Next' onClick={() => step(1)}>
++    {arrows && <button type='button' className={styles.pickerArrow} disabled={disabled} aria-label='Next' onClick={withClick(() => step(1))}>
+       <PixelartIcon iconName='chevron-right' />
+     </button>}
+   </div>
+@@ -193,7 +200,7 @@ export const SettingRow = ({ label, description, changed, onReset, cost, disable
+         type='button'
+         className={styles.pending}
+         title={translate('Applies after reloading the page. Click to reload now')}
+-        onClick={reloadNow}
++        onClick={withClick(reloadNow)}
+       >{translate('Reload')}
+       </button>}
+       {/* a locked or disabled row shows that it was changed but can't be reset from here */}
+@@ -203,7 +210,7 @@ export const SettingRow = ({ label, description, changed, onReset, cost, disable
+           className={styles.changed}
+           title={translate('Changed. Click to reset to default')}
+           aria-label={`${translate('Reset to default')}: ${translate(label)}`}
+-          onClick={onReset}
++          onClick={withClick(onReset)}
+         />
+         : <span className={styles.changed} title={translate('Changed from default')} />)}
+     </div>
+diff --git a/src/react/settings/SettingsScreen.tsx b/src/react/settings/SettingsScreen.tsx
+index 43a8c9a..3d05b11 100644
+--- a/src/react/settings/SettingsScreen.tsx
++++ b/src/react/settings/SettingsScreen.tsx
+@@ -26,7 +26,8 @@ import { optionsMeta } from '../../defaultOptions'
+ import PixelartIcon from '../PixelartIcon'
+ import FlatButton from '../ui/FlatButton'
+ import { withInjectableUi } from '../extendableSystem'
+-import { ActionRow, getItemDescription, getItemText, isOptionChanged, KeyRow, OptionRow, SectionHeader, SettingInfo, SettingInfoContext, SettingsView, SettingsViewContext } from './SettingsControls'
++import { CLIENT_SETTINGS_TITLE } from '../../vanillaOptions'
++import { ActionRow, getItemDescription, getItemText, isOptionChanged, KeyRow, OptionRow, SectionHeader, SettingInfo, SettingInfoContext, SettingsView, SettingsViewContext, withClick } from './SettingsControls'
+ import styles from './settings.module.css'
+ 
+ const CustomItemRender = ({ render }: { render: () => React.ReactNode }) => <>{render()}</>
+@@ -122,7 +123,7 @@ const SettingsScreenBase = ({ group = 'main', onClose, active = true }: Props) =
+     return { results, other }
+   }, [search, view])
+ 
+-  // opened for a sub-page (inventory settings from the inventory, VR...): scroll to its section
++  // opened for a sub-page (inventory settings from the inventory...): scroll to its section
+   useLayoutEffect(() => {
+     const content = contentRef.current
+     if (!content) return
+@@ -233,7 +234,7 @@ const SettingsScreenBase = ({ group = 'main', onClose, active = true }: Props) =
+     }
+     return <>
+       {renderItems(tab.items)}
+-      {advancedCount > 0 && <button type='button' className={styles.advancedToggle} aria-expanded={showAdvanced} onClick={toggleAdvanced}>
++      {advancedCount > 0 && <button type='button' className={styles.advancedToggle} aria-expanded={showAdvanced} onClick={withClick(toggleAdvanced)}>
+         <PixelartIcon iconName={showAdvanced ? 'chevron-down' : 'chevron-right'} />
+         {translate(showAdvanced ? 'Hide advanced settings' : 'Show advanced settings')}
+         <span className={styles.advancedCount}>{advancedCount}</span>
+@@ -266,7 +267,8 @@ const SettingsScreenBase = ({ group = 'main', onClose, active = true }: Props) =
+           />
+           {/* in a game: close the settings and everything under them (pause menu) to get back to playing */}
+           {gameLoaded && <FlatButton className={`${styles.headerButton} ${styles.closeAll}`} icon='close' title={translate('Close all and return to the game')} onClick={() => hideAllModals()} />}
+-          <span className={styles.title}>{translate('Settings')}</span>
++          {/* (Orthros: the client's own settings, a page of the game's Options screen — react/OptionsScreens.tsx) */}
++          <span className={styles.title}>{translate(CLIENT_SETTINGS_TITLE)}</span>
+           <FlatButton
+             className={`${styles.changedButton} ${view === 'changed' && !searchResults ? styles.changedButtonActive : ''}`}
+             icon='edit'
+@@ -292,7 +294,7 @@ const SettingsScreenBase = ({ group = 'main', onClose, active = true }: Props) =
+                 }
+               }}
+             />
+-            {search && <button type='button' className={styles.searchClear} aria-label='Clear search' onClick={() => setSearch('')}><PixelartIcon iconName='close' /></button>}
++            {search && <button type='button' className={styles.searchClear} aria-label='Clear search' onClick={withClick(() => setSearch(''))}><PixelartIcon iconName='close' /></button>}
+           </label>
+ 
+         </div>
+@@ -332,7 +334,7 @@ const TabButton = ({ tab, active, focusable, onClick }: { tab: SettingsTab, acti
+     title={translate(tab.label)}
+     aria-label={translate(tab.label)}
+     className={`${styles.tab} ${active ? styles.tabActive : ''} settings-tab`}
+-    onClick={onClick}
++    onClick={withClick(onClick)}
+   >
+     <PixelartIcon iconName={tab.icon} className={styles.tabIcon} />
+     <span className={styles.tabLabel}>{translate(tab.label)}</span>
+diff --git a/src/react/ui/FlatButton.tsx b/src/react/ui/FlatButton.tsx
+index 0def383..7915bc6 100644
+--- a/src/react/ui/FlatButton.tsx
++++ b/src/react/ui/FlatButton.tsx
+@@ -1,4 +1,5 @@
+ import PixelartIcon from '../PixelartIcon'
++import { playButtonClick } from '../clickSound'
+ import styles from './flatButton.module.css'
+ 
+ interface Props extends React.ComponentProps<'button'> {
+@@ -10,11 +11,16 @@ interface Props extends React.ComponentProps<'button'> {
+ }
+ 
+ /** Flat button of the settings and multiplayer screens: same height and border as their switches and fields (the textured game button splits in two halves at fractional GUI scales) */
+-export default ({ icon, label, variant = 'default', small, className, children, type = 'button', ...props }: Props) => {
++export default ({ icon, label, variant = 'default', small, className, children, type = 'button', onClick, ...props }: Props) => {
+   const text = label ?? children
+   return <button
+     type={type}
+     {...props}
++    // (Orthros: the game's click, as every button of its screens: clickSound.ts)
++    onClick={(e) => {
++      playButtonClick()
++      onClick?.(e)
++    }}
+     className={`${styles.button} ${styles[variant]} ${small ? styles.small : ''} ${text ? '' : styles.iconOnly} flat-button ${className ?? ''}`}
+   >
+     {icon && <PixelartIcon iconName={icon.replace('pixelarticons:', '')} className={styles.icon} />}
+diff --git a/src/scaleInterface.ts b/src/scaleInterface.ts
+index 8177f6d..319ae20 100644
+--- a/src/scaleInterface.ts
++++ b/src/scaleInterface.ts
+@@ -9,25 +9,18 @@ export const currentScaling = proxy({
+ })
+ window.currentScaling = currentScaling
+ 
++/**
++ * The largest GUI scale the window takes, the game's Auto (Window.calculateScale(0)): its interface — 320 × 240 of its
++ * pixels at least — fits. The scale the player chose is at most this (the game's GUI Scale goes from Auto to it).
++ */
++export const maxGuiScale = () => Math.max(1, Math.min(Math.floor(window.innerWidth / 320), Math.floor(window.innerHeight / 240)))
++
++// (Orthros) the game's GUI Scale: Auto (0) the largest that fits the window, a chosen one at most that — the client's
++// table of small-screen scales (2 under 980 pixels wide, 1.5 under 390 high, 1 or 1.4 under 620 wide) replaced: it
++// overrode the player's choice, and gave scales the interface did not fit in
+ const setScale = () => {
+-  const scaleValues = [
+-    { maxWidth: 980, maxHeight: null, scale: 2 },
+-    { maxWidth: null, maxHeight: 390, scale: 1.5 }, // todo allow to set the scaling at 360-400 (dynamic scaling setting)
+-    { maxWidth: 620, maxHeight: null, scale: 1 },
+-
+-    { maxWidth: 620, minHeight: 240, scale: 1.4 },
+-  ]
+-
+-  const { innerWidth, innerHeight } = window
+-
+-  let result = options.guiScale
+-  for (const { maxWidth, maxHeight, scale, minHeight } of scaleValues) {
+-    if ((!maxWidth || innerWidth <= maxWidth) && (!maxHeight || innerHeight <= maxHeight) && (!minHeight || innerHeight >= minHeight)) {
+-      result = scale
+-    }
+-  }
+-
+-  currentScaling.scale = result
++  const max = maxGuiScale()
++  currentScaling.scale = options.guiScale > 0 ? Math.min(Math.round(options.guiScale), max) : max
+ }
+ 
+ 
+diff --git a/src/vanillaOptions.ts b/src/vanillaOptions.ts
+new file mode 100644
+index 0000000..f6bdc06
+--- /dev/null
++++ b/src/vanillaOptions.ts
+@@ -0,0 +1,72 @@
++// (Orthros) The values of the game's Options screens (OptionsScreen and its sub-screens of the 26.3 client:
++// react/OptionsScreens.tsx), where an option of the client stands for one of the game's with another scale, and the
++// options those screens add: Max Framerate (10-260 fps by tens, 260 Unlimited), the sliders the game squares (FOV
++// Effects, Darkness Pulsing) and Allow Server Listings (GUI Scale's Auto: scaleInterface.ts). Also Orthros' French for
++// the few texts of these screens that are not the game's.
++import { subscribeKey } from 'valtio/utils'
++import { options } from './optionsStorage'
++import { miscUiState } from './globalState'
++import { ORTHROS_TEXTS } from './uiLanguageTexts'
++
++// ---------------------------------------------------------------- Max Framerate
++/** The slider's right end: Unlimited (the client's frameLimit false — the display's own rate). */
++export const FRAMERATE_UNLIMITED = 260
++
++/** Max Framerate as the game's slider shows it: 10 to 250 by tens, 260 for Unlimited. */
++export const framerateLimit = () => {
++  const limit = options.frameLimit
++  return typeof limit === 'number' && limit > 0 ? Math.min(FRAMERATE_UNLIMITED - 10, Math.max(10, Math.round(limit / 10) * 10)) : FRAMERATE_UNLIMITED
++}
++
++export const setFramerateLimit = (fps: number) => {
++  options.frameLimit = fps >= FRAMERATE_UNLIMITED ? false : Math.max(10, Math.round(fps / 10) * 10)
++}
++
++// ---------------------------------------------------------------- the sliders the game squares
++// (FOV Effects and Darkness Pulsing: the slider's position is the square root of the value — UnitDouble.xmap(Mth::square,
++// Math::sqrt) —, the label the value in percent: half way is 25 %)
++/** The slider position (0-100) of a squared option's value in percent. */
++export const squaredPosition = (percent: number) => Math.round(Math.sqrt(Math.max(0, Math.min(100, percent)) / 100) * 100)
++/** A squared option's value in percent (two decimals) for a slider position (0-100). */
++export const squaredValue = (position: number) => Math.round((position / 100) ** 2 * 10_000) / 100
++
++// ---------------------------------------------------------------- Allow Server Listings
++// (the client information's allowsListing: a server lists the player in its status' sample only when it is set. The game
++// sends it in the configuration phase — minecraft-protocol's clientSettings, true unless given: botListingSettings —, then
++// again in play, where mineflayer always sends true — its option is `|| true` —: its setting is put on the bot once its
++// settings plugin has made them, when the plugins load — inject_allowed, after the bot's creation on a server —, before
++// the login sends them)
++/** createBot's options: the player's Allow Server Listings in the configuration phase's client information */
++export const botListingSettings = () => ({ clientSettings: { enableServerListing: options.allowServerListing } })
++
++const applyServerListing = () => {
++  const settings = (globalThis as any).bot?.settings
++  if (settings) settings.enableServerListing = options.allowServerListing
++}
++customEvents.on('mineflayerBotCreated', () => {
++  applyServerListing()
++  // (after mineflayer's plugin loader, which listens from createBot on)
++  bot.once('inject_allowed', applyServerListing)
++})
++subscribeKey(options, 'allowServerListing', () => {
++  applyServerListing()
++  const { bot } = globalThis as any
++  if (!miscUiState.gameLoaded || typeof bot?.setSettings !== 'function') return
++  try {
++    bot.setSettings({})
++  } catch (err) {
++    console.warn('server listing not sent:', err)
++  }
++})
++
++// ---------------------------------------------------------------- Orthros' own texts of these screens
++/** The client's own settings (its tabbed screen), a button of the game's Options screen. */
++export const CLIENT_SETTINGS_BUTTON = 'Client Settings...'
++export const CLIENT_SETTINGS_TITLE = 'Client Settings'
++Object.assign(ORTHROS_TEXTS.fr ??= {}, {
++  [CLIENT_SETTINGS_BUTTON]: 'Options du client...',
++  [CLIENT_SETTINGS_TITLE]: 'Options du client',
++  'Settings of this browser client that the game has not: touch controls, interface parts, visual effects, data.': 'Les réglages de ce client web que le jeu n\'a pas : commandes tactiles, éléments de l\'interface, effets visuels, données.',
++  'Your browser cannot choose where sounds play': 'Votre navigateur ne peut pas choisir où les sons sont joués',
++  'Off while "Auto Parkour" is on': 'Désactivé tant que « Parkour automatique » est activé',
++})
