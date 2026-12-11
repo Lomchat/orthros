@@ -11,6 +11,7 @@ import { pickLang } from '../../web/lang.js';
 import { createShell, lockKeys } from '../../web/shell.js';
 import { escapeToGame } from '../../web/escape.js';
 import { OWN_BUILD } from '../../shared/build-path.js';
+import { pageStorage } from '../../web/storage-persist.js';
 
 const STRINGS = {
   en: {
@@ -148,6 +149,10 @@ window.orthrosFullscreen = {
 // The title screen's Quit Game (src-patches: the client's MainMenu.tsx, titleScreen.ts): back to the game list, as the
 // game quits at once — on its title screen nothing is in play.
 window.orthrosQuit = () => shell?.quit({ ask: false });
+// The browser's storage of this page's origin (storage-persist.js, as every Orthros game's): asked to be persistent by the
+// client when a world kept in this browser opens (src-patches: the client's localWorldSession.ts) — its worlds are
+// never evicted when the disk runs short.
+window.orthrosStorage = pageStorage();
 // (the client follows its full screen by fullscreenchange on its own document)
 document.addEventListener('fullscreenchange', () => {
   try { frame.contentDocument?.documentElement?.dispatchEvent(new frame.contentWindow.Event('fullscreenchange', { bubbles: true })); } catch { /* not the client's page */ }
