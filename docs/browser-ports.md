@@ -5682,36 +5682,43 @@ no account of the game's publisher — single player (a signed-in player's priva
   display, group, category and needed ingredients; replace, highlight, notification), `recipe_book_remove`,
   `recipe_book_settings` (each book open, filtering), `craft_recipe_response` (the ghost recipe) — and sends
   `craft_recipe_request`, `recipe_book` and `displayed_recipe`; `src/core/recipeBookLogic.ts` is the game's logic: the
-  recipes in the order of the game's `HashMap` (the book's order), grouped in collections, SlotDisplays resolved
-  (item tags from the server's `tags`, kept by `blockPredicate.ts`; any_fuel: the 26.3 items with `cooking_fuel`), the
-  player's 36 ordinary stacks and the grid matched to each recipe's ingredients (`StackedItemContents#canCraft`),
-  `PlaceRecipeHelper`'s placement. `src/react/inventory/RecipeBook.tsx` draws it in the game's pixels with its sprites
-  (bundled from mc-assets), without changing the inventory library: the green button on the window (the inventory's at
-  104, 61, the crafting table's at 5, 34, the furnaces' at 20, 34), the book (147 × 166) at the window's left, the
-  window 77 pixels to the right (a class on the overlay, `RecipeBook.css`; on a screen narrower than 379 pixels the
-  book alone, centred, Esc closing it); tabs (search — a compass —, then each category with a recipe this screen shows,
-  bouncing when they hold new recipes), the search box ("Rechercher..."; the result items' names in the player's
-  language, `namespace:path` for ids; the chat key focuses it, and while it has the focus the game's keys are text),
-  the filter button ("Fabrications réalisables" / "Toutes les recettes", and the furnaces' own), pages of 20 with
-  "1/4" and arrows, each collection a button — green when one of its recipes can be made, a pile when it has several
-  of one look, its results in turn every 1.5 s (Ctrl held stops them), a new recipe bouncing once and then seen —,
-  its tooltip with "Clic droit pour plus", the right click's pop-up of its recipes (the makeable ones first, blue). A
-  click places the recipe (the server moves the items; Shift: as many as can be made; Enter or Space places the last one
-  again), a recipe the player cannot make comes back as a ghost recipe in the grid (red square, the item under a white
-  veil, the result's count; a furnace's fuel cycling through the fuels in an empty fuel slot), with its tooltip, until a
-  crafting slot is clicked. New recipes with the notification flag bring the recipe toast (`src/react/RecipeToast.tsx`:
-  "Nouvelle(s) recette(s) !" / "Voir le livre de recettes", each recipe's result with its station small at the corner,
-  in turn over 5 s); the toasts are now drawn over the inventory screen, as the game draws them after the screen.
-  Checked 2026-12-11 on a scratch Paper 26.3 (FC2M2's own install, a flat world, items and recipes given by RCON; two
-  runs through a browser slot): the toast at the logs' pick-up, the button, the 77-pixel shift and the book 149 pixels
-  left of the window, the craftable filter (only the planks), a click filling the 2 × 2 grid with a log (4 planks in the
-  result), a ghost crafting table with its cycling planks and their tooltip, the 13-recipe planks pop-up (oak's blue),
-  Shift on the crafting table's planks (all 5 logs placed), the furnace's book (20 recipes, 1/4) and its ghost
-  (potato, fuels, baked potato); no request outside the site. `src/core/recipeBookLogic.test.ts`: the ingredient
-  matching, the placement in a larger grid, the book's order. Not done: Space Squid (the browser's single player) sends
-  no recipes (its book stays empty, as the game's with such a server); a narrow screen's book was not seen in a browser
-  (the check's screen kept GUI scale 1); smithing trims, potions and dyes in recipe displays are drawn as their base
-  items; the book's keyboard focus navigation (Tab, arrows) and narration.
+  recipes in the order of the game's `HashMap` (the book's order; a new one, 16 buckets, at each login as the game makes
+  a new `ClientRecipeBook`), grouped in collections, SlotDisplays resolved (item tags from the server's `tags`, kept by
+  `blockPredicate.ts`; any_fuel: the 26.3 items with `cooking_fuel`), the player's 36 ordinary stacks and the grid
+  matched to each recipe's ingredients (`StackedItemContents#canCraft`), `PlaceRecipeHelper`'s placement.
+  `src/react/inventory/RecipeBook.tsx` draws it in the game's pixels with its sprites (bundled from mc-assets), without
+  changing the inventory library: the green button on the window (the inventory's at 104, 61, the crafting table's at 5,
+  34, the furnaces' at 20, 34), the book (147 × 166) at the window's left, the window 77 pixels to the right (a class on
+  the overlay, `RecipeBook.css`; on a screen narrower than 379 pixels the book alone, centred, Esc closing it — also
+  from the search box —); tabs (search — a compass —, then each category with a recipe this screen shows, bouncing when
+  they hold new recipes as the book opens or the recipes change), the search box ("Rechercher..."; the result items'
+  names in the player's language; `namespace:path` keeps the collections with that namespace whose ids' paths or names
+  hold the path, as `FullTextSearchTree#searchResourceLocation`; the chat key focuses it, and while it has the focus the
+  game's keys are text), the filter button ("Fabrications réalisables" / "Toutes les recettes", and the furnaces' own),
+  pages of 20 with "1/4" and arrows, each collection a button — green when one of its recipes can be made, a pile when
+  it has several of one look, its results in turn every 1.5 s (Ctrl held stops them), a new recipe bouncing once and
+  then seen —, its tooltip with "Clic droit pour plus", the right click's pop-up of its recipes (the makeable ones
+  first, blue; while it is open any press is its own: beside it the press only closes it, its release never reaching a
+  slot). A click places the recipe (the server moves the items; Shift: as many as can be made; Enter or Space places the
+  last one again), a recipe the player cannot make comes back as a ghost recipe in the grid (red square, the item under
+  a white veil, the result's count; a furnace's fuel cycling through the fuels in an empty fuel slot), with its tooltip
+  while the book is shown, until a crafting slot is clicked. New recipes with the notification flag bring the recipe
+  toast (`src/react/RecipeToast.tsx`: "Nouvelle(s) recette(s) !" / "Voir le livre de recettes", each recipe's result
+  with its station small at the corner, in turn over 5 s); the toasts are now drawn over the inventory screen, as the
+  game draws them after the screen. Checked 2026-12-11 on a scratch Paper 26.3 (FC2M2's own install, a flat world, items
+  and recipes given by RCON; two runs through a browser slot): the toast at the logs' pick-up, the button, the 77-pixel
+  shift and the book 149 pixels left of the window, the craftable filter (only the planks), a click filling the 2 × 2
+  grid with a log (4 planks in the result), a ghost crafting table with its cycling planks and their tooltip, the
+  13-recipe planks pop-up (oak's blue), Shift on the crafting table's planks (all 5 logs placed), the furnace's book (20
+  recipes, 1/4) and its ghost (potato, fuels, baked potato); no request outside the site. After the review's fixes, a
+  third run on a scratch vanilla 26.1.2 (the private worlds' server, client version 26.1: 20 recipes on the first page,
+  the 12-recipe planks pop-up): a press on a 10-cobblestone slot closing the pop-up moved nothing (the next clicks
+  picked the stack up and put it back), the ghost crafting table's tooltip ("Planches carmin") shown with the book open
+  and gone with the book hidden (the ghost kept), and on a 360-pixel-wide screen (GUI scale 1) the book alone, Esc with
+  the search box focused closing the book only, a second Esc the screen. `src/core/recipeBookLogic.test.ts`: the
+  ingredient matching, the placement in a larger grid, the book's order. Not done: Space Squid (the browser's single
+  player) sends no recipes (its book stays empty, as the game's with such a server); smithing trims, potions and dyes in
+  recipe displays are drawn as their base items; the book's keyboard focus navigation (Tab, arrows) and narration.
 - **Stations** (`src-patches/0047-stations-enchant-anvil-brewing.patch`, 2026-12-11): the enchanting table, the anvil
   and the brewing stand drawn and used as the game's screens (`EnchantmentScreen`, `AnvilScreen`, `BrewingStandScreen`
   of the 26.3 client jar, the menus of the 26.1.2 server's, read with javap), in minecraft-inventory's patch
