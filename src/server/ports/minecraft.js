@@ -352,9 +352,9 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
   // (what the client shows when it is refused, in the page's language)
   const SAY = {
     en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!',
-      elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.' },
+      elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', signin: 'Sign in to Orthros to join this server.' },
     fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !',
-      elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.' },
+      elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
   };
   /** The texts in the language of the page that asks (its Accept-Language: French, else English). */
   const sayTo = (req) => ({ ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages });
@@ -382,7 +382,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       if (room && lan.mayJoin(req, room)) at = { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}`, port: 25565 } };
       // (another host: refused, in words the client shows as the reason the connection failed)
       if (!at) { send(403, { code: 403, error: sayTo(req).elsewhere }); return; }
-      if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
+      if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: sayTo(req).signin }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
       const token = crypto.randomBytes(16).toString('hex');

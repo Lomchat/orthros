@@ -6081,28 +6081,36 @@ no account of the game's publisher — single player (a signed-in player's priva
   (and F5), Retour — Rejoindre active with a server selected (none is as the screen opens; a double click or Enter
   joins too), Modifier and Supprimer for the player's own servers only. No proxy chip, Microsoft accounts, name field,
   quick-connect form, Save box, groups or join link (the client's own panel is gone; its proxy list's screen is left
-  unreachable, the connection's proxy still this site's). On Orthros (`lockedServers` in the config: the gateway
-  reaches no other server than the version's and its LAN worlds) Nouveau serveur stays inactive and says why under
-  the pointer ("Depuis Orthros, seuls les serveurs de cette version et ses mondes ouverts au réseau local sont
-  accessibles."), the player's own list — which only an older release could fill — is kept but not shown, and no
-  server joined is saved (the game saves none: the client added the version's server again as a second row after each
-  join, and the history of its quick-connect field). Connexion rapide is the game's screen (Adresse du serveur, the
-  last one typed — the game's `lastMpIp` —, Rejoindre once it is an address, Annuler): a LAN world's code or another
-  version's server joins; any other host is refused by the gateway, and the disconnect screen shows its reason alone, in
-  the page's language ("Ce serveur n'est pas accessible depuis Orthros : …"), not the client's "Cannot open TCP
-  connection [403]". Nouveau serveur and Modifier (outside Orthros) are the game's ManageServerScreen: Nom du serveur
-  ("Serveur Minecraft" to begin with), Adresse du serveur, "Packs de ressources du serveur : Demander / Activés /
-  Désactivés" (the entry's `resourcePackStatus`; `resourcePackPolicyOf` reads it for the resource packs' prompt, the
-  Options' setting when none), Terminé, Annuler; a label wider than its button scrolls as the game's do. Supprimer asks
-  the game's question ("Voulez-vous vraiment supprimer ce serveur ?", "« … » sera perdu pour toujours !"). The ping is
-  the network's part of a status request's round trip, as the game's is its server's: Orthros' status answers with a
-  `Server-Timing` of its own time (`status;dur=`), and `client-patch.js` takes it off the request's resource timing
-  (first byte sent to first byte received, through the same front and link as the game's connection; the fetch's own
-  time when the browser gives none); Actualiser asks again without a cache (the client's `cache: 'reload'`, Orthros'
-  `?fresh`: answers at most 1 s old instead of 5). Checked 2026-12-11 on the dev build (SwiftShader, FC2M2 live, a
-  crafted status for the colours and names): the list, the bars' "2 ms", the names' tooltip, Add Server's reason, a
-  LAN world's row, Direct Connection to example.com refused in French, Add / Edit / Delete with the lock off, then a
-  join of FC2M2 (spawned); no request outside the site.
+  unreachable). On Orthros (`lockedServers` in the config: the gateway reaches no other server than the version's and
+  its LAN worlds; ServersList.tsx `serversLocked`) the connection's proxy is the config's (this site) whatever an older
+  release's proxy chip saved or a link's `?proxy=` names; a websocket address (`ws://`, `wss://`), which the browser
+  would open itself without the gateway, is no address (Connexion rapide's Rejoindre stays inactive, the `?ip=` links'
+  screens join none); Nouveau serveur stays inactive and says why under the pointer ("Depuis Orthros, seuls les
+  serveurs de cette version et ses mondes ouverts au réseau local sont accessibles."), the player's own list — which
+  only an older release could fill — is kept but not shown, and no server joined is saved (the game saves none: the
+  client added the version's server again as a second row after each join, and the history of its quick-connect
+  field). Connexion rapide is the game's screen (Adresse du serveur, the last one typed — the game's `lastMpIp`, kept
+  however the screen closes —, Rejoindre once it is an address, Annuler): a LAN world's code or another version's
+  server joins; any other host is refused by the gateway, and the disconnect screen shows its reason alone, in the
+  page's language ("Ce serveur n'est pas accessible depuis Orthros : …"; a guest at a version for signed-in players
+  only: "Connecte-toi à Orthros pour rejoindre ce serveur."), not the client's "Cannot open TCP connection [403]".
+  Nouveau serveur and Modifier (outside Orthros) are the game's ManageServerScreen: Nom du serveur ("Serveur
+  Minecraft" to begin with), Adresse du serveur (a saved version after it, `play.example.net:1.20.4`, which Modifier
+  shows and so may change or clear), "Packs de ressources du serveur : Demander / Activés / Désactivés" (the entry's
+  `resourcePackStatus`; `resourcePackPolicyOf` reads it for the resource packs' prompt, the Options' setting when
+  none), Terminé (with an address and a name), Annuler; a label wider than its button scrolls as the game's do.
+  Supprimer asks the game's question ("Voulez-vous vraiment supprimer ce serveur ?", "« … » sera perdu pour
+  toujours !"). The ping is the network's part of a status request's round trip, as the game's is its server's: Orthros'
+  status answers with a `Server-Timing` of its own time (`status;dur=`), and `client-patch.js` takes it off the
+  request's resource timing (first byte sent to first byte received, through the same front and link as the game's
+  connection; the fetch's own time when the browser gives none); Actualiser asks again without a cache (the client's
+  `cache: 'reload'`, Orthros' `?fresh`: answers at most 1 s old instead of 5), the passes after it with the cache again.
+  Checked 2026-12-11 on the dev build (SwiftShader, FC2M2 live, a crafted status for the colours and names): the list,
+  the bars' "2 ms", the names' tooltip, Add Server's reason, a LAN world's row, Direct Connection to example.com refused
+  in French, Add / Edit / Delete with the lock off, then a join of FC2M2 (spawned); after the review, with an outside
+  proxy saved in the profile: ws://, wss:// and wss: addresses not joinable while locked (joinable unlocked), lastMpIp
+  kept on Escape, Done inactive without a name, Edit showing and clearing a saved version, FC2M2 joined through this
+  site (the same join unlocked went to the saved proxy and failed: the run's only request outside the site).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
