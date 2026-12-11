@@ -4958,7 +4958,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   - each line's source and trust tag: the grey bar (#D0D0D0, 2 px) at its left with the game's text on hover — a
     player's unsigned message "Unverified message. Cannot be reported." (every player message on FC2M2, the player's
     own included, as the game on a server that cannot sign; none for the player's own in single player or a private
-    world), a disguised one "Server message. Cannot be reported.", the server's and the client's own "Server message.";
+    world — Space Squid sends it back as a server message, `<name> text`: the client files that one as the player's
+    own), a disguised one "Server message. Cannot be reported.", the server's and the client's own "Server message.";
     and the game's notice on joining a server that does not enforce secure chat ("Chat messages can't be verified",
     once a connection, not in the player's own worlds);
   - the game's Chat Settings in Options > Interface > Chat, in its order and with its texts' keys: Chat (Shown /
@@ -4967,7 +4968,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     red notices), Colors (§ codes dropped from chat lines, `formatMessage`'s `stripLegacyCodes`), Web Links and Prompt
     on Links (`open_url`), Chat Text Opacity (the text's alpha 10–100 %), Text Background Opacity, Chat Text Size, Line
     Spacing, Chat Delay (players' messages queued, one every so many seconds, the game's "[+N pending lines]" under the
-    chat, a click shows the next), Width, Focused and Unfocused Height, Command Suggestions, Only Show Secure Chat;
+    chat, a click shows the next; the game's text is the whole slider, `options.chat.delay` "Chat Delay: %s second(s)"
+    and `options.chat.delay_none`: the row's label is its part before the value, the value the rest), Width, Focused and
+    Unfocused Height, Command Suggestions, Only Show Secure Chat;
   - a signed message the server deletes (`hide_message`, by its signature) becomes the game's grey italic deleted
     marker, never before it has been 3 s on screen (FC2M2 signs nothing: never seen there);
   - titles: 10/70/20 ticks by default, changed only by the server's times (a negative one kept) or a reset, a title on
